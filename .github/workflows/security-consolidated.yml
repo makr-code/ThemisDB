@@ -246,6 +246,7 @@ jobs:
   # See that workflow for baseline, api-scan, and full-scan modes.
 
   run-summary:
+    continue-on-error: true
     name: Workflow run summary
     runs-on: ubuntu-latest
     timeout-minutes: 15

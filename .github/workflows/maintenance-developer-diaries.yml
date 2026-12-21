@@ -69,6 +69,7 @@ jobs:
           retention-days: 7
 
   copilot-summary:
+    continue-on-error: true
     name: "Analyze: Optional Copilot Module Summaries"
     if: vars.DEVELOPER_DIARY_COPILOT_ENABLED == 'true' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
     needs: [scan]
@@ -451,6 +452,7 @@ jobs:
           update-branch: true
 
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [scan, copilot-summary, render, issue-preview, issue-sync, documentation-pr]

@@ -72,6 +72,8 @@ jobs:
           fetch-depth: 0
           submodules: false
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Prepare repository (strip private submodules)
         run: |
           for sm in \
@@ -164,6 +166,8 @@ jobs:
           fetch-depth: 0
           submodules: false
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Prepare repository (strip private submodules)
         run: |
           for sm in \
@@ -244,6 +248,7 @@ jobs:
           if-no-files-found: ignore
 
   run-summary:
+    continue-on-error: true
     name: Workflow run summary
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -32,13 +32,22 @@ Read-query parser, optimizer, execution, federation, and query plan caching are 
 The canonical `SQLParser` and the RocksDB-backed `RelationalSqlExecutor` now
 provide the bounded PostgreSQL/BenchBase slice: persisted table/index
 metadata, prepared statement parameters, statement-atomic DML and bounded
-relational SELECT. This path is separate from the unfinished AQL mutation
-executor and does not establish AQL write readiness or multi-statement durable
-transactions. Parameter OID 0 is inferred from schema/operator context before
-conversion. CREATE TABLE/index metadata publication follows physical index
-success and supports ordered retry, not crash-atomic DDL. Mixed aggregates and
-GROUP BY remain fail-closed; multi-row UPDATE validates FK state against the
-assembled final table row set.
+relational SELECT. The opt-in PostgreSQL compatibility adapter now delegates
+explicit DML transactions to the host `TransactionManager`: the session sees
+its own staged writes, other sessions do not see them before commit, and
+SERIALIZABLE table-prefix predicate tracking is exercised by the focused
+socket CTest. That mechanism is not complete SSI, so the compatibility
+provider conservatively admits one explicit SERIALIZABLE transaction at a time
+and rejects overlap. It also blocks other-session no-transaction
+INSERT/UPDATE/DELETE while the admission gate is active, without mutation,
+while leaving reads and transaction-ID DML available. DDL remains outside
+explicit transactions. This path is
+separate from the unfinished AQL mutation executor and does not establish AQL
+write readiness or PostgreSQL/JDBC completeness. Parameter OID 0 is inferred from
+schema/operator context before conversion. CREATE TABLE/index metadata
+publication follows physical index success and supports ordered retry, not
+crash-atomic DDL. Mixed aggregates and GROUP BY remain fail-closed; multi-row
+UPDATE validates FK state against the assembled final table row set.
 
 **Wave Alignment (see root ROADMAP.md § Program Execution Model):**
 - **Wave A (Q3–Q4 2026):** Query planning determinism, timeout behavior consistency, cancellation semantics, distributed write stress

@@ -311,6 +311,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   run-summary:
+    continue-on-error: true
     name: "Validate: Source Audit Workflow Summary"
     if: always()
     needs: [scan, dispatch]

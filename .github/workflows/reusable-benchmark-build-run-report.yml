@@ -72,6 +72,7 @@ concurrency:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [benchmark-pipeline]
@@ -97,6 +98,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         shell: bash
         run: |

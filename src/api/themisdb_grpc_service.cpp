@@ -14,6 +14,7 @@
 #include "api/aql_utils.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
+#include "storage/key_schema.h"
 #include "transaction/transaction_manager.h"
 #include "server/auth_middleware.h"
 #include "server/policy_engine.h"

@@ -40,6 +40,7 @@ permissions:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [generate-architecture, publish-architecture]
@@ -171,17 +172,31 @@ jobs:
       - name: Create architecture update branch
         id: branch
         run: |
+          BRANCH="chore/update-architecture-model"
+          SOURCE="$(git rev-parse HEAD)"
+          if git show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
+            git checkout -B "$BRANCH" "origin/$BRANCH"
+            if ! git merge --no-commit --no-ff "$SOURCE"; then
+              conflicts="$(git diff --name-only --diff-filter=U)"
+              if [ -z "$conflicts" ] || printf '%s\n' "$conflicts" | grep -vxE 'ARCHITECTURE\.(JSON|md)' ; then
+                echo "::error::Failed to merge source revision or encountered unrelated conflicts"
+                exit 1
+              fi
+            fi
+          else
+            git checkout -b "$BRANCH"
+          fi
           cp architecture-outputs/ARCHITECTURE.JSON ARCHITECTURE.JSON
           cp architecture-outputs/ARCHITECTURE.md ARCHITECTURE.md
-          BRANCH="chore/update-architecture-model"
-          git checkout -B "$BRANCH"
           git add ARCHITECTURE.JSON ARCHITECTURE.md
-          git commit -m "chore(architecture): regenerate architecture model [skip ci]
+          if ! git diff --cached --quiet || git rev-parse --verify -q MERGE_HEAD >/dev/null; then
+            git commit -m "chore(architecture): regenerate architecture model [skip ci]
 
           Automated update from maintenance-architecture-ci workflow.
-          Source: $(git rev-parse --short HEAD)
+          Source: $SOURCE
           Triggered by: ${{ github.event_name }}"
-          git push --force-with-lease origin "$BRANCH"
+          fi
+          git push origin "$BRANCH"
           echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
 
       - name: Open or update pull request

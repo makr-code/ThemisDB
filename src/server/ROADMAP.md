@@ -345,15 +345,36 @@ and [server API contract](API.md).
   BenchBase `ddl_create_table`, `prepared_dml` and `relational_select` gates
   are therefore incrementally verified. Checked BIGINT arithmetic, temporal
   conversion and multi-row final-state FK checks have direct-provider evidence
-  and are not claimed as extended-protocol tests. Durable multi-statement
-  BEGIN/COMMIT/ROLLBACK remains explicitly unsupported and its capability
-  remains blocked. Synthetic framing/Describe tests are not real JDBC evidence.
+  and are not claimed as extended-protocol tests. The PostgreSQL compatibility
+  session now binds BEGIN/START TRANSACTION to a manager-owned SERIALIZABLE
+  context shared by all statements in that session. DML INSERT/UPDATE/DELETE
+  and SELECT use that same provider transaction; own writes are visible while
+  another session remains on committed state until COMMIT. DDL inside BEGIN is
+  rejected; transactional DDL is not simulated. COMMIT requires a confirmed
+  manager outcome, ROLLBACK discards staged row/index state, and any statement
+  error returns ReadyForQuery `E` and ignores subsequent statements until
+  rollback. Disconnect and listener shutdown attempt deterministic rollback
+  before session release. Transaction ID/failed-state transitions are
+  mutex-protected for multi-worker cleanup races. The relational scans use
+  conservative table-prefix predicate tracking, but canonical SSI is
+  incomplete. The adapter now fails closed by rejecting an overlapping
+  explicit SERIALIZABLE BEGIN and another session's autocommit
+  INSERT/UPDATE/DELETE while the active transaction holds the gate, including
+  the delayed write-skew interleaving. The autocommit failure is retryable
+  SQLSTATE `40001`, occurs before mutation, and release on rollback/commit
+  permits a successful retry.
+  Database reopen verifies committed rows survive and rollback/disconnect rows
+  are absent; direct secondary-index lookups verify non-unique, unique and
+  composite index commit/rollback/update/delete state. The focused socket CTest
+  has 29 bounded-mechanics GTests, but `transaction_semantics` remains false
+  because full SERIALIZABLE behavior is not verified. Synthetic
+  framing/Describe/transaction tests are still not real JDBC evidence.
   Remaining acceptance is verification of authentication/principal context;
   reject unauthenticated startup rather than trusting a supplied username.
   Route Simple Query and extended Parse/Bind/Execute through the same validated
   auth, query and transaction services.
-  Add TransactionManager-backed BEGIN/COMMIT/ROLLBACK before claiming durable
-  transaction semantics. Extend the canonical parser/provider only for
+  Preserve this provider-backed bridge rather than adding transport-local state
+  or a second transaction engine. Extend the canonical parser/provider only for
   workload evidence-backed SQL shapes; do not restore transport-local SQL
   translation or `SELECT 0` fallbacks.
   Bound message, parameter, COPY and result

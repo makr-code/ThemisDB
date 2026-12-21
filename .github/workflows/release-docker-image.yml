@@ -162,6 +162,7 @@ permissions:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [mark-release-pending, prepare-release-context, build-platforms, merge-image-manifest, finalize-release-status]
@@ -179,6 +180,7 @@ jobs:
           job-results: ${{ toJSON(needs) }}
 
   mark-release-pending:
+    continue-on-error: true
     name: "Release: Mark Docker Status"
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -439,6 +441,21 @@ jobs:
             "${TAG_EXISTS}" "${TAG_CREATION_NEEDED}" "${REQUIRES_SOURCE_PREFLIGHT}" "${REGISTRY}" >> "${GITHUB_OUTPUT}"
           echo "  Version  : ${VERSION}"
           echo "──────────────────────────────────────────────"
+
+      - name: Validate Docker Hub release documentation template
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release/publish_dockerhub_description.py \
+            --repository themisdb/themisdb \
+            --readme docker/HUB_README.md \
+            --release-version "${RELEASE_VERSION}" \
+            --release-url "${RELEASE_URL}" \
+            --dry-run \
+            --output "${RUNNER_TEMP}/docker-hub-readme.md"
 
       - name: Validate selected Docker release source
         id: docker-source-preflight
@@ -755,6 +772,11 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - name: Checkout release documentation publisher
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
       - name: Download platform digests
         uses: actions/download-artifact@v5
         with:
@@ -919,6 +941,25 @@ jobs:
           subject-digest: ${{ steps.manifest.outputs.digest }}
           push-to-registry: true
 
+      - name: Publish Docker Hub description and release README
+        if: |
+          steps.manifest.outputs.digest != '' &&
+          contains(needs.prepare-release-context.outputs.tag_list, 'themisdb/themisdb:')
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          RELEASE_VERSION: ${{ needs.prepare-release-context.outputs.version }}
+          RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/${{ needs.prepare-release-context.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release/publish_dockerhub_description.py \
+            --repository themisdb/themisdb \
+            --readme docker/HUB_README.md \
+            --release-version "${RELEASE_VERSION}" \
+            --release-url "${RELEASE_URL}" \
+            --output "${RUNNER_TEMP}/docker-hub-readme.md"
+
       - name: Print manifest result
         if: always()
         shell: bash
@@ -930,6 +971,7 @@ jobs:
           echo "──────────────────────────────────────────────"
 
   finalize-release-status:
+    continue-on-error: true
     name: "Release: Finalize Docker Status"
     needs: [mark-release-pending, prepare-release-context, build-platforms, merge-image-manifest]
     if: always() && inputs.dry_run != true && inputs.dry_run != 'true' && inputs.build_from_workflow_source != true && inputs.build_from_workflow_source != 'true'

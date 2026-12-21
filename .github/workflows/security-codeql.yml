@@ -66,6 +66,7 @@ concurrency:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [detect-default-setup, analyze, analyze-csharp, analyze-rust, codeql-gate]
@@ -164,6 +165,8 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install C++ build dependencies
         run: |
           sudo apt-get update -qq

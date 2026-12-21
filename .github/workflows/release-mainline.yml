@@ -118,6 +118,7 @@ concurrency:
 jobs:
 
   mark-release-pending:
+    continue-on-error: true
     name: "Release: Mark Pending State"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -686,6 +687,7 @@ jobs:
   # Changelog — update CHANGELOG.md after community release
   # ─────────────────────────────────────────────────────────────────────────────
   finalize-release-status:
+    continue-on-error: true
     name: "Release: Finalize Status"
     needs: [build-matrix, package, validate-release-manifest, ci-widget, publish-community, publish-private, changelog, llm-inference-gate]
     if: ${{ always() && github.event_name != 'release' && !((github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.dry_run == true) }}
@@ -797,6 +799,7 @@ jobs:
           source-sha: ${{ github.sha }}
 
   run-summary:
+    continue-on-error: true
     name: "Validate: Release Run Summary"
     if: always() && github.event_name != 'release'
     needs: [preflight-release-policy, build-matrix, package, validate-release-manifest, ci-widget, publish-community, publish-private, changelog, llm-inference-gate, finalize-release-status]
@@ -869,6 +872,8 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Restore model cache
         id: cache-model
         uses: actions/cache@v5

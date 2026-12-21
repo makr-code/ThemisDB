@@ -241,10 +241,24 @@ repository-wide class-hierarchy census or a measured performance report.
   Simple Query and extended execution now use the canonical SQL parser plus a
   RocksDB-backed relational provider for persisted DDL, prepared DML and the
   admitted relational SELECT subset. Socket tests cover real readback and
-  fail-closed unsupported SQL. Principal authentication and durable
-  multi-statement BEGIN/COMMIT/ROLLBACK remain open under `SVR-PG-01`; do not
-  treat the current DDL/DML slice as complete BenchBase transactional
-  compatibility. OID-0 binding is schema-context inferred, and DDL metadata
+  fail-closed unsupported SQL. The bounded compatibility adapter now uses
+  host `TransactionManager` sessions for SERIALIZABLE BEGIN/COMMIT/ROLLBACK,
+  own-write visibility, rollback/failed-state handling, precommit isolation,
+  secondary-index state, conservative overlapping-BEGIN rejection and
+  deterministic disconnect/shutdown rollback. The same executor gate
+  atomically rejects no-transaction INSERT/UPDATE/DELETE from another
+  PostgreSQL session before autocommit transaction creation, returning a
+  retryable serialization failure without mutation while reads continue. DDL
+  stays outside explicit
+  transactions. Focused socket evidence also reopens the database to verify
+  commit persistence and rollback absence. The canonical predicate mechanism
+  is not complete SSI and does not reject every delayed write-skew history;
+  the adapter therefore fails closed on concurrent explicit SERIALIZABLE
+  sessions. Full transaction semantics, principal authentication, PostgreSQL
+  binary formats and real JDBC interoperability remain open under `SVR-PG-01`;
+  do not treat the transaction slice as complete BenchBase compatibility.
+  PostgreSQL is not a replacement for AQL. OID-0
+  binding is schema-context inferred, and DDL metadata
   is published after physical index success with retry-based recovery rather
   than crash-atomic guarantees. See [server](src/server/ROADMAP.md) and
   [query](src/query/ROADMAP.md).

@@ -35,6 +35,8 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Initialize only the pinned public engine
         shell: bash
         run: |

@@ -44,6 +44,8 @@ jobs:
         with:
           fetch-depth: 0
       
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install coverage tools
         run: |
           sudo apt-get update

@@ -85,6 +85,47 @@ namespace {
             std::cerr << "[PostgresSession] " << context << ": unknown exception\n";
         }
     }
+
+    [[nodiscard]] std::string normalizedSqlCommand(std::string_view sql) {
+        std::string result;
+        result.reserve(sql.size());
+        bool pending_space = false;
+        for (const auto raw : sql) {
+            const auto ch = static_cast<unsigned char>(raw);
+            if (std::isspace(ch)) {
+                pending_space = !result.empty();
+                continue;
+            }
+            if (pending_space) {
+                result.push_back(' ');
+                pending_space = false;
+            }
+            result.push_back(
+                static_cast<char>(std::toupper(ch)));
+        }
+        return result;
+    }
+
+    [[nodiscard]] bool isSerializableBegin(const std::string& command) {
+        if (command == "BEGIN" ||
+            command == "BEGIN TRANSACTION" ||
+            command == "START TRANSACTION") {
+            return true;
+        }
+        return command ==
+                   "BEGIN ISOLATION LEVEL SERIALIZABLE" ||
+               command ==
+                   "BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE" ||
+               command ==
+                   "START TRANSACTION ISOLATION LEVEL SERIALIZABLE";
+    }
+
+    [[nodiscard]] std::string executionSqlState(const themis::Error& error) {
+        return error.code() ==
+                       themis::errors::ErrorCode::ERR_CONCURRENCY_CONFLICT
+                   ? "40001"
+                   : "42000";
+    }
 }
 
 PostgresSession::PostgresSession(
@@ -143,6 +184,7 @@ void PostgresSession::stop() {
  * @details Calls: cancel(), lock(), clear(), shutdown(), close().
  */
 void PostgresSession::closeSocket() {
+    rollbackActiveTransaction("session close");
     boost::beast::error_code ec;
     readTimeoutTimer_.cancel();
     writeTimeoutTimer_.cancel();
@@ -225,7 +267,35 @@ void PostgresSession::cancelWriteTimeout() {
 }
 
 char PostgresSession::currentTransactionStatus() const {
-    return 'I';
+    std::lock_guard<std::recursive_mutex> lock(transactionMutex_);
+    if (!transactionId_) {
+        return 'I';
+    }
+    return transactionFailed_ ? 'E' : 'T';
+}
+
+void PostgresSession::rollbackActiveTransaction(
+    const char* context) noexcept {
+    std::lock_guard<std::recursive_mutex> lock(transactionMutex_);
+    if (!transactionId_) {
+        return;
+    }
+    const auto transaction_id = *transactionId_;
+    try {
+        const auto rollback =
+            sqlExecutor_->rollbackTransaction(transaction_id);
+        if (!rollback) {
+            THEMIS_ERROR(
+                "postgres_session: {} rollback failed for transaction {}: {}",
+                context, transaction_id, rollback.error().context());
+        }
+    } catch (...) {
+        THEMIS_ERROR(
+            "postgres_session: {} rollback threw for transaction {}",
+            context, transaction_id);
+    }
+    transactionId_.reset();
+    transactionFailed_ = false;
 }
 
 void PostgresSession::handleStartupMessage(int32_t protocolVersion, 
@@ -295,6 +365,8 @@ void PostgresSession::handleStartupMessage(int32_t protocolVersion,
  * @details Calls: find_first_not_of(), sendErrorResponse(), sendReadyForQuery(), currentTransactionStatus(), substr(), find_last_not_of(), reserve(), size().
  */
 void PostgresSession::handleQuery(const std::string& query) {
+    std::lock_guard<std::recursive_mutex> transaction_lock(
+        transactionMutex_);
     std::string_view trimmed = query;
     const size_t start = query.find_first_not_of(" \t\n\r");
     if (start == std::string::npos) {
@@ -308,23 +380,138 @@ void PostgresSession::handleQuery(const std::string& query) {
         trimmed = trimmed.substr(0, end - start + 1);
     }
 
-    std::string upperQuery;
-    upperQuery.reserve(trimmed.size());
-    std::transform(
-        trimmed.begin(), trimmed.end(), std::back_inserter(upperQuery),
-        [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+    const auto upperQuery = normalizedSqlCommand(trimmed);
+    const auto commit =
+        upperQuery == "COMMIT" || upperQuery == "END";
+    const auto rollback =
+        upperQuery == "ROLLBACK" || upperQuery == "ABORT";
 
-    if (upperQuery == "BEGIN" ||
-        upperQuery == "START TRANSACTION" ||
-        upperQuery == "BEGIN TRANSACTION" ||
-        upperQuery == "COMMIT" ||
-        upperQuery == "END" ||
-        upperQuery == "ROLLBACK" ||
-        upperQuery == "ABORT") {
+    if (transactionId_ && transactionFailed_ && !rollback) {
         sendErrorResponse(
             "ERROR",
-            "0A000",
-            "Durable multi-statement transactions are not supported");
+            "25P02",
+            "current transaction is aborted; commands ignored until end of transaction block");
+        sendReadyForQuery('E');
+        return;
+    }
+
+    if (isSerializableBegin(upperQuery)) {
+        if (transactionId_) {
+            sendErrorResponse(
+                "ERROR", "25001",
+                "Transaction is already active");
+            sendReadyForQuery(currentTransactionStatus());
+            return;
+        }
+        const auto begun = sqlExecutor_->beginTransaction(
+            themis::IsolationLevel::SERIALIZABLE);
+        if (!begun) {
+            sendErrorResponse(
+                "ERROR", "0A000", begun.error().context());
+            sendReadyForQuery('I');
+            return;
+        }
+        if (stopped_.load(std::memory_order_acquire)) {
+            static_cast<void>(
+                sqlExecutor_->rollbackTransaction(*begun));
+            return;
+        }
+        transactionId_ = *begun;
+        transactionFailed_ = false;
+        sendCommandComplete("BEGIN");
+        sendReadyForQuery('T');
+        return;
+    }
+
+    if (upperQuery.rfind("BEGIN", 0) == 0 ||
+        upperQuery.rfind("START TRANSACTION", 0) == 0) {
+        sendErrorResponse(
+            "ERROR", "0A000",
+            "Only SERIALIZABLE isolation is supported for explicit "
+            "PostgreSQL compatibility transactions");
+        sendReadyForQuery(currentTransactionStatus());
+        return;
+    }
+
+    const bool set_session_serializable =
+        upperQuery ==
+        "SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL "
+        "SERIALIZABLE";
+    const bool set_transaction_serializable =
+        upperQuery ==
+        "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE";
+    if (set_session_serializable ||
+        set_transaction_serializable) {
+        if (set_transaction_serializable && !transactionId_) {
+            sendErrorResponse(
+                "ERROR", "25001",
+                "SET TRANSACTION requires an active transaction");
+            sendReadyForQuery('I');
+            return;
+        }
+        sendCommandComplete("SET");
+        sendReadyForQuery(currentTransactionStatus());
+        return;
+    }
+    if (upperQuery.find("ISOLATION LEVEL") != std::string::npos) {
+        sendErrorResponse(
+            "ERROR", "0A000",
+            "Only SERIALIZABLE isolation is supported by this compatibility adapter");
+        sendReadyForQuery(currentTransactionStatus());
+        return;
+    }
+    if (upperQuery == "SHOW TRANSACTION ISOLATION LEVEL" ||
+        upperQuery == "SHOW DEFAULT_TRANSACTION_ISOLATION") {
+        sendRowDescription({
+            {"transaction_isolation", 0, 0, 25, -1, -1, 0}});
+        sendDataRow(std::vector<std::string>{"serializable"});
+        sendCommandComplete("SHOW");
+        sendReadyForQuery(currentTransactionStatus());
+        return;
+    }
+
+    if (commit) {
+        if (!transactionId_) {
+            sendErrorResponse(
+                "WARNING", "25P01", "there is no transaction in progress");
+            sendCommandComplete("COMMIT");
+            sendReadyForQuery('I');
+            return;
+        }
+        const auto transaction_id = *transactionId_;
+        const auto committed =
+            sqlExecutor_->commitTransaction(transaction_id);
+        if (!committed) {
+            sendErrorResponse(
+                "ERROR", "40001", committed.error().context());
+            sendReadyForQuery('E');
+            return;
+        }
+        transactionId_.reset();
+        transactionFailed_ = false;
+        sendCommandComplete("COMMIT");
+        sendReadyForQuery('I');
+        return;
+    }
+
+    if (rollback) {
+        if (!transactionId_) {
+            sendCommandComplete("ROLLBACK");
+            sendReadyForQuery('I');
+            return;
+        }
+        const auto transaction_id = *transactionId_;
+        const auto rolled_back =
+            sqlExecutor_->rollbackTransaction(transaction_id);
+        if (!rolled_back) {
+            sendErrorResponse(
+                "ERROR", "40001", rolled_back.error().context());
+            sendReadyForQuery('E');
+            return;
+        }
+        transactionId_.reset();
+        transactionFailed_ = false;
+        sendCommandComplete("ROLLBACK");
         sendReadyForQuery('I');
         return;
     }
@@ -334,7 +521,7 @@ void PostgresSession::handleQuery(const std::string& query) {
             "ERROR",
             "0A000",
             "PostgreSQL catalog SQL is not supported by this bounded provider");
-        sendReadyForQuery('I');
+        sendReadyForQuery(currentTransactionStatus());
         return;
     }
 
@@ -347,7 +534,7 @@ void PostgresSession::handleQuery(const std::string& query) {
             "PostgreSQL 14.0 (ThemisDB " THEMIS_VERSION_STRING
             " bounded relational provider)"});
         sendCommandComplete("SELECT 1");
-        sendReadyForQuery('I');
+        sendReadyForQuery(currentTransactionStatus());
         return;
     }
 
@@ -359,21 +546,27 @@ void PostgresSession::handleQuery(const std::string& query) {
         sendDataRow(std::vector<std::string>{
             databaseName_.empty() ? "themisdb" : databaseName_});
         sendCommandComplete("SELECT 1");
-        sendReadyForQuery('I');
+        sendReadyForQuery(currentTransactionStatus());
         return;
     }
 
     if (upperQuery.find("COPY") == 0) {
         sendErrorResponse(
             "ERROR", "0A000", "COPY is not supported by this bounded provider");
-        sendReadyForQuery('I');
+        sendReadyForQuery(currentTransactionStatus());
         return;
     }
 
-    const auto result = sqlExecutor_->execute(std::string(trimmed), {});
+    const auto result = transactionId_
+        ? sqlExecutor_->execute(
+              std::string(trimmed), {}, *transactionId_)
+        : sqlExecutor_->execute(std::string(trimmed), {});
     if (!result) {
-        sendErrorResponse("ERROR", "42000", result.error().context());
-        sendReadyForQuery('I');
+        sendErrorResponse(
+            "ERROR",
+            executionSqlState(result.error()),
+            result.error().context());
+        sendReadyForQuery(currentTransactionStatus());
         return;
     }
     if (!result->columns.empty()) {
@@ -395,7 +588,7 @@ void PostgresSession::handleQuery(const std::string& query) {
         sendDataRow(row);
     }
     sendCommandComplete(result->command_tag);
-    sendReadyForQuery('I');
+    sendReadyForQuery(currentTransactionStatus());
 }
 
 /**
@@ -407,6 +600,14 @@ void PostgresSession::handleQuery(const std::string& query) {
  */
 void PostgresSession::handleParse(const std::string& stmt, const std::string& query, 
                                  const std::vector<int32_t>& paramTypes) {
+    std::lock_guard<std::recursive_mutex> transaction_lock(
+        transactionMutex_);
+    if (transactionId_ && transactionFailed_) {
+        sendErrorResponse(
+            "ERROR", "25P02",
+            "current transaction is aborted; commands ignored until rollback");
+        return;
+    }
     std::string trimmedQuery = query;
     const auto first = trimmedQuery.find_first_not_of(" \t\n\r");
     if (first == std::string::npos) {
@@ -443,6 +644,14 @@ void PostgresSession::handleParse(const std::string& stmt, const std::string& qu
  */
 void PostgresSession::handleBind(const std::string& portal, const std::string& stmt, 
                                 const std::vector<themis::query::RelationalSqlParameter>& params) {
+    std::lock_guard<std::recursive_mutex> transaction_lock(
+        transactionMutex_);
+    if (transactionId_ && transactionFailed_) {
+        sendErrorResponse(
+            "ERROR", "25P02",
+            "current transaction is aborted; commands ignored until rollback");
+        return;
+    }
     PreparedStatement preparedStmt;
     {
         std::lock_guard<std::mutex> lock(preparedStatementsMutex_);
@@ -479,6 +688,14 @@ void PostgresSession::handleBind(const std::string& portal, const std::string& s
  * @details Calls: lock(), find(), end(), sendErrorResponse(), reserve(), size(), std::to_string(), emplace_back().
  */
 void PostgresSession::handleExecute(const std::string& portal, int32_t maxRows) {
+    std::lock_guard<std::recursive_mutex> transaction_lock(
+        transactionMutex_);
+    if (transactionId_ && transactionFailed_) {
+        sendErrorResponse(
+            "ERROR", "25P02",
+            "current transaction is aborted; commands ignored until rollback");
+        return;
+    }
     Portal portalData;
     {
         std::lock_guard<std::mutex> lock(portalsMutex_);
@@ -504,10 +721,19 @@ void PostgresSession::handleExecute(const std::string& portal, int32_t maxRows) 
     if (portalData.currentRow == 0 &&
         portalData.cachedResults.empty() &&
         !portalData.resultsComplete) {
-        const auto execution = sqlExecutor_->execute(
-            preparedStmt.query, portalData.params);
+        const auto execution = transactionId_
+            ? sqlExecutor_->execute(
+                  preparedStmt.query,
+                  portalData.params,
+                  *transactionId_)
+            : sqlExecutor_->execute(
+                  preparedStmt.query,
+                  portalData.params);
         if (!execution) {
-            sendErrorResponse("ERROR", "42000", execution.error().context());
+            sendErrorResponse(
+                "ERROR",
+                executionSqlState(execution.error()),
+                execution.error().context());
             return;
         }
         portalData.commandTag = execution->command_tag;
@@ -548,6 +774,14 @@ void PostgresSession::handleExecute(const std::string& portal, int32_t maxRows) 
  * @details Uses the relational provider for schema and result metadata.
  */
 void PostgresSession::handleDescribe(char type, const std::string& name) {
+    std::lock_guard<std::recursive_mutex> transaction_lock(
+        transactionMutex_);
+    if (transactionId_ && transactionFailed_) {
+        sendErrorResponse(
+            "ERROR", "25P02",
+            "current transaction is aborted; commands ignored until rollback");
+        return;
+    }
     PreparedStatement statement;
     std::vector<themis::query::RelationalSqlParameter> parameters;
     if (type == 'S') {
@@ -1082,6 +1316,11 @@ void PostgresSession::sendCopyDone() {
  */
 void PostgresSession::sendErrorResponse(const std::string& severity, const std::string& code, 
                                        const std::string& message) {
+    std::lock_guard<std::recursive_mutex> transaction_lock(
+        transactionMutex_);
+    if (transactionId_ && severity != "FATAL") {
+        transactionFailed_ = true;
+    }
     if (processingExtendedMessage_) {
         extendedProtocolFailed_ = true;
     }

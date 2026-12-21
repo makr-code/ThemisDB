@@ -98,6 +98,7 @@ concurrency:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [prepare-llm-model-cache, build]
@@ -170,6 +171,28 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ inputs.source_sha || github.sha }}
+
+      - name: Checkout telemetry tooling for pinned source
+        if: inputs.source_sha != ''
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-cache-tools
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/build-telemetry/action.yml
+            tools/ci/install_build_telemetry_wrappers.py
+            tools/ci/build_telemetry_wrapper.py
+          sparse-checkout-cone-mode: false
+
+      - name: Enable build telemetry from tooling revision
+        if: inputs.source_sha != ''
+        uses: ./.ci-cache-tools/.github/actions/build-telemetry
+
+      - name: Enable build telemetry
+        if: inputs.source_sha == ''
+        uses: ./.github/actions/build-telemetry
 
       - name: Enforce public edition boundary
         shell: bash
@@ -390,13 +413,14 @@ jobs:
               [
                 "org.opencontainers.image.title=ThemisDB",
                 "org.opencontainers.image.source=\(.repository_url)",
-                "org.opencontainers.image.url=\(.homepage)",
+                "org.opencontainers.image.url=\(.repository_url)/releases/tag/\($version | if startswith(\"v\") then . else \"v\" + . end)",
                 "org.opencontainers.image.documentation=\(.repository_url)#readme",
                 "org.opencontainers.image.description=\(.description | gsub("[\r\n]+"; " "))",
                 "org.opencontainers.image.licenses=\(.license)",
                 "org.opencontainers.image.vendor=\(.publisher)",
                 "org.opencontainers.image.version=\($version)",
-                "org.opencontainers.image.revision=\($revision)"
+                "org.opencontainers.image.revision=\($revision)",
+                "com.themisdb.release-notes=\(.repository_url)/releases/tag/\($version | if startswith(\"v\") then . else \"v\" + . end)"
               ] | .[]' "${META}"
             echo "OCI_LABELS_EOF"
           } >> "${GITHUB_OUTPUT}"

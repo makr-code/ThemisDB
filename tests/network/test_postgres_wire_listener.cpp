@@ -8,6 +8,8 @@
 #ifdef THEMIS_ENABLE_POSTGRES_WIRE
 
 #include "index/secondary_index.h"
+#include "index/graph_index.h"
+#include "index/vector_index.h"
 #include "query/relational_sql_executor.h"
 #include "query/sql_parser.h"
 #include "server/postgres_session.h"
@@ -16,6 +18,7 @@
 #include "server/server_listen_settings.h"
 #include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
+#include "transaction/transaction_manager.h"
 
 #include <boost/asio.hpp>
 
@@ -265,6 +268,61 @@ std::string commandTag(const BackendMessage& message) {
             std::uint8_t{0}));
 }
 
+void expectCommandTag(
+    const std::vector<BackendMessage>& messages,
+    const std::string& expected) {
+    const auto complete = std::find_if(
+        messages.begin(), messages.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'C';
+        });
+    ASSERT_NE(complete, messages.end());
+    EXPECT_EQ(commandTag(*complete), expected);
+}
+
+std::optional<std::string> errorResponseField(
+    const BackendMessage& message,
+    char field) {
+    if (message.type != 'E') {
+        return std::nullopt;
+    }
+    std::size_t offset = 0;
+    while (offset < message.payload.size() &&
+           message.payload[offset] != 0) {
+        const auto tag = static_cast<char>(message.payload[offset++]);
+        const auto end =
+            std::find(
+                message.payload.begin() +
+                    static_cast<std::ptrdiff_t>(offset),
+                message.payload.end(),
+                std::uint8_t{0});
+        if (end == message.payload.end()) {
+            return std::nullopt;
+        }
+        std::string value(
+            message.payload.begin() +
+                static_cast<std::ptrdiff_t>(offset),
+            end);
+        if (tag == field) {
+            return value;
+        }
+        offset =
+            static_cast<std::size_t>(
+                end - message.payload.begin()) +
+            1;
+    }
+    return std::nullopt;
+}
+
+char readyStatus(const std::vector<BackendMessage>& messages) {
+    if (messages.empty() ||
+        messages.back().type != 'Z' ||
+        messages.back().payload.empty()) {
+        return 0;
+    }
+    return static_cast<char>(messages.back().payload.front());
+}
+
 std::vector<std::int32_t> parameterOids(
     const BackendMessage& message) {
     if (message.type != 't' || message.payload.size() < 2) {
@@ -319,9 +377,17 @@ protected:
         ASSERT_TRUE(database_->open());
         secondary_index_ =
             std::make_shared<themis::SecondaryIndexManager>(*database_);
+        graph_index_ =
+            std::make_shared<themis::GraphIndexManager>(*database_);
+        vector_index_ =
+            std::make_shared<themis::VectorIndexManager>(*database_);
+        transaction_manager_ =
+            std::make_shared<themis::TransactionManager>(
+                *database_, *secondary_index_,
+                *graph_index_, *vector_index_);
         sql_executor_ =
             std::make_shared<themis::query::RelationalSqlExecutor>(
-                database_, secondary_index_);
+                database_, secondary_index_, transaction_manager_);
     }
 
     void TearDown() override {
@@ -330,6 +396,9 @@ protected:
             listener_.reset();
         }
         sql_executor_.reset();
+        transaction_manager_.reset();
+        vector_index_.reset();
+        graph_index_.reset();
         secondary_index_.reset();
         if (database_) {
             (void)database_->close();
@@ -339,11 +408,12 @@ protected:
         std::filesystem::remove_all(database_path_, ignored);
     }
 
-    std::shared_ptr<themis::server::PostgresWireListener> startListener() {
+    std::shared_ptr<themis::server::PostgresWireListener> startListener(
+        std::size_t worker_threads = 1) {
         themis::server::PostgresWireListener::Config config;
         config.host = "127.0.0.1";
         config.port = 0;
-        config.worker_threads = 1;
+        config.worker_threads = worker_threads;
         config.allow_insecure_trust = true;
         listener_ =
             std::make_shared<themis::server::PostgresWireListener>(
@@ -365,6 +435,9 @@ protected:
     std::string database_path_;
     std::shared_ptr<themis::RocksDBWrapper> database_;
     std::shared_ptr<themis::SecondaryIndexManager> secondary_index_;
+    std::shared_ptr<themis::GraphIndexManager> graph_index_;
+    std::shared_ptr<themis::VectorIndexManager> vector_index_;
+    std::shared_ptr<themis::TransactionManager> transaction_manager_;
     std::shared_ptr<themis::query::RelationalSqlExecutor> sql_executor_;
     std::shared_ptr<themis::server::PostgresWireListener> listener_;
 };
@@ -705,14 +778,25 @@ TEST_F(PostgresWireListenerTest,
         {}));
 
     sql_executor_.reset();
+    transaction_manager_.reset();
+    vector_index_.reset();
+    graph_index_.reset();
     secondary_index_.reset();
     ASSERT_TRUE(database_->close());
     ASSERT_TRUE(database_->open());
     secondary_index_ =
         std::make_shared<themis::SecondaryIndexManager>(*database_);
+    graph_index_ =
+        std::make_shared<themis::GraphIndexManager>(*database_);
+    vector_index_ =
+        std::make_shared<themis::VectorIndexManager>(*database_);
+    transaction_manager_ =
+        std::make_shared<themis::TransactionManager>(
+            *database_, *secondary_index_,
+            *graph_index_, *vector_index_);
     sql_executor_ =
         std::make_shared<themis::query::RelationalSqlExecutor>(
-            database_, secondary_index_);
+            database_, secondary_index_, transaction_manager_);
 
     EXPECT_FALSE(sql_executor_->execute(
         "SELECT id FROM failed_constraint_table", {}));
@@ -1355,7 +1439,7 @@ TEST_F(PostgresWireListenerTest, PersistsDdlAndPreparedDmlThroughSimpleAndExtend
     EXPECT_EQ(provider_read->rows.front()[1], "alpha");
 
     for (const auto& unsupported : {
-             "BEGIN",
+             "BEGIN ISOLATION LEVEL READ COMMITTED",
              "SELECT * FROM accounts LEFT JOIN balances "
              "ON accounts.id = balances.owner_id",
              "SELECT COUNT(*) AS total FROM accounts GROUP BY id",
@@ -1398,20 +1482,787 @@ TEST_F(PostgresWireListenerTest, PersistsDdlAndPreparedDmlThroughSimpleAndExtend
     listener_->stop();
     listener_.reset();
     sql_executor_.reset();
+    transaction_manager_.reset();
+    vector_index_.reset();
+    graph_index_.reset();
     secondary_index_.reset();
     ASSERT_TRUE(database_->close());
     ASSERT_TRUE(database_->open());
     secondary_index_ =
         std::make_shared<themis::SecondaryIndexManager>(*database_);
+    graph_index_ =
+        std::make_shared<themis::GraphIndexManager>(*database_);
+    vector_index_ =
+        std::make_shared<themis::VectorIndexManager>(*database_);
+    transaction_manager_ =
+        std::make_shared<themis::TransactionManager>(
+            *database_, *secondary_index_,
+            *graph_index_, *vector_index_);
     sql_executor_ =
         std::make_shared<themis::query::RelationalSqlExecutor>(
-            database_, secondary_index_);
+            database_, secondary_index_, transaction_manager_);
     const auto after_restart = sql_executor_->execute(
         "SELECT id, name, balance FROM accounts WHERE id = 1", {});
     ASSERT_TRUE(after_restart)
         << (after_restart ? "" : after_restart.error().context());
     ASSERT_EQ(after_restart->rows.size(), 1U);
     EXPECT_EQ(after_restart->rows.front()[1], "alpha");
+}
+
+TEST_F(PostgresWireListenerTest,
+       ExplicitTransactionHasOwnWritesAndCommitsAcrossReconnect) {
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE TABLE txn_commit (id BIGINT PRIMARY KEY, value TEXT)",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "INSERT INTO txn_commit (id, value) VALUES (3, 'delete-me')",
+        {}));
+    startListener();
+    auto owner = connectClient();
+    asio::write(owner, asio::buffer(makeStartupMessage()));
+    waitForReady(owner);
+    auto observer = connectClient();
+    asio::write(observer, asio::buffer(makeStartupMessage()));
+    waitForReady(observer);
+
+    asio::write(
+        owner,
+        asio::buffer(simpleQuery(
+            "SET SESSION CHARACTERISTICS AS TRANSACTION "
+            "ISOLATION LEVEL SERIALIZABLE")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'I');
+
+    asio::write(
+        owner,
+        asio::buffer(simpleQuery(
+            "BEGIN ISOLATION LEVEL SERIALIZABLE")));
+    const auto begin = readUntilReady(owner);
+    EXPECT_EQ(readyStatus(begin), 'T');
+    EXPECT_EQ(
+        commandTag(*std::find_if(
+            begin.begin(), begin.end(),
+            [](const BackendMessage& message) {
+                return message.type == 'C';
+            })),
+        "BEGIN");
+
+    asio::write(
+        owner,
+        asio::buffer(simpleQuery(
+            "INSERT INTO txn_commit (id, value) "
+            "VALUES (1, 'pending')")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'T');
+    asio::write(
+        owner,
+        asio::buffer(simpleQuery(
+            "UPDATE txn_commit SET value = 'committed' "
+            "WHERE id = 1")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'T');
+    asio::write(
+        owner,
+        asio::buffer(simpleQuery(
+            "DELETE FROM txn_commit WHERE id = 3")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'T');
+
+    asio::write(
+        owner,
+        asio::buffer(simpleQuery(
+            "SELECT id, value FROM txn_commit WHERE id = 1")));
+    const auto own_read = readUntilReady(owner);
+    EXPECT_EQ(readyStatus(own_read), 'T');
+    const auto own_row = std::find_if(
+        own_read.begin(), own_read.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'D';
+        });
+    ASSERT_NE(own_row, own_read.end());
+    EXPECT_EQ(decodeDataRow(*own_row)[1], "committed");
+
+    asio::write(
+        observer,
+        asio::buffer(simpleQuery(
+            "SELECT id FROM txn_commit WHERE id = 1")));
+    const auto before_commit = readUntilReady(observer);
+    EXPECT_EQ(readyStatus(before_commit), 'I');
+    EXPECT_FALSE(std::any_of(
+        before_commit.begin(), before_commit.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'D';
+        }));
+    asio::write(
+        observer,
+        asio::buffer(simpleQuery(
+            "SELECT id FROM txn_commit WHERE id = 3")));
+    const auto observer_delete =
+        readUntilReady(observer);
+    EXPECT_TRUE(std::any_of(
+        observer_delete.begin(), observer_delete.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'D';
+        }));
+
+    asio::write(owner, asio::buffer(simpleQuery("COMMIT")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'I');
+    asio::write(
+        observer,
+        asio::buffer(simpleQuery(
+            "SELECT value FROM txn_commit WHERE id = 1")));
+    const auto after_commit = readUntilReady(observer);
+    const auto committed_row = std::find_if(
+        after_commit.begin(), after_commit.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'D';
+        });
+    ASSERT_NE(committed_row, after_commit.end());
+    EXPECT_EQ(
+        decodeDataRow(*committed_row).front(),
+        "committed");
+    asio::write(
+        observer,
+        asio::buffer(simpleQuery(
+            "SELECT id FROM txn_commit WHERE id = 3")));
+    const auto after_delete = readUntilReady(observer);
+    EXPECT_FALSE(std::any_of(
+        after_delete.begin(), after_delete.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'D';
+        }));
+
+    owner.close();
+    auto reconnect = connectClient();
+    asio::write(reconnect, asio::buffer(makeStartupMessage()));
+    waitForReady(reconnect);
+    asio::write(
+        reconnect,
+        asio::buffer(simpleQuery(
+            "SELECT value FROM txn_commit WHERE id = 1")));
+    const auto after_reconnect = readUntilReady(reconnect);
+    const auto reconnect_row = std::find_if(
+        after_reconnect.begin(), after_reconnect.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'D';
+        });
+    ASSERT_NE(reconnect_row, after_reconnect.end());
+    EXPECT_EQ(
+        decodeDataRow(*reconnect_row).front(),
+        "committed");
+
+    reconnect.close();
+    observer.close();
+    listener_->stop();
+    listener_.reset();
+    sql_executor_.reset();
+    transaction_manager_.reset();
+    vector_index_.reset();
+    graph_index_.reset();
+    secondary_index_.reset();
+    ASSERT_TRUE(database_->close());
+    ASSERT_TRUE(database_->open());
+    secondary_index_ =
+        std::make_shared<themis::SecondaryIndexManager>(*database_);
+    graph_index_ =
+        std::make_shared<themis::GraphIndexManager>(*database_);
+    vector_index_ =
+        std::make_shared<themis::VectorIndexManager>(*database_);
+    transaction_manager_ =
+        std::make_shared<themis::TransactionManager>(
+            *database_, *secondary_index_,
+            *graph_index_, *vector_index_);
+    sql_executor_ =
+        std::make_shared<themis::query::RelationalSqlExecutor>(
+            database_, secondary_index_, transaction_manager_);
+    const auto after_process_reopen =
+        sql_executor_->execute(
+            "SELECT id, value FROM txn_commit ORDER BY id", {});
+    ASSERT_TRUE(after_process_reopen)
+        << (after_process_reopen
+                ? ""
+                : after_process_reopen.error().context());
+    ASSERT_EQ(after_process_reopen->rows.size(), 1U);
+    EXPECT_EQ(after_process_reopen->rows.front()[0], "1");
+    EXPECT_EQ(after_process_reopen->rows.front()[1], "committed");
+}
+
+TEST_F(PostgresWireListenerTest,
+       ExplicitTransactionRollsBackOwnWritesAndRejectsDdl) {
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE TABLE txn_rollback (id BIGINT PRIMARY KEY, value TEXT)",
+        {}));
+    startListener();
+    auto socket = connectClient();
+    asio::write(socket, asio::buffer(makeStartupMessage()));
+    waitForReady(socket);
+
+    asio::write(socket, asio::buffer(simpleQuery("BEGIN")));
+    EXPECT_EQ(readyStatus(readUntilReady(socket)), 'T');
+    asio::write(
+        socket,
+        asio::buffer(simpleQuery(
+            "INSERT INTO txn_rollback (id, value) VALUES (1, 'gone')")));
+    EXPECT_EQ(readyStatus(readUntilReady(socket)), 'T');
+    asio::write(
+        socket,
+        asio::buffer(simpleQuery(
+            "CREATE TABLE forbidden_in_txn (id BIGINT PRIMARY KEY)")));
+    const auto ddl_error = readUntilReady(socket);
+    EXPECT_EQ(readyStatus(ddl_error), 'E');
+    EXPECT_TRUE(std::any_of(
+        ddl_error.begin(), ddl_error.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'E';
+        }));
+    asio::write(socket, asio::buffer(simpleQuery("ROLLBACK")));
+    EXPECT_EQ(readyStatus(readUntilReady(socket)), 'I');
+    socket.close();
+    auto reconnect = connectClient();
+    asio::write(reconnect, asio::buffer(makeStartupMessage()));
+    waitForReady(reconnect);
+
+    asio::write(
+        reconnect,
+        asio::buffer(simpleQuery(
+            "SELECT id FROM txn_rollback WHERE id = 1")));
+    const auto rolled_back = readUntilReady(reconnect);
+    EXPECT_FALSE(std::any_of(
+        rolled_back.begin(), rolled_back.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'D';
+        }));
+    EXPECT_FALSE(sql_executor_->execute(
+        "SELECT id FROM forbidden_in_txn", {}));
+}
+
+TEST_F(PostgresWireListenerTest,
+       TransactionErrorIgnoresStatementsUntilRollback) {
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE TABLE txn_error (id BIGINT PRIMARY KEY)",
+        {}));
+    startListener();
+    auto socket = connectClient();
+    asio::write(socket, asio::buffer(makeStartupMessage()));
+    waitForReady(socket);
+
+    asio::write(socket, asio::buffer(simpleQuery("BEGIN")));
+    EXPECT_EQ(readyStatus(readUntilReady(socket)), 'T');
+    asio::write(
+        socket,
+        asio::buffer(simpleQuery(
+            "INSERT INTO txn_error (id) VALUES ('invalid')")));
+    const auto first_error = readUntilReady(socket);
+    EXPECT_EQ(readyStatus(first_error), 'E');
+    EXPECT_TRUE(std::any_of(
+        first_error.begin(), first_error.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'E';
+        }));
+
+    asio::write(
+        socket,
+        asio::buffer(simpleQuery(
+            "INSERT INTO txn_error (id) VALUES (1)")));
+    const auto ignored = readUntilReady(socket);
+    EXPECT_EQ(readyStatus(ignored), 'E');
+    EXPECT_TRUE(std::any_of(
+        ignored.begin(), ignored.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'E';
+        }));
+    EXPECT_FALSE(std::any_of(
+        ignored.begin(), ignored.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'C';
+        }));
+
+    asio::write(socket, asio::buffer(simpleQuery("ROLLBACK")));
+    EXPECT_EQ(readyStatus(readUntilReady(socket)), 'I');
+    const auto after = sql_executor_->execute(
+        "SELECT id FROM txn_error", {});
+    ASSERT_TRUE(after)
+        << (after ? "" : after.error().context());
+    EXPECT_TRUE(after->rows.empty());
+}
+
+TEST_F(PostgresWireListenerTest,
+       ActiveDisconnectRollsBackWithoutLeakingWrites) {
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE TABLE txn_disconnect (id BIGINT PRIMARY KEY)",
+        {}));
+    startListener();
+    auto socket = connectClient();
+    asio::write(socket, asio::buffer(makeStartupMessage()));
+    waitForReady(socket);
+    asio::write(socket, asio::buffer(simpleQuery("BEGIN")));
+    EXPECT_EQ(readyStatus(readUntilReady(socket)), 'T');
+    asio::write(
+        socket,
+        asio::buffer(simpleQuery(
+            "INSERT INTO txn_disconnect (id) VALUES (1)")));
+    EXPECT_EQ(readyStatus(readUntilReady(socket)), 'T');
+    socket.close();
+    ASSERT_TRUE(waitForSessionCount(*listener_, 0));
+
+    auto observer = connectClient();
+    asio::write(observer, asio::buffer(makeStartupMessage()));
+    waitForReady(observer);
+    asio::write(
+        observer,
+        asio::buffer(simpleQuery("SELECT id FROM txn_disconnect")));
+    const auto readback = readUntilReady(observer);
+    EXPECT_FALSE(std::any_of(
+        readback.begin(), readback.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'D';
+        }));
+}
+
+TEST_F(PostgresWireListenerTest,
+       ListenerStopRollsBackActiveTransaction) {
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE TABLE txn_listener_stop (id BIGINT PRIMARY KEY)",
+        {}));
+    startListener();
+    auto socket = connectClient();
+    asio::write(socket, asio::buffer(makeStartupMessage()));
+    waitForReady(socket);
+    asio::write(socket, asio::buffer(simpleQuery("BEGIN")));
+    EXPECT_EQ(readyStatus(readUntilReady(socket)), 'T');
+    asio::write(
+        socket,
+        asio::buffer(simpleQuery(
+            "INSERT INTO txn_listener_stop (id) VALUES (1)")));
+    EXPECT_EQ(readyStatus(readUntilReady(socket)), 'T');
+
+    listener_->stop();
+    EXPECT_EQ(listener_->activeSessionCount(), 0);
+    listener_->start();
+    auto observer = connectClient();
+    asio::write(observer, asio::buffer(makeStartupMessage()));
+    waitForReady(observer);
+    asio::write(
+        observer,
+        asio::buffer(simpleQuery(
+            "SELECT id FROM txn_listener_stop")));
+    const auto readback = readUntilReady(observer);
+    EXPECT_FALSE(std::any_of(
+        readback.begin(), readback.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'D';
+        }));
+}
+
+TEST_F(PostgresWireListenerTest,
+       ExplicitTransactionsMaintainAllSecondaryIndexKinds) {
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE TABLE txn_indexes ("
+        "id BIGINT PRIMARY KEY, nonunique_value TEXT, "
+        "unique_value TEXT, part_left TEXT, part_right TEXT)",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE INDEX txn_indexes_nonunique "
+        "ON txn_indexes (nonunique_value)",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE UNIQUE INDEX txn_indexes_unique "
+        "ON txn_indexes (unique_value)",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE INDEX txn_indexes_composite "
+        "ON txn_indexes (part_left, part_right)",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "INSERT INTO txn_indexes "
+        "(id, nonunique_value, unique_value, part_left, part_right) "
+        "VALUES (2, 'old-group', 'old-unique', "
+        "'old-left', 'old-right')",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "INSERT INTO txn_indexes "
+        "(id, nonunique_value, unique_value, part_left, part_right) "
+        "VALUES (3, 'delete-group', 'delete-unique', "
+        "'delete-left', 'delete-right')",
+        {}));
+
+    startListener();
+    auto owner = connectClient();
+    asio::write(owner, asio::buffer(makeStartupMessage()));
+    waitForReady(owner);
+    auto observer = connectClient();
+    asio::write(observer, asio::buffer(makeStartupMessage()));
+    waitForReady(observer);
+
+    const auto expectIndex = [&](
+        std::string_view column,
+        std::string_view value,
+        const std::vector<std::string>& expected) {
+        const auto [status, actual] =
+            secondary_index_->scanKeysEqual(
+                "txn_indexes", column, value);
+        ASSERT_TRUE(status.ok) << status.message;
+        auto actual_sorted = actual;
+        auto expected_sorted = expected;
+        std::sort(actual_sorted.begin(), actual_sorted.end());
+        std::sort(expected_sorted.begin(), expected_sorted.end());
+        EXPECT_EQ(actual_sorted, expected_sorted);
+    };
+    const auto expectCompositeIndex = [&](
+        std::string_view left,
+        std::string_view right,
+        const std::vector<std::string>& expected) {
+        const auto [status, actual] =
+            secondary_index_->scanKeysEqualComposite(
+                "txn_indexes",
+                {"part_left", "part_right"},
+                {std::string(left), std::string(right)});
+        ASSERT_TRUE(status.ok) << status.message;
+        auto actual_sorted = actual;
+        auto expected_sorted = expected;
+        std::sort(actual_sorted.begin(), actual_sorted.end());
+        std::sort(expected_sorted.begin(), expected_sorted.end());
+        EXPECT_EQ(actual_sorted, expected_sorted);
+    };
+
+    asio::write(owner, asio::buffer(simpleQuery("BEGIN")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'T');
+    asio::write(
+        owner,
+        asio::buffer(simpleQuery(
+            "INSERT INTO txn_indexes "
+            "(id, nonunique_value, unique_value, part_left, part_right) "
+            "VALUES (1, 'insert-group', 'insert-unique', "
+            "'insert-left', 'insert-right')")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'T');
+    asio::write(
+        owner,
+        asio::buffer(simpleQuery(
+            "UPDATE txn_indexes SET "
+            "nonunique_value = 'updated-group', "
+            "unique_value = 'updated-unique', "
+            "part_left = 'updated-left', part_right = 'updated-right' "
+            "WHERE id = 2")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'T');
+    asio::write(
+        owner,
+        asio::buffer(simpleQuery(
+            "DELETE FROM txn_indexes WHERE id = 3")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'T');
+
+    asio::write(
+        owner,
+        asio::buffer(simpleQuery(
+            "SELECT id, nonunique_value, unique_value, "
+            "part_left, part_right FROM txn_indexes "
+            "WHERE id <= 3 ORDER BY id")));
+    const auto own_read = readUntilReady(owner);
+    EXPECT_EQ(readyStatus(own_read), 'T');
+    std::vector<std::vector<std::optional<std::string>>> own_rows;
+    for (const auto& message : own_read) {
+        if (message.type == 'D') {
+            own_rows.push_back(decodeDataRow(message));
+        }
+    }
+    ASSERT_EQ(own_rows.size(), 2U);
+    EXPECT_EQ(own_rows[0][0], "1");
+    EXPECT_EQ(own_rows[0][1], "insert-group");
+    EXPECT_EQ(own_rows[1][0], "2");
+    EXPECT_EQ(own_rows[1][1], "updated-group");
+
+    expectIndex("nonunique_value", "old-group", {"2"});
+    expectIndex("nonunique_value", "insert-group", {});
+    expectIndex("nonunique_value", "updated-group", {});
+    expectIndex("unique_value", "old-unique", {"2"});
+    expectIndex("unique_value", "insert-unique", {});
+    expectIndex("unique_value", "updated-unique", {});
+    expectCompositeIndex("old-left", "old-right", {"2"});
+    expectCompositeIndex("insert-left", "insert-right", {});
+    expectCompositeIndex("delete-left", "delete-right", {"3"});
+
+    asio::write(owner, asio::buffer(simpleQuery("COMMIT")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'I');
+
+    expectIndex("nonunique_value", "old-group", {});
+    expectIndex("nonunique_value", "insert-group", {"1"});
+    expectIndex("nonunique_value", "updated-group", {"2"});
+    expectIndex("nonunique_value", "delete-group", {});
+    expectIndex("unique_value", "old-unique", {});
+    expectIndex("unique_value", "insert-unique", {"1"});
+    expectIndex("unique_value", "updated-unique", {"2"});
+    expectIndex("unique_value", "delete-unique", {});
+    expectCompositeIndex("old-left", "old-right", {});
+    expectCompositeIndex("insert-left", "insert-right", {"1"});
+    expectCompositeIndex("updated-left", "updated-right", {"2"});
+    expectCompositeIndex("delete-left", "delete-right", {});
+
+    asio::write(
+        observer,
+        asio::buffer(simpleQuery(
+            "SELECT id, unique_value FROM txn_indexes ORDER BY id")));
+    const auto committed_visibility = readUntilReady(observer);
+    std::vector<std::string> committed_ids;
+    for (const auto& message : committed_visibility) {
+        if (message.type == 'D') {
+            committed_ids.push_back(*decodeDataRow(message).front());
+        }
+    }
+    EXPECT_EQ(
+        committed_ids,
+        (std::vector<std::string>{"1", "2"}));
+
+    asio::write(owner, asio::buffer(simpleQuery("BEGIN")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'T');
+    asio::write(
+        owner,
+        asio::buffer(simpleQuery(
+            "UPDATE txn_indexes SET "
+            "nonunique_value = 'rollback-group', "
+            "unique_value = 'rollback-unique', "
+            "part_left = 'rollback-left', part_right = 'rollback-right' "
+            "WHERE id = 1")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'T');
+    asio::write(
+        owner,
+        asio::buffer(simpleQuery(
+            "DELETE FROM txn_indexes WHERE id = 2")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'T');
+    asio::write(
+        owner,
+        asio::buffer(simpleQuery(
+            "INSERT INTO txn_indexes "
+            "(id, nonunique_value, unique_value, part_left, part_right) "
+            "VALUES (4, 'rollback-insert-group', "
+            "'rollback-insert-unique', "
+            "'rollback-insert-left', 'rollback-insert-right')")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'T');
+    asio::write(
+        owner,
+        asio::buffer(simpleQuery(
+            "SELECT id FROM txn_indexes ORDER BY id")));
+    const auto rollback_own_read = readUntilReady(owner);
+    std::vector<std::string> rollback_own_ids;
+    for (const auto& message : rollback_own_read) {
+        if (message.type == 'D') {
+            rollback_own_ids.push_back(
+                *decodeDataRow(message).front());
+        }
+    }
+    EXPECT_EQ(
+        rollback_own_ids,
+        (std::vector<std::string>{"1", "4"}));
+    asio::write(owner, asio::buffer(simpleQuery("ROLLBACK")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'I');
+
+    expectIndex("nonunique_value", "insert-group", {"1"});
+    expectIndex("nonunique_value", "updated-group", {"2"});
+    expectIndex("nonunique_value", "rollback-group", {});
+    expectIndex("nonunique_value", "rollback-insert-group", {});
+    expectIndex("unique_value", "insert-unique", {"1"});
+    expectIndex("unique_value", "updated-unique", {"2"});
+    expectIndex("unique_value", "rollback-unique", {});
+    expectIndex("unique_value", "rollback-insert-unique", {});
+    expectCompositeIndex("insert-left", "insert-right", {"1"});
+    expectCompositeIndex("updated-left", "updated-right", {"2"});
+    expectCompositeIndex("rollback-left", "rollback-right", {});
+    expectCompositeIndex(
+        "rollback-insert-left", "rollback-insert-right", {});
+
+    asio::write(owner, asio::buffer(simpleQuery("BEGIN")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'T');
+    asio::write(
+        owner,
+        asio::buffer(simpleQuery(
+            "INSERT INTO txn_indexes "
+            "(id, nonunique_value, unique_value, part_left, part_right) "
+            "VALUES (5, 'duplicate-group', 'insert-unique', "
+            "'duplicate-left', 'duplicate-right')")));
+    const auto unique_rejection = readUntilReady(owner);
+    EXPECT_EQ(readyStatus(unique_rejection), 'E');
+    EXPECT_TRUE(std::any_of(
+        unique_rejection.begin(), unique_rejection.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'E';
+        }));
+    asio::write(owner, asio::buffer(simpleQuery("ROLLBACK")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'I');
+
+    expectIndex("unique_value", "insert-unique", {"1"});
+    expectIndex("nonunique_value", "duplicate-group", {});
+    expectCompositeIndex("duplicate-left", "duplicate-right", {});
+    const auto base_rows = sql_executor_->execute(
+        "SELECT id FROM txn_indexes ORDER BY id", {});
+    ASSERT_TRUE(base_rows)
+        << (base_rows ? "" : base_rows.error().context());
+    ASSERT_EQ(base_rows->rows.size(), 2U);
+    EXPECT_EQ(base_rows->rows[0][0], "1");
+    EXPECT_EQ(base_rows->rows[1][0], "2");
+}
+
+TEST_F(PostgresWireListenerTest,
+       DelayedWriteSkewAutocommitUpdateIsRejected) {
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE TABLE txn_duty "
+        "(id BIGINT PRIMARY KEY, on_duty BOOLEAN)",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "INSERT INTO txn_duty (id, on_duty) VALUES (1, TRUE)", {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "INSERT INTO txn_duty (id, on_duty) VALUES (2, TRUE)", {}));
+    startListener();
+    auto first = connectClient();
+    asio::write(first, asio::buffer(makeStartupMessage()));
+    waitForReady(first);
+    auto delayed = connectClient();
+    asio::write(delayed, asio::buffer(makeStartupMessage()));
+    waitForReady(delayed);
+
+    asio::write(first, asio::buffer(simpleQuery("BEGIN")));
+    EXPECT_EQ(readyStatus(readUntilReady(first)), 'T');
+    asio::write(
+        first,
+        asio::buffer(simpleQuery(
+            "SELECT id FROM txn_duty WHERE on_duty = TRUE")));
+    EXPECT_EQ(readyStatus(readUntilReady(first)), 'T');
+
+    asio::write(
+        delayed,
+        asio::buffer(simpleQuery(
+            "UPDATE txn_duty SET on_duty = FALSE WHERE id = 2")));
+    const auto overlap = readUntilReady(delayed);
+    EXPECT_EQ(readyStatus(overlap), 'I');
+    const auto overlap_error = std::find_if(
+        overlap.begin(), overlap.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'E';
+        });
+    ASSERT_NE(overlap_error, overlap.end());
+    EXPECT_EQ(errorResponseField(*overlap_error, 'C'), "40001");
+    EXPECT_FALSE(std::any_of(
+        overlap.begin(), overlap.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'C';
+        }));
+
+    asio::write(
+        first,
+        asio::buffer(simpleQuery(
+            "UPDATE txn_duty SET on_duty = FALSE WHERE id = 1")));
+    EXPECT_EQ(readyStatus(readUntilReady(first)), 'T');
+    asio::write(first, asio::buffer(simpleQuery("COMMIT")));
+    EXPECT_EQ(readyStatus(readUntilReady(first)), 'I');
+
+    asio::write(
+        delayed,
+        asio::buffer(simpleQuery(
+            "UPDATE txn_duty SET on_duty = FALSE WHERE id = 2")));
+    const auto retry = readUntilReady(delayed);
+    EXPECT_EQ(readyStatus(retry), 'I');
+    expectCommandTag(retry, "UPDATE 1");
+
+    asio::write(
+        delayed,
+        asio::buffer(simpleQuery(
+            "SELECT id, on_duty FROM txn_duty ORDER BY id")));
+    const auto after_first_commit = readUntilReady(delayed);
+    EXPECT_EQ(readyStatus(after_first_commit), 'I');
+    std::vector<std::string> first_values;
+    for (const auto& message : after_first_commit) {
+        if (message.type == 'D') {
+            first_values.push_back(
+                *decodeDataRow(message).at(1));
+        }
+    }
+    EXPECT_EQ(
+        first_values,
+        (std::vector<std::string>{"false", "false"}));
+}
+
+TEST_F(PostgresWireListenerTest,
+       ActiveSerializableBlocksAutocommitDmlWithoutMutation) {
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE TABLE txn_autocommit_gate "
+        "(id BIGINT PRIMARY KEY, value TEXT)",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "INSERT INTO txn_autocommit_gate (id, value) "
+        "VALUES (1, 'locked-range')",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "INSERT INTO txn_autocommit_gate (id, value) "
+        "VALUES (2, 'unchanged')",
+        {}));
+    startListener();
+    auto owner = connectClient();
+    asio::write(owner, asio::buffer(makeStartupMessage()));
+    waitForReady(owner);
+    auto other = connectClient();
+    asio::write(other, asio::buffer(makeStartupMessage()));
+    waitForReady(other);
+
+    asio::write(owner, asio::buffer(simpleQuery("BEGIN")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'T');
+    asio::write(
+        owner,
+        asio::buffer(simpleQuery(
+            "SELECT id FROM txn_autocommit_gate WHERE id >= 1 ORDER BY id")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'T');
+
+    asio::write(
+        other,
+        asio::buffer(simpleQuery(
+            "SELECT value FROM txn_autocommit_gate WHERE id = 2")));
+    const auto read_while_active = readUntilReady(other);
+    EXPECT_EQ(readyStatus(read_while_active), 'I');
+    const auto read_row = std::find_if(
+        read_while_active.begin(), read_while_active.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'D';
+        });
+    ASSERT_NE(read_row, read_while_active.end());
+    EXPECT_EQ(decodeDataRow(*read_row).front(), "unchanged");
+
+    asio::write(
+        other,
+        asio::buffer(simpleQuery(
+            "UPDATE txn_autocommit_gate SET value = 'mutated' "
+            "WHERE id = 2")));
+    const auto blocked = readUntilReady(other);
+    EXPECT_EQ(readyStatus(blocked), 'I');
+    const auto blocked_error = std::find_if(
+        blocked.begin(), blocked.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'E';
+        });
+    ASSERT_NE(blocked_error, blocked.end());
+    EXPECT_EQ(errorResponseField(*blocked_error, 'C'), "40001");
+    EXPECT_FALSE(std::any_of(
+        blocked.begin(), blocked.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'C';
+        }));
+
+    const auto unchanged = sql_executor_->execute(
+        "SELECT value FROM txn_autocommit_gate WHERE id = 2", {});
+    ASSERT_TRUE(unchanged)
+        << (unchanged ? "" : unchanged.error().context());
+    ASSERT_EQ(unchanged->rows.size(), 1U);
+    EXPECT_EQ(unchanged->rows.front()[0], "unchanged");
+
+    asio::write(owner, asio::buffer(simpleQuery("ROLLBACK")));
+    EXPECT_EQ(readyStatus(readUntilReady(owner)), 'I');
+
+    asio::write(
+        other,
+        asio::buffer(simpleQuery(
+            "UPDATE txn_autocommit_gate SET value = 'mutated' "
+            "WHERE id = 2")));
+    const auto retry = readUntilReady(other);
+    EXPECT_EQ(readyStatus(retry), 'I');
+    expectCommandTag(retry, "UPDATE 1");
+
+    const auto after_retry = sql_executor_->execute(
+        "SELECT value FROM txn_autocommit_gate WHERE id = 2", {});
+    ASSERT_TRUE(after_retry)
+        << (after_retry ? "" : after_retry.error().context());
+    ASSERT_EQ(after_retry->rows.size(), 1U);
+    EXPECT_EQ(after_retry->rows.front()[0], "mutated");
 }
 
 TEST_F(PostgresWireListenerTest, MalformedAndOversizedFramesAreRejected) {
@@ -1529,6 +2380,50 @@ TEST_F(PostgresWireListenerTest, StopClosesSessionsAndClearsOwnership) {
     std::array<char, 1> second_buffer{};
     second.read_some(asio::buffer(second_buffer), second_error);
     EXPECT_TRUE(second_error);
+}
+
+TEST_F(PostgresWireListenerTest,
+       TwoWorkerBeginStopRaceRollsBackAndReleasesAdmission) {
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE TABLE txn_two_worker_race "
+        "(id BIGINT PRIMARY KEY, value TEXT)",
+        {}));
+    startListener(2);
+    auto socket = connectClient();
+    asio::write(socket, asio::buffer(makeStartupMessage()));
+    waitForReady(socket);
+
+    asio::write(socket, asio::buffer(simpleQuery("BEGIN")));
+    EXPECT_EQ(readyStatus(readUntilReady(socket)), 'T');
+    const auto insert = simpleQuery(
+        "INSERT INTO txn_two_worker_race (id, value) "
+        "VALUES (1, 'must-rollback')");
+    std::atomic<bool> writer_started{false};
+    std::thread writer([&] {
+        boost::system::error_code ignored;
+        writer_started.store(true, std::memory_order_release);
+        asio::write(socket, asio::buffer(insert), ignored);
+    });
+    while (!writer_started.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+    listener_->stop();
+    writer.join();
+
+    EXPECT_FALSE(listener_->isRunning());
+    EXPECT_EQ(listener_->activeSessionCount(), 0);
+    const auto persisted = sql_executor_->execute(
+        "SELECT id, value FROM txn_two_worker_race", {});
+    ASSERT_TRUE(persisted)
+        << (persisted ? "" : persisted.error().context());
+    EXPECT_TRUE(persisted->rows.empty());
+
+    const auto after_stop = sql_executor_->beginTransaction(
+        themis::IsolationLevel::SERIALIZABLE);
+    ASSERT_TRUE(after_stop)
+        << (after_stop ? "" : after_stop.error().context());
+    ASSERT_TRUE(sql_executor_->rollbackTransaction(*after_stop))
+        << "the conservative SERIALIZABLE admission lease was retained";
 }
 
 }  // namespace

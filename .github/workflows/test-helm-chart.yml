@@ -232,6 +232,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   gate-feedback:
+    continue-on-error: true
     name: "Gate: Config and Helm Failure Feedback"
     needs:
       - config-version-integrity

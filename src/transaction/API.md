@@ -91,6 +91,19 @@ Related issues: #7093, #7167
   namespace and serializes with finalization, but does not authorize the
   caller, impose a byte limit, or establish a skill data provider. The existing
   `readEntityJson()` contract is unchanged.
+- `Transaction::scanPrefix()` enumerates the transaction-visible prefix view.
+  Snapshot levels use the transaction's RocksDB snapshot and manager-staged
+  entity writes are merged after removing superseded committed values.
+  SERIALIZABLE scans acquire the full prefix range through
+  `trackPredicateRead()` before iteration and fail closed if predicate-lock
+  capacity cannot be admitted. The callback must not retain returned
+  `string_view` values. This is a storage/query provider primitive, not an
+  authorization or result-limit policy; callers enforce those boundaries.
+  Predicate ranges are conflict checks, not complete serializable snapshot
+  isolation: the current manager can admit a delayed write after an earlier
+  predicate transaction commits. Consumers requiring a bounded fail-closed
+  outcome must add admission policy; the PostgreSQL compatibility executor does
+  so by admitting only one explicit SERIALIZABLE transaction.
 - `CrashRecoveryManager::logBegin()` and `logOperation()` return checked bool
   status; `logCommit()` and `logAbort()` retain bool compatibility APIs and
   have result-returning counterparts with retryable-versus-uncertain

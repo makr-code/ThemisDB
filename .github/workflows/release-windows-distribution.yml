@@ -120,6 +120,7 @@ concurrency:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [mark-release-pending, detect-release, download-assets, prepare-windows-distro-bundle, publish-windows-distro-bundle, finalize-release-status]
@@ -137,6 +138,7 @@ jobs:
           job-results: ${{ toJSON(needs) }}
 
   mark-release-pending:
+    continue-on-error: true
     name: "Release: Mark Windows Distro Status"
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -612,6 +614,7 @@ jobs:
           echo "Published bundle: ${PUBLISH_URL%/}/${TAR_NAME}"
 
   finalize-release-status:
+    continue-on-error: true
     name: "Release: Finalize Windows Distro Status"
     needs: [mark-release-pending, detect-release, prepare-windows-distro-bundle, publish-windows-distro-bundle]
     if: always() && (github.event_name == 'release' || ((github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.dry_run != true))

@@ -346,6 +346,24 @@ public:
             std::string_view table, std::string_view pk,
             std::size_t max_entity_bytes);
 
+        /**
+         * @brief Scan the transaction-visible key/value view below one prefix.
+         * @param prefix Non-empty storage prefix. The caller must use a
+         *        namespace already admitted by the transaction's ownership.
+         * @param callback Receives each transaction-visible key/value pair;
+         *        return false to stop normally.
+         * @return Success, or an inactive transaction/storage iterator error.
+         * @throws Exceptions from @p callback and allocation failures propagate.
+         * @note For SERIALIZABLE transactions this operation acquires a
+         *       predicate range for the complete prefix and fails closed when
+         *       predicate tracking capacity is exhausted.
+         */
+        [[nodiscard]] Result<void> scanPrefix(
+            std::string_view prefix,
+            std::function<bool(
+                std::string_view key,
+                std::string_view value)> callback);
+
         // Graph
         /**
          * @brief Rejects a graph edge add before staging.

@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-12-20"
+Last Updated: "2026-12-20"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # WinGet Packaging
 
 Dieser Ordner enthält die WinGet-Manifeste für veröffentlichte Community-Releases von ThemisDB.
@@ -74,4 +88,10 @@ Die Ausgabe landet unter `packaging/winget/manifests/t/ThemisDB/ThemisDB/<versio
 - Bei ZIP-Artefakten wird eine Runtime-Abhaengigkeit fuer die VC++-Laufzeit mit eingetragen, damit `themis_server.exe` auf einer frischen Windows-VM startet.
 - Bei MSI-Artefakten wird ein natives MSI-Installer-Manifest ohne Nested-Portable-Eintrag erzeugt.
 - `LicenseUrl` und `ReleaseNotesUrl` werden auf den jeweiligen GitHub-Release-Tag gesetzt statt auf einen Branch-Namen.
+- `ReleaseNotes` stammen aus dem GitHub-Release-Body. Fehlt dieser, wird
+  ausschließlich der exakt passende Versionsabschnitt aus `CHANGELOG.md`
+  verwendet; fehlen beide Quellen, wird die Veröffentlichung blockiert.
+- Das referenzierte Windows-ZIP enthält die kanonische Release-Dokumentation
+  (`README.md`, `CHANGELOG.md`, `QUICKSTART.md`, `SETUP.md`,
+  `RELEASE_STRATEGY.md`, `VERSIONING.md`, `VERSION` und `LICENSE`).
 - Hash-Platzhalter dürfen nicht committed oder eingereicht werden; die Manifeste müssen immer aus einem konkreten Artefakt erzeugt werden.

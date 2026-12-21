@@ -125,6 +125,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Setup C++ runtime dependencies
         uses: ./.github/actions/setup-cpp-build
         with:
@@ -169,6 +171,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Setup C++ runtime dependencies
         uses: ./.github/actions/setup-cpp-build
         with:
@@ -272,6 +276,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   gate-feedback:
+    continue-on-error: true
     name: "Gate: Feedback (label + comment on failure)"
     needs:
       - build-distributed-knowledge

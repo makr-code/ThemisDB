@@ -2,7 +2,7 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-12-19
+> Last Updated: 2026-12-20
 > Update Note: Mainline CTest evidence now includes Linux and Windows full-suite artifacts; both are checked against the current `develop` commit daily.
 > Update Note: PR CI runs one release-critical build, one final-runtime gate, and path-filtered ASan+UBSan for core-module changes; full sanitizer and Wave B transaction campaigns retain nightly/manual scope.
 > Update Note: The patched llama.cpp submodule build is registered with its native training verification.
@@ -17,6 +17,12 @@
 > Source level: 1; SOT domain: build-test
 > Canonical references: `.github/workflows/`
 > Related milestone: DOC-WEEKLY-2026-W49
+
+Job-level outcome policy: `.github/workflow-job-outcomes.json` classifies every
+current job as `error-issue`, `error-summary`, `warning-summary`, or
+`info-summary`. The exact job set and source signatures are drift-gated by
+`tools/ci/workflow_job_outcomes.py`; see
+`.github/docs/WORKFLOW_JOB_OUTCOMES.md`.
 
 ## Zielbild
 
