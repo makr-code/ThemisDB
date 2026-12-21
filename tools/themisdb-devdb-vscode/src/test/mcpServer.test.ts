@@ -565,7 +565,7 @@ test("stdio MCP exposes only bounded read tools and never sends inherited bearer
       "/entities/prs:42", "/entities/issues:10", "/health", "/health",
       "/version", "/version",
       "/api/capabilities",
-      "/api/capabilities", 
+      "/api/capabilities",
       "/api/capabilities",
       "/api/capabilities", "/graph/traverse",
       "/api/capabilities",
