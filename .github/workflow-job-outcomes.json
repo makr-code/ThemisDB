@@ -1330,7 +1330,7 @@
       },
       "preflight-release-policy": {
         "class": "error-summary",
-        "signature": "979ac704935871cf"
+        "signature": "7da2347c361588a6"
       },
       "publish-community": {
         "class": "error-summary",
@@ -1627,6 +1627,12 @@
         "signature": "7ed255491bc9f75a"
       }
     },
+    "reusable-mainline-job-status.yml": {
+      "project": {
+        "class": "error-summary",
+        "signature": "617835ffc04522cf"
+      }
+    },
     "reusable-mainline-validation-gates.yml": {
       "benchmarks": {
         "class": "error-issue",
@@ -1831,6 +1837,36 @@
       "run-summary": {
         "class": "info-summary",
         "signature": "1ecbf77de6e66f1b"
+      }
+    },
+    "status-mainline-benchmarks.yml": {
+      "status": {
+        "class": "error-summary",
+        "signature": "a7b16844a6c7b551"
+      }
+    },
+    "status-mainline-ctest.yml": {
+      "status": {
+        "class": "error-summary",
+        "signature": "9e7330e22c0ef116"
+      }
+    },
+    "status-mainline-linux-amd64.yml": {
+      "status": {
+        "class": "error-summary",
+        "signature": "a168d03312fa8342"
+      }
+    },
+    "status-mainline-linux-arm64.yml": {
+      "status": {
+        "class": "error-summary",
+        "signature": "01769226a7bf59ea"
+      }
+    },
+    "status-mainline-windows-amd64.yml": {
+      "status": {
+        "class": "error-summary",
+        "signature": "965dc5c5e24ae100"
       }
     },
     "test-helm-chart.yml": {

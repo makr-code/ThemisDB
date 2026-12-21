@@ -169,6 +169,7 @@ jobs:
       issues: write
     outputs:
       tag: ${{ steps.identity.outputs.tag }}
+      version: ${{ steps.identity.outputs.version }}
       source_sha: ${{ steps.identity.outputs.source_sha }}
       edition: ${{ steps.identity.outputs.edition }}
     steps:
@@ -223,7 +224,9 @@ jobs:
             fi
             sha="$(git rev-parse HEAD)"
           fi
-          printf 'tag=%s\nsource_sha=%s\nedition=%s\n' "$tag" "$sha" "$edition" >> "$GITHUB_OUTPUT"
+          version="$(tr -d '[:space:]' < release-policy/VERSION)"
+          printf 'tag=%s\nversion=%s\nsource_sha=%s\nedition=%s\n' \
+            "$tag" "$version" "$sha" "$edition" >> "$GITHUB_OUTPUT"
       - name: Bootstrap build tracker issue (schedule gate)
         id: bootstrap_build_tracker
         if: github.event_name == 'schedule'

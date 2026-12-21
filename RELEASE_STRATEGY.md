@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-03-15"
-Last Updated: "2026-12-20"
+Last Updated: "2026-12-21"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -105,7 +105,7 @@ For the current release-candidate hardening path, execution is tracked in four m
 
 Batch boundaries are not advisory: each batch requires updated evidence references in `ROADMAP.md`, `NEXT_PHASE_IMPLEMENTATION_PLAN.md`, and `ai_working/NEXT_PHASE_STATUS.md` before the next batch starts.
 
-Current release status comes only from `ROADMAP.md`. Batch completion and evidence statements below this point are historical records, not current GA or production-readiness evidence. The current root release pair is `VERSION=2.4.0`, `RELEASE_TYPE=alpha`; current full-suite evidence is unavailable (EVD-01), release closure manifests remain open, and D-11 human sign-off is pending.
+Current release status comes only from `ROADMAP.md`. Batch completion and evidence statements below this point are historical records, not current GA or production-readiness evidence. The current root release pair is `VERSION=2.4.5`, `RELEASE_TYPE=alpha`; current full-suite evidence is unavailable (EVD-01), release closure manifests remain open, and D-11 human sign-off is pending.
 
 ## 3. Tags
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-28"
-Last Updated: "2026-12-20"
+Last Updated: "2026-12-21"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -30,6 +30,14 @@ Detailed implementation backlogs live close to code and are aggregated in module
   Its single-node-first sequence is a work plan, not a GA forecast; detailed
   contracts, unresolved source drift and acceptance remain with the linked
   module roadmaps.
+
+### Release and CI follow-up
+
+- Retain a successful remote `Build: Mainline` run and each resulting status
+  projection before treating README badges as current execution evidence.
+- Preserve separate evidence for cache effectiveness, protected publication
+  Environment policy, centralized publishing metadata validation, and external
+  registry publication. Wiring alone does not close release or performance gates.
 
 ## Bounded PostgreSQL/JDBC interoperability
 

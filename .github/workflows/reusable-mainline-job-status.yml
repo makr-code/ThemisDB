@@ -1,0 +1,53 @@
+name: "Reusable: Mainline Job Status"
+
+on:
+  workflow_call:
+    inputs:
+      job_regex:
+        description: "JSON array of exact Mainline job-name regexes."
+        required: true
+        type: string
+      summary:
+        description: "Human-readable badge status summary."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: mainline-job-status-${{ github.event.workflow_run.id }}-${{ inputs.summary }}
+  cancel-in-progress: false
+
+jobs:
+  project:
+    name: "Gate: ${{ inputs.summary }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Project exact Mainline jobs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          JOB_REGEX: ${{ inputs.job_regex }}
+          SUMMARY: ${{ inputs.summary }}
+        run: |
+          set -euo pipefail
+          mapfile -t patterns < <(jq -er '.[]' <<< "${JOB_REGEX}")
+          args=(
+            --repository "${GITHUB_REPOSITORY}"
+            --run-id "${SOURCE_RUN_ID}"
+            --summary "${SUMMARY}"
+          )
+          for pattern in "${patterns[@]}"; do
+            args+=(--job-regex "${pattern}")
+          done
+          python3 scripts/release/project_mainline_job_status.py "${args[@]}"

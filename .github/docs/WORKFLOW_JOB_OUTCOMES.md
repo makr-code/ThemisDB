@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-20"
-Last Updated: "2026-12-20"
+Last Updated: "2026-12-21"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,10 +14,11 @@ Exact model backend not verifiable from final document text alone.
 
 # Workflow Job Outcome Classification
 
-Every job in `.github/workflows/*.yml` has one reviewed outcome class in
-`.github/workflow-job-outcomes.json`. The current inventory covers 106 workflows
-and 420 jobs. `tools/ci/workflow_job_outcomes.py` checks the complete job set and
-a source signature for every entry.
+The committed baseline in `.github/workflow-job-outcomes.json` covers 112
+workflows and 426 jobs, with one reviewed outcome class and source signature per
+entry. The live inventory and manifest are aligned; future status projectors or
+job signature changes fail the policy until the manifest is regenerated and
+reviewed.
 
 ## Classes
 
@@ -52,11 +53,13 @@ for a build, test, security, or package step.
 Generated from `.github/workflow-job-outcomes.json`:
 
 - `error-issue`: 93
-- `error-summary`: 230
+- `error-summary`: 236
 - `warning-summary`: 0
 - `info-summary`: 97
 
-The manifest, not this count, is the source of truth for individual jobs.
+The manifest, not the live aggregate or this distribution, is the source of
+truth for individual classified jobs. The current distribution contains 426
+entries.
 
 ## Required review when a workflow changes
 

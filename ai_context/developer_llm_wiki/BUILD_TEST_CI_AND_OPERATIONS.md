@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-20"
+Last Updated: "2026-12-21"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,15 +14,16 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-20
+Datum: 2026-12-21
 Status: Active
 
-## CI/CD topology audit (2026-12-19)
+## CI/CD topology audit (2026-12-21)
 
-- The local inventory contains 104 workflow YAML files, 411 jobs, and 42,909
-  lines. It declares 26 `workflow_call` entry points, 31 `pull_request`
+- The local inventory contains 112 workflow YAML files, 426 jobs, and 44,055
+  lines. It declares 28 `workflow_call` entry points, 31 `pull_request`
   triggers, 16 `push` triggers, 40 schedules, 77 dispatch triggers and seven
-  `workflow_run` consumers; these are additive trigger counts.
+  `workflow_run` consumers plus the five pending status projectors, for 12
+  total; these are additive trigger counts.
 - No workflow uses both `push` and `pull_request`; seven duplicate validation
   triggers and one inert Housekeeping PR trigger were removed. After the
   cutover audit, eleven confirmed stale workflows are disabled, five superseded
@@ -49,10 +50,11 @@ Status: Active
   `release-publication-approval.yml`; destination-specific labels, command
   families, environments and dispatch inputs remain separate jobs over the
   canonical reusable approval policy.
-- Docker, WinGet, Linux and Windows publication Environments are configured
-  with required reviewers and a custom branch policy allowing only `develop`.
-  The shared approval reusable queries the selected Environment and fails
-  closed unless `required_reviewers` still contains at least one reviewer.
+- Docker, WinGet, Linux and Windows publication workflows target named
+  Environments. The shared approval reusable queries the selected Environment
+  and is designed to fail closed unless `required_reviewers` contains at least
+  one reviewer. Actual reviewer, deployment-branch and wait-timer settings
+  remain GitHub-side evidence and are not proven by repository YAML.
 - Mainline uses `release-build-matrix.yml` as the sole runtime/package
   producer. The previous post-matrix fast compile and duplicate Linux build
   were removed; CTest/benchmark lanes remain as distinct evidence profiles.
@@ -87,19 +89,19 @@ Status: Active
 - The deprecated CodeQL no-op workflow `codeql.yml` was removed.
   `security-codeql.yml` is the sole local CodeQL producer and remains
   unchanged as the active policy.
-- The workflow inventory is generated for all 104 workflows, including
+- The workflow inventory is generated for all 112 workflows, including
   job timeout budgets, by `tools/ci/analyze_workflows.py`. The unreferenced
   `setup-python-script`, `capture-build-errors`, and
   `manage-governance-issue` actions were retired; tracker mutation remains on
   `status-flags-and-issues`.
-- All 104 workflows now declare concurrency. Mainline validation uses
+- All 112 workflows declare concurrency. Mainline validation uses
   `mainline-validation-${{ github.ref }}` with `cancel-in-progress: false`.
 - The RAG security and embedding-version test lanes now use the canonical
   `reusable-cmake-build.yml` while preserving target-help and CTest
   registration guards. `.github/workflows/cmake-reuse-audit.csv` is generated
-  across all 104 workflows by
-  `tools/ci/generate_cmake_reuse_audit.py` (13 reusable consumers, 19 direct
-  CMake/CTest workflows, 72 non-CMake/exceptions).
+  across the live 112 workflows by
+  `tools/ci/generate_cmake_reuse_audit.py`; the checked-in CSV covers all 112
+  workflows, including the five status projectors and their reusable reader.
 - Scheduled-workflow collisions were removed without changing job logic.
   The 40 scheduled workflows use unique exact cron slots; the Wiki PR gate now
   relies on its upstream `workflow_run` and manual dispatch, while heavy
@@ -726,7 +728,8 @@ wiring is not a substitute for a green workflow run on the target commit.
 - Release publishing metadata is centralized in `packaging/PUBLISHING_METADATA.json`: GitHub release title/overview, Docker Hub short/full description, immutable-tag policy, categories/logo, and WinGet publisher/identifier/tag defaults share one product SOT. Portal-only avatar/source/collaborator/visibility/automated-build settings are explicitly human-check items rather than falsely claimed as automated.
 - WinGet uses the version on its issue, not the latest release. For a suffix or a GitHub Release marked prerelease, set `**WinGet prerelease opt-in:** true` on that issue; missing or false opts out, while invalid or duplicate fields fail. The downstream workflow attempts a draft PR to `microsoft/winget-pkgs`; package availability requires upstream review, merge and verification. Manual/reusable calls retain their explicit `allow_prerelease` opt-in and dry-run defaults.
 - WinGet release notes come from the GitHub Release body when present, otherwise from the exact version section in `CHANGELOG.md`; an absent match fails resolution. Windows ZIP packaging also fails closed if required root documentation files are missing. Sources: `scripts/release/resolve_release_metadata.py`, `cmake/packaging/CreateZipPackage.cmake`, `tests/test_release_metadata_resolver.py`.
-- Every workflow job has one outcome class in `.github/workflow-job-outcomes.json`: hard error with issue-eligible evidence, hard error with summary-only feedback, warning, or informational summary. The current manifest covers 420 jobs and records a source signature for each; `tools/ci/workflow_job_outcomes.py` and `gate-pr-core.yml` reject missing, stale, renamed or changed classifications. Sources: `.github/docs/WORKFLOW_JOB_OUTCOMES.md`, `tools/ci/workflow_job_outcomes.py`, `tools/tests/test_workflow_job_outcomes.py`.
+- The checked-in `.github/workflow-job-outcomes.json` assigns every one of its 426 job entries to a hard-error, summary-only, warning, or informational class and records a source signature. `tools/ci/workflow_job_outcomes.py` and `gate-pr-core.yml` reject future projector/lane/job drift until the manifest is regenerated and reviewed. Sources: `.github/docs/WORKFLOW_JOB_OUTCOMES.md`, `tools/ci/workflow_job_outcomes.py`, `tools/tests/test_workflow_job_outcomes.py`.
+- Five read-only `workflow_run` status projectors give README badges distinct Linux AMD64, Linux ARM64, Windows AMD64, CTest and benchmark states. They inspect exact Mainline jobs and do not repeat builds; `status-mainline-*.yml` fails if the required job is missing, skipped, cancelled or failed.
 - Docker, WinGet, Linux and Windows consumers use `reusable-release-publication-gate.yml` as the single final environment stop after build, scan and payload validation. The following publication job cannot run without the gate's `approved=true`; Docker Hub overwrite additionally requires an explicit reason. Sources: `.github/workflows/reusable-release-publication-gate.yml`, release consumer workflows, and `RELEASE_STRATEGY.md`.
 - For manual/reusable WinGet calls with a blank version, `scripts/release/resolve_release_metadata.py` selects the newest eligible release by publication time with exactly one non-empty Windows x64/amd64 ZIP. WinGet sets `--validate-runtime-asset windows-zip` to download and validate candidate payloads before selection: stable ZIPs require compiled `data/docs.db` and TinyLlama; Preview ZIPs may omit the database but still require TinyLlama. Automatic selection skips missing, empty, ambiguous or payload-incompatible assets with warnings; if none qualify it fails with guidance to publish a compatible release. Download failures stop resolution rather than silently selecting an older release. Explicit versions never substitute another release on validation failure; opted-out prereleases skip payload downloads and submission. Job `150622649992` selected historical stable `v1.3.0` by filename alone and failed later because its ZIP lacked compiled `data/docs.db`; this fix does not repair published assets or prove a successful post-fix Actions run. Stable/prerelease opt-in, nightly filters and final payload validation remain in force. Sources: `.github/workflows/release-winget.yml`, `scripts/release/validate_runtime_payload.py`, `tests/test_release_metadata_resolver.py`, `tests/test_deployment_workflow_regressions.py`.
 - Issue reconciliation is idempotent, but repeated new approval comments can dispatch multiple runs. Failures are visible in workflow results and escalation issues; if GitHub publication succeeded before tracking reconciliation failed, the release remains public. Summaries report scoped job outcomes (`PASS`, `PASS WITH SKIPS`, `CANCELLED`, or `FAIL`), not the status of an asynchronously dispatched run.
