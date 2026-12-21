@@ -460,12 +460,13 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/release/publish_dockerhub_description.py \
-            --repository themisdb/themisdb \
-            --readme docker/HUB_README.md \
+            --metadata docker/HUB_METADATA.json \
+            --repo-root . \
             --release-version "${RELEASE_VERSION}" \
             --release-url "${RELEASE_URL}" \
             --dry-run \
-            --output "${RUNNER_TEMP}/docker-hub-readme.md"
+            --output "${RUNNER_TEMP}/docker-hub-readme.md" \
+            --report "${RUNNER_TEMP}/docker-hub-metadata-plan.json"
 
       - name: Validate selected Docker release source
         id: docker-source-preflight
@@ -968,7 +969,7 @@ jobs:
           subject-digest: ${{ steps.manifest.outputs.digest }}
           push-to-registry: true
 
-      - name: Publish Docker Hub description and release README
+      - name: Publish Docker Hub metadata and release README
         if: |
           steps.manifest.outputs.digest != '' &&
           contains(needs.prepare-release-context.outputs.tag_list, 'themisdb/themisdb:')
@@ -981,11 +982,24 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/release/publish_dockerhub_description.py \
-            --repository themisdb/themisdb \
-            --readme docker/HUB_README.md \
+            --metadata docker/HUB_METADATA.json \
+            --repo-root . \
             --release-version "${RELEASE_VERSION}" \
             --release-url "${RELEASE_URL}" \
-            --output "${RUNNER_TEMP}/docker-hub-readme.md"
+            --output "${RUNNER_TEMP}/docker-hub-readme.md" \
+            --report "${RUNNER_TEMP}/docker-hub-metadata-report.json"
+
+      - name: Upload Docker Hub metadata evidence
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: docker-hub-metadata-${{ needs.prepare-release-context.outputs.version }}
+          path: |
+            ${{ runner.temp }}/docker-hub-readme.md
+            ${{ runner.temp }}/docker-hub-metadata-plan.json
+            ${{ runner.temp }}/docker-hub-metadata-report.json
+          if-no-files-found: warn
+          retention-days: 90
 
       - name: Print manifest result
         if: always()

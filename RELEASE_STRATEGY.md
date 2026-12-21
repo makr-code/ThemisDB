@@ -938,6 +938,14 @@ run. Docker Hub overwrite is permitted only for an explicit
 issue-comment approval authorizes dispatch, while this downstream job authorizes
 the actual registry mutation.
 
+Docker Hub portal metadata is governed by `docker/HUB_METADATA.json`. The
+release workflow writes short/long descriptions and the immutable-tag policy,
+verifies configured categories, and emits a 90-day metadata evidence artifact.
+Logo/avatar, source-link, collaborator, visibility and automated-build settings
+are portal-only fields without a documented update endpoint; the workflow
+reports their exact required values and the `.logo` source asset as a manual
+human check instead of claiming successful automation.
+
 ### Approval Workflow Permission Model
 
 All approval gates enforce the same permission model:

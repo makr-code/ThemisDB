@@ -1651,12 +1651,19 @@ class DeploymentWorkflowTests(unittest.TestCase):
         )
         publish = next(
             item["run"] for item in release_workflow["merge-image-manifest"]["steps"]
-            if item.get("name") == "Publish Docker Hub description and release README"
+            if item.get("name") == "Publish Docker Hub metadata and release README"
         )
         self.assertIn("--dry-run", prepare)
         self.assertIn("publish_dockerhub_description.py", publish)
-        self.assertIn('themisdb/themisdb', publish)
+        self.assertIn("--metadata docker/HUB_METADATA.json", publish)
+        self.assertIn("--report", publish)
         self.assertNotIn("--token", publish)
+        upload = next(
+            item for item in release_workflow["merge-image-manifest"]["steps"]
+            if item.get("name") == "Upload Docker Hub metadata evidence"
+        )
+        self.assertIn("docker-hub-metadata-report.json", upload["with"]["path"])
+        self.assertEqual(upload["with"]["retention-days"], 90)
 
     def test_release_consumers_share_one_final_publication_gate(self):
         cases = {

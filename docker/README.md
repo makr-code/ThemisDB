@@ -180,8 +180,12 @@ Ports `18765`, `8765`, `8529` and `5432` are not served by the container; older 
 
 The release workflow validates these documentation files inside every platform
 image. It also renders [HUB_README.md](HUB_README.md) with the exact release tag
-and updates the Docker Hub short and long descriptions only after the signed
-multi-architecture manifest has been published successfully.
+from the canonical [HUB_METADATA.json](HUB_METADATA.json) configuration. After
+the signed multi-architecture manifest is published, it updates the Docker Hub
+short description, repository Overview, and immutable-tag policy, then verifies
+the configured categories and records portal-only manual fields (logo, source
+link, collaborators, visibility, automated builds) in the job summary and
+90-day evidence artifact.
 
 Settings precedence: **CLI flag > environment variable > config file > built-in default**.
 

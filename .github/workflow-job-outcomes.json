@@ -1234,11 +1234,11 @@
       },
       "merge-image-manifest": {
         "class": "error-summary",
-        "signature": "e06ea91d8374e3f6"
+        "signature": "56440c0f26931f5c"
       },
       "prepare-release-context": {
         "class": "error-summary",
-        "signature": "ddca591e79e9d472"
+        "signature": "dd2601aabdcf9799"
       },
       "publication-gate": {
         "class": "error-summary",
