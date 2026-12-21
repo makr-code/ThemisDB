@@ -3136,12 +3136,12 @@
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "448f8fb55294744e"
+      "sha256_prefix": "1443fe937661a459"
     },
     {
       "category": "governance",
       "path": "FUTURE_ENHANCEMENTS.md",
-      "sha256_prefix": "04604948731bec24"
+      "sha256_prefix": "b46fa3188519f2f6"
     },
     {
       "category": "governance",
@@ -9644,7 +9644,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-21T06:46:36.569941+00:00",
+  "generated_at": "2026-12-21T06:59:23.608961+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -11545,8 +11545,8 @@
   "schema_version": "2.0.0",
   "source_hashes": {
     "ARCHITECTURE.md": "d1b2d161cb165e1e",
-    "FUTURE_ENHANCEMENTS.md": "04604948731bec24",
-    "ROADMAP.md": "448f8fb55294744e",
+    "FUTURE_ENHANCEMENTS.md": "b46fa3188519f2f6",
+    "ROADMAP.md": "1443fe937661a459",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
     "ai_context/api_contracts/": "61bb6c256f654a6c",

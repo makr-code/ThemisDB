@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-05-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-20"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -88,6 +88,10 @@ Exact model backend not verifiable from final document text alone.
 - Expand HTTP/3 production tests for migration, packet loss, handshake variability, and fallback behavior.
 - Improve gRPC-web proxy resilience under upstream timeout and partial-failure conditions.
 - Add mixed protocol soak scenarios to validate fairness and backpressure behavior.
+- PostgreSQL/JDBC: retain the bounded binary OID allowlist and one-time
+  RowDescription/portal maxRows contracts. Promote JDBC interoperability only
+  after a pinned upstream driver run; do not treat the tiny BenchBase YCSB
+  smoke as full PostgreSQL, SERIALIZABLE or performance compliance.
 
 ### Gateway and Routing Hardening
 **Priority:** Medium

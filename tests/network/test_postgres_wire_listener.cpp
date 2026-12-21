@@ -24,6 +24,7 @@
 
 #include <array>
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -31,6 +32,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -48,6 +50,57 @@ void appendU32(std::vector<std::uint8_t>& bytes, std::uint32_t value) {
     bytes.push_back(static_cast<std::uint8_t>(value >> 16));
     bytes.push_back(static_cast<std::uint8_t>(value >> 8));
     bytes.push_back(static_cast<std::uint8_t>(value));
+}
+
+void appendU64(std::vector<std::uint8_t>& bytes, std::uint64_t value) {
+    appendU32(
+        bytes,
+        static_cast<std::uint32_t>(value >> 32));
+    appendU32(
+        bytes,
+        static_cast<std::uint32_t>(value));
+}
+
+template <typename T>
+std::vector<std::uint8_t> binaryValue(T value) {
+    if constexpr (std::is_same_v<T, float>) {
+        std::vector<std::uint8_t> bytes;
+        appendU32(bytes, std::bit_cast<std::uint32_t>(value));
+        return bytes;
+    } else if constexpr (std::is_same_v<T, double>) {
+        std::vector<std::uint8_t> bytes;
+        appendU64(bytes, std::bit_cast<std::uint64_t>(value));
+        return bytes;
+    } else {
+        static_assert(sizeof(T) <= 8);
+        const auto width = sizeof(T);
+        std::uint64_t encoded = 0;
+        std::memcpy(&encoded, &value, sizeof(value));
+        std::vector<std::uint8_t> bytes;
+        for (std::size_t index = width; index > 0; --index) {
+            bytes.push_back(
+                static_cast<std::uint8_t>(
+                    (encoded >> ((index - 1) * 8)) & 0xFFU));
+        }
+        return bytes;
+    }
+}
+
+std::vector<std::uint8_t> binaryNumeric(
+    std::int16_t digit_count,
+    std::int16_t weight,
+    std::uint16_t sign,
+    std::uint16_t scale,
+    std::vector<std::uint16_t> digits) {
+    std::vector<std::uint8_t> bytes;
+    appendU16(bytes, static_cast<std::uint16_t>(digit_count));
+    appendU16(bytes, static_cast<std::uint16_t>(weight));
+    appendU16(bytes, sign);
+    appendU16(bytes, scale);
+    for (const auto digit : digits) {
+        appendU16(bytes, digit);
+    }
+    return bytes;
 }
 
 std::vector<std::uint8_t> makeStartupMessage() {
@@ -254,6 +307,77 @@ std::vector<std::optional<std::string>> decodeDataRow(
         offset += encoded;
     }
     return values;
+}
+
+std::vector<std::optional<std::vector<std::uint8_t>>> decodeRawDataRow(
+    const BackendMessage& message) {
+    if (message.type != 'D' || message.payload.size() < 2) {
+        return {};
+    }
+    std::size_t offset = 2;
+    const auto count =
+        (static_cast<std::uint16_t>(message.payload[0]) << 8) |
+        static_cast<std::uint16_t>(message.payload[1]);
+    std::vector<std::optional<std::vector<std::uint8_t>>> values;
+    values.reserve(count);
+    for (std::uint16_t index = 0; index < count; ++index) {
+        EXPECT_LE(offset + 4, message.payload.size());
+        const auto encoded =
+            (static_cast<std::uint32_t>(message.payload[offset]) << 24) |
+            (static_cast<std::uint32_t>(message.payload[offset + 1]) << 16) |
+            (static_cast<std::uint32_t>(message.payload[offset + 2]) << 8) |
+            static_cast<std::uint32_t>(message.payload[offset + 3]);
+        offset += 4;
+        if (encoded == 0xFFFFFFFFU) {
+            values.emplace_back(std::nullopt);
+            continue;
+        }
+        EXPECT_LE(offset + encoded, message.payload.size());
+        values.emplace_back(
+            std::vector<std::uint8_t>(
+                message.payload.begin() +
+                    static_cast<std::ptrdiff_t>(offset),
+                message.payload.begin() +
+                    static_cast<std::ptrdiff_t>(
+                        offset + encoded)));
+        offset += encoded;
+    }
+    return values;
+}
+
+std::vector<std::int16_t> rowDescriptionFormats(
+    const BackendMessage& message) {
+    if (message.type != 'T' || message.payload.size() < 2) {
+        return {};
+    }
+    const auto count =
+        (static_cast<std::uint16_t>(message.payload[0]) << 8) |
+        static_cast<std::uint16_t>(message.payload[1]);
+    std::size_t offset = 2;
+    std::vector<std::int16_t> formats;
+    formats.reserve(count);
+    for (std::uint16_t index = 0; index < count; ++index) {
+        const auto terminator =
+            std::find(
+                message.payload.begin() +
+                    static_cast<std::ptrdiff_t>(offset),
+                message.payload.end(),
+                std::uint8_t{0});
+        EXPECT_NE(terminator, message.payload.end());
+        offset =
+            static_cast<std::size_t>(
+                terminator - message.payload.begin()) +
+            1;
+        EXPECT_LE(offset + 18, message.payload.size());
+        formats.push_back(
+            static_cast<std::int16_t>(
+                (static_cast<std::uint16_t>(
+                     message.payload[offset + 16]) << 8) |
+                static_cast<std::uint16_t>(
+                    message.payload[offset + 17])));
+        offset += 18;
+    }
+    return formats;
 }
 
 std::string commandTag(const BackendMessage& message) {
@@ -973,6 +1097,57 @@ TEST_F(PostgresWireListenerTest, FragmentedStartupAndSimpleQueryAreFramed) {
     EXPECT_TRUE(saw_complete);
 }
 
+TEST_F(PostgresWireListenerTest,
+       SslRequestIsRejectedWithoutTlsAndStartupContinues) {
+    startListener();
+    auto socket = connectClient();
+    std::vector<std::uint8_t> request;
+    appendU32(request, 8);
+    appendU32(request, 80877103U);
+    asio::write(socket, asio::buffer(request));
+    std::array<char, 1> response{};
+    asio::read(socket, asio::buffer(response));
+    EXPECT_EQ(response[0], 'N');
+
+    asio::write(socket, asio::buffer(makeStartupMessage()));
+    bool saw_required_parameters = false;
+    bool saw_ready = false;
+    for (int attempt = 0; attempt < 32; ++attempt) {
+        const auto message = readBackendMessage(socket);
+        if (message.type == 'S' &&
+            std::search(
+                message.payload.begin(),
+                message.payload.end(),
+                std::string_view("integer_datetimes").begin(),
+                std::string_view("integer_datetimes").end()) !=
+                    message.payload.end()) {
+            saw_required_parameters = true;
+        }
+        if (message.type == 'Z') {
+            saw_ready = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(saw_required_parameters);
+    EXPECT_TRUE(saw_ready);
+}
+
+TEST_F(PostgresWireListenerTest,
+       GssEncryptionRequestIsRejectedAndStartupContinues) {
+    startListener();
+    auto socket = connectClient();
+    std::vector<std::uint8_t> request;
+    appendU32(request, 8);
+    appendU32(request, 80877104U);
+    asio::write(socket, asio::buffer(request));
+    std::array<char, 1> response{};
+    asio::read(socket, asio::buffer(response));
+    EXPECT_EQ(response[0], 'N');
+
+    asio::write(socket, asio::buffer(makeStartupMessage()));
+    waitForReady(socket);
+}
+
 TEST_F(PostgresWireListenerTest, CoalescedStartupSimpleAndExtendedMessagesAreFramed) {
     startListener();
     auto socket = connectClient();
@@ -1044,6 +1219,39 @@ TEST_F(PostgresWireListenerTest, CoalescedStartupSimpleAndExtendedMessagesAreFra
     EXPECT_TRUE(extended_ready);
 }
 
+TEST_F(PostgresWireListenerTest, ExtendedSelectVersionReturnsThemisIdentity) {
+    startListener();
+    auto socket = connectClient();
+    asio::write(socket, asio::buffer(makeStartupMessage()));
+    waitForReady(socket);
+
+    const auto sequence = extendedSequence(
+        "version_statement",
+        "SELECT version()",
+        {},
+        {});
+    asio::write(socket, asio::buffer(sequence));
+    const auto messages = readUntilReady(socket);
+    for (const auto& message : messages) {
+        if (message.type == 'E') {
+            ADD_FAILURE() << "Extended version error: "
+                          << errorResponseField(message, 'M').value_or(
+                                 "missing message");
+        }
+    }
+    const auto row = std::find_if(
+        messages.begin(),
+        messages.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'D';
+        });
+    ASSERT_NE(row, messages.end());
+    const auto values = decodeDataRow(*row);
+    ASSERT_EQ(values.size(), 1U);
+    ASSERT_TRUE(values[0]);
+    EXPECT_NE(values[0]->find("ThemisDB"), std::string::npos);
+}
+
 TEST_F(PostgresWireListenerTest,
        PortalDescribeProducesExactlyOneRowDescription) {
     ASSERT_TRUE(sql_executor_->execute(
@@ -1090,6 +1298,256 @@ TEST_F(PostgresWireListenerTest,
         [](const BackendMessage& message) {
             return message.type == 'D';
         }));
+}
+
+TEST_F(PostgresWireListenerTest,
+        BinaryBindAndResultFormatsCoverAllAdmittedJdbcTypes) {
+    startListener();
+    auto socket = connectClient();
+    asio::write(socket, asio::buffer(makeStartupMessage()));
+    waitForReady(socket);
+
+    asio::write(
+         socket,
+         asio::buffer(simpleQuery(
+             "CREATE TABLE binary_wire_types ("
+             "id BIGINT PRIMARY KEY, enabled BOOLEAN NOT NULL, "
+             "small_value SMALLINT NOT NULL, medium_value INTEGER NOT NULL, "
+             "large_value BIGINT NOT NULL, real_value REAL NOT NULL, "
+             "double_value DOUBLE PRECISION NOT NULL, "
+             "decimal_value NUMERIC(23,3) NOT NULL, text_value TEXT NOT NULL, "
+             "varchar_value VARCHAR(32) NOT NULL, date_value DATE NOT NULL, "
+             "timestamp_value TIMESTAMP NOT NULL, nullable_value TEXT)")));
+    const auto create_messages = readUntilReady(socket);
+    expectCommandTag(create_messages, "CREATE TABLE");
+
+    const std::vector<std::int32_t> insert_oids{
+         20, 16, 21, 23, 20, 700, 701, 1700, 25, 1043,
+         1082, 1114, 25};
+    const std::vector<std::vector<std::uint8_t>> insert_values{
+         binaryValue(std::int64_t{1}),
+         {1},
+         binaryValue(std::int16_t{-123}),
+         binaryValue(std::int32_t{123456}),
+         binaryValue(std::int64_t{-9223372036854775800LL}),
+         binaryValue(1.25F),
+         binaryValue(-9.5),
+         binaryNumeric(
+             6, 4, 0, 3, {1234, 5678, 9012, 3456, 7890, 1230}),
+         {'b', 'i', 'n', 'a', 'r', 'y'},
+         {'j', 'd', 'b', 'c'},
+         binaryValue(std::int32_t{8825}),
+         binaryValue(std::int64_t{762566399123456LL}),
+         {}};
+
+    const std::string insert_statement = "binary_insert";
+    const std::string insert_sql =
+         "INSERT INTO binary_wire_types "
+         "(id, enabled, small_value, medium_value, large_value, "
+         "real_value, double_value, decimal_value, text_value, "
+         "varchar_value, date_value, timestamp_value, nullable_value) "
+         "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)";
+    std::vector<std::uint8_t> parse_insert(
+         insert_statement.begin(), insert_statement.end());
+    parse_insert.push_back(0);
+    parse_insert.insert(
+         parse_insert.end(),
+         insert_sql.begin(),
+         insert_sql.end());
+    parse_insert.push_back(0);
+    appendU16(
+         parse_insert,
+         static_cast<std::uint16_t>(insert_oids.size()));
+    for (const auto oid : insert_oids) {
+         appendU32(
+             parse_insert,
+             static_cast<std::uint32_t>(oid));
+    }
+    auto insert_frames = frontendMessage(
+         'P', std::move(parse_insert));
+
+    std::vector<std::uint8_t> bind_insert{0};
+    bind_insert.insert(
+         bind_insert.end(),
+         insert_statement.begin(),
+         insert_statement.end());
+    bind_insert.push_back(0);
+    appendU16(bind_insert, 1);
+    appendU16(bind_insert, 1);
+    appendU16(
+         bind_insert,
+         static_cast<std::uint16_t>(insert_values.size()));
+    for (std::size_t index = 0;
+          index < insert_values.size();
+          ++index) {
+         if (index + 1 == insert_values.size()) {
+             appendU32(bind_insert, 0xFFFFFFFFU);
+             continue;
+         }
+         appendU32(
+             bind_insert,
+             static_cast<std::uint32_t>(insert_values[index].size()));
+         bind_insert.insert(
+             bind_insert.end(),
+             insert_values[index].begin(),
+             insert_values[index].end());
+    }
+    appendU16(bind_insert, 1);
+    appendU16(bind_insert, 1);
+    const auto bound_insert =
+         frontendMessage('B', std::move(bind_insert));
+    insert_frames.insert(
+         insert_frames.end(),
+         bound_insert.begin(),
+         bound_insert.end());
+    std::vector<std::uint8_t> describe_insert_payload{
+         'P', 0};
+    const auto described_insert =
+         frontendMessage('D', std::move(describe_insert_payload));
+    insert_frames.insert(
+         insert_frames.end(),
+         described_insert.begin(),
+         described_insert.end());
+    std::vector<std::uint8_t> execute_insert(1, 0);
+    appendU32(execute_insert, 0);
+    const auto executed_insert =
+         frontendMessage('E', std::move(execute_insert));
+    insert_frames.insert(
+         insert_frames.end(),
+         executed_insert.begin(),
+         executed_insert.end());
+    const auto insert_sync = frontendMessage('S', {});
+    insert_frames.insert(
+         insert_frames.end(),
+         insert_sync.begin(),
+         insert_sync.end());
+    asio::write(socket, asio::buffer(insert_frames));
+    const auto insert_messages = readUntilReady(socket);
+    EXPECT_TRUE(std::any_of(
+         insert_messages.begin(), insert_messages.end(),
+         [](const BackendMessage& message) {
+             return message.type == '1';
+         }));
+    EXPECT_TRUE(std::any_of(
+         insert_messages.begin(), insert_messages.end(),
+         [](const BackendMessage& message) {
+             return message.type == '2';
+         }));
+    EXPECT_TRUE(std::any_of(
+         insert_messages.begin(), insert_messages.end(),
+         [](const BackendMessage& message) {
+             return message.type == 'n';
+         }));
+    expectCommandTag(insert_messages, "INSERT 0 1");
+
+    const std::string select_statement = "binary_select";
+    const std::string select_sql =
+         "SELECT id, enabled, small_value, medium_value, large_value, "
+         "real_value, double_value, decimal_value, text_value, "
+         "varchar_value, date_value, timestamp_value, nullable_value "
+         "FROM binary_wire_types WHERE id = $1";
+    std::vector<std::uint8_t> parse_select(
+         select_statement.begin(), select_statement.end());
+    parse_select.push_back(0);
+    parse_select.insert(
+         parse_select.end(),
+         select_sql.begin(),
+         select_sql.end());
+    parse_select.push_back(0);
+    appendU16(parse_select, 1);
+    appendU32(parse_select, 20);
+    auto select_frames =
+         frontendMessage('P', std::move(parse_select));
+    std::vector<std::uint8_t> bind_select{
+         0};
+    bind_select.insert(
+         bind_select.end(),
+         select_statement.begin(),
+         select_statement.end());
+    bind_select.push_back(0);
+    appendU16(bind_select, 1);
+    appendU16(bind_select, 1);
+    appendU16(bind_select, 1);
+    appendU32(bind_select, 8);
+    const auto id_bytes = binaryValue(std::int64_t{1});
+    bind_select.insert(
+         bind_select.end(), id_bytes.begin(), id_bytes.end());
+    appendU16(bind_select, 1);
+    appendU16(bind_select, 1);
+    const auto bound_select =
+         frontendMessage('B', std::move(bind_select));
+    select_frames.insert(
+         select_frames.end(),
+         bound_select.begin(),
+         bound_select.end());
+    std::vector<std::uint8_t> describe_select_payload{'P', 0};
+    const auto described_select =
+         frontendMessage('D', std::move(describe_select_payload));
+    select_frames.insert(
+         select_frames.end(),
+         described_select.begin(),
+         described_select.end());
+    std::vector<std::uint8_t> execute_select(1, 0);
+    appendU32(execute_select, 0);
+    const auto executed_select =
+         frontendMessage('E', std::move(execute_select));
+    select_frames.insert(
+         select_frames.end(),
+         executed_select.begin(),
+         executed_select.end());
+    const auto select_sync = frontendMessage('S', {});
+    select_frames.insert(
+         select_frames.end(),
+         select_sync.begin(),
+         select_sync.end());
+    asio::write(socket, asio::buffer(select_frames));
+    const auto select_messages = readUntilReady(socket);
+
+    const auto row_description = std::find_if(
+         select_messages.begin(),
+         select_messages.end(),
+         [](const BackendMessage& message) {
+             return message.type == 'T';
+         });
+    ASSERT_NE(row_description, select_messages.end());
+    EXPECT_EQ(
+         rowDescriptionFormats(*row_description),
+         (std::vector<std::int16_t>(
+             13, 1)));
+    EXPECT_EQ(
+         std::count_if(
+             select_messages.begin(),
+             select_messages.end(),
+             [](const BackendMessage& message) {
+                 return message.type == 'T';
+             }),
+         1);
+    const auto data_row = std::find_if(
+         select_messages.begin(),
+         select_messages.end(),
+         [](const BackendMessage& message) {
+             return message.type == 'D';
+         });
+    ASSERT_NE(data_row, select_messages.end());
+    const auto values = decodeRawDataRow(*data_row);
+    ASSERT_EQ(values.size(), 13U);
+    EXPECT_EQ(values[0], insert_values[0]);
+    EXPECT_EQ(values[1], insert_values[1]);
+    EXPECT_EQ(values[2], insert_values[2]);
+    EXPECT_EQ(values[3], insert_values[3]);
+    EXPECT_EQ(values[4], insert_values[4]);
+    EXPECT_EQ(values[5], insert_values[5]);
+    EXPECT_EQ(values[6], insert_values[6]);
+    EXPECT_EQ(
+         values[7],
+         binaryNumeric(
+             6, 4, 0, 3, {1234, 5678, 9012, 3456, 7890, 1230}));
+    EXPECT_EQ(values[8], insert_values[8]);
+    EXPECT_EQ(values[9], insert_values[9]);
+    EXPECT_EQ(values[10], insert_values[10]);
+    EXPECT_EQ(values[11], insert_values[11]);
+    EXPECT_FALSE(values[12]);
+    expectCommandTag(select_messages, "SELECT 1");
 }
 
 TEST_F(PostgresWireListenerTest,
@@ -1362,7 +1820,7 @@ TEST_F(PostgresWireListenerTest, PersistsDdlAndPreparedDmlThroughSimpleAndExtend
     const auto read_values = decodeDataRow(*read_row);
     ASSERT_EQ(read_values.size(), 2U);
     EXPECT_EQ(read_values[0], "alpha");
-    EXPECT_EQ(read_values[1], "13.0");
+    EXPECT_EQ(read_values[1], "13.00");
 
     socket.close();
     auto reconnect = connectClient();
@@ -1380,7 +1838,7 @@ TEST_F(PostgresWireListenerTest, PersistsDdlAndPreparedDmlThroughSimpleAndExtend
     ASSERT_NE(persisted_row, after_reconnect.end());
     EXPECT_EQ(
         decodeDataRow(*persisted_row)[1],
-        "13.0");
+        "13.00");
 
     const auto insertDeleteCandidate = extendedSequence(
         "insert_delete_candidate",
@@ -2171,7 +2629,7 @@ TEST_F(PostgresWireListenerTest,
     }
     EXPECT_EQ(
         first_values,
-        (std::vector<std::string>{"false", "false"}));
+        (std::vector<std::string>{"f", "f"}));
 }
 
 TEST_F(PostgresWireListenerTest,
@@ -2290,7 +2748,8 @@ TEST_F(PostgresWireListenerTest, MalformedAndOversizedFramesAreRejected) {
     EXPECT_EQ(oversized_error.type, 'E');
 }
 
-TEST_F(PostgresWireListenerTest, ExtendedErrorSkipsToSyncAndBinaryBindIsRejected) {
+TEST_F(PostgresWireListenerTest,
+       ExtendedErrorSkipsToSyncAndUnsupportedBindFormatIsRejected) {
     startListener();
     auto socket = connectClient();
     asio::write(socket, asio::buffer(makeStartupMessage()));
@@ -2310,7 +2769,7 @@ TEST_F(PostgresWireListenerTest, ExtendedErrorSkipsToSyncAndBinaryBindIsRejected
     std::vector<std::uint8_t> invalid_bind;
     invalid_bind.insert(invalid_bind.end(), {0, 0});
     appendU16(invalid_bind, 1);
-    appendU16(invalid_bind, 1);
+    appendU16(invalid_bind, 2);
     appendU16(invalid_bind, 1);
     appendU32(invalid_bind, 4);
     invalid_bind.insert(invalid_bind.end(), {0, 0, 0, 1});

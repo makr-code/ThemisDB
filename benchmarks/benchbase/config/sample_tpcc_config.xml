@@ -14,7 +14,7 @@
     <work>
       <time>{{MEASUREMENT_SECONDS}}</time>
       <rate>{{RATE_LIMIT}}</rate>
-      <weights>45,43,4,4,4</weights>
+      <weights>{{WEIGHTS}}</weights>
     </work>
   </works>
   <transactiontypes>

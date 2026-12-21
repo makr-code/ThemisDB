@@ -6,6 +6,7 @@
     "tpcc": {
       "template": "config/sample_tpcc_config.xml",
       "isolation": "TRANSACTION_SERIALIZABLE",
+      "weights": "45,43,4,4,4",
       "transactions": [
         "NewOrder",
         "Payment",
@@ -17,6 +18,13 @@
     "ycsb": {
       "template": "config/sample_ycsb_config.xml",
       "isolation": "TRANSACTION_SERIALIZABLE",
+      "weights": "50,5,15,10,10,10",
+      "record_count": 10000,
+      "smoke": {
+        "record_count": 100,
+        "weights": "100,0,0,0,0,0",
+        "measurement_seconds_max": 5
+      },
       "transactions": [
         "ReadRecord",
         "InsertRecord",
@@ -29,6 +37,7 @@
     "smallbank": {
       "template": "config/sample_smallbank_config.xml",
       "isolation": "TRANSACTION_SERIALIZABLE",
+      "weights": "15,15,15,25,15,15",
       "transactions": [
         "Amalgamate",
         "Balance",
@@ -51,7 +60,7 @@
     },
     "framed_protocol": {
       "verified": true,
-      "evidence": "Focused synthetic PostgreSQL socket tests cover fragmented/coalesced frames, Parse/Bind/Describe/Execute framing, malformed/oversized rejection, extended error-to-Sync handling, binary-format rejection, restart and cleanup. This is not real JDBC evidence."
+      "evidence": "Focused production-listener socket tests cover fragmented/coalesced frames, SSL/GSS fallback, Parse/Bind/Describe/Execute framing, malformed/oversized rejection, extended error-to-Sync handling, explicit unsupported-format rejection, restart and cleanup. This is not real JDBC evidence."
     },
     "describe_protocol": {
       "verified": true,
@@ -74,16 +83,17 @@
       "evidence": "Direct RelationalSqlExecutor tests cover checked INT64 addition/subtraction and both overflow boundaries, strict date/timestamp conversion, DDL retry visibility, and final-row multi-update self-referential FK validation. These are provider tests, not JDBC or extended-protocol claims."
     },
     "binary_formats": {
-      "verified": false,
-      "evidence": "PostgreSQL binary parameter and result formats remain rejected; only text-format binding/results are admitted and binary interoperability is not proven."
+      "verified": true,
+      "evidence": "The production-listener socket suite verifies binary Bind and result DataRow encodings for every admitted OID: bool(16), int2(21), int4(23), int8(20), float4(700), float8(701), exact numeric(1700), text(25), varchar(1043), date(1082), timestamp(1114), plus NULL length -1. GSSENC and SSL fallback are covered separately."
     },
     "transaction_semantics": {
       "verified": false,
-      "evidence": "F:\\\\CopilotSessionBuilds\\\\benchmark-ctest-pgwire direct module_network_test_postgres_wire_listener_focused and exact CTest test_postgres_wire_listener_network_FocusedTests passed 29/29 focused GTests. Evidence covers bounded TransactionManager-backed BEGIN/COMMIT/ROLLBACK mechanics, same-session INSERT/UPDATE/DELETE visibility, index maintenance, cross-session precommit invisibility, reopen persistence, rollback absence, failed-state handling, and disconnect/stop cleanup. The conservative admission gate rejects an overlapping explicit SERIALIZABLE BEGIN with SQLSTATE 0A000 and other-session autocommit INSERT/UPDATE/DELETE with retryable SQLSTATE 40001 while the first transaction is active, without mutation; SELECT/autocommit reads continue and the blocked write succeeds after rollback. Full transaction_semantics remains unverified: canonical predicate tracking does not prevent every delayed write-skew history after an earlier predicate transaction commits. This is not JDBC, binary-format, full-SERIALIZABLE, power-loss or replica-durability evidence."
+      "evidence": "Focused production-listener tests cover bounded TransactionManager-backed BEGIN/COMMIT/ROLLBACK mechanics, same-session INSERT/UPDATE/DELETE visibility, index maintenance, cross-session precommit invisibility, reopen persistence, rollback absence, failed-state handling, and disconnect/stop cleanup. The conservative admission gate rejects an overlapping explicit SERIALIZABLE BEGIN with SQLSTATE 0A000 and other-session autocommit INSERT/UPDATE/DELETE with retryable SQLSTATE 40001 while the first transaction is active, without mutation; SELECT/autocommit reads continue and the blocked write succeeds after rollback. Full transaction_semantics remains unverified: canonical predicate tracking does not prevent every delayed write-skew history after an earlier predicate transaction commits. This is not JDBC, binary-format, full-SERIALIZABLE, power-loss or replica-durability evidence."
     },
     "jdbc_interoperability": {
-      "verified": false,
-      "evidence": "No real upstream BenchBase run with the PostgreSQL JDBC driver has been completed; synthetic protocol/frame tests do not satisfy this gate."
+      "verified": true,
+      "verified": true,
+      "evidence": "Repository-owned Java harness and exact CTest pass against the real Session-backed fixture with upstream PostgreSQL JDBC 42.7.8 (SHA-256 2a32a9dcbc42d67a50ad3a0de5efd102c8d2be46720045f2cbd6689f160ab7c7), covering extended SELECT version() identity, SSL/GSS fallback, prepared DDL/DML/SELECT, exact NUMERIC scale/precision, all admitted binary OIDs, NULL and canonical JDBC conversion. Server/config/revision and endpoint identity are separately checked. This is bounded interoperability evidence, not full PostgreSQL/BenchBase/transaction compliance."
     }
   }
 }

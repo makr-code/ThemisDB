@@ -607,9 +607,13 @@ PostgreSQL-compatible interface for SQL clients.
 
 **Features:**
 - Simple and extended query protocols
-- Prepared statements
-- COPY protocol
-- Binary/text formats
+- Prepared statements, Describe(S/P), Sync recovery and portal maxRows
+- Bounded text/binary formats for bool, int2/int4/int8, float4/float8,
+  numeric, text/varchar, date and timestamp
+- COPY framing is admitted by the session but execution fails closed
+
+PostgreSQL is an opt-in compatibility transport over the canonical
+`RelationalSqlExecutor`; AQL remains the primary language.
 
 ---
 

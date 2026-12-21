@@ -71,6 +71,11 @@
 - Contract tests for every template, pin mismatch, missing capability and
   empty-result rejection.
 - End-to-end JDBC tests for each required protocol/SQL surface.
+- A repository-owned Java/PostgreSQL-JDBC smoke must pass before setting
+  `jdbc_interoperability`; the `binary_formats` gate requires every admitted
+  OID to be exercised through a production-composed `PostgresSession`.
+- The first external BenchBase run is a one-terminal, 100-record, read-only
+  YCSB execute smoke; it is not throughput or full-workload evidence.
 - Three independent TPC-C/YCSB/SmallBank runs before baseline promotion.
 
 ### Performance Targets

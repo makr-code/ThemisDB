@@ -17,11 +17,16 @@
 #include "version.h"
 #include <boost/beast/core.hpp>
 #include <algorithm>
+#include <bit>
+#include <charconv>
 #include <iostream>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <limits>
+#include <sstream>
 #include <string_view>
+#include <iomanip>
 #include "utils/logger.h"
 
 namespace {
@@ -106,6 +111,811 @@ namespace {
         return result;
     }
 
+    [[nodiscard]] bool isServerVersionQuery(std::string_view sql) {
+        const auto normalized = normalizedSqlCommand(sql);
+        return normalized == "SELECT VERSION()";
+    }
+
+    [[nodiscard]] std::string serverVersionIdentity() {
+        return "PostgreSQL 14.0 (ThemisDB " THEMIS_VERSION_STRING
+            " bounded relational provider)";
+    }
+
+    [[nodiscard]] std::uint64_t readBigEndian(
+        std::span<const std::uint8_t> bytes,
+        std::size_t width) {
+        if (bytes.size() != width) {
+            throw std::runtime_error(
+                "binary PostgreSQL value has the wrong byte length");
+        }
+        std::uint64_t result = 0;
+        for (const auto byte : bytes) {
+            result = (result << 8) | byte;
+        }
+        return result;
+    }
+
+    void appendBigEndian(
+        std::vector<std::uint8_t>& bytes,
+        std::uint64_t value,
+        std::size_t width) {
+        for (std::size_t index = width; index > 0; --index) {
+            bytes.push_back(
+                static_cast<std::uint8_t>(
+                    (value >> ((index - 1) * 8)) & 0xFFU));
+        }
+    }
+
+    template <typename T>
+    [[nodiscard]] std::string renderFloatingPoint(T value) {
+        if (!std::isfinite(value)) {
+            throw std::runtime_error(
+                "binary PostgreSQL floating-point value is not finite");
+        }
+        std::array<char, 128> buffer{};
+        const auto rendered = std::to_chars(
+            buffer.data(),
+            buffer.data() + buffer.size(),
+            value,
+            std::chars_format::general,
+            std::numeric_limits<T>::max_digits10);
+        if (rendered.ec != std::errc{}) {
+            throw std::runtime_error(
+                "cannot render binary PostgreSQL floating-point value");
+        }
+        return std::string(
+            buffer.data(),
+            static_cast<std::size_t>(
+                rendered.ptr - buffer.data()));
+    }
+
+    struct ParsedNumeric {
+        bool negative = false;
+        std::string digits;
+        std::int32_t scale = 0;
+    };
+
+    [[nodiscard]] ParsedNumeric parseNumeric(const std::string& text) {
+        ParsedNumeric result;
+        std::size_t offset = 0;
+        if (offset < text.size() && (text[offset] == '+' ||
+                                    text[offset] == '-')) {
+            result.negative = text[offset++] == '-';
+        }
+        const auto integer_begin = offset;
+        while (offset < text.size() && text[offset] >= '0' &&
+               text[offset] <= '9') {
+            result.digits.push_back(text[offset++]);
+        }
+        if (integer_begin == offset) {
+            if (offset >= text.size() || text[offset] != '.' ||
+                offset + 1 >= text.size()) {
+                throw std::runtime_error("invalid PostgreSQL numeric value");
+            }
+        }
+        std::int32_t fractional_digits = 0;
+        if (offset < text.size() && text[offset] == '.') {
+            ++offset;
+            const auto fraction_begin = offset;
+            while (offset < text.size() && text[offset] >= '0' &&
+                   text[offset] <= '9') {
+                result.digits.push_back(text[offset++]);
+                ++fractional_digits;
+            }
+            if (fraction_begin == offset) {
+                throw std::runtime_error(
+                    "invalid PostgreSQL numeric fraction");
+            }
+        }
+        std::int32_t exponent = 0;
+        if (offset < text.size() &&
+            (text[offset] == 'e' || text[offset] == 'E')) {
+            ++offset;
+            const auto parsed = std::from_chars(
+                text.data() + offset,
+                text.data() + text.size(),
+                exponent);
+            if (parsed.ec != std::errc{} ||
+                parsed.ptr != text.data() + text.size()) {
+                throw std::runtime_error(
+                    "invalid PostgreSQL numeric exponent");
+            }
+            offset = text.size();
+        }
+        if (offset != text.size() || result.digits.empty()) {
+            throw std::runtime_error("invalid PostgreSQL numeric value");
+        }
+        result.scale = fractional_digits - exponent;
+        if (result.scale < 0) {
+            if (static_cast<std::size_t>(-result.scale) >
+                32767U - result.digits.size()) {
+                throw std::runtime_error(
+                    "PostgreSQL numeric exponent is too large");
+            }
+            result.digits.append(
+                static_cast<std::size_t>(-result.scale), '0');
+            result.scale = 0;
+        }
+        if (result.scale > 16383) {
+            throw std::runtime_error(
+                "PostgreSQL numeric scale is too large");
+        }
+        while (result.digits.size() > 1 &&
+               result.digits.front() == '0') {
+            result.digits.erase(result.digits.begin());
+        }
+        return result;
+    }
+
+    [[nodiscard]] std::vector<std::uint8_t> encodeNumeric(
+        const std::string& text) {
+        const auto parsed = parseNumeric(text);
+        auto zero =
+            std::all_of(
+                parsed.digits.begin(),
+                parsed.digits.end(),
+                [](char digit) { return digit == '0'; });
+        if (zero) {
+            std::vector<std::uint8_t> result;
+            appendBigEndian(result, 0, 2);  // ndigits
+            appendBigEndian(result, 0, 2);  // weight
+            appendBigEndian(result, 0, 2);  // positive sign
+            appendBigEndian(
+                result,
+                static_cast<std::uint16_t>(parsed.scale),
+                2);
+            return result;
+        }
+
+        std::string integer;
+        std::string fraction;
+        if (static_cast<std::size_t>(parsed.scale) >=
+            parsed.digits.size()) {
+            fraction.assign(
+                static_cast<std::size_t>(parsed.scale) -
+                    parsed.digits.size(),
+                '0');
+            fraction += parsed.digits;
+            integer = "0";
+        } else {
+            const std::size_t integer_digits =
+                parsed.digits.size() -
+                static_cast<std::size_t>(parsed.scale);
+            integer = parsed.digits.substr(0, integer_digits);
+            fraction = parsed.digits.substr(integer_digits);
+        }
+        while (integer.size() > 1 && integer.front() == '0') {
+            integer.erase(integer.begin());
+        }
+        if (integer == "0") {
+            integer.clear();
+        }
+        const auto integer_padding =
+            integer.empty()
+                ? 0
+                : (4 - (integer.size() % 4)) % 4;
+        const auto fraction_padding =
+            (4 - (fraction.size() % 4)) % 4;
+        integer.insert(0, integer_padding, '0');
+        fraction.append(fraction_padding, '0');
+        const auto grouped = integer + fraction;
+        if (grouped.size() > 32767U * 4U) {
+            throw std::runtime_error(
+                "PostgreSQL numeric has too many digit groups");
+        }
+        const auto integer_groups =
+            static_cast<std::int32_t>(integer.size() / 4);
+        const auto digit_groups =
+            static_cast<std::uint16_t>(grouped.size() / 4);
+        std::vector<std::uint8_t> result;
+        appendBigEndian(result, digit_groups, 2);
+        appendBigEndian(
+            result,
+            static_cast<std::uint16_t>(
+                static_cast<std::int16_t>(integer_groups - 1)),
+            2);
+        appendBigEndian(
+            result,
+            parsed.negative ? 0x4000U : 0U,
+            2);
+        appendBigEndian(
+            result,
+            static_cast<std::uint16_t>(parsed.scale),
+            2);
+        for (std::size_t offset = 0;
+             offset < grouped.size(); offset += 4) {
+            std::uint16_t group = 0;
+            const auto parsed_group = std::from_chars(
+                grouped.data() + offset,
+                grouped.data() + offset + 4,
+                group);
+            if (parsed_group.ec != std::errc{} ||
+                parsed_group.ptr != grouped.data() + offset + 4) {
+                throw std::runtime_error(
+                    "invalid PostgreSQL numeric digit group");
+            }
+            appendBigEndian(result, group, 2);
+        }
+        return result;
+    }
+
+    [[nodiscard]] std::string decodeNumeric(
+        std::span<const std::uint8_t> bytes) {
+        if (bytes.size() < 8 || (bytes.size() - 8) % 2 != 0) {
+            throw std::runtime_error(
+                "invalid binary PostgreSQL numeric length");
+        }
+        std::size_t offset = 0;
+        const auto group_count = readU16(bytes, offset);
+        const auto weight =
+            static_cast<std::int16_t>(readU16(bytes, offset));
+        const auto sign = readU16(bytes, offset);
+        const auto scale = readU16(bytes, offset);
+        if (bytes.size() - offset !=
+            static_cast<std::size_t>(group_count) * 2) {
+            throw std::runtime_error(
+                "binary PostgreSQL numeric group count mismatch");
+        }
+        if (sign != 0 && sign != 0x4000) {
+            throw std::runtime_error(
+                "non-finite PostgreSQL numeric is not supported");
+        }
+        if (scale > 16383) {
+            throw std::runtime_error(
+                "binary PostgreSQL numeric scale is too large");
+        }
+        if (group_count == 0) {
+            return scale == 0
+                ? "0"
+                : std::string("0.") + std::string(scale, '0');
+        }
+
+        std::string grouped;
+        grouped.reserve(static_cast<std::size_t>(group_count) * 4);
+        for (std::uint16_t index = 0; index < group_count; ++index) {
+            const auto group = readU16(bytes, offset);
+            if (group >= 10000) {
+                throw std::runtime_error(
+                    "binary PostgreSQL numeric digit group is invalid");
+            }
+            std::array<char, 4> rendered{};
+            const auto conversion = std::to_chars(
+                rendered.data(), rendered.data() + rendered.size(), group);
+            const auto count =
+                static_cast<std::size_t>(
+                    conversion.ptr - rendered.data());
+            grouped.append(4 - count, '0');
+            grouped.append(rendered.data(), count);
+        }
+        const std::int64_t decimal_position =
+            (static_cast<std::int64_t>(weight) + 1) * 4;
+        std::string integer;
+        std::string fraction;
+        if (decimal_position <= 0) {
+            integer = "0";
+            fraction.assign(
+                static_cast<std::size_t>(-decimal_position), '0');
+            fraction += grouped;
+        } else if (
+            decimal_position >= static_cast<std::int64_t>(grouped.size())) {
+            integer = grouped +
+                std::string(
+                    static_cast<std::size_t>(
+                        decimal_position -
+                        static_cast<std::int64_t>(grouped.size())),
+                    '0');
+        } else {
+            integer = grouped.substr(
+                0, static_cast<std::size_t>(decimal_position));
+            fraction = grouped.substr(
+                static_cast<std::size_t>(decimal_position));
+        }
+        while (integer.size() > 1 && integer.front() == '0') {
+            integer.erase(integer.begin());
+        }
+        if (fraction.size() < scale) {
+            fraction.append(scale - fraction.size(), '0');
+        } else if (fraction.size() > scale) {
+            if (std::any_of(
+                    fraction.begin() +
+                        static_cast<std::ptrdiff_t>(scale),
+                    fraction.end(),
+                    [](char digit) { return digit != '0'; })) {
+                throw std::runtime_error(
+                    "binary PostgreSQL numeric exceeds declared scale");
+            }
+            fraction.resize(scale);
+        }
+        std::string rendered = integer;
+        if (scale > 0) {
+            rendered.push_back('.');
+            rendered += fraction;
+        }
+        if (sign == 0x4000) {
+            const auto nonzero = std::any_of(
+                rendered.begin(),
+                rendered.end(),
+                [](char ch) { return ch >= '1' && ch <= '9'; });
+            if (nonzero) {
+                rendered.insert(rendered.begin(), '-');
+            }
+        }
+        return rendered;
+    }
+
+    [[nodiscard]] std::int64_t daysFromCivil(
+        std::int64_t year,
+        unsigned month,
+        unsigned day) {
+        year -= month <= 2;
+        const auto era =
+            (year >= 0 ? year : year - 399) / 400;
+        const auto year_of_era =
+            static_cast<unsigned>(year - era * 400);
+        const auto shifted_month =
+            month > 2
+                ? static_cast<std::int64_t>(month) - 3
+                : static_cast<std::int64_t>(month) + 9;
+        const auto day_of_year =
+            static_cast<unsigned>(
+                (153 * shifted_month + 2) / 5 +
+                static_cast<std::int64_t>(day) - 1);
+        const auto day_of_era =
+            year_of_era * 365U +
+            year_of_era / 4U -
+            year_of_era / 100U +
+            day_of_year;
+        return era * 146097 + day_of_era - 719468;
+    }
+
+    [[nodiscard]] std::string civilDateFromDays(std::int64_t day) {
+        day += 719468;
+        const auto era =
+            (day >= 0 ? day : day - 146096) / 146097;
+        const auto day_of_era =
+            static_cast<unsigned>(day - era * 146097);
+        const auto year_of_era =
+            (day_of_era -
+             day_of_era / 1460 +
+             day_of_era / 36524 -
+             day_of_era / 146096) /
+            365;
+        auto year = static_cast<std::int64_t>(year_of_era) +
+            era * 400;
+        const auto day_of_year =
+            day_of_era -
+            (365 * year_of_era +
+             year_of_era / 4 -
+             year_of_era / 100);
+        const auto month_prime =
+            (5 * day_of_year + 2) / 153;
+        const auto day_of_month =
+            day_of_year -
+            (153 * month_prime + 2) / 5 +
+            1;
+        const auto month =
+            month_prime + (month_prime < 10 ? 3 : -9);
+        year += month <= 2;
+        if (year < 1 || year > 9999) {
+            throw std::runtime_error(
+                "binary PostgreSQL date is outside the supported range");
+        }
+        std::ostringstream output;
+        output.imbue(std::locale::classic());
+        output << std::setfill('0')
+               << std::setw(4) << year << '-'
+               << std::setw(2) << month << '-'
+               << std::setw(2) << day_of_month;
+        return output.str();
+    }
+
+    [[nodiscard]] std::int64_t parseIsoDateDays(
+        const std::string& text) {
+        if (text.size() != 10 || text[4] != '-' || text[7] != '-') {
+            throw std::runtime_error(
+                "binary PostgreSQL date requires YYYY-MM-DD");
+        }
+        unsigned year = 0;
+        unsigned month = 0;
+        unsigned day = 0;
+        const auto y = std::from_chars(
+            text.data(), text.data() + 4, year);
+        const auto m = std::from_chars(
+            text.data() + 5, text.data() + 7, month);
+        const auto d = std::from_chars(
+            text.data() + 8, text.data() + 10, day);
+        if (y.ec != std::errc{} || y.ptr != text.data() + 4 ||
+            m.ec != std::errc{} || m.ptr != text.data() + 7 ||
+            d.ec != std::errc{} || d.ptr != text.data() + 10 ||
+            year == 0 || month < 1 || month > 12 || day < 1 ||
+            day > 31) {
+            throw std::runtime_error("invalid binary PostgreSQL date");
+        }
+        const auto current = daysFromCivil(year, month, day);
+        if (civilDateFromDays(current) != text) {
+            throw std::runtime_error("invalid binary PostgreSQL date");
+        }
+        return current;
+    }
+
+    constexpr std::int64_t kPostgresEpochDay =
+        10957;  // 2000-01-01 relative to 1970-01-01
+
+    [[nodiscard]] std::int64_t parseTimestampMicros(
+        const std::string& text) {
+        if (text.size() < 19 ||
+            (text[10] != ' ' && text[10] != 'T') ||
+            text[13] != ':' || text[16] != ':') {
+            throw std::runtime_error(
+                "binary PostgreSQL timestamp requires an ISO date and time");
+        }
+        const auto days = parseIsoDateDays(text.substr(0, 10));
+        int hour = 0;
+        int minute = 0;
+        int second = 0;
+        const auto h = std::from_chars(
+            text.data() + 11, text.data() + 13, hour);
+        const auto m = std::from_chars(
+            text.data() + 14, text.data() + 16, minute);
+        const auto s = std::from_chars(
+            text.data() + 17, text.data() + 19, second);
+        if (h.ec != std::errc{} || h.ptr != text.data() + 13 ||
+            m.ec != std::errc{} || m.ptr != text.data() + 16 ||
+            s.ec != std::errc{} || s.ptr != text.data() + 19 ||
+            hour > 23 || minute > 59 || second > 59) {
+            throw std::runtime_error(
+                "invalid binary PostgreSQL timestamp time");
+        }
+        std::uint64_t micros = 0;
+        std::size_t offset = 19;
+        if (offset < text.size()) {
+            if (text[offset++] != '.') {
+                throw std::runtime_error(
+                    "invalid binary PostgreSQL timestamp fraction");
+            }
+            const auto fraction_begin = offset;
+            std::array<char, 6> fraction{};
+            fraction.fill('0');
+            std::size_t copied = 0;
+            while (offset < text.size() && text[offset] >= '0' &&
+                   text[offset] <= '9') {
+                if (copied < fraction.size()) {
+                    fraction[copied] =
+                        text[offset];
+                    ++copied;
+                } else if (text[offset] != '0') {
+                    throw std::runtime_error(
+                        "binary PostgreSQL timestamp precision exceeds microseconds");
+                }
+                ++offset;
+            }
+            if (fraction_begin == offset) {
+                throw std::runtime_error(
+                    "invalid binary PostgreSQL timestamp fraction");
+            }
+            if (offset != text.size()) {
+                throw std::runtime_error(
+                    "binary PostgreSQL timestamp has trailing text");
+            }
+            for (const auto digit : fraction) {
+                micros = micros * 10 +
+                    static_cast<std::uint64_t>(digit - '0');
+            }
+        }
+        return
+            (days - kPostgresEpochDay) * 86400000000LL +
+            (static_cast<std::int64_t>(hour) * 3600 +
+             static_cast<std::int64_t>(minute) * 60 +
+             second) *
+                1000000LL +
+            static_cast<std::int64_t>(micros);
+    }
+
+    [[nodiscard]] std::string renderTimestampMicros(
+        std::int64_t timestamp) {
+        constexpr std::int64_t micros_per_day = 86400000000LL;
+        std::int64_t day_offset = timestamp / micros_per_day;
+        std::int64_t within_day = timestamp % micros_per_day;
+        if (within_day < 0) {
+            --day_offset;
+            within_day += micros_per_day;
+        }
+        const auto date =
+            civilDateFromDays(kPostgresEpochDay + day_offset);
+        const auto hour = within_day / 3600000000LL;
+        within_day %= 3600000000LL;
+        const auto minute = within_day / 60000000LL;
+        within_day %= 60000000LL;
+        const auto second = within_day / 1000000LL;
+        const auto micros = within_day % 1000000LL;
+        std::ostringstream output;
+        output.imbue(std::locale::classic());
+        output << date << ' '
+               << std::setfill('0')
+               << std::setw(2) << hour << ':'
+               << std::setw(2) << minute << ':'
+               << std::setw(2) << second;
+        if (micros != 0) {
+            output << '.'
+                   << std::setw(6) << micros;
+            auto rendered = output.str();
+            while (rendered.back() == '0') {
+                rendered.pop_back();
+            }
+            return rendered;
+        }
+        return output.str();
+    }
+
+    [[nodiscard]] std::string decodeBinaryParameter(
+        std::int32_t oid,
+        std::span<const std::uint8_t> bytes) {
+        switch (oid) {
+            case 16: {
+                if (bytes.size() != 1 || bytes.front() > 1) {
+                    throw std::runtime_error(
+                        "invalid binary PostgreSQL bool");
+                }
+                return bytes.front() == 1 ? "true" : "false";
+            }
+            case 21:
+                return std::to_string(static_cast<std::int16_t>(
+                    readBigEndian(bytes, 2)));
+            case 23:
+                return std::to_string(static_cast<std::int32_t>(
+                    readBigEndian(bytes, 4)));
+            case 20:
+                return std::to_string(static_cast<std::int64_t>(
+                    readBigEndian(bytes, 8)));
+            case 700: {
+                const auto bits =
+                    static_cast<std::uint32_t>(
+                        readBigEndian(bytes, 4));
+                return renderFloatingPoint(std::bit_cast<float>(bits));
+            }
+            case 701: {
+                const auto bits = readBigEndian(bytes, 8);
+                return renderFloatingPoint(std::bit_cast<double>(bits));
+            }
+            case 1700:
+                return decodeNumeric(bytes);
+            case 25:
+            case 1043:
+                if (std::find(
+                        bytes.begin(),
+                        bytes.end(),
+                        std::uint8_t{0}) != bytes.end()) {
+                    throw std::runtime_error(
+                        "binary PostgreSQL text contains NUL");
+                }
+                return std::string(
+                    reinterpret_cast<const char*>(bytes.data()),
+                    bytes.size());
+            case 1082:
+                return civilDateFromDays(
+                    kPostgresEpochDay +
+                    static_cast<std::int32_t>(
+                        readBigEndian(bytes, 4)));
+            case 1114:
+                return renderTimestampMicros(
+                    static_cast<std::int64_t>(
+                        readBigEndian(bytes, 8)));
+            default:
+                throw std::runtime_error(
+                    "PostgreSQL binary parameter OID " +
+                    std::to_string(oid) +
+                    " is not supported");
+        }
+    }
+
+    [[nodiscard]] std::vector<std::uint8_t> encodeBinaryValue(
+        std::int32_t oid,
+        const std::string& text) {
+        std::vector<std::uint8_t> result;
+        switch (oid) {
+            case 16:
+                if (text != "true" && text != "t" && text != "TRUE" &&
+                    text != "false" && text != "f" && text != "FALSE") {
+                    throw std::runtime_error(
+                        "invalid PostgreSQL bool result");
+                }
+                result.push_back(
+                    text == "true" || text == "t" || text == "TRUE"
+                        ? 1
+                        : 0);
+                return result;
+            case 21: {
+                std::int16_t value = 0;
+                const auto parsed = std::from_chars(
+                    text.data(), text.data() + text.size(), value);
+                if (parsed.ec != std::errc{} ||
+                    parsed.ptr != text.data() + text.size()) {
+                    throw std::runtime_error(
+                        "invalid PostgreSQL int2 result");
+                }
+                appendBigEndian(
+                    result,
+                    static_cast<std::uint16_t>(value),
+                    2);
+                return result;
+            }
+            case 23: {
+                std::int32_t value = 0;
+                const auto parsed = std::from_chars(
+                    text.data(), text.data() + text.size(), value);
+                if (parsed.ec != std::errc{} ||
+                    parsed.ptr != text.data() + text.size()) {
+                    throw std::runtime_error(
+                        "invalid PostgreSQL int4 result");
+                }
+                appendBigEndian(
+                    result,
+                    static_cast<std::uint32_t>(value),
+                    4);
+                return result;
+            }
+            case 20: {
+                std::int64_t value = 0;
+                const auto parsed = std::from_chars(
+                    text.data(), text.data() + text.size(), value);
+                if (parsed.ec != std::errc{} ||
+                    parsed.ptr != text.data() + text.size()) {
+                    throw std::runtime_error(
+                        "invalid PostgreSQL int8 result");
+                }
+                appendBigEndian(
+                    result,
+                    static_cast<std::uint64_t>(value),
+                    8);
+                return result;
+            }
+            case 700: {
+                const float value = std::stof(text);
+                if (!std::isfinite(value)) {
+                    throw std::runtime_error(
+                        "PostgreSQL float4 result is not finite");
+                }
+                appendBigEndian(
+                    result,
+                    std::bit_cast<std::uint32_t>(value),
+                    4);
+                return result;
+            }
+            case 701: {
+                const double value = std::stod(text);
+                if (!std::isfinite(value)) {
+                    throw std::runtime_error(
+                        "PostgreSQL float8 result is not finite");
+                }
+                appendBigEndian(
+                    result,
+                    std::bit_cast<std::uint64_t>(value),
+                    8);
+                return result;
+            }
+            case 1700:
+                return encodeNumeric(text);
+            case 25:
+            case 1043:
+                return std::vector<std::uint8_t>(
+                    text.begin(), text.end());
+            case 1082:
+                appendBigEndian(
+                    result,
+                    static_cast<std::uint32_t>(
+                        static_cast<std::int32_t>(
+                            parseIsoDateDays(text) -
+                            kPostgresEpochDay)),
+                    4);
+                return result;
+            case 1114:
+                appendBigEndian(
+                    result,
+                    static_cast<std::uint64_t>(
+                        parseTimestampMicros(text)),
+                    8);
+                return result;
+            default:
+                throw std::runtime_error(
+                    "PostgreSQL binary result OID " +
+                    std::to_string(oid) +
+                    " is not supported");
+        }
+    }
+
+    [[nodiscard]] std::int16_t formatCodeForColumn(
+        const std::vector<std::int16_t>& formats,
+        std::size_t column_index) {
+        if (formats.empty()) {
+            return 0;
+        }
+        if (formats.size() == 1) {
+            return formats.front();
+        }
+        if (column_index >= formats.size()) {
+            throw std::runtime_error(
+                "Bind result format count does not match the row description");
+        }
+        return formats[column_index];
+    }
+
+    [[nodiscard]] bool supportsBinaryWireOid(std::int32_t oid) {
+        switch (oid) {
+            case 16:
+            case 20:
+            case 21:
+            case 23:
+            case 25:
+            case 700:
+            case 701:
+            case 1043:
+            case 1082:
+            case 1114:
+            case 1700:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    [[nodiscard]] std::string normalizeJdbcTemporalText(
+        std::int32_t oid,
+        std::string text) {
+        if (oid != 1082 && oid != 1114) {
+            return text;
+        }
+        const auto suffix_begin =
+            oid == 1082
+                ? std::string::npos
+                : text.find_last_of("+-");
+        const std::size_t zone_begin =
+            oid == 1082
+                ? text.size() >= 10 && text[10] == ' '
+                      ? 10
+                      : std::string::npos
+                : suffix_begin != std::string::npos &&
+                          suffix_begin >= 19
+                      ? suffix_begin
+                      : std::string::npos;
+        if (zone_begin == std::string::npos) {
+            return text;
+        }
+        const auto zone = std::string_view(text).substr(zone_begin);
+        if (!zone.empty() && zone.front() == ' ') {
+            text.erase(zone_begin, 1);
+        }
+        const auto normalized_zone =
+            std::string_view(text).substr(zone_begin);
+        if (normalized_zone.size() == 3 ||
+            normalized_zone.size() == 6 &&
+                normalized_zone[3] == ':') {
+            const auto sign = normalized_zone[0];
+            const auto hour =
+                (normalized_zone[1] - '0') * 10 +
+                normalized_zone[2] - '0';
+            const auto minute =
+                normalized_zone.size() == 6
+                    ? (normalized_zone[4] - '0') * 10 +
+                          normalized_zone[5] - '0'
+                    : 0;
+            if ((sign == '+' || sign == '-') &&
+                hour >= 0 && hour <= 14 &&
+                minute >= 0 && minute <= 59 &&
+                (hour != 14 || minute == 0) &&
+                std::all_of(
+                    normalized_zone.begin() + 1,
+                    normalized_zone.end(),
+                    [](char ch) {
+                        return (ch >= '0' && ch <= '9') ||
+                               ch == ':';
+                    })) {
+                text.resize(zone_begin);
+                return text;
+            }
+        }
+        return text;
+    }
+
     [[nodiscard]] bool isSerializableBegin(const std::string& command) {
         if (command == "BEGIN" ||
             command == "BEGIN TRANSACTION" ||
@@ -118,6 +928,25 @@ namespace {
                    "BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE" ||
                command ==
                    "START TRANSACTION ISOLATION LEVEL SERIALIZABLE";
+    }
+
+    [[nodiscard]] bool isJdbcSessionSetupCommand(
+        std::string_view command) {
+        const auto normalized =
+            normalizedSqlCommand(command);
+        if (normalized == "SET EXTRA_FLOAT_DIGITS = 2" ||
+            normalized == "SET EXTRA_FLOAT_DIGITS = 3" ||
+            normalized == "SET EXTRA_FLOAT_DIGITS=2" ||
+            normalized == "SET EXTRA_FLOAT_DIGITS=3") {
+            return true;
+        }
+        return
+            (normalized.rfind(
+                 "SET APPLICATION_NAME = '", 0) == 0 ||
+             normalized.rfind(
+                 "SET APPLICATION_NAME='", 0) == 0) &&
+            !normalized.empty() &&
+            normalized.back() == '\'';
     }
 
     [[nodiscard]] std::string executionSqlState(const themis::Error& error) {
@@ -334,6 +1163,18 @@ void PostgresSession::handleStartupMessage(int32_t protocolVersion,
     if (databaseName_.empty()) {
         databaseName_ = userName_; // Default database name to username
     }
+    const auto client_encoding = params.find("client_encoding");
+    if (client_encoding != params.end() &&
+        normalizedSqlCommand(client_encoding->second) != "UTF8" &&
+        normalizedSqlCommand(client_encoding->second) != "UTF-8" &&
+        normalizedSqlCommand(client_encoding->second) != "UNICODE") {
+        sendErrorResponse(
+            "FATAL",
+            "28000",
+            "Only UTF8 client_encoding is supported by this compatibility listener");
+        stop();
+        return;
+    }
     
     inStartup_.store(false, std::memory_order_release);
     
@@ -352,6 +1193,13 @@ void PostgresSession::handleStartupMessage(int32_t protocolVersion,
     sendParameterStatus("TimeZone", "UTC");
     sendParameterStatus("integer_datetimes", "on");
     sendParameterStatus("standard_conforming_strings", "on");
+    sendParameterStatus("extra_float_digits", "3");
+    sendParameterStatus("is_superuser", "off");
+    sendParameterStatus("session_authorization", userName_);
+    const auto application_name = params.find("application_name");
+    sendParameterStatus(
+        "application_name",
+        application_name == params.end() ? "" : application_name->second);
     
     sendBackendKeyData(12345, 67890);
     sendReadyForQuery('I');
@@ -381,6 +1229,58 @@ void PostgresSession::handleQuery(const std::string& query) {
     }
 
     const auto upperQuery = normalizedSqlCommand(trimmed);
+    if (upperQuery.find(';') != std::string::npos) {
+        std::vector<std::string> statements;
+        std::size_t offset = 0;
+        while (offset < upperQuery.size()) {
+            const auto separator =
+                upperQuery.find(';', offset);
+            auto statement =
+                std::string_view(upperQuery).substr(
+                    offset,
+                    separator == std::string::npos
+                        ? std::string::npos
+                        : separator - offset);
+            const auto first =
+                statement.find_first_not_of(" \t\n\r");
+            const auto last =
+                statement.find_last_not_of(" \t\n\r");
+            if (first == std::string::npos) {
+                statement = {};
+            } else {
+                statement = statement.substr(
+                    first, last - first + 1);
+            }
+            if (statement.empty()) {
+                sendErrorResponse(
+                    "ERROR",
+                    "42601",
+                    "Empty statement in JDBC session setup query");
+                sendReadyForQuery(currentTransactionStatus());
+                return;
+            }
+            if (!isJdbcSessionSetupCommand(statement)) {
+                sendErrorResponse(
+                    "ERROR",
+                    "0A000",
+                    "Multi-statement Simple Query is supported only for "
+                    "bounded JDBC session setup");
+                sendReadyForQuery(currentTransactionStatus());
+                return;
+            }
+            statements.emplace_back(statement);
+            if (separator == std::string::npos) {
+                break;
+            }
+            offset = separator + 1;
+        }
+        for (const auto& statement : statements) {
+            static_cast<void>(statement);
+            sendCommandComplete("SET");
+        }
+        sendReadyForQuery(currentTransactionStatus());
+        return;
+    }
     const auto commit =
         upperQuery == "COMMIT" || upperQuery == "END";
     const auto rollback =
@@ -449,6 +1349,11 @@ void PostgresSession::handleQuery(const std::string& query) {
             sendReadyForQuery('I');
             return;
         }
+        sendCommandComplete("SET");
+        sendReadyForQuery(currentTransactionStatus());
+        return;
+    }
+    if (isJdbcSessionSetupCommand(upperQuery)) {
         sendCommandComplete("SET");
         sendReadyForQuery(currentTransactionStatus());
         return;
@@ -525,14 +1430,12 @@ void PostgresSession::handleQuery(const std::string& query) {
         return;
     }
 
-    if (upperQuery == "SELECT VERSION()") {
+    if (isServerVersionQuery(trimmed)) {
         std::vector<FieldDescription> fields = {
             {"version", 0, 0, 25, -1, -1, 0}
         };
         sendRowDescription(fields);
-        sendDataRow(std::vector<std::string>{
-            "PostgreSQL 14.0 (ThemisDB " THEMIS_VERSION_STRING
-            " bounded relational provider)"});
+        sendDataRow(std::vector<std::string>{serverVersionIdentity()});
         sendCommandComplete("SELECT 1");
         sendReadyForQuery(currentTransactionStatus());
         return;
@@ -569,11 +1472,11 @@ void PostgresSession::handleQuery(const std::string& query) {
         sendReadyForQuery(currentTransactionStatus());
         return;
     }
+    std::vector<FieldDescription> result_fields;
     if (!result->columns.empty()) {
-        std::vector<FieldDescription> fields;
-        fields.reserve(result->columns.size());
+        result_fields.reserve(result->columns.size());
         for (const auto& column : result->columns) {
-            fields.push_back({
+            result_fields.push_back({
                 column.name,
                 0,
                 0,
@@ -582,10 +1485,10 @@ void PostgresSession::handleQuery(const std::string& query) {
                 column.type_modifier,
                 0});
         }
-        sendRowDescription(std::move(fields));
+        sendRowDescription(result_fields);
     }
     for (const auto& row : result->rows) {
-        sendDataRow(row);
+        sendDataRow(row, result_fields);
     }
     sendCommandComplete(result->command_tag);
     sendReadyForQuery(currentTransactionStatus());
@@ -622,15 +1525,25 @@ void PostgresSession::handleParse(const std::string& stmt, const std::string& qu
     }
     trimmedQuery.erase(last + 1);
 
-    const auto validation =
-        sqlExecutor_->prepare(trimmedQuery, paramTypes);
-    if (!validation) {
-        sendErrorResponse("ERROR", "42601", validation.error().context());
-        return;
+    if (isServerVersionQuery(trimmedQuery)) {
+        if (!paramTypes.empty()) {
+            sendErrorResponse(
+                "ERROR", "42601",
+                "SELECT version() does not accept parameters");
+            return;
+        }
+    } else {
+        const auto validation =
+            sqlExecutor_->prepare(trimmedQuery, paramTypes);
+        if (!validation) {
+            sendErrorResponse("ERROR", "42601", validation.error().context());
+            return;
+        }
     }
     {
         std::lock_guard<std::mutex> lock(preparedStatementsMutex_);
-        preparedStatements_[stmt] = {trimmedQuery, paramTypes};
+        preparedStatements_[stmt] = {
+            trimmedQuery, paramTypes, false};
     }
     sendParseComplete();
 }
@@ -642,8 +1555,11 @@ void PostgresSession::handleParse(const std::string& stmt, const std::string& qu
  * @param[in] params Input parameter.
  * @details Calls: lock(), find(), end(), sendErrorResponse(), empty(), size(), std::to_string(), sendBindComplete().
  */
-void PostgresSession::handleBind(const std::string& portal, const std::string& stmt, 
-                                const std::vector<themis::query::RelationalSqlParameter>& params) {
+void PostgresSession::handleBind(
+    const std::string& portal,
+    const std::string& stmt,
+    const std::vector<themis::query::RelationalSqlParameter>& params,
+    const std::vector<std::int16_t>& result_formats) {
     std::lock_guard<std::recursive_mutex> transaction_lock(
         transactionMutex_);
     if (transactionId_ && transactionFailed_) {
@@ -667,16 +1583,82 @@ void PostgresSession::handleBind(const std::string& portal, const std::string& s
     for (const auto& parameter : params) {
         values.push_back(parameter.text);
     }
-    const auto binding = sqlExecutor_->bind(
-        preparedStmt.query, preparedStmt.paramTypes, std::move(values));
-    if (!binding) {
+    std::vector<themis::query::RelationalSqlParameter> binding;
+    if (isServerVersionQuery(preparedStmt.query)) {
+        if (!values.empty()) {
+            sendErrorResponse(
+                "ERROR", "22P02",
+                "SELECT version() does not accept parameters");
+            return;
+        }
+    } else {
+        const auto bound = sqlExecutor_->bind(
+            preparedStmt.query, preparedStmt.paramTypes, std::move(values));
+        if (!bound) {
+            sendErrorResponse(
+                "ERROR", "22P02", bound.error().context());
+            return;
+        }
+        binding = *bound;
+    }
+    using Column = themis::query::RelationalSqlColumn;
+    std::vector<Column> description;
+    if (isServerVersionQuery(preparedStmt.query)) {
+        description.push_back({"version", 25, -1, -1});
+    } else {
+        const auto described =
+            sqlExecutor_->describe(preparedStmt.query, binding);
+        if (!described) {
+            sendErrorResponse(
+                "ERROR", "42000", described.error().context());
+            return;
+        }
+        description = *described;
+    }
+    if (result_formats.size() > 1 &&
+        result_formats.size() != description.size()) {
         sendErrorResponse(
-            "ERROR", "22P02", binding.error().context());
+            "ERROR",
+            "08P01",
+            "Bind result format count does not match the row description");
         return;
+    }
+    std::vector<FieldDescription> fields;
+    fields.reserve(description.size());
+    for (std::size_t index = 0; index < description.size(); ++index) {
+        const auto& column = description[index];
+        const auto format =
+            formatCodeForColumn(result_formats, index);
+        if (format == 1 &&
+            !supportsBinaryWireOid(column.type_oid)) {
+            sendErrorResponse(
+                "ERROR",
+                "0A000",
+                "Binary result format is not supported for PostgreSQL OID " +
+                    std::to_string(column.type_oid));
+            return;
+        }
+        fields.push_back({
+            column.name,
+            0,
+            0,
+            column.type_oid,
+            column.type_size,
+            column.type_modifier,
+            format});
     }
     {
         std::lock_guard<std::mutex> lock(portalsMutex_);
-        portals_[portal] = {stmt, *binding};
+        portals_[portal] = {
+            stmt,
+            binding,
+            result_formats,
+            0,
+            {},
+            std::move(fields),
+            {},
+            false,
+            preparedStmt.rowDescriptionSent};
     }
     sendBindComplete();
 }
@@ -721,23 +1703,42 @@ void PostgresSession::handleExecute(const std::string& portal, int32_t maxRows) 
     if (portalData.currentRow == 0 &&
         portalData.cachedResults.empty() &&
         !portalData.resultsComplete) {
-        const auto execution = transactionId_
-            ? sqlExecutor_->execute(
-                  preparedStmt.query,
-                  portalData.params,
-                  *transactionId_)
-            : sqlExecutor_->execute(
-                  preparedStmt.query,
-                  portalData.params);
-        if (!execution) {
-            sendErrorResponse(
-                "ERROR",
-                executionSqlState(execution.error()),
-                execution.error().context());
-            return;
+        if (isServerVersionQuery(preparedStmt.query)) {
+            portalData.commandTag = "SELECT 1";
+            portalData.cachedResults = {{
+                std::optional<std::string>{serverVersionIdentity()}
+            }};
+        } else {
+            const auto execution = transactionId_
+                ? sqlExecutor_->execute(
+                      preparedStmt.query,
+                      portalData.params,
+                      *transactionId_)
+                : sqlExecutor_->execute(
+                      preparedStmt.query,
+                      portalData.params);
+            if (!execution) {
+                sendErrorResponse(
+                    "ERROR",
+                    executionSqlState(execution.error()),
+                    execution.error().context());
+                return;
+            }
+            portalData.commandTag = execution->command_tag;
+            portalData.cachedResults = execution->rows;
+            if (execution->columns.size() != portalData.fields.size()) {
+                sendErrorResponse(
+                    "ERROR",
+                    "XX000",
+                    "Portal execution changed its RowDescription");
+                return;
+            }
         }
-        portalData.commandTag = execution->command_tag;
-        portalData.cachedResults = execution->rows;
+        if (!portalData.rowDescriptionSent &&
+            !portalData.fields.empty()) {
+            portalData.rowDescriptionSent = true;
+            sendRowDescription(portalData.fields);
+        }
     }
 
     const auto remaining =
@@ -749,7 +1750,8 @@ void PostgresSession::handleExecute(const std::string& portal, int32_t maxRows) 
                   remaining, static_cast<std::size_t>(maxRows));
     for (std::size_t index = 0; index < rows_to_send; ++index) {
         sendDataRow(
-            portalData.cachedResults[portalData.currentRow + index]);
+            portalData.cachedResults[portalData.currentRow + index],
+            portalData.fields);
     }
     portalData.currentRow += rows_to_send;
     if (portalData.currentRow >= portalData.cachedResults.size()) {
@@ -784,6 +1786,7 @@ void PostgresSession::handleDescribe(char type, const std::string& name) {
     }
     PreparedStatement statement;
     std::vector<themis::query::RelationalSqlParameter> parameters;
+    std::vector<std::int16_t> result_formats;
     if (type == 'S') {
         std::lock_guard<std::mutex> lock(preparedStatementsMutex_);
         const auto it = preparedStatements_.find(name);
@@ -794,19 +1797,22 @@ void PostgresSession::handleDescribe(char type, const std::string& name) {
             return;
         }
         statement = it->second;
-        const auto parameter_types =
-            sqlExecutor_->describeParameterTypes(
+        std::vector<std::int32_t> parameter_types;
+        if (!isServerVersionQuery(statement.query)) {
+            const auto described = sqlExecutor_->describeParameterTypes(
                 statement.query, statement.paramTypes);
-        if (!parameter_types) {
-            sendErrorResponse(
-                "ERROR", "42000", parameter_types.error().context());
-            return;
+            if (!described) {
+                sendErrorResponse(
+                    "ERROR", "42000", described.error().context());
+                return;
+            }
+            parameter_types = *described;
         }
-        parameters.reserve(parameter_types->size());
-        for (const auto oid : *parameter_types) {
+        parameters.reserve(parameter_types.size());
+        for (const auto oid : parameter_types) {
             parameters.push_back({oid, std::nullopt});
         }
-        sendParameterDescription(*parameter_types);
+        sendParameterDescription(parameter_types);
     } else {
         Portal portal;
         {
@@ -831,21 +1837,43 @@ void PostgresSession::handleDescribe(char type, const std::string& name) {
             statement = it->second;
         }
         parameters = std::move(portal.params);
+        result_formats = portal.resultFormatCodes;
     }
 
-    const auto description =
-        sqlExecutor_->describe(statement.query, parameters);
-    if (!description) {
-        sendErrorResponse("ERROR", "42000", description.error().context());
-        return;
+    using Column = themis::query::RelationalSqlColumn;
+    std::vector<Column> description;
+    if (isServerVersionQuery(statement.query)) {
+        description.push_back({"version", 25, -1, -1});
+    } else {
+        const auto described =
+            sqlExecutor_->describe(statement.query, parameters);
+        if (!described) {
+            sendErrorResponse("ERROR", "42000", described.error().context());
+            return;
+        }
+        description = *described;
     }
-    if (description->empty()) {
+    if (description.empty()) {
         sendNoData();
+        if (type == 'P') {
+            std::lock_guard<std::mutex> lock(portalsMutex_);
+            const auto portal_it = portals_.find(name);
+            if (portal_it != portals_.end()) {
+                portal_it->second.rowDescriptionSent = true;
+            }
+        } else {
+            std::lock_guard<std::mutex> lock(preparedStatementsMutex_);
+            const auto statement_it = preparedStatements_.find(name);
+            if (statement_it != preparedStatements_.end()) {
+                statement_it->second.rowDescriptionSent = true;
+            }
+        }
         return;
     }
     std::vector<FieldDescription> fields;
-    fields.reserve(description->size());
-    for (const auto& column : *description) {
+    fields.reserve(description.size());
+    for (std::size_t index = 0; index < description.size(); ++index) {
+        const auto& column = description[index];
         fields.push_back({
             column.name,
             0,
@@ -853,9 +1881,25 @@ void PostgresSession::handleDescribe(char type, const std::string& name) {
             column.type_oid,
             column.type_size,
             column.type_modifier,
-            0});
+            type == 'P'
+                ? formatCodeForColumn(result_formats, index)
+                : 0});
     }
     sendRowDescription(std::move(fields));
+    if (type == 'P') {
+        std::lock_guard<std::mutex> lock(portalsMutex_);
+        const auto portal_it = portals_.find(name);
+        if (portal_it != portals_.end()) {
+            portal_it->second.rowDescriptionSent = true;
+            portal_it->second.fields = fields;
+        }
+    } else {
+        std::lock_guard<std::mutex> lock(preparedStatementsMutex_);
+        const auto statement_it = preparedStatements_.find(name);
+        if (statement_it != preparedStatements_.end()) {
+            statement_it->second.rowDescriptionSent = true;
+        }
+    }
 }
 
 /**
@@ -1100,6 +2144,55 @@ void PostgresSession::sendDataRow(
     }
     
     writeMessage('D', payload);
+}
+
+void PostgresSession::sendDataRow(
+    const std::vector<std::optional<std::string>>& values,
+    const std::vector<FieldDescription>& fields) {
+    if (values.size() != fields.size()) {
+        throw std::runtime_error(
+            "DataRow value count does not match the RowDescription");
+    }
+    std::vector<std::uint8_t> payload;
+    payload.reserve(values.size() * 12 + 2);
+    appendBigEndian(
+        payload,
+        static_cast<std::uint16_t>(values.size()),
+        2);
+    for (std::size_t index = 0; index < values.size(); ++index) {
+        if (!values[index]) {
+            appendBigEndian(payload, 0xFFFFFFFFU, 4);
+            continue;
+        }
+        const auto data =
+            fields[index].formatCode == 1
+                ? encodeBinaryValue(
+                      fields[index].dataTypeOid,
+                      *values[index])
+                : fields[index].dataTypeOid == 16
+                      ? std::vector<std::uint8_t>{
+                            static_cast<std::uint8_t>(
+                                *values[index] == "true" ||
+                                        *values[index] == "t" ||
+                                        *values[index] == "TRUE"
+                                    ? 't'
+                                    : 'f')}
+                      : std::vector<std::uint8_t>(
+                            values[index]->begin(),
+                            values[index]->end());
+        if (data.size() >
+            static_cast<std::size_t>(
+                std::numeric_limits<std::int32_t>::max())) {
+            throw std::runtime_error(
+                "PostgreSQL DataRow value exceeds the protocol limit");
+        }
+        appendBigEndian(
+            payload,
+            static_cast<std::uint32_t>(data.size()),
+            4);
+        payload.insert(payload.end(), data.begin(), data.end());
+    }
+    writeMessage('D', std::move(payload));
 }
 
 void PostgresSession::sendDataRowBinary(const std::vector<std::pair<std::vector<uint8_t>, int32_t>>& values) {
@@ -1452,12 +2545,18 @@ bool PostgresSession::processStartupFrame(
     std::span<const uint8_t> frame) {
     std::size_t offset = 4;
     const auto protocol = readU32(frame, offset);
-    if (protocol == 80877103U) {
+    if (protocol == 80877103U || protocol == 80877104U) {
         if (frame.size() != 8) {
-            throwProtocolError("malformed SSLRequest");
+            throwProtocolError(
+                protocol == 80877103U
+                    ? "malformed SSLRequest"
+                    : "malformed GSSENCRequest");
         }
         enqueueRawWrite({'N'});
         return true;
+    }
+    if (protocol == 80877102U) {
+        throwProtocolError("CancelRequest is not supported");
     }
     if (protocol != 196608U) {
         throwProtocolError(
@@ -1526,16 +2625,23 @@ bool PostgresSession::processFrontendFrame(
             const auto portal = readCString(payload, offset);
             const auto statement = readCString(payload, offset);
             const auto parameter_format_count = readU16(payload, offset);
+            std::vector<std::int16_t> parameter_formats;
+            parameter_formats.reserve(parameter_format_count);
             for (std::uint16_t index = 0;
                  index < parameter_format_count; ++index) {
-                if (readU16(payload, offset) != 0) {
+                const auto format =
+                    static_cast<std::int16_t>(
+                        readU16(payload, offset));
+                if (format != 0 && format != 1) {
                     processingExtendedMessage_ = true;
                     sendErrorResponse(
                         "ERROR", "0A000",
-                        "Binary parameter formats are not supported");
+                        "Unsupported Bind parameter format code " +
+                            std::to_string(format));
                     processingExtendedMessage_ = false;
                     return true;
                 }
+                parameter_formats.push_back(format);
             }
 
             const auto parameter_count = readU16(payload, offset);
@@ -1544,13 +2650,58 @@ bool PostgresSession::processFrontendFrame(
                 parameter_format_count != parameter_count) {
                 throwProtocolError("Bind parameter format count does not match values");
             }
+            PreparedStatement prepared_statement;
+            {
+                std::lock_guard<std::mutex> lock(
+                    preparedStatementsMutex_);
+                const auto prepared =
+                    preparedStatements_.find(statement);
+                if (prepared == preparedStatements_.end()) {
+                    processingExtendedMessage_ = true;
+                    sendErrorResponse(
+                        "ERROR",
+                        "26000",
+                        "Prepared statement not found: " + statement);
+                    processingExtendedMessage_ = false;
+                    return true;
+                }
+                prepared_statement = prepared->second;
+            }
+            std::vector<std::int32_t> inferred_parameter_types;
+            if (!isServerVersionQuery(prepared_statement.query)) {
+                const auto inferred =
+                    sqlExecutor_->describeParameterTypes(
+                        prepared_statement.query,
+                        prepared_statement.paramTypes);
+                if (!inferred) {
+                    processingExtendedMessage_ = true;
+                    sendErrorResponse(
+                        "ERROR",
+                        "42000",
+                        inferred.error().context());
+                    processingExtendedMessage_ = false;
+                    return true;
+                }
+                inferred_parameter_types = *inferred;
+            }
+            if (parameter_count != inferred_parameter_types.size()) {
+                processingExtendedMessage_ = true;
+                sendErrorResponse(
+                    "ERROR",
+                    "08P01",
+                    "Bind parameter count does not match the prepared statement");
+                processingExtendedMessage_ = false;
+                return true;
+            }
             std::vector<themis::query::RelationalSqlParameter> parameters;
             parameters.reserve(parameter_count);
             for (std::uint16_t index = 0; index < parameter_count; ++index) {
                 const auto encoded_length = readU32(payload, offset);
                 const auto length = static_cast<std::int32_t>(encoded_length);
                 if (length == -1) {
-                    parameters.push_back({0, std::nullopt});
+                    parameters.push_back({
+                        inferred_parameter_types[index],
+                        std::nullopt});
                     continue;
                 }
                 if (length < 0 ||
@@ -1558,30 +2709,69 @@ bool PostgresSession::processFrontendFrame(
                         payload.size() - offset) {
                     throwProtocolError("Bind parameter length is invalid");
                 }
-                parameters.push_back({
-                    0,
-                    std::string(
-                        reinterpret_cast<const char*>(
-                            payload.data() + offset),
-                        static_cast<std::size_t>(length))});
+                const auto format =
+                    parameter_formats.empty()
+                        ? 0
+                        : parameter_formats.size() == 1
+                              ? parameter_formats.front()
+                              : parameter_formats[index];
+                const auto oid =
+                    inferred_parameter_types[index];
+                const std::span<const std::uint8_t> raw(
+                    payload.data() + offset,
+                    static_cast<std::size_t>(length));
+                if (format == 0) {
+                    parameters.push_back({
+                        oid,
+                        normalizeJdbcTemporalText(
+                            oid,
+                            std::string(
+                                reinterpret_cast<const char*>(raw.data()),
+                                raw.size()))});
+                } else {
+                    try {
+                        parameters.push_back({
+                            oid,
+                            decodeBinaryParameter(oid, raw)});
+                    } catch (const std::exception& exception) {
+                        processingExtendedMessage_ = true;
+                        sendErrorResponse(
+                            "ERROR",
+                            "22P02",
+                            exception.what());
+                        processingExtendedMessage_ = false;
+                        return true;
+                    }
+                }
                 offset += static_cast<std::size_t>(length);
             }
 
             const auto result_format_count = readU16(payload, offset);
+            std::vector<std::int16_t> result_formats;
+            result_formats.reserve(result_format_count);
             for (std::uint16_t index = 0;
                  index < result_format_count; ++index) {
-                if (readU16(payload, offset) != 0) {
+                const auto format =
+                    static_cast<std::int16_t>(
+                        readU16(payload, offset));
+                if (format != 0 && format != 1) {
                     processingExtendedMessage_ = true;
                     sendErrorResponse(
                         "ERROR", "0A000",
-                        "Binary result formats are not supported");
+                        "Unsupported Bind result format code " +
+                            std::to_string(format));
                     processingExtendedMessage_ = false;
                     return true;
                 }
+                result_formats.push_back(format);
             }
             require_consumed();
             processingExtendedMessage_ = true;
-            handleBind(portal, statement, parameters);
+            handleBind(
+                portal,
+                statement,
+                parameters,
+                result_formats);
             processingExtendedMessage_ = false;
             return true;
         }
@@ -1622,6 +2812,9 @@ bool PostgresSession::processFrontendFrame(
         case 'S':
             require_consumed();
             handleSync();
+            return true;
+        case 'H':
+            require_consumed();
             return true;
         case 'X':
             require_consumed();
