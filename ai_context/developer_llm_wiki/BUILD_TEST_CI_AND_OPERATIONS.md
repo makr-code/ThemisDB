@@ -64,6 +64,16 @@ Status: Active
   prepare job restores the newest compatible snapshot. CMake build summaries
   report backend, requests/hits/misses/rate, dependency-cache state and vcpkg
   archive count.
+- On 2026-12-21 the GitHub cache reached 8.86 GB: 5.94 GB belonged to 63
+  BuildKit entries, 1.32 GB to Windows vcpkg, and no reusable CMake compiler
+  snapshot survived LRU eviction. The measured Mainline compiler hit rates
+  were 14.38% AMD64 and 1.28% ARM64 despite zero non-cacheable calls; this is
+  cache absence, not compiler-cache incompatibility.
+- CMake snapshot keys are now weekly, source-SHA independent and one per lane;
+  exact hits do not create another snapshot, and local sccache is capped at
+  4 GiB. Docker writes one shared architecture/model BuildKit scope and only
+  reads the legacy per-ref lane scope. This removes the dominant quota churn
+  while preserving older-cache fallback.
 - Every directly executing workflow job now has an explicit
   `timeout-minutes` budget; reusable callers remain bounded by the target
   workflow. `tools/ci/check_workflow_timeouts.py` enforces the policy and can

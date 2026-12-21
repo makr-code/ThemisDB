@@ -241,10 +241,20 @@ Each optimization change must prove:
   attestation and tracker writes are scoped to the mutating job. A security
   policy checker enforces this plus privileged-cache and release-attestation
   rules.
-- Live cache metrics on 2026-12-19 report 38 caches totaling 7.265 GiB
-  (72.6% of the 10 GiB default budget), with no entry at the seven-day
-  eviction-risk threshold. The two largest CMake snapshots consume 3.69 GiB
-  and 2.38 GiB, making key consolidation/retention the next cost focus.
+- Live cache metrics on 2026-12-21 report 97 caches totaling 8.86 GB. BuildKit
+  consumes 5.94 GB across 63 entries and Windows vcpkg consumes 1.32 GB,
+  leaving the CMake compiler caches vulnerable to LRU eviction. The observed
+  Mainline run had only 253/1,759 AMD64 and 34/2,647 ARM64 compiler hits
+  because the CMake cache was absent; this is quota eviction, not a sccache
+  parsing or non-cacheability failure.
+- CMake dependency/compiler snapshots now use one weekly immutable key per
+  lane, restore older compatible snapshots by prefix, and no longer include
+  the source SHA or `github.run_id` in dependency identities. A prefix-restored
+  cache is upgraded only when content changed; exact hits do not create another
+  snapshot. sccache local retention is capped at 4 GiB.
+- Docker release platform builds still read legacy per-ref lane scopes but
+  write only the architecture/model shared scope. This removes duplicate
+  full-scope BuildKit exports that were the dominant cache-quota consumer.
 - Security scanner and governance multi-schedule workflows are now routed by
   `github.event.schedule`: weekly scanners and daily/weekly/quarterly
   governance jobs no longer execute on every cron of the same workflow.

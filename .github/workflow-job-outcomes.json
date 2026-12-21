@@ -1136,7 +1136,7 @@
     "msvc.yml": {
       "analyze": {
         "class": "error-summary",
-        "signature": "a4627891d22841cb"
+        "signature": "8d82ca37bf10b24a"
       },
       "run-summary": {
         "class": "info-summary",
@@ -1594,13 +1594,13 @@
     "reusable-cmake-build.yml": {
       "build": {
         "class": "error-summary",
-        "signature": "92a9078ce075a9ca"
+        "signature": "7d04703195d62d57"
       }
     },
     "reusable-docker-image-platform.yml": {
       "build": {
         "class": "error-issue",
-        "signature": "8cf160832eec46cb"
+        "signature": "bb0baae58de1fdd0"
       },
       "prepare-llm-model-cache": {
         "class": "error-summary",

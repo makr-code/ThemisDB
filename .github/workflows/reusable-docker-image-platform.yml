@@ -518,7 +518,6 @@ jobs:
             type=gha,scope=${{ steps.cache-scope.outputs.lane }}
           cache-to: |
             type=gha,mode=max,scope=${{ steps.cache-scope.outputs.shared }}
-            type=gha,mode=max,scope=${{ steps.cache-scope.outputs.lane }}
 
       - name: Pull pushed image locally for release-gate scan
         if: inputs.push_to_registry && !inputs.dry_run

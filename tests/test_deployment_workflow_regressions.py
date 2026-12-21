@@ -1705,6 +1705,17 @@ class DeploymentWorkflowTests(unittest.TestCase):
         platform = workflow("reusable-docker-image-platform.yml")["jobs"]["build"]
         self.assertNotIn("environment", platform)
 
+    def test_release_docker_cache_has_one_writer_and_legacy_read_fallback(self):
+        steps = workflow("reusable-docker-image-platform.yml")["jobs"]["build"]["steps"]
+        build = next(step for step in steps if step.get("id") == "build-candidate")
+        cache_from = build["with"]["cache-from"]
+        cache_to = build["with"]["cache-to"]
+        self.assertIn("steps.cache-scope.outputs.shared", cache_from)
+        self.assertIn("steps.cache-scope.outputs.lane", cache_from)
+        self.assertIn("steps.cache-scope.outputs.shared", cache_to)
+        self.assertNotIn("steps.cache-scope.outputs.lane", cache_to)
+        self.assertEqual(cache_to.count("type=gha"), 1)
+
     @unittest.skipIf(os.name == "nt", "requires a native POSIX bash environment")
     def test_publication_gate_requires_reason_for_allowed_overwrite(self):
         gate = workflow("reusable-release-publication-gate.yml")["jobs"]["approve"]
