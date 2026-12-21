@@ -376,7 +376,7 @@
       },
       "maturity-verification": {
         "class": "error-summary",
-        "signature": "efc89ef9405c9a9c"
+        "signature": "c067cb8ff95d8043"
       },
       "merge-gate-enforcer": {
         "class": "error-summary",
@@ -388,11 +388,11 @@
       },
       "rc-validation": {
         "class": "error-issue",
-        "signature": "d8775fc46e81feb2"
+        "signature": "018b6726b557cad9"
       },
       "sbom-hash-verification": {
         "class": "error-summary",
-        "signature": "d2da532d817e3688"
+        "signature": "c5e75140997ee8f5"
       },
       "waiver-expiration-check": {
         "class": "error-summary",
@@ -550,7 +550,7 @@
       },
       "gates-summary": {
         "class": "error-summary",
-        "signature": "ca8d3740b3520f34"
+        "signature": "8eaf4da1ac20f477"
       },
       "high-exception-record": {
         "class": "error-summary",
@@ -558,7 +558,7 @@
       },
       "manifest-edition-gates": {
         "class": "error-summary",
-        "signature": "9f5010bc8ad89b96"
+        "signature": "16154f15f9301c80"
       },
       "preflight-ci-policy": {
         "class": "error-summary",
@@ -566,7 +566,7 @@
       },
       "private-credential-scan": {
         "class": "error-issue",
-        "signature": "b59cf226d828422e"
+        "signature": "7bc34c77a06ec498"
       },
       "private-plugin-boundary": {
         "class": "error-summary",
@@ -582,7 +582,7 @@
       },
       "scoped-checkout-validation": {
         "class": "error-issue",
-        "signature": "5d1b42c26440f24b"
+        "signature": "dcb9d220a8ba15f9"
       },
       "secret-scan": {
         "class": "error-issue",
@@ -888,7 +888,7 @@
     "gate-workflow-guidelines.yml": {
       "validate-workflow-guidelines": {
         "class": "error-issue",
-        "signature": "60e635bb181d940c"
+        "signature": "121f36f600dbd92f"
       }
     },
     "maintenance-ai-working.yml": {
@@ -1630,7 +1630,7 @@
     "reusable-mainline-job-status.yml": {
       "project": {
         "class": "error-summary",
-        "signature": "617835ffc04522cf"
+        "signature": "c7864c7128893609"
       }
     },
     "reusable-mainline-validation-gates.yml": {

@@ -51,3 +51,16 @@ jobs:
             args+=(--job-regex "${pattern}")
           done
           python3 scripts/release/project_mainline_job_status.py "${args[@]}"
+      - name: Write projection status summary
+        if: always()
+        shell: bash
+        env:
+          SUMMARY: ${{ inputs.summary }}
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          {
+            echo "## ${SUMMARY}"
+            echo
+            echo "- Mainline run: \`${SOURCE_RUN_ID}\`"
+            echo "- Status projection job: \`${{ job.status }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

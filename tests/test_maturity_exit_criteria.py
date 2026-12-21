@@ -64,10 +64,10 @@ def _base_report(
     )
 
 
-def _wave_a_block() -> str:
+def _release_critical_evidence_block() -> str:
     return textwrap.dedent(
         """\
-        ### Wave A Closure Evidence Block
+        ### Release-Critical Closure Evidence
         - [x] Focused regression closure
         - [x] Chaos/fault-injection evidence
         - [x] Fail-closed verification
@@ -77,9 +77,11 @@ def _wave_a_block() -> str:
     )
 
 
-def _write_wave_a_roadmaps(repo: Path, *, omit_marker_for: str | None = None) -> None:
-    for module in checker.WAVE_A_MODULES:
-        content = "- [x] done\n" + _wave_a_block()
+def _write_release_critical_roadmaps(
+    repo: Path, *, omit_marker_for: str | None = None
+) -> None:
+    for module in checker.RELEASE_CRITICAL_MODULES:
+        content = "- [x] done\n" + _release_critical_evidence_block()
         if module == omit_marker_for:
             content = content.replace("- [x] Chaos/fault-injection evidence\n", "")
         _write(repo / "src" / module / "ROADMAP.md", content)
@@ -99,7 +101,7 @@ class MaturityExitCriteriaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"
             _write(repo / "ROADMAP.md", "- [x] done\n")
-            _write_wave_a_roadmaps(repo)
+            _write_release_critical_roadmaps(repo)
             _write(repo / "src" / "query" / "ROADMAP.md", "- [x] done\n")
             report = _write(
                 repo / "audit" / "MATURITY.md",
@@ -116,7 +118,7 @@ class MaturityExitCriteriaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"
             _write(repo / "ROADMAP.md", "- [ ] open item\n")
-            _write_wave_a_roadmaps(repo, omit_marker_for="voice")
+            _write_release_critical_roadmaps(repo, omit_marker_for="voice")
             _write(repo / "src" / "query" / "ROADMAP.md", "- [~] in progress\n")
             report = _write(
                 repo / "audit" / "MATURITY.md",
@@ -141,15 +143,22 @@ class MaturityExitCriteriaTests(unittest.TestCase):
             self.assertFalse(by_name["roadmap_in_progress_items"]["passed"])
             self.assertFalse(by_name["placeholder_scaffold_modules"]["passed"])
             self.assertFalse(by_name["compliance_gap_markers"]["passed"])
-            self.assertFalse(by_name["wave_a_evidence_blocks"]["passed"])
+            self.assertFalse(
+                by_name["release_critical_module_evidence"]["passed"]
+            )
+            self.assertNotIn("wave", by_name[
+                "release_critical_module_evidence"
+            ]["title"].casefold())
             self.assertEqual(result["details"]["placeholder_modules"], ["retrieval"])
-            self.assertIn("voice", result["details"]["wave_a_evidence_gaps"])
+            self.assertIn(
+                "voice", result["details"]["release_critical_evidence_gaps"]
+            )
 
     def test_main_writes_json_and_nonzero_exit_on_failure(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"
             _write(repo / "ROADMAP.md", "- [ ] open\n")
-            _write_wave_a_roadmaps(repo)
+            _write_release_critical_roadmaps(repo)
             _write(repo / "src" / "a" / "ROADMAP.md", "- [x] done\n")
             report = _write(
                 repo / "audit" / "MATURITY.md",
@@ -183,7 +192,7 @@ class MaturityExitCriteriaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"
             _write(repo / "ROADMAP.md", "- [x] done\n")
-            _write_wave_a_roadmaps(repo)
+            _write_release_critical_roadmaps(repo)
             _write(repo / "src" / "query" / "ROADMAP.md", "- [x] done\n")
             _write(repo / "audit" / "MATURITY_REPORT_2026-07.md", _base_report(technical=1, governance=0, zero_tests=0, zero_bench=0))
             latest_report = _write(

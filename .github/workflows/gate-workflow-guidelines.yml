@@ -253,11 +253,43 @@ jobs:
               violations.append(f"Registry Sync: {len(stale)} stale workflow references: {', '.join(sorted(stale))}")
 
           # Check 9: Workflow run summaries
-          for wf in glob.glob('.github/workflows/*.yml'):
+          workflow_paths = sorted(glob.glob('.github/workflows/*.yml'))
+          workflow_content = {}
+          for wf in workflow_paths:
               with open(wf, 'r') as f:
-                  content = f.read()
-              if 'GITHUB_STEP_SUMMARY' not in content and './.github/actions/write-run-summary' not in content:
-                  violations.append(f"{os.path.basename(wf)}: workflow must write a GITHUB_STEP_SUMMARY")
+                  workflow_content[wf] = f.read()
+
+          summary_providers = {
+              wf for wf, content in workflow_content.items()
+              if (
+                  'GITHUB_STEP_SUMMARY' in content
+                  or './.github/actions/write-run-summary' in content
+              )
+          }
+          changed = True
+          while changed:
+              changed = False
+              for wf, content in workflow_content.items():
+                  if wf in summary_providers:
+                      continue
+                  local_reusables = re.findall(
+                      r'^\s*uses:\s*(\./\.github/workflows/[^\s#]+)',
+                      content,
+                      re.MULTILINE,
+                  )
+                  if any(
+                      reusable[2:] in summary_providers
+                      for reusable in local_reusables
+                  ):
+                      summary_providers.add(wf)
+                      changed = True
+
+          for wf in workflow_paths:
+              if wf not in summary_providers:
+                  violations.append(
+                      f"{os.path.basename(wf)}: workflow must write a "
+                      "GITHUB_STEP_SUMMARY"
+                  )
 
           # Output results
           print(f"\n{'=' * 60}")

@@ -3804,6 +3804,14 @@ if(Protobuf_FOUND)
         COMMENT "Generating protobuf C++ sources for themis_wire_v1.proto"
         VERBATIM
     )
+    add_custom_target(themis_wire_v1_proto
+        DEPENDS ${WIRE_V1_PROTO_SRC} ${WIRE_V1_PROTO_HDR}
+    )
+    set_source_files_properties(
+        ${WIRE_V1_PROTO_SRC}
+        ${WIRE_V1_PROTO_HDR}
+        PROPERTIES GENERATED TRUE
+    )
 
     # Generated protobuf code may legitimately use size_t->int paths from protoc output.
     # Limit suppression strictly to generated translation units.
