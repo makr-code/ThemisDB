@@ -35,6 +35,9 @@ on:
       WINGET_TOKEN:
         description: "Classic GitHub PAT with public_repo scope for the configured winget-pkgs fork owner"
         required: false
+      WINGET_FORK_PAT:
+        description: "WinGet fork token used by manual dispatch or passed by a reusable-workflow caller"
+        required: false
     inputs:
       version:
         description: "Exact version to submit to WinGet (e.g., 2.4.0); required to prevent historical release fallback."
@@ -51,7 +54,7 @@ on:
         default: false
         type: boolean
       fork_owner:
-        description: "GitHub username or org that owns the winget-pkgs fork"
+        description: "GitHub username or org that owns the winget-pkgs fork (defaults to WINGET_FORK_OWNER or the repository owner)"
         required: false
         type: string
       release-url:
@@ -75,7 +78,7 @@ on:
         default: false
         type: boolean
       fork_owner:
-        description: "GitHub username or org that owns the winget-pkgs fork"
+        description: "GitHub username or org that owns the winget-pkgs fork (defaults to WINGET_FORK_OWNER or the repository owner)"
         required: false
         type: string
       release-url:
@@ -507,7 +510,7 @@ jobs:
           GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
           WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
           RELEASE_GH_TOKEN: ${{ github.token }}
-          WINGET_FORK_OWNER: ${{ inputs.fork_owner || vars.WINGET_FORK_OWNER }}
+          WINGET_FORK_OWNER: ${{ inputs.fork_owner || vars.WINGET_FORK_OWNER || github.repository_owner }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
             throw 'WINGET_TOKEN with public_repo scope for the configured WinGet fork is required.'

@@ -1419,6 +1419,24 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertNotIn("-GitHubToken", submit_step["run"])
         self.assertIn("WINGET_TOKEN", submit_step["run"])
 
+    def test_winget_submission_resolves_credentials_and_fork_owner(self):
+        config = workflow("release-winget.yml")
+        secrets = config[True]["workflow_call"]["secrets"]
+        self.assertFalse(secrets["winget_pr_token"]["required"])
+        self.assertFalse(secrets["WINGET_FORK_PAT"]["required"])
+        jobs = config["jobs"]
+        submit = next(s for s in jobs["create-fork-pr"]["steps"] if s.get("name") == "Submit WinGet PR")
+        self.assertEqual(
+            submit["env"]["GH_TOKEN"],
+            "${{ secrets.winget_pr_token || secrets.WINGET_FORK_PAT }}",
+        )
+        self.assertEqual(
+            submit["env"]["WINGET_FORK_OWNER"],
+            "${{ inputs.fork_owner || vars.WINGET_FORK_OWNER || github.repository_owner }}",
+        )
+        self.assertIn("IsNullOrWhiteSpace($env:GH_TOKEN)", submit["run"])
+        self.assertIn("IsNullOrWhiteSpace($env:WINGET_FORK_OWNER)", submit["run"])
+
     def test_winget_detection_enforces_opt_in_and_release_status(self):
         script = step("release-winget.yml", "detect-release", "detect")["run"]
         with tempfile.TemporaryDirectory() as temp:
