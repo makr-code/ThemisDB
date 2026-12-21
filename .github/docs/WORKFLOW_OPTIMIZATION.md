@@ -247,14 +247,22 @@ Each optimization change must prove:
   Mainline run had only 253/1,759 AMD64 and 34/2,647 ARM64 compiler hits
   because the CMake cache was absent; this is quota eviction, not a sccache
   parsing or non-cacheability failure.
-- CMake dependency/compiler snapshots now use one weekly immutable key per
+- CMake dependency/compiler snapshots now use one daily immutable key per
   lane, restore older compatible snapshots by prefix, and no longer include
   the source SHA or `github.run_id` in dependency identities. A prefix-restored
   cache is upgraded only when content changed; exact hits do not create another
-  snapshot. sccache local retention is capped at 4 GiB.
+  snapshot. This permits one refresh per day while preventing per-run churn.
+  sccache local retention is capped at 4 GiB.
 - Docker release platform builds still read legacy per-ref lane scopes but
   write only the architecture/model shared scope. This removes duplicate
   full-scope BuildKit exports that were the dominant cache-quota consumer.
+- Manual `release-mainline.yml` dispatches expose a single `scope_profile`
+  choice for standard, Linux-only, Windows-only, ARM64-only, or custom scope.
+  Custom exposes the existing matrix selectors; presets avoid contradictory
+  OS/architecture combinations in routine operator use.
+- Nightly Docker no longer forces a base-image pull on a digest-pinned
+  Dockerfile. BuildKit can use the shared cache directly while the existing
+  runtime no-cache filter still refreshes the production layer.
 - Security scanner and governance multi-schedule workflows are now routed by
   `github.event.schedule`: weekly scanners and daily/weekly/quarterly
   governance jobs no longer execute on every cron of the same workflow.

@@ -69,7 +69,7 @@ Status: Active
   snapshot survived LRU eviction. The measured Mainline compiler hit rates
   were 14.38% AMD64 and 1.28% ARM64 despite zero non-cacheable calls; this is
   cache absence, not compiler-cache incompatibility.
-- CMake snapshot keys are now weekly, source-SHA independent and one per lane;
+- CMake snapshot keys are now daily, source-SHA independent and one per lane;
   exact hits do not create another snapshot, and local sccache is capped at
   4 GiB. Docker writes one shared architecture/model BuildKit scope and only
   reads the legacy per-ref lane scope. This removes the dominant quota churn

@@ -164,6 +164,28 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn("inputs.cache_write_enabled", save["if"])
 
+    def test_release_dispatch_scope_profiles_are_user_facing_and_safe(self) -> None:
+        workflow = load_workflow("release-mainline.yml")
+        inputs = workflow[True]["workflow_dispatch"]["inputs"]
+        self.assertEqual(inputs["scope_profile"]["default"], "standard")
+        self.assertEqual(
+            inputs["scope_profile"]["options"],
+            ["standard", "linux-only", "windows-only", "arm64-only", "custom"],
+        )
+        matrix = workflow["jobs"]["build-matrix"]["with"]
+        self.assertIn("inputs.scope_profile", matrix["build_matrix"])
+        self.assertIn("inputs.scope_profile", matrix["os"])
+        self.assertIn("inputs.scope_profile", matrix["architecture"])
+        for name in ("build_matrix", "os", "architecture"):
+            self.assertIn("scope_profile=custom", inputs[name]["description"])
+
+        nightly = load_workflow("release-nightly.yml")
+        build = next(
+            step for step in nightly["jobs"]["publish-docker"]["steps"]
+            if step.get("id") == "build-candidate"
+        )
+        self.assertIs(build["with"]["pull"], False)
+
     def test_release_packages_are_attested_and_verified_before_publication(self) -> None:
         workflow = load_workflow("release-mainline.yml")
         package = workflow["jobs"]["package"]

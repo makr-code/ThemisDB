@@ -40,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   post-validation Environment gate; Docker Hub overwrite requires an explicit
   reason, and platform builds no longer pause independently at publication
   boundaries.
+- Release cache churn is bounded to one daily lane snapshot, Docker writes a
+  single shared BuildKit scope, and manual release dispatches now offer safe
+  platform presets instead of requiring three coordinated scope selectors.
 
 ### Added - Governed Agent Skills entity-read host
 ### Added - Fresh Developer DB graph-v2 storage mode

@@ -448,7 +448,7 @@ jobs:
 
           cache_signature="${{ inputs.build_mode }}-${{ inputs.preset }}-${{ inputs.vcpkg_triplet }}-${{ inputs.cache_compiler }}-${{ inputs.configure_flags }}"
           cache_signature="$(printf '%s' "${cache_signature}" | tr ':/ ' '__' | tr -cd 'A-Za-z0-9_.-')"
-          cache_generation="$(date -u +%G-W%V)"
+          cache_generation="$(date -u +%Y-%m-%d)"
 
           # Keep the build-tree cache stable across equivalent same-lane configure variants.
           # The full configure-signature is still recorded for diagnostics, but the restore key

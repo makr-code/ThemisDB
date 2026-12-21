@@ -652,7 +652,7 @@ jobs:
           context: .
           file: ./docker/Dockerfile.unified
           target: runtime
-          pull: true
+          pull: false
           push: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run != true }}
           load: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           platforms: linux/${{ matrix.arch }}
