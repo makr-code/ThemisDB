@@ -1172,7 +1172,7 @@
       },
       "prepare-release-matrix": {
         "class": "error-summary",
-        "signature": "3bd72e580d78a8f9"
+        "signature": "e8cda816cc0d0a61"
       },
       "release-platform-matrix": {
         "class": "error-summary",
@@ -1594,7 +1594,7 @@
     "reusable-cmake-build.yml": {
       "build": {
         "class": "error-summary",
-        "signature": "4425887f5213bb45"
+        "signature": "08bf5151e5c83ac6"
       }
     },
     "reusable-docker-image-platform.yml": {
@@ -1790,15 +1790,15 @@
       },
       "zap-api-scan": {
         "class": "error-issue",
-        "signature": "053454770b8c4f26"
+        "signature": "784b3a75f0339d7b"
       },
       "zap-baseline": {
         "class": "error-summary",
-        "signature": "1027acebb885e2db"
+        "signature": "590b408778323282"
       },
       "zap-full-scan": {
         "class": "error-issue",
-        "signature": "8377e4d484d7fb70"
+        "signature": "e3eba28f4d0855fe"
       }
     },
     "security-fortify.yml": {

@@ -177,6 +177,8 @@ jobs:
       - name: Build ThemisDB image (Community, CPU-only, no tests)
         run: |
           docker buildx build \
+            --cache-from type=gha,scope=themisdb-dast-amd64-community \
+            --cache-to type=gha,mode=max,scope=themisdb-dast-amd64-community \
             --file docker/Dockerfile.unified \
             --target runtime \
             --tag themisdb:ci-dast \
@@ -375,6 +377,8 @@ jobs:
       - name: Build ThemisDB image (Community, CPU-only, no tests)
         run: |
           docker buildx build \
+            --cache-from type=gha,scope=themisdb-dast-amd64-community \
+            --cache-to type=gha,mode=max,scope=themisdb-dast-amd64-community \
             --file docker/Dockerfile.unified \
             --target runtime \
             --tag themisdb:ci-dast \
@@ -558,6 +562,8 @@ jobs:
       - name: Build ThemisDB image (Community, CPU-only, no tests)
         run: |
           docker buildx build \
+            --cache-from type=gha,scope=themisdb-dast-amd64-community \
+            --cache-to type=gha,mode=max,scope=themisdb-dast-amd64-community \
             --file docker/Dockerfile.unified \
             --target runtime \
             --tag themisdb:ci-dast \

@@ -243,18 +243,24 @@ Each optimization change must prove:
   attestation and tracker writes are scoped to the mutating job. A security
   policy checker enforces this plus privileged-cache and release-attestation
   rules.
-- Live cache metrics on 2026-12-21 report 97 caches totaling 8.86 GB. BuildKit
-  consumes 5.94 GB across 63 entries and Windows vcpkg consumes 1.32 GB,
-  leaving the CMake compiler caches vulnerable to LRU eviction. The observed
-  Mainline run had only 253/1,759 AMD64 and 34/2,647 ARM64 compiler hits
-  because the CMake cache was absent; this is quota eviction, not a sccache
-  parsing or non-cacheability failure.
+- Live cache metrics on 2026-12-21 exposed 57 caches totaling 12.58 GB. Three
+  dependency snapshots alone occupied about 9.7 GB: one ARM64 snapshot and two
+  Windows vcpkg snapshots. The 194-byte `sccache-gpu` entry confirmed that a
+  local-cache archive is the wrong transport when the active sccache backend
+  is remote.
 - CMake dependency/compiler snapshots now use one daily immutable key per
   lane, restore older compatible snapshots by prefix, and no longer include
   the source SHA or `github.run_id` in dependency identities. A prefix-restored
   cache is upgraded only when content changed; exact hits do not create another
   snapshot. This permits one refresh per day while preventing per-run churn.
-  sccache local retention is capped at 4 GiB.
+  Mainline Linux AMD64, Linux ARM64, and the Windows compile consumer use
+  sccache's GitHub Actions cache backend directly through
+  `SCCACHE_GHA_ENABLED` and `mozilla-actions/sccache-action`. Windows dependency
+  preparation remains local because it builds vcpkg prerequisites separately;
+  the package archives are still transported by the verified Windows
+  dependency snapshot. The installed vcpkg version does not expose an `x-gha`
+  binary source, so inventing that provider would fail the workflow rather than
+  improve hits.
 - Five read-only `status-mainline-*` projectors convert exact job outcomes from
   completed Mainline runs into distinct badges for three platform lanes, CTest
   and benchmarks. Their reusable API reader is fail-closed on missing or
@@ -269,6 +275,10 @@ Each optimization change must prove:
 - Nightly Docker no longer forces a base-image pull on a digest-pinned
   Dockerfile. BuildKit can use the shared cache directly while the existing
   runtime no-cache filter still refreshes the production layer.
+- Docker release platform and nightly producers already use BuildKit's native
+  `type=gha` backend. The three DAST jobs now share one Community AMD64 scope,
+  avoiding repeated cold image builds without sharing cache across incompatible
+  targets.
 - Security scanner and governance multi-schedule workflows are now routed by
   `github.event.schedule`: weekly scanners and daily/weekly/quarterly
   governance jobs no longer execute on every cron of the same workflow.
@@ -282,9 +292,9 @@ Each optimization change must prove:
   checked-in CSV cover all 112 workflows.
 - Mainline Windows CTest is event-scoped: `release_critical` for push/manual
   runs and the full inventory for scheduled evidence. The Windows consume job
-  persists its post-compile local sccache state so the next dependency-prepare
-  job can restore it. Reusable build summaries expose dependency state and
-  compiler/vcpkg cache metrics.
+  uses the GHA-backed compiler cache so post-compile results do not depend on a
+  3 GB dependency-prepare snapshot. Reusable build summaries expose dependency
+  state and compiler/vcpkg cache metrics.
 - Exact cron collisions were removed across the 40 scheduled workflows.
   Coverage, GPU, DevDB, Security, Docs, and Governance jobs now use distinct
   windows; the redundant Wiki-PR-Gate schedule was removed because it already

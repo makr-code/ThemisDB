@@ -2684,6 +2684,27 @@ async function exercise(operation, existing, allowMissing = false, existingState
                     result.stderr.decode("utf-8", errors="replace"),
                 )
 
+    def test_dast_builds_reuse_one_shared_gha_cache_scope(self) -> None:
+        workflow = load_workflow("security-dast-zap.yml")
+        builds = []
+        for job_id in ("zap-baseline", "zap-api-scan", "zap-full-scan"):
+            step = next(
+                step
+                for step in workflow["jobs"][job_id]["steps"]
+                if step.get("name") == "Build ThemisDB image (Community, CPU-only, no tests)"
+            )
+            builds.append(step["run"])
+
+        for command in builds:
+            self.assertIn(
+                "--cache-from type=gha,scope=themisdb-dast-amd64-community",
+                command,
+            )
+            self.assertIn(
+                "--cache-to type=gha,mode=max,scope=themisdb-dast-amd64-community",
+                command,
+            )
+
         jobs = workflow["jobs"]
         for job_name, upload_name, artifact_name in (
             ("zap-baseline", "Upload ZAP Baseline SARIF to GitHub Security tab", "Upload ZAP Baseline report artifacts"),
