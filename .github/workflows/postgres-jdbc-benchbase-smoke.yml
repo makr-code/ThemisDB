@@ -1,4 +1,4 @@
-name: "PostgreSQL JDBC / BenchBase bounded smoke"
+name: "Build: PostgreSQL JDBC / BenchBase Bounded Smoke"
 
 on:
   workflow_dispatch:
