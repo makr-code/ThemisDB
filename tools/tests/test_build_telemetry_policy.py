@@ -94,13 +94,18 @@ jobs:
             bin_dir = Path(temp_dir)
             installer.write_launchers(
                 bin_dir,
-                {"ninja": r"C:\Program Files\Ninja\ninja.exe"},
+                {
+                    "cmake": r"C:\Program Files\CMake\bin\cmake.exe",
+                    "ninja": r"C:\Program Files\Ninja\ninja.exe",
+                },
                 r"C:\Python\python.exe",
                 Path(r"C:\tools\build_telemetry_wrapper.py"),
                 windows=True,
             )
-            batch_launcher = (bin_dir / "ninja.cmd").read_text(encoding="utf-8")
-            bash_launcher = (bin_dir / "ninja").read_text(encoding="utf-8")
+            batch_launcher = (bin_dir / "cmake.cmd").read_text(encoding="utf-8")
+            bash_launcher = (bin_dir / "cmake").read_text(encoding="utf-8")
+            self.assertFalse((bin_dir / "ninja.cmd").exists())
+            self.assertFalse((bin_dir / "ninja").exists())
 
         self.assertIn("build_telemetry_wrapper.py", batch_launcher)
         self.assertIn("real_commands.json", batch_launcher)
