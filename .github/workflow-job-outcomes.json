@@ -1212,11 +1212,11 @@
       },
       "create-release-tag": {
         "class": "error-summary",
-        "signature": "effd4f81437a1aba"
+        "signature": "310e94510899585d"
       },
       "finalize-release-status": {
         "class": "info-summary",
-        "signature": "d040fe0cea0fef83"
+        "signature": "cdf85369795a2165"
       },
       "mark-release-pending": {
         "class": "info-summary",
@@ -1224,15 +1224,19 @@
       },
       "merge-image-manifest": {
         "class": "error-summary",
-        "signature": "7cbd4ef62327a003"
+        "signature": "e06ea91d8374e3f6"
       },
       "prepare-release-context": {
         "class": "error-summary",
-        "signature": "4e607f3a31447568"
+        "signature": "ddca591e79e9d472"
+      },
+      "publication-gate": {
+        "class": "error-summary",
+        "signature": "615b88828054c1a1"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "a713b032e9eb8b5a"
+        "signature": "f6ea5cdd00be31c4"
       }
     },
     "release-evidence-chain.yml": {
@@ -1244,7 +1248,7 @@
     "release-linux-distribution.yml": {
       "detect-release": {
         "class": "error-summary",
-        "signature": "6bee263c08b6e402"
+        "signature": "a118f2036c3c7f7c"
       },
       "download-assets": {
         "class": "error-summary",
@@ -1252,7 +1256,7 @@
       },
       "finalize-release-status": {
         "class": "info-summary",
-        "signature": "0ecb4b93fff1f25f"
+        "signature": "da20ecae5f2298ac"
       },
       "mark-release-pending": {
         "class": "info-summary",
@@ -1262,13 +1266,17 @@
         "class": "error-summary",
         "signature": "af8c0c55d8208caa"
       },
+      "publication-gate": {
+        "class": "error-summary",
+        "signature": "3a8553ef421c448f"
+      },
       "publish-linux-distro-bundle": {
         "class": "error-summary",
-        "signature": "04e2113a3fe2c193"
+        "signature": "9f3d0ec73f1860b8"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "4f98554540a24e96"
+        "signature": "6e45ac4a9f1dea4c"
       }
     },
     "release-mainline-approval.yml": {
@@ -1470,7 +1478,7 @@
       },
       "finalize-release-status": {
         "class": "info-summary",
-        "signature": "2c9910b082766bec"
+        "signature": "08ffd62e877d486b"
       },
       "mark-release-pending": {
         "class": "info-summary",
@@ -1480,19 +1488,23 @@
         "class": "error-summary",
         "signature": "9e0def27f48d1607"
       },
+      "publication-gate": {
+        "class": "error-summary",
+        "signature": "59201e04f1b1bfb5"
+      },
       "publish-windows-distro-bundle": {
         "class": "error-summary",
-        "signature": "e07abb50891fa212"
+        "signature": "18afda41f01eaaa9"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "bcee1e745fd73082"
+        "signature": "890bc27bdbee0eb6"
       }
     },
     "release-winget.yml": {
       "create-fork-pr": {
         "class": "error-summary",
-        "signature": "e5e7fc1a6f71ee6d"
+        "signature": "2468326830dd0c70"
       },
       "detect-release": {
         "class": "error-summary",
@@ -1504,7 +1516,7 @@
       },
       "finalize-release-status": {
         "class": "info-summary",
-        "signature": "2e6157bc74f0a8b5"
+        "signature": "bb37d6a84a8e376a"
       },
       "generate-checksums": {
         "class": "error-summary",
@@ -1522,9 +1534,13 @@
         "class": "info-summary",
         "signature": "f16d9ad73717f59a"
       },
+      "publication-gate": {
+        "class": "error-summary",
+        "signature": "d28a73dcac14935e"
+      },
       "run-summary": {
         "class": "info-summary",
-        "signature": "cfa16f6fc6efd6c5"
+        "signature": "a2a8fac0e1ea87eb"
       },
       "validate-manifests": {
         "class": "error-issue",
@@ -1574,7 +1590,7 @@
     "reusable-docker-image-platform.yml": {
       "build": {
         "class": "error-issue",
-        "signature": "a6bfeba161cc2298"
+        "signature": "9e84014c42c79c93"
       },
       "prepare-llm-model-cache": {
         "class": "error-summary",
@@ -1685,6 +1701,12 @@
       "summary": {
         "class": "info-summary",
         "signature": "3f570257533c6b0d"
+      }
+    },
+    "reusable-release-publication-gate.yml": {
+      "approve": {
+        "class": "error-summary",
+        "signature": "a75eeb8f459c6f61"
       }
     },
     "reusable-status-flags-and-issues.yml": {

@@ -1286,7 +1286,17 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         submit = jobs["create-fork-pr"]
         self.assertIn("inputs.dry_run != true", submit["if"])
         self.assertIn("needs.detect-release.outputs.should-submit == 'true'", submit["if"])
-        self.assertEqual(submit["environment"], "winget-production")
+        self.assertNotIn("environment", submit)
+        self.assertIn("publication-gate", submit["needs"])
+        self.assertIn("needs.publication-gate.outputs.approved == 'true'", submit["if"])
+        self.assertEqual(
+            jobs["publication-gate"]["uses"],
+            "./.github/workflows/reusable-release-publication-gate.yml",
+        )
+        self.assertEqual(
+            jobs["publication-gate"]["with"]["environment_name"],
+            "winget-production",
+        )
         self.assertEqual(submit["permissions"], {"contents": "read"})
         notify = jobs["notify"]["steps"][0]
         self.assertIn("no WinGet PR or GitHub issue update was attempted", notify["run"])
@@ -1328,8 +1338,11 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         publish = jobs["publish-linux-distro-bundle"]
         self.assertEqual(
             publish["if"],
-            "needs.detect-release.outputs.publish_requested == 'true' && needs.detect-release.outputs.dry_run_enabled != 'true'",
+            "needs.detect-release.outputs.publish_requested == 'true' && "
+            "needs.detect-release.outputs.dry_run_enabled != 'true' && "
+            "needs.publication-gate.outputs.approved == 'true'",
         )
+        self.assertIn("publication-gate", publish["needs"])
         summary = jobs["run-summary"]["steps"][1]["with"]["scope"]
         self.assertIn("dry-run; external writes suppressed", summary)
         self.assertIn("needs.detect-release.outputs.publish_requested", summary)

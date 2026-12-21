@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-09"
-Last Updated: "2026-12-20"
+Last Updated: "2026-12-21"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,7 +33,7 @@ Canonical references:
 
 ## Measured Baseline
 
-The local source tree contains 104 workflow YAML files with 411 jobs and
+The local source tree contains 105 workflow YAML files with 418 jobs and
 42,909 lines. The trigger graph includes 31 PR workflows, 16 push workflows,
 40 scheduled workflows, 77 dispatch workflows, 26 reusable entry points, and
 7 `workflow_run` consumers. No workflow accepts both `push` and
@@ -201,7 +201,7 @@ Each optimization change must prove:
   inventory, including timeout budgets, and three unreferenced composite
   actions (`setup-python-script`, `capture-build-errors`,
   `manage-governance-issue`) were retired in favor of canonical tools/actions.
-- All 104 workflows now have an explicit concurrency contract. The Mainline
+- All 105 workflows now have an explicit concurrency contract. The Mainline
   validation reusable uses ref-stable grouping with cancellation disabled to
   preserve running evidence.
 - All manually dispatchable workflows with repository/external side effects
@@ -237,7 +237,7 @@ Each optimization change must prove:
   distinct.
 - `gate-pr-rag-security.yml` and `gate-pr-rag-version.yml` now call
   `reusable-cmake-build.yml`; their target-help and CTest-registration checks
-  remain fail-closed. The CMake-reuse CSV is generated for all 104 workflows
+  remain fail-closed. The CMake-reuse CSV is generated for all 105 workflows
   by `tools/ci/generate_cmake_reuse_audit.py`.
 - Mainline Windows CTest is event-scoped: `release_critical` for push/manual
   runs and the full inventory for scheduled evidence. The Windows consume job

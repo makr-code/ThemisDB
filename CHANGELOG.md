@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failures are retained in the run summary, AFL findings are uploaded as a
   portable archive, and ARM64 sccache plus release/SDK versions are aligned
   with their canonical contracts.
+- Docker, WinGet, Linux and Windows publication now share one protected
+  post-validation Environment gate; Docker Hub overwrite requires an explicit
+  reason, and platform builds no longer pause independently at publication
+  boundaries.
 
 ### Added - Governed Agent Skills entity-read host
 ### Added - Fresh Developer DB graph-v2 storage mode

@@ -2,13 +2,13 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-12-20
+> Last Updated: 2026-12-21
 > Update Note: Mainline CTest evidence now includes Linux and Windows full-suite artifacts; both are checked against the current `develop` commit daily.
 > Update Note: PR CI runs one release-critical build, one final-runtime gate, and path-filtered ASan+UBSan for core-module changes; full sanitizer and Wave B transaction campaigns retain nightly/manual scope.
 > Update Note: The patched llama.cpp submodule build is registered with its native training verification.
 > Update Note: Weekly source, test, benchmark, and coverage evidence audit creates one delta-gated tracker with authoritative Copilot assignment.
 > Status: active
-> Total Workflows: 104 YAML files (verified 2026-12-19)
+> Total Workflows: 105 YAML files (verified 2026-12-21)
 > AI_Used: true
 > AI_Models: "GitHub Copilot agent; exact model backend not verifiable from final document text alone"
 > AI_Contributor: "GitHub Copilot"
@@ -245,7 +245,7 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 
 ## Leitprinzipien
 
-- **Keine Schatten-CI:** Alle 104 YAML-Workflow-Dateien sind in diesem Registry dokumentiert.
+- **Keine Schatten-CI:** Alle 105 YAML-Workflow-Dateien sind in diesem Registry dokumentiert.
 - **Klare Verantwortlichkeit:** Jeder Workflow hat definierte Trigger und Zweck.
 - **Konsistente Governance:** Alle Workflows folgen Naming-, Concurrency- und Trigger-Policies.
 - **Drift Prevention:** Registry-Update ist erforderlich bei neuen Workflows (Pre-Commit-Hook in Phase 3).
@@ -452,6 +452,7 @@ Build-/Validation-Kommandos.
 | `reusable-mainline-validation-gates.yml` | Reusable: Mainline Validation Gates (Linux CTest, benchmark execution, macOS kqueue tests) | build-mainline |
 | `reusable-rag-phase-gate.yml` | Reusable: RAG Phase Gate (Shared PR gate for RAG phase file/semantic/compile checks) | gate-pr-rag-phase7/8/9/10 |
 | `reusable-release-approval-comment-gate.yml` | Reusable: Release Approval Comment Gate (Maintainer-command issue_comment release dispatch gate) | release-publication-approval |
+| `reusable-release-publication-gate.yml` | Reusable: Release Publication Gate (One protected final publication environment, with explicit overwrite policy) | release-docker-image, release-winget, release-linux-distribution, release-windows-distribution |
 | `reusable-pr-file-size.yml` | Reusable: PR File Size Policy (canonical 5 MiB added/enlarged-file enforcement) | gate-pr-file-size |
 
 ## Compliance Scorecard

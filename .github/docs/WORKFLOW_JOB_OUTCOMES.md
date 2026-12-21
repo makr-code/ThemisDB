@@ -15,8 +15,8 @@ Exact model backend not verifiable from final document text alone.
 # Workflow Job Outcome Classification
 
 Every job in `.github/workflows/*.yml` has one reviewed outcome class in
-`.github/workflow-job-outcomes.json`. The current inventory covers 104 workflows
-and 413 jobs. `tools/ci/workflow_job_outcomes.py` checks the complete job set and
+`.github/workflow-job-outcomes.json`. The current inventory covers 105 workflows
+and 418 jobs. `tools/ci/workflow_job_outcomes.py` checks the complete job set and
 a source signature for every entry.
 
 ## Classes
@@ -52,7 +52,7 @@ for a build, test, security, or package step.
 Generated from `.github/workflow-job-outcomes.json`:
 
 - `error-issue`: 92
-- `error-summary`: 225
+- `error-summary`: 230
 - `warning-summary`: 0
 - `info-summary`: 96
 

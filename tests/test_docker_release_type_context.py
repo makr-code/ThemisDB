@@ -16,7 +16,7 @@ PLATFORM = ROOT / ".github/workflows/reusable-docker-image-platform.yml"
 class DockerReleaseTypeContextTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.release = yaml.safe_load(RELEASE.read_text())
+        cls.release = yaml.safe_load(RELEASE.read_text(encoding="utf-8"))
         cls.platform = yaml.safe_load(PLATFORM.read_text())
         cls.steps = cls.platform["jobs"]["build"]["steps"]
         cls.context_step = next(
@@ -321,9 +321,14 @@ class DockerReleaseTypeContextTests(unittest.TestCase):
         )
         self.assertEqual(
             create_job["needs"],
-            ["prepare-release-context", "build-platforms"],
+            ["prepare-release-context", "build-platforms", "publication-gate"],
+        )
+        self.assertIn(
+            "needs.publication-gate.outputs.approved == 'true'",
+            create_job["if"],
         )
         self.assertIn("create-release-tag", manifest["needs"])
+        self.assertIn("publication-gate", manifest["needs"])
         self.assertIn("createRef", creation["with"]["script"])
         self.assertIn("getRef", creation["with"]["script"])
         self.assertNotIn("updateRef", creation["with"]["script"])

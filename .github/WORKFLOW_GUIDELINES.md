@@ -127,6 +127,13 @@ weiter; nur reine Reporting-/Notification-Jobs werden technisch
 nicht-blockierend gesetzt.
 Details: `.github/docs/WORKFLOW_JOB_OUTCOMES.md`.
 
+Finale externe Veröffentlichung verwendet zusätzlich
+`.github/workflows/reusable-release-publication-gate.yml`: Build und
+Validierung werden zuerst ausgeführt, danach hält genau ein Job am geschützten
+Environment an. Erst nach dessen Freigabe darf Docker, WinGet, Linux oder
+Windows publiziert werden. Ein bestehendes Ziel darf nur bei explizitem
+`overwrite` und begründeter Ausnahme ersetzt werden.
+
 ### Source-grounded implementation audit
 
 - `maintenance-source-audit.yml` compares C/C++ content hashes with the last

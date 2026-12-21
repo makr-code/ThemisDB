@@ -136,7 +136,7 @@ jobs:
     continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
-    needs: [mark-release-pending, detect-release, download-assets, prepare-linux-distro-bundle, publish-linux-distro-bundle, finalize-release-status]
+    needs: [mark-release-pending, detect-release, download-assets, prepare-linux-distro-bundle, publication-gate, publish-linux-distro-bundle, finalize-release-status]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -198,6 +198,7 @@ jobs:
       channel: ${{ steps.detect.outputs.channel }}
       metadata_profile: ${{ steps.detect.outputs.metadata_profile }}
       sign_requested: ${{ steps.detect.outputs.sign_requested }}
+      publish_environment: ${{ steps.detect.outputs.publish_environment }}
       dry_run_enabled: ${{ steps.detect.outputs.dry_run_enabled }}
     steps:
       - name: Checkout repository
@@ -297,6 +298,11 @@ jobs:
           fi
 
           VERSION="${TAG#v}"
+          case "${CHANNEL}" in
+            stable) PUBLISH_ENV="linux-distro-production" ;;
+            testing) PUBLISH_ENV="linux-distro-testing" ;;
+            nightly) PUBLISH_ENV="linux-distro-nightly" ;;
+          esac
 
           {
             echo "tag=${TAG}"
@@ -307,6 +313,7 @@ jobs:
             echo "channel=${CHANNEL}"
             echo "metadata_profile=${METADATA_PROFILE}"
             echo "sign_requested=${SIGN_REQUESTED}"
+            echo "publish_environment=${PUBLISH_ENV}"
             echo "dry_run_enabled=${DRY_RUN_ENABLED}"
           } >> "$GITHUB_OUTPUT"
 
@@ -636,10 +643,24 @@ jobs:
           path: linux-distro-bundle/
           retention-days: 90
 
+  publication-gate:
+    name: "Authorize: Linux Distro Publication"
+    needs: [detect-release, prepare-linux-distro-bundle]
+    uses: ./.github/workflows/reusable-release-publication-gate.yml
+    with:
+      environment_name: ${{ needs.detect-release.outputs.publish_environment }}
+      subject: "Linux Distro Publication"
+      version: ${{ needs.detect-release.outputs.version }}
+      publish_requested: ${{ needs.detect-release.outputs.publish_requested == 'true' }}
+      dry_run: ${{ needs.detect-release.outputs.dry_run_enabled == 'true' }}
+      evidence: "Validated Linux package metadata and distro bundle artifact are available."
+      overwrite_requested: false
+      overwrite_allowed: false
+
   publish-linux-distro-bundle:
     name: "Publish: Linux Distro Bundle (semi-automated)"
-    needs: [detect-release, prepare-linux-distro-bundle]
-    if: needs.detect-release.outputs.publish_requested == 'true' && needs.detect-release.outputs.dry_run_enabled != 'true'
+    needs: [detect-release, prepare-linux-distro-bundle, publication-gate]
+    if: needs.detect-release.outputs.publish_requested == 'true' && needs.detect-release.outputs.dry_run_enabled != 'true' && needs.publication-gate.outputs.approved == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -678,7 +699,7 @@ jobs:
   finalize-release-status:
     continue-on-error: true
     name: "Release: Finalize Linux Distro Status"
-    needs: [mark-release-pending, detect-release, prepare-linux-distro-bundle, publish-linux-distro-bundle]
+    needs: [mark-release-pending, detect-release, prepare-linux-distro-bundle, publication-gate, publish-linux-distro-bundle]
     if: always() && (github.event_name == 'release' || ((github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.dry_run != true))
     runs-on: ubuntu-latest
     timeout-minutes: 15

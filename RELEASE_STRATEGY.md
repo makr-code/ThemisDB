@@ -929,6 +929,15 @@ All four publication routes in the router accept the standalone `/hold-<registry
 
 After the Environment job becomes eligible and before dispatch, the reusable registry gate rechecks that the issue is open and its body and required label have not changed. Required reviewers or wait timers remain a GitHub-side SOC control and are not proven by repository YAML.
 
+The dispatched Docker, WinGet, Linux and Windows consumer workflows use the
+same second-stage gate `reusable-release-publication-gate.yml`. Build, scan,
+checksum and payload validation complete before this single protected
+Environment job; only after approval may the final external publication job
+run. Docker Hub overwrite is permitted only for an explicit
+`overwrite_dockerhub_image=true` request with a non-empty reason. The
+issue-comment approval authorizes dispatch, while this downstream job authorizes
+the actual registry mutation.
+
 ### Approval Workflow Permission Model
 
 All approval gates enforce the same permission model:

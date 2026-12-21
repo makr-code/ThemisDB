@@ -196,7 +196,7 @@ every PR synchronization unless changed paths make that check necessary.
 
 ## Known Complexity Risks
 
-1. **Scale:** 104 YAML files, 42,909 lines, and 411 jobs exceed the size at
+1. **Scale:** 105 YAML files and 418 jobs exceed the size at
    which manual inspection alone is reliable.
 2. **Remote cutover drift:** ten confirmed stale paths are now disabled;
    removed local approval/file-size workflows remain active remotely until the
