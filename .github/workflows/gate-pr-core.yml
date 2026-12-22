@@ -42,7 +42,6 @@ on:
       - include/api/**
       - src/network/**
       - include/network/**
-      - proto/**
       - '**/*.proto'
       - tests/test_server_authorization_evidence.py
       - include/aql/**
