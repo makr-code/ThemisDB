@@ -26,6 +26,61 @@
 namespace themis {
 namespace server {
 
+namespace {
+
+http::status statusForStoreError(errors::ErrorCode code) noexcept {
+    switch (code) {
+        case errors::ErrorCode::ERR_QUERY_CANCELLED:
+        case errors::ErrorCode::ERR_STORAGE_CANCELLED:
+            return static_cast<http::status>(499);
+        case errors::ErrorCode::ERR_QUERY_TIMEOUT:
+            return http::status::request_timeout;
+        case errors::ErrorCode::ERR_STORAGE_TIMEOUT:
+            return http::status::gateway_timeout;
+        case errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED:
+        case errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED:
+        case errors::ErrorCode::ERR_API_RESOURCE_EXHAUSTED:
+            return http::status::payload_too_large;
+        case errors::ErrorCode::ERR_STORAGE_NOT_OPEN:
+        case errors::ErrorCode::ERR_STORAGE_CLOSING:
+        case errors::ErrorCode::ERR_STORAGE_IO_ERROR:
+        case errors::ErrorCode::ERR_STORAGE_BACKEND_ERROR:
+        case errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED:
+        case errors::ErrorCode::ERR_STORAGE_DISK_FULL:
+        case errors::ErrorCode::ERR_STORAGE_PERMISSION_DENIED:
+        case errors::ErrorCode::ERR_STORAGE_LOG_FULL:
+        case errors::ErrorCode::ERR_STORAGE_REDUNDANCY_FAILED:
+            return http::status::service_unavailable;
+        case errors::ErrorCode::ERR_API_INVALID_REQUEST:
+        case errors::ErrorCode::ERR_QUERY_PARSE_FAILED:
+        case errors::ErrorCode::ERR_QUERY_INVALID_INPUT:
+            return http::status::bad_request;
+        case errors::ErrorCode::ERR_TIMESERIES_LATE_ARRIVAL:
+            return http::status::conflict;
+        case errors::ErrorCode::ERR_STORAGE_CORRUPTION:
+        case errors::ErrorCode::ERR_STORAGE_INVALID_STATE:
+        case errors::ErrorCode::ERR_CRYPTO_DECRYPTION_FAILED:
+        default:
+            return http::status::internal_server_error;
+    }
+}
+
+std::optional<Error> requestStopError(const query::RequestContext& request_context) {
+    switch (request_context.stopReason()) {
+        case query::StopReason::Cancelled:
+            return Error(errors::ErrorCode::ERR_QUERY_CANCELLED,
+                         "Time-series request cancelled");
+        case query::StopReason::DeadlineExceeded:
+            return Error(errors::ErrorCode::ERR_QUERY_TIMEOUT,
+                         "Time-series request deadline exceeded");
+        case query::StopReason::None:
+            break;
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
 TimeSeriesApiHandler::TimeSeriesApiHandler(
     std::shared_ptr<RocksDBWrapper> storage,
     std::shared_ptr<TSStore> ts_store,
@@ -103,8 +158,7 @@ http::response<http::string_body> TimeSeriesApiHandler::handlePut(
         
         if (!result) {
             span.setStatus(false, "put_failed");
-            return makeErrorResponse(http::status::internal_server_error, 
-                result.error().message(), req);
+            return makeStoreErrorResponse(result.error(), req);
         }
         
         nlohmann::json response = {
@@ -133,7 +187,8 @@ http::response<http::string_body> TimeSeriesApiHandler::handlePut(
  * @details Calls: Tracer::startSpan(), setStatus(), makeErrorResponse(), nlohmann::json::parse(), body(), contains(), is_null(), value().
  */
 http::response<http::string_body> TimeSeriesApiHandler::handleQuery(
-    const http::request<http::string_body>& req
+    const http::request<http::string_body>& req,
+    const query::RequestContext& request_context
 ) {
     auto span = Tracer::startSpan("handleTimeSeriesQuery");
     
@@ -142,6 +197,9 @@ http::response<http::string_body> TimeSeriesApiHandler::handleQuery(
         return makeErrorResponse(http::status::not_implemented, "Time-series feature not enabled", req);
     }
     auto& ts_store = *ts_store_;
+    if (const auto stopped = requestStopError(request_context)) {
+        return makeStoreErrorResponse(*stopped, req);
+    }
     
     try {
         nlohmann::json body = nlohmann::json::parse(req.body());
@@ -167,13 +225,13 @@ http::response<http::string_body> TimeSeriesApiHandler::handleQuery(
         if (body.contains("tags")) {
             query_opts.tag_filter = body["tags"];
         }
+        query_opts.request_context = request_context;
         
-        auto result = ts_store.query(query_opts);
+        auto result = ts_store.queryStrict(query_opts);
         
         if (!result) {
             span.setStatus(false, "query_failed");
-            return makeErrorResponse(http::status::internal_server_error, 
-                result.error().message(), req);
+            return makeStoreErrorResponse(result.error(), req);
         }
         
         auto& points = *result;
@@ -185,6 +243,9 @@ http::response<http::string_body> TimeSeriesApiHandler::handleQuery(
         };
         
         for (const auto& p : points) {
+            if (const auto stopped = requestStopError(request_context)) {
+                return makeStoreErrorResponse(*stopped, req);
+            }
             nlohmann::json point_json = {
                 {"entity", p.entity},
                 {"timestamp_ms", p.timestamp_ms},
@@ -195,6 +256,9 @@ http::response<http::string_body> TimeSeriesApiHandler::handleQuery(
         }
         
         span.setAttribute("points_count", static_cast<int64_t>(points.size()));
+        if (const auto stopped = requestStopError(request_context)) {
+            return makeStoreErrorResponse(*stopped, req);
+        }
         span.setStatus(true);
         return makeResponse(http::status::ok, response.dump(), req);
         
@@ -202,6 +266,9 @@ http::response<http::string_body> TimeSeriesApiHandler::handleQuery(
         span.setStatus(false, "json_error");
         return makeErrorResponse(http::status::bad_request, "JSON error: " + std::string(e.what()), req);
     } catch (const std::exception& e) {
+        if (const auto stopped = requestStopError(request_context)) {
+            return makeStoreErrorResponse(*stopped, req);
+        }
         span.setStatus(false, "error");
         return makeErrorResponse(http::status::internal_server_error, e.what(), req);
     }
@@ -214,7 +281,8 @@ http::response<http::string_body> TimeSeriesApiHandler::handleQuery(
  * @details Calls: Tracer::startSpan(), setStatus(), makeErrorResponse(), nlohmann::json::parse(), body(), contains(), is_null(), value().
  */
 http::response<http::string_body> TimeSeriesApiHandler::handleAggregate(
-    const http::request<http::string_body>& req
+    const http::request<http::string_body>& req,
+    const query::RequestContext& request_context
 ) {
     auto span = Tracer::startSpan("handleTimeSeriesAggregate");
     
@@ -223,6 +291,9 @@ http::response<http::string_body> TimeSeriesApiHandler::handleAggregate(
         return makeErrorResponse(http::status::not_implemented, "Time-series feature not enabled", req);
     }
     auto& ts_store = *ts_store_;
+    if (const auto stopped = requestStopError(request_context)) {
+        return makeStoreErrorResponse(*stopped, req);
+    }
     
     try {
         nlohmann::json body = nlohmann::json::parse(req.body());
@@ -247,13 +318,13 @@ http::response<http::string_body> TimeSeriesApiHandler::handleAggregate(
         if (body.contains("tags")) {
             query_opts.tag_filter = body["tags"];
         }
+        query_opts.request_context = request_context;
         
-        auto result = ts_store.aggregate(query_opts);
+        auto result = ts_store.aggregateStrict(query_opts);
         
         if (!result) {
             span.setStatus(false, "aggregate_failed");
-            return makeErrorResponse(http::status::internal_server_error, 
-                result.error().message(), req);
+            return makeStoreErrorResponse(result.error(), req);
         }
         
         auto& agg = *result;
@@ -272,6 +343,9 @@ http::response<http::string_body> TimeSeriesApiHandler::handleAggregate(
         };
         
         span.setAttribute("agg_count", static_cast<int64_t>(agg.count));
+        if (const auto stopped = requestStopError(request_context)) {
+            return makeStoreErrorResponse(*stopped, req);
+        }
         span.setStatus(true);
         return makeResponse(http::status::ok, response.dump(), req);
         
@@ -279,6 +353,9 @@ http::response<http::string_body> TimeSeriesApiHandler::handleAggregate(
         span.setStatus(false, "json_error");
         return makeErrorResponse(http::status::bad_request, "JSON error: " + std::string(e.what()), req);
     } catch (const std::exception& e) {
+        if (const auto stopped = requestStopError(request_context)) {
+            return makeStoreErrorResponse(*stopped, req);
+        }
         span.setStatus(false, "error");
         return makeErrorResponse(http::status::internal_server_error, e.what(), req);
     }
@@ -808,9 +885,7 @@ http::response<http::string_body> TimeSeriesApiHandler::handlePrometheusRemoteWr
             auto result = ts_store.putDataPoints(batch);
             if (!result) {
                 span.setStatus(false, "put_failed");
-                return makeErrorResponse(http::status::internal_server_error,
-                                         "Failed to store time series data: "
-                                         + result.error().message(), req);
+                return makeStoreErrorResponse(result.error(), req);
             }
             accepted = batch.size();
         }
@@ -847,6 +922,20 @@ http::response<http::string_body> TimeSeriesApiHandler::makeErrorResponse(
         {"error", true},
         {"message", message},
         {"status_code", static_cast<int>(status)}
+    };
+    return makeResponse(status, error_body.dump(), req);
+}
+
+http::response<http::string_body> TimeSeriesApiHandler::makeStoreErrorResponse(
+    const Error& error,
+    const http::request<http::string_body>& req
+) {
+    const auto status = statusForStoreError(error.code());
+    nlohmann::json error_body = {
+        {"error", true},
+        {"message", error.message()},
+        {"status_code", static_cast<int>(status)},
+        {"error_code", static_cast<int>(error.code())}
     };
     return makeResponse(status, error_body.dump(), req);
 }

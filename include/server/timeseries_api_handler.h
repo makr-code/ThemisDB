@@ -11,6 +11,8 @@
 
 #pragma once
 #include "server/auth_middleware.h"
+#include "query/request_context.h"
+#include "utils/expected.h"
 
 #include <functional>
 #include <map>
@@ -64,14 +66,18 @@ public:
      * @param[in] req Input parameter.
      * @return Return value.
      */
-    http::response<http::string_body> handleQuery(const http::request<http::string_body>& req);
+    http::response<http::string_body> handleQuery(
+        const http::request<http::string_body>& req,
+        const query::RequestContext& request_context);
 
     /**
      * @brief Handle Aggregate.
      * @param[in] req Input parameter.
      * @return Return value.
      */
-    http::response<http::string_body> handleAggregate(const http::request<http::string_body>& req);
+    http::response<http::string_body> handleAggregate(
+        const http::request<http::string_body>& req,
+        const query::RequestContext& request_context);
 
     /**
      * @brief Handle Config Get.
@@ -172,6 +178,8 @@ private:
      */
     http::response<http::string_body> makeErrorResponse(
         http::status status, const std::string& message, const http::request<http::string_body>& req);
+    http::response<http::string_body> makeStoreErrorResponse(
+        const Error& error, const http::request<http::string_body>& req);
     /**
      * @brief Make Response.
      * @param[in] status Input parameter.
