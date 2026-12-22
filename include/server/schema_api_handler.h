@@ -54,11 +54,12 @@ public:
     ~SchemaApiHandler();
 
     /**
-     * @brief Configure optional RBAC enforcement for metadata HTTP handlers.
+     * @brief Configure required RBAC enforcement for metadata HTTP handlers.
      * @param provider Shared provider retained for the handler lifetime; nullptr
-     *        disables this additional metadata-specific gate.
-     * @note When configured, requests require an enabled AuthMiddleware and a
-     *       valid bearer token; missing identity fails closed with HTTP 401.
+     *        makes metadata routes unavailable.
+     * @note Requests require an enabled AuthMiddleware, a valid bearer token,
+     *       and a verified principal and tenant. No authentication-disabled
+     *       metadata mode is inferred.
      */
     void setMetadataSecurityProvider(
         std::shared_ptr<const metadata::IMetadataSecurityProvider> provider);
@@ -71,6 +72,12 @@ public:
      */
     void setAuthMiddleware(std::shared_ptr<AuthMiddleware> auth);
 
+    /**
+     * @brief Configure the trusted tenant owning this database.
+     * @param tenant_id Non-empty tenant accepted by the metadata routes. Empty
+     *        means no database-wide tenant restriction is configured.
+     */
+    void setDatabaseTenantId(std::string tenant_id);
 
     /**
      * @brief Set Statistics Collector.
@@ -338,11 +345,12 @@ private:
         const std::string& message) const;
 
     /**
-     * @brief Apply optional provider authorization before handling a metadata request.
+     * @brief Apply provider authorization before handling a metadata request.
      * @param req Request whose path, method, and bearer identity determine access.
      * @return An HTTP error response when identity or permission is denied;
      *         std::nullopt when the request may proceed.
-     * @note A null provider preserves the existing unauthenticated handler behavior.
+     * @note A null provider fails closed with HTTP 503 before any metadata
+     *       manager or scanner is consulted.
      */
     std::optional<http::response<http::string_body>> authorizeMetadataRequest(
         const http::request<http::string_body>& req) const;
@@ -352,6 +360,7 @@ private:
     SchemaManager*          schema_mgr_          = nullptr;  ///< Non-owning
     std::shared_ptr<const metadata::IMetadataSecurityProvider> metadata_security_provider_;
     std::shared_ptr<AuthMiddleware> auth_middleware_;
+    std::string database_tenant_id_;
     StatisticsCollector*    stats_collector_     = nullptr;  ///< Non-owning
     SchemaConstraints*      schema_constraints_  = nullptr;  ///< Non-owning
     SchemaVersionManager*   version_mgr_         = nullptr;  ///< Non-owning

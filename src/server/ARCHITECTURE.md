@@ -541,8 +541,12 @@ MCP reads metadata through its own `SchemaManager`. Their response shapes and
 edge policies differ. The [plan's candidate inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#stats-candidate-inventory)
 records the evidence and leaves the shared-slice selection open.
 By contrast, HTTP `/api/v1/schema` and MCP `get_schema` both invoke
-`SchemaManager::toJSON()` on separately owned managers; they differ in
-authorization, response envelope and cache state. The
+`SchemaManager::toJSON()` on separately owned managers. Their reviewed
+authorization boundary is aligned: the host-injected metadata provider,
+enabled authenticator, verified principal/tenant, database-tenant check and
+metadata grant are evaluated before either manager is called. A missing
+provider is terminal (HTTP 503; MCP provider-unavailable error), never an
+instruction to scan. Response envelope and cache state may still differ. The
 [schema candidate inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#schema-candidate-inventory)
 specifies the prerequisites before treating this as a shared vertical slice.
 The [RPC/wire inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#schema-across-rpc-and-wire)

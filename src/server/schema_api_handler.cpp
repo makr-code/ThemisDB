@@ -66,11 +66,16 @@ void SchemaApiHandler::setAuthMiddleware(std::shared_ptr<AuthMiddleware> auth) {
     auth_middleware_ = std::move(auth);
 }
 
+void SchemaApiHandler::setDatabaseTenantId(std::string tenant_id) {
+    database_tenant_id_ = std::move(tenant_id);
+}
+
 std::optional<http::response<http::string_body>>
 SchemaApiHandler::authorizeMetadataRequest(
     const http::request<http::string_body>& req) const {
     if (!metadata_security_provider_) {
-        return std::nullopt;
+        return makeError(req, http::status::service_unavailable,
+                         "Metadata authorization provider is not configured");
     }
 
     if (!auth_middleware_ || !auth_middleware_->isEnabled()) {
@@ -92,9 +97,15 @@ SchemaApiHandler::authorizeMetadataRequest(
     }
 
     const auto identity = auth_middleware_->validateToken(*token);
-    if (!identity.authorized || identity.user_id.empty()) {
+    if (!identity.authorized || identity.user_id.empty() ||
+        identity.tenant_id.empty()) {
         return makeError(req, http::status::unauthorized,
                          "Invalid or incomplete authenticated identity");
+    }
+    if (!database_tenant_id_.empty() &&
+        identity.tenant_id != database_tenant_id_) {
+        return makeError(req, http::status::forbidden,
+                         "Authenticated tenant does not own this database");
     }
 
     std::string path(req.target());

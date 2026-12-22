@@ -18,9 +18,12 @@
 #include <boost/beast/http.hpp>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include "server/schema_api_handler.h"
+#include "server/auth_middleware.h"
 #include "metadata/column_lineage.h"
+#include "metadata/imetadata_security_provider.h"
 
 using json = nlohmann::json;
 namespace http = boost::beast::http;
@@ -32,6 +35,7 @@ using namespace themis::server;
 static http::request<http::string_body> makeGet(const std::string& target) {
     http::request<http::string_body> req{http::verb::get, target, 11};
     req.set(http::field::content_type, "application/json");
+    req.set(http::field::authorization, "Bearer schema-lineage-test-token");
     req.prepare_payload();
     return req;
 }
@@ -40,6 +44,7 @@ static http::request<http::string_body> makePost(const std::string& target,
                                                   const std::string& body) {
     http::request<http::string_body> req{http::verb::post, target, 11};
     req.set(http::field::content_type, "application/json");
+    req.set(http::field::authorization, "Bearer schema-lineage-test-token");
     req.body() = body;
     req.prepare_payload();
     return req;
@@ -54,6 +59,20 @@ protected:
         // do not touch those members, so nullptr is safe for these tests.
         handler_ = std::make_unique<SchemaApiHandler>(nullptr, nullptr, nullptr);
         tracker_ = std::make_unique<ColumnLineageTracker>();
+        provider_ = std::make_shared<InMemoryRbacMetadataSecurityProvider>();
+        provider_->grant("schema-lineage-test-user",
+                         MetadataOperation::READ_LINEAGE, "*");
+        provider_->grant("schema-lineage-test-user",
+                         MetadataOperation::WRITE_LINEAGE, "*");
+        auth_ = std::make_shared<themis::AuthMiddleware>();
+        themis::AuthMiddleware::TokenConfig token;
+        token.token = "schema-lineage-test-token";
+        token.user_id = "schema-lineage-test-user";
+        token.tenant_id = "tenant-a";
+        auth_->addToken(std::move(token));
+        handler_->setMetadataSecurityProvider(provider_);
+        handler_->setAuthMiddleware(auth_);
+        handler_->setDatabaseTenantId("tenant-a");
     }
 
     SchemaApiHandler& handler() { return *handler_; }
@@ -65,6 +84,8 @@ protected:
 
     std::unique_ptr<SchemaApiHandler>     handler_;
     std::unique_ptr<ColumnLineageTracker> tracker_;
+    std::shared_ptr<InMemoryRbacMetadataSecurityProvider> provider_;
+    std::shared_ptr<themis::AuthMiddleware> auth_;
 };
 
 // ─── 503 when tracker not attached ───────────────────────────────────────────

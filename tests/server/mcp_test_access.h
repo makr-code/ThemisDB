@@ -129,6 +129,12 @@ struct McpServerTestAccess {
     static void clearGuard(McpServer& server) {
         server.operation_guard_.reset();
     }
+
+    static void clearAuthorizationProviders(McpServer& server) {
+        server.metadata_security_provider_.reset();
+        server.policy_engine_ = nullptr;
+        server.database_tenant_id_.clear();
+    }
 };
 
 } // namespace themis::server

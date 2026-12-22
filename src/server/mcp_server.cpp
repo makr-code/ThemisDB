@@ -1485,6 +1485,12 @@ std::optional<json> McpServer::authorizeMetadataRead() const {
         return std::nullopt;
     }
 
+    if (!metadata_security_provider_) {
+        return authorizationError(
+            "MCP_METADATA_PROVIDER_UNAVAILABLE",
+            "Metadata authorization provider is not configured");
+    }
+
     const auto& identity = *current_request_identity;
     if (identity.principal_id.empty() || identity.tenant_id.empty()) {
         return authorizationError(
@@ -1497,12 +1503,6 @@ std::optional<json> McpServer::authorizeMetadataRead() const {
             "MCP_TENANT_MISMATCH",
             "Verified tenant does not own this database");
     }
-    if (!metadata_security_provider_) {
-        return authorizationError(
-            "MCP_METADATA_PROVIDER_UNAVAILABLE",
-            "Metadata authorization provider is not configured");
-    }
-
     try {
         metadata_security_provider_->assertPermission(
             identity.principal_id, metadata::MetadataOperation::READ_SCHEMA, "*");
