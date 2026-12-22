@@ -145,6 +145,10 @@ Status: Active
   Copilot sessions. Its prompt starts with an exact mandatory PR-body template
   so the five summary fields and exact validation outcomes must be present
   before completion; queue validation remains independent and fail-closed.
+  The prompt also grants explicit decision authority to choose the smallest
+  repository-consistent best practice without pausing for approval on ordinary
+  technical choices; only genuinely external or contradictory blockers require
+  human input.
 - Module-local documents remain authoritative. The generated files distinguish
   checkbox posture from implementation, execution, acceptance, release and
   security evidence.

@@ -216,6 +216,19 @@ def _create_copilot_task(
     issue: dict[str, Any],
 ) -> str:
     pr_contract = """\
+AUTONOMOUS DECISION POLICY
+
+For a Copilot-ready issue, choose the smallest repository-consistent
+best-practice solution without asking for approval on ordinary technical
+decisions. Resolve ambiguity from repository code, tests, architecture docs,
+and existing conventions. Document the selected approach and rationale.
+
+Pause for human input only when the acceptance criterion genuinely depends on
+external authorization, unavailable hardware or credentials, or contradictory
+repository requirements that cannot be resolved safely. Do not ask for approval
+merely to choose APIs, test structure, formatting, or a compatible
+implementation detail.
+
 MANDATORY COMPLETION CONTRACT
 
 Before the agent task completes, update the pull request body itself with this exact section:
