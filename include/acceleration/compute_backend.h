@@ -19,6 +19,8 @@
 #include <atomic>
 #include <algorithm>
 #include <shared_mutex>
+#include <mutex>
+#include <unordered_set>
 #include "acceleration/error_context.h"
 #include "acceleration/kernel_invocation.h"
 #include "acceleration/compute_future.h"
@@ -631,6 +633,7 @@ private:
 
 // Forward declaration
 class PluginLoader;
+class BackendPlugin;
 
 // Backend registry for managing different acceleration backends
 class BackendRegistry {
@@ -650,14 +653,17 @@ public:
     /**
      * @brief Load Plugins.
      * @param[in] pluginDirectory Input parameter.
-     * @return Return value.
+     * @return Number of newly admitted plugins; an identical repeated scan
+     *         returns zero. Conflicting plugin definitions are not admitted.
      */
     size_t loadPlugins(const std::string& pluginDirectory);
     
     /**
      * @brief Load Plugin.
      * @param[in] pluginPath Input parameter.
-     * @return True when the operation succeeds.
+     * @return True when the plugin is newly admitted or is already admitted
+     *         with identical identity and content; false for invalid or
+     *         conflicting definitions.
      */
     bool loadPlugin(const std::string& pluginPath);
     
@@ -868,6 +874,8 @@ struct CapabilityRequirements {
     void shutdownAll();
     
 private:
+    void admitPluginBackends(const std::vector<BackendPlugin*>& plugins);
+
     BackendRegistry();
     ~BackendRegistry();
     BackendRegistry(const BackendRegistry&) = delete;
@@ -879,9 +887,13 @@ private:
     // Write operations (registerBackend, shutdownAll, initializeRuntime,
     // autoDetect, loadPlugins, loadPlugin) acquire an exclusive lock.
     mutable std::shared_mutex registryMutex_;
+    // Serializes plugin scan/load against other admission and shutdown work.
+    // Plugin callbacks are invoked without registryMutex_ held.
+    mutable std::recursive_mutex pluginAdmissionMutex_;
 
     std::vector<std::unique_ptr<IComputeBackend>> backends_;
     std::unordered_map<BackendType, RegisteredBackend> typeIndex_;
+    std::unordered_set<std::string> registeredPluginNames_;
     std::unique_ptr<PluginLoader> pluginLoader_;
     KernelRegistry kernelRegistry_;
 

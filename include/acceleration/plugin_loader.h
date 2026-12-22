@@ -15,6 +15,7 @@
 #include <string>
 #include <memory>
 #include <functional>
+#include <mutex>
 #include <vector>
 
 namespace themis {
@@ -89,38 +90,54 @@ public:
     /**
      * @brief Load Plugin.
      * @param[in] libraryPath Input parameter.
-     * @return True when the operation succeeds.
+     * @return True when the plugin was admitted or was already admitted
+     *         with identical signed content; conflicting definitions and
+     *         verification failures return false.
+     * @thread_safety Concurrent load, scan, unload, and snapshot operations
+     *        are serialized. Returned plugin pointers are borrowed and remain
+     *        valid only while the plugin is not unloaded.
      */
     bool loadPlugin(const std::string& libraryPath);
     
     /**
      * @brief Load Plugins From Directory.
      * @param[in] directoryPath Input parameter.
-     * @return Return value.
+     * @return Number of newly admitted plugins; identical admitted providers
+     *         do not contribute to the count.
+     * @thread_safety Concurrent load, scan, unload, and snapshot operations
+     *        are serialized. Pointers returned by getLoadedPlugins() remain
+     *        borrowed and are not protected after that call returns.
      */
     size_t loadPluginsFromDirectory(const std::string& directoryPath);
     
     /**
      * @brief Unload Plugin.
      * @param[in] pluginName Input parameter.
+     * @thread_safety Removal is serialized with load, scan, and snapshot
+     *        operations. The plugin is destroyed before its library is closed.
      */
     void unloadPlugin(const std::string& pluginName);
     
     /**
      * @brief Unload All Plugins.
+     * @thread_safety Plugin state is detached under the loader lock; plugin
+     *        destructors and library unloading run after releasing that lock.
      */
     void unloadAllPlugins();
     
     /**
      * @brief Get Plugin.
      * @param[in] pluginName Input parameter.
-     * @return Pointer to the result.
+     * @return Borrowed pointer, or nullptr if not loaded. Its lifetime is not
+     *         extended or protected after this call returns.
      */
     BackendPlugin* getPlugin(const std::string& pluginName) const;
     
     /**
      * @brief Get Loaded Plugins.
-     * @return Return value.
+     * @return Borrowed plugin pointers. Each remains valid only while its
+     *         plugin is loaded; this snapshot does not extend plugin lifetime
+     *         or synchronize later pointer use with unload operations.
      */
     std::vector<BackendPlugin*> getLoadedPlugins() const;
 
@@ -135,6 +152,13 @@ private:
     
     std::vector<PluginHandle> plugins_;
     std::vector<std::string> trusted_signer_fingerprints_;
+    mutable std::recursive_mutex mutex_;
+
+    bool loadPluginLocked(const std::string& libraryPath);
+    std::vector<PluginHandle> detachAllPlugins();
+    void destroyPluginHandles(std::vector<PluginHandle> plugins);
+
+    friend class BackendRegistry;
     
     /**
      * @brief Load Library.

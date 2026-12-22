@@ -14,7 +14,9 @@
 
 #include <algorithm>
 #include <ctime>
+#include <exception>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <utility>
 
@@ -124,6 +126,13 @@ void PluginLoader::unloadLibrary(void *handle) {
  * @details Calls: PluginSecurityVerifier::validatePluginPath(), PluginSecurityAuditor::instance(), logEvent(), std::time(), stat(), c_str(), verifier(), verifyPlugin().
  */
 bool PluginLoader::loadPlugin(const std::string &libraryPath) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    return loadPluginLocked(libraryPath);
+}
+
+bool PluginLoader::loadPluginLocked(const std::string &libraryPath) {
+    namespace fs = std::filesystem;
+
     // SECURITY: Validate path to prevent path traversal attacks
     std::string pathError = {};
     if (!PluginSecurityVerifier::validatePluginPath(libraryPath, pathError)) {
@@ -132,6 +141,13 @@ bool PluginLoader::loadPlugin(const std::string &libraryPath) {
         auto &auditor = PluginSecurityAuditor::instance();
         auditor.logEvent({PluginSecurityEvent::EventType::POLICY_VIOLATION, libraryPath, "", pathError,
                           static_cast<uint64_t>(std::time(nullptr)), "FAILURE"});
+        return false;
+    }
+
+    std::error_code canonicalError;
+    const fs::path canonicalPath = fs::canonical(libraryPath, canonicalError);
+    if (canonicalError) {
+        std::cerr << "Plugin path cannot be resolved: " << libraryPath << std::endl;
         return false;
     }
 
@@ -184,6 +200,28 @@ bool PluginLoader::loadPlugin(const std::string &libraryPath) {
         return false;
     }
 
+    const std::string fileHash = verifier.calculateFileHash(libraryPath);
+    if (fileHash.empty()) {
+        std::cerr << "Plugin hash calculation failed: " << libraryPath << std::endl;
+        return false;
+    }
+    const std::string resolvedPath = canonicalPath.string();
+    for (const auto &loaded : plugins_) {
+        if (loaded.path == resolvedPath) {
+            if (loaded.fileHash == fileHash) {
+                return true;
+            }
+            std::cerr << "Conflicting plugin contents for canonical path: " << resolvedPath << std::endl;
+            return false;
+        }
+        if (loaded.fileHash == fileHash) {
+            // The hash identifies the exact signed library bytes. Treat a
+            // second path to those bytes as the same admitted definition
+            // without invoking its factory a second time.
+            return true;
+        }
+    }
+
     std::cout << "SECURITY: Plugin verification passed: " << libraryPath << std::endl;
 
     // Load the shared library
@@ -195,35 +233,67 @@ bool PluginLoader::loadPlugin(const std::string &libraryPath) {
 #endif
         return false;
     }
+    std::unique_ptr<void, std::function<void(void *)>> handleGuard(
+        handle, [this](void *loadedHandle) { unloadLibrary(loadedHandle); });
 
     // Get the plugin factory function
     auto createFunc = reinterpret_cast<CreatePluginFunc>(getSymbol(handle, "CreateBackendPlugin"));
     if (!createFunc) {
         std::cerr << "Plugin library does not export CreateBackendPlugin: " << libraryPath << std::endl;
-        unloadLibrary(handle);
         return false;
     }
 
     // Create the plugin instance
-    BackendPlugin *plugin = createFunc();
+    std::unique_ptr<BackendPlugin> plugin;
+    try {
+        plugin.reset(createFunc());
+    } catch (const std::exception &ex) {
+        std::cerr << "Plugin factory threw while loading " << libraryPath << ": " << ex.what() << std::endl;
+        return false;
+    } catch (...) {
+        std::cerr << "Plugin factory threw while loading " << libraryPath << std::endl;
+        return false;
+    }
     if (!plugin) {
         std::cerr << "Failed to create plugin instance: " << libraryPath << std::endl;
-        unloadLibrary(handle);
         return false;
+    }
+
+    const char *pluginName = plugin->pluginName();
+    if (!pluginName || pluginName[0] == '\0') {
+        std::cerr << "Plugin has an empty name: " << libraryPath << std::endl;
+        return false;
+    }
+    const std::string name(pluginName);
+
+    for (const auto &loaded : plugins_) {
+        if (loaded.name == name) {
+            const bool sameDefinition = loaded.fileHash == fileHash;
+            plugin.reset();
+            if (sameDefinition) {
+                return true;
+            }
+            std::cerr << "Conflicting plugin definition for name: " << name << std::endl;
+            return false;
+        }
     }
 
     // Store the plugin
     PluginHandle pluginHandle;
-    pluginHandle.libraryHandle = handle;
-    pluginHandle.plugin.reset(plugin);
-    pluginHandle.name     = plugin->pluginName();
-    pluginHandle.path     = libraryPath;
-    pluginHandle.fileHash = verifier.calculateFileHash(libraryPath);
+    pluginHandle.libraryHandle = handleGuard.get();
+    pluginHandle.plugin = std::move(plugin);
+    pluginHandle.name     = name;
+    pluginHandle.path     = resolvedPath;
+    pluginHandle.fileHash = fileHash;
 
+    const std::string loadedName = pluginHandle.name;
+    const std::string hashPrefix = pluginHandle.fileHash.substr(0, 16);
+    const char *version = pluginHandle.plugin->pluginVersion();
     plugins_.push_back(std::move(pluginHandle));
+    handleGuard.release();
 
-    std::cout << "Loaded plugin: " << plugin->pluginName() << " v" << plugin->pluginVersion()
-              << " (Hash: " << pluginHandle.fileHash.substr(0, 16) << "...)" << std::endl;
+    std::cout << "Loaded plugin: " << loadedName << " v" << (version ? version : "unknown")
+              << " (Hash: " << hashPrefix << "...)" << std::endl;
 
     return true;
 }
@@ -235,6 +305,7 @@ bool PluginLoader::loadPlugin(const std::string &libraryPath) {
  * @details Calls: fs::exists(), fs::is_directory(), fs::canonical(), defined(), fs::directory_iterator(), is_symlink(), path(), value().
  */
 size_t PluginLoader::loadPluginsFromDirectory(const std::string &directoryPath) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     namespace fs = std::filesystem;
 
     if (!fs::exists(directoryPath) || !fs::is_directory(directoryPath)) {
@@ -293,8 +364,9 @@ size_t PluginLoader::loadPluginsFromDirectory(const std::string &directoryPath) 
         std::string filename = entry.path().filename().string();
 
         // Check if it's a plugin library (starts with "themis_accel_" and has correct extension)
-        if (filename.find("themis_accel_") == 0 && filename.find(extension) != std::string::npos) {
-            if (loadPlugin(path)) {
+        if (filename.find("themis_accel_") == 0 && filename.ends_with(extension)) {
+            const size_t previousCount = plugins_.size();
+            if (loadPluginLocked(path) && plugins_.size() > previousCount) {
                 loadedCount++;
             }
         }
@@ -311,13 +383,20 @@ size_t PluginLoader::loadPluginsFromDirectory(const std::string &directoryPath) 
  * @details Calls: begin(), end(), unloadLibrary(), erase().
  */
 void PluginLoader::unloadPlugin(const std::string &pluginName) {
+    PluginHandle removed;
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     for (auto it = plugins_.begin(); it != plugins_.end(); ++it) {
         if (it->name == pluginName) {
-            std::cout << "Unloading plugin: " << pluginName << std::endl;
-            unloadLibrary(it->libraryHandle);
+            removed = std::move(*it);
             plugins_.erase(it);
-            return;
+            break;
         }
+    }
+    if (removed.libraryHandle) {
+        std::cout << "Unloading plugin: " << pluginName << std::endl;
+        removed.plugin.reset();
+        unloadLibrary(removed.libraryHandle);
+        removed.libraryHandle = nullptr;
     }
 }
 
@@ -326,14 +405,30 @@ void PluginLoader::unloadPlugin(const std::string &pluginName) {
  * @details Calls: unloadLibrary(), clear().
  */
 void PluginLoader::unloadAllPlugins() {
-    for (auto &plugin : plugins_) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    destroyPluginHandles(detachAllPlugins());
+}
+
+std::vector<PluginLoader::PluginHandle> PluginLoader::detachAllPlugins() {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    std::vector<PluginHandle> detached;
+    detached.swap(plugins_);
+    return detached;
+}
+
+void PluginLoader::destroyPluginHandles(std::vector<PluginHandle> plugins) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    for (auto &plugin : plugins) {
         std::cout << "Unloading plugin: " << plugin.name << std::endl;
+        // The plugin object's virtual destructor lives in the shared library.
+        plugin.plugin.reset();
         unloadLibrary(plugin.libraryHandle);
+        plugin.libraryHandle = nullptr;
     }
-    plugins_.clear();
 }
 
 BackendPlugin *PluginLoader::getPlugin(const std::string &pluginName) const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     for (const auto &plugin : plugins_) {
         if (plugin.name == pluginName) {
             return plugin.plugin.get();
@@ -343,6 +438,7 @@ BackendPlugin *PluginLoader::getPlugin(const std::string &pluginName) const {
 }
 
 std::vector<BackendPlugin *> PluginLoader::getLoadedPlugins() const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     std::vector<BackendPlugin *> result = {};
 
     result.reserve(plugins_.size());

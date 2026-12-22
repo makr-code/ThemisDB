@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-22"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -35,6 +35,10 @@ Most operation methods return results directly. Callers must validate the inputs
 - `getBest*Backend()` returns a non-owning pointer or `nullptr` if no interface is available. `select*BackendFor()` additionally applies `CapabilityRequirements`.
 - `getAvailableBackends()` and `getFallbackOrder()` expose registered types and the fixed preference sequence. `initializeRuntime()` initializes discovery and selection; `shutdownAll()` shuts down registered backends.
 - `PluginLoader` always requires signed backend plugins from pinned X.509 signer certificates. The default loader reads comma-separated fingerprints from `THEMIS_PLUGIN_TRUSTED_SIGNER_FINGERPRINTS`; an empty setting rejects all plugin loads. Callers may instead inject fingerprints into its constructor.
+- `BackendRegistry::loadPlugins()` returns the number of newly admitted libraries; a repeat scan of identical providers returns zero and does not invoke their factory again or register additional backends. Admission deduplicates by canonical path and signed content hash. A second definition with the same plugin name but different signed content, or changed contents at an already admitted canonical path, is rejected.
+- Registry plugin scan/load operations are serialized with one another and `shutdownAll()`. Plugin verification, factory calls, and backend construction run without `registryMutex_`; the resulting backend pointers are published together under its exclusive lock so selection sees the old or new registry state, not a partially admitted batch. Shutdown clears selections and detaches registry backends under that lock, then invokes shutdown/destruction and unloads plugin libraries outside it while retaining the admission gate.
+- `BackendRegistry` and `PluginLoader` pointer getters return borrowed pointers. Their internal locks protect the lookup/snapshot operation only; they do not pin object lifetime after return or make later pointer use safe against shutdown/unload. Callers must not delete these pointers. The existing caller-quiescence/lifetime contract remains an open roadmap item.
+- The plugin factory remains the existing `CreateBackendPlugin` C entry point and `CreatePluginFunc` signature; no factory ABI change is required for idempotent admission.
 - `EnhancedPluginSecurityVerifier` rejects hash-only authorization and requires pinned signer identity at signature verification levels; `allowUnsigned` cannot bypass the policy.
 - `DeviceManager::probeDevices()` returns a cached vector of `DeviceCapabilityInfo`; `refresh()` performs immediate re-enumeration. `getBestDevice()` chooses the healthy accelerator with the most reported free VRAM, otherwise CPU fallback. Its cache TTL is 60 seconds.
 

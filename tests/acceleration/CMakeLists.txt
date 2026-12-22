@@ -164,3 +164,73 @@ if(NOT TARGET test_zluda_backend_bridge)
 
     message(STATUS "ZLUDA backend bridge tests registered (THEMIS_ENABLE_ZLUDA=1, no GPU required)")
 endif()
+
+# Signed end-to-end plugin admission regressions. Keep the fixture libraries
+# test-only; they exercise the production loader and unchanged factory ABI.
+if(TARGET OpenSSL::Crypto)
+    foreach(_plugin_fixture IN ITEMS idempotent concurrent conflict)
+        if(_plugin_fixture STREQUAL "conflict")
+            set(_plugin_fixture_name "AdmissionIdempotentFixture")
+            set(_plugin_fixture_version "2")
+        elseif(_plugin_fixture STREQUAL "idempotent")
+            set(_plugin_fixture_name "AdmissionIdempotentFixture")
+            set(_plugin_fixture_version "1")
+        else()
+            set(_plugin_fixture_name "AdmissionConcurrentFixture")
+            set(_plugin_fixture_version "1")
+        endif()
+
+        add_library(themis_accel_admission_${_plugin_fixture} SHARED
+            plugin_admission_fixture.cpp
+        )
+        set_target_properties(themis_accel_admission_${_plugin_fixture} PROPERTIES
+            PREFIX ""
+            OUTPUT_NAME "themis_accel_admission_${_plugin_fixture}"
+        )
+        target_include_directories(themis_accel_admission_${_plugin_fixture} PRIVATE
+            ${THEMIS_ROOT_DIR}/include
+        )
+        target_compile_definitions(themis_accel_admission_${_plugin_fixture} PRIVATE
+            THEMIS_TEST_PLUGIN_NAME="${_plugin_fixture_name}"
+            THEMIS_TEST_PLUGIN_VERSION="${_plugin_fixture_version}"
+        )
+    endforeach()
+
+    add_executable(test_acceleration_plugin_admission_focused
+        test_plugin_admission.cpp
+    )
+    target_include_directories(test_acceleration_plugin_admission_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+        ${THEMIS_ROOT_DIR}/src
+    )
+    set(_acceleration_admission_core_target themis_core)
+    if(THEMIS_BUILD_MODULAR AND TARGET themis_base)
+        set(_acceleration_admission_core_target themis_base)
+    endif()
+    target_link_libraries(test_acceleration_plugin_admission_focused PRIVATE
+        ${TEST_LIBS}
+        ${_acceleration_admission_core_target}
+        OpenSSL::Crypto
+        Threads::Threads
+        ${CMAKE_DL_LIBS}
+    )
+    target_compile_definitions(test_acceleration_plugin_admission_focused PRIVATE
+        THEMIS_ADMISSION_FIXTURE_IDEMPOTENT="$<TARGET_FILE:themis_accel_admission_idempotent>"
+        THEMIS_ADMISSION_FIXTURE_CONCURRENT="$<TARGET_FILE:themis_accel_admission_concurrent>"
+        THEMIS_ADMISSION_FIXTURE_CONFLICT="$<TARGET_FILE:themis_accel_admission_conflict>"
+        THEMIS_TEST_BUILD=1
+    )
+    add_dependencies(test_acceleration_plugin_admission_focused
+        themis_accel_admission_idempotent
+        themis_accel_admission_concurrent
+        themis_accel_admission_conflict
+    )
+    themis_register_module_focused_test(
+        MODULE acceleration
+        NAME AccelerationPluginAdmissionFocusedTests
+        TARGET test_acceleration_plugin_admission_focused
+        TIER unit
+        TIMEOUT 120
+        LABELS plugin admission signed-loader thread-safety
+    )
+endif()
