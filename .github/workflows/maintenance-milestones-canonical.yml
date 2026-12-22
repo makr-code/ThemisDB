@@ -1,0 +1,83 @@
+name: "Maintenance: Canonical Milestones"
+
+on:
+  schedule:
+    - cron: "20 5 * * 1"
+  push:
+    branches: [develop]
+    paths:
+      - ".github/milestones.yml"
+      - "scripts/ci/sync_canonical_metadata.py"
+      - ".github/workflows/maintenance-milestones-canonical.yml"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        type: boolean
+        default: true
+      apply:
+        type: boolean
+        default: false
+      assign_open_issues:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: canonical-milestones
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: "Canonical: Sync milestones"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || 'develop' }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --disable-pip-version-check pyyaml
+      - name: Resolve apply mode
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          APPLY_INPUT: ${{ inputs.apply }}
+          DRY_RUN_INPUT: ${{ inputs.dry_run }}
+        run: |
+          apply=false
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            apply=true
+          elif [ "$(printf '%s' "$APPLY_INPUT" | tr '[:upper:]' '[:lower:]')" = "true" ] &&
+               [ "$(printf '%s' "$DRY_RUN_INPUT" | tr '[:upper:]' '[:lower:]')" != "true" ]; then
+            apply=true
+          fi
+          echo "apply=$apply" >> "$GITHUB_OUTPUT"
+      - name: Sync registry milestones
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=()
+          [ "${{ steps.mode.outputs.apply }}" = "true" ] && args+=(--apply)
+          python scripts/ci/sync_canonical_metadata.py \
+            --repo-root . \
+            --repo "$GITHUB_REPOSITORY" \
+            milestones "${args[@]}"
+      - name: Assign only missing milestones from trusted labels
+        if: github.event_name == 'schedule' || inputs.assign_open_issues == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=()
+          [ "${{ steps.mode.outputs.apply }}" = "true" ] && args+=(--apply)
+          python scripts/ci/sync_canonical_metadata.py \
+            --repo-root . \
+            --repo "$GITHUB_REPOSITORY" \
+            assign-milestones "${args[@]}"

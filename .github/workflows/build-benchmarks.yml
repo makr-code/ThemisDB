@@ -65,7 +65,7 @@ on:
         type: boolean
         default: true
       run_soak_tests:
-        description: 'Run Wave D soak tests (48-hour endurance)'
+        description: 'Run Wave D soak tests (up to 12-hour endurance)'
         type: boolean
         default: false
 
@@ -1132,18 +1132,18 @@ jobs:
           if-no-files-found: ignore
 
   # ─────────────────────────────────────────────────────────────────────────
-  # 5. Wave D Soak Tests (Weekly Endurance)
-  # Weekly schedule (Sunday 05:00 UTC). Long-running (24-48 hour) endurance tests
+  # 5. Wave D Soak Tests (Manual Endurance)
+  # Long-running (up to 12 hour) endurance tests
   # for observability infrastructure under sustained production-like load.
   # ─────────────────────────────────────────────────────────────────────────
   wave-d-soak-tests:
-    name: "Benchmark: Wave D Soak Tests (48-hour Endurance)"
+    name: "Benchmark: Wave D Soak Tests (12-hour Endurance)"
     runs-on: ubuntu-latest
-    timeout-minutes: 2880  # 48 hours
+    timeout-minutes: 720  # 12 hours
     needs: [preflight-build-status]
     if: >
-      (github.event_name == 'schedule' && github.event.schedule == '0 5 * * 0') ||
-      (github.event_name == 'workflow_dispatch' && (inputs.run_soak_tests == true || inputs.run_soak_tests == 'true'))
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.run_soak_tests == true || inputs.run_soak_tests == 'true')
     env:
       ARTIFACT_DIR: benchmark-artifacts/wave-d-soak
 

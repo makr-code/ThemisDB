@@ -124,7 +124,7 @@
       },
       "wave-d-soak-tests": {
         "class": "error-issue",
-        "signature": "87df652bccc4f1bf"
+        "signature": "b92b2ec18e60d226"
       }
     },
     "build-clang-fast.yml": {
@@ -1060,25 +1060,13 @@
       }
     },
     "maintenance-housekeeping.yml": {
-      "assign-milestone": {
-        "class": "error-summary",
-        "signature": "42ad2631ef4e6387"
-      },
       "recommend-closures": {
         "class": "error-summary",
         "signature": "635903a2690377c4"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "5c5542c03166f65f"
-      },
-      "sync-labels": {
-        "class": "error-summary",
-        "signature": "0f6820687b954ff5"
-      },
-      "sync-milestones": {
-        "class": "error-summary",
-        "signature": "afbbfe457bb11196"
+        "signature": "756c86d87ecf341b"
       }
     },
     "maintenance-issues.yml": {
@@ -1093,6 +1081,18 @@
       "security-alert-triage": {
         "class": "error-issue",
         "signature": "bdb8d733e304ac43"
+      }
+    },
+    "maintenance-labels-canonical.yml": {
+      "sync": {
+        "class": "error-summary",
+        "signature": "e198b02f06041b0d"
+      }
+    },
+    "maintenance-milestones-canonical.yml": {
+      "sync": {
+        "class": "error-summary",
+        "signature": "d50d8b4bfa8dc026"
       }
     },
     "maintenance-pr-failure-diagnosis.yml": {
@@ -1168,7 +1168,7 @@
     "publish-wiki.yml": {
       "publish-wiki": {
         "class": "error-summary",
-        "signature": "70d842b3615fecbb"
+        "signature": "81ea35d461123279"
       }
     },
     "release-build-matrix.yml": {

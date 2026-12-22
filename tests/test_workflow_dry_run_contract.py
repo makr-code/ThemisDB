@@ -88,6 +88,16 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("CMakeLists.txt", triggers["push"]["paths"])
         self.assertIn("src/**", triggers["push"]["paths"])
         self.assertNotIn(".github/workflows/**", triggers["push"]["paths"])
+        workflow = load_workflow("build-mainline.yml")
+        self.assertIn("github.event_name == 'push'", workflow["concurrency"]["cancel-in-progress"])
+        self.assertIn("github.event_name == 'push'", workflow["concurrency"]["group"])
+
+    def test_long_soak_is_manual_and_bounded(self) -> None:
+        workflow = load_workflow("build-benchmarks.yml")
+        soak = workflow["jobs"]["wave-d-soak-tests"]
+        self.assertEqual(soak["timeout-minutes"], 720)
+        self.assertNotIn("github.event_name == 'schedule'", soak["if"])
+        self.assertIn("github.event_name == 'workflow_dispatch'", soak["if"])
 
     def test_post_merge_heavy_scans_are_build_path_scoped(self) -> None:
         codeql = load_workflow("security-codeql.yml").get(
@@ -1858,9 +1868,6 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertEqual(workflow["permissions"], {})
         expected_job_permissions = {
             "run-summary": {"contents": "read"},
-            "sync-labels": {"contents": "read", "issues": "write"},
-            "sync-milestones": {"contents": "read", "issues": "write"},
-            "assign-milestone": {"contents": "read", "issues": "write"},
             "recommend-closures": {"issues": "write", "pull-requests": "read"},
         }
         for job_name, permissions in expected_job_permissions.items():
@@ -1872,16 +1879,14 @@ class WorkflowDryRunContractTests(unittest.TestCase):
 
     def test_housekeeping_pull_request_target_uses_trusted_base_context(self) -> None:
         workflow = load_workflow("maintenance-housekeeping.yml")
+        workflow_text = (WORKFLOWS / "maintenance-housekeeping.yml").read_text(encoding="utf-8")
         triggers = workflow.get(True, workflow.get("on"))
-        pull_request_target = triggers["pull_request_target"]
-
         self.assertNotIn("pull_request", triggers)
-        self.assertEqual(pull_request_target["branches"], ["develop", "community"])
-        self.assertIn(".github/labels.yml", pull_request_target["paths"])
-        self.assertIn(".github/milestones.yml", pull_request_target["paths"])
+        self.assertNotIn("pull_request_target", triggers)
+        self.assertNotIn("issues", triggers)
 
         base_ref = "${{ github.event.pull_request.base.sha || github.sha }}"
-        for job_name in ("run-summary", "assign-milestone"):
+        for job_name in ("run-summary",):
             with self.subTest(job=job_name):
                 checkout = next(
                     step for step in workflow["jobs"][job_name]["steps"]
@@ -1894,6 +1899,36 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             "github.event.pull_request.number || github.ref",
             workflow["concurrency"]["group"],
         )
+
+    def test_canonical_label_and_milestone_workflows_are_separate_and_safe(self) -> None:
+        labels = load_workflow("maintenance-labels-canonical.yml")
+        milestones = load_workflow("maintenance-milestones-canonical.yml")
+        for workflow in (labels, milestones):
+            triggers = workflow.get(True, workflow.get("on", {}))
+            self.assertIn("schedule", triggers)
+            self.assertIn("workflow_dispatch", triggers)
+            self.assertNotIn("issues", triggers)
+            self.assertNotIn("pull_request_target", triggers)
+        label_job = labels["jobs"]["sync"]
+        self.assertEqual(label_job["permissions"]["issues"], "write")
+        label_script = next(
+            step for step in label_job["steps"]
+            if step.get("name") == "Sync canonical labels and report drift"
+        )["run"]
+        self.assertIn("sync_canonical_metadata.py", label_script)
+        self.assertIn("labels", label_script)
+        milestone_job = milestones["jobs"]["sync"]
+        milestone_steps = milestone_job["steps"]
+        registry = next(
+            step for step in milestone_steps if step.get("name") == "Sync registry milestones"
+        )
+        assignment = next(
+            step
+            for step in milestone_steps
+            if step.get("name") == "Assign only missing milestones from trusted labels"
+        )
+        self.assertIn("milestones", registry["run"])
+        self.assertIn("assign-milestones", assignment["run"])
         self.assertNotIn("github.event.pull_request.head", str(workflow["jobs"]))
         self.assertNotIn("github.head_ref", str(workflow["jobs"]))
 

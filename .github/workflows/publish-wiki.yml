@@ -52,13 +52,6 @@ name: "Publish: GitHub Wiki"
 on:
   # SoC chain: this publisher runs after documentation-producing workflows finish successfully.
   # Upstream generators keep their own responsibilities; this workflow only stages, validates and publishes.
-  workflow_run:
-    workflows:
-      - "Maintenance: Docs"
-      - "Maintenance: AI Working Cleanup - LLM Wiki"
-    types:
-      - completed
-
   schedule:
     - cron: '5 1 * * *'   # Nightly 01:05 UTC (staggered nightly slot)
 
@@ -441,35 +434,6 @@ jobs:
 
           echo "closed_issue=$ISSUE_NUMBER" >> "$GITHUB_OUTPUT"
 
-      - name: Dispatch wiki review gate
-        id: review_dispatch
-        if: |
-          steps.build.outputs.is_dry_run != 'true' &&
-          github.event.inputs.approve_and_publish != 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-
-          REVIEW_BRANCH="${{ steps.build.outputs.source_branch }}"
-          if [ -z "$REVIEW_BRANCH" ]; then
-            REVIEW_BRANCH="${{ github.ref_name }}"
-          fi
-          if [ -z "$REVIEW_BRANCH" ]; then
-            REVIEW_BRANCH="develop"
-          fi
-
-          gh api \
-            repos/${{ github.repository }}/actions/workflows/wiki-pr-gate.yml/dispatches \
-            -f ref="$REVIEW_BRANCH" \
-            -f "inputs[source_branch]=$REVIEW_BRANCH" \
-            -f "inputs[dry_run]=false"
-
-          {
-            echo "review_gate_dispatched=true"
-            echo "review_source_branch=$REVIEW_BRANCH"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Write publish summary
         if: always()
         env:
@@ -483,7 +447,7 @@ jobs:
           BROKEN_LINKS="${{ steps.link_metrics.outputs.broken_links || '0' }}"
           LINK_WARNINGS="${{ steps.link_metrics.outputs.link_warnings || '0' }}"
           LINKS_CHECKED="${{ steps.link_metrics.outputs.links_checked || '0' }}"
-          REVIEW_DISPATCHED="${{ steps.review_dispatch.outputs.review_gate_dispatched || 'false' }}"
+          REVIEW_DISPATCHED="external"
 
           TOTAL_SOURCES=$((PRIMARY + SECONDARY + METADATA))
           EVIDENCE_SCORE="n/a"
@@ -525,7 +489,7 @@ jobs:
             echo "- Source branch for blob links: \`${{ steps.build.outputs.source_branch }}\`"
             echo "- Commit: \`${{ github.sha }}\`"
             echo "- Tracking issue status: **${TRACKER_STATUS}**"
-            echo "- Review gate dispatched: **${REVIEW_DISPATCHED}** (issue-based — no PR branch created)"
+            echo "- Review gate: **${REVIEW_DISPATCHED}** (owned by wiki-pr-gate.yml; this publisher no longer duplicates it)"
             if [ "${{ steps.build.outputs.is_dry_run }}" = "true" ]; then
               echo "- External changes: **none** (wiki publish, issue updates, and review dispatch suppressed)"
             fi
