@@ -140,7 +140,9 @@ longer starts a fast-compile job and a second Linux runtime build after the
 matrix completes. CTest and benchmark lanes remain separate because they use
 different build profiles and produce independent validation evidence. The
 producer retains manifests and commit-linked package/test evidence for
-downstream consumers.
+downstream consumers. Its concurrency group allows up to 100 pending runs
+instead of replacing an earlier pending run; additional runs can still be
+cancelled if the queue fills, and manual cancellation remains possible.
 
 Five read-only `workflow_run` projectors consume completed Mainline job
 results: Linux AMD64, Linux ARM64, Windows AMD64, Linux+Windows CTest, and
