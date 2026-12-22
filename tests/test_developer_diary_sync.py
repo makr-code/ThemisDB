@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -89,6 +90,8 @@ class DeveloperDiarySyncTests(unittest.TestCase):
                     "priority:critical",
                     "status:open",
                     "type:enhancement",
+                    "queue/copilot",
+                    "automation",
                 },
                 "milestones": {"Backlog": 1, "v2.5.0": 2},
             },
@@ -114,6 +117,8 @@ class DeveloperDiarySyncTests(unittest.TestCase):
                 "labels": [
                     "type:enhancement",
                     "status:open",
+                    "queue/copilot",
+                    "automation",
                     "area:alpha",
                     "priority:critical",
                 ],
@@ -128,7 +133,10 @@ class DeveloperDiarySyncTests(unittest.TestCase):
 
         metadata = diary._issue_metadata(task, metadata_index)
 
-        self.assertEqual(metadata["labels"], ["type:enhancement", "status:open"])
+        self.assertEqual(
+            metadata["labels"],
+            ["type:enhancement", "status:open", "queue/copilot", "automation"],
+        )
         self.assertEqual(metadata["milestone"], 1)
         self.assertEqual(metadata["milestone_title"], "Backlog")
 
@@ -141,6 +149,65 @@ class DeveloperDiarySyncTests(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "required issue labels"):
             diary._issue_metadata(task, metadata_index)
+
+    def test_work_packages_group_by_module_source_and_context_and_split_at_twenty(self):
+        tasks = [
+            {
+                "module": "alpha",
+                "text": f"Task {number}",
+                "context": "Roadmap > Planned Features",
+                "status": "open",
+                "priority": "unspecified",
+                "source": "src/alpha/ROADMAP.md",
+                "line": number,
+                "source_key": f"key-{number}",
+                "issue_refs": [],
+                "duplicate_sources": [],
+            }
+            for number in range(1, 43)
+        ]
+
+        packages = diary.build_work_packages(tasks)
+
+        self.assertEqual(len(packages), 3)
+        self.assertEqual([len(item["package_tasks"]) for item in packages], [20, 20, 2])
+        self.assertTrue(all(" (part " in item["text"] for item in packages))
+        self.assertEqual(len({item["source_key"] for item in packages}), 3)
+
+    def test_issue_body_has_only_acceptance_task_checkboxes(self):
+        tasks = [
+            {
+                "module": "alpha",
+                "text": "Implement [ ] parser and keep [x] compatibility",
+                "context": "Roadmap > Planned Features",
+                "status": "open",
+                "priority": "unspecified",
+                "source": "src/alpha/ROADMAP.md",
+                "line": 4,
+                "source_key": "key-4",
+                "issue_refs": [],
+                "duplicate_sources": [],
+            },
+            {
+                "module": "alpha",
+                "text": "Validate writer",
+                "context": "Roadmap > Planned Features",
+                "status": "open",
+                "priority": "unspecified",
+                "source": "src/alpha/ROADMAP.md",
+                "line": 5,
+                "source_key": "key-5",
+                "issue_refs": [],
+                "duplicate_sources": [],
+            },
+        ]
+
+        package = diary.build_work_packages(tasks)[0]
+        body = diary._managed_block(package)
+
+        self.assertEqual(len(re.findall(r"(?m)^- \[[ xX]\] ", body)), 2)
+        self.assertIn(r"\[ \] parser", body)
+        self.assertIn(r"\[x\] compatibility", body)
 
     def test_scan_ignores_examples_code_blocks_and_historical_statuses(self):
         report = sample_tree(self.tmp_path)
@@ -224,7 +291,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         self.assertIn("## Source Evidence", body)
         self.assertIn("## What needs to be done", body)
         self.assertIn("## Validation", body)
-        self.assertIn("maintainers must define these", body)
+        self.assertIn("Run the smallest focused build and test target", body)
         self.assertIn("## Acceptance criteria", body)
         self.assertIn(diary._safe_markdown(task["source"]), body)
 
@@ -399,7 +466,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
                 "text": f"Implement feature {number}",
                 "status": "open",
                 "priority": "high" if number == 1 else "unspecified",
-                "source": "src/alpha/ROADMAP.md",
+                "source": f"src/alpha/ROADMAP-{number}.md",
                 "line": number,
                 "source_key": f"diary:alpha:{number}",
                 "issue_refs": [],
@@ -413,7 +480,10 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         self.assertEqual(result["candidate_count"], 4)
         self.assertEqual(result["created_count"], 0)
         self.assertEqual(result["would_create_count"], 1)
-        self.assertEqual(result["results"][0]["labels"], ["area:alpha", "priority:high", "status:open", "type:enhancement"])
+        self.assertEqual(
+            result["results"][0]["labels"],
+            ["area:alpha", "automation", "priority:high", "queue/copilot", "status:open", "type:enhancement"],
+        )
         self.assertEqual(result["results"][0]["milestone"], 1)
         self.assertEqual(
             [entry["status"] for entry in result["results"]],
@@ -541,7 +611,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         self.assertIn(task["text"], updated_body)
         self.assertEqual(
             mutation.call_args.args[4]["labels"],
-            ["area:alpha", "priority:critical", "status:open", "type:enhancement"],
+            ["area:alpha", "automation", "priority:critical", "queue/copilot", "status:open", "type:enhancement"],
         )
         self.assertEqual(mutation.call_args.args[4]["milestone"], 1)
 
@@ -599,7 +669,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         payload = mutation.call_args.args[4]
         self.assertEqual(
             payload["labels"],
-            ["area:alpha", "priority:high", "status:open", "type:enhancement"],
+            ["area:alpha", "automation", "priority:high", "queue/copilot", "status:open", "type:enhancement"],
         )
         self.assertEqual(payload["milestone"], 1)
 

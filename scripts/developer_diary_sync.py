@@ -58,6 +58,7 @@ MAX_ISSUE_CANDIDATES = 50
 MAX_ISSUE_INDEX_ITEMS = 10000
 ISSUE_INDEX_TIMEOUT_SECONDS = 600
 MAX_TASK_TEXT_LENGTH = 1000
+MAX_TASKS_PER_ISSUE = 20
 DEFAULT_ISSUE_MILESTONE = "Backlog"
 
 
@@ -267,6 +268,71 @@ def _task_sort_key(task: dict[str, Any]) -> tuple[int, str, str, int]:
         task["source"],
         task["line"],
     )
+
+
+def _work_package_sort_key(task: dict[str, Any]) -> tuple[int, str, str, int]:
+    return (
+        PRIORITY_ORDER.get(task["priority"], 4),
+        task["module"].casefold(),
+        task["source"],
+        task["line"],
+    )
+
+
+def _issue_context(task: dict[str, Any]) -> str:
+    sections = [part.strip() for part in str(task.get("context") or "").split(">")]
+    return " > ".join(section for section in sections[:2] if section) or "Open backlog"
+
+
+def build_work_packages(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    linked: list[dict[str, Any]] = []
+    grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
+    for task in tasks:
+        if task["issue_refs"]:
+            linked.append(task)
+            continue
+        grouped[(task["module"], task["source"], _issue_context(task))].append(task)
+
+    packages: list[dict[str, Any]] = []
+    for (module, source, context), members in grouped.items():
+        members.sort(key=_work_package_sort_key)
+        for part_index in range(0, len(members), MAX_TASKS_PER_ISSUE):
+            part = members[part_index : part_index + MAX_TASKS_PER_ISSUE]
+            part_number = (part_index // MAX_TASKS_PER_ISSUE) + 1
+            part_count = (len(members) + MAX_TASKS_PER_ISSUE - 1) // MAX_TASKS_PER_ISSUE
+            package_identity = (
+                f"{source}:{context}:part-{part_number}/{part_count}:"
+                + "|".join(item["source_key"] for item in part)
+            )
+            title = f"Roadmap package: {context}"
+            if part_count > 1:
+                title += f" (part {part_number}/{part_count})"
+            packages.append(
+                {
+                    "module": module,
+                    "text": title,
+                    "context": context,
+                    "status": "open",
+                    "priority": min(
+                        (item["priority"] for item in part),
+                        key=lambda value: PRIORITY_ORDER.get(value, 4),
+                    ),
+                    "source": source,
+                    "line": min(item["line"] for item in part),
+                    "source_key": task_source_key(module, package_identity),
+                    "issue_refs": [],
+                    "duplicate_sources": sorted(
+                        {
+                            duplicate
+                            for item in part
+                            for duplicate in item["duplicate_sources"]
+                        }
+                    ),
+                    "package_tasks": part,
+                    "text_truncated": False,
+                }
+            )
+    return sorted(linked + packages, key=_task_sort_key)
 
 
 def scan_sources(repo_root: Path) -> dict[str, Any]:
@@ -902,6 +968,18 @@ def _managed_matches(issues: list[dict[str, Any]], key: str) -> list[dict[str, A
     return [issue for issue in issues if marker in (issue.get("body") or "")]
 
 
+def _work_package_matches(issues: list[dict[str, Any]], task: dict[str, Any]) -> list[dict[str, Any]]:
+    keys = [task["source_key"]]
+    keys.extend(item["source_key"] for item in task.get("package_tasks") or [])
+    matches = {
+        issue.get("number"): issue
+        for key in keys
+        for issue in _managed_matches(issues, key)
+        if issue.get("number")
+    }
+    return list(matches.values())
+
+
 def _exact_title_matches(issues: list[dict[str, Any]], title: str) -> list[dict[str, Any]]:
     return [
         issue for issue in issues
@@ -920,7 +998,12 @@ def _issue_title(task: dict[str, Any]) -> str:
 
 def _issue_metadata(task: dict[str, Any], metadata_index: dict[str, Any]) -> dict[str, Any]:
     available_labels = metadata_index["labels"]
-    desired_labels = ["type:enhancement", "status:open"]
+    desired_labels = [
+        "type:enhancement",
+        "status:open",
+        "queue/copilot",
+        "automation",
+    ]
     missing_required_labels = [
         label for label in desired_labels if label not in available_labels
     ]
@@ -938,7 +1021,10 @@ def _issue_metadata(task: dict[str, Any], metadata_index: dict[str, Any]) -> dic
         desired_labels.append(priority_label)
 
     milestone_titles = metadata_index["milestones"]
-    target_text = task.get("text") or ""
+    target_text = "\n".join(
+        str(item.get("text") or "")
+        for item in (task.get("package_tasks") or [task])
+    )
     target_matches = [
         title
         for title in milestone_titles
@@ -975,8 +1061,8 @@ def _metadata_patch(task: dict[str, Any], issue: dict[str, Any] | None, metadata
 
 def _managed_block(task: dict[str, Any]) -> str:
     source = f"{task['source']}:{task['line']}"
-    task_text = _safe_markdown(task["text"])
     context = _safe_markdown(task.get("context", "")) or "No section heading"
+    package_tasks = task.get("package_tasks") or [task]
     lines = [
         MANAGED_START,
         "",
@@ -992,14 +1078,27 @@ def _managed_block(task: dict[str, Any]) -> str:
         f"- Explicit priority: {_safe_markdown(task['priority'])}",
         "",
         "## What needs to be done",
-        f"- {task_text}",
-        "",
-        "## Validation",
-        "- The source checkbox does not specify a validation command or success condition; maintainers must define these before implementation.",
-        "",
-        "## Acceptance criteria",
-        f"- [ ] {task_text}",
     ]
+    for item in package_tasks:
+        lines.append(
+            f"- `{_safe_markdown(item['source'])}:{item['line']}` — "
+            f"{_safe_markdown(item['text'])} "
+            f"({_safe_markdown(SOURCE_MARKER.format(key=item['source_key']))})"
+        )
+    lines.extend(
+        [
+            "",
+            "## Validation",
+            "- Keep the implementation scoped to the listed source checkboxes.",
+            "- Run the smallest focused build and test target for every touched module.",
+            "- Add or update validation for changed behavior and failure paths.",
+            "- Record exact build/test commands and results in the pull request.",
+            "",
+            "## Acceptance criteria",
+        ]
+    )
+    for item in package_tasks:
+        lines.append(f"- [ ] Resolve: {_safe_markdown(item['text'])}")
     if task["duplicate_sources"]:
         lines.extend(["", "Duplicate source entries: " + ", ".join(_safe_markdown(item) for item in task["duplicate_sources"])])
     lines.extend(["", "This section is maintained by the developer diary synchronizer. Human-authored text outside these markers is preserved.", "", MANAGED_END])
@@ -1048,10 +1147,11 @@ def sync_issues(
         raise ValueError(f"max_new_issues must be between 0 and {MAX_ISSUES_PER_RUN}")
     if max_candidates < 0 or max_candidates > MAX_ISSUE_CANDIDATES:
         raise ValueError(f"max_candidates must be between 0 and {MAX_ISSUE_CANDIDATES}")
-    candidates = [
-        task for task in sorted(report["tasks"], key=_task_sort_key)
+    open_tasks = [
+        task for task in report["tasks"]
         if task["status"] == "open" and task["module"] != "_aggregate"
     ]
+    candidates = build_work_packages(open_tasks)
     processed_candidates = candidates[:max_candidates]
     has_unreferenced_candidate = any(
         not task["issue_refs"] for task in processed_candidates
@@ -1075,7 +1175,7 @@ def sync_issues(
             results.append(record)
             continue
 
-        matches = _managed_matches(issues, task["source_key"])
+        matches = _work_package_matches(issues, task)
         if len(matches) > 1:
             record.update(status="conflict_duplicate_managed_issues", matches=[item.get("number") for item in matches])
             results.append(record)
@@ -1127,7 +1227,18 @@ def sync_issues(
             results.append(record)
             continue
 
-        title_matches = _exact_title_matches(issues, _issue_title(task))
+        title_matches = [
+            issue
+            for issue in issues
+            if issue in (
+                _exact_title_matches(issues, _issue_title(task))
+                + [
+                    legacy
+                    for member in task.get("package_tasks") or []
+                    for legacy in _exact_title_matches(issues, _issue_title(member))
+                ]
+            )
+        ]
         if title_matches:
             record.update(
                 status="conflict_unmanaged_title_match",

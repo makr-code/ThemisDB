@@ -45,6 +45,17 @@ completion, or modify the existing documentation-compliance and security
 triage workflows. Historical reports and specialized cross-module analyses
 outside these three managed outputs are not overwritten.
 
+Open source tasks are converted into compact work packages before issue
+synchronization. Tasks are grouped deterministically by module, source document,
+and the first two section headings. A package contains at most 20 checkbox tasks;
+larger sections are split into stable numbered parts. Existing issues referenced
+directly by a source remain individual links and are not merged into packages.
+The issue body lists every source path/line and turns each task into a reviewable
+acceptance item, while omitting unrelated tasks from the same module.
+Checkboxes are reserved for these source-task acceptance items. Validation and
+explanatory text uses ordinary bullets; Markdown task markers embedded in source
+text are escaped so GitHub and Copilot count only real deliverable tasks.
+
 ## Inventory and supported source format
 
 `developer_diary_sync.py` recursively inventories `src/` module directories,
@@ -137,8 +148,8 @@ left untouched; exact references, managed markers, and exact-title conflicts
 are checked per source point, and unrelated issues are never rewritten.
 
 New issues include a stable source-key marker and generated managed block.
-Every new issue receives the repository labels `type:enhancement` and
-`status:open`. The synchronizer adds the matching `area:<module>` and explicit
+Every new issue receives the repository labels `type:enhancement`,
+`status:open`, `queue/copilot`, and `automation`. The synchronizer adds the matching `area:<module>` and explicit
 `priority:<level>` labels when those labels exist in the repository. A task
 with exactly one active milestone named in its text is assigned to that
 milestone; all other tasks use the `Backlog` milestone. Missing required labels
@@ -155,6 +166,26 @@ queue operation. Existing issues explicitly referenced by a source are linked
 only; closed issues are not reopened. The workflow never closes or reopens
 issues. A complete source scan and successful GitHub API access are required
 before synchronization.
+
+## Serialized Copilot delivery queue
+
+`.github/workflows/maintenance-copilot-roadmap-queue.yml` consumes issues marked
+with `queue/copilot`. It runs twice daily and can have at most one active issue:
+one issue is assigned to `Copilot`, and the workflow waits for its Draft PR.
+Before another issue is dispatched, the previous PR must be merged or explicitly
+released into the `needs-info` human intervention state.
+
+The queue promotes a Draft PR to ready-for-review only when every required
+check reports `pass` or an explicitly expected `skip`, and no merge conflict is
+present. It never approves or merges a PR. Multiple delegated queue issues,
+missing required checks, ambiguous linked PRs, or closed-unmerged PRs fail
+closed or route to human intervention.
+
+Scheduled queue mutation requires
+`COPILOT_ROADMAP_QUEUE_ENABLED=true`. Manual runs remain dry-run by default.
+This is separate from issue creation: `DEVELOPER_DIARY_ISSUE_SYNC_ENABLED`
+controls source backlog issue writes, while the Copilot queue variable controls
+assignment and PR readiness.
 
 The hard code limit is one new issue per run, and the candidate scan is limited
 to 50. GitHub reads are paginated; an issue inventory above 10,000

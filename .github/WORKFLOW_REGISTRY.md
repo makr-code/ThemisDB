@@ -2,13 +2,13 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-12-21
+> Last Updated: 2026-12-22
 > Update Note: Mainline CTest evidence now includes Linux and Windows full-suite artifacts; both are checked against the current `develop` commit daily.
 > Update Note: PR CI runs one release-critical build, one final-runtime gate, and path-filtered ASan+UBSan for core-module changes; full sanitizer and Wave B transaction campaigns retain nightly/manual scope.
 > Update Note: The patched llama.cpp submodule build is registered with its native training verification.
 > Update Note: Weekly source, test, benchmark, and coverage evidence audit creates one delta-gated tracker with authoritative Copilot assignment.
 > Status: active
-> Total Workflows: 112 YAML files (verified 2026-12-21)
+> Total Workflows: 113 YAML files (verified 2026-12-22)
 > AI_Used: true
 > AI_Models: "GitHub Copilot agent; exact model backend not verifiable from final document text alone"
 > AI_Contributor: "GitHub Copilot"
@@ -20,7 +20,7 @@
 
 Job-level outcome policy: `.github/workflow-job-outcomes.json` classifies the
 committed job inventory as `error-issue`, `error-summary`, `warning-summary`, or
-`info-summary`. The live 2026-12-21 tree has 112 workflows and 426 top-level
+`info-summary`. The live 2026-12-22 tree has 113 workflows and 427 top-level
 job IDs. The checked-in manifest is regenerated to the same inventory and is
 drift-gated before merge. The checker is documented in
 `.github/docs/WORKFLOW_JOB_OUTCOMES.md`.
@@ -32,7 +32,7 @@ Alle Workflows sind dokumentiert und validiert gegen WORKFLOW_GUIDELINES.md.
 
 ### CI/CD-Bestandsaufnahme (2026-12-21)
 
-Die aktuelle Dateiinventur erfasst **112 Workflow-Dateien und 426 Top-Level-Jobs**
+Die aktuelle Dateiinventur erfasst **113 Workflow-Dateien und 427 Top-Level-Jobs**
 unter `.github/workflows/`. Davon deklarieren 28 `workflow_call`, 31
 `pull_request`, 16 `push`, 40 `schedule`, 77 `workflow_dispatch`, 12
 `workflow_run` und 1 `pull_request_target`. Diese Zahlen sind additive
@@ -311,7 +311,7 @@ Build-/Validation-Kommandos.
 | `compliance-governance-gates.yml` | `exception-or-not-relevant` (Governance-/Policy-Lane ohne CMake/CTest-Build) |
 | `nightly-governance-audit.yml` | `exception-or-not-relevant` (Nightly-Governance-Audit ohne CMake/CTest-Build) |
 
-## Aktiver Workflow-Kern: Alle 112 Workflow-Dateien
+## Aktiver Workflow-Kern: Alle 113 Workflow-Dateien
 
 ### 1. BUILD & MAINLINE (17 Workflows)
 
@@ -414,6 +414,7 @@ Build-/Validation-Kommandos.
 | `maintenance-soll-ist-gap-issues.yml` | Maintenance: SOLL-IST Gap Issues (Roadmap vs. reality tracking) | governance |
 | `maintenance-source-audit.yml` | Maintenance: source, test, benchmark, and coverage evidence audit with review-only tracker and Copilot draft-PR handoff | governance |
 | `maintenance-developer-diaries.yml` | Maintenance: Developer Diaries (Preview-first module diary, issue synchronization, review-only develop PR) | docs |
+| `maintenance-copilot-roadmap-queue.yml` | Maintenance: Copilot Roadmap Queue (one active issue, required-check readiness, human merge boundary) | automation |
 | `maintenance-ai-working.yml` | Maintenance: AI Working Cleanup - LLM Wiki (AI context cleanup) | automation |
 | `nightly-governance-audit.yml` | Governance: Nightly Audit Scope (Nightly governance artifact and checklist audit) | governance |
 | `maintenance-docs-db-build.yml` | Maintenance: Docs-to-ThemisDB Database Build (Documentation database sync) | automation |
@@ -564,6 +565,7 @@ Purpose:
 - [maintenance-housekeeping.yml](workflows/maintenance-housekeeping.yml)
 - [maintenance-ai-working.yml](workflows/maintenance-ai-working.yml)
 - [maintenance-developer-diaries.yml](workflows/maintenance-developer-diaries.yml)
+- [maintenance-copilot-roadmap-queue.yml](workflows/maintenance-copilot-roadmap-queue.yml)
 - [maintenance-docs.yml](workflows/maintenance-docs.yml)
 
 Purpose:

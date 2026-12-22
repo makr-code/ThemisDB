@@ -1,0 +1,68 @@
+name: "Maintenance: Copilot Roadmap Queue"
+
+on:
+  schedule:
+    - cron: "45 3 * * *"
+    - cron: "45 15 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Inspect the queue without assigning Copilot or marking a PR ready"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: copilot-roadmap-queue
+  cancel-in-progress: false
+
+jobs:
+  queue:
+    name: "Route: One Copilot Roadmap Issue"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: >-
+      vars.COPILOT_ROADMAP_QUEUE_ENABLED == 'true' ||
+      github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Checkout queue implementation
+        uses: actions/checkout@v5
+        with:
+          ref: develop
+          persist-credentials: false
+      - name: Inspect or advance serialized queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          args=()
+          if [ "${{ github.event_name == 'schedule' || inputs.dry_run != true }}" = "true" ]; then
+            args+=(--apply)
+          fi
+          python3 scripts/copilot_roadmap_queue.py \
+            --repo-root . \
+            --repo "$GITHUB_REPOSITORY" \
+            --result "$RUNNER_TEMP/copilot-roadmap-queue.json" \
+            "${args[@]}"
+      - name: Upload queue decision
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: copilot-roadmap-queue-${{ github.run_id }}
+          path: ${{ runner.temp }}/copilot-roadmap-queue.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Explain human gate
+        if: always()
+        run: |
+          {
+            echo "- The queue permits one delegated Copilot issue."
+            echo "- Draft PRs become ready only after all required checks report pass/skip and no merge conflict is present."
+            echo "- Approval, merge, and protected branch policy remain human-controlled."
+          } >> "$GITHUB_STEP_SUMMARY"

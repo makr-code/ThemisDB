@@ -525,6 +525,37 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertEqual(jobs["run-summary"]["if"], "always()")
 
+    def test_copilot_roadmap_queue_is_serialized_and_human_gated(self) -> None:
+        workflow = load_workflow("maintenance-copilot-roadmap-queue.yml")
+        triggers = workflow.get(True, workflow.get("on", {}))
+        self.assertEqual(
+            triggers["schedule"],
+            [{"cron": "45 3 * * *"}, {"cron": "45 15 * * *"}],
+        )
+        self.assertIs(
+            triggers["workflow_dispatch"]["inputs"]["dry_run"]["default"],
+            True,
+        )
+        self.assertEqual(workflow["concurrency"]["group"], "copilot-roadmap-queue")
+        self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
+
+        job = workflow["jobs"]["queue"]
+        self.assertEqual(
+            job["permissions"],
+            {
+                "contents": "read",
+                "issues": "write",
+                "pull-requests": "write",
+            },
+        )
+        advance = next(
+            step for step in job["steps"]
+            if step.get("name") == "Inspect or advance serialized queue"
+        )
+        self.assertIn("inputs.dry_run != true", advance["run"])
+        self.assertIn("--apply", advance["run"])
+        self.assertIn("COPILOT_ROADMAP_QUEUE_ENABLED", job["if"])
+
     def test_mainline_and_llm_manual_dry_runs_preserve_validation_and_suppress_tracker_writes(self) -> None:
         mainline = load_workflow("build-mainline.yml")
         mainline_triggers = mainline.get(True, mainline.get("on"))
