@@ -22,10 +22,12 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace themis {
 class RocksDBWrapper;  // Forward declaration
 class AuthMiddleware;  // Forward declaration
+class PolicyEngine;    // Forward declaration
 namespace index {
 class SpatialIndexManager;  // Forward declaration
 }
@@ -43,8 +45,15 @@ public:
         RocksDBWrapper* storage,
         themis::index::SpatialIndexManager* spatial_index = nullptr,
         std::shared_ptr<AuthMiddleware> auth = nullptr,
-        const std::chrono::steady_clock::time_point* start_time = nullptr
-    ) : storage_(storage), spatial_index_(spatial_index), auth_(auth), start_time_(start_time) {}
+        const std::chrono::steady_clock::time_point* start_time = nullptr,
+        PolicyEngine* policy_engine = nullptr,
+        std::string database_tenant_id = {}
+    ) : storage_(storage)
+      , spatial_index_(spatial_index)
+      , auth_(std::move(auth))
+      , start_time_(start_time)
+      , policy_engine_(policy_engine)
+      , database_tenant_id_(std::move(database_tenant_id)) {}
     
     /**
      * @brief Handle Get.
@@ -426,6 +435,18 @@ private:
     themis::index::SpatialIndexManager* spatial_index_;
     std::shared_ptr<AuthMiddleware> auth_;
     const std::chrono::steady_clock::time_point* start_time_;
+    PolicyEngine* policy_engine_;
+    std::string database_tenant_id_;
+
+    /**
+     * @brief Authorizes one collection metadata read before any provider scan.
+     * @param[in] params Request parameters containing the exact collection.
+     * @param[in] context RPC request metadata containing the bearer credential.
+     * @return Error response on denial or unavailability, otherwise no value.
+     */
+    std::optional<json> authorizeCollectionMetadataRead(
+        const json& params,
+        const themis::plugins::rpc::RPCRequestContext& context) const;
     
     /**
      * @brief Verify Auth.
@@ -442,7 +463,9 @@ private:
      * @param[in] message Input parameter.
      * @return Return value.
      */
-    json createError(themis::plugins::rpc::RPCErrorCode code, const std::string& message);
+    json createError(
+        themis::plugins::rpc::RPCErrorCode code,
+        const std::string& message) const;
     
     /**
      * @brief Create Success.

@@ -17,6 +17,7 @@
 #include "index/spatial_index.h"
 #include "utils/geo/ewkb.h"
 #include "server/auth_middleware.h"
+#include "server/policy_engine.h"
 #include <sstream>
 #include <chrono>
 #include <algorithm>
@@ -3479,8 +3480,8 @@ json ThemisRPCService::handleGetCollectionMetadataInternal(
         auto storage = storage_;
         if (!storage) {
             return createError(
-                themis::plugins::rpc::RPCErrorCode::INTERNAL_ERROR,
-                "Database storage not initialized"
+                themis::plugins::rpc::RPCErrorCode::SERVICE_UNAVAILABLE,
+                "Collection metadata provider is unavailable"
             );
         }
         
@@ -3489,8 +3490,8 @@ json ThemisRPCService::handleGetCollectionMetadataInternal(
         auto iter_result = storage->newSafeIterator();
         if (!iter_result) {
             return createError(
-                themis::plugins::rpc::RPCErrorCode::INTERNAL_ERROR,
-                "Failed to create iterator: " + iter_result.error().message()
+                themis::plugins::rpc::RPCErrorCode::SERVICE_UNAVAILABLE,
+                "Collection metadata provider is unavailable"
             );
         }
         
@@ -3560,8 +3561,8 @@ json ThemisRPCService::handleGetCollectionMetadataInternal(
                 });
             if (!scan) {
                 return createError(
-                    themis::plugins::rpc::RPCErrorCode::INTERNAL_ERROR,
-                    "Collection metadata index scan failed: " + scan.error().message()
+                    themis::plugins::rpc::RPCErrorCode::SERVICE_UNAVAILABLE,
+                    "Collection metadata provider is unavailable"
                 );
             }
             if (deadline_exceeded) {
@@ -3583,9 +3584,10 @@ json ThemisRPCService::handleGetCollectionMetadataInternal(
         return createSuccess(result);
         
     } catch (const std::exception& e) {
+        (void)e;
         return createError(
-            themis::plugins::rpc::RPCErrorCode::INTERNAL_ERROR,
-            e.what()
+            themis::plugins::rpc::RPCErrorCode::SERVICE_UNAVAILABLE,
+            "Collection metadata provider is unavailable"
         );
     }
 }
@@ -3667,7 +3669,11 @@ json ThemisRPCService::dispatch(
             required_scope = "rpc:admin";
         }
         
-        if (!verifyAuth(context, username, required_scope)) {
+        if (method == "get_collection_metadata") {
+            if (const auto denied = authorizeCollectionMetadataRead(params, context)) {
+                return *denied;
+            }
+        } else if (!verifyAuth(context, username, required_scope)) {
             return createError(
                 themis::plugins::rpc::RPCErrorCode::AUTHENTICATION_FAILED,
                 "Authentication or authorization failed: missing/invalid credentials or insufficient scope (" + required_scope + " required)"
@@ -3798,6 +3804,130 @@ json ThemisRPCService::dispatch(
     );
 }
 
+std::optional<json> ThemisRPCService::authorizeCollectionMetadataRead(
+    const json& params,
+    const themis::plugins::rpc::RPCRequestContext& context) const {
+    using themis::plugins::rpc::RPCErrorCode;
+
+    if (!params.is_object() || !params.contains("collection") ||
+        !params["collection"].is_string()) {
+        return createError(
+            RPCErrorCode::INVALID_PARAMETERS,
+            "Missing required parameter: collection");
+    }
+    const auto& collection = params["collection"].get_ref<const std::string&>();
+    if (collection.empty() ||
+        !PolicyEngine::canonicalTenantCollectionResource(
+            "rpc-validation-tenant", collection)) {
+        return createError(
+            RPCErrorCode::INVALID_PARAMETERS,
+            "A valid collection is required");
+    }
+
+    if (!auth_) {
+        return createError(
+            RPCErrorCode::SERVICE_UNAVAILABLE,
+            "Collection metadata authentication provider is unavailable");
+    }
+    if (!auth_->isEnabled()) {
+        return createError(
+            RPCErrorCode::SERVICE_UNAVAILABLE,
+            "Collection metadata authentication is disabled");
+    }
+
+    const auto authorization = context.metadata.find("authorization");
+    if (authorization == context.metadata.end()) {
+        return createError(
+            RPCErrorCode::AUTHENTICATION_FAILED,
+            "Missing Authorization metadata");
+    }
+    const auto token =
+        AuthMiddleware::extractBearerToken(authorization->second);
+    if (!token || token->empty()) {
+        return createError(
+            RPCErrorCode::AUTHENTICATION_FAILED,
+            "Invalid Authorization metadata");
+    }
+
+    AuthMiddleware::VerifiedIdentity identity;
+    AuthMiddleware::AuthResult scope_decision;
+    try {
+        identity = auth_->authenticateCredential("bearer", *token);
+        scope_decision = auth_->authorize(*token, "rpc:read");
+    } catch (const std::exception&) {
+        return createError(
+            RPCErrorCode::SERVICE_UNAVAILABLE,
+            "Collection metadata authentication provider is unavailable");
+    }
+
+    if (!identity.valid || identity.subject.empty()) {
+        return createError(
+            RPCErrorCode::AUTHENTICATION_FAILED,
+            "Invalid credentials");
+    }
+    if (!scope_decision.authorized) {
+        return createError(
+            scope_decision.failure ==
+                    AuthMiddleware::AuthResult::Failure::ValidatorUnavailable
+                ? RPCErrorCode::SERVICE_UNAVAILABLE
+                : scope_decision.failure ==
+                          AuthMiddleware::AuthResult::Failure::InvalidCredentials
+                    ? RPCErrorCode::AUTHENTICATION_FAILED
+                    : RPCErrorCode::AUTHORIZATION_FAILED,
+            scope_decision.failure ==
+                    AuthMiddleware::AuthResult::Failure::ValidatorUnavailable
+                ? "Collection metadata authentication provider is unavailable"
+                : "Collection metadata access denied");
+    }
+    if (scope_decision.user_id != identity.subject ||
+        scope_decision.tenant_id != identity.tenant_id) {
+        return createError(
+            RPCErrorCode::AUTHENTICATION_FAILED,
+            "Credential identity changed");
+    }
+
+    if (!policy_engine_ || database_tenant_id_.empty()) {
+        return createError(
+            RPCErrorCode::SERVICE_UNAVAILABLE,
+            "Collection metadata authorization provider is unavailable");
+    }
+    if (identity.tenant_id.empty() ||
+        identity.tenant_id != database_tenant_id_) {
+        return createError(
+            RPCErrorCode::AUTHORIZATION_FAILED,
+            "Credential tenant does not match the configured database tenant");
+    }
+    if (params.contains("tenant_id") &&
+        (!params["tenant_id"].is_string() ||
+         params["tenant_id"].get_ref<const std::string&>() !=
+             database_tenant_id_)) {
+        return createError(
+            RPCErrorCode::AUTHORIZATION_FAILED,
+            "Requested tenant does not match the verified tenant");
+    }
+
+    PolicyEngine::TenantCollectionGrantDecision grant;
+    try {
+        grant = policy_engine_->authorizeTenantCollection(
+            identity.subject, database_tenant_id_, collection, "read");
+    } catch (const std::exception&) {
+        return createError(
+            RPCErrorCode::SERVICE_UNAVAILABLE,
+            "Collection metadata authorization provider is unavailable");
+    }
+    if (!grant.allowed || !grant.grant ||
+        grant.grant->principal != identity.subject ||
+        grant.grant->tenant_id != database_tenant_id_ ||
+        grant.grant->collection != collection ||
+        grant.grant->action != "read") {
+        return createError(
+            RPCErrorCode::AUTHORIZATION_FAILED,
+            "Exact tenant collection metadata grant denied");
+    }
+
+    return std::nullopt;
+}
+
 /**
  * @brief Verify Auth.
  * @param[in] context Input parameter.
@@ -3865,7 +3995,9 @@ bool ThemisRPCService::verifyAuth(
  * @return Return value.
  * @details Calls: themis::plugins::rpc::rpcErrorCodeToString().
  */
-json ThemisRPCService::createError(themis::plugins::rpc::RPCErrorCode code, const std::string& message) {
+json ThemisRPCService::createError(
+    themis::plugins::rpc::RPCErrorCode code,
+    const std::string& message) const {
     return {
         {"error", {
             {"code", static_cast<int>(code)},
