@@ -67,7 +67,7 @@ function dashboardHtml(nonce: string): string {
 <main>
   <h1>DevDB Security and Capabilities</h1>
   <p>This panel is read-only and does not connect automatically. Actions run only when selected and use the extension's existing prompts and consent dialogs.</p>
-  <p>Guided setup can initialize one GitHub repository's privacy-minimized issue/PR metadata and must reach READY before DevDB MCP is available. Enabling MCP makes read-only tools available to Copilot. The DevDB MCP is unauthenticated; CodeQL uses a selected local snapshot. Review the existing confirmation before enabling either.</p>
+  <p>Guided setup can initialize the current repository's isolated privacy-minimized issue/PR metadata and must reach READY before DevDB MCP is available. It never guesses another repository. Enabling MCP makes read-only tools available to Copilot. The DevDB MCP is unauthenticated; CodeQL uses a selected local snapshot. Review the existing confirmation before enabling either.</p>
   <p>Disabling MCP withdraws its definition, but does not guarantee process termination or revoke access or credentials. Check and stop running or forwarded servers in the host's MCP controls.</p>
   <p>Health and PR trace may contact the configured DevDB and can prompt before sending a stored token. Results appear in the existing output channel. Health is not a readiness assessment; PR snapshots may be incomplete or stale.</p>
   <p>This panel does not grant Copilot write, graph, or vector access. The explicit GitHub and repository snapshot actions are local setup-owned write workflows with their own confirmation.</p>

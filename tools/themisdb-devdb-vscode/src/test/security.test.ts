@@ -1,27 +1,15 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import Module from "node:module";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { secretKey, userOrigin } from "../security";
+import { secretKey } from "../security";
+import { RepositoryRegistry, repositoryIdForPath } from "../repositoryRegistry";
 
-test("only user-level configuration can select an origin, including in an untrusted workspace", () => {
+test("the extension no longer exposes a global endpoint selector", () => {
   const manifest = JSON.parse(readFileSync(resolve(__dirname, "../../package.json"), "utf8"));
-  assert.equal(manifest.contributes.configuration.properties["themisdbDevdb.baseUrl"].scope, "application");
-  assert.equal(
-    userOrigin({
-      defaultValue: "http://127.0.0.1:28091",
-      globalValue: "http://127.0.0.1:28080",
-      workspaceValue: "http://127.0.0.1:9999",
-      workspaceFolderValue: "http://127.0.0.1:9998"
-    }),
-    "http://127.0.0.1:28080"
-  );
-  assert.equal(
-    userOrigin({ defaultValue: "http://127.0.0.1:28091", workspaceValue: "http://127.0.0.1:9999" }),
-    "http://127.0.0.1:28091"
-  );
-  assert.throws(() => userOrigin({ globalValue: "http://example.test" }), /loopback/);
+  assert.equal(manifest.contributes.configuration.properties["themisdbDevdb.baseUrl"], undefined);
 });
 
 test("secret keys distinguish origin and profile and normalize equivalent origins", () => {
@@ -38,6 +26,9 @@ test("commands require explicit per-origin token choice and ignore untrusted wor
   const output: string[] = [];
   const warningMessages: string[] = [];
   const inputQueue: string[] = [];
+  const globalStorage = mkdtempSync(join(tmpdir(), "themis-security-registry-"));
+  const workspaceRoot = join(globalStorage, "workspace");
+  const workspaceIdentity = repositoryIdForPath(workspaceRoot);
   let globalOrigin = "http://127.0.0.1:28080";
   let workspaceOrigin = "http://127.0.0.1:9999";
   let promptChoice: string | undefined;
@@ -60,6 +51,7 @@ test("commands require explicit per-origin token choice and ignore untrusted wor
     },
     workspace: {
       isTrusted: false,
+      workspaceFolders: [{ uri: { scheme: "file", fsPath: workspaceRoot } }],
       onDidChangeConfiguration() { return { dispose() {} }; },
       getConfiguration() {
         return {
@@ -97,6 +89,7 @@ test("commands require explicit per-origin token choice and ignore untrusted wor
   };
   const context = {
     subscriptions: [],
+    globalStorageUri: { scheme: "file", fsPath: globalStorage },
     globalState: {
       get(key: string) { return state.get(key); },
       async update(key: string, value: unknown) { state.set(key, value); }
@@ -131,6 +124,15 @@ test("commands require explicit per-origin token choice and ignore untrusted wor
     return new Response('{"status":"ok"}', { status: 200 });
   };
   try {
+    const registry = new RepositoryRegistry(globalStorage);
+    await registry.initialize();
+    await registry.create({
+      workspace: workspaceIdentity,
+      originUrl: null,
+      githubRepository: "makr-code/themisdb",
+      port: 28080,
+      globalBackendsPath: join(globalStorage, "backends")
+    });
     const extension = require("../extension") as typeof import("../extension");
     extension.activate(context as unknown as import("vscode").ExtensionContext);
     const manifest = JSON.parse(readFileSync(resolve(__dirname, "../../package.json"), "utf8"));
@@ -155,14 +157,14 @@ test("commands require explicit per-origin token choice and ignore untrusted wor
     globalOrigin = "http://127.0.0.1:28081";
     workspaceOrigin = "http://127.0.0.1:28080";
     await run("checkHealth");
-    assert.equal(requests.slice(2).every((request) => request.url.startsWith(globalOrigin)), true);
-    assert.equal(requests.slice(2).every((request) => request.authorization === null), true);
+    assert.equal(requests.slice(2).every((request) => request.url.startsWith("http://127.0.0.1:28080")), true);
+    assert.equal(requests.slice(2).every((request) => request.authorization === "Bearer first-token"), true);
 
     tokenInput = "second-token";
     await run("setBearerToken");
     promptChoice = "Continue without token";
     await run("checkHealth");
-    assert.match(lastPrompt, /http:\/\/127\.0\.0\.1:28081/);
+    assert.match(lastPrompt, /http:\/\/127\.0\.0\.1:28080/);
     assert.equal(requests.slice(4).every((request) => request.authorization === null), true);
     promptChoice = undefined;
     await run("checkHealth");
@@ -170,10 +172,9 @@ test("commands require explicit per-origin token choice and ignore untrusted wor
     promptChoice = "Send stored token";
     await run("checkHealth");
     assert.equal(requests.slice(6).every((request) => request.authorization === "Bearer second-token"), true);
-    globalOrigin = "http://127.0.0.1:28080";
     await run("checkHealth");
     assert.match(lastPrompt, /http:\/\/127\.0\.0\.1:28080/);
-    assert.equal(requests.slice(8).every((request) => request.authorization === "Bearer first-token"), true);
+    assert.equal(requests.slice(8).every((request) => request.authorization === "Bearer second-token"), true);
 
     state.set("themisdbDevdb.profileNamespace", "different-profile");
     await run("checkHealth");
@@ -192,7 +193,7 @@ test("commands require explicit per-origin token choice and ignore untrusted wor
     const scanRequest = requests.at(-1);
     assert.ok(scanRequest);
     assert.equal(scanRequest.method, "POST");
-    assert.equal(scanRequest.url, `${globalOrigin}/query/aql`);
+    assert.equal(scanRequest.url, "http://127.0.0.1:28080/query/aql");
     assert.equal(scanRequest.body, JSON.stringify({
       query: "FOR p IN prs LIMIT 0, 20 RETURN {number:p.number,fixes:p.fixes}", allow_full_scan: true
     }));
@@ -203,5 +204,6 @@ test("commands require explicit per-origin token choice and ignore untrusted wor
   } finally {
     globalThis.fetch = originalFetch;
     moduleLoader._load = originalLoad;
+    rmSync(globalStorage, { recursive: true, force: true });
   }
 });

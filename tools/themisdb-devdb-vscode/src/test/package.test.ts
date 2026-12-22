@@ -44,6 +44,7 @@ test("VSIX file list contains only the preview runtime and required metadata", (
     "dist/mcpServer.js",
     "dist/modelDownload.js",
     "dist/ollamaPull.js",
+    "dist/repositoryRegistry.js",
     "dist/security.js",
     "dist/securityDashboard.js",
     "dist/setupState.js",

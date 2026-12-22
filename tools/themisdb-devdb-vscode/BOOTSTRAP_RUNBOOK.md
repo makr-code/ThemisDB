@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-16"
-Last Updated: "2026-12-16"
+Last Updated: "2026-12-22"
 Status: "preview"
 AI_Used: true
 AI_Models: "MAI Code 2"
@@ -17,10 +17,11 @@ Human_Author: "unknown"
 
 ## Purpose and scope
 
-The VS Code extension can create a separate loopback ThemisDB instance,
-initialize the traceability indexes, import one approved GitHub repository's
-complete issue and pull-request metadata history, and prove `READY` before the
-read-only MCP provider can be enabled.
+The VS Code extension can create one isolated loopback ThemisDB data/process
+context per registered workspace repository, reuse one verified runtime binary
+for matching package identities, initialize traceability indexes, import one
+approved GitHub repository's issue and pull-request metadata history, and prove
+`READY` before the read-only MCP provider can be enabled.
 
 This is a metadata bootstrap. It does not import issue/PR bodies, comments,
 authors, changed-file snapshots, commit records, chats or embeddings. It is not
@@ -32,7 +33,8 @@ keywords while the body is in memory.
 
 - VS Code 1.148 or later in a trusted, local desktop window.
 - A supported portable ThemisDB release with a verified package digest.
-- A new instance port on `127.0.0.1`.
+- A deterministic available port on numeric `127.0.0.1`; occupied listeners
+  are skipped and never terminated or adopted.
 - Disk space for the package extraction budget, database and retained install.
 - Network access to the official release hosts and `api.github.com`.
 - Permission to read the selected repository's issue/PR metadata.
@@ -47,9 +49,9 @@ inherited by the MCP process.
 ## First setup and how-to
 
 1. Run **ThemisDB DevDB Preview: Set Up Local Backend and Model**.
-2. Choose **Install a separate local backend**, or resume a previous setup
-   installation. A connected external backend must independently permit the
-   required loopback entity writes; setup does not weaken it.
+2. Confirm the `OWNER/REPO`, then choose **Install/reuse a local backend
+   runtime**, or resume this repository's previous setup installation. There
+   is no external/global endpoint selection or fallback.
 3. Approve release lookup, platform package, model choice and native start
    separately. Review the exact URL, package digest, disk budget and preview
    status.
@@ -96,8 +98,9 @@ repository resumes at `next_page`; already confirmed pages may be safely
 upserted again. The GitHub token must be re-entered if required.
 
 Do not change the repository after an interrupted import. The extension rejects
-repository changes to prevent an accidental mixed corpus. Use a new backend
-instance for a different repository.
+repository changes to prevent an accidental mixed corpus. Configure a different
+workspace repository separately; its context has a different port and data
+directory and may reuse only the same verified runtime binary.
 
 ## Operational diagnostics
 
@@ -108,8 +111,9 @@ HEALTHY -> READY -> MCP_ENABLED
 ```
 
 and a bootstrap evidence object with repository, `database_schema_version`,
-counts and completion timestamp. The setup output also records each page and
-the selected installation directory, but never the token.
+counts and completion timestamp. The registry portion includes the canonical
+path identity, isolated data directory, endpoint/port, runtime identity and
+lifecycle owner. The setup output records pages but never the token.
 
 ## Incremental refresh
 
@@ -169,7 +173,7 @@ For a locally managed, loopback-only instance, the backend manifest can be
 inspected without mutating it:
 
 ```powershell
-curl.exe http://127.0.0.1:28092/entities/devdb_bootstrap:v1
+curl.exe <registered-base-url>/entities/devdb_bootstrap:v1
 ```
 
 The entity response contains the manifest JSON inside its `blob` field. Treat
@@ -190,8 +194,9 @@ setup. The same page is safe to repeat because entity writes are upserts.
 
 ### DevDB HTTP `4xx` or batch failure
 
-Do not delete the instance data. Confirm that the selected server is the
-managed loopback instance, verify that it is still healthy and rerun setup.
+Do not delete the repository data. Confirm that the selected server is the
+process/data context registered for the current workspace, verify health and
+rerun setup.
 For an external backend, check its entity write and collection policy
 configuration; the extension intentionally does not bypass tenant policy.
 An incomplete page is not checkpointed.
@@ -206,19 +211,21 @@ isolated instance.
 ### Backend was stopped or VS Code exited
 
 Run setup, choose **Start the last setup installation**, approve the hash
-verification and start, then select the same repository. The instance's data
+verification and start. The repository's data
 directory is retained. There is no automatic start-on-login service.
 
 ## Backup and restore
 
 Stop the setup-owned backend before taking or restoring a backup. Back up the
-entire exact instance directory shown in the setup output, including `backend/`,
-`models/`, `server.json`, `receipt.json` and `data/`. Keep the backup on trusted,
-controlled storage because metadata URLs/titles and future extensions may carry
-more sensitive data.
+entire repository context directory shown in the setup output, including
+`server.json`, `receipt.json`, optional `models/`, and `data/`, plus the exact
+shared runtime directory named by `install_runtime_identity`. Keep the backup on
+trusted, controlled storage because metadata URLs/titles and future extensions
+may carry more sensitive data.
 
-Restore by replacing only that specific stopped instance with a complete backup.
-Do not merge directory contents from unrelated instances or edit receipt hashes.
+Restore by replacing only that specific stopped repository context with a
+complete backup and its matching shared runtime. Do not merge directories from
+unrelated repositories or edit receipt hashes.
 Run **Start the last setup installation** and let setup verify files and
 readiness again. An inconsistent restore should fail MCP readiness.
 
@@ -231,10 +238,19 @@ For a live rollback:
 3. Keep or restore the exact instance directory backup.
 4. Re-run setup before enabling MCP again.
 
-There is no silent uninstall action. To remove an installation, stop it, review
-the exact output path, and delete only that named `backends/instance-*`
-directory manually. The extension does not delete shared containers, external
-servers, system services, Ollama stores or other instances.
+there is no silent uninstall action. To remove a context, stop it, review the
+exact output path, and delete only that named `backends/repositories/<id>`
+directory manually. The shared `backends/runtimes/<id>` directory must be
+removed only after verifying that no repository registration references it.
+The extension does not delete shared containers, external servers, system
+services, Ollama stores or other repositories.
+
+## Explicit federation boundary
+
+There is no cross-repository query, scan, tenant, credential, collection, or
+namespace sharing. Future federation must be a separately approved capability;
+it cannot be introduced through a global endpoint fallback or registry
+aggregation.
 
 ## Known operational limitations
 

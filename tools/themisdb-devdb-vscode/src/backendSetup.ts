@@ -26,6 +26,7 @@ export interface ReleaseAsset { name: string; source: string; sha256: string; si
 export interface BackendRelease { tag: string; preview: boolean; assets: ReleaseAsset[] }
 export interface Installation {
   directory: string;
+  runtimeIdentity: string;
   executable: string;
   executableSha256: string;
   config: string;
@@ -75,7 +76,7 @@ export function platformAsset(release: BackendRelease, platform: string, arch: s
   };
   const matches = release.assets.filter(asset => patterns[lane]?.test(asset.name));
   if (matches.length !== 1) throw new Error(
-    `${release.tag} has no unique SHA-256-verified portable Community package for ${lane}. Choose another published release or connect an existing backend. No fallback or installer was executed.`
+    `${release.tag} has no unique SHA-256-verified portable Community package for ${lane}. Choose another published release. No fallback or installer was executed.`
   );
   return matches[0];
 }
@@ -142,7 +143,7 @@ export async function hashFile(path: string, signal: AbortSignal): Promise<strin
 
 export async function installBackend(
   root: string, release: BackendRelease, asset: ReleaseAsset, port: number, model: boolean,
-  signal: AbortSignal, progress: (message: string) => void
+  repositoryId: string, signal: AbortSignal, progress: (message: string) => void
 ): Promise<Installation> {
   if (!release.assets.some(item => item.source === asset.source && item.sha256 === asset.sha256 && item.size === asset.size)) {
     throw new Error("Package does not belong to selected release.");
@@ -151,23 +152,65 @@ export async function installBackend(
   await ensurePortFree(port);
   await fs.mkdir(root, { recursive: true, mode: 0o700 });
   const realRoot = await fs.realpath(root);
+  if (!/^[0-9a-f]{64}$/.test(repositoryId)) throw new Error("Invalid repository identity.");
+  const runtimeIdentity = createHash("sha256")
+    .update(JSON.stringify([release.tag, asset.source, asset.sha256]))
+    .digest("hex");
+  const runtimesRoot = join(realRoot, "runtimes");
+  const contextRoot = join(realRoot, "repositories");
+  await fs.mkdir(runtimesRoot, { recursive: true, mode: 0o700 });
+  await fs.mkdir(contextRoot, { recursive: true, mode: 0o700 });
+  const runtimeDirectory = join(runtimesRoot, runtimeIdentity);
+  const directory = join(contextRoot, repositoryId);
+  if (await pathExists(directory)) {
+    throw new Error("This repository already has an installation context; resume it instead of replacing it.");
+  }
   const disk = await fs.statfs(realRoot);
   if (disk.bavail * disk.bsize < asset.size + 6 * 1024 ** 3 + (model ? SMOKE_MODEL.maxBytes : 0)) {
     throw new Error("Insufficient free disk space: reserve package size plus 6 GiB extraction budget and the optional model.");
   }
-  const directory = await fs.mkdtemp(join(realRoot, "instance-"));
   let retained = false;
   try {
-    progress(`Downloading ${asset.name}`);
-    const archive = await downloadRelease({
-      source: asset.source, sha256: asset.sha256, directory, filename: asset.name,
-      maxBytes: asset.size, signal, onProgress: bytes => progress(`Backend ${(bytes / 1048576).toFixed(0)} / ${(asset.size / 1048576).toFixed(0)} MiB`)
-    });
-    progress("Verifying and extracting backend (no installer scripts)");
-    const bin = join(directory, "backend");
-    await extractBackend(archive, bin, signal);
-    const executable = await findBackend(bin, process.platform === "win32");
-    await fs.unlink(archive);
+    let executable: string;
+    if (await pathExists(runtimeDirectory)) {
+      const runtime = await loadRuntime(root, runtimeDirectory, signal);
+      if (runtime.release !== release.tag || runtime.packageSha256 !== asset.sha256) {
+        throw new Error("Installed runtime identity does not match the selected release.");
+      }
+      executable = runtime.executable;
+    } else {
+      const staging = await fs.mkdtemp(join(runtimesRoot, ".runtime-"));
+      try {
+        progress(`Downloading ${asset.name}`);
+        const archive = await downloadRelease({
+          source: asset.source, sha256: asset.sha256, directory: staging, filename: asset.name,
+          maxBytes: asset.size, signal, onProgress: bytes => progress(`Backend ${(bytes / 1048576).toFixed(0)} / ${(asset.size / 1048576).toFixed(0)} MiB`)
+        });
+        progress("Verifying and extracting backend (no installer scripts)");
+        const bin = join(staging, "backend");
+        await extractBackend(archive, bin, signal);
+        await fs.unlink(archive);
+        executable = await findBackend(bin, process.platform === "win32");
+        const executableSha256 = await hashFile(executable, signal);
+        await fs.writeFile(join(staging, "runtime.json"), JSON.stringify({
+          directory: runtimeDirectory, executable: executable.replace(staging, runtimeDirectory),
+          executableSha256, release: release.tag,
+          asset: asset.name, source: asset.source, sha256: asset.sha256
+        }, null, 2), { flag: "wx", mode: 0o600 });
+        signal.throwIfAborted();
+        try {
+          await fs.rename(staging, runtimeDirectory);
+          executable = executable.replace(staging, runtimeDirectory);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST" && (error as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw error;
+          const runtime = await loadRuntime(root, runtimeDirectory, signal);
+          executable = runtime.executable;
+        }
+      } finally {
+        await fs.rm(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
+      }
+    }
+    await fs.mkdir(directory, { recursive: false, mode: 0o700 });
     if (model) {
       const models = join(directory, "models");
       await fs.mkdir(models, { mode: 0o700 });
@@ -180,12 +223,12 @@ export async function installBackend(
     const config = join(directory, "server.json");
     await fs.writeFile(config, JSON.stringify(backendConfig(directory, port, model), null, 2), { flag: "wx", mode: 0o600 });
     const installation: Installation = {
-      directory, executable, config, model, tag: release.tag, port,
+      directory, runtimeIdentity, executable, config, model, tag: release.tag, port,
       executableSha256: await hashFile(executable, signal), configSha256: await hashFile(config, signal),
       packageName: asset.name, packageSource: asset.source, packageSha256: asset.sha256
     };
     await fs.writeFile(join(directory, "receipt.json"), JSON.stringify({
-      ...installation, asset: asset.name, source: asset.source, sha256: asset.sha256, modelSha256: model ? SMOKE_MODEL.sha256 : null
+      ...installation, repositoryId, asset: asset.name, source: asset.source, sha256: asset.sha256
     }, null, 2), { flag: "wx", mode: 0o600 });
     signal.throwIfAborted();
     retained = true;
@@ -195,20 +238,54 @@ export async function installBackend(
   }
 }
 
+async function loadRuntime(root: string, directory: string, signal: AbortSignal): Promise<{
+  executable: string; executableSha256: string; release: string;
+  packageSha256: string;
+}> {
+  const actualRoot = await fs.realpath(root);
+  const actual = await fs.realpath(directory);
+  const local = relative(actualRoot, actual);
+  if (!/^runtimes[\\/][0-9a-f]{64}$/.test(local)) throw new Error("Runtime is not inside extension storage.");
+  const value: unknown = JSON.parse(await fs.readFile(join(actual, "runtime.json"), "utf8"));
+  if (!record(value) || value.directory !== actual || typeof value.executable !== "string" ||
+      typeof value.executableSha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.executableSha256) ||
+      typeof value.release !== "string" ||
+      typeof value.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.sha256)) {
+    throw new Error("Invalid backend runtime receipt.");
+  }
+  const executable = await findBackend(join(actual, "backend"), process.platform === "win32");
+  if (executable !== value.executable || await hashFile(executable, signal) !== value.executableSha256) {
+    throw new Error("Installed backend runtime changed. Review it before a new repository start.");
+  }
+  return {
+    executable,
+    executableSha256: value.executableSha256,
+    release: value.release,
+    packageSha256: value.sha256
+  };
+}
+
+async function pathExists(path: string): Promise<boolean> {
+  try { await fs.lstat(path); return true; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
 export async function loadInstallation(root: string, directory: string, signal: AbortSignal): Promise<Installation> {
   const actualRoot = await fs.realpath(root);
   const actual = await fs.realpath(directory);
   const local = relative(actualRoot, actual);
-  if (!/^instance-[A-Za-z0-9]+$/.test(local)) throw new Error("Installation is not inside this extension's setup storage.");
+  if (!/^repositories[\\/][0-9a-f]{64}$/.test(local)) throw new Error("Installation is not inside this extension's repository setup storage.");
   const receiptPath = join(actual, "receipt.json");
-  if ((await fs.lstat(receiptPath)).isSymbolicLink() ||
-      !(await fs.lstat(join(actual, "backend"))).isDirectory() ||
-      (await fs.lstat(join(actual, "backend"))).isSymbolicLink()) throw new Error("Installation contains unexpected links.");
+  if ((await fs.lstat(receiptPath)).isSymbolicLink()) throw new Error("Installation contains unexpected links.");
   if ((await fs.stat(receiptPath)).size > 16_384) throw new Error("Invalid backend receipt.");
   const bytes = await fs.readFile(receiptPath);
   if (bytes.length > 16_384) throw new Error("Invalid backend receipt.");
   const value: unknown = JSON.parse(bytes.toString("utf8"));
   if (!record(value) || value.directory !== actual || typeof value.executable !== "string" ||
+      typeof value.runtimeIdentity !== "string" || !/^[0-9a-f]{64}$/.test(value.runtimeIdentity) ||
       typeof value.config !== "string" || value.config !== join(actual, "server.json") ||
       typeof value.tag !== "string" || !/^v[0-9][A-Za-z0-9._-]{0,100}$/.test(value.tag) ||
       typeof value.model !== "boolean" || typeof value.port !== "number" ||
@@ -217,7 +294,9 @@ export async function loadInstallation(root: string, directory: string, signal: 
       typeof value.asset !== "string" || value.asset.length === 0 ||
       typeof value.source !== "string" || value.source.length === 0 ||
       typeof value.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.sha256)) throw new Error("Invalid backend receipt.");
-  const executable = await findBackend(join(actual, "backend"), process.platform === "win32");
+  const runtimeDirectory = join(await fs.realpath(root), "runtimes", value.runtimeIdentity);
+  const runtime = await loadRuntime(root, runtimeDirectory, signal);
+  const executable = runtime.executable;
   if (executable !== value.executable || await fs.realpath(executable) !== executable ||
       await fs.realpath(value.config) !== value.config ||
       await hashFile(executable, signal) !== value.executableSha256 ||
@@ -227,7 +306,8 @@ export async function loadInstallation(root: string, directory: string, signal: 
   }
   backendConfig(actual, value.port, value.model);
   return {
-    directory: actual, executable, config: value.config, tag: value.tag, model: value.model, port: value.port,
+    directory: actual, runtimeIdentity: value.runtimeIdentity,
+    executable, config: value.config, tag: value.tag, model: value.model, port: value.port,
     executableSha256: value.executableSha256, configSha256: value.configSha256,
     packageName: value.asset, packageSource: value.source, packageSha256: value.sha256
   };
@@ -249,7 +329,9 @@ export function backendEnvironment(): NodeJS.ProcessEnv {
 export class BackendProcess {
   private child: ChildProcess | undefined;
   private closed: Promise<void> | undefined;
+  private repositoryId: string | undefined;
   get running(): boolean { return this.child !== undefined; }
+  get ownedRepositoryId(): string | undefined { return this.repositoryId; }
 
   async stop(): Promise<void> {
     const child = this.child;
@@ -265,7 +347,12 @@ export class BackendProcess {
 
   dispose(): void { this.child?.kill(); }
 
-  async start(installation: Installation, signal: AbortSignal, log: (message: string) => void): Promise<void> {
+  async start(
+    installation: Installation,
+    repositoryId: string,
+    signal: AbortSignal,
+    log: (message: string) => void
+  ): Promise<void> {
     if (this.child) throw new Error("This window already owns a backend. Stop it before starting another.");
     await ensurePortFree(installation.port);
     signal.throwIfAborted();
@@ -277,6 +364,7 @@ export class BackendProcess {
       "--port", String(installation.port), "--data-dir", join(installation.directory, "data")
     ], { cwd: workingDirectory, env: backendEnvironment(), windowsHide: true, shell: false, stdio: ["ignore", "pipe", "pipe"] });
     this.child = child;
+    this.repositoryId = repositoryId;
     let failure: Error | undefined;
     child.on("error", error => { failure = error; });
     this.closed = new Promise(done => child.once("close", (code, sig) => {
@@ -286,6 +374,7 @@ export class BackendProcess {
         : `Backend exited (${sig ?? code}). See setup output; installed files and data were retained.`);
       log(failure.message);
       this.child = undefined;
+      this.repositoryId = undefined;
       done();
     }));
     child.stdout?.on("data", (data: Buffer) => log(data.toString("utf8")));

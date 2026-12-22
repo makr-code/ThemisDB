@@ -251,12 +251,6 @@
     "configuration": {
       "title": "ThemisDB DevDB",
       "properties": {
-        "themisdbDevdb.baseUrl": {
-          "type": "string",
-          "scope": "application",
-          "default": "http://127.0.0.1:28091",
-          "description": "User-level loopback DevDB REST base URL; workspace overrides are ignored. Only localhost, 127.0.0.0/8, or [::1] is accepted."
-        },
         "themisdbDevdb.requestTimeoutMs": {
           "type": "number",
           "scope": "application",

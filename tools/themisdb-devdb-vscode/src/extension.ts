@@ -4,8 +4,9 @@ import {
   DevDbError,
   validateBearerToken
 } from "./devdbClient";
-import { LEGACY_SECRET_KEY, profileId, secretKey, userOrigin } from "./security";
+import { LEGACY_SECRET_KEY, profileId, secretKey } from "./security";
 import { isAbsolute, join } from "node:path";
+import { promises as fs } from "node:fs";
 import { mcpOrigin } from "./mcpSecurity";
 import {
   DEVDB_MCP_ADAPTER_VERSION,
@@ -15,6 +16,10 @@ import { openSecurityDashboard } from "./securityDashboard";
 import { downloadModel, MAX_MODEL_BYTES, resolveDirectory, validateFilename, validateSource } from "./modelDownload";
 import { pullOllamaModel, validateOllamaModel, validateOllamaPort } from "./ollamaPull";
 import { registerSetup } from "./setupWizard";
+import {
+  RepositoryRegistry, resolveSingleWorkspaceRepository,
+  type RepositoryRegistration
+} from "./repositoryRegistry";
 import { syncDevDb, type SyncTarget } from "./devdbSync";
 import { syncRepositorySnapshot, type RepositorySyncTarget } from "./devdbRepositorySync";
 import {
@@ -34,14 +39,17 @@ const CODEQL_BOOTSTRAP =
 
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel(OUTPUT_CHANNEL_NAME);
+  const repositoryRegistry = new RepositoryRegistry(context.globalStorageUri.fsPath);
   context.subscriptions.push(output);
   registerSetup(context, output);
   context.subscriptions.push(vscode.commands.registerCommand(
     "themisdbDevdb.syncGithub",
     async () => {
       try {
-        const origin = mcpOrigin(configuredOrigin());
-        const state = readSetupState(context.globalState);
+        const registration = await currentRepository(context, repositoryRegistry);
+        const origin = mcpOrigin(registration.base_url);
+        const stateStorage = repositoryRegistry.setupStorage(registration.repository_id);
+        const state = readSetupState(stateStorage);
         if ((state.phase !== "READY" && state.phase !== "MCP_ENABLED") ||
             state.evidence.origin !== origin ||
             state.evidence.bootstrap === null) {
@@ -107,8 +115,10 @@ export function activate(context: vscode.ExtensionContext): void {
         if (!vscode.workspace.isTrusted) {
           throw new DevDbError("Repository ingestion requires a trusted VS Code window.");
         }
-        const origin = mcpOrigin(configuredOrigin());
-        const state = readSetupState(context.globalState);
+        const registration = await currentRepository(context, repositoryRegistry);
+        const origin = mcpOrigin(registration.base_url);
+        const stateStorage = repositoryRegistry.setupStorage(registration.repository_id);
+        const state = readSetupState(stateStorage);
         if ((state.phase !== "READY" && state.phase !== "MCP_ENABLED") ||
             state.evidence.origin !== origin) {
           throw new DevDbError(
@@ -123,6 +133,17 @@ export function activate(context: vscode.ExtensionContext): void {
         });
         if (!selected?.length || selected[0].scheme !== "file") return;
         const root = await resolveDirectory(localSelectedPath(selected[0]));
+        const selectedIdentity = process.platform === "win32"
+          ? (await fs.realpath(root)).toLowerCase()
+          : await fs.realpath(root);
+        const registeredIdentity = process.platform === "win32"
+          ? (await fs.realpath(registration.path_identity.root)).toLowerCase()
+          : await fs.realpath(registration.path_identity.root);
+        if (selectedIdentity !== registeredIdentity) {
+          throw new DevDbError(
+            "Repository snapshot requires the root registered for this workspace. No other repository will be scanned."
+          );
+        }
         const confirmation = await vscode.window.showWarningMessage(
           `Snapshot trusted text files from ${root}?`,
           {
@@ -170,8 +191,11 @@ export function activate(context: vscode.ExtensionContext): void {
     "themisdbDevdb.importReviewedChat",
     async () => {
       try {
-        const origin = mcpOrigin(configuredOrigin());
-        const state = readSetupState(context.globalState);
+        const registration = await currentRepository(context, repositoryRegistry);
+        const origin = mcpOrigin(registration.base_url);
+        const state = readSetupState(
+          repositoryRegistry.setupStorage(registration.repository_id)
+        );
         if ((state.phase !== "READY" && state.phase !== "MCP_ENABLED") ||
             state.evidence.origin !== origin ||
             state.evidence.bootstrap === null) {
@@ -322,10 +346,30 @@ export function activate(context: vscode.ExtensionContext): void {
     "themisdbDevdb.openSecurityDashboard", () => openSecurityDashboard()
   ));
   context.subscriptions.push(vscode.commands.registerCommand(
-    "themisdbDevdb.showSetupState", () => {
+    "themisdbDevdb.showSetupState", async () => {
       output.show(true);
       output.appendLine("=== DevDB setup state manifest (sanitized) ===");
-      output.appendLine(JSON.stringify(sanitizeSetupState(readSetupState(context.globalState)), null, 2));
+      try {
+        const registration = await currentRepository(context, repositoryRegistry);
+        output.appendLine(JSON.stringify({
+          repository_id: registration.repository_id,
+          origin: registration.origin_identity,
+          path: registration.path_identity,
+          data_directory: registration.data_directory,
+          base_url: registration.base_url,
+          port: registration.port,
+          runtime: registration.install_runtime_identity,
+          lifecycle: registration.lifecycle_owner,
+          setup: sanitizeSetupState(readSetupState(
+            repositoryRegistry.setupStorage(registration.repository_id)
+          ))
+        }, null, 2));
+      } catch (error) {
+        output.appendLine(JSON.stringify({
+          status: "not-configured",
+          reason: errorMessage(error)
+        }, null, 2));
+      }
     }
   ));
   context.subscriptions.push(vscode.commands.registerCommand("themisdbDevdb.pullOllamaModel", async () => {
@@ -476,17 +520,29 @@ export function activate(context: vscode.ExtensionContext): void {
   const disableMcp = async () => {
     generation++;
     mcpDefinition = undefined;
-    const state = readSetupState(context.globalState);
+    let storage:
+      | ReturnType<RepositoryRegistry["setupStorage"]>
+      | undefined;
+    let registration: RepositoryRegistration | undefined;
+    try {
+      registration = await currentRepository(context, repositoryRegistry);
+      storage = repositoryRegistry.setupStorage(registration.repository_id);
+    } catch {
+      // MCP can be withdrawn without mutating an unconfigured workspace.
+    }
+    const state = storage ? readSetupState(storage) : undefined;
     let next = state;
     try {
-      const origin = mcpOrigin(configuredOrigin());
-      if (state.evidence.origin !== null && state.evidence.origin !== origin) {
-        next = invalidateSetupState(state);
-      } else if (state.phase === "MCP_ENABLED") {
-        next = withdrawMcpState(state);
+      if (state && registration) {
+        const origin = mcpOrigin(registration.base_url);
+        if (state.evidence.origin !== null && state.evidence.origin !== origin) {
+          next = invalidateSetupState(state);
+        } else if (state.phase === "MCP_ENABLED") {
+          next = withdrawMcpState(state);
+        }
       }
     } catch {
-      if (state.phase !== "NOT_INSTALLED") {
+      if (state && state.phase !== "NOT_INSTALLED") {
         next = invalidateSetupState(state);
       }
     }
@@ -496,8 +552,8 @@ export function activate(context: vscode.ExtensionContext): void {
       false
     );
     changed.fire();
-    if (next !== state) {
-      await persistSetupState(context.globalState, next);
+    if (state && storage && next && next !== state) {
+      await persistSetupState(storage, next);
     }
     await contextUpdate;
   };
@@ -507,8 +563,7 @@ export function activate(context: vscode.ExtensionContext): void {
     provideMcpServerDefinitions: () => mcpDefinition ? [mcpDefinition] : []
   }));
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((event) => {
-    if (event.affectsConfiguration("themisdbDevdb.baseUrl") ||
-        event.affectsConfiguration("themisdbDevdb.requestTimeoutMs")) {
+    if (event.affectsConfiguration("themisdbDevdb.requestTimeoutMs")) {
       void disableMcp();
     }
   }));
@@ -522,14 +577,16 @@ export function activate(context: vscode.ExtensionContext): void {
     await disabling;
     if (generation !== requestGeneration) return;
     try {
-      const origin = mcpOrigin(configuredOrigin());
+      const registration = await currentRepository(context, repositoryRegistry);
+      const storage = repositoryRegistry.setupStorage(registration.repository_id);
+      const origin = mcpOrigin(registration.base_url);
       const timeoutSetting = vscode.workspace.getConfiguration("themisdbDevdb").inspect<number>("requestTimeoutMs");
       const timeout = timeoutSetting?.globalValue ?? timeoutSetting?.defaultValue ?? 15_000;
-      const setupState = readSetupState(context.globalState);
+      const setupState = readSetupState(storage);
       if ((setupState.phase !== "READY" && setupState.phase !== "MCP_ENABLED") ||
           setupState.evidence.origin !== origin) {
         if (setupState.evidence.origin !== null && setupState.evidence.origin !== origin) {
-          await persistSetupState(context.globalState, invalidateSetupState(setupState));
+          await persistSetupState(storage, invalidateSetupState(setupState));
         }
         throw new DevDbError(
           "DevDB MCP requires a healthy setup with completed bootstrap evidence for the exact configured origin. " +
@@ -543,7 +600,12 @@ export function activate(context: vscode.ExtensionContext): void {
         { modal: true, detail: "Copilot may read health and stored PR/issue data. A fixed read-only POST can scan all PRs on each page. No bearer token is used. Only trust the service currently listening at this origin." },
         "Enable MCP"
       );
-      if (choice !== "Enable MCP" || generation !== requestGeneration || configuredOrigin() !== origin) {
+      const stillSelected = async () => {
+        const latest = await currentRepository(context, repositoryRegistry);
+        return latest.repository_id === registration.repository_id &&
+          latest.base_url === origin;
+      };
+      if (choice !== "Enable MCP" || generation !== requestGeneration || !await stillSelected()) {
         return;
       }
       const client = new DevDbClient(origin, undefined, timeout);
@@ -552,13 +614,13 @@ export function activate(context: vscode.ExtensionContext): void {
         client.readBootstrapManifest(),
         client.verifyDevdbTraceabilityIndexes()
       ]);
-      if (generation !== requestGeneration || configuredOrigin() !== origin) {
+      if (generation !== requestGeneration || !await stillSelected()) {
         await disableMcp();
         return;
       }
-      const currentState = readSetupState(context.globalState);
+      const currentState = readSetupState(storage);
       if (!setupHealthyEvidenceMatches(currentState, origin, compatibility)) {
-        await persistSetupState(context.globalState, invalidateSetupState(currentState));
+        await persistSetupState(storage, invalidateSetupState(currentState));
         throw new DevDbError("The live DevDB compatibility manifest no longer matches the healthy setup.");
       }
       const [issueCount, prCount] = await Promise.all([
@@ -566,7 +628,7 @@ export function activate(context: vscode.ExtensionContext): void {
         client.countBootstrapEntities("prs")
       ]);
       if (!setupBootstrapEvidenceMatches(currentState, bootstrapManifest, issueCount, prCount)) {
-        await persistSetupState(context.globalState, invalidateSetupState(currentState));
+        await persistSetupState(storage, invalidateSetupState(currentState));
         throw new DevDbError(
           "The live DevDB bootstrap manifest or stored counts no longer match the completed setup."
         );
@@ -588,12 +650,12 @@ export function activate(context: vscode.ExtensionContext): void {
         return;
       }
       await persistSetupState(
-        context.globalState,
+        storage,
         transitionSetupState(
-          readSetupState(context.globalState),
+          readSetupState(storage),
           "MCP_ENABLED",
           {
-            ...readSetupState(context.globalState).evidence,
+            ...readSetupState(storage).evidence,
             compatibility: evidenceFromCompatibility(compatibility)
           }
         )
@@ -765,7 +827,8 @@ export function activate(context: vscode.ExtensionContext): void {
       output.appendLine(`=== Partial stored PR scan for issue #${number} ===`);
       try {
         const config = vscode.workspace.getConfiguration("themisdbDevdb");
-        const origin = configuredOrigin();
+        const registration = await currentRepository(context, repositoryRegistry);
+        const origin = registration.base_url;
         const timeout = config.get<number>("requestTimeoutMs", 15_000);
         const client = new DevDbClient(origin, undefined, timeout);
         const result = await client.scanIssuePrs(number, offset, limit);
@@ -781,7 +844,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand("themisdbDevdb.setBearerToken", async () => {
       try {
-        const origin = configuredOrigin();
+        const origin = (await currentRepository(context, repositoryRegistry)).base_url;
         const token = await vscode.window.showInputBox({
           title: `Store DevDB bearer token for ${origin}`,
           prompt: `Store a token for exactly ${origin} in this VS Code profile's SecretStorage namespace.`,
@@ -807,7 +870,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand("themisdbDevdb.clearBearerToken", async () => {
       try {
-        const origin = configuredOrigin();
+        const origin = (await currentRepository(context, repositoryRegistry)).base_url;
         const id = await profileId(context.globalState, false);
         if (id) {
           await context.secrets.delete(secretKey(id, origin));
@@ -831,14 +894,10 @@ function localSelectedPath(uri: vscode.Uri): string {
   return path;
 }
 
-function configuredOrigin(): string {
-  const config = vscode.workspace.getConfiguration("themisdbDevdb");
-  return userOrigin(config.inspect<string>("baseUrl"));
-}
-
 async function createClient(context: vscode.ExtensionContext): Promise<DevDbClient | undefined> {
   const config = vscode.workspace.getConfiguration("themisdbDevdb");
-  const origin = userOrigin(config.inspect<string>("baseUrl"));
+  const registry = new RepositoryRegistry(context.globalStorageUri.fsPath);
+  const origin = (await currentRepository(context, registry)).base_url;
   const timeoutMs = config.get<number>("requestTimeoutMs", 15_000);
   const id = await profileId(context.globalState, false);
   const token = id ? await context.secrets.get(secretKey(id, origin)) : undefined;
@@ -857,6 +916,20 @@ async function createClient(context: vscode.ExtensionContext): Promise<DevDbClie
     return undefined;
   }
   return new DevDbClient(origin, choice === useToken ? token : undefined, timeoutMs);
+}
+
+async function currentRepository(
+  context: vscode.ExtensionContext,
+  registry: RepositoryRegistry
+): Promise<RepositoryRegistration> {
+  const workspace = resolveSingleWorkspaceRepository(vscode.workspace.workspaceFolders);
+  const registration = await registry.find(workspace.id);
+  if (!registration || registration.path_identity.root !== workspace.root) {
+    throw new DevDbError(
+      "This workspace repository is not configured. Run ThemisDB DevDB setup explicitly; no other repository will be used."
+    );
+  }
+  return registration;
 }
 
 async function promptInteger(

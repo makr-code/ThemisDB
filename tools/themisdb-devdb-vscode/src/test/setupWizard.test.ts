@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import Module from "node:module";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Installation } from "../backendSetup";
@@ -15,6 +17,7 @@ interface Scenario {
 }
 
 async function runScenario(scenario: Scenario = {}) {
+  const globalStorage = mkdtempSync(join(tmpdir(), "themis-setup-wizard-"));
   const handlers = new Map<string, () => Promise<void>>();
   const events: string[] = [];
   const notices: string[] = [];
@@ -22,7 +25,8 @@ async function runScenario(scenario: Scenario = {}) {
   const stateValues = new Map<string, unknown>();
   const phases: string[] = [];
   const installation: Installation = {
-    directory: join(process.cwd(), ".setup-ui-fixture", "instance-test"),
+    directory: join(globalStorage, "backends", "repositories", "a".repeat(64)),
+    runtimeIdentity: "b".repeat(64),
     executable: "fixture-not-executed", config: "fixture-not-loaded", model: false,
     tag: "v2.4.0-alpha", port: 28092, executableSha256: "a".repeat(64), configSha256: "b".repeat(64),
     packageName: "backend.zip",
@@ -35,6 +39,9 @@ async function runScenario(scenario: Scenario = {}) {
     ConfigurationTarget: { Global: 1 },
     workspace: {
       isTrusted: scenario.trusted !== false,
+      workspaceFolders: [{
+        uri: { scheme: "file", fsPath: join(globalStorage, "repo") }
+      }],
       getConfiguration() { return { async update() { events.push("settings"); } }; }
     },
     commands: {
@@ -49,7 +56,8 @@ async function runScenario(scenario: Scenario = {}) {
         return choices.find(value => value.action === "install") ?? choices[0];
       },
       async showInputBox(options: { title?: string }) {
-        if (options.title?.includes("GitHub repository")) return "makr-code/ThemisDB";
+        if (options.title?.includes("current workspace repository") ||
+            options.title?.includes("GitHub repository")) return "makr-code/ThemisDB";
         if (options.title?.includes("GitHub API token")) return "";
         return "28092";
       },
@@ -88,7 +96,15 @@ async function runScenario(scenario: Scenario = {}) {
       return [{ tag: "v2.4.0-alpha", preview: true, assets: [] }];
     },
     platformAsset() { return { name: "backend.zip", source: "https://github.com/makr-code/ThemisDB/releases/download/v2.4.0-alpha/backend.zip", size: 100, sha256: "a".repeat(64) }; },
-    async installBackend(_root: string, _release: unknown, _asset: unknown, _port: number, _model: boolean, signal: AbortSignal) {
+    async installBackend(
+      _root: string,
+      _release: unknown,
+      _asset: unknown,
+      _port: number,
+      _model: boolean,
+      _repositoryId: string,
+      signal: AbortSignal
+    ) {
       events.push("install");
       signal.throwIfAborted();
       return installation;
@@ -145,7 +161,7 @@ async function runScenario(scenario: Scenario = {}) {
     const wizard = require("../setupWizard") as typeof import("../setupWizard");
     wizard.registerSetup({
       subscriptions: [],
-      globalStorageUri: { scheme: "file", fsPath: join(process.cwd(), ".setup-ui-fixture") },
+      globalStorageUri: { scheme: "file", fsPath: globalStorage },
       globalState: {
         get<T>(key: string) { return stateValues.get(key) as T | undefined; },
         async update(key: string, value: unknown) {
@@ -161,6 +177,13 @@ async function runScenario(scenario: Scenario = {}) {
     const setup = handlers.get("themisdbDevdb.setup");
     assert.ok(setup);
     await setup();
+    try {
+      const manifest = JSON.parse(readFileSync(
+        join(globalStorage, "repository-registry.json"), "utf8"
+      )) as { repositories: Array<{ setup: { phase: string } }> };
+      if (manifest.repositories[0]) phases.push(manifest.repositories[0].setup.phase);
+    } catch { /* setup can be cancelled before registry creation */ }
+    rmSync(globalStorage, { recursive: true, force: true });
     return { events, errors, notices, handlers, phases };
   } finally { loader._load = original; delete require.cache[modulePath]; }
 }
@@ -169,11 +192,11 @@ test("guided setup has independent lookup, download, process-start and settings 
   assert.deepEqual((await runScenario({ cancelChoice: true })).events, []);
   assert.deepEqual((await runScenario({ deny: "lookup" })).events, []);
   assert.deepEqual((await runScenario({ deny: "install" })).events, ["lookup"]);
-  assert.deepEqual((await runScenario({ deny: "start" })).events, ["lookup", "install", "receipt-pointer"]);
-  assert.deepEqual((await runScenario({ deny: "use" })).events, ["lookup", "install", "receipt-pointer", "verify-files", "start", "compatibility"]);
+  assert.deepEqual((await runScenario({ deny: "start" })).events, ["lookup", "install"]);
+  assert.deepEqual((await runScenario({ deny: "use" })).events, ["lookup", "install", "verify-files", "start", "compatibility"]);
   const allowed = await runScenario();
-  assert.deepEqual(allowed.events, ["lookup", "install", "receipt-pointer", "verify-files", "start", "compatibility", "bootstrap", "settings"]);
-  assert.deepEqual(allowed.phases, ["REVIEWED", "INSTALLED", "HEALTHY", "READY"]);
+  assert.deepEqual(allowed.events, ["lookup", "install", "verify-files", "start", "compatibility", "bootstrap"]);
+  assert.deepEqual(allowed.phases, ["READY"]);
   assert.deepEqual(allowed.errors, []);
   assert.ok(allowed.notices.some(text => text.includes("NOT GA") && text.includes("SHA-256")));
   assert.ok(allowed.notices.some(text => text.includes("NOT sandboxed") && text.includes("No automatic startup")));
@@ -188,7 +211,7 @@ test("untrusted and remote windows cannot provision or start, and verification f
   }
   const failed = await runScenario({ failure: true });
   assert.ok(!failed.events.includes("settings"));
-  assert.deepEqual(failed.phases, ["REVIEWED", "INSTALLED"]);
+  assert.deepEqual(failed.phases, ["INSTALLED"]);
   assert.match(failed.errors[0], /failed verification/);
 });
 
@@ -196,7 +219,7 @@ test("stop command does not touch processes that this window did not start", asy
   const result = await runScenario({ cancelChoice: true });
   await result.handlers.get("themisdbDevdb.stopBackend")!();
   assert.deepEqual(result.events, []);
-  assert.ok(result.notices.some(text => text.includes("No other process was stopped")));
+  assert.ok(result.notices.some(text => text.includes("No process was stopped")));
 });
 
 test("user cancellation does not start a backend, change settings or report success/error", async () => {

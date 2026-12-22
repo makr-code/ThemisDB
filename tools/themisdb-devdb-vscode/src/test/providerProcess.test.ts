@@ -2,15 +2,18 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
 import Module from "node:module";
 import type { AddressInfo } from "node:net";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import {
   beginSetupReview, evidenceFromCompatibility, notInstalledState,
   SETUP_STATE_KEY, transitionSetupState
 } from "../setupState";
+import { RepositoryRegistry, repositoryIdForPath } from "../repositoryRegistry";
 
 type Definition = { command: string; args: string[]; env: Record<string, string> };
 type Provider = { provideMcpServerDefinitions(): Definition[] };
@@ -95,6 +98,9 @@ test("provider definition launches read-only MCP process and withdrawal does not
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const globalStorage = mkdtempSync(join(tmpdir(), "themis-provider-registry-"));
+  const workspaceRoot = join(globalStorage, "workspace");
+  const workspace = repositoryIdForPath(workspaceRoot);
   const commands = new Map<string, () => Promise<void>>();
   let provider: Provider | undefined;
   let approve = false;
@@ -118,6 +124,7 @@ test("provider definition launches read-only MCP process and withdrawal does not
       async executeCommand() {}
     },
     workspace: {
+      workspaceFolders: [{ uri: { scheme: "file", fsPath: workspaceRoot } }],
       onDidChangeConfiguration() { return { dispose() {} }; },
       getConfiguration() {
         return { inspect(key: string) { return { globalValue: key === "baseUrl" ? origin : 2000 }; } };
@@ -170,8 +177,17 @@ test("provider definition launches read-only MCP process and withdrawal does not
         completed_at: "2026-12-16T07:00:00.000Z"
       }
     });
+    const registry = new RepositoryRegistry(globalStorage);
+    await registry.initialize();
+    await registry.create({
+      workspace, originUrl: null, githubRepository: "makr-code/themisdb",
+      port: (server.address() as AddressInfo).port,
+      globalBackendsPath: join(globalStorage, "backends")
+    });
+    await registry.setupStorage(workspace.id).update(SETUP_STATE_KEY, state);
     extension.activate({
       subscriptions: [], extensionPath: resolve(__dirname, "../.."),
+      globalStorageUri: { scheme: "file", fsPath: globalStorage },
       secrets: { async get() { secretReads++; return "synthetic-secret"; } },
       globalState: {
         get<T>(key: string) {
@@ -276,5 +292,6 @@ test("provider definition launches read-only MCP process and withdrawal does not
       if (exit) await bounded(exit, "MCP process cleanup");
     }
     await new Promise<void>((done, fail) => server.close((error) => error ? fail(error) : done()));
+    rmSync(globalStorage, { recursive: true, force: true });
   }
 });
