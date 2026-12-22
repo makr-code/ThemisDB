@@ -604,6 +604,8 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                 for step in jobs["issue-sync"]["steps"][1:]
             )
         )
+        checkout = jobs["issue-sync"]["steps"][1]
+        self.assertIn("github.ref_name", checkout["with"]["ref"])
         self.assertEqual(
             jobs["documentation-pr"]["permissions"],
             {"actions": "read", "contents": "read"},
