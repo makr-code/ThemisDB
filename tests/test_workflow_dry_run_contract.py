@@ -268,6 +268,16 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn("inputs.cache_write_enabled", save["if"])
 
+    def test_nightly_docker_timeout_leaves_summary_headroom(self) -> None:
+        workflow = load_workflow("release-nightly.yml")
+        job = workflow["jobs"]["publish-docker"]
+        build = next(
+            step for step in job["steps"]
+            if step.get("id") == "build-candidate"
+        )
+        self.assertLessEqual(job["timeout-minutes"], 240)
+        self.assertLessEqual(build["timeout-minutes"], job["timeout-minutes"] - 15)
+
     def test_nightly_release_requires_successful_scheduled_mainline(self) -> None:
         nightly = load_workflow("release-nightly.yml")
         condition = nightly["jobs"]["check-changes"]["if"]

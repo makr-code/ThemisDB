@@ -1388,7 +1388,7 @@
       },
       "publish-docker": {
         "class": "error-summary",
-        "signature": "5157b36ce463ae3c"
+        "signature": "4cbc247603379301"
       },
       "publish-docker-manifest": {
         "class": "error-summary",

@@ -639,9 +639,9 @@ jobs:
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
-    # Multi-arch Docker builds on cold cache (especially arm64 dependency builds)
-    # can exceed 4h; 420m matches release-docker-image.yml to avoid premature timeout.
-    timeout-minutes: 420
+    # Reused BuildKit scopes keep expected nightly image work below four hours;
+    # fail with time for evidence upload instead of occupying the lane for seven hours.
+    timeout-minutes: 240
     permissions:
       contents: read
       packages: write
@@ -733,7 +733,7 @@ jobs:
       - name: Build staged Docker runtime candidate
         id: build-candidate
         # Keep step timeout below the job timeout so failures surface at step level first.
-        timeout-minutes: 400
+        timeout-minutes: 225
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a  # v7.3.0
         with:
           context: .
