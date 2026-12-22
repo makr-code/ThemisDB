@@ -30,6 +30,7 @@ struct VRAMBlock {
     virtual ~VRAMBlock() = default;
     void* ptr = nullptr;           // GPU memory pointer
     size_t size = 0;               // Size in bytes
+    size_t policy_bytes = 0;       // Requested bytes reserved with IVRAMPolicy
     bool is_free = true;           // Allocation status
     size_t alignment = 256;        // Memory alignment (default 256 bytes for GPU)
 };
