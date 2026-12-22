@@ -145,7 +145,8 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     if((_stem STREQUAL "test_rope_search_request_context" OR
         _stem STREQUAL "test_model_artifact_api_handler" OR
         _stem STREQUAL "test_aql_automl_inference" OR
-        _stem STREQUAL "test_route_authorization_ingress") AND
+        _stem STREQUAL "test_route_authorization_ingress" OR
+        _stem STREQUAL "test_timeseries_request_context") AND
        NOT THEMIS_ENABLE_HTTP_SERVER)
         continue()
     endif()

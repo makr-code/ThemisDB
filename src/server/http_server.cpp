@@ -10720,7 +10720,12 @@ http::response<http::string_body> HttpServer::routeRequest(
                 break;
             }
             if (timeseries_api_) {
-                response = timeseries_api_->handleQuery(req);
+                const uint32_t timeout_ms =
+                    request_timeout_ms_live_.load(std::memory_order_relaxed);
+                const auto timeseries_request =
+                    requestContextForTimeout(connection_request, timeout_ms);
+                response = timeseries_api_->handleQuery(
+                    req, timeseries_request);
             } else {
                 response = makeErrorResponse(http::status::service_unavailable, 
                     "Time-series feature not enabled", req);
@@ -10732,7 +10737,12 @@ http::response<http::string_body> HttpServer::routeRequest(
                 break;
             }
             if (timeseries_api_) {
-                response = timeseries_api_->handleAggregate(req);
+                const uint32_t timeout_ms =
+                    request_timeout_ms_live_.load(std::memory_order_relaxed);
+                const auto timeseries_request =
+                    requestContextForTimeout(connection_request, timeout_ms);
+                response = timeseries_api_->handleAggregate(
+                    req, timeseries_request);
             } else {
                 response = makeErrorResponse(http::status::service_unavailable, 
                     "Time-series feature not enabled", req);

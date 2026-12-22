@@ -927,10 +927,24 @@ acceptance.
   return 503. Authorized reads retain existing decrypted output.
   The network-owned MCP registry removes the built-in `put_entity`,
   `get_entity`, `delete_entity`, `create_index`, and `drop_index` tools at
-  startup: those handlers bypass trusted tenant/collection authorization for
-  entity and index operations. They remain unavailable over network MCP until
-  that contract is implemented and tested; other tools remain subject to the
-  MCP admin gate.
+  startup. This removal is an independent network policy and remains in force
+  after the entity read handler is migrated to the canonical provider. The
+  current entity tools remain unavailable over network MCP; no removed tool is
+  re-enabled as a prerequisite for graph-node property reads.
+  `get_entity` and `kg_node_properties` use only
+  `TenantEntityOperationService::read` with a middleware-issued principal,
+  tenant and credential revision plus the exact client-selected collection and
+  unqualified key. Collection is mandatory and an omitted/empty value fails
+  before provider access. The service applies the exact tenant collection grant
+  and live `data:read` credential fence before opening a tenant transaction.
+  There is no raw RocksDB-key read, global graph-node lookup, AQL
+  `DOCUMENT()` fallback, or alternate collection path. Standalone calls without
+  a verified identity or attached provider are typed errors. Confirmed absence
+  returns `outcome=NOT_FOUND` and `found=false`; found values return the
+  collection and properties/value. Authorization, authentication, tenant,
+  result-limit, deserialization and storage failures remain distinct MCP error
+  codes. Network MCP continues to reject tool dispatch by the existing removal
+  and ingress policy rather than relying on the provider boundary.
   `/mcp/ws` accepts text JSON-RPC frames only. A binary frame receives
   WebSocket close code 1003 using an asynchronous close handshake; the
   connection read loop is not restarted while that handshake is in progress,
@@ -1783,6 +1797,22 @@ its boolean verification result conflates absent/unavailable records with
 signature or hash failure. These outcomes must not be presented as confirmed
 tampering; the utility contract is tracked by
 [`UTL-SAGA-LOG-01`](../utils/ROADMAP.md#short-term-3-6-months).
+
+## Time-series query HTTP contract
+
+`POST /ts/query` and `POST /ts/aggregate` inherit the live
+`request_timeout_ms` setting and the HTTP connection's cooperative
+cancellation probe. A stopped request discards partial data and maps
+cancellation to HTTP 499 and deadline expiry to HTTP 408. The handlers use
+`TSStore::queryStrict()` and `TSStore::aggregateStrict()`; malformed matching
+raw JSON or Gorilla chunks therefore return HTTP 500 instead of a partial
+success. Storage availability/transaction failures return 503, storage
+timeouts return 504, and query resource exhaustion returns 413. Error bodies
+include the numeric `error_code`. Strict aggregation scans raw source records
+because the legacy aggregate optimizer's existence probe cannot carry
+`RequestContext`; request-aware optimizer use is explicitly rejected rather
+than falling back to an unbounded alternative. Cancellation and deadline
+checks are cooperative around synchronous RocksDB and decode work.
 
 ## Validation references
 

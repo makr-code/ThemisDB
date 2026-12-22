@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-21"
+Last Updated: "2026-12-22"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -284,13 +284,20 @@ and [server API contract](API.md).
   certificate-looking static token; direct authenticator tests do not provide
   this end-to-end evidence.
 
-- [ ] **SVR-TS-01: Propagate HTTP deadline/cancellation and strict status through TimeSeriesApiHandler → TSStore**
-  (Target: v2.5.0). Carry request deadline and cooperative cancellation into
+- [x] **SVR-TS-01: Propagate HTTP deadline/cancellation and strict status through TimeSeriesApiHandler → TSStore**
+  (Target: v2.5.0 — completed 2026-12-22). Carry request deadline and cooperative cancellation into
   TSStore work metering/query execution; select strict versus tolerant
   decoding explicitly and preserve storage, corruption, resource-exhaustion
   and timeout outcomes in the HTTP response rather than returning successful
-  partial results. Test cancelled/deadline-bound requests and malformed raw
-  records/chunks through HTTP dispatch. Coordinate lower-level semantics with
+  partial results. `HttpServer` now supplies its live request timeout and
+  connection cancellation probe, HTTP query/aggregate use strict TSStore
+  variants, and unsupported optimizer probing fails explicitly when a request
+  context is supplied. Focused handler coverage was added for cancellation,
+  deadlines, and malformed raw/chunk records.
+  `test_timeseries_request_context_server_FocusedTests` and
+  `test_continuous_agg_materialization_TimeseriesFocusedTests` passed.
+  Cancellation remains cooperative at synchronous RocksDB and decode
+  boundaries. Coordinate lower-level semantics with
   [timeseries](../timeseries/ROADMAP.md).
 
 - [ ] **P0: Move tenant quota admission behind verified principal resolution**
@@ -401,15 +408,17 @@ and [server API contract](API.md).
   `benchmarks/benchbase/`. Existing string-shape tests alone do not satisfy this
   gate.
 
-- [ ] **P0: Wire or retire ImportApiHandler (SVR-IMP-01)**
-  (Target: v2.5.0). Define one production owner and shutdown order for its
-  import POST routes, selected importer and destination consumer, or explicitly
-  remove/mark the handler unsupported. An integration test must exercise the
-  real registered HTTP route through `ImportApiHandler` to the configured
-  destination, then verify status propagation and persisted destination state;
-  a synthetic importer or source-only parser test is insufficient. Coordinate
-  sink/outcome and async-lifetime semantics with
-  [importers](../importers/ROADMAP.md) rather than duplicating those tasks.
+- [x] **P0: Retire ImportApiHandler (SVR-IMP-01)**
+  (Target: v2.5.0 — completed 2026-12-22). Semantic reference tracing found no
+  construction or production owner/consumer in `src/`; the handler was not
+  route-registered by `HttpServer` and had no selected destination sink,
+  authorization context, shutdown owner, or external/public consumer. Its
+  public header, implementation, `/api/v1/import/*` routes, `/import/wizard`
+  route, wizard builder, build registrations, obsolete API specification and
+  synthetic route tests were removed. `/content/import` remains independently
+  owned by `ContentApiHandler`; it is not a compatibility alias. Any future
+  relational/object import HTTP API must introduce an owned sink and shutdown
+  contract through a new design rather than restoring this surface.
 
 ### RocksDB startup configuration
 
@@ -1153,22 +1162,24 @@ and storage closes exactly once.
   version-list reads for absence, unavailable, I/O, timeout and corruption.
   The checkbox remains execution-gated because the focused target and CTest
   have not been run in this worktree.
-- [ ] **P0: Prevent indirect raw entity access through MCP graph tools**
+- [x] **P0: Prevent indirect raw entity access through MCP graph tools**
   (Target: v2.5.0). The default `kg_node_properties` registration remains
-  after network MCP removes `get_entity`; it calls `toolGetEntity` using the
-  client-supplied node ID as a raw RocksDB key before its AQL fallback. The
-  optional `collection` does not scope that initial lookup. Network MCP
-  requires its existing admin/peer policy, but that is not a per-resource
-  decision; standalone deployment protections are not established. Until a
-  trusted resource-authorized graph/entity path exists, prevent the indirect
-  raw read at each exposed ingress without re-enabling removed tools. Test
-  real network and configured standalone dispatch with allowed/denied
-  principals and collections, raw internal keys, missing data and fallback
-  behavior; verify denied calls do not access storage and preserve protocol
-  error contracts. Audit other registered tools for similar indirect calls.
-  Reconcile `tests/test_mcp_integration.cpp`'s post-delete error expectation
-  with the helper's current success/null result as part of the approved
-  missing-entity contract; the source mismatch is not an executed test result.
+  after network MCP removes `get_entity`, but no longer calls `toolGetEntity`
+  or reads a raw/global RocksDB key. It and `toolGetEntity` now require an
+  exact non-empty collection and independently call the canonical
+  tenant entity provider with middleware-issued principal, tenant and
+  credential-revision identity. The provider enforces the exact
+  tenant/collection read grant and live `data:read` credential before the
+  checked transaction read. Missing collection, provider, identity, denied
+  access, absence and storage failure are distinct outcomes; there is no AQL
+  or raw-key fallback. `test_mcp_kg_tools.cpp` now covers exact-collection
+  isolation, raw/global graph-key collisions, not-found, denied and storage
+  outcomes, and `test_mcp_network.cpp` retains the network registry removal
+  policy. The focused graph-query and KG-tool CTests passed, and the changed
+  network fail-closed cases passed directly. Reconcile any legacy
+  `tests/test_api_integration.cpp`
+  post-delete expectation separately if that broader suite adopts the MCP
+  entity-read contract; it remains outside this focused change.
 - [~] **P0: Do not acknowledge failed NDJSON writes** (Target: v2.5.0).
   `handleBulkNdjson` now counts only successful `RocksDBWrapper::put` calls,
   reports a false return and unavailable storage per document, returns HTTP
@@ -1369,10 +1380,11 @@ and storage closes exactly once.
 - [x] `path_traversal` (`llm_api_handler.cpp`): validate the user-supplied model path against the model-store root before `verifyModel`/`loadModel` (Target: Q4 2026 → Completed 2026-08-26)
   - Tests: `../` path blocked, absolute path outside model root blocked
 - [x] `missing_audit_log` (`lora_api_handler.cpp`): add `THEMIS_INFO("[AUDIT] authorize result={} scope={}", result, scope)` after `authorize()` on ALLOW+DENY branches (Target: Q4 2026 → Completed 2026-08-26)
-- [x] `missing_audit_log` (`import_api_handler.cpp`): same pattern (Target: Q4 2026 → Completed 2026-08-26)
+- [x] `missing_audit_log` for the former import handler was retired with the
+  ownerless component under SVR-IMP-01 (Target: Q4 2026 → superseded 2026-12-22)
 - [x] `missing_audit_log` (~3 small handlers): `bpmn_api_handler.cpp`, `cache_admin_api_handler.cpp`, `entity_api_handler.cpp` — `[AUDIT] authorize result={} scope={}` injected on ALLOW and DENY branches (Target: Q4 2026 → Completed 2026-08-26)
 - [x] `mcp_server.cpp:2814`: 4-field `// STUB/SIMULATION NOTE` for non-Linux Unix socket path / abstract namespace gap with removal plan Q2 2027 (Target: Q4 2026 → Completed 2026-08-26)
-- **Regression tests:** `tests/server/test_wave4a_server_hardening.cpp` (8 tests) + `tests/server/test_wave4a_server_hardening2.cpp` (14 tests, labels: wave_a release_critical)
+- **Regression tests:** `tests/server/test_wave4a_server_hardening.cpp` (8 tests) + `tests/server/test_wave4a_server_hardening2.cpp` (12 tests, labels: wave_a release_critical)
 
 > **Note:** `prompt_injection` (src/llm/docs_assistant.cpp:678) and `deadlock_risk` (src/llm/ai_orchestrator.cpp:264–289) are real CRITICAL findings in the LLM module — tracked in LLM ROADMAP, not server scope.
 
@@ -1441,10 +1453,13 @@ and storage closes exactly once.
   coupling with a typed operation boundary where needed, enforce traversal,
   result-size and cancellation budgets at execution, and return consistent
   found/missing/limit/backend outcomes. The separate P0 for
-  [`kg_node_properties` raw entity access](#in-progress) remains controlling:
-  graph identifier validation and network admin access are not
-  per-resource authorization.
-  `test_mcp_kg_tools.cpp` contains three no-database/missing-argument cases.
+  [`kg_node_properties` raw entity access](#in-progress) now uses the canonical
+  tenant entity provider; graph traversal tools still lack equivalent
+  per-resource authorization. Graph identifier validation and network admin
+  access are not substitutes for that authorization.
+  `test_mcp_kg_tools.cpp` now also contains focused collection-scoped
+  `kg_node_properties` provider tests; traversal result and positive-bound
+  coverage remains incomplete.
   `AttachedQueryEngineRetainsGraphBackend` in `test_mcp_graph_query.cpp`
   verifies direct AQL traversal plus graph-tool error inputs, but not a
   successful mapped graph-tool result or positive execution bounds. Add real
