@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <memory>
 #include <unordered_set>
 #include <optional>
 #include "themis/gpu/memory_manager.h"
@@ -781,8 +782,23 @@ void* GPUMemoryManager::allocateGPU(const std::string& model_id, size_t bytes) {
         return nullptr;
     }
     
-    // Wrap in RAII holder immediately to prevent leaks on exceptions during bookkeeping
-    auto holder = std::make_shared<detail::MemoryHolder>(ptr, bytes, alloc_type, gpu_available_, 0);
+    auto raw_allocation_deleter = [this, bytes, alloc_type](void* allocation) noexcept {
+        cleanupRawAllocation(allocation, bytes, alloc_type, gpu_available_);
+    };
+    std::unique_ptr<void, decltype(raw_allocation_deleter)> raw_allocation(
+        ptr, raw_allocation_deleter);
+
+    std::shared_ptr<detail::MemoryHolder> holder;
+    try {
+        holder = std::make_shared<detail::MemoryHolder>(
+            ptr, bytes, alloc_type, gpu_available_, 0);
+    } catch (...) {
+        if (policy.isGPUEnabled()) {
+            policy.DeallocateGPU(static_cast<uint64_t>(bytes));
+        }
+        throw;
+    }
+    raw_allocation.release();
     
     // Track allocation with RAII holder for automatic cleanup.
     // Guard metadata bookkeeping so low-memory exceptions do not leak raw allocations.
@@ -884,8 +900,15 @@ void* GPUMemoryManager::allocateCPU(const std::string& model_id, size_t bytes, b
         return nullptr;
     }
     
-    // Wrap in RAII holder immediately to prevent leaks on exceptions during bookkeeping
-    auto holder = std::make_shared<detail::MemoryHolder>(ptr, bytes, holder_type, gpu_available_, 0);
+    auto raw_allocation_deleter = [this, bytes, holder_type](void* allocation) noexcept {
+        cleanupRawAllocation(allocation, bytes, holder_type, gpu_available_);
+    };
+    std::unique_ptr<void, decltype(raw_allocation_deleter)> raw_allocation(
+        ptr, raw_allocation_deleter);
+
+    auto holder = std::make_shared<detail::MemoryHolder>(
+        ptr, bytes, holder_type, gpu_available_, 0);
+    raw_allocation.release();
     
     // Track allocation with RAII holder.
     // Guard metadata bookkeeping so low-memory exceptions do not leak raw allocations.
@@ -898,11 +921,9 @@ void* GPUMemoryManager::allocateCPU(const std::string& model_id, size_t bytes, b
         alloc.holder = holder;  // Use the already-created RAII holder
         allocations_[model_id].push_back(std::move(alloc));
     } catch (const std::exception& e) {
-        cleanupRawAllocation(ptr, bytes, holder_type, gpu_available_);
         spdlog::error("allocateCPU metadata bookkeeping failed for model {}: {}", model_id, e.what());
         return nullptr;
     } catch (...) {
-        cleanupRawAllocation(ptr, bytes, holder_type, gpu_available_);
         spdlog::error("allocateCPU metadata bookkeeping failed for model {}: unknown exception", model_id);
         return nullptr;
     }
@@ -1868,6 +1889,13 @@ void* GPUMemoryManager::allocateGPU(const std::string& model_id, size_t bytes, i
     }
 #endif
     
+    auto raw_allocation_deleter = [this, bytes, gpu_device_id](void* allocation) noexcept {
+        cleanupRawAllocation(allocation, bytes, detail::MemoryHolder::Type::GPU,
+                             gpu_available_, gpu_device_id);
+    };
+    std::unique_ptr<void, decltype(raw_allocation_deleter)> raw_allocation(
+        ptr, raw_allocation_deleter);
+
     // Track allocation with RAII holder.
     // Guard metadata bookkeeping so low-memory exceptions do not leak raw allocations.
     try {
@@ -1879,9 +1907,9 @@ void* GPUMemoryManager::allocateGPU(const std::string& model_id, size_t bytes, i
         alloc.holder = std::make_shared<detail::MemoryHolder>(
             ptr, bytes, detail::MemoryHolder::Type::GPU, gpu_available_, gpu_device_id
         );
+        raw_allocation.release();
         allocations_[model_id].push_back(std::move(alloc));
     } catch (const std::exception& e) {
-        cleanupRawAllocation(ptr, bytes, detail::MemoryHolder::Type::GPU, gpu_available_, gpu_device_id);
         spdlog::error("allocateGPU(gpu_device_id={}) metadata bookkeeping failed for model {}: {}",
                       gpu_device_id, model_id, e.what());
         if (policy.isGPUEnabled()) {
@@ -1889,7 +1917,6 @@ void* GPUMemoryManager::allocateGPU(const std::string& model_id, size_t bytes, i
         }
         return nullptr;
     } catch (...) {
-        cleanupRawAllocation(ptr, bytes, detail::MemoryHolder::Type::GPU, gpu_available_, gpu_device_id);
         spdlog::error("allocateGPU(gpu_device_id={}) metadata bookkeeping failed for model {}: unknown exception",
                       gpu_device_id, model_id);
         if (policy.isGPUEnabled()) {

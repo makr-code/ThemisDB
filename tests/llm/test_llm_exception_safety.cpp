@@ -25,15 +25,90 @@
 #include "llm/embedded_llm.h"
 #include "llm/kv_cache_buffer.h"
 #include "llm/gguf_loader.h"
+#include "llm/gpu_memory_manager.h"
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <cstdlib>
 #include <memory>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <type_traits>
 #include <vector>
+
+namespace {
+
+thread_local std::size_t g_allocations_before_failure = 0;
+thread_local std::size_t g_successful_allocations_before_failure = 0;
+thread_local bool g_allocation_failure_injected = false;
+
+// This executable replaces ordinary operator new to deterministically exercise
+// allocation failures; thread-local gating keeps unrelated worker threads safe.
+class ScopedAllocationFailure {
+public:
+    explicit ScopedAllocationFailure(std::size_t successful_allocations) {
+        g_allocation_failure_injected = false;
+        g_successful_allocations_before_failure = 0;
+        g_allocations_before_failure = successful_allocations;
+    }
+
+    ~ScopedAllocationFailure() {
+        g_allocations_before_failure = 0;
+    }
+
+    [[nodiscard]] bool wasInjected() const {
+        return g_allocation_failure_injected;
+    }
+
+    [[nodiscard]] std::size_t successfulAllocationsBeforeFailure() const {
+        return g_successful_allocations_before_failure;
+    }
+
+    void disable() {
+        g_allocations_before_failure = 0;
+    }
+};
+
+} // namespace
+
+void* operator new(std::size_t size) {
+    if (g_allocations_before_failure != 0 &&
+        --g_allocations_before_failure == 0) {
+        g_allocation_failure_injected = true;
+        throw std::bad_alloc();
+    }
+
+    if (void* allocation = std::malloc(size == 0 ? 1 : size)) {
+        if (g_allocations_before_failure != 0) {
+            ++g_successful_allocations_before_failure;
+        }
+        return allocation;
+    }
+    throw std::bad_alloc();
+}
+
+void* operator new[](std::size_t size) {
+    return ::operator new(size);
+}
+
+void operator delete(void* allocation) noexcept {
+    std::free(allocation);
+}
+
+void operator delete(void* allocation, std::size_t) noexcept {
+    std::free(allocation);
+}
+
+void operator delete[](void* allocation) noexcept {
+    std::free(allocation);
+}
+
+void operator delete[](void* allocation, std::size_t) noexcept {
+    std::free(allocation);
+}
 
 namespace themis { namespace llm { 
 namespace {
@@ -215,6 +290,47 @@ TEST(LLMExceptionSafety, GGUFLoaderDestructorIsNoexcept) {
     static_assert(std::is_nothrow_destructible<GGUFLoader>::value,
                   "GGUFLoader::~GGUFLoader() must be noexcept");
     SUCCEED();
+}
+
+TEST(LLMExceptionSafety, CpuAllocationHolderFailureLeavesAccountingUnchanged) {
+    GPUMemoryManager::Config config;
+    config.max_ram_bytes = 1024;
+    GPUMemoryManager manager(config);
+
+    ScopedAllocationFailure allocation_failure(1);
+    bool caught_bad_alloc = false;
+    try {
+        (void)manager.allocateCPU("holder-failure", 64);
+    } catch (const std::bad_alloc&) {
+        caught_bad_alloc = true;
+    }
+    const bool failure_injected = allocation_failure.wasInjected();
+    const auto allocations_before_failure =
+        allocation_failure.successfulAllocationsBeforeFailure();
+    allocation_failure.disable();
+
+    EXPECT_TRUE(failure_injected);
+    EXPECT_EQ(allocations_before_failure, 0u);
+    EXPECT_TRUE(caught_bad_alloc);
+    EXPECT_EQ(manager.getTotalRAM(), 0u);
+}
+
+TEST(LLMExceptionSafety, CpuAllocationMetadataFailureReleasesHolderOnce) {
+    GPUMemoryManager::Config config;
+    config.max_ram_bytes = 1024;
+    GPUMemoryManager manager(config);
+
+    ScopedAllocationFailure allocation_failure(2);
+    void* allocation = manager.allocateCPU("x", 64);
+    const bool failure_injected = allocation_failure.wasInjected();
+    const auto allocations_before_failure =
+        allocation_failure.successfulAllocationsBeforeFailure();
+    allocation_failure.disable();
+
+    EXPECT_TRUE(failure_injected);
+    EXPECT_EQ(allocations_before_failure, 1u);
+    EXPECT_EQ(allocation, nullptr);
+    EXPECT_EQ(manager.getTotalRAM(), 0u);
 }
 
 /**
