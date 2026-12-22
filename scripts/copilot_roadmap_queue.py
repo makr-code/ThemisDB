@@ -20,6 +20,13 @@ NEEDS_HUMAN_LABEL = "status:needs-info"
 COPILOT_ASSIGNEE = "Copilot"
 MAX_QUEUE_ISSUES = 100
 ROADMAP_SOURCE_MARKER = "Developer diary source key:"
+REQUIRED_REVIEW_WORKFLOWS = {
+    "Gate: PR Core",
+    "Gate: PR File Size",
+    "Gate: PR Doc Metadata",
+    "Gate: Workflow Guidelines Compliance",
+    "CodeQL",
+}
 PRIORITY_ORDER = {
     "priority:critical": 0,
     "priority:high": 1,
@@ -162,24 +169,18 @@ def _pull_request(repo_root: Path, repo: str, number: int) -> dict[str, Any]:
 
 
 def _checks(repo_root: Path, repo: str, number: int) -> list[dict[str, Any]]:
-    try:
-        checks = _json(
-            repo_root,
-            [
-                "pr",
-                "checks",
-                str(number),
-                "--repo",
-                repo,
-                "--required",
-                "--json",
-                "bucket,name,state,workflow",
-            ],
-        )
-    except RuntimeError as exc:
-        if "no required checks reported" in str(exc).casefold():
-            return []
-        raise
+    checks = _json(
+        repo_root,
+        [
+            "pr",
+            "checks",
+            str(number),
+            "--repo",
+            repo,
+            "--json",
+            "bucket,name,state,workflow",
+        ],
+    )
     if not isinstance(checks, list):
         raise RuntimeError(f"pull request #{number} returned invalid required-check data")
     return checks
@@ -298,6 +299,18 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
             "issue": issue["number"],
             "pull_request": number,
             "reason": "required_checks_not_reported",
+        }
+    workflow_names = {
+        str(check.get("workflow") or "")
+        for check in checks
+    }
+    missing_workflows = sorted(REQUIRED_REVIEW_WORKFLOWS - workflow_names)
+    if missing_workflows:
+        return {
+            "action": "waiting_for_checks",
+            "issue": issue["number"],
+            "pull_request": number,
+            "missing_workflows": missing_workflows,
         }
     blocking = [
         check.get("name")

@@ -187,8 +187,11 @@ point the agent slot is released and the issue leaves the active queue label;
 the PR remains human-gated through review and merge.
 
 The queue promotes a Draft PR to ready-for-review only when every required
-check reports `pass` or an explicitly expected `skip`, and no merge conflict is
-present. It never approves or merges a PR. Multiple delegated queue issues,
+check reports `pass` or an explicitly expected `skip`, the PR exposes evidence
+from the Core, File-Size, Docs-Metadata, Workflow-Guidelines, and CodeQL
+workflow families, and no merge conflict is present. This explicit workflow
+contract is used because GitHub reports no classic required checks for
+`develop`. It never approves or merges a PR. Multiple delegated queue issues,
 missing required checks, ambiguous linked PRs, or closed-unmerged PRs fail
 closed or route to human intervention.
 
