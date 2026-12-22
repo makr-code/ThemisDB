@@ -97,8 +97,15 @@ class DeveloperDiarySyncTests(unittest.TestCase):
             },
         )
         self.metadata_patcher.start()
+        self.title_search_patcher = patch.object(
+            diary,
+            "_exact_title_issues",
+            return_value=[],
+        )
+        self.title_search_mock = self.title_search_patcher.start()
 
     def tearDown(self):
+        self.title_search_patcher.stop()
         self.metadata_patcher.stop()
         self.temp_dir.cleanup()
 
@@ -487,6 +494,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
             [entry["status"] for entry in result["results"]],
             ["preview_create", "skipped_run_limit", "skipped_run_limit", "skipped_candidate_limit"],
         )
+        self.assertEqual(self.title_search_mock.call_count, 1)
 
     def test_issue_sync_rejects_untrusted_repository_path_before_api_calls(self):
         report = sample_tree(self.tmp_path)
@@ -764,17 +772,47 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["timeout"], diary.ISSUE_INDEX_TIMEOUT_SECONDS)
         self.assertGreater(diary.ISSUE_INDEX_TIMEOUT_SECONDS, 30)
 
+    def test_exact_title_search_returns_only_exact_repo_matches(self):
+        self.title_search_patcher.stop()
+        pages = [
+            {
+                "items": [
+                    {"number": 1, "title": "Same title"},
+                    {"number": 2, "title": "Same title extended"},
+                ]
+            }
+        ]
+        with patch.object(diary, "_gh_api", return_value=pages) as api:
+            issues = diary._exact_title_issues(self.tmp_path, "owner/repo", "Same title")
+
+        self.assertEqual(issues, [{"number": 1, "title": "Same title"}])
+        self.assertIn('repo:owner/repo in:title "Same title"', api.call_args.kwargs["fields"]["q"])
+        self.title_search_patcher.start()
+
     def test_issue_index_paginates_once_and_rejects_oversized_inventory(self):
-        pages = [[{"number": 1}], [{"number": 2}]]
+        pages = [
+            [{"number": 1, "body": "Developer diary source key: one"}],
+            [{"number": 2, "body": "Developer diary source key: two"}],
+        ]
         with patch.object(diary, "_gh_api", return_value=pages) as api:
             issues = diary._issue_index(self.tmp_path, "owner/repo")
 
         self.assertEqual([issue["number"] for issue in issues], [1, 2])
         self.assertEqual(api.call_args.args[1], "repos/owner/repo/issues")
-        self.assertEqual(api.call_args.kwargs["fields"], {"state": "all", "per_page": 100})
+        self.assertEqual(
+            api.call_args.kwargs["fields"],
+            {
+                "state": "all",
+                "labels": "queue/roadmap-copilot",
+                "per_page": 100,
+            },
+        )
         self.assertEqual(api.call_args.kwargs["timeout"], diary.ISSUE_INDEX_TIMEOUT_SECONDS)
 
-        too_many = [{"number": number} for number in range(diary.MAX_ISSUE_INDEX_ITEMS + 1)]
+        too_many = [
+            {"number": number, "body": f"Developer diary source key: {number}"}
+            for number in range(diary.MAX_ISSUE_INDEX_ITEMS + 1)
+        ]
         with patch.object(diary, "_gh_api", return_value=[too_many]):
             with self.assertRaisesRegex(RuntimeError, "safe limit"):
                 diary._issue_index(self.tmp_path, "owner/repo")
@@ -782,16 +820,23 @@ class DeveloperDiarySyncTests(unittest.TestCase):
     def test_issue_index_uses_explicit_get_with_query_fields(self):
         with patch.object(diary.subprocess, "run") as run:
             run.return_value.returncode = 0
-            run.return_value.stdout = json.dumps([[{"number": 1}]])
+            run.return_value.stdout = json.dumps(
+                [[{"number": 1, "body": "Developer diary source key: one"}]]
+            )
             run.return_value.stderr = ""
 
             issues = diary._issue_index(self.tmp_path, "owner/repo")
 
-        self.assertEqual(issues, [{"number": 1}])
+        self.assertEqual(
+            issues,
+            [{"number": 1, "body": "Developer diary source key: one"}],
+        )
         self.assertEqual(
             run.call_args.args[0],
             [
                 "gh", "api", "--method", "GET", "--paginate", "--slurp",
-                "repos/owner/repo/issues", "-f", "state=all", "-f", "per_page=100",
+                "repos/owner/repo/issues", "-f", "state=all",
+                "-f", "labels=queue/roadmap-copilot",
+                "-f", "per_page=100",
             ],
         )
