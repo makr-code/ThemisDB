@@ -223,6 +223,9 @@ Each optimization change must prove:
 - All 112 workflows now have an explicit concurrency contract. The Mainline
   validation and status-projector reusables use source-run/ref-stable grouping
   with cancellation disabled to preserve running evidence.
+- The Mainline producer serializes runs with `queue: max`: up to 100 runs can
+  wait rather than replacing an older pending run. A full queue still cancels
+  additional runs; long build times can delay newer commits.
 - All manually dispatchable workflows with repository/external side effects
   now default to `dry_run: true`: governance, supply-chain, developer diary
   publication, and DevDB Marketplace joins the existing side-effect entry

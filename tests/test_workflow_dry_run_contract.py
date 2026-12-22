@@ -86,6 +86,24 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("push", triggers)
         self.assertEqual(triggers["push"]["branches"], ["develop"])
 
+    def test_mainline_queues_pending_runs_without_cancelling_builds(self) -> None:
+        concurrency = load_workflow("build-mainline.yml")["concurrency"]
+        self.assertEqual(concurrency["group"], "ci-build-mainline-${{ github.ref }}-matrix.mainline")
+        self.assertIs(concurrency["cancel-in-progress"], False)
+        self.assertEqual(concurrency["queue"], "max")
+
+        lint_config = yaml.safe_load((ROOT / ".github" / "actionlint.yaml").read_text(encoding="utf-8"))
+        ignores = lint_config["paths"][".github/workflows/build-mainline.yml"]["ignore"]
+        self.assertEqual(len(ignores), 1)
+        self.assertRegex(
+            'unexpected key "queue" for "concurrency" section. expected one of "cancel-in-progress", "group"',
+            ignores[0],
+        )
+        self.assertNotRegex(
+            'unexpected key "other" for "concurrency" section. expected one of "cancel-in-progress", "group"',
+            ignores[0],
+        )
+
     def test_ctest_evidence_monitor_fails_closed_for_missing_or_expired_artifacts(self) -> None:
         workflow = load_workflow("maintenance-ctest-evidence-monitor.yml")
         triggers = workflow.get(True, workflow.get("on", {}))
