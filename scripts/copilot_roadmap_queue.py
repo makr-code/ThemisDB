@@ -221,6 +221,29 @@ def _dispatch(repo_root: Path, repo: str, issue: dict[str, Any], *, apply: bool)
     return result
 
 
+def _dispatch_next(
+    repo_root: Path,
+    repo: str,
+    queue: list[dict[str, Any]],
+    excluded_issue: int,
+    *,
+    apply: bool,
+) -> dict[str, Any]:
+    candidates = sorted(
+        (issue for issue in queue if issue["number"] != excluded_issue),
+        key=lambda issue: (
+            _priority_rank(issue),
+            issue.get("createdAt") or "",
+            issue["number"],
+        ),
+    )
+    if not candidates:
+        return {"action": "idle", "queue_count": max(0, len(queue) - 1)}
+    result = _dispatch(repo_root, repo, candidates[0], apply=apply)
+    result["queue_count"] = max(0, len(queue) - 1)
+    return result
+
+
 def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[str, Any]:
     queue = _list_queue(repo_root, repo)
     active = [issue for issue in queue if _is_delegated(issue)]
@@ -271,6 +294,13 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
                         {"status:ready"},
                         {QUEUE_LABEL, DELEGATED_LABEL, WORKING_LABEL},
                     )
+                    result["next"] = _dispatch_next(
+                        repo_root,
+                        repo,
+                        queue,
+                        issue["number"],
+                        apply=True,
+                    )
                 return result
             else:
                 result = {"action": "needs_human" if apply else "would_mark_needs_human", "issue": issue["number"]}
@@ -309,11 +339,20 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
         }
     if not pull.get("draft"):
         _release_to_review(issue, repo_root, repo, apply=apply)
-        return {
+        result = {
             "action": "ready_for_human_review",
             "issue": issue["number"],
             "pull_request": number,
         }
+        if apply:
+            result["next"] = _dispatch_next(
+                repo_root,
+                repo,
+                queue,
+                issue["number"],
+                apply=True,
+            )
+        return result
 
     checks = _checks(repo_root, repo, number)
     if not checks:
@@ -357,8 +396,21 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
     if apply:
         _run(repo_root, ["pr", "ready", str(number), "--repo", repo])
         _release_to_review(issue, repo_root, repo, apply=True)
+        result = {
+            "action": "marked_ready",
+            "issue": issue["number"],
+            "pull_request": number,
+            "next": _dispatch_next(
+                repo_root,
+                repo,
+                queue,
+                issue["number"],
+                apply=True,
+            ),
+        }
+        return result
     return {
-        "action": "marked_ready" if apply else "would_mark_ready",
+        "action": "would_mark_ready",
         "issue": issue["number"],
         "pull_request": number,
     }

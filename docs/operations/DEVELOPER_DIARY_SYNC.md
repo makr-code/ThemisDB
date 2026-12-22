@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-22"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -172,7 +172,10 @@ before synchronization.
 ## Serialized Copilot delivery queue
 
 `.github/workflows/maintenance-copilot-roadmap-queue.yml` consumes issues marked
-with `queue/roadmap-copilot`. It runs twice daily and can have at most one active issue:
+with `queue/roadmap-copilot`. It reconciles twice daily and reacts immediately
+when a Copilot coding PR reaches ready-for-review or closes. PR-event runs are
+restricted to the coding-agent suffix and a `Fixes #` issue reference. The
+queue can have at most one active issue:
 the highest-priority waiting issue is assigned to `Copilot`
 (`critical`, `high`, `medium`, `low`, then unprioritized; oldest first on ties),
 and the workflow waits for its Draft PR.
@@ -183,8 +186,9 @@ Issue creation and PR concurrency are intentionally independent: a scheduled
 scan may create several backlog items, while this queue still admits exactly one
 active Copilot coding task at a time. Additional `queue/roadmap-copilot` issues
 remain waiting until the active Draft PR reaches ready-for-review. At that
-point the agent slot is released and the issue leaves the active queue label;
-the PR remains human-gated through review and merge.
+point the agent slot is released, the issue leaves the active queue label, and
+the next priority candidate is assigned in the same queue run. The PR remains
+human-gated through review and merge.
 
 Every generated issue and Copilot PR uses the same compact task packet contract:
 `Objective`, `Scope`, `Acceptance`, `Validation`, and `Risks`. The issue keeps
@@ -201,8 +205,10 @@ contract is used because GitHub reports no classic required checks for
 missing required checks, ambiguous linked PRs, or closed-unmerged PRs fail
 closed or route to human intervention.
 
-Scheduled queue mutation requires
+Scheduled and PR-event queue mutation requires
 `COPILOT_ROADMAP_QUEUE_ENABLED=true`. Manual runs remain dry-run by default.
+The two scheduled runs are reconciliation points; the PR lifecycle event is
+the normal path to advance without waiting for the next cron.
 This is separate from issue creation: `DEVELOPER_DIARY_ISSUE_SYNC_ENABLED`
 controls source backlog issue writes, while the Copilot queue variable controls
 assignment and PR readiness.

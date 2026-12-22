@@ -4,6 +4,9 @@ on:
   schedule:
     - cron: "45 3 * * *"
     - cron: "45 15 * * *"
+  pull_request_target:
+    types: [ready_for_review, closed]
+    branches: [develop]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -24,8 +27,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: >-
-      vars.COPILOT_ROADMAP_QUEUE_ENABLED == 'true' ||
-      github.event_name == 'workflow_dispatch'
+      github.event_name == 'workflow_dispatch' ||
+      (
+        vars.COPILOT_ROADMAP_QUEUE_ENABLED == 'true' &&
+        (
+          github.event_name == 'schedule' ||
+          (
+            github.event_name == 'pull_request_target' &&
+            contains(github.event.pull_request.body, '<!-- START COPILOT CODING AGENT SUFFIX -->') &&
+            contains(github.event.pull_request.body, 'Fixes #')
+          )
+        )
+      )
     permissions:
       contents: read
       issues: write
@@ -34,7 +47,7 @@ jobs:
       - name: Checkout queue implementation
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || 'develop' }}
+          ref: develop
           persist-credentials: false
       - name: Inspect or advance serialized queue
         env:
@@ -42,7 +55,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           args=()
-          if [ "${{ github.event_name == 'schedule' || inputs.dry_run != true }}" = "true" ]; then
+          if [ "${{ github.event_name == 'schedule' || github.event_name == 'pull_request_target' || inputs.dry_run == false }}" = "true" ]; then
             args+=(--apply)
           fi
           python3 scripts/copilot_roadmap_queue.py \
