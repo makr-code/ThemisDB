@@ -27,6 +27,8 @@ REQUIRED_REVIEW_WORKFLOWS = {
     "Gate: Workflow Guidelines Compliance",
     "CodeQL",
 }
+PR_CONTRACT_HEADING = "## Copilot Task Summary"
+PR_CONTRACT_FIELDS = {"Objective", "Scope", "Acceptance", "Validation", "Risks"}
 PRIORITY_ORDER = {
     "priority:critical": 0,
     "priority:high": 1,
@@ -284,6 +286,27 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
         return {"action": "waiting_for_copilot_pr", "issue": issue["number"]}
 
     number, pull = linked_open[0]
+    body = str(pull.get("body") or "")
+    missing_contract = []
+    if PR_CONTRACT_HEADING.casefold() not in body.casefold():
+        missing_contract.append(PR_CONTRACT_HEADING)
+    summary_start = body.casefold().find(PR_CONTRACT_HEADING.casefold())
+    summary = body[summary_start:] if summary_start >= 0 else ""
+    missing_contract.extend(
+        field
+        for field in sorted(PR_CONTRACT_FIELDS)
+        if not re.search(
+            rf"(?im)^(?:[-*]\s*)?(?:\*\*)?{re.escape(field)}(?:\*\*)?\s*:",
+            summary,
+        )
+    )
+    if missing_contract:
+        return {
+            "action": "waiting_for_pr_contract",
+            "issue": issue["number"],
+            "pull_request": number,
+            "missing": missing_contract,
+        }
     if not pull.get("draft"):
         _release_to_review(issue, repo_root, repo, apply=apply)
         return {

@@ -39,10 +39,6 @@ name: "Release: Packaging"
 #   macOS ARM64 release (experimental): TGZ + DragNDrop
 
 on:
-  workflow_run:
-    workflows: ["Build: Mainline"]
-    types: [completed]
-    branches: [develop]
   # A release notification is an outcome of staging/approval, not a request
   # to rebuild and stage it again (including nightly releases).
   workflow_dispatch:
@@ -128,7 +124,7 @@ jobs:
     name: "Release: Mark Pending State"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    if: github.event_name != 'release' && (github.event_name != 'workflow_run' || ((github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') && github.event.workflow_run.event == 'schedule'))
+    if: github.event_name != 'release' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'schedule'))
     permissions:
       contents: read
       issues: write
@@ -163,7 +159,7 @@ jobs:
     name: "Validate: Preflight Release Policy"
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    if: github.event_name != 'release' && (github.event_name != 'workflow_run' || ((github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') && github.event.workflow_run.event == 'schedule'))
+    if: github.event_name != 'release' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'schedule'))
     permissions:
       contents: read
       issues: write

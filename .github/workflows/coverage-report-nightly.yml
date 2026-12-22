@@ -1404,10 +1404,12 @@ jobs:
           
           # Stage and commit
           git add .github/coverage-baseline.*
-          git diff --cached --quiet || git commit -m "ci: Update coverage baseline from nightly run"
-          
-          # Push only if changes exist
-          git push || echo "No baseline changes to push"
+          if ! git diff --cached --quiet; then
+            git commit -m "ci: Update coverage baseline from nightly run"
+            git push
+          else
+            echo "::notice::No baseline changes to push"
+          fi
       
       - name: Create PR comment with coverage summary (manual run only)
         if: github.event_name == 'workflow_dispatch' && github.event.repository.fork == false
