@@ -198,6 +198,44 @@ def _replace_labels(repo_root: Path, repo: str, issue: dict[str, Any], add: set[
     )
 
 
+def _create_copilot_task(
+    repo_root: Path,
+    repo: str,
+    issue: dict[str, Any],
+) -> str:
+    prompt = "\n\n".join(
+        [
+            f"Complete Roadmap issue #{issue['number']}: {issue['title']}",
+            f"Source issue: {issue.get('url') or f'https://github.com/{repo}/issues/{issue['number']}'}",
+            str(issue.get("body") or ""),
+            (
+                "Keep the pull request as a Draft until the required checks pass. "
+                "Add the compact Copilot Task Summary contract and preserve the repository PR template."
+            ),
+            f"Fixes #{issue['number']}",
+        ]
+    )
+    output = _run(
+        repo_root,
+        [
+            "agent-task",
+            "create",
+            "-F",
+            "-",
+            "--repo",
+            repo,
+            "--base",
+            "develop",
+        ],
+        stdin=prompt,
+    ).strip()
+    if not output:
+        raise RuntimeError(
+            f"GitHub accepted issue #{issue['number']} without returning agent task evidence"
+        )
+    return output
+
+
 def _dispatch(repo_root: Path, repo: str, issue: dict[str, Any], *, apply: bool) -> dict[str, Any]:
     result = {
         "action": "assign" if apply else "would_assign",
@@ -205,12 +243,7 @@ def _dispatch(repo_root: Path, repo: str, issue: dict[str, Any], *, apply: bool)
         "url": issue.get("url"),
     }
     if apply:
-        _api(
-            repo_root,
-            f"{repo}/issues/{issue['number']}/assignees",
-            method="POST",
-            fields={"assignees": [COPILOT_ASSIGNEE]},
-        )
+        result["agent_task"] = _create_copilot_task(repo_root, repo, issue)
         _replace_labels(
             repo_root,
             repo,

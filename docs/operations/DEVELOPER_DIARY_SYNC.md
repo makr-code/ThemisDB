@@ -176,11 +176,15 @@ with `queue/roadmap-copilot`. It reconciles twice daily and reacts immediately
 when a Copilot coding PR reaches ready-for-review or closes. PR-event runs are
 restricted to the coding-agent suffix and a `Fixes #` issue reference. The
 queue can have at most one active issue:
-the highest-priority waiting issue is assigned to `Copilot`
+the highest-priority waiting issue is submitted to the native Copilot coding
+task endpoint
 (`critical`, `high`, `medium`, `low`, then unprioritized; oldest first on ties),
 and the workflow waits for its Draft PR.
-Before another issue is dispatched, the previous PR must be merged or explicitly
-released into the `needs-info` human intervention state.
+Dispatch passes the full source issue, base branch `develop`, and an explicit
+`Fixes #<issue>` link to `gh agent-task create`. The queue adds active-state
+labels only after the agent command succeeds and returns task evidence. The
+previous slot is released when its PR becomes ready for review; a closed,
+unmerged PR instead enters the `needs-info` human intervention state.
 
 Issue creation and PR concurrency are intentionally independent: a scheduled
 scan may create several backlog items, while this queue still admits exactly one

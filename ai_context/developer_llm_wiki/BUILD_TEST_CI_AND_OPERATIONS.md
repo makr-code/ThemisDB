@@ -128,6 +128,9 @@ Status: Active
   Production checkout is pinned to `develop`; the event is ignored unless the
   PR contains the coding-agent suffix and a `Fixes #` reference. Releasing a
   ready PR's slot and assigning the next priority issue happen in one run.
+  Initial dispatch uses `gh agent-task create` with the full issue context;
+  active labels are written only after the native task command returns
+  evidence, so an assignment failure cannot produce a false delegated state.
 - Module-local documents remain authoritative. The generated files distinguish
   checkbox posture from implementation, execution, acceptance, release and
   security evidence.
