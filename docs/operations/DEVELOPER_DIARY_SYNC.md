@@ -151,7 +151,11 @@ are checked per source point, and unrelated issues are never rewritten.
 
 New issues include a stable source-key marker and generated managed block.
 Every new issue receives the repository labels `type:enhancement`,
-`status:open`, `queue/roadmap-copilot`, and `automation`. The synchronizer adds the matching `area:<module>` and explicit
+`status:open`, and `automation`. Packets with explicit historical, research,
+gap-analysis, investigation, decision, approval, or representative-hardware
+and named-topology/release-policy blockers receive `status:needs-info` and are
+not admitted to the coding queue.
+Other packets receive `queue/roadmap-copilot`. The synchronizer adds the matching `area:<module>` and explicit
 `priority:<level>` labels when those labels exist in the repository. A task
 with exactly one active milestone named in its text is assigned to that
 milestone; all other tasks use the `Backlog` milestone. Missing required labels
@@ -194,7 +198,7 @@ point the agent slot is released, the issue leaves the active queue label, and
 the next priority candidate is assigned in the same queue run. The PR remains
 human-gated through review and merge.
 
-Every generated issue and Copilot PR uses the same compact task packet contract:
+Every Copilot-ready issue and Copilot PR uses the same compact task packet contract:
 `Objective`, `Scope`, `Acceptance`, `Validation`, and `Risks`. The issue keeps
 the detailed source/checklist evidence; the PR preserves the repository PR
 template and adds a `## Copilot Task Summary` block with those five fields. The

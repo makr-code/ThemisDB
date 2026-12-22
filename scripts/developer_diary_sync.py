@@ -60,6 +60,16 @@ ISSUE_INDEX_TIMEOUT_SECONDS = 600
 MAX_TASK_TEXT_LENGTH = 1000
 MAX_TASKS_PER_ISSUE = 20
 DEFAULT_ISSUE_MILESTONE = "Backlog"
+MANAGED_QUEUE_LABEL = "queue/roadmap-copilot"
+HUMAN_INPUT_LABEL = "status:needs-info"
+COPILOT_BLOCKER_RE = re.compile(
+    r"\b(?:historical|research|gap analysis|wave [a-z0-9_. -]+ analysis|"
+    r"investigat(?:e|ion)|decid(?:e|ing|sion)|owner approval|approver|"
+    r"representative hardware|owner disposition|hardware|named-topology|"
+    r"multi-device|support tiers|release thresholds|human review required|"
+    r"unverified)\b",
+    re.I,
+)
 
 
 class ScanError(RuntimeError):
@@ -284,6 +294,18 @@ def _issue_context(task: dict[str, Any]) -> str:
     return " > ".join(section for section in sections[:2] if section) or "Open backlog"
 
 
+def copilot_ready(task: dict[str, Any]) -> bool:
+    members = task.get("package_tasks") or [task]
+    evidence = "\n".join(
+        " ".join(
+            str(item.get(field) or "")
+            for field in ("text", "context", "source")
+        )
+        for item in members
+    )
+    return COPILOT_BLOCKER_RE.search(evidence) is None
+
+
 def build_work_packages(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     linked: list[dict[str, Any]] = []
     grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
@@ -329,6 +351,7 @@ def build_work_packages(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         }
                     ),
                     "package_tasks": part,
+                    "copilot_ready": all(copilot_ready(item) for item in part),
                     "text_truncated": False,
                 }
             )
@@ -1033,7 +1056,7 @@ def _issue_metadata(task: dict[str, Any], metadata_index: dict[str, Any]) -> dic
     desired_labels = [
         "type:enhancement",
         "status:open",
-        "queue/roadmap-copilot",
+        MANAGED_QUEUE_LABEL if copilot_ready(task) else HUMAN_INPUT_LABEL,
         "automation",
     ]
     missing_required_labels = [
@@ -1084,7 +1107,7 @@ def _metadata_patch(task: dict[str, Any], issue: dict[str, Any] | None, metadata
             label["name"] for label in issue.get("labels", [])
             if isinstance(label, dict) and label.get("name")
         }
-        desired_labels.update(current_labels)
+        desired_labels.update(current_labels - {MANAGED_QUEUE_LABEL, HUMAN_INPUT_LABEL})
     patch["labels"] = sorted(desired_labels)
     if issue is None or issue.get("milestone") is None:
         patch["milestone"] = desired["milestone"]
@@ -1104,6 +1127,7 @@ def _managed_block(task: dict[str, Any]) -> str:
         f"- Scope: {_safe_markdown(task['source'])}",
         f"- Context: {context}",
         f"- Priority: {_safe_markdown(task['priority'])}",
+        f"- Autonomous delivery: {'ready for Copilot queue' if copilot_ready(task) else 'requires human scoping'}",
         "- Status: open in the source checkbox; implementation status has not been independently verified.",
         "",
         "## Source Evidence",
