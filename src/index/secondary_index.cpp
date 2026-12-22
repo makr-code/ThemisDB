@@ -1072,6 +1072,14 @@ SecondaryIndexManager::Status SecondaryIndexManager::createIndex(std::string_vie
 	if (!batch) {
 		return Status::Error("createIndex: Write-Batch konnte nicht erzeugt werden");
 	}
+	// Keep entity/index writers out for the complete scan-to-publication
+	// interval. Direct, batch and MVCC secondary-index writers use the same
+	// RocksDB-owned gate, so a successful publication cannot miss a later
+	// writer: each writer retries its normal path after this batch releases it.
+	if (!batch->acquireSecondaryIndexWriteLock()) {
+		return Status::InProgress(
+			"createIndex: another secondary-index create, rebuild or writer is in progress");
+	}
 	const std::string oldIndexPrefix =
 		"idx:" + std::string(table) + ":" + std::string(column) + ":";
 	auto oldIndexScan = db_.scanPrefix(
@@ -1136,12 +1144,13 @@ SecondaryIndexManager::Status SecondaryIndexManager::createIndex(std::string_vie
 			   toBytes(std::to_string(ddl_generation)));
 	batch->put(metaKey, marker);
 	batch->put(makeSecondaryIndexStateKey("regular", table, column), toBytes("active"));
-	if (!batch->commit()) {
+	if (!batch->commitSecondaryIndexPublication()) {
 		return Status::Error("createIndex: Schreiben des Metaschlüssels fehlgeschlagen: " + metaKey);
 	}
-	
-	// v1.3.4: Invalidate cache when index structure changes
+	// Keep the gate through cache publication. A later writer must observe the
+	// committed definition rather than repopulate a pre-create cache entry.
 	db_.secondaryIndexMetadataCache().invalidate(table);
+	batch->releaseSecondaryIndexWriteLock();
 	
 	THEMIS_INFO("Index erstellt: {}.{} (unique={})", table, column, unique);
 	return Status::OK();
@@ -1174,6 +1183,10 @@ SecondaryIndexManager::Status SecondaryIndexManager::createCompositeIndex(std::s
 	auto batch = db_.createWriteBatch();
 	if (!batch) {
 		return Status::Error("createCompositeIndex: Write-Batch konnte nicht erzeugt werden");
+	}
+	if (!batch->acquireSecondaryIndexWriteLock()) {
+		return Status::InProgress(
+			"createCompositeIndex: another secondary-index create, rebuild or writer is in progress");
 	}
 	const std::string joined_columns = [&columns]() {
 		std::string result;
@@ -1240,10 +1253,11 @@ SecondaryIndexManager::Status SecondaryIndexManager::createCompositeIndex(std::s
 	}
 	batch->put(metaKey, marker);
 	batch->put(makeSecondaryIndexStateKey("regular", table, joined_columns), toBytes("active"));
-	if (!batch->commit()) {
+	if (!batch->commitSecondaryIndexPublication()) {
 		return Status::Error("createCompositeIndex: Schreiben des Metaschlüssels fehlgeschlagen: " + metaKey);
 	}
-	db_.secondaryIndexMetadataCache().invalidate(std::string(table));
+	db_.secondaryIndexMetadataCache().invalidate(table);
+	batch->releaseSecondaryIndexWriteLock();
 	std::string colList = {};
 	for (size_t i = 0; i < columns.size(); ++i) {
 		if (i > 0) {
@@ -1396,6 +1410,10 @@ SecondaryIndexManager::Status SecondaryIndexManager::createRangeIndex(std::strin
 	if (!batch) {
 		return Status::Error("createRangeIndex: Write-Batch konnte nicht erzeugt werden");
 	}
+	if (!batch->acquireSecondaryIndexWriteLock()) {
+		return Status::InProgress(
+			"createRangeIndex: another secondary-index create, rebuild or writer is in progress");
+	}
 
 	auto staleLegacyScan = db_.scanPrefix(
 		legacyPrefix, [&batch](std::string_view key, [[maybe_unused]] std::string_view value) {
@@ -1453,10 +1471,11 @@ SecondaryIndexManager::Status SecondaryIndexManager::createRangeIndex(std::strin
 	batch->put(metaKey, marker);
 	const std::vector<uint8_t> state = {'a','c','t','i','v','e'};
 	batch->put(makeRangeIndexStateKey(table, column), state);
-	if (!batch->commit()) {
+	if (!batch->commitSecondaryIndexPublication()) {
 	  return Status::Error("createRangeIndex: Schreiben des Metaschlüssels fehlgeschlagen: " + metaKey);
 	}
 	db_.secondaryIndexMetadataCache().invalidate(table);
+	batch->releaseSecondaryIndexWriteLock();
 	THEMIS_INFO("Range Index erstellt: {}.{}", table, column);
 	return Status::OK();
 }
@@ -1537,6 +1556,10 @@ SecondaryIndexManager::Status SecondaryIndexManager::createSparseIndex(std::stri
 	if (!batch) {
 		return Status::Error("createSparseIndex: Write-Batch konnte nicht erzeugt werden");
 	}
+	if (!batch->acquireSecondaryIndexWriteLock()) {
+		return Status::InProgress(
+			"createSparseIndex: another secondary-index create, rebuild or writer is in progress");
+	}
 	const std::string oldIndexPrefix =
 		"sidx:" + std::string(table) + ":" + std::string(column) + ":";
 	auto oldIndexScan = db_.scanPrefix(
@@ -1590,10 +1613,11 @@ SecondaryIndexManager::Status SecondaryIndexManager::createSparseIndex(std::stri
 	}
 	batch->put(metaKey, markerBytes);
 	batch->put(makeSecondaryIndexStateKey("sparse", table, column), toBytes("active"));
-	if (!batch->commit()) {
+	if (!batch->commitSecondaryIndexPublication()) {
 	  return Status::Error("createSparseIndex: Schreiben des Metaschlüssels fehlgeschlagen: " + metaKey);
 	}
 	db_.secondaryIndexMetadataCache().invalidate(table);
+	batch->releaseSecondaryIndexWriteLock();
 	THEMIS_INFO("Sparse Index erstellt: {}.{} (unique={})", table, column, unique);
 	return Status::OK();
 }
