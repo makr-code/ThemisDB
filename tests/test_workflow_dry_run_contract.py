@@ -640,6 +640,10 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
 
         job = workflow["jobs"]["queue"]
+        self.assertIn(
+            "github.ref_name",
+            job["steps"][0]["with"]["ref"],
+        )
         self.assertEqual(
             job["permissions"],
             {

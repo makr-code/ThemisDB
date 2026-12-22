@@ -181,8 +181,10 @@ released into the `needs-info` human intervention state.
 
 Issue creation and PR concurrency are intentionally independent: a scheduled
 scan may create several backlog items, while this queue still admits exactly one
-active Copilot issue/PR at a time. Additional `queue/roadmap-copilot` issues
-remain waiting until the active slot is released.
+active Copilot coding task at a time. Additional `queue/roadmap-copilot` issues
+remain waiting until the active Draft PR reaches ready-for-review. At that
+point the agent slot is released and the issue leaves the active queue label;
+the PR remains human-gated through review and merge.
 
 The queue promotes a Draft PR to ready-for-review only when every required
 check reports `pass` or an explicitly expected `skip`, and no merge conflict is

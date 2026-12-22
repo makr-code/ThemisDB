@@ -284,8 +284,7 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
 
     number, pull = linked_open[0]
     if not pull.get("draft"):
-        if NEEDS_REVIEW_LABEL not in _label_names(issue) and apply:
-            _replace_labels(repo_root, repo, issue, {NEEDS_REVIEW_LABEL}, {WORKING_LABEL})
+        _release_to_review(issue, repo_root, repo, apply=apply)
         return {
             "action": "ready_for_human_review",
             "issue": issue["number"],
@@ -321,12 +320,29 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
         }
     if apply:
         _run(repo_root, ["pr", "ready", str(number), "--repo", repo])
-        _replace_labels(repo_root, repo, issue, {NEEDS_REVIEW_LABEL}, {WORKING_LABEL})
+        _release_to_review(issue, repo_root, repo, apply=True)
     return {
         "action": "marked_ready" if apply else "would_mark_ready",
         "issue": issue["number"],
         "pull_request": number,
     }
+
+
+def _release_to_review(
+    issue: dict[str, Any],
+    repo_root: Path,
+    repo: str,
+    *,
+    apply: bool,
+) -> None:
+    if apply:
+        _replace_labels(
+            repo_root,
+            repo,
+            issue,
+            {NEEDS_REVIEW_LABEL},
+            {QUEUE_LABEL, DELEGATED_LABEL, WORKING_LABEL},
+        )
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

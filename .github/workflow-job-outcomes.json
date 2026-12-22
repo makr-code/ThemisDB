@@ -960,7 +960,7 @@
     "maintenance-copilot-roadmap-queue.yml": {
       "queue": {
         "class": "error-summary",
-        "signature": "33c2ef55083bb8d5"
+        "signature": "a35ca4a5aab9241a"
       }
     },
     "maintenance-ctest-evidence-monitor.yml": {
