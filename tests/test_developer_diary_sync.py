@@ -89,6 +89,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
                     "priority:high",
                     "priority:critical",
                     "status:open",
+                    "status:needs-info",
                     "type:enhancement",
                     "queue/roadmap-copilot",
                     "automation",
@@ -145,6 +146,44 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         )
         self.assertEqual(metadata["milestone"], 1)
         self.assertEqual(metadata["milestone_title"], "Backlog")
+
+    def test_issue_metadata_routes_human_scoped_packets_away_from_copilot_queue(self):
+        metadata_index = diary._issue_metadata_index(self.tmp_path, "owner/repo")
+        task = {
+            "module": "alpha",
+            "priority": "high",
+            "text": "Implement after representative hardware is selected",
+            "context": "Research and Gap Analysis",
+        }
+
+        metadata = diary._issue_metadata(task, metadata_index)
+
+        self.assertIn("status:needs-info", metadata["labels"])
+        self.assertNotIn("queue/roadmap-copilot", metadata["labels"])
+
+    def test_copilot_readiness_blocks_historical_and_owner_decision_packets(self):
+        ready = {
+            "text": "Add focused concurrency tests for the production scheduler",
+            "context": "Production Readiness Checklist",
+            "source": "src/alpha/ROADMAP.md",
+        }
+        historical = {
+            **ready,
+            "context": "Historical TODO: Critical Gaps",
+        }
+        approval = {
+            **ready,
+            "text": "Implement after server-owner approval",
+        }
+        release_evidence = {
+            **ready,
+            "text": "Publish named-topology multi-device benchmark evidence",
+        }
+
+        self.assertTrue(diary.copilot_ready(ready))
+        self.assertFalse(diary.copilot_ready(historical))
+        self.assertFalse(diary.copilot_ready(approval))
+        self.assertFalse(diary.copilot_ready(release_evidence))
 
     def test_issue_metadata_fails_closed_without_required_governance_metadata(self):
         metadata_index = {

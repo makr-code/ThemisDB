@@ -123,6 +123,10 @@ Status: Active
   task documents with `scripts/developer_diary_sync.py` and proposes one
   review-only Draft PR for the managed regions of `src/ROADMAP.md`,
   `src/FUTURE_ENHANCEMENTS.md`, and `src/DEVELOPER_DIARIES.md`.
+- Issue synchronization now separates concrete autonomous work from historical,
+  research, analysis, decision, approval, and representative-hardware packets.
+  The latter receive `status:needs-info` and never enter the Copilot coding queue
+  until a human supplies implementation-ready acceptance criteria.
 - The serialized Copilot Roadmap queue reconciles twice daily and advances
   immediately on a coding-agent PR's `ready_for_review` or `closed` event.
   Production checkout is pinned to `develop`; the event is ignored unless the

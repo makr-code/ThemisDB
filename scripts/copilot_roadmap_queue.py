@@ -170,6 +170,18 @@ def _pull_request(repo_root: Path, repo: str, number: int) -> dict[str, Any]:
     return result
 
 
+def _closes_issue(pull: dict[str, Any], repo: str, issue_number: int) -> bool:
+    body = str(pull.get("body") or "")
+    repository_ref = rf"(?:{re.escape(repo)}\s*)?"
+    return bool(
+        re.search(
+            rf"(?im)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+"
+            rf"{repository_ref}#{issue_number}\b",
+            body,
+        )
+    )
+
+
 def _checks(repo_root: Path, repo: str, number: int) -> list[dict[str, Any]]:
     checks = _json(
         repo_root,
@@ -301,10 +313,11 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
         return result
 
     issue = active[0]
-    linked = [
-        (number, _pull_request(repo_root, repo, number))
-        for number in _linked_pull_requests(repo_root, repo, issue["number"])
-    ]
+    linked = []
+    for number in _linked_pull_requests(repo_root, repo, issue["number"]):
+        pull = _pull_request(repo_root, repo, number)
+        if _closes_issue(pull, repo, issue["number"]):
+            linked.append((number, pull))
     linked_open = [(number, pull) for number, pull in linked if pull.get("state") == "open"]
     if len(linked_open) > 1:
         raise RuntimeError(
