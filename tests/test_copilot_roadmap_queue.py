@@ -53,6 +53,24 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         self.assertEqual(api.call_args_list[0].args[1], "owner/repo/issues/1/assignees")
         self.assertEqual(api.call_args_list[0].kwargs["fields"]["assignees"], ["Copilot"])
 
+    def test_dispatches_highest_priority_then_oldest_candidate(self):
+        low = issue(
+            1,
+            labels=[{"name": queue.QUEUE_LABEL}, {"name": "priority:low"}],
+        )
+        critical = issue(
+            2,
+            labels=[{"name": queue.QUEUE_LABEL}, {"name": "priority:critical"}],
+        )
+        with (
+            patch.object(queue, "_list_queue", return_value=[low, critical]),
+            patch.object(queue, "_api") as api,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["issue"], 2)
+        self.assertEqual(api.call_args_list[0].args[1], "owner/repo/issues/2/assignees")
+
     def test_multiple_active_issues_fail_closed(self):
         delegated = issue(
             1,

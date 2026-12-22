@@ -171,7 +171,9 @@ before synchronization.
 
 `.github/workflows/maintenance-copilot-roadmap-queue.yml` consumes issues marked
 with `queue/copilot`. It runs twice daily and can have at most one active issue:
-one issue is assigned to `Copilot`, and the workflow waits for its Draft PR.
+the highest-priority waiting issue is assigned to `Copilot`
+(`critical`, `high`, `medium`, `low`, then unprioritized; oldest first on ties),
+and the workflow waits for its Draft PR.
 Before another issue is dispatched, the previous PR must be merged or explicitly
 released into the `needs-info` human intervention state.
 

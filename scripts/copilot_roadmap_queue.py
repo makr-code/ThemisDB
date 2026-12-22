@@ -20,6 +20,12 @@ NEEDS_HUMAN_LABEL = "status:needs-info"
 COPILOT_ASSIGNEE = "Copilot"
 MAX_QUEUE_ISSUES = 100
 ROADMAP_SOURCE_MARKER = "Developer diary source key:"
+PRIORITY_ORDER = {
+    "priority:critical": 0,
+    "priority:high": 1,
+    "priority:medium": 2,
+    "priority:low": 3,
+}
 
 
 def _run(repo_root: Path, args: list[str], *, stdin: str | None = None) -> str:
@@ -77,6 +83,15 @@ def _is_delegated(issue: dict[str, Any]) -> bool:
         labels
         & {DELEGATED_LABEL, WORKING_LABEL, "in-progress/copilot"}
     ) or COPILOT_ASSIGNEE in assignees
+
+
+def _priority_rank(issue: dict[str, Any]) -> int:
+    ranks = [
+        PRIORITY_ORDER[label]
+        for label in _label_names(issue)
+        if label in PRIORITY_ORDER
+    ]
+    return min(ranks, default=4)
 
 
 def _list_queue(repo_root: Path, repo: str) -> list[dict[str, Any]]:
@@ -207,7 +222,14 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
             + ", ".join(f"#{issue['number']}" for issue in active)
         )
     if not active:
-        candidates = sorted(queue, key=lambda issue: (issue.get("createdAt") or "", issue["number"]))
+        candidates = sorted(
+            queue,
+            key=lambda issue: (
+                _priority_rank(issue),
+                issue.get("createdAt") or "",
+                issue["number"],
+            ),
+        )
         if not candidates:
             return {"action": "idle", "queue_count": 0}
         result = _dispatch(repo_root, repo, candidates[0], apply=apply)
