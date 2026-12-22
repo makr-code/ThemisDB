@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { freemem, totalmem } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { randomUUID } from "node:crypto";
 import {
   BackendProcess, Installation, installBackend, loadInstallation,
   ensurePortFree, platformAsset, publishedReleases, SMOKE_MODEL
@@ -17,29 +18,63 @@ import {
 } from "./setupState";
 import {
   deterministicPort, PORT_RANGE, RepositoryRegistry,
-  resolveSingleWorkspaceRepository
+  resolveSingleWorkspaceRepository, type RepositoryRegistration
 } from "./repositoryRegistry";
 
 class SetupCancelled extends Error {}
 
-export function registerSetup(context: vscode.ExtensionContext, output: vscode.OutputChannel): void {
+export function registerSetup(
+  context: vscode.ExtensionContext,
+  output: vscode.OutputChannel
+): () => Promise<void> {
   const backend = new BackendProcess();
   const registry = new RepositoryRegistry(context.globalStorageUri.fsPath);
-  const windowOwnerId = `window:${process.pid}:${Date.now()}`;
+  const windowOwnerId = `window:${randomUUID()}`;
   let busy = false;
+  let runtimeCleanup = Promise.resolve();
   context.subscriptions.push(backend);
-  context.subscriptions.push({
-    dispose() {
-      const repositoryId = backend.ownedRepositoryId;
-      if (repositoryId) {
-        void registry.update(repositoryId, current => ({
-          ...current,
-          state: "stopped",
-          lifecycle_owner: { kind: "vsix-window", owner_id: null, pid: null }
-        }));
+  backend.onExit?.((event) => {
+    runtimeCleanup = runtimeCleanup.then(async () => {
+      try {
+        await registry.update(event.repositoryId, current => {
+          if (current.lifecycle_owner.owner_id !== windowOwnerId ||
+              current.lifecycle_owner.pid !== event.pid) return current;
+          return {
+            ...current,
+            state: event.expected ? "stopped" : "failed",
+            lifecycle_owner: {
+              kind: "vsix-window", owner_id: null, pid: null, window_pid: null
+            }
+          };
+        });
+      } catch (error) {
+        output.appendLine(`Backend exit reconciliation: ${String(error)}`);
       }
-    }
+    });
   });
+  const cleanup = async () => {
+    const repositoryId = backend.ownedRepositoryId;
+    const pid = backend.pid;
+    try {
+      if (backend.running) await backend.stop();
+      await runtimeCleanup;
+      if (repositoryId) {
+        await registry.update(repositoryId, current => {
+          if (current.lifecycle_owner.owner_id !== windowOwnerId ||
+              (pid !== undefined && current.lifecycle_owner.pid !== pid)) return current;
+          return {
+            ...current,
+            state: "stopped",
+            lifecycle_owner: {
+              kind: "vsix-window", owner_id: null, pid: null, window_pid: null
+            }
+          };
+        });
+      }
+    } catch (error) {
+      output.appendLine(`Backend deactivation cleanup: ${String(error)}`);
+    }
+  };
   context.subscriptions.push(vscode.commands.registerCommand("themisdbDevdb.stopBackend", async () => {
     let workspaceId: string | undefined;
     try { workspaceId = resolveSingleWorkspaceRepository(vscode.workspace.workspaceFolders).id; } catch { /* explicit no-op */ }
@@ -55,7 +90,7 @@ export function registerSetup(context: vscode.ExtensionContext, output: vscode.O
       await registry.update(workspaceId, current => ({
         ...current,
         state: "stopped",
-        lifecycle_owner: { kind: "vsix-window", owner_id: null, pid: null }
+        lifecycle_owner: { kind: "vsix-window", owner_id: null, pid: null, window_pid: null }
       }));
       void vscode.window.showInformationMessage("Setup-owned backend stopped. Data and installation are retained.");
     } catch (error) {
@@ -75,6 +110,9 @@ export function registerSetup(context: vscode.ExtensionContext, output: vscode.O
       let registration = await registry.find(workspace.id);
       if (registration && registration.path_identity.root !== workspace.root) {
         throw new Error("The configured repository path identity does not match this workspace; no fallback is allowed.");
+      }
+      if (registration) {
+        registration = await reconcileRuntimeState(registry, registration);
       }
       const repositoryInput = registration?.origin_identity.github_repository ?? await vscode.window.showInputBox({
         title: "ThemisDB setup (1/6): current workspace repository",
@@ -206,12 +244,30 @@ export function registerSetup(context: vscode.ExtensionContext, output: vscode.O
       output.show(true);
       await progressTask("Starting and checking local ThemisDB", signal =>
         backend.start(verified, workspace.id, signal, message => output.appendLine(message)));
+      if (!backend.running || backend.pid === undefined) {
+        throw new Error("Backend exited before its child identity could be recorded.");
+      }
       await registry.update(workspace.id, current => ({
         ...current,
         state: "running",
-        lifecycle_owner: { kind: "vsix-window", owner_id: windowOwnerId, pid: process.pid },
+        lifecycle_owner: {
+          kind: "vsix-window",
+          owner_id: windowOwnerId,
+          pid: backend.pid!,
+          window_pid: process.pid
+        },
         last_used_at: new Date().toISOString()
       }));
+      if (!backend.running) {
+        await registry.update(workspace.id, current => ({
+          ...current,
+          state: "failed",
+          lifecycle_owner: {
+            kind: "vsix-window", owner_id: null, pid: null, window_pid: null
+          }
+        }));
+        throw new Error("Backend exited during setup ownership reconciliation.");
+      }
       try {
         if (!await offerConnection(stateStorage, origin, installation.model, state, repository)) {
           void vscode.window.showInformationMessage(`Backend is running at ${origin}; DevDB settings are unchanged. Use Stop Backend Started by This Window when finished.`);
@@ -221,7 +277,9 @@ export function registerSetup(context: vscode.ExtensionContext, output: vscode.O
         await registry.update(workspace.id, current => ({
           ...current,
           state: "failed",
-          lifecycle_owner: { kind: "vsix-window", owner_id: null, pid: null }
+          lifecycle_owner: {
+            kind: "vsix-window", owner_id: null, pid: null, window_pid: null
+          }
         }));
         throw error;
       }
@@ -233,6 +291,7 @@ export function registerSetup(context: vscode.ExtensionContext, output: vscode.O
       else void vscode.window.showErrorMessage(`ThemisDB setup: ${message}`);
     } finally { busy = false; }
   }));
+  return cleanup;
 }
 
 async function offerConnection(
@@ -323,6 +382,42 @@ async function offerConnection(
     "DevDB is ready; MCP remains disabled until explicitly enabled."
   );
   return true;
+}
+
+async function reconcileRuntimeState(
+  registry: RepositoryRegistry,
+  registration: RepositoryRegistration
+): Promise<RepositoryRegistration> {
+  if (registration.state !== "running") return registration;
+  const childPid = registration.lifecycle_owner.pid;
+  if (childPid !== null && processAlive(childPid)) {
+    throw new Error(
+      `Repository endpoint ${registration.base_url} is occupied by an owned or potentially unrelated process. ` +
+      "The extension will not reclaim it by PID or port."
+    );
+  }
+  try {
+    await ensurePortFree(registration.port);
+  } catch {
+    throw new Error(
+      `Repository endpoint ${registration.base_url} is occupied. ` +
+      "Orphan ownership cannot be proven safely, so this extension will not reclaim it."
+    );
+  }
+  return registry.update(registration.repository_id, current => ({
+    ...current,
+    state: "stopped",
+    lifecycle_owner: { kind: "vsix-window", owner_id: null, pid: null, window_pid: null }
+  }));
+}
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function reviewState(

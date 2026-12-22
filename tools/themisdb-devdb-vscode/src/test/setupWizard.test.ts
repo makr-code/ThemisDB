@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { Installation } from "../backendSetup";
 import { SETUP_STATE_KEY, type SetupState } from "../setupState";
+import { RepositoryRegistry, repositoryIdForPath } from "../repositoryRegistry";
 
 interface Scenario {
   cancelChoice?: boolean;
@@ -14,6 +15,9 @@ interface Scenario {
   trusted?: boolean;
   failure?: boolean;
   cancelInstall?: boolean;
+  spontaneousExit?: boolean;
+  deactivate?: boolean;
+  occupied?: boolean;
 }
 
 async function runScenario(scenario: Scenario = {}) {
@@ -33,6 +37,9 @@ async function runScenario(scenario: Scenario = {}) {
     packageSource: "https://github.com/makr-code/ThemisDB/releases/download/v2.4.0-alpha/backend.zip",
     packageSha256: "a".repeat(64)
   };
+  let exitHandler: ((event: {
+    repositoryId: string; pid: number | null; expected: boolean; error: Error;
+  }) => void | Promise<void>) | undefined;
   const vscode = {
     env: { remoteName: scenario.remote ? "ssh-remote" : undefined },
     ProgressLocation: { Notification: 15 },
@@ -87,8 +94,32 @@ async function runScenario(scenario: Scenario = {}) {
     ...require("../backendSetup") as typeof import("../backendSetup"),
     BackendProcess: class {
       running = false;
-      async start() { events.push("start"); if (scenario.failure) throw new Error("backend failed verification"); this.running = true; }
-      async stop() { events.push("stop"); this.running = false; }
+      pid: number | undefined;
+      ownedRepositoryId: string | undefined;
+      onExit(handler: typeof exitHandler) { exitHandler = handler; }
+      async start(_installation: Installation, repositoryId: string) {
+        events.push("start");
+        if (scenario.failure) throw new Error("backend failed verification");
+        this.running = true;
+        this.pid = 424242;
+        this.ownedRepositoryId = repositoryId;
+        if (scenario.spontaneousExit) {
+          setTimeout(() => {
+            this.running = false;
+            void exitHandler?.({
+              repositoryId,
+              pid: this.pid!,
+              expected: false,
+              error: new Error("synthetic spontaneous exit")
+            });
+          }, 50);
+        }
+      }
+      async stop() {
+        events.push("stop");
+        this.running = false;
+        this.ownedRepositoryId = undefined;
+      }
       dispose() {}
     },
     async publishedReleases() {
@@ -158,8 +189,26 @@ async function runScenario(scenario: Scenario = {}) {
     return original.call(this, request, parent, isMain);
   };
   try {
+    if (scenario.occupied) {
+      const registry = new RepositoryRegistry(globalStorage);
+      const workspace = repositoryIdForPath(join(globalStorage, "repo"));
+      await registry.initialize();
+      await registry.create({
+        workspace, originUrl: "https://github.com/makr-code/ThemisDB.git",
+        githubRepository: "makr-code/ThemisDB", port: 28092,
+        globalBackendsPath: join(globalStorage, "backends")
+      });
+      await registry.update(workspace.id, current => ({
+        ...current,
+        state: "running",
+        lifecycle_owner: {
+          kind: "vsix-window", owner_id: "unrelated-window",
+          pid: process.pid, window_pid: process.pid
+        }
+      }));
+    }
     const wizard = require("../setupWizard") as typeof import("../setupWizard");
-    wizard.registerSetup({
+    const cleanup = wizard.registerSetup({
       subscriptions: [],
       globalStorageUri: { scheme: "file", fsPath: globalStorage },
       globalState: {
@@ -177,14 +226,35 @@ async function runScenario(scenario: Scenario = {}) {
     const setup = handlers.get("themisdbDevdb.setup");
     assert.ok(setup);
     await setup();
+    if (scenario.spontaneousExit) {
+      const deadline = Date.now() + 3_000;
+      while (Date.now() < deadline) {
+        try {
+          const pending = JSON.parse(readFileSync(
+            join(globalStorage, "repository-registry.json"), "utf8"
+          )) as { repositories: Array<{ state: string }> };
+          if (pending.repositories[0]?.state === "failed") break;
+        } catch { /* wait for the serialized registry update */ }
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+    }
+    if (scenario.deactivate) await cleanup();
+    let runtimeState: { state: string; lifecycle_owner: {
+      owner_id: string | null; pid: number | null; window_pid: number | null
+    } } | undefined;
     try {
       const manifest = JSON.parse(readFileSync(
         join(globalStorage, "repository-registry.json"), "utf8"
-      )) as { repositories: Array<{ setup: { phase: string } }> };
+      )) as { repositories: Array<{
+        setup: { phase: string };
+        state: string;
+        lifecycle_owner: { owner_id: string | null; pid: number | null; window_pid: number | null };
+      }> };
       if (manifest.repositories[0]) phases.push(manifest.repositories[0].setup.phase);
+      runtimeState = manifest.repositories[0];
     } catch { /* setup can be cancelled before registry creation */ }
     rmSync(globalStorage, { recursive: true, force: true });
-    return { events, errors, notices, handlers, phases };
+    return { events, errors, notices, handlers, phases, runtimeState };
   } finally { loader._load = original; delete require.cache[modulePath]; }
 }
 
@@ -227,4 +297,30 @@ test("user cancellation does not start a backend, change settings or report succ
   assert.deepEqual(result.events, ["lookup", "install"]);
   assert.deepEqual(result.errors, []);
   assert.ok(result.notices.some(text => text.includes("setup cancelled")));
+});
+
+test("runtime state stores the child identity and reconciles deactivation and spontaneous exit", async () => {
+  const running = await runScenario();
+  assert.equal(running.runtimeState?.state, "running");
+  assert.equal(running.runtimeState?.lifecycle_owner.pid, 424242);
+  assert.equal(running.runtimeState?.lifecycle_owner.window_pid, process.pid);
+  assert.equal(typeof running.runtimeState?.lifecycle_owner.owner_id, "string");
+  const deactivated = await runScenario({ deactivate: true });
+  assert.equal(deactivated.runtimeState?.state, "stopped");
+  assert.deepEqual(deactivated.runtimeState?.lifecycle_owner, {
+    kind: "vsix-window", owner_id: null, pid: null, window_pid: null
+  });
+  const failed = await runScenario({ spontaneousExit: true });
+  assert.equal(failed.runtimeState?.state, "failed");
+  assert.deepEqual(failed.runtimeState?.lifecycle_owner, {
+    kind: "vsix-window", owner_id: null, pid: null, window_pid: null
+  });
+});
+
+test("runtime reconciliation fails closed for potentially unrelated live PID ownership", async () => {
+  const occupied = await runScenario({ occupied: true });
+  assert.deepEqual(occupied.events, []);
+  assert.match(occupied.errors[0], /occupied.*will not reclaim/);
+  assert.equal(occupied.runtimeState?.state, "running");
+  assert.equal(occupied.runtimeState?.lifecycle_owner.pid, process.pid);
 });

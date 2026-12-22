@@ -6,6 +6,7 @@ import { notInstalledState, parseSetupState, type SetupState } from "./setupStat
 export const REGISTRY_VERSION = 1;
 export const REGISTRY_FILENAME = "repository-registry.json";
 export const PORT_RANGE = { first: 28100, last: 39100 } as const;
+const LOCK_MAX_AGE_MS = 5 * 60 * 1000;
 
 export type RepositoryLifecycleState =
   | "configured"
@@ -39,6 +40,7 @@ export interface RepositoryRegistration {
     kind: "vsix-window";
     owner_id: string | null;
     pid: number | null;
+    window_pid: number | null;
   };
   setup: SetupState;
   created_at: string;
@@ -106,6 +108,15 @@ export class RepositoryRegistry {
     return manifest.repositories.find(repository => repository.repository_id === repositoryId);
   }
 
+  findSync(repositoryId: string): RepositoryRegistration | undefined {
+    try {
+      return parseManifest(JSON.parse(readFileSync(this.path, "utf8")))
+        .repositories.find(repository => repository.repository_id === repositoryId);
+    } catch {
+      return undefined;
+    }
+  }
+
   async list(): Promise<RepositoryRegistration[]> {
     return (await this.read()).repositories;
   }
@@ -149,7 +160,7 @@ export class RepositoryRegistry {
           installation_directory: null
         },
         state: "configured",
-        lifecycle_owner: { kind: "vsix-window", owner_id: null, pid: null },
+        lifecycle_owner: { kind: "vsix-window", owner_id: null, pid: null, window_pid: null },
         setup: notInstalledState(),
         created_at: now,
         updated_at: now,
@@ -205,6 +216,14 @@ export class RepositoryRegistry {
       return parseManifest(JSON.parse(await fs.readFile(this.path, "utf8")));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        try {
+          await fs.rename(`${this.path}.bak`, this.path);
+          return parseManifest(JSON.parse(await fs.readFile(this.path, "utf8")));
+        } catch (recoveryError) {
+          if ((recoveryError as NodeJS.ErrnoException).code !== "ENOENT") {
+            throw new Error(`Repository registry recovery failed: ${String(recoveryError)}`);
+          }
+        }
         return { manifest_version: 1, repositories: [] };
       }
       throw new Error(`Repository registry could not be read safely: ${String(error)}`);
@@ -229,45 +248,118 @@ export class RepositoryRegistry {
       const value = mutator(manifest);
       const temporary = join(dirname(this.path), `.${randomUUID()}.tmp`);
       await fs.writeFile(temporary, JSON.stringify(manifest, null, 2), { flag: "wx", mode: 0o600 });
-      await fs.rename(temporary, this.path);
+      await this.replaceManifest(temporary);
       return value;
     });
+  }
+
+  private async replaceManifest(temporary: string): Promise<void> {
+    try {
+      await fs.rename(temporary, this.path);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EEXIST" && code !== "EPERM") throw error;
+    }
+    const backup = `${this.path}.bak`;
+    await fs.rm(backup, { force: true });
+    await fs.rename(this.path, backup);
+    try {
+      await fs.rename(temporary, this.path);
+    } catch (error) {
+      await fs.rename(backup, this.path).catch(() => undefined);
+      throw error;
+    }
+    await fs.rm(backup, { force: true });
   }
 
   private async withLock<T>(operation: () => Promise<T>): Promise<T> {
     const lock = `${this.path}.lock`;
     const deadline = Date.now() + 30_000;
+    const owner = randomUUID();
     for (;;) {
       try {
-        const handle = await fs.open(lock, "wx", 0o600);
-        try {
-          await handle.writeFile(JSON.stringify({ pid: process.pid, created_at: new Date().toISOString() }));
-        } finally {
-          await handle.close();
-        }
-        try {
-          return await operation();
-        } finally {
-          await fs.rm(lock, { force: true });
-        }
+        await fs.mkdir(lock, { mode: 0o700 });
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        try {
-          const holder: unknown = JSON.parse(await fs.readFile(lock, "utf8"));
-          if (isRecord(holder) && Number.isInteger(holder.pid) &&
-              processAlive(holder.pid as number)) {
-            if (Date.now() >= deadline) throw new Error("Repository registry is busy in another VS Code window.");
-          } else {
-            await fs.rm(lock, { force: true });
-            continue;
-          }
-        } catch (readError) {
-          if ((readError as Error).message.startsWith("Repository registry")) throw readError;
-          if (Date.now() >= deadline) throw new Error("Repository registry lock could not be acquired safely.");
+        if (await this.lockIsStale(lock)) {
+          await this.quarantineLock(lock);
+          continue;
         }
+        if (Date.now() >= deadline) throw new Error("Repository registry is busy in another VS Code window.");
         await new Promise(resolve => setTimeout(resolve, 100));
+        continue;
+      }
+      const temporary = join(lock, `.owner-${owner}.tmp`);
+      try {
+        await fs.writeFile(temporary, JSON.stringify({
+          owner,
+          pid: process.pid,
+          created_at: new Date().toISOString()
+        }), { flag: "wx", mode: 0o600 });
+        await fs.rename(temporary, join(lock, "owner.json"));
+        return await operation();
+      } finally {
+        await this.releaseLock(lock, owner);
       }
     }
+  }
+
+  private async lockIsStale(lock: string): Promise<boolean> {
+    const stat = await fs.stat(lock).catch(error => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (!stat) return false;
+    const age = Date.now() - stat.mtimeMs;
+    if (age >= LOCK_MAX_AGE_MS) return true;
+    let holder: unknown;
+    try {
+      holder = JSON.parse(await fs.readFile(join(lock, "owner.json"), "utf8"));
+    } catch {
+      return false;
+    }
+    return !(isRecord(holder) && typeof holder.owner === "string" &&
+      Number.isInteger(holder.pid) && (holder.pid as number) > 0 &&
+      isFiniteDate(String(holder.created_at)) && processAlive(holder.pid as number));
+  }
+
+  private async quarantineLock(lock: string): Promise<void> {
+    const stale = `${lock}.stale-${randomUUID()}`;
+    try {
+      await fs.rename(lock, stale);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    await fs.rm(stale, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  }
+
+  private async releaseLock(lock: string, owner: string): Promise<void> {
+    let holder: unknown;
+    try {
+      holder = JSON.parse(await fs.readFile(join(lock, "owner.json"), "utf8"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      try {
+        await fs.lstat(join(lock, `.owner-${owner}.tmp`));
+      } catch {
+        return;
+      }
+      const abandoned = `${lock}.release-${owner}`;
+      try {
+        await fs.rename(lock, abandoned);
+      } catch (renameError) {
+        if ((renameError as NodeJS.ErrnoException).code === "ENOENT") return;
+        throw renameError;
+      }
+      await fs.rm(abandoned, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+      return;
+    }
+    if (!isRecord(holder) || holder.owner !== owner) return;
+    const released = `${lock}.release-${owner}`;
+    await fs.rename(lock, released);
+    await fs.rm(released, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   }
 }
 
@@ -331,6 +423,7 @@ function validateRegistration(value: unknown): RepositoryRegistration {
   const path = value.path_identity as Record<string, unknown>;
   const runtime = value.install_runtime_identity as Record<string, unknown>;
   const owner = value.lifecycle_owner as Record<string, unknown>;
+  const windowPid = owner.window_pid === undefined ? owner.pid : owner.window_pid;
   if ((origin.identity !== null && typeof origin.identity !== "string") ||
       (origin.url !== null && typeof origin.url !== "string") ||
       (origin.github_repository !== null && typeof origin.github_repository !== "string") ||
@@ -344,6 +437,7 @@ function validateRegistration(value: unknown): RepositoryRegistration {
       owner.kind !== "vsix-window" ||
       (owner.owner_id !== null && typeof owner.owner_id !== "string") ||
       (owner.pid !== null && (!Number.isInteger(owner.pid) || (owner.pid as number) <= 0)) ||
+      (windowPid !== null && (!Number.isInteger(windowPid) || (windowPid as number) <= 0)) ||
       !isFiniteDate(registration.created_at) ||
       !isFiniteDate(registration.updated_at) ||
       !isFiniteDate(registration.last_used_at) ||
@@ -356,7 +450,15 @@ function validateRegistration(value: unknown): RepositoryRegistration {
         registration.repository_id !== sha256(`path:${registration.path_identity.root}`)) {
     throw new Error("Repository registration identity or numeric loopback endpoint is invalid.");
   }
-  return registration;
+  return {
+    ...registration,
+    lifecycle_owner: {
+      kind: "vsix-window",
+      owner_id: owner.owner_id as string | null,
+      pid: owner.pid as number | null,
+      window_pid: windowPid as number | null
+    }
+  };
 }
 
 function isSha256(value: unknown): value is string {

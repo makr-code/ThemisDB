@@ -36,12 +36,14 @@ const OUTPUT_CHANNEL_NAME = "ThemisDB DevDB";
 const MCP_WITHDRAWAL_NOTICE = "This does not guarantee process termination or revoke access or credentials. Check and stop any running or forwarded servers in the host's MCP controls.";
 const CODEQL_BOOTSTRAP =
   "import sys; sys.path.insert(0,sys.argv[1]); from codeql_sarif_mcp import main; raise SystemExit(main(sys.argv[2:]))";
+let deactivateSetup: () => Promise<void> = async () => undefined;
 
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel(OUTPUT_CHANNEL_NAME);
   const repositoryRegistry = new RepositoryRegistry(context.globalStorageUri.fsPath);
   context.subscriptions.push(output);
-  registerSetup(context, output);
+  deactivateSetup = registerSetup(context, output);
+  void diagnoseLegacyGlobalEndpoint(context);
   context.subscriptions.push(vscode.commands.registerCommand(
     "themisdbDevdb.syncGithub",
     async () => {
@@ -516,19 +518,32 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const changed = new vscode.EventEmitter<void>();
   let mcpDefinition: vscode.McpStdioServerDefinition | undefined;
+  let mcpRepositoryId: string | undefined;
+  let mcpWorkspaceIdentity: string | undefined;
+  let mcpOriginUrl: string | undefined;
   let generation = 0;
   const disableMcp = async () => {
     generation++;
     mcpDefinition = undefined;
-    let storage:
-      | ReturnType<RepositoryRegistry["setupStorage"]>
-      | undefined;
+    const publishedRepositoryId = mcpRepositoryId;
+    mcpRepositoryId = undefined;
+    mcpWorkspaceIdentity = undefined;
+    mcpOriginUrl = undefined;
+    const contextUpdate = vscode.commands.executeCommand(
+      "setContext",
+      "themisdbDevdb.mcpEnabled",
+      false
+    );
+    changed.fire();
+    let storage: ReturnType<RepositoryRegistry["setupStorage"]> | undefined;
     let registration: RepositoryRegistration | undefined;
     try {
-      registration = await currentRepository(context, repositoryRegistry);
-      storage = repositoryRegistry.setupStorage(registration.repository_id);
+      registration = publishedRepositoryId
+        ? await repositoryRegistry.find(publishedRepositoryId)
+        : undefined;
+      if (registration) storage = repositoryRegistry.setupStorage(registration.repository_id);
     } catch {
-      // MCP can be withdrawn without mutating an unconfigured workspace.
+      // The definition is withdrawn even if persisted state cannot be reconciled.
     }
     const state = storage ? readSetupState(storage) : undefined;
     let next = state;
@@ -546,12 +561,6 @@ export function activate(context: vscode.ExtensionContext): void {
         next = invalidateSetupState(state);
       }
     }
-    const contextUpdate = vscode.commands.executeCommand(
-      "setContext",
-      "themisdbDevdb.mcpEnabled",
-      false
-    );
-    changed.fire();
     if (state && storage && next && next !== state) {
       await persistSetupState(storage, next);
     }
@@ -560,13 +569,28 @@ export function activate(context: vscode.ExtensionContext): void {
   void vscode.commands.executeCommand("setContext", "themisdbDevdb.mcpEnabled", false);
   context.subscriptions.push(changed, vscode.lm.registerMcpServerDefinitionProvider("themisdbDevdbReadOnly", {
     onDidChangeMcpServerDefinitions: changed.event,
-    provideMcpServerDefinitions: () => mcpDefinition ? [mcpDefinition] : []
+    provideMcpServerDefinitions: () => {
+      if (!mcpDefinition) return [];
+      const registration = mcpRepositoryId
+        ? repositoryRegistry.findSync(mcpRepositoryId)
+        : undefined;
+      if (workspaceIdentityToken() !== mcpWorkspaceIdentity ||
+          !registration || registration.base_url !== mcpOriginUrl ||
+          registration.path_identity.root !== resolveCurrentWorkspaceRoot()) {
+        void disableMcp();
+        return [];
+      }
+      return [mcpDefinition];
+    }
   }));
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((event) => {
     if (event.affectsConfiguration("themisdbDevdb.requestTimeoutMs")) {
       void disableMcp();
     }
   }));
+  context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders?.(() => {
+    void disableMcp();
+  }) ?? { dispose() {} });
   context.subscriptions.push(vscode.commands.registerCommand("themisdbDevdb.disableMcp", async () => {
     await disableMcp();
     vscode.window.showInformationMessage(`DevDB MCP definition withdrawn. ${MCP_WITHDRAWAL_NOTICE}`);
@@ -642,6 +666,9 @@ export function activate(context: vscode.ExtensionContext): void {
           http_proxy: "", https_proxy: "", ALL_PROXY: "", all_proxy: "" },
         DEVDB_MCP_ADAPTER_VERSION
       );
+      mcpRepositoryId = registration.repository_id;
+      mcpWorkspaceIdentity = workspaceIdentityToken();
+      mcpOriginUrl = registration.base_url;
       changed.fire();
       await Promise.resolve();
       await vscode.commands.executeCommand("setContext", "themisdbDevdb.mcpEnabled", true);
@@ -884,7 +911,22 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 }
 
-export function deactivate(): void {}
+export async function deactivate(): Promise<void> {
+  await deactivateSetup();
+}
+
+async function diagnoseLegacyGlobalEndpoint(context: vscode.ExtensionContext): Promise<void> {
+  const marker = "themisdbDevdb.legacyGlobalBaseUrlDiagnostic.v1";
+  if (context.globalState.get(marker) === true) return;
+  const legacy = vscode.workspace.getConfiguration("themisdbDevdb")
+    .inspect<string>("baseUrl")?.globalValue;
+  if (typeof legacy !== "string" || legacy.trim().length === 0) return;
+  await context.globalState.update(marker, true);
+  void vscode.window.showInformationMessage(
+    "A legacy global themisdbDevdb.baseUrl setting was detected and is being ignored. " +
+    "It will never be used as an endpoint or fallback. Run explicit ThemisDB setup for the current repository."
+  );
+}
 
 function localSelectedPath(uri: vscode.Uri): string {
   const path = uri.fsPath;
@@ -892,6 +934,22 @@ function localSelectedPath(uri: vscode.Uri): string {
     throw new DevDbError("Select an absolute local file path.");
   }
   return path;
+}
+
+function workspaceIdentityToken(): string | undefined {
+  try {
+    return resolveSingleWorkspaceRepository(vscode.workspace.workspaceFolders).id;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveCurrentWorkspaceRoot(): string | undefined {
+  try {
+    return resolveSingleWorkspaceRepository(vscode.workspace.workspaceFolders).root;
+  } catch {
+    return undefined;
+  }
 }
 
 async function createClient(context: vscode.ExtensionContext): Promise<DevDbClient | undefined> {

@@ -25,6 +25,7 @@ test("commands require explicit per-origin token choice and ignore untrusted wor
   const requests: Array<{ url: string; method: string; body: string | null; authorization: string | null }> = [];
   const output: string[] = [];
   const warningMessages: string[] = [];
+  const informationMessages: string[] = [];
   const inputQueue: string[] = [];
   const globalStorage = mkdtempSync(join(tmpdir(), "themis-security-registry-"));
   const workspaceRoot = join(globalStorage, "workspace");
@@ -83,7 +84,7 @@ test("commands require explicit per-origin token choice and ignore untrusted wor
         warningMessages.push(message);
         return promptChoice;
       },
-      async showInformationMessage() {},
+      async showInformationMessage(message: string) { informationMessages.push(message); },
       async showErrorMessage(message: string) { output.push(message); }
     }
   };
@@ -135,6 +136,19 @@ test("commands require explicit per-origin token choice and ignore untrusted wor
     });
     const extension = require("../extension") as typeof import("../extension");
     extension.activate(context as unknown as import("vscode").ExtensionContext);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(state.get("themisdbDevdb.legacyGlobalBaseUrlDiagnostic.v1"), true);
+    assert.equal(
+      informationMessages.filter(message => message.includes("legacy global themisdbDevdb.baseUrl")).length,
+      1
+    );
+    assert.match(informationMessages[0], /ignored.*never be used as an endpoint or fallback.*explicit ThemisDB setup/);
+    extension.activate(context as unknown as import("vscode").ExtensionContext);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(
+      informationMessages.filter(message => message.includes("legacy global themisdbDevdb.baseUrl")).length,
+      1
+    );
     const manifest = JSON.parse(readFileSync(resolve(__dirname, "../../package.json"), "utf8"));
     assert.ok(manifest.activationEvents.includes("onCommand:themisdbDevdb.scanIssuePullRequests"));
     assert.ok(manifest.contributes.commands.some(

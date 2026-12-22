@@ -19,6 +19,7 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
   let choice: string | undefined;
   let origin = "http://127.0.0.1:28091";
   let configChanged: ((event: { affectsConfiguration(key: string): boolean }) => void) | undefined;
+  let foldersChanged: (() => void) | undefined;
   let provider: { provideMcpServerDefinitions(): Array<{ args: string[]; env: Record<string, unknown> }> } | undefined;
   let codeqlProvider: typeof provider;
   let selected: Array<Array<{ scheme: string; fsPath: string }> | undefined> = [];
@@ -113,6 +114,10 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
     workspace: {
       get workspaceFolders() { return workspaceFolders; },
       onDidChangeConfiguration(callback: typeof configChanged) { configChanged = callback; return { dispose() {} }; },
+      onDidChangeWorkspaceFolders(callback: () => void) {
+        foldersChanged = callback;
+        return { dispose() {} };
+      },
       getConfiguration() {
         return {
           inspect(key: string) {
@@ -344,10 +349,27 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
     await new Promise(resolve => setTimeout(resolve, 50));
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
     assert.equal(contextValues.get("themisdbDevdb.mcpEnabled"), false);
+    choice = "Enable MCP";
+    await enable();
+    assert.equal(provider.provideMcpServerDefinitions().length, 1);
+    workspaceFolders = [
+      { uri: { scheme: "file", fsPath: workspaceRoot } },
+      { uri: { scheme: "file", fsPath: join(globalStorage, "second") } }
+    ];
+    foldersChanged?.();
+    assert.deepEqual(provider.provideMcpServerDefinitions(), []);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(contextValues.get("themisdbDevdb.mcpEnabled"), false);
     workspaceFolders = [];
+    foldersChanged?.();
+    assert.deepEqual(provider.provideMcpServerDefinitions(), []);
+    workspaceFolders = [{ uri: { scheme: "file", fsPath: join(globalStorage, "replacement") } }];
+    foldersChanged?.();
     await enable();
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
-    assert.match(errors.at(-1) ?? "", /one workspace repository/);
+    assert.match(errors.at(-1) ?? "", /not configured/);
+    workspaceFolders = [{ uri: { scheme: "file", fsPath: workspaceRoot } }];
+    foldersChanged?.();
     await disable();
 
     assert.ok(codeqlProvider);

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, promises as fs } from "node:fs";
 import * as https from "node:https";
 import * as http from "node:http";
@@ -149,7 +149,6 @@ export async function installBackend(
     throw new Error("Package does not belong to selected release.");
   }
   backendConfig(root, port, model);
-  await ensurePortFree(port);
   await fs.mkdir(root, { recursive: true, mode: 0o700 });
   const realRoot = await fs.realpath(root);
   if (!/^[0-9a-f]{64}$/.test(repositoryId)) throw new Error("Invalid repository identity.");
@@ -162,15 +161,26 @@ export async function installBackend(
   await fs.mkdir(contextRoot, { recursive: true, mode: 0o700 });
   const runtimeDirectory = join(runtimesRoot, runtimeIdentity);
   const directory = join(contextRoot, repositoryId);
-  if (await pathExists(directory)) {
-    throw new Error("This repository already has an installation context; resume it instead of replacing it.");
-  }
-  const disk = await fs.statfs(realRoot);
-  if (disk.bavail * disk.bsize < asset.size + 6 * 1024 ** 3 + (model ? SMOKE_MODEL.maxBytes : 0)) {
-    throw new Error("Insufficient free disk space: reserve package size plus 6 GiB extraction budget and the optional model.");
-  }
-  let retained = false;
+  const attempt = directory;
   try {
+    await fs.mkdir(attempt, { recursive: false, mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new Error("This repository already has an installation context; resume it instead of replacing it.");
+    }
+    throw error;
+  }
+  let committed = false;
+  const ownerToken = randomUUID();
+  try {
+    await fs.writeFile(join(attempt, ".provision-owner.json"), JSON.stringify({
+      owner: ownerToken, repository_id: repositoryId, created_at: new Date().toISOString()
+    }), { flag: "wx", mode: 0o600 });
+    await ensurePortFree(port);
+    const disk = await fs.statfs(realRoot);
+    if (disk.bavail * disk.bsize < asset.size + 6 * 1024 ** 3 + (model ? SMOKE_MODEL.maxBytes : 0)) {
+      throw new Error("Insufficient free disk space: reserve package size plus 6 GiB extraction budget and the optional model.");
+    }
     let executable: string;
     if (await pathExists(runtimeDirectory)) {
       const runtime = await loadRuntime(root, runtimeDirectory, signal);
@@ -210,9 +220,8 @@ export async function installBackend(
         await fs.rm(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
       }
     }
-    await fs.mkdir(directory, { recursive: false, mode: 0o700 });
     if (model) {
-      const models = join(directory, "models");
+      const models = join(attempt, "models");
       await fs.mkdir(models, { mode: 0o700 });
       progress("Downloading pinned TinyLlama smoke model");
       await downloadModel({
@@ -220,22 +229,37 @@ export async function installBackend(
         onProgress: bytes => progress(`Model ${(bytes / 1048576).toFixed(0)} MiB / at most 700 MiB`)
       });
     }
-    const config = join(directory, "server.json");
+    const config = join(attempt, "server.json");
     await fs.writeFile(config, JSON.stringify(backendConfig(directory, port, model), null, 2), { flag: "wx", mode: 0o600 });
     const installation: Installation = {
-      directory, runtimeIdentity, executable, config, model, tag: release.tag, port,
+      directory, runtimeIdentity, executable, config: join(directory, "server.json"), model, tag: release.tag, port,
       executableSha256: await hashFile(executable, signal), configSha256: await hashFile(config, signal),
       packageName: asset.name, packageSource: asset.source, packageSha256: asset.sha256
     };
-    await fs.writeFile(join(directory, "receipt.json"), JSON.stringify({
+    await fs.writeFile(join(attempt, "receipt.json"), JSON.stringify({
       ...installation, repositoryId, asset: asset.name, source: asset.source, sha256: asset.sha256
     }, null, 2), { flag: "wx", mode: 0o600 });
     signal.throwIfAborted();
-    retained = true;
+    committed = true;
     return installation;
   } finally {
-    if (!retained) await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    if (!committed) {
+      await removeOwnedAttempt(attempt, repositoryId, ownerToken);
+    }
   }
+}
+
+async function removeOwnedAttempt(path: string, repositoryId: string, owner: string): Promise<void> {
+  const markerPath = join(path, ".provision-owner.json");
+  try {
+    const markerStat = await fs.lstat(markerPath);
+    if (markerStat.isSymbolicLink() || !markerStat.isFile() || markerStat.size > 4096) return;
+    const marker: unknown = JSON.parse(await fs.readFile(markerPath, "utf8"));
+    if (!record(marker) || marker.owner !== owner || marker.repository_id !== repositoryId) return;
+  } catch {
+    return;
+  }
+  await fs.rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
 async function loadRuntime(root: string, directory: string, signal: AbortSignal): Promise<{
@@ -330,12 +354,25 @@ export class BackendProcess {
   private child: ChildProcess | undefined;
   private closed: Promise<void> | undefined;
   private repositoryId: string | undefined;
+  private expectedStop = false;
+  private exitListener: ((event: {
+    repositoryId: string;
+    pid: number | null;
+    expected: boolean;
+    error: Error;
+  }) => void | Promise<void>) | undefined;
   get running(): boolean { return this.child !== undefined; }
   get ownedRepositoryId(): string | undefined { return this.repositoryId; }
+  get pid(): number | undefined { return this.child?.pid; }
+
+  onExit(listener: typeof this.exitListener): void {
+    this.exitListener = listener;
+  }
 
   async stop(): Promise<void> {
     const child = this.child;
     if (!child) return;
+    this.expectedStop = true;
     if (!child.kill()) throw new Error("Could not signal the owned backend; check its process status.");
     const stopped = await Promise.race([this.closed!.then(() => true), delay(5000, false, { ref: false })]);
     if (!stopped) {
@@ -345,7 +382,10 @@ export class BackendProcess {
     }
   }
 
-  dispose(): void { this.child?.kill(); }
+  dispose(): void {
+    this.expectedStop = true;
+    this.child?.kill();
+  }
 
   async start(
     installation: Installation,
@@ -365,6 +405,8 @@ export class BackendProcess {
     ], { cwd: workingDirectory, env: backendEnvironment(), windowsHide: true, shell: false, stdio: ["ignore", "pipe", "pipe"] });
     this.child = child;
     this.repositoryId = repositoryId;
+    this.expectedStop = false;
+    const childPid = child.pid ?? null;
     let failure: Error | undefined;
     child.on("error", error => { failure = error; });
     this.closed = new Promise(done => child.once("close", (code, sig) => {
@@ -375,6 +417,11 @@ export class BackendProcess {
       log(failure.message);
       this.child = undefined;
       this.repositoryId = undefined;
+      try {
+        void this.exitListener?.({
+          repositoryId, pid: childPid, expected: this.expectedStop, error: failure
+        });
+      } catch { /* registry reconciliation is best-effort after an already observed exit */ }
       done();
     }));
     child.stdout?.on("data", (data: Buffer) => log(data.toString("utf8")));

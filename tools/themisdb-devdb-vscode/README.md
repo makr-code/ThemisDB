@@ -557,7 +557,17 @@ The packaged-host and live-pilot evidence below predates this setup feature.
   collection using sequential fixed GETs under one overall request timeout.
   Each response and the complete MCP result are capped at 60,000 bytes; any
   failed read fails the whole call. It does not list collections or execute
-  caller-supplied query text.
+  caller-supplied query text. The definition is bound to the exact workspace
+  repository and is withdrawn immediately when workspace folders are added,
+  removed, or replaced, or when routing-relevant configuration changes.
+  Enabling or resolving the provider never falls through to another
+  repository. A running MCP subprocess already retained by the host cannot
+  be forcibly terminated by this extension; withdrawal removes its definition
+  and availability, but the host's MCP controls must be used to stop a process
+  it continues to retain.
+- Removed global `themisdbDevdb.baseUrl` settings are diagnosed once and
+  ignored. The old value is never used as an endpoint, migrated, or routed;
+  users must explicitly run setup for the current repository.
 - **Enable CodeQL Snapshot Read-Only MCP** separately selects one SARIF file
   and a trusted Python 3.10+ executable, then requires modal approval. Its
   `themis_codeql_findings` tool exposes at most five findings per page from the

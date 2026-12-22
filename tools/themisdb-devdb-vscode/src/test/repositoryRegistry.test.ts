@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import {
   PORT_RANGE, RepositoryRegistry, deterministicPort, repositoryIdForPath
 } from "../repositoryRegistry";
@@ -35,6 +35,7 @@ test("repository registry persists isolated endpoint, data, runtime, owner and s
   assert.match(registration.data_directory, /backends[\\/]repositories[\\/][0-9a-f]{64}[\\/]data$/);
   assert.equal(registration.setup.phase, "NOT_INSTALLED");
   assert.equal(registration.lifecycle_owner.owner_id, null);
+  assert.equal(registration.lifecycle_owner.window_pid, null);
   assert.equal((await registry.list()).length, 1);
   assert.equal((await registry.create({
     workspace,
@@ -73,3 +74,53 @@ test("registry refuses path, endpoint and port collisions without choosing anoth
   }), /conflicts/);
   assert.equal((await registry.list()).length, 1);
 }));
+
+test("registry lock reconciles empty, partial, crashed and PID-reused owners without signaling them", () =>
+  fixture(async directory => {
+    const registry = new RepositoryRegistry(directory);
+    await registry.initialize();
+    const workspace = repositoryIdForPath(join(directory, "repo-lock"));
+    await registry.create({
+      workspace, originUrl: null, githubRepository: "example/lock",
+      port: deterministicPort(workspace.id), globalBackendsPath: join(directory, "backends")
+    });
+    const cases: Array<{ name: string; owner?: unknown }> = [
+      { name: "empty" },
+      { name: "partial", owner: "{" },
+      {
+        name: "crashed",
+        owner: { owner: "crash", pid: 2147483647, created_at: new Date().toISOString() }
+      },
+      {
+        name: "pid-reused",
+        owner: { owner: "old", pid: process.pid, created_at: new Date(Date.now() - 600_000).toISOString() }
+      }
+    ];
+    const signals: Array<number | NodeJS.Signals | undefined> = [];
+    const kill = mock.method(process, "kill", ((pid: number, signal?: number | NodeJS.Signals) => {
+      signals.push(signal);
+      if (pid === process.pid) return true;
+      const error = new Error("no such process") as NodeJS.ErrnoException;
+      error.code = "ESRCH";
+      throw error;
+    }) as typeof process.kill);
+    try {
+      for (const candidate of cases) {
+        const lock = `${registry.path}.lock`;
+        await fs.mkdir(lock);
+        if (candidate.owner !== undefined) {
+          await fs.writeFile(join(lock, "owner.json"),
+            typeof candidate.owner === "string" ? candidate.owner : JSON.stringify(candidate.owner));
+        }
+        const old = new Date(Date.now() - (candidate.name === "crashed" ? 0 : 600_000));
+        await fs.utimes(lock, old, old);
+        await registry.update(workspace.id, current => ({
+          ...current, last_used_at: new Date().toISOString()
+        }));
+        await assert.rejects(fs.stat(lock), { code: "ENOENT" });
+      }
+      assert.ok(signals.every(signal => signal === 0));
+    } finally {
+      kill.mock.restore();
+    }
+  }));

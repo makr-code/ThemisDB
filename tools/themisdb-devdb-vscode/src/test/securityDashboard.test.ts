@@ -24,7 +24,10 @@ test("dashboard is inert until a valid action and dispatches only approved comma
     ViewColumn: { Active: -1 },
     EventEmitter: class { event() {} fire() {} dispose() {} },
     lm: { registerMcpServerDefinitionProvider() { return { dispose() {} }; } },
-    workspace: { onDidChangeConfiguration() { return { dispose() {} }; } },
+    workspace: {
+      onDidChangeConfiguration() { return { dispose() {} }; },
+      getConfiguration() { return { inspect() { return {}; } }; }
+    },
     commands: {
       registerCommand(name: string, handler: () => void) {
         handlers.set(name, handler);
@@ -54,7 +57,11 @@ test("dashboard is inert until a valid action and dispatches only approved comma
     const extension = require("../extension") as typeof import("../extension");
     extension.activate({
       subscriptions: [],
-      globalStorageUri: { scheme: "file", fsPath: process.cwd() }
+      globalStorageUri: { scheme: "file", fsPath: process.cwd() },
+      globalState: {
+        get() { return undefined; },
+        async update() {}
+      }
     } as unknown as import("vscode").ExtensionContext);
     const open = handlers.get("themisdbDevdb.openSecurityDashboard");
     assert.ok(open);

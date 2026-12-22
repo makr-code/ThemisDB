@@ -304,6 +304,15 @@ test("installation reuses the verified runtime while retaining isolated reposito
     assert.deepEqual(await loadInstallation(root, installed.directory, signal), installed);
     assert.deepEqual((await fs.readdir(root)).sort(), ["repositories", "runtimes"]);
     await fs.writeFile(join(installed.directory, "retained-data"), "must remain");
+    const raceId = "d".repeat(64);
+    const raced = await Promise.allSettled([
+      installBackend(root, parsed, parsed.assets[0], port, false, raceId, signal, () => undefined),
+      installBackend(root, parsed, parsed.assets[0], port, false, raceId, signal, () => undefined)
+    ]);
+    assert.equal(raced.filter(result => result.status === "fulfilled").length, 1);
+    const loser = raced.find(result => result.status === "rejected") as PromiseRejectedResult;
+    assert.match(String(loser.reason), /already has an installation context/);
+    assert.equal(await fs.stat(join(root, "repositories", raceId, "receipt.json")).then(() => true), true);
     const second = await installBackend(
       root, parsed, parsed.assets[0], port, false, "b".repeat(64), signal, () => undefined
     );
@@ -311,7 +320,8 @@ test("installation reuses the verified runtime while retaining isolated reposito
     assert.equal(second.executable, installed.executable);
     assert.notEqual(second.directory, installed.directory);
     assert.notEqual(second.config, installed.config);
-    assert.deepEqual((await fs.readdir(join(root, "repositories"))).sort(), ["a".repeat(64), "b".repeat(64)]);
+    assert.deepEqual((await fs.readdir(join(root, "repositories"))).sort(),
+      ["a".repeat(64), "b".repeat(64), "d".repeat(64)]);
     assert.equal(await fs.readFile(join(installed.directory, "retained-data"), "utf8"), "must remain");
     stub.mock.mockImplementation(async (options: downloads.DownloadOptions) => {
       const archive = join(options.directory, options.filename);
@@ -322,7 +332,8 @@ test("installation reuses the verified runtime while retaining isolated reposito
     try {
       await assert.rejects(installBackend(root, parsed, parsed.assets[0], port, true, "c".repeat(64), signal, () => undefined), /Model download must not run/);
       assert.equal(model.mock.callCount(), 1);
-      assert.deepEqual((await fs.readdir(join(root, "repositories"))).sort(), ["a".repeat(64), "b".repeat(64)]);
+      assert.deepEqual((await fs.readdir(join(root, "repositories"))).sort(),
+        ["a".repeat(64), "b".repeat(64), "d".repeat(64)]);
     } finally { model.mock.restore(); }
   } finally {
     stub.mock.restore();
