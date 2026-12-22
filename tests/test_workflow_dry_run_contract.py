@@ -122,6 +122,25 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             "steps.scope.outputs.automation",
             by_name["Test roadmap issue automation"]["if"],
         )
+        self.assertEqual(
+            workflow["jobs"]["build-components-gate"]["if"],
+            "github.event_name == 'pull_request' && needs.preflight-ci-policy.outputs.build == 'true'",
+        )
+
+    def test_mainline_status_projector_skips_cancelled_source_runs(self) -> None:
+        workflow = load_workflow("reusable-mainline-job-status.yml")
+        self.assertEqual(
+            workflow["jobs"]["project"]["if"],
+            "github.event.workflow_run.conclusion == 'success'",
+        )
+
+    def test_wave_a_runner_disables_llm_and_external_toolchain_fallback(self) -> None:
+        script = (ROOT / "scripts" / "run_wave_a_gpu_tests.sh").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("unset CMAKE_TOOLCHAIN_FILE VCPKG_ROOT", script)
+        self.assertGreaterEqual(script.count("-DTHEMIS_ENABLE_LLM=OFF"), 2)
+        self.assertGreaterEqual(script.count("-DCMAKE_TOOLCHAIN_FILE="), 2)
 
     def test_ctest_evidence_monitor_fails_closed_for_missing_or_expired_artifacts(self) -> None:
         workflow = load_workflow("maintenance-ctest-evidence-monitor.yml")

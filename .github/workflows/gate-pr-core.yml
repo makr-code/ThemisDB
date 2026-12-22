@@ -108,6 +108,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      build: ${{ steps.scope.outputs.build }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -126,6 +128,7 @@ jobs:
               echo "runtime=true"
               echo "transaction=true"
               echo "deployment=true"
+              echo "build=true"
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -149,6 +152,11 @@ jobs:
             classify runtime '^(scripts/release/runtime_|scripts/release/validate_runtime_payload\\.py|tests/test_(final_runtime_inference_gate|runtime_smoke_gate|release_runtime_payload)\\.py)'
             classify transaction '^(tools/ci/transaction_|tools/tests/test_transaction_evidence\\.py|tests/test_wal_process_|src/transaction/|include/transaction/)'
             classify deployment '^(docker/|Dockerfile|scripts/release/runtime-dependencies|tests/test_(docker_|release_runtime_payload))'
+            if grep -Eq '^(CMakeLists\\.txt|CMakePresets\\.json|cmake/|src/|include/|proto/|tests/.*\\.(c|cc|cpp)$|tests/.*/CMakeLists\\.txt|tests/CMakeLists\\.txt|benchmarks/|docker/|Dockerfile|packaging/|scripts/release/|vcpkg\\.json|vcpkg-configuration\\.json|\\.gitmodules|llama\\.cpp$|vcpkg$)' /tmp/pr-core-changed-files.txt; then
+              echo "build=true"
+            else
+              echo "build=false"
+            fi
           } >> "$GITHUB_OUTPUT"
 
       - name: Run workflow preflight checks
@@ -465,7 +473,7 @@ jobs:
   build-components-gate:
     name: "Gate: PR Build Components Orchestrator"
     needs: preflight-ci-policy
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && needs.preflight-ci-policy.outputs.build == 'true'
     permissions:
       contents: read
       issues: write
