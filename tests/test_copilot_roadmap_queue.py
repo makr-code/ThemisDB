@@ -230,7 +230,7 @@ Reuse the existing dispatcher.
             "- Objective: done\n"
             "- Research: inspected\n"
             "- Plan: one change\n"
-            "- TODOs: inspect, implement, verify\n"
+            "- TODOs: [x] inspect, [x] implement, [x] verify\n"
             "- Execution: complete\n"
             "- Scope: one file\n"
             "- Acceptance: complete\n"
@@ -258,6 +258,18 @@ Reuse the existing dispatcher.
                 queue,
                 "_create_copilot_task",
                 side_effect=RuntimeError("Copilot task creation failed"),
+            ),
+            patch.object(
+                queue,
+                "_checks",
+                return_value=[
+                    {
+                        "name": workflow,
+                        "workflow": workflow,
+                        "bucket": "pass",
+                    }
+                    for workflow in sorted(queue.REQUIRED_REVIEW_WORKFLOWS)
+                ],
             ),
             patch.object(queue, "_replace_labels") as replace,
         ):
@@ -383,8 +395,21 @@ Reuse the existing dispatcher.
                     "state": "open",
                     "draft": False,
                     "body": CONTRACT_BODY,
+                    "changed_files": 1,
                     "mergeable_state": "clean",
                 },
+            ),
+            patch.object(
+                queue,
+                "_checks",
+                return_value=[
+                    {
+                        "name": workflow,
+                        "workflow": workflow,
+                        "bucket": "pass",
+                    }
+                    for workflow in sorted(queue.REQUIRED_REVIEW_WORKFLOWS)
+                ],
             ),
             patch.object(queue, "_replace_labels") as replace,
         ):
@@ -416,8 +441,21 @@ Reuse the existing dispatcher.
                     "state": "open",
                     "draft": False,
                     "body": CONTRACT_BODY,
+                    "changed_files": 1,
                     "mergeable_state": "clean",
                 },
+            ),
+            patch.object(
+                queue,
+                "_checks",
+                return_value=[
+                    {
+                        "name": workflow,
+                        "workflow": workflow,
+                        "bucket": "pass",
+                    }
+                    for workflow in sorted(queue.REQUIRED_REVIEW_WORKFLOWS)
+                ],
             ),
             patch.object(queue, "_replace_labels") as replace,
             patch.object(queue, "_create_copilot_task", return_value="task:2") as create,
@@ -442,6 +480,7 @@ Reuse the existing dispatcher.
             "state": "open",
             "draft": True,
             "body": CONTRACT_BODY,
+            "changed_files": 1,
             "mergeable_state": "clean",
         }
         with (
@@ -460,6 +499,85 @@ Reuse the existing dispatcher.
         self.assertEqual(result["action"], "waiting_for_checks")
         run.assert_not_called()
 
+    def test_pr_with_open_todos_is_not_complete(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        body = CONTRACT_BODY.replace(
+            "- TODOs: [x] inspect, [x] implement, [x] verify",
+            "- TODOs: [x] inspect, [ ] implement, [ ] verify",
+        )
+        pull = {
+            "state": "open",
+            "draft": True,
+            "body": body,
+            "changed_files": 1,
+            "mergeable_state": "clean",
+        }
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+        ):
+            result = queue.process_queue(self.root, "owner/repo")
+
+        self.assertEqual(result["action"], "waiting_for_completion")
+        self.assertIn("open checkboxes", " ".join(result["missing"]))
+
+    def test_pr_without_changed_files_is_not_complete(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        pull = {
+            "state": "open",
+            "draft": True,
+            "body": CONTRACT_BODY,
+            "changed_files": 0,
+            "mergeable_state": "clean",
+        }
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+        ):
+            result = queue.process_queue(self.root, "owner/repo")
+
+        self.assertEqual(result["action"], "waiting_for_implementation")
+        self.assertEqual(result["reason"], "pull_request_has_no_changed_files")
+
+    def test_non_draft_pr_still_waits_for_required_checks(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        pull = {
+            "state": "open",
+            "draft": False,
+            "body": CONTRACT_BODY,
+            "changed_files": 1,
+            "mergeable_state": "clean",
+        }
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(queue, "_checks", return_value=[]),
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "waiting_for_checks")
+
     def test_draft_pr_waits_until_contract_workflows_are_visible(self):
         active = issue(
             1,
@@ -472,6 +590,7 @@ Reuse the existing dispatcher.
             "state": "open",
             "draft": True,
             "body": CONTRACT_BODY,
+            "changed_files": 1,
             "mergeable_state": "clean",
         }
         with (
@@ -501,6 +620,7 @@ Reuse the existing dispatcher.
             "state": "open",
             "draft": True,
             "body": CONTRACT_BODY,
+            "changed_files": 1,
             "mergeable_state": "clean",
         }
         with (
@@ -623,7 +743,7 @@ Reuse the existing dispatcher.
             "- Objective: task completed\n"
             "- Research: repository evidence inspected\n"
             "- Plan: one focused change\n"
-            "- TODOs: inspect, implement, verify\n"
+            "- TODOs: [x] inspect, [x] implement, [x] verify\n"
             "- Execution: all TODOs completed\n"
             "- Scope: one focused file\n"
             "- Acceptance: single checkbox resolved\n"
@@ -639,6 +759,7 @@ Reuse the existing dispatcher.
                 "- Objective: stale partial summary\n"
                 "- Scope: stale scope"
             ),
+            "changed_files": 1,
             "mergeable_state": "clean",
         }
         with (
@@ -683,6 +804,7 @@ Reuse the existing dispatcher.
             "state": "open",
             "draft": True,
             "body": CONTRACT_BODY,
+            "changed_files": 1,
             "mergeable_state": "clean",
         }
         with (
