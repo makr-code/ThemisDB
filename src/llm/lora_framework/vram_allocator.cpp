@@ -586,10 +586,11 @@ void* VRAMAllocator::allocate(size_t size_bytes, size_t alignment) {
 
     // Gate GPU allocations through the canonical policy (edition limits + tenant quotas).
     const bool use_canonical = is_gpu_backend(backend_);
+    const size_t policy_bytes = size_bytes;
     if (use_canonical) {
         auto& policy = themis::gpu::GPUMemoryManager::GetInstance();
         if (policy.isGPUEnabled() &&
-            !policy.TryAllocateGPU(static_cast<uint64_t>(size_bytes), "lora-vram")) {
+            !policy.TryAllocateGPU(static_cast<uint64_t>(policy_bytes), "lora-vram")) {
             spdlog::error("VRAMAllocator::allocate: canonical VRAM policy rejected {} bytes", size_bytes);
             return nullptr;
         }
@@ -604,6 +605,7 @@ void* VRAMAllocator::allocate(size_t size_bytes, size_t alignment) {
     VRAMBlock* block = find_free_block(size_bytes, alignment);
     if (block != nullptr) {
         block->is_free = false;
+        block->policy_bytes = policy_bytes;
         allocated_bytes_ += block->size;
         peak_usage_bytes_ = std::max(peak_usage_bytes_, allocated_bytes_);
         return block->ptr;
@@ -616,7 +618,7 @@ void* VRAMAllocator::allocate(size_t size_bytes, size_t alignment) {
         if (use_canonical) {
             auto& policy = themis::gpu::GPUMemoryManager::GetInstance();
             if (policy.isGPUEnabled()) {
-                policy.DeallocateGPU(static_cast<uint64_t>(size_bytes));
+                policy.DeallocateGPU(static_cast<uint64_t>(policy_bytes));
             }
         }
         return nullptr;
@@ -632,6 +634,7 @@ void* VRAMAllocator::allocate(size_t size_bytes, size_t alignment) {
     VRAMBlock new_block;
     new_block.ptr = ptr;
     new_block.size = size_bytes;
+    new_block.policy_bytes = policy_bytes;
     new_block.is_free = false;
     new_block.alignment = alignment;
     try {
@@ -640,7 +643,7 @@ void* VRAMAllocator::allocate(size_t size_bytes, size_t alignment) {
         if (use_canonical) {
             auto& policy = themis::gpu::GPUMemoryManager::GetInstance();
             if (policy.isGPUEnabled()) {
-                policy.DeallocateGPU(static_cast<uint64_t>(size_bytes));
+                policy.DeallocateGPU(static_cast<uint64_t>(policy_bytes));
             }
         }
         throw;
@@ -679,7 +682,7 @@ void VRAMAllocator::deallocate(void* ptr) {
             if (is_gpu_backend(backend_)) {
                 auto& policy = themis::gpu::GPUMemoryManager::GetInstance();
                 if (policy.isGPUEnabled()) {
-                    policy.DeallocateGPU(static_cast<uint64_t>(block.size));
+                    policy.DeallocateGPU(static_cast<uint64_t>(block.policy_bytes));
                 }
             }
 

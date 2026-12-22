@@ -457,6 +457,32 @@ TEST(LLMExceptionSafety, VramAllocatorMetadataFailureReleasesBackendAllocation) 
     EXPECT_EQ(allocator.get_stats().allocation_count, 0u);
 }
 
+TEST(LLMExceptionSafety, GpuVramAllocatorRollbackUsesReservedRequestSize) {
+    themis::llm::lora::VRAMAllocator allocator(
+        themis::acceleration::BackendType::CUDA);
+    if (!allocator.is_available()) {
+        GTEST_SKIP() << "CUDA backend unavailable";
+    }
+
+    auto& policy = themis::gpu::GPUMemoryManager::GetInstance();
+    policy.Reset();
+    ASSERT_TRUE(policy.TryAllocateGPU(1, "x"));
+    policy.DeallocateGPU(1);
+
+    constexpr size_t kRequestedBytes = 65;
+    ScopedAllocationFailure allocation_failure(1);
+    bool caught_bad_alloc = false;
+    try {
+        (void)allocator.allocate(kRequestedBytes, 256);
+    } catch (const std::bad_alloc&) {
+        caught_bad_alloc = true;
+    }
+    allocation_failure.disable();
+
+    EXPECT_TRUE(caught_bad_alloc);
+    EXPECT_EQ(policy.GetGPUMemoryUsed(), 0u);
+}
+
 /**
  * @test KVCacheBufferDestructorIsNoexcept
  * @brief KVCacheBuffer destructor must be declared noexcept.
