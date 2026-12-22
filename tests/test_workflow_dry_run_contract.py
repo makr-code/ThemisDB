@@ -710,7 +710,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             True,
         )
         self.assertEqual(
-            triggers["pull_request_target"],
+            triggers["pull_request"],
             {
                 "types": ["ready_for_review", "closed"],
                 "branches": ["develop"],
@@ -733,10 +733,14 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             step for step in job["steps"]
             if step.get("name") == "Inspect or advance serialized queue"
         )
-        self.assertIn("github.event_name == 'pull_request_target'", advance["run"])
+        self.assertIn("github.event_name == 'pull_request'", advance["run"])
         self.assertIn("inputs.dry_run == false", advance["run"])
         self.assertIn("--apply", advance["run"])
         self.assertIn("COPILOT_ROADMAP_QUEUE_ENABLED", job["if"])
+        self.assertIn(
+            "github.event.pull_request.head.repo.full_name == github.repository",
+            job["if"],
+        )
         self.assertIn("START COPILOT CODING AGENT SUFFIX", job["if"])
         self.assertIn("Fixes #", job["if"])
 

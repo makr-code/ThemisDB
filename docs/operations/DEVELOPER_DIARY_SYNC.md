@@ -207,7 +207,9 @@ workflow families, and no merge conflict is present. This explicit workflow
 contract is used because GitHub reports no classic required checks for
 `develop`. It never approves or merges a PR. Multiple delegated queue issues,
 missing required checks, ambiguous linked PRs, or closed-unmerged PRs fail
-closed or route to human intervention.
+closed or route to human intervention. Timeline cross-references alone are
+not PR linkage: only closing keywords (`Fixes`, `Closes`, or `Resolves`)
+referencing the queue issue can advance or release the active slot.
 
 Scheduled and PR-event queue mutation requires
 `COPILOT_ROADMAP_QUEUE_ENABLED=true`. Manual runs remain dry-run by default.

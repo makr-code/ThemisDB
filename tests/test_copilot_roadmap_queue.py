@@ -25,6 +25,7 @@ CONTRACT_BODY = """\
 - Acceptance: task checkboxes complete
 - Validation: focused tests passed
 - Risks: human review required
+Fixes #1
 """
 
 
@@ -137,6 +138,32 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         with patch.object(queue, "_list_queue", return_value=[delegated, assigned]):
             with self.assertRaisesRegex(RuntimeError, "multiple delegated issues"):
                 queue.process_queue(self.root, "owner/repo")
+
+    def test_non_closing_mention_does_not_release_slot(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(
+                queue,
+                "_pull_request",
+                return_value={
+                    "state": "closed",
+                    "merged": True,
+                    "body": "Related to #1",
+                },
+            ),
+        ):
+            result = queue.process_queue(self.root, "owner/repo")
+
+        self.assertEqual(result["action"], "waiting_for_copilot_pr")
+        self.assertEqual(result["issue"], 1)
 
     def test_unrelated_copilot_queue_items_are_ignored(self):
         unrelated = issue(
@@ -443,7 +470,11 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
             patch.object(
                 queue,
                 "_pull_request",
-                return_value={"state": "closed", "merged": False},
+                return_value={
+                    "state": "closed",
+                    "merged": False,
+                    "body": CONTRACT_BODY,
+                },
             ),
             patch.object(queue, "_replace_labels") as replace,
         ):
@@ -467,7 +498,11 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
             patch.object(
                 queue,
                 "_pull_request",
-                return_value={"state": "closed", "merged": True},
+                return_value={
+                    "state": "closed",
+                    "merged": True,
+                    "body": CONTRACT_BODY,
+                },
             ),
             patch.object(queue, "_replace_labels") as replace,
         ):
