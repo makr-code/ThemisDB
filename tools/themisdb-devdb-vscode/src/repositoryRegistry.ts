@@ -190,6 +190,71 @@ export class RepositoryRegistry {
     });
   }
 
+  async clearLifecycleOwnerIfOwned(
+    repositoryId: string,
+    expected: { ownerId: string; pid: number | null },
+    state: "stopped" | "failed"
+  ): Promise<boolean> {
+    return this.withLock(async () => {
+      const manifest = await this.read();
+      const index = manifest.repositories.findIndex(value => value.repository_id === repositoryId);
+      if (index < 0) {
+        throw new Error("This workspace repository is not configured. Run ThemisDB setup explicitly.");
+      }
+      const current = manifest.repositories[index];
+      if (current.lifecycle_owner.owner_id !== expected.ownerId ||
+          current.lifecycle_owner.pid !== expected.pid) {
+        return false;
+      }
+      const next = validateRegistration({
+        ...current,
+        state,
+        lifecycle_owner: {
+          kind: "vsix-window", owner_id: null, pid: null, window_pid: null
+        },
+        updated_at: new Date().toISOString()
+      });
+      manifest.repositories[index] = next;
+      const temporary = join(dirname(this.path), `.${randomUUID()}.tmp`);
+      await fs.writeFile(temporary, JSON.stringify(manifest, null, 2), { flag: "wx", mode: 0o600 });
+      await this.replaceManifest(temporary);
+      return true;
+    });
+  }
+
+  async adoptInstallationIfUnregistered(
+    repositoryId: string,
+    installation: {
+      runtimeIdentity: string;
+      tag: string;
+      packageSha256: string;
+      executableSha256: string;
+      directory: string;
+      port: number;
+    }
+  ): Promise<RepositoryRegistration> {
+    return this.update(repositoryId, current => {
+      if (current.port !== installation.port) {
+        throw new Error("Installation recovery refused: receipt port does not match this repository registration.");
+      }
+      const runtime = current.install_runtime_identity;
+      if (!Object.values(runtime).every(value => value === null)) {
+        throw new Error("Installation publication refused: runtime identity was already registered; no replacement is allowed.");
+      }
+      return {
+        ...current,
+        install_runtime_identity: {
+          identity: installation.runtimeIdentity,
+          release: installation.tag,
+          package_sha256: installation.packageSha256,
+          executable_sha256: installation.executableSha256,
+          installation_directory: installation.directory
+        },
+        data_directory: join(installation.directory, "data")
+      };
+    });
+  }
+
   setupStorage(repositoryId: string): {
     get<T>(key: string): T | undefined;
     update(key: string, value: unknown): Thenable<void>;

@@ -39,6 +39,15 @@ export interface Installation {
   port: number;
 }
 
+export interface ExpectedInstallation {
+  repositoryId: string;
+  release: string;
+  packageName: string;
+  packageSource: string;
+  packageSha256: string;
+  port: number;
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -324,7 +333,35 @@ async function pathExists(path: string): Promise<boolean> {
   }
 }
 
-export async function loadInstallation(root: string, directory: string, signal: AbortSignal): Promise<Installation> {
+export async function recoverOrphanInstallation(
+  root: string,
+  repositoryId: string,
+  expected: Omit<ExpectedInstallation, "repositoryId">,
+  signal: AbortSignal
+): Promise<Installation | undefined> {
+  const directory = join(root, "repositories", repositoryId);
+  try {
+    await fs.lstat(directory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  try {
+    return await loadInstallation(root, directory, signal, { repositoryId, ...expected });
+  } catch (error) {
+    throw new Error(
+      `Installation recovery refused: repository context ${repositoryId} is incomplete or does not match ` +
+      `the expected release/package. Existing data was not changed. ${String(error)}`
+    );
+  }
+}
+
+export async function loadInstallation(
+  root: string,
+  directory: string,
+  signal: AbortSignal,
+  expected?: ExpectedInstallation
+): Promise<Installation> {
   const actualRoot = await fs.realpath(root);
   const actual = await fs.realpath(directory);
   const local = relative(actualRoot, actual);
@@ -336,6 +373,7 @@ export async function loadInstallation(root: string, directory: string, signal: 
   if (bytes.length > 16_384) throw new Error("Invalid backend receipt.");
   const value: unknown = JSON.parse(bytes.toString("utf8"));
   if (!record(value) || value.directory !== actual || typeof value.executable !== "string" ||
+      typeof value.repositoryId !== "string" || value.repositoryId !== basename(actual) ||
       typeof value.runtimeIdentity !== "string" || !/^[0-9a-f]{64}$/.test(value.runtimeIdentity) ||
       typeof value.config !== "string" || value.config !== join(actual, "server.json") ||
       typeof value.tag !== "string" || !/^v[0-9][A-Za-z0-9._-]{0,100}$/.test(value.tag) ||
@@ -344,7 +382,19 @@ export async function loadInstallation(root: string, directory: string, signal: 
       typeof value.configSha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.configSha256) ||
       typeof value.asset !== "string" || value.asset.length === 0 ||
       typeof value.source !== "string" || value.source.length === 0 ||
-      typeof value.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.sha256)) throw new Error("Invalid backend receipt.");
+      typeof value.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.sha256) ||
+      value.packageName !== value.asset || value.packageSource !== value.source ||
+      value.packageSha256 !== value.sha256) throw new Error("Invalid backend receipt.");
+  if (expected && (
+      value.repositoryId !== expected.repositoryId ||
+      value.tag !== expected.release ||
+      value.asset !== expected.packageName ||
+      value.source !== expected.packageSource ||
+      value.sha256 !== expected.packageSha256 ||
+      value.port !== expected.port
+    )) {
+    throw new Error("Backend receipt does not match the expected repository, release, package or port.");
+  }
   const runtimeDirectory = join(await fs.realpath(root), "runtimes", value.runtimeIdentity);
   const runtime = await loadRuntime(root, runtimeDirectory, signal, {
     release: value.tag,

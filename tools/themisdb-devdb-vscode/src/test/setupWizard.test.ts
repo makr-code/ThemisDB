@@ -18,6 +18,9 @@ interface Scenario {
   spontaneousExit?: boolean;
   deactivate?: boolean;
   occupied?: boolean;
+  orphan?: "valid" | "mismatched";
+  replacementAfterStop?: boolean;
+  connectionFailure?: boolean;
 }
 
 async function runScenario(scenario: Scenario = {}) {
@@ -37,6 +40,7 @@ async function runScenario(scenario: Scenario = {}) {
     packageSource: "https://github.com/makr-code/ThemisDB/releases/download/v2.4.0-alpha/backend.zip",
     packageSha256: "a".repeat(64)
   };
+  let activeInstallation = installation;
   let exitHandler: ((event: {
     repositoryId: string; pid: number | null; expected: boolean; error: Error;
   }) => void | Promise<void>) | undefined;
@@ -119,6 +123,18 @@ async function runScenario(scenario: Scenario = {}) {
         events.push("stop");
         this.running = false;
         this.ownedRepositoryId = undefined;
+        if (scenario.replacementAfterStop) {
+          const replacementRegistry = new RepositoryRegistry(globalStorage);
+          const workspace = repositoryIdForPath(join(globalStorage, "repo"));
+          await replacementRegistry.update(workspace.id, current => ({
+            ...current,
+            state: "running",
+            lifecycle_owner: {
+              kind: "vsix-window", owner_id: "replacement-window",
+              pid: 515151, window_pid: 616161
+            }
+          }));
+        }
       }
       dispose() {}
     },
@@ -128,19 +144,41 @@ async function runScenario(scenario: Scenario = {}) {
     },
     platformAsset() { return { name: "backend.zip", source: "https://github.com/makr-code/ThemisDB/releases/download/v2.4.0-alpha/backend.zip", size: 100, sha256: "a".repeat(64) }; },
     async installBackend(
-      _root: string,
+      root: string,
       _release: unknown,
       _asset: unknown,
-      _port: number,
+      port: number,
       _model: boolean,
-      _repositoryId: string,
+      repositoryId: string,
       signal: AbortSignal
     ) {
       events.push("install");
       signal.throwIfAborted();
-      return installation;
+      activeInstallation = {
+        ...installation,
+        directory: join(root, "repositories", repositoryId),
+        port
+      };
+      return activeInstallation;
     },
-    async loadInstallation() { events.push("verify-files"); return installation; }
+    async recoverOrphanInstallation(
+      root: string,
+      repositoryId: string,
+      expected: { port: number }
+    ) {
+      if (scenario.orphan === undefined) return undefined;
+      if (scenario.orphan === "mismatched") {
+        throw new Error("Installation recovery refused: receipt package does not match the expected release/package.");
+      }
+      events.push("receipt-recovery");
+      activeInstallation = {
+        ...installation,
+        directory: join(root, "repositories", repositoryId),
+        port: expected.port
+      };
+      return activeInstallation;
+    },
+    async loadInstallation() { events.push("verify-files"); return activeInstallation; }
   };
   const devdb = {
     normalizeBaseUrl(value: string) {
@@ -151,6 +189,7 @@ async function runScenario(scenario: Scenario = {}) {
     DevDbClient: class {
       async checkHealth() { return { status: "reachable", base_url: "http://127.0.0.1:28092", errors: [] }; }
       async checkMcpCompatibility() {
+        if (scenario.connectionFailure) throw new Error("synthetic compatibility failure");
         events.push("compatibility");
         return {
           status: "compatible",
@@ -226,6 +265,9 @@ async function runScenario(scenario: Scenario = {}) {
     const setup = handlers.get("themisdbDevdb.setup");
     assert.ok(setup);
     await setup();
+    if (scenario.replacementAfterStop) {
+      await handlers.get("themisdbDevdb.stopBackend")!();
+    }
     if (scenario.spontaneousExit) {
       const deadline = Date.now() + 3_000;
       while (Date.now() < deadline) {
@@ -241,7 +283,7 @@ async function runScenario(scenario: Scenario = {}) {
     if (scenario.deactivate) await cleanup();
     let runtimeState: { state: string; lifecycle_owner: {
       owner_id: string | null; pid: number | null; window_pid: number | null
-    } } | undefined;
+    }; install_runtime_identity: { identity: string | null } } | undefined;
     try {
       const manifest = JSON.parse(readFileSync(
         join(globalStorage, "repository-registry.json"), "utf8"
@@ -249,6 +291,7 @@ async function runScenario(scenario: Scenario = {}) {
         setup: { phase: string };
         state: string;
         lifecycle_owner: { owner_id: string | null; pid: number | null; window_pid: number | null };
+        install_runtime_identity: { identity: string | null };
       }> };
       if (manifest.repositories[0]) phases.push(manifest.repositories[0].setup.phase);
       runtimeState = manifest.repositories[0];
@@ -315,6 +358,34 @@ test("runtime state stores the child identity and reconciles deactivation and sp
   assert.deepEqual(failed.runtimeState?.lifecycle_owner, {
     kind: "vsix-window", owner_id: null, pid: null, window_pid: null
   });
+});
+
+test("explicit stop and setup failure preserve a replacement owner acquired after stop", async () => {
+  for (const scenario of [
+    { replacementAfterStop: true },
+    { replacementAfterStop: true, connectionFailure: true }
+  ]) {
+    const result = await runScenario(scenario);
+    assert.equal(result.runtimeState?.state, "running");
+    assert.equal(result.runtimeState?.lifecycle_owner.owner_id, "replacement-window");
+    assert.equal(result.runtimeState?.lifecycle_owner.pid, 515151);
+    assert.equal(result.events.filter(event => event === "stop").length, 1);
+  }
+});
+
+test("completed canonical receipt is atomically adopted without reinstall and mismatches are refused", async () => {
+  const recovered = await runScenario({ orphan: "valid" });
+  assert.deepEqual(recovered.events, [
+    "lookup", "receipt-recovery", "verify-files", "start", "compatibility", "bootstrap"
+  ]);
+  assert.equal(recovered.runtimeState?.state, "running");
+  assert.equal(recovered.runtimeState?.install_runtime_identity.identity, "b".repeat(64));
+
+  const mismatched = await runScenario({ orphan: "mismatched" });
+  assert.deepEqual(mismatched.events, ["lookup"]);
+  assert.equal(mismatched.runtimeState?.install_runtime_identity.identity, null);
+  assert.equal(mismatched.errors.length, 1);
+  assert.match(mismatched.errors[0], /recovery refused.*does not match/i);
 });
 
 test("runtime reconciliation fails closed for potentially unrelated live PID ownership", async () => {

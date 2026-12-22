@@ -4,7 +4,7 @@ import { isAbsolute, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   BackendProcess, Installation, installBackend, loadInstallation,
-  ensurePortFree, platformAsset, publishedReleases, SMOKE_MODEL
+  ensurePortFree, platformAsset, publishedReleases, recoverOrphanInstallation, SMOKE_MODEL
 } from "./backendSetup";
 import { DevDbClient } from "./devdbClient";
 import { DEVDB_MCP_CONTRACT_VERSION } from "./mcpCompatibility";
@@ -36,17 +36,11 @@ export function registerSetup(
   backend.onExit?.((event) => {
     runtimeCleanup = runtimeCleanup.then(async () => {
       try {
-        await registry.update(event.repositoryId, current => {
-          if (current.lifecycle_owner.owner_id !== windowOwnerId ||
-              current.lifecycle_owner.pid !== event.pid) return current;
-          return {
-            ...current,
-            state: event.expected ? "stopped" : "failed",
-            lifecycle_owner: {
-              kind: "vsix-window", owner_id: null, pid: null, window_pid: null
-            }
-          };
-        });
+        await registry.clearLifecycleOwnerIfOwned(
+          event.repositoryId,
+          { ownerId: windowOwnerId, pid: event.pid },
+          event.expected ? "stopped" : "failed"
+        );
       } catch (error) {
         output.appendLine(`Backend exit reconciliation: ${String(error)}`);
       }
@@ -58,18 +52,12 @@ export function registerSetup(
     try {
       if (backend.running) await backend.stop();
       await runtimeCleanup;
-      if (repositoryId) {
-        await registry.update(repositoryId, current => {
-          if (current.lifecycle_owner.owner_id !== windowOwnerId ||
-              (pid !== undefined && current.lifecycle_owner.pid !== pid)) return current;
-          return {
-            ...current,
-            state: "stopped",
-            lifecycle_owner: {
-              kind: "vsix-window", owner_id: null, pid: null, window_pid: null
-            }
-          };
-        });
+      if (repositoryId && pid !== undefined) {
+        await registry.clearLifecycleOwnerIfOwned(
+          repositoryId,
+          { ownerId: windowOwnerId, pid },
+          "stopped"
+        );
       }
     } catch (error) {
       output.appendLine(`Backend deactivation cleanup: ${String(error)}`);
@@ -86,12 +74,16 @@ export function registerSetup(
       "Stop the backend started by this window?", { modal: true, detail: "Installed files and database contents are kept. Other windows or clients using this instance will lose their connection." }, "Stop backend"
     ) !== "Stop backend") return;
     try {
+      const stoppedPid = backend.pid;
+      if (stoppedPid === undefined) {
+        throw new Error("Backend process identity is unavailable; ownership will not be cleared.");
+      }
       await backend.stop();
-      await registry.update(workspaceId, current => ({
-        ...current,
-        state: "stopped",
-        lifecycle_owner: { kind: "vsix-window", owner_id: null, pid: null, window_pid: null }
-      }));
+      await registry.clearLifecycleOwnerIfOwned(
+        workspaceId,
+        { ownerId: windowOwnerId, pid: stoppedPid },
+        "stopped"
+      );
       void vscode.window.showInformationMessage("Setup-owned backend stopped. Data and installation are retained.");
     } catch (error) {
       output.appendLine(String(error));
@@ -174,53 +166,63 @@ export function registerSetup(
         })), { title: "ThemisDB setup (3/6): select release", ignoreFocusOut: true });
         if (!selected) return;
         const asset = platformAsset(selected.release, process.platform, process.arch);
-        const modelChoices = [
-          { label: "Backend only", description: "No GGUF download; inference disabled", enabled: false },
-          { label: "TinyLlama smoke-test model (CPU)", description: "At most 700 MiB download; needs >=4 GiB RAM and >=2 GiB currently free", enabled: true }
-        ];
-        const model = await vscode.window.showQuickPick(modelChoices, {
-          title: "ThemisDB setup (4/6): optional model", placeHolder: "TinyLlama is for basic inference checks, not a coding or embedding-quality recommendation", ignoreFocusOut: true
-        });
-        if (!model) return;
-        if (model.enabled && (totalmem() < 4 * 1024 ** 3 || freemem() < 2 * 1024 ** 3)) {
-          throw new Error("Not enough available RAM for the conservative CPU model preset. Choose Backend only or free memory; GPU acceleration is not assumed.");
+        const repositoryPort = registration.port;
+        const recovered = await progressTask("Verifying completed installation recovery", signal =>
+          recoverOrphanInstallation(root, workspace.id, {
+            release: selected.release.tag,
+            packageName: asset.name,
+            packageSource: asset.source,
+            packageSha256: asset.sha256,
+            port: repositoryPort
+          }, signal));
+        if (recovered) {
+          installation = recovered;
+          registration = await registry.adoptInstallationIfUnregistered(workspace.id, recovered);
+          await reviewState(
+            stateStorage,
+            `http://127.0.0.1:${recovered.port}`,
+            installationEvidence(recovered)
+          );
+          output.appendLine(`Recovered completed installation ${recovered.tag}: ${recovered.directory}`);
+        } else {
+          const modelChoices = [
+            { label: "Backend only", description: "No GGUF download; inference disabled", enabled: false },
+            { label: "TinyLlama smoke-test model (CPU)", description: "At most 700 MiB download; needs >=4 GiB RAM and >=2 GiB currently free", enabled: true }
+          ];
+          const model = await vscode.window.showQuickPick(modelChoices, {
+            title: "ThemisDB setup (4/6): optional model", placeHolder: "TinyLlama is for basic inference checks, not a coding or embedding-quality recommendation", ignoreFocusOut: true
+          });
+          if (!model) return;
+          if (model.enabled && (totalmem() < 4 * 1024 ** 3 || freemem() < 2 * 1024 ** 3)) {
+            throw new Error("Not enough available RAM for the conservative CPU model preset. Choose Backend only or free memory; GPU acceleration is not assumed.");
+          }
+          const portText = String(registration.port);
+          const detail = [
+            `Host: ${process.platform}/${process.arch} (local desktop)`,
+            `Release: ${selected.release.tag}${selected.release.preview ? " - NOT GA" : ""}`,
+            `Package: ${asset.source}`, `Size: ${(asset.size / 1048576).toFixed(0)} MiB`,
+            `SHA-256 (GitHub asset digest): ${asset.sha256}`,
+            `Destination: a new instance directory inside ${root}`,
+            `HTTP: http://127.0.0.1:${portText}; unauthenticated, accessible to other local processes/users.`,
+            "No system service, administrator elevation, startup task, data import or MCP enablement.",
+            model.enabled ? `Model: ${SMOKE_MODEL.source}\nSHA-256: ${SMOKE_MODEL.sha256}\nLicense: ${SMOKE_MODEL.license}\nModel card: ${SMOKE_MODEL.licenseUrl}\nCPU only; compatibility remains unverified until a real test inference succeeds.` : "Model: none",
+            "Review backend/model licenses and trust the publishers. Checksums are integrity checks, not a code sandbox.",
+            "Reserve package size + 6 GiB extraction space + optional 700 MiB model. Cancel/failure before installation completes removes this attempt; existing installations/data are never deleted.",
+            "Installation does not start executable code. A separate approval is required to start."
+          ].join("\n\n");
+          if (await vscode.window.showWarningMessage(
+            "ThemisDB setup (5/6): download and install?", { modal: true, detail }, "Install separate backend"
+          ) !== "Install separate backend") return;
+          await reviewState(
+            stateStorage,
+            `http://127.0.0.1:${portText}`,
+            installationEvidenceFromSelection(selected.release.tag, asset)
+          );
+          installation = await progressTask("Installing isolated ThemisDB backend", (signal, report) =>
+            installBackend(root, selected.release, asset, Number(portText), model.enabled, workspace.id, signal, report));
+          output.appendLine(`Installed ${installation.tag}: ${installation.directory}`);
+          registration = await registry.adoptInstallationIfUnregistered(workspace.id, installation);
         }
-        const portText = String(registration.port);
-        const detail = [
-          `Host: ${process.platform}/${process.arch} (local desktop)`,
-          `Release: ${selected.release.tag}${selected.release.preview ? " - NOT GA" : ""}`,
-          `Package: ${asset.source}`, `Size: ${(asset.size / 1048576).toFixed(0)} MiB`,
-          `SHA-256 (GitHub asset digest): ${asset.sha256}`,
-          `Destination: a new instance directory inside ${root}`,
-          `HTTP: http://127.0.0.1:${portText}; unauthenticated, accessible to other local processes/users.`,
-          "No system service, administrator elevation, startup task, data import or MCP enablement.",
-          model.enabled ? `Model: ${SMOKE_MODEL.source}\nSHA-256: ${SMOKE_MODEL.sha256}\nLicense: ${SMOKE_MODEL.license}\nModel card: ${SMOKE_MODEL.licenseUrl}\nCPU only; compatibility remains unverified until a real test inference succeeds.` : "Model: none",
-          "Review backend/model licenses and trust the publishers. Checksums are integrity checks, not a code sandbox.",
-          "Reserve package size + 6 GiB extraction space + optional 700 MiB model. Cancel/failure before installation completes removes this attempt; existing installations/data are never deleted.",
-          "Installation does not start executable code. A separate approval is required to start."
-        ].join("\n\n");
-        if (await vscode.window.showWarningMessage(
-          "ThemisDB setup (5/6): download and install?", { modal: true, detail }, "Install separate backend"
-        ) !== "Install separate backend") return;
-        await reviewState(
-          stateStorage,
-          `http://127.0.0.1:${portText}`,
-          installationEvidenceFromSelection(selected.release.tag, asset)
-        );
-        installation = await progressTask("Installing isolated ThemisDB backend", (signal, report) =>
-          installBackend(root, selected.release, asset, Number(portText), model.enabled, workspace.id, signal, report));
-        output.appendLine(`Installed ${installation.tag}: ${installation.directory}`);
-        await registry.update(workspace.id, current => ({
-          ...current,
-          install_runtime_identity: {
-            identity: installation!.runtimeIdentity,
-            release: installation!.tag,
-            package_sha256: installation!.packageSha256,
-            executable_sha256: installation!.executableSha256,
-            installation_directory: installation!.directory
-          },
-          data_directory: join(installation!.directory, "data")
-        }));
       }
       const origin = `http://127.0.0.1:${installation.port}`;
       let state = readSetupState(stateStorage);
@@ -273,14 +275,15 @@ export function registerSetup(
           void vscode.window.showInformationMessage(`Backend is running at ${origin}; DevDB settings are unchanged. Use Stop Backend Started by This Window when finished.`);
         }
       } catch (error) {
+        const failedPid = backend.pid;
         await backend.stop();
-        await registry.update(workspace.id, current => ({
-          ...current,
-          state: "failed",
-          lifecycle_owner: {
-            kind: "vsix-window", owner_id: null, pid: null, window_pid: null
-          }
-        }));
+        if (failedPid !== undefined) {
+          await registry.clearLifecycleOwnerIfOwned(
+            workspace.id,
+            { ownerId: windowOwnerId, pid: failedPid },
+            "failed"
+          );
+        }
         throw error;
       }
     } catch (error) {

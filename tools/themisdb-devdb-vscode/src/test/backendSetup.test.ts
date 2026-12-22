@@ -10,7 +10,7 @@ import { mock, test } from "node:test";
 import { gzipSync } from "node:zlib";
 import { Header } from "tar";
 import { archivePath, extractBackend, findBackend } from "../backendArchive";
-import { BackendProcess, backendConfig, backendEnvironment, ensurePortFree, hashFile, installBackend, loadInstallation, parseRelease, platformAsset } from "../backendSetup";
+import { BackendProcess, backendConfig, backendEnvironment, ensurePortFree, hashFile, installBackend, loadInstallation, parseRelease, platformAsset, recoverOrphanInstallation } from "../backendSetup";
 import { downloadRelease } from "../modelDownload";
 import * as downloads from "../modelDownload";
 
@@ -251,10 +251,12 @@ test("resume verifies installation confinement, executable/config hashes and mis
     sha256: digest
   }));
   const receipt = {
-    directory, runtimeIdentity, executable, config, model: false, tag: "v2.4.0-alpha", port: 28092,
+    directory, repositoryId, runtimeIdentity, executable, config, model: false, tag: "v2.4.0-alpha", port: 28092,
     executableSha256: await hashFile(executable, signal), configSha256: await hashFile(config, signal),
     asset: "backend.zip", source: "https://github.com/makr-code/ThemisDB/releases/download/v2.4.0-alpha/backend.zip",
-    sha256: digest
+    sha256: digest, packageName: "backend.zip",
+    packageSource: "https://github.com/makr-code/ThemisDB/releases/download/v2.4.0-alpha/backend.zip",
+    packageSha256: digest
   };
   await fs.writeFile(join(directory, "receipt.json"), JSON.stringify(receipt));
   assert.deepEqual(await loadInstallation(root, directory, signal), {
@@ -262,6 +264,20 @@ test("resume verifies installation confinement, executable/config hashes and mis
     executableSha256: receipt.executableSha256, configSha256: receipt.configSha256,
     packageName: receipt.asset, packageSource: receipt.source, packageSha256: receipt.sha256
   });
+  assert.deepEqual(await recoverOrphanInstallation(root, repositoryId, {
+    release: receipt.tag,
+    packageName: receipt.packageName,
+    packageSource: receipt.packageSource,
+    packageSha256: receipt.packageSha256,
+    port: receipt.port
+  }, signal), await loadInstallation(root, directory, signal));
+  await assert.rejects(recoverOrphanInstallation(root, repositoryId, {
+    release: "v9.9.9",
+    packageName: receipt.packageName,
+    packageSource: receipt.packageSource,
+    packageSha256: receipt.packageSha256,
+    port: receipt.port
+  }, signal), /recovery refused.*does not match.*not changed/i);
   await fs.appendFile(config, " ");
   await assert.rejects(loadInstallation(root, directory, signal), /changed/);
   await fs.writeFile(config, JSON.stringify(backendConfig(directory, 28092, false)));

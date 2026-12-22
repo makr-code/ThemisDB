@@ -403,6 +403,8 @@ readiness diagnostics, retry, rollback, backup/restore and uninstall.
   may perform its own external I/O; no OS-level egress isolation is claimed.
 - **Stop Backend Started by This Window** signals only that window's owned
   child process, never an existing listener or a process recovered by PID.
+  Process cleanup atomically clears only the exact extension owner and child
+  PID; an owner acquired by another window after the stop is left unchanged.
   Normal deactivation sends a stop signal; host crashes or forced termination
   may leave a process behind. There is no system service or auto-start task.
   **Start the last setup installation** explicitly rechecks the executable,
@@ -411,8 +413,13 @@ readiness diagnostics, retry, rollback, backup/restore and uninstall.
 - Cancel/failure before installation completes removes only the newly
   allocated attempt directory; cleanup failures are surfaced. After a
   completed installation, files/data remain on start failure or cancellation.
-  A host crash can leave an unfinished directory; it is not automatically
-  treated as an installed backend or removed on the next launch.
+  If the host crashes after the canonical receipt is complete but before its
+  runtime identity reaches the registry, a later setup revalidates that exact
+  repository/release/package, executable, config and optional model, then
+  publishes the installation identity without downloading or replacing files.
+  Incomplete or mismatched contexts are refused explicitly and never adopted
+  or deleted. Unfinished directories are not otherwise treated as installed
+  backends or removed on the next launch.
   To remove them, stop the owned backend, review the exact output path and
   delete only that specific instance directory manually. No uninstall action
   silently deletes user data. The installer does not manage Docker or Ollama.
