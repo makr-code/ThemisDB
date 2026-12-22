@@ -174,6 +174,22 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("**/package-lock.json", triggers["pull_request"]["paths"])
         self.assertIn("schedule", triggers)
 
+    def test_dast_security_tooling_is_immutable(self) -> None:
+        workflow_text = (
+            WORKFLOWS / "security-dast-zap.yml"
+        ).read_text(encoding="utf-8")
+        for action in ("action-api-scan", "action-full-scan"):
+            match = re.search(
+                rf"zaproxy/{action}@([0-9a-f]{{40}})",
+                workflow_text,
+            )
+            self.assertIsNotNone(match)
+        self.assertIn(
+            "ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c",
+            workflow_text,
+        )
+        self.assertNotIn("ghcr.io/zaproxy/zaproxy:stable", workflow_text)
+
     def test_ctest_evidence_monitor_fails_closed_for_missing_or_expired_artifacts(self) -> None:
         workflow = load_workflow("maintenance-ctest-evidence-monitor.yml")
         triggers = workflow.get(True, workflow.get("on", {}))
