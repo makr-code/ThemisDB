@@ -292,7 +292,7 @@ jobs:
               gh issue view "$ISSUE_NUMBER" \
                 --repo "$GITHUB_REPOSITORY" \
                 --json title,body,url \
-                --jq "\"Complete source audit issue: \\(.title)\\n\\nSource issue: \\(.url)\\n\\n\\(.body)\\n\\nKeep the pull request as a Draft until the required checks pass. Preserve the repository PR template and compact Copilot Task Summary contract.\\n\\nFixes #$ISSUE_NUMBER\"" |
+                --jq "\"Complete source audit issue: \\(.title)\\n\\nAUTONOMOUS DECISION POLICY: Choose the smallest repository-consistent best-practice solution without asking for approval on ordinary technical decisions. Pause only for unavailable external authorization, hardware, credentials, or contradictory repository requirements. Document the selected approach and rationale.\\n\\nSource issue: \\(.url)\\n\\n\\(.body)\\n\\nKeep the pull request as a Draft until the required checks pass. Preserve the repository PR template and compact Copilot Task Summary contract.\\n\\nFixes #$ISSUE_NUMBER\"" |
               gh agent-task create \
                 -F - \
                 --repo "$GITHUB_REPOSITORY" \

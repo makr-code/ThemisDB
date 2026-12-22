@@ -240,6 +240,11 @@ The dispatch prompt places an exact mandatory PR-body template before the issue
 content and requires the agent to record the five task-summary fields and exact
 validation outcomes before completion. The queue still verifies that text; it
 does not fabricate a completion contract for the agent.
+For Copilot-ready issues, the same prompt grants explicit decision authority:
+the agent selects the smallest repository-consistent best-practice approach
+without requesting approval for ordinary technical choices. Human input is
+reserved for genuinely external authorization, hardware, credential, or
+contradictory-requirement blockers.
 This is separate from issue creation: `DEVELOPER_DIARY_ISSUE_SYNC_ENABLED`
 controls source backlog issue writes, while the Copilot queue variable controls
 assignment and PR readiness.
