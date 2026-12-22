@@ -120,6 +120,29 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         self.assertEqual(result["action"], "waiting_for_copilot_pr")
         self.assertEqual(result["issue"], 1)
 
+    def test_multiple_waiting_issues_keep_single_active_slot(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        with (
+            patch.object(
+                queue,
+                "_list_queue",
+                return_value=[active, *[issue(number) for number in range(2, 8)]],
+            ),
+            patch.object(queue, "_linked_pull_requests", return_value=[]),
+            patch.object(queue, "_api") as api,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "waiting_for_copilot_pr")
+        self.assertEqual(result["issue"], 1)
+        api.assert_not_called()
+
     def test_draft_pr_is_not_ready_while_required_check_is_pending(self):
         active = issue(
             1,
