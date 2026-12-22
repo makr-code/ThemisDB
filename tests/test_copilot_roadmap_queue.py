@@ -47,8 +47,22 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.root = Path(self.temp_dir.name)
+        self.comment_contract_patcher = patch.object(
+            queue,
+            "_copilot_comment_contract",
+            return_value=None,
+        )
+        self.comment_contract_patcher.start()
+        self.pull_comments_patcher = patch.object(
+            queue,
+            "_pull_request_comments",
+            return_value=[],
+        )
+        self.pull_comments_patcher.start()
 
     def tearDown(self):
+        self.pull_comments_patcher.stop()
+        self.comment_contract_patcher.stop()
         self.temp_dir.cleanup()
 
     def test_dispatches_oldest_candidate_only(self):
@@ -125,6 +139,72 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
             run.call_args.kwargs["stdin"].index("AUTONOMOUS DECISION POLICY"),
             run.call_args.kwargs["stdin"].index("Complete Roadmap issue"),
         )
+        self.assertIn("DERIVED WORK ORDER", run.call_args.kwargs["stdin"])
+        self.assertIn("Execution order:", run.call_args.kwargs["stdin"])
+        self.assertIn("Inspect the existing PR and branch first", run.call_args.kwargs["stdin"])
+
+    def test_work_order_extracts_issue_acceptance_and_validation(self):
+        queued = issue(
+            7,
+            body="""\
+Developer diary source key: diary:test
+- Objective: verify retry exhaustion
+- Scope: tests/acceleration/regression.cpp
+
+## Validation
+- Run the smallest focused build and test target.
+- Record exact build/test commands and results.
+
+## Acceptance criteria
+- [ ] Resolve: verify retry exhaustion
+""",
+        )
+
+        work_order = queue._work_order(queued)
+
+        self.assertIn("Objective: verify retry exhaustion", work_order)
+        self.assertIn("Scope: tests/acceleration/regression.cpp", work_order)
+        self.assertIn("1. verify retry exhaustion", work_order)
+        self.assertIn("Run the smallest focused build and test target.", work_order)
+
+    def test_copilot_comment_with_inline_summary_is_recoverable(self):
+        body = (
+            "**Objective:** verify retry outcomes. "
+            "**Scope:** one test file. "
+            "**Acceptance:** test added. "
+            "**Validation:** 7/7 passed. "
+            "**Risks:** none."
+        )
+
+        summary = queue._summary_from_text(body)
+
+        self.assertIsNotNone(summary)
+        self.assertIn("- Objective: verify retry outcomes.", summary)
+        self.assertIn("- Validation: 7/7 passed.", summary)
+        self.assertIn("- Risks: none.", summary)
+
+    def test_only_canonical_copilot_comments_supply_contract(self):
+        self.comment_contract_patcher.stop()
+        summary = (
+            "## Copilot Task Summary\n\n"
+            "- Objective: done\n"
+            "- Scope: one file\n"
+            "- Acceptance: complete\n"
+            "- Validation: passed\n"
+            "- Risks: none"
+        )
+        comments = [
+            {"user": {"login": "copilot-contributor"}, "body": summary},
+        ]
+        with patch.object(queue, "_pull_request_comments", return_value=comments):
+            self.assertIsNone(queue._copilot_comment_contract(self.root, "owner/repo", 9))
+
+        comments[0]["user"]["login"] = "copilot-swe-agent"
+        with patch.object(queue, "_pull_request_comments", return_value=comments):
+            self.assertEqual(
+                queue._copilot_comment_contract(self.root, "owner/repo", 9),
+                summary,
+            )
 
     def test_failed_task_creation_does_not_mark_issue_delegated(self):
         queued = issue(7)
@@ -392,7 +472,7 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         self.assertEqual(result["reason"], "required_checks_not_reported")
         run.assert_not_called()
 
-    def test_pr_without_compact_task_packet_waits_for_agent_update(self):
+    def test_pr_without_compact_task_packet_requests_explicit_work_order(self):
         active = issue(
             1,
             labels=[
@@ -414,9 +494,115 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         ):
             result = queue.process_queue(self.root, "owner/repo")
 
-        self.assertEqual(result["action"], "waiting_for_pr_contract")
+        self.assertEqual(result["action"], "would_request_pr_work_order")
         self.assertIn(queue.PR_CONTRACT_HEADING, result["missing"])
         checks.assert_not_called()
+
+    def test_existing_work_order_marker_prevents_repeated_requests(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        pull = {
+            "number": 9,
+            "state": "open",
+            "draft": True,
+            "body": "## Pull Request\n\nFixes #1",
+            "head": {"sha": "abc123"},
+            "mergeable_state": "clean",
+        }
+        marker = (
+            "<!-- copilot-roadmap-work-order:"
+            "1:abc123 -->"
+        )
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(
+                queue,
+                "_pull_request_comments",
+                return_value=[{"body": marker}],
+            ),
+            patch.object(queue, "_api") as api,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "waiting_for_pr_contract")
+        api.assert_not_called()
+
+    def test_missing_pr_contract_posts_one_explicit_work_order(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        pull = {
+            "number": 9,
+            "state": "open",
+            "draft": True,
+            "body": "## Pull Request\n\nFixes #1",
+            "head": {"sha": "abc123"},
+            "mergeable_state": "clean",
+        }
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(queue, "_api") as api,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "requested_pr_work_order")
+        api.assert_called_once()
+        self.assertEqual(api.call_args.args[1], "owner/repo/issues/9/comments")
+        body = api.call_args.kwargs["fields"]["body"]
+        self.assertIn("@copilot Continue this existing pull request", body)
+        self.assertIn("DERIVED WORK ORDER", body)
+        self.assertIn("copilot-roadmap-work-order:1:abc123", body)
+
+    def test_pr_contract_is_materialized_from_copilot_comment(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        comment_contract = (
+            "## Copilot Task Summary\n\n"
+            "- Objective: task completed\n"
+            "- Scope: one focused file\n"
+            "- Acceptance: single checkbox resolved\n"
+            "- Validation: focused test passed\n"
+            "- Risks: none"
+        )
+        pull = {
+            "state": "open",
+            "draft": True,
+            "body": "## Pull Request\n\nFixes #1",
+            "mergeable_state": "clean",
+        }
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(queue, "_copilot_comment_contract", return_value=comment_contract),
+            patch.object(queue, "_api") as api,
+            patch.object(queue, "_checks", return_value=[]),
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "waiting_for_checks")
+        api.assert_called_once()
+        self.assertEqual(api.call_args.args[1], "owner/repo/pulls/9")
+        self.assertEqual(api.call_args.kwargs["method"], "PATCH")
+        self.assertIn(comment_contract, api.call_args.kwargs["fields"]["body"])
 
     def test_new_pr_without_checks_is_not_a_queue_error(self):
         with patch.object(queue, "_json", return_value=[]):

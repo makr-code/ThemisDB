@@ -149,6 +149,11 @@ Status: Active
   repository-consistent best practice without pausing for approval on ordinary
   technical choices; only genuinely external or contradictory blockers require
   human input.
+- Roadmap queue dispatch converts issue metadata into a deterministic `DERIVED
+  WORK ORDER` before the agent sees the raw issue body. For an existing Draft PR
+  without the summary contract, one SHA-keyed continuation comment directs the
+  agent to reuse the branch; a complete Copilot comment is materialized into the
+  PR body instead of generating another task or leaving the loop waiting.
 - Module-local documents remain authoritative. The generated files distinguish
   checkbox posture from implementation, execution, acceptance, release and
   security evidence.
