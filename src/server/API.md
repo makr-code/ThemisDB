@@ -362,6 +362,24 @@ TTL/LRU/invalidation, or gateway-independent cross-node scaling as
 implemented. Any surviving capability claim must be re-established against
 the active `HttpServer` contract and its owning source.
 
+### Tenant quota admission
+
+For generic HTTP ingress, registered route-scope authorization completes
+before rate-limit or tenant quota state is touched. When authentication is
+enabled, the quota tenant comes from the verified `AuthResult` returned by the
+same route authorization decision. `X-Tenant-ID` is only an optional exact
+consistency assertion: malformed, empty, duplicate, or foreign values are
+denied and never select a tenant. A headerless request may use the tenant bound
+to the verified principal.
+
+An invalid/expired identity or route-scope denial therefore takes precedence
+over 429 rate limiting and 503 tenant connection/query quota responses. Tenant
+request, connection, and query admission is skipped for those denials.
+Authentication-disabled operation is an explicit trusted-mode exception:
+loopback/development construction that allows unauthenticated requests retains
+the existing tenant header/domain/path/default routing for quotas. This is not
+a fallback for authenticated ingress.
+
 ### HTTP request-body buffering and size checks
 
 The HTTP/1 Beast session reads into a complete `request<string_body>` before
@@ -1481,7 +1499,7 @@ acceptance.
   tenant/collection-scoped manager or establish a collection authorization
   boundary; a route-level scope check alone does not provide tenant isolation.
 - `POST /api/v1/tensor/index/add` and `POST /api/v1/tensor/index/search` operate on indexes declared under `tensor_index.indexes` at server startup. Both require `collection`, `field` and a `vector` of exactly the configured dimension with finite float32 values; add also requires an int64 `id`, while search accepts `top_k` from 1 to 1000 (default 10). The tenant is taken from the authenticated identity, or from the server's configured `entity_tenant_id` when the identity has no tenant; caller-supplied `tenant_id` is rejected. Authenticated non-admin requests require `data:write`/`data:read` plus an explicit collection policy for `data.write`/`data.read`. Add returns 201 on success and 409 when the index rejects an insertion; search returns `{results:[{id,distance,tt_norm}],count}`. Invalid input returns 400, tenant mismatch or missing tenant scope returns 403, an undeclared scope returns 404, and an unattached manager returns 503. Index mutations remain in memory until the host's clean-shutdown `flushAll()` writes the route-specific snapshot; this is not per-write or power-loss durability.
-- `POST /search/fulltext` applies the same server-configured `request_timeout_ms` (live value; `0` disables the timeout) as a cooperative deadline beginning at handler dispatch. The request context reaches BM25 prefix scans and candidate/ranking loops; an observed stop returns HTTP 504 with no partial results. A valid search with no matching tokens/results remains HTTP 200 with `count: 0`; a missing full-text index remains HTTP 400 and is not reported as an empty result. Synchronous RocksDB reads and sorting are checkpoint-only. The session peer-disconnect probe reaches these poll sites; an observed disconnect suppresses response writing.
+- `POST /search/fulltext` applies the same server-configured `request_timeout_ms` (live value; `0` disables the timeout) as a cooperative deadline beginning at handler dispatch. Before checking index metadata or scanning postings, the content handler requires either explicit trusted single-tenant mode with authentication disabled, or a provider-verified `data:read` principal whose nonempty tenant exactly matches the configured database tenant plus an exact `PolicyEngine` allow for action `read` and resource `collection:<table>`. Missing auth is HTTP 401; missing/invalid scope, tenant mismatch, missing policy provider, and collection denial are fail-closed non-success outcomes. Request headers and JSON cannot select or replace the verified tenant, and admin has no implicit collection bypass. The request context reaches BM25 prefix scans and candidate/ranking loops; an observed stop returns HTTP 504 with no partial results. A valid search with no matching tokens/results remains HTTP 200 with `count: 0`; a missing full-text index remains HTTP 400 and is not reported as an empty result. The response still contains matching primary keys and scores only. Synchronous RocksDB reads and sorting are checkpoint-only. The session peer-disconnect probe reaches these poll sites; an observed disconnect suppresses response writing.
 - `POST /search/fusion` applies the live server-configured `request_timeout_ms` (`0` means unbounded) to its text and vector stages and the fusion/materialization loops. BM25 and request-aware KNN stop outcomes become HTTP 504 with no partial fusion response; valid no-match input remains HTTP 200 with `count: 0`. Synchronous RocksDB reads, ANN calls, and sorting are checkpoint-only. The session peer-disconnect probe is observed only at cooperative poll sites; an observed disconnect suppresses response writing.
 - `POST /search/hybrid` applies the live server-configured `request_timeout_ms` (`0` means unbounded) to base vector retrieval, graph expansion, result filtering, and response construction. An observed deadline/cancellation returns HTTP 504 without partial results; a valid no-match result remains HTTP 200 with `count: 0`. The legacy `ContentManager` behavior also maps an unavailable/uninitialized vector index, a missing text processor, or a base KNN status error to an empty result (HTTP 200); this degraded fallback is not evidence of a successful indexed search. The built-in `TextProcessor` fallback polls during tokenization/embedding; injected callbacks, vector ANN calls, graph neighbor/Dijkstra reads, whitelist scans, and sorting are checkpoint-only. The session peer-disconnect probe is observed at cooperative poll sites, and the response write is suppressed after disconnect.
 - `POST /query` is a structured collection query with required string `table`.
@@ -1747,6 +1765,28 @@ The server roadmap tracks the required transport contract and real-RocksDB
 parity evidence. Until that work is complete, do not treat successful
 create/list/drop responses from different transports as equivalent lifecycle
 state.
+
+### JSON RPC collection metadata authorization
+
+The `get_collection_metadata` dispatch path retains the `rpc:read` route gate
+and additionally resolves the exact `collection` before creating a storage
+iterator. It requires an enabled `AuthMiddleware`, one bearer credential, a
+verified identity with a nonempty tenant, a configured tenant policy provider,
+and an exact `PolicyEngine` tenant/collection `read` grant. An optional request
+`tenant_id` must equal the provider-verified configured database tenant;
+caller-supplied identity is never substituted for the credential tenant.
+Wildcard or broad administrator metadata grants do not satisfy this decision.
+
+Absent or disabled authentication, an unavailable tenant policy provider, and
+an unavailable collection metadata provider are reported as
+`SERVICE_UNAVAILABLE`. Missing or invalid credentials are
+`AUTHENTICATION_FAILED`; missing `rpc:read`, verified-tenant mismatch, and a
+missing exact collection grant are `AUTHORIZATION_FAILED`. Missing or invalid
+collection input remains `INVALID_PARAMETERS`. Every denial/unavailability
+branch occurs before the collection document and index-metadata scans.
+
+This contract describes `ThemisRPCService::dispatch`; no production JSON RPC
+listener binding is established by the service source or direct tests.
 
 ## Auth-disabled startup and query authorization
 

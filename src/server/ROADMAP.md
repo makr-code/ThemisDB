@@ -251,9 +251,17 @@ and [server API contract](API.md).
   `AuthMiddleware` decision and be consumed directly by QueryEngine, index
   APIs and RLS without re-authentication or caller-supplied identity.
   `POST /search/fulltext` is statically scoped to `data:read`; its handler
-  currently accepts a caller-selected table and column and invokes the global
-  secondary index without a verified resource/tenant context. Authorize the
-  resolved collection before any posting or entity read.
+  now validates the selected table and requires a provider-verified
+  `data:read` principal, the configured sole tenant and an exact
+  `PolicyEngine` `collection:<table>`/`read` grant before index metadata,
+  posting scans or entity access. Authentication-disabled operation requires
+  explicit trusted single-tenant mode; missing context/provider and tenant or
+  collection mismatches fail closed with no index/storage access and no
+  caller-selected identity fallback. Direct and real-HTTP focused coverage is
+  registered for allowed and denied tenants, missing auth/provider, exact
+  policy denial, disabled-auth policy and returned keys. Keep the broader
+  immutable shared request-context propagation and host wiring in progress;
+  this handler-local slice does not complete the other listed transports.
   `IndexCreatePost` is statically scoped to `index:write`, but the body selects
   the target table and `IndexApiHandler` receives no verified resource/tenant
   context. Authorize that table before any build scan or metadata/data write;
@@ -300,17 +308,19 @@ and [server API contract](API.md).
   boundaries. Coordinate lower-level semantics with
   [timeseries](../timeseries/ROADMAP.md).
 
-- [ ] **P0: Move tenant quota admission behind verified principal resolution**
-  (Target: v2.5.0). The HTTP gateway may acquire a tenant connection/query
-  quota before bearer/auth policy has resolved the caller. A forged or denied
-  `X-Tenant-ID` can therefore consume another tenant's quota or receive a
-  quota/admission response before 401/403 identity mapping.
-  Acceptance: missing, malformed and foreign tenant headers, invalid/expired
-  tokens and exhausted/available tenant quotas are permuted through real
-  ingress. No denied request increments connection/query counters or creates
-  a retained tenant/session entry; denied identity and quota outcomes are
-  stable and observable. Coordinate the implementation with
-  [SEC-13](#in-progress) and add a 2xx/4xx/503 response matrix.
+- [x] **P0: Move tenant quota admission behind verified principal resolution**
+  (Target: v2.5.0 — completed 2026-12-22). Generic HTTP ingress now completes
+  registered route-scope authorization before rate-limit and tenant admission.
+  Authenticated quota selection uses only the identity returned by that
+  decision; `X-Tenant-ID` is an exact optional assertion rather than a tenant
+  selector. Malformed or foreign values fail closed. Explicit trusted
+  authentication-disabled mode preserves the former header/domain/path/default
+  tenant routing. Real route-ingress coverage exercises headerless, malformed,
+  foreign and unbound tenant cases, invalid/expired credentials, 2xx/429/503
+  admission outcomes, and connection/query exhaustion without denied
+  principal requests retaining rate-limit or tenant counters. See the
+  `test_route_authorization_ingress_server_FocusedTests` target and
+  [API contract](API.md#tenant-quota-admission).
 
 - [~] **SVR-PG-01: Complete the PostgreSQL wire path from listener to storage**
   (Target: v2.5.0). On 2026-12-19, `main_server.cpp` gained a
@@ -909,15 +919,18 @@ and storage closes exactly once.
   with a configured KDC; scope checks do not establish tenant isolation.
 - [ ] **P0: Bind RPC metadata reads to resource authorization**
   (Target: v2.5.0). `ThemisRPCService::dispatch` applies `rpc:read` to
-  `get_collection_metadata` when authentication is configured and enabled;
-  its helper permits requests when middleware is absent or disabled. The
-  handler scans the requested collection without an observed metadata-provider
-  or tenant/collection permission check. Establish actual host wiring and a
-  trusted resource decision before publication, and define explicit behavior
-  for absent/disabled auth without broadening access. Exercise real configured
-  RPC ingress with missing, invalid, scoped, revoked and cross-tenant
-  credentials, denied collections and unavailable dependencies. Direct
-  handler calls and source presence do not prove a live RPC endpoint.
+  `get_collection_metadata` and the metadata authorization path now requires
+  enabled authentication, a verified bearer principal and tenant, a configured
+  tenant policy provider and an exact tenant/collection `read` grant before
+  storage iteration. Absent or disabled authentication and unavailable policy
+  or data providers return typed unavailable outcomes; missing/invalid
+  credentials, scope denial, tenant mismatch and missing exact grants are
+  distinct authentication/authorization failures. Keep the implementation and
+  focused source tests fail-closed. Remaining work is actual production host
+  wiring and configured-ingress coverage for missing, invalid, scoped, revoked
+  and cross-tenant credentials, denied collections and unavailable
+  dependencies. Direct dispatch tests and source presence do not prove a live
+  RPC endpoint.
 - [ ] **P0: Close CDC WebSocket authorization and rejection gaps**
   (Target: v2.5.0). Dedicated `/v2/changes` and `/v2/cdc/stream` upgrades
   validate `cdc:subscribe` after the outer registered policy checks only
