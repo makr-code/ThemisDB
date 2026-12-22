@@ -168,6 +168,38 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         self.assertEqual(result["action"], "waiting_for_checks")
         run.assert_not_called()
 
+    def test_fresh_draft_pr_waits_until_required_checks_exist(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        pull = {"state": "open", "draft": True, "mergeable_state": "clean"}
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(queue, "_checks", return_value=[]),
+            patch.object(queue, "_run") as run,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "waiting_for_checks")
+        self.assertEqual(result["reason"], "required_checks_not_reported")
+        run.assert_not_called()
+
+    def test_new_pr_without_required_checks_is_not_a_queue_error(self):
+        with patch.object(
+            queue,
+            "_json",
+            side_effect=RuntimeError(
+                "gh pr checks failed: no required checks reported on the branch"
+            ),
+        ):
+            self.assertEqual(queue._checks(self.root, "owner/repo", 9), [])
+
     def test_draft_pr_with_passing_required_checks_becomes_ready(self):
         active = issue(
             1,

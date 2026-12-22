@@ -162,21 +162,26 @@ def _pull_request(repo_root: Path, repo: str, number: int) -> dict[str, Any]:
 
 
 def _checks(repo_root: Path, repo: str, number: int) -> list[dict[str, Any]]:
-    checks = _json(
-        repo_root,
-        [
-            "pr",
-            "checks",
-            str(number),
-            "--repo",
-            repo,
-            "--required",
-            "--json",
-            "bucket,name,state,workflow",
-        ],
-    )
-    if not isinstance(checks, list) or not checks:
-        raise RuntimeError(f"pull request #{number} has no required checks; refusing to mark it ready")
+    try:
+        checks = _json(
+            repo_root,
+            [
+                "pr",
+                "checks",
+                str(number),
+                "--repo",
+                repo,
+                "--required",
+                "--json",
+                "bucket,name,state,workflow",
+            ],
+        )
+    except RuntimeError as exc:
+        if "no required checks reported" in str(exc).casefold():
+            return []
+        raise
+    if not isinstance(checks, list):
+        raise RuntimeError(f"pull request #{number} returned invalid required-check data")
     return checks
 
 
@@ -288,6 +293,13 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
         }
 
     checks = _checks(repo_root, repo, number)
+    if not checks:
+        return {
+            "action": "waiting_for_checks",
+            "issue": issue["number"],
+            "pull_request": number,
+            "reason": "required_checks_not_reported",
+        }
     blocking = [
         check.get("name")
         for check in checks
