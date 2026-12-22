@@ -192,6 +192,37 @@ Developer diary source key: diary:test
         self.assertIn("- Validation: 7/7 passed.", summary)
         self.assertIn("- Risks: none.", summary)
 
+    def test_copilot_comment_with_phase_headings_is_recoverable(self):
+        body = """\
+## Research
+- inspected implementation and tests
+
+## Plan
+Reuse the existing dispatcher.
+
+## TODO
+- [x] add focused cases
+- [x] record evidence
+
+## Execution
+- completed the focused tests
+
+## Copilot Task Summary
+- **Objective:** verify retry outcomes.
+- **Scope:** one test file.
+- **Acceptance:** complete.
+- **Validation:** 7/7 passed.
+- **Risks:** none.
+"""
+
+        summary = queue._summary_from_text(body)
+
+        self.assertIsNotNone(summary)
+        self.assertIn("- Research:", summary)
+        self.assertIn("- Plan: Reuse the existing dispatcher.", summary)
+        self.assertIn("- TODOs:", summary)
+        self.assertIn("- Execution:", summary)
+
     def test_only_canonical_copilot_comments_supply_contract(self):
         self.comment_contract_patcher.stop()
         summary = (
@@ -602,7 +633,12 @@ Developer diary source key: diary:test
         pull = {
             "state": "open",
             "draft": True,
-            "body": "## Pull Request\n\nFixes #1",
+            "body": (
+                "## Pull Request\n\nFixes #1\n\n"
+                "## Copilot Task Summary\n\n"
+                "- Objective: stale partial summary\n"
+                "- Scope: stale scope"
+            ),
             "mergeable_state": "clean",
         }
         with (
@@ -620,6 +656,16 @@ Developer diary source key: diary:test
         self.assertEqual(api.call_args.args[1], "owner/repo/pulls/9")
         self.assertEqual(api.call_args.kwargs["method"], "PATCH")
         self.assertIn(comment_contract, api.call_args.kwargs["fields"]["body"])
+        self.assertEqual(
+            api.call_args.kwargs["fields"]["body"].count(
+                queue.PR_CONTRACT_HEADING
+            ),
+            1,
+        )
+        self.assertNotIn(
+            "stale partial summary",
+            api.call_args.kwargs["fields"]["body"],
+        )
 
     def test_new_pr_without_checks_is_not_a_queue_error(self):
         with patch.object(queue, "_json", return_value=[]):
