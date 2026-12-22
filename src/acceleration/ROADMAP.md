@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-29"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-22"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -36,7 +36,8 @@ The kernel fallback dispatcher retries only device-loss, timeout, and synchroniz
 - [ ] v2.5.0: publish a capability/operation support matrix tied to build flags, source registrations, and tests; report unsupported or unknown capability states explicitly (Target: v2.5.0).
 - [ ] v2.5.0: record deterministic normal, invalid, no-accelerator, unhealthy-snapshot, and fallback test results; include the test command, build profile, and artifact (Target: v2.5.0).
 - [ ] v2.5.0: establish per-profile dispatch p95/p99 and CPU-fallback p95/p99 from production-path benchmarks; record workload, build flags, CPU/GPU, driver/runtime, warmups, repetitions, correctness parity, and raw output. Do not promote candidate values in `PERFORMANCE_BASELINES.md` until a reviewed run manifest exists; `benchmarks/baselines/acceleration/baseline.json` is representative sample data only (Target: v2.5.0).
-- [ ] v2.5.0: verify retry exhaustion, permanent-error fallback, invalid retry settings, and fallback result correctness with production dispatcher tests; include final status and retry counts in evidence (Target: v2.5.0).
+- [x] v2.5.0: verify retry exhaustion, permanent-error fallback, invalid retry settings, and fallback result correctness with production dispatcher tests; include final status and retry counts in evidence (Target: v2.5.0).
+  - Evidence: `tests/acceleration/test_acceleration_regression.cpp`, `DispatcherRuntimeFallback.*` — 7/7 passed on Ubuntu 24.04/GCC 13.3 Debug. Compile: `ninja -C /tmp/themis-9302-diagnostic cmake/tests/acceleration/CMakeFiles/module_acceleration_test_acceleration_regression_autofocused.dir/test_acceleration_regression.cpp.o`; run: `LD_LIBRARY_PATH=/tmp/themis-9302-diagnostic/lib:$LD_LIBRARY_PATH /tmp/test_acceleration_regression_focused --gtest_filter='DispatcherRuntimeFallback.*' --gtest_output=xml:/tmp/themis-9302-dispatcher-results.xml`. Transient exhaustion: final status 0, 3 primary attempts/2 retries, CPU L2 results [0, 2]; permanent error: final status 0, 1 attempt/0 retries; nine invalid policies: status 401, 0 attempts/0 retries; fallback failure after exhaustion: status 202, 3 attempts/2 retries; absent fallback: status 305, 3 attempts/2 retries. The production `themis_base`-linked XML artifact recorded all properties.
 - [ ] v3.0.0: add bounded multi-device queue/backpressure and partial-device failure tests, plus named-topology soak and p95/p99 evidence; document unsupported recovery/health-eviction behavior (Target: v3.0.0).
 - [ ] v3.0.0: define support tiers and release thresholds only from repeatable, versioned artifacts; retain failed/skipped benchmark cases and explicit owner disposition (Target: v3.0.0).
 - [x] Non-vector AI requests no longer report an identity copy as successful

@@ -500,6 +500,7 @@ TEST(DispatcherRuntimeFallback, Geo_CPUFallback_Haversine_ParisToLondon) {
 namespace {
 
 std::atomic<int> primary_dispatch_calls{0};
+std::atomic<int> fallback_dispatch_calls{0};
 
 int alwaysTransientL2(const float*, const float*, float*, int, int, int, void*) {
     ++primary_dispatch_calls;
@@ -514,6 +515,11 @@ int alwaysSuccessfulL2(const float*, const float*, float*, int, int, int, void*)
 int alwaysPermanentFailureL2(const float*, const float*, float*, int, int, int, void*) {
     ++primary_dispatch_calls;
     return static_cast<int>(AccelerationErrorCode::InvalidInputShape);
+}
+
+int failingFallbackL2(const float*, const float*, float*, int, int, int, void*) {
+    ++fallback_dispatch_calls;
+    return static_cast<int>(AccelerationErrorCode::OutOfHostMemory);
 }
 
 } // namespace
@@ -536,6 +542,9 @@ TEST(DispatcherRuntimeFallback, TransientFailuresAreBoundedBeforeCpuFallback) {
     primary_dispatch_calls = 0;
 
     const int rc = dispatcher.launchL2Distance(query, vectors, distances, 1, 2, 2, nullptr);
+    RecordProperty("final_status", rc);
+    RecordProperty("primary_attempts", primary_dispatch_calls.load());
+    RecordProperty("retries", primary_dispatch_calls.load() - 1);
     EXPECT_EQ(rc, 0);
     EXPECT_EQ(primary_dispatch_calls.load(), 3);
     EXPECT_NEAR(distances[0], 0.0f, 1e-5f);
@@ -562,6 +571,9 @@ TEST(DispatcherRuntimeFallback, PermanentFailureFallsBackWithoutRetry) {
     primary_dispatch_calls = 0;
 
     const int rc = dispatcher.launchL2Distance(query, vectors, distances, 1, 2, 2, nullptr);
+    RecordProperty("final_status", rc);
+    RecordProperty("primary_attempts", primary_dispatch_calls.load());
+    RecordProperty("retries", primary_dispatch_calls.load() - 1);
     EXPECT_EQ(rc, 0);
     EXPECT_EQ(primary_dispatch_calls.load(), 1);
     EXPECT_NEAR(distances[0], 0.0f, 1e-5f);
@@ -573,20 +585,68 @@ TEST(DispatcherRuntimeFallback, PermanentFailureFallsBackWithoutRetry) {
 TEST(DispatcherRuntimeFallback, InvalidRetryPolicyFailsBeforeDispatch) {
     ANNKernelDispatch primary;
     primary.launchL2Distance = alwaysSuccessfulL2;
-    RetryPolicy policy;
-    policy.maxAttempts = 9;
-    policy.initialDelayMs = 0;
-    policy.maxDelayMs = 0;
-    ANNKernelFallbackDispatcher dispatcher(primary, ANNKernelDispatch{}, policy);
+    ANNKernelDispatch fallback;
+    fallback.launchL2Distance = failingFallbackL2;
+    const RetryPolicy policies[] = {
+        {0, 0, 0, 1.0f}, {9, 0, 0, 1.0f},
+        {1, 2, 1, 1.0f}, {1, 0, 101, 1.0f},
+        {1, 0, 0, 0.99f}, {1, 0, 0, 8.01f},
+        {1, 0, 0, std::numeric_limits<float>::infinity()},
+        {1, 0, 0, -std::numeric_limits<float>::infinity()},
+        {1, 0, 0, std::numeric_limits<float>::quiet_NaN()}
+    };
+    const float query[] = {1.0f};
+    const float vectors[] = {1.0f};
+
+    int rc = 0;
+    for (size_t i = 0; i < sizeof(policies) / sizeof(policies[0]); ++i) {
+        SCOPED_TRACE(i);
+        ANNKernelFallbackDispatcher dispatcher(primary, fallback, policies[i]);
+        float distance = -1.0f;
+        primary_dispatch_calls = 0;
+        fallback_dispatch_calls = 0;
+        rc = dispatcher.launchL2Distance(query, vectors, &distance, 1, 1, 1, nullptr);
+        EXPECT_EQ(rc, static_cast<int>(AccelerationErrorCode::InvalidConfiguration));
+        EXPECT_EQ(primary_dispatch_calls.load(), 0);
+        EXPECT_EQ(fallback_dispatch_calls.load(), 0);
+        EXPECT_FLOAT_EQ(distance, -1.0f);
+    }
+    RecordProperty("final_status", rc);
+    RecordProperty("primary_attempts", primary_dispatch_calls.load());
+    RecordProperty("retries", primary_dispatch_calls.load());
+}
+
+TEST(DispatcherRuntimeFallback, ExhaustionReturnsFallbackFailureOrLastPrimaryStatus) {
+    ANNKernelDispatch primary;
+    primary.launchL2Distance = alwaysTransientL2;
+    ANNKernelDispatch fallback;
+    fallback.launchL2Distance = failingFallbackL2;
+    const RetryPolicy policy{3, 0, 0, 1.0f};
     const float query[] = {1.0f};
     const float vectors[] = {1.0f};
     float distance = -1.0f;
-    primary_dispatch_calls = 0;
 
-    const int rc = dispatcher.launchL2Distance(query, vectors, &distance, 1, 1, 1, nullptr);
-    EXPECT_EQ(rc, static_cast<int>(AccelerationErrorCode::InvalidConfiguration));
-    EXPECT_EQ(primary_dispatch_calls.load(), 0);
+    primary_dispatch_calls = 0;
+    fallback_dispatch_calls = 0;
+    ANNKernelFallbackDispatcher withFallback(primary, fallback, policy);
+    const int fallbackStatus = withFallback.launchL2Distance(query, vectors, &distance, 1, 1, 1, nullptr);
+    EXPECT_EQ(fallbackStatus, static_cast<int>(AccelerationErrorCode::OutOfHostMemory));
+    EXPECT_EQ(primary_dispatch_calls.load(), 3);
+    EXPECT_EQ(fallback_dispatch_calls.load(), 1);
     EXPECT_FLOAT_EQ(distance, -1.0f);
+    RecordProperty("fallback_final_status", fallbackStatus);
+    RecordProperty("fallback_primary_attempts", primary_dispatch_calls.load());
+    RecordProperty("fallback_retries", primary_dispatch_calls.load() - 1);
+
+    primary_dispatch_calls = 0;
+    ANNKernelFallbackDispatcher withoutFallback(primary, ANNKernelDispatch{}, policy);
+    const int primaryStatus = withoutFallback.launchL2Distance(query, vectors, &distance, 1, 1, 1, nullptr);
+    EXPECT_EQ(primaryStatus, static_cast<int>(AccelerationErrorCode::DeviceLost));
+    EXPECT_EQ(primary_dispatch_calls.load(), 3);
+    EXPECT_FLOAT_EQ(distance, -1.0f);
+    RecordProperty("no_fallback_final_status", primaryStatus);
+    RecordProperty("no_fallback_primary_attempts", primary_dispatch_calls.load());
+    RecordProperty("no_fallback_retries", primary_dispatch_calls.load() - 1);
 }
 
 // =============================================================================
