@@ -246,10 +246,12 @@ public:
      *         An ambiguous full-header v1 tail fails closed and remains
      *         unchanged. Corruption is skipped only in SkipCorrupted mode,
      *         after the affected segment is quarantined.
-     * @note POSIX segment activation fsyncs directory metadata through the
-     *       directory ancestry and fails on sync errors. On Windows, `_commit`
-     *       flushes the file but this implementation does not claim power-loss
-     *       durability for a newly created segment's directory entry.
+     * @note Segment activation flushes directory metadata through the
+     *       directory ancestry and fails on sync errors: POSIX uses `fsync()`,
+     *       while Windows uses `FlushFileBuffers()` on directory handles.
+     *       This establishes the operating-system durability barrier but does
+     *       not claim behavior of storage hardware or controller caches beyond
+     *       that platform primitive.
      */
     static Result<std::unique_ptr<WALStorage>> open(
         const Config& config,
@@ -368,6 +370,23 @@ public:
     Result<uint64_t> appendBatch(std::vector<BatchEntry> entries);
 
     /**
+     * @brief Read a bounded, checksum-verified physical suffix.
+     * @param start_sequence First physical WAL sequence to include.
+     * @param max_records Maximum records returned; zero rejects the read.
+     * @param max_bytes Maximum serialized value bytes returned; zero rejects.
+     * @return Ordered contiguous entries, possibly truncated at the configured
+     *         record/byte bound. A missing requested sequence, corruption, I/O
+     *         failure or incomplete physical tail returns an error.
+     * @note The current open segment is read while holding the WAL mutex, so
+     *       concurrent append mutation cannot change the sampled range.
+     *       No recovery-time tail truncation is permitted by this API.
+     */
+    [[nodiscard]] Result<std::vector<Entry>> readRange(
+        uint64_t start_sequence,
+        size_t max_records,
+        size_t max_bytes);
+
+    /**
      * @brief Write a CHECKPOINT entry and optionally delete old segments.
      *
      * After a successful checkpoint the primary store is guaranteed to
@@ -475,6 +494,9 @@ private:
     bool                  append_blocked_{false}; // rollback failed after a partial write
 
     // Track segment IDs present on disk for cleanup
+    /** @brief Existing directory anchor through which first-open namespace
+     *         metadata must be flushed. */
+    std::string directory_sync_floor_;
     std::vector<uint64_t> segments_;
 
     // Held from successful directory acquisition until the storage object is

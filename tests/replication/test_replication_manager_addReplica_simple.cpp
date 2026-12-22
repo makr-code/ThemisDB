@@ -141,6 +141,23 @@ TEST_F(ReplicationManagerAddReplicaTest, MultipleReplicasCanBeAdded) {
     EXPECT_EQ(replicas_after.size(), size_before + 3);
 }
 
+TEST_F(ReplicationManagerAddReplicaTest, RejectsDuplicateIdentityAndEndpointReplacement) {
+    ReplicaInfo first;
+    first.node_id = "replica-bound";
+    first.endpoint = "host-original:5432";
+    first.role = ReplicationRole::FOLLOWER;
+    manager_->addReplica(first);
+
+    ReplicaInfo replacement = first;
+    replacement.endpoint = "host-replacement:5432";
+    manager_->addReplica(replacement);
+
+    const auto replicas = manager_->getReplicas();
+    ASSERT_EQ(replicas.size(), 1u);
+    EXPECT_EQ(replicas.front().node_id, "replica-bound");
+    EXPECT_EQ(replicas.front().endpoint, "host-original:5432");
+}
+
 /**
  * Test 5: Guard is independent across multiple calls
  */
@@ -174,6 +191,45 @@ TEST_F(ReplicationManagerAddReplicaTest, FailClosedGuardsAreIndependent) {
     EXPECT_EQ(replicas.size(), 1);
     EXPECT_EQ(replicas[0].node_id, "replica-valid");
     EXPECT_EQ(replicas[0].endpoint, "host-valid:5432");
+}
+
+TEST_F(ReplicationManagerAddReplicaTest,
+       RegisteredReplicaCannotTurnLocalAppendIntoReplicationSuccess) {
+    ASSERT_TRUE(manager_->promoteToLeader());
+
+    ReplicaInfo replica;
+    replica.node_id = "replica-transportless";
+    replica.endpoint = "localhost:18766";
+    replica.role = ReplicationRole::FOLLOWER;
+    manager_->addReplica(replica);
+
+    WALEntry entry;
+    entry.operation = "INSERT";
+    entry.collection = "items";
+    entry.document_id = "must-not-claim-remote-success";
+    entry.data = R"({"value":1})";
+
+    EXPECT_FALSE(manager_->replicate(entry));
+    EXPECT_EQ(manager_->getStats().entries_replicated.load(), 0u);
+}
+
+TEST_F(ReplicationManagerAddReplicaTest,
+       UnsupportedSourceHandoffOperationsFailWithoutMutation) {
+    ReplicaInfo replica;
+    replica.node_id = "replica-no-handoff";
+    replica.endpoint = "localhost:18766";
+    replica.role = ReplicationRole::FOLLOWER;
+    manager_->addReplica(replica);
+
+    EXPECT_FALSE(manager_->triggerFailover("replica-no-handoff"));
+    EXPECT_FALSE(manager_->promoteReplica("replica-no-handoff"));
+    EXPECT_FALSE(manager_->demoteToFollower());
+    EXPECT_FALSE(manager_->setupCascadingReplication(
+        "replica-no-handoff", {"another-replica"}));
+
+    const auto replicas = manager_->getReplicas();
+    ASSERT_EQ(replicas.size(), 1u);
+    EXPECT_EQ(replicas.front().role, ReplicationRole::FOLLOWER);
 }
 
 TEST(ReplicationManagerRecoveryTest, InvalidWalEntryAbortsRecovery) {

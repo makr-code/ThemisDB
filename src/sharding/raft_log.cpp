@@ -14,6 +14,7 @@
 
 #include "sharding/raft_log.h"
 #include "sharding/raft_state.h"
+#include "sharding/wal_manager.h"
 #include <stdexcept>
 #include "utils/zstd_codec.h"
 #include <algorithm>
@@ -31,6 +32,7 @@
 #include <string_view>
 #include <cstdlib>
 #include <limits>
+#include <nlohmann/json.hpp>
 #include <system_error>
 #ifdef _WIN32
 #  ifndef NOMINMAX
@@ -546,20 +548,105 @@ namespace {
 RaftLog::RaftLog(const std::string& persistence_path,
                  std::optional<std::string> genesis_binding,
                  bool allow_genesis_bootstrap)
+    : RaftLog(
+          persistence_path,
+          nullptr,
+          {},
+          {},
+          std::move(genesis_binding),
+          allow_genesis_bootstrap) {}
+
+RaftLog::RaftLog(
+    std::shared_ptr<themis::sharding::WALManagerSharedOwner> shared_owner,
+    std::string stream_id,
+    std::string shard_id,
+    std::optional<std::string> genesis_binding,
+    bool allow_genesis_bootstrap)
+    : RaftLog(
+          {},
+          std::move(shared_owner),
+          std::move(stream_id),
+          std::move(shard_id),
+          std::move(genesis_binding),
+          allow_genesis_bootstrap) {}
+
+RaftLog::RaftLog(
+    std::string persistence_path,
+    std::shared_ptr<themis::sharding::WALManagerSharedOwner> shared_owner,
+    std::string stream_id,
+    std::string shard_id,
+    std::optional<std::string> genesis_binding,
+    bool allow_genesis_bootstrap)
     : commit_index_(0),
-      persistence_path_(persistence_path),
+      persistence_path_(std::move(persistence_path)),
       genesis_binding_(std::move(genesis_binding)) {
+    if (!shared_owner &&
+        (!stream_id.empty() || !shard_id.empty())) {
+        throw std::invalid_argument(
+            "Raft shared WAL stream and shard identities require a shared owner");
+    }
+    if (shared_owner && !persistence_path_.empty()) {
+        throw std::invalid_argument(
+            "Raft journal cannot configure both a dedicated file and a shared WAL owner");
+    }
+    if (shared_owner && (stream_id.empty() || shard_id.empty())) {
+        throw std::invalid_argument(
+            "shared Raft journal requires explicit stream and shard identities");
+    }
     if (genesis_binding_ && !validGenesisBinding(*genesis_binding_)) {
         throw std::invalid_argument(
             "Raft genesis binding must be a 64-character lowercase SHA-256 digest");
     }
-    if (genesis_binding_ && persistence_path_.empty()) {
+    if (genesis_binding_ &&
+        persistence_path_.empty() &&
+        !shared_owner) {
         throw std::invalid_argument(
-            "Raft genesis binding requires a durable journal path");
+            "Raft genesis binding requires durable journal storage");
     }
     if (allow_genesis_bootstrap && !genesis_binding_) {
         throw std::invalid_argument(
             "Raft genesis bootstrap requires a configured genesis binding");
+    }
+    if (shared_owner) {
+        bool first_record = true;
+        bool genesis_record_seen = false;
+        themis::sharding::WALManagerConfig wal_config;
+        wal_config.shared_owner = std::move(shared_owner);
+        wal_config.shared_stream_id = std::move(stream_id);
+        wal_config.shared_codec_id =
+            std::string(themis::sharding::kRaftSharedWALCodec);
+        wal_config.shared_shard_id = std::move(shard_id);
+        wal_config.max_in_memory_entries = 0;
+        wal_config.max_in_memory_bytes = 0;
+        wal_config.sync_on_write = true;
+        wal_config.recovery_callback =
+            [this, &first_record, &genesis_record_seen](
+                const themis::sharding::WALEntry& entry) {
+                const auto record =
+                    entry.data.at("record").get<std::string>();
+                applyJournalPayload(
+                    record, first_record, genesis_record_seen);
+                return true;
+            };
+        shared_wal_ =
+            std::make_unique<themis::sharding::WALManager>(
+                wal_config, themis::sharding::WALTypeDomain::RAFT);
+
+        if (genesis_binding_ && !genesis_record_seen) {
+            if (!allow_genesis_bootstrap) {
+                throw std::runtime_error(
+                    "Raft shared stream is missing; explicit genesis bootstrap is required");
+            }
+            appendDurableRecord("G|" + *genesis_binding_);
+            first_record = false;
+            genesis_record_seen = true;
+        }
+        if (genesis_binding_ && !genesis_record_seen) {
+            throw std::runtime_error(
+                "Raft shared stream is missing its genesis binding");
+        }
+        validateRecoveredTerms();
+        return;
     }
     if (!persistence_path_.empty()) {
         try {
@@ -591,6 +678,47 @@ RaftLog::RaftLog(const std::string& persistence_path,
 
 RaftLog::~RaftLog() {
     releasePersistenceLock();
+}
+
+bool RaftLog::validateSharedJournalRecords(
+    const std::vector<std::string>& records,
+    std::string& error) {
+    error.clear();
+    try {
+        RaftLog validator;
+        bool first_record = true;
+        bool genesis_record_seen = false;
+        for (const auto& record : records) {
+            if (first_record) {
+                const auto fields = splitJournalFields(record);
+                if (fields.size() == 2 &&
+                    fields[0] == "G") {
+                    if (!validGenesisBinding(fields[1])) {
+                        error =
+                            "Raft shared journal genesis binding is invalid";
+                        return false;
+                    }
+                    validator.genesis_binding_ = fields[1];
+                }
+            }
+            validator.applyJournalPayload(
+                record, first_record, genesis_record_seen);
+        }
+        if (validator.genesis_binding_ &&
+            !genesis_record_seen) {
+            error =
+                "Raft shared journal genesis binding is missing";
+            return false;
+        }
+        validator.validateRecoveredTerms();
+        return true;
+    } catch (const std::exception& exception) {
+        error = exception.what();
+        return false;
+    } catch (...) {
+        error = "unknown Raft shared journal replay failure";
+        return false;
+    }
 }
 
 void RaftLog::acquirePersistenceLock() {
@@ -644,11 +772,26 @@ void RaftLog::releasePersistenceLock() noexcept {
 }
 
 void RaftLog::appendDurableRecord(const std::string& payload) {
-    if (persistence_path_.empty()) {
-        return;
-    }
     if (!persistence_healthy_) {
         throw std::runtime_error("Raft persistence is unhealthy");
+    }
+    if (shared_wal_) {
+        themis::sharding::WALEntry entry;
+        entry.type = themis::sharding::WALEntryType::INSERT;
+        entry.data = {
+            {"representation", "raft-journal-v1"},
+            {"record", payload}
+        };
+        try {
+            (void)shared_wal_->append(entry);
+        } catch (...) {
+            persistence_healthy_ = false;
+            throw;
+        }
+        return;
+    }
+    if (persistence_path_.empty()) {
+        return;
     }
     const std::string record = formatRaftJournalRecord(payload);
     std::string error;
@@ -656,6 +799,320 @@ void RaftLog::appendDurableRecord(const std::string& payload) {
         persistence_healthy_ = false;
         throw std::runtime_error(error);
     }
+}
+
+void RaftLog::applyJournalPayload(
+    std::string_view payload,
+    bool& first_record,
+    bool& genesis_record_seen) {
+    const auto fields = splitJournalFields(payload);
+    if (fields.empty()) {
+        persistence_healthy_ = false;
+        throw std::runtime_error("Raft journal contains an empty record");
+    }
+
+    if (first_record) {
+        if (genesis_binding_) {
+            if (fields.size() != 2 || fields[0] != "G" ||
+                fields[1] != *genesis_binding_) {
+                persistence_healthy_ = false;
+                throw std::runtime_error(
+                    "Raft journal genesis binding is missing or does not match");
+            }
+            genesis_record_seen = true;
+        } else if (fields[0] == "G") {
+            persistence_healthy_ = false;
+            throw std::runtime_error(
+                "Raft journal requires a configured genesis binding");
+        }
+        first_record = false;
+    } else if (fields[0] == "G") {
+        persistence_healthy_ = false;
+        throw std::runtime_error("Raft journal genesis record is out of order");
+    }
+
+    if (fields[0] == "G" && fields.size() == 2) {
+        return;
+    }
+    if (fields[0] == "B" && fields.size() == 3) {
+        const uint64_t index = parseJournalInteger(fields[1]);
+        const uint64_t term = parseJournalInteger(fields[2]);
+        if (!log_.empty() || snapshot_index_ != 0 || commit_index_ != 0 ||
+            persisted_hard_state_present_) {
+            persistence_healthy_ = false;
+            throw std::runtime_error("Raft journal base record is out of order");
+        }
+        snapshot_index_ = index;
+        snapshot_term_ = term;
+        commit_index_ = index;
+        return;
+    }
+    if (fields[0] == "E" && fields.size() == 5) {
+        LogEntry entry;
+        entry.term = parseJournalInteger(fields[1]);
+        entry.index = parseJournalInteger(fields[2]);
+        entry.timestamp_ns = parseJournalInteger(fields[3]);
+        entry.command = decodeJournalField(fields[4]);
+        const uint64_t last_index =
+            log_.empty() ? snapshot_index_ : log_.rbegin()->first;
+        if (entry.index != last_index + 1) {
+            persistence_healthy_ = false;
+            throw std::runtime_error(
+                "Raft journal log indexes are not contiguous");
+        }
+        log_.emplace(entry.index, std::move(entry));
+        return;
+    }
+    if (fields[0] == "T" && fields.size() == 2) {
+        const uint64_t index = parseJournalInteger(fields[1]);
+        const uint64_t last_index =
+            log_.empty() ? snapshot_index_ : log_.rbegin()->first;
+        if (index <= commit_index_ || index > last_index + 1) {
+            persistence_healthy_ = false;
+            throw std::runtime_error(
+                "Raft journal truncation boundary is invalid");
+        }
+        log_.erase(log_.lower_bound(index), log_.end());
+        return;
+    }
+    if (fields[0] == "C" && fields.size() == 2) {
+        const uint64_t index = parseJournalInteger(fields[1]);
+        const uint64_t last_index =
+            log_.empty() ? snapshot_index_ : log_.rbegin()->first;
+        if (index < commit_index_ || index > last_index) {
+            persistence_healthy_ = false;
+            throw std::runtime_error("Raft journal commit index is invalid");
+        }
+        commit_index_ = index;
+        return;
+    }
+    if ((fields[0] == "S" || fields[0] == "K") &&
+        fields.size() == 3) {
+        const uint64_t index = parseJournalInteger(fields[1]);
+        const uint64_t term = parseJournalInteger(fields[2]);
+        const auto snapshot_entry = log_.find(index);
+        const bool has_matching_entry =
+            index == snapshot_index_
+                ? term == snapshot_term_
+                : snapshot_entry != log_.end() &&
+                  snapshot_entry->second.term == term;
+        if (index < snapshot_index_ ||
+            index > commit_index_ ||
+            !has_matching_entry) {
+            persistence_healthy_ = false;
+            throw std::runtime_error(
+                "Raft journal snapshot boundary is invalid");
+        }
+        snapshot_index_ = index;
+        snapshot_term_ = term;
+        if (fields[0] == "K") {
+            log_.erase(log_.begin(), log_.upper_bound(index));
+        }
+        return;
+    }
+    if (fields[0] == "H" && fields.size() == 3) {
+        const uint64_t term = parseJournalInteger(fields[1]);
+        const std::string vote = decodeJournalField(fields[2]);
+        if (term < persisted_term_) {
+            persistence_healthy_ = false;
+            throw std::runtime_error(
+                "Raft journal hard-state term regressed");
+        }
+        if (term == persisted_term_ &&
+            !persisted_vote_.empty() &&
+            vote != persisted_vote_) {
+            persistence_healthy_ = false;
+            throw std::runtime_error(
+                "Raft journal contains conflicting votes in one term");
+        }
+        persisted_term_ = term;
+        persisted_vote_ = vote;
+        persisted_hard_state_present_ = true;
+        return;
+    }
+    if (fields[0] == "J" && fields.size() == 2) {
+        nlohmann::json checkpoint;
+        try {
+            checkpoint = nlohmann::json::parse(
+                decodeJournalField(fields[1]));
+        } catch (const std::exception&) {
+            persistence_healthy_ = false;
+            throw std::runtime_error(
+                "Raft shared journal checkpoint is malformed");
+        }
+        if (!checkpoint.is_object() ||
+            checkpoint.value("codec", std::string{}) !=
+                "themis.raft-checkpoint/v1" ||
+            !checkpoint.contains("commit_index") ||
+            !checkpoint.at("commit_index").is_number_unsigned() ||
+            !checkpoint.contains("snapshot_index") ||
+            !checkpoint.at("snapshot_index").is_number_unsigned() ||
+            !checkpoint.contains("snapshot_term") ||
+            !checkpoint.at("snapshot_term").is_number_unsigned() ||
+            !checkpoint.contains("hard_state_present") ||
+            !checkpoint.at("hard_state_present").is_boolean() ||
+            !checkpoint.contains("hard_state_term") ||
+            !checkpoint.at("hard_state_term").is_number_unsigned() ||
+            !checkpoint.contains("hard_state_vote") ||
+            !checkpoint.at("hard_state_vote").is_string() ||
+            !checkpoint.contains("authoritative_snapshot") ||
+            !checkpoint.at("authoritative_snapshot").is_boolean() ||
+            !checkpoint.contains("entries") ||
+            !checkpoint.at("entries").is_array() ||
+            checkpoint.size() != 9) {
+            persistence_healthy_ = false;
+            throw std::runtime_error(
+                "Raft shared journal checkpoint identity is invalid");
+        }
+        std::map<uint64_t, LogEntry> retained;
+        uint64_t previous_index =
+            checkpoint.at("snapshot_index").get<uint64_t>();
+        for (const auto& encoded : checkpoint.at("entries")) {
+            if (!encoded.is_object() ||
+                encoded.size() != 4 ||
+                !encoded.contains("term") ||
+                !encoded.at("term").is_number_unsigned() ||
+                !encoded.contains("index") ||
+                !encoded.at("index").is_number_unsigned() ||
+                !encoded.contains("timestamp_ns") ||
+                !encoded.at("timestamp_ns").is_number_unsigned() ||
+                !encoded.contains("command") ||
+                !encoded.at("command").is_string()) {
+                persistence_healthy_ = false;
+                throw std::runtime_error(
+                    "Raft shared journal checkpoint entry is invalid");
+            }
+            LogEntry entry;
+            entry.term = encoded.at("term").get<uint64_t>();
+            entry.index = encoded.at("index").get<uint64_t>();
+            entry.timestamp_ns =
+                encoded.at("timestamp_ns").get<uint64_t>();
+            entry.command =
+                decodeJournalField(
+                    encoded.at("command").get<std::string>());
+            if (entry.index != previous_index + 1 ||
+                entry.term == 0) {
+                persistence_healthy_ = false;
+                throw std::runtime_error(
+                    "Raft shared journal checkpoint entries are inconsistent");
+            }
+            retained.emplace(entry.index, std::move(entry));
+            previous_index = entry.index;
+        }
+        const auto commit_index =
+            checkpoint.at("commit_index").get<uint64_t>();
+        const auto snapshot_index =
+            checkpoint.at("snapshot_index").get<uint64_t>();
+        const auto snapshot_term =
+            checkpoint.at("snapshot_term").get<uint64_t>();
+        const auto hard_state_term =
+            checkpoint.at("hard_state_term").get<uint64_t>();
+        const bool hard_state_present =
+            checkpoint.at("hard_state_present").get<bool>();
+        const auto hard_state_vote =
+            checkpoint.at("hard_state_vote").get<std::string>();
+        const bool authoritative_snapshot =
+            checkpoint.at("authoritative_snapshot").get<bool>();
+        if (commit_index < snapshot_index ||
+            (commit_index > snapshot_index &&
+             (retained.rbegin() == retained.rend() ||
+              commit_index > retained.rbegin()->first)) ||
+            (snapshot_index > 0 && snapshot_term == 0) ||
+            (hard_state_present && hard_state_term == 0) ||
+            (!hard_state_present &&
+             (hard_state_term != 0 || !hard_state_vote.empty()))) {
+            persistence_healthy_ = false;
+            throw std::runtime_error(
+                "Raft shared journal checkpoint boundaries are invalid");
+        }
+        if (snapshot_index < snapshot_index_ ||
+            commit_index < commit_index_ ||
+            (snapshot_index == snapshot_index_ &&
+             snapshot_term != snapshot_term_) ||
+            (persisted_hard_state_present_ &&
+             (!hard_state_present ||
+              hard_state_term < persisted_term_)) ||
+            (hard_state_term == persisted_term_ &&
+             !persisted_vote_.empty() &&
+             hard_state_vote != persisted_vote_) ||
+            (!log_.empty() &&
+             hard_state_term < log_.rbegin()->second.term)) {
+            persistence_healthy_ = false;
+            throw std::runtime_error(
+                "Raft shared journal checkpoint regresses authoritative state");
+        }
+        if (authoritative_snapshot &&
+            snapshot_index <= commit_index_) {
+            persistence_healthy_ = false;
+            throw std::runtime_error(
+                "Raft shared authoritative snapshot must advance beyond the previous commit index");
+        }
+        if (snapshot_index > snapshot_index_) {
+            const auto boundary = log_.find(snapshot_index);
+            const uint64_t local_committed_term =
+                commit_index_ == snapshot_index_
+                    ? snapshot_term_
+                    : [&] {
+                          const auto committed =
+                              log_.find(commit_index_);
+                          if (committed == log_.end()) {
+                              persistence_healthy_ = false;
+                              throw std::runtime_error(
+                                  "Raft shared journal committed boundary is missing");
+                          }
+                          return committed->second.term;
+                      }();
+            if ((!authoritative_snapshot &&
+                 (boundary == log_.end() ||
+                  boundary->second.term != snapshot_term)) ||
+                (authoritative_snapshot &&
+                 (snapshot_index <= commit_index_ ||
+                  snapshot_term < local_committed_term))) {
+                persistence_healthy_ = false;
+                throw std::runtime_error(
+                    "Raft shared journal checkpoint snapshot boundary conflicts with history");
+            }
+        }
+        if (!authoritative_snapshot) {
+            for (const auto& [index, entry] : log_) {
+                (void)entry;
+                if (index > snapshot_index &&
+                    retained.find(index) == retained.end()) {
+                    persistence_healthy_ = false;
+                    throw std::runtime_error(
+                        "Raft shared journal checkpoint drops retained log suffix");
+                }
+            }
+        }
+        for (const auto& [index, entry] : retained) {
+            const auto previous = log_.find(index);
+            if (previous != log_.end() &&
+                (previous->second.term != entry.term ||
+                 previous->second.timestamp_ns != entry.timestamp_ns ||
+                 previous->second.command != entry.command)) {
+                persistence_healthy_ = false;
+                throw std::runtime_error(
+                    "Raft shared journal checkpoint rewrites retained Raft history");
+            }
+            if (entry.term < snapshot_term ||
+                entry.term > hard_state_term ||
+                entry.term == 0) {
+                persistence_healthy_ = false;
+                throw std::runtime_error(
+                    "Raft shared journal checkpoint term is invalid");
+            }
+        }
+        log_ = std::move(retained);
+        commit_index_ = commit_index;
+        snapshot_index_ = snapshot_index;
+        snapshot_term_ = snapshot_term;
+        persisted_hard_state_present_ = hard_state_present;
+        persisted_term_ = hard_state_term;
+        persisted_vote_ = hard_state_vote;
+        return;
+    }
+    persistence_healthy_ = false;
+    throw std::runtime_error("Raft journal contains an unknown record");
 }
 
 void RaftLog::replayJournal() {
@@ -683,109 +1140,10 @@ void RaftLog::replayJournal() {
             persistence_healthy_ = false;
             throw std::runtime_error("Raft journal checksum validation failed");
         }
-        const auto fields = splitJournalFields(
-            std::string_view(line).substr(0, checksum_separator));
-        if (fields.empty()) {
-            persistence_healthy_ = false;
-            throw std::runtime_error("Raft journal contains an empty record");
-        }
-
-        if (first_record) {
-            if (genesis_binding_) {
-                if (fields.size() != 2 || fields[0] != "G" ||
-                    fields[1] != *genesis_binding_) {
-                    persistence_healthy_ = false;
-                    throw std::runtime_error(
-                        "Raft journal genesis binding is missing or does not match");
-                }
-                genesis_record_seen = true;
-            } else if (fields[0] == "G") {
-                persistence_healthy_ = false;
-                throw std::runtime_error(
-                    "Raft journal requires a configured genesis binding");
-            }
-            first_record = false;
-        } else if (fields[0] == "G") {
-            persistence_healthy_ = false;
-            throw std::runtime_error("Raft journal genesis record is out of order");
-        }
-
-        if (fields[0] == "G" && fields.size() == 2) {
-            continue;
-        } else if (fields[0] == "B" && fields.size() == 3) {
-            const uint64_t index = parseJournalInteger(fields[1]);
-            const uint64_t term = parseJournalInteger(fields[2]);
-            if (!log_.empty() || snapshot_index_ != 0 || commit_index_ != 0 ||
-                persisted_hard_state_present_) {
-                persistence_healthy_ = false;
-                throw std::runtime_error("Raft journal base record is out of order");
-            }
-            snapshot_index_ = index;
-            snapshot_term_ = term;
-            commit_index_ = index;
-        } else if (fields[0] == "E" && fields.size() == 5) {
-            LogEntry entry;
-            entry.term = parseJournalInteger(fields[1]);
-            entry.index = parseJournalInteger(fields[2]);
-            entry.timestamp_ns = parseJournalInteger(fields[3]);
-            entry.command = decodeJournalField(fields[4]);
-            const uint64_t last_index = log_.empty() ? snapshot_index_ : log_.rbegin()->first;
-            if (entry.index != last_index + 1) {
-                persistence_healthy_ = false;
-                throw std::runtime_error("Raft journal log indexes are not contiguous");
-            }
-            log_.emplace(entry.index, std::move(entry));
-        } else if (fields[0] == "T" && fields.size() == 2) {
-            const uint64_t index = parseJournalInteger(fields[1]);
-            const uint64_t last_index = log_.empty() ? snapshot_index_ : log_.rbegin()->first;
-            if (index <= commit_index_ || index > last_index + 1) {
-                persistence_healthy_ = false;
-                throw std::runtime_error("Raft journal truncation boundary is invalid");
-            }
-            log_.erase(log_.lower_bound(index), log_.end());
-        } else if (fields[0] == "C" && fields.size() == 2) {
-            const uint64_t index = parseJournalInteger(fields[1]);
-            const uint64_t last_index = log_.empty() ? snapshot_index_ : log_.rbegin()->first;
-            if (index < commit_index_ || index > last_index) {
-                persistence_healthy_ = false;
-                throw std::runtime_error("Raft journal commit index is invalid");
-            }
-            commit_index_ = index;
-        } else if ((fields[0] == "S" || fields[0] == "K") && fields.size() == 3) {
-            const uint64_t index = parseJournalInteger(fields[1]);
-            const uint64_t term = parseJournalInteger(fields[2]);
-            const auto snapshot_entry = log_.find(index);
-            const bool has_matching_entry =
-                index == snapshot_index_ ? term == snapshot_term_
-                : snapshot_entry != log_.end() && snapshot_entry->second.term == term;
-            if (index < snapshot_index_ || index > commit_index_ || !has_matching_entry) {
-                persistence_healthy_ = false;
-                throw std::runtime_error("Raft journal snapshot boundary is invalid");
-            }
-            snapshot_index_ = index;
-            snapshot_term_ = term;
-            if (fields[0] == "K") {
-                log_.erase(log_.begin(), log_.upper_bound(index));
-            }
-        } else if (fields[0] == "H" && fields.size() == 3) {
-            const uint64_t term = parseJournalInteger(fields[1]);
-            const std::string vote = decodeJournalField(fields[2]);
-            if (term < persisted_term_) {
-                persistence_healthy_ = false;
-                throw std::runtime_error("Raft journal hard-state term regressed");
-            }
-            if (term == persisted_term_ && !persisted_vote_.empty() &&
-                vote != persisted_vote_) {
-                persistence_healthy_ = false;
-                throw std::runtime_error("Raft journal contains conflicting votes in one term");
-            }
-            persisted_term_ = term;
-            persisted_vote_ = vote;
-            persisted_hard_state_present_ = true;
-        } else {
-            persistence_healthy_ = false;
-            throw std::runtime_error("Raft journal contains an unknown record");
-        }
+        applyJournalPayload(
+            std::string_view(line).substr(0, checksum_separator),
+            first_record,
+            genesis_record_seen);
     }
     if (input.bad()) {
         persistence_healthy_ = false;
@@ -833,7 +1191,7 @@ void RaftLog::persistHardState(uint64_t term, const std::string& voted_for) {
         voted_for != persisted_vote_) {
         throw std::runtime_error("Raft node cannot change its vote within one term");
     }
-    if (!persistence_path_.empty()) {
+    if (hasDurableJournal()) {
         appendDurableRecord("H|" + std::to_string(term) + "|" + encodeJournalField(voted_for));
         persisted_hard_state_present_ = true;
     }
@@ -854,7 +1212,32 @@ void RaftLog::persistJournalState(
     uint64_t snapshot_term,
     bool hard_state_present,
     uint64_t hard_state_term,
-    const std::string& hard_state_vote) {
+    const std::string& hard_state_vote,
+    bool authoritative_snapshot) {
+    if (shared_wal_) {
+        nlohmann::json checkpoint = {
+            {"codec", "themis.raft-checkpoint/v1"},
+            {"commit_index", commit_index},
+            {"snapshot_index", snapshot_index},
+            {"snapshot_term", snapshot_term},
+            {"hard_state_present", hard_state_present},
+            {"hard_state_term", hard_state_term},
+            {"hard_state_vote", hard_state_vote},
+            {"authoritative_snapshot", authoritative_snapshot},
+            {"entries", nlohmann::json::array()}
+        };
+        for (const auto& [index, entry] : log) {
+            checkpoint["entries"].push_back({
+                {"term", entry.term},
+                {"index", index},
+                {"timestamp_ns", entry.timestamp_ns},
+                {"command", encodeJournalField(entry.command)}
+            });
+        }
+        appendDurableRecord(
+            "J|" + encodeJournalField(checkpoint.dump()));
+        return;
+    }
     if (persistence_path_.empty()) {
         return;
     }
@@ -926,11 +1309,11 @@ uint64_t RaftLog::append(const LogEntry& entry) {
     }
     
     const uint64_t last_index = log_.empty() ? snapshot_index_ : log_.rbegin()->first;
-    if (!persistence_path_.empty() &&
+    if (hasDurableJournal() &&
         (entry.index <= snapshot_index_ || entry.index != last_index + 1)) {
         throw std::runtime_error("persistent Raft log append must extend the current tail");
     }
-    if (!persistence_path_.empty()) {
+    if (hasDurableJournal()) {
         appendDurableRecord("E|" + std::to_string(entry.term) + "|" +
                             std::to_string(entry.index) + "|" +
                             std::to_string(entry.timestamp_ns) + "|" +
@@ -962,11 +1345,11 @@ std::optional<std::pair<LogEntry, uint64_t>> RaftLog::appendProposal(
     }
 
     LogEntry entry(term, last_index + 1, command);
-    if (!persistence_path_.empty() &&
+    if (hasDurableJournal() &&
         (entry.index <= snapshot_index_ || entry.index != last_index + 1)) {
         throw std::runtime_error("persistent Raft log append must extend the current tail");
     }
-    if (!persistence_path_.empty()) {
+    if (hasDurableJournal()) {
         appendDurableRecord("E|" + std::to_string(entry.term) + "|" +
                             std::to_string(entry.index) + "|" +
                             std::to_string(entry.timestamp_ns) + "|" +
@@ -1088,14 +1471,14 @@ void RaftLog::truncateFrom(uint64_t index) {
     if (!lock.try_lock_for(timeout)) {
         spdlog::error("RaftLog::truncateFrom timeout after {}ms truncating from index={}",
                      timeout.count(), index);
-        if (!persistence_path_.empty()) {
+        if (hasDurableJournal()) {
             throw std::runtime_error("persistent Raft log truncation timed out");
         }
         return;  // Log truncation timeout - caller should handle
     }
     
     // Erase all entries from index onward
-    if (!persistence_path_.empty()) {
+    if (hasDurableJournal()) {
         if (index <= commit_index_) {
             throw std::runtime_error("persistent Raft log cannot truncate committed entries");
         }
@@ -1107,7 +1490,7 @@ void RaftLog::truncateFrom(uint64_t index) {
     }
     auto it = log_.lower_bound(index);
     log_.erase(it, log_.end());
-    if (persistence_path_.empty() && commit_index_ >= index) {
+    if (!hasDurableJournal() && commit_index_ >= index) {
         commit_index_ = index > 0 ? index - 1 : 0;
     }
 }
@@ -1125,7 +1508,7 @@ void RaftLog::setCommitIndex(uint64_t index) {
     if (!lock.try_lock_for(timeout)) {
         spdlog::error("RaftLog::setCommitIndex timeout after {}ms setting index={}",
                      timeout.count(), index);
-        if (!persistence_path_.empty()) {
+        if (hasDurableJournal()) {
             throw std::runtime_error("persistent Raft commit update timed out");
         }
         return;
@@ -1135,7 +1518,7 @@ void RaftLog::setCommitIndex(uint64_t index) {
     if (index < commit_index_) {
         spdlog::warn("RaftLog::setCommitIndex: rejecting regression from {} to {}",
                      commit_index_, index);
-        if (!persistence_path_.empty()) {
+        if (hasDurableJournal()) {
             throw std::runtime_error("persistent Raft commit index cannot regress");
         }
         return;
@@ -1144,12 +1527,12 @@ void RaftLog::setCommitIndex(uint64_t index) {
     if (index > last) {
         spdlog::error("RaftLog::setCommitIndex: index {} exceeds last log entry {} – ignored",
                       index, last);
-        if (!persistence_path_.empty()) {
+        if (hasDurableJournal()) {
             throw std::runtime_error("persistent Raft commit index exceeds the log tail");
         }
         return;
     }
-    if (!persistence_path_.empty()) {
+    if (hasDurableJournal()) {
         appendDurableRecord("C|" + std::to_string(index));
     }
     commit_index_ = index;
@@ -1259,15 +1642,15 @@ void RaftLog::compactUpTo(uint64_t snapshot_index, uint64_t snapshot_term) {
         spdlog::error("RaftLog::compactUpTo: snapshot_index ({}) > commit_index ({}) – "
                       "refusing to compact uncommitted entries",
                       snapshot_index, commit_index_);
-        if (!persistence_path_.empty()) {
+        if (hasDurableJournal()) {
             throw std::runtime_error("persistent Raft snapshot exceeds the commit index");
         }
         return;
     }
-    if (!persistence_path_.empty() && snapshot_index < snapshot_index_) {
+    if (hasDurableJournal() && snapshot_index < snapshot_index_) {
         throw std::runtime_error("persistent Raft snapshot index cannot regress");
     }
-    if (!persistence_path_.empty()) {
+    if (hasDurableJournal()) {
         const auto snapshot_entry = log_.find(snapshot_index);
         const bool has_matching_entry =
             snapshot_index == snapshot_index_ ? snapshot_term == snapshot_term_
@@ -1302,7 +1685,7 @@ void RaftLog::installSnapshotWithHardState(
     const std::string& hard_state_vote) {
     std::lock_guard<std::timed_mutex> lock(mutex_);
 
-    if (persistence_path_.empty()) {
+    if (!hasDurableJournal()) {
         throw std::runtime_error(
             "Raft snapshot installation requires a durable journal");
     }
@@ -1389,7 +1772,8 @@ void RaftLog::installSnapshotLocked(
         snapshot_term,
         hard_state_present,
         hard_state_term,
-        hard_state_vote);
+        hard_state_vote,
+        !matching_boundary);
 
     log_.swap(retained_entries);
     commit_index_ = installed_commit_index;
@@ -1408,7 +1792,7 @@ void RaftLog::installSnapshotLocked(
  */
 void RaftLog::setSnapshotMeta(uint64_t index, uint64_t term) {
     std::lock_guard<std::timed_mutex> lock(mutex_);
-    if (!persistence_path_.empty()) {
+    if (hasDurableJournal()) {
         if (index < snapshot_index_ || index > commit_index_ ||
             (index == snapshot_index_ && term != snapshot_term_)) {
             throw std::runtime_error("persistent Raft snapshot boundary is invalid");
@@ -1452,7 +1836,7 @@ uint64_t RaftLog::getSnapshotTerm() const {
  */
 void RaftLog::clear() {
     std::lock_guard<std::timed_mutex> lock(mutex_);
-    if (!persistence_path_.empty()) {
+    if (hasDurableJournal()) {
         throw std::runtime_error("RaftLog::clear is unavailable for persistent journals");
     }
     log_.clear();

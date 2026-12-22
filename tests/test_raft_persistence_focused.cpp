@@ -1,4 +1,5 @@
 #include "sharding/raft_consensus.h"
+#include "sharding/wal_manager.h"
 #if defined(THEMIS_TEST_HAS_SHARD_GRPC)
 #include "sharding/shard_rpc_client.h"
 #include "sharding/shard_rpc_server.h"
@@ -22,6 +23,16 @@
 using namespace themisdb::sharding;
 
 namespace {
+std::string encodeRaftJournalField(std::string_view value) {
+    constexpr char hex[] = "0123456789abcdef";
+    std::string encoded;
+    encoded.reserve(value.size() * 2);
+    for (const unsigned char byte : value) {
+        encoded.push_back(hex[byte >> 4]);
+        encoded.push_back(hex[byte & 0x0f]);
+    }
+    return encoded;
+}
 
 static_assert(std::is_same_v<decltype(std::declval<RaftState&>().getLog()),
                              const RaftLog&>);
@@ -113,6 +124,350 @@ TEST_F(RaftPersistenceTest, LogAndCommitIndexRecoverAfterReopen) {
     ASSERT_TRUE(second.has_value());
     EXPECT_EQ(first->command, "first");
     EXPECT_EQ(second->command, "second|with-delimiter");
+}
+
+TEST_F(
+    RaftPersistenceTest,
+    SharedWalRecoversRaftLogHardStateAndLogicalCompaction) {
+    const auto shared_directory =
+        (directory_ / "shared-raft-wal").string();
+    const std::string binding(64, 'd');
+    themis::sharding::WALManagerSharedConfig shared;
+    shared.wal_directory = shared_directory;
+    shared.sync_on_write = true;
+    shared.streams = {
+        {"raft/group-a",
+         std::string(themis::sharding::kRaftSharedWALCodec),
+         "group-a"}};
+
+    {
+        auto owner_result =
+            themis::sharding::WALManagerSharedOwner::open(shared);
+        ASSERT_TRUE(owner_result);
+        auto owner = std::move(*owner_result);
+        RaftLog log(
+            owner, "raft/group-a", "group-a", binding, true);
+        log.persistHardState(2, "node-a");
+        ASSERT_EQ(log.append(LogEntry{2, 1, "command-1"}), 1u);
+        ASSERT_EQ(log.append(LogEntry{2, 2, "command-2"}), 2u);
+        log.setCommitIndex(2);
+        log.compactUpTo(1, 2);
+        EXPECT_EQ(log.getSnapshotIndex(), 1u);
+        EXPECT_EQ(log.getSnapshotTerm(), 2u);
+    }
+
+    auto reopened_result =
+        themis::sharding::WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(reopened_result);
+    auto reopened = std::move(*reopened_result);
+    RaftLog recovered(
+        reopened, "raft/group-a", "group-a", binding, false);
+    EXPECT_EQ(recovered.getHardState(),
+              (std::pair<uint64_t, std::string>{2, "node-a"}));
+    EXPECT_EQ(recovered.getCommitIndex(), 2u);
+    EXPECT_EQ(recovered.getSnapshotIndex(), 1u);
+    EXPECT_EQ(recovered.getSnapshotTerm(), 2u);
+    EXPECT_FALSE(recovered.getEntry(1).has_value());
+    const auto second = recovered.getEntry(2);
+    ASSERT_TRUE(second.has_value());
+    EXPECT_EQ(second->term, 2u);
+    EXPECT_EQ(second->command, "command-2");
+}
+
+TEST_F(
+    RaftPersistenceTest,
+    SharedWalRejectsDedicatedJournalPathAtConstruction) {
+    themis::sharding::WALManagerSharedConfig shared;
+    shared.wal_directory = (directory_ / "dual-raft-wal").string();
+    shared.streams = {
+        {"raft/group-a",
+         std::string(themis::sharding::kRaftSharedWALCodec),
+         "group-a"}};
+    auto owner_result =
+        themis::sharding::WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(owner_result);
+    EXPECT_THROW(
+        (void)RaftLog(
+            (directory_ / "separate.wal").string(),
+            *owner_result,
+            "raft/group-a",
+            "group-a"),
+        std::invalid_argument);
+    EXPECT_THROW(
+        (void)RaftLog(
+            std::string{},
+            std::shared_ptr<themis::sharding::WALManagerSharedOwner>{},
+            "raft/group-a",
+            "group-a"),
+        std::invalid_argument);
+}
+
+TEST_F(
+    RaftPersistenceTest,
+    SharedWalRejectsCheckpointThatRegressesHardState) {
+    themis::sharding::WALManagerSharedConfig shared;
+    shared.wal_directory =
+        (directory_ / "regressing-raft-checkpoint").string();
+    shared.sync_on_write = true;
+    shared.streams = {
+        {"raft/group-a",
+         std::string(themis::sharding::kRaftSharedWALCodec),
+         "group-a"}};
+    auto owner_result =
+        themis::sharding::WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(owner_result);
+    {
+        auto owner = *owner_result;
+        themis::sharding::WALManagerConfig config;
+        config.shared_owner = owner;
+        config.shared_stream_id = "raft/group-a";
+        config.shared_codec_id =
+            std::string(themis::sharding::kRaftSharedWALCodec);
+        config.shared_shard_id = "group-a";
+        themis::sharding::WALManager wal(
+            config, themis::sharding::WALTypeDomain::RAFT);
+
+        themis::sharding::WALEntry hard_state;
+        hard_state.type = themis::sharding::WALEntryType::INSERT;
+        hard_state.data = {
+            {"representation", "raft-journal-v1"},
+            {"record", "H|2|node-a"}};
+        (void)wal.append(hard_state);
+
+        const nlohmann::json checkpoint = {
+            {"codec", "themis.raft-checkpoint/v1"},
+            {"commit_index", 0u},
+            {"snapshot_index", 0u},
+            {"snapshot_term", 0u},
+            {"hard_state_present", true},
+            {"hard_state_term", 1u},
+            {"hard_state_vote", "node-a"},
+            {"authoritative_snapshot", false},
+            {"entries", nlohmann::json::array()}};
+        themis::sharding::WALEntry regressing;
+        regressing.type = themis::sharding::WALEntryType::INSERT;
+        regressing.data = {
+            {"representation", "raft-journal-v1"},
+            {"record",
+             "J|" + encodeRaftJournalField(
+                        checkpoint.dump())}};
+        (void)wal.append(regressing);
+    }
+    (*owner_result).reset();
+
+    auto reopened_result =
+        themis::sharding::WALManagerSharedOwner::open(shared);
+    EXPECT_FALSE(reopened_result);
+}
+
+TEST_F(RaftPersistenceTest, RaftStateUsesSharedWalJournalExclusively) {
+    themis::sharding::WALManagerSharedConfig shared;
+    shared.wal_directory = (directory_ / "raft-state-shared").string();
+    shared.sync_on_write = true;
+    shared.streams = {
+        {"raft/node-a",
+         std::string(themis::sharding::kRaftSharedWALCodec),
+         "node-a"}};
+    const std::string binding(64, 'e');
+
+    {
+        auto owner_result =
+            themis::sharding::WALManagerSharedOwner::open(shared);
+        ASSERT_TRUE(owner_result);
+        RaftConfig config;
+        config.node_id = "node-a";
+        config.cluster_members = {"node-a"};
+        config.shared_wal_owner = std::move(*owner_result);
+        config.shared_wal_stream_id = "raft/node-a";
+        config.shared_wal_shard_id = "node-a";
+        config.journal_genesis_binding = binding;
+        config.allow_journal_genesis_bootstrap = true;
+        RaftState state(config);
+        state.startElection();
+        EXPECT_TRUE(state.isLeader());
+        EXPECT_EQ(state.getLog().getHardState().first, 1u);
+    }
+
+    auto reopened_result =
+        themis::sharding::WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(reopened_result);
+    RaftConfig recovered_config;
+    recovered_config.node_id = "node-a";
+    recovered_config.cluster_members = {"node-a"};
+    recovered_config.shared_wal_owner = std::move(*reopened_result);
+    recovered_config.shared_wal_stream_id = "raft/node-a";
+    recovered_config.shared_wal_shard_id = "node-a";
+    recovered_config.journal_genesis_binding = binding;
+    RaftState recovered(recovered_config);
+    EXPECT_EQ(recovered.getCurrentTerm(), 1u);
+    EXPECT_FALSE(recovered.isLeader());
+}
+
+TEST_F(
+    RaftPersistenceTest,
+    SharedWalAuthoritativeSnapshotAheadOfLocalLogReopens) {
+    themis::sharding::WALManagerSharedConfig shared;
+    shared.wal_directory =
+        (directory_ / "raft-authoritative-snapshot").string();
+    shared.streams = {
+        {"raft/group-a",
+         std::string(themis::sharding::kRaftSharedWALCodec),
+         "group-a"}};
+
+    {
+        auto owner_result =
+            themis::sharding::WALManagerSharedOwner::open(shared);
+        ASSERT_TRUE(owner_result);
+        RaftConfig config;
+        config.node_id = "node-a";
+        config.cluster_members = {"node-a", "node-b"};
+        config.shared_wal_owner = std::move(*owner_result);
+        config.shared_wal_stream_id = "raft/group-a";
+        config.shared_wal_shard_id = "group-a";
+        RaftState state(config);
+        AppendEntriesRequest request;
+        request.term = 4;
+        request.leader_id = "node-b";
+        request.entries = {
+            LogEntry{2, 1, "committed"},
+            LogEntry{4, 2, "uncommitted"}};
+        request.leader_commit = 1;
+        ASSERT_TRUE(state.handleAppendEntries(request).success);
+        ASSERT_TRUE(state.installSnapshotFromLeader(
+            "node-b", 4, 5, 3));
+        EXPECT_EQ(state.getLog().getCommitIndex(), 5u);
+        EXPECT_EQ(state.getLog().getSnapshotIndex(), 5u);
+        EXPECT_EQ(state.getLog().getSnapshotTerm(), 3u);
+    }
+
+    auto reopened_result =
+        themis::sharding::WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(reopened_result);
+    RaftConfig recovered_config;
+    recovered_config.node_id = "node-a";
+    recovered_config.cluster_members = {"node-a", "node-b"};
+    recovered_config.shared_wal_owner = std::move(*reopened_result);
+    recovered_config.shared_wal_stream_id = "raft/group-a";
+    recovered_config.shared_wal_shard_id = "group-a";
+    RaftState recovered(recovered_config);
+    EXPECT_EQ(recovered.getLog().getCommitIndex(), 5u);
+    EXPECT_EQ(recovered.getLog().getSnapshotIndex(), 5u);
+    EXPECT_EQ(recovered.getLog().getHardState().first, 4u);
+    EXPECT_FALSE(recovered.getLog().getEntry(1).has_value());
+}
+
+TEST_F(
+    RaftPersistenceTest,
+    SharedWalRejectsCheckpointThatDropsRetainedSuffix) {
+    themis::sharding::WALManagerSharedConfig shared;
+    shared.wal_directory =
+        (directory_ / "raft-dropped-suffix").string();
+    shared.streams = {
+        {"raft/group-a",
+         std::string(themis::sharding::kRaftSharedWALCodec),
+         "group-a"}};
+    auto owner_result =
+        themis::sharding::WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(owner_result);
+    {
+        auto owner = *owner_result;
+        themis::sharding::WALManagerConfig config;
+        config.shared_owner = owner;
+        config.shared_stream_id = "raft/group-a";
+        config.shared_codec_id =
+            std::string(themis::sharding::kRaftSharedWALCodec);
+        config.shared_shard_id = "group-a";
+        themis::sharding::WALManager wal(
+            config, themis::sharding::WALTypeDomain::RAFT);
+        for (uint64_t index = 1; index <= 3; ++index) {
+            themis::sharding::WALEntry entry;
+            entry.type = themis::sharding::WALEntryType::INSERT;
+            entry.data = {
+                {"representation", "raft-journal-v1"},
+                {"record",
+                 "E|2|" + std::to_string(index) +
+                     "|10|" +
+                     encodeRaftJournalField(
+                         "command-" + std::to_string(index))}};
+            (void)wal.append(entry);
+        }
+        const nlohmann::json checkpoint = {
+            {"codec", "themis.raft-checkpoint/v1"},
+            {"commit_index", 0u},
+            {"snapshot_index", 0u},
+            {"snapshot_term", 0u},
+            {"hard_state_present", true},
+            {"hard_state_term", 4u},
+            {"hard_state_vote", "node-a"},
+            {"authoritative_snapshot", false},
+            {"entries", nlohmann::json::array()}};
+        themis::sharding::WALEntry truncate;
+        truncate.type = themis::sharding::WALEntryType::INSERT;
+        truncate.data = {
+            {"representation", "raft-journal-v1"},
+            {"record",
+             "J|" + encodeRaftJournalField(checkpoint.dump())}};
+        (void)wal.append(truncate);
+    }
+    (*owner_result).reset();
+
+    auto reopened_result =
+        themis::sharding::WALManagerSharedOwner::open(shared);
+    EXPECT_FALSE(reopened_result);
+}
+
+TEST_F(
+    RaftPersistenceTest,
+    SharedWalRejectsOrphanedAuthoritativeCheckpointMarker) {
+    themis::sharding::WALManagerSharedConfig shared;
+    shared.wal_directory =
+        (directory_ / "raft-orphan-authority").string();
+    shared.streams = {
+        {"raft/group-a",
+         std::string(themis::sharding::kRaftSharedWALCodec),
+         "group-a"}};
+    auto owner_result =
+        themis::sharding::WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(owner_result);
+    {
+        auto owner = *owner_result;
+        themis::sharding::WALManagerConfig config;
+        config.shared_owner = owner;
+        config.shared_stream_id = "raft/group-a";
+        config.shared_codec_id =
+            std::string(themis::sharding::kRaftSharedWALCodec);
+        config.shared_shard_id = "group-a";
+        themis::sharding::WALManager wal(
+            config, themis::sharding::WALTypeDomain::RAFT);
+        themis::sharding::WALEntry entry;
+        entry.type = themis::sharding::WALEntryType::INSERT;
+        entry.data = {
+            {"representation", "raft-journal-v1"},
+            {"record", "E|2|1|10|" + encodeRaftJournalField("one")}};
+        (void)wal.append(entry);
+        const nlohmann::json checkpoint = {
+            {"codec", "themis.raft-checkpoint/v1"},
+            {"commit_index", 0u},
+            {"snapshot_index", 0u},
+            {"snapshot_term", 0u},
+            {"hard_state_present", true},
+            {"hard_state_term", 4u},
+            {"hard_state_vote", "node-a"},
+            {"authoritative_snapshot", true},
+            {"entries", nlohmann::json::array()}};
+        themis::sharding::WALEntry orphan;
+        orphan.type = themis::sharding::WALEntryType::INSERT;
+        orphan.data = {
+            {"representation", "raft-journal-v1"},
+            {"record",
+             "J|" + encodeRaftJournalField(checkpoint.dump())}};
+        (void)wal.append(orphan);
+    }
+    (*owner_result).reset();
+
+    auto reopened_result =
+        themis::sharding::WALManagerSharedOwner::open(shared);
+    EXPECT_FALSE(reopened_result);
 }
 
 TEST_F(RaftPersistenceTest, GenesisBindingRequiresExplicitBootstrapAndRejectsLegacyJournal) {

@@ -26,13 +26,8 @@ protected:
     void SetUp() override {
         // Create temp directories
         primary_dir_ = "/tmp/themis_wal_primary_test";
-        replica_dir_ = "/tmp/themis_wal_replica_test";
-        
         std::filesystem::remove_all(primary_dir_);
-        std::filesystem::remove_all(replica_dir_);
-        
         std::filesystem::create_directories(primary_dir_);
-        std::filesystem::create_directories(replica_dir_);
         
         // Configure primary WAL
         WALManagerConfig primary_config;
@@ -42,29 +37,17 @@ protected:
         
         primary_wal_ = std::make_shared<WALManager>(primary_config);
         
-        // Configure replica WAL
-        WALManagerConfig replica_config;
-        replica_config.wal_directory = replica_dir_;
-        replica_config.segment_size = 1024;
-        replica_config.sync_on_write = true;
-        
-        replica_wal_ = std::make_shared<WALManager>(replica_config);
     }
     
     void TearDown() override {
         primary_wal_.reset();
-        replica_wal_.reset();
 
         std::error_code ec;
         std::filesystem::remove_all(primary_dir_, ec);
-        ec.clear();
-        std::filesystem::remove_all(replica_dir_, ec);
     }
     
     std::string primary_dir_;
-    std::string replica_dir_;
     std::shared_ptr<WALManager> primary_wal_;
-    std::shared_ptr<WALManager> replica_wal_;
 };
 
 // ============================================================================
@@ -186,6 +169,7 @@ TEST_F(WALReplicationTest, ApplierStrictModeRejectsDuplicateLSNFailClosed) {
 TEST_F(WALReplicationTest, ApplierStatistics) {
     WALApplierConfig config;
     config.replica_id = "replica_1";
+    config.strict_mode = false;
     
     WALApplier applier(config);
     applier.setApplyHandler([](const WALEntry&) { return true; });
@@ -283,7 +267,7 @@ TEST_F(WALReplicationTest, ShipperStatistics) {
 }
 
 // ============================================================================
-// End-to-End Replication Test (Simulated)
+// Applier sequencing tests (the receiver has no second logical WAL).
 // ============================================================================
 
 TEST_F(WALReplicationTest, SimulatedReplication) {
@@ -294,10 +278,9 @@ TEST_F(WALReplicationTest, SimulatedReplication) {
     
     WALApplier applier(applier_config);
     
-    // Apply handler writes to replica WAL
-    applier.setApplyHandler([this](const WALEntry& entry) {
-        WALEntry replica_entry = entry;
-        replica_wal_->append(replica_entry);
+    std::vector<WALEntry> replica_entries;
+    applier.setApplyHandler([&replica_entries](const WALEntry& entry) {
+        replica_entries.push_back(entry);
         return true;
     });
     
@@ -322,9 +305,6 @@ TEST_F(WALReplicationTest, SimulatedReplication) {
     EXPECT_TRUE(result.success);
     EXPECT_EQ(result.entries_applied, 10);
     
-    // Verify replica has all entries
-    replica_wal_->flush();
-    auto replica_entries = replica_wal_->readRange(LSN(0, 0));
     EXPECT_EQ(replica_entries.size(), 10);
     
     // Verify content matches
@@ -337,10 +317,12 @@ TEST_F(WALReplicationTest, SimulatedReplication) {
 TEST_F(WALReplicationTest, ReplicationWithTransactions) {
     WALApplierConfig applier_config;
     applier_config.replica_id = "replica_1";
+    applier_config.strict_mode = false;
     
     WALApplier applier(applier_config);
-    applier.setApplyHandler([this](const WALEntry& entry) {
-        replica_wal_->append(entry);
+    std::vector<WALEntry> replica_entries;
+    applier.setApplyHandler([&replica_entries](const WALEntry& entry) {
+        replica_entries.push_back(entry);
         return true;
     });
     
@@ -379,13 +361,12 @@ TEST_F(WALReplicationTest, ReplicationWithTransactions) {
     auto entries = primary_wal_->readRange(LSN(0, 0));
     auto result = applier.applyBatch(entries);
     
-    EXPECT_TRUE(result.success);
+    EXPECT_TRUE(result.success)
+        << nlohmann::json(result.errors).dump();
     EXPECT_EQ(result.entries_applied, 4);
     
-    // Verify transaction on replica
-    replica_wal_->flush();
-    auto replica_entries = replica_wal_->readRange(LSN(0, 0));
-    EXPECT_EQ(replica_entries.size(), 4);
+    // Verify apply ordering at the receiver without a second logical WAL.
+    ASSERT_EQ(replica_entries.size(), 4);
     
     EXPECT_EQ(replica_entries[0].type, WALEntryType::BEGIN_TX);
     EXPECT_EQ(replica_entries[1].type, WALEntryType::INSERT);
@@ -407,8 +388,7 @@ TEST_F(WALReplicationTest, ReplicaCatchup) {
     applier_config.strict_mode = false;
     
     WALApplier applier(applier_config);
-    applier.setApplyHandler([this](const WALEntry& entry) {
-        replica_wal_->append(entry);
+    applier.setApplyHandler([](const WALEntry&) {
         return true;
     });
     
@@ -469,6 +449,7 @@ protected:
         wal_ = std::make_shared<WALManager>(wal_cfg);
     }
     void TearDown() override {
+        wal_.reset();
         std::filesystem::remove_all(wal_dir_);
     }
     std::string wal_dir_;

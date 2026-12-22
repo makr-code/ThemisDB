@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-19"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -84,6 +84,16 @@ execution or release evidence is implied.
   every accepted encoding, concurrent same-key writes, failed batch/commit,
   restart, and same PK in distinct tenant-qualified scopes; verify error
   propagation rather than silently acknowledge a partial update.
+  2026-12-19 WAL gate: while canonical entity replication is active, spatial
+  create/rebuild routes and entity writes for collections with a spatial index
+  fail closed with 503 before mutation, and direct storage batches are rejected
+  by the canonical-mode boundary. The `entity-v1` receiver does not publish
+  spatial sidecars or in-memory geo state, and geo has no supported WAL
+  protocol for its own mutation domain. These writes therefore remain
+  unsupported instead of reporting primary-only success; they are not part of
+  the implemented entity+CDC+configured-secondary-index profile. Canonical
+  references: `src/server/http_server.cpp` and
+  `src/storage/rocksdb_wrapper.cpp`.
 - [ ] **GEO-PC-03 — predicate result fidelity** (Owners: index, geo and RPC;
   files: `src/index/spatial_index.cpp`, `src/geo/boost_cpu_exact_backend.cpp`,
   `src/server/rpc/rpc_service_impl.cpp`; Target: v2.5.0). Keep MBR candidates

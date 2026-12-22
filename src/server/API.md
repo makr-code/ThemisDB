@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-18"
+Last Updated: "2026-12-19"
 Status: "review"
 AI_Used: true
 AI_Models: "MAI Code 2"
@@ -30,6 +30,7 @@ Related issues: #7093, #7167
 Related milestone: DOC-WEEKLY-2026-W49
 Additional canonical references for transaction rollback outcomes: `include/server/transaction_api_handler.h`, `src/server/transaction_api_handler.cpp`, `include/transaction/transaction_manager.h`, `include/transaction/crash_recovery_manager.h`, `src/transaction/transaction_manager.cpp`, `src/transaction/crash_recovery_manager.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/server/test_api_integration.cpp`
 Additional canonical references for internal tenant entity reads: `include/server/tenant_entity_operation_service.h`, `src/server/tenant_entity_operation_service.cpp`, `include/transaction/transaction_manager.h`, `src/transaction/transaction_manager.cpp`, `tests/server/test_excerpt_entity_repository.cpp`
+Additional canonical references for the entity WAL profile: `include/storage/rocksdb_wrapper.h`, `include/sharding/mtls_client.h`, `include/sharding/wal_shipper.h`, `include/server/wal_grpc_service.h`, `src/storage/rocksdb_wrapper.cpp`, `src/main_server.cpp`, `src/server/entity_api_handler.cpp`, `src/server/wal_api_handler.cpp`, `src/server/wal_grpc_service.cpp`, `src/sharding/entity_wal_outbox.cpp`, `src/sharding/mtls_client.cpp`, `src/sharding/wal_applier.cpp`, `src/sharding/wal_manager.cpp`, `src/sharding/wal_shipper.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/wal/test_entity_wal_outbox.cpp`, `tests/wal/test_wal_http_transport.cpp`, `tests/wal/test_wal_manager.cpp`, `tests/wal/test_wal_replica_apply.cpp`
 
 # Server API contract
 
@@ -212,6 +213,11 @@ credential failures. `THEMIS_WAL_GRPC_ALLOW_INSECURE=true` is a development
 plaintext opt-in only when TLS is disabled; it is never a fallback for a
 failed TLS/mTLS request. Malformed gRPC boolean settings fail closed rather
 than defaulting into plaintext or changing client-certificate policy.
+The WAL gRPC service itself is registered only when production composition
+has both a non-empty receiver identity and a non-empty configured
+authorization value. `ApplyWalBatch` requires exact authorization metadata and
+an exact request `replica_id`; mismatches fail before apply. There is no
+service-pointer or unauthenticated fallback.
 
 ### Standalone `APIGateway` / `DistributedGateway`: removal target
 
@@ -1107,10 +1113,13 @@ acceptance.
   version or `If-Match` precondition; this is not a conditional-write API.
   Commit-time MVCC conflicts return 409; a failed write whose rollback cannot
   be confirmed returns 503. The optional `write_concern` query parameter accepts
-  `ONE`, `MAJORITY`, `ALL` or `QUORUM`; unknown values return 400. Stronger
-  concerns preflight an enabled replication coordinator, authenticated source
-  identity, configured replicas and a durable WAL before the primary mutation.
-  They do not fall back to ONE. Replica-ack wait failure returns 504 on
+  `ONE`, `MAJORITY`, `ALL` or `QUORUM`; unknown values return 400. With the
+  production entity relay active, `ONE` waits for the synchronous local
+  durable WAL/outbox publication and does not require a remote coordinator.
+  Stronger concerns preflight an enabled replication coordinator,
+  authenticated source identity, positive-health configured replicas and a
+  durable WAL before the primary mutation. They do not fall back to ONE.
+  Replica-ack wait failure returns 504 on
   timeout or 503 for other replication failures and reports a
   `locally_committed_indeterminate` outcome with `primary_committed: true` and
   `retry_safe: false` because the transaction may already have committed.
@@ -1137,9 +1146,41 @@ acceptance.
   DELETE likewise uses the transaction JSON preimage and removes the sidecar
   only after commit; this best-effort cleanup does not participate in the
   entity transaction.
+  When a replication coordinator is present, PUT constructs the exact
+  worst-case-identity `entity-v1` transport candidate and checks it against the
+  configured entry and serialized-byte limits; batch sums the exact candidate
+  sizes and checks both the total entry count and bytes. These checks occur
+  before the primary mutation/commit and return HTTP 413 on rejection. The
+  API-level 1–10,000 request bound is separate: `WALShipper`'s logical
+  `batch_size` and `max_batch_bytes` can be lower.
+  The transaction snapshots the DDL generation before mutation, rechecks it
+  during erase staging and immediately before commit; changed or malformed
+  index metadata fences the mutation.
+  Entity POST/PUT/DELETE and batch requests parse `write_concern` strictly:
+  only one exact query parameter with a supported `ONE`, `MAJORITY`, `ALL`,
+  or `QUORUM` token is accepted. Unknown tokens, a missing value, and
+  duplicate parameters return HTTP 400 before mutation. When the production
+  entity relay is composed, every executable
+  POST/PUT/DELETE and batch write preflights the WAL manager and entity-WAL
+  outbox relay before mutation, and stages one exact `entity-v1` match in the
+  primary RocksDB transaction. The match binds operation type, collection,
+  primary key, canonical OCC version and body; savepoint rollback preserves
+  that coverage policy. The relay synchronously appends, flushes and marks it
+  published before returning. This applies to `ONE`, which is a local durable
+  publish. Stronger concerns additionally preflight the
+  replication coordinator and eligible replica capacity, then wait for remote
+  acknowledgement at the published tail. Missing required components return
+  HTTP 503 before mutation. `ONE` without a composed production relay is a
+  different local-only test/embedding mode and is not the production-host contract.
+  `publishThrough()` can traverse multiple bounded relay scans; a 10,000-record
+  scan setting is not a cumulative publication limit. If publication,
+  flush/state-transition, or acknowledgement processing fails after primary
+  commit, POST/PUT, DELETE and batch return
+  `outcome:"locally_committed_indeterminate"` with
+  `primary_committed:true` and `retry_safe:false`.
   This endpoint does not by itself establish RAID replication or a particular
   durability mode.
-  Single PUT's non-ONE logical WAL value and its CDC/geo after-images also use
+  Single PUT logical WAL values and CDC/geo after-images also use
   the post-encryption entity representation. This does not prove remote replica
   delivery, and existing WAL records or sidecars for untouched entities are
   not retroactively sanitized when an encryption policy changes.
@@ -1151,6 +1192,66 @@ acceptance.
   and do not expose RocksDB status text. The same checked treatment applies to
   the optional decryption-schema read; no read failure is reported with a
   success-shaped entity response.
+  The canonical entity replication sender is `WALShipper`: it requires exact
+  receiver acknowledgements before advancing sender cursors. HTTP and gRPC
+  Apply requests additionally require a positive unsigned `source_epoch`;
+  the production receiver binds configured `receiver_source_id` and
+  `receiver_source_epoch` to the persisted cursor and idempotency markers.
+  Foreign, stale, future or changed epochs fail before storage mutation. Sender
+  ACK state is versioned by primary, replica, endpoint and epoch; old records
+  are rejected rather than migrated. This is a configured single-source
+  membership fence, not replicated membership or election authority. The generated
+  WAL gRPC service is registered only under the identity-plus-authorization
+  gate described above; there is no injected service-pointer fallback. The obsolete `ReplicationStream::sendBatch()`
+  false/ retry path has been removed rather than being mistaken for delivery;
+  `ReplicationManager` membership state is not an acknowledgement authority.
+  The legacy compression helper exposes `encodeBatch()` explicitly and never
+  claims network delivery. Snappy remains codec-only because the WAL receiver
+  does not support it as a transport codec. When `THEMIS_ENABLE_GRPC=OFF`, the
+  WAL gRPC translation unit is intentionally not part of the build; this is a
+  compile-time feature absence, not a runtime stub. Snapshot transfer likewise
+  has no test-only success branch and fails without a ready real mTLS client.
+  Production startup with `replication.shipper_enabled=true` requires at
+  least one valid replica, a healthy persisted sender binding, a successfully
+  initialized mTLS SSL context, complete credential paths, a protected
+  capabilities response and a running shipper. The capabilities response must
+  carry the exact replica ID, expected source ID, configured positive source
+  epoch and both `entity-v1` and `graph-v1`.
+  `replication.authorization_header` is required and is
+  sent to both capabilities and apply. Fresh registrations are unhealthy until
+  that health succeeds. Startup aborts instead of silently presenting
+  replication as disabled. Independently of a remote coordinator, composing the production
+  relay enables `TransactionManager`'s exact entity-mutation/outbox commit
+  fence, so single-node entity writes also require exact coverage. Therefore
+  alternate transaction/HTTP/gRPC entity producers cannot commit an entity
+  without staging the canonical outbox: the transaction reports an explicit
+  rollback-confirmed failure. The entity HTTP producer is the only supported
+  automatic staging path in this block. At relay startup, every published
+  RocksDB state must match the exact recovered WAL transaction ID,
+  fingerprint and LSN; absent or mismatched WAL state fails startup.
+  While canonical mode is active, direct RocksDB put/delete and batch paths
+  are rejected at the storage boundary. The bounded GraphIndex edge
+  POST/DELETE path instead enters `TransactionManager`, whose graph capability
+  retains the graph mutex to terminal cleanup and stages graph document,
+  outgoing/incoming adjacency, CDC and exact `graph-v1` logical-WAL outbox
+  coverage in one RocksDB transaction. A successful primary commit is followed
+  by synchronous outbox publication; publication failure returns 503 as a
+  locally committed/indeterminate outcome. The response explicitly reports
+  that incremental graph-query notification was not performed on this branch.
+  Raw graph writes, PropertyGraph, graph auto-buffer, ingestion graph sinks and
+  node HTTP CRUD remain unsupported under canonical mode. Vector and spatial
+  create/rebuild/lifecycle operations return 503, and writes to collections
+  with a spatial index are rejected before entity commit. The production
+  `entity-v1` receiver atomically commits the entity,
+  configured secondary indexes, OCC state, identity marker/cursor and its
+  separate local CDC outbox record. An exact replay does not duplicate the CDC
+  record. The `graph-v1` receiver likewise commits node/edge document,
+  mode-selected graph keys/adjacency, CDC, exact marker and cursor atomically;
+  complete optional graph batches are all-or-none. CDC itself is not an
+  independent network-WAL mutation protocol. Vector and geo remain unsupported
+  for their own WAL domains. These bounded entity and GraphIndex profiles are
+  not repository-wide GA and do not unify 2PC, Raft, Paxos, metadata,
+  PropertyGraph migration, snapshots or dynamic membership.
 - **Entity CRUD authorization contract:** Authenticated entity GET/POST/PUT/
   DELETE and batch operations require the appropriate `data:read` or
   `data:write` scope, a verified principal tenant matching the database's
@@ -1176,16 +1277,19 @@ acceptance.
   single-tenant mode. This mode provides no tenant or collection isolation and
   is intended only for an isolated local developer database; the supplied
   `docker-compose.devdb.yml` binds published ports to `127.0.0.1`.
-- Authenticated `POST /v2/documents` is denied until import keys can be mapped
-  to canonical collections and receive the same tenant and policy checks. The
-  unauthenticated trusted-local path remains a raw-key import and must not be
-  exposed as a multi-tenant boundary. It writes raw keys directly and does not
-  advance canonical entity OCC version markers. `inserted` counts only writes
-  whose storage call succeeds; rejected writes, unavailable storage, and
-  per-line parse errors are listed in `errors` and produce HTTP 207. `total`
-  counts parsed documents plus parse errors, not the additional storage-error
-  entries. Generated keys use the parsed-document position, so a failed write
-  does not cause a later generated key to be reused.
+- `POST /v2/documents` maps each valid NDJSON line into one PUT for canonical
+  collection `documents`. `_key` or `key` is the primary-key suffix; otherwise
+  the handler generates `doc_<position>`. Import delegates to
+  `POST /entities/batch`, so tenant policy, field encryption, secondary
+  indexes, OCC, transaction rollback, and replication-enabled entity-WAL
+  outbox publication use the same production path as entity CRUD. The request
+  accepts the same strict `write_concern` query parameter. `inserted` counts
+  only committed canonical writes. Per-line parse and item-validation errors
+  produce HTTP 207; canonical authorization, availability, transaction and
+  post-commit WAL-publication failures retain the underlying batch status.
+  `total` counts parsed documents plus parse errors. Generated keys use the
+  parsed-document position, so a failed write does not cause a later generated
+  key to be reused.
 - `GET /vector/index/config` reports `fallbackPersistenceSupported` alongside
   `hnswEnabled`, `searchBackend`, and `advancedSearchEnabled`. The fallback flag
   describes build/backend availability, not

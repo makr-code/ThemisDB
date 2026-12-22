@@ -436,7 +436,7 @@ TEST_F(VectorLegacyAssessmentTest, StageCreatesReopenableSchemaV2DestinationOnly
     std::size_t manifest_keys = 0;
     std::size_t generation_keys = 0;
     std::set<std::string> observed_pks;
-    ASSERT_TRUE(database.scanPrefixChecked(
+    ASSERT_TRUE(database.scanPrefix(
         "v2:vec:", [&](std::string_view, std::string_view value) {
             ++vector_keys;
             const auto entity = themis::BaseEntity::deserialize(
@@ -460,7 +460,7 @@ TEST_F(VectorLegacyAssessmentTest, StageCreatesReopenableSchemaV2DestinationOnly
             EXPECT_TRUE(entity.getFieldAsVector("embedding"));
             return true;
         }));
-    ASSERT_TRUE(database.scanPrefixChecked(
+    ASSERT_TRUE(database.scanPrefix(
         "v2:vec-meta:", [&](std::string_view key, std::string_view value) {
             if (key.ends_with(":generation")) {
                 ++generation_keys;
@@ -478,7 +478,7 @@ TEST_F(VectorLegacyAssessmentTest, StageCreatesReopenableSchemaV2DestinationOnly
             return true;
         }));
     bool legacy_key = false;
-    ASSERT_TRUE(database.scanPrefixChecked(
+    ASSERT_TRUE(database.scanPrefix(
         "vec:", [&](std::string_view, std::string_view) {
             legacy_key = true;
             return true;

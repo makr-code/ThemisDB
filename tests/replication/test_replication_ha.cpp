@@ -1698,51 +1698,6 @@ TEST(MMWriteEntryTest, SerializeDeserializeRoundTrip) {
 }
 
 // ============================================================================
-// 13. ReplicationStream backoff tracking
-// ============================================================================
-
-TEST(ReplicationStreamTest, InitialBackoffIsZero) {
-    TempWALDir wd("/tmp/themis_stream_test");
-    ReplicationConfig cfg = makeConfig(wd.path);
-    auto wal = std::make_shared<WALManager>(cfg);
-    ReplicationStream stream("127.0.0.1:9999", wal, cfg);
-    EXPECT_EQ(stream.getConsecutiveFailures(), 0u);
-}
-
-TEST(ReplicationStreamTest, MissingTransportNeverAdvancesAcknowledgedSequence) {
-    TempWALDir wd("/tmp/themis_stream_no_transport");
-
-    for (const bool compression_enabled : {false, true}) {
-        ReplicationConfig cfg = makeConfig(
-            (std::filesystem::path(wd.path) /
-             (compression_enabled ? "compressed" : "uncompressed")).string());
-        cfg.enable_wal_compression = compression_enabled;
-        cfg.batch_timeout_ms = 5;
-
-        auto wal = std::make_shared<WALManager>(cfg);
-        WALEntry entry;
-        entry.operation = "INSERT";
-        entry.collection = "replication";
-        entry.document_id = compression_enabled ? "compressed" : "uncompressed";
-        entry.data = "payload";
-        ASSERT_GT(wal->appendDurably(entry), 0u);
-
-        ReplicationStream stream("127.0.0.1:9999", wal, cfg);
-        stream.start();
-        const auto deadline = std::chrono::steady_clock::now() +
-                              std::chrono::seconds(1);
-        while (stream.getConsecutiveFailures() == 0 &&
-               std::chrono::steady_clock::now() < deadline) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-        stream.stop();
-
-        EXPECT_GT(stream.getConsecutiveFailures(), 0u);
-        EXPECT_EQ(stream.getLastAckedSequence(), 0u);
-    }
-}
-
-// ============================================================================
 // 14. MultiMasterReplicationManager
 // ============================================================================
 
@@ -2782,7 +2737,7 @@ TEST(CompressedStreamTest, NoneAlgorithmReturnsSameSize) {
     WALEntry e;
     e.sequence_number = 1; e.collection = "c"; e.document_id = "d";
     e.operation = "INSERT"; e.data = std::string(500, 'A');
-    EXPECT_TRUE(stream.sendBatch({e}));
+    EXPECT_FALSE(stream.encodeBatch({e}).empty());
 
     auto stats = stream.getStats();
     EXPECT_EQ(stats.bytes_uncompressed, stats.bytes_compressed)
@@ -2801,7 +2756,7 @@ TEST(CompressedStreamTest, ZstdCompressesRepeatedData) {
     WALEntry e;
     e.sequence_number = 1; e.collection = "c"; e.document_id = "d";
     e.operation = "INSERT"; e.data = std::string(4096, 'A');
-    EXPECT_TRUE(stream.sendBatch({e}));
+    EXPECT_FALSE(stream.encodeBatch({e}).empty());
 
     auto stats = stream.getStats();
     EXPECT_GT(stats.compression_ratio, 1.5)
@@ -2817,7 +2772,7 @@ TEST(CompressedStreamTest, LZ4CompressesAndTracksStats) {
     WALEntry e;
     e.sequence_number = 1; e.collection = "c"; e.document_id = "d";
     e.operation = "UPDATE"; e.data = std::string(2048, 'B');
-    EXPECT_TRUE(stream.sendBatch({e}));
+    EXPECT_FALSE(stream.encodeBatch({e}).empty());
 
     auto stats = stream.getStats();
     EXPECT_EQ(stats.algorithm_used, "LZ4");
@@ -2834,7 +2789,7 @@ TEST(CompressedStreamTest, SnappyCompressesAndTracksStats) {
     WALEntry e;
     e.sequence_number = 1; e.collection = "c"; e.document_id = "d";
     e.operation = "UPDATE"; e.data = std::string(2048, 'C');
-    EXPECT_TRUE(stream.sendBatch({e}));
+    EXPECT_FALSE(stream.encodeBatch({e}).empty());
 
     auto stats = stream.getStats();
     EXPECT_EQ(stats.algorithm_used, "SNAPPY");
@@ -2850,7 +2805,7 @@ TEST(CompressedStreamTest, AutoSkipsCompressionForSmallBatches) {
     WALEntry e;
     e.sequence_number = 1; e.collection = "c"; e.document_id = "d";
     e.operation = "INSERT"; e.data = "{}";
-    EXPECT_TRUE(stream.sendBatch({e}));
+    EXPECT_FALSE(stream.encodeBatch({e}).empty());
 
     auto stats = stream.getStats();
     EXPECT_EQ(stats.algorithm_used, "NONE")
@@ -2867,7 +2822,7 @@ TEST(CompressedStreamTest, AutoUsesZstdForLargeBatches) {
     WALEntry e;
     e.sequence_number = 1; e.collection = "c"; e.document_id = "d";
     e.operation = "INSERT"; e.data = std::string(2048, 'Z');
-    EXPECT_TRUE(stream.sendBatch({e}));
+    EXPECT_FALSE(stream.encodeBatch({e}).empty());
 
     auto stats = stream.getStats();
     EXPECT_EQ(stats.algorithm_used, "ZSTD");
@@ -2879,7 +2834,7 @@ TEST(CompressedStreamTest, ResetStatsWorks) {
     CompressedReplicationStream stream("localhost:9001", cfg);
 
     WALEntry e; e.sequence_number=1; e.data="hello";
-    stream.sendBatch({e});
+    EXPECT_FALSE(stream.encodeBatch({e}).empty());
     EXPECT_GT(stream.getStats().bytes_uncompressed, 0u);
 
     stream.resetStats();
@@ -2916,12 +2871,12 @@ TEST(CompressedStreamTest, ZstdRoundTrip) {
 TEST(CompressedStreamTest, DefaultConstructorWorks) {
     CompressedReplicationStream stream("localhost:9001");
     WALEntry e; e.sequence_number=1; e.data=std::string(2048,'D');
-    EXPECT_TRUE(stream.sendBatch({e}));
+    EXPECT_FALSE(stream.encodeBatch({e}).empty());
 }
 
-TEST(CompressedStreamTest, EmptyBatchReturnsTrue) {
+TEST(CompressedStreamTest, EmptyBatchDoesNotEncode) {
     CompressedReplicationStream stream("localhost:9001");
-    EXPECT_TRUE(stream.sendBatch({}));
+    EXPECT_TRUE(stream.encodeBatch({}).empty());
 }
 
 // AC: "JSON documents: 5-10x with Zstd"
@@ -2948,7 +2903,7 @@ TEST(CompressedStreamTest, ZstdAchievesHighRatioOnJsonLikeData) {
         e.data            = json_template;
         entries.push_back(e);
     }
-    EXPECT_TRUE(stream.sendBatch(entries));
+    EXPECT_FALSE(stream.encodeBatch(entries).empty());
 
     auto stats = stream.getStats();
     // JSON documents should compress >= 5x with ZSTD level 6 (AC requirement).
@@ -2989,7 +2944,7 @@ TEST(CompressedStreamTest, AlreadyCompressedDataHasMinimalBenefit) {
     e.document_id     = "d";
     e.operation       = "INSERT";
     e.data            = std::string(pre_compressed.begin(), pre_compressed.end());
-    EXPECT_TRUE(stream.sendBatch({e}));
+    EXPECT_FALSE(stream.encodeBatch({e}).empty());
 
     auto stats = stream.getStats();
     // Already-compressed data must not expand significantly (ratio should stay <= 1.2x).
@@ -3053,110 +3008,12 @@ TEST(CompressedStreamTest, AdaptiveFalseAlwaysCompressesInAutoMode) {
     WALEntry e;
     e.sequence_number = 1; e.collection = "c"; e.document_id = "d";
     e.operation = "INSERT"; e.data = std::string(64, 'A');
-    EXPECT_TRUE(stream.sendBatch({e}));
+    EXPECT_FALSE(stream.encodeBatch({e}).empty());
 
     auto stats = stream.getStats();
     // Must use ZSTD (not NONE) even though payload < min_batch_size.
     EXPECT_EQ(stats.algorithm_used, "ZSTD")
         << "AUTO with adaptive=false must compress regardless of batch size";
-}
-
-// ============================================================================
-// 19b. ReplicationStream WAL compression integration
-// ============================================================================
-
-class ReplicationStreamCompressionTest : public ::testing::Test {
-protected:
-    void SetUp() override {
-        const auto ticks = std::chrono::high_resolution_clock::now()
-                               .time_since_epoch()
-                               .count();
-        const auto tid_hash = std::hash<std::thread::id>{}(std::this_thread::get_id());
-        wal_dir_ = (std::filesystem::temp_directory_path() /
-                    ("themis_rs_compress_test_" + std::to_string(ticks) + "_" +
-                     std::to_string(tid_hash)))
-                       .string();
-        std::error_code ec = {};
-        std::filesystem::remove_all(wal_dir_, ec);
-        std::filesystem::create_directories(wal_dir_, ec);
-    }
-    void TearDown() override {
-        for (int i = 0; i < 5; ++i) {
-            std::error_code ec = {};
-            std::filesystem::remove_all(wal_dir_, ec);
-            if (!ec || !std::filesystem::exists(wal_dir_)) {
-                break;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        }
-    }
-    std::string wal_dir_ = {};
-};
-
-TEST_F(ReplicationStreamCompressionTest, CompressionDisabledByDefault) {
-    ReplicationConfig cfg = makeConfig(wal_dir_);
-    EXPECT_FALSE(cfg.enable_wal_compression);
-    EXPECT_EQ(cfg.wal_compression_algorithm, "zstd");
-    EXPECT_EQ(cfg.wal_compression_level, 3);
-    EXPECT_EQ(cfg.wal_compression_min_batch_bytes, 1024u);
-}
-
-TEST_F(ReplicationStreamCompressionTest, ZstdConfigConstructsStream) {
-    ReplicationConfig cfg = makeConfig(wal_dir_);
-    cfg.enable_wal_compression          = true;
-    cfg.wal_compression_algorithm       = "zstd";
-    cfg.wal_compression_level           = 3;
-    cfg.wal_compression_min_batch_bytes = 0;
-
-    auto wal = std::make_shared<WALManager>(cfg);
-    EXPECT_NO_THROW(ReplicationStream stream("localhost:9100", wal, cfg));
-}
-
-TEST_F(ReplicationStreamCompressionTest, LZ4ConfigConstructsStream) {
-    ReplicationConfig cfg = makeConfig(wal_dir_);
-    cfg.enable_wal_compression          = true;
-    cfg.wal_compression_algorithm       = "lz4";
-    cfg.wal_compression_min_batch_bytes = 0;
-
-    auto wal = std::make_shared<WALManager>(cfg);
-    EXPECT_NO_THROW(ReplicationStream stream("localhost:9101", wal, cfg));
-}
-
-TEST_F(ReplicationStreamCompressionTest, CompressionDisabledConstructsStream) {
-    ReplicationConfig cfg = makeConfig(wal_dir_);
-    cfg.enable_wal_compression = false;
-
-    auto wal = std::make_shared<WALManager>(cfg);
-    EXPECT_NO_THROW(ReplicationStream stream("localhost:9102", wal, cfg));
-}
-
-TEST_F(ReplicationStreamCompressionTest, UnknownAlgorithmDefaultsToZstd) {
-    ReplicationConfig cfg = makeConfig(wal_dir_);
-    cfg.enable_wal_compression    = true;
-    cfg.wal_compression_algorithm = "unknown_algo";
-
-    auto wal = std::make_shared<WALManager>(cfg);
-    // Should construct without throwing; unknown algo falls back to ZSTD
-    EXPECT_NO_THROW(ReplicationStream stream("localhost:9103", wal, cfg));
-}
-
-TEST_F(ReplicationStreamCompressionTest, AutoAlgorithmConfig) {
-    ReplicationConfig cfg = makeConfig(wal_dir_);
-    cfg.enable_wal_compression          = true;
-    cfg.wal_compression_algorithm       = "auto";
-    cfg.wal_compression_min_batch_bytes = 512;
-
-    auto wal = std::make_shared<WALManager>(cfg);
-    EXPECT_NO_THROW(ReplicationStream stream("localhost:9104", wal, cfg));
-}
-
-TEST_F(ReplicationStreamCompressionTest, SnappyAlgorithmConfig) {
-    ReplicationConfig cfg = makeConfig(wal_dir_);
-    cfg.enable_wal_compression    = true;
-    cfg.wal_compression_algorithm = "snappy";
-
-    auto wal = std::make_shared<WALManager>(cfg);
-    EXPECT_NO_THROW(ReplicationStream stream("localhost:9105", wal, cfg));
 }
 
 // ============================================================================
@@ -6464,14 +6321,13 @@ TEST(CompressedStreamThroughputPerfTest, ZstdBatchUnder50ms) {
     }
 
     // Warm up
-    stream.sendBatch(batch);
+    EXPECT_FALSE(stream.encodeBatch(batch).empty());
     stream.resetStats();
 
     const int kRounds = 5;
     auto t0 = std::chrono::steady_clock::now();
     for (int r = 0; r < kRounds; ++r) {
-        bool ok = stream.sendBatch(batch);
-        ASSERT_TRUE(ok) << "sendBatch() must succeed in the perf test";
+        ASSERT_FALSE(stream.encodeBatch(batch).empty());
     }
     auto t1 = std::chrono::steady_clock::now();
 

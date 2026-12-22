@@ -1,4 +1,4 @@
-#if __has_include("sharding/shard_rpc.grpc.pb.h")
+#if __has_include("shard_rpc.grpc.pb.h")
 
 #include <benchmark/benchmark.h>
 #include <grpcpp/grpcpp.h>
@@ -27,13 +27,15 @@ public:
         use_compressed_ = state.range(1) != 0;
 
         wal_applier_ = std::make_shared<WALApplier>(WALApplierConfig{.replica_id = "bench"});
-        wal_applier_->setApplyHandler([this](const WALEntry& e) {
+        wal_applier_->setSourceAwareApplyHandler(
+            [this](const WALEntry& e, std::string_view, uint64_t) {
             applied_entries_.fetch_add(1, std::memory_order_relaxed);
             applied_bytes_.fetch_add(e.size(), std::memory_order_relaxed);
             return true;
-        });
+            });
 
-        service_ = std::make_unique<themis::server::WalGrpcService>(wal_applier_);
+        service_ = std::make_unique<themis::server::WalGrpcService>(
+            wal_applier_, "benchmark-replica");
         auto* svc = static_cast<grpc::Service*>(service_->service());
         if (!svc) {
             state.SkipWithError("Shard gRPC stubs unavailable");
@@ -94,16 +96,26 @@ public:
 private:
     void buildRequests(const benchmark::State& state) {
         raw_request_.Clear();
+        raw_request_.set_primary_id("primary-benchmark");
+        raw_request_.set_replica_id("benchmark-replica");
+        raw_request_.set_source_epoch(1);
+        compressed_request_.Clear();
+        compressed_request_.set_primary_id("primary-benchmark");
+        compressed_request_.set_replica_id("benchmark-replica");
+        compressed_request_.set_source_epoch(1);
         nlohmann::json array_payload = nlohmann::json::array();
 
         for (size_t i = 0; i < entry_count_; ++i) {
             auto* e = raw_request_.add_entries();
-            auto lsn_str = std::string("1/") + std::to_string(i);
+            auto lsn_str = std::string("1/") + std::to_string(i + 1);
             e->set_lsn(lsn_str);
             e->set_type(themis::sharding::proto::WalEntryType::WAL_INSERT);
             e->set_timestamp(1000 + static_cast<uint64_t>(i));
             e->set_transaction_id("txn_" + std::to_string(i));
-            nlohmann::json payload{{"key", "k" + std::to_string(i)}, {"value", { {"n", i} }}};
+            nlohmann::json payload{
+                {"representation", "raw-kv-v1"},
+                {"key", "k" + std::to_string(i)},
+                {"value", {{"n", i}}}};
             auto payload_str = payload.dump();
             e->set_data_json(payload_str);
 

@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-11
+Last Updated: 2026-12-22
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -87,6 +87,38 @@ Related_Milestone: DOC-WEEKLY-2026-W48
 - GSI stale-entry invalidation must remain deterministic after shard migration or shard removal.
 - Replicate committed commands and verified snapshots between independent
   local stores; never use shared writable storage as a substitute for Raft.
+
+### Shared physical Raft journal ownership
+
+- **Scope:** Extend the caller-owned `WALManagerSharedOwner` pilot to Raft
+  journal startup, migration and retention without sharing an authoritative
+  RocksDB or data root between Raft members.
+- **Design constraints:** one `themis.raft/v1` stream per logical Raft group,
+  exclusive dedicated/shared backend selection, strict manifest codec/shard
+  identity, authoritative snapshot checkpoints, complete retained suffix,
+  monotonic commit/hard state and fail-closed physical-owner poisoning.
+- **Required interfaces:** `RaftConfig::shared_wal_owner`,
+  `shared_wal_stream_id`, `shared_wal_shard_id`, `RaftLog` shared constructor,
+  `WALManagerSharedOwner` registration and strict replay callback.
+- **Implementation notes:** the shared Raft journal and CrossShard composition
+  slice are implemented. Productive `main_server.cpp` startup now opens one
+  `themis_wal` owner for canonical Entity/Graph, HTTP distributed-coordinator
+  and LoRA Raft streams, while non-empty legacy journals fail startup. No
+  automatic dual-read, rewrite or fallback exists. The remaining migration
+  gates are: instantiate the full CrossShard Coordinator/Transaction/Raft
+  startup bundle, provide explicit offline migration for retained dedicated
+  histories, migrate the remaining Paxos/Metadata/Replication physical
+  owners, and establish a cross-stream retention/snapshot fence.
+- **Test strategy:** strict codec admission, dedicated/shared rejection,
+  hard-state/commit/snapshot close-reopen, authoritative snapshot ahead of a
+  local uncommitted suffix, suffix-loss and hard-state regression rejection,
+  plus multi-process power-loss evidence after production wiring.
+- **Performance targets:** no additional persistent journal owner for Raft;
+  reuse one physical append/flush and preserve the existing consensus timeout.
+- **Security / Reliability:** snapshot authority must be authenticated by the
+  Raft transport path; replay must reject rewritten committed entries and
+  rollback. Physical retention remains disabled until every registered stream
+  has a durable consumer/snapshot anchor and one atomic retention fence.
 
 ### Raft peer transport delivery boundary
 

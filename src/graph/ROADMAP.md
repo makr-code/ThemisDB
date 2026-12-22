@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-16
+Last Updated: 2026-12-19
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -159,6 +159,27 @@ Current contracts and source links are in
   transaction add/delete with and without a tenant cannot leave staged writes
   committable after failure. Test rollback, commit-after-error, conflicts and
   concurrent writers using real RocksDB.
+  **Bounded graph-v1 implementation (2026-12-19):** the production
+  `GraphIndexManager` edge POST/DELETE path now crosses a lazy, transaction-
+  owned graph-writer capability. The transaction retains the graph mutex
+  through terminal RocksDB cleanup and stages edge/node documents, outgoing/
+  incoming adjacency, the local CDC outbox and the exact `graph-v1` logical-WAL
+  outbox atomically. The HTTP POST/DELETE route uses this transaction plus
+  synchronous outbox publication while canonical replication is active.
+  Generic wrapper batches/transactions still cannot write graph keys, and
+  `PropertyGraphManager`, auto-buffer and ingestion-side graph writes remain
+  fail-closed under canonical mode. The receiver commits
+  graph/index/CDC/marker/cursor in one synchronous-WAL transaction, validates
+  exact replay/source epoch and supports complete optional graph batches.
+  This does not close property-graph migration, graph node HTTP CRUD,
+  multi-sink ingestion atomicity, tenant authorization or distributed graph
+  recovery.
+  Isolated F:-drive validation on 2026-12-19 passed the graph writer fence,
+  transaction finalization, WAL receiver, canonical outbox, gRPC apply, HTTP
+  transport and outbox process-crash CTests. The process test covers graph
+  primary commit-before-append and durable-append-before-published-state
+  termination/reopen. This is not receiver-side graph process-crash,
+  multi-process topology or PropertyGraph migration evidence.
 - [ ] **GR-EDGE-03 — Align replacement and topology publication**
   (Target: v2.5.0, proposed). Coordinate index owners for both graph encodings:
   explicitly reject or atomically replace same-ID edge endpoints/type, cleaning

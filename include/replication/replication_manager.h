@@ -49,7 +49,6 @@ namespace replication {
 
 // Forward declarations
 struct WALEntry;
-class ReplicationStream;
 class LeaderElection;
 class CompressedReplicationStream;
 struct PlacementConstraints;
@@ -518,8 +517,7 @@ public:
     // Get WAL size in bytes
     uint64_t getSize() const;
     
-    // Get the internal WAL mutex for external synchronization
-    // (used by ReplicationStream for atomic read operations)
+    // Get the internal WAL mutex for external synchronization.
     std::mutex& getMutex() { return wal_mutex_; }
 
 private:
@@ -668,63 +666,6 @@ private:
 };
 
 /**
- * @brief Track WAL delivery to a follower.
- *
- * A follower ACK is recorded only after a transport confirms delivery. No
- * network transport is currently configured, so streams retry and retain an
- * acknowledged sequence of zero rather than reporting local work as delivered.
- */
-class ReplicationStream {
-public:
-    ReplicationStream(
-        const std::string& follower_endpoint,
-        std::shared_ptr<WALManager> wal,
-        const ReplicationConfig& config
-    );
-    ~ReplicationStream();
-    
-    // Start streaming
-    void start();
-    
-    // Stop streaming
-    void stop();
-    
-    // Get follower info
-    const ReplicaInfo& getFollowerInfo() const { return follower_info_; }
-    
-    // Get last acknowledged sequence
-    uint64_t getLastAckedSequence() const { return last_acked_sequence_.load(); }
-    
-    // Check if stream is healthy
-    bool isHealthy() const;
-    
-    // Get current consecutive send failure count
-    uint32_t getConsecutiveFailures() const { return consecutive_failures_.load(); }
-
-private:
-    std::string follower_endpoint_;
-    std::shared_ptr<WALManager> wal_;
-    ReplicationConfig config_;
-    ReplicaInfo follower_info_;
-    
-    std::atomic<uint64_t> last_acked_sequence_{0};
-    std::atomic<bool> running_{false};
-    std::thread stream_thread_;
-    mutable std::mutex wait_mutex_;
-    std::condition_variable wait_cv_;
-    
-    // Retry / backoff state
-    std::atomic<uint32_t> consecutive_failures_{0};
-    static constexpr uint32_t kMaxRetries = 3;
-    static constexpr uint32_t kBaseBackoffMs = 100;
-    static constexpr uint32_t kMaxBackoffMs = 5000;
-
-    void streamLoop();
-    bool sendBatch(const std::vector<WALEntry>& entries);
-    uint32_t computeBackoffMs() const;
-};
-
-/**
  * Main Replication Manager
  */
 class ReplicationManager {
@@ -779,7 +720,9 @@ public:
      *         is unconfirmed, a required replica acknowledgement is missing, or replication
      *         is not initialized.
      *
-     * @note In ASYNC mode, returns true after local WAL durability without waiting for replicas.
+     * @note If any replica is registered, this manager fails closed because it
+     *       does not own a receiver-acknowledged data stream. In a single-node
+     *       topology, ASYNC may still return after local WAL durability.
      *       In SEMI_SYNC mode, waits for min_sync_replicas to acknowledge.
      *       In SYNC mode, waits for all voting replicas.
      * @note No listener notification is emitted for an entry that fails the configured
@@ -840,14 +783,14 @@ public:
     /**
      * Add a replica to the replication group.
      *
-     * The new replica will receive a full snapshot followed by incremental WAL
-     * entries. Adding a replica during active write traffic may incur lag
-     * until the replica catches up.
+     * Registration is membership and health metadata only. It does not create
+     * a snapshot or incremental data stream, and the registered replica cannot
+     * satisfy a replication acknowledgement through this manager.
      *
      * @param replica Replica information (node_id and endpoint must be non-empty).
-     * @throws std::invalid_argument if node_id or endpoint is empty.
-     * @note Rejects empty node_id or endpoint fail-closed to prevent silent
-     *       replica registration failures.
+     * @note Rejects an empty identity/endpoint, the local node identity, or a
+     *       duplicate node_id. Endpoint replacement is unsupported; callers
+     *       must not interpret registration as a source handoff.
      */
     void addReplica(const ReplicaInfo& replica);
     
@@ -858,7 +801,8 @@ public:
      * receiving new replication updates.
      *
      * @param node_id Unique identifier of the replica to remove.
-     * @note If the removed replica is the current leader, failover is triggered.
+     * @note Removal updates membership only. It does not transfer source
+     *       authority, trigger data catch-up, or implicitly elect a replacement.
      */
     void removeReplica(const std::string& node_id);
 
@@ -921,9 +865,8 @@ public:
      * @return true on success; false if target replica is unreachable or
      *         unable to assume leadership.
      *
-     * @note Blocking; may take up to election_timeout_max_ms to complete.
-     * @note If this node is not the current leader, the call is relayed to
-     *       the leader for execution.
+     * @note Currently returns false without mutating leader or membership
+     *       state because source handoff has no source-epoch/network protocol.
      */
     bool triggerFailover(const std::string& target_node_id);
     
@@ -944,8 +887,7 @@ public:
      * Stops accepting new writes and voluntarily steps down from leadership.
      * Another replica will be elected as the new leader.
      *
-     * @return true on success; false if this node is not the leader or
-     *         if the new leader cannot be elected.
+     * @return false while remote source handoff is unsupported.
      */
     bool demoteToFollower();
     
@@ -961,8 +903,8 @@ public:
     /**
      * @brief Promote a read replica to primary.
      * @param replica_id: Node ID of replica to promote
-     * @return True on success, including durable term advancement; false if the
-     *         replica is missing, behind, or the term cannot be persisted.
+     * @return false. Remote source promotion is unsupported because the
+     *         manager has no verified source epoch, catch-up or handoff protocol.
      */
     bool promoteReplica(const std::string& replica_id);
     
@@ -970,7 +912,7 @@ public:
      * Setup cascading replication (replica replicating to other replicas)
      * @param source_replica: Source replica node ID
      * @param target_replicas: Target replica node IDs
-     * @return true on success
+     * @return false because cascading data transport is unsupported.
      */
     bool setupCascadingReplication(const std::string& source_replica,
                                    const std::vector<std::string>& target_replicas);
@@ -1180,8 +1122,7 @@ private:
     std::shared_ptr<WALManager> wal_;
     std::unique_ptr<LeaderElection> election_;
      
-    std::vector<std::unique_ptr<ReplicationStream>> streams_;
-    mutable std::shared_mutex replicas_mutex_;  // Protects replicas_ and streams_
+    mutable std::shared_mutex replicas_mutex_;  // Protects replicas_
     std::vector<ReplicaInfo> replicas_;
      
     std::shared_ptr<IConflictResolver> conflict_resolver_;
@@ -1443,10 +1384,11 @@ private:
 // ============================================================================
 
 /**
- * @brief Compress and decompress replication batches locally.
+ * @brief Encode replication batches locally.
  *
- * Serializes and compresses a replication batch locally and decompresses received data.
- * This helper does not own or implement network transport.
+ * `encodeBatch()` is the only operation exposed. This class never claims
+ * network delivery; production entity replication is owned by `WALShipper`.
+ * Snappy remains available as a codec-only feature.
  * Supported algorithms: NONE, LZ4 (fast), ZSTD (best ratio), SNAPPY (fastest).
  * AUTO selects ZSTD for batches >= min_batch_size, otherwise NONE.
  */
@@ -1481,13 +1423,9 @@ public:
 
     // Construct with default compression config
     explicit CompressedReplicationStream(const std::string& endpoint);
-    /**
-     * @brief Compress a batch and update local compression statistics.
-     * @param entries Entries to serialize and compress; an empty batch is a successful no-op.
-     * @return True when local compression succeeds; false on a compression error.
-     * @note This method does not send data or establish a follower acknowledgement.
-     */
-    bool sendBatch(const std::vector<WALEntry>& entries);
+    /** @brief Encode a local batch and update codec statistics. */
+    [[nodiscard]] std::vector<uint8_t> encodeBatch(
+        const std::vector<WALEntry>& entries);
 
     // Decompress a byte buffer received from the network.
     // Returns the decompressed bytes on success or an empty vector on error.

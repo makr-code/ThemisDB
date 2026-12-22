@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-21"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -369,9 +369,10 @@ no broader external-caller migration or API removal is claimed.
 ### Bounded caller-owned shared-WAL pilot
 
 `WALManagerSharedOwner` is the sole owner of one shared directory's
-`WALStorage`; participant, metadata and coordinator consumers do not open
+`WALStorage`; participant, metadata, coordinator and Raft consumers do not open
 additional physical files. Shared mode is opt-in and only accepts the closed
-codec/domain matrix for `PARTICIPANT_2PC`, `METADATA` and `COORDINATOR_2PC`.
+codec/domain matrix for `PARTICIPANT_2PC`, `METADATA`, `COORDINATOR_2PC`,
+`TRANSACTION` and `RAFT`.
 The owner is constructed from the complete stream/codec
 registration set, strictly replays and validates every physical record, then
 allows consumers to project only their registered stream from the recovered
@@ -397,6 +398,23 @@ directory. Coordinator decision state is validated before append and during
 strict full-owner replay, so immutable decisions and timestamp constraints are
 preserved while physical records from other streams are interleaved. This is
 dependency injection by the caller, not production replica startup wiring.
+`RaftLog` can bind exclusively to a registered `themis.raft/v1` stream.
+Dedicated `persistence_path` and shared-owner mode are rejected when configured
+together. Log entries, hard-state, commit, truncation and snapshot-compaction
+events use the same physical owner and recover in physical order. Shared
+compaction writes one bounded logical checkpoint record containing the retained
+suffix and authoritative Raft boundary; it does not rewrite or physically
+truncate the shared owner. Physical retention remains disabled until a
+cross-stream snapshot/cursor anchor exists.
+`RaftShardManager::Config` accepts the same caller-owned owner plus a
+per-group stream resolver. The manager reserves the group-to-stream mapping for
+its entire lifetime; remove/reinitialize cannot switch history, and one stream
+cannot be assigned to two groups. `composeCrossShardWAL()` now validates an
+optional `shared_raft_wal_stream_id` against the same manifest used by
+Coordinator and Transaction streams. The returned bundle is the ownership
+handoff for constructing the Raft manager before shard initialization. Binding
+an already-constructed manager to a different Raft stream is rejected because
+its durable consumer would already be published.
 `CrossShardTransactionConfig` now forwards its explicit owner and stream to
 that canonical coordinator and suppresses the derived dedicated coordinator
 directory in shared mode. When `enable_persistence` is true, the same owner

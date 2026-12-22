@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-10-31
+Last Updated: 2026-12-20
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -85,7 +85,6 @@ current set of public headers.
 - `raft_log.h` — Raft replicated log
 - `raft_shard_manager.h` — Raft-based shard management
 - `raft_state.h` — Raft node state machine
-- `raft_wal_integration.h` — Raft/WAL bridge
 - `quorum_manager.h` — Quorum calculation and tracking
 - `multi_primary_coordinator.h` — Active-active multi-primary coordination
 - `epoch_fencing.h` — Epoch-based leader fencing

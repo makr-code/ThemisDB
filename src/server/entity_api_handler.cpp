@@ -10,6 +10,8 @@
 
 
 #include "server/entity_api_handler.h"
+#include <array>
+#include <limits>
 #include <stdexcept>
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
@@ -25,11 +27,13 @@
 #include "server/policy_engine.h"
 #include "server/group_decryption_guard.h"
 #include "cdc/changefeed.h"
+#include "sharding/entity_wal_outbox.h"
+#include "sharding/wal_transport_detail.h"
 #include "sharding/wal_manager.h"
 #include "sharding/replication_coordinator.h"
 #include "sharding/multi_primary_coordinator.h"
 #include "sharding/write_concern.h"
-#include "sharding/shard_rpc_client.h"
+
 #include "sharding/redundancy_strategy.h"
 #include "sharding/consistent_hash.h"
 #include "sharding/shard_topology.h"
@@ -55,6 +59,101 @@ using Tracer = themis::Tracer;
 namespace {
 
 constexpr size_t kMaxEntityBatchKeyPartLength = 256;
+
+bool isIndeterminateCommitOutcome(
+    TransactionManager::FinalizationOutcome outcome) {
+    return outcome == TransactionManager::FinalizationOutcome::Committed ||
+        outcome ==
+            TransactionManager::FinalizationOutcome::CleanupFailedOrUnknown ||
+        outcome ==
+            TransactionManager::FinalizationOutcome::RecoveryRecordPending ||
+        outcome ==
+            TransactionManager::FinalizationOutcome::RecoveryRecordUnknown;
+}
+
+struct ParsedWriteConcern {
+    std::string token{"ONE"};
+    std::optional<sharding::WriteConcern> level{sharding::WriteConcern::ONE};
+};
+
+ParsedWriteConcern parseRequestWriteConcern(std::string_view target) {
+    ParsedWriteConcern result;
+    const auto query_position = target.find('?');
+    if (query_position == std::string_view::npos) {
+        return result;
+    }
+
+    bool found = false;
+    auto query = target.substr(query_position + 1);
+    while (!query.empty()) {
+        const auto separator = query.find('&');
+        const auto parameter = query.substr(
+            0, separator == std::string_view::npos
+                   ? std::string_view::npos
+                   : separator);
+        const auto equals = parameter.find('=');
+        const auto name = parameter.substr(
+            0, equals == std::string_view::npos
+                   ? std::string_view::npos
+                   : equals);
+        if (name == "write_concern") {
+            if (found) {
+                result.token = "<multiple write_concern parameters>";
+                result.level.reset();
+                return result;
+            }
+            found = true;
+            if (equals == std::string_view::npos) {
+                result.token.clear();
+                result.level.reset();
+                return result;
+            }
+            result.token =
+                std::string(parameter.substr(equals + 1));
+            result.level = sharding::tryParseWriteConcern(result.token);
+        }
+        if (separator == std::string_view::npos) {
+            break;
+        }
+        query.remove_prefix(separator + 1);
+    }
+    return result;
+}
+
+bool preflightEntityWriteConcern(
+    bool feature_replication,
+    sharding::WriteConcern concern,
+    const std::shared_ptr<sharding::WALManager>& wal_manager,
+    const std::shared_ptr<sharding::ReplicationCoordinator>&
+        replication_coordinator,
+    const std::shared_ptr<sharding::EntityWALOutboxRelay>&
+        entity_wal_outbox_relay,
+    std::string& error) {
+    error.clear();
+    if (!feature_replication) {
+        if (concern == sharding::WriteConcern::ONE) {
+            return true;
+        }
+        error = "entity replication is disabled";
+        return false;
+    }
+    if (!wal_manager || !wal_manager->hasCompleteRecoveryReplay()) {
+        error = "WAL manager recovery state is unavailable";
+        return false;
+    }
+    if (!entity_wal_outbox_relay) {
+        error = "entity WAL outbox relay is unavailable";
+        return false;
+    }
+    if (concern == sharding::WriteConcern::ONE) {
+        return true;
+    }
+    if (!replication_coordinator) {
+        error = "replication coordinator is unavailable";
+        return false;
+    }
+    return replication_coordinator->preflightWriteConcern(concern, error);
+}
 
 /**
  * @brief Is Valid Entity Batch Key Part.
@@ -270,7 +369,8 @@ EntityApiHandler::EntityApiHandler(
     std::shared_ptr<sharding::MultiPrimaryCoordinator> multi_primary_coordinator,
     std::shared_ptr<sharding::CollectionRedundancyManager> redundancy_manager,
     std::shared_ptr<sharding::ConsistentHashRing> hash_ring,
-    std::shared_ptr<sharding::ShardTopology> shard_topology
+    std::shared_ptr<sharding::ShardTopology> shard_topology,
+    std::shared_ptr<sharding::EntityWALOutboxRelay> entity_wal_outbox_relay
 )
     : storage_(std::move(storage))
     , secondary_index_(std::move(secondary_index))
@@ -288,33 +388,13 @@ EntityApiHandler::EntityApiHandler(
     , redundancy_manager_(std::move(redundancy_manager))
     , hash_ring_(std::move(hash_ring))
     , shard_topology_(std::move(shard_topology))
+    , entity_wal_outbox_relay_(std::move(entity_wal_outbox_relay))
 {
-}
-
-std::shared_ptr<sharding::ShardRPCClient> EntityApiHandler::getRaidRpcClient(
-    const std::string& shard_id,
-    const std::string& endpoint
-) {
-    std::lock_guard<std::mutex> lock(raid_rpc_clients_mutex_);
-    if (const auto it = raid_rpc_clients_.find(endpoint);
-        it != raid_rpc_clients_.end()) {
-        return it->second;
+    if (!entity_wal_outbox_relay_ && storage_ && wal_manager_) {
+        entity_wal_outbox_relay_ =
+            std::make_shared<sharding::EntityWALOutboxRelay>(
+                storage_, wal_manager_);
     }
-
-    sharding::ShardRPCClient::Config rpc_config;
-    rpc_config.endpoint = endpoint;
-    rpc_config.shard_id = shard_id;
-    rpc_config.timeout_ms = 5000;
-    rpc_config.enable_mtls = !config_.shard_rpc_allow_insecure;
-    rpc_config.allow_insecure = config_.shard_rpc_allow_insecure;
-    rpc_config.tls_cert_path = config_.shard_rpc_tls_cert_path;
-    rpc_config.tls_key_path = config_.shard_rpc_tls_key_path;
-    rpc_config.tls_ca_cert_path = config_.shard_rpc_tls_ca_cert_path;
-    rpc_config.tls_verify_server = true;
-
-    auto client = std::make_shared<sharding::ShardRPCClient>(rpc_config);
-    raid_rpc_clients_.emplace(endpoint, client);
-    return client;
 }
 
 EntityApiHandler::AuthContext EntityApiHandler::extractAuthContext(
@@ -781,7 +861,12 @@ http::response<http::string_body> EntityApiHandler::handlePost(
         const std::string key = body_json["key"].get<std::string>();
         auto put_request = req;
         put_request.method(http::verb::put);
-        const std::string target = "/entities/" + key;
+        std::string target = "/entities/" + key;
+        const std::string original_target(req.target());
+        const auto query_position = original_target.find('?');
+        if (query_position != std::string::npos) {
+            target.append(original_target, query_position, std::string::npos);
+        }
         put_request.target(target);
         return handlePut(put_request);
     } catch (const json::exception& e) {
@@ -826,55 +911,12 @@ http::response<http::string_body> EntityApiHandler::handlePut(
     };
     
     try {
-        std::string concern_str = "ONE";
-        const auto request_target = std::string(req.target());
-        const auto query_pos = request_target.find('?');
-        if (query_pos != std::string::npos) {
-            const auto query = request_target.substr(query_pos + 1);
-            const auto concern_pos = query.find("write_concern=");
-            if (concern_pos != std::string::npos) {
-                const auto value_start = concern_pos + 14;
-                const auto value_end = query.find('&', value_start);
-                concern_str = query.substr(
-                    value_start,
-                    value_end == std::string::npos
-                        ? std::string::npos
-                        : value_end - value_start);
-            }
-        }
-        const auto concern_level = sharding::parseWriteConcern(concern_str);
-        if (concern_level == sharding::WriteConcern::INVALID) {
-            span.setStatus(false, "Unsupported write concern");
+        const auto concern = parseRequestWriteConcern(req.target());
+        if (!concern.level) {
             return makeErrorResponse(
                 http::status::bad_request,
-                "Unsupported write_concern: " + concern_str,
-                req);
+                "Invalid write_concern: " + concern.token, req);
         }
-        sharding::WriteConcernConfig wc_config;
-        wc_config.level = concern_level;
-        wc_config.timeout = config_.write_concern_timeout;
-        if (concern_level != sharding::WriteConcern::ONE) {
-            if (!config_.feature_replication || !replication_coordinator_ ||
-                !wal_manager_) {
-                span.setStatus(false, "Replication unavailable");
-                return makeErrorResponse(
-                    http::status::service_unavailable,
-                    "Requested write concern cannot be met because replication or "
-                    "durable WAL dependencies are unavailable",
-                    req);
-            }
-            const auto preflight =
-                replication_coordinator_->preflightWriteConcern(wc_config);
-            if (!preflight.success) {
-                span.setStatus(false, preflight.error_message);
-                return makeErrorResponse(
-                    http::status::service_unavailable,
-                    "Requested write concern cannot be met: " +
-                        preflight.error_message,
-                    req);
-            }
-        }
-
         // Parse request body
         auto body_json = json::parse(req.body());
         
@@ -911,6 +953,30 @@ http::response<http::string_body> EntityApiHandler::handlePut(
         }
         std::string table = key.substr(0, pos);
         std::string pk = key.substr(pos+1);
+
+        std::string preflight_error;
+        if (!preflightEntityWriteConcern(
+                config_.feature_replication,
+                *concern.level,
+                wal_manager_,
+                replication_coordinator_,
+                entity_wal_outbox_relay_,
+                preflight_error)) {
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "Write concern " + concern.token +
+                    " is unavailable before the entity mutation: " +
+                    preflight_error,
+                req);
+        }
+        if (config_.feature_replication && spatial_index_ &&
+            spatial_index_->hasSpatialIndex(table)) {
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "Geo side effects are unsupported for canonical entity WAL "
+                "replication; refuse the mutation before commit",
+                req);
+        }
 
         if (auto resp = requireCollectionPolicy(req, request_auth, "write", table)) {
             return *resp;
@@ -952,6 +1018,48 @@ http::response<http::string_body> EntityApiHandler::handlePut(
                 req);
         }
         const auto stored_entity_json = entity.toJson();
+        sharding::WALCapacityReservation wal_capacity_reservation;
+        if (config_.feature_replication && wal_manager_) {
+            themis::sharding::WALEntry candidate;
+            candidate.lsn = sharding::LSN(
+                std::numeric_limits<uint64_t>::max() - 1,
+                std::numeric_limits<uint64_t>::max() - 1);
+            candidate.type = themis::sharding::WALEntryType::INSERT;
+            candidate.transaction_id =
+                "entity-wal-outbox/v1/" +
+                std::string(20, '9');
+            candidate.data = {
+                {"representation", "entity-v1"},
+                {"collection", table},
+                {"primary_key", pk},
+                {"entity_version",
+                 std::numeric_limits<uint64_t>::max()},
+                {"entity", nlohmann::json::parse(stored_entity_json)},
+                {"batch_id",
+                 std::to_string(std::numeric_limits<uint64_t>::max())},
+                {"batch_index", 0u},
+                {"batch_size", 1u},
+            };
+            size_t candidate_bytes = 0;
+            std::string capacity_error;
+            if (!themis::sharding::detail::transportEntrySize(
+                    candidate, candidate_bytes, capacity_error) ||
+                !wal_manager_->reserveAppendCapacity(
+                    1,
+                    candidate.serialize().size(),
+                    wal_capacity_reservation,
+                    capacity_error) ||
+                (replication_coordinator_ &&
+                 !replication_coordinator_->preflightLogicalBatch(
+                     1, candidate_bytes, capacity_error))) {
+                return makeErrorResponse(
+                    http::status::payload_too_large,
+                    "Entity mutation cannot be carried as one logical WAL "
+                    "transaction: " +
+                        capacity_error,
+                    req);
+            }
+        }
 
         // Capture before snapshot for CDC enrichment (read prior to the write)
         std::optional<std::string> cdc_before_snapshot = {};
@@ -1024,10 +1132,72 @@ http::response<http::string_body> EntityApiHandler::handlePut(
             return makeErrorResponse(http::status::internal_server_error,
                 "Index/Storage update failed: " + st.message, req);
         }
+
+        std::optional<uint64_t> wal_outbox_operation_id;
+        if (config_.feature_replication) {
+            const auto wal_payload = nlohmann::json{
+                {"representation", "entity-v1"},
+                {"collection", table},
+                {"primary_key", pk},
+                {"entity", nlohmann::json::parse(stored_entity_json)},
+                {"batch_id", std::to_string(transaction->getId())},
+                {"batch_index", 0u},
+                {"batch_size", 1u},
+            };
+            uint64_t staged_operation_id = 0;
+            const auto outbox_status =
+                transaction->stageEntityWALOutbox(
+                    "INSERT", wal_payload.dump(), staged_operation_id);
+            if (!outbox_status.ok) {
+                const bool rollback_confirmed =
+                    rollbackEntityMutation(
+                        *tx_manager_, transaction_id, outbox_status);
+                span.setStatus(false, outbox_status.message);
+                return makeErrorResponse(
+                    rollback_confirmed
+                        ? http::status::internal_server_error
+                        : http::status::service_unavailable,
+                    rollback_confirmed
+                        ? "Transactional entity WAL outbox staging failed: " +
+                              outbox_status.message
+                        : "Entity WAL outbox staging failed and transaction "
+                          "cleanup is not confirmed: " +
+                              outbox_status.message,
+                    req);
+            }
+            wal_outbox_operation_id = staged_operation_id;
+            if (wal_capacity_reservation.valid()) {
+                const std::array<uint64_t, 1> reserved_operation_ids{
+                    staged_operation_id};
+                std::string reservation_error;
+                if (!wal_capacity_reservation.bindOperationIds(
+                        reserved_operation_ids, reservation_error)) {
+                    const auto rollback =
+                        tx_manager_->rollbackTransactionOutcome(
+                            transaction_id);
+                    return makeErrorResponse(
+                        rollback ==
+                                TransactionManager::RollbackOutcome::RolledBack
+                            ? http::status::service_unavailable
+                            : http::status::internal_server_error,
+                        "Entity WAL capacity reservation could not be bound: " +
+                            reservation_error,
+                        req);
+                }
+            }
+        }
         
         const auto commit_status = tx_manager_->commitTransaction(transaction_id);
         if (!commit_status.ok) {
             span.setStatus(false, commit_status.message);
+            if (isIndeterminateCommitOutcome(
+                    commit_status.finalization_outcome)) {
+                primary_committed = true;
+                return makeIndeterminateResponse(
+                    http::status::service_unavailable,
+                    concern.token,
+                    commit_status.message);
+            }
             const auto response_status =
                 commit_status.message.find("MVCC conflict") != std::string::npos
                     ? http::status::conflict
@@ -1038,6 +1208,48 @@ http::response<http::string_body> EntityApiHandler::handlePut(
                 req);
         }
         primary_committed = true;
+
+        std::optional<sharding::LSN> published_wal_lsn;
+        if (wal_outbox_operation_id) {
+            if (!entity_wal_outbox_relay_) {
+                const auto error =
+                    "Entity WAL outbox is pending because the WAL relay is "
+                    "not configured; the primary write is committed";
+                span.setStatus(false, error);
+                return makeIndeterminateResponse(
+                    http::status::service_unavailable,
+                    concern.token,
+                    error);
+            }
+            try {
+                const auto publication =
+                    entity_wal_outbox_relay_->publishThrough(
+                        *wal_outbox_operation_id,
+                        &wal_capacity_reservation);
+                if (!publication.tail_lsn) {
+                    throw std::runtime_error(
+                        "entity WAL outbox did not return the committed tail");
+                }
+                published_wal_lsn = publication.tail_lsn;
+                if (multi_primary_coordinator_) {
+                    for (const auto& lsn : publication.published_lsns) {
+                        multi_primary_coordinator_->recordWrite(lsn);
+                    }
+                }
+            } catch (const std::exception& error) {
+                const auto message =
+                    "Entity WAL outbox publication failed after the primary "
+                    "write committed: " +
+                    std::string(error.what());
+                entity_wal_outbox_relay_->notify();
+                THEMIS_WARN("{}", message);
+                span.setStatus(false, message);
+                return makeIndeterminateResponse(
+                    http::status::service_unavailable,
+                    concern.token,
+                    message);
+            }
+        }
 
         // Geo MVP: Update spatial index if enabled (best-effort, non-transactional)
         if (spatial_index_ && config_.feature_geo) {
@@ -1112,8 +1324,8 @@ http::response<http::string_body> EntityApiHandler::handlePut(
                     // SecondaryIndexManager::put above has succeeded.
                     auto write_handler = [this, table, pk](
                         const std::string& shard_id,
-                        const std::string& doc_id,
-                        const std::vector<uint8_t>& data) -> bool {
+                        const std::string& /*doc_id*/,
+                        const std::vector<uint8_t>& /*data*/) -> bool {
                         try {
                             const auto shard = shard_topology_->getShard(shard_id);
                             if (!shard || !shard->is_healthy) {
@@ -1125,27 +1337,16 @@ http::response<http::string_body> EntityApiHandler::handlePut(
                                 shard_id == config_.local_shard_id) {
                                 return true;
                             }
-                            if (shard->primary_endpoint.empty()) {
-                                THEMIS_WARN("RAID target shard {} has no configured gRPC endpoint",
-                                            shard_id);
-                                return false;
-                            }
-
-                            const auto client = getRaidRpcClient(
-                                shard_id, shard->primary_endpoint);
-                            const std::string serialized_payload(
-                                data.begin(), data.end());
-                            const auto payload =
-                                nlohmann::json::parse(serialized_payload);
-                            const auto timestamp_ns =
-                                std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                    std::chrono::system_clock::now().time_since_epoch())
-                                    .count();
-                            return client->writeEntity(
-                                table, pk, payload, static_cast<uint64_t>(timestamp_ns));
+                            THEMIS_WARN(
+                                "RAID direct write to remote shard {} for {}:{} "
+                                "is unavailable; source-aware WAL replication "
+                                "must use ApplyWalBatch",
+                                shard_id, table, pk);
+                            return false;
                         } catch (const std::exception& e) {
-                            THEMIS_WARN("RAID write to shard {} for {} failed: {}",
-                                        shard_id, doc_id, e.what());
+                            THEMIS_WARN(
+                                "RAID write to shard {} for {}:{} failed: {}",
+                                shard_id, table, pk, e.what());
                             return false;
                         }
                     };
@@ -1190,30 +1391,58 @@ http::response<http::string_body> EntityApiHandler::handlePut(
 
         // Write concern enforcement (RAID replication)
         // Parse write concern from query params (default: ONE)
-        // If replication coordinator exists and concern > ONE, wait for quorum
+        std::string concern_str = "ONE";
+        auto target_str = std::string(req.target());
+        auto qpos = target_str.find('?');
+        if (qpos != std::string::npos) {
+            auto query = target_str.substr(qpos + 1);
+            auto params = query; // simple parse: write_concern=MAJORITY
+            auto wc_pos = params.find("write_concern=");
+            if (wc_pos != std::string::npos) {
+                auto wc_start = wc_pos + 14; // len("write_concern=")
+                auto wc_end = params.find('&', wc_start);
+                concern_str = params.substr(wc_start, wc_end == std::string::npos ? std::string::npos : wc_end - wc_start);
+            }
+        }
+
+        sharding::WriteConcernConfig wc_config;
+        wc_config.level = *concern.level;
+        wc_config.timeout = std::chrono::milliseconds(5000); // 5s default
+
+        // A stronger concern must not silently downgrade when replication is
+        // not configured. The primary transaction is already committed here;
+        // report the indeterminate client outcome as service unavailable.
+        if (wc_config.level != sharding::WriteConcern::ONE &&
+            (!config_.feature_replication || !replication_coordinator_)) {
+            const auto error =
+                "Write concern " + concern_str +
+                " is unavailable; the primary write may already be committed";
+            THEMIS_WARN("{}", error);
+            span.setStatus(false, error);
+            return makeIndeterminateResponse(
+                http::status::service_unavailable, concern_str, error);
+        }
+
         if (wc_config.level != sharding::WriteConcern::ONE) {
-            // Append to WAL to track LSN
-            sharding::WALEntry wal_entry;
-            wal_entry.lsn = wal_manager_ ? wal_manager_->getCurrentLSN() : sharding::LSN{0, 0};
-            wal_entry.type = sharding::WALEntryType::INSERT;
-            wal_entry.timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::system_clock::now().time_since_epoch()
-            ).count();
-            wal_entry.transaction_id = ""; // optional
-            wal_entry.data = nlohmann::json{
-                {"key", key}, {"value", stored_entity_json}};
-
-            if (wal_manager_) {
-                wal_entry.lsn = wal_manager_->append(wal_entry);
+            if (!published_wal_lsn) {
+                const auto error =
+                    "Entity WAL outbox publication is unavailable after the "
+                    "primary write committed";
+                THEMIS_WARN("{}", error);
+                span.setStatus(false, error);
+                return makeIndeterminateResponse(
+                    http::status::service_unavailable,
+                    concern_str,
+                    error);
             }
 
-            // Record multi-primary bookkeeping (logical clock/heartbeat)
-            if (multi_primary_coordinator_) {
-                multi_primary_coordinator_->recordWrite(wal_entry.lsn);
-            }
-
-            auto write_result = replication_coordinator_->waitForReplication(wal_entry.lsn, wc_config);
+            auto write_result =
+                replication_coordinator_->waitForReplication(
+                    *published_wal_lsn, wc_config);
             if (!write_result.success) {
+                const auto error =
+                    "Write concern not met: " + write_result.error_message +
+                    "; the primary write is already committed";
                 THEMIS_WARN("Write concern {} failed for {}: {}", concern_str, key, write_result.error_message);
                 span.setStatus(false, write_result.error_message);
                 const auto timeout =
@@ -1274,8 +1503,32 @@ http::response<http::string_body> EntityApiHandler::handleDelete(
         return *resp;
     }
     auto span = Tracer::startSpan("DELETE /entities/:key");
+    bool primary_committed = false;
+    const auto makeIndeterminateResponse = [&, this](
+        http::status status,
+        const std::string& concern,
+        const std::string& detail) {
+        json response = {
+            {"success", false},
+            {"error", true},
+            {"status_code", static_cast<int>(status)},
+            {"write_concern", concern},
+            {"primary_committed", true},
+            {"outcome", "locally_committed_indeterminate"},
+            {"retry_safe", false},
+            {"message", "Entity primary write is committed, but the requested "
+                        "durability acknowledgement was not satisfied: " + detail}
+        };
+        return makeResponse(status, response.dump(), req);
+    };
     
     try {
+        const auto concern = parseRequestWriteConcern(req.target());
+        if (!concern.level) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "Invalid write_concern: " + concern.token, req);
+        }
         auto key = extractPathParam(std::string(req.target()), "/entities/");
         if (key.empty()) {
             span.setStatus(false, "Missing entity key");
@@ -1293,12 +1546,69 @@ http::response<http::string_body> EntityApiHandler::handleDelete(
         std::string table = key.substr(0, pos);
         std::string pk = key.substr(pos+1);
 
+        std::string preflight_error;
+        if (!preflightEntityWriteConcern(
+                config_.feature_replication,
+                *concern.level,
+                wal_manager_,
+                replication_coordinator_,
+                entity_wal_outbox_relay_,
+                preflight_error)) {
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "Write concern " + concern.token +
+                    " is unavailable before the entity delete: " +
+                    preflight_error,
+                req);
+        }
+        if (config_.feature_replication && spatial_index_ &&
+            spatial_index_->hasSpatialIndex(table)) {
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "Geo side effects are unsupported for canonical entity WAL "
+                "replication; refuse the mutation before commit",
+                req);
+        }
+
         if (auto resp = requireCollectionPolicy(req, request_auth, "delete", table)) {
             return *resp;
         }
 
         span.setAttribute("entity.table", table);
         span.setAttribute("entity.pk", pk);
+
+        sharding::WALCapacityReservation wal_capacity_reservation;
+        if (config_.feature_replication && wal_manager_) {
+            themis::sharding::WALEntry candidate;
+            candidate.lsn = sharding::LSN(
+                std::numeric_limits<uint64_t>::max() - 1,
+                std::numeric_limits<uint64_t>::max() - 1);
+            candidate.type = themis::sharding::WALEntryType::DELETE;
+            candidate.transaction_id =
+                "entity-wal-outbox/v1/" + std::string(20, '9');
+            candidate.data = {
+                {"representation", "entity-v1"},
+                {"collection", table},
+                {"primary_key", pk},
+                {"entity_version", std::numeric_limits<uint64_t>::max()},
+                {"batch_id",
+                 std::to_string(std::numeric_limits<uint64_t>::max())},
+                {"batch_index", 0u},
+                {"batch_size", 1u},
+            };
+            std::string capacity_error;
+            if (!wal_manager_->reserveAppendCapacity(
+                    1,
+                    candidate.serialize().size(),
+                    wal_capacity_reservation,
+                    capacity_error)) {
+                return makeErrorResponse(
+                    http::status::payload_too_large,
+                    "Entity delete cannot be admitted to the canonical WAL: " +
+                        capacity_error,
+                    req);
+            }
+        }
         
         // Capture before snapshot for CDC enrichment (read prior to the delete)
         std::optional<std::string> cdc_before_snapshot = {};
@@ -1366,9 +1676,69 @@ http::response<http::string_body> EntityApiHandler::handleDelete(
                 "Index/Storage delete failed: " + st.message, req);
         }
 
+        std::optional<uint64_t> wal_outbox_operation_id;
+        if (config_.feature_replication) {
+            const auto wal_payload = nlohmann::json{
+                {"representation", "entity-v1"},
+                {"collection", table},
+                {"primary_key", pk},
+                {"batch_id", std::to_string(transaction->getId())},
+                {"batch_index", 0u},
+                {"batch_size", 1u},
+            };
+            uint64_t staged_operation_id = 0;
+            const auto outbox_status =
+                transaction->stageEntityWALOutbox(
+                    "DELETE", wal_payload.dump(), staged_operation_id);
+            if (!outbox_status.ok) {
+                const bool rollback_confirmed =
+                    rollbackEntityMutation(
+                        *tx_manager_, transaction_id, outbox_status);
+                span.setStatus(false, outbox_status.message);
+                return makeErrorResponse(
+                    rollback_confirmed
+                        ? http::status::internal_server_error
+                        : http::status::service_unavailable,
+                    rollback_confirmed
+                        ? "Transactional entity WAL outbox staging failed: " +
+                              outbox_status.message
+                        : "Entity WAL outbox staging failed and transaction "
+                          "cleanup is not confirmed: " +
+                              outbox_status.message,
+                    req);
+            }
+            wal_outbox_operation_id = staged_operation_id;
+            if (wal_capacity_reservation.valid()) {
+                const std::array<uint64_t, 1> reserved_operation_ids{
+                    staged_operation_id};
+                std::string reservation_error;
+                if (!wal_capacity_reservation.bindOperationIds(
+                        reserved_operation_ids, reservation_error)) {
+                    const auto rollback =
+                        tx_manager_->rollbackTransactionOutcome(
+                            transaction_id);
+                    return makeErrorResponse(
+                        rollback ==
+                                TransactionManager::RollbackOutcome::RolledBack
+                            ? http::status::service_unavailable
+                            : http::status::internal_server_error,
+                        "Entity delete WAL capacity reservation could not be bound: " +
+                            reservation_error,
+                        req);
+                }
+            }
+        }
+
         const auto commit_status = tx_manager_->commitTransaction(transaction_id);
         if (!commit_status.ok) {
             span.setStatus(false, commit_status.message);
+            if (isIndeterminateCommitOutcome(
+                    commit_status.finalization_outcome)) {
+                return makeIndeterminateResponse(
+                    http::status::service_unavailable,
+                    concern.token,
+                    commit_status.message);
+            }
             const auto response_status =
                 commit_status.message.find("MVCC conflict") != std::string::npos
                     ? http::status::conflict
@@ -1377,6 +1747,49 @@ http::response<http::string_body> EntityApiHandler::handleDelete(
                 response_status,
                 "Transactional entity delete failed: " + commit_status.message,
                 req);
+        }
+        primary_committed = true;
+
+        std::optional<sharding::LSN> published_wal_lsn;
+        if (wal_outbox_operation_id) {
+            if (!entity_wal_outbox_relay_) {
+                const auto error =
+                    "Entity WAL outbox is pending because the WAL relay is "
+                    "not configured; the primary delete is committed";
+                span.setStatus(false, error);
+                return makeIndeterminateResponse(
+                    http::status::service_unavailable,
+                    concern.token,
+                    error);
+            }
+            try {
+                const auto publication =
+                    entity_wal_outbox_relay_->publishThrough(
+                        *wal_outbox_operation_id,
+                        &wal_capacity_reservation);
+                if (!publication.tail_lsn) {
+                    throw std::runtime_error(
+                        "entity WAL outbox did not return the committed tail");
+                }
+                published_wal_lsn = publication.tail_lsn;
+                if (multi_primary_coordinator_) {
+                    for (const auto& lsn : publication.published_lsns) {
+                        multi_primary_coordinator_->recordWrite(lsn);
+                    }
+                }
+            } catch (const std::exception& error) {
+                const auto message =
+                    "Entity WAL outbox publication failed after the primary "
+                    "delete committed: " +
+                    std::string(error.what());
+                entity_wal_outbox_relay_->notify();
+                THEMIS_WARN("{}", message);
+                span.setStatus(false, message);
+                return makeIndeterminateResponse(
+                    http::status::service_unavailable,
+                    concern.token,
+                    message);
+            }
         }
 
         if (spatial_index_ && config_.feature_geo && geo_before_snapshot) {
@@ -1409,6 +1822,84 @@ http::response<http::string_body> EntityApiHandler::handleDelete(
             }
         }
 
+        // Stronger concerns staged the identity-only DELETE with the local
+        // transaction and the relay already published it before this wait.
+        std::string concern_str = "ONE";
+        const auto target_str = std::string(req.target());
+        const auto qpos = target_str.find('?');
+        if (qpos != std::string::npos) {
+            const auto query = target_str.substr(qpos + 1);
+            const auto wc_pos = query.find("write_concern=");
+            if (wc_pos != std::string::npos) {
+                const auto wc_start = wc_pos + 14;
+                const auto wc_end = query.find('&', wc_start);
+                concern_str = query.substr(
+                    wc_start,
+                    wc_end == std::string::npos
+                        ? std::string::npos
+                        : wc_end - wc_start);
+            }
+        }
+
+        sharding::WriteConcernConfig wc_config;
+        wc_config.level = *concern.level;
+        wc_config.timeout = std::chrono::milliseconds(5000);
+
+        if (wc_config.level != sharding::WriteConcern::ONE &&
+            (!config_.feature_replication || !replication_coordinator_)) {
+            const auto error =
+                "Write concern " + concern_str +
+                " is unavailable; the primary delete is already committed";
+            THEMIS_WARN("{}", error);
+            span.setStatus(false, error);
+            return makeIndeterminateResponse(
+                http::status::service_unavailable,
+                concern_str,
+                error);
+        }
+
+        if (wc_config.level != sharding::WriteConcern::ONE) {
+            if (!published_wal_lsn) {
+                const auto error =
+                    "Entity WAL outbox publication is unavailable after the "
+                    "primary delete committed";
+                THEMIS_WARN("{}", error);
+                span.setStatus(false, error);
+                return makeIndeterminateResponse(
+                    http::status::service_unavailable,
+                    concern_str,
+                    error);
+            }
+
+            const auto write_result =
+                replication_coordinator_->waitForReplication(
+                    *published_wal_lsn, wc_config);
+            if (!write_result.success) {
+                const auto error =
+                    "Write concern not met: " + write_result.error_message +
+                    "; the primary delete is already committed";
+                THEMIS_WARN("Write concern {} failed for {}: {}",
+                            concern_str, key, write_result.error_message);
+                span.setStatus(false, error);
+                const auto timeout =
+                    write_result.error_message.find("timeout") !=
+                    std::string::npos;
+                return makeIndeterminateResponse(
+                    timeout
+                        ? http::status::gateway_timeout
+                        : http::status::service_unavailable,
+                    concern_str,
+                    write_result.error_message);
+            }
+            span.setAttribute("write_concern.level", concern_str);
+            span.setAttribute(
+                "write_concern.acks",
+                static_cast<int64_t>(write_result.replicas_acknowledged));
+            span.setAttribute(
+                "write_concern.latency_ms",
+                static_cast<int64_t>(write_result.latency.count()));
+        }
+
         span.setStatus(true);
         span.setAttribute("entity.cdc_recorded", changefeed_ && config_.feature_cdc);
 
@@ -1421,6 +1912,12 @@ http::response<http::string_body> EntityApiHandler::handleDelete(
     } catch (const std::exception& e) {
         THEMIS_ERROR("DELETE entity error: {}", e.what());
         span.setStatus(false, e.what());
+        if (primary_committed) {
+            return makeIndeterminateResponse(
+                http::status::internal_server_error,
+                "unknown",
+                e.what());
+        }
         return makeErrorResponse(http::status::internal_server_error, e.what(), req);
     }
 }
@@ -1439,8 +1936,32 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
         return *resp;
     }
     auto span = Tracer::startSpan("POST /entities/batch");
+    bool primary_committed = false;
+    const auto makeIndeterminateResponse = [&, this](
+        http::status status,
+        const std::string& concern,
+        const std::string& detail) {
+        json response = {
+            {"success", false},
+            {"error", true},
+            {"status_code", static_cast<int>(status)},
+            {"write_concern", concern},
+            {"primary_committed", true},
+            {"outcome", "locally_committed_indeterminate"},
+            {"retry_safe", false},
+            {"message", "Entity primary batch is committed, but the requested "
+                        "durability acknowledgement was not satisfied: " + detail}
+        };
+        return makeResponse(status, response.dump(), req);
+    };
     
     try {
+        const auto concern = parseRequestWriteConcern(req.target());
+        if (!concern.level) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "Invalid write_concern: " + concern.token, req);
+        }
         // Parse request
         auto body_json = json::parse(req.body());
         
@@ -1457,6 +1978,22 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
             span.setStatus(false, "Empty operations array");
             return makeErrorResponse(http::status::bad_request, 
                 "Operations array cannot be empty", req);
+        }
+
+        std::string preflight_error;
+        if (!preflightEntityWriteConcern(
+                config_.feature_replication,
+                *concern.level,
+                wal_manager_,
+                replication_coordinator_,
+                entity_wal_outbox_relay_,
+                preflight_error)) {
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "Write concern " + concern.token +
+                    " is unavailable before the entity batch: " +
+                    preflight_error,
+                req);
         }
         
         // Limit batch size to prevent memory exhaustion
@@ -1485,6 +2022,7 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
             int64_t index;
             std::optional<std::string> before_snapshot; // captured before write for CDC
             std::optional<BaseEntity> entity;
+            std::optional<uint64_t> wal_operation_id;
         };
         std::vector<ValidatedOp> validated_ops;
         validated_ops.reserve(total);
@@ -1541,6 +2079,17 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
                         {"index", i},
                         {"key", key},
                         {"error", "Key contains invalid table or pk characters"}
+                    });
+                    continue;
+                }
+                if (config_.feature_replication && spatial_index_ &&
+                    spatial_index_->hasSpatialIndex(table)) {
+                    errors.push_back({
+                        {"index", i},
+                        {"key", key},
+                        {"error",
+                         "Geo side effects are unsupported for canonical "
+                         "entity WAL replication"}
                     });
                     continue;
                 }
@@ -1657,6 +2206,91 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
             return makeResponse(status, response.dump(), req);
         };
 
+        sharding::WALCapacityReservation wal_capacity_reservation;
+        if (config_.feature_replication &&
+            wal_manager_ &&
+            !executable_ops.empty()) {
+            size_t serialized_batch_bytes = 0;
+            size_t serialized_wal_batch_bytes = 0;
+            for (size_t batch_index = 0;
+                 batch_index < executable_ops.size();
+                 ++batch_index) {
+                const auto& operation = executable_ops[batch_index];
+                themis::sharding::WALEntry candidate;
+                candidate.lsn = sharding::LSN(
+                    std::numeric_limits<uint64_t>::max() - 1,
+                    std::numeric_limits<uint64_t>::max() - 1);
+                candidate.type =
+                    operation.op_type == "put"
+                        ? themis::sharding::WALEntryType::INSERT
+                        : themis::sharding::WALEntryType::DELETE;
+                candidate.transaction_id =
+                    "entity-wal-outbox/v1/" +
+                    std::string(20, '9');
+                candidate.data = {
+                    {"representation", "entity-v1"},
+                    {"collection", operation.table},
+                    {"primary_key", operation.pk},
+                    {"entity_version",
+                     std::numeric_limits<uint64_t>::max()},
+                    {"batch_id",
+                     std::to_string(
+                         std::numeric_limits<uint64_t>::max())},
+                    {"batch_index", batch_index},
+                    {"batch_size", executable_ops.size()},
+                };
+                if (operation.op_type == "put") {
+                    candidate.data["entity"] =
+                        nlohmann::json::parse(
+                            operation.entity->toJson());
+                }
+                size_t candidate_bytes = 0;
+                std::string sizing_error;
+                if (!themis::sharding::detail::transportEntrySize(
+                        candidate, candidate_bytes, sizing_error) ||
+                    candidate_bytes >
+                        std::numeric_limits<size_t>::max() -
+                            serialized_batch_bytes) {
+                    return makeAbortedBatchResponse(
+                        http::status::payload_too_large,
+                        "Unable to admit entity batch transport size: " +
+                            sizing_error,
+                        std::nullopt);
+                }
+                serialized_batch_bytes += candidate_bytes;
+                const auto wal_candidate_bytes =
+                    candidate.serialize().size();
+                if (wal_candidate_bytes >
+                    std::numeric_limits<size_t>::max() -
+                        serialized_wal_batch_bytes) {
+                    return makeAbortedBatchResponse(
+                        http::status::payload_too_large,
+                        "Entity batch WAL size overflow",
+                        std::nullopt);
+                }
+                serialized_wal_batch_bytes += wal_candidate_bytes;
+            }
+            std::string capacity_error;
+            if (!wal_manager_->reserveAppendCapacity(
+                    executable_ops.size(),
+                    serialized_wal_batch_bytes,
+                    wal_capacity_reservation,
+                    capacity_error) ||
+            (replication_coordinator_ &&
+             !replication_coordinator_->preflightLogicalBatch(
+                 executable_ops.size(),
+                 serialized_batch_bytes,
+                 capacity_error))) {
+                return makeAbortedBatchResponse(
+                    http::status::payload_too_large,
+                    "Entity batch cannot be carried as one logical WAL "
+                    "transaction: " +
+                        capacity_error,
+                    std::nullopt);
+            }
+        }
+
+        std::optional<sharding::LSN> published_wal_lsn;
         if (executable_ops.empty()) {
             succeeded = 0;
         } else {
@@ -1684,7 +2318,12 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
                     std::nullopt);
             }
 
-            for (auto& operation : executable_ops) {
+            const std::string replication_batch_id =
+                std::to_string(transaction->getId());
+            for (size_t batch_index = 0;
+                 batch_index < executable_ops.size();
+                 ++batch_index) {
+                auto& operation = executable_ops[batch_index];
                 if ((changefeed_ && config_.feature_cdc) ||
                     (spatial_index_ && config_.feature_geo)) {
                     auto preimage = transaction->readEntityJson(
@@ -1717,18 +2356,105 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
                     return makeAbortedBatchResponse(
                         response_status, status.message, operation.index);
                 }
+
+                if (config_.feature_replication) {
+                    nlohmann::json wal_payload = {
+                        {"representation", "entity-v1"},
+                        {"collection", operation.table},
+                        {"primary_key", operation.pk},
+                        {"batch_id", replication_batch_id},
+                        {"batch_index", batch_index},
+                        {"batch_size", executable_ops.size()},
+                    };
+                    if (operation.op_type == "put") {
+                        wal_payload["entity"] =
+                            nlohmann::json::parse(operation.entity->toJson());
+                    }
+                    uint64_t staged_operation_id = 0;
+                    const auto outbox_status =
+                        transaction->stageEntityWALOutbox(
+                            operation.op_type == "put"
+                                ? "INSERT"
+                                : "DELETE",
+                            wal_payload.dump(),
+                            staged_operation_id);
+                    if (!outbox_status.ok) {
+                        if (!rollbackEntityMutation(
+                                *tx_manager_, transaction_id,
+                                outbox_status)) {
+                            span.setStatus(
+                                false,
+                                "Batch outbox staging cleanup is not confirmed");
+                            return makeErrorResponse(
+                                http::status::service_unavailable,
+                                "Batch WAL outbox staging failed and "
+                                "transaction cleanup is not confirmed: " +
+                                    outbox_status.message,
+                                req);
+                        }
+                        return makeAbortedBatchResponse(
+                            http::status::internal_server_error,
+                            outbox_status.message,
+                            operation.index);
+                    }
+                    operation.wal_operation_id = staged_operation_id;
+                }
+            }
+
+            if (wal_capacity_reservation.valid()) {
+                std::vector<uint64_t> reserved_operation_ids;
+                reserved_operation_ids.reserve(executable_ops.size());
+                for (const auto& operation : executable_ops) {
+                    if (!operation.wal_operation_id) {
+                        const auto rollback =
+                            tx_manager_->rollbackTransactionOutcome(
+                                transaction_id);
+                        return makeErrorResponse(
+                            rollback ==
+                                    TransactionManager::RollbackOutcome::
+                                        RolledBack
+                                ? http::status::internal_server_error
+                                : http::status::service_unavailable,
+                            "Batch WAL reservation cannot bind a missing operation ID",
+                            req);
+                    }
+                    reserved_operation_ids.push_back(
+                        *operation.wal_operation_id);
+                }
+                std::string reservation_error;
+                if (!wal_capacity_reservation.bindOperationIds(
+                        reserved_operation_ids, reservation_error)) {
+                    const auto rollback =
+                        tx_manager_->rollbackTransactionOutcome(
+                            transaction_id);
+                    return makeErrorResponse(
+                        rollback ==
+                                TransactionManager::RollbackOutcome::RolledBack
+                            ? http::status::service_unavailable
+                            : http::status::internal_server_error,
+                        "Batch WAL capacity reservation could not be bound: " +
+                            reservation_error,
+                        req);
+                }
             }
 
             const auto commit_status = tx_manager_->commitTransaction(transaction_id);
             if (!commit_status.ok) {
+                if (isIndeterminateCommitOutcome(
+                        commit_status.finalization_outcome)) {
+                    return makeIndeterminateResponse(
+                        http::status::service_unavailable,
+                        concern.token,
+                        commit_status.message);
+                }
                 if (!rollbackEntityMutation(
                         *tx_manager_, transaction_id, commit_status)) {
                     span.setStatus(false, "Batch commit outcome is indeterminate");
-                    return makeErrorResponse(
+                    return makeIndeterminateResponse(
                         http::status::service_unavailable,
-                        "Batch commit failed and transaction outcome is indeterminate: " +
-                            commit_status.message,
-                        req);
+                        concern.token,
+                        "Batch commit cleanup could not be confirmed: " +
+                            commit_status.message);
                 }
                 const auto response_status =
                     commit_status.message.find("MVCC conflict") != std::string::npos
@@ -1741,6 +2467,53 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
             }
 
             succeeded = static_cast<int64_t>(executable_ops.size());
+            primary_committed = true;
+
+            if (config_.feature_replication) {
+                if (executable_ops.back().wal_operation_id == std::nullopt) {
+                    return makeIndeterminateResponse(
+                        http::status::service_unavailable,
+                        concern.token,
+                        "Primary batch committed without its final WAL "
+                        "outbox operation ID");
+                }
+                if (!entity_wal_outbox_relay_) {
+                    return makeIndeterminateResponse(
+                        http::status::service_unavailable,
+                        concern.token,
+                        "Entity WAL outbox is pending because the WAL relay "
+                        "is not configured; the primary batch is committed");
+                }
+                try {
+                    const auto publication =
+                        entity_wal_outbox_relay_->publishThrough(
+                            *executable_ops.back().wal_operation_id,
+                            &wal_capacity_reservation);
+                    if (!publication.tail_lsn) {
+                        throw std::runtime_error(
+                            "entity WAL outbox did not return the batch tail");
+                    }
+                    published_wal_lsn = publication.tail_lsn;
+                    if (multi_primary_coordinator_) {
+                        for (const auto& lsn :
+                             publication.published_lsns) {
+                            multi_primary_coordinator_->recordWrite(lsn);
+                        }
+                    }
+                } catch (const std::exception& error) {
+                    const auto message =
+                        "Entity WAL outbox publication failed after the "
+                        "primary batch committed: " +
+                        std::string(error.what());
+                    entity_wal_outbox_relay_->notify();
+                    THEMIS_WARN("{}", message);
+                    span.setStatus(false, message);
+                    return makeIndeterminateResponse(
+                        http::status::service_unavailable,
+                        concern.token,
+                        message);
+                }
+            }
         }
 
         // Geo and CDC side effects happen only after the primary transaction commits.
@@ -1812,7 +2585,93 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
                 }
             }
         }
-        
+
+        if (!executable_ops.empty()) {
+            std::string concern_str = "ONE";
+            const auto target_str = std::string(req.target());
+            const auto qpos = target_str.find('?');
+            if (qpos != std::string::npos) {
+                const auto query = target_str.substr(qpos + 1);
+                const auto wc_pos = query.find("write_concern=");
+                if (wc_pos != std::string::npos) {
+                    const auto wc_start = wc_pos + 14;
+                    const auto wc_end = query.find('&', wc_start);
+                    concern_str = query.substr(
+                        wc_start,
+                        wc_end == std::string::npos
+                            ? std::string::npos
+                            : wc_end - wc_start);
+                }
+            }
+
+            sharding::WriteConcernConfig wc_config;
+            wc_config.level = *concern.level;
+            wc_config.timeout = std::chrono::milliseconds(5000);
+
+            if (wc_config.level != sharding::WriteConcern::ONE &&
+                (!config_.feature_replication ||
+                 !replication_coordinator_)) {
+                const auto error =
+                    "Write concern " + concern_str +
+                    " is unavailable; the primary batch may already be committed";
+                THEMIS_WARN("{}", error);
+                span.setStatus(false, error);
+                return makeIndeterminateResponse(
+                    http::status::service_unavailable,
+                    concern_str,
+                    error);
+            }
+
+            if (wc_config.level != sharding::WriteConcern::ONE) {
+                if (!published_wal_lsn) {
+                    const auto error =
+                        "Entity WAL outbox publication is unavailable after "
+                        "the primary batch committed";
+                    THEMIS_WARN("{}", error);
+                    span.setStatus(false, error);
+                    return makeIndeterminateResponse(
+                        http::status::service_unavailable,
+                        concern_str,
+                        error);
+                }
+
+                // The receiver applies WAL batches in sequence and only
+                // acknowledges a successful whole-batch tail. Register one
+                // pending concern at that final LSN: an exact-or-newer tail
+                // ACK covers every preceding operation in this ordered batch.
+                const auto write_result =
+                    replication_coordinator_->waitForReplication(
+                        *published_wal_lsn, wc_config);
+                if (!write_result.success) {
+                    const auto error =
+                        "Write concern not met: " + write_result.error_message +
+                        "; the primary batch is already committed";
+                    THEMIS_WARN(
+                        "Batch write concern {} failed at {}: {}",
+                        concern_str, published_wal_lsn->toString(),
+                        write_result.error_message);
+                    span.setStatus(false, error);
+                    const auto timeout =
+                        write_result.error_message.find("timeout") !=
+                        std::string::npos;
+                    return makeIndeterminateResponse(
+                        timeout
+                            ? http::status::gateway_timeout
+                            : http::status::service_unavailable,
+                        concern_str,
+                        write_result.error_message);
+                }
+                span.setAttribute("write_concern.level", concern_str);
+                span.setAttribute(
+                    "write_concern.acks",
+                    static_cast<int64_t>(
+                        write_result.replicas_acknowledged));
+                span.setAttribute(
+                    "write_concern.latency_ms",
+                    static_cast<int64_t>(write_result.latency.count()));
+            }
+        }
+
         int64_t failed = errors.size();
         
         span.setStatus(true);
@@ -1841,6 +2700,12 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
     } catch (const std::exception& e) {
         THEMIS_ERROR("Batch entities error: {}", e.what());
         span.setStatus(false, e.what());
+        if (primary_committed) {
+            return makeIndeterminateResponse(
+                http::status::internal_server_error,
+                "unknown",
+                e.what());
+        }
         return makeErrorResponse(http::status::internal_server_error, e.what(), req);
     }
 }
@@ -1917,15 +2782,18 @@ http::response<http::string_body> EntityApiHandler::handleBulkNdjson(
     if (auto resp = requireTenantAccess(req, "data:write", request_auth)) {
         return *resp;
     }
-    if (auth_ && auth_->isEnabled()) {
-        return makeErrorResponse(
-            http::status::forbidden,
-            "Authenticated document import is disabled until keys use canonical collection mapping",
-            req);
-    }
     auto span = Tracer::startSpan("POST /v2/documents");
 
     static constexpr size_t kMaxDocuments = 10000;
+    static constexpr std::string_view kDocumentsCollection = "documents";
+
+    const auto concern = parseRequestWriteConcern(req.target());
+    if (!concern.level) {
+        return makeErrorResponse(
+            http::status::bad_request,
+            "Invalid write_concern: " + concern.token,
+            req);
+    }
 
     // Validate Content-Type
     const auto ct_it = req.find(http::field::content_type);
@@ -1993,13 +2861,13 @@ http::response<http::string_body> EntityApiHandler::handleBulkNdjson(
     span.setAttribute("bulk.total_docs",   static_cast<int64_t>(documents.size()));
     span.setAttribute("bulk.parse_errors", static_cast<int64_t>(errors.size()));
 
-    // Insert valid documents.
-    int64_t inserted = 0;
     const auto total_documents = static_cast<int64_t>(documents.size() + errors.size());
+    json operations = json::array();
+    operations.get_ref<json::array_t&>().reserve(documents.size());
     size_t document_index = 0;
     for (const auto& doc : documents) {
         const auto current_document_index = document_index++;
-        // Each document must have a "key" field; generate one if absent.
+        // Generate a stable primary key when the document does not provide one.
         std::string key = {};
         if (doc.contains("_key") && doc["_key"].is_string()) {
             key = doc["_key"].get<std::string>();
@@ -2010,27 +2878,57 @@ http::response<http::string_body> EntityApiHandler::handleBulkNdjson(
             key = "doc_" + std::to_string(current_document_index);
         }
 
+        operations.push_back({
+            {"op", "put"},
+            {"key", std::string(kDocumentsCollection) + ":" + key},
+            {"blob", doc.dump()}
+        });
+    }
+
+    int64_t inserted = 0;
+    if (!operations.empty()) {
+        auto batch_request = req;
+        batch_request.method(http::verb::post);
+        std::string batch_target = "/entities/batch";
+        const std::string original_target(req.target());
+        const auto query_position = original_target.find('?');
+        if (query_position != std::string::npos) {
+            batch_target.append(original_target, query_position, std::string::npos);
+        }
+        batch_request.target(batch_target);
+        batch_request.set(
+            http::field::content_type, "application/json");
+        batch_request.body() = json{{"operations", operations}}.dump();
+        batch_request.prepare_payload();
+
+        const auto batch_response = handleBatch(batch_request);
+        if (batch_response.result() != http::status::ok) {
+            return batch_response;
+        }
+
         try {
-            if (!storage_) {
-                errors.push_back({
-                    {"key", key},
-                    {"error", "Storage is unavailable"}
-                });
-                continue;
+            const auto batch_result = json::parse(batch_response.body());
+            inserted = batch_result.at("succeeded").get<int64_t>();
+            if (batch_result.contains("errors")) {
+                for (auto error : batch_result.at("errors")) {
+                    if (error.contains("key") && error["key"].is_string()) {
+                        auto error_key = error["key"].get<std::string>();
+                        const std::string prefix =
+                            std::string(kDocumentsCollection) + ":";
+                        if (error_key.rfind(prefix, 0) == 0) {
+                            error["key"] = error_key.substr(prefix.size());
+                        }
+                    }
+                    errors.push_back(std::move(error));
+                }
             }
-            if (!storage_->put(key, doc.dump())) {
-                errors.push_back({
-                    {"key", key},
-                    {"error", "Storage write failed"}
-                });
-                continue;
-            }
-            ++inserted;
         } catch (const std::exception& ex) {
-            errors.push_back({
-                {"key",   key},
-                {"error", std::string("Storage error: ") + ex.what()}
-            });
+            span.setStatus(false, "batch_result_decode_failed");
+            return makeErrorResponse(
+                http::status::internal_server_error,
+                "Canonical document batch returned an invalid response: " +
+                    std::string(ex.what()),
+                req);
         }
     }
 

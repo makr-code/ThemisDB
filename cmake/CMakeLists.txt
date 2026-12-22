@@ -2985,7 +2985,6 @@ set(THEMIS_CORE_SOURCES
     ../src/sharding/raft_configuration.cpp
     ../src/sharding/raft_log.cpp
     ../src/sharding/raft_state.cpp
-    ../src/sharding/raft_wal_integration.cpp
     ../src/sharding/raft_consensus.cpp
     ../src/sharding/raft_db_state_machine.cpp
     ../src/sharding/recovery_set_activation_journal.cpp
@@ -2997,6 +2996,8 @@ set(THEMIS_CORE_SOURCES
     ../src/sharding/replica_consistency.cpp
     ../src/sharding/stream_protocol.cpp
     ../src/sharding/wal_applier.cpp
+    ../src/sharding/entity_wal_outbox.cpp
+    ../src/sharding/wal_replica_apply.cpp
     ../src/sharding/wal_manager.cpp
     ../src/sharding/wal_shipper.cpp
     ../src/sharding/replication_coordinator.cpp

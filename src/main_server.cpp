@@ -115,9 +115,11 @@
 #include "server/scoped_vector_writer_registry.h"
 #include "config/config_path_resolver.h"
 #include "config/config_metrics_exporter.h"
+#include "sharding/entity_wal_outbox.h"
 #include "updates/hardware_telemetry.h"
 #include "sharding/wal_applier.h"
 #include "sharding/wal_manager.h"
+#include "sharding/wal_replica_apply.h"
 #include "sharding/wal_shipper.h"
 #include "sharding/prometheus_metrics.h"
 #include "sharding/replication_coordinator.h"
@@ -507,6 +509,8 @@ static std::unique_ptr<api::ThemisDBGrpcService> g_themisdb_grpc_service;
 #endif
 
 static std::shared_ptr<themis::sharding::WALShipper> g_wal_shipper;
+static std::shared_ptr<themis::sharding::EntityWALOutboxRelay>
+    g_entity_wal_outbox_relay;
 
 // ShardRepairEngine — instantiated when RAID is active; owns its lifetime
 // together with the strategy object it references.
@@ -2501,6 +2505,87 @@ int main(int argc, char* argv[]) {
         local_shard_id = "shard-0";
     }
 
+    const auto legacy_entity_wal_path =
+        std::filesystem::path(db_path) / "entity_wal";
+    std::error_code legacy_wal_error;
+    if (std::filesystem::exists(
+            legacy_entity_wal_path, legacy_wal_error) &&
+        !std::filesystem::is_empty(
+            legacy_entity_wal_path, legacy_wal_error)) {
+        THEMIS_CRITICAL(
+            "Legacy entity_wal storage exists at '{}'; perform the explicit "
+            "offline migration before starting the canonical shared WAL",
+            legacy_entity_wal_path.string());
+        return 1;
+    }
+    if (legacy_wal_error) {
+        THEMIS_CRITICAL(
+            "Cannot inspect legacy entity_wal path '{}': {}",
+            legacy_entity_wal_path.string(),
+            legacy_wal_error.message());
+        return 1;
+    }
+    const auto legacy_distributed_wal_path =
+        std::filesystem::path(db_path) /
+        "distributed_transactions_2pc";
+    std::error_code legacy_distributed_error;
+    if (std::filesystem::exists(
+            legacy_distributed_wal_path,
+            legacy_distributed_error) &&
+        !std::filesystem::is_empty(
+            legacy_distributed_wal_path,
+            legacy_distributed_error)) {
+        THEMIS_CRITICAL(
+            "Legacy distributed transaction WAL exists at '{}'; perform the "
+            "explicit offline migration before starting the shared WAL",
+            legacy_distributed_wal_path.string());
+        return 1;
+    }
+    if (legacy_distributed_error) {
+        THEMIS_CRITICAL(
+            "Cannot inspect legacy distributed transaction WAL '{}': {}",
+            legacy_distributed_wal_path.string(),
+            legacy_distributed_error.message());
+        return 1;
+    }
+
+    constexpr std::string_view kPrimaryWALStream =
+        "canonical/entity-graph";
+    std::shared_ptr<themis::sharding::WALManagerSharedOwner>
+        primary_wal_owner;
+    std::string lora_raft_wal_stream;
+    themis::sharding::WALManagerSharedConfig primary_wal_config;
+    primary_wal_config.wal_directory =
+        (std::filesystem::path(db_path) / "themis_wal").string();
+    primary_wal_config.sync_on_write = true;
+    primary_wal_config.streams.push_back({
+        std::string(kPrimaryWALStream),
+        std::string(
+            themis::sharding::kCanonicalEntitySharedWALCodec),
+        local_shard_id});
+    primary_wal_config.streams.push_back({
+        "coordinator/distributed-http",
+        std::string(
+            themis::sharding::
+                kDistributedCoordinatorSharedWALCodec),
+        local_shard_id});
+    lora_raft_wal_stream =
+        "raft/lora/" + local_shard_id;
+    primary_wal_config.streams.push_back({
+        lora_raft_wal_stream,
+        std::string(themis::sharding::kRaftSharedWALCodec),
+        local_shard_id});
+    auto opened_primary_wal =
+        themis::sharding::WALManagerSharedOwner::open(
+            primary_wal_config);
+    if (!opened_primary_wal) {
+        THEMIS_CRITICAL(
+            "Canonical shared WAL startup failed: {}",
+            opened_primary_wal.error().message());
+        return 1;
+    }
+    primary_wal_owner = std::move(*opened_primary_wal);
+
 #ifdef THEMIS_ENABLE_GRPC
     std::shared_ptr<themis::sharding::ShardArtifactFragmentStore> tensor_fragment_store;
     std::unique_ptr<themis::sharding::ShardRPCServer> tensor_fragment_rpc_server;
@@ -2617,11 +2702,49 @@ int main(int argc, char* argv[]) {
                 lora_rpc_cfg.value("replication_factor", size_t{1});
             manager_cfg.enable_auto_start = false;
             manager_cfg.raft_config.raft_config.node_id = local_node_id;
-            manager_cfg.raft_config.raft_config.persistence_path =
-                lora_rpc_cfg.value(
-                    "raft_journal_path",
-                    (std::filesystem::path(db_path) /
-                     ("lora-raft-" + local_shard_id)).string());
+            if (lora_raft_wal_stream.empty()) {
+                THEMIS_CRITICAL(
+                    "LoRA manifest Raft has no canonical shared-WAL stream");
+                return 1;
+            }
+            if (lora_rpc_cfg.contains("raft_journal_path")) {
+                THEMIS_CRITICAL(
+                    "sharding.lora_manifest_rpc.raft_journal_path is retired; "
+                    "LoRA Raft uses the canonical shared WAL");
+                return 1;
+            }
+            const auto legacy_lora_raft_path =
+                std::filesystem::path(db_path) /
+                ("lora-raft-" + local_shard_id);
+            std::error_code legacy_lora_error;
+            if (std::filesystem::exists(
+                    legacy_lora_raft_path,
+                    legacy_lora_error) &&
+                !std::filesystem::is_empty(
+                    legacy_lora_raft_path,
+                    legacy_lora_error)) {
+                THEMIS_CRITICAL(
+                    "Legacy LoRA Raft journal exists at '{}'; perform the "
+                    "explicit offline migration to the canonical shared WAL",
+                    legacy_lora_raft_path.string());
+                return 1;
+            }
+            if (legacy_lora_error) {
+                THEMIS_CRITICAL(
+                    "Cannot inspect legacy LoRA Raft journal '{}': {}",
+                    legacy_lora_raft_path.string(),
+                    legacy_lora_error.message());
+                return 1;
+            }
+            manager_cfg.shared_wal_owner = primary_wal_owner;
+            manager_cfg.raft_shared_wal_stream_resolver =
+                [lora_raft_wal_stream, local_shard_id](
+                    const std::string& shard_id) {
+                    return shard_id == local_shard_id
+                        ? std::optional<std::string>{
+                              lora_raft_wal_stream}
+                        : std::nullopt;
+                };
             manager_cfg.static_federation_config = lora_federation;
             manager_cfg.delegated_command_prefixes = {
                 std::string(
@@ -4593,6 +4716,12 @@ int main(int argc, char* argv[]) {
     // Create and start HTTP server
 #ifdef THEMIS_ENABLE_HTTP_SERVER
         server::HttpServer::Config server_config(host, port, num_threads);
+        server_config.distributed_txn_shared_wal_owner =
+            primary_wal_owner;
+        server_config.distributed_txn_shared_wal_stream_id =
+            "coordinator/distributed-http";
+        server_config.distributed_txn_shared_wal_shard_id =
+            local_shard_id;
         server_config.aql_full_scan_entry_limit = aql_full_scan_entry_limit;
         server_config.aql_max_rows = aql_max_rows;
         server_config.aql_max_memory_bytes = aql_max_memory_bytes;
@@ -4663,67 +4792,102 @@ int main(int argc, char* argv[]) {
             }
         }
 #endif
-        // WAL components for replica apply endpoint
+        // Canonical logical entity WAL. Incoming replica apply no longer writes
+        // a second local Themis WAL; RocksDB is its sole apply authority.
         themis::sharding::WALManagerConfig wal_cfg;
-        wal_cfg.wal_directory = db_path + "/wal_replica";
+        wal_cfg.shared_owner = primary_wal_owner;
+        wal_cfg.shared_stream_id = std::string(kPrimaryWALStream);
+        wal_cfg.shared_codec_id =
+            std::string(
+                themis::sharding::kCanonicalEntitySharedWALCodec);
+        wal_cfg.shared_shard_id = local_shard_id;
+        wal_cfg.reject_incomplete_tail = true;
         auto wal_manager = std::make_shared<themis::sharding::WALManager>(wal_cfg);
-
-        auto wal_applier = std::make_shared<themis::sharding::WALApplier>(
-            themis::sharding::WALApplierConfig{.replica_id = "local"}
-        );
-        // Apply handler: idempotent apply to RocksDB (optional key/value) and append to replica WAL.
-        wal_applier->setApplyHandler([wal_manager, db](const themis::sharding::WALEntry& entry) {
-            try {
-                const std::string marker_key = "replica_applied/" + entry.lsn.toString();
-                // Idempotent: if already applied, skip
-                const auto existing = db->get(marker_key);
-                if (!existing) {
-                    THEMIS_ERROR("Replica apply marker read failed: {}",
-                                 existing.error().message());
-                    return false;
-                }
-                if (existing.value()) {
-                    return true;
-                }
-
-                // Append to local WAL for durability
-                wal_manager->append(entry);
-
-                // Optional: apply to RocksDB if payload has key/value
-                bool data_ok = true;
-                if (entry.data.contains("key")) {
-                    const std::string user_key = entry.data.value("key", std::string());
-                    switch (entry.type) {
-                        case themis::sharding::WALEntryType::DELETE:
-                            if (!db->del(user_key)) {
-                              data_ok = false;
-                            }
-                            break;
-                        default: {
-                            // Value may be any JSON; store serialized
-                            std::string value_str = {};
-                            if (entry.data.contains("value")) {
-                                value_str = entry.data["value"].dump();
-                            } else {
-                                value_str = entry.data.dump();
-                            }
-                            if (!db->put(user_key, value_str)) {
-                              data_ok = false;
-                            }
-                            break;
-                        }
-                    }
-                }
-
-                // Mark applied (even if no user_key) to keep idempotency
-                if (!db->put(marker_key, entry.data.dump())) {
-                    return false;
-                }
-                return data_ok;
-            } catch (...) {
-                return false;
+        themis::sharding::EntityWALOutboxRelayConfig outbox_relay_config;
+        if (cfg && cfg->contains("entity_wal_outbox")) {
+            const auto& outbox_cfg = (*cfg)["entity_wal_outbox"];
+            if (!outbox_cfg.is_object()) {
+                throw std::runtime_error(
+                    "Entity WAL outbox configuration must be an object");
             }
-        });
+            outbox_relay_config.max_scan_records =
+                outbox_cfg.value("max_scan_records", size_t(10'000));
+            outbox_relay_config.max_scan_bytes =
+                outbox_cfg.value(
+                    "max_scan_bytes", size_t(64ULL * 1024 * 1024));
+            outbox_relay_config.poll_interval_ms =
+                outbox_cfg.value("poll_interval_ms", uint64_t(1'000));
+            outbox_relay_config.retry_backoff_initial_ms =
+                outbox_cfg.value(
+                    "retry_backoff_initial_ms", uint64_t(100));
+            outbox_relay_config.retry_backoff_max_ms =
+                outbox_cfg.value(
+                    "retry_backoff_max_ms", uint64_t(30'000));
+        }
+        g_entity_wal_outbox_relay =
+            std::make_shared<themis::sharding::EntityWALOutboxRelay>(
+                db, wal_manager, std::move(outbox_relay_config));
+        const auto startup_outbox_publication =
+            g_entity_wal_outbox_relay->publishPending();
+        if (startup_outbox_publication.records_published > 0) {
+            THEMIS_INFO(
+                "Recovered {} pending entity WAL outbox record(s) through {}",
+                startup_outbox_publication.records_published,
+                startup_outbox_publication.tail_lsn
+                    ? startup_outbox_publication.tail_lsn->toString()
+                    : "no-tail");
+        }
+
+        themis::sharding::WALApplierConfig wal_applier_config;
+        wal_applier_config.replica_id = local_shard_id;
+        wal_applier_config.expected_source_id = "primary-local";
+        wal_applier_config.expected_source_epoch = 1;
+        if (cfg && cfg->contains("replication")) {
+            const auto& repl = (*cfg)["replication"];
+            wal_applier_config.expected_source_id =
+                repl.value(
+                    "receiver_source_id",
+                    repl.value("primary_id", std::string{"primary-local"}));
+            wal_applier_config.expected_source_epoch =
+                repl.value(
+                    "receiver_source_epoch",
+                    repl.value("source_epoch", uint64_t{1}));
+            if (wal_applier_config.expected_source_id.empty() !=
+                (wal_applier_config.expected_source_epoch == 0)) {
+                throw std::runtime_error(
+                    "replication.receiver_source_id and "
+                    "receiver_source_epoch must be configured together");
+            }
+        }
+        auto wal_applier = std::make_shared<themis::sharding::WALApplier>(
+            wal_applier_config);
+        themis::sharding::WALReplicaRecoveryState recovered_wal_state;
+        std::string wal_recovery_error;
+        if (!themis::sharding::recoverWALReplicaStateFromRocksDB(
+                *db, recovered_wal_state, wal_recovery_error)) {
+            throw std::runtime_error(
+                "WAL replica state recovery failed: " + wal_recovery_error);
+        }
+        if (!wal_applier->initializeState(
+                recovered_wal_state.source_id,
+                recovered_wal_state.source_epoch,
+                recovered_wal_state.current_lsn)) {
+            throw std::runtime_error(
+                "WAL replica state recovery could not initialize WALApplier");
+        }
+        // The receiver has one durability authority: the exact RocksDB
+        // data/index/marker/cursor transaction. WALManager remains available
+        // to the endpoint and leader-side sender, but incoming entries are not
+        // appended to a second local replica WAL.
+        wal_applier->setSourceAwareApplyHandler(
+            themis::sharding::makeProductionReplicaApplyHandler(
+                db, secondary_index, graph_index));
+        wal_applier->setSourceAwareBatchApplyHandler(
+            themis::sharding::makeProductionReplicaBatchApplyHandler(
+                db, secondary_index, graph_index));
+        g_entity_wal_outbox_relay->start();
+        db->requireCanonicalEntityWAL();
+        tx_manager->setEntityWALOutboxRequired(true);
 
         // Initialize WALShipper and ReplicationCoordinator for replication (leader-side)
         bool shipper_enabled = false;
@@ -4735,7 +4899,8 @@ int main(int argc, char* argv[]) {
             const auto& repl = (*cfg)["replication"];
             shipper_enabled = repl.value("shipper_enabled", false);
             shipper_cfg.primary_id = repl.value("primary_id", shipper_cfg.primary_id);
-            shipper_cfg.source_epoch = repl.value("source_epoch", uint64_t{0});
+            shipper_cfg.source_epoch =
+                repl.value("source_epoch", shipper_cfg.source_epoch);
             shipper_cfg.batch_size = repl.value("batch_size", size_t(100));
             shipper_cfg.max_batch_bytes = repl.value("max_batch_bytes", size_t(1024 * 1024));
             shipper_cfg.ship_interval_ms = repl.value("ship_interval_ms", uint64_t(100));
@@ -4765,6 +4930,10 @@ int main(int argc, char* argv[]) {
             if (repl.contains("ca_cert_path")) {
               shipper_cfg.ca_cert_path = repl["ca_cert_path"].get<std::string>();
             }
+            if (repl.contains("authorization_header")) {
+                shipper_cfg.authorization_header =
+                    repl["authorization_header"].get<std::string>();
+            }
 
             // Replica endpoints
             if (repl.contains("replicas")) {
@@ -4778,14 +4947,42 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        if (shipper_enabled && !replicas.empty()) {
+        if (shipper_enabled && replicas.empty()) {
+            throw std::runtime_error(
+                "replication.shipper_enabled requires at least one valid "
+                "replica endpoint");
+        }
+        if (shipper_enabled &&
+            shipper_cfg.authorization_header.empty()) {
+            throw std::runtime_error(
+                "replication.shipper_enabled requires a receiver "
+                "authorization_header for the protected WAL apply route");
+        }
+        if (shipper_enabled) {
             try {
                 g_wal_shipper = std::make_shared<themis::sharding::WALShipper>(wal_manager, shipper_cfg);
                 for (const auto& [rep_id, endpoint] : replicas) {
                     g_wal_shipper->addReplica(rep_id, endpoint);
+                    const auto registered_replicas =
+                        g_wal_shipper->getReplicaInfo();
+                    const auto registered = std::find_if(
+                        registered_replicas.begin(), registered_replicas.end(),
+                        [&rep_id](const auto& info) {
+                            return info.replica_id == rep_id;
+                        });
+                    if (registered == registered_replicas.end() ||
+                        registered->shipping_blocked) {
+                        throw std::runtime_error(
+                            "replica " + rep_id + " (" + endpoint +
+                            ") could not establish a healthy canonical WAL "
+                            "shipping state: " +
+                            (registered == registered_replicas.end()
+                                 ? "registration was not retained"
+                                 : registered->last_error));
+                    }
                     THEMIS_INFO("Added replica: {} ({})", rep_id, endpoint);
                 }
-                
+
                 // Create PrometheusMetrics exporter for replication metrics
                 themis::sharding::PrometheusMetrics::Config prom_cfg;
                 prom_cfg.http_port = 8080;
@@ -4793,14 +4990,31 @@ int main(int argc, char* argv[]) {
                 auto prometheus_metrics = std::make_shared<themis::sharding::PrometheusMetrics>(prom_cfg);
                 g_wal_shipper->setMetricsExporter(prometheus_metrics);
                 THEMIS_INFO("Prometheus metrics exporter configured for WALShipper");
-                
+
+                std::string readiness_error;
+                if (!g_wal_shipper->verifyReplicaReadiness(readiness_error)) {
+                    throw std::runtime_error(
+                        "configured canonical WAL replicas are not ready: " +
+                        readiness_error);
+                }
                 g_wal_shipper->start();
-                THEMIS_INFO("WALShipper started with {} replica(s)",replicas.size());
+                if (!g_wal_shipper->isRunning()) {
+                    throw std::runtime_error(
+                        "WAL shipper did not enter its running state");
+                }
+                THEMIS_INFO(
+                    "WALShipper started with {} replica(s); transaction "
+                    "entity mutations now require canonical outbox coverage",
+                    replicas.size());
             } catch (const std::exception& e) {
-                THEMIS_ERROR("Failed to start WALShipper: {}", e.what());
+                if (g_wal_shipper) {
+                    g_wal_shipper->stop();
+                    g_wal_shipper.reset();
+                }
+                throw std::runtime_error(
+                    "Failed to start configured canonical WAL shipping: " +
+                    std::string(e.what()));
             }
-        } else if (shipper_enabled && replicas.empty()) {
-            THEMIS_WARN("WALShipper enabled but no replicas configured; skipping shipper startup");
         }
 
         // Create ReplicationCoordinator (wraps shipper for write concern enforcement)
@@ -5121,7 +5335,8 @@ int main(int argc, char* argv[]) {
             health_monitor,
             redundancy_manager,
             hash_ring,
-            shard_topology
+            shard_topology,
+            g_entity_wal_outbox_relay
         );
         g_server->setHostReadiness(host_readiness);
         g_server->setTensorIndexManager(tensor_index_mgr);
@@ -5497,25 +5712,18 @@ int main(int argc, char* argv[]) {
 
 #ifdef THEMIS_ENABLE_GRPC
         // Start gRPC services (WAL Apply + ThemisDB API) when available.
-        auto entity_replica_writer = [secondary_index](
-            const std::string& collection,
-            const std::string& uuid,
-            const std::string& data_json,
-            std::string& error) {
-            if (!secondary_index) {
-                error = "SecondaryIndexManager is not configured";
-                return false;
-            }
-            const auto entity = BaseEntity::fromJson(uuid, data_json);
-            const auto result = secondary_index->put(collection, entity);
-            if (!result.ok) {
-                error = result.message;
-                return false;
-            }
-            return true;
-        };
-        g_wal_grpc_service = std::make_unique<server::WalGrpcService>(
-            wal_applier, std::move(entity_replica_writer), local_shard_id);
+        if (shipper_cfg.authorization_header.empty() ||
+            local_shard_id.empty()) {
+            THEMIS_WARN(
+                "WAL gRPC ingress disabled: replication.authorization_header "
+                "and a non-empty receiver identity are required for protected "
+                "ApplyWalBatch");
+        } else {
+            g_wal_grpc_service = std::make_unique<server::WalGrpcService>(
+                wal_applier,
+                local_shard_id,
+                shipper_cfg.authorization_header);
+        }
         auto concrete_query_engine =
             std::make_shared<themis::query::QueryEngine>(
                 *db, *secondary_index, *graph_index, vector_index.get(), nullptr);
@@ -5652,11 +5860,11 @@ int main(int argc, char* argv[]) {
 
                     credentials = grpc::SslServerCredentials(ssl_opts);
                     grpc_tls_active = true;
-                } catch (const std::exception&) {
+                } catch (const std::exception& error) {
                     THEMIS_ERROR("WAL gRPC: TLS/mTLS configuration failed (credential details redacted)");
                     THEMIS_ERROR("WAL gRPC: fail-closed active; gRPC server will not start");
                     host_readiness->reportFailed(
-                        "transport.grpc", e.what());
+                        "transport.grpc", error.what());
                     credentials = nullptr;
                     grpc_tls_active = false;
                 }
@@ -6548,6 +6756,10 @@ int main(int argc, char* argv[]) {
             agent_skills_host_runtime.reset();
         }
 #endif
+        if (g_entity_wal_outbox_relay) {
+            THEMIS_INFO("Stopping entity WAL outbox relay...");
+            g_entity_wal_outbox_relay->stop();
+        }
         
         THEMIS_INFO("=================================================");
         THEMIS_INFO("Initiating graceful shutdown sequence...");
@@ -6590,6 +6802,7 @@ int main(int argc, char* argv[]) {
 #ifdef THEMIS_ENABLE_HTTP_SERVER
         g_server.reset();
 #endif
+        g_entity_wal_outbox_relay.reset();
         tx_manager.reset();
         if (scoped_vector_writer_registry) {
             scoped_vector_writer_registry->clear();
@@ -6605,9 +6818,6 @@ int main(int argc, char* argv[]) {
                 THEMIS_WARN("Database close deferred: {}",
                             close_result.error().message());
                 // Releasing the scoped-vector owners permits a checked retry.
-#ifdef THEMIS_ENABLE_GRPC
-                grpc_vector_index.reset();
-#endif
                 vector_index.reset();
                 close_result = db->close();
             }
@@ -6641,9 +6851,6 @@ int main(int argc, char* argv[]) {
             g_hsm_provider.reset();
         }
         
-#ifdef THEMIS_ENABLE_GRPC
-        grpc_vector_index.reset();
-#endif
         vector_index.reset();
         graph_index.reset();
         secondary_index.reset();
@@ -6660,6 +6867,10 @@ int main(int argc, char* argv[]) {
         THEMIS_INFO("Shutdown complete. All data saved.");
         THEMIS_INFO("=================================================");
     } catch (const std::exception& e) {
+        if (g_entity_wal_outbox_relay) {
+            g_entity_wal_outbox_relay->stop();
+            g_entity_wal_outbox_relay.reset();
+        }
         THEMIS_ERROR("Fatal error: {}", e.what());
         return 1;
     }

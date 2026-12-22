@@ -101,29 +101,19 @@ struct ExistingGraphEdgeIdentity {
 	std::string graphId;
 };
 
-bool readExistingGraphEdgeIdentity(
-	RocksDBWrapper& db,
+bool decodeExistingGraphEdgeIdentity(
 	GraphIndexManager::StorageMode storageMode,
 	std::string_view edgeId,
+	const std::optional<std::vector<uint8_t>>& stored,
 	std::optional<ExistingGraphEdgeIdentity>& identity,
 	std::string& error) {
-	const auto storageKey = storageMode == GraphIndexManager::StorageMode::FreshV2
-		? index::detail::graphKey(
-			index::detail::GraphKeyFamily::index,
-			index::detail::GraphKeyKind::edge, {edgeId})
-		: KeySchema::makeGraphEdgeKey(edgeId);
-	const auto stored = db.get(storageKey);
 	if (!stored) {
-		error = "cannot verify existing edge: " + stored.error().message();
-		return false;
-	}
-	if (!stored.value()) {
 		identity.reset();
 		return true;
 	}
-
 	try {
-		const auto existing = BaseEntity::deserialize(std::string(edgeId), *stored.value());
+		const auto existing =
+			BaseEntity::deserialize(std::string(edgeId), *stored);
 		const auto storedId = existing.getFieldAsString("id");
 		const auto from = existing.getFieldAsString("_from");
 		const auto to = existing.getFieldAsString("_to");
@@ -189,6 +179,47 @@ bool readExistingGraphEdgeIdentity(
 	return true;
 }
 
+bool readExistingGraphEdgeIdentity(
+	RocksDBWrapper& db,
+	GraphIndexManager::StorageMode storageMode,
+	std::string_view edgeId,
+	std::optional<ExistingGraphEdgeIdentity>& identity,
+	std::string& error) {
+	const auto storageKey = storageMode == GraphIndexManager::StorageMode::FreshV2
+		? index::detail::graphKey(
+			index::detail::GraphKeyFamily::index,
+			index::detail::GraphKeyKind::edge, {edgeId})
+		: KeySchema::makeGraphEdgeKey(edgeId);
+	const auto stored = db.get(storageKey);
+	if (!stored) {
+		error = "cannot verify existing edge: " + stored.error().message();
+		return false;
+	}
+	return decodeExistingGraphEdgeIdentity(
+		storageMode, edgeId, stored.value(), identity, error);
+}
+
+bool readExistingGraphEdgeIdentity(
+	RocksDBWrapper::TransactionWrapper& transaction,
+	GraphIndexManager::StorageMode storageMode,
+	std::string_view edgeId,
+	std::optional<ExistingGraphEdgeIdentity>& identity,
+	std::string& error) {
+	const auto storageKey = storageMode == GraphIndexManager::StorageMode::FreshV2
+		? index::detail::graphKey(
+			index::detail::GraphKeyFamily::index,
+			index::detail::GraphKeyKind::edge, {edgeId})
+		: KeySchema::makeGraphEdgeKey(edgeId);
+	const auto stored = transaction.get(storageKey);
+	if (!stored) {
+		error =
+			"cannot verify transaction edge: " + stored.error().message();
+		return false;
+	}
+	return decodeExistingGraphEdgeIdentity(
+		storageMode, edgeId, stored.value(), identity, error);
+}
+
 bool canonicalizeLegacySensitiveSelector(const BaseEntity& source,
                                          BaseEntity& stored,
                                          std::vector<std::string>& encryptList) {
@@ -248,6 +279,19 @@ GraphIndexManager::GraphIndexManager(RocksDBWrapper& db, StorageMode storage_mod
 
 GraphIndexManager::StorageMode GraphIndexManager::storageMode() const noexcept {
 	return storage_mode_;
+}
+
+bool GraphIndexManager::isBoundTo(const RocksDBWrapper& db) const noexcept {
+	return &db_ == &db;
+}
+
+std::string GraphIndexManager::nodeKey_(std::string_view vertexId) const {
+	if (storage_mode_ == StorageMode::FreshV2) {
+		return index::detail::graphKey(
+			index::detail::GraphKeyFamily::index,
+			index::detail::GraphKeyKind::node, {vertexId});
+	}
+	return KeySchema::makeGraphNodeKey(vertexId);
 }
 
 std::string GraphIndexManager::edgeKey_(std::string_view edgeId) const {
@@ -403,7 +447,8 @@ void GraphIndexManager::initializeFreshV2Storage_() {
 			const auto decoded = index::detail::decodeGraphKey(key);
 			if (!decoded ||
 				decoded->family != index::detail::GraphKeyFamily::index ||
-				(decoded->kind != index::detail::GraphKeyKind::edge &&
+				(decoded->kind != index::detail::GraphKeyKind::node &&
+				 decoded->kind != index::detail::GraphKeyKind::edge &&
 				 decoded->kind != index::detail::GraphKeyKind::out &&
 				 decoded->kind != index::detail::GraphKeyKind::in)) {
 				throw std::runtime_error(
@@ -430,6 +475,129 @@ void GraphIndexManager::initializeFreshV2Storage_() {
 std::optional<std::vector<uint8_t>>
 GraphIndexManager::readEdgeDocument(std::string_view edgeId) const {
 	return checkedGraphRead(db_, edgeKey_(edgeId));
+}
+
+std::optional<std::vector<uint8_t>>
+GraphIndexManager::readNodeDocument(std::string_view vertexId) const {
+	return checkedGraphRead(db_, nodeKey_(vertexId));
+}
+
+std::pair<GraphIndexManager::Status, std::optional<std::vector<uint8_t>>>
+GraphIndexManager::readEdgeDocument(
+	std::string_view edgeId,
+	RocksDBWrapper::TransactionWrapper& transaction) {
+	const auto value = transaction.get(edgeKey_(edgeId));
+	if (!value) {
+		return {
+			Status::Error(
+				"readEdgeDocument(transaction): " +
+				value.error().message()),
+			std::nullopt};
+	}
+	return {Status::OK(), value.value()};
+}
+
+std::pair<GraphIndexManager::Status, std::optional<std::vector<uint8_t>>>
+GraphIndexManager::readNodeDocument(
+	std::string_view vertexId,
+	RocksDBWrapper::TransactionWrapper& transaction) {
+	const auto value = transaction.get(nodeKey_(vertexId));
+	if (!value) {
+		return {
+			Status::Error(
+				"readNodeDocument(transaction): " +
+				value.error().message()),
+			std::nullopt};
+	}
+	return {Status::OK(), value.value()};
+}
+
+GraphIndexManager::Status GraphIndexManager::putNode(
+	const BaseEntity& node,
+	RocksDBWrapper::TransactionWrapper& transaction) {
+	const auto vertexId = node.getPrimaryKey();
+	if (vertexId.empty() || vertexId.size() > 1024 ||
+		(storage_mode_ == StorageMode::Legacy &&
+		 vertexId.find(':') != std::string::npos) ||
+		(storage_mode_ == StorageMode::FreshV2 &&
+		 hasGraphIdControlCharacter(vertexId))) {
+		return Status::Error("putNode(txn): invalid vertex ID");
+	}
+	if (!transaction.acquireGraphWriteCapability()) {
+		return Status::Error(
+			"putNode(txn): could not acquire graph transaction capability");
+	}
+	transaction.setSavePoint();
+	if (!transaction.putGraph(nodeKey_(vertexId), node.serialize())) {
+		(void)transaction.rollbackToSavePoint();
+		return Status::Error("putNode(txn): failed to stage node document");
+	}
+	if (!transaction.popSavePoint()) {
+		return Status::Error("putNode(txn): could not release savepoint");
+	}
+	return Status::OK();
+}
+
+GraphIndexManager::Status GraphIndexManager::deleteNode(
+	std::string_view vertexId,
+	RocksDBWrapper::TransactionWrapper& transaction) {
+	if (vertexId.empty() || vertexId.size() > 1024 ||
+		(storage_mode_ == StorageMode::Legacy &&
+		 vertexId.find(':') != std::string_view::npos) ||
+		(storage_mode_ == StorageMode::FreshV2 &&
+		 hasGraphIdControlCharacter(vertexId))) {
+		return Status::Error("deleteNode(txn): invalid vertex ID");
+	}
+	if (!transaction.acquireGraphWriteCapability()) {
+		return Status::Error(
+			"deleteNode(txn): could not acquire graph transaction capability");
+	}
+
+	auto iterator_result = db_.newSafeIterator();
+	if (!iterator_result) {
+		return Status::Error(
+			"deleteNode(txn): cannot inspect adjacency: " +
+			iterator_result.error().message());
+	}
+	auto iterator = std::move(iterator_result.value());
+	const auto outgoing_prefix = outPrefix_(vertexId);
+	iterator.Seek(outgoing_prefix);
+	if (const auto status = iterator.statusMessage(); !status.empty()) {
+		return Status::Error(
+			"deleteNode(txn): outgoing adjacency scan failed: " + status);
+	}
+	if (iterator.Valid() && iterator.key().starts_with(outgoing_prefix)) {
+		return Status::Error(
+			"deleteNode(txn): node still has outgoing edges");
+	}
+	const auto incoming_prefix = inPrefix_(vertexId);
+	iterator.Seek(incoming_prefix);
+	if (const auto status = iterator.statusMessage(); !status.empty()) {
+		return Status::Error(
+			"deleteNode(txn): incoming adjacency scan failed: " + status);
+	}
+	if (iterator.Valid() && iterator.key().starts_with(incoming_prefix)) {
+		return Status::Error(
+			"deleteNode(txn): node still has incoming edges");
+	}
+	for (const auto& [key, value] : transaction.staged_values_) {
+		if (value &&
+			(key.starts_with(outgoing_prefix) ||
+			 key.starts_with(incoming_prefix))) {
+			return Status::Error(
+				"deleteNode(txn): node has staged incident adjacency");
+		}
+	}
+
+	transaction.setSavePoint();
+	if (!transaction.delGraph(nodeKey_(vertexId))) {
+		(void)transaction.rollbackToSavePoint();
+		return Status::Error("deleteNode(txn): failed to stage node deletion");
+	}
+	if (!transaction.popSavePoint()) {
+		return Status::Error("deleteNode(txn): could not release savepoint");
+	}
+	return Status::OK();
 }
 
 /**
@@ -528,7 +696,10 @@ GraphIndexManager::Status GraphIndexManager::putNode(const BaseEntity& node) {
 	}
 	const auto vertex_id = node.getPrimaryKey();
 	if (vertex_id.empty() || vertex_id.size() > 1024 ||
-		vertex_id.find(':') != std::string::npos) {
+		(storage_mode_ == StorageMode::Legacy &&
+		 vertex_id.find(':') != std::string::npos) ||
+		(storage_mode_ == StorageMode::FreshV2 &&
+		 hasGraphIdControlCharacter(vertex_id))) {
 	  return Status::Error("putNode: invalid vertex ID");
 	}
 
@@ -537,7 +708,7 @@ GraphIndexManager::Status GraphIndexManager::putNode(const BaseEntity& node) {
 	if (!batch) {
 	  return Status::Error("putNode: Konnte WriteBatch nicht erstellen");
 	}
-	batch->putGraph(KeySchema::makeGraphNodeKey(vertex_id), node.serialize());
+	batch->putGraph(nodeKey_(vertex_id), node.serialize());
 	if (!batch->commit()) {
 	  return Status::Error("putNode: Commit des Batches fehlgeschlagen");
 	}
@@ -2351,10 +2522,7 @@ std::optional<std::string> GraphIndexManager::getEdgeField(
 
 std::optional<std::string> GraphIndexManager::getNodeField(
 	std::string_view vertexId, std::string_view fieldName) const {
-	if (storage_mode_ == StorageMode::FreshV2) {
-		return std::nullopt;
-	}
-	const std::string nodeKey = KeySchema::makeGraphNodeKey(vertexId);
+	const std::string nodeKey = nodeKey_(vertexId);
 	auto blob = checkedGraphRead(db_, nodeKey);
 	if (!blob.has_value()) {
 	  return std::nullopt;
@@ -2365,16 +2533,14 @@ std::optional<std::string> GraphIndexManager::getNodeField(
 
 GraphIndexManager::NodePropertiesResult GraphIndexManager::getNodeProperties(
     std::string_view vertexId) const {
-    if (storage_mode_ == StorageMode::FreshV2) {
-        return {NodePropertiesStatus::NotFound, {}};
-    }
     if (vertexId.empty() || vertexId.size() > 1024 ||
-        vertexId.find(':') != std::string_view::npos ||
+        (storage_mode_ == StorageMode::Legacy &&
+         vertexId.find(':') != std::string_view::npos) ||
         hasGraphIdControlCharacter(vertexId)) {
         return {NodePropertiesStatus::InvalidInput, {}};
     }
 
-    const std::string nodeKey = KeySchema::makeGraphNodeKey(vertexId);
+    const std::string nodeKey = nodeKey_(vertexId);
     const auto read = db_.get(nodeKey);
     if (!read) {
         return {(read.error().code() == errors::ErrorCode::ERR_STORAGE_NOT_OPEN ||
@@ -2970,13 +3136,15 @@ GraphIndexManager::aStar(std::string_view startPk, std::string_view targetPk, He
  * @details Calls: isActive(), Status::Error(), getFieldAsString(), empty(), THEMIS_ERROR(), nlohmann::json::parse(), is_array(), is_string().
  */
 GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, RocksDBWrapper::TransactionWrapper& txn) {
-	if (storage_mode_ == StorageMode::FreshV2) {
-		return Status::Error(
-			"addEdge(txn): fresh-v2 graph transactions are explicitly unsupported");
-	}
-	if (!txn.graph_writer_) {
-		return Status::Error("addEdge(txn): caller-owned graph transactions are not supported");
-	}
+	EdgeMutationResult outcome;
+	return addEdge(edge, txn, outcome);
+}
+
+GraphIndexManager::Status GraphIndexManager::addEdge(
+	const BaseEntity& edge,
+	RocksDBWrapper::TransactionWrapper& txn,
+	EdgeMutationResult& outcome) {
+	outcome = {};
 	if (!txn.isActive()) {
 	  return Status::Error("addEdge(mvcc): Transaction ist nicht aktiv");
 	}
@@ -3014,11 +3182,26 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
 		 hasGraphIdControlCharacter(*toOpt))) {
 		return Status::Error("addEdge(txn): fresh-v2 graph components are invalid");
 	}
+	if (edge.hasField("_sensitive")) {
+		return Status::Error(
+			"addEdge(txn): legacy _sensitive selector is unsupported; "
+			"use encrypt_fields");
+	}
+	if (!txn.acquireGraphWriteCapability()) {
+		return Status::Error(
+			"addEdge(txn): could not acquire graph transaction capability");
+	}
 	std::optional<ExistingGraphEdgeIdentity> existing;
 	std::string identityError;
 	if (!readExistingGraphEdgeIdentity(
-			db_, storage_mode_, *eidOpt, existing, identityError)) {
+			txn, storage_mode_, *eidOpt, existing, identityError)) {
 		return Status::Error("addEdge(txn): refusing to overwrite " + identityError);
+	}
+	outcome.edgeId = *eidOpt;
+	if (existing) {
+		outcome.previousFrom = existing->from;
+		outcome.previousTo = existing->to;
+		outcome.previousGraphId = existing->graphId;
 	}
 	
 	const std::string& eid = *eidOpt; 
@@ -3063,24 +3246,6 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
 						}
 						start = pos + 1;
 					}
-				}
-			}
-
-			// LEGACY PATH (requires human approval — INDEX-AUD-GI-02)
-			// Reason: _sensitive boolean fallback for updateEdge path — duplicate of GI-01 but
-			//   required because updateEdge has a separate encrypt-field resolution loop.
-			//   Same migration dependency applies as GI-01.
-			// Activation: transaction path when encryptList is empty and _sensitive==true is present.
-			// Primary Delta: v2.1+ documents use encrypt_fields list; this fallback is not used for new writes.
-			// Approved By: makr-code — human approval for bounded legacy migration (INDEX-AUD-GI-02)
-			// Removal Target: v2.6.0 (same data migration gate as GI-01)
-			// Caller-owned transactions currently fail closed; preserve this approved
-			// behavior if an internally fenced transaction path is activated later.
-			if (encryptList.empty()) {
-				const auto sensitive = edge.getFieldAsBool("_sensitive");
-				if (sensitive && *sensitive) {
-					encryptList.push_back("_weight");
-					encryptList.push_back("metadata");
 				}
 			}
 
@@ -3131,26 +3296,36 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
 		return Status::Error(std::string("addEdge(mvcc): encryption failed: ") + e.what());
 	}
 
-	// Extract graphId from edge (optional field)
-	std::string graphId = edge.getFieldAsString("_graph").value_or("");
-
-	{
-  // LOCK: Tier 1 (Global topology protection) — Phase 3 A-5
-		std::lock_guard<std::shared_mutex> lock(topology_mutex_);
-		// Edge speichern (Primärspeicher)
-		txn.put(edgeKey_(eid), stored.serialize());
-
-		// Adjazenz-Indizes
-		txn.put(outKey_(from, eid), toBytes(to));
-		txn.put(inKey_(to, eid), toBytes(from));
-
-		// Update in-memory topology if loaded
-		if (topologyLoaded_.load(std::memory_order_acquire)) {
-			addEdgeToTopologyUnlocked_(eid, from, to, graphId);
-		}
+	txn.setSavePoint();
+	const auto rollback_stage = [&txn] {
+		return txn.rollbackToSavePoint();
+	};
+	if (existing &&
+		(!txn.delGraph(outKey_(existing->from, eid)) ||
+		 !txn.delGraph(inKey_(existing->to, eid)))) {
+		(void)rollback_stage();
+		return Status::Error(
+			"addEdge(txn): failed to stage predecessor adjacency removal");
+	}
+	if (!txn.putGraph(edgeKey_(eid), stored.serialize()) ||
+		!txn.putGraph(outKey_(from, eid), toBytes(to)) ||
+		!txn.putGraph(inKey_(to, eid), toBytes(from))) {
+		(void)rollback_stage();
+		return Status::Error(
+			"addEdge(txn): failed to stage graph document or adjacency");
+	}
+	if (!txn.popSavePoint()) {
+		return Status::Error("addEdge(txn): could not release savepoint");
 	}
 
-	return Status::OK();
+	{
+		std::unique_lock<std::shared_mutex> lock(topology_mutex_);
+		topologyLoaded_.store(false, std::memory_order_release);
+		outEdges_.clear();
+		inEdges_.clear();
+	}
+	outcome.status = Status::OK();
+	return outcome.status;
 }
 
 /**
@@ -3161,13 +3336,50 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
  * @details Calls: isActive(), Status::Error(), empty(), KeySchema::makeGraphEdgeKey(), get(), Status::OK(), BaseEntity::deserialize(), std::string().
  */
 GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId, RocksDBWrapper::TransactionWrapper& txn) {
-	if (storage_mode_ == StorageMode::FreshV2) {
-		return Status::Error(
-			"deleteEdge(txn): fresh-v2 graph transactions are explicitly unsupported");
+	std::string graphId;
+	return deleteEdge(edgeId, txn, graphId);
+}
+
+GraphIndexManager::Status GraphIndexManager::deleteEdge(
+	std::string_view edgeId,
+	RocksDBWrapper::TransactionWrapper& txn,
+	EdgeMutationResult& outcome) {
+	outcome = {};
+	outcome.edgeId = std::string(edgeId);
+	if (!txn.isActive() ||
+		!txn.acquireGraphWriteCapability()) {
+		outcome.status = Status::Error(
+			"deleteEdge(txn): could not acquire graph transaction capability");
+		return outcome.status;
 	}
-	if (!txn.graph_writer_) {
-		return Status::Error("deleteEdge(txn): caller-owned graph transactions are not supported");
+	std::optional<ExistingGraphEdgeIdentity> existing;
+	std::string identity_error;
+	if (!readExistingGraphEdgeIdentity(
+			txn, storage_mode_, edgeId, existing, identity_error)) {
+		outcome.status = Status::Error(
+			"deleteEdge(txn): " + identity_error);
+		return outcome.status;
 	}
+	std::string graph_id;
+	const auto status = deleteEdge(edgeId, txn, graph_id);
+	if (!status.ok) {
+		outcome.status = status;
+		return status;
+	}
+	outcome.previousGraphId = std::move(graph_id);
+	if (existing) {
+		outcome.previousFrom = existing->from;
+		outcome.previousTo = existing->to;
+	}
+	outcome.status = Status::OK();
+	return outcome.status;
+}
+
+GraphIndexManager::Status GraphIndexManager::deleteEdge(
+	std::string_view edgeId,
+	RocksDBWrapper::TransactionWrapper& txn,
+	std::string& graphId) {
+	graphId = "default";
 	if (!txn.isActive()) {
 	  return Status::Error("deleteEdge(mvcc): Transaction ist nicht aktiv");
 	}
@@ -3182,46 +3394,41 @@ GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId,
 		(edgeId.size() > 1024 || hasGraphIdControlCharacter(edgeId))) {
 		return Status::Error("deleteEdge(mvcc): fresh-v2 edge ID is invalid");
 	}
+	if (!txn.acquireGraphWriteCapability()) {
+		return Status::Error(
+			"deleteEdge(txn): could not acquire graph transaction capability");
+	}
 	
 	const std::string edgeKey = edgeKey_(edgeId);
 	
-	// Read edge from MVCC snapshot
-	auto blob_result = txn.get(edgeKey);
-	if (!blob_result) {
-		return Status::Error("deleteEdge(mvcc): storage read failed: " +
-							 blob_result.error().message());
+	std::optional<ExistingGraphEdgeIdentity> existing;
+	std::string identityError;
+	if (!readExistingGraphEdgeIdentity(
+			txn, storage_mode_, edgeId, existing, identityError)) {
+		return Status::Error("deleteEdge(txn): " + identityError);
 	}
-	const auto& blob = blob_result.value();
-	if (!blob) {
-	  return Status::OK();
+	if (!existing) {
+		return Status::OK();
 	}
-	
-	BaseEntity e = BaseEntity::deserialize(std::string(edgeId), *blob);
-	auto fromOpt = e.getFieldAsString("_from");
-	auto toOpt = e.getFieldAsString("_to");
-	if (!fromOpt || !toOpt || fromOpt->empty() || toOpt->empty() ||
-		(storage_mode_ == StorageMode::Legacy &&
-		 (fromOpt->find(':') != std::string::npos ||
-		  toOpt->find(':') != std::string::npos)) ||
-		(storage_mode_ == StorageMode::FreshV2 &&
-		 (fromOpt->size() > 1024 || toOpt->size() > 1024 ||
-		  hasGraphIdControlCharacter(*fromOpt) ||
-		  hasGraphIdControlCharacter(*toOpt)))) {
-		return Status::Error("deleteEdge(mvcc): missing or ambiguous endpoints");
+	graphId = existing->graphId.empty()
+		? std::string{"default"}
+		: existing->graphId;
+	txn.setSavePoint();
+	if (!txn.delGraph(edgeKey) ||
+		!txn.delGraph(outKey_(existing->from, edgeId)) ||
+		!txn.delGraph(inKey_(existing->to, edgeId))) {
+		(void)txn.rollbackToSavePoint();
+		return Status::Error(
+			"deleteEdge(txn): failed to stage graph deletion");
 	}
-	std::string graphId = e.getFieldAsString("_graph").value_or("");
-	
+	if (!txn.popSavePoint()) {
+		return Status::Error("deleteEdge(txn): could not release savepoint");
+	}
 	{
-  // LOCK: Tier 1 (Global topology protection) — Phase 3 A-5
-		std::lock_guard<std::shared_mutex> lock(topology_mutex_);
-		txn.del(edgeKey);
-		txn.del(outKey_(*fromOpt, edgeId));
-		txn.del(inKey_(*toOpt, edgeId));
-
-		// Update in-memory topology if loaded
-		if (topologyLoaded_.load(std::memory_order_acquire)) {
-			removeEdgeFromTopologyUnlocked_(std::string(edgeId), *fromOpt, *toOpt, graphId);
-		}
+		std::unique_lock<std::shared_mutex> lock(topology_mutex_);
+		topologyLoaded_.store(false, std::memory_order_release);
+		outEdges_.clear();
+		inEdges_.clear();
 	}
 	return Status::OK();
 }

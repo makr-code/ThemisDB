@@ -121,6 +121,14 @@ public:
         uint64_t max_backoff_ms = 5000;         ///< Maximum retry backoff delay.
         bool enable_recovery_log = true;        ///< Enable WAL-based transaction recovery logging.
         std::string wal_directory = "./wal/coordinator"; ///< WAL directory used for decision/recovery persistence.
+        /**
+         * @brief Caller-owned physical WAL shared with the server's canonical owner.
+         * @note When set, `wal_directory` must be empty and `shared_wal_stream_id`
+         *       must identify a registered `COORDINATOR_2PC` stream.
+         */
+        std::shared_ptr<WALManagerSharedOwner> shared_wal_owner;
+        std::string shared_wal_stream_id;
+        std::string shared_wal_shard_id;
         std::string coordinator_id;             ///< Prometheus label value for coordinator metrics.
         std::string coordinator_identity;        ///< Must match the fencing-token issuer and participant X.509 binding.
         std::function<std::optional<EpochToken>(const std::string&)> fencing_token_provider; ///< Current target-shard write credential.

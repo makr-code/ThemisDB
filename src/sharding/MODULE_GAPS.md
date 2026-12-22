@@ -133,7 +133,7 @@ documentation or code quality gaps in the sharding module.
 - [braces_imbalance] stream_protocol.cpp:1 (CRITICAL) ✅ CLOSED — brace count balanced (open=close=276); WV1-BRC-01
 - [exception_in_destructor] inference_engine_enhanced.cpp:38 (CRITICAL) ✅ CLOSED — ~InferenceEngineEnhanced() is noexcept; shutdown() wrapped in try/catch; WV1-EXD-01
 - [exception_in_destructor] cross_shard_speculative_decoder.cpp:40 (CRITICAL) ✅ CLOSED — ~CrossShardSpeculativeDecoder() is noexcept; shutdown() wrapped in try/catch; WV1-EXD-02
-- [no_timeout] raft_wal_integration.cpp:49 (CRITICAL) ✅ CLOSED — write() uses timed_mutex + try_lock_for(config_.write_timeout); WV1-NTO-01
+- [no_timeout] RaftWALIntegration removal (CRITICAL) ✅ RETIRED — removed the unused dual-write bridge that appended one mutation to both `WALManager` and `RaftLog`; WV1-NTO-01
 - [iterator_invalidation] raft_log.cpp:66 (CRITICAL) ✅ CLOSED — inverted-range guard + max_entries=1000 cap; WV1-ITR-01
 - [model_integrity_gap] inference_engine_enhanced.cpp:102 (CRITICAL) ✅ CLOSED — path/config validated post-assignment; STUB NOTE in place for simulated load; code review
 - [db_connection_leak] replication_coordinator.cpp:105 (CRITICAL) ✅ CLOSED — PendingWrite::db_connection is shared_ptr<void>; .reset() before map erase; WV1-DBL-02

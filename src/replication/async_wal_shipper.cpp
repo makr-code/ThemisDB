@@ -101,19 +101,6 @@ AsyncWalShipper::AsyncWalShipper(WalShippingConfig config)
                                              config_.histogram_buckets))
     , histogram_counts_(histogram_bounds_.size(), 0)
 {
-    // Default no-op ship handler: count bytes, always succeed.
-    ship_handler_ = [this](const WalSegment& seg) -> bool {
-        /**
-         * @brief Lock.
-         * @param[in] stats_mutex_ Input parameter.
-         * @return Return value.
-         */
-        std::lock_guard<std::mutex> lock(stats_mutex_);
-        stats_.bytes_shipped += seg.data.size();
-        ++stats_.segments_shipped;
-        return true;
-    };
-
     // Start background worker thread.
     worker_ = std::thread(&AsyncWalShipper::workerLoop, this);
 }
@@ -448,10 +435,10 @@ void AsyncWalShipper::dispatchSegment(const WalSegment& seg)
         std::lock_guard<std::mutex> lock(callback_mutex_);
         handler = ship_handler_;
     }
-    if (handler) {
-        handler(seg);
-        // bytes_shipped / segments_shipped updated inside default handler;
-        // for custom handlers we update bytes here if not already counted.
+    if (handler && handler(seg)) {
+        std::lock_guard<std::mutex> lock(stats_mutex_);
+        stats_.bytes_shipped += seg.data.size();
+        ++stats_.segments_shipped;
     } else {
         /**
          * @brief No handler installed: account as dropped segment.

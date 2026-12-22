@@ -22,9 +22,14 @@
 #include <condition_variable>
 #include <chrono>
 #include <functional>
+#include <map>
 #include <optional>
 
 namespace themis::sharding {
+
+namespace detail {
+class WALShippingStateStore;
+}
 
 /**
  * WAL Shipper
@@ -36,7 +41,8 @@ namespace themis::sharding {
  * - Background thread for continuous shipping
  * - Retry logic with exponential backoff
  * - Replication lag monitoring
- * - Batch shipping for efficiency
+ * - Batch shipping for efficiency without splitting entity-v1 transaction
+ *   identity groups
  * - Automatic recovery from network failures
  */
 
@@ -47,15 +53,17 @@ struct ReplicaInfo {
     LSN last_confirmed_lsn;         ///< Letzte durch Replika bestaetigte LSN.
     uint64_t lag_bytes = 0;         ///< Replikationsrueckstand in Bytes.
     uint64_t lag_ms = 0;            ///< Replikationsrueckstand in Millisekunden.
-    bool is_healthy = true;         ///< Letztes Health-/Retry-Ergebnis.
+    bool is_healthy = false;        ///< A successful transport proof is required.
+    bool shipping_blocked = false;  ///< Persistenter Zustandsfehler stoppt Versand bis Neukonfiguration/Reopen.
     uint64_t last_success_ts = 0;   ///< Unix-Zeit ms des letzten erfolgreichen Shipments.
     uint64_t consecutive_failures = 0; ///< Aufeinanderfolgende fehlgeschlagene Shipments.
+    std::string last_error;         ///< Letzter expliziter Transport-/Quellenfehler.
 };
 
 /** @brief Runtime configuration for asynchronous WAL shipping. */
 struct WALShipperConfig {
     std::string primary_id;               ///< Kennung des primaries im Replikationsstrom.
-    uint64_t source_epoch = 0;            ///< Monotone source identity epoch for ACK fencing.
+    uint64_t source_epoch = 1;            ///< Positive committed source membership epoch.
     size_t batch_size = 100;              ///< Maximale Anzahl WAL-Eintraege pro Batch.
     size_t max_batch_bytes = 1024 * 1024; ///< Maximale Batch-Groesse in Bytes.
     uint64_t ship_interval_ms = 100;      ///< Zyklusintervall des Shipping-Loops.
@@ -82,6 +90,8 @@ struct WALShipperConfig {
     std::string cert_path;    ///< mTLS Client-Zertifikat.
     std::string key_path;     ///< mTLS Private Key.
     std::string ca_cert_path; ///< mTLS CA-Kette fuer Server-Validierung.
+    bool verify_hostname = true; ///< Hostname gegen Server-Zertifikat pruefen.
+    std::string authorization_header; ///< Complete Authorization header value for the receiver route.
 };
 
 /** @brief Aggregated counters and lag/throughput statistics for WAL shipping. */
@@ -151,9 +161,24 @@ public:
         std::function<void(const ReplicationAcknowledgment& acknowledgment)>;
 
     /**
+     * @brief Observer for a durably confirmed replica cursor.
+     *
+     * The observer runs after the exact batch tail has been persisted in the
+     * sender state store. It must not call back into WALShipper (in particular
+     * getReplicaInfo()); replacement/removal is serialized with active
+     * observer invocations.
+     */
+    using AcknowledgementObserver =
+        std::function<void(const std::string&, const LSN&)>;
+
+    /**
      * @brief Construct WAL shipper.
      * @param wal_manager WAL source manager.
      * @param config Shipping configuration.
+     * @throws std::invalid_argument when wal_manager is null or uses an
+     *         explicitly shared physical WAL. The network envelope currently
+     *         carries neither logical stream identity nor stream-local
+     *         sequence, so shared-WAL shipping is rejected before registration.
      */
     WALShipper(std::shared_ptr<WALManager> wal_manager,
                const WALShipperConfig& config);
@@ -165,15 +190,48 @@ public:
      * @brief Register replica target for shipping.
      * @param replica_id Replica identifier.
      * @param endpoint Replica endpoint.
+     * @throws std::invalid_argument when primary_id, replica_id or endpoint is
+     *         empty, replica_id matches primary_id, or replica_id is already
+     *         registered.
+     * @note A missing state record durably binds the endpoint to `0/0`.
+     *       Malformed, unreadable, identity/endpoint-mismatched or source-ahead
+     *       state is registered as unhealthy and blocked; it is never treated
+     *       as a fresh cursor.
      */
     void addReplica(const std::string& replica_id, const std::string& endpoint);
     
-    /** @brief Remove replica target by id. */
+    /**
+     * @brief Remove replica target by id.
+     * @note Its durable sender ACK state is intentionally retained for a later
+     *       registration of the same exact identity.
+     */
     void removeReplica(const std::string& replica_id);
     
     /** @brief Start background shipping loop. */
     void start();
+
+    /**
+     * @brief Prove that every registered replica is reachable through configured mTLS.
+     * @param[out] error First readiness or health failure.
+     * @return true only when every non-blocked replica has a positive health
+     *         response from the configured mTLS client.
+     * @note This synchronous startup gate is separate from asynchronous shipping;
+     *       a registered identity alone never constitutes transport readiness.
+     */
+    [[nodiscard]] bool verifyReplicaReadiness(std::string& error);
     
+    /**
+     * @brief Admit one indivisible logical batch before primary commit.
+     * @param entry_count Exact number of entity-v1 members.
+     * @param serialized_bytes Sum of canonical serialized WAL entry bytes.
+     * @param[out] error Capacity limit that would make shipping impossible.
+     * @return true only when configured entry and byte bounds can carry the batch.
+     */
+    [[nodiscard]] bool preflightLogicalBatch(
+        size_t entry_count,
+        size_t serialized_bytes,
+        std::string& error) const;
+
     /** @brief Stop background shipping loop. */
     void stop();
     
@@ -226,6 +284,24 @@ public:
     
     /** @brief Set optional Prometheus metrics exporter. */
     void setMetricsExporter(std::shared_ptr<class PrometheusMetrics> metrics);
+
+    /**
+     * @brief Set or clear the durable acknowledgement observer.
+     *
+     * Clearing the observer waits for an in-flight invocation to finish.
+     * Passing an empty observer disables notifications.
+     *
+     * @param observer New observer.
+     * @param owner Registration owner used to protect later clearing.
+     */
+    void setAcknowledgementObserver(
+        AcknowledgementObserver observer, const void* owner);
+
+    /**
+     * @brief Clear the observer only when it is still owned by owner.
+     * @param owner Registration owner supplied to setAcknowledgementObserver().
+     */
+    void clearAcknowledgementObserver(const void* owner);
     
     /**
      * @brief Compute adaptive batch size from current network/CPU/IOPS telemetry.
@@ -254,19 +330,18 @@ public:
     // ------------------------------------------------------------------
 
     /**
-     * @brief Transfer a full snapshot to a lagging replica in fixed-size chunks.
-     *
-     * Each chunk is accompanied by a SHA-256 checksum of its payload.  If the
-     * connection drops mid-transfer the caller may retry from the last
-     * confirmed chunk index; the receiver should verify each chunk's checksum
-     * before writing it to stable storage.
+     * @brief Reject snapshot transfer until a matching receiver apply protocol exists.
      *
      * @param replica_id   Target replica identifier
      * @param chunks       Ordered sequence of chunks (chunk_index 0 … N-1)
-     * @return Transfer result with success/failure details
+     * @return Failure with zero sent chunks/bytes and an unsupported-transport
+     *         error. No network request is issued and no success is claimed.
+     * @note A file-oriented gRPC snapshot service is not a compatible cursor,
+     *       source-epoch or database apply protocol for this WAL shipper.
      */
-    SnapshotTransferResult sendSnapshot(const std::string& replica_id,
-                                        const std::vector<SnapshotChunk>& chunks);
+    [[nodiscard]] SnapshotTransferResult sendSnapshot(
+        const std::string& replica_id,
+        const std::vector<SnapshotChunk>& chunks);
 
     /**
      * @brief Verify a snapshot chunk's integrity using its embedded checksum.
@@ -282,6 +357,7 @@ public:
 private:
     WALShipperConfig config_; ///< Laufzeitkonfiguration fuer Versand, Retry, Kompression.
     std::shared_ptr<WALManager> wal_manager_; ///< Quelle fuer lokal persistierte WAL-Eintraege.
+    std::unique_ptr<detail::WALShippingStateStore> shipping_state_store_;
     
     // Replicas
     mutable std::mutex replicas_mutex_; ///< Schutz der Replika-Registrierung und Zustandsdaten.
@@ -305,6 +381,9 @@ private:
 
     mutable std::mutex acknowledgment_callback_mutex_;
     AcknowledgmentCallback acknowledgment_callback_;
+    mutable std::mutex acknowledgement_observer_mutex_;
+    AcknowledgementObserver acknowledgement_observer_;
+    const void* acknowledgement_observer_owner_ = nullptr;
     
     /**
      * @brief Hintergrund-Loop ueber alle registrierten Repliken.
@@ -320,20 +399,40 @@ private:
      * @brief Versendet ausstehende WAL-Eintraege an eine Replika.
      * @param replica_id Replika-ID (nur fuer Kontext/Tracing).
      * @param replica Mutable Replika-Zustandseintrag.
+     * @param confirmed_lsns Durable exact batch tails confirmed during this call.
      * @return true bei erfolgreichem Versand aller ausstehenden Batches.
+     * @note A complete entity-v1 batch is shipped as one request. If its entry
+     *       count or serialized size exceeds configured bounds, shipping
+     *       stalls without acknowledging a prefix.
      */
-    bool shipToReplica(const std::string& replica_id, ReplicaInfo& replica);
+    bool shipToReplica(const std::string& replica_id,
+                       ReplicaInfo& replica,
+                       std::vector<LSN>& confirmed_lsns);
+
+    /**
+     * @brief Notify the configured observer after a durable ACK cursor commit.
+     * @param replica_id Confirming replica identity.
+     * @param confirmed_lsn Exact durable batch-tail LSN.
+     */
+    void notifyAcknowledgement(
+        const std::string& replica_id, const LSN& confirmed_lsn);
     
     /**
      * @brief Serialisiert/komprimiert und versendet einen WAL-Batch.
+     * @param replica_id Verified target replica identity.
      * @param endpoint Ziel-Endpoint.
      * @param entries WAL-Eintraege des Batches.
-     * @return true, wenn der Endpoint den Batch akzeptiert.
+     * @param wire_bytes On exact ACK, receives serialized request bytes.
+     * @param uncompressed_bytes On exact ACK, receives decoded payload bytes.
+     * @return Verified structured ACK, or empty when the replica did not
+     *         acknowledge the exact complete batch.
      */
     std::optional<ReplicationAcknowledgment> shipBatch(
         const std::string& replica_id,
         const std::string& endpoint,
-        const std::vector<WALEntry>& entries);
+        const std::vector<WALEntry>& entries,
+        size_t& wire_bytes,
+        size_t& uncompressed_bytes);
     
     /**
      * @brief Aktualisiert Health-/Fehlerzaehler nach einem Ship-Versuch.

@@ -24,6 +24,11 @@
 #include <functional>
 #include <utility>
 
+namespace themis::sharding {
+class WALManager;
+class WALManagerSharedOwner;
+}
+
 namespace themisdb {
 namespace sharding {
 
@@ -126,6 +131,45 @@ public:
      */
     explicit RaftLog(
         const std::string& persistence_path = {},
+        std::optional<std::string> genesis_binding = std::nullopt,
+        bool allow_genesis_bootstrap = false);
+    RaftLog(
+        std::string persistence_path,
+        std::shared_ptr<themis::sharding::WALManagerSharedOwner> shared_owner,
+        std::string stream_id,
+        std::string shard_id,
+        std::optional<std::string> genesis_binding = std::nullopt,
+        bool allow_genesis_bootstrap = false);
+    /**
+     * @brief Strictly validate an ordered shared Raft stream independent of
+     *        feature activation.
+     * @param records Raw `raft-journal-v1` record strings in physical order.
+     * @param[out] error Exact semantic/replay failure.
+     * @return true only for a complete coherent Raft journal history.
+     * @note Genesis identity is learned from the stream's first exact record;
+     *       a missing configured external binding is still checked by RaftState.
+     */
+    static bool validateSharedJournalRecords(
+        const std::vector<std::string>& records,
+        std::string& error);
+    /**
+     * @brief Construct a Raft journal on an explicitly shared physical WAL.
+     * @param shared_owner Sole physical owner; must register the exact stream.
+     * @param stream_id Stable `themis.raft/v1` stream identity.
+     * @param shard_id Exact registered Raft group/shard identity.
+     * @param genesis_binding Optional 64-byte SHA-256 journal identity.
+     * @param allow_genesis_bootstrap Permit first genesis record only in an
+     *        empty registered stream.
+     * @throws std::invalid_argument for incomplete or conflicting identities.
+     * @throws std::runtime_error for owner, codec, recovery or genesis failures.
+     * @note This mode never opens or rewrites a dedicated Raft journal file.
+     *       Logical compaction appends a complete checkpoint record to the
+     *       shared owner; physical truncation remains owner-governed.
+     */
+    RaftLog(
+        std::shared_ptr<themis::sharding::WALManagerSharedOwner> shared_owner,
+        std::string stream_id,
+        std::string shard_id,
         std::optional<std::string> genesis_binding = std::nullopt,
         bool allow_genesis_bootstrap = false);
     ~RaftLog();
@@ -238,7 +282,7 @@ public:
      * @return True when a persistence path is configured.
      */
     [[nodiscard]] bool hasDurableJournal() const noexcept {
-        return !persistence_path_.empty();
+        return !persistence_path_.empty() || shared_wal_ != nullptr;
     }
 
     /**
@@ -321,6 +365,10 @@ private:
     void validateRecoveredTerms() const;
     void appendDurableRecord(const std::string& payload);
     void replayJournal();
+    void applyJournalPayload(
+        std::string_view payload,
+        bool& first_record,
+        bool& genesis_record_seen);
     void compactJournal();
     void installSnapshotLocked(
         uint64_t snapshot_index,
@@ -340,7 +388,8 @@ private:
         uint64_t snapshot_term,
         bool hard_state_present,
         uint64_t hard_state_term,
-        const std::string& hard_state_vote);
+        const std::string& hard_state_vote,
+        bool authoritative_snapshot = false);
     void acquirePersistenceLock();
     void releasePersistenceLock() noexcept;
 
@@ -350,6 +399,7 @@ private:
     uint64_t snapshot_index_{0};    ///< Index of the last installed snapshot.
     uint64_t snapshot_term_{0};     ///< Term of the last installed snapshot.
     std::string persistence_path_;
+    std::unique_ptr<themis::sharding::WALManager> shared_wal_;
     std::optional<std::string> genesis_binding_;
     bool persistence_healthy_{true};
     uint64_t persisted_term_{0};

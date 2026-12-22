@@ -39,6 +39,22 @@ static std::string tmpDir(const std::string& suffix) {
     return (fs::temp_directory_path() / ("themis_wal_test_" + suffix)).string();
 }
 
+static void setWalTestEnv(const char* name, const char* value) {
+#if defined(_WIN32)
+    ASSERT_EQ(::_putenv_s(name, value), 0);
+#else
+    ASSERT_EQ(::setenv(name, value, 1), 0);
+#endif
+}
+
+static void clearWalTestEnv(const char* name) {
+#if defined(_WIN32)
+    ASSERT_EQ(::_putenv_s(name, ""), 0);
+#else
+    ASSERT_EQ(::unsetenv(name), 0);
+#endif
+}
+
 static int64_t metricCounterValue(const std::string& exported,
                                   const std::string& series) {
     const std::string needle = "\n" + series + " ";
@@ -449,6 +465,32 @@ TEST_F(WALStorageTest, Recovery_SequenceResumes) {
     EXPECT_EQ(*r, 3u);
 }
 
+TEST_F(WALStorageTest, ReadRangeReturnsBoundedContiguousDiskSuffix) {
+    auto cfg = config(1);
+    auto wal = WALStorage::open(cfg);
+    ASSERT_TRUE(wal.has_value());
+    ASSERT_TRUE((*wal)->appendPut("first", "one").has_value());
+    ASSERT_TRUE((*wal)->appendPut("second", "two").has_value());
+    ASSERT_TRUE((*wal)->appendPut("third", "three").has_value());
+
+    auto suffix = (*wal)->readRange(1, 2, 1024);
+    ASSERT_TRUE(suffix.has_value()) << suffix.error().message();
+    ASSERT_EQ(suffix->size(), 2u);
+    EXPECT_EQ(suffix->at(0).sequence, 1u);
+    EXPECT_EQ(suffix->at(0).key, "first");
+    EXPECT_EQ(suffix->at(1).sequence, 2u);
+
+    auto missing = (*wal)->readRange(2, 10, 1024);
+    ASSERT_TRUE(missing.has_value()) << missing.error().message();
+    ASSERT_EQ(missing->size(), 2u);
+    EXPECT_EQ(missing->front().sequence, 2u);
+    EXPECT_EQ(missing->back().sequence, 3u);
+
+    auto no_progress = (*wal)->readRange(4, 10, 1024);
+    ASSERT_TRUE(no_progress.has_value()) << no_progress.error().message();
+    EXPECT_TRUE(no_progress->empty());
+}
+
 TEST_F(WALStorageTest, Recovery_EarlyStop) {
     {
         auto wal = WALStorage::open(config());
@@ -519,14 +561,13 @@ TEST_F(WALStorageTest, Rotation_CreatesNewSegment) {
     EXPECT_GT((*wal)->segmentCount(), 1u);
 }
 
-#if !defined(_WIN32)
 TEST_F(WALStorageTest, DirectoryMetadataSyncFailureRejectsOpen) {
-    ASSERT_EQ(::setenv("THEMIS_TEST_WAL_DIRECTORY_FSYNC_FAIL_ONCE", "1", 1), 0);
+    setWalTestEnv("THEMIS_TEST_WAL_DIRECTORY_FSYNC_FAIL_ONCE", "1");
 
     auto cfg = config();
     cfg.dir = (fs::path(dir_) / "deep" / "nested").string();
     auto wal = WALStorage::open(cfg);
-    ::unsetenv("THEMIS_TEST_WAL_DIRECTORY_FSYNC_FAIL_ONCE");
+    clearWalTestEnv("THEMIS_TEST_WAL_DIRECTORY_FSYNC_FAIL_ONCE");
 
     ASSERT_FALSE(wal);
     EXPECT_TRUE(fs::exists(fs::path(cfg.dir) / WALStorage::segmentName(1)));
@@ -541,9 +582,9 @@ TEST_F(WALStorageTest, DirectoryMetadataSyncFailureRejectsRotatingAppend) {
     ASSERT_TRUE(wal.has_value());
     ASSERT_TRUE((*wal)->appendPut("first", "durable").has_value());
 
-    ASSERT_EQ(::setenv("THEMIS_TEST_WAL_DIRECTORY_FSYNC_FAIL_ONCE", "1", 1), 0);
+    setWalTestEnv("THEMIS_TEST_WAL_DIRECTORY_FSYNC_FAIL_ONCE", "1");
     auto rejected = (*wal)->appendPut("second", "not yet durable");
-    ::unsetenv("THEMIS_TEST_WAL_DIRECTORY_FSYNC_FAIL_ONCE");
+    clearWalTestEnv("THEMIS_TEST_WAL_DIRECTORY_FSYNC_FAIL_ONCE");
 
     ASSERT_FALSE(rejected);
     EXPECT_EQ((*wal)->lastSequence(), 1u);
@@ -552,7 +593,6 @@ TEST_F(WALStorageTest, DirectoryMetadataSyncFailureRejectsRotatingAppend) {
     ASSERT_TRUE(retried.has_value()) << retried.error().message();
     EXPECT_EQ((*wal)->lastSequence(), 2u);
 }
-#endif
 
 TEST_F(WALStorageTest, Rotation_RecoveryAcrossSegments) {
     auto cfg = config(50);

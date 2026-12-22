@@ -3427,8 +3427,30 @@ TEST_F(RaftDbStateMachineTest,
         EXPECT_EQ(watermark.watermark->index, receipt.receipt->first_index);
     }
 
+    bool recovered_lock_held = false;
     themis::sharding::TwoPhaseCommitParticipant recovered_participant(
-        "group-a", participant_config);
+        "group-a", participant_config,
+        [&recovered_lock_held, &operations](
+            const std::string&,
+            const nlohmann::json& prepared_operations) {
+            if (recovered_lock_held ||
+                prepared_operations != operations) {
+                return false;
+            }
+            recovered_lock_held = true;
+            return true;
+        },
+        apply_callback,
+        [&recovered_lock_held](const std::string&) {
+            recovered_lock_held = false;
+        });
+    EXPECT_EQ(
+        recovered_participant.getTransactionState(kTransactionId),
+        themis::sharding::ParticipantTxnState::PREPARED);
+    ASSERT_TRUE(recovered_participant.onCommitFromCoordinator(
+        kTransactionId,
+        "coordinator-a",
+        kCommitTimestampNs));
     EXPECT_EQ(
         recovered_participant.getTransactionState(kTransactionId),
         themis::sharding::ParticipantTxnState::COMMITTED);

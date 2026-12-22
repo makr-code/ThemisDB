@@ -989,37 +989,13 @@ HttpServer::HttpServer(
     std::shared_ptr<TransactionManager> tx_manager,
     std::shared_ptr<sharding::WALApplier> wal_applier,
     std::shared_ptr<sharding::WALManager> wal_manager,
-    std::shared_ptr<sharding::ReplicationCoordinator> replication_coordinator
-)
-    : HttpServer(
-        config,
-        std::move(storage),
-        std::move(secondary_index),
-        std::move(graph_index),
-        std::move(vector_index),
-        std::move(tx_manager),
-        std::move(wal_applier),
-        std::move(wal_manager),
-        std::move(replication_coordinator),
-        nullptr,
-        nullptr)
-{}
-
-HttpServer::HttpServer(
-    const Config& config,
-    std::shared_ptr<themis::RocksDBWrapper> storage,
-    std::shared_ptr<themis::SecondaryIndexManager> secondary_index,
-    std::shared_ptr<GraphIndexManager> graph_index,
-    std::shared_ptr<VectorIndexManager> vector_index,
-    std::shared_ptr<TransactionManager> tx_manager,
-    std::shared_ptr<sharding::WALApplier> wal_applier,
-    std::shared_ptr<sharding::WALManager> wal_manager,
     std::shared_ptr<sharding::ReplicationCoordinator> replication_coordinator,
     std::shared_ptr<sharding::MultiPrimaryCoordinator> multi_primary_coordinator,
     std::shared_ptr<sharding::HealthMonitor> health_monitor,
     std::shared_ptr<sharding::CollectionRedundancyManager> redundancy_manager,
     std::shared_ptr<sharding::ConsistentHashRing> hash_ring,
-    std::shared_ptr<sharding::ShardTopology> shard_topology
+    std::shared_ptr<sharding::ShardTopology> shard_topology,
+    std::shared_ptr<sharding::EntityWALOutboxRelay> entity_wal_outbox_relay
 )
     : config_(config)
     , storage_(std::move(storage))
@@ -1035,6 +1011,7 @@ HttpServer::HttpServer(
     , redundancy_manager_(std::move(redundancy_manager))
     , hash_ring_(std::move(hash_ring))
     , shard_topology_(std::move(shard_topology))
+    , entity_wal_outbox_relay_(std::move(entity_wal_outbox_relay))
     , request_timeout_ms_live_(config.request_timeout_ms)
     , ioc_(static_cast<int>(config_.num_threads))
     , acceptor_(ioc_)
@@ -2020,7 +1997,8 @@ HttpServer::HttpServer(
     THEMIS_INFO("Prompt API Handler initialized");
     // Initialize Graph API Handler
     graph_api_ = std::make_unique<themis::server::GraphApiHandler>(
-        storage_, graph_index_, auth_
+        storage_, graph_index_, auth_, tx_manager_,
+        entity_wal_outbox_relay_
     );
     THEMIS_INFO("Graph API Handler initialized");
     // Initialize Index API Handler
@@ -2036,7 +2014,8 @@ HttpServer::HttpServer(
     server::EntityApiConfig entity_config;
     entity_config.feature_cdc = config_.feature_cdc;
     entity_config.feature_geo = true; // Enable geo if spatial_index exists
-    entity_config.feature_replication = (replication_coordinator_ != nullptr);
+    entity_config.feature_replication =
+        entity_wal_outbox_relay_ != nullptr;
     entity_config.feature_raid = (redundancy_manager_ != nullptr && hash_ring_ != nullptr && shard_topology_ != nullptr);
     entity_config.local_shard_id = config_.raid_local_shard_id;
     entity_config.shard_rpc_tls_cert_path = config_.shard_rpc_tls_cert_path;
@@ -2069,7 +2048,8 @@ HttpServer::HttpServer(
         multi_primary_coordinator_,
         redundancy_manager_,
         hash_ring_,
-        shard_topology_
+        shard_topology_,
+        entity_wal_outbox_relay_
     );
     THEMIS_INFO("Entity API Handler initialized (RAID: {})", entity_config.feature_raid ? "enabled" : "disabled");
 
@@ -2166,14 +2146,22 @@ HttpServer::HttpServer(
         tt_cfg.base_uncertainty_us = 1000;
         auto truetime = std::make_shared<themis::sharding::TrueTime>(tt_cfg);
         themis::sharding::DistributedTransactionCoordinator::Config dtxn_cfg;
-        dtxn_cfg.enable_recovery_log = true;
-        if (storage_) {
-            const auto& storage_config = storage_->getConfig();
-            const auto& wal_base = storage_config.wal_dir.empty()
-                ? storage_config.db_path
-                : storage_config.wal_dir;
-            dtxn_cfg.wal_directory =
-                (std::filesystem::path(wal_base) / "distributed_transactions_2pc").string();
+        dtxn_cfg.enable_recovery_log =
+            static_cast<bool>(
+                config_.distributed_txn_shared_wal_owner);
+        dtxn_cfg.wal_directory.clear();
+        dtxn_cfg.shared_wal_owner =
+            config_.distributed_txn_shared_wal_owner;
+        dtxn_cfg.shared_wal_stream_id =
+            config_.distributed_txn_shared_wal_stream_id;
+        dtxn_cfg.shared_wal_shard_id =
+            config_.distributed_txn_shared_wal_shard_id;
+        if (dtxn_cfg.enable_recovery_log &&
+            (dtxn_cfg.shared_wal_stream_id.empty() ||
+             dtxn_cfg.shared_wal_shard_id.empty())) {
+            throw std::runtime_error(
+                "HTTP distributed transaction coordinator requires the "
+                "canonical shared-WAL owner and stream binding");
         }
         distributed_txn_coordinator_ = std::make_shared<
             themis::sharding::DistributedTransactionCoordinator>(truetime, dtxn_cfg);
@@ -4443,6 +4431,7 @@ namespace {
     PiiRevealGet,
     PiiDeleteDelete,
     WalApplyPost,
+    WalCapabilitiesGet,
        // Audit API
        AuditQueryGet,
        AuditExportCsvGet,
@@ -4775,6 +4764,10 @@ namespace {
     }
     if (path_only == "/api/v1/wal/apply" && method == http::verb::post) {
       return Route::WalApplyPost;
+    }
+    if (path_only == "/api/v1/wal/capabilities" &&
+        method == http::verb::get) {
+      return Route::WalCapabilitiesGet;
     }
     if ((target == "/config") && (method == http::verb::get || method == http::verb::post)) {
       return Route::Config;
@@ -9272,6 +9265,21 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             response = wal_api_->handleApply(req);
             break;
+        case Route::WalCapabilitiesGet:
+            if (auto auth_err = requireAccess(
+                    req,
+                    "admin",
+                    "admin",
+                    "/api/v1/wal/capabilities")) {
+                response = *auth_err;
+                break;
+            }
+            if (!ensure_handler_ready(
+                    "WAL API handler", wal_api_.get())) {
+                break;
+            }
+            response = wal_api_->handleCapabilities(req);
+            break;
         case Route::Config:
             response = handleConfig(req);
             break;
@@ -9468,6 +9476,15 @@ http::response<http::string_body> HttpServer::routeRequest(
             
         // G5: Spatial Index Management handlers
         case Route::SpatialIndexCreatePost:
+            if (storage_ &&
+                storage_->canonicalEntityWALRequired()) {
+                response = makeErrorResponse(
+                    http::status::service_unavailable,
+                    "Geo WAL mutation is unsupported while canonical entity "
+                    "replication is enabled",
+                    req);
+                break;
+            }
             if (!ensure_handler_ready("Spatial API handler", spatial_api_.get())) {
                 break;
             }
@@ -9475,6 +9492,15 @@ http::response<http::string_body> HttpServer::routeRequest(
             applyGovernanceHeaders(req, response);
             break;
         case Route::SpatialIndexRebuildPost:
+            if (storage_ &&
+                storage_->canonicalEntityWALRequired()) {
+                response = makeErrorResponse(
+                    http::status::service_unavailable,
+                    "Geo WAL rebuild is unsupported while canonical entity "
+                    "replication is enabled",
+                    req);
+                break;
+            }
             if (!ensure_handler_ready("Spatial API handler", spatial_api_.get())) {
                 break;
             }
@@ -9633,6 +9659,15 @@ http::response<http::string_body> HttpServer::routeRequest(
            }
             break;
         case Route::TensorIndexAddPost:
+           if (storage_ &&
+               storage_->canonicalEntityWALRequired()) {
+               response = makeErrorResponse(
+                   http::status::service_unavailable,
+                   "Tensor WAL mutation is unsupported while canonical entity "
+                   "replication is enabled",
+                   req);
+               break;
+           }
            response = handleTensorIndexRequest(req, false);
            break;
         case Route::TensorIndexSearchPost:
@@ -9640,6 +9675,15 @@ http::response<http::string_body> HttpServer::routeRequest(
            break;
         case Route::VectorBatchInsertPost:
            {
+               if (storage_ &&
+                   storage_->canonicalEntityWALRequired()) {
+                   response = makeErrorResponse(
+                       http::status::service_unavailable,
+                       "Vector WAL mutation is unsupported while canonical "
+                       "entity replication is enabled",
+                       req);
+                   break;
+               }
                std::lock_guard<std::mutex> lock(api_handlers_mutex_);
                if (vector_api_) {
                    response = vector_api_->handleBatchInsert(req);
@@ -9650,6 +9694,15 @@ http::response<http::string_body> HttpServer::routeRequest(
             break;
         case Route::VectorDeleteByFilterDelete:
            {
+               if (storage_ &&
+                   storage_->canonicalEntityWALRequired()) {
+                   response = makeErrorResponse(
+                       http::status::service_unavailable,
+                       "Vector WAL mutation is unsupported while canonical "
+                       "entity replication is enabled",
+                       req);
+                   break;
+               }
                std::lock_guard<std::mutex> lock(api_handlers_mutex_);
                if (vector_api_) {
                    response = vector_api_->handleDeleteByFilter(req);
@@ -10748,6 +10801,15 @@ http::response<http::string_body> HttpServer::routeRequest(
             response = index_api_->handleClearPatterns(req);
             break;
         case Route::VectorIndexSavePost:
+            if (storage_ &&
+                storage_->canonicalEntityWALRequired()) {
+                response = makeErrorResponse(
+                    http::status::service_unavailable,
+                    "Vector WAL lifecycle operation is unsupported while "
+                    "canonical entity replication is enabled",
+                    req);
+                break;
+            }
             if (auto access = requireAccess(req, "admin", "vector.index.save", path_only)) {
                 response = *access;
                 break;
@@ -10762,6 +10824,15 @@ http::response<http::string_body> HttpServer::routeRequest(
            }
             break;
         case Route::VectorIndexLoadPost:
+           if (storage_ &&
+               storage_->canonicalEntityWALRequired()) {
+               response = makeErrorResponse(
+                   http::status::service_unavailable,
+                   "Vector WAL lifecycle operation is unsupported while "
+                   "canonical entity replication is enabled",
+                   req);
+               break;
+           }
            if (auto access = requireAccess(req, "admin", "vector.index.load", path_only)) {
                response = *access;
                break;
@@ -10790,6 +10861,15 @@ http::response<http::string_body> HttpServer::routeRequest(
            }
             break;
         case Route::VectorIndexConfigPut:
+           if (storage_ &&
+               storage_->canonicalEntityWALRequired()) {
+               response = makeErrorResponse(
+                   http::status::service_unavailable,
+                   "Vector WAL lifecycle operation is unsupported while "
+                   "canonical entity replication is enabled",
+                   req);
+               break;
+           }
            if (auto access = requireAccess(req, "config:write", "config.write", path_only)) {
                response = *access;
                break;
@@ -10818,6 +10898,15 @@ http::response<http::string_body> HttpServer::routeRequest(
            }
             break;
         case Route::VectorIndexIncrementalReindexPost:
+           if (storage_ &&
+               storage_->canonicalEntityWALRequired()) {
+               response = makeErrorResponse(
+                   http::status::service_unavailable,
+                   "Vector WAL lifecycle operation is unsupported while "
+                   "canonical entity replication is enabled",
+                   req);
+               break;
+           }
            if (auto access = requireAccess(req, "index:write",
                                            "vector.incremental-reindex", path_only)) {
                response = *access;
@@ -10833,6 +10922,15 @@ http::response<http::string_body> HttpServer::routeRequest(
            }
             break;
         case Route::RopeConfigPost:
+            if (storage_ &&
+                storage_->canonicalEntityWALRequired()) {
+                response = makeErrorResponse(
+                    http::status::service_unavailable,
+                    "RoPE WAL mutation is unsupported while canonical entity "
+                    "replication is enabled",
+                    req);
+                break;
+            }
             if (auto access = requireAccess(req, "vector:write", "rope.config", path_only)) {
                 response = *access;
                 break;
@@ -10855,6 +10953,15 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::RopeConfigDelete:
+            if (storage_ &&
+                storage_->canonicalEntityWALRequired()) {
+                response = makeErrorResponse(
+                    http::status::service_unavailable,
+                    "RoPE WAL mutation is unsupported while canonical entity "
+                    "replication is enabled",
+                    req);
+                break;
+            }
             if (auto access = requireAccess(req, "vector:write", "rope.config", path_only)) {
                 response = *access;
                 break;
@@ -10866,6 +10973,15 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::RopeAddPost:
+            if (storage_ &&
+                storage_->canonicalEntityWALRequired()) {
+                response = makeErrorResponse(
+                    http::status::service_unavailable,
+                    "RoPE WAL mutation is unsupported while canonical entity "
+                    "replication is enabled",
+                    req);
+                break;
+            }
             if (auto access = requireAccess(req, "data:write", "rope.add", path_only)) {
                 response = *access;
                 break;
@@ -10877,6 +10993,15 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::RopeAddRelationalPost:
+            if (storage_ &&
+                storage_->canonicalEntityWALRequired()) {
+                response = makeErrorResponse(
+                    http::status::service_unavailable,
+                    "RoPE WAL mutation is unsupported while canonical entity "
+                    "replication is enabled",
+                    req);
+                break;
+            }
             if (auto access = requireAccess(req, "data:write", "rope.add_relational", path_only)) {
                 response = *access;
                 break;
@@ -10903,6 +11028,15 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::RopeBatchAddPost:
+            if (storage_ &&
+                storage_->canonicalEntityWALRequired()) {
+                response = makeErrorResponse(
+                    http::status::service_unavailable,
+                    "RoPE WAL mutation is unsupported while canonical entity "
+                    "replication is enabled",
+                    req);
+                break;
+            }
             if (auto access = requireAccess(req, "data:write", "rope.batch_add", path_only)) {
                 response = *access;
                 break;
@@ -19397,6 +19531,7 @@ std::vector<HttpServer::RegisteredEndpoint> HttpServer::getRegisteredEndpoints()
 
     // WAL API (Replication)
     endpoints.push_back({"POST", "/api/v1/wal/apply",         "Apply WAL entries"});
+    endpoints.push_back({"GET", "/api/v1/wal/capabilities",   "Inspect WAL apply identity"});
 
     // Admin API
     endpoints.push_back({"POST", "/admin/backup",             "Backup database"});

@@ -177,6 +177,13 @@ using TwoPhaseCommitDecisionLookup = std::function<std::optional<TwoPhaseCommitD
  *   });
  *   assert(outcome.committed());
  * @endcode
+ *
+ * @note When Config::decision_writer is installed, its quorum-backed Raft
+ *       decision store is the sole terminal COMMIT/ABORT authority. The
+ *       coordinator WAL retains BEGIN/PREPARE protocol state and does not
+ *       append a duplicate terminal decision or completion. Without a
+ *       decision writer, the coordinator WAL remains the local terminal
+ *       authority.
  */
 class TwoPhaseCommitCoordinator : public themis::transaction::IRecoverableTwoPhaseCoordinator {
 public:
@@ -226,11 +233,12 @@ public:
         std::function<std::optional<int64_t>(const std::string&)>
             commit_timestamp_provider;
 
-        /// Optional quorum-backed decision writer. When configured, its durable
-        /// success is required before the local WAL decision and participant phase two.
+        /// Optional quorum-backed terminal-authority writer. Its durable
+        /// success replaces the local coordinator WAL terminal decision.
         TwoPhaseCommitDecisionWriter decision_writer;
 
-        /// Required together with decision_writer; reconciles local WAL during recovery.
+        /// Required together with decision_writer; supplies terminal authority
+        /// during recovery without copying it into the coordinator WAL.
         TwoPhaseCommitDecisionLookup decision_lookup;
 
         /// Optional phase-two RPC timeouts; unset values inherit prepare_timeout.

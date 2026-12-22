@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-19
+Last Updated: 2026-12-20
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -84,7 +84,6 @@ For full distributed-runtime details — routing internals, consensus adapters, 
 | `metadata_shard.h`, `metadata_snapshot.h`, `metadata_wal.h` | `MetadataShard` family | Metadata partition state |
 | `wal_manager.h`, `wal_applier.h`, `wal_shipper.h`, `transaction_wal.h` | WAL managers | WAL persistence, apply, and ship flows |
 | `replication_coordinator.h`, `replica_consistency.h`, `redundancy_strategy.h` | Replication and redundancy types | Replica coordination and durability semantics |
-| `raft_wal_integration.h` | `RaftWALIntegration` | Consensus/WAL bridge |
 
 ### 2.5 Repair, Migration, and Recovery
 

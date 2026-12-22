@@ -1347,6 +1347,11 @@ Result<std::optional<std::string>> RocksDBWrapper::getString(std::string_view ke
  * @details Calls: themis::utils::Logger::error(), beginTransaction(), rollback(), commit().
  */
 bool RocksDBWrapper::put(std::string_view key, const std::vector<uint8_t>& value) {
+    if (canonical_entity_wal_required_.load(std::memory_order_acquire)) {
+        THEMIS_WARN(
+            "RocksDBWrapper::put: direct mutation rejected while canonical entity WAL is required");
+        return false;
+    }
     if (isGraphStorageKey(key)) {
         THEMIS_WARN("RocksDBWrapper::put: graph key writes require a graph-manager capability");
         return false;
@@ -1387,6 +1392,11 @@ bool RocksDBWrapper::put(std::string_view key, const std::vector<uint8_t>& value
  * @details Calls: themis::utils::Logger::error(), beginTransaction(), val_vec(), begin(), end(), rollback(), commit().
  */
 bool RocksDBWrapper::put(std::string_view key, std::string_view value) {
+    if (canonical_entity_wal_required_.load(std::memory_order_acquire)) {
+        THEMIS_WARN(
+            "RocksDBWrapper::put: direct mutation rejected while canonical entity WAL is required");
+        return false;
+    }
     if (isGraphStorageKey(key)) {
         THEMIS_WARN("RocksDBWrapper::put: graph key writes require a graph-manager capability");
         return false;
@@ -1427,6 +1437,11 @@ bool RocksDBWrapper::put(std::string_view key, std::string_view value) {
  * @details Calls: themis::utils::Logger::error(), beginTransaction(), rollback(), commit().
  */
 bool RocksDBWrapper::del(std::string_view key) {
+    if (canonical_entity_wal_required_.load(std::memory_order_acquire)) {
+        THEMIS_WARN(
+            "RocksDBWrapper::del: direct mutation rejected while canonical entity WAL is required");
+        return false;
+    }
     if (isGraphStorageKey(key)) {
         THEMIS_WARN("RocksDBWrapper::del: graph key writes require a graph-manager capability");
         return false;
@@ -1624,6 +1639,11 @@ inline uint64_t readLE64(const uint8_t* src) {
  * @details Calls: THEMIS_ERROR(), size(), put(), std::max(), std::min(), encoded_chunks(), reserve(), emplace_back().
  */
 bool RocksDBWrapper::putBlob(std::string_view key, const std::vector<uint8_t>& data) {
+    if (canonical_entity_wal_required_.load(std::memory_order_acquire)) {
+        THEMIS_WARN(
+            "putBlob: direct blob mutation rejected while canonical entity WAL is required");
+        return false;
+    }
     if (isGraphStorageKey(key) || isScopedVectorStorageKey(key)) {
         THEMIS_WARN("putBlob: protected storage keys require a matching write capability");
         return false;
@@ -2036,6 +2056,11 @@ RocksDBWrapper::ReadResult RocksDBWrapper::getBlob(std::string_view key) {
  * @details Calls: THEMIS_ERROR(), blobManifestKey(), Get(), rocksdb::Slice(), ok(), size(), std::memcpy(), data().
  */
 bool RocksDBWrapper::delBlob(std::string_view key) {
+    if (canonical_entity_wal_required_.load(std::memory_order_acquire)) {
+        THEMIS_WARN(
+            "delBlob: direct blob mutation rejected while canonical entity WAL is required");
+        return false;
+    }
     if (isGraphStorageKey(key) || isScopedVectorStorageKey(key)) {
         THEMIS_WARN("delBlob: protected storage keys require a matching write capability");
         return false;
@@ -2334,7 +2359,10 @@ void RocksDBWrapper::WriteBatchWrapper::delGraph(std::string_view key) {
 bool RocksDBWrapper::WriteBatchWrapper::commit() {
     // observability scanner alert (line 1299): WriteBatchWrapper::commit() delegates
     // to commitBatch() which contains its own THEMIS_DEBUG trace — false positive.
-    if (!db_ || rejected_graph_write_ || rejected_scoped_vector_write_ ||
+    if (!db_ ||
+        db_->canonical_entity_wal_required_.load(
+            std::memory_order_acquire) ||
+        rejected_graph_write_ || rejected_scoped_vector_write_ ||
         rejected_secondary_index_write_) {
         return false;
     }
@@ -2486,7 +2514,8 @@ bool RocksDBWrapper::putScopedVector(
     const std::vector<uint8_t>& generation_value,
     std::string_view manifest_key,
     const std::vector<uint8_t>& manifest_value) {
-    if (!guard.ownsKey(key) || generation_key != guard.generation_key_ ||
+    if (canonical_entity_wal_required_.load(std::memory_order_acquire) ||
+        !guard.ownsKey(key) || generation_key != guard.generation_key_ ||
         !guard.ownsKey(generation_key) ||
         manifest_key != guard.manifest_key_ ||
         !guard.ownsKey(manifest_key)) {
@@ -2518,7 +2547,8 @@ bool RocksDBWrapper::delScopedVector(
     const std::vector<uint8_t>& generation_value,
     std::string_view manifest_key,
     const std::vector<uint8_t>& manifest_value) {
-    if (!guard.ownsKey(key) || generation_key != guard.generation_key_ ||
+    if (canonical_entity_wal_required_.load(std::memory_order_acquire) ||
+        !guard.ownsKey(key) || generation_key != guard.generation_key_ ||
         !guard.ownsKey(generation_key) ||
         manifest_key != guard.manifest_key_ ||
         !guard.ownsKey(manifest_key)) {
@@ -2804,7 +2834,77 @@ RocksDBWrapper::TransactionWrapper::~TransactionWrapper() {
         // are still alive.
         txn_.reset();
     }
+    releaseGraphWriteCapability();
     releaseSecondaryIndexWriteLock();
+}
+
+bool RocksDBWrapper::TransactionWrapper::acquireGraphWriteCapability() {
+    if (!db_ || !txn_ || state_ != State::Active) {
+        return false;
+    }
+    if (graph_writer_) {
+        return graph_write_lock_ &&
+               graph_write_lock_->owns_lock();
+    }
+    try {
+        graph_write_lock_ =
+            std::make_unique<std::unique_lock<std::mutex>>(
+                db_->graph_write_mutex_);
+        graph_writer_ = true;
+        return true;
+    } catch (const std::exception&) {
+        graph_write_lock_.reset();
+        graph_writer_ = false;
+        return false;
+    }
+}
+
+bool RocksDBWrapper::TransactionWrapper::putGraph(
+    std::string_view key, const std::vector<uint8_t>& value) {
+    if (!graph_writer_ || !graph_write_lock_ ||
+        !graph_write_lock_->owns_lock() ||
+        !RocksDBWrapper::isGraphStorageKey(key) ||
+        !txn_ || state_ != State::Active) {
+        rejected_graph_write_ = true;
+        return false;
+    }
+    const auto status = txn_->Put(
+        rocksdb::Slice(key.data(), key.size()),
+        rocksdb::Slice(
+            reinterpret_cast<const char*>(value.data()), value.size()));
+    if (!status.ok()) {
+        THEMIS_ERROR(
+            "TransactionWrapper::putGraph: Put() failed: {}",
+            status.ToString());
+        return false;
+    }
+    staged_values_[std::string(key)] = value;
+    return true;
+}
+
+bool RocksDBWrapper::TransactionWrapper::delGraph(std::string_view key) {
+    if (!graph_writer_ || !graph_write_lock_ ||
+        !graph_write_lock_->owns_lock() ||
+        !RocksDBWrapper::isGraphStorageKey(key) ||
+        !txn_ || state_ != State::Active) {
+        rejected_graph_write_ = true;
+        return false;
+    }
+    const auto status =
+        txn_->Delete(rocksdb::Slice(key.data(), key.size()));
+    if (!status.ok()) {
+        THEMIS_ERROR(
+            "TransactionWrapper::delGraph: Delete() failed: {}",
+            status.ToString());
+        return false;
+    }
+    staged_values_[std::string(key)] = std::nullopt;
+    return true;
+}
+
+void RocksDBWrapper::TransactionWrapper::releaseGraphWriteCapability() noexcept {
+    graph_write_lock_.reset();
+    graph_writer_ = false;
 }
 
 bool RocksDBWrapper::TransactionWrapper::acquireSecondaryIndexWriteLock() {
@@ -3140,6 +3240,27 @@ RocksDBWrapper::TransactionWrapper::commitWithOutcome() {
         last_commit_outcome_ = CommitOutcome::Failed;
         return last_commit_outcome_;
     }
+    const bool has_canonical_wal_authority =
+        std::any_of(
+            staged_values_.begin(),
+            staged_values_.end(),
+            [](const auto& staged) {
+                return staged.first.starts_with(
+                           "__themis_internal/entity_wal_outbox/") ||
+                       staged.first.starts_with(
+                           "__themis_internal/wal_replica/");
+            });
+    if (db_ &&
+        db_->canonical_entity_wal_required_.load(
+            std::memory_order_acquire) &&
+        !has_canonical_wal_authority &&
+        !staged_values_.empty()) {
+        THEMIS_WARN(
+            "TransactionWrapper::commit: unauthorised mutation rejected "
+            "while canonical entity WAL is required");
+        last_commit_outcome_ = CommitOutcome::Failed;
+        return last_commit_outcome_;
+    }
     std::unique_lock<std::mutex> vector_write_lock;
     if (db_) {
         vector_write_lock =
@@ -3218,6 +3339,7 @@ RocksDBWrapper::TransactionWrapper::commitWithOutcome() {
             vector_write_lock.unlock();
         }
         releaseSecondaryIndexWriteLock();
+        releaseGraphWriteCapability();
         operation_guard_.reset();
         last_commit_outcome_ = CommitOutcome::Committed;
         THEMIS_DEBUG("MVCC Transaction committed successfully");
@@ -3274,6 +3396,7 @@ bool RocksDBWrapper::TransactionWrapper::rollbackWithStatus() {
         staged_values_.clear();
         rejected_secondary_index_write_ = false;
         releaseSecondaryIndexWriteLock();
+        releaseGraphWriteCapability();
         // Keep the wrapper alive until rollback cleanup and lock release have
         // completed, so close() cannot invalidate the owner first.
         operation_guard_.reset();
@@ -3420,6 +3543,11 @@ bool RocksDBWrapper::commitBatch(rocksdb::WriteBatch* batch) {
 
 bool RocksDBWrapper::commitBatch(
     rocksdb::WriteBatch* batch, rocksdb::TransactionDB* guarded_db) {
+    if (canonical_entity_wal_required_.load(std::memory_order_acquire)) {
+        THEMIS_WARN(
+            "RocksDBWrapper::commitBatch: direct batch rejected while canonical entity WAL is required");
+        return false;
+    }
     if (!guarded_db) {
         return false;
     }

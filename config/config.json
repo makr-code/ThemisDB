@@ -14,6 +14,13 @@
     "port": 18765,
     "worker_threads": 8
   },
+  "entity_wal_outbox": {
+    "max_scan_records": 10000,
+    "max_scan_bytes": 67108864,
+    "poll_interval_ms": 1000,
+    "retry_backoff_initial_ms": 100,
+    "retry_backoff_max_ms": 30000
+  },
   "vector_index": {
     "object_name": "documents",
     "dimension": 10,

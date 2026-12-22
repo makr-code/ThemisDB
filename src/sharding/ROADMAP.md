@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-11
+Last Updated: 2026-12-22
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -23,6 +23,7 @@ Canonical_References:
   - ../../include/sharding/recovery_set_activation_journal.h
   - ../../src/sharding/recovery_set_activation_journal.cpp
   - ../../include/sharding/raft_two_phase_commit_decision_store.h
+
   - ../../include/sharding/two_phase_commit_coordinator.h
   - ../../audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md
   - ../../include/sharding/two_phase_commit_participant.h
@@ -1258,8 +1259,23 @@ open/in-progress work here.
   and remains unresolved. The Developer Wiki still has no sharding-specific
   page for this facade wiring; `STORAGE.md` documents the lower-level shared
   owner only.
-  Shared checkpoint/retention/truncation, dual-write, automatic migration, Raft and
-  replication adoption remain out of scope. On 2026-12-06 the Windows Release
+  The unused `RaftWALIntegration` bridge and its legacy test were removed on
+  2026-12-20 because they explicitly wrote one entry to both `WALManager` and
+  `RaftLog`; no supported path may dual-author a mutation. Active tests now use
+  one primary WAL with apply-only replicas, and duplicate root/legacy copies
+  that modeled a second replica WAL were removed. On 2026-12-22 production
+  startup completes the bounded cutover for one
+  `data_dir/themis_wal` owner: canonical Entity/Graph, HTTP distributed
+  coordinator and LoRA Raft use registered logical streams. Non-empty legacy
+  entity/distributed/Raft journals and retired LoRA journal configuration
+  fail startup instead of fallback. Entity PUT/DELETE, batch and Graph
+  mutations reserve exact WAL capacity before commit, bind that lease to
+  immutable outbox operation IDs, and publish through the same owner. Raft
+  semantic journal validation now runs before physical append and during
+  strict reopen. This is a supported bounded startup slice, not completion of
+  WAL-U1. The full CrossShard startup bundle, offline migration of existing
+  dedicated histories, migration of Paxos/Metadata/Replication physical
+  owners, and cross-stream retention/truncation remain open. On 2026-12-06 the Windows Release
   `TwoPhaseCommitFocusedTests` CTest passed (35.92 s); its two new shared
   coordinator cases also passed directly (245 ms total) and cover real-file
   decision close/reopen, opposite decisions under the same transaction ID in
@@ -1272,6 +1288,20 @@ open/in-progress work here.
   that test, concurrent append and reopen-capacity tests each passed five
   repeated iterations. The Windows Release
   `TwoPhaseCommitParticipantWalTests` CTest passed 1/1 in 3.17 seconds. One
+  On 2026-12-20 quorum-backed coordinator decisions stopped copying terminal
+  COMMIT/ABORT/completion state into the coordinator WAL: Raft is the sole
+  terminal authority while the WAL keeps BEGIN/PREPARE protocol state.
+  `RaftShardManager` returns an authority-tagged apply callback, so Raft-backed
+  participants automatically retain only COMMIT_INTENT for exact redrive after
+  the atomic Raft DB receipt, without
+  appending a duplicate participant COMMIT record. This closes same-command
+  dual authority; production startup wiring and shared retention remain open.
+  On 2026-12-21 `RaftLog` can use an exclusive `themis.raft/v1` stream in a
+  caller-owned `WALManagerSharedOwner`; dedicated and shared storage cannot be
+  configured together. Strict replay covers log entries, hard state, commit,
+  truncation and logical checkpoint state, with focused shared close/reopen
+  evidence. The physical owner still has no cross-stream retention anchor, so
+  Raft adoption does not authorize segment deletion.
   Windows child used the same owner for all three explicit domains:
   `MetadataWAL::initialize/logPut/flush`, a real shared-WAL
   `TwoPhaseCommitParticipant` registered with the actual coordinator, and
@@ -1306,6 +1336,13 @@ open/in-progress work here.
   `ShardingTransactionWALFocusedTests` 1/1 in 0.33 seconds. The tracked
   `plugins/saga/plugin.json.in` manifest template is present; no substitute
   or compatibility fallback was introduced.
+  The earlier TransactionWAL CTest success did not establish that cases ran:
+  the isolated Windows build registered zero cases while linking GMock. After
+  removing GMock from that target and correcting two stale position assertions,
+  all 17 cases ran and passed on 2026-12-13. The empty dedicated-manager
+  cursor now reports `1/1`, matching its next append position; focused tests
+  cover empty and populated reopen as well as shared-owner physical positions.
+  This does not resolve the replica applier's separate bootstrap mismatch.
   `CrossShardTransactionConfig` now also accepts
   `shared_transaction_wal_stream_id` for non-2PC lifecycle records. In shared
   persistence mode CrossShard wires `themis.transaction/v1` to that stream,
@@ -1462,43 +1499,58 @@ open/in-progress work here.
   `tests/test_cloud_backup.cpp` includes callback-based tests and skips its
   fixture on Windows; it is not current recovery evidence.
 - [~] **P0: Enforce real, distinct replica write-concern ACKs**
-  (Target: v2.5.0). Previously, `ReplicationCoordinator::waitForReplication` treated a
-  disabled/missing shipper as successful local-only operation even for stronger
-  concerns; `recordAcknowledgment` counted each nonempty ID without membership
-  verification or deduplication, and the inspected `src/` shipper path did not
-  call it. Resolve ACK registration versus early delivery races and derive
-  acknowledgements from authenticated, configured replicas only after the
-  declared persistence point. Preserve monotonic positions, bounded waits and
-  explicit timeout/unknown-outcome behavior.
+  (Target: v2.5.0). Resolve topology membership changes and prove the remaining
+  authenticated, multi-process distinct-replica quorum paths. Preserve monotonic
+  positions, bounded waits and explicit timeout/unknown-outcome behavior.
   - Scope: `src/sharding/replication_coordinator.cpp`,
     `src/sharding/wal_shipper.cpp`, `include/sharding/write_concern.h`,
     `src/server/entity_api_handler.cpp` and relevant transport/startup paths.
-  - Acceptance: missing/disabled shipper cannot satisfy MAJORITY/ALL; duplicate,
-    unknown, stale and pre-registration ACKs cannot fabricate quorum or lose
-    a valid acknowledgement; a genuine two-follower durable path meets the
-    selected policy. Test concurrent writers and topology changes, timeouts,
-    retry/restart and primary-committed-but-unconfirmed outcomes with real
-    multi-process transport. `tests/test_wal_replication_integration.cpp`
-    currently accepts timeout or success and does not prove quorum.
-  - Define behavior for malformed/unsupported write concerns; the historical
-    parser defaulted unknown text to ONE. The implementation update below
-    replaces that fallback and coordinates HTTP admission with
-    [server ROADMAP](../server/ROADMAP.md).
-  - Implementation update (2026-12-15): malformed concern text now produces
-    `WriteConcern::INVALID`; entity PUT rejects that input and unavailable
-    replication before the primary write. `WALShipper` validates the apply
-    response's successful state and `last_applied_lsn` before publishing a
-    distinct acknowledgement for each applied batch entry.
-    `ReplicationCoordinator` registers that production callback, snapshots
-    configured membership, deduplicates replica IDs, rejects unknown members,
-    retains bounded early acknowledgements across registration races, and
-    fails closed for disabled/missing shipping on MAJORITY/ALL/QUORUM.
-    Focused tests cover unavailable replication, malformed values, duplicate
-    and unknown IDs, distinct quorum, and pre-registration acknowledgement.
-    The remaining acceptance evidence is a real two-follower multi-process
-    transport run, topology/restart behavior, and proof of the replica's
-    configured disk-sync point; the C++ contract does not claim that the local
-    unit suite provides those runtime guarantees.
+  - Partial implementation (2026-12-15): missing/disabled replication now fails
+    stronger entity PUT and DELETE concerns, including after the already
+    committed primary result; ONE does not append this replication WAL.
+    Stronger DELETE concerns persist an identity-only `entity-v1` entry and use
+    the existing coordinator wait. `WALShipper` publishes
+    a replica ID plus exact durable batch-tail LSN only after sender-state
+    persistence; the coordinator registers that observer, deduplicates by
+    replica ID, covers every pending LSN at or below a batch tail, and seeds
+    pending state from healthy persisted cursors to close early-ACK races.
+    The HTTP acknowledgement is also parsed as structured source evidence:
+    configured replica identity, primary ID, positive epoch, `applied`
+    outcome and exact tail must all match. Unknown, duplicate, stale and
+    malformed evidence cannot count; a bounded pre-registration cache is
+    retained only for verified structured acknowledgements.
+    Insufficient eligible registered replicas fail without downgrading. The
+    loopback mTLS HTTP/RocksDB test now proves two pending concerns complete
+    after a real failed partial batch, retry and exact sender ACK.
+  - Fail-closed gate (2026-12-16): a shipper rejects a shared-WAL
+    `WALManager` during construction because the HTTP request lacks
+    `stream_id` and stream-local sequence identity. It cannot partially ship
+    that logical stream. Snapshot transfer also returns an explicit
+    unsupported error with zero sent bytes because no receiver route binds a
+    source epoch, cursor anchor and database/2PC apply transaction. The
+    persisted sender record now binds `primary_id`, `replica_id` and exact
+    endpoint; endpoint replacement is unhealthy rather than inheriting an ACK
+    cursor. Entity-v1 and raw-kv-v1 remain the only accepted receiver
+    representations; graph, vector, geo and CDC records do not have a
+    production apply contract and are rejected before mutation.
+  - Remaining acceptance: unknown/removed identity, topology transition and
+    concurrent-writer membership must be reconciled fail-closed; a genuine
+    two-follower durable path must meet the selected policy. Test
+    multi-process timeout, retry/restart and primary-committed-but-unconfirmed
+    outcomes. `tests/test_wal_replication_integration.cpp` still contains
+    permissive timeout-or-success coverage and is not a quorum proof.
+  - Sender cursor update (2026-12-14): `WALShipper` now recovers a versioned
+    `(primary_id, replica_id)` ACK file from `shipping_state` below the WAL
+    directory and atomically replaces it after each exact receiver ACK. RAM
+    cursor and success statistics change only after the durable publication;
+    malformed or identity-mismatched state is an unhealthy, halted
+    registration, while a write failure retries from the prior exact batch.
+    This closes sender-cursor restart loss only. It does not establish
+    end-to-end mTLS operation, a whole production topology, receiver/source
+    equivalence, retention-by-consumer, or real distinct-replica quorum.
+  - Define behavior for malformed/unsupported write concerns; the current
+    parser rejects unknown text as `INVALID`. Coordinate HTTP admission and responses
+    with [server ROADMAP](../server/ROADMAP.md).
 - [~] Deliver authenticated Raft peer RPCs for vote requests and AppendEntries over the supported shard transport; bind the verified mTLS peer identity to configured membership, enforce bounded RPC deadlines, and wire requests to the durable `RaftState` handlers. Acceptance: mismatched/non-member identities, stale terms/logs, unavailable journals, partial prefixes, and timeouts cannot count toward quorum; two- and three-process crash/restart tests prove durable ACK and election behavior. No membership change or Parallel Commit optimization is in scope until this gate passes (Target: M2 · 2027-06-30)
   - Implementation update (2026-11-21): protobuf RPCs, SAN-bound mTLS server identity checks, client-side server-SAN verification, bounded five-second deadlines, durable-handler dispatch, and `RaftShardManager` vote/append/heartbeat callback wiring are present. AppendEntries also rejects empty/non-member leaders before changing term. Linux-only test cases now cover volatile-follower vote/append rejection, manager-driven election, durable follower append, follower SIGKILL/restart from the same journal, persisted log-conflict/vote rejection, stale terms, missing log prefixes, RPC timeout, three-node quorum loss, separate leader SIGKILL/restart, and follower re-election after leader loss. These test sources have not been compiled or run in the current Windows benchmark configuration. Linux runtime evidence and the full 2PC state-machine gate remain open.
 - [~] Verify the CrossShard 2PC adapter to canonical `TwoPhaseCommitCoordinator`: payload/fencing parity, durable decision ordering, endpoint restoration, legacy-record fail-closed behavior, and both public-path regression coverage (DIS-05; Target: M2)
@@ -1641,6 +1693,50 @@ No build, network or deployment evidence was obtained for this analysis.
 - [~] Implemented typed key/algorithm descriptors, exact ring ownership segments and focused compatibility/boundary test sources; build and execution evidence remain pending (Target: M2 · 2027-03-31)
 - [~] Implemented process-local MVCC snapshot export using one RocksDB sequence and HLC boundary, bounded output, cancellation, and explicit tombstones; durable export, resume, and assignment composition remain open (Target: M2 · 2027-03-31)
 - [ ] Gate production transfer separately from HA cutover: real mTLS restart/resume/content evidence first; enforceable write quiescence, fenced authority commit and lost-ACK reconciliation before ownership activation (Target: M2 · 2027-03-31)
+  - WAL replica apply hardening (2026-12-13): the HTTP production receiver now
+    requires `primary_id`, uses a source-aware applier, and atomically persists
+    raw user data, an exact source/LSN/type/data identity marker and the
+    singleton source cursor in RocksDB. Startup recovers or rejects that state
+    before serving and has no migration for the old LSN-only marker. Focused
+    RocksDB and direct-handler contracts cover duplicate/conflict/restart and
+    invalid-source cases; this is not evidence for full entity/index,
+    mTLS/process-crash or multi-primary end-to-end equivalence.
+  - Single-authority receiver update (2026-12-15): the production callback no
+    longer appends incoming entries to the local replica `WALManager`.
+    Data/index, exact identity marker and source cursor commit only in the
+    synchronous RocksDB transaction; RocksDB's own WAL remains enabled.
+    `WALManager` is retained for endpoint and leader-side shipping roles, and
+    no receiver replay authority is exposed for its `wal_replica` directory.
+  - WAL ingress hardening (2026-12-15): HTTP and gRPC Apply now accept only
+    canonical source LSN text at or after `1/1`, known WAL types and exact
+    semantic payload representations. Generic replica apply supports only
+    INSERT/UPDATE/DELETE with explicit `raw-kv-v1`, `entity-v1` or exact
+    `graph-v1` data;
+    controls, unknown values, malformed/unknown fields, empty identity fields
+    and unsupported representations fail before callback invocation. Receiver
+    marker/cursor recovery also rejects records without a supported semantic
+    apply. This intentionally replaces the prior unrepresented raw
+    `key,value` acceptance; no legacy fallback or inference is installed.
+  - Graph receiver profile (2026-12-19): `graph-v1` binds graph ID, object
+    type, object ID and canonical node/edge entity. The production receiver
+    stages GraphIndex data plus both adjacency directions, local CDC, exact
+    source marker and source cursor in one synchronous-WAL RocksDB
+    transaction. Complete optional graph batches are contiguous and atomic;
+    exact replay does not duplicate data/index or CDC. The production handler
+    requires `GraphIndexManager` bound to the same `RocksDBWrapper`. Raw graph
+    keys, PropertyGraph, graph auto-buffer and ingestion graph paths remain
+    fail-closed.
+  - Entity receiver batch atomicity (2026-12-15): stronger-than-ONE entity
+    outbox payloads carry the primary transaction `batch_id`, zero-based
+    `batch_index` and `batch_size`. The shipper isolates and sends each complete
+    identity group without splitting it; an oversized logical group stalls
+    without an acknowledged prefix. WALApplier uses a source-aware vector
+    callback for complete entity groups, and production applies every entity,
+    secondary-index, exact marker and final cursor update in one durable
+    RocksDB transaction. A later-operation failure and an incomplete request
+    expose no first-operation prefix. Raw and mixed legacy ingress retains the
+    existing sequential path. Focused direct HTTP, real mTLS sender/receiver
+    and RocksDB rollback/replay tests cover this bounded receiver contract.
   - [ ] **SH-TRANSFER-01 — Wire one authoritative end-to-end transfer/cutover path.**
     The 2026-12-01 source trace in
     [ARCHITECTURE.md](ARCHITECTURE.md#sh-transfer-cutover-path-2026-12-01)
@@ -1953,6 +2049,60 @@ docs stabilize.
 - runtime behavior depends on topology size, quorum profile, and migration pressure.
 - selected failure and topology-churn edge scenarios need continued hardening.
 - benchmark depth should continue expanding for advanced distributed workloads.
+- Shared-WAL shipping, source-epoch handoff and snapshot catch-up remain
+  explicitly unsupported network capabilities. Current sender state only
+  authorizes the immutable configured `primary_id`, replica identity and exact
+  endpoint; it is not proof of election membership or retention coverage.
+- The WAL HTTP apply route accepts `raw-kv-v1`, supported `entity-v1` batches
+  and the bounded `graph-v1` GraphIndex profile. Vector, geo, CDC network and
+  PropertyGraph representation/apply paths remain unavailable rather than
+  being treated as generic entity mutations.
+- Canonical entity-outbox recovery evidence (2026-12-16): a registered Windows
+  process-crash test terminates children after the atomic primary
+  entity/index/OCC/outbox commit and after durable idempotent WAL append but
+  before published-state marking. Reopen proves pending recovery, stable
+  operation-ID/LSN reuse, exactly one WAL record and final published state.
+  A separate real local mTLS case verifies primary/WAL reopen, receiver
+  entity/index/OCC/identity/cursor state and sender ACK reopen. A child mTLS
+  receiver test now terminates the process after successful atomic
+  entity/index/OCC/marker/cursor apply but before HTTP response transmission;
+  the replacement receiver recovers the exact cursor, re-applies as an
+  idempotent duplicate, and exposes one durable sender ACK only after retry.
+  The symmetric sender boundary is also verified: termination after exact ACK
+  validation and before shipping-state publication leaves the binding cursor
+  at `0/0`; restart redelivers the same entry, receiver state remains
+  byte-identical, and only then is the durable tail ACK/MAJORITY concern
+  published. Retention catch-up, source handoff and power-loss durability
+  remain open. `WALStorage` now establishes a fail-closed operating-system
+  directory-entry flush on Windows as well as POSIX; this closes the
+  acknowledged-segment namespace gap but does not prove physical media or
+  controller behavior during host power loss.
+  Dedicated WAL shipping now reads a bounded checksum-verified disk suffix
+  when the in-memory cache no longer contains a replica's requested prefix.
+  Physical record/byte bounds and continuity are checked before sending, so
+  lagging replicas can catch up without manufacturing a prefix ACK. Shared
+  WALs, absent retained segments and zero-capacity caches still halt. Network
+  snapshot transfer remains unsupported because there is no receiver-authorized
+  snapshot plus exact cursor installation protocol.
+  Source membership fencing is explicit for the canonical entity WAL on
+  2026-12-17. HTTP/gRPC carry a positive `source_epoch`; receiver
+  configuration binds `receiver_source_id` and `receiver_source_epoch`;
+  RocksDB cursor/identity markers use epoch-bearing record version 2 and
+  reject stale, future or foreign epochs; sender shipping state version 3 binds
+  primary, replica, endpoint and epoch. Old records fail closed without
+  migration. This is local configured-membership fencing, not replicated
+  membership, dynamic election, STONITH or topology authority.
+  WAL domain boundary evidence (2026-12-17): canonical dedicated
+  `entity-v1`/`raw-kv-v1` is the only domain with the bounded HTTP/gRPC
+  producer → receiver RocksDB → marker/cursor → sender ACK path. Typed
+  restart tests also pass for dedicated canonical records, shared Transaction
+  streams, Metadata, Paxos and TransactionWAL, but those tests establish
+  local serialization/replay/domain rejection only. Coordinator/participant
+  2PC, Raft journals, Paxos, metadata and cross-shard transaction journals
+  retain separate ownership, codecs, retention and recovery. They are not
+  silently adapted into the entity transport. Shared-WAL network shipping,
+  snapshot install, cross-domain truncation and unified retention remain
+  fail-closed.
 
 ## Breaking Changes
 

@@ -42,12 +42,14 @@
 #endif
 #endif
 
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 #include <memory>
 #include <functional>
 #include <atomic>
+#include <array>
 #include <mutex>
 #include <fstream>
 #include <filesystem>
@@ -66,6 +68,7 @@ class WALManagerSharedOwner;
 namespace detail {
 struct ParticipantWALSharedRecoveryState;
 struct CoordinatorWALSharedRecoveryState;
+struct WALCapacityReservationState;
 }
 
 /** Versioned codec identity for 2PC participant shared-WAL records. */
@@ -83,6 +86,18 @@ inline constexpr std::string_view kCoordinator2PCSharedWALCodec =
 /** Versioned codec identity for transaction lifecycle shared-WAL records. */
 inline constexpr std::string_view kTransactionSharedWALCodec =
     "themis.transaction/v1";
+
+/** Versioned codec identity for canonical entity/graph shared-WAL records. */
+inline constexpr std::string_view kCanonicalEntitySharedWALCodec =
+    "themis.canonical/v1";
+
+/** Versioned codec identity for distributed HTTP coordinator recovery records. */
+inline constexpr std::string_view kDistributedCoordinatorSharedWALCodec =
+    "themis.distributed-coordinator/v1";
+
+/** Versioned codec identity for Raft journal shared-WAL records. */
+inline constexpr std::string_view kRaftSharedWALCodec =
+    "themis.raft/v1";
 
 /**
  * @brief One explicitly registered logical stream in a shared physical WAL.
@@ -145,7 +160,10 @@ struct WALManagerSharedConfig {
  *       `themis.2pc-participant/v1` → `PARTICIPANT_2PC` and
  *       `themis.metadata/v1` → `METADATA`,
  *       `themis.2pc-coordinator/v1` → `COORDINATOR_2PC`, and
- *       `themis.transaction/v1` → `TRANSACTION`.
+ *       `themis.transaction/v1` → `TRANSACTION`,
+ *       `themis.canonical/v1` → `CANONICAL`, and
+ *       `themis.distributed-coordinator/v1` → `COORDINATOR_2PC`, and
+ *       `themis.raft/v1` → `RAFT`.
  *       Participant and metadata payload fields are decoded with their
  *       canonical consumer codec before append acknowledgement and again
  *       during strict owner recovery. Participant streams additionally retain
@@ -214,6 +232,7 @@ public:
 
 private:
     friend class WALManager;
+    friend class WALCapacityReservation;
 
     explicit WALManagerSharedOwner(const WALManagerSharedConfig& config);
 
@@ -225,13 +244,48 @@ private:
     void releaseConsumer(const std::string& stream_id) noexcept;
     void failConsumerRecovery() noexcept;
     void failAppendPublication() noexcept;
+    /**
+     * @brief Capture one stream's complete physical sequence set and owner tail.
+     * @param stream_id Registered logical stream.
+     * @param[out] sequences Every retained physical sequence for the stream.
+     * @param[out] tail Next global physical sequence.
+     * @return false if the owner is unavailable or fail-closed.
+     * @note Both values are captured under the owner mutex, so a concurrent
+     *       append cannot produce a mismatched sequence/tail pair.
+     */
+    bool shippingStateForStream(const std::string& stream_id,
+                                std::vector<uint64_t>& sequences,
+                                uint64_t& tail) const;
     [[nodiscard]] std::vector<RecoveredRecord> recordsForStream(
         const std::string& stream_id) const;
     [[nodiscard]] Result<uint64_t> append(
         const std::string& stream_id, const std::string& shard_id,
         WALEntry& entry,
-        uint64_t timestamp, size_t max_entry_bytes);
+        uint64_t timestamp, size_t max_entry_bytes,
+        const std::shared_ptr<detail::WALCapacityReservationState>&
+            capacity_reservation);
     [[nodiscard]] Result<void> flush();
+    [[nodiscard]] bool preflightAppend(
+        size_t record_count, size_t payload_bytes, std::string& error) const;
+    bool reserveCapacity(
+        const std::string& stream_id,
+        size_t record_count,
+        size_t payload_bytes,
+        std::shared_ptr<detail::WALCapacityReservationState> state,
+        std::string& error);
+    void releaseCapacity(
+        const std::string& stream_id,
+        const std::shared_ptr<detail::WALCapacityReservationState>& state)
+        noexcept;
+    bool bindCapacityReservation(
+        const std::string& stream_id,
+        const std::shared_ptr<detail::WALCapacityReservationState>& state,
+        std::span<const uint64_t> operation_ids,
+        std::string& error);
+    [[nodiscard]] bool consumeCapacity(
+        const std::string& stream_id,
+        const std::shared_ptr<detail::WALCapacityReservationState>& state,
+        uint64_t operation_id, size_t payload_bytes);
 
     WALManagerSharedConfig config_;
     mutable std::mutex mutex_;
@@ -245,9 +299,71 @@ private:
         participant_recovery_;
     std::unique_ptr<detail::CoordinatorWALSharedRecoveryState>
         coordinator_recovery_;
+    std::vector<std::unordered_map<std::string, std::string>>
+        distributed_recovery_;
     uint64_t physical_record_count_ = 0;
     uint64_t retained_payload_bytes_ = 0;
+    uint64_t reserved_record_count_ = 0;
+    uint64_t reserved_payload_bytes_ = 0;
+    std::unordered_map<
+        std::string,
+        std::vector<std::shared_ptr<detail::WALCapacityReservationState>>>
+        capacity_reservations_;
     bool append_blocked_ = false;
+};
+
+/**
+ * @brief RAII lease for capacity that a caller will publish later.
+ * @note Only an append explicitly bound to this lease may consume it. The
+ *       destructor releases any unused remainder if publication is skipped.
+ */
+class WALCapacityReservation {
+public:
+    WALCapacityReservation() = default;
+    WALCapacityReservation(WALCapacityReservation&& other) noexcept;
+    WALCapacityReservation& operator=(
+        WALCapacityReservation&& other) noexcept;
+    WALCapacityReservation(const WALCapacityReservation&) = delete;
+    WALCapacityReservation& operator=(
+        const WALCapacityReservation&) = delete;
+    ~WALCapacityReservation();
+
+    [[nodiscard]] bool valid() const noexcept;
+    /**
+     * @brief Bind this lease once to the exact outbox operations it may fund.
+     * @param operation_ids Positive, unique operation IDs. The count must
+     *        equal the record capacity reserved by the caller.
+     * @param[out] error Failure detail for inactive, duplicate, or mismatched
+     *        reservation identity.
+     * @return true only after the immutable operation set is installed.
+     * @note Binding must happen after staging assigns operation IDs and before
+     *       the primary transaction commits or synchronous publication starts.
+     */
+    [[nodiscard]] bool bindOperationIds(
+        std::span<const uint64_t> operation_ids,
+        std::string& error);
+    /** @brief Report whether an exact operation set has been bound. */
+    [[nodiscard]] bool hasOperationBindings() const noexcept;
+    /**
+     * @brief Report whether one operation may consume this lease.
+     * @param operation_id Stable entity/graph outbox operation ID.
+     * @return true when the ID is present in the bound immutable set.
+     */
+    [[nodiscard]] bool containsOperationId(
+        uint64_t operation_id) const noexcept;
+
+private:
+    friend class WALManager;
+    WALCapacityReservation(
+        std::shared_ptr<WALManagerSharedOwner> owner,
+        std::string stream_id,
+        std::shared_ptr<detail::WALCapacityReservationState> state);
+
+    void reset() noexcept;
+
+    std::shared_ptr<WALManagerSharedOwner> owner_;
+    std::string stream_id_;
+    std::shared_ptr<detail::WALCapacityReservationState> state_;
 };
 
 /**
@@ -341,7 +457,11 @@ enum class WALTypeDomain : uint8_t {
     /** Participant-owned 2PC lifecycle; rejects other canonical record types. */
     PARTICIPANT_2PC = 4,
     /** Canonical coordinator lifecycle; excludes participant-only intent. */
-    COORDINATOR_2PC = 5
+    COORDINATOR_2PC = 5,
+    /** Raft journal event records, including hard-state and checkpoint state. */
+    RAFT = 6,
+    /** Distributed HTTP coordinator protocol, including operation records. */
+    DISTRIBUTED_COORDINATOR = 7
 };
 
 /** @brief One atomic WAL record including type, LSN, timestamp and payload. */
@@ -435,6 +555,14 @@ struct WALManagerConfig {
     std::string shared_shard_id;
 };
 
+/** @brief Fail-closed logical serving snapshot for WAL shipping. */
+struct WALShippingWindow {
+    /** @brief Cached logical records in half-open range `[start_lsn, tail_lsn)`. */
+    std::vector<WALEntry> entries;
+    /** @brief Next-append cursor captured with the entries. */
+    LSN tail_lsn;
+};
+
 /** @brief Thread-safe write-ahead log manager with segment rotation and retention. */
 class WALManager {
 public:
@@ -460,8 +588,41 @@ public:
      * @return Assigned LSN for the appended record.
      * @throws std::runtime_error if the append fails or configured synchronous
      *         flushing cannot confirm durability.
+     * @note Entries carrying the reserved entity-outbox transaction-ID prefix
+     *       use `appendIdempotent()` semantics even through this compatibility
+     *       entry point, preventing a retry from allocating a second LSN.
      */
-    LSN append(const WALEntry& entry);
+    LSN append(
+        const WALEntry& entry,
+        const WALCapacityReservation* capacity_reservation = nullptr);
+
+    /**
+     * @brief Append one stable-ID operation or reuse its durable LSN.
+     * @param entry Entity WAL outbox entry with a non-empty
+     *        `entity-wal-outbox/v1/...` transaction identity.
+     * @return The original LSN when the exact stable ID and semantic payload
+     *         were already appended; otherwise the newly assigned LSN.
+     * @throws std::invalid_argument for an identity outside the supported
+     *         entity-outbox namespace.
+     * @throws std::runtime_error for a conflicting reuse, registry bound
+     *         exhaustion, storage failure or ambiguous publication.
+     * @note Entry timestamps are assigned by the manager and do not participate
+     *       in idempotency identity. Type, stable ID and JSON data do.
+     */
+    [[nodiscard]] LSN appendIdempotent(
+        const WALEntry& entry,
+        const WALCapacityReservation* capacity_reservation = nullptr);
+
+    /**
+     * @brief Verify recovered idempotent publication identity at an exact LSN.
+     * @param entry Canonical entity-outbox WAL entry being checked.
+     * @param expected_lsn Persisted LSN assigned to that stable operation ID.
+     * @return true only when the recovered publication map contains the exact
+     *         stable ID, semantic fingerprint and LSN.
+     * @note Shared WAL and non-outbox entries are not accepted.
+     */
+    [[nodiscard]] bool verifyIdempotentPublication(
+        const WALEntry& entry, const LSN& expected_lsn) const;
     
     /**
      * @brief Read one entry at exact LSN.
@@ -484,12 +645,57 @@ public:
      */
     std::vector<WALEntry> readRange(const LSN& start_lsn, 
                                     const std::optional<LSN>& end_lsn = std::nullopt);
+
+    /**
+     * @brief Capture a complete logical serving window for shipping.
+     * @param start_lsn Inclusive lower bound.
+     * @param out Snapshot receiving records and one captured next-append cursor;
+     *        on failure no records are returned and the cursor may be unset.
+     * @return true only when the manager can prove that no logical source record
+     *         has been lost from its serving history. Returns false when cache
+     *         eviction, incomplete recovery, or an unhealthy shared owner makes
+     *         the requested shipping view ambiguous.
+     * @throws std::bad_alloc if the snapshot cannot be allocated.
+     * @note Thread-safe; the snapshot is independent of later appends.
+     *       Shared mode contains gaps in physical LSNs when other streams write.
+     *       When older cache entries were evicted, the requested start must be
+     *       strictly after the highest evicted LSN. The remaining requested
+     *       suffix is compared with one atomically captured owner sequence set
+     *       and tail, without assuming physical numeric contiguity.
+     */
+    [[nodiscard]] bool readShippingWindow(
+        const LSN& start_lsn, WALShippingWindow& out) const;
     
-    /** @brief Return current LSN (position of next append). */
+    /**
+     * @brief Return current LSN (position of next append).
+     *
+     * In dedicated mode an empty WAL returns `1/1`, matching the first
+     * assigned LSN. Shared mode returns the next physical sequence, including
+     * records belonging to other registered streams and owner metadata.
+     */
     LSN getCurrentLSN() const;
     
     /** @brief Return the oldest cached LSN, not the oldest on-disk LSN. */
     LSN getOldestLSN() const;
+
+    /**
+     * @brief Return the configured directory that owns this manager's WAL.
+     * @return Immutable WAL-directory path used for colocated internal state.
+     * @note The caller must not remove or replace the directory while the
+     *       manager is alive. In shared mode this is the configured physical
+     *       owner's directory, not a derived per-stream path.
+     */
+    [[nodiscard]] const std::string& getWalDirectory() const noexcept;
+
+    /**
+     * @brief Report whether this manager consumes an explicitly shared physical WAL.
+     * @return true when records are selected from a registered shared logical
+     *         stream; false for an exclusively owned WAL.
+     * @note Shared-mode records include physical sequence gaps and stream
+     *       identity which are not represented by the legacy HTTP apply
+     *       transport envelope. Network consumers must reject this mode.
+     */
+    [[nodiscard]] bool usesSharedWAL() const noexcept;
 
     /**
      * @brief Atomically snapshot the complete cached history from sequence 1.
@@ -504,6 +710,25 @@ public:
      *       Callers must serialize recovery with writes and truncation.
      */
     [[nodiscard]] std::vector<WALEntry> readCompleteHistory() const;
+    /**
+     * @brief Check live shared-WAL capacity without mutating I/O state.
+     * @param record_count Number of records the caller will publish.
+     * @param payload_bytes Upper-bound serialized payload bytes.
+     * @param[out] error Capacity/health detail.
+     * @return true only when the owner is healthy and the bounded capacity
+     *         currently remains available.
+     * @note This is an admission check, not a reservation. Callers that require
+     *       all-or-nothing commit across concurrent admission must serialize
+     *       that admission externally or migrate to retained/truncated WAL
+     *       operation.
+     */
+    [[nodiscard]] bool preflightAppendCapacity(
+        size_t record_count, size_t payload_bytes, std::string& error) const;
+    [[nodiscard]] bool reserveAppendCapacity(
+        size_t record_count,
+        size_t payload_bytes,
+        WALCapacityReservation& reservation,
+        std::string& error) const;
 
     /**
      * @brief Report whether physical replay state is trustworthy for recovery.
@@ -585,6 +810,15 @@ private:
     bool recovery_replay_complete_{true};
     /** @brief True only while the complete history remains in the serving cache. */
     bool complete_history_{true};
+    struct IdempotentPublication {
+        LSN lsn;
+        std::array<uint8_t, 32> fingerprint;
+    };
+    /** @brief Bounded restart index for stable entity-outbox transaction IDs. */
+    std::unordered_map<std::string, IdempotentPublication>
+        idempotent_publications_;
+    /** @brief Highest logical LSN removed from the serving cache, if any. */
+    LSN evicted_through_lsn_{0, 0};
     /** @brief Serialized bytes currently retained in the serving cache. */
     size_t cached_bytes_{0};
     
@@ -598,6 +832,15 @@ private:
 
     /** @brief Convert monotonic WAL sequence to LSN representation. */
     LSN sequenceToLsn(uint64_t sequence) const;
+
+    [[nodiscard]] LSN appendUnlocked(
+        const WALEntry& entry,
+        const WALCapacityReservation* capacity_reservation);
+    [[nodiscard]] LSN appendIdempotentUnlocked(
+        const WALEntry& entry,
+        const WALCapacityReservation* capacity_reservation);
+    [[nodiscard]] bool rememberEntityWALPublication(
+        const WALEntry& entry, std::string& error);
 
     /** @brief Keep the in-memory replay buffer bounded as WAL history grows. */
     void trimInMemoryEntries();

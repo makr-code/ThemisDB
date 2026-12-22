@@ -841,9 +841,14 @@ CoordinatorTxnOutcome TwoPhaseCommitCoordinator::execute(
                     return false;
                 }
             }
-            const bool persisted = logToWAL(
-                do_commit ? WALEntryType::COMMIT_TX : WALEntryType::ABORT_TX,
-                transaction_id, decision_data, /*force_sync=*/true);
+            const bool persisted =
+                config_.decision_writer ||
+                logToWAL(
+                    do_commit
+                        ? WALEntryType::COMMIT_TX
+                        : WALEntryType::ABORT_TX,
+                    transaction_id, decision_data,
+                    /*force_sync=*/true);
             phase2_started = std::chrono::steady_clock::now();
             if (!persisted) {
                 THEMIS_ERROR("2PC coordinator [{}] could not persist decision for txn {}",
@@ -895,12 +900,14 @@ CoordinatorTxnOutcome TwoPhaseCommitCoordinator::execute(
         return outcome;
     }
 
-    if (!logToWAL(all_prepared ? WALEntryType::COMMIT_TX : WALEntryType::ABORT_TX,
-                 transaction_id, {
-                     {"transaction_id", transaction_id},
-                     {"coordinator_id", coordinator_id_},
-                     {"phase", "complete"}
-                 }, /*force_sync=*/true)) {
+    if (!config_.decision_writer &&
+        !logToWAL(all_prepared ? WALEntryType::COMMIT_TX
+                               : WALEntryType::ABORT_TX,
+                  transaction_id, {
+                      {"transaction_id", transaction_id},
+                      {"coordinator_id", coordinator_id_},
+                      {"phase", "complete"}
+                  }, /*force_sync=*/true)) {
         {
             std::lock_guard<std::timed_mutex> lock(mutex_);
             recovery_status_ = "blocked";
@@ -1069,14 +1076,16 @@ TwoPhaseCommitCoordinator::prepareForAdapter(
         }
     }
 
-    const bool decision_recorded = logToWAL(
-        WALEntryType::ABORT_TX, transaction_id,
-        {{"transaction_id", transaction_id},
-         {"coordinator_id", coordinator_id_},
-         {"phase", "decision"},
-         {"decision", "abort"},
-         {"reason", "prepare_vote_or_rpc_failure"}},
-        /*force_sync=*/true);
+    const bool decision_recorded =
+        config_.decision_writer ||
+        logToWAL(
+            WALEntryType::ABORT_TX, transaction_id,
+            {{"transaction_id", transaction_id},
+             {"coordinator_id", coordinator_id_},
+             {"phase", "decision"},
+             {"decision", "abort"},
+             {"reason", "prepare_vote_or_rpc_failure"}},
+            /*force_sync=*/true);
     if (!decision_recorded) {
         std::lock_guard<std::timed_mutex> lock(mutex_);
         transactions_.at(transaction_id).state = CoordinatorTxnState::FAILED;
@@ -1096,11 +1105,13 @@ TwoPhaseCommitCoordinator::prepareForAdapter(
         std::unique_lock<std::timed_mutex> lock(mutex_);
         acknowledged = runPhase2(transactions_.at(transaction_id), false, lock);
     }
-    const bool completed = acknowledged &&
-        logToWAL(WALEntryType::ABORT_TX, transaction_id,
-                 {{"transaction_id", transaction_id},
-                  {"coordinator_id", coordinator_id_},
-                  {"phase", "complete"}});
+    const bool completed =
+        acknowledged &&
+        (config_.decision_writer ||
+         logToWAL(WALEntryType::ABORT_TX, transaction_id,
+                  {{"transaction_id", transaction_id},
+                   {"coordinator_id", coordinator_id_},
+                   {"phase", "complete"}}));
     {
         std::lock_guard<std::timed_mutex> lock(mutex_);
         auto& stored = transactions_.at(transaction_id);
@@ -1185,7 +1196,8 @@ CoordinatorTxnOutcome TwoPhaseCommitCoordinator::commitPreparedForAdapter(
             return outcome;
         }
     }
-    if (!logToWAL(WALEntryType::COMMIT_TX, transaction_id, decision_data,
+    if (!config_.decision_writer &&
+        !logToWAL(WALEntryType::COMMIT_TX, transaction_id, decision_data,
                   /*force_sync=*/true)) {
         std::lock_guard<std::timed_mutex> lock(mutex_);
         transactions_.at(transaction_id).state = CoordinatorTxnState::FAILED;
@@ -1208,10 +1220,11 @@ CoordinatorTxnOutcome TwoPhaseCommitCoordinator::commitPreparedForAdapter(
         acknowledged = runPhase2(transactions_.at(transaction_id), true, lock);
     }
     if (!acknowledged ||
-        !logToWAL(WALEntryType::COMMIT_TX, transaction_id,
-                  {{"transaction_id", transaction_id},
-                   {"coordinator_id", coordinator_id_},
-                   {"phase", "complete"}})) {
+        (!config_.decision_writer &&
+         !logToWAL(WALEntryType::COMMIT_TX, transaction_id,
+                   {{"transaction_id", transaction_id},
+                    {"coordinator_id", coordinator_id_},
+                    {"phase", "complete"}}))) {
         {
             std::lock_guard<std::timed_mutex> lock(mutex_);
             recovery_status_ = "blocked";
@@ -1327,7 +1340,8 @@ CoordinatorTxnOutcome TwoPhaseCommitCoordinator::abortForAdapter(
             return outcome;
         }
     }
-    if (!logToWAL(WALEntryType::ABORT_TX, transaction_id,
+    if (!config_.decision_writer &&
+        !logToWAL(WALEntryType::ABORT_TX, transaction_id,
                   {{"transaction_id", transaction_id},
                    {"coordinator_id", coordinator_id_},
                    {"phase", "decision"},
@@ -1349,10 +1363,11 @@ CoordinatorTxnOutcome TwoPhaseCommitCoordinator::abortForAdapter(
         acknowledged = runPhase2(transactions_.at(transaction_id), false, lock);
     }
     if (!acknowledged ||
-        !logToWAL(WALEntryType::ABORT_TX, transaction_id,
-                  {{"transaction_id", transaction_id},
-                   {"coordinator_id", coordinator_id_},
-                   {"phase", "complete"}})) {
+        (!config_.decision_writer &&
+         !logToWAL(WALEntryType::ABORT_TX, transaction_id,
+                   {{"transaction_id", transaction_id},
+                    {"coordinator_id", coordinator_id_},
+                    {"phase", "complete"}}))) {
         {
             std::lock_guard<std::timed_mutex> lock(mutex_);
             recovery_status_ = "blocked";
@@ -1582,27 +1597,6 @@ size_t TwoPhaseCommitCoordinator::recoverInDoubtTransactions() {
                         rec.state = do_commit
                             ? CoordinatorTxnState::COMMIT_DECIDED
                             : CoordinatorTxnState::ABORT_DECIDED;
-                        nlohmann::json decision_data = {
-                            {"transaction_id", txn_id},
-                            {"coordinator_id", coordinator_id_},
-                            {"phase", "decision"},
-                            {"decision", do_commit ? "commit" : "abort"},
-                            {"recovery", true},
-                            {"reason", "reconciled_from_quorum_authority"}
-                        };
-                        if (rec.commit_timestamp_ns) {
-                            decision_data["commit_timestamp_ns"] = *rec.commit_timestamp_ns;
-                        }
-                        const bool local_decision_recorded = logToWAL(
-                            do_commit ? WALEntryType::COMMIT_TX : WALEntryType::ABORT_TX,
-                            txn_id, decision_data, /*force_sync=*/true);
-                        if (!local_decision_recorded) {
-                            rec.state = CoordinatorTxnState::FAILED;
-                            transactions_[txn_id] = rec;
-                            throw std::runtime_error(
-                                "could not reconcile quorum decision to coordinator WAL for txn " +
-                                txn_id);
-                        }
                         has_decision = true;
                     }
                 } else {
@@ -1635,24 +1629,7 @@ size_t TwoPhaseCommitCoordinator::recoverInDoubtTransactions() {
                             txn_id);
                     }
 
-                    if (!has_decision) {
-                        const bool local_decision_recorded = logToWAL(
-                            WALEntryType::ABORT_TX, txn_id, {
-                                {"transaction_id", txn_id},
-                                {"coordinator_id", coordinator_id_},
-                                {"phase", "decision"},
-                                {"decision", "abort"},
-                                {"recovery", true},
-                                {"reason", "no_decision_conservative_abort"}
-                            }, /*force_sync=*/true);
-                        if (!local_decision_recorded) {
-                            rec.state = CoordinatorTxnState::FAILED;
-                            transactions_[txn_id] = rec;
-                            throw std::runtime_error(
-                                "could not persist quorum-backed recovery ABORT for txn " + txn_id);
-                        }
-                        has_decision = true;
-                    }
+                    has_decision = true;
                 }
             }
 
@@ -1698,9 +1675,14 @@ size_t TwoPhaseCommitCoordinator::recoverInDoubtTransactions() {
             if (!has_decision) {
                 completion_data["reason"] = "no_decision_conservative_abort";
             }
-            const bool completion_recorded = all_acknowledged &&
-                logToWAL(do_commit ? WALEntryType::COMMIT_TX : WALEntryType::ABORT_TX,
-                         txn_id, completion_data, /*force_sync=*/true);
+            const bool completion_recorded =
+                all_acknowledged &&
+                (config_.decision_lookup ||
+                 logToWAL(
+                     do_commit
+                         ? WALEntryType::COMMIT_TX
+                         : WALEntryType::ABORT_TX,
+                     txn_id, completion_data, /*force_sync=*/true));
 
             rec.state = completion_recorded
                 ? CoordinatorTxnState::COMPLETED

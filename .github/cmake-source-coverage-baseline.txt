@@ -623,7 +623,6 @@ tests/test_raft_log.cpp
 tests/test_raft_mvcc_bridge.cpp
 tests/test_raft_shard_manager.cpp
 tests/test_raft_state.cpp
-tests/test_raft_wal_integration.cpp
 tests/test_rag_adversarial_tester.cpp
 tests/test_rag_agentic.cpp
 tests/test_rag_aql_integration.cpp

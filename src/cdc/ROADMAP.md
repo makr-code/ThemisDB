@@ -27,6 +27,24 @@ The cross-module lifecycle gap is
 materialized-view providers are implemented, but no source-established host
 subscription or process-lifecycle owner was found.
 
+The bounded canonical entity-receiver profile is now implemented and
+evidence-backed at the source/test level: for a newly applied `entity-v1`
+record, the production receiver stages one CDC outbox record in the same
+durable RocksDB transaction as entity data, configured secondary indexes, OCC
+state, identity marker and receiver cursor. Exact replay is rejected as a
+duplicate before staging, so it does not add another CDC record. This supports
+the entity+CDC+secondary-index profile only; it is not a universal CDC or
+repository-wide GA claim, and graph/vector/geo WAL protocols remain unsupported.
+Canonical references for this bounded slice are
+`src/sharding/wal_applier.cpp` and `tests/wal/test_wal_replica_apply.cpp`.
+The primary outbox barrier is bounded per scan, not cumulatively:
+`EntityWALOutboxRelay::publishThrough()` continues through successive
+`max_scan_records`/`max_scan_bytes` windows until the requested operation is
+published. A 10,000-record scan configuration therefore does not become a
+10,000-record cumulative failure. A relay failure after the primary entity
+commit remains an indeterminate locally-committed outcome; it must not be
+described as a rollback or as an exactly-once downstream guarantee.
+
 The maturity gap is primarily consistency across process failure, source integration, multi-tenant operation, and representative workload evidence:
 
 | Area | Source-backed baseline | Gap / consequence |
@@ -108,9 +126,18 @@ The maturity gap is primarily consistency across process failure, source integra
   Acceptance: a mutation matrix identifies primary commit, index outcome,
   before/after images, CDC append, retry and response semantics; storage-wide
   integration is source/transaction coordinated, not an unverified per-handler
-  convention. Record production call sites and lifecycle ownership for
-  `OutboxWriter`/`OutboxRelay`; API declarations and isolated tests do not count
-  as integrated capture. Define whether push-subscriber callbacks execute
+  convention. Production `TransactionManager::stageEntityPut()` and
+  `stageEntityErase()` now call `cdc::OutboxWriter` inside the same RocksDB
+  transaction as entity/index/OCC state; a rollback removes those records.
+  The production replica receiver does emit one derived local CDC outbox
+  record for each newly applied `entity-v1` operation by staging it in the
+  same durable receiver RocksDB transaction as data, indexes, OCC, marker and
+  cursor. Exact replay is recognized before staging and does not duplicate the
+  CDC record. This is a supported receiver side effect, not a separate CDC WAL
+  mutation domain. The external `OutboxRelay` still requires broader lifecycle,
+  retention and downstream-delivery evidence. Record remaining production call
+  sites and ownership rather than treating the source presence of the
+  canonical entity writer as universal capture. Define whether push-subscriber callbacks execute
   inline or via a bounded dispatcher; currently `recordEvent` invokes them
   serially on its caller, so slow callbacks can delay a post-commit HTTP
   response. Acceptance must test slow and throwing subscribers and state the
@@ -201,6 +228,11 @@ The maturity gap is primarily consistency across process failure, source integra
   ran real registered tests in a Windows Debug build, including malformed and
   exhausted counters in both writer overloads. Read-error injection and
   cross-writer sequence uniqueness remain unverified.
+  The replica-receiver path has a distinct, narrower guarantee: its exact
+  `entity-v1` apply and CDC outbox staging commit together. Duplicate delivery
+  returns through the persisted identity-marker check before staging, so a
+  replay cannot duplicate the receiver's CDC outbox record. This does not make
+  the external relay or downstream delivery exactly-once.
   A 2026-12-06 CMake Tools rebuild of
   `module_api_test_api_grpc_batch_transaction_focused` returned `-1` with empty
   output and no CMake diagnostics, so the test did not execute on this

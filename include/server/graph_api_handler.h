@@ -28,6 +28,10 @@ namespace themis {
 // Forward declarations
 class RocksDBWrapper;
 class GraphIndexManager;
+class TransactionManager;
+namespace sharding {
+class EntityWALOutboxRelay;
+}
 
 namespace server {
 
@@ -36,7 +40,10 @@ public:
     GraphApiHandler(
         std::shared_ptr<RocksDBWrapper> storage,
         std::shared_ptr<GraphIndexManager> graph_index,
-        std::shared_ptr<themis::AuthMiddleware> auth
+        std::shared_ptr<themis::AuthMiddleware> auth,
+        std::shared_ptr<TransactionManager> tx_manager = nullptr,
+        std::shared_ptr<sharding::EntityWALOutboxRelay>
+            wal_outbox_relay = nullptr
     );
 
     /**
@@ -127,6 +134,8 @@ private:
     std::shared_ptr<RocksDBWrapper> storage_;
     std::shared_ptr<GraphIndexManager> graph_index_;
     std::shared_ptr<themis::AuthMiddleware> auth_;
+    std::shared_ptr<TransactionManager> tx_manager_;
+    std::shared_ptr<sharding::EntityWALOutboxRelay> wal_outbox_relay_;
     std::unique_ptr<themis::graph::GraphQueryOptimizer> optimizer_;
     std::mutex graph_mutation_mutex_;
     std::mutex incremental_results_mutex_;

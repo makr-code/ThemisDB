@@ -14,10 +14,10 @@
 #include "sharding/wal_applier.h"
 #include "sharding/wal_manager.h"
 #include "sharding/replication_coordinator.h"
+#include "sharding/wal_transport_detail.h"
 #include "server/auth_middleware.h"
 #include "utils/logger.h"
 #include "utils/tracing.h"
-#include "utils/zstd_codec.h"
 #include <openssl/hmac.h>
 #include <openssl/evp.h>
 #include <chrono>
@@ -36,7 +36,9 @@ WALApiHandler::WALApiHandler(
     std::shared_ptr<AuthMiddleware> auth,
     const std::string& wal_shared_secret,
     const std::string& wal_hmac_secret,
-    const std::string& local_shard_id
+    const std::string& local_shard_id,
+    const std::string& expected_source_id,
+    uint64_t expected_source_epoch
 )
     : storage_(std::move(storage))
     , wal_applier_(std::move(wal_applier))
@@ -46,6 +48,8 @@ WALApiHandler::WALApiHandler(
     , wal_shared_secret_(wal_shared_secret)
     , wal_hmac_secret_(wal_hmac_secret)
     , local_shard_id_(local_shard_id)
+    , expected_source_id_(expected_source_id)
+    , expected_source_epoch_(expected_source_epoch)
 {
 }
 
@@ -65,6 +69,7 @@ http::response<http::string_body> WALApiHandler::handleApply(
         if (hdr == req.end() || hdr->value() != wal_shared_secret_) {
             return makeErrorResponse(http::status::unauthorized, "Unauthorized", req);
         }
+
     }
 
     if (!wal_hmac_secret_.empty()) {
@@ -95,10 +100,12 @@ http::response<http::string_body> WALApiHandler::handleApply(
     if (!payload.is_object() ||
         !payload.contains("primary_id") ||
         !payload["primary_id"].is_string() ||
+        payload["primary_id"].get_ref<const std::string&>().empty() ||
         !payload.contains("replica_id") ||
         !payload["replica_id"].is_string() ||
         !payload.contains("source_epoch") ||
-        !payload["source_epoch"].is_number_unsigned()) {
+        !payload["source_epoch"].is_number_unsigned() ||
+        payload["source_epoch"].get<uint64_t>() == 0) {
         return makeErrorResponse(
             http::status::bad_request,
             "WAL apply payload is missing valid replication source identity",
@@ -108,8 +115,6 @@ http::response<http::string_body> WALApiHandler::handleApply(
     const auto replica_id = payload["replica_id"].get<std::string>();
     const auto source_epoch = payload["source_epoch"].get<uint64_t>();
     if (local_shard_id_.empty() ||
-        primary_id.empty() ||
-        source_epoch == 0 ||
         replica_id != local_shard_id_) {
         return makeErrorResponse(
             http::status::service_unavailable,
@@ -117,71 +122,42 @@ http::response<http::string_body> WALApiHandler::handleApply(
             req);
     }
 
-    // Accept either raw entries or compressed payload from shipper
     nlohmann::json entries_json;
-    if (payload.contains("entries") && payload["entries"].is_array()) {
-        entries_json = payload["entries"];
-    } else if (payload.contains("entries_compressed")) {
-        // entries_compressed is stored as binary in JSON (nlohmann::json::binary)
-        try {
-            const auto compression = payload.value("compression", std::string());
-            const auto& bin = payload["entries_compressed"].get_binary();
-            std::vector<uint8_t> compressed(bin.begin(), bin.end());
-            std::vector<uint8_t> decompressed;
-            if (compression == "zstd") {
-                decompressed = utils::zstd_decompress(compressed);
-            } else if (compression == "lz4") {
-                const auto uncompressed_size =
-                    payload.value("uncompressed_size", size_t{0});
-                if (uncompressed_size == 0 || uncompressed_size > 64 * 1024 * 1024) {
-                    throw std::runtime_error("invalid LZ4 uncompressed size");
-                }
-                decompressed.resize(uncompressed_size);
-                const auto decoded = LZ4_decompress_safe(
-                    reinterpret_cast<const char*>(compressed.data()),
-                    reinterpret_cast<char*>(decompressed.data()),
-                    static_cast<int>(compressed.size()),
-                    static_cast<int>(decompressed.size()));
-                if (decoded != static_cast<int>(decompressed.size())) {
-                    throw std::runtime_error("LZ4 decode failed");
-                }
-            } else {
-                throw std::runtime_error("unsupported WAL compression");
-            }
-            entries_json = nlohmann::json::parse(decompressed.begin(), decompressed.end());
-        } catch (const std::exception& e) {
-            return makeErrorResponse(http::status::bad_request, 
-                std::string("Failed to decode compressed entries: ") + e.what(), req);
-        }
-    } else {
-        return makeErrorResponse(http::status::bad_request, 
-            "Missing 'entries' array (or entries_compressed)", req);
+    std::string transport_error;
+    constexpr size_t kMaxDecodedWalPayloadBytes = 64ULL * 1024 * 1024;
+    if (!sharding::detail::decodeTransportEntries(
+            payload, kMaxDecodedWalPayloadBytes,
+            entries_json, transport_error)) {
+        return makeErrorResponse(
+            http::status::bad_request, transport_error, req);
     }
 
     std::vector<sharding::WALEntry> entries = {};
 
+    if (entries_json.empty()) {
+        return makeErrorResponse(
+            http::status::bad_request,
+            "WAL request requires at least one entry",
+            req);
+    }
     entries.reserve(entries_json.size());
 
-    try {
-        for (const auto& item : entries_json) {
-            sharding::WALEntry e;
-            if (item.contains("lsn")) {
-                e.lsn = sharding::LSN::fromString(item.value("lsn", std::string("0/0")));
-            }
-            e.type = static_cast<sharding::WALEntryType>(item.value("type", 0));
-            e.timestamp = item.value("timestamp", uint64_t(0));
-            e.transaction_id = item.value("transaction_id", std::string());
-            if (item.contains("data")) {
-                e.data = item["data"]; // assumes valid JSON object/array
-            }
-            entries.push_back(std::move(e));
+    for (size_t index = 0; index < entries_json.size(); ++index) {
+        sharding::WALEntry entry;
+        std::string entry_error;
+        if (!sharding::detail::parseReplicaApplyEntry(
+                entries_json[index], entry, entry_error)) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "Invalid WAL entry at index " +
+                    std::to_string(index) + ": " + entry_error,
+                req);
         }
-    } catch (const std::exception& e) {
-        return makeErrorResponse(http::status::bad_request, 
-            std::string("Invalid WAL entry: ") + e.what(), req);
+        entries.push_back(std::move(entry));
     }
 
-    auto result = wal_applier.applyBatch(entries);
+    auto result =
+        wal_applier.applyBatch(entries, primary_id, source_epoch);
     auto elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now() - apply_start).count();
     recordLatency(elapsed_us);
@@ -213,6 +189,44 @@ http::response<http::string_body> WALApiHandler::handleApply(
         {"last_applied_lsn", result.last_applied_lsn.toString()}
     };
     return makeResponse(http::status::ok, body.dump(), req);
+}
+
+http::response<http::string_body> WALApiHandler::handleCapabilities(
+    const http::request<http::string_body>& req) {
+    if (local_shard_id_.empty() || !wal_applier_) {
+        return makeErrorResponse(
+            http::status::service_unavailable,
+            "WAL apply capability is not configured",
+            req);
+    }
+    const auto source_id =
+        expected_source_id_.empty() && wal_applier_
+            ? wal_applier_->getExpectedSourceId()
+            : expected_source_id_;
+    const auto source_epoch =
+        expected_source_epoch_ == 0 && wal_applier_
+            ? wal_applier_->getExpectedSourceEpoch()
+            : expected_source_epoch_;
+    return makeResponse(
+        http::status::ok,
+        nlohmann::json{
+            {"success", true},
+            {"replica_id", local_shard_id_},
+            {"source_id", source_id},
+            {"source_epoch", source_epoch},
+            {"representations",
+             nlohmann::json::array({
+                 "raw-kv-v1", "entity-v1", "graph-v1"})},
+            {"capabilities",
+             nlohmann::json::array({
+                 "apply-wal-v1",
+                 "entity-batch-atomic",
+                 "graph-batch-atomic",
+                 "exact-ack",
+                 "source-epoch",
+             })},
+        }.dump(),
+        req);
 }
 
 /**

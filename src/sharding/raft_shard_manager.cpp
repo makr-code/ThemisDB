@@ -151,6 +151,7 @@ RaftShardManager::~RaftShardManager() {
     db_state_machines_.clear();
     adapter_manifest_state_machines_.clear();
     raft_journal_paths_.clear();
+    raft_shared_wal_streams_.clear();
     active_decision_stores_.clear();
 }
 
@@ -295,6 +296,25 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
                     makeCommittedEntriesConsumer(manifest_state_machine));
         }
 
+        if (config_.shared_wal_owner &&
+            (!config_.raft_shared_wal_stream_resolver ||
+             config_.raft_journal_path_resolver ||
+             !config_.raft_config.raft_config.persistence_path.empty())) {
+            throw std::runtime_error(
+                "Raft shared WAL mode requires one stream resolver and forbids a dedicated path");
+        }
+        if (!config_.shared_wal_owner &&
+            config_.raft_shared_wal_stream_resolver) {
+            throw std::runtime_error(
+                "Raft shared WAL stream resolver requires a shared owner");
+        }
+        if (config_.genesis_signature_check &&
+            config_.shared_wal_owner) {
+            spdlog::error(
+                "Raft shared-WAL genesis authorization is not yet composable with signed dedicated bootstrap",
+                shard_id);
+            return false;
+        }
         if (config_.genesis_signature_check &&
             !config_.raft_journal_path_resolver) {
             spdlog::error(
@@ -314,6 +334,38 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
             raft_config.raft_config.persistence_path = *journal_path;
         } else if (!raft_config.raft_config.persistence_path.empty()) {
             journal_path = raft_config.raft_config.persistence_path;
+        }
+        if (config_.shared_wal_owner) {
+            const auto stream_id =
+                config_.raft_shared_wal_stream_resolver(shard_id);
+            if (!stream_id || stream_id->empty()) {
+                throw std::runtime_error(
+                    "Raft group has no resolved shared WAL stream");
+            }
+            for (const auto& [registered_group, registered_stream] :
+                 raft_shared_wal_streams_) {
+                if (registered_group != shard_id &&
+                    registered_stream == *stream_id) {
+                    throw std::runtime_error(
+                        "Raft shared WAL stream is already reserved for group '" +
+                        registered_group + "'");
+                }
+            }
+            const auto existing_stream =
+                raft_shared_wal_streams_.find(shard_id);
+            if (existing_stream != raft_shared_wal_streams_.end() &&
+                existing_stream->second != *stream_id) {
+                throw std::runtime_error(
+                    "Raft shared WAL stream changed for an existing group assignment");
+            }
+            raft_shared_wal_streams_.insert_or_assign(
+                shard_id, *stream_id);
+            raft_config.raft_config.shared_wal_owner =
+                config_.shared_wal_owner;
+            raft_config.raft_config.shared_wal_stream_id =
+                *stream_id;
+            raft_config.raft_config.shared_wal_shard_id =
+                shard_id;
         }
 
         if (journal_path) {
@@ -1018,8 +1070,7 @@ RaftShardManager::proposeAndVerifyTwoPhaseCommitBatch(
     return proof;
 }
 
-std::function<bool(
-    const std::string&, const std::string&, const nlohmann::json&, int64_t)>
+themis::sharding::ApplyOperationsCallback
 RaftShardManager::makeTwoPhaseCommitParticipantApplyCallback(
     const std::string& shard_id) {
     if (shard_id.empty()) {
@@ -1031,7 +1082,8 @@ RaftShardManager::makeTwoPhaseCommitParticipantApplyCallback(
         return {};
     }
 
-    return [weak_manager, shard_id](
+    return themis::sharding::ApplyOperationsCallback::raft(
+        [weak_manager, shard_id](
                const std::string& coordinator_id,
                const std::string& transaction_id,
                const nlohmann::json& operations,
@@ -1095,7 +1147,7 @@ RaftShardManager::makeTwoPhaseCommitParticipantApplyCallback(
             shard_id, coordinator_id, transaction_id,
             commit_timestamp_ns, mutations);
         return proof.applied;
-    };
+    });
 }
 
 std::optional<ShardRaftInfo> RaftShardManager::getShardRaftInfo(const std::string& shard_id) const {

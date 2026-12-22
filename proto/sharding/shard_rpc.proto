@@ -13,7 +13,8 @@ option go_package = "github.com/makr-code/ThemisDB/proto/sharding;sharding";
 
 // Inter-Shard Communication Service
 service ShardService {
-    // Data Replication
+    // Direct entity replication is unavailable: the service rejects this
+    // operation because it carries no primary_id/LSN. Use ApplyWalBatch.
     rpc ReplicateData(ReplicateRequest) returns (ReplicateResponse);
     rpc ReplicateDataStream(stream ReplicateChunk) returns (ReplicateResponse);
     // WAL replication (pull or push from shipper)
@@ -94,6 +95,9 @@ message ApplyWalBatchRequest {
     // Either entries is populated, or entries_compressed contains a zstd blob of the JSON array
     repeated WalEntry entries = 1;
     bytes entries_compressed = 2; // zstd-compressed JSON array of WalEntry
+    string primary_id = 3;          // exact source identity; required and non-empty
+    uint64 source_epoch = 4;        // positive committed source membership epoch
+    string replica_id = 5;          // exact configured destination identity
 }
 
 message ApplyWalBatchResponse {
@@ -112,14 +116,17 @@ enum WalEntryType {
     WAL_COMMIT_TX = 5;
     WAL_ABORT_TX = 6;
     WAL_CHECKPOINT = 7;
+    WAL_PREPARE_TX = 8;
+    WAL_COMMIT_INTENT = 9;
 }
 
 message WalEntry {
-    string lsn = 1;               // "segment/offset" format
+    string lsn = 1;               // canonical "segment/offset", minimum 1/1
     WalEntryType type = 2;
     uint64 timestamp = 3;         // millis since epoch
     string transaction_id = 4;
-    bytes data_json = 5;          // JSON object payload (same shape as HTTP apply)
+    // Exact entity-v1 or raw-kv-v1 object; unrepresented legacy shapes fail.
+    bytes data_json = 5;
 }
 
 message ReplicateRequest {

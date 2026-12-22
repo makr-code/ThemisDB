@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-16"
+Last Updated: "2026-12-19"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 Source level: 1
 SOT domain: api-contract
-Canonical references: `include/transaction/transaction_manager.h`, `include/transaction/crash_recovery_manager.h`, `include/transaction/lock_manager.h`, `include/transaction/saga.h`, `include/transaction/distributed_transaction_manager.h`, `src/transaction/transaction_manager.cpp`, `src/transaction/crash_recovery_manager.cpp`, `tests/test_savepoints.cpp`, `tests/transaction/test_transaction_occ.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/server/test_api_integration.cpp`, `src/server/transaction_api_handler.cpp`
+Canonical references: `include/transaction/transaction_manager.h`, `include/transaction/crash_recovery_manager.h`, `include/transaction/lock_manager.h`, `include/transaction/saga.h`, `include/transaction/distributed_transaction_manager.h`, `include/storage/rocksdb_wrapper.h`, `src/transaction/transaction_manager.cpp`, `src/transaction/crash_recovery_manager.cpp`, `src/storage/rocksdb_wrapper.cpp`, `src/main_server.cpp`, `src/sharding/entity_wal_outbox.cpp`, `tests/test_savepoints.cpp`, `tests/transaction/test_transaction_occ.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/wal/test_entity_wal_outbox.cpp`, `tests/server/test_api_integration.cpp`, `src/server/transaction_api_handler.cpp`
 Related issues: #7093, #7167
 
 # Transaction API contract
@@ -69,14 +69,71 @@ Related issues: #7093, #7167
   secondary-index writes. A commit publishes entity/index/outbox atomically;
   rollback removes all staged effects. Post-commit relay remains a separate
   at-least-once step and is not an exactly-once downstream guarantee.
+- Hosts that compose the production entity relay configure
+  `TransactionManager::setEntityWALOutboxRequired(true)` even when no remote
+  coordinator or replica is configured. The policy is snapshotted by new
+  managed and direct manager-created transactions and cannot change while a
+  session is active. Every successful entity mutation must have exactly one
+  uncovered outbox match by operation type, collection, primary key, canonical
+  OCC version and entity body. Duplicate, missing or mismatched coverage fails
+  with an explicit error and rolls back before RocksDB commit. Savepoint
+  rollback restores counts and exact mutation/coverage state; direct transaction
+  moves preserve the immutable policy and current coverage state. This is a
+  fail-closed bypass fence, not an automatic producer for consumers that do
+  not stage an outbox record.
+- Replication-enabled entity HTTP writes, including `ONE`, call
+  `Transaction::stageEntityWALOutbox()` before commit. That public contract
+  validates one versioned `entity-v1` operation, reads the matching OCC
+  marker from the same active RocksDB transaction, injects its canonical
+  unsigned `entity_version`, locks and advances the reserved internal
+  sequence, and stages the pending record under
+  `__themis_internal/entity_wal_outbox/` in the same RocksDB transaction.
+  PUT versions are positive. DELETE carries the positive tombstone version for
+  an existing marker, or zero when neither entity nor marker exists. The
+  receiver requires this field exactly; missing or signed versions are
+  rejected rather than inferred. `ONE` is satisfied by the synchronous local
+  relay publication; it does not require or imply a remote replica.
+  Sequence reservation is not a separate commit, so rollback cannot leave an
+  orphan operation ID. This method does not publish external WAL; the server
+  relay owns that post-commit step and reconciles stable operation IDs.
+  Production entity PUT/DELETE and executable batch operations include
+  `batch_id`, zero-based `batch_index` and `batch_size` in the payload. The
+  batch ID is the owning primary transaction ID. Partial identity is rejected
+  by staging, while records without identity remain readable for bounded
+  pre-contract compatibility. The shipper sends a complete identified group in
+  one request; a group larger than the configured entry/byte bound is not
+  split or acknowledged. On the receiver, a complete `entity-v1` group commits
+  all data, secondary-index, canonical OCC marker, identity-marker and cursor
+  changes in one synchronous-WAL RocksDB transaction. A DELETE carrying
+  version zero removes the OCC marker; positive versions are stored in the
+  same little-endian eight-byte encoding used by `TransactionManager`.
+  Mixed/raw ingress retains its existing exact per-entry path and is unaffected.
+  The relay's `publishThrough()` contract drains successive bounded scans, so
+  a configured 10,000-record scan limit is per scan, not a cumulative
+  publication ceiling. Production HTTP PUT and batch producers preflight the
+  exact logical transport entry count and serialized byte total before the
+  primary transaction is opened when a replication coordinator is present.
 - Entity put and erase check the relational preimage for structural parsing errors
   before staging; a precheck failure preserves earlier writes. The index update
   checks again, so a later failure aborts the transaction. This is not a
   checksum or an integrity guarantee against concurrent external writers.
-- `Transaction::addEdge()` and `deleteEdge()` reject graph writes before
-  staging because these transactions lack graph-writer capability.
-  Previously staged operations remain intact; use the graph manager's own
-  write API rather than assuming these operations enlist in the transaction.
+- `Transaction::putNode()`, `addEdge()`, `deleteNode()` and `deleteEdge()`
+  stage through a private `GraphIndexManager` capability. The capability
+  lazily owns the wrapper graph mutex through commit/rollback, and graph
+  staging uses graph-private transaction methods; generic transaction or batch
+  graph-key writes remain rejected. Loaded topology is invalidated before
+  transaction commit and is never speculatively published. Canonical mode
+  additionally requires one exact `stageGraphWALOutbox()` match per successful
+  graph mutation and stages the CDC record in the same transaction. `DELETE`
+  graph coverage is identity-only; node deletion is intentionally limited to
+  orphan nodes without indexed incident edges. Ordinary direct RocksDB
+  put/delete and batch commit, PropertyGraph, graph auto-buffer, ingestion and
+  vector/geo direct mutation paths remain fail-closed.
+- Each transaction captures the `idxddl:generation` fence when constructed.
+  Entity PUT checks that fence before staging, entity erase checks it again
+  before erase staging, and commit rechecks the current generation immediately
+  before persistence. A changed or malformed fence causes confirmed rollback
+  when cleanup succeeds; a cleanup failure remains an indeterminate outcome.
 - Entity transaction methods reject empty table or primary-key components and
   any tenant, table or primary-key component containing `:` before accessing
   storage. Empty batches remain no-ops. The existing optional-returning
@@ -161,6 +218,12 @@ Related issues: #7093, #7167
   storage pop fails; the returned error is not success, and callers should
   abort the transaction rather than assume the requested target was completed.
 - `DistributedTransactionManager` uses participant callbacks (`onPrepare`, `onCommit(txn_id, commit_timestamp_ns)`, `onAbort`) and the declared distributed-state enum. Remote participants require a non-empty endpoint and explicit Phase-1 PREPARE and Phase-2 decision transports before `beginDistributed()` admits the transaction; missing values fail with `std::invalid_argument`. A positive authoritative `commit_timestamp_provider` value is allocated once, persisted in the COMMIT decision WAL record, and passed unchanged to every local and remote Phase-2 callback and after restart. Missing, non-positive or throwing providers fail COMMIT closed before participant notification; because no COMMIT append began, a caller may still select durable ABORT. Once a configured-WAL COMMIT append starts, append/flush failure is ambiguous: Phase 2, ABORT, and timestamp replacement are blocked until complete WAL recovery. Restart may then select ABORT only if the complete replay proves no COMMIT was retained, or replay COMMIT with the retained exact timestamp. ABORT callbacks carry no COMMIT timestamp. A transaction admitted through the static RPC hooks retains those hook snapshots until the decision is completed, so clearing a hook affects only later admissions. No production `DistributedTransactionManager` construction currently supplies `commit_timestamp_provider`; deployments must wire an authoritative allocator before claiming positive DTM COMMIT E2E coverage.
+- A failed external-WAL or acknowledgement step after the primary entity
+  transaction committed is not a transaction rollback. The HTTP POST/PUT,
+  DELETE and batch contracts return
+  `outcome:"locally_committed_indeterminate"` with
+  `primary_committed:true` and `retry_safe:false`; callers must reconcile
+  idempotently before retrying.
 - `GrpcRpcPhase1Adapter` is currently fail-closed and never reports a YES vote.
   `ThemisCoreService::BeginTransaction` opens a fresh participant-local
   transaction and does not consume the distributed coordinator identity or

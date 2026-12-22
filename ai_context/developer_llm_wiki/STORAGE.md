@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-01"
-Last Updated: "2026-12-10"
+Last Updated: "2026-12-22"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -120,8 +120,12 @@ The storage tree contains several distinct APIs; do not assume they form one
 transaction or durability path:
 
 - The [unified Themis WAL program](../../ROADMAP.md#unified-themis-wal-program-planned-2026-12-01)
-  is planned, not implemented. Shared `WALStorage` use does not make
-  independent streams interchangeable; RocksDB retains its internal WAL.
+  has a bounded production slice, but is not complete. `main_server.cpp` now
+  opens one `data_dir/themis_wal` owner for canonical Entity/Graph, HTTP
+  distributed coordinator and LoRA Raft; retained legacy journal directories
+  fail startup. RocksDB retains its internal WAL. Full CrossShard composition,
+  offline Dedicated-WAL migration, remaining physical owner migrations and
+  cross-stream retention remain open.
 - `BaseEntity` lazily decodes field maps from binary or JSON blobs. An empty
   blob and valid empty object are valid empty entities; malformed non-empty
   blobs cause cache-backed operations to throw `std::runtime_error`. After a
@@ -180,12 +184,24 @@ transaction or durability path:
   poisons the owner after uncertain append, flush, recovery-consumer, or local
   publication exceptions. It does not migrate, retain/truncate, or imply
   quorum/DB apply. Its exact codec/domain matrix includes participant 2PC,
-  metadata, canonical coordinator 2PC, and transaction lifecycle streams. A
+  metadata, canonical coordinator 2PC, transaction lifecycle and
+  `themis.raft/v1` streams. Raft log entries, hard state, commit/truncation and
+  logical compaction checkpoints recover from one registered physical owner;
+  a dedicated Raft journal cannot be configured at the same time. A
   `TwoPhaseCommitCoordinator::Config` may opt into its registered
   `themis.2pc-coordinator/v1` stream; the manifest shard binding must match
   the coordinator ID. Coordinator records keep immutable decision and commit
-  timestamp validation during append and strict owner replay. This caller-owned
-  dependency injection does not create production replica startup wiring.
+  timestamp validation during append and strict owner replay. Production startup
+  now injects the registered HTTP distributed-coordinator consumer from the
+  same shared owner; full 2PC/RAFT CrossShard startup remains a separate gate.
+  `RaftShardManager` can consume the same owner before shard initialization
+  through a per-group `themis.raft/v1` stream resolver. Group-to-stream
+  assignments remain reserved after `removeShard()`, preventing history
+  switching or stream reuse until manager destruction. Productive startup
+  now composes one owner with canonical, distributed HTTP coordinator and LoRA
+  Raft consumers. CrossShard composition can additionally validate Coordinator,
+  Transaction and Raft registrations in one manifest, but `main_server.cpp`
+  does not yet instantiate that full distributed-shard bundle.
   Metadata remains opt-in through an externally supplied owner;
   `MetadataShard::data_dir` stays responsible for snapshots and shared mode
   does not create a dedicated `/wal`. The manifest binds

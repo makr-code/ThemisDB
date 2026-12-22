@@ -216,6 +216,8 @@ class MvccApiHandler;
 namespace sharding {
 class WALApplier;
 class WALManager;
+class WALManagerSharedOwner;
+class EntityWALOutboxRelay;
 class ReplicationCoordinator;
 class MultiPrimaryCoordinator;
 class HealthMonitor;
@@ -319,6 +321,13 @@ public:
         std::string shard_rpc_tls_ca_cert_path;
         /** @brief Explicit development-only insecure inter-shard transport override. */
         bool shard_rpc_allow_insecure = false;
+        /** @brief Sole production shared-WAL owner retained by HttpServer. */
+        std::shared_ptr<sharding::WALManagerSharedOwner>
+            distributed_txn_shared_wal_owner;
+        /** @brief Registered coordinator stream for distributed HTTP 2PC. */
+        std::string distributed_txn_shared_wal_stream_id;
+        /** @brief Exact stream shard binding for distributed HTTP 2PC. */
+        std::string distributed_txn_shared_wal_shard_id;
     bool feature_pii_manager = false; // PII mappings persistence (RocksDB CF + API handler)
     bool feature_update_checker = false; // GitHub update checker subsystem
         // SSE/CDC streaming config
@@ -391,24 +400,13 @@ public:
         std::shared_ptr<TransactionManager> tx_manager,
         std::shared_ptr<sharding::WALApplier> wal_applier = nullptr,
         std::shared_ptr<sharding::WALManager> wal_manager = nullptr,
-        std::shared_ptr<sharding::ReplicationCoordinator> replication_coordinator = nullptr
-    );
-
-    HttpServer(
-        const Config& config,
-        std::shared_ptr<RocksDBWrapper> storage,
-        std::shared_ptr<SecondaryIndexManager> secondary_index,
-        std::shared_ptr<GraphIndexManager> graph_index,
-        std::shared_ptr<VectorIndexManager> vector_index,
-        std::shared_ptr<TransactionManager> tx_manager,
-        std::shared_ptr<sharding::WALApplier> wal_applier,
-        std::shared_ptr<sharding::WALManager> wal_manager,
-        std::shared_ptr<sharding::ReplicationCoordinator> replication_coordinator,
+        std::shared_ptr<sharding::ReplicationCoordinator> replication_coordinator = nullptr,
         std::shared_ptr<sharding::MultiPrimaryCoordinator> multi_primary_coordinator = nullptr,
         std::shared_ptr<sharding::HealthMonitor> health_monitor = nullptr,
         std::shared_ptr<sharding::CollectionRedundancyManager> redundancy_manager = nullptr,
         std::shared_ptr<sharding::ConsistentHashRing> hash_ring = nullptr,
-        std::shared_ptr<sharding::ShardTopology> shard_topology = nullptr
+        std::shared_ptr<sharding::ShardTopology> shard_topology = nullptr,
+        std::shared_ptr<sharding::EntityWALOutboxRelay> entity_wal_outbox_relay = nullptr
     );
 
     ~HttpServer();
@@ -2237,6 +2235,7 @@ private:
     std::shared_ptr<sharding::CollectionRedundancyManager> redundancy_manager_;
     std::shared_ptr<sharding::ConsistentHashRing> hash_ring_;
     std::shared_ptr<sharding::ShardTopology> shard_topology_;
+    std::shared_ptr<sharding::EntityWALOutboxRelay> entity_wal_outbox_relay_;
 
     // Authorization middleware
     std::shared_ptr<themis::AuthMiddleware> auth_;

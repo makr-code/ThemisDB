@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-19"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -12,7 +12,7 @@ Human_Author: "ThemisDB Contributors"
 
 Exact model backend not verifiable from final document text alone.
 
-Source level: 1; SOT domain: module-behavior. Canonical references: current transaction headers/source, `include/transaction/saga.h`, `include/transaction/saga_orchestrator.h`, `include/transaction/distributed_saga.h`, `src/transaction/saga.cpp`, `src/transaction/saga_orchestrator.cpp`, `src/transaction/distributed_saga.cpp`, `src/transaction/saga_plugin_bridge.cpp`, `include/storage/history_manager.h`, `src/storage/history_manager.cpp`, `src/server/http_server.cpp`, `tests/test_time_travel_queries.cpp`, `tests/test_savepoints.cpp`, `tests/test_mvcc_history.cpp`, `tests/test_distributed_saga.cpp`, `tests/transaction/test_saga_orchestration_hardening.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/transaction/CMakeLists.txt`, and the research references in this roadmap. Related issues: #7390, #7463.
+Source level: 1; SOT domain: module-behavior. Canonical references: current transaction headers/source, `include/transaction/saga.h`, `include/transaction/saga_orchestrator.h`, `include/transaction/distributed_saga.h`, `src/transaction/saga.cpp`, `src/transaction/saga_orchestrator.cpp`, `src/transaction/distributed_saga.cpp`, `src/transaction/saga_plugin_bridge.cpp`, `include/storage/history_manager.h`, `include/storage/rocksdb_wrapper.h`, `src/storage/history_manager.cpp`, `src/storage/rocksdb_wrapper.cpp`, `src/main_server.cpp`, `src/sharding/entity_wal_outbox.cpp`, `src/server/entity_api_handler.cpp`, `src/server/http_server.cpp`, `tests/test_time_travel_queries.cpp`, `tests/test_savepoints.cpp`, `tests/test_mvcc_history.cpp`, `tests/test_distributed_saga.cpp`, `tests/transaction/test_saga_orchestration_hardening.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/wal/test_entity_wal_outbox.cpp`, `tests/server/test_api_integration.cpp`, `tests/transaction/CMakeLists.txt`, and the research references in this roadmap. Related issues: #7390, #7463.
 
 > **Roadmap-Hinweis:** Vage Bullets ohne Akzeptanzkriterien in Checkbox-Tasks ueberfuehren. Format: `- [ ] <Task> (Target: <Q/Jahr>)`.
 >
@@ -38,6 +38,36 @@ proven host composition and durable audit recovery.
   (Target: v3.0.0). Resolve the local crash-recovery ownership problem below
   before migrating the helper; preserve coordinator decision and participant
   recovery guarantees through any explicit cutover.
+- [~] **P0: Fence MVCC entity and bounded graph commits behind canonical outbox coverage**
+  (Target: v2.5.0). Implemented 2026-12-19 when the production entity relay
+  is composed, including a local single-node host with no remote coordinator.
+  Every transaction snapshots that startup policy. Each successful entity
+  PUT/DELETE must be covered once by an `entity-v1` outbox record whose
+  operation type, collection, primary key, canonical OCC version and entity
+  body match exactly; duplicate, missing or mismatched coverage fails and
+  rolls the transaction back. Direct transaction moves preserve the policy and
+  exact coverage state; savepoint rollback restores both counts and the exact
+  mutation/coverage list. The canonical entity HTTP producer remains
+  the supported staging path; WriteConcern `ONE` waits for synchronous local
+  relay publication, while stronger concerns additionally require ready
+  replicas. The storage boundary rejects direct RocksDB puts/deletes and
+  batches. The admitted GraphIndex transaction path now similarly requires
+  exact `graph-v1` coverage for node/edge object identity and canonical stored
+  bytes while retaining a private graph writer capability through terminal
+  cleanup. Graph HTTP POST/DELETE uses this path and publishes after commit;
+  PropertyGraph, graph auto-buffer, ingestion, raw batches and node HTTP
+  mutation remain fail-closed. Vector/geo mutation remains unsupported. This
+  closes alternate-producer false success without claiming that 2PC, Raft,
+  Paxos, metadata, snapshots or dynamic membership are part of these bounded
+  logical-WAL profiles.
+  The transaction snapshots the DDL generation at construction, checks it
+  again before erase staging, and rechecks it immediately before commit; a
+  malformed, missing-when-previously-present or changed fence rolls back the
+  staged transaction instead of persisting stale index assumptions. Transport-
+  configured HTTP PUT and batch producers also preflight exact logical entry
+  and byte limits before primary commit. After a confirmed primary commit,
+  relay/publication failures must be returned as
+  `locally_committed_indeterminate`, not reclassified as rollback.
 
 ### Coordinator WAL history safety (2026-11-30)
 
@@ -140,15 +170,17 @@ proven host composition and durable audit recovery.
   outcome. Establish isolated, platform-safe fixtures and explicit CTest
   registration before relying on them; test HTTP transport behavior in the
   server module.
-- [ ] **P0: Specify transaction-integrated CDC capture** (Target: v3.0.0).
+- [~] **P0: Specify transaction-integrated CDC capture** (Target: v3.0.0).
   `TransactionManager::Transaction` does not itself call `Changefeed`; entity
-  HTTP capture is a separate post-commit path. With
+  HTTP capture is a separate post-commit path. The entity transaction staging
+  helpers now write the CDC `OutboxWriter` intent in the same RocksDB transaction
+  as entity/index/OCC state, and a rollback therefore removes that intent.
+  With
   [CDC](../cdc/ROADMAP.md), choose the supported mutation paths and define
   whether outbox intent joins the same RocksDB transaction, including
-  savepoint/rollback, commit failure, recovery, event identity and ownership.
-  `OutboxWriter`/`OutboxRelay` currently have no production call site in `src/`;
-  standalone tests do not establish that an application transaction writes
-  the outbox or that a host owns relay startup/shutdown. If outbox capture is
+  commit failure, relay recovery, event identity and ownership. Standalone
+  tests do not yet establish the complete post-commit relay and crash/restart
+  lifecycle. If outbox capture is
   selected, acceptance must identify the production writer call site and
   relay lifecycle; otherwise mark those mutation paths unsupported. Validate
   committed versus aborted operations, retry and process crash with real

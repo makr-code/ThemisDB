@@ -10,11 +10,15 @@
 
 
 #include "server/graph_api_handler.h"
+#include <array>
+#include <limits>
 #include <stdexcept>
 #include <optional>
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "index/graph_index.h"
+#include "sharding/entity_wal_outbox.h"
+#include "transaction/transaction_manager.h"
 #include "graph/path_constraints.h"
 #include "server/auth_middleware.h"
 #include "utils/logger.h"
@@ -28,11 +32,15 @@ namespace server {
 GraphApiHandler::GraphApiHandler(
     std::shared_ptr<RocksDBWrapper> storage,
     std::shared_ptr<GraphIndexManager> graph_index,
-    std::shared_ptr<AuthMiddleware> auth
+    std::shared_ptr<AuthMiddleware> auth,
+    std::shared_ptr<TransactionManager> tx_manager,
+    std::shared_ptr<sharding::EntityWALOutboxRelay> wal_outbox_relay
 )
     : storage_(std::move(storage))
     , graph_index_(std::move(graph_index))
     , auth_(std::move(auth))
+    , tx_manager_(std::move(tx_manager))
+    , wal_outbox_relay_(std::move(wal_outbox_relay))
 {
     if (graph_index_) {
         optimizer_ = std::make_unique<themis::graph::GraphQueryOptimizer>(*graph_index_);
@@ -157,6 +165,159 @@ http::response<http::string_body> GraphApiHandler::handleEdgeCreate(
 
         BaseEntity edge(edge_id, fields);
 
+        if (storage_ &&
+            storage_->canonicalEntityWALRequired()) {
+            if (!tx_manager_ || !wal_outbox_relay_) {
+                return makeErrorResponse(
+                    http::status::service_unavailable,
+                    "Graph canonical WAL transaction path is unavailable",
+                    req);
+            }
+            auto graph_id =
+                body_json.value("_graph", std::string{"default"});
+            if (graph_id.empty()) {
+                graph_id = "default";
+            }
+            const nlohmann::json graph_payload = {
+                {"representation", "graph-v1"},
+                {"graph_id", graph_id},
+                {"object_type", "edge"},
+                {"object_id", edge_id},
+                {"entity", body_json},
+            };
+            themis::sharding::WALEntry capacity_entry;
+            capacity_entry.lsn = themis::sharding::LSN(
+                std::numeric_limits<uint64_t>::max(),
+                std::numeric_limits<uint64_t>::max());
+            capacity_entry.type = themis::sharding::WALEntryType::INSERT;
+            capacity_entry.transaction_id =
+                "entity-wal-outbox/v1/" + std::string(20, '9');
+            capacity_entry.data = graph_payload;
+            themis::sharding::WALCapacityReservation capacity_reservation;
+            std::string capacity_error;
+            if (!wal_outbox_relay_->reserveAppendCapacity(
+                    1,
+                    capacity_entry.serialize().size(),
+                    capacity_reservation,
+                    capacity_error)) {
+                return makeErrorResponse(
+                    http::status::payload_too_large,
+                    "Graph edge cannot be admitted to the canonical WAL: " +
+                        capacity_error,
+                    req);
+            }
+            const auto transaction_id =
+                tx_manager_->beginTransaction();
+            auto transaction =
+                tx_manager_->getTransaction(transaction_id);
+            if (!transaction) {
+                return makeErrorResponse(
+                    http::status::service_unavailable,
+                    "Graph transaction could not be started", req);
+            }
+            themis::TransactionManager::Transaction::GraphMutationOutcome
+                mutation;
+            const auto graph_status =
+                transaction->addEdge(edge, mutation);
+            if (!graph_status.ok) {
+                (void)tx_manager_->rollbackTransaction(transaction_id);
+                return makeErrorResponse(
+                    http::status::internal_server_error,
+                    "Failed to stage graph edge: " +
+                        graph_status.message,
+                    req);
+            }
+            uint64_t operation_id = 0;
+            const auto outbox_status =
+                transaction->stageGraphWALOutbox(
+                    "INSERT", graph_payload.dump(), operation_id);
+            if (!outbox_status.ok) {
+                (void)tx_manager_->rollbackTransaction(transaction_id);
+                return makeErrorResponse(
+                    http::status::internal_server_error,
+                    "Failed to stage graph WAL outbox: " +
+                        outbox_status.message,
+                    req);
+            }
+            if (capacity_reservation.valid()) {
+                const std::array<uint64_t, 1> reserved_operation_ids{
+                    operation_id};
+                std::string reservation_error;
+                if (!capacity_reservation.bindOperationIds(
+                        reserved_operation_ids, reservation_error)) {
+                    (void)tx_manager_->rollbackTransaction(transaction_id);
+                    return makeErrorResponse(
+                        http::status::service_unavailable,
+                        "Graph edge WAL capacity reservation could not be bound: " +
+                            reservation_error,
+                        req);
+                }
+            }
+            const auto commit =
+                tx_manager_->commitTransaction(transaction_id);
+            if (!commit.ok) {
+                return makeErrorResponse(
+                    http::status::internal_server_error,
+                    "Failed to commit graph edge: " + commit.message,
+                    req);
+            }
+            try {
+                const auto publication =
+                    wal_outbox_relay_->publishThrough(
+                        operation_id,
+                        &capacity_reservation);
+                if (!publication.tail_lsn) {
+                    throw std::runtime_error(
+                        "graph WAL publication returned no tail");
+                }
+            } catch (const std::exception& publication_error) {
+                return makeErrorResponse(
+                    http::status::service_unavailable,
+                    std::string(
+                        "Graph mutation committed but WAL publication "
+                        "is indeterminate: ") +
+                        publication_error.what(),
+                    req);
+            }
+            wal_outbox_relay_->notify();
+            bool incrementalQueriesNotified = false;
+            if (optimizer_) {
+                themis::graph::GraphQueryOptimizer::GraphChangeSet changes;
+                const auto from =
+                    body_json.value("_from", std::string{});
+                const auto to =
+                    body_json.value("_to", std::string{});
+                if (mutation.previous_from && mutation.previous_to &&
+                    (*mutation.previous_from != from ||
+                     *mutation.previous_to != to)) {
+                    changes.addEdgeRemoved(
+                        edge_id,
+                        *mutation.previous_from,
+                        *mutation.previous_to);
+                }
+                changes.addEdgeAdded(edge_id, from, to);
+                try {
+                    optimizer_->onGraphChange(changes);
+                    incrementalQueriesNotified = true;
+                } catch (const std::exception& error) {
+                    THEMIS_WARN(
+                        "Committed graph edge {} notification failed: {}",
+                        edge_id,
+                        error.what());
+                }
+            }
+            json response = {
+                {"status", "ok"},
+                {"edge_id", edge_id},
+                {"incremental_queries_notified",
+                 !optimizer_ || incrementalQueriesNotified},
+                {"wal_operation_id", operation_id},
+            };
+            span.setStatus(true);
+            return makeResponse(
+                http::status::created, response.dump(), req);
+        }
+
         // Add edge to graph index. The fenced mutation outcome carries the exact
         // predecessor used by the atomic replacement.
         auto outcome = graph_index_->addEdgeWithOutcome(edge);
@@ -238,6 +399,152 @@ http::response<http::string_body> GraphApiHandler::handleEdgeDelete(
         }
 
         span.setAttribute("graph.edge_id", edge_id);
+
+        if (storage_ &&
+            storage_->canonicalEntityWALRequired()) {
+            if (!tx_manager_ || !wal_outbox_relay_) {
+                return makeErrorResponse(
+                    http::status::service_unavailable,
+                    "Graph canonical WAL transaction path is unavailable",
+                    req);
+            }
+            const auto transaction_id =
+                tx_manager_->beginTransaction();
+            auto transaction =
+                tx_manager_->getTransaction(transaction_id);
+            if (!transaction) {
+                return makeErrorResponse(
+                    http::status::service_unavailable,
+                    "Graph transaction could not be started", req);
+            }
+            themis::TransactionManager::Transaction::GraphMutationOutcome
+                mutation;
+            const auto graph_status =
+                transaction->deleteEdge(edge_id, mutation);
+            if (!graph_status.ok) {
+                (void)tx_manager_->rollbackTransaction(transaction_id);
+                return makeErrorResponse(
+                    http::status::internal_server_error,
+                    "Failed to stage graph edge deletion: " +
+                        graph_status.message,
+                    req);
+            }
+            const nlohmann::json graph_payload = {
+                {"representation", "graph-v1"},
+                {"graph_id",
+                 mutation.previous_graph_id.value_or(
+                     std::string{"default"})},
+                {"object_type", "edge"},
+                {"object_id", edge_id},
+            };
+            themis::sharding::WALEntry capacity_entry;
+            capacity_entry.lsn = themis::sharding::LSN(
+                std::numeric_limits<uint64_t>::max(),
+                std::numeric_limits<uint64_t>::max());
+            capacity_entry.type = themis::sharding::WALEntryType::DELETE;
+            capacity_entry.transaction_id =
+                "entity-wal-outbox/v1/" + std::string(20, '9');
+            capacity_entry.data = graph_payload;
+            themis::sharding::WALCapacityReservation capacity_reservation;
+            std::string capacity_error;
+            if (!wal_outbox_relay_->reserveAppendCapacity(
+                    1,
+                    capacity_entry.serialize().size(),
+                    capacity_reservation,
+                    capacity_error)) {
+                (void)tx_manager_->rollbackTransaction(transaction_id);
+                return makeErrorResponse(
+                    http::status::payload_too_large,
+                    "Graph edge deletion cannot be admitted to the canonical WAL: " +
+                        capacity_error,
+                    req);
+            }
+            uint64_t operation_id = 0;
+            const auto outbox_status =
+                transaction->stageGraphWALOutbox(
+                    "DELETE", graph_payload.dump(), operation_id);
+            if (!outbox_status.ok) {
+                (void)tx_manager_->rollbackTransaction(transaction_id);
+                return makeErrorResponse(
+                    http::status::internal_server_error,
+                    "Failed to stage graph WAL outbox: " +
+                        outbox_status.message,
+                    req);
+            }
+            if (capacity_reservation.valid()) {
+                const std::array<uint64_t, 1> reserved_operation_ids{
+                    operation_id};
+                std::string reservation_error;
+                if (!capacity_reservation.bindOperationIds(
+                        reserved_operation_ids, reservation_error)) {
+                    (void)tx_manager_->rollbackTransaction(transaction_id);
+                    return makeErrorResponse(
+                        http::status::service_unavailable,
+                        "Graph edge deletion WAL capacity reservation could not be bound: " +
+                            reservation_error,
+                        req);
+                }
+            }
+            const auto commit =
+                tx_manager_->commitTransaction(transaction_id);
+            if (!commit.ok) {
+                return makeErrorResponse(
+                    http::status::internal_server_error,
+                    "Failed to commit graph edge deletion: " +
+                        commit.message,
+                    req);
+            }
+            try {
+                const auto publication =
+                    wal_outbox_relay_->publishThrough(
+                        operation_id,
+                        &capacity_reservation);
+                if (!publication.tail_lsn) {
+                    throw std::runtime_error(
+                        "graph WAL publication returned no tail");
+                }
+            } catch (const std::exception& publication_error) {
+                return makeErrorResponse(
+                    http::status::service_unavailable,
+                    std::string(
+                        "Graph deletion committed but WAL publication "
+                        "is indeterminate: ") +
+                        publication_error.what(),
+                    req);
+            }
+            wal_outbox_relay_->notify();
+            bool incrementalQueriesNotified = false;
+            if (optimizer_ &&
+                mutation.previous_from &&
+                mutation.previous_to) {
+                themis::graph::GraphQueryOptimizer::GraphChangeSet changes;
+                changes.addEdgeRemoved(
+                    edge_id,
+                    *mutation.previous_from,
+                    *mutation.previous_to);
+                try {
+                    optimizer_->onGraphChange(changes);
+                    incrementalQueriesNotified = true;
+                } catch (const std::exception& error) {
+                    THEMIS_WARN(
+                        "Committed graph edge {} deletion notification "
+                        "failed: {}",
+                        edge_id,
+                        error.what());
+                }
+            } else {
+                incrementalQueriesNotified = true;
+            }
+            json response = {
+                {"status", "ok"},
+                {"edge_id", edge_id},
+                {"incremental_queries_notified",
+                 !optimizer_ || incrementalQueriesNotified},
+                {"wal_operation_id", operation_id},
+            };
+            span.setStatus(true);
+            return makeResponse(http::status::ok, response.dump(), req);
+        }
 
         // Delete edge from graph index and retain the exact fenced predecessor.
         auto outcome = graph_index_->deleteEdgeWithOutcome(edge_id);

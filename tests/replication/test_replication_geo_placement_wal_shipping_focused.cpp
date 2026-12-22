@@ -397,6 +397,7 @@ TEST_F(AsyncWalShipperTest, WAL04_NoAlertWithinLagLimit)
 TEST_F(AsyncWalShipperTest, WAL05_StatsAccounting)
 {
     AsyncWalShipper shipper(defaultConfig());
+    shipper.setShipHandler([](const WalSegment&) { return true; });
 
     constexpr int kSegments = 5;
     for (int i = 0; i < kSegments; ++i)
@@ -423,6 +424,7 @@ TEST_F(AsyncWalShipperTest, WAL05_StatsAccounting)
 TEST_F(AsyncWalShipperTest, WAL06_PrometheusMetricsPresent)
 {
     AsyncWalShipper shipper(defaultConfig());
+    shipper.setShipHandler([](const WalSegment&) { return true; });
     shipper.enqueueSegment(makeSegment(1));
 
     for (int i = 0; i < 50; ++i) {
@@ -467,4 +469,30 @@ TEST_F(AsyncWalShipperTest, WAL08_GracefulStopAndDoubleSafe)
     EXPECT_NO_THROW(shipper.stop());
     // Second stop — must be idempotent (no crash, no deadlock)
     EXPECT_NO_THROW(shipper.stop());
+}
+
+// ===========================================================================
+// WAL-09: absent or failing transport never reports successful shipping
+// ===========================================================================
+TEST_F(AsyncWalShipperTest, WAL09_MissingOrRejectedTransportDropsSegment)
+{
+    AsyncWalShipper missing_transport(defaultConfig());
+    ASSERT_TRUE(missing_transport.enqueueSegment(makeSegment(1, "missing")));
+    missing_transport.stop();
+
+    const auto missing_stats = missing_transport.stats();
+    EXPECT_EQ(missing_stats.segments_shipped, uint64_t{0});
+    EXPECT_EQ(missing_stats.segments_dropped, uint64_t{1});
+    EXPECT_EQ(missing_stats.bytes_shipped, uint64_t{0});
+
+    AsyncWalShipper rejected_transport(defaultConfig());
+    rejected_transport.setShipHandler(
+        [](const WalSegment&) { return false; });
+    ASSERT_TRUE(rejected_transport.enqueueSegment(makeSegment(2, "rejected")));
+    rejected_transport.stop();
+
+    const auto rejected_stats = rejected_transport.stats();
+    EXPECT_EQ(rejected_stats.segments_shipped, uint64_t{0});
+    EXPECT_EQ(rejected_stats.segments_dropped, uint64_t{1});
+    EXPECT_EQ(rejected_stats.bytes_shipped, uint64_t{0});
 }

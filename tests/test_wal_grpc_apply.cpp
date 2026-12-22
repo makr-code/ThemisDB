@@ -7,7 +7,6 @@
 #include <set>
 #include <string>
 #include <thread>
-#include <unordered_map>
 #include <nlohmann/json.hpp>
 
 #include "server/wal_grpc_service.h"
@@ -103,29 +102,20 @@ protected:
     void SetUp() override {
 #if __has_include("sharding/shard_rpc.grpc.pb.h")
         wal_applier_ = std::make_shared<WALApplier>(WALApplierConfig{.replica_id = "test"});
-        wal_applier_->setApplyHandler([this](const WALEntry& e) {
+        wal_applier_->setSourceAwareApplyHandler(
+            [this](const WALEntry& e,
+                   std::string_view source_id,
+                   uint64_t) {
+            if (source_id.empty()) {
+                return false;
+            }
             std::lock_guard<std::mutex> lock(mu_);
             applied_.insert(e.lsn.toString());
             return true;
         });
 
-        auto entity_write_fn = [this](
-            const std::string& collection,
-            const std::string& uuid,
-            const std::string& data_json,
-            std::string& error) {
-            std::lock_guard<std::mutex> lock(mu_);
-            try {
-                replicated_entities_[collection + ":" + uuid] =
-                    nlohmann::json::parse(data_json).dump();
-                return true;
-            } catch (const std::exception& e) {
-                error = e.what();
-                return false;
-            }
-        };
         service_ = std::make_unique<themis::server::WalGrpcService>(
-            wal_applier_, std::move(entity_write_fn), "test-shard");
+            wal_applier_);
         auto* svc = service_->service();
         ASSERT_NE(svc, nullptr) << "gRPC stubs not generated; build with THEMIS_ENABLE_GRPC and protoc";
 
@@ -167,26 +157,30 @@ protected:
     std::shared_ptr<WALApplier> wal_applier_;
     std::mutex mu_;
     std::set<std::string> applied_;
-    std::unordered_map<std::string, std::string> replicated_entities_;
 #endif
 };
 
 TEST_F(WalGrpcApplyTest, ApplyBatchRawSuccess) {
 #if __has_include("sharding/shard_rpc.grpc.pb.h")
     themis::sharding::proto::ApplyWalBatchRequest req;
+    req.set_primary_id("primary-grpc");
+    req.set_source_epoch(1);
     auto* e1 = req.add_entries();
-    e1->set_lsn("1/0");
+    e1->set_lsn("1/1");
     e1->set_type(themis::sharding::proto::WalEntryType::WAL_INSERT);
     e1->set_timestamp(123);
     e1->set_transaction_id("txn1");
-    e1->set_data_json("{\"key\":\"k1\",\"value\":{\"v\":1}}");
+    e1->set_data_json(
+        "{\"representation\":\"raw-kv-v1\","
+        "\"key\":\"k1\",\"value\":{\"v\":1}}");
 
     auto* e2 = req.add_entries();
-    e2->set_lsn("1/1");
+    e2->set_lsn("1/2");
     e2->set_type(themis::sharding::proto::WalEntryType::WAL_DELETE);
     e2->set_timestamp(124);
     e2->set_transaction_id("txn2");
-    e2->set_data_json("{\"key\":\"k2\"}");
+    e2->set_data_json(
+        "{\"representation\":\"raw-kv-v1\",\"key\":\"k2\"}");
 
     themis::sharding::proto::ApplyWalBatchResponse resp;
     grpc::ClientContext ctx;
@@ -194,10 +188,10 @@ TEST_F(WalGrpcApplyTest, ApplyBatchRawSuccess) {
     ASSERT_TRUE(status.ok()) << status.error_message();
     EXPECT_TRUE(resp.success());
     EXPECT_EQ(resp.entries_applied(), 2u);
-    EXPECT_EQ(resp.last_applied_lsn(), "1/1");
+    EXPECT_EQ(resp.last_applied_lsn(), "1/2");
 
-    EXPECT_EQ(applied_.count("1/0"), 1u);
     EXPECT_EQ(applied_.count("1/1"), 1u);
+    EXPECT_EQ(applied_.count("1/2"), 1u);
 #endif
 }
 
@@ -205,11 +199,14 @@ TEST_F(WalGrpcApplyTest, ApplyBatchCompressedSuccess) {
 #if __has_include("sharding/shard_rpc.grpc.pb.h")
     nlohmann::json arr = nlohmann::json::array({
         {
-            {"lsn", "2/0"},
+            {"lsn", "1/1"},
             {"type", static_cast<int>(WALEntryType::INSERT)},
             {"timestamp", 200},
             {"transaction_id", "txn3"},
-            {"data", nlohmann::json{{"key", "k3"}, {"value", {"v", 3}}}}
+            {"data", nlohmann::json{
+                {"representation", "raw-kv-v1"},
+                {"key", "k3"},
+                {"value", {"v", 3}}}}
         }
     });
     auto payload = arr.dump();
@@ -219,6 +216,8 @@ TEST_F(WalGrpcApplyTest, ApplyBatchCompressedSuccess) {
     }
 
     themis::sharding::proto::ApplyWalBatchRequest req;
+    req.set_primary_id("primary-grpc");
+    req.set_source_epoch(1);
     req.set_entries_compressed(compressed.data(), compressed.size());
 
     themis::sharding::proto::ApplyWalBatchResponse resp;
@@ -227,14 +226,16 @@ TEST_F(WalGrpcApplyTest, ApplyBatchCompressedSuccess) {
     ASSERT_TRUE(status.ok()) << status.error_message();
     EXPECT_TRUE(resp.success());
     EXPECT_EQ(resp.entries_applied(), 1u);
-    EXPECT_EQ(resp.last_applied_lsn(), "2/0");
-    EXPECT_EQ(applied_.count("2/0"), 1u);
+    EXPECT_EQ(resp.last_applied_lsn(), "1/1");
+    EXPECT_EQ(applied_.count("1/1"), 1u);
 #endif
 }
 
 TEST_F(WalGrpcApplyTest, RejectsMissingPayload) {
 #if __has_include("sharding/shard_rpc.grpc.pb.h")
     themis::sharding::proto::ApplyWalBatchRequest req;
+    req.set_primary_id("primary-grpc");
+    req.set_source_epoch(1);
     themis::sharding::proto::ApplyWalBatchResponse resp;
     grpc::ClientContext ctx;
     auto status = stub_->ApplyWalBatch(&ctx, req, &resp);
@@ -242,7 +243,7 @@ TEST_F(WalGrpcApplyTest, RejectsMissingPayload) {
 #endif
 }
 
-TEST_F(WalGrpcApplyTest, ReplicateDataPersistsValidatedEntity) {
+TEST_F(WalGrpcApplyTest, ReplicateDataIsExplicitlyUnavailable) {
 #if __has_include("sharding/shard_rpc.grpc.pb.h")
     themis::sharding::proto::ReplicateRequest req;
     req.set_shard_id("test-shard");
@@ -254,42 +255,9 @@ TEST_F(WalGrpcApplyTest, ReplicateDataPersistsValidatedEntity) {
     themis::sharding::proto::ReplicateResponse resp;
     grpc::ClientContext ctx;
     const auto status = stub_->ReplicateData(&ctx, req, &resp);
-    ASSERT_TRUE(status.ok()) << status.error_message();
-    EXPECT_TRUE(resp.success());
-    EXPECT_EQ(resp.replicated_count(), 1u);
-    EXPECT_EQ(replicated_entities_.at("users:alice"), R"({"name":"Alice"})");
-#endif
-}
-
-TEST_F(WalGrpcApplyTest, RejectsMalformedOrMisroutedReplicaEntity) {
-#if __has_include("sharding/shard_rpc.grpc.pb.h")
-    themis::sharding::proto::ReplicateRequest malformed;
-    malformed.set_shard_id("test-shard");
-    auto* invalid_entity = malformed.add_entities();
-    invalid_entity->set_collection("users");
-    invalid_entity->set_uuid("alice");
-    invalid_entity->set_data("{");
-
-    themis::sharding::proto::ReplicateResponse malformed_response;
-    grpc::ClientContext malformed_context;
-    const auto malformed_status =
-        stub_->ReplicateData(&malformed_context, malformed, &malformed_response);
-    EXPECT_EQ(malformed_status.error_code(), grpc::StatusCode::INVALID_ARGUMENT);
-
-    themis::sharding::proto::ReplicateRequest misrouted;
-    misrouted.set_shard_id("another-shard");
-    auto* entity = misrouted.add_entities();
-    entity->set_collection("users");
-    entity->set_uuid("bob");
-    entity->set_data(R"({"name":"Bob"})");
-
-    themis::sharding::proto::ReplicateResponse misrouted_response;
-    grpc::ClientContext misrouted_context;
-    const auto misrouted_status =
-        stub_->ReplicateData(&misrouted_context, misrouted, &misrouted_response);
-    EXPECT_EQ(misrouted_status.error_code(), grpc::StatusCode::PERMISSION_DENIED);
-    EXPECT_EQ(replicated_entities_.count("users:alice"), 0u);
-    EXPECT_EQ(replicated_entities_.count("users:bob"), 0u);
+    EXPECT_EQ(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
+    EXPECT_FALSE(resp.success());
+    EXPECT_TRUE(applied_.empty());
 #endif
 }
 

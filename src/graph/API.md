@@ -1,6 +1,6 @@
 > Author: ThemisDB Team
 > Created: 2026-10-30
-> Last Updated: 2026-12-16
+> Last Updated: 2026-12-20
 > Status: active
 > AI_Used: true
 > AI_Models: unknown
@@ -45,17 +45,20 @@ other batches, other managers, raw writers, or old binaries. The legacy graph
 keyspace remains ambiguous; this check is not a V2 cutover, migration, fencing
 mechanism, or a graph-integrity guarantee.
 
-The HTTP graph mutation handler delegates directly to
-`GraphIndexManager::addEdgeWithOutcome()` and `deleteEdgeWithOutcome()`. It
-does not perform a second
-generic graph-key write or delete. A successful HTTP response therefore follows
-the authoritative RocksDB batch commit; incremental-query notification is
-emitted afterward from the exact fenced predecessor returned by the mutation.
+The HTTP graph mutation handler delegates to
+`GraphIndexManager::addEdgeWithOutcome()` and `deleteEdgeWithOutcome()` outside
+canonical replication. In canonical replication it uses the
+`TransactionManager` graph overloads that return the same predecessor captured
+while the transaction-owned graph writer capability is held. It does not
+perform a second generic graph-key write or delete. A successful HTTP response
+therefore follows the authoritative RocksDB transaction commit and synchronous
+logical-WAL publication; incremental-query notification is emitted afterward
+from the exact fenced predecessor returned by either mutation path.
 A notification callback failure is logged and exposed as
 `incremental_queries_notified: false` on an otherwise successful committed
 response; it never converts that committed operation into an HTTP error.
 A commit failure reports an error and does not publish the staged in-memory
-topology. Caller-owned graph batches and transactions remain
+topology. Caller-owned graph batches remain
 unsupported and fail closed rather than becoming a raw-key compatibility path.
 
 PropertyGraph type and typed-outgoing queries use the complete edge-ID suffix

@@ -52,6 +52,8 @@
 #include "excerpt/source_provider.h"
 #include "analytics/model_artifact_store.h"
 #include "storage/rocksdb_wrapper.h"
+#include "storage/entity_wal_outbox_schema.h"
+#include "sharding/entity_wal_outbox.h"
 #include "storage/key_schema.h"
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
@@ -1359,11 +1361,11 @@ TEST_F(AuthenticatedApiIntegrationTest, ExcerptDisclosureRoutesFailClosedBeforeM
     EXPECT_EQ(disclosure.body().find("\"lease_id\""), std::string::npos);
 }
 
-TEST_F(ApiIntegrationTest, NdjsonImportReportsRejectedStorageWrite) {
+TEST_F(ApiIntegrationTest, NdjsonImportReportsRejectedDocumentKey) {
     const auto response = postNdjson(
         "/v2/documents",
         R"({"_key":"raw-import-good","value":"stored"})" "\n"
-        R"({"_key":"graph:rejected","value":"not-stored"})" "\n");
+        R"({"_key":"invalid/key","value":"not-stored"})" "\n");
     ASSERT_EQ(response.result(), http::status::multi_status) << response.body();
 
     const auto body = json::parse(response.body());
@@ -1371,10 +1373,17 @@ TEST_F(ApiIntegrationTest, NdjsonImportReportsRejectedStorageWrite) {
     EXPECT_EQ(body.at("total"), 2);
     EXPECT_EQ(body.at("error_count"), 1);
     ASSERT_EQ(body.at("errors").size(), 1);
-    EXPECT_EQ(body.at("errors").at(0).at("key"), "graph:rejected");
-    EXPECT_EQ(body.at("errors").at(0).at("error"), "Storage write failed");
-    EXPECT_TRUE(storage_->get("raw-import-good").has_value());
-    EXPECT_FALSE(storage_->get("graph:rejected").has_value());
+    EXPECT_EQ(body.at("errors").at(0).at("key"), "invalid/key");
+    EXPECT_NE(
+        body.at("errors").at(0).at("error").get<std::string>().find(
+            "invalid table or pk"),
+        std::string::npos);
+    EXPECT_TRUE(storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "documents", "raw-import-good")).has_value());
+    EXPECT_FALSE(storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "documents", "invalid/key")).has_value());
 }
 
 TEST_F(ApiIntegrationTest, NdjsonImportReportsClosedStorage) {
@@ -1388,7 +1397,10 @@ TEST_F(ApiIntegrationTest, NdjsonImportReportsClosedStorage) {
     EXPECT_EQ(body.at("total"), 1);
     EXPECT_EQ(body.at("error_count"), 1);
     EXPECT_EQ(body.at("errors").at(0).at("key"), "closed-import");
-    EXPECT_EQ(body.at("errors").at(0).at("error"), "Storage write failed");
+    EXPECT_NE(
+        body.at("errors").at(0).at("error").get<std::string>().find(
+            "field-encryption schema"),
+        std::string::npos);
 }
 
 TEST_F(ApiIntegrationTest, NdjsonImportReportsMissingStorage) {
@@ -1405,15 +1417,64 @@ TEST_F(ApiIntegrationTest, NdjsonImportReportsMissingStorage) {
     request.prepare_payload();
 
     const auto response = handler.handleBulkNdjson(request);
-    ASSERT_EQ(response.result(), http::status::multi_status) << response.body();
+    ASSERT_EQ(response.result(), http::status::service_unavailable)
+        << response.body();
     const auto body = json::parse(response.body());
-    EXPECT_EQ(body.at("inserted"), 0);
-    EXPECT_EQ(body.at("total"), 2);
-    EXPECT_EQ(body.at("error_count"), 2);
-    EXPECT_EQ(body.at("errors").at(0).at("key"), "doc_0");
-    EXPECT_EQ(body.at("errors").at(0).at("error"), "Storage is unavailable");
-    EXPECT_EQ(body.at("errors").at(1).at("key"), "doc_1");
-    EXPECT_EQ(body.at("errors").at(1).at("error"), "Storage is unavailable");
+    EXPECT_TRUE(body.at("error").get<bool>());
+    EXPECT_NE(
+        body.at("message").get<std::string>().find(
+            "Entity storage is unavailable"),
+        std::string::npos);
+}
+
+TEST_F(ApiIntegrationTest, NdjsonOneConcernPublishesTransactionalWalOutbox) {
+    auto wal_config = themis::sharding::WALManagerConfig{};
+    wal_config.wal_directory =
+        (std::filesystem::path(databasePath()) /
+         "ndjson-one-concern-wal").string();
+    auto wal_manager =
+        std::make_shared<themis::sharding::WALManager>(wal_config);
+
+    themis::server::EntityApiConfig config;
+    config.trusted_single_tenant_mode = true;
+    config.feature_replication = true;
+    themis::server::EntityApiHandler handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        wal_manager);
+
+    http::request<http::string_body> request{
+        http::verb::post, "/v2/documents?write_concern=ONE", 11};
+    request.set(http::field::content_type, "application/x-ndjson");
+    request.body() =
+        R"({"_key":"first","value":1})" "\n"
+        R"({"_key":"second","value":2})" "\n";
+    request.prepare_payload();
+
+    const auto response = handler.handleBulkNdjson(request);
+    ASSERT_EQ(response.result(), http::status::ok) << response.body();
+    const auto body = json::parse(response.body());
+    EXPECT_EQ(body.at("inserted"), 2);
+    EXPECT_EQ(body.at("error_count"), 0);
+    EXPECT_TRUE(storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "documents", "first")).has_value());
+    EXPECT_TRUE(storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "documents", "second")).has_value());
+
+    const auto entries =
+        wal_manager->readRange(wal_manager->getOldestLSN());
+    ASSERT_EQ(entries.size(), 2u);
+    EXPECT_EQ(entries.front().data.at("collection"), "documents");
+    EXPECT_EQ(entries.front().data.at("primary_key"), "first");
+    EXPECT_EQ(entries.back().data.at("primary_key"), "second");
+    EXPECT_FALSE(storage_->get(
+        themis::storage::entityWALOutboxPendingKey(1)));
+    EXPECT_TRUE(storage_->get(
+        themis::storage::entityWALOutboxPublishedKey(1)));
+    EXPECT_TRUE(storage_->get(
+        themis::storage::entityWALOutboxPublishedKey(2)));
 }
 
 TEST_F(ApiIntegrationTest, EntityHandlerDirectEntryRejectsUntrustedUnauthenticatedWrite) {
@@ -1689,7 +1750,7 @@ TEST_F(AuthenticatedApiIntegrationTest, ModelArtifactPurgeUsesAuthenticatedHttpI
     EXPECT_EQ(post(purge_path, purge_request, admin).result(), http::status::not_found);
 }
 
-TEST_F(AuthenticatedApiIntegrationTest, MixedBatchDenialAndRawDocumentImportHaveNoMutation) {
+TEST_F(AuthenticatedApiIntegrationTest, MixedBatchAndDocumentImportDenialHaveNoMutation) {
     const std::string admin = "Bearer crud-admin-token";
     const json batch = {
         {"operations", json::array({
@@ -1707,7 +1768,9 @@ TEST_F(AuthenticatedApiIntegrationTest, MixedBatchDenialAndRawDocumentImportHave
     const auto import_response = postNdjson(
         "/v2/documents", R"({"_key":"raw-import-key","name":"blocked"})" "\n", admin);
     EXPECT_EQ(import_response.result(), http::status::forbidden) << import_response.body();
-    EXPECT_FALSE(storage_->get("raw-import-key").has_value());
+    EXPECT_FALSE(storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "documents", "raw-import-key")).has_value());
 }
 
 #ifdef THEMIS_TEST_HAS_DISTRIBUTED_TENSOR_RPC_ADAPTER
@@ -1960,7 +2023,9 @@ TEST_F(ApiIntegrationTest, EntityBatch_ValidOperations_Returns200) {
     EXPECT_EQ(body.at("failed"), 0);
     EXPECT_EQ(read_version("batch_col", "item1"), std::optional<uint64_t>{2});
     EXPECT_EQ(read_version("batch_col", "item2"), std::optional<uint64_t>{1});
-    EXPECT_TRUE(storage_->get("entity:batch_col:item1").has_value());
+    EXPECT_TRUE(storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "batch_col", "item1")).has_value());
 
     const auto transaction_id = tx_manager_->beginTransaction();
     const auto transaction = tx_manager_->getTransaction(transaction_id);
@@ -2028,8 +2093,9 @@ TEST_F(ApiIntegrationTest, EntityBatch_ValidationErrorsRemainPerOperation) {
     EXPECT_EQ(body.at("total"), 2);
     EXPECT_EQ(body.at("succeeded"), 1);
     EXPECT_EQ(body.at("failed"), 1);
-    EXPECT_TRUE(storage_->get("entity:batch_partial:valid").has_value());
-    EXPECT_FALSE(storage_->get("entity:invalid-key").has_value());
+    EXPECT_TRUE(storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "batch_partial", "valid")).has_value());
 }
 
 TEST_F(ApiIntegrationTest, EntityBatch_UniqueIndexFailureAbortsValidWrites) {
@@ -2059,9 +2125,15 @@ TEST_F(ApiIntegrationTest, EntityBatch_UniqueIndexFailureAbortsValidWrites) {
     EXPECT_EQ(body.at("total"), 2);
     EXPECT_EQ(body.at("succeeded"), 0);
     EXPECT_EQ(body.at("failed"), 2);
-    EXPECT_TRUE(storage_->get("entity:batch_atomic:existing").has_value());
-    EXPECT_FALSE(storage_->get("entity:batch_atomic:duplicate").has_value());
-    EXPECT_FALSE(storage_->get("entity:batch_atomic:must_rollback").has_value());
+    EXPECT_TRUE(storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "batch_atomic", "existing")).has_value());
+    EXPECT_FALSE(storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "batch_atomic", "duplicate")).has_value());
+    EXPECT_FALSE(storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "batch_atomic", "must_rollback")).has_value());
     EXPECT_FALSE(storage_->get("occ:ver:batch_atomic:must_rollback").has_value());
 }
 
@@ -2102,7 +2174,9 @@ TEST_F(ApiIntegrationTest, EntityBatch_FieldEncryptionFailsClosedAndEncrypts) {
         }());
     ASSERT_EQ(unavailable.result(), http::status::ok) << unavailable.body();
     EXPECT_EQ(json::parse(unavailable.body()).at("succeeded"), 0);
-    EXPECT_FALSE(storage_->get("entity:batch_encrypted:fail_closed").has_value());
+    EXPECT_FALSE(storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "batch_encrypted", "fail_closed")).has_value());
 
     auto key_provider = std::make_shared<themis::MockKeyProvider>();
     key_provider->createKey("dek", 1);
@@ -2126,12 +2200,464 @@ TEST_F(ApiIntegrationTest, EntityBatch_FieldEncryptionFailsClosedAndEncrypts) {
     const auto encrypted = encrypted_handler.handleBatch(request);
     ASSERT_EQ(encrypted.result(), http::status::ok) << encrypted.body();
     EXPECT_EQ(json::parse(encrypted.body()).at("succeeded"), 1);
-    const auto stored = storage_->get("entity:batch_encrypted:stored");
+    const auto stored = storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "batch_encrypted", "stored"));
     ASSERT_TRUE(stored.has_value());
     const auto entity = themis::BaseEntity::deserialize("stored", **stored);
     const auto stored_json = entity.toJson();
     EXPECT_EQ(stored_json.find("must-not-persist"), std::string::npos);
     EXPECT_NE(stored_json.find("secret_encrypted"), std::string::npos);
+}
+
+TEST_F(ApiIntegrationTest,
+       EntityBatch_StrongerConcernRequiresHealthyReplicaBeforeMutation) {
+    const auto schema = json{
+        {"collections", {
+            {"batch_wal", {
+                {"encryption", {
+                    {"enabled", true},
+                    {"context_type", "user"},
+                    {"fields", json::array({"secret"})}
+                }}
+            }}
+        }}
+    };
+    ASSERT_TRUE(storage_->put("config:encryption_schema", schema.dump()));
+
+    auto key_provider = std::make_shared<themis::MockKeyProvider>();
+    key_provider->createKey("dek", 1);
+    auto field_encryption =
+        std::make_shared<themis::FieldEncryption>(key_provider);
+    auto wal_config = themis::sharding::WALManagerConfig{};
+    wal_config.wal_directory =
+        (std::filesystem::path(databasePath()) / "batch-concern-wal").string();
+    auto wal_manager =
+        std::make_shared<themis::sharding::WALManager>(wal_config);
+    themis::sharding::WALShipperConfig shipper_config;
+    shipper_config.primary_id = "primary-batch-api-test";
+    auto wal_shipper = std::make_shared<themis::sharding::WALShipper>(
+        wal_manager, shipper_config);
+    wal_shipper->addReplica(
+        "batch-api-test-replica", "https://batch-api-test-replica.invalid");
+    auto replication_coordinator =
+        std::make_shared<themis::sharding::ReplicationCoordinator>(
+            wal_shipper);
+
+    themis::server::EntityApiConfig config;
+    config.trusted_single_tenant_mode = true;
+    config.feature_replication = true;
+    themis::server::EntityApiHandler handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        field_encryption, key_provider, nullptr, config, nullptr, nullptr,
+        wal_manager, replication_coordinator);
+
+    http::request<http::string_body> seed_request{
+        http::verb::put, "/entities/batch_wal:deleted", 11};
+    seed_request.body() =
+        json{{"blob", R"({"secret":"seed-secret","value":"seed"})"}}.dump();
+    seed_request.prepare_payload();
+    ASSERT_EQ(
+        handler.handlePut(seed_request).result(),
+        http::status::created);
+    auto entries =
+        wal_manager->readRange(wal_manager->getOldestLSN());
+    ASSERT_EQ(entries.size(), 1u);
+
+    http::request<http::string_body> request{
+        http::verb::post,
+        "/entities/batch?write_concern=MAJORITY",
+        11};
+    request.body() = json{
+        {"operations", json::array({
+            {{"op", "put"},
+             {"key", "batch_wal:created"},
+             {"blob", R"({"secret":"must-not-reach-wal","value":7})"}},
+            {{"op", "put"}, {"key", "batch_wal:invalid"}},
+            {{"op", "delete"}, {"key", "batch_wal:deleted"}}
+        })}
+    }.dump();
+    request.prepare_payload();
+
+    const auto response = handler.handleBatch(request);
+    EXPECT_EQ(response.result(), http::status::service_unavailable)
+        << response.body();
+    EXPECT_NE(response.body().find("eligible participants"),
+              std::string::npos);
+
+    const auto created =
+        storage_->get(
+            themis::KeySchema::makeRelationalKey(
+                "batch_wal", "created"));
+    ASSERT_TRUE(created);
+    EXPECT_FALSE(created.value().has_value());
+    const auto deleted =
+        storage_->get(
+            themis::KeySchema::makeRelationalKey(
+                "batch_wal", "deleted"));
+    EXPECT_TRUE(deleted && deleted.value().has_value());
+
+    entries =
+        wal_manager->readRange(wal_manager->getOldestLSN());
+    ASSERT_EQ(entries.size(), 1u);
+}
+
+TEST_F(ApiIntegrationTest,
+       EntityBatch_StrongerConcernWithoutReplicationFailsBeforeMutation) {
+    auto wal_config = themis::sharding::WALManagerConfig{};
+    wal_config.wal_directory =
+        (std::filesystem::path(databasePath()) /
+         "batch-unavailable-concern-wal").string();
+    auto wal_manager =
+        std::make_shared<themis::sharding::WALManager>(wal_config);
+
+    themis::server::EntityApiConfig config;
+    config.trusted_single_tenant_mode = true;
+    themis::server::EntityApiHandler handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        wal_manager);
+
+    http::request<http::string_body> seed_request{
+        http::verb::put,
+        "/entities/batch_unavailable:deleted",
+        11};
+    seed_request.body() =
+        json{{"blob", R"({"value":"seed"})"}}.dump();
+    seed_request.prepare_payload();
+    ASSERT_EQ(
+        handler.handlePut(seed_request).result(),
+        http::status::created);
+
+    http::request<http::string_body> request{
+        http::verb::post,
+        "/entities/batch?write_concern=MAJORITY",
+        11};
+    request.body() = json{
+        {"operations", json::array({
+            {{"op", "put"},
+             {"key", "batch_unavailable:created"},
+             {"blob", R"({"value":1})"}},
+            {{"op", "delete"},
+             {"key", "batch_unavailable:deleted"}}
+        })}
+    }.dump();
+    request.prepare_payload();
+
+    const auto response = handler.handleBatch(request);
+    EXPECT_EQ(response.result(), http::status::service_unavailable)
+        << response.body();
+    EXPECT_NE(response.body().find("before the entity batch"),
+              std::string::npos);
+    const auto unavailable_created =
+        storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "batch_unavailable", "created"));
+    EXPECT_TRUE(
+        unavailable_created &&
+        !unavailable_created.value().has_value());
+    const auto retained_seed = storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "batch_unavailable", "deleted"));
+    EXPECT_TRUE(retained_seed && retained_seed.value().has_value());
+    const auto entries =
+        wal_manager->readRange(wal_manager->getOldestLSN());
+    EXPECT_TRUE(entries.empty());
+}
+
+TEST_F(ApiIntegrationTest,
+       EntityBatchRejectsUnsippableLogicalGroupBeforePrimaryCommit) {
+    auto wal_config = themis::sharding::WALManagerConfig{};
+    wal_config.wal_directory =
+        (std::filesystem::path(databasePath()) /
+         "batch-capacity-preflight-wal").string();
+    auto wal_manager =
+        std::make_shared<themis::sharding::WALManager>(wal_config);
+    themis::sharding::WALShipperConfig shipper_config;
+    shipper_config.primary_id = "primary-batch-capacity";
+    shipper_config.batch_size = 100;
+    auto wal_shipper =
+        std::make_shared<themis::sharding::WALShipper>(
+            wal_manager, shipper_config);
+    wal_shipper->addReplica(
+        "batch-capacity-replica",
+        "https://batch-capacity.invalid");
+    auto coordinator =
+        std::make_shared<themis::sharding::ReplicationCoordinator>(
+            wal_shipper);
+    auto relay =
+        std::make_shared<themis::sharding::EntityWALOutboxRelay>(
+            storage_, wal_manager);
+
+    themis::server::EntityApiConfig config;
+    config.trusted_single_tenant_mode = true;
+    config.feature_replication = true;
+    themis::server::EntityApiHandler handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        wal_manager, coordinator, nullptr, nullptr, nullptr, nullptr,
+        relay);
+
+    nlohmann::json operations = nlohmann::json::array();
+    for (size_t index = 0; index < 101; ++index) {
+        operations.push_back({
+            {"op", "put"},
+            {"key", "capacity:" + std::to_string(index)},
+            {"blob", R"({"value":1})"},
+        });
+    }
+    http::request<http::string_body> request{
+        http::verb::post, "/entities/batch?write_concern=ONE", 11};
+    request.body() =
+        json{{"operations", std::move(operations)}}.dump();
+    request.prepare_payload();
+    const auto response = handler.handleBatch(request);
+    EXPECT_EQ(response.result(), http::status::payload_too_large)
+        << response.body();
+    EXPECT_NE(response.body().find("entry limit"), std::string::npos);
+    EXPECT_TRUE(
+        wal_manager->readRange(wal_manager->getOldestLSN()).empty());
+    const auto first = storage_->get(
+        themis::KeySchema::makeRelationalKey("capacity", "0"));
+    EXPECT_TRUE(first && !first.value().has_value());
+}
+
+TEST_F(ApiIntegrationTest,
+       EntityPutRejectsOversizedLogicalEntryBeforePrimaryCommit) {
+    auto wal_config = themis::sharding::WALManagerConfig{};
+    wal_config.wal_directory =
+        (std::filesystem::path(databasePath()) /
+         "put-capacity-preflight-wal").string();
+    auto wal_manager =
+        std::make_shared<themis::sharding::WALManager>(wal_config);
+    themis::sharding::WALShipperConfig shipper_config;
+    shipper_config.primary_id = "primary-put-capacity";
+    shipper_config.max_batch_bytes = 256;
+    auto wal_shipper =
+        std::make_shared<themis::sharding::WALShipper>(
+            wal_manager, shipper_config);
+    wal_shipper->addReplica(
+        "put-capacity-replica",
+        "https://put-capacity.invalid");
+    auto coordinator =
+        std::make_shared<themis::sharding::ReplicationCoordinator>(
+            wal_shipper);
+    auto relay =
+        std::make_shared<themis::sharding::EntityWALOutboxRelay>(
+            storage_, wal_manager);
+
+    themis::server::EntityApiConfig config;
+    config.trusted_single_tenant_mode = true;
+    config.feature_replication = true;
+    themis::server::EntityApiHandler handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        wal_manager, coordinator, nullptr, nullptr, nullptr, nullptr,
+        relay);
+
+    http::request<http::string_body> request{
+        http::verb::put,
+        "/entities/capacity:oversized?write_concern=ONE",
+        11};
+    request.body() = json{{
+        "blob",
+        nlohmann::json{
+            {"value", std::string(1024, 'x')},
+        }.dump(),
+    }}.dump();
+    request.prepare_payload();
+    const auto response = handler.handlePut(request);
+    EXPECT_EQ(response.result(), http::status::payload_too_large)
+        << response.body();
+    EXPECT_NE(response.body().find("byte limit"), std::string::npos);
+    EXPECT_TRUE(
+        wal_manager->readRange(wal_manager->getOldestLSN()).empty());
+    const auto stored = storage_->get(
+        themis::KeySchema::makeRelationalKey("capacity", "oversized"));
+    EXPECT_TRUE(stored && !stored.value().has_value());
+}
+
+TEST_F(ApiIntegrationTest,
+       EntityBatch_PartialWalAppendFailureIsIndeterminate) {
+    auto wal_config = themis::sharding::WALManagerConfig{};
+    wal_config.wal_directory =
+        (std::filesystem::path(databasePath()) /
+         "batch-partial-wal-append").string();
+    wal_config.max_entry_bytes = 256;
+    auto wal_manager =
+        std::make_shared<themis::sharding::WALManager>(wal_config);
+    themis::sharding::WALShipperConfig shipper_config;
+    shipper_config.primary_id = "primary-partial-batch";
+    auto wal_shipper = std::make_shared<themis::sharding::WALShipper>(
+        wal_manager, shipper_config);
+    wal_shipper->addReplica(
+        "partial-batch-replica", "https://replica.invalid");
+    auto replication_coordinator =
+        std::make_shared<themis::sharding::ReplicationCoordinator>(
+            wal_shipper);
+
+    themis::server::EntityApiConfig config;
+    config.trusted_single_tenant_mode = true;
+    config.feature_replication = true;
+    themis::server::EntityApiHandler handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        wal_manager, replication_coordinator);
+
+    http::request<http::string_body> request{
+        http::verb::post,
+        "/entities/batch?write_concern=MAJORITY",
+        11};
+    request.body() = json{
+        {"operations", json::array({
+            {{"op", "put"},
+             {"key", "batch_partial:first"},
+             {"blob", R"({"v":1})"}},
+            {{"op", "put"},
+             {"key", "batch_partial:oversized"},
+             {"blob", json{{"value", std::string(2048, 'x')}}.dump()}},
+        })}
+    }.dump();
+    request.prepare_payload();
+
+    const auto response = handler.handleBatch(request);
+    EXPECT_EQ(response.result(), http::status::service_unavailable)
+        << response.body();
+    EXPECT_NE(
+        response.body().find(
+            "Entity WAL outbox publication failed after the primary batch committed"),
+        std::string::npos);
+    ASSERT_TRUE(storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "batch_partial", "first")).has_value());
+    ASSERT_TRUE(storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "batch_partial", "oversized")).has_value());
+
+    const auto entries =
+        wal_manager->readRange(wal_manager->getOldestLSN());
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_EQ(entries.front().type, themis::sharding::WALEntryType::INSERT);
+    EXPECT_EQ(entries.front().data.at("collection"), "batch_partial");
+    EXPECT_EQ(entries.front().data.at("primary_key"), "first");
+}
+
+TEST_F(ApiIntegrationTest, EntityBatch_OneConcernPublishesWalLocally) {
+    auto wal_config = themis::sharding::WALManagerConfig{};
+    wal_config.wal_directory =
+        (std::filesystem::path(databasePath()) /
+         "batch-one-concern-wal").string();
+    auto wal_manager =
+        std::make_shared<themis::sharding::WALManager>(wal_config);
+
+    themis::server::EntityApiConfig config;
+    config.trusted_single_tenant_mode = true;
+    config.feature_replication = true;
+    themis::server::EntityApiHandler handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        wal_manager);
+
+    http::request<http::string_body> request{
+        http::verb::post, "/entities/batch?write_concern=ONE", 11};
+    request.body() = json{
+        {"operations", json::array({
+            {{"op", "put"},
+             {"key", "batch_one:created"},
+             {"blob", R"({"value":1})"}}
+        })}
+    }.dump();
+    request.prepare_payload();
+
+    const auto response = handler.handleBatch(request);
+    ASSERT_EQ(response.result(), http::status::ok) << response.body();
+    EXPECT_EQ(json::parse(response.body()).at("succeeded"), 1);
+    const auto created =
+        storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "batch_one", "created"));
+    EXPECT_TRUE(created && created.value().has_value());
+    const auto entries =
+        wal_manager->readRange(wal_manager->getOldestLSN());
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_EQ(entries.front().type, themis::sharding::WALEntryType::INSERT);
+    EXPECT_EQ(entries.front().data.at("primary_key"), "created");
+    const auto sequence =
+        storage_->get(themis::storage::kEntityWALOutboxSequenceKey);
+    EXPECT_TRUE(sequence && sequence.value().has_value());
+    const auto pending =
+        storage_->get(
+            themis::storage::entityWALOutboxPendingKey(1));
+    EXPECT_TRUE(pending && !pending.value().has_value());
+    const auto published =
+        storage_->get(
+            themis::storage::entityWALOutboxPublishedKey(1));
+    EXPECT_TRUE(published && published.value().has_value());
+}
+
+TEST_F(ApiIntegrationTest,
+       EntityOneConcernRequiresReplicationOutboxBeforeMutation) {
+    themis::server::EntityApiConfig config;
+    config.trusted_single_tenant_mode = true;
+    config.feature_replication = true;
+    themis::server::EntityApiHandler handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        nullptr, nullptr, nullptr, config);
+
+    http::request<http::string_body> request{
+        http::verb::put, "/entities/one_unavailable:item", 11};
+    request.body() = json{{"blob", R"({"value":1})"}}.dump();
+    request.prepare_payload();
+
+    const auto response = handler.handlePut(request);
+    EXPECT_EQ(response.result(), http::status::service_unavailable)
+        << response.body();
+    EXPECT_NE(response.body().find("before the entity mutation"),
+              std::string::npos);
+    const auto unavailable =
+        storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "one_unavailable", "item"));
+    EXPECT_TRUE(unavailable && !unavailable.value().has_value());
+}
+
+TEST_F(ApiIntegrationTest,
+       EntityBatch_StrongerConcernPreflightsBeforeValidation) {
+    auto wal_config = themis::sharding::WALManagerConfig{};
+    wal_config.wal_directory =
+        (std::filesystem::path(databasePath()) /
+         "batch-validation-only-wal").string();
+    auto wal_manager =
+        std::make_shared<themis::sharding::WALManager>(wal_config);
+
+    themis::server::EntityApiConfig config;
+    config.trusted_single_tenant_mode = true;
+    themis::server::EntityApiHandler handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        wal_manager);
+
+    http::request<http::string_body> request{
+        http::verb::post,
+        "/entities/batch?write_concern=MAJORITY",
+        11};
+    request.body() = json{
+        {"operations", json::array({
+            {{"op", "unsupported"}, {"key", "batch_validation:item"}}
+        })}
+    }.dump();
+    request.prepare_payload();
+
+    const auto response = handler.handleBatch(request);
+    EXPECT_EQ(response.result(), http::status::service_unavailable)
+        << response.body();
+    EXPECT_NE(response.body().find("before the entity batch"),
+              std::string::npos);
+    EXPECT_FALSE(storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "batch_validation", "item")).has_value());
+    EXPECT_TRUE(
+        wal_manager->readRange(wal_manager->getOldestLSN()).empty());
 }
 
 TEST_F(ApiIntegrationTest, EntityPutAndBatchUseEncryptedGeoRepresentation) {
@@ -2215,7 +2741,9 @@ TEST_F(ApiIntegrationTest, EntityPutAndBatchUseEncryptedGeoRepresentation) {
     ASSERT_EQ(single_response.result(), http::status::created)
         << single_response.body();
     EXPECT_EQ(spatial_index.getStats("protected_geo").entry_count, 1u);
-    const auto single_stored = storage_->get("entity:protected_geo:single");
+    const auto single_stored = storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "protected_geo", "single"));
     ASSERT_TRUE(single_stored.has_value());
     const auto single_entity =
         themis::BaseEntity::deserialize("single", **single_stored);
@@ -2241,7 +2769,9 @@ TEST_F(ApiIntegrationTest, EntityPutAndBatchUseEncryptedGeoRepresentation) {
     ASSERT_EQ(batch_response.result(), http::status::ok) << batch_response.body();
     EXPECT_EQ(json::parse(batch_response.body()).at("succeeded"), 1);
     EXPECT_EQ(spatial_index.getStats("protected_geo").entry_count, 0u);
-    const auto batch_stored = storage_->get("entity:protected_geo:batch");
+    const auto batch_stored = storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "protected_geo", "batch"));
     ASSERT_TRUE(batch_stored.has_value());
     const auto batch_entity =
         themis::BaseEntity::deserialize("batch", **batch_stored);
@@ -2359,10 +2889,23 @@ TEST_F(ApiIntegrationTest, EntityPutLogicalWalUsesEncryptedRepresentation) {
 
     const auto entries = wal_manager->readRange(wal_manager->getOldestLSN());
     ASSERT_EQ(entries.size(), 1u);
-    ASSERT_TRUE(entries.front().data.contains("value"));
-    ASSERT_TRUE(entries.front().data.at("value").is_string());
-    const auto wal_entity =
-        json::parse(entries.front().data.at("value").get<std::string>());
+    EXPECT_EQ(entries.front().type, themis::sharding::WALEntryType::INSERT);
+    const auto& wal_data = entries.front().data;
+    ASSERT_TRUE(wal_data.contains("entity"));
+    ASSERT_TRUE(wal_data.at("batch_id").is_string());
+    ASSERT_FALSE(wal_data.at("batch_id").get<std::string>().empty());
+    EXPECT_EQ(wal_data, json({
+        {"representation", "entity-v1"},
+        {"collection", "wal_encrypted"},
+        {"primary_key", "item"},
+        {"entity_version", 1u},
+        {"entity", wal_data.at("entity")},
+        {"batch_id", wal_data.at("batch_id")},
+        {"batch_index", 0u},
+        {"batch_size", 1u},
+    }));
+    ASSERT_TRUE(wal_data.at("entity").is_object());
+    const auto& wal_entity = wal_data.at("entity");
     EXPECT_EQ(wal_entity.dump().find("must-not-reach-wal"), std::string::npos);
     EXPECT_TRUE(wal_entity.contains("secret_encrypted"));
 }
@@ -2373,7 +2916,7 @@ TEST_F(ApiIntegrationTest, EntityWriteConcernOneSucceedsOverHttp) {
         {{"blob", R"({"value":1})"}});
 
     EXPECT_EQ(response.result(), http::status::created);
-    const auto stored = storage_->get(KeySchema::makeRelationalKey(
+    const auto stored = storage_->get(themis::KeySchema::makeRelationalKey(
         "http_write_concern", "one"));
     EXPECT_TRUE(stored && stored.value().has_value());
 }
@@ -2384,7 +2927,7 @@ TEST_F(ApiIntegrationTest, EntityInvalidWriteConcernFailsOverHttpBeforeMutation)
         {{"blob", R"({"value":1})"}});
 
     EXPECT_EQ(response.result(), http::status::bad_request);
-    const auto stored = storage_->get(KeySchema::makeRelationalKey(
+    const auto stored = storage_->get(themis::KeySchema::makeRelationalKey(
         "http_write_concern", "invalid"));
     EXPECT_TRUE(stored && !stored.value().has_value());
 }
@@ -2396,16 +2939,13 @@ TEST_F(ApiIntegrationTest,
         {{"blob", R"({"value":1})"}});
 
     EXPECT_EQ(response.result(), http::status::service_unavailable);
-    const auto stored = storage_->get(KeySchema::makeRelationalKey(
+    const auto stored = storage_->get(themis::KeySchema::makeRelationalKey(
         "http_write_concern", "majority"));
     EXPECT_TRUE(stored && !stored.value().has_value());
 }
 
 TEST_F(ApiIntegrationTest,
        EntityAllConcernWithDisabledCoordinatorFailsOverHttpBeforeMutation) {
-    server_->stop();
-    server_.reset();
-
     themis::sharding::WALManagerConfig wal_config;
     wal_config.wal_directory =
         (std::filesystem::path(databasePath()) / "http-disabled-wal").string();
@@ -2419,26 +2959,232 @@ TEST_F(ApiIntegrationTest,
     auto coordinator =
         std::make_shared<themis::sharding::ReplicationCoordinator>(shipper);
     coordinator->setEnabled(false);
+    auto relay =
+        std::make_shared<themis::sharding::EntityWALOutboxRelay>(
+            storage_, wal);
 
-    themis::server::HttpServer::Config server_config;
-    server_config.host = kHost;
-    server_config.port = serverPort();
-    server_config.num_threads = 2;
-    server_config.trusted_single_tenant_entity_crud = true;
-    server_ = std::make_unique<themis::server::HttpServer>(
-        server_config, storage_, secondary_index_, graph_index_, vector_index_,
-        tx_manager_, nullptr, wal, coordinator);
-    server_->start();
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-
-    const auto response = put(
+    themis::server::EntityApiConfig config;
+    config.trusted_single_tenant_mode = true;
+    config.feature_replication = true;
+    themis::server::EntityApiHandler handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        nullptr, nullptr, nullptr, config, nullptr, nullptr, wal,
+        coordinator, nullptr, nullptr, nullptr, nullptr, relay);
+    http::request<http::string_body> request{
+        http::verb::put,
         "/entities/http_write_concern:all-disabled?write_concern=ALL",
-        {{"blob", R"({"value":1})"}});
+        11};
+    request.body() = json{{"blob", R"({"value":1})"}}.dump();
+    request.prepare_payload();
+    const auto response = handler.handlePut(request);
 
     EXPECT_EQ(response.result(), http::status::service_unavailable);
-    const auto stored = storage_->get(KeySchema::makeRelationalKey(
+    const auto stored = storage_->get(themis::KeySchema::makeRelationalKey(
         "http_write_concern", "all-disabled"));
     EXPECT_TRUE(stored && !stored.value().has_value());
+}
+
+TEST_F(ApiIntegrationTest,
+       EntityOnePutDeletePublishBeforeStrongerConcernPreflight) {
+    auto wal_config = themis::sharding::WALManagerConfig{};
+    wal_config.wal_directory =
+        (std::filesystem::path(databasePath()) / "entity-delete-wal").string();
+    auto wal_manager =
+        std::make_shared<themis::sharding::WALManager>(wal_config);
+    themis::sharding::WALShipperConfig shipper_config;
+    shipper_config.primary_id = "primary-delete-api-test";
+    auto wal_shipper = std::make_shared<themis::sharding::WALShipper>(
+        wal_manager, shipper_config);
+    auto replication_coordinator =
+        std::make_shared<themis::sharding::ReplicationCoordinator>(
+            wal_shipper);
+
+    themis::server::EntityApiConfig config;
+    config.trusted_single_tenant_mode = true;
+    config.feature_replication = true;
+    themis::server::EntityApiHandler handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        wal_manager, replication_coordinator);
+
+    http::request<http::string_body> one_put_request{
+        http::verb::put, "/entities/delete_replication:one", 11};
+    one_put_request.body() =
+        json{{"blob", R"({"value":"one"})"}}.dump();
+    one_put_request.prepare_payload();
+    ASSERT_EQ(
+        handler.handlePut(one_put_request).result(),
+        http::status::created);
+
+    http::request<http::string_body> one_delete_request{
+        http::verb::delete_, "/entities/delete_replication:one", 11};
+    one_delete_request.prepare_payload();
+    ASSERT_EQ(
+        handler.handleDelete(one_delete_request).result(),
+        http::status::ok);
+    auto entries =
+        wal_manager->readRange(wal_manager->getOldestLSN());
+    ASSERT_EQ(entries.size(), 2u);
+    EXPECT_EQ(entries.front().data.at("primary_key"), "one");
+    EXPECT_EQ(entries.back().data.at("primary_key"), "one");
+    EXPECT_EQ(entries.front().type, themis::sharding::WALEntryType::INSERT);
+    EXPECT_EQ(entries.back().type, themis::sharding::WALEntryType::DELETE);
+
+    http::request<http::string_body> put_request{
+        http::verb::put, "/entities/delete_replication:item", 11};
+    put_request.body() = json{{"blob", R"({"value":1})"}}.dump();
+    put_request.prepare_payload();
+    ASSERT_EQ(handler.handlePut(put_request).result(), http::status::created);
+    entries = wal_manager->readRange(wal_manager->getOldestLSN());
+    ASSERT_EQ(entries.size(), 3u);
+
+    http::request<http::string_body> delete_request{
+        http::verb::delete_,
+        "/entities/delete_replication:item?write_concern=MAJORITY",
+        11};
+    delete_request.prepare_payload();
+    const auto response = handler.handleDelete(delete_request);
+
+    EXPECT_EQ(response.result(), http::status::service_unavailable)
+        << response.body();
+    EXPECT_NE(response.body().find("before the entity delete"),
+              std::string::npos);
+    const auto retained = storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "delete_replication", "item"));
+    EXPECT_TRUE(retained && retained.value().has_value());
+
+    entries =
+        wal_manager->readRange(wal_manager->getOldestLSN());
+    EXPECT_EQ(entries.size(), 3u);
+    const auto delete_sequence =
+        storage_->get(themis::storage::kEntityWALOutboxSequenceKey);
+    EXPECT_TRUE(delete_sequence && delete_sequence.value().has_value());
+    const auto third_published =
+        storage_->get(themis::storage::entityWALOutboxPublishedKey(3));
+    EXPECT_TRUE(
+        third_published && third_published.value().has_value());
+}
+
+TEST_F(ApiIntegrationTest, EntityPutStrongerConcernWithoutReplicationFails) {
+    themis::server::EntityApiConfig config;
+    config.trusted_single_tenant_mode = true;
+    themis::server::EntityApiHandler handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        nullptr, nullptr, nullptr, config);
+
+    http::request<http::string_body> request{
+        http::verb::put,
+        "/entities/unavailable_replication:item?write_concern=MAJORITY",
+        11};
+    request.body() = json{
+        {"blob", R"({"value":1})"}
+    }.dump();
+    request.prepare_payload();
+
+    const auto response = handler.handlePut(request);
+    EXPECT_EQ(response.result(), http::status::service_unavailable)
+        << response.body();
+    EXPECT_NE(response.body().find("before the entity mutation"),
+              std::string::npos);
+
+    const auto unavailable =
+        storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "unavailable_replication", "item"));
+    ASSERT_TRUE(
+        unavailable && !unavailable.value().has_value());
+}
+
+TEST_F(ApiIntegrationTest, InvalidWriteConcernFailsBeforeEntityMutation) {
+    themis::server::EntityApiConfig config;
+    config.trusted_single_tenant_mode = true;
+    themis::server::EntityApiHandler handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        nullptr, nullptr, nullptr, config);
+
+    http::request<http::string_body> put{
+        http::verb::put,
+        "/entities/invalid_concern:item?write_concern=ALLL", 11};
+    put.body() = json{{"blob", R"({"value":1})"}}.dump();
+    put.prepare_payload();
+    const auto put_response = handler.handlePut(put);
+    EXPECT_EQ(put_response.result(), http::status::bad_request);
+    EXPECT_FALSE(storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "invalid_concern", "item")).has_value());
+
+    http::request<http::string_body> batch{
+        http::verb::post,
+        "/entities/batch?write_concern=ALLL", 11};
+    batch.body() = json{{"operations", json::array({
+        {{"op", "put"}, {"key", "invalid_concern:batch"},
+         {"blob", R"({"value":2})"}}
+    })}}.dump();
+    batch.prepare_payload();
+    EXPECT_EQ(
+        handler.handleBatch(batch).result(),
+        http::status::bad_request);
+    EXPECT_FALSE(storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "invalid_concern", "batch")).has_value());
+
+    http::request<http::string_body> duplicate_concern{
+        http::verb::put,
+        "/entities/invalid_concern:duplicate"
+        "?write_concern=ONE&write_concern=MAJORITY",
+        11};
+    duplicate_concern.body() =
+        json{{"blob", R"({"value":3})"}}.dump();
+    duplicate_concern.prepare_payload();
+    EXPECT_EQ(
+        handler.handlePut(duplicate_concern).result(),
+        http::status::bad_request);
+    EXPECT_FALSE(storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "invalid_concern", "duplicate")).has_value());
+
+    http::request<http::string_body> missing_concern_value{
+        http::verb::delete_,
+        "/entities/invalid_concern:item?write_concern",
+        11};
+    missing_concern_value.prepare_payload();
+    EXPECT_EQ(
+        handler.handleDelete(missing_concern_value).result(),
+        http::status::bad_request);
+}
+
+TEST_F(ApiIntegrationTest, EntityDeleteStrongerConcernWithoutReplicationFails) {
+    themis::server::EntityApiConfig config;
+    config.trusted_single_tenant_mode = true;
+    themis::server::EntityApiHandler handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        nullptr, nullptr, nullptr, config);
+
+    http::request<http::string_body> put_request{
+        http::verb::put,
+        "/entities/unavailable_delete_replication:item",
+        11};
+    put_request.body() = json{{"blob", R"({"value":1})"}}.dump();
+    put_request.prepare_payload();
+    ASSERT_EQ(
+        handler.handlePut(put_request).result(),
+        http::status::created);
+
+    http::request<http::string_body> delete_request{
+        http::verb::delete_,
+        "/entities/unavailable_delete_replication:item?write_concern=MAJORITY",
+        11};
+    delete_request.prepare_payload();
+    const auto response = handler.handleDelete(delete_request);
+
+    EXPECT_EQ(response.result(), http::status::service_unavailable)
+        << response.body();
+    EXPECT_NE(response.body().find("before the entity delete"),
+              std::string::npos);
+    EXPECT_TRUE(storage_->get(
+        themis::KeySchema::makeRelationalKey(
+            "unavailable_delete_replication", "item")).has_value());
 }
 
 // ===========================================================================

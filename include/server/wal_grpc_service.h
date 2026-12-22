@@ -11,7 +11,6 @@
 
 #pragma once
 
-#include <functional>
 #include <memory>
 #include <string>
 
@@ -22,31 +21,22 @@ class WALApplier;
 
 namespace server {
 
-// gRPC WAL Apply service wrapper with optional non-proto service injection.
+// Canonical gRPC WAL Apply service wrapper.
 class WalGrpcService {
 public:
-    using ServiceFn = std::function<void*()>;
-    using EntityWriteFn = std::function<bool(
-        const std::string& collection,
-        const std::string& uuid,
-        const std::string& data_json,
-        std::string& error)>;
-
     /**
      * @brief Creates the registered shard gRPC service.
-     * @param wal_applier Applies WAL batches; may be null when only entity
-     *        replication is configured.
-     * @param entity_write_fn Persists validated replicated entities through
-     *        the node's normal index/storage path; an empty callback disables
-     *        ReplicateData and causes it to return FAILED_PRECONDITION.
-     * @param local_shard_id This server's configured shard ID. When non-empty,
-     *        ReplicateData rejects requests addressed to another shard.
-     * @throws std::runtime_error if the non-proto service bridge fails.
+     * @param wal_applier Applies source-aware WAL batches. A null applier
+     *        causes ApplyWalBatch to fail closed with FAILED_PRECONDITION.
+     * @note Direct entity mutation through ReplicateData is unavailable by
+     *       design; replicas must enter through ApplyWalBatch.
+     * @note This wrapper is compiled only when generated shard gRPC stubs are
+     *       available.
      */
     explicit WalGrpcService(
         std::shared_ptr<sharding::WALApplier> wal_applier,
-        EntityWriteFn entity_write_fn = {},
-        std::string local_shard_id = {});
+        std::string expected_replica_id = {},
+        std::string authorization_header = {});
     ~WalGrpcService();
 
     /**
@@ -55,20 +45,8 @@ public:
      */
     void* service();
 
-    /**
-     * @brief Set Service Fn.
-     * @param[in] fn Input parameter.
-     */
-    static void setServiceFn(ServiceFn fn);
-
 private:
-    std::shared_ptr<sharding::WALApplier> wal_applier_;
-    EntityWriteFn entity_write_fn_;
-    std::string local_shard_id_;
-
-    void* service_ptr_ = nullptr;
-
-    // Impl is only instantiated when shard_rpc gRPC headers are available
+    // Generated shard gRPC types are the only service implementation.
     class Impl;
     std::unique_ptr<Impl> impl_;
 };

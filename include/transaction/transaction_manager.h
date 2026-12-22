@@ -41,7 +41,6 @@ namespace themis {
 class BaseEntity;
 
 class SecondaryIndexManager;
-class GraphIndexManager;
 class VectorIndexManager;
 class Saga;
 
@@ -174,6 +173,18 @@ public:
     class Transaction {
     public:
         /**
+         * @brief Exact graph identity captured by a transactional mutation.
+         * @note This is a notification handoff. The transaction result remains
+         *       the authority establishing that publication may proceed.
+         */
+        struct GraphMutationOutcome {
+            std::string edge_id;
+            std::optional<std::string> previous_from;
+            std::optional<std::string> previous_to;
+            std::optional<std::string> previous_graph_id;
+        };
+
+        /**
          * @brief Constructs a direct or manager-owned transaction handle.
          * @param id Transaction identifier.
          * @param db RocksDB wrapper used for MVCC storage.
@@ -293,6 +304,32 @@ public:
         Status eraseEntity(std::string_view table, std::string_view pk);
 
         /**
+         * @brief Stages one internal entity logical-WAL outbox record.
+         * @param operation_type Exact `INSERT` or `DELETE` operation identity.
+         * @param payload_json Versioned `entity-v1` JSON object containing the
+         *        collection, primary key and, for INSERT, the post-encryption
+         *        entity representation. The canonical unsigned OCC version for
+         *        the matching staged entity is injected into
+         *        `entity_version`; caller-supplied versions are not authoritative.
+         *        New entity producers should include
+         *        `batch_id`, zero-based `batch_index` and `batch_size` for the
+         *        complete primary transaction; partial identity is rejected.
+         * @param[out] operation_id Monotonic operation ID allocated inside this
+         *        transaction; unchanged on failure.
+         * @return OK only when both the internal sequence and pending outbox
+         *         record are staged with the current transaction.
+         * @note The reserved outbox namespace is commit-order monotonic because
+         *       sequence locking is retained until this RocksDB transaction ends.
+         *       Invalid input, inconsistent batch identity or sequence
+         *       corruption returns an error; the
+         *       caller must roll back if any earlier entity writes are staged.
+         */
+        [[nodiscard]] Status stageEntityWALOutbox(
+            std::string_view operation_type,
+            std::string_view payload_json,
+            TransactionId& operation_id);
+
+        /**
          * @brief Reads an entity as JSON from this transaction.
          * @param[in] table Non-empty table name without ':'.
          * @param[in] pk Non-empty primary key without ':'.
@@ -340,19 +377,71 @@ public:
 
         // Graph
         /**
-         * @brief Rejects a graph edge add before staging.
-         * @param[in] edgeEntity Edge to add; not retained.
-         * @return Error because graph writes require a graph-manager-owned
-         *         transaction. Prior staged writes remain unchanged.
+         * @brief Stage one graph edge and its outgoing/incoming adjacency.
+         * @param edgeEntity Edge with a canonical id and endpoints.
+         * @return OK only after graph/index/CDC staging.
+         * @note In canonical-WAL mode the caller must additionally stage exact
+         *       `graph-v1` outbox coverage before commit.
          */
         Status addEdge(const BaseEntity& edgeEntity);
         /**
-         * @brief Rejects a graph edge delete before staging.
-         * @param[in] edgeId Edge identifier; not retained.
-         * @return Error because graph writes require a graph-manager-owned
-         *         transaction. Prior staged writes remain unchanged.
+         * @brief Stage one graph edge and return its fenced predecessor.
+         * @param edgeEntity Edge with a canonical id and endpoints.
+         * @param[out] outcome Exact pre-write identity read while the graph
+         *        transaction capability is held.
+         * @return OK only after graph/index/CDC staging.
+         * @note Callers may publish change-set notifications after transaction
+         *       commit; `committedChange` does not imply commit by itself.
+         */
+        Status addEdge(
+            const BaseEntity& edgeEntity,
+            GraphMutationOutcome& outcome);
+        /**
+         * @brief Stage one graph node in the manager-owned graph transaction.
+         * @param node Node whose primary key is the canonical vertex identity.
+         * @return OK only when node data and CDC state are staged.
+         * @note In canonical-WAL mode the caller must additionally stage exact
+         *       `graph-v1` outbox coverage before commit.
+         */
+        Status putNode(const BaseEntity& node);
+        /**
+         * @brief Stage one graph edge deletion and its adjacency cleanup.
+         * @param edgeId Edge identifier; must satisfy the selected graph mode.
+         * @return OK after graph/index/CDC staging, including idempotent absence.
          */
         Status deleteEdge(std::string_view edgeId);
+        /**
+         * @brief Stage graph edge deletion and return its exact predecessor.
+         * @param edgeId Canonical edge identifier.
+         * @param[out] outcome Prior endpoints/graph identity; absent deletes
+         *        report no committed change.
+         * @return OK after graph/index/CDC staging, including idempotent absence.
+         */
+        Status deleteEdge(
+            std::string_view edgeId,
+            GraphMutationOutcome& outcome);
+        /**
+         * @brief Stage deletion of one orphan graph node.
+         * @param vertexId Canonical node identifier.
+         * @return OK only if the node has no incident indexed edges.
+         */
+        Status deleteNode(std::string_view vertexId);
+
+        /**
+         * @brief Stage exact `graph-v1` logical-WAL coverage.
+         * @param operation_type Exact `INSERT`, `UPDATE` or `DELETE`.
+         * @param payload_json Exact graph-v1 object identity and, for PUT,
+         *        canonical post-storage entity object.
+         * @param[out] operation_id Monotonic outbox operation identity.
+         * @return OK only when one exact staged graph mutation is covered by
+         *         the transaction-owned outbox record.
+         * @note Batch metadata, when present, must contain a complete
+         *       `batch_id/batch_index/batch_size` tuple.
+         */
+        [[nodiscard]] Status stageGraphWALOutbox(
+            std::string_view operation_type,
+            std::string_view payload_json,
+            TransactionId& operation_id);
         
         // Vector
         /// @brief Rejects a transactional vector add before staging.
@@ -640,10 +729,32 @@ public:
             std::optional<std::vector<uint8_t>> base_value;
             std::optional<std::vector<uint8_t>> our_value;
         };
+        struct EntityWALMutation {
+            std::string operation_type;
+            std::string collection;
+            std::string primary_key;
+            uint64_t entity_version{0};
+            std::optional<std::string> entity_json;
+            bool covered{false};
+        };
+        struct GraphWALMutation {
+            std::string operation_type;
+            std::string object_type;
+            std::string object_id;
+            std::string graph_id;
+            std::optional<std::string> entity_json;
+            bool covered{false};
+        };
         struct SavepointEntry {
             std::string name = {}; ///< Empty for an anonymous savepoint.
             size_t write_set_size{0};
             size_t pending_outbox_size{0};
+            size_t entity_mutation_count{0};
+            size_t entity_wal_outbox_count{0};
+            std::vector<EntityWALMutation> entity_wal_mutations;
+            size_t graph_mutation_count{0};
+            size_t graph_wal_outbox_count{0};
+            std::vector<GraphWALMutation> graph_wal_mutations;
             std::unordered_map<std::string, SavepointEntityState> entity_values;
         };
 
@@ -657,7 +768,8 @@ public:
                     std::string_view tenant_id,
                     std::shared_ptr<OwnerLifetime> owner_lifetime,
                     std::shared_ptr<OutboxSequenceAllocator>
-                        outbox_sequence_allocator);
+                        outbox_sequence_allocator,
+                    bool entity_wal_outbox_required);
         /**
          * @brief Track Write.
          * @param[in] key Input parameter.
@@ -710,6 +822,13 @@ public:
         TerminalDecision terminal_decision_{TerminalDecision::None}; ///< immutable winner
         FinalizationOutcome confirmed_storage_outcome_{FinalizationOutcome::NotAttempted};
         RecordPublicationState record_publication_state_{RecordPublicationState::NotRequired};
+        bool entity_wal_outbox_required_{false};
+        size_t entity_mutation_count_{0};
+        size_t entity_wal_outbox_count_{0};
+        std::vector<EntityWALMutation> entity_wal_mutations_;
+        size_t graph_mutation_count_{0};
+        size_t graph_wal_outbox_count_{0};
+        std::vector<GraphWALMutation> graph_wal_mutations_;
 
         LockManager* lock_manager_{nullptr};
 
@@ -827,6 +946,19 @@ public:
      * @return Return value.
      */
     std::shared_ptr<Transaction> getTransaction(TransactionId id);
+
+    /**
+     * @brief Require exact canonical logical-WAL coverage for entity and graph mutations.
+     * @param required True for a host with canonical replication enabled.
+     * @throws std::runtime_error when active sessions already exist, because
+     *         changing the decision contract after transaction creation would
+     *         permit mixed semantics in one manager lifetime.
+     * @note This is a startup composition fence. When enabled, commits roll back
+     *       unless every successful entity and graph PUT/DELETE has one
+     *       corresponding versioned outbox record. Vector, geo and other
+     *       unsupported domain representations remain fail-closed.
+     */
+    void setEntityWALOutboxRequired(bool required);
     /**
      * @brief Finalize a managed transaction.
      * @param id Active transaction identifier.
@@ -1271,6 +1403,7 @@ private:
     mutable std::mutex sessions_mutex_;
     std::unordered_map<TransactionId, std::shared_ptr<Transaction>> active_transactions_;
     std::unordered_map<TransactionId, std::shared_ptr<Transaction>> completed_transactions_;
+    std::atomic<bool> entity_wal_outbox_required_{false};
     
     // Transaction ID generator
     std::atomic<uint64_t> next_transaction_id_{1};

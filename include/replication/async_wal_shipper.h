@@ -130,9 +130,10 @@ struct WalShippingStats {
  *
  * ### Transport contract
  * The actual byte-level transport is injected via setShipHandler().  The
- * default handler is a no-op that counts bytes without sending them (useful
- * for unit tests and benchmarks).  Production deployments must inject a real
- * transport handler (e.g. gRPC, TCP socket, or cloud-storage PUT).
+ * shipper has no default transport. Without a handler, dequeue completes as a
+ * dropped/rejected delivery and never increments shipped bytes or segments.
+ * Production deployments must inject a real transport handler (e.g. gRPC, TCP
+ * socket, or cloud-storage PUT).
  *
  * ### Thread safety
  * All public methods are thread-safe.  The background thread is started on
@@ -225,7 +226,7 @@ public:
      * @brief Set the transport handler for WAL segment shipping.
      *
      * Must be called before the first enqueueSegment() call if a real
-     * transport is required (default is no-op counting handler).
+     * transport is required. There is no default success handler.
      * 
      * @param handler Transport handler function. Receives WalSegment by const ref.
      *                Returns true on success, false on transient failure.
@@ -256,6 +257,8 @@ public:
      * 
      * @note Thread safety: Acquires queue_mutex_; safe to call concurrently.
      *       Condition variable is notified after enqueue.
+     * @note Admission without a transport handler is queue-only and is later
+     *       counted as dropped, never as shipped.
      * 
      * @note Backpressure: When false is returned, caller must implement
      *       backpressure strategy (e.g., wait, retry, or drop).

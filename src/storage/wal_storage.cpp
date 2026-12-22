@@ -415,22 +415,94 @@ static themis_ssize_t themis_write_fd(int fd, const void* data, size_t len) {
  * @brief Persist directory entries that make WAL segments discoverable after a crash.
  * @param[in] path WAL directory containing the active segment.
  * @param[out] error Description of the first failed directory operation.
- * @return True when namespace metadata is persisted or the platform has no
- *         directory-sync primitive used by this implementation.
- * @note Windows currently flushes WAL file handles with _commit(), but has no
- *       documented directory-entry flush in this implementation.
+ * @return True only when namespace metadata is flushed through the directory
+ *         ancestry and every native operation succeeds.
+ * @note This confirms the operating system flush operation, not physical
+ *       media behavior behind a storage controller or filesystem.
  */
 static bool themis_sync_wal_directory_metadata(const std::string& path,
+                                               const std::string& sync_floor,
                                                std::string& error) {
 #if defined(_WIN32)
-    (void)path;
-    error.clear();
+    std::error_code path_error;
+    auto directory = fs::absolute(fs::path(path), path_error).lexically_normal();
+    if (path_error) {
+        error = "cannot resolve WAL directory path: " + path_error.message();
+        return false;
+    }
+    const auto floor =
+        fs::absolute(fs::path(sync_floor), path_error).lexically_normal();
+    if (path_error) {
+        error =
+            "cannot resolve WAL directory sync floor: " +
+            path_error.message();
+        return false;
+    }
+
+    while (!directory.empty()) {
+        HANDLE directory_handle = ::CreateFileW(
+            directory.c_str(),
+            GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            nullptr);
+        if (directory_handle == INVALID_HANDLE_VALUE) {
+            const auto open_error = ::GetLastError();
+            error = "cannot open directory '" + directory.string() +
+                    "' for FlushFileBuffers: " +
+                    systemErrorText(static_cast<int>(open_error));
+            return false;
+        }
+
+#if defined(THEMIS_TEST_BUILD)
+        const bool flushed =
+            !themis_test_flag_once(
+                "THEMIS_TEST_WAL_DIRECTORY_FSYNC_FAIL_ONCE") &&
+            ::FlushFileBuffers(directory_handle) != 0;
+#else
+        const bool flushed = ::FlushFileBuffers(directory_handle) != 0;
+#endif
+        const auto flush_error = ::GetLastError();
+        const bool closed = ::CloseHandle(directory_handle) != 0;
+        if (!flushed) {
+            const auto detail =
+                flush_error != ERROR_SUCCESS
+                    ? static_cast<int>(flush_error)
+                    : static_cast<int>(ERROR_IO_DEVICE);
+            error = "cannot flush WAL directory '" + directory.string() +
+                    "': " + systemErrorText(detail);
+            return false;
+        }
+        if (!closed) {
+            const auto close_error = ::GetLastError();
+            error = "cannot close WAL directory '" + directory.string() +
+                    "' after flush: " +
+                    systemErrorText(static_cast<int>(close_error));
+            return false;
+        }
+
+        const auto parent = directory.parent_path();
+        if (directory == floor || parent == directory) {
+            break;
+        }
+        directory = parent;
+    }
     return true;
 #else
     std::error_code path_error;
     auto directory = fs::absolute(fs::path(path), path_error).lexically_normal();
     if (path_error) {
         error = "cannot resolve WAL directory path: " + path_error.message();
+        return false;
+    }
+    const auto floor =
+        fs::absolute(fs::path(sync_floor), path_error).lexically_normal();
+    if (path_error) {
+        error =
+            "cannot resolve WAL directory sync floor: " +
+            path_error.message();
         return false;
     }
 
@@ -464,7 +536,7 @@ static bool themis_sync_wal_directory_metadata(const std::string& path,
         }
 
         const auto parent = directory.parent_path();
-        if (parent == directory) {
+        if (directory == floor || parent == directory) {
             break;
         }
         directory = parent;
@@ -869,6 +941,38 @@ Result<void> WALStorage::openOrCreate(
         emitRecoveryAuditEvent(recovery_result, config_.dir);
         return ErrVoid(code, std::move(message));
     };
+
+    // Find the first pre-existing ancestor before creating the WAL namespace.
+    // A successful first open must flush every newly created directory entry
+    // through this anchor, without opening unrelated system ancestors.
+    std::error_code path_error;
+    auto sync_floor =
+        fs::absolute(fs::path(config_.dir), path_error).lexically_normal();
+    if (path_error) {
+        return fail(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            RecoveryStatus::Failed,
+            "cannot resolve WAL directory path: " + path_error.message());
+    }
+    while (!sync_floor.empty()) {
+        const auto exists = fs::exists(sync_floor, path_error);
+        if (path_error) {
+            return fail(
+                errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                RecoveryStatus::Failed,
+                "cannot inspect WAL directory ancestry: " +
+                    path_error.message());
+        }
+        if (exists) {
+            break;
+        }
+        const auto parent = sync_floor.parent_path();
+        if (parent == sync_floor) {
+            break;
+        }
+        sync_floor = parent;
+    }
+    directory_sync_floor_ = sync_floor.string();
 
     // Create directory if it doesn't exist.
     std::error_code ec = {};
@@ -1495,7 +1599,8 @@ Result<void> WALStorage::openNewSegment(uint64_t segment_id) {
     }
 
     std::string directory_sync_error;
-    if (!themis_sync_wal_directory_metadata(config_.dir, directory_sync_error)) {
+    if (!themis_sync_wal_directory_metadata(
+            config_.dir, directory_sync_floor_, directory_sync_error)) {
         // next_fd closes on return; retry opens this segment again and repeats
         // the directory sync before any append can use it.
         return ErrVoid(errors::ErrorCode::ERR_STORAGE_DISK_FULL,
@@ -1733,6 +1838,104 @@ Result<uint64_t> WALStorage::appendPut(std::string_view key,
  * @return Return value.
  * @details Calls: appendEntry().
  */
+Result<std::vector<WALStorage::Entry>> WALStorage::readRange(
+    uint64_t start_sequence,
+    size_t max_records,
+    size_t max_bytes) {
+    if (start_sequence == 0 || max_records == 0 || max_bytes == 0) {
+        return Err<std::vector<Entry>>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "WAL range read requires positive sequence and bounds");
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<Entry> entries;
+    entries.reserve(std::min<size_t>(max_records, 256));
+    uint64_t expected_sequence = start_sequence;
+    size_t serialized_bytes = 0;
+    bool saw_requested_sequence = false;
+
+    struct RangeComplete {};
+    struct RangeGap : std::runtime_error {
+        explicit RangeGap(std::string message)
+            : std::runtime_error(std::move(message)) {}
+    };
+
+    RecoveryCallback collect = [&](const Entry& entry) {
+        if (entry.sequence < start_sequence) {
+            return true;
+        }
+        if (!saw_requested_sequence &&
+            entry.sequence != expected_sequence) {
+            throw RangeGap(
+                "WAL range starts after a retained gap: expected sequence " +
+                std::to_string(expected_sequence) + " but found " +
+                std::to_string(entry.sequence));
+        }
+        if (entry.sequence != expected_sequence) {
+            throw RangeGap(
+                "WAL range is not contiguous after sequence " +
+                std::to_string(expected_sequence - 1));
+        }
+        const size_t encoded_size =
+            entry.key.size() + entry.value.size();
+        if (entries.size() == max_records ||
+            encoded_size > max_bytes - serialized_bytes) {
+            throw RangeComplete{};
+        }
+        entries.push_back(entry);
+        serialized_bytes += encoded_size;
+        expected_sequence =
+            entry.sequence == std::numeric_limits<uint64_t>::max()
+                ? entry.sequence
+                : entry.sequence + 1;
+        saw_requested_sequence = true;
+        return true;
+    };
+
+    const auto started_at = std::chrono::steady_clock::now();
+    for (const auto segment_id : segments_) {
+        RecoveryResult recovery_result;
+        try {
+            auto replayed = replaySegment(
+                config_.dir + "/" + segmentName(segment_id),
+                collect,
+                recovery_result,
+                started_at,
+                RecoveryProgressCallback{},
+                false,
+                segment_id);
+            if (!replayed) {
+                return Err<std::vector<Entry>>(
+                    replayed.error().code(),
+                    replayed.error().context());
+            }
+        } catch (const RangeComplete&) {
+            return Ok(std::move(entries));
+        } catch (const RangeGap& error) {
+            return Err<std::vector<Entry>>(
+                errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                error.what());
+        } catch (const std::exception& error) {
+            return Err<std::vector<Entry>>(
+                errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                "WAL range read failed: " + std::string(error.what()));
+        } catch (...) {
+            return Err<std::vector<Entry>>(
+                errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                "WAL range read failed with an unknown error");
+        }
+    }
+
+    if (start_sequence < next_seq_ && !saw_requested_sequence) {
+        return Err<std::vector<Entry>>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "WAL range cannot serve retained prefix at sequence " +
+                std::to_string(start_sequence));
+    }
+    return Ok(std::move(entries));
+}
+
 Result<uint64_t> WALStorage::appendDelete(std::string_view key) {
     return appendEntry(EntryType::DEL, key, {});
 }

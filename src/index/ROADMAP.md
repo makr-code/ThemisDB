@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-18"
+Last Updated: "2026-12-19"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -51,6 +51,20 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   and built-in HNSW candidate generation are manager-local; scoped deletes
   validate stored ownership. External batch/transaction mutation APIs remain
   rejected as before.
+  On a production host with canonical entity replication enabled, direct
+  vector batch/delete and vector lifecycle mutation routes now return 503
+  before manager execution. Replica transport has no vector representation.
+  Ordinary direct RocksDB writes/batches are also rejected by the canonical
+  storage boundary. This preserves fail-closed semantics; it is not vector
+  WAL or ANN recovery integration.
+
+  The canonical profile is narrower and implemented/evidence-backed: the
+  `entity-v1` receiver atomically updates the relational entity and configured
+  `SecondaryIndexManager` entries, OCC state and receiver CDC outbox. Vector
+  indexes are not admitted by that protocol and remain fail-closed for their
+  own mutation domain. Canonical references: `src/sharding/wal_applier.cpp`,
+  `src/storage/rocksdb_wrapper.cpp` and
+  `tests/wal/test_wal_replica_apply.cpp`.
 - [x] Scoped startup and `rebuildFromStorage()` validate the complete exact
   `v2:vec:` prefix from one RocksDB snapshot (key, entity, owner, dimension,
   finite vector and supported representation fields) before atomically
@@ -846,10 +860,11 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full wave model and exit crit
   `INDEX-AUD-GI-01`, `INDEX-AUD-GI-02`, and `INDEX-AUD-GI-03`.
 - [~] Migrate legacy `_sensitive=true` edge inputs on successful direct
   rewrites to the canonical `encrypt_fields` selector while retaining the
-  approved encryption behavior. The GI-02 caller-owned transaction overload
-  remains fail-closed and has no active migration caller; do not report it as
-  completed. Focused coverage verifies the direct persisted selector and
-  encrypted values.
+  approved encryption behavior. The newly active canonical `graph-v1`
+  transaction path deliberately accepts only `encrypt_fields` and does not
+  activate the GI-02 `_sensitive` fallback; generic graph transaction writes
+  remain unavailable. Focused coverage verifies the direct persisted selector
+  and encrypted values.
 - [x] Route temporal aggregation through the canonical pre-v2.0 graph-key
   parser; remove the duplicate aggregate-only interpretation. Focused coverage
   verifies a legacy `graph:out:<from>:<edge>` record remains readable.

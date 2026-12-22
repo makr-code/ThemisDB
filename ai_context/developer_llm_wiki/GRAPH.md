@@ -70,6 +70,15 @@ Useful entry points:
   notification exception does not turn a committed write into an HTTP error.
   This wrapper-local path does not inspect caller-staged writes or
   fence concurrent/raw writers, other wrappers, old binaries or processes.
+- The bounded canonical `graph-v1` path is separate from those legacy direct
+  writer constraints. `TransactionManager` can grant GraphIndex a private,
+  lazy graph writer capability retained through transaction cleanup. Canonical
+  primary graph edge POST/DELETE stages document, outgoing/incoming adjacency,
+  CDC and exact outbox coverage atomically; the receiver applies node/edge data,
+  adjacency, CDC, exact marker and cursor in one RocksDB transaction. Optional
+  complete graph batches are contiguous and all-or-none. Raw graph keys,
+  PropertyGraph, graph auto-buffer, ingestion graph sinks and graph node HTTP
+  CRUD remain outside the capability and fail closed.
 - A separately selected `fresh-v2` GraphIndex mode is limited to an empty
   Developer DB. First activation writes an ownership marker; marked restarts
   reject legacy graph keys. Edge documents and outgoing/incoming adjacency use
