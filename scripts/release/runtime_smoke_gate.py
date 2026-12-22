@@ -193,6 +193,14 @@ def validate_image(image, report, timeout, dependencies_only):
     ).strip()
     if not re.search(r"\d+\.\d+\.\d+", report["version"]):
         raise ValueError(f"Invalid image version: {report['version']!r}")
+    required_docs = (
+        "README.md", "CHANGELOG.md", "QUICKSTART.md", "SETUP.md", "DOCKER.md", "LICENSE",
+    )
+    report["documentation"] = command(
+        ["docker", "run", "--rm", "--network", "none", "--entrypoint", "/bin/sh", image,
+         "-ec", "for file in $@; do test -s /opt/themis/share/doc/$file; done; "
+         "printf 'validated:%s\\n' \"$@\"", "themis-docs", *required_docs]
+    ).split()
     if dependencies_only:
         return
     name = "themis-runtime-gate-" + uuid.uuid4().hex
@@ -200,7 +208,6 @@ def validate_image(image, report, timeout, dependencies_only):
     try:
         # Isolate development-mode listeners and publish only HTTP on runner loopback.
         command(["docker", "create", "--name", name, "--network", name,
-                 "-e", "THEMIS_ALLOW_UNAUTHENTICATED=true",
                  "-e", "THEMIS_WAL_GRPC_HOST=127.0.0.1",
                  "-e", "THEMIS_WAL_GRPC_ENABLE_MTLS=false",
                  "-e", "THEMIS_WAL_GRPC_ALLOW_INSECURE=true",

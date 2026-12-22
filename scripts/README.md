@@ -50,56 +50,32 @@ explicit `(Target: …)` annotation and require manual milestone assignment.
 python3 -m pytest tests/test_sync_milestones.py -v
 ```
 
-### Issue Sync from Consolidated Roadmap
+### Source Backlog and Issue Synchronization
 
-Create and reconcile GitHub issues from the consolidated [src/ROADMAP.md](../src/ROADMAP.md)
-backlog. The script resolves each roadmap row to the linked
-`src/<module>/FUTURE_ENHANCEMENTS.md` section, extracts acceptance criteria, and
-can backfill issue references into the roadmap after successful creation. Generated
-issues use governance-aligned `area:*`, `priority:*`, `type:*`, and `status:*`
-labels and render the mandatory `Context`, `Goal`, `Acceptance Criteria`,
-`Relationships`, and `References` sections in the issue body.
+The canonical implementation is `developer_diary_sync.py`, used by
+`.github/workflows/maintenance-developer-diaries.yml`. It scans the
+module-owned Markdown task sources under `src/`, deduplicates identical tasks,
+renders the managed backlog documents, previews GitHub matches, and only applies
+issue updates after explicit workflow and repository-variable opt-in.
 
-- **`sync-issues-from-roadmap.py`** – Preview, apply, and backfill roadmap issues.
-
-**Usage:**
+**Read-only local preview:**
 
 ```bash
-# Generate issue bodies and preview reports only
-python3 scripts/sync-issues-from-roadmap.py --mode preview
-
-# Limit to a specific module or priority for batching
-python3 scripts/sync-issues-from-roadmap.py --mode preview --module auth --limit 5
-python3 scripts/sync-issues-from-roadmap.py --mode preview --priority critical
-
-# Create missing issues with gh CLI and write Issue references back to src/ROADMAP.md
-python3 scripts/sync-issues-from-roadmap.py --mode apply --backfill
-
-# Backfill later from a prior apply manifest
-python3 scripts/sync-issues-from-roadmap.py --mode backfill \
-  --manifest artifacts/roadmap-issues/roadmap-issues-apply.json
-
-# Optional: run the same flow via workflow_dispatch in GitHub Actions
-gh workflow run sync-roadmap-issues.yml -f mode=preview -f priority=critical -f limit=10
+python3 scripts/developer_diary_sync.py \
+  --repo-root . \
+  --report /tmp/developer-diary-report.json \
+  --output-doc /tmp/DEVELOPER_DIARIES.md
 ```
 
-**Outputs:**
+See `docs/operations/DEVELOPER_DIARY_SYNC.md` for authenticated preview, write
+gating, generated artifacts, and operational controls.
 
-- `artifacts/roadmap-issues/roadmap-issues-preview.json`
-- `artifacts/roadmap-issues/roadmap-issues-preview.md`
-- `artifacts/roadmap-issues/bodies/*.md`
-- `artifacts/roadmap-issues/roadmap-issues-apply.json`
-- `artifacts/roadmap-issues/roadmap-issues-summary.json`
-- `artifacts/roadmap-issues/roadmap-issues-summary.md`
-
-The summary artifacts are written automatically after `preview`, `apply`, and
-`backfill` runs and contain per-priority totals plus any remaining roadmap rows
-without an issue reference.
-
-**Tests:** `tests/test_sync_issues_from_roadmap.py`
+**Tests:** `tests/test_developer_diary_sync.py` and
+`tests/test_workflow_dry_run_contract.py`
 
 ```bash
-python3 -m pytest tests/test_sync_issues_from_roadmap.py -v
+python3 -m unittest tests.test_developer_diary_sync -v
+python3 -m unittest tests.test_workflow_dry_run_contract.WorkflowDryRunContractTests.test_developer_diary_workflow_is_preview_first_and_splits_write_permissions -v
 ```
 
 ---

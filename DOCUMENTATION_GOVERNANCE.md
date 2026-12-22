@@ -3,7 +3,7 @@
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
 > Status: Active
-> Last Updated: 2026-12-12
+> Last Updated: 2026-12-20
 > AI_Used: true
 > AI_Models: unknown
 > AI_Contributor: GitHub Copilot
@@ -36,6 +36,25 @@ When documentation sources conflict, use this order:
    - `docs/archive/**`
 
 Archived or ai_working artifacts are evidence/history by default and are not normative unless explicitly promoted.
+
+## AI-assisted production source policy
+
+AI-authored or AI-edited production source must remain canonical and directly
+executable. It must not introduce or preserve shims, wrappers, stubs, mocks,
+simulations, compatibility aliases, dual APIs, migration fallbacks, or
+flag-gated replicas of obsolete behavior.
+
+- Remove obsolete declarations, implementations, build entries, and call sites
+  in one coherent change; do not wrap them.
+- Test doubles stay under `tests/**` and must not be linked or exposed by
+  production CMake targets.
+- Documentation must describe one canonical production path. Retired names may
+  appear only in migration history or removal notes, not as supported aliases.
+- If direct removal is externally blocked, record the exact blocker and required
+  human decision. Do not create an interim compatibility layer.
+- `.github/copilot-instructions.md` and
+  `ai_context/COPILOT_INSTRUCTIONS.md` are normative mirrors for this policy;
+  changes to this rule must keep both synchronized.
 
 ### Active vs historical status artifacts
 

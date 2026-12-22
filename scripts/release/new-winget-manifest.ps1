@@ -169,6 +169,21 @@ if (-not [string]::IsNullOrWhiteSpace($MetadataPath)) {
     if ($metadata.PSObject.Properties['tags']) {
         $metadataTags = @($metadata.tags | Where-Object { $_ -match '^[a-z0-9][a-z0-9+._-]{0,39}$' })
     }
+    if ($metadata.PSObject.Properties['winget']) {
+        $winget = $metadata.winget
+        if (-not $PSBoundParameters.ContainsKey('PackageName') -and $winget.PSObject.Properties['package_name']) {
+            $PackageName = [string]$winget.package_name
+        }
+        if (-not $PSBoundParameters.ContainsKey('Moniker') -and $winget.PSObject.Properties['moniker']) {
+            $Moniker = [string]$winget.moniker
+        }
+        if (-not $PSBoundParameters.ContainsKey('GermanShortDescription') -and $winget.PSObject.Properties['short_description_de']) {
+            $GermanShortDescription = [string]$winget.short_description_de
+        }
+        if ($metadataTags.Count -eq 0 -and $winget.PSObject.Properties['tags']) {
+            $metadataTags = @($winget.tags | Where-Object { $_ -match '^[a-z0-9][a-z0-9+._-]{0,39}$' })
+        }
+    }
 }
 
 # Pre-release versions are represented via the package version string (e.g. 2.4.0-alpha).

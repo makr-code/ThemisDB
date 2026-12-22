@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <variant>
@@ -30,7 +31,13 @@ enum class SQLStatementType {
     Select,
     Insert,
     Update,
-    Delete
+    Delete,
+    CreateTable,
+    CreateIndex
+};
+
+struct SQLParameter {
+    std::size_t index = 0;
 };
 
 // ============================================================================
@@ -42,7 +49,8 @@ using SQLValue = std::variant<
     bool,            // TRUE / FALSE
     int64_t,         // integer
     double,          // float
-    std::string      // string / identifier
+    std::string,     // string / identifier
+    SQLParameter     // JDBC-style positional parameter ($n)
 >;
 
 // ============================================================================
@@ -114,14 +122,34 @@ struct SQLListExpr : SQLExpr {
 
 struct SQLSortSpec {
     std::string column;
+    std::string table;
     bool ascending = true;
+};
+
+struct SQLSelectItem {
+    std::string table;
+    std::string column;
+    std::string aggregate;
+    std::string alias;
+    bool star = false;
+};
+
+struct SQLJoin {
+    std::string table;
+    std::string alias;
+    std::shared_ptr<SQLExpr> condition;
 };
 
 struct SQLSelectStatement {
     bool star = false;  // SELECT *
+    bool distinct = false;
     std::vector<std::string> columns;
+    std::vector<SQLSelectItem> items;
     std::string table;
+    std::string table_alias;
+    std::vector<SQLJoin> joins;
     std::optional<std::shared_ptr<SQLExpr>> where;
+    std::vector<std::string> group_by;
     std::vector<SQLSortSpec> order_by;
     std::optional<int64_t> limit;
     std::optional<int64_t> offset;
@@ -136,6 +164,7 @@ struct SQLInsertStatement {
 struct SQLAssignment {
     std::string column;
     SQLValue value;
+    std::shared_ptr<SQLExpr> expression;
 };
 
 struct SQLUpdateStatement {
@@ -147,6 +176,44 @@ struct SQLUpdateStatement {
 struct SQLDeleteStatement {
     std::string table;
     std::optional<std::shared_ptr<SQLExpr>> where;
+};
+
+struct SQLColumnDefinition {
+    std::string name;
+    std::string type_name;
+    bool nullable = true;
+    bool primary_key = false;
+    bool unique = false;
+    std::string referenced_table;
+    std::string referenced_column;
+};
+
+struct SQLTableConstraint {
+    enum class Kind {
+        PrimaryKey,
+        Unique,
+        ForeignKey
+    };
+
+    Kind kind = Kind::Unique;
+    std::vector<std::string> columns;
+    std::string referenced_table;
+    std::vector<std::string> referenced_columns;
+};
+
+struct SQLCreateTableStatement {
+    std::string table;
+    bool if_not_exists = false;
+    std::vector<SQLColumnDefinition> columns;
+    std::vector<SQLTableConstraint> constraints;
+};
+
+struct SQLCreateIndexStatement {
+    std::string name;
+    std::string table;
+    bool unique = false;
+    bool if_not_exists = false;
+    std::vector<std::string> columns;
 };
 
 // ============================================================================
@@ -161,6 +228,8 @@ struct SQLASTNode {
     std::optional<SQLInsertStatement> insert;
     std::optional<SQLUpdateStatement> update;
     std::optional<SQLDeleteStatement> del;
+    std::optional<SQLCreateTableStatement> create_table;
+    std::optional<SQLCreateIndexStatement> create_index;
 };
 
 // ============================================================================
@@ -178,7 +247,7 @@ struct SQLParseError {
 
 // ============================================================================
 // SQLParser
-// Parses a SQL query string (SELECT/INSERT/UPDATE/DELETE) into an SQLASTNode.
+// Parses a bounded SQL query string into an SQLASTNode.
 // Thread-safety: NOT thread-safe; create one instance per thread or protect
 // with a mutex (same constraint as AQLParser).
 // ============================================================================

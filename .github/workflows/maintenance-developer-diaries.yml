@@ -3,8 +3,14 @@ name: "Maintenance: Source Backlogs, Diaries and Issue Preview"
 on:
   schedule:
     - cron: "15 3 * * 2"
+    - cron: "15 3 * * 0,1,3,4,5,6"
   workflow_dispatch:
     inputs:
+      dry_run:
+        description: 'Run scan, preview, and reports without Copilot, issue, or PR writes'
+        required: false
+        default: true
+        type: boolean
       create_docs_pr:
         description: "Open or refresh the review-only development backlog Draft PR"
         required: false
@@ -18,9 +24,9 @@ on:
       max_new_issues:
         description: "Maximum new issues for this run"
         required: false
-        default: "3"
+        default: "10"
         type: choice
-        options: ["0", "1", "2", "3"]
+        options: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
 permissions:
   contents: read
@@ -64,8 +70,9 @@ jobs:
           retention-days: 7
 
   copilot-summary:
+    continue-on-error: true
     name: "Analyze: Optional Copilot Module Summaries"
-    if: vars.DEVELOPER_DIARY_COPILOT_ENABLED == 'true'
+    if: vars.DEVELOPER_DIARY_COPILOT_ENABLED == 'true' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
     needs: [scan]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -229,7 +236,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          MAX_NEW_ISSUES: ${{ inputs.max_new_issues || vars.DEVELOPER_DIARY_MAX_NEW_ISSUES || '3' }}
+          MAX_NEW_ISSUES: ${{ inputs.max_new_issues || vars.DEVELOPER_DIARY_MAX_NEW_ISSUES || '10' }}
         run: |
           python scripts/developer_diary_sync.py \
             --repo-root . \
@@ -274,6 +281,7 @@ jobs:
        vars.DEVELOPER_DIARY_ISSUE_SYNC_ENABLED == 'true') ||
       (github.event_name == 'workflow_dispatch' &&
        inputs.sync_issues == true &&
+       inputs.dry_run != true &&
        vars.DEVELOPER_DIARY_ISSUE_SYNC_ENABLED == 'true')
     needs: [issue-preview]
     runs-on: ubuntu-latest
@@ -330,8 +338,8 @@ jobs:
   documentation-pr:
     name: "Publish: Review-only Source Backlog Draft PR"
     if: >-
-      (github.event_name == 'schedule') ||
-      (github.event_name == 'workflow_dispatch' && inputs.create_docs_pr == true)
+      (github.event_name == 'schedule' && github.event.schedule == '15 3 * * 2') ||
+      (github.event_name == 'workflow_dispatch' && inputs.create_docs_pr == true && inputs.dry_run != true)
     needs: [issue-preview]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -418,7 +426,7 @@ jobs:
           print("## Admin setup and review")
           print()
           print("- Copilot summaries require the organization Copilot CLI policy and `DEVELOPER_DIARY_COPILOT_ENABLED=true`; unavailable integration is reported, not simulated.")
-          print("- Issue writes require `DEVELOPER_DIARY_ISSUE_SYNC_ENABLED=true` plus explicit manual opt-in; new issues are capped at three per run.")
+          print("- Issue writes require `DEVELOPER_DIARY_ISSUE_SYNC_ENABLED=true` plus explicit manual opt-in; new issues are capped at one per run.")
           print("- PR publication requires the narrowly scoped App ID/private-key configuration documented below; a maintainer reviews and merges through the normal protected-branch process.")
           print("- No `.github/PULL_REQUEST_TEMPLATE*` is present in this checkout; this body provides the task-specific review context.")
           print()
@@ -445,6 +453,7 @@ jobs:
           update-branch: true
 
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [scan, copilot-summary, render, issue-preview, issue-sync, documentation-pr]

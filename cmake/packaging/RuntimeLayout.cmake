@@ -50,6 +50,7 @@ set(THEMIS_RELEASE_ROOT_DOC_FILES
     SETUP.md
     VERSION
     VERSIONING.md
+    LICENSE
 )
 
 # Runtime environment bootstrap script for Windows operators.

@@ -612,7 +612,7 @@ TEST(McpRequestDispatchTest, OwnedStdioStillInvokesRegisteredHandlers) {
     server->stop();
 }
 
-TEST(McpRequestDispatchTest, StdioNodePropertiesUsesCanonicalGraphLookup) {
+TEST(McpRequestDispatchTest, StdioNodePropertiesRequiresVerifiedCollectionProvider) {
     struct LoggerRestore {
         std::shared_ptr<spdlog::logger> logger = spdlog::default_logger();
         ~LoggerRestore() { spdlog::set_default_logger(std::move(logger)); }
@@ -643,10 +643,6 @@ TEST(McpRequestDispatchTest, StdioNodePropertiesUsesCanonicalGraphLookup) {
     } cleanup{server, database, database_path};
 
     ASSERT_TRUE(database->open());
-    const auto node = themis::BaseEntity::fromFields(
-        "stdio/vertex", {{"label", std::string("stdio graph vertex")}});
-    ASSERT_TRUE(database->put(
-        themis::KeySchema::makeGraphNodeKey("stdio/vertex"), node.serialize()));
     server->start();
     server->attachDatabase(database);
 
@@ -668,8 +664,9 @@ TEST(McpRequestDispatchTest, StdioNodePropertiesUsesCanonicalGraphLookup) {
     ASSERT_TRUE(response.contains("result")) << response.dump();
     const auto properties = json::parse(
         response["result"]["content"][0]["text"].get<std::string>());
-    EXPECT_EQ(properties["status"], "success");
-    EXPECT_EQ(properties["properties"]["label"], "stdio graph vertex");
+    EXPECT_EQ(properties["status"], "error");
+    EXPECT_EQ(properties["error_code"], "COLLECTION_REQUIRED");
+    EXPECT_EQ(properties.dump().find("stdio graph vertex"), std::string::npos);
 
     const auto unsupported_collection =
         themis::server::StdioTransportTestAccess::responseForLine(
@@ -685,7 +682,8 @@ TEST(McpRequestDispatchTest, StdioNodePropertiesUsesCanonicalGraphLookup) {
         << unsupported_collection.dump();
     const auto collection_error = json::parse(
         unsupported_collection["result"]["content"][0]["text"].get<std::string>());
-    EXPECT_EQ(collection_error["error_code"], "COLLECTION_SCOPE_UNSUPPORTED");
+    EXPECT_EQ(collection_error["error_code"], "ENTITY_PROVIDER_UNAVAILABLE");
+    EXPECT_EQ(collection_error.dump().find("stdio graph vertex"), std::string::npos);
 }
 
 TEST(McpRequestDispatchTest, WebSocketDistinguishesParseAndHandlerErrors) {

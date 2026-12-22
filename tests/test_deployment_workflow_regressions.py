@@ -847,6 +847,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 script, directory, EVENT_NAME="workflow_dispatch", GIT_REF="refs/heads/develop",
                 TAG_INPUT="v2.4.0", PUSH_INPUT="true", DRY_RUN="false",
                 BUILD_FROM_WORKFLOW_SOURCE="false", OVERWRITE_DOCKERHUB_IMAGE="true",
+                OVERWRITE_DOCKERHUB_REASON="replace defective tag",
                 REGISTRY="docker.io", OVERRIDE_SOURCE_PREFLIGHT="false",
                 GITHUB_EVENT_PATH="/dev/null",
             )
@@ -865,6 +866,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 script, directory, EVENT_NAME="workflow_dispatch", GIT_REF="refs/heads/develop",
                 TAG_INPUT="v2.4.0", PUSH_INPUT="true", DRY_RUN="false",
                 BUILD_FROM_WORKFLOW_SOURCE="false", OVERWRITE_DOCKERHUB_IMAGE="true",
+                OVERWRITE_DOCKERHUB_REASON="replace defective tag",
                 REGISTRY="both", OVERRIDE_SOURCE_PREFLIGHT="false",
                 GITHUB_EVENT_PATH="/dev/null",
             )
@@ -886,6 +888,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                         script, directory, EVENT_NAME="workflow_dispatch", GIT_REF="refs/heads/develop",
                         TAG_INPUT="", PUSH_INPUT="true", DRY_RUN=dry_run,
                         BUILD_FROM_WORKFLOW_SOURCE="false", OVERWRITE_DOCKERHUB_IMAGE="true",
+                        OVERWRITE_DOCKERHUB_REASON="replace defective tag",
                         REGISTRY="both", OVERRIDE_SOURCE_PREFLIGHT="false",
                         GITHUB_EVENT_PATH="/dev/null", GITHUB_RUN_NUMBER="123",
                     )
@@ -908,6 +911,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
             {"REGISTRY": "ghcr.io"},
             {"BUILD_FROM_WORKFLOW_SOURCE": "true"},
             {"OVERRIDE_SOURCE_PREFLIGHT": "true"},
+            {"OVERWRITE_DOCKERHUB_REASON": ""},
         ]
         for overrides in cases:
             with self.subTest(overrides=overrides), tempfile.TemporaryDirectory() as temp:
@@ -921,6 +925,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     "DRY_RUN": "false",
                     "BUILD_FROM_WORKFLOW_SOURCE": "false",
                     "OVERWRITE_DOCKERHUB_IMAGE": "true",
+                    "OVERWRITE_DOCKERHUB_REASON": "replace defective tag",
                     "REGISTRY": "docker.io",
                     "OVERRIDE_SOURCE_PREFLIGHT": "false",
                     "GITHUB_EVENT_PATH": "/dev/null",
@@ -943,6 +948,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     version_script, directory, EVENT_NAME="workflow_dispatch", GIT_REF="refs/heads/develop",
                     TAG_INPUT="v2.4.0-alpha", PUSH_INPUT="true", DRY_RUN=dry_run,
                     BUILD_FROM_WORKFLOW_SOURCE="false", OVERWRITE_DOCKERHUB_IMAGE="true",
+                    OVERWRITE_DOCKERHUB_REASON="replace defective tag",
                     REGISTRY="both", OVERRIDE_SOURCE_PREFLIGHT="false", GITHUB_EVENT_PATH="/dev/null",
                 )
                 self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
@@ -1386,6 +1392,14 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertEqual(detect["env"]["REPOSITORY"], "${{ github.repository }}")
         self.assertIn("scripts/release/resolve_release_metadata.py", detect["run"])
         self.assertIn("--validate-runtime-asset windows-zip", detect["run"])
+        self.assertIn(
+            'if [[ -z "${VERSION}" ]]',
+            detect["run"],
+        )
+        self.assertIn("require an explicit version", detect["run"])
+        self.assertIn("--allow-missing-docs-db", detect["run"])
+        self.assertIn("$PayloadArgs = @('--allow-missing-docs-db')",
+                      step("release-winget.yml", "generate-manifests", "generate")["run"])
         metadata_upload = next(s for s in jobs["detect-release"]["steps"]
                                if s.get("uses", "").startswith("actions/upload-artifact"))
         self.assertIn({"name": metadata_upload["with"]["name"], "path": "release-metadata/"},
@@ -1394,6 +1408,34 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertIn("-MetadataPath", step("release-winget.yml", "generate-manifests", "generate")["run"])
         submit_step = next(s for s in jobs["create-fork-pr"]["steps"] if s.get("name") == "Submit WinGet PR")
         self.assertEqual(submit_step["env"]["RELEASE_GH_TOKEN"], "${{ github.token }}")
+        self.assertEqual(
+            submit_step["env"]["GH_TOKEN"],
+            "${{ secrets.WINGET_TOKEN }}",
+        )
+        self.assertEqual(
+            submit_step["env"]["WINGET_TOKEN"],
+            "${{ secrets.WINGET_TOKEN }}",
+        )
+        self.assertNotIn("-GitHubToken", submit_step["run"])
+        self.assertIn("WINGET_TOKEN", submit_step["run"])
+
+    def test_winget_submission_resolves_credentials_and_fork_owner(self):
+        config = workflow("release-winget.yml")
+        secrets = config[True]["workflow_call"]["secrets"]
+        self.assertFalse(secrets["winget_pr_token"]["required"])
+        self.assertFalse(secrets["WINGET_FORK_PAT"]["required"])
+        jobs = config["jobs"]
+        submit = next(s for s in jobs["create-fork-pr"]["steps"] if s.get("name") == "Submit WinGet PR")
+        self.assertEqual(
+            submit["env"]["GH_TOKEN"],
+            "${{ secrets.winget_pr_token || secrets.WINGET_FORK_PAT }}",
+        )
+        self.assertEqual(
+            submit["env"]["WINGET_FORK_OWNER"],
+            "${{ inputs.fork_owner || vars.WINGET_FORK_OWNER || github.repository_owner }}",
+        )
+        self.assertIn("IsNullOrWhiteSpace($env:GH_TOKEN)", submit["run"])
+        self.assertIn("IsNullOrWhiteSpace($env:WINGET_FORK_OWNER)", submit["run"])
 
     def test_winget_detection_enforces_opt_in_and_release_status(self):
         script = step("release-winget.yml", "detect-release", "detect")["run"]
@@ -1453,7 +1495,8 @@ class DeploymentWorkflowTests(unittest.TestCase):
             }
 
             prerelease, prerelease_outputs = run_bash(
-                script, directory, VERSION_INPUT="v2.4.0-alpha", **environment,
+                script, directory, VERSION_INPUT="v2.4.0-alpha", DRY_RUN="true",
+                ALLOW_PRERELEASE="false", **environment,
             )
             self.assertEqual(prerelease.returncode, 0, prerelease.stderr)
             self.assertEqual(prerelease_outputs["version"], "2.4.0-alpha")
@@ -1477,7 +1520,8 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 with self.subTest(version=version, allow=allow, pre=pre, draft=draft, missing=missing):
                     env = {**environment, "GH_PRE": pre, "GH_DRAFT": draft, "GH_MISSING": missing}
                     result, outputs = run_bash(script, directory, VERSION_INPUT=version,
-                                               ALLOW_PRERELEASE=allow, **env)
+                                               ALLOW_PRERELEASE=allow, DRY_RUN="true",
+                                               **env)
                     self.assertEqual(result.returncode == 0, success, result.stderr)
                     if success:
                         self.assertEqual(outputs["should-submit"], submit)
@@ -1490,7 +1534,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                         self.assertEqual(metadata["license"], "MIT License with Government Clause")
             for published in ("null", '""', '"today"'):
                 result, _ = run_bash(script, directory, VERSION_INPUT="2.4.0-alpha",
-                                     ALLOW_PRERELEASE="true",
+                                     ALLOW_PRERELEASE="true", DRY_RUN="true",
                                      **{**environment, "GH_PUBLISHED": published})
                 self.assertNotEqual(result.returncode, 0)
 
@@ -1504,18 +1548,15 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     ("v1.3.0", "2025-12-21T07:13:14Z", "themisdb-v1.3.0-windows-x64.zip"),
                 ]
             ]
-            result, outputs = run_bash(
-                script, directory, VERSION_INPUT="", ALLOW_PRERELEASE="false",
-                GH_RELEASES=json.dumps(releases), **environment,
+            run_without_version, _ = run_bash(
+                script, directory, VERSION_INPUT="", ALLOW_PRERELEASE="true",
+                DRY_RUN="true", GH_RELEASES=json.dumps(releases), **environment,
             )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(outputs["version"], "1.3.0")
-            self.assertEqual(outputs["tag"], "v1.3.0")
-            self.assertEqual(outputs["version-source"], "latest-published")
-            self.assertEqual(outputs["should-submit"], "true")
-            self.assertEqual(outputs["package-identifier"], "ThemisDB.ThemisDB")
-            metadata = json.loads((directory / "release-metadata/release-metadata.json").read_text())
-            self.assertEqual(metadata["matched_assets"]["windows-zip"], "themisdb-v1.3.0-windows-x64.zip")
+            self.assertNotEqual(run_without_version.returncode, 0)
+            self.assertIn(
+                "require an explicit version",
+                run_without_version.stdout + run_without_version.stderr,
+            )
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required")
     def test_winget_workflow_generates_isolated_preview_and_stable_manifests(self):
@@ -1537,6 +1578,10 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     "exit 0\n"
                 )
                 python.chmod(0o755)
+                (binaries / "python3.cmd").write_text(
+                    '@echo off\r\necho %*>>%PYTHON_ARGS_LOG%\r\nexit /b 0\r\n',
+                    encoding="utf-8",
+                )
                 artifacts = directory / "release-artifacts"
                 artifacts.mkdir()
                 archive = artifacts / "ThemisDB-Windows-x64.zip"
@@ -1559,6 +1604,16 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     "copyright": "Copyright (c) 2025 The ThemisDB Authors",
                     "release_url": f"https://github.com/example/ThemisDB/releases/tag/v{version}",
                     "release_notes": "Release notes from GitHub", "tags": ["database", "vector"],
+                    "winget": {
+                        "package_identifier": "ThemisDB.ThemisDB",
+                        "preview_package_identifier": "ThemisDB.ThemisDB.Preview",
+                        "package_name": "ThemisDB",
+                        "preview_package_name": "ThemisDB Preview",
+                        "moniker": "themisdb",
+                        "preview_moniker": "themisdb-preview",
+                        "short_description_de": "Zentrale Multi-Modell-Datenbank",
+                        "tags": ["database", "vector", "aql"],
+                    },
                     "assets": [{"name": archive.name, "url": asset_url, "size": 1, "sha256": digest}],
                 }))
                 output = directory / "output"
@@ -1573,10 +1628,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 payload_args = (directory / "python-args").read_text()
-                self.assertEqual(
-                    "--allow-missing-docs-db" in payload_args,
-                    identifier == "ThemisDB.ThemisDB.Preview",
-                )
+                self.assertIn("--allow-missing-docs-db", payload_args)
                 path = Path("packaging/winget/manifests/t") / Path(*identifier.split(".")) / version
                 self.assertIn(f"manifest-dir={path.as_posix()}", output.read_text())
                 manifests = directory / path
@@ -1591,6 +1643,8 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 self.assertEqual(locale["ShortDescription"], "Hybrid database from GitHub metadata")
                 self.assertEqual(locale["ReleaseNotes"], "Release notes from GitHub")
                 self.assertEqual(locale["Tags"], ["database", "vector"])
+                self.assertIn("Zentrale Multi-Modell-Datenbank",
+                              (manifests / f"{identifier}.locale.de-DE.yaml").read_text())
                 metadata_file = directory / "release-metadata/release-metadata.json"
                 metadata = json.loads(metadata_file.read_text())
                 metadata["assets"][0]["sha256"] = "b" * 64
@@ -1636,6 +1690,150 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertIn("--repository-only", oci["run"])
         build = next(s for s in docker if s.get("id") == "build-candidate")
         self.assertEqual(build["with"]["labels"], "${{ steps.oci-metadata.outputs.labels }}")
+        self.assertIn("com.themisdb.release-notes=", oci["run"])
+        self.assertIn("org.opencontainers.image.url=", oci["run"])
+        release_workflow = workflow("release-docker-image.yml")["jobs"]
+        prepare = next(
+            item["run"] for item in release_workflow["prepare-release-context"]["steps"]
+            if item.get("name") == "Validate Docker Hub release documentation template"
+        )
+        publish = next(
+            item["run"] for item in release_workflow["merge-image-manifest"]["steps"]
+            if item.get("name") == "Publish Docker Hub metadata and release README"
+        )
+        self.assertIn("--dry-run", prepare)
+        self.assertIn("publish_dockerhub_description.py", publish)
+        self.assertIn("--metadata packaging/PUBLISHING_METADATA.json", publish)
+        self.assertIn("--report", publish)
+        self.assertNotIn("--token", publish)
+        upload = next(
+            item for item in release_workflow["merge-image-manifest"]["steps"]
+            if item.get("name") == "Upload Docker Hub metadata evidence"
+        )
+        self.assertIn("docker-hub-metadata-report.json", upload["with"]["path"])
+        self.assertEqual(upload["with"]["retention-days"], 90)
+
+    def test_release_consumers_share_one_final_publication_gate(self):
+        cases = {
+            "release-docker-image.yml": (
+                "publication-gate", "merge-image-manifest", "docker-production"
+            ),
+            "release-winget.yml": (
+                "publication-gate", "create-fork-pr", "winget-production"
+            ),
+            "release-linux-distribution.yml": (
+                "publication-gate", "publish-linux-distro-bundle",
+                "${{ needs.detect-release.outputs.publish_environment }}",
+            ),
+            "release-windows-distribution.yml": (
+                "publication-gate", "publish-windows-distro-bundle",
+                "${{ needs.detect-release.outputs.publish_environment }}",
+            ),
+        }
+        for name, (gate_name, publish_name, environment) in cases.items():
+            with self.subTest(workflow=name):
+                jobs = workflow(name)["jobs"]
+                gate = jobs[gate_name]
+                publish = jobs[publish_name]
+                self.assertEqual(
+                    gate["uses"],
+                    "./.github/workflows/reusable-release-publication-gate.yml",
+                )
+                self.assertEqual(gate["with"]["environment_name"], environment)
+                self.assertIn(gate_name, publish["needs"])
+                self.assertIn(
+                    f"needs.{gate_name}.outputs.approved == 'true'",
+                    publish["if"],
+                )
+                self.assertNotIn("environment", publish)
+
+        docker = workflow("release-docker-image.yml")["jobs"]
+        self.assertTrue(docker["publication-gate"]["with"]["overwrite_allowed"])
+        self.assertEqual(
+            docker["publication-gate"]["with"]["overwrite_requested"],
+            "${{ inputs.overwrite_dockerhub_image }}",
+        )
+        self.assertEqual(
+            docker["publication-gate"]["with"]["overwrite_reason"],
+            "${{ inputs.overwrite_dockerhub_reason }}",
+        )
+        platform = workflow("reusable-docker-image-platform.yml")["jobs"]["build"]
+        self.assertNotIn("environment", platform)
+
+    def test_release_docker_cache_has_one_writer_and_legacy_read_fallback(self):
+        steps = workflow("reusable-docker-image-platform.yml")["jobs"]["build"]["steps"]
+        build = next(step for step in steps if step.get("id") == "build-candidate")
+        cache_from = build["with"]["cache-from"]
+        cache_to = build["with"]["cache-to"]
+        self.assertIn("steps.cache-scope.outputs.shared", cache_from)
+        self.assertIn("steps.cache-scope.outputs.lane", cache_from)
+        self.assertIn("steps.cache-scope.outputs.shared", cache_to)
+        self.assertNotIn("steps.cache-scope.outputs.lane", cache_to)
+        self.assertEqual(cache_to.count("type=gha"), 1)
+
+    @unittest.skipIf(os.name == "nt", "requires a native POSIX bash environment")
+    def test_publication_gate_requires_reason_for_allowed_overwrite(self):
+        gate = workflow("reusable-release-publication-gate.yml")["jobs"]["approve"]
+        script = next(
+            step["run"] for step in gate["steps"]
+            if step.get("id") == "decision"
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for allowed, reason, succeeds in (
+                ("false", "repair", False),
+                ("true", "", False),
+                ("true", "replace defective image tag", True),
+            ):
+                with self.subTest(allowed=allowed, reason=reason):
+                    output = directory / f"output-{allowed}-{len(reason)}"
+                    summary = directory / f"summary-{allowed}-{len(reason)}"
+                    output.write_text("")
+                    output_arg = output.as_posix()
+                    summary_arg = summary.as_posix()
+                    if os.name == "nt":
+                        output_arg = f"/mnt/{output_arg[0].lower()}{output_arg[2:]}"
+                        summary_arg = f"/mnt/{summary_arg[0].lower()}{summary_arg[2:]}"
+                    result = subprocess.run(
+                        ["bash", "-euo", "pipefail", "-c", script],
+                        env={
+                            **os.environ,
+                            "SUBJECT": "Docker Registry Publication",
+                            "VERSION": "v2.4.5",
+                            "ENVIRONMENT_NAME": "docker-production",
+                            "EVIDENCE": "validated image",
+                            "OVERWRITE_REQUESTED": "true",
+                            "OVERWRITE_ALLOWED": allowed,
+                            "OVERWRITE_REASON": reason,
+                            "GITHUB_OUTPUT": output_arg,
+                            "GITHUB_STEP_SUMMARY": summary_arg,
+                        },
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode == 0, succeeds, result.stderr)
+                    if succeeds:
+                        self.assertIn("approved=true", output.read_text())
+                        self.assertIn("Overwrite reason", summary.read_text())
+
+    def test_docker_runtime_packages_release_documentation(self):
+        ignore = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        dockerfile = (ROOT / "docker/Dockerfile.unified").read_text(encoding="utf-8")
+        smoke = (ROOT / "scripts/release/runtime_smoke_gate.py").read_text(encoding="utf-8")
+        for name in ("README.md", "CHANGELOG.md", "QUICKSTART.md", "SETUP.md",
+                     "RELEASE_STRATEGY.md", "VERSIONING.md", "LICENSE"):
+            self.assertIn(f"!{name}", ignore)
+            self.assertIn(name, dockerfile)
+        self.assertIn("/opt/themis/share/doc/", dockerfile)
+        self.assertIn("/opt/themis/share/doc/DOCKER.md", dockerfile)
+        self.assertIn("/opt/themis/share/doc/$file", smoke)
+        zip_packaging = (ROOT / "cmake/packaging/CreateZipPackage.cmake").read_text(encoding="utf-8")
+        self.assertIn("LICENSE", zip_packaging)
+        self.assertIn("FATAL_ERROR", zip_packaging)
+        self.assertNotIn(
+            'if(EXISTS "${THEMIS_SOURCE_DIR}/${_doc}")',
+            zip_packaging,
+        )
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required")
     def test_winget_checksums_and_generator_handle_actual_zip_layout(self):

@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""Drive one Copilot roadmap issue at a time without merging pull requests."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+from pathlib import Path
+from typing import Any
+
+
+REPO_DEFAULT = "makr-code/ThemisDB"
+QUEUE_LABEL = "queue/roadmap-copilot"
+DELEGATED_LABEL = "copilot/delegated"
+WORKING_LABEL = "copilot/status-working"
+NEEDS_REVIEW_LABEL = "status:needs-review"
+NEEDS_HUMAN_LABEL = "status:needs-info"
+COPILOT_ASSIGNEE = "Copilot"
+MAX_QUEUE_ISSUES = 100
+ROADMAP_SOURCE_MARKER = "Developer diary source key:"
+PRIORITY_ORDER = {
+    "priority:critical": 0,
+    "priority:high": 1,
+    "priority:medium": 2,
+    "priority:low": 3,
+}
+
+
+def _run(repo_root: Path, args: list[str], *, stdin: str | None = None) -> str:
+    result = subprocess.run(
+        ["gh", *args],
+        cwd=repo_root,
+        input=stdin,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    if result.returncode:
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise RuntimeError(f"gh {' '.join(args[:2])} failed: {detail}")
+    return result.stdout
+
+
+def _json(repo_root: Path, args: list[str]) -> Any:
+    raw = _run(repo_root, [*args])
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"gh returned invalid JSON for {' '.join(args[:2])}") from exc
+
+
+def _api(repo_root: Path, path: str, *, method: str = "GET", fields: dict[str, Any] | None = None) -> Any:
+    args = ["api", f"repos/{path}"]
+    if method != "GET":
+        args.extend(["--method", method, "--input", "-"])
+        raw = _run(repo_root, args, stdin=json.dumps(fields or {}))
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"GitHub API returned invalid JSON for {method} {path}") from exc
+    return _json(repo_root, args)
+
+
+def _label_names(issue: dict[str, Any]) -> set[str]:
+    return {
+        label["name"]
+        for label in issue.get("labels", [])
+        if isinstance(label, dict) and label.get("name")
+    }
+
+
+def _is_delegated(issue: dict[str, Any]) -> bool:
+    labels = _label_names(issue)
+    assignees = {
+        assignee["login"]
+        for assignee in issue.get("assignees", [])
+        if isinstance(assignee, dict) and assignee.get("login")
+    }
+    return bool(
+        labels
+        & {DELEGATED_LABEL, WORKING_LABEL, "in-progress/copilot"}
+    ) or COPILOT_ASSIGNEE in assignees
+
+
+def _priority_rank(issue: dict[str, Any]) -> int:
+    ranks = [
+        PRIORITY_ORDER[label]
+        for label in _label_names(issue)
+        if label in PRIORITY_ORDER
+    ]
+    return min(ranks, default=4)
+
+
+def _list_queue(repo_root: Path, repo: str) -> list[dict[str, Any]]:
+    issues = _json(
+        repo_root,
+        [
+            "issue",
+            "list",
+            "--repo",
+            repo,
+            "--state",
+            "open",
+            "--label",
+            QUEUE_LABEL,
+            "--limit",
+            str(MAX_QUEUE_ISSUES + 1),
+            "--json",
+            "number,title,body,labels,assignees,createdAt,url",
+        ],
+    )
+    if not isinstance(issues, list):
+        raise RuntimeError("GitHub returned an invalid queue issue inventory")
+    if len(issues) > MAX_QUEUE_ISSUES:
+        raise RuntimeError(
+            f"Copilot queue inventory exceeds the bounded {MAX_QUEUE_ISSUES} issue limit"
+        )
+    return [
+        issue
+        for issue in issues
+        if ROADMAP_SOURCE_MARKER in str(issue.get("body") or "")
+    ]
+
+
+def _linked_pull_requests(repo_root: Path, repo: str, issue_number: int) -> list[int]:
+    pages = _json(
+        repo_root,
+        [
+            "api",
+            "--paginate",
+            "--slurp",
+            f"repos/{repo}/issues/{issue_number}/timeline?per_page=100",
+        ],
+    )
+    events = [
+        event
+        for page in (pages if isinstance(pages, list) else [pages])
+        for event in (page if isinstance(page, list) else [page])
+    ]
+    numbers: set[int] = set()
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        source = event.get("source") or {}
+        issue = source.get("issue") or {}
+        pull = issue.get("pull_request") or {}
+        url = str(pull.get("url") or "")
+        match = re.search(r"/pulls/([0-9]+)$", url)
+        if match:
+            numbers.add(int(match.group(1)))
+    return sorted(numbers)
+
+
+def _pull_request(repo_root: Path, repo: str, number: int) -> dict[str, Any]:
+    result = _api(repo_root, f"{repo}/pulls/{number}")
+    if not isinstance(result, dict):
+        raise RuntimeError(f"GitHub returned invalid data for pull request #{number}")
+    return result
+
+
+def _checks(repo_root: Path, repo: str, number: int) -> list[dict[str, Any]]:
+    checks = _json(
+        repo_root,
+        [
+            "pr",
+            "checks",
+            str(number),
+            "--repo",
+            repo,
+            "--required",
+            "--json",
+            "bucket,name,state,workflow",
+        ],
+    )
+    if not isinstance(checks, list) or not checks:
+        raise RuntimeError(f"pull request #{number} has no required checks; refusing to mark it ready")
+    return checks
+
+
+def _replace_labels(repo_root: Path, repo: str, issue: dict[str, Any], add: set[str], remove: set[str]) -> None:
+    labels = sorted((_label_names(issue) - remove) | add)
+    _api(
+        repo_root,
+        f"{repo}/issues/{issue['number']}",
+        method="PATCH",
+        fields={"labels": labels},
+    )
+
+
+def _dispatch(repo_root: Path, repo: str, issue: dict[str, Any], *, apply: bool) -> dict[str, Any]:
+    result = {
+        "action": "assign" if apply else "would_assign",
+        "issue": issue["number"],
+        "url": issue.get("url"),
+    }
+    if apply:
+        _api(
+            repo_root,
+            f"{repo}/issues/{issue['number']}/assignees",
+            method="POST",
+            fields={"assignees": [COPILOT_ASSIGNEE]},
+        )
+        _replace_labels(
+            repo_root,
+            repo,
+            issue,
+            {DELEGATED_LABEL, WORKING_LABEL},
+            {NEEDS_REVIEW_LABEL, NEEDS_HUMAN_LABEL},
+        )
+    return result
+
+
+def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[str, Any]:
+    queue = _list_queue(repo_root, repo)
+    active = [issue for issue in queue if _is_delegated(issue)]
+    if len(active) > 1:
+        raise RuntimeError(
+            "Copilot roadmap queue is ambiguous: multiple delegated issues: "
+            + ", ".join(f"#{issue['number']}" for issue in active)
+        )
+    if not active:
+        candidates = sorted(
+            queue,
+            key=lambda issue: (
+                _priority_rank(issue),
+                issue.get("createdAt") or "",
+                issue["number"],
+            ),
+        )
+        if not candidates:
+            return {"action": "idle", "queue_count": 0}
+        result = _dispatch(repo_root, repo, candidates[0], apply=apply)
+        result["queue_count"] = len(queue)
+        return result
+
+    issue = active[0]
+    linked = [
+        (number, _pull_request(repo_root, repo, number))
+        for number in _linked_pull_requests(repo_root, repo, issue["number"])
+    ]
+    linked_open = [(number, pull) for number, pull in linked if pull.get("state") == "open"]
+    if len(linked_open) > 1:
+        raise RuntimeError(
+            f"issue #{issue['number']} has multiple open linked pull requests: "
+            + ", ".join(str(number) for number, _ in linked_open)
+        )
+    if not linked_open:
+        if linked:
+            merged = any(pull.get("merged") for _, pull in linked)
+            if merged:
+                result = {
+                    "action": "released_slot" if apply else "would_release_slot",
+                    "issue": issue["number"],
+                }
+                if apply:
+                    _replace_labels(
+                        repo_root,
+                        repo,
+                        issue,
+                        {"status:ready"},
+                        {QUEUE_LABEL, DELEGATED_LABEL, WORKING_LABEL},
+                    )
+                return result
+            else:
+                result = {"action": "needs_human" if apply else "would_mark_needs_human", "issue": issue["number"]}
+                if apply:
+                    _replace_labels(
+                        repo_root,
+                        repo,
+                        issue,
+                        {NEEDS_HUMAN_LABEL},
+                        {QUEUE_LABEL, DELEGATED_LABEL, WORKING_LABEL},
+                    )
+                return result
+        return {"action": "waiting_for_copilot_pr", "issue": issue["number"]}
+
+    number, pull = linked_open[0]
+    if not pull.get("draft"):
+        if NEEDS_REVIEW_LABEL not in _label_names(issue) and apply:
+            _replace_labels(repo_root, repo, issue, {NEEDS_REVIEW_LABEL}, {WORKING_LABEL})
+        return {
+            "action": "ready_for_human_review",
+            "issue": issue["number"],
+            "pull_request": number,
+        }
+
+    checks = _checks(repo_root, repo, number)
+    blocking = [
+        check.get("name")
+        for check in checks
+        if str(check.get("bucket") or "").casefold() not in {"pass", "skipping"}
+    ]
+    if blocking:
+        return {
+            "action": "waiting_for_checks",
+            "issue": issue["number"],
+            "pull_request": number,
+            "blocking": blocking,
+        }
+    if str(pull.get("mergeable_state") or "").casefold() == "dirty":
+        return {
+            "action": "needs_human",
+            "issue": issue["number"],
+            "pull_request": number,
+            "reason": "merge_conflict",
+        }
+    if apply:
+        _run(repo_root, ["pr", "ready", str(number), "--repo", repo])
+        _replace_labels(repo_root, repo, issue, {NEEDS_REVIEW_LABEL}, {WORKING_LABEL})
+    return {
+        "action": "marked_ready" if apply else "would_mark_ready",
+        "issue": issue["number"],
+        "pull_request": number,
+    }
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo-root", type=Path, default=Path("."))
+    parser.add_argument("--repo", default=REPO_DEFAULT)
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--result", type=Path)
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    result = process_queue(args.repo_root.resolve(), args.repo, apply=args.apply)
+    text = json.dumps(result, indent=2, sort_keys=True)
+    print(text)
+    if args.result:
+        args.result.parent.mkdir(parents=True, exist_ok=True)
+        args.result.write_text(text + "\n", encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

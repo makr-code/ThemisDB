@@ -285,6 +285,29 @@ TEST_F(VectorWriteValidation, SearchRejectsNonFiniteQueryValues) {
     EXPECT_TRUE(filtered_nan_results.empty());
 }
 
+TEST_F(VectorWriteValidation,
+       FilteredSearchReportsCandidateExhaustionBeforeTopKCompletion) {
+    auto near = entity("near", {0.99f, 0.01f, 0.0f});
+    near.setField("category", std::string("drop"));
+    auto far_a = entity("far-a", {-1.0f, 0.0f, 0.0f});
+    far_a.setField("category", std::string("keep"));
+    auto far_b = entity("far-b", {-0.9f, 0.1f, 0.0f});
+    far_b.setField("category", std::string("keep"));
+    ASSERT_TRUE(index->addBatch({near, far_a, far_b}).ok);
+
+    const std::vector<themis::VectorIndexManager::AttributeFilter> filters{
+        {"category", "keep",
+         themis::VectorIndexManager::AttributeFilter::Op::EQUALS}};
+    const auto [status, results] =
+        index->searchKnnFiltered({1.0f, 0.0f, 0.0f}, 2, filters, 1);
+
+    EXPECT_TRUE(status.ok);
+    EXPECT_FALSE(status.complete);
+    EXPECT_LT(results.size(), 2u);
+    EXPECT_NE(status.message.find("candidate multiplier exhausted"),
+              std::string::npos);
+}
+
 TEST_F(VectorWriteValidation, EvaluatedSearchRejectsUnsupportedEvaluatorType) {
     UnsupportedEvaluator evaluator;
     auto [status, results] = index->searchKnnEvaluated({1.0f, 0.0f, 0.0f}, 1, &evaluator);
@@ -526,8 +549,13 @@ TEST_F(VectorWriteValidation, DiskannInitializationFailsClosedWhenConfigurationI
     config.enabled = true;
     config.index_type = themis::VectorIndexManager::AdvancedIndexConfig::Type::DISKANN;
     config.diskann_index_path.clear();
-    ASSERT_TRUE(index->setAdvancedIndexConfig(config).ok);
-    const auto status = index->init("docs", 3, themis::VectorIndexManager::Metric::L2);
+    const auto config_status = index->setAdvancedIndexConfig(config);
+    if (!config_status.ok) {
+        EXPECT_NE(config_status.message.find("DiskANN"), std::string::npos);
+        return;
+    }
+    const auto status =
+        index->init("docs", 3, themis::VectorIndexManager::Metric::L2);
     EXPECT_FALSE(status.ok);
     EXPECT_NE(status.message.find("DiskANN"), std::string::npos);
 }

@@ -91,6 +91,46 @@ if(Python3_Interpreter_FOUND)
         TIMEOUT 120
         ENVIRONMENT_MODIFICATION "${_wal_crash_environment}"
     )
+    if(_sto07_rocksdb_target)
+        add_executable(test_rocksdb_wrapper_process_crash_worker
+            "${CMAKE_CURRENT_LIST_DIR}/rocksdb_wrapper_process_crash_worker.cpp"
+        )
+        target_include_directories(test_rocksdb_wrapper_process_crash_worker PRIVATE
+            ${THEMIS_ROOT_DIR}/include
+        )
+        if(TARGET themis_storage)
+            target_link_libraries(test_rocksdb_wrapper_process_crash_worker
+                PRIVATE themis_storage
+            )
+        else()
+            target_link_libraries(test_rocksdb_wrapper_process_crash_worker
+                PRIVATE themis_core
+            )
+        endif()
+        target_link_libraries(test_rocksdb_wrapper_process_crash_worker PRIVATE
+            ${_sto07_rocksdb_target}
+            spdlog::spdlog
+            Threads::Threads
+        )
+        target_compile_definitions(test_rocksdb_wrapper_process_crash_worker
+            PRIVATE THEMIS_TEST_BUILD=1
+        )
+        add_test(
+            NAME RocksDBWrapperProcessCrashTests
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_LIST_DIR}/test_rocksdb_wrapper_process_crash.py"
+                --worker
+                    "$<TARGET_FILE:test_rocksdb_wrapper_process_crash_worker>"
+                --iterations 4
+                --report
+                    "${CMAKE_BINARY_DIR}/test-results/rocksdb-wrapper-process-crash.json"
+        )
+        set_tests_properties(RocksDBWrapperProcessCrashTests PROPERTIES
+            LABELS "storage;rocksdb;wrapper;process;crash;durability;focused"
+            TIMEOUT 300
+            ENVIRONMENT_MODIFICATION "${_wal_crash_environment}"
+        )
+    endif()
 else()
     message(WARNING "Python 3.10+ interpreter not found; WAL process-crash tests are not registered")
 endif()

@@ -1378,7 +1378,8 @@ AdapterManifestStateMachine::applyCommittedEntry(
         transaction->rollback();
         return result(Status::STORAGE_ERROR, cursor, {}, exception.what());
     }
-    if (!transaction->commit()) {
+    if (transaction->commitWithOutcome() !=
+        RocksDBWrapper::CommitOutcome::Committed) {
         return result(Status::STORAGE_ERROR, cursor, {},
                       "durable manifest apply transaction commit failed");
     }
@@ -1616,7 +1617,8 @@ void AdapterManifestStateMachine::restoreSnapshot(
         throw std::runtime_error(
             "unable to stage manifest projection snapshot");
     }
-    if (!transaction->commit()) {
+    if (transaction->commitWithOutcome() !=
+        RocksDBWrapper::CommitOutcome::Committed) {
         throw std::runtime_error(
             "durable manifest snapshot restore commit failed");
     }

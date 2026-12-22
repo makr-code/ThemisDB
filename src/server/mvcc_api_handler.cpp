@@ -28,6 +28,27 @@ namespace {
 
 constexpr size_t kMaxMvccKeyLength = 256;
 
+struct MvccHttpReadError {
+    int status;
+    const char* message;
+};
+
+MvccHttpReadError mvccHttpReadError(errors::ErrorCode code) noexcept {
+    switch (code) {
+        case errors::ErrorCode::ERR_STORAGE_TIMEOUT:
+            return {504, "MVCC read timed out"};
+        case errors::ErrorCode::ERR_STORAGE_NOT_OPEN:
+        case errors::ErrorCode::ERR_STORAGE_CLOSING:
+        case errors::ErrorCode::ERR_STORAGE_CANCELLED:
+        case errors::ErrorCode::ERR_STORAGE_IO_ERROR:
+        case errors::ErrorCode::ERR_STORAGE_BACKEND_ERROR:
+        case errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED:
+            return {503, "MVCC storage unavailable"};
+        default:
+            return {500, "MVCC read failed"};
+    }
+}
+
 /**
  * @brief Is Valid Mvcc Key.
  * @param[in] value Input parameter.
@@ -165,7 +186,12 @@ void MvccApiHandler::handleGetKey(const httplib::Request& req,
         }
 
         if (!read_result) {
-            sendError(res, 503, read_result.error().message());
+            const auto& error = read_result.error();
+            const auto http_error = mvccHttpReadError(error.code());
+            spdlog::error("MVCC {} read failed with storage error {}: {}",
+                          read_type, static_cast<int>(error.code()),
+                          error.message());
+            sendError(res, http_error.status, http_error.message);
             return;
         }
         const auto& result = read_result.value();
@@ -272,8 +298,15 @@ void MvccApiHandler::handleListVersions(const httplib::Request& req,
         response["versions"] = std::move(versions_array);
         sendJson(res, response);
 
+    } catch (const StorageReadException& e) {
+        const auto http_error = mvccHttpReadError(e.error().code());
+        spdlog::error("MVCC version scan failed with storage error {}: {}",
+                      static_cast<int>(e.error().code()),
+                      e.error().message());
+        sendError(res, http_error.status, http_error.message);
     } catch (const std::exception& e) {
-        sendError(res, 500, fmt::format("Internal error: {}", e.what()));
+        spdlog::error("MVCC version scan failed: {}", e.what());
+        sendError(res, 500, "MVCC version scan failed");
     }
 }
 

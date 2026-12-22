@@ -203,6 +203,9 @@ http::status entityStorageReadStatus(errors::ErrorCode code) noexcept {
         case errors::ErrorCode::ERR_STORAGE_BACKEND_ERROR:
         case errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED:
             return http::status::service_unavailable;
+        case errors::ErrorCode::ERR_STORAGE_CORRUPTION:
+        case errors::ErrorCode::ERR_STORAGE_INVALID_STATE:
+            return http::status::internal_server_error;
         default:
             return http::status::internal_server_error;
     }
@@ -892,6 +895,7 @@ http::response<http::string_body> EntityApiHandler::handlePut(
     }
     auto span = Tracer::startSpan("PUT /entities/:key");
     bool primary_committed = false;
+    std::string concern_str = "ONE";
     const auto makeIndeterminateResponse = [&, this](
         http::status status,
         const std::string& concern,
@@ -917,6 +921,7 @@ http::response<http::string_body> EntityApiHandler::handlePut(
                 http::status::bad_request,
                 "Invalid write_concern: " + concern.token, req);
         }
+        concern_str = concern.token;
         // Parse request body
         auto body_json = json::parse(req.body());
         
@@ -1390,21 +1395,6 @@ http::response<http::string_body> EntityApiHandler::handlePut(
         span.setAttribute("entity.raid_applied", raid_applied);
 
         // Write concern enforcement (RAID replication)
-        // Parse write concern from query params (default: ONE)
-        std::string concern_str = "ONE";
-        auto target_str = std::string(req.target());
-        auto qpos = target_str.find('?');
-        if (qpos != std::string::npos) {
-            auto query = target_str.substr(qpos + 1);
-            auto params = query; // simple parse: write_concern=MAJORITY
-            auto wc_pos = params.find("write_concern=");
-            if (wc_pos != std::string::npos) {
-                auto wc_start = wc_pos + 14; // len("write_concern=")
-                auto wc_end = params.find('&', wc_start);
-                concern_str = params.substr(wc_start, wc_end == std::string::npos ? std::string::npos : wc_end - wc_start);
-            }
-        }
-
         sharding::WriteConcernConfig wc_config;
         wc_config.level = *concern.level;
         wc_config.timeout = std::chrono::milliseconds(5000); // 5s default
@@ -1471,7 +1461,7 @@ http::response<http::string_body> EntityApiHandler::handlePut(
         if (primary_committed) {
             return makeIndeterminateResponse(
                 http::status::internal_server_error,
-                "unknown",
+                concern_str,
                 "Post-commit durability processing failed");
         }
         return makeErrorResponse(http::status::bad_request, 
@@ -1482,7 +1472,7 @@ http::response<http::string_body> EntityApiHandler::handlePut(
         if (primary_committed) {
             return makeIndeterminateResponse(
                 http::status::internal_server_error,
-                "unknown",
+                concern_str,
                 "Post-commit durability processing failed");
         }
         return makeErrorResponse(http::status::internal_server_error, e.what(), req);

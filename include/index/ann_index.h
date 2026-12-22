@@ -297,6 +297,18 @@ public:
     explicit DiskAnnAdapter(const std::string& index_path, size_t cache_mb = 1024)
         : index_path_(index_path), cache_mb_(cache_mb) {}
 
+    bool initialize(size_t dim) {
+        if (dim == 0) return false;
+        dim_ = dim;
+        impl_ = std::make_unique<performance::phase3::DiskANNIndex>(
+            dim_, index_path_, cache_mb_);
+        if (!impl_->isReady()) {
+            impl_.reset();
+            return false;
+        }
+        return true;
+    }
+
     bool build(const float* vectors, const int64_t* ids,
                size_t count, size_t dim) override {
         dim_ = dim;
@@ -315,9 +327,9 @@ public:
 
     bool add(int64_t id, const float* vector, size_t dim) override {
         if (!impl_) {
-            dim_ = dim;
-            impl_ = std::make_unique<performance::phase3::DiskANNIndex>(dim, index_path_, cache_mb_);
+            if (!initialize(dim)) return false;
         }
+        if (dim != dim_) return false;
         std::vector<float> v(vector, vector + dim);
         impl_->add(static_cast<performance::phase3::VectorID>(id), v);
         ++count_;

@@ -113,7 +113,46 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Classify changed files for focused PR checks
+        id: scope
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" != "pull_request" ]]; then
+            {
+              echo "workflow=true"
+              echo "automation=true"
+              echo "cmake=true"
+              echo "publishing=true"
+              echo "runtime=true"
+              echo "transaction=true"
+              echo "deployment=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          git fetch origin "$BASE_SHA" --depth=1
+          git diff --name-only "$BASE_SHA" HEAD > /tmp/pr-core-changed-files.txt
+          classify() {
+            local name="$1"
+            local pattern="$2"
+            if grep -Eq "$pattern" /tmp/pr-core-changed-files.txt; then
+              echo "${name}=true"
+            else
+              echo "${name}=false"
+            fi
+          }
+          {
+            classify workflow '^(\\.github/workflows/|\\.github/actions/|\\.github/scripts/|tools/ci/|tools/tests/)'
+            classify automation '^(scripts/developer_diary_sync\\.py|scripts/copilot_roadmap_queue\\.py|tests/test_developer_diary_sync\\.py|tests/test_copilot_roadmap_queue\\.py|\\.github/workflows/maintenance-(developer-diaries|copilot-roadmap-queue)\\.yml)$'
+            classify cmake '^(CMakeLists\\.txt|CMakePresets\\.json|cmake/|tests/CMakeLists\\.txt|tests/.*/CMakeLists\\.txt|tests/test_(test_registration|cmake_registration_contracts)\\.py)'
+            classify publishing '^(packaging/PUBLISHING_METADATA\\.json|scripts/release/validate_publishing_metadata\\.py|VERSION)$'
+            classify runtime '^(scripts/release/runtime_|scripts/release/validate_runtime_payload\\.py|tests/test_(final_runtime_inference_gate|runtime_smoke_gate|release_runtime_payload)\\.py)'
+            classify transaction '^(tools/ci/transaction_|tools/tests/test_transaction_evidence\\.py|tests/test_wal_process_|src/transaction/|include/transaction/)'
+            classify deployment '^(docker/|Dockerfile|scripts/release/runtime-dependencies|tests/test_(docker_|release_runtime_payload))'
+          } >> "$GITHUB_OUTPUT"
+
       - name: Run workflow preflight checks
+        if: github.event_name != 'pull_request' || steps.scope.outputs.workflow == 'true'
         run: |
           set -euo pipefail
           sudo apt-get update -qq
@@ -214,23 +253,43 @@ jobs:
           PY
 
       - name: Test test-registration guard
+        if: github.event_name != 'pull_request' || steps.scope.outputs.cmake == 'true'
         run: python3 tests/test_test_registration.py
 
+      - name: Test workflow automation contracts
+        if: github.event_name != 'pull_request' || steps.scope.outputs.workflow == 'true'
+        run: python3 -m unittest tests.test_workflow_dry_run_contract -q
+
+      - name: Test roadmap issue automation
+        if: github.event_name != 'pull_request' || steps.scope.outputs.automation == 'true'
+        run: python3 -m unittest tests.test_developer_diary_sync tests.test_copilot_roadmap_queue -q
+
+      - name: Validate centralized publishing metadata
+        if: github.event_name != 'pull_request' || steps.scope.outputs.publishing == 'true'
+        run: |
+          python3 scripts/release/validate_publishing_metadata.py \
+            --root . \
+            --version "$(cat VERSION)"
+
       - name: Test CMake registration contracts
+        if: github.event_name != 'pull_request' || steps.scope.outputs.cmake == 'true'
         run: |
           python3 -m unittest discover -s tests -p test_cmake_registration_contracts.py
           python3 -m unittest discover -s tests -p test_wal_process_crash_report.py
           python3 -m unittest discover -s tests -p test_wal_process_crash_workflows.py
 
       - name: Test final runtime inference gate configuration
+        if: github.event_name != 'pull_request' || steps.scope.outputs.runtime == 'true'
         run: |
           python3 tests/test_final_runtime_inference_gate.py
           python3 tests/test_ci_build_doku_db.py
 
       - name: Test transaction evidence gate
+        if: github.event_name != 'pull_request' || steps.scope.outputs.transaction == 'true'
         run: python3 -m unittest discover -s tools/tests -p test_transaction_evidence.py -v
 
       - name: Test deployment runtime and package guards
+        if: github.event_name != 'pull_request' || steps.scope.outputs.deployment == 'true'
         working-directory: tests
         run: |
           python3 -m unittest test_runtime_smoke_gate test_docker_base_image_security \
@@ -423,6 +482,9 @@ jobs:
     if: github.event_name == 'pull_request' && github.base_ref == 'develop'
     steps:
       - uses: actions/checkout@v5
+
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
 
       - name: Derive SOURCE_DATE_EPOCH from HEAD commit
         id: source_date_epoch
@@ -627,11 +689,17 @@ jobs:
             tools.tests.test_workflow_fail_open \
             tools.tests.test_check_workflow_timeouts \
             tools.tests.test_check_workflow_security_policy \
+            tools.tests.test_workflow_job_outcomes \
+            tools.tests.test_ci_feedback_policy \
+            tools.tests.test_build_telemetry_policy \
             tests.test_workflow_schedule_contract \
             -v
           python3 tools/ci/check_workflow_fail_open.py
           python3 tools/ci/check_workflow_timeouts.py
           python3 tools/ci/check_workflow_security_policy.py
+          python3 tools/ci/workflow_job_outcomes.py
+          python3 tools/ci/check_ci_feedback_policy.py
+          python3 tools/ci/check_build_telemetry_policy.py
 
       - name: Enforce workflow boundaries on changed files
         run: |
@@ -645,7 +713,7 @@ jobs:
   # Applies to: PRs targeting community/minimal branches
   # ────────────────────────────────────────────────────────────────────────────
   scoped-checkout-validation:
-    name: "Validate: Scoped Checkout Validation (Wave C Batch 3)"
+    name: "Validate: Private Plugin Checkout Boundary"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: >
@@ -702,7 +770,7 @@ jobs:
   # Applies to: PRs targeting all protected branches
   # ────────────────────────────────────────────────────────────────────────────
   manifest-edition-gates:
-    name: "Validate: Plugin Manifest Edition Gates (Wave C Batch 2)"
+    name: "Validate: Plugin Manifest Edition & License Policy"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: >
@@ -803,7 +871,7 @@ jobs:
   # Applies to: PRs targeting all protected branches
   # ────────────────────────────────────────────────────────────────────────────
   private-credential-scan:
-    name: "Validate: Private-Credential Scanning (Wave C Batch 3)"
+    name: "Validate: Private Credential Exposure"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: >
@@ -1058,8 +1126,8 @@ jobs:
             echo "| Scanner Delta Report | ${{ needs.scanner-delta-report.result }} |"
             echo "| Submodule Commit Pins | ${{ needs.submodule-commit-pins.result }} |"
             echo "| Workflow Boundary Guard | ${{ needs.workflow-boundary-guard.result }} |"
-            echo "| Scoped Checkout Validation (Wave C B3) | ${{ needs.scoped-checkout-validation.result }} |"
-            echo "| Private-Credential Scanning (Wave C B3) | ${{ needs.private-credential-scan.result }} |"
+            echo "| Private Plugin Checkout Boundary | ${{ needs.scoped-checkout-validation.result }} |"
+            echo "| Private Credential Exposure | ${{ needs.private-credential-scan.result }} |"
             echo "| Secret Scanning (non-blocking) | ${{ needs.secret-scan.result }} |"
           } >> "$GITHUB_STEP_SUMMARY"
 

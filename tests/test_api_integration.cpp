@@ -436,7 +436,6 @@ TEST_F(ApiIntegrationTest, QueryEndpoint_TimeoutTooLarge_Returns400) {
 TEST_F(ApiIntegrationTest, IndexCreate_ValidRequest_Returns200) {
     json req = {
         {"table",      "idx_test_col"},
-        {"field",      "country"},
         {"column",     "country"},
         {"type",       "hash"}
     };

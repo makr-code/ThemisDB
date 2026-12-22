@@ -20,6 +20,11 @@ on:
     - cron: '5 1 * * 6'
   workflow_dispatch:
     inputs:
+      dry_run:
+        description: 'Run scans and evidence collection without SARIF or issue mutations'
+        required: false
+        default: true
+        type: boolean
       evidence_window_days:
         description: 'SOC 2 evidence window in days (default: 7)'
         type: number
@@ -125,8 +130,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: write
+      contents: read
       id-token: write
+      attestations: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -474,7 +480,7 @@ jobs:
             vcpkg.json
 
       - name: Upload SARIF to GitHub Security tab
-        if: always()
+        if: always() && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
         uses: github/codeql-action/upload-sarif@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2  # v4
         with:
           sarif_file: dependency-freshness.sarif
@@ -488,7 +494,7 @@ jobs:
           retention-days: 30
 
       - name: Open or update staleness issue
-        if: ${{ steps.stale_check.outputs.stale == 'true' }}
+        if: ${{ steps.stale_check.outputs.stale == 'true' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true) }}
         id: stale_issue
         uses: ./.github/actions/status-flags-and-issues
         with:
@@ -514,7 +520,7 @@ jobs:
           source-sha: ${{ github.sha }}
 
       - name: Normalize staleness state labels
-        if: ${{ steps.stale_check.outputs.stale == 'true' }}
+        if: ${{ steps.stale_check.outputs.stale == 'true' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true) }}
         uses: ./.github/actions/status-flags-and-issues
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
@@ -527,7 +533,7 @@ jobs:
           source-sha: ${{ github.sha }}
 
       - name: Comment dependency freshness recovery
-        if: ${{ steps.stale_check.outputs.stale != 'true' }}
+        if: ${{ steps.stale_check.outputs.stale != 'true' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true) }}
         uses: ./.github/actions/status-flags-and-issues
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
@@ -543,7 +549,7 @@ jobs:
           source-sha: ${{ github.sha }}
 
       - name: Normalize dependency freshness resolved state
-        if: ${{ steps.stale_check.outputs.stale != 'true' }}
+        if: ${{ steps.stale_check.outputs.stale != 'true' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true) }}
         uses: ./.github/actions/status-flags-and-issues
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}

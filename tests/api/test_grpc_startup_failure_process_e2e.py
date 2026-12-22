@@ -76,6 +76,7 @@ def expect_startup_failure(
     name: str,
     environment: dict[str, str],
     forbidden_log_text: tuple[str, ...] = (),
+    required_log_text: str = "",
 ) -> None:
     completed = subprocess.run(
         server_command(binary, root, name),
@@ -96,6 +97,8 @@ def expect_startup_failure(
             f"{name} did not report the explicit gRPC startup failure\n"
             f"{completed.stdout}"
         )
+    if required_log_text and required_log_text not in completed.stdout:
+        raise RuntimeError(f"{name} did not report {required_log_text!r}\n{completed.stdout}")
     for text in forbidden_log_text:
         if text and text in completed.stdout:
             raise RuntimeError(f"{name} leaked sensitive path in startup logs\n{completed.stdout}")
@@ -149,6 +152,7 @@ def run(args: argparse.Namespace) -> None:
                     for path in (cert_path, key_path, ca_path)
                     if path is not None and not path.exists()
                 ),
+                "TLS/mTLS configuration failed (credential details redacted)",
             )
 
         expect_tls_failure(

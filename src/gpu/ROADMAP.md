@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-21"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -217,7 +217,7 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full Wave A → B → C → D
   - 2026-08-18: `bench_gpu_a8_baselines.cpp` registered in `benchmarks/CMakeLists.txt`; execution evidence pending representative hardware
   - 2026-08-18: clean release benchmark build was re-attempted in sandbox after installing system packages, but the benchmark target still had to traverse the full shared build graph and did not reach the GPU benchmark binary within the sandbox execution window.
 
-### Wave A Closure Evidence Block
+### Release-Critical Closure Evidence
 - [x] Focused regression closure: Phase 2/3 focused tests (P23-01..08) and release-gate benchmarks (GP23-01..06) are already delivered.
 - [x] Kernel SLA test source exists: `KernelSLAGuard` is declared in `include/themis/gpu/gpu_timeout.h`; `test_gpu_wave_a_timeout_closure.cpp` is registered with `release_critical`. The historical execution status is in `WAVE_A_CLOSURE_EVIDENCE_BUNDLE.md`.
 - [~] Resource-exhaustion and all-path fallback test sources exist: `test_gpu_resource_exhaustion.cpp` is currently quarantined in CMake; `test_gpu_fallback_all_paths.cpp` is registered with `release_critical`. Current green execution evidence is not established by registration.

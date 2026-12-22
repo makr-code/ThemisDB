@@ -1536,21 +1536,18 @@ TEST(TransactionProcessCrashRecovery, HelperWalReplaysLatestIdIncarnationAfterPr
 
         const auto restore_before = db.get("process-restore");
         const auto delete_before = db.get("process-delete");
-        ASSERT_TRUE(restore_before);
-        ASSERT_TRUE(delete_before);
+        ASSERT_TRUE(restore_before.has_value());
+        ASSERT_TRUE(delete_before.has_value());
         ASSERT_TRUE(restore_before.value().has_value());
         ASSERT_TRUE(delete_before.value().has_value());
         EXPECT_EQ(
-            std::string(
-                restore_before.value()->begin(),
-                restore_before.value()->end()),
+            std::string(restore_before.value()->begin(),
+                        restore_before.value()->end()),
             "new-value");
         EXPECT_EQ(
-            std::string(
-                delete_before.value()->begin(),
-                delete_before.value()->end()),
+            std::string(delete_before.value()->begin(),
+                        delete_before.value()->end()),
             "created");
-
         CrashRecoveryManager recovery(wal_path.string(), false);
         ASSERT_TRUE(recovery.needsRecovery());
         EXPECT_EQ(recovery.getInFlightTransactionIds(),
@@ -1566,14 +1563,14 @@ TEST(TransactionProcessCrashRecovery, HelperWalReplaysLatestIdIncarnationAfterPr
         EXPECT_EQ(recovery.pendingTransactionCount(), 0u);
 
         const auto restored = db.get("process-restore");
-        ASSERT_TRUE(restored);
+        ASSERT_TRUE(restored.has_value());
         ASSERT_TRUE(restored.value().has_value());
         EXPECT_EQ(
-            std::string(
-                restored.value()->begin(),
-                restored.value()->end()),
+            std::string(restored.value()->begin(), restored.value()->end()),
             "old-value");
-        { const auto missing = db.get("process-delete"); ASSERT_TRUE(missing); EXPECT_FALSE(missing.value().has_value()); }
+        const auto deleted = db.get("process-delete");
+        ASSERT_TRUE(deleted.has_value());
+        EXPECT_FALSE(deleted.value().has_value());
 
         size_t aborts = 0;
         size_t checkpoints = 0;
@@ -1604,14 +1601,14 @@ TEST(TransactionProcessCrashRecovery, HelperWalReplaysLatestIdIncarnationAfterPr
         EXPECT_EQ(restarted.readAllEntries().size(), entry_count);
 
         const auto restored = db.get("process-restore");
-        ASSERT_TRUE(restored);
+        ASSERT_TRUE(restored.has_value());
         ASSERT_TRUE(restored.value().has_value());
         EXPECT_EQ(
-            std::string(
-                restored.value()->begin(),
-                restored.value()->end()),
+            std::string(restored.value()->begin(), restored.value()->end()),
             "old-value");
-        { const auto missing = db.get("process-delete"); ASSERT_TRUE(missing); EXPECT_FALSE(missing.value().has_value()); }
+        const auto deleted = db.get("process-delete");
+        ASSERT_TRUE(deleted.has_value());
+        EXPECT_FALSE(deleted.value().has_value());
     }
 }
 
@@ -1762,13 +1759,10 @@ TEST(TransactionProcessCrashRecovery,
     EXPECT_EQ(result.rolled_back, 2u);
 
     const auto restored = db.get("shared-key");
-    ASSERT_TRUE(restored);
+    ASSERT_TRUE(restored.has_value());
     ASSERT_TRUE(restored.value().has_value());
-    EXPECT_EQ(
-        std::string(
-            restored.value()->begin(),
-            restored.value()->end()),
-        "base-value");
+    EXPECT_EQ(std::string(restored.value()->begin(), restored.value()->end()),
+              "base-value");
 }
 
 TEST(TransactionProcessCrashRecovery,
@@ -1879,12 +1873,10 @@ TEST(TransactionProcessCrashRecovery,
         EXPECT_FALSE(result.message.empty());
 
         const auto persisted = db.get("corruption-key");
-        ASSERT_TRUE(persisted);
+        ASSERT_TRUE(persisted.has_value());
         ASSERT_TRUE(persisted.value().has_value());
         EXPECT_EQ(
-            std::string(
-                persisted.value()->begin(),
-                persisted.value()->end()),
+            std::string(persisted.value()->begin(), persisted.value()->end()),
             "persisted-value");
 
         EXPECT_EQ(recovery.pruneLog(), 0u);

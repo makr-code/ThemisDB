@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-18"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-19"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -80,6 +80,12 @@ Start with [`storage_engine.h`](../../include/storage/storage_engine.h) for
 `StorageEngine`, or the [API contract](API.md) for the separate MVCC, WAL, and
 ingest interfaces. Callers must inspect returned errors; `createDefault()` uses
 development/test dependencies, not a production configuration.
+Callers that need a definitive local write result must use the
+`CommitOutcome`-returning direct, batch, transaction, `WriteBatch`, or
+`WriteBatchWithIndex` API. Only `Committed` confirms the synchronous outcome;
+unsupported durability and durability-unconfirmed failures do not fall back
+or retry. Checked staging is all-or-nothing. The focused test source is
+registered, but no passing result is implied here.
 
 ## Integrationsueberblick
 

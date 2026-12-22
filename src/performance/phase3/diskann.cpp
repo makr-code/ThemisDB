@@ -56,6 +56,10 @@ DiskANNIndex::~DiskANNIndex() {
     }
 }
 
+bool DiskANNIndex::isReady() const noexcept {
+    return graph_file_ != nullptr && graph_file_->is_open();
+}
+
 void DiskANNIndex::build(const std::vector<std::pair<VectorID, std::vector<float>>>& vectors) {
     if (vectors.empty()) {
         return;

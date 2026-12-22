@@ -325,22 +325,22 @@ endif()
         self.assertEqual(jobs["windows-dependencies"]["with"]["windows_dependency_mode"], "prepare")
         self.assertIn("matrix.id == 'windows-amd64'", jobs["release-platform-matrix"]["with"]["windows_dependency_mode"])
 
-    def test_windows_dependency_jobs_do_not_register_sccache_action_cleanup(self):
+    def test_sccache_action_runs_for_windows_compile_but_not_dependency_prepare(self):
         step = self.named("Install sccache")
         self.assertEqual(
             step["if"],
-            "steps.reuse_validate.outcome != 'success' && inputs.enable_sccache_gha && !(runner.os == 'Windows' && inputs.windows_dependency_mode != 'off')",
+            "steps.reuse_validate.outcome != 'success' && inputs.enable_sccache_gha && !(runner.os == 'Windows' && inputs.windows_dependency_mode == 'prepare')",
         )
         self.assertEqual(step["uses"], "mozilla-actions/sccache-action@v0.0.6")
 
-    def test_windows_dependency_jobs_use_local_sccache_not_gha_backend(self):
+    def test_windows_consumer_uses_sccache_gha_backend(self):
         step = self.named("Configure sccache environment")
         self.assertEqual(step["env"]["DEPENDENCY_MODE"], "${{ inputs.windows_dependency_mode }}")
         with tempfile.TemporaryDirectory() as temp:
             env_file = Path(temp) / "github-env"
             for runner_os, dependency_mode, expected in [
                 ("Windows", "prepare", "false"),
-                ("Windows", "consume", "false"),
+                ("Windows", "consume", "true"),
                 ("Windows", "off", "true"),
                 ("Linux", "consume", "true"),
             ]:
@@ -788,7 +788,8 @@ endif()
                     result = subprocess.run(
                         ["bash", "-c", script],
                         env={**os.environ, "CACHE_HIT": hit, "CACHE_MATCHED_KEY": matched,
-                             "GITHUB_ENV": str(Path(temp) / "env")},
+                             "GITHUB_ENV": str(Path(temp) / "env"),
+                             "GITHUB_OUTPUT": str(Path(temp) / "output")},
                         text=True, capture_output=True,
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)
@@ -798,14 +799,15 @@ endif()
     def test_cache_identity_paths_and_build_tree_are_isolated_and_native_safe(self):
         init = self.named("Initialize compiler and dependency cache environment")["run"]
         self.assertIn("release-deps-v2", init)
-        self.assertIn("git rev-parse HEAD", init)
+        self.assertIn("git ls-tree HEAD -- vcpkg", init)
         self.assertIn('printf \'%s\' "$DEPENDENCY_CONFIGURE_SIGNATURE" | sha256sum', init)
         self.assertIn('cygpath -m "$vcpkg_cache_dir"', init)
         cache = self.named("Restore CMake build caches")["with"]
         for token in ["runner.os", "THEMIS_CACHE_TAG", "hashFiles", "THEMIS_VCPKG_REVISION",
                       "THEMIS_COMPILER_VERSION", "THEMIS_DEPENDENCY_SOURCE",
-                      "github.run_id", "github.run_attempt", "inputs.dependency_cache_key"]:
+                      "THEMIS_CACHE_GENERATION", "inputs.dependency_cache_key"]:
             self.assertIn(token, cache["key"])
+        self.assertNotIn("github.run_id", cache["key"])
         self.assertIn("!= 'consume'", cache["restore-keys"])
         self.assertFalse(cache["enableCrossOsArchive"])
         tree = self.named("Restore CMake build directory cache")
@@ -813,7 +815,7 @@ endif()
         checkout = self.named("Checkout cache tooling for pinned release sources")
         self.assertIn("scripts/prepare-windows-dependencies.py", checkout["with"]["sparse-checkout"])
 
-    def test_windows_consume_job_persists_updated_compiler_cache(self):
+    def test_windows_consume_job_uses_cache_service_but_preserves_dependency_snapshot(self):
         inventory = self.named("Record updated cache inventory")
         self.assertIn("windows_dependency_mode == 'consume'", inventory["if"])
         save = self.named("Save updated compiler and dependency cache")
@@ -821,6 +823,18 @@ endif()
         self.assertIn("compile-", save["with"]["key"])
         self.assertIn("dependency_cache_key", save["with"]["key"])
         self.assertIn("inputs.cache_write_enabled", save["if"])
+        self.assertIn(
+            "!(runner.os == 'Windows' && inputs.windows_dependency_mode == 'prepare')",
+            self.named("Install sccache")["if"],
+        )
+
+    def test_mainline_linux_lanes_use_sccache_gha_backend(self):
+        result, values = self.plan()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        matrix = json.loads(values["matrix"])["include"]
+        lanes = {entry["id"]: entry for entry in matrix}
+        self.assertTrue(lanes["linux-amd64"]["enable_sccache_gha"])
+        self.assertTrue(lanes["linux-arm64"]["enable_sccache_gha"])
 
     def test_metrics_count_only_zips_and_report_actual_install_reuse(self):
         with tempfile.TemporaryDirectory() as temp:

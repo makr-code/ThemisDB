@@ -88,6 +88,7 @@ class DiskANNIndex {
 public:
     DiskANNIndex(size_t dimension, const std::string& index_path, size_t cache_size_mb = 1024);
     ~DiskANNIndex();
+    [[nodiscard]] bool isReady() const noexcept;
     
     // Build index from vectors
     void build(const std::vector<std::pair<VectorID, std::vector<float>>>& vectors);

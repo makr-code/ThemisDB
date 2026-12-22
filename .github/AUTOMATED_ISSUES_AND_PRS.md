@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-03"
-Last Updated: "2026-12-12"
+Last Updated: "2026-12-21"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -13,6 +13,10 @@ Human_Author: "ThemisDB Team"
 # Automated Issues and PRs — Standard for Humans and Copilot
 
 Goal: every automatically created issue, PR or PR comment contains enough **verbatim evidence** that a maintainer or the Copilot Coding Agent can act on it without opening the run. If there is no evidence, automation writes to the run summary instead of creating a ticket.
+
+The exact outcome class of every workflow job is declared in
+`.github/workflow-job-outcomes.json` and governed by
+`.github/docs/WORKFLOW_JOB_OUTCOMES.md`.
 
 ## Required content (the "evidence contract")
 
@@ -41,6 +45,12 @@ Categories: `compile`, `link`, `cmake`, `test`, `package`, `container`, `deploy`
 6. **Reusable workflows pass context, not prose.** Inputs should be `category`, `fingerprint`, `log_excerpt`, `repro_cmd`, `acceptance`, `run_url`. Fail the call when `log_excerpt` is empty.
 7. **Do not swallow failures.** `continue-on-error: true` on build, package or deploy steps hides the evidence; give such steps an explicit result output.
 8. **Idempotent and capped.** At most one new failure issue per run; use `concurrency` groups; keep `dry_run` default `true` for manual dispatch.
+9. **Respect job outcome class.** Only `error-issue` jobs are issue-eligible.
+   `error-summary`, `warning-summary`, and `info-summary` never create a new
+   failure issue. A changed or unclassified job fails the policy gate until the
+   manifest is reviewed and regenerated. This restricts failure escalation;
+   purpose-built documentation, audit and maintenance issue jobs continue under
+   their own governed evidence contract.
 
 ## Human-in-the-loop vs. full automation
 

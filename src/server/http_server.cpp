@@ -3024,13 +3024,50 @@ HttpServer::HttpServer(
     // POST /query - structured query
     request_validator_->registerSchema("POST", "/query", {
         {"type", "object"},
-        {"required", {"query"}},
+        {"required", {"table"}},
         {"properties", {
-            {"query",   {{"type", "string"}, {"minLength", 1}}},
-            {"limit",   {{"type", "integer"}, {"minimum", 1}, {"maximum", MAX_QUERY_LIMIT}}},
-            {"offset",  {{"type", "integer"}, {"minimum", 0}}},
-            {"filters", {{"type", "object"}}},
-            {"sort",    {{"type", "array"}}}
+            {"table",      {{"type", "string"}, {"minLength", 1}}},
+            {"predicates", {
+                {"type", "array"},
+                {"items", {
+                    {"type", "object"},
+                    {"required", {"column", "value"}},
+                    {"properties", {
+                        {"column", {{"type", "string"}, {"minLength", 1}}},
+                        {"value",  {{"type", "string"}}}
+                    }}
+                }}
+            }},
+            {"range", {
+                {"type", "array"},
+                {"items", {
+                    {"type", "object"},
+                    {"required", {"column"}},
+                    {"properties", {
+                        {"column",       {{"type", "string"}, {"minLength", 1}}},
+                        {"gte",          {{"type", "string"}}},
+                        {"lte",          {{"type", "string"}}},
+                        {"includeLower", {{"type", "boolean"}}},
+                        {"includeUpper", {{"type", "boolean"}}}
+                    }}
+                }}
+            }},
+            {"order_by", {
+                {"type", "object"},
+                {"required", {"column"}},
+                {"properties", {
+                    {"column", {{"type", "string"}, {"minLength", 1}}},
+                    {"desc",   {{"type", "boolean"}}},
+                    {"limit",  {{"type", "integer"}, {"minimum", 0}, {"maximum", MAX_QUERY_LIMIT}}}
+                }}
+            }},
+            {"timeout_ms",     {{"type", "integer"}, {"minimum", 0}, {"maximum", 120000}}},
+            {"optimize",       {{"type", "boolean"}}},
+            {"allow_full_scan",{{"type", "boolean"}}},
+            {"return",         {{"type", "string"}, {"enum", {"entities", "keys", "count"}}}},
+            {"decrypt",        {{"type", "boolean"}}},
+            {"stream",         {{"type", "boolean"}}},
+            {"explain",        {{"type", "boolean"}}}
         }}
     });
 
@@ -3064,11 +3101,49 @@ HttpServer::HttpServer(
     // POST /index/create - create index
     request_validator_->registerSchema("POST", "/index/create", {
         {"type", "object"},
-        {"required", {"field"}},
+        {"required", {"table"}},
         {"properties", {
-            {"field",   {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
-            {"type",    {{"type", "string"}}},
-            {"options", {{"type", "object"}}}
+            {"table",    {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
+            {"column",   {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
+            {"columns",  {{"type", "array"}, {"minItems", 2}, {"items", {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}}}},
+            {"type", {
+                {"type", "string"},
+                {"enum", {"regular", "hash", "range", "sparse", "geo", "ttl",
+                          "fulltext", "partial", "composite"}}
+            }},
+            {"unique",       {{"type", "boolean"}}},
+            {"ttl_seconds",  {{"type", "integer"}, {"minimum", 1}}},
+            {"predicate",    {{"type", "string"}, {"minLength", 1}}},
+            {"config",       {{"type", "object"}}}
+        }},
+        {"additionalProperties", false}
+    });
+
+    // POST /index/drop - remove one exact index type
+    request_validator_->registerSchema("POST", "/index/drop", {
+        {"type", "object"},
+        {"required", {"table"}},
+        {"properties", {
+            {"table",   {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
+            {"column",  {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
+            {"columns", {{"type", "array"}, {"minItems", 2}, {"items", {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}}}},
+            {"type", {
+                {"type", "string"},
+                {"enum", {"regular", "hash", "range", "sparse", "geo", "ttl",
+                          "fulltext", "partial", "composite"}}
+            }}
+        }},
+        {"additionalProperties", false}
+    });
+
+    // POST /index/rebuild - atomically rebuild one existing index
+    request_validator_->registerSchema("POST", "/index/rebuild", {
+        {"type", "object"},
+        {"required", {"table", "column"}},
+        {"properties", {
+            {"table",       {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
+            {"column",      {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
+            {"throttle_us", {{"type", "integer"}, {"minimum", 0}}}
         }}
     });
 
@@ -10698,7 +10773,12 @@ http::response<http::string_body> HttpServer::routeRequest(
                 break;
             }
             if (timeseries_api_) {
-                response = timeseries_api_->handleQuery(req);
+                const uint32_t timeout_ms =
+                    request_timeout_ms_live_.load(std::memory_order_relaxed);
+                const auto timeseries_request =
+                    requestContextForTimeout(connection_request, timeout_ms);
+                response = timeseries_api_->handleQuery(
+                    req, timeseries_request);
             } else {
                 response = makeErrorResponse(http::status::service_unavailable, 
                     "Time-series feature not enabled", req);
@@ -10710,7 +10790,12 @@ http::response<http::string_body> HttpServer::routeRequest(
                 break;
             }
             if (timeseries_api_) {
-                response = timeseries_api_->handleAggregate(req);
+                const uint32_t timeout_ms =
+                    request_timeout_ms_live_.load(std::memory_order_relaxed);
+                const auto timeseries_request =
+                    requestContextForTimeout(connection_request, timeout_ms);
+                response = timeseries_api_->handleAggregate(
+                    req, timeseries_request);
             } else {
                 response = makeErrorResponse(http::status::service_unavailable, 
                     "Time-series feature not enabled", req);
@@ -18935,7 +19020,7 @@ http::response<http::string_body> HttpServer::handleIndexStats(
  * @brief Handle Index Rebuild.
  * @param[in] req Input parameter.
  * @return Return value.
- * @details Calls: json::parse(), body(), contains(), makeErrorResponse(), rebuildIndex(), getIndexStats(), makeResponse(), dump().
+ * @details Calls: json::parse(), body(), contains(), makeErrorResponse(), rebuildIndexOnline(), getIndexStats(), makeResponse(), dump().
  */
 http::response<http::string_body> HttpServer::handleIndexRebuild(
     const http::request<http::string_body>& req
@@ -18950,16 +19035,42 @@ http::response<http::string_body> HttpServer::handleIndexRebuild(
         std::string table = body["table"];
         std::string column = body["column"];
 
-        // Rebuild the index
-        secondary_index_->rebuildIndex(table, column);
+        const uint32_t throttle_us = body.value("throttle_us", 0U);
+        const auto rebuild = secondary_index_->rebuildIndexOnline(
+            table, column, throttle_us);
+        json outcome_body = {
+            {"success", false},
+            {"outcome", "failure"},
+            {"table", table},
+            {"column", column},
+            {"online", true},
+            {"message", rebuild.message}
+        };
+        switch (rebuild.outcome) {
+        case SecondaryIndexManager::Status::Outcome::Success:
+            break;
+        case SecondaryIndexManager::Status::Outcome::InProgress:
+            outcome_body["outcome"] = "in_progress";
+            return makeResponse(
+                http::status::conflict, outcome_body.dump(), req);
+        case SecondaryIndexManager::Status::Outcome::Unsupported:
+            outcome_body["outcome"] = "unsupported";
+            return makeResponse(
+                http::status::not_implemented, outcome_body.dump(), req);
+        case SecondaryIndexManager::Status::Outcome::Failure:
+            return makeResponse(
+                http::status::internal_server_error, outcome_body.dump(), req);
+        }
 
         // Get updated stats
         auto stats = secondary_index_->getIndexStats(table, column);
         
         json resp = {
             {"success", true},
+            {"outcome", "success"},
             {"table", table},
             {"column", column},
+            {"online", true},
             {"entry_count", stats.entry_count},
             {"estimated_size_bytes", stats.estimated_size_bytes}
         };

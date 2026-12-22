@@ -479,6 +479,236 @@ TEST_F(SecondaryIndexStagedWritesTest,
 }
 
 TEST_F(SecondaryIndexStagedWritesTest,
+       OfflineRebuildCancellationPreservesAndRetriesPublishedIndex) {
+    ASSERT_TRUE(index_->createIndex("offline", "value").ok);
+    for (int i = 0; i < 6; ++i) {
+        ASSERT_TRUE(index_->put(
+            "offline", entity("offline-" + std::to_string(i),
+                              "old-" + std::to_string(i))).ok);
+    }
+
+    for (int i = 0; i < 6; ++i) {
+        const auto pk = "offline-" + std::to_string(i);
+        ASSERT_TRUE(db_->put(
+            KeySchema::makeRelationalKey("offline", pk),
+            entity(pk, "new-" + std::to_string(i)).serialize()));
+    }
+
+    const auto cancelled = index_->rebuildIndex(
+        "offline", "value", [](size_t done, size_t) {
+            return done < 3;
+        });
+    EXPECT_FALSE(cancelled.ok);
+    auto [old_status, old_keys] =
+        index_->scanKeysEqual("offline", "value", "old-0");
+    ASSERT_TRUE(old_status.ok);
+    EXPECT_EQ(old_keys, std::vector<std::string>{"offline-0"});
+    auto [new_status, new_keys] =
+        index_->scanKeysEqual("offline", "value", "new-0");
+    ASSERT_TRUE(new_status.ok);
+    EXPECT_TRUE(new_keys.empty());
+
+    ASSERT_TRUE(index_->rebuildIndex("offline", "value").ok);
+    auto [published_status, published_keys] =
+        index_->scanKeysEqual("offline", "value", "new-0");
+    ASSERT_TRUE(published_status.ok);
+    EXPECT_EQ(published_keys, std::vector<std::string>{"offline-0"});
+    EXPECT_EQ(countPrefix("__rb__:idx:offline:value:"), 0u);
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       OnlineRebuildCancellationPreservesAndRetriesPublishedIndex) {
+    ASSERT_TRUE(index_->createIndex("online_cancel", "value").ok);
+    for (int i = 0; i < 6; ++i) {
+        ASSERT_TRUE(index_->put(
+            "online_cancel", entity("online-" + std::to_string(i),
+                                    "old-" + std::to_string(i))).ok);
+    }
+    for (int i = 0; i < 6; ++i) {
+        const auto pk = "online-" + std::to_string(i);
+        ASSERT_TRUE(db_->put(
+            KeySchema::makeRelationalKey("online_cancel", pk),
+            entity(pk, "new-" + std::to_string(i)).serialize()));
+    }
+
+    const auto cancelled = index_->rebuildIndexOnline(
+        "online_cancel", "value", 0, [](size_t done, size_t) {
+            return done < 3;
+        });
+    EXPECT_FALSE(cancelled.ok);
+    auto [old_status, old_keys] =
+        index_->scanKeysEqual("online_cancel", "value", "old-0");
+    ASSERT_TRUE(old_status.ok);
+    EXPECT_EQ(old_keys, std::vector<std::string>{"online-0"});
+    auto [new_status, new_keys] =
+        index_->scanKeysEqual("online_cancel", "value", "new-0");
+    ASSERT_TRUE(new_status.ok);
+    EXPECT_TRUE(new_keys.empty());
+
+    ASSERT_TRUE(
+        index_->rebuildIndexOnline("online_cancel", "value").ok);
+    auto [published_status, published_keys] =
+        index_->scanKeysEqual("online_cancel", "value", "new-0");
+    ASSERT_TRUE(published_status.ok);
+    EXPECT_EQ(published_keys, std::vector<std::string>{"online-0"});
+    EXPECT_EQ(
+        countPrefix("__rb__:idx:online_cancel:value:"), 0u);
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       DirectAndOnlineRebuildFenceConcurrentWriterThroughPublication) {
+    for (const bool online : {false, true}) {
+        const std::string table = online ? "writer_online" : "writer_offline";
+        ASSERT_TRUE(index_->createIndex(table, "value").ok);
+        for (int i = 0; i < 32; ++i) {
+            ASSERT_TRUE(index_->put(
+                table, entity("old-" + std::to_string(i),
+                              "value-" + std::to_string(i))).ok);
+        }
+
+        std::promise<void> writer_entered;
+        auto writer_entered_future = writer_entered.get_future();
+        std::promise<void> start_writer;
+        auto start_writer_future = start_writer.get_future();
+        auto writer = std::async(std::launch::async, [&] {
+            start_writer_future.wait();
+            writer_entered.set_value();
+            return index_->put(
+                table, entity("concurrent", "writer-value"));
+        });
+
+        bool fenced = false;
+        bool started = false;
+        auto progress = [&](size_t, size_t) {
+            if (!started) {
+                started = true;
+                start_writer.set_value();
+                if (writer_entered_future.wait_for(2s) !=
+                    std::future_status::ready) {
+                    EXPECT_TRUE(false) << "concurrent writer did not start";
+                    return false;
+                }
+                fenced = writer.wait_for(20ms) == std::future_status::timeout;
+            }
+            return true;
+        };
+        const auto rebuilt = online
+            ? index_->rebuildIndexOnline(table, "value", 0, progress)
+            : index_->rebuildIndex(table, "value", progress);
+        ASSERT_TRUE(rebuilt.ok) << rebuilt.message;
+        ASSERT_TRUE(fenced)
+            << "writer must not complete while the rebuild owns the gate";
+        ASSERT_TRUE(writer.get().ok);
+
+        auto [lookup_status, keys] =
+            index_->scanKeysEqual(table, "value", "writer-value");
+        ASSERT_TRUE(lookup_status.ok);
+        EXPECT_EQ(keys, std::vector<std::string>{"concurrent"});
+        EXPECT_EQ(countPrefix("__rb__:idx:" + table + ":value:"), 0u);
+    }
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       OfflineRebuildRejectsUniqueViolationWithoutUnpublishing) {
+    ASSERT_TRUE(index_->createIndex("unique_rebuild", "value", true).ok);
+    ASSERT_TRUE(index_->put(
+        "unique_rebuild", entity("first", "original")).ok);
+    ASSERT_TRUE(db_->put(
+        KeySchema::makeRelationalKey("unique_rebuild", "second"),
+        entity("second", "duplicate").serialize()));
+    ASSERT_TRUE(db_->put(
+        KeySchema::makeRelationalKey("unique_rebuild", "third"),
+        entity("third", "duplicate").serialize()));
+
+    const auto status = index_->rebuildIndex("unique_rebuild", "value");
+    EXPECT_FALSE(status.ok);
+    EXPECT_NE(status.message.find("unique constraint"), std::string::npos);
+    auto [lookup_status, keys] =
+        index_->scanKeysEqual("unique_rebuild", "value", "original");
+    ASSERT_TRUE(lookup_status.ok);
+    EXPECT_EQ(keys, std::vector<std::string>{"first"});
+
+    ASSERT_TRUE(db_->put(
+        KeySchema::makeRelationalKey("unique_rebuild", "third"),
+        entity("third", "distinct").serialize()));
+    ASSERT_TRUE(index_->rebuildIndex("unique_rebuild", "value").ok);
+    EXPECT_EQ(countPrefix("idx:unique_rebuild:value:"), 3u);
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       OfflineRangeRebuildRemovesLegacyAndPublishesV1Generation) {
+    ASSERT_TRUE(index_->createRangeIndex("range_rebuild", "value").ok);
+    ASSERT_TRUE(index_->put(
+        "range_rebuild", entity("first", "1")).ok);
+    ASSERT_TRUE(index_->put(
+        "range_rebuild", entity("second", "2")).ok);
+    ASSERT_TRUE(db_->put(
+        "ridx:range_rebuild:value:N1:first",
+        std::string_view("stale")));
+
+    ASSERT_TRUE(index_->rebuildIndex("range_rebuild", "value").ok);
+    EXPECT_EQ(countPrefix("ridx:v1:range_rebuild:value:"), 2u);
+    EXPECT_EQ(countPrefix("ridx:range_rebuild:value:"), 0u);
+    EXPECT_EQ(countPrefix("__rb__:ridx:v1:range_rebuild:value:"), 0u);
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       OfflineFulltextRebuildPublishesPostingsFrequenciesAndLengths) {
+    ASSERT_TRUE(index_->createFulltextIndex("fulltext_rebuild", "value").ok);
+    BaseEntity first("first");
+    first.setField("value", std::string("alpha alpha beta"));
+    BaseEntity second("second");
+    second.setField("value", std::string("beta gamma"));
+    ASSERT_TRUE(index_->put("fulltext_rebuild", first).ok);
+    ASSERT_TRUE(index_->put("fulltext_rebuild", second).ok);
+    ASSERT_TRUE(db_->del(
+        "fttf:fulltext_rebuild:value:alpha:first"));
+    ASSERT_TRUE(db_->put(
+        "fttf:fulltext_rebuild:value:stale:ghost",
+        std::string_view("9")));
+    ASSERT_TRUE(db_->put(
+        "ftdlen:fulltext_rebuild:value:ghost",
+        std::string_view("9")));
+
+    ASSERT_TRUE(index_->rebuildIndex("fulltext_rebuild", "value").ok);
+    EXPECT_EQ(countPrefix("ftidx:fulltext_rebuild:value:"), 4u);
+    EXPECT_EQ(countPrefix("fttf:fulltext_rebuild:value:"), 4u);
+    EXPECT_EQ(countPrefix("ftdlen:fulltext_rebuild:value:"), 2u);
+    EXPECT_EQ(countPrefix("fttf:fulltext_rebuild:value:stale:"), 0u);
+    EXPECT_EQ(countPrefix("ftdlen:fulltext_rebuild:value:ghost"), 0u);
+
+    const auto results =
+        index_->scanFulltextWithScores("fulltext_rebuild", "value", "alpha");
+    ASSERT_TRUE(results.first.ok);
+    ASSERT_EQ(results.second.size(), 1u);
+    EXPECT_EQ(results.second.front().pk, "first");
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       OfflineRebuildCorruptEntityPreservesPublishedIndex) {
+    ASSERT_TRUE(index_->createIndex("parse_failure", "value").ok);
+    ASSERT_TRUE(index_->put(
+        "parse_failure", entity("preserved", "published")).ok);
+    ASSERT_TRUE(db_->put(
+        KeySchema::makeRelationalKey("parse_failure", "corrupt"),
+        std::vector<uint8_t>{'{'}));
+
+    const auto failed = index_->rebuildIndex("parse_failure", "value");
+    EXPECT_FALSE(failed.ok);
+    EXPECT_NE(failed.message.find("corrupt"), std::string::npos);
+
+    auto [live_status, live_keys] =
+        index_->scanKeysEqual("parse_failure", "value", "published");
+    ASSERT_TRUE(live_status.ok);
+    EXPECT_EQ(live_keys, std::vector<std::string>{"preserved"});
+
+    ASSERT_TRUE(db_->del(
+        KeySchema::makeRelationalKey("parse_failure", "corrupt")));
+    ASSERT_TRUE(index_->rebuildIndex("parse_failure", "value").ok);
+    EXPECT_EQ(countPrefix("idx:parse_failure:value:"), 1u);
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
        ExactKeyReadsPreserveInjectedStorageErrors) {
     index_.reset();
     db_->close();
@@ -538,6 +768,53 @@ TEST_F(SecondaryIndexStagedWritesTest,
         index_->scanKeysEqual("regular", "value", "duplicate");
     EXPECT_TRUE(status.ok) << status.message;
     EXPECT_EQ(keys, std::vector<std::string>{"regular-one"});
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       OfflineRebuildReadFailurePreservesPublishedIndexAndCanRetry) {
+    index_.reset();
+    db_->close();
+    db_.reset();
+
+    read_failure_ = std::make_shared<std::atomic<bool>>(false);
+    read_failure_env_ =
+        std::make_unique<IndexReadFailureEnv>(read_failure_);
+    RocksDBWrapper::Config config;
+    config.db_path = db_path_.string();
+    config.env = read_failure_env_.get();
+    config.enable_high_parallel_tuning = false;
+    config.block_cache_size_mb = 0;
+    config.bloom_bits_per_key = 0;
+    config.cache_index_and_filter_blocks = false;
+    config.pin_l0_filter_and_index_blocks_in_cache = false;
+    config.enable_blobdb = false;
+    config.enable_statistics = false;
+    db_ = std::make_unique<RocksDBWrapper>(config);
+    ASSERT_TRUE(db_->open());
+    index_ = std::make_unique<SecondaryIndexManager>(*db_);
+
+    ASSERT_TRUE(index_->createIndex("read_failure", "value").ok);
+    ASSERT_TRUE(index_->put(
+        "read_failure", entity("preserved", "published")).ok);
+    db_->flush();
+    ASSERT_TRUE(db_->close());
+    ASSERT_TRUE(db_->open());
+
+    read_failure_->store(true, std::memory_order_release);
+    const auto failed = index_->rebuildIndex("read_failure", "value");
+    EXPECT_FALSE(failed.ok);
+    EXPECT_TRUE(
+        failed.message.find("storage read failed") != std::string::npos ||
+        failed.message.find("injected secondary-index read failure") !=
+            std::string::npos);
+
+    read_failure_->store(false, std::memory_order_release);
+    auto [live_status, live_keys] =
+        index_->scanKeysEqual("read_failure", "value", "published");
+    ASSERT_TRUE(live_status.ok);
+    EXPECT_EQ(live_keys, std::vector<std::string>{"preserved"});
+    ASSERT_TRUE(index_->rebuildIndex("read_failure", "value").ok);
+    EXPECT_EQ(countPrefix("__rb__:idx:read_failure:value:"), 0u);
 }
 
 TEST_F(SecondaryIndexStagedWritesTest,

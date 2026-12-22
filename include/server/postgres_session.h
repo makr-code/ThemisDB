@@ -23,32 +23,52 @@
 #include <atomic>
 #include <mutex>
 #include <chrono>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <span>
 
 namespace asio = boost::asio;
 
 // Forward declarations for ThemisDB components
 namespace themis {
-    class QueryEngine;
-    class RocksDBWrapper;
-    class SecondaryIndexManager;
+    namespace query {
+        class RelationalSqlExecutor;
+        struct RelationalSqlParameter;
+    }
 }
 
 class PostgresSession : public std::enable_shared_from_this<PostgresSession> {
 public:
+    /// @brief Maximum accepted PostgreSQL startup packet size.
+    static constexpr std::uint32_t kMaxStartupMessageBytes = 64 * 1024;
+    /// @brief Maximum accepted regular frame length, including its length field.
+    static constexpr std::uint32_t kMaxFrontendMessageLength =
+        16 * 1024 * 1024;
+
+    struct FieldDescription {
+        std::string name;
+        int32_t tableOid;
+        int16_t columnAttrNumber;
+        int32_t dataTypeOid;
+        int16_t dataTypeSize;
+        int32_t typeModifier;
+        int16_t formatCode; // 0=text, 1=binary
+    };
+
     /**
-     * @brief Postgres Session.
-     * @param[in] socket Input parameter.
-     * @return Return value.
-     */
-    explicit PostgresSession(asio::ip::tcp::socket socket);
-    /**
-     * @brief Postgres Session.
-     * @param[in] socket Input parameter.
-     * @param[in,out] queryEngine Input/output parameter.
-     * @return Return value.
+     * @brief Construct a production-composed PostgreSQL session.
+     * @param socket Accepted TCP socket; ownership moves to the session.
+     * @param sql_executor Shared host-owned persistent relational provider. Null
+     *        is rejected.
+     * @param on_close Optional listener cleanup callback; it is invoked once
+     *        after the socket is closed.
+     * @throws std::invalid_argument when @p sql_executor is null.
+     * @note No protocol-only construction path exists.
      */
     explicit PostgresSession(asio::ip::tcp::socket socket, 
-                           themis::QueryEngine* queryEngine);
+                             std::shared_ptr<themis::query::RelationalSqlExecutor> sql_executor,
+                             std::function<void()> on_close = {});
     ~PostgresSession();
 
     /**
@@ -80,7 +100,11 @@ public:
      * @param[in] stmt Input parameter.
      * @param[in] params Input parameter.
      */
-    void handleBind(const std::string& portal, const std::string& stmt, const std::vector<std::string>& params);
+    void handleBind(
+        const std::string& portal,
+        const std::string& stmt,
+        const std::vector<themis::query::RelationalSqlParameter>& params,
+        const std::vector<std::int16_t>& result_formats = {});
     /**
      * @brief Handle Execute.
      * @param[in] portal Input parameter.
@@ -158,6 +182,11 @@ public:
      * @param[in] values Input parameter.
      */
     void sendDataRow(const std::vector<std::string>& values);
+    void sendDataRow(
+        const std::vector<std::optional<std::string>>& values);
+    void sendDataRow(
+        const std::vector<std::optional<std::string>>& values,
+        const std::vector<FieldDescription>& fields);
     void sendDataRowBinary(const std::vector<std::pair<std::vector<uint8_t>, int32_t>>& values);
     /**
      * @brief Send Portal Suspended.
@@ -221,21 +250,18 @@ public:
      */
     void sendErrorResponse(const std::string& severity, const std::string& code, const std::string& message);
 
-    struct FieldDescription {
-        std::string name;
-        int32_t tableOid;
-        int16_t columnAttrNumber;
-        int32_t dataTypeOid;
-        int16_t dataTypeSize;
-        int32_t typeModifier;
-        int16_t formatCode; // 0=text, 1=binary
-    };
-
 private:
     /**
      * @brief Do Read.
      */
     void doRead();
+    bool processReceiveBuffer();
+    bool processStartupFrame(std::span<const uint8_t> frame);
+    bool processFrontendFrame(
+        char type,
+        std::span<const uint8_t> payload);
+    [[noreturn]] void throwProtocolError(const std::string& message) const;
+    void rejectProtocolError(const std::string& message);
     /**
      * @brief Do Write.
      */
@@ -251,6 +277,7 @@ private:
      * @param[in] message Input parameter.
      */
     void enqueueWrite(std::vector<uint8_t> message);
+    void enqueueRawWrite(std::vector<uint8_t> bytes);
     /**
      * @brief Close Socket.
      */
@@ -273,16 +300,16 @@ private:
     void cancelWriteTimeout();
     /**
      * @brief Current Transaction Status.
-     * @return Return value.
+     * @return PostgreSQL ReadyForQuery status: I, T, or E.
      */
     char currentTransactionStatus() const;
-    
     /**
-     * @brief Translate Query.
-     * @param[in] postgresQuery Input parameter.
-     * @return Return value.
+     * @brief Roll back a live explicit transaction during terminal cleanup.
+     * @param context Diagnostic lifetime event such as disconnect or stop.
+     * @note Cleanup failures are logged and never converted into commit.
      */
-    std::string translateQuery(const std::string& postgresQuery);
+    void rollbackActiveTransaction(const char* context) noexcept;
+    
     /**
      * @brief Is Schema Query.
      * @param[in] query Input parameter.
@@ -295,92 +322,43 @@ private:
      */
     void handleSchemaQuery(const std::string& query);
     
-    struct QueryInfo {
-        std::string type; // SELECT, INSERT, UPDATE, DELETE
-        std::vector<std::string> selectColumns;
-        std::string tableName;
-        std::string whereClause;
-        std::string orderBy;
-        std::string groupBy;
-        std::vector<std::string> aggregates;
-        int limit = -1;
-        int offset = -1;
-        std::string joinTable;
-        std::string joinCondition;
-    };
-    
-    /**
-     * @brief Parse Select Query.
-     * @param[in] query Input parameter.
-     * @return Return value.
-     */
-    QueryInfo parseSelectQuery(const std::string& query);
-    /**
-     * @brief Build Cypher From Select.
-     * @param[in] info Input parameter.
-     * @return Return value.
-     */
-    std::string buildCypherFromSelect(const QueryInfo& info);
-    /**
-     * @brief Parse Insert Query.
-     * @param[in] query Input parameter.
-     * @return Return value.
-     */
-    std::string parseInsertQuery(const std::string& query);
-    /**
-     * @brief Parse Update Query.
-     * @param[in] query Input parameter.
-     * @return Return value.
-     */
-    std::string parseUpdateQuery(const std::string& query);
-    /**
-     * @brief Parse Delete Query.
-     * @param[in] query Input parameter.
-     * @return Return value.
-     */
-    std::string parseDeleteQuery(const std::string& query);
-    
     asio::ip::tcp::socket socket_;
     asio::steady_timer readTimeoutTimer_;
     asio::steady_timer writeTimeoutTimer_;
     std::array<char, 8192> buffer_;
+    std::vector<uint8_t> receiveBuffer_;
     std::string databaseName_;
     std::string userName_;
     std::atomic<bool> isAuthenticated_{false};
     std::atomic<bool> inStartup_{true};
-    std::atomic<bool> stopped_{false};
+    std::atomic<bool> stopped_{true};
+    std::atomic<bool> closeAfterWrite_{false};
+    std::atomic<bool> closeNotified_{false};
+    bool processingExtendedMessage_ = false;
+    bool extendedProtocolFailed_ = false;
     std::deque<std::vector<uint8_t>> writeQueue_;
     mutable std::mutex writeMutex_;
     bool writeInProgress_ = false;
     static constexpr std::chrono::seconds kReadTimeout{30};
     static constexpr std::chrono::seconds kWriteTimeout{30};
     
-    // Transaction state tracking
-    enum class TransactionState {
-        IDLE,           // 'I' - not in a transaction
-        IN_TRANSACTION, // 'T' - in a transaction block
-        FAILED          // 'E' - in a failed transaction block
-    };
-    std::atomic<TransactionState> transactionState_{TransactionState::IDLE};
-    
-    // COPY protocol state
-    std::atomic<bool> copyInProgress_{false};
-    std::vector<std::string> copyBuffer_;
-    std::string copyTableName_;   // table name extracted from COPY … FROM STDIN
-    mutable std::mutex copyMutex_;
-    
     // Prepared statements and portals
     struct PreparedStatement {
         std::string query = {};
         std::vector<int32_t> paramTypes;
+        bool rowDescriptionSent = false;
     };
     
     struct Portal {
         std::string statementName;
-        std::vector<std::string> params;
+        std::vector<themis::query::RelationalSqlParameter> params;
+        std::vector<std::int16_t> resultFormatCodes;
         size_t currentRow = 0;  // For result streaming
-        std::vector<std::vector<std::string>> cachedResults;  // Cached query results
+        std::vector<std::vector<std::optional<std::string>>> cachedResults;
+        std::vector<FieldDescription> fields;
+        std::string commandTag;
         bool resultsComplete = false;  // Whether all results have been fetched
+        bool rowDescriptionSent = false;
     };
     
     std::map<std::string, PreparedStatement> preparedStatements_;
@@ -389,7 +367,11 @@ private:
     mutable std::mutex portalsMutex_;
     
     // Optional: Query engine for database integration
-    themis::QueryEngine* queryEngine_ = nullptr;
+    std::shared_ptr<themis::query::RelationalSqlExecutor> sqlExecutor_;
+    mutable std::recursive_mutex transactionMutex_;
+    std::optional<std::uint64_t> transactionId_;
+    bool transactionFailed_ = false;
+    std::function<void()> onClose_;
 };
 
 #endif // THEMIS_ENABLE_POSTGRES_WIRE

@@ -642,7 +642,7 @@ def test_release_matrix_honors_sccache_backend_selection():
     workflow = yaml.safe_load((workflows / "release-build-matrix.yml").read_text(encoding="utf-8"))
     plan_step = workflow["jobs"]["prepare-release-matrix"]["steps"][0]
     matrix_script = plan_step["run"]
-    assert '"id": "linux-amd64",\n        "enable_sccache_gha": False' in matrix_script
+    assert '"id": "linux-amd64",\n        "enable_sccache_gha": True' in matrix_script
     assert '"id": "linux-arm64",\n        "enable_sccache_gha": True' in matrix_script
     assert '"id": "windows-amd64",\n        "enable_sccache_gha": True' in matrix_script
     assert '"id": "macos-arm64",\n        "enable_sccache_gha": True' in matrix_script
@@ -652,7 +652,7 @@ def test_release_matrix_honors_sccache_backend_selection():
     )
 
 
-def test_linux_amd64_release_uses_only_local_sccache(tmp_path: Path):
+def test_linux_amd64_release_uses_native_sccache_backend(tmp_path: Path):
     workflows = Path(__file__).resolve().parents[2] / ".github" / "workflows"
     matrix = yaml.safe_load((workflows / "release-build-matrix.yml").read_text(encoding="utf-8"))
     plan = matrix["jobs"]["prepare-release-matrix"]["steps"][0]
@@ -674,7 +674,7 @@ def test_linux_amd64_release_uses_only_local_sccache(tmp_path: Path):
     lane, = _read_output_json(output, "matrix")["include"]
     assert lane["id"] == "linux-amd64"
     assert lane["release_manifest"]["source_sha"] == env["SOURCE_SHA"]
-    assert lane["enable_sccache_gha"] is False
+    assert lane["enable_sccache_gha"] is True
     assert "pkg-config sccache ccache" in lane["setup_command"]
     for command in ("configure_command", "build_command"):
         assert "CMAKE_C_COMPILER_LAUNCHER=sccache" in lane[command]
@@ -756,6 +756,9 @@ def test_pinned_release_sources_use_workflow_revision_cache_tooling():
     assert checkout["with"]["persist-credentials"] is False
     assert set(checkout["with"]["sparse-checkout"].splitlines()) == {
         ".github/scripts/cache-directory-fingerprint.sh",
+        ".github/actions/build-telemetry/action.yml",
+        "tools/ci/install_build_telemetry_wrappers.py",
+        "tools/ci/build_telemetry_wrapper.py",
         "scripts/ci/release_build_artifact.py",
         "scripts/prepare-windows-dependencies.py",
         "triplets/x64-windows.cmake",
@@ -837,20 +840,20 @@ def test_cache_snapshots_save_only_growth_before_downstream_failures(
     restore = next(step for step in steps if step.get("id") == restore_id)
     save = next(step for step in steps if step.get("name") == save_name)
     assert restore["uses"] == "actions/cache/restore@v5"
-    assert "github.run_id" in restore["with"]["key"]
-    assert "github.run_attempt" in restore["with"]["key"]
-    assert "-snapshot-" in restore["with"]["key"]
     assert save["uses"] == "actions/cache/save@v5"
     assert save["with"]["path"] == restore["with"]["path"]
-    assert save["with"]["key"] == "${{ steps." + restore_id + ".outputs.cache-primary-key }}"
+    save_key = save["with"]["key"]
+    assert "steps." + restore_id + ".outputs.cache-primary-key" in save_key
     assert "!cancelled()" in save["if"]
     assert "steps.cache_after.outputs.fingerprint != steps.cache_before.outputs.fingerprint" in save["if"]
     assert steps.index(save) < next(i for i, step in enumerate(steps) if step.get("name") == next_step)
     if workflow_name == "reusable-cmake-build.yml":
+        assert "github.run_id" not in restore["with"]["key"]
+        assert "github.run_attempt" not in restore["with"]["key"]
+        assert "THEMIS_CACHE_GENERATION" in restore["with"]["key"]
         assert "inputs.enable_sccache_gha" in restore["with"]["key"]
-        assert "-gha-snapshot-" in restore["with"]["key"]
-        assert "github.run_id" in restore["with"]["key"]
-        assert "-gha-snapshot-" in restore["with"]["restore-keys"]
+        assert "-gha-" in restore["with"]["key"]
+        assert "-gha-" in restore["with"]["restore-keys"]
         assert "cache-hit != 'true'" in save["if"]
         after = next(step for step in steps if step.get("id") == "cache_after")
         assert "steps.configure.outcome == 'failure'" in after["if"]
@@ -858,9 +861,15 @@ def test_cache_snapshots_save_only_growth_before_downstream_failures(
         sccache_path = next(step for step in steps if step.get("name") == "Prioritize the configured sccache binary")
         assert 'dirname "${SCCACHE_PATH}" >> "$GITHUB_PATH"' in sccache_path["run"]
         assert 'echo "SCCACHE_DISABLE=1" >> "$GITHUB_ENV"' in sccache_path["run"]
+        cache_backend = next(
+            step for step in steps if step.get("name") == "Detect active compiler cache backend"
+        )
+        assert "Cache location[: ]+" in cache_backend["run"]
+        assert "100 * hits / requests" in cache_backend["run"]
     else:
-        assert "github.run_id" in restore["with"]["key"]
-        assert "-snapshot-" in restore["with"]["key"]
+        assert "github.run_id" not in restore["with"]["key"]
+        assert "github.run_attempt" not in restore["with"]["key"]
+        assert "steps.vcpkg.outputs.generation" in restore["with"]["key"]
         after = next(step for step in steps if step.get("id") == "cache_after")
         assert "steps.prepare_vcpkg.outcome == 'success'" in after["if"]
         prepare = next(step for step in steps if step.get("id") == "prepare_vcpkg")
@@ -926,8 +935,8 @@ def test_vcpkg_cache_paths_match_the_installation_modes():
 @pytest.mark.parametrize(
     ("build_matrix", "os_selector", "arch_selector", "lane_id", "runs_on", "gha_enabled"),
     [
-        ("linux-amd64-only", "all", "all", "linux-amd64", "ubuntu-24.04", False),
-        ("os", "linux", "amd64", "linux-amd64", "ubuntu-24.04", False),
+        ("linux-amd64-only", "all", "all", "linux-amd64", "ubuntu-24.04", True),
+        ("os", "linux", "amd64", "linux-amd64", "ubuntu-24.04", True),
         ("linux-arm64-only", "all", "all", "linux-arm64", "ubuntu-24.04-arm", True),
         ("os", "linux", "arm64", "linux-arm64", "ubuntu-24.04-arm", True),
     ],
@@ -976,7 +985,7 @@ def test_linux_release_commands_keep_configured_sccache_backend(
     assert install_sccache["if"] == (
         "steps.reuse_validate.outcome != 'success' && inputs.enable_sccache_gha "
         "&& !(runner.os == 'Windows' "
-        "&& inputs.windows_dependency_mode != 'off')"
+        "&& inputs.windows_dependency_mode == 'prepare')"
     )
 
     bin_dir = tmp_path / "bin"
@@ -1125,11 +1134,12 @@ def test_coverage_installs_real_test_and_storage_dependencies():
 
 def test_rag_version_gate_installs_test_dependencies():
     workflow = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gate-pr-rag-version.yml"
-    steps = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["reindex_decision_tests"]["steps"]
-    install = next(step["run"] for step in steps if step.get("name") == "Install Build Dependencies")
+    job = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["reindex_decision_tests"]
+    assert job["uses"] == "./.github/workflows/reusable-cmake-build.yml"
+    install = job["with"]["setup_command"]
     for package in ("libgtest-dev", "libgmock-dev"):
         assert package in install.split()
-    configure = next(step["run"] for step in steps if step.get("name") == "Configure")
+    configure = job["with"]["configure_command"]
     assert "-DTHEMIS_BUILD_TESTS=ON" in configure
 
 

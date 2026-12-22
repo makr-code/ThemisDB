@@ -7,8 +7,10 @@ description, license, publisher, release notes) are derived from one source inst
 of being hardcoded per workflow.
 
 Data sources, in precedence order:
-  * GitHub repository metadata (``gh api repos/<repo>``): URL, description, homepage,
-    license SPDX id, topics, default branch.
+  * ``packaging/PUBLISHING_METADATA.json``: canonical product, repository, publisher,
+    description, homepage, support URLs, topics, and channel package identities.
+  * GitHub repository metadata (``gh api repos/<repo>``): default branch and
+    validation/fallback data when the canonical publishing file is absent.
   * Repository files: ``LICENSE`` (license name when GitHub reports NOASSERTION,
     copyright holder) and ``VERSION`` (canonical version for repository-only mode).
   * GitHub releases (``gh api repos/<repo>/releases``): tag, prerelease flag,
@@ -131,17 +133,63 @@ def normalize_tags(topics: list[Any]) -> list[str]:
     return tags
 
 
+def load_publishing_product(repo_root: Path) -> dict[str, Any]:
+    path = repo_root / "packaging" / "PUBLISHING_METADATA.json"
+    if not path.is_file():
+        return {}
+    try:
+        metadata = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise MetadataError(f"Invalid publishing metadata: {exc}") from exc
+    product = metadata.get("product") if isinstance(metadata, dict) else None
+    if not isinstance(product, dict):
+        raise MetadataError("packaging/PUBLISHING_METADATA.json requires a product object.")
+    required = (
+        "name",
+        "repository",
+        "short_description",
+        "description",
+        "project_url",
+        "homepage_url",
+        "documentation_url",
+        "support_url",
+        "publisher",
+        "copyright",
+        "license",
+        "tags",
+    )
+    missing = [field for field in required if field not in product]
+    if missing:
+        raise MetadataError(
+            "Publishing metadata product is missing fields: " + ", ".join(missing)
+        )
+    result = dict(product)
+    for target in ("github_release", "docker_hub", "winget"):
+        value = metadata.get(target)
+        if isinstance(value, dict):
+            result[target] = value
+    return result
+
+
 def resolve_repository(repo: str, repo_root: Path) -> dict[str, Any]:
     data = gh_api(f"repos/{repo}")
     if not isinstance(data, dict):
         raise MetadataError(f"Unexpected repository metadata for {repo}.")
 
-    repository_url = data.get("html_url") or ""
+    product = load_publishing_product(repo_root)
+    if product and str(product["repository"]) != repo:
+        raise MetadataError(
+            f"Publishing metadata repository '{product['repository']}' does not match '{repo}'."
+        )
+
+    repository_url = str(product.get("project_url") or data.get("html_url") or "")
     if not is_http_url(repository_url) or not repository_url.startswith("https://"):
         raise MetadataError(f"Repository {repo} has no valid https html_url in GitHub metadata.")
     repository_url = repository_url.rstrip("/")
 
-    description = " ".join((data.get("description") or "").split())
+    description = " ".join(
+        str(product.get("short_description") or data.get("description") or "").split()
+    )
     if not description:
         raise MetadataError(
             f"Repository {repo} has no GitHub description. Set it under repository settings → About."
@@ -151,7 +199,9 @@ def resolve_repository(repo: str, repo_root: Path) -> dict[str, Any]:
         short_description = short_description[: SHORT_DESCRIPTION_MAX - 1].rstrip() + "…"
         warn(f"Repository description exceeds {SHORT_DESCRIPTION_MAX} characters; truncated for package metadata.")
 
-    homepage_raw = (data.get("homepage") or "").strip()
+    homepage_raw = str(
+        product.get("homepage_url") or data.get("homepage") or ""
+    ).strip()
     homepage = repository_url
     if homepage_raw:
         if is_http_url(homepage_raw):
@@ -189,14 +239,26 @@ def resolve_repository(repo: str, repo_root: Path) -> dict[str, Any]:
         "repository_url": repository_url,
         "default_branch": default_branch,
         "description": short_description,
+        "long_description": str(product.get("description") or short_description),
         "homepage": homepage,
-        "license": license_name,
+        "documentation_url": str(product.get("documentation_url") or repository_url),
+        "license": str(product.get("license") or license_name),
         "license_spdx": spdx if spdx and spdx.upper() != "NOASSERTION" else "",
-        "publisher": publisher,
+        "publisher": str(product.get("publisher") or publisher),
         "publisher_url": repository_url,
-        "publisher_support_url": f"{repository_url}/issues",
-        "copyright": copyright_line or f"Copyright (c) {publisher}",
-        "tags": normalize_tags(data.get("topics") or []),
+        "publisher_support_url": str(
+            product.get("support_url") or f"{repository_url}/issues"
+        ),
+        "copyright": str(
+            product.get("copyright") or copyright_line or f"Copyright (c) {publisher}"
+        ),
+        "tags": normalize_tags(
+            list(product.get("tags") or data.get("topics") or [])
+        ),
+        "publishing_metadata_source": (
+            "packaging/PUBLISHING_METADATA.json" if product else "github-repository"
+        ),
+        "winget": product.get("winget", {}),
     }
 
 
@@ -232,6 +294,7 @@ def select_release(
     repo: str, version: str | None, allow_prerelease: bool, include_nightly: bool,
     required_assets: list[tuple[str, re.Pattern[str]]],
     runtime_asset: str = "",
+    allow_missing_docs_db: bool = False,
 ) -> dict[str, Any]:
     if version:
         tag = f"v{version}"
@@ -241,7 +304,10 @@ def select_release(
         if not release_is_published(release):
             raise MetadataError(f"Release {tag} exists but is not published (draft or missing published_at).")
         if runtime_asset and (allow_prerelease or not (release.get("prerelease") or "-" in tag)):
-            validate_runtime_asset(repo, release, required_assets, runtime_asset)
+            validate_runtime_asset(
+                repo, release, required_assets, runtime_asset,
+                allow_missing_docs_db=allow_missing_docs_db,
+            )
         return release
 
     releases = gh_api(f"repos/{repo}/releases?per_page=100")
@@ -267,7 +333,10 @@ def select_release(
             continue
         if runtime_asset:
             try:
-                validate_runtime_asset(repo, release, required_assets, runtime_asset)
+                validate_runtime_asset(
+                    repo, release, required_assets, runtime_asset,
+                    allow_missing_docs_db=allow_missing_docs_db,
+                )
             except RuntimePayloadError as exc:
                 warn(f"Skipping {tag} during automatic release selection: {exc}")
                 continue
@@ -289,6 +358,7 @@ def select_release(
 def validate_runtime_asset(
     repo: str, release: dict[str, Any],
     required_assets: list[tuple[str, re.Pattern[str]]], key: str,
+    *, allow_missing_docs_db: bool = False,
 ) -> None:
     tag = release["tag_name"]
     assets = [asset for asset in release.get("assets") or []
@@ -307,7 +377,7 @@ def validate_runtime_asset(
             sys.executable, str(Path(__file__).with_name("validate_runtime_payload.py")),
             str(Path(directory) / name),
         ]
-        if release.get("prerelease") or "-" in tag:
+        if allow_missing_docs_db or release.get("prerelease") or "-" in tag:
             command.append("--allow-missing-docs-db")
         result = subprocess.run(command, check=False, capture_output=True, text=True)
         if result.returncode:
@@ -323,8 +393,13 @@ def resolve_release(
     include_nightly: bool,
     required_assets: list[tuple[str, re.Pattern[str]]],
     runtime_asset: str = "",
+    repo_root: Path = Path("."),
+    allow_missing_docs_db: bool = False,
 ) -> dict[str, Any]:
-    release = select_release(repo, version, allow_prerelease, include_nightly, required_assets, runtime_asset)
+    release = select_release(
+        repo, version, allow_prerelease, include_nightly, required_assets, runtime_asset,
+        allow_missing_docs_db,
+    )
     tag = release.get("tag_name") or ""
     match = COMMUNITY_TAG_RE.match(tag)
     if not match:
@@ -338,9 +413,18 @@ def resolve_release(
         raise MetadataError(f"Release {tag} has no valid html_url.")
 
     notes = (release.get("body") or "").replace("\r\n", "\n").strip()
+    notes_source = "github-release"
     if not notes:
-        warn(f"Release {tag} has no release notes body; package manifests will only link {release_url}.")
-    elif len(notes) > RELEASE_NOTES_MAX:
+        notes = read_changelog_release_notes(repo_root, resolved_version)
+        notes_source = "changelog"
+        if notes:
+            warn(f"Release {tag} has no release body; using the matching CHANGELOG.md section.")
+        else:
+            raise MetadataError(
+                f"Release {tag} has no release notes body and CHANGELOG.md has no matching "
+                f"[{resolved_version}] section."
+            )
+    if len(notes) > RELEASE_NOTES_MAX:
         notes = notes[: RELEASE_NOTES_MAX - 80].rstrip() + f"\n\n… truncated; see {release_url}"
         warn(f"Release notes for {tag} exceed {RELEASE_NOTES_MAX} characters; truncated.")
 
@@ -370,9 +454,27 @@ def resolve_release(
         "published_at": release.get("published_at") or "",
         "release_url": release_url,
         "release_notes": notes,
+        "release_notes_source": notes_source,
         "assets": assets,
         "matched_assets": matched,
     }
+
+
+def read_changelog_release_notes(repo_root: Path, version: str) -> str:
+    changelog = repo_root / "CHANGELOG.md"
+    if not changelog.is_file():
+        return ""
+    text = changelog.read_text(encoding="utf-8")
+    heading = re.compile(
+        rf"^## \[{re.escape(version)}\](?:[^\r\n]*)?\r?\n",
+        re.MULTILINE,
+    )
+    match = heading.search(text)
+    if not match:
+        return ""
+    end = re.search(r"^## \[", text[match.end():], re.MULTILINE)
+    body = text[match.end():match.end() + end.start()] if end else text[match.end():]
+    return body.strip()
 
 
 def read_repository_version(repo_root: Path) -> str:
@@ -394,7 +496,7 @@ def parse_asset_spec(spec: str) -> tuple[str, re.Pattern[str]]:
 
 def write_github_output(path: str, metadata: dict[str, Any]) -> None:
     scalar_keys = [
-        "repository", "repository_url", "default_branch", "description", "homepage", "license",
+        "repository", "repository_url", "default_branch", "description", "homepage", "documentation_url", "license",
         "license_url", "publisher", "publisher_url", "publisher_support_url", "version", "tag",
         "release_type", "is_prerelease", "published_at", "release_url", "source",
     ]
@@ -420,6 +522,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repository-only", action="store_true", help="Resolve repository metadata and VERSION only; no release lookup")
     parser.add_argument("--require-asset", action="append", default=[], metavar="KEY=REGEX", help="Require exactly one release asset matching REGEX")
     parser.add_argument("--validate-runtime-asset", default="", metavar="KEY", help="Require a matched asset to pass runtime payload validation before release selection")
+    parser.add_argument(
+        "--allow-missing-docs-db",
+        action="store_true",
+        help="Allow the selected runtime asset to omit the optional compiled docs.db",
+    )
     parser.add_argument("--repo-root", default=".", help="Repository checkout root for LICENSE/VERSION")
     parser.add_argument("--output", default="", help="Write resolved metadata JSON to this path")
     parser.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT", ""), help="Append step outputs to this file")
@@ -445,7 +552,7 @@ def main(argv: list[str] | None = None) -> int:
             explicit = normalize_version(args.version) if args.version.strip() else None
             metadata.update(resolve_release(
                 repo, explicit, args.allow_prerelease, args.include_nightly, required_assets,
-                args.validate_runtime_asset,
+                args.validate_runtime_asset, repo_root, args.allow_missing_docs_db,
             ))
             metadata["source"] = "explicit" if explicit else "latest-published"
             ref = metadata["tag"]

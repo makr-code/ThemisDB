@@ -67,10 +67,14 @@ foreach(_src IN LISTS NETWORK_MODULE_TEST_SOURCES)
     )
     target_link_libraries(${_target} PRIVATE
         ${_network_test_gtest_libs}
-        themis_core
         spdlog::spdlog
         Threads::Threads
     )
+    if(_stem STREQUAL "test_postgres_wire_listener" AND TARGET themis_network)
+        target_link_libraries(${_target} PRIVATE themis_network)
+    else()
+        target_link_libraries(${_target} PRIVATE themis_core)
+    endif()
     if(_stem STREQUAL "test_buffer_vector_handler")
         if(TARGET themis_network)
             target_link_libraries(${_target} PRIVATE themis_network)
@@ -83,6 +87,12 @@ foreach(_src IN LISTS NETWORK_MODULE_TEST_SOURCES)
         target_compile_definitions(${_target} PRIVATE THEMIS_ENABLE_WEBSOCKET=1)
         if(TARGET themis_network)
             target_link_libraries(${_target} PRIVATE themis_network)
+        endif()
+    endif()
+    if(_stem STREQUAL "test_postgres_wire_listener")
+        if(THEMIS_ENABLE_POSTGRES_WIRE)
+            target_compile_definitions(
+                ${_target} PRIVATE THEMIS_ENABLE_POSTGRES_WIRE=1)
         endif()
     endif()
     target_compile_definitions(${_target} PRIVATE THEMIS_TEST_BUILD=1)
@@ -118,3 +128,68 @@ foreach(_src IN LISTS NETWORK_MODULE_TEST_SOURCES)
         )
     endif()
 endforeach()
+
+if(THEMIS_ENABLE_POSTGRES_WIRE AND TARGET themis_network)
+    add_executable(module_network_postgres_jdbc_listener_fixture
+        postgres_jdbc_listener_fixture.cpp
+    )
+    target_include_directories(
+        module_network_postgres_jdbc_listener_fixture PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+        ${THEMIS_ROOT_DIR}/src
+    )
+    target_link_libraries(
+        module_network_postgres_jdbc_listener_fixture PRIVATE
+        themis_network
+        Threads::Threads
+    )
+    target_compile_definitions(
+        module_network_postgres_jdbc_listener_fixture PRIVATE
+        THEMIS_ENABLE_POSTGRES_WIRE=1
+        THEMIS_TEST_BUILD=1
+    )
+
+    set(THEMIS_POSTGRES_JDBC_DRIVER_JAR "" CACHE FILEPATH
+        "Externally supplied pinned PostgreSQL JDBC driver JAR for focused smoke")
+    set(THEMIS_POSTGRES_JDBC_DRIVER_SHA256 "" CACHE STRING
+        "SHA-256 of the externally supplied PostgreSQL JDBC driver JAR")
+    set(THEMIS_POSTGRES_JDBC_DRIVER_REVISION "" CACHE STRING
+        "Upstream revision/package identity of the PostgreSQL JDBC driver JAR")
+    if(THEMIS_POSTGRES_JDBC_DRIVER_JAR)
+        if(NOT EXISTS "${THEMIS_POSTGRES_JDBC_DRIVER_JAR}")
+            message(FATAL_ERROR
+                "THEMIS_POSTGRES_JDBC_DRIVER_JAR does not exist: "
+                "${THEMIS_POSTGRES_JDBC_DRIVER_JAR}")
+        endif()
+        if(NOT THEMIS_POSTGRES_JDBC_DRIVER_SHA256 OR
+           NOT THEMIS_POSTGRES_JDBC_DRIVER_REVISION)
+            message(FATAL_ERROR
+                "PostgreSQL JDBC smoke requires both driver SHA-256 and revision")
+        endif()
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        find_package(Java REQUIRED COMPONENTS Development Runtime)
+        add_test(
+            NAME test_postgres_jdbc_network_FocusedTests
+            COMMAND "${Python3_EXECUTABLE}"
+                "${THEMIS_ROOT_DIR}/tests/jdbc/run_postgres_jdbc_smoke.py"
+                --listener-fixture
+                    $<TARGET_FILE:module_network_postgres_jdbc_listener_fixture>
+                --driver-jar "${THEMIS_POSTGRES_JDBC_DRIVER_JAR}"
+                --expected-driver-sha256
+                    "${THEMIS_POSTGRES_JDBC_DRIVER_SHA256}"
+                --driver-revision
+                    "${THEMIS_POSTGRES_JDBC_DRIVER_REVISION}"
+                --java "${Java_JAVA_EXECUTABLE}"
+                --javac "${Java_JAVAC_EXECUTABLE}"
+                --output-dir
+                    "${CMAKE_BINARY_DIR}/postgres-jdbc-smoke"
+                --overwrite
+        )
+        set_tests_properties(
+            test_postgres_jdbc_network_FocusedTests PROPERTIES
+            LABELS "network;transport;postgres;jdbc;focus;kind:focused"
+            TIMEOUT 120
+            DEPENDS test_postgres_wire_listener_network_FocusedTests
+        )
+    endif()
+endif()

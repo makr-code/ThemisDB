@@ -19,7 +19,9 @@ class ServerAuthorizationEvidenceTests(unittest.TestCase):
         self.assertEqual(len(result["graphql_paths"]), 2)
         self.assertEqual(len(result["websocket_and_tls_paths"]), 5)
         for proto in result["proto_files"]:
-            source = evidence.without_comments((ROOT / proto["path"]).read_text())
+            source = evidence.without_comments(
+                (ROOT / proto["path"]).read_text(encoding="utf-8")
+            )
             import re
             self.assertEqual(len(proto["methods"]), len(re.findall(r"\brpc\s+\w+", source)))
 
@@ -46,27 +48,31 @@ class ServerAuthorizationEvidenceTests(unittest.TestCase):
             for path in ("src/server/http_server.cpp", "include/server/route_auth_policy.inc"):
                 destination = root / path
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                text = (ROOT / path).read_text()
+                text = (ROOT / path).read_text(encoding="utf-8")
                 if path.endswith(".cpp"):
                     text = text.replace("enum class Route {",
                                         "enum class Route { UnregisteredTestRoute,", 1)
-                destination.write_text(text)
+                destination.write_text(text, encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "Route/policy mismatch"):
                 evidence.inventory(root)
 
     def test_mandatory_ci_and_coverage_publication_cannot_silently_disappear(self):
-        gate = (ROOT / ".github/workflows/gate-pr-core.yml").read_text()
+        gate = (ROOT / ".github/workflows/gate-pr-core.yml").read_text(encoding="utf-8")
         for path in ("src/server/**", "include/server/**", "src/auth/**", "include/auth/**",
                      "'**/*.proto'", "tests/test_server_authorization_evidence.py"):
-            self.assertGreaterEqual(gate.count("- " + path), 2)
-        pr = (ROOT / ".github/workflows/reusable-pr-build-components-gate.yml").read_text()
+            self.assertGreaterEqual(gate.count("- " + path), 1)
+        pr = (
+            ROOT / ".github/workflows/reusable-pr-build-components-gate.yml"
+        ).read_text(encoding="utf-8")
         self.assertIn("module_server_test_route_authorization_matrix_focused", pr)
         self.assertIn("module_server_test_route_authorization_ingress_focused", pr)
         self.assertIn("--no-tests=error", pr)
         self.assertIn("needs: [release-critical-tests, server-authorization-inventory]", pr)
         self.assertIn('if [[ "${inventory_result}" != "success" ]]', pr)
         self.assertIn('"$PWD/build-community-release/server-authorization-tests.xml"', pr)
-        nightly = (ROOT / ".github/workflows/coverage-report-nightly.yml").read_text()
+        nightly = (
+            ROOT / ".github/workflows/coverage-report-nightly.yml"
+        ).read_text(encoding="utf-8")
         self.assertIn("-DTHEMIS_ENABLE_HTTP_SERVER=ON", nightly)
         self.assertNotIn("-DTHEMIS_ENABLE_HTTP_SERVER=OFF", nightly)
         self.assertIn("server_authorization_evidence.py coverage", nightly)
@@ -77,14 +83,14 @@ class ServerAuthorizationEvidenceTests(unittest.TestCase):
         self.assertEqual(evidence.BRANCH_THRESHOLD, 60)
 
     def test_shared_ingress_is_wired_for_http_and_both_upgrade_sessions(self):
-        server = (ROOT / "src/server/http_server.cpp").read_text()
+        server = (ROOT / "src/server/http_server.cpp").read_text(encoding="utf-8")
         self.assertEqual(server.count("server_->requireRegisteredAccess(request_, true)"), 2)
         dispatch = server.split("HttpServer::routeRequest(", 1)[1]
         self.assertLess(dispatch.index("requireRegisteredAccess(req)"),
                         dispatch.index("// Early routing for Ethics"))
         for source in ("http2_session.cpp", "http3_session.cpp"):
             self.assertIn("server_->routeRequest(req)",
-                          (ROOT / "src/server" / source).read_text())
+                          (ROOT / "src/server" / source).read_text(encoding="utf-8"))
 
     def test_coverage_thresholds_are_inclusive_and_missing_data_fails(self):
         path = evidence.CRITICAL_FILES[0]

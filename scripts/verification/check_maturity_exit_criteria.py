@@ -12,9 +12,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
-WAVE_A_MODULES = ("transaction", "sharding", "replication", "voice", "gpu")
-WAVE_A_EVIDENCE_HEADING = "### Wave A Closure Evidence Block"
-WAVE_A_EVIDENCE_MARKERS = (
+RELEASE_CRITICAL_MODULES = ("transaction", "sharding", "replication", "voice", "gpu")
+RELEASE_CRITICAL_EVIDENCE_HEADING = "### Release-Critical Closure Evidence"
+RELEASE_CRITICAL_EVIDENCE_MARKERS = (
     "Focused regression closure",
     "Chaos/fault-injection evidence",
     "Fail-closed verification",
@@ -30,6 +30,15 @@ class CriterionResult:
     value: int
     target: int
     details: str
+    title: str
+    theme: str
+
+
+def _print_console(message: str) -> None:
+    try:
+        print(message)
+    except UnicodeEncodeError:
+        print(message.encode("ascii", errors="backslashreplace").decode("ascii"))
 
 
 def _read_text(path: Path) -> str:
@@ -104,15 +113,15 @@ def _count_compliance_gap_markers(maturity_report: str) -> int:
     return len(markers)
 
 
-def _check_wave_a_evidence_blocks(repo_root: Path) -> dict[str, list[str]]:
+def _check_release_critical_evidence(repo_root: Path) -> dict[str, list[str]]:
     missing: dict[str, list[str]] = {}
-    for module in WAVE_A_MODULES:
+    for module in RELEASE_CRITICAL_MODULES:
         roadmap_path = repo_root / "src" / module / "ROADMAP.md"
         text = _read_text(roadmap_path)
         module_missing: list[str] = []
-        if WAVE_A_EVIDENCE_HEADING not in text:
-            module_missing.append(WAVE_A_EVIDENCE_HEADING)
-        for marker in WAVE_A_EVIDENCE_MARKERS:
+        if RELEASE_CRITICAL_EVIDENCE_HEADING not in text:
+            module_missing.append(RELEASE_CRITICAL_EVIDENCE_HEADING)
+        for marker in RELEASE_CRITICAL_EVIDENCE_MARKERS:
             if marker not in text:
                 module_missing.append(marker)
         if module_missing:
@@ -133,7 +142,7 @@ def evaluate(repo_root: Path, maturity_report_path: Path) -> dict:
 
     placeholder_modules = _collect_placeholder_modules(report_text)
     compliance_markers = _count_compliance_gap_markers(report_text)
-    wave_a_evidence_gaps = _check_wave_a_evidence_blocks(repo_root)
+    release_critical_evidence_gaps = _check_release_critical_evidence(repo_root)
 
     checks = [
         CriterionResult(
@@ -142,6 +151,8 @@ def evaluate(repo_root: Path, maturity_report_path: Path) -> dict:
             value=technical_blockers,
             target=0,
             details="GA-Blocker (technisch) must be 0.",
+            title="Technical release blockers",
+            theme="Release Readiness",
         ),
         CriterionResult(
             name="ga_blockers_governance",
@@ -149,6 +160,8 @@ def evaluate(repo_root: Path, maturity_report_path: Path) -> dict:
             value=governance_blockers,
             target=0,
             details="GA-Blocker (Governance) must be 0, including §9 sign-off closure.",
+            title="Governance release blockers",
+            theme="Release Readiness",
         ),
         CriterionResult(
             name="modules_with_zero_tests",
@@ -156,6 +169,8 @@ def evaluate(repo_root: Path, maturity_report_path: Path) -> dict:
             value=modules_with_zero_tests,
             target=0,
             details="All modules require automated tests.",
+            title="Modules without automated tests",
+            theme="Test Coverage",
         ),
         CriterionResult(
             name="modules_with_zero_benchmarks",
@@ -163,6 +178,8 @@ def evaluate(repo_root: Path, maturity_report_path: Path) -> dict:
             value=modules_with_zero_bench,
             target=0,
             details="All modules require benchmark coverage.",
+            title="Modules without benchmark coverage",
+            theme="Performance Evidence",
         ),
         CriterionResult(
             name="placeholder_scaffold_modules",
@@ -170,6 +187,8 @@ def evaluate(repo_root: Path, maturity_report_path: Path) -> dict:
             value=len(placeholder_modules),
             target=0,
             details="No module may remain in D1 placeholder/scaffold status.",
+            title="Placeholder or scaffold modules",
+            theme="Module Delivery",
         ),
         CriterionResult(
             name="roadmap_open_items",
@@ -177,6 +196,8 @@ def evaluate(repo_root: Path, maturity_report_path: Path) -> dict:
             value=open_items,
             target=0,
             details="Root and src/*/ROADMAP.md must not contain open [ ] items.",
+            title="Open roadmap items",
+            theme="Scope Closure",
         ),
         CriterionResult(
             name="roadmap_in_progress_items",
@@ -184,6 +205,8 @@ def evaluate(repo_root: Path, maturity_report_path: Path) -> dict:
             value=in_progress_items,
             target=0,
             details="Root and src/*/ROADMAP.md must not contain in-progress [~] items.",
+            title="In-progress roadmap items",
+            theme="Scope Closure",
         ),
         CriterionResult(
             name="compliance_gap_markers",
@@ -191,13 +214,17 @@ def evaluate(repo_root: Path, maturity_report_path: Path) -> dict:
             value=compliance_markers,
             target=0,
             details="Compliance section should not contain open/missing markers.",
+            title="Open compliance gaps",
+            theme="Compliance",
         ),
         CriterionResult(
-            name="wave_a_evidence_blocks",
-            passed=len(wave_a_evidence_gaps) == 0,
-            value=len(wave_a_evidence_gaps),
+            name="release_critical_module_evidence",
+            passed=len(release_critical_evidence_gaps) == 0,
+            value=len(release_critical_evidence_gaps),
             target=0,
-            details="Wave A modules must contain a local closure evidence block with regression, chaos, fail-closed, p95/p99, and release_critical markers.",
+            details="Release-critical modules must document regression, chaos, fail-closed, p95/p99, and release_critical evidence.",
+            title="Release-critical module evidence blocks",
+            theme="Release Readiness",
         ),
     ]
 
@@ -208,7 +235,7 @@ def evaluate(repo_root: Path, maturity_report_path: Path) -> dict:
         "checks": [c.__dict__ for c in checks],
         "details": {
             "placeholder_modules": placeholder_modules,
-            "wave_a_evidence_gaps": wave_a_evidence_gaps,
+            "release_critical_evidence_gaps": release_critical_evidence_gaps,
             "roadmap_files_checked": [str(p) for p in roadmap_paths],
         },
     }
@@ -244,13 +271,19 @@ def main() -> int:
     result = evaluate(repo_root=repo_root, maturity_report_path=maturity_report_path)
     output_json_path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    print(f"Result: {'PASS' if result['pass'] else 'FAIL'}")
-    print(f"Artifact: {output_json_path}")
+    _print_console(f"Result: {'PASS' if result['pass'] else 'FAIL'}")
+    _print_console(f"Artifact: {output_json_path}")
     for check in result["checks"]:
         status = "PASS" if check["passed"] else "FAIL"
-        print(f"- {status} {check['name']}: {check['value']} (target {check['target']})")
+        _print_console(
+            f"- {status} {check['theme']} / {check['title']}: "
+            f"{check['value']} (target {check['target']}) — {check['details']}"
+        )
     if result["details"]["placeholder_modules"]:
-        print("Placeholder modules:", ", ".join(result["details"]["placeholder_modules"]))
+        _print_console(
+            "Placeholder modules: "
+            + ", ".join(result["details"]["placeholder_modules"])
+        )
 
     return 0 if result["pass"] else 1
 

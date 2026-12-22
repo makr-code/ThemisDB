@@ -64,6 +64,8 @@ TEST(RouteAuthorizationRegistry, ExcerptDisclosureScopesAreReadAndWriteSeparate)
     EXPECT_EQ(disclosure->scope, "data:write");
     EXPECT_EQ(publication_read->scope, "data:read");
     EXPECT_EQ(publication_write->scope, "data:write");
+}
+
 TEST(RouteAuthorizationRegistry, ModelArtifactPurgeUsesWriteScopeAtIngress) {
     const auto* policy = findRouteAuthPolicy("ModelArtifactPurgePost");
     ASSERT_NE(policy, nullptr);

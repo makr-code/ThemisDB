@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-19"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -274,10 +274,36 @@ published as `ok=true, complete=false` with the partial candidates and a
 reason. Backend and storage failures remain `ok=false` with no candidates.
 Malformed, undecodable, undecryptable, missing, or wrong-dimension scan and
 allowlist candidates are search errors rather than silently omitted records.
-The FAISS manager lifecycle currently fails closed during `init()` because the
-manager has no generation-bound write/publication contract for that backend;
-it does not initialize an apparently advanced object and then execute HNSW or
-brute-force search.
+For the empty-cache unscoped brute-force path, callback decode/decryption
+failures and terminal RocksDB iterator status produce `ok=false`,
+`complete=false`, and no candidates. The same evidence is preserved by the
+legacy post-filtered HNSW and brute-force paths; an exhausted filtering
+budget is `complete=false` rather than an unqualified fallback success. Direct
+callers must inspect `ok` and `complete` independently before using returned
+candidates.
+The manager initializes FAISS only when the build exposes
+`THEMIS_HAS_FAISS`, only on an empty unscoped namespace, and only for L2 or
+COSINE. FAISS-HNSW publishes writes immediately; IVF remains explicitly pending
+until the configured `40 * nlist` training set is present, then publishes the
+real ID-mapped index. Pending training, runtime errors, unsupported metrics and
+unsupported snapshot paths are failed statuses with no result set; they never
+change to HNSW or brute-force implicitly. GPU requests through this interface
+fail closed because Vulkan remains the primary GPU path; this integration does
+not select CUDA first.
+
+DiskANN initialization requires both `THEMIS_ENABLE_DISKANN` and a writable
+runtime graph path. Existing, unverified graph/metadata files are rejected.
+Deletion and snapshot restore remain fail-closed until generation-bound
+contracts are implemented.
+
+Build availability is part of the public runtime outcome. A FAISS request in a
+build without `THEMIS_HAS_FAISS`, and a DiskANN request without
+`THEMIS_ENABLE_DISKANN`, fail during configuration with the backend reported as
+`faiss-unavailable` or `diskann-unavailable`. The bounded contract test is
+`tests/index/test_vector_backend_contract.cpp`; focused presets
+`ann-disabled`, `ann-faiss-enabled`, and `ann-diskann-enabled` exercise those
+paths. The manager never treats a CUDA request as an alternative dispatch path;
+Vulkan remains the primary GPU implementation.
 
 ## `GPUVectorIndex`
 
@@ -439,16 +465,23 @@ relational entities instead of backfilling it. Drop cleanup is also
 type-dependent: regular, composite, sparse, geo, partial and full-text drops
 remove metadata/state without deleting all index entries. Range drop scans
 legacy and v1 prefixes into a write batch, but uses void scans whose iterator
-errors are not fully surfaced. Rebuild APIs return `void`: offline rebuild
-deletes live entries and writes replacements individually, so callback abort
-can leave a partial index advertised as active; online rebuild stages shadow
-entries and promotes them in a batch but does not reconcile concurrent writes
-or report scan/write/commit failures. Full-text rebuilds do not recreate the
-TF/document-length data used for scoring.
+errors are not fully surfaced. `rebuildIndex()` is status-returning and uses
+the online shadow protocol so an abort or storage/parse failure cannot replace
+the published generation. `rebuildIndexOnline()` holds the same
+secondary-index writer gate for the complete build, stages shadow entries, and
+atomically promotes them in one batch. `Status` distinguishes `Success`,
+`InProgress`, `Unsupported`, and `Failure`; metadata, entity validation, scan,
+write, uniqueness and publication failures therefore cannot be mistaken for a
+completed build. Retry clears incomplete shadow state before rebuilding.
+Range cutover removes legacy and v1 keys together. Full-text cutover publishes
+postings, TF and document-length families as one generation.
+The declarations and focused test source establish implementation coverage,
+but not a passing CTest result. Fault, concurrent-writer, restart and
+production-backend acceptance remains owned by the [roadmap](ROADMAP.md).
 
 Create/drop are synchronous; creation and online cutover can retain O(N)
-entries in a write batch, unique builds additionally keep an O(N) value set,
-and offline rebuild collects live keys before issuing individual deletes.
+entries in a write batch, and unique builds additionally keep an O(N) value
+set. Rebuild also persists a shadow generation before atomic cutover.
 These APIs expose no common cancellation or memory-budget contract. These are
 implementation constraints, not lifecycle guarantees for callers; see the
 [index roadmap](ROADMAP.md).

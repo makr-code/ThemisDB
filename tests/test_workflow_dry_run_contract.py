@@ -66,12 +66,62 @@ def evaluate_sarif_upload_condition(
 
 
 class WorkflowDryRunContractTests(unittest.TestCase):
+    def test_wave_a_gpu_build_disables_unrelated_llm_in_both_modes(self) -> None:
+        workflow = load_workflow("wave-a-gpu-ci-execution.yml")
+        steps = workflow["jobs"]["phase2-build-gpu-module"]["steps"]
+        configure = next(
+            step["run"] for step in steps
+            if step.get("name") == "Configure CMake (GPU optional, CPU fallback)"
+        )
+        gpu, cpu = configure.split("\nelse\n", 1)
+        for mode, expected in ((gpu, "ON"), (cpu, "OFF")):
+            self.assertIn(f"-DTHEMIS_ENABLE_GPU={expected}", mode)
+            self.assertIn(f"-DTHEMIS_ENABLE_CUDA={expected}", mode)
+            self.assertIn("-DTHEMIS_ENABLE_LLM=OFF", mode)
+
     def test_mainline_full_suite_runs_for_each_develop_push(self) -> None:
         triggers = load_workflow("build-mainline.yml").get(
             True, load_workflow("build-mainline.yml").get("on", {})
         )
         self.assertIn("push", triggers)
         self.assertEqual(triggers["push"]["branches"], ["develop"])
+        self.assertIn("CMakeLists.txt", triggers["push"]["paths"])
+        self.assertIn("src/**", triggers["push"]["paths"])
+        self.assertNotIn(".github/workflows/**", triggers["push"]["paths"])
+
+    def test_post_merge_heavy_scans_are_build_path_scoped(self) -> None:
+        codeql = load_workflow("security-codeql.yml").get(
+            True, load_workflow("security-codeql.yml").get("on", {})
+        )
+        self.assertIn("src/**", codeql["push"]["paths"])
+        self.assertIn("include/**", codeql["push"]["paths"])
+        self.assertNotIn(".github/workflows/**", codeql["push"]["paths"])
+
+    def test_pr_core_heavy_steps_are_changed_scope_gated(self) -> None:
+        workflow = load_workflow("gate-pr-core.yml")
+        steps = workflow["jobs"]["preflight-ci-policy"]["steps"]
+        by_name = {step.get("name"): step for step in steps}
+        self.assertIn("Classify changed files for focused PR checks", by_name)
+        for name, output in (
+            ("Test test-registration guard", "cmake"),
+            ("Test CMake registration contracts", "cmake"),
+            ("Validate centralized publishing metadata", "publishing"),
+            ("Test final runtime inference gate configuration", "runtime"),
+            ("Test transaction evidence gate", "transaction"),
+            ("Test deployment runtime and package guards", "deployment"),
+        ):
+            self.assertIn(
+                f"steps.scope.outputs.{output}",
+                by_name[name]["if"],
+            )
+        self.assertIn(
+            "steps.scope.outputs.workflow",
+            by_name["Test workflow automation contracts"]["if"],
+        )
+        self.assertIn(
+            "steps.scope.outputs.automation",
+            by_name["Test roadmap issue automation"]["if"],
+        )
 
     def test_ctest_evidence_monitor_fails_closed_for_missing_or_expired_artifacts(self) -> None:
         workflow = load_workflow("maintenance-ctest-evidence-monitor.yml")
@@ -150,6 +200,28 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             if step.get("name") == "Save updated compiler and dependency cache"
         )
         self.assertIn("inputs.cache_write_enabled", save["if"])
+
+    def test_release_dispatch_scope_profiles_are_user_facing_and_safe(self) -> None:
+        workflow = load_workflow("release-mainline.yml")
+        inputs = workflow[True]["workflow_dispatch"]["inputs"]
+        self.assertEqual(inputs["scope_profile"]["default"], "standard")
+        self.assertEqual(
+            inputs["scope_profile"]["options"],
+            ["standard", "linux-only", "windows-only", "arm64-only", "custom"],
+        )
+        matrix = workflow["jobs"]["build-matrix"]["with"]
+        self.assertIn("inputs.scope_profile", matrix["build_matrix"])
+        self.assertIn("inputs.scope_profile", matrix["os"])
+        self.assertIn("inputs.scope_profile", matrix["architecture"])
+        for name in ("build_matrix", "os", "architecture"):
+            self.assertIn("scope_profile=custom", inputs[name]["description"])
+
+        nightly = load_workflow("release-nightly.yml")
+        build = next(
+            step for step in nightly["jobs"]["publish-docker"]["steps"]
+            if step.get("id") == "build-candidate"
+        )
+        self.assertIs(build["with"]["pull"], False)
 
     def test_release_packages_are_attested_and_verified_before_publication(self) -> None:
         workflow = load_workflow("release-mainline.yml")
@@ -346,7 +418,11 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             "maintenance-docs.yml",
             "maintenance-pr-failure-diagnosis.yml",
             "maintenance-soll-ist-gap-issues.yml",
+            "maintenance-developer-diaries.yml",
             "publish-wiki.yml",
+            "compliance-governance-gates.yml",
+            "compliance-supply-chain.yml",
+            "release-devdb-vscode.yml",
             "build-widget.yml",
             "build-mainline.yml",
             "build-llm-inference.yml",
@@ -386,6 +462,35 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                 self.assertEqual(dry_run["type"], "boolean")
                 self.assertIs(dry_run["default"], True)
 
+    def test_new_manual_mutation_guards_suppress_dispatch_writes(self) -> None:
+        governance = load_workflow("compliance-governance-gates.yml")
+        for job_name in ("waiver-expiration-check", "branch-protection-drift"):
+            write_steps = [
+                step for step in governance["jobs"][job_name]["steps"]
+                if "status-flags-and-issues" in str(step.get("uses", ""))
+            ]
+            self.assertTrue(write_steps)
+            for step in write_steps:
+                self.assertIn("inputs.dry_run != true", step.get("if", ""))
+
+        supply = load_workflow("compliance-supply-chain.yml")
+        freshness = supply["jobs"]["dependency-freshness"]
+        mutating_steps = [
+            step for step in freshness["steps"]
+            if "status-flags-and-issues" in str(step.get("uses", ""))
+            or "upload-sarif" in str(step.get("uses", ""))
+        ]
+        self.assertTrue(mutating_steps)
+        for step in mutating_steps:
+            self.assertIn("inputs.dry_run != true", step.get("if", ""))
+
+        diaries = load_workflow("maintenance-developer-diaries.yml")
+        self.assertIn("inputs.dry_run != true", diaries["jobs"]["issue-sync"]["if"])
+        self.assertIn("inputs.dry_run != true", diaries["jobs"]["documentation-pr"]["if"])
+
+        devdb = load_workflow("release-devdb-vscode.yml")
+        self.assertIn("inputs.dry_run != true", devdb["jobs"]["publish"]["if"])
+
     def test_ai_working_maintenance_write_permissions_are_job_scoped(self) -> None:
         workflow = load_workflow("maintenance-ai-working.yml")
 
@@ -403,9 +508,21 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         workflow = load_workflow("maintenance-developer-diaries.yml")
         triggers = workflow.get(True, workflow.get("on", {}))
         manual = triggers["workflow_dispatch"]["inputs"]
+        self.assertIs(manual["dry_run"]["default"], True)
         self.assertIs(manual["create_docs_pr"]["default"], False)
         self.assertIs(manual["sync_issues"]["default"], False)
-        self.assertEqual(manual["max_new_issues"]["default"], "3")
+        self.assertEqual(manual["max_new_issues"]["default"], "10")
+        self.assertEqual(
+            manual["max_new_issues"]["options"],
+            ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
+        )
+        self.assertEqual(
+            triggers["schedule"],
+            [
+                {"cron": "15 3 * * 2"},
+                {"cron": "15 3 * * 0,1,3,4,5,6"},
+            ],
+        )
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertEqual(workflow["concurrency"]["cancel-in-progress"], False)
 
@@ -433,6 +550,10 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             jobs["documentation-pr"]["permissions"],
             {"actions": "read", "contents": "read"},
         )
+        self.assertIn(
+            "github.event.schedule == '15 3 * * 2'",
+            jobs["documentation-pr"]["if"],
+        )
         pr_step = next(
             step for step in jobs["documentation-pr"]["steps"]
             if step.get("uses") == "peter-evans/create-pull-request@v8.1.1"
@@ -443,6 +564,37 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             {step.get("uses") for step in jobs["documentation-pr"]["steps"]},
         )
         self.assertEqual(jobs["run-summary"]["if"], "always()")
+
+    def test_copilot_roadmap_queue_is_serialized_and_human_gated(self) -> None:
+        workflow = load_workflow("maintenance-copilot-roadmap-queue.yml")
+        triggers = workflow.get(True, workflow.get("on", {}))
+        self.assertEqual(
+            triggers["schedule"],
+            [{"cron": "45 3 * * *"}, {"cron": "45 15 * * *"}],
+        )
+        self.assertIs(
+            triggers["workflow_dispatch"]["inputs"]["dry_run"]["default"],
+            True,
+        )
+        self.assertEqual(workflow["concurrency"]["group"], "copilot-roadmap-queue")
+        self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
+
+        job = workflow["jobs"]["queue"]
+        self.assertEqual(
+            job["permissions"],
+            {
+                "contents": "read",
+                "issues": "write",
+                "pull-requests": "write",
+            },
+        )
+        advance = next(
+            step for step in job["steps"]
+            if step.get("name") == "Inspect or advance serialized queue"
+        )
+        self.assertIn("inputs.dry_run != true", advance["run"])
+        self.assertIn("--apply", advance["run"])
+        self.assertIn("COPILOT_ROADMAP_QUEUE_ENABLED", job["if"])
 
     def test_mainline_and_llm_manual_dry_runs_preserve_validation_and_suppress_tracker_writes(self) -> None:
         mainline = load_workflow("build-mainline.yml")
@@ -667,6 +819,21 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                     self.assertEqual(caller["uses"], "./.github/workflows/reusable-cmake-build.yml")
                     self.assertEqual(caller["permissions"], expected)
 
+    def test_pr_afl_findings_are_packaged_before_artifact_upload(self) -> None:
+        job = load_workflow("security-fuzzing.yml")["jobs"]["pr-fuzz"]
+        steps = job["steps"]
+        package = next(
+            step for step in steps
+            if step.get("name") == "Package AFL findings for portable artifact upload"
+        )
+        upload = next(step for step in steps if step.get("name") == "Upload AFL findings")
+        self.assertLess(steps.index(package), steps.index(upload))
+        self.assertIn("tar -C build-fuzz -czf", package["run"])
+        self.assertEqual(
+            upload["with"]["path"],
+            "build-fuzz/portable-artifacts/afl-findings.tar.gz",
+        )
+
     def test_pr_gate_feedback_permissions_are_scoped_to_mutating_jobs(self) -> None:
         workflow_permissions = {"contents": "read"}
         issue_and_pr_permissions = {
@@ -758,6 +925,25 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                 self.assertTrue(writes)
                 self.assertTrue(
                     all("github.event_name == 'pull_request'" in step["if"] for step in writes)
+                )
+
+        for name in ("gate-distributed-knowledge.yml", "test-helm-chart.yml"):
+            with self.subTest(nonblocking_feedback=name):
+                feedback = load_workflow(name)["jobs"]["gate-feedback"]
+                self.assertEqual(
+                    feedback["permissions"],
+                    {"issues": "write", "pull-requests": "write"},
+                )
+                mutations = [
+                    step for step in feedback["steps"]
+                    if step.get("id", "").startswith("feedback-")
+                ]
+                self.assertTrue(mutations)
+                self.assertTrue(all("continue-on-error" not in step for step in mutations))
+                self.assertIs(feedback["continue-on-error"], True)
+                self.assertTrue(
+                    any(step.get("name") == "Record feedback limitations"
+                        for step in feedback["steps"])
                 )
 
         primary_feedback = load_workflow("gate-pr-primary-doc-structure.yml")["jobs"]["gate-feedback"]
@@ -943,6 +1129,37 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                 for step in feedback["steps"]
             )
         )
+        audit = next(
+            step for step in validation["steps"]
+            if step.get("name") == "Run benchmark coverage audit"
+        )
+        self.assertIn("PIPESTATUS[0]", audit["run"])
+        self.assertIn("-s /tmp/audit_report.json", audit["run"])
+        inventory = next(
+            step for step in validation["steps"]
+            if step.get("name") == "Inventory test and benchmark standard migration"
+        )
+        self.assertNotIn("--strict", inventory["run"])
+
+    def test_release_benchmark_summary_preserves_audit_findings_as_gate_inputs(self) -> None:
+        workflow = load_workflow("gate-release-benchmark-validation.yml")
+        audit_job = workflow["jobs"]["audit_benchmarks"]
+        audit = next(
+            step for step in audit_job["steps"]
+            if step.get("name") == "Run benchmark coverage audit"
+        )
+        self.assertIn("audit_exit=$?", audit["run"])
+        self.assertIn("-s /tmp/audit_report.json", audit["run"])
+        decision = workflow["jobs"]["release_gate_decision"]
+        self.assertIn(
+            "exit 1",
+            next(
+                step for step in decision["steps"]
+                if step.get("name") == "Parse gate status"
+            )["run"],
+        )
+        summary = workflow["jobs"]["gate_summary"]["steps"][0]["run"]
+        self.assertIn("needs.audit_benchmarks.outputs.gate_status", summary)
 
     def test_winget_e2e_dry_run_preserves_validation_and_suppresses_submission(self) -> None:
         workflow = load_workflow("build-widget.yml")
@@ -1175,7 +1392,17 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         submit = jobs["create-fork-pr"]
         self.assertIn("inputs.dry_run != true", submit["if"])
         self.assertIn("needs.detect-release.outputs.should-submit == 'true'", submit["if"])
-        self.assertEqual(submit["environment"], "winget-production")
+        self.assertNotIn("environment", submit)
+        self.assertIn("publication-gate", submit["needs"])
+        self.assertIn("needs.publication-gate.outputs.approved == 'true'", submit["if"])
+        self.assertEqual(
+            jobs["publication-gate"]["uses"],
+            "./.github/workflows/reusable-release-publication-gate.yml",
+        )
+        self.assertEqual(
+            jobs["publication-gate"]["with"]["environment_name"],
+            "winget-production",
+        )
         self.assertEqual(submit["permissions"], {"contents": "read"})
         notify = jobs["notify"]["steps"][0]
         self.assertIn("no WinGet PR or GitHub issue update was attempted", notify["run"])
@@ -1217,8 +1444,11 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         publish = jobs["publish-linux-distro-bundle"]
         self.assertEqual(
             publish["if"],
-            "needs.detect-release.outputs.publish_requested == 'true' && needs.detect-release.outputs.dry_run_enabled != 'true'",
+            "needs.detect-release.outputs.publish_requested == 'true' && "
+            "needs.detect-release.outputs.dry_run_enabled != 'true' && "
+            "needs.publication-gate.outputs.approved == 'true'",
         )
+        self.assertIn("publication-gate", publish["needs"])
         summary = jobs["run-summary"]["steps"][1]["with"]["scope"]
         self.assertIn("dry-run; external writes suppressed", summary)
         self.assertIn("needs.detect-release.outputs.publish_requested", summary)
@@ -1423,7 +1653,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         publish = jobs["publish-architecture"]
         self.assertEqual(
             publish["permissions"],
-            {"contents": "write", "pull-requests": "write", "issues": "write"},
+            {"contents": "write", "pull-requests": "write"},
         )
         self.assertIn("needs.generate-architecture.outputs.changed == 'true'", publish["if"])
         self.assertIn("github.event_name != 'workflow_dispatch'", publish["if"])
@@ -1437,9 +1667,95 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertNotIn("persist-credentials", publish_checkout["with"])
         download = next(step for step in publish["steps"] if step.get("name") == "Download validated architecture outputs")
         self.assertEqual(download["with"]["name"], "architecture-outputs-${{ github.run_id }}")
-        self.assertIn("git push origin", next(step for step in publish["steps"] if step.get("id") == "branch")["run"])
+        branch_script = next(step for step in publish["steps"] if step.get("id") == "branch")["run"]
+        self.assertIn('git push origin "$BRANCH"', branch_script)
+        self.assertNotIn("--force", branch_script)
+        pr_step = next(step for step in publish["steps"] if step.get("name") == "Open or update pull request")
+        self.assertEqual(pr_step["uses"], "./.github/actions/status-flags-and-issues")
+        self.assertEqual(pr_step["with"]["operation"], "upsert_pr")
+        self.assertEqual(pr_step["with"]["pr-draft"], "true")
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.dry_run", steps[-1]["env"]["DRY_RUN"])
         self.assertEqual(set(jobs["run-summary"]["needs"]), {"generate-architecture", "publish-architecture"})
+
+    def test_architecture_publish_fast_forwards_and_rejects_unrelated_conflicts(self) -> None:
+        workflow = load_workflow("maintenance-architecture-ci.yml")
+        steps = workflow["jobs"]["publish-architecture"]["steps"]
+        script = next(step["run"] for step in steps if step.get("id") == "branch")
+        script = script.replace("${{ github.event_name }}", "push")
+        branch = "chore/update-architecture-model"
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            remote = root / "remote.git"
+            work = root / "work"
+            work.mkdir()
+
+            def git(*args: str, cwd: Path = work) -> str:
+                return subprocess.run(
+                    ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+                ).stdout.strip()
+
+            git("init", "--bare", str(remote), cwd=root)
+            git(f"--git-dir={remote}", "config", "receive.denyNonFastForwards", "true")
+            git("init")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.com")
+            git("remote", "add", "origin", str(remote))
+            for name in ("ARCHITECTURE.JSON", "ARCHITECTURE.md", "other.txt"):
+                (work / name).write_text("base\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-m", "source")
+            base = git("rev-parse", "HEAD")
+            artifacts = work / "architecture-outputs"
+            artifacts.mkdir()
+            for name in ("ARCHITECTURE.JSON", "ARCHITECTURE.md"):
+                (artifacts / name).write_text("generated one\n", encoding="utf-8")
+
+            def publish() -> subprocess.CompletedProcess:
+                return subprocess.run(
+                    ["bash", "-e", "-c", script], cwd=work, capture_output=True, text=True,
+                    env={**os.environ, "GITHUB_OUTPUT": str(root / "output")},
+                )
+
+            first = publish()
+            self.assertEqual(first.returncode, 0, first.stderr)
+            first_tip = git("rev-parse", f"refs/remotes/origin/{branch}")
+            git("checkout", "--detach", base)
+            for name in ("ARCHITECTURE.JSON", "ARCHITECTURE.md"):
+                (work / name).write_text("source change\n", encoding="utf-8")
+                (artifacts / name).write_text("generated two\n", encoding="utf-8")
+            (work / "other.txt").write_text("source change\n", encoding="utf-8")
+            git("add", "ARCHITECTURE.JSON", "ARCHITECTURE.md", "other.txt")
+            git("commit", "-m", "new source")
+            source = git("rev-parse", "HEAD")
+
+            second = publish()
+            self.assertEqual(second.returncode, 0, second.stderr)
+            second_tip = git("rev-parse", f"refs/remotes/origin/{branch}")
+            git("merge-base", "--is-ancestor", first_tip, second_tip)
+            git("merge-base", "--is-ancestor", source, second_tip)
+            self.assertEqual((work / "ARCHITECTURE.JSON").read_text(), "generated two\n")
+            self.assertEqual((work / "ARCHITECTURE.md").read_text(), "generated two\n")
+            self.assertEqual((work / "other.txt").read_text(), "source change\n")
+
+            git("checkout", "--detach", source)
+            repeated = publish()
+            self.assertEqual(repeated.returncode, 0, repeated.stderr)
+            self.assertEqual(git("rev-parse", f"refs/remotes/origin/{branch}"), second_tip)
+
+            (work / "other.txt").write_text("branch change\n", encoding="utf-8")
+            git("add", "other.txt")
+            git("commit", "-m", "branch change")
+            git("push", "origin", branch)
+            branch_tip = git("rev-parse", "HEAD")
+            git("checkout", "--detach", source)
+            (work / "other.txt").write_text("conflicting source change\n", encoding="utf-8")
+            git("add", "other.txt")
+            git("commit", "-m", "conflicting source change")
+            conflict = publish()
+            self.assertNotEqual(conflict.returncode, 0)
+            self.assertIn("unrelated conflicts", conflict.stdout)
+            self.assertEqual(git("rev-parse", f"refs/remotes/origin/{branch}"), branch_tip)
 
     def test_manual_wiki_gate_dry_run_suppresses_issue_mutations(self) -> None:
         workflow = load_workflow("wiki-pr-gate.yml")
@@ -1872,9 +2188,9 @@ async function exercise(operation, existing, allowMissing = false, existingState
             ["5 4 * * 2", "5 4 * * 4"],
         )
         jobs = workflow["jobs"]
-        self.assertIn("github.event.schedule == '0 4 * * 2'", jobs["gs3-gap-triage"]["if"])
-        self.assertIn("github.event.schedule == '0 4 * * 2'", jobs["doxygen-header-update"]["if"])
-        self.assertIn("github.event.schedule == '0 4 * * 4'", jobs["security-alert-triage"]["if"])
+        self.assertIn("github.event.schedule == '5 4 * * 2'", jobs["gs3-gap-triage"]["if"])
+        self.assertIn("github.event.schedule == '5 4 * * 2'", jobs["doxygen-header-update"]["if"])
+        self.assertIn("github.event.schedule == '5 4 * * 4'", jobs["security-alert-triage"]["if"])
         dry_run = triggers["workflow_dispatch"]["inputs"]["dry_run"]
         self.assertEqual(dry_run["type"], "boolean")
         self.assertIs(dry_run["default"], True)
@@ -1922,13 +2238,18 @@ async function exercise(operation, existing, allowMissing = false, existingState
         self.assertIn("Job summary", {step.get("name") for step in security})
 
         doxygen = jobs["doxygen-header-update"]["steps"]
-        for name in ("Configure git for PR commit", "Create PR branch and open PR"):
+        for name in ("Configure git for PR commit", "Create and push PR branch"):
             step = next(step for step in doxygen if step.get("name") == name)
             with self.subTest(job="doxygen", step=name):
                 self.assertIn(mutation_guard, step["if"])
         preview = next(step for step in doxygen if step.get("name") == "Preview Doxygen PR publication (manual dry-run)")
         self.assertIn("inputs.dry_run == true", preview["if"])
         self.assertIn("No branch was pushed", preview["run"])
+        pr_step = next(step for step in doxygen if step.get("name") == "Open or update Doxygen pull request")
+        self.assertEqual(pr_step["uses"], "./.github/actions/status-flags-and-issues")
+        self.assertEqual(pr_step["with"]["operation"], "upsert_pr")
+        self.assertEqual(pr_step["with"]["pr-draft"], "true")
+        self.assertIn(mutation_guard, pr_step["if"])
         checkout = next(step for step in doxygen if step.get("name") == "Checkout repository")
         self.assertIn("persist-credentials", checkout["with"])
 
@@ -2123,6 +2444,33 @@ async function exercise(operation, existing, allowMissing = false, existingState
         bootstrap = next(step for step in preflight["steps"] if step.get("name") == "Bootstrap build tracker issue (schedule gate)")
         self.assertEqual(bootstrap["if"], "github.event_name == 'schedule'")
 
+        for job_name in (
+            "wave-a-flow-benchmark-gates",
+            "nightly-benchmark-sweep",
+            "gpu-bench-cpu-fallback",
+        ):
+            dependency_step = next(
+                step for step in benchmarks["jobs"][job_name]["steps"]
+                if step.get("name") == "Install build dependencies"
+            )
+            self.assertIn("libcpp-httplib-dev", dependency_step["run"])
+        flow_deps = next(
+            step for step in benchmarks["jobs"]["wave-a-flow-benchmark-gates"]["steps"]
+            if step.get("name") == "Install build dependencies"
+        )
+        self.assertIn("libgtest-dev", flow_deps["run"])
+        cpu_build = next(
+            step for step in benchmarks["jobs"]["gpu-bench-cpu-fallback"]["steps"]
+            if step.get("name") == "Build GPU benchmark targets (CPU fallback)"
+        )
+        self.assertNotIn("exit 0", cpu_build["run"])
+        tests_cmake = (ROOT / "tests" / "CMakeLists.txt").read_text(encoding="utf-8")
+        for matrix_row in benchmarks["jobs"]["wave-a-longrun-evidence"]["strategy"]["matrix"]["include"]:
+            self.assertIn(
+                f"add_custom_target({matrix_row['build_target']}",
+                tests_cmake,
+            )
+
         gpu = load_workflow("build-wave-a-gpu.yml")
         self.assertEqual(gpu["permissions"], {"contents": "read"})
 
@@ -2233,7 +2581,7 @@ async function exercise(operation, existing, allowMissing = false, existingState
 
         codeql = load_workflow("security-codeql.yml")
         self.assertIn("schedule", codeql.get(True, codeql.get("on")))
-        self.assertEqual(codeql["permissions"]["security-events"], "write")
+        self.assertEqual(codeql["permissions"], {"contents": "read", "actions": "read"})
         expected_upload = (
             "${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true "
             "&& 'never' || 'always' }}"
@@ -2246,6 +2594,10 @@ async function exercise(operation, existing, allowMissing = false, existingState
         )
         for job_name in ("analyze", "analyze-csharp", "analyze-rust"):
             with self.subTest(codeql_job=job_name):
+                self.assertEqual(
+                    codeql["jobs"][job_name]["permissions"]["security-events"],
+                    "write",
+                )
                 steps = codeql["jobs"][job_name]["steps"]
                 analyze = next(step for step in steps if "codeql-action/analyze@" in step.get("uses", ""))
                 self.assertEqual(analyze["with"]["upload"], expected_upload)
@@ -2318,9 +2670,33 @@ async function exercise(operation, existing, allowMissing = false, existingState
         self.assertIn("schedule", fortify.get(True, fortify.get("on")))
         fortify_steps = fortify["jobs"]["Fortify-AST-Scan"]["steps"]
         scanner = next(step for step in fortify_steps if "fortify/github-action@" in step.get("uses", ""))
-        self.assertEqual(
+        self.assertIn(
+            "steps.fortify-provider.outputs.available == 'true'",
             scanner["if"],
+        )
+        self.assertIn(
             "github.event_name != 'workflow_dispatch' || inputs.dry_run != true",
+            scanner["if"],
+        )
+        provider = next(
+            step for step in fortify_steps
+            if step.get("id") == "fortify-provider"
+        )
+        self.assertIn("FOD_TENANT", provider["env"])
+        self.assertIn("SSC_TOKEN", provider["env"])
+        self.assertIn("DEBRICKED_TOKEN", provider["env"])
+        self.assertIn("${DEBRICKED_TOKEN:-}", provider["run"])
+        self.assertFalse(any(
+            "Require configured Fortify provider" in step.get("name", "")
+            for step in fortify_steps
+        ))
+        self.assertIn(
+            "available=false",
+            provider["run"],
+        )
+        self.assertIn(
+            "vendor scan is skipped",
+            provider["run"],
         )
         self.assertEqual(
             {name: scanner["env"][name] for name in (
@@ -2343,8 +2719,9 @@ async function exercise(operation, existing, allowMissing = false, existingState
             "github.event_name == 'workflow_dispatch' && inputs.dry_run == true",
         )
         self.assertIn("intentionally skipped", skipped["run"])
-        self.assertIn("Scheduled runs", skipped["run"])
+        self.assertIn("otherwise they skip successfully", skipped["run"])
 
+    @unittest.skipIf(os.name == "nt", "Bash script execution is covered by Linux CI")
     def test_dast_dry_run_retains_reports_and_rejects_unsupported_modes(self) -> None:
         workflow = load_workflow("security-dast-zap.yml")
         triggers = workflow.get(True, workflow.get("on"))
@@ -2378,10 +2755,12 @@ async function exercise(operation, existing, allowMissing = false, existingState
         )
         for scan_mode, event_name, accepted in cases:
             with self.subTest(scan_mode=scan_mode, event=event_name):
+                portable_script = "\n".join(
+                    validation_script.splitlines()[1:]
+                )
                 result = subprocess.run(
-                    ["bash", "-e"],
-                    input=validation_script,
-                    text=True,
+                    ["bash"],
+                    input=portable_script.encode("utf-8"),
                     capture_output=True,
                     env={
                         **os.environ,
@@ -2390,7 +2769,32 @@ async function exercise(operation, existing, allowMissing = false, existingState
                         "GITHUB_OUTPUT": os.devnull,
                     },
                 )
-                self.assertEqual(result.returncode == 0, accepted, result.stderr)
+                self.assertEqual(
+                    result.returncode == 0,
+                    accepted,
+                    result.stderr.decode("utf-8", errors="replace"),
+                )
+
+    def test_dast_builds_reuse_one_shared_gha_cache_scope(self) -> None:
+        workflow = load_workflow("security-dast-zap.yml")
+        builds = []
+        for job_id in ("zap-baseline", "zap-api-scan", "zap-full-scan"):
+            step = next(
+                step
+                for step in workflow["jobs"][job_id]["steps"]
+                if step.get("name") == "Build ThemisDB image (Community, CPU-only, no tests)"
+            )
+            builds.append(step["run"])
+
+        for command in builds:
+            self.assertIn(
+                "--cache-from type=gha,scope=themisdb-dast-amd64-community",
+                command,
+            )
+            self.assertIn(
+                "--cache-to type=gha,mode=max,scope=themisdb-dast-amd64-community",
+                command,
+            )
 
         jobs = workflow["jobs"]
         for job_name, upload_name, artifact_name in (

@@ -1,0 +1,137 @@
+name: "Build: PostgreSQL JDBC / BenchBase Bounded Smoke"
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_binary:
+        description: "Absolute path on the self-hosted Windows runner"
+        required: true
+        type: string
+      server_config:
+        description: "Server config path on the self-hosted Windows runner"
+        required: true
+        type: string
+      expected_server_sha256:
+        description: "Reviewed SHA-256 for the supplied server binary"
+        required: true
+        type: string
+      expected_server_config_sha256:
+        description: "Reviewed SHA-256 for the supplied server config"
+        required: true
+        type: string
+      server_source_revision:
+        description: "Full ThemisDB checkout revision used to build the supplied binary"
+        required: true
+        type: string
+      postgres_port:
+        description: "Free loopback port for the isolated server"
+        required: true
+        type: string
+      jdbc_driver_jar:
+        description: "Externally provisioned PostgreSQL JDBC JAR path"
+        required: true
+        type: string
+      jdbc_driver_sha256:
+        description: "Pinned PostgreSQL JDBC JAR SHA-256"
+        required: true
+        type: string
+      jdbc_driver_revision:
+        description: "Pinned PostgreSQL JDBC package/revision identity"
+        required: true
+        type: string
+      benchbase_jar:
+        description: "Externally provisioned upstream BenchBase JAR path"
+        required: true
+        type: string
+      benchbase_sha256:
+        description: "Pinned BenchBase JAR SHA-256"
+        required: true
+        type: string
+      benchbase_revision:
+        description: "Pinned upstream BenchBase revision"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: postgres-jdbc-benchbase-smoke
+  cancel-in-progress: false
+
+jobs:
+  run-summary:
+    continue-on-error: true
+    name: "Validate: Run Summary"
+    if: always()
+    needs: [bounded-smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/write-run-summary
+        with:
+          scope: "Bounded PostgreSQL JDBC and BenchBase smoke"
+          job-results: ${{ toJSON(needs) }}
+
+  bounded-smoke:
+    name: "Bounded JDBC and YCSB smoke (not compatibility evidence)"
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Static contracts
+        shell: pwsh
+        run: |
+          python -m unittest discover `
+            -s benchmarks/tests `
+            -p 'test_benchbase*.py'
+
+      - name: Run pinned external-artifact gate
+        shell: pwsh
+        env:
+          THEMIS_GATE_SERVER_BINARY: ${{ inputs.server_binary }}
+          THEMIS_GATE_SERVER_CONFIG: ${{ inputs.server_config }}
+          THEMIS_GATE_EXPECTED_SERVER_SHA256: ${{ inputs.expected_server_sha256 }}
+          THEMIS_GATE_EXPECTED_SERVER_CONFIG_SHA256: ${{ inputs.expected_server_config_sha256 }}
+          THEMIS_GATE_SERVER_SOURCE_REVISION: ${{ inputs.server_source_revision }}
+          THEMIS_GATE_POSTGRES_PORT: ${{ inputs.postgres_port }}
+          THEMIS_GATE_JDBC_DRIVER_JAR: ${{ inputs.jdbc_driver_jar }}
+          THEMIS_GATE_JDBC_DRIVER_SHA256: ${{ inputs.jdbc_driver_sha256 }}
+          THEMIS_GATE_JDBC_DRIVER_REVISION: ${{ inputs.jdbc_driver_revision }}
+          THEMIS_GATE_BENCHBASE_JAR: ${{ inputs.benchbase_jar }}
+          THEMIS_GATE_BENCHBASE_SHA256: ${{ inputs.benchbase_sha256 }}
+          THEMIS_GATE_BENCHBASE_REVISION: ${{ inputs.benchbase_revision }}
+        run: |
+          tools/ci/run_postgres_jdbc_benchbase_gate.ps1 `
+            -ServerBinary $env:THEMIS_GATE_SERVER_BINARY `
+            -ServerConfig $env:THEMIS_GATE_SERVER_CONFIG `
+            -ExpectedServerSha256 $env:THEMIS_GATE_EXPECTED_SERVER_SHA256 `
+            -ExpectedServerConfigSha256 $env:THEMIS_GATE_EXPECTED_SERVER_CONFIG_SHA256 `
+            -ServerSourceRevision $env:THEMIS_GATE_SERVER_SOURCE_REVISION `
+            -PostgresPort ([int]$env:THEMIS_GATE_POSTGRES_PORT) `
+            -JdbcDriverJar $env:THEMIS_GATE_JDBC_DRIVER_JAR `
+            -JdbcDriverSha256 $env:THEMIS_GATE_JDBC_DRIVER_SHA256 `
+            -JdbcDriverRevision $env:THEMIS_GATE_JDBC_DRIVER_REVISION `
+            -BenchBaseJar $env:THEMIS_GATE_BENCHBASE_JAR `
+            -BenchBaseSha256 $env:THEMIS_GATE_BENCHBASE_SHA256 `
+            -BenchBaseRevision $env:THEMIS_GATE_BENCHBASE_REVISION `
+            -OutputDirectory '${{ github.workspace }}\postgres-jdbc-smoke-artifacts' `
+            -Overwrite
+
+      - name: Upload bounded smoke evidence
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: postgres-jdbc-benchbase-bounded-smoke-${{ github.run_number }}
+          path: postgres-jdbc-smoke-artifacts/
+          if-no-files-found: warn
+          retention-days: 14

@@ -1401,7 +1401,12 @@ paths:
       tags: [vector]
       description: |
         Führt eine k-NN Suche im Vektorindex aus. Optional Cursor‑Pagination mit `use_cursor` und `cursor`.
-        Ohne Cursor werden die Ergebnisse im Legacy-Format zurückgegeben.
+        Ohne Cursor werden die Ergebnisse im Legacy-Format zurückgegeben. Vollständige Antworten enthalten
+        den tatsächlich verwendeten `backend` sowie `complete` und `fallback`. Unvollständige ANN-Ergebnisse
+        werden mit HTTP 206 und `incomplete_reason` geliefert. Ein nicht gebautes oder zur Laufzeit
+        nicht verfügbares angefordertes FAISS-/DiskANN-Backend sowie noch nicht trainiertes FAISS-IVF
+        schlagen fehl und werden nicht auf einen anderen Backend-Namen oder auf eine synthetische Antwort
+        umgeleitet. Vulkan bleibt der primäre GPU-Pfad; diese FAISS-Manager-Integration ist CPU-basiert.
       requestBody:
         required: true
         content:
@@ -1411,6 +1416,14 @@ paths:
       responses:
         '200':
           description: Suchergebnisse
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/VectorSearchResponseLegacy'
+                  - $ref: '#/components/schemas/VectorSearchPaginatedResponse'
+        '206':
+          description: Nutzbare, ausdrücklich unvollständige Suchergebnisse
           content:
             application/json:
               schema:
@@ -2609,11 +2622,10 @@ paths:
                 column: { type: string, description: Column name (use "col1+col2" for composite) }
                 online:
                   type: boolean
-                  default: false
+                  default: true
                   description: >
-                    When true, the live index remains readable throughout the rebuild.
-                    New entries are written to a shadow prefix and atomically swapped
-                    into the live prefix once the scan completes.
+                    Accepted for compatibility. Rebuilds always use atomic shadow
+                    publication; false does not select a non-atomic fallback.
                 throttle_us:
                   type: integer
                   format: int32
@@ -2621,7 +2633,7 @@ paths:
                   default: 0
                   description: >
                     Microseconds to sleep every 100 entities during an online rebuild
-                    (0 = no throttling). Only effective when online=true.
+                    (0 = no throttling).
       responses:
         '200':
           description: Index rebuilt
@@ -2630,7 +2642,8 @@ paths:
               schema:
                 type: object
                 properties:
-                  success: { type: boolean }
+                  success: { type: boolean, enum: [true] }
+                  outcome: { type: string, enum: [success] }
                   table: { type: string }
                   column: { type: string }
                   online: { type: boolean }
@@ -2638,6 +2651,12 @@ paths:
                   estimated_size_bytes: { type: integer, format: int64 }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: Another secondary-index rebuild or writer is in progress
+        '500':
+          description: Rebuild failed; response outcome is failure
+        '501':
+          description: No matching supported index exists; response outcome is unsupported
 
   /index/reindex:
     post:
@@ -8918,7 +8937,11 @@ components:
           items: { $ref: '#/components/schemas/VectorSearchHit' }
         k: { type: integer }
         count: { type: integer }
-      required: [results, k, count]
+        complete: { type: boolean }
+        backend: { type: string }
+        fallback: { type: boolean }
+        incomplete_reason: { type: string }
+      required: [results, k, count, complete, backend, fallback]
     VectorSearchPaginatedResponse:
       type: object
       properties:
@@ -8928,7 +8951,11 @@ components:
         batch_size: { type: integer }
         has_more: { type: boolean }
         next_cursor: { type: string }
-      required: [items, batch_size, has_more]
+        complete: { type: boolean }
+        backend: { type: string }
+        fallback: { type: boolean }
+        incomplete_reason: { type: string }
+      required: [items, batch_size, has_more, complete, backend, fallback]
     VectorBatchInsertItem:
       type: object
       properties:

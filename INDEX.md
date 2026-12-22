@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Team
 Created: 2026-09-23
-Last Updated: 2026-11-13
+Last Updated: 2026-12-21
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -15,7 +15,7 @@ Canonical_References:
   - ai_context/developer_llm_wiki/INDEX.md
   - ai_context/developer_llm_wiki/MODULES_AND_APIS.md
   - ai_context/developer_llm_wiki/STORAGE.md
-Related_Milestone: DOC-WEEKLY-2026-W44
+Related_Milestone: DOC-WEEKLY-2026-W52
 ---
 
 # ThemisDB Root Index
@@ -69,6 +69,14 @@ Exact model backend not verifiable from final document text alone.
 - [GOVERNANCE.md](GOVERNANCE.md) — project roles and decision-making
 - [MAINTAINERS.md](MAINTAINERS.md) — maintainer and ownership information
 - [SOP.md](SOP.md) — recurring project procedures
+- [.github/WORKFLOW_REGISTRY.md](.github/WORKFLOW_REGISTRY.md) — live workflow
+  inventory, job topology, and Mainline status-projector coverage
+- [docs/CI_CD_WORKFLOWS.md](docs/CI_CD_WORKFLOWS.md) — operator-facing CI/CD
+  architecture, cache, evidence, and release-publication flow
+- [.github/BENCHMARK_CI.md](.github/BENCHMARK_CI.md) — canonical benchmark CI
+  lane definitions and evidence limits
+- [packaging/PUBLISHING_METADATA.json](packaging/PUBLISHING_METADATA.json) —
+  one-source GitHub, Docker Hub, and WinGet publishing metadata
 
 ### Documentation and AI operations
 

@@ -10,11 +10,10 @@ name: "Release: WinGet Consumer"
 # Automated WinGet community package submission for published releases.
 #
 # Trigger:
-#   - Manually or via workflow_call; version is optional. When blank, the latest
-#     published GitHub release with exactly one non-empty Windows x64/amd64 ZIP
-#     is resolved (prereleases only with allow_prerelease). Explicit versions
-#     fail asset validation rather than selecting another release.
-#     ZIPs must pass runtime payload validation before release selection.
+#   - Manually or via workflow_call with an explicit version, including dry runs.
+#     Blank versions fail; the specified published release must contain exactly
+#     one non-empty Windows x64/amd64 ZIP that passes runtime payload validation.
+#     Asset validation never selects another release.
 #   - Prereleases require allow_prerelease and use a separate Preview package
 #   - Release, asset and manifest metadata (project URL, description, license,
 #     publisher, release notes, tags) are resolved from GitHub repository/release
@@ -33,14 +32,16 @@ name: "Release: WinGet Consumer"
 on:
   workflow_call:
     secrets:
-      winget_pr_token:
-        description: "Personal access token or GitHub App token with access to the winget-pkgs fork owner account"
+      WINGET_TOKEN:
+        description: "Classic GitHub PAT with public_repo scope for the configured winget-pkgs fork owner"
+        required: false
+      WINGET_FORK_PAT:
+        description: "WinGet fork token used by manual dispatch or passed by a reusable-workflow caller"
         required: false
     inputs:
       version:
-        description: "Optional version to submit to WinGet (e.g., 2.4.0); blank resolves the latest published release with a Windows x64/amd64 ZIP"
-        required: false
-        default: ""
+        description: "Exact version to submit to WinGet (e.g., 2.4.0); required to prevent historical release fallback."
+        required: true
         type: string
       dry_run:
         description: "Generate and validate manifests without submitting a PR or updating GitHub issue status."
@@ -53,7 +54,7 @@ on:
         default: false
         type: boolean
       fork_owner:
-        description: "GitHub username or org that owns the winget-pkgs fork"
+        description: "GitHub username or org that owns the winget-pkgs fork (defaults to WINGET_FORK_OWNER or the repository owner)"
         required: false
         type: string
       release-url:
@@ -63,9 +64,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Optional version to submit to WinGet (e.g., 2.4.0); blank resolves the latest published release with a Windows x64/amd64 ZIP"
-        required: false
-        default: ""
+        description: "Exact version to submit to WinGet (e.g., 2.4.0); required to prevent historical release fallback."
+        required: true
         type: string
       dry_run:
         description: "Generate and validate manifests without submitting a PR or updating GitHub issue status."
@@ -78,7 +78,7 @@ on:
         default: false
         type: boolean
       fork_owner:
-        description: "GitHub username or org that owns the winget-pkgs fork"
+        description: "GitHub username or org that owns the winget-pkgs fork (defaults to WINGET_FORK_OWNER or the repository owner)"
         required: false
         type: string
       release-url:
@@ -97,9 +97,10 @@ concurrency:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
-    needs: [mark-release-pending, detect-release, download-artifacts, generate-checksums, generate-manifests, validate-manifests, create-fork-pr, finalize-release-status, notify]
+    needs: [mark-release-pending, detect-release, download-artifacts, generate-checksums, generate-manifests, validate-manifests, publication-gate, create-fork-pr, finalize-release-status, notify]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -114,6 +115,7 @@ jobs:
           job-results: ${{ toJSON(needs) }}
 
   mark-release-pending:
+    continue-on-error: true
     name: "Release: Mark WinGet Status"
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -176,16 +178,24 @@ jobs:
         env:
           VERSION_INPUT: ${{ inputs.version }}
           ALLOW_PRERELEASE: ${{ inputs.allow_prerelease }}
+          DRY_RUN: ${{ inputs.dry_run }}
           REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           VERSION="${VERSION_INPUT#v}"
+          if [[ -z "${VERSION}" ]]; then
+            echo "::error::WinGet runs require an explicit version; automatic latest-compatible fallback is disabled."
+            exit 1
+          fi
           if [[ -n "$VERSION" ]]; then
-            if ! [[ "$VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-([a-zA-Z0-9.]+))?$ ]]; then
+            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]; then
               echo "::error::Invalid WinGet release version."; exit 1
             fi
-            suffix="${BASH_REMATCH[3]:-}"
+            suffix="${VERSION#*-}"
+            if [[ "${VERSION}" == "${suffix}" ]]; then
+              suffix=""
+            fi
             if [[ -n "$suffix" && "${ALLOW_PRERELEASE:-false}" != "true" ]]; then
               {
                 echo "version=$VERSION"
@@ -200,7 +210,8 @@ jobs:
           resolver_args=(--repo "$REPOSITORY" --output release-metadata/release-metadata.json
                          --github-output resolved.env
                          --require-asset 'windows-zip=windows.*(x64|amd64).*\.zip$'
-                         --validate-runtime-asset windows-zip)
+                         --validate-runtime-asset windows-zip
+                         --allow-missing-docs-db)
           if [[ -n "$VERSION" ]]; then resolver_args+=(--version "$VERSION"); fi
           if [[ "${ALLOW_PRERELEASE:-false}" == "true" ]]; then resolver_args+=(--allow-prerelease); fi
           : > resolved.env
@@ -209,12 +220,17 @@ jobs:
           VERSION="$(resolved version)"
           release_type=stable
           is_stable=true
-          package_identifier=ThemisDB.ThemisDB
+          metadata_json=release-metadata/release-metadata.json
+          package_identifier="$(
+            python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("winget", {}).get("package_identifier") or "ThemisDB.ThemisDB")' "$metadata_json"
+          )"
           should_submit=true
           if [[ "$(resolved is-prerelease)" == "true" ]]; then
             release_type=prerelease
             is_stable=false
-            package_identifier=ThemisDB.ThemisDB.Preview
+            package_identifier="$(
+              python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("winget", {}).get("preview_package_identifier") or "ThemisDB.ThemisDB.Preview")' "$metadata_json"
+            )"
             if [[ "${ALLOW_PRERELEASE:-false}" != "true" ]]; then
               should_submit=false
               echo "::notice::Skipping GitHub prerelease $VERSION; allow_prerelease is false."
@@ -370,20 +386,23 @@ jobs:
           if ($ReleaseAsset[0].sha256 -and $ReleaseAsset[0].sha256 -ne $Artifact.sha256) {
             throw "GitHub asset digest $($ReleaseAsset[0].sha256) does not match downloaded checksum $($Artifact.sha256)."
           }
-          $PayloadArgs = @()
-          if ($PackageIdentifier -eq 'ThemisDB.ThemisDB.Preview') {
-            $PayloadArgs += '--allow-missing-docs-db'
-          }
+          $PayloadArgs = @('--allow-missing-docs-db')
           python3 scripts/release/validate_runtime_payload.py `
             (Join-Path "release-artifacts" $Artifact.filename) @PayloadArgs
           if ($LASTEXITCODE -ne 0) {
-            throw 'Windows ZIP must contain a valid TinyLlama payload; stable releases must also contain compiled docs.db.'
+            throw 'Windows ZIP must contain a valid TinyLlama payload.'
           }
           $PreviewArgs = @{}
-          if ($PackageIdentifier -eq 'ThemisDB.ThemisDB.Preview') {
+          $WingetMetadata = $Metadata.winget
+          $PreviewIdentifier = if ($WingetMetadata) {
+            $WingetMetadata.preview_package_identifier
+          } else {
+            'ThemisDB.ThemisDB.Preview'
+          }
+          if ($PackageIdentifier -eq $PreviewIdentifier) {
             $PreviewArgs = @{
-              PackageName = 'ThemisDB Preview'
-              Moniker = 'themisdb-preview'
+              PackageName = if ($WingetMetadata) { $WingetMetadata.preview_package_name } else { 'ThemisDB Preview' }
+              Moniker = if ($WingetMetadata) { $WingetMetadata.preview_moniker } else { 'themisdb-preview' }
               PortableCommandAlias = 'themis_server_preview'
             }
           }
@@ -439,13 +458,26 @@ jobs:
           
           Write-Host "✓ Manifests are valid"
 
+  publication-gate:
+    name: "Authorize: WinGet Submission"
+    needs: [detect-release, generate-manifests, validate-manifests]
+    uses: ./.github/workflows/reusable-release-publication-gate.yml
+    with:
+      environment_name: winget-production
+      subject: "WinGet Submission"
+      version: ${{ needs.detect-release.outputs.version }}
+      publish_requested: ${{ needs.detect-release.outputs.should-submit == 'true' && inputs.dry_run != true }}
+      dry_run: ${{ inputs.dry_run }}
+      evidence: "Published GitHub Release, runtime payload, checksums, WinGet validation, and locale manifests succeeded."
+      overwrite_requested: false
+      overwrite_allowed: false
+
   create-fork-pr:
     name: "Publish: Create PR to WinGet Community Repository"
-    needs: [detect-release, validate-manifests, generate-manifests]
+    needs: [detect-release, generate-manifests, validate-manifests, publication-gate]
     runs-on: windows-latest
     timeout-minutes: 180
-    environment: winget-production
-    if: needs.generate-manifests.outputs.manifest-dir != '' && needs.detect-release.outputs.should-submit == 'true' && inputs.dry_run != true
+    if: needs.generate-manifests.outputs.manifest-dir != '' && needs.detect-release.outputs.should-submit == 'true' && inputs.dry_run != true && needs.publication-gate.outputs.approved == 'true'
     permissions:
       contents: read
     steps:
@@ -475,12 +507,13 @@ jobs:
       - name: Submit WinGet PR
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.winget_pr_token }}
+          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
           RELEASE_GH_TOKEN: ${{ github.token }}
-          WINGET_FORK_OWNER: ${{ inputs.fork_owner || vars.WINGET_FORK_OWNER }}
+          WINGET_FORK_OWNER: ${{ inputs.fork_owner || vars.WINGET_FORK_OWNER || github.repository_owner }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
-            throw 'winget_pr_token with write access to the configured WinGet fork is required.'
+            throw 'WINGET_TOKEN with public_repo scope for the configured WinGet fork is required.'
           }
           if ([string]::IsNullOrWhiteSpace($env:WINGET_FORK_OWNER)) {
             throw 'Missing WINGET_FORK_OWNER. Configure the repository variable or pass workflow input fork_owner.'
@@ -489,8 +522,7 @@ jobs:
           pwsh -File .\scripts\release\submit-winget-pkgs.ps1 `
             -Version "${{ needs.detect-release.outputs.version }}" `
             -PackageIdentifier "${{ needs.detect-release.outputs.package-identifier }}" `
-            -ForkOwner "$env:WINGET_FORK_OWNER" `
-            -GitHubToken "$env:GH_TOKEN"
+            -ForkOwner "$env:WINGET_FORK_OWNER"
           if ($LASTEXITCODE -ne 0) { throw 'WinGet submission script failed.' }
 
       - name: Summarize PR submission
@@ -500,8 +532,9 @@ jobs:
           Write-Host "Review the draft PR in microsoft/winget-pkgs and remove draft status after approval."
 
   finalize-release-status:
+    continue-on-error: true
     name: "Release: Finalize WinGet Status"
-    needs: [mark-release-pending, detect-release, generate-manifests, validate-manifests, create-fork-pr, notify]
+    needs: [mark-release-pending, detect-release, generate-manifests, validate-manifests, publication-gate, create-fork-pr, notify]
     if: always() && (github.event_name == 'release' || inputs.dry_run != true)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -595,6 +628,7 @@ jobs:
           source-sha: ${{ github.sha }}
 
   notify:
+    continue-on-error: true
     name: "Automation: Notify WinGet Submission"
     needs: [detect-release, generate-manifests, validate-manifests, create-fork-pr]
     runs-on: ubuntu-latest

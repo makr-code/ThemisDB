@@ -5,91 +5,28 @@
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
-#include <rocksdb/env.h>
 
-#include "server/mcp_server.h"
+#include "index/secondary_index.h"
+#include "index/vector_index.h"
+#include "mcp_test_access.h"
 #include "index/graph_index.h"
-#include "storage/base_entity.h"
+#include "server/mcp_server.h"
+#include "server/policy_engine.h"
+#include "server/tenant_entity_operation_service.h"
+#include "server/tenant_manager.h"
 #include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
+#include "transaction/transaction_manager.h"
 #include <boost/asio/io_context.hpp>
-#include <atomic>
 #include <chrono>
-#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
-#include <string_view>
-#include <utility>
 #include <vector>
 
 namespace {
 
 using json = nlohmann::json;
-
-class FailingSstReadFile final : public rocksdb::RandomAccessFileWrapper {
-public:
-    FailingSstReadFile(std::unique_ptr<rocksdb::RandomAccessFile> file,
-                       std::atomic<bool>& fail_reads,
-                       std::atomic<bool>& read_triggered)
-        : rocksdb::RandomAccessFileWrapper(file.get()), file_(std::move(file)),
-          fail_reads_(fail_reads), read_triggered_(read_triggered) {}
-
-    rocksdb::Status Read(uint64_t offset, size_t length, rocksdb::Slice* result,
-                         char* scratch) const override {
-        if (fail_reads_.load(std::memory_order_relaxed)) {
-            read_triggered_.store(true, std::memory_order_relaxed);
-            return rocksdb::Status::IOError("injected SST read failure");
-        }
-        return rocksdb::RandomAccessFileWrapper::Read(offset, length, result, scratch);
-    }
-
-    rocksdb::Status MultiRead(rocksdb::ReadRequest* requests, size_t count) override {
-        if (fail_reads_.load(std::memory_order_relaxed)) {
-            read_triggered_.store(true, std::memory_order_relaxed);
-            for (size_t i = 0; i < count; ++i) {
-                requests[i].status = rocksdb::Status::IOError("injected SST read failure");
-            }
-            return rocksdb::Status::OK();
-        }
-        return rocksdb::RandomAccessFileWrapper::MultiRead(requests, count);
-    }
-
-private:
-    std::unique_ptr<rocksdb::RandomAccessFile> file_;
-    std::atomic<bool>& fail_reads_;
-    std::atomic<bool>& read_triggered_;
-};
-
-class FailingSstReadEnv final : public rocksdb::EnvWrapper {
-public:
-    FailingSstReadEnv() : rocksdb::EnvWrapper(rocksdb::Env::Default()) {}
-
-    rocksdb::Status NewRandomAccessFile(
-        const std::string& filename,
-        std::unique_ptr<rocksdb::RandomAccessFile>* result,
-        const rocksdb::EnvOptions& options) override {
-        const auto status =
-            rocksdb::EnvWrapper::NewRandomAccessFile(filename, result, options);
-        if (status.ok() && std::string_view(filename).ends_with(".sst")) {
-            *result = std::make_unique<FailingSstReadFile>(
-                std::move(*result), fail_reads_, read_triggered_);
-        }
-        return status;
-    }
-
-    void failSstReads(bool enabled) {
-        fail_reads_.store(enabled, std::memory_order_relaxed);
-    }
-
-    [[nodiscard]] bool readFailureTriggered() const {
-        return read_triggered_.load(std::memory_order_relaxed);
-    }
-
-private:
-    std::atomic<bool> fail_reads_{false};
-    std::atomic<bool> read_triggered_{false};
-};
 
 class McpKgToolsTest : public ::testing::Test {
 protected:
@@ -102,7 +39,6 @@ protected:
     }
 
     boost::asio::io_context io;
-    FailingSstReadEnv read_env;
     themis::server::McpServer server{io, config()};
     std::filesystem::path database_path;
     std::shared_ptr<themis::RocksDBWrapper> database;
@@ -122,11 +58,7 @@ protected:
     }
 
     void attachOpenDatabase() {
-        createAndAttachDatabase(false);
-    }
-
-    void attachOpenDatabaseWithoutBlockCache() {
-        createAndAttachDatabase(true);
+        createAndAttachDatabase();
     }
 
     json callTool(const std::string& tool_name, const json& args) {
@@ -146,16 +78,12 @@ protected:
     }
 
 private:
-    void createAndAttachDatabase(bool disable_block_cache) {
+    void createAndAttachDatabase() {
         database_path = std::filesystem::temp_directory_path() /
             ("themis_mcp_kg_tools_" + std::to_string(
                 std::chrono::steady_clock::now().time_since_epoch().count()));
         themis::RocksDBWrapper::Config db_config;
         db_config.db_path = database_path.string();
-        if (disable_block_cache) {
-            db_config.block_cache_size_mb = 0;
-            db_config.env = &read_env;
-        }
         database = std::make_shared<themis::RocksDBWrapper>(db_config);
         ASSERT_TRUE(database->open());
         server.attachDatabase(database);
@@ -169,17 +97,22 @@ TEST_F(McpKgToolsTest, RejectsMissingRequiredParameters) {
               "missing parameter: from_node");
     EXPECT_EQ(callTool("kg_shortest_path", {{"from_node", "n/1"}})["error"],
               "missing parameter: to_node");
-    EXPECT_EQ(callTool("kg_node_properties", json::object())["error"],
-              "missing parameter: node_id");
+    EXPECT_EQ(callTool("kg_node_properties", json::object())["error_code"],
+              "INVALID_GRAPH_IDENTIFIER");
 }
 
 TEST_F(McpKgToolsTest, MissingDatabaseIsAnErrorRatherThanAnEmptyResult) {
     for (const auto& result : {
              callTool("kg_neighbours", {{"node_id", "n/1"}}),
              callTool("kg_shortest_path", {{"from_node", "n/1"}, {"to_node", "n/2"}}),
-             callTool("kg_node_properties", {{"node_id", "n/1"}})}) {
+             callTool("kg_node_properties",
+                      {{"node_id", "n/1"}, {"collection", "tenant-a"}})}) {
         EXPECT_EQ(result["status"], "error");
-        EXPECT_EQ(result["message"], "Database not attached or not open");
+        if (result.contains("error_code")) {
+            EXPECT_EQ(result["error_code"], "ENTITY_PROVIDER_UNAVAILABLE");
+        } else {
+            EXPECT_EQ(result["message"], "Database not attached or not open");
+        }
     }
 }
 
@@ -204,93 +137,213 @@ TEST_F(McpKgToolsTest, NodePropertiesAcceptOnlyUnqualifiedVertexIds) {
 }
 
 TEST_F(McpKgToolsTest, RejectsCollectionBeforeDatabaseAccess) {
-    const auto unsupported = callTool("kg_node_properties", {
-        {"node_id", "n/1"}, {"collection", "tenant-a"}
+    const auto missing_collection = callTool("kg_node_properties", {
+        {"node_id", "n/1"}
     });
-    EXPECT_EQ(unsupported["error_code"], "COLLECTION_SCOPE_UNSUPPORTED");
+    EXPECT_EQ(missing_collection["error_code"], "COLLECTION_REQUIRED");
 
-    const auto empty_collection = callTool("kg_node_properties", {
-        {"node_id", "n/1"}, {"collection", ""}
-    });
-    EXPECT_EQ(empty_collection["error_code"], "DATABASE_UNAVAILABLE");
+    const auto empty_collection = callTool(
+        "kg_node_properties", {{"node_id", "n/1"}, {"collection", ""}});
+    EXPECT_EQ(empty_collection["error_code"], "COLLECTION_REQUIRED");
 }
 
-TEST_F(McpKgToolsTest, NodePropertiesUseOnlyCanonicalGraphKeys) {
+TEST_F(McpKgToolsTest, NodePropertiesNeverUseGlobalOrRawKeysWithoutProvider) {
     attachOpenDatabase();
     const std::string raw_entity = R"({"source":"relational raw-key collision"})";
     ASSERT_TRUE(database->put(
         "n/1", std::vector<uint8_t>(raw_entity.begin(), raw_entity.end())));
 
-    const auto relational = themis::BaseEntity::fromFields(
-        "n/relational", {{"source", std::string("relational table row")}});
-    ASSERT_TRUE(database->put(
-        themis::KeySchema::makeRelationalKey("users", "n/relational"),
-        relational.serialize()));
-    const std::string raw_only = R"({"source":"raw relational row only"})";
-    ASSERT_TRUE(database->put(
-        "n/raw-only", std::vector<uint8_t>(raw_only.begin(), raw_only.end())));
-
-    const auto graph_entity = themis::BaseEntity::fromFields(
-        "n/1", {{"source", std::string("graph")}, {"weight", int64_t{7}}});
-    ASSERT_TRUE(database->put(
-        themis::KeySchema::makeGraphNodeKey("n/1"), graph_entity.serialize()));
-
-    const auto found = callTool("kg_node_properties", {{"node_id", "n/1"}});
-    EXPECT_EQ(found["status"], "success");
-    EXPECT_TRUE(found["found"].get<bool>());
-    EXPECT_EQ(found["properties"]["source"], "graph");
-    EXPECT_EQ(found["properties"]["weight"], 7);
-    EXPECT_FALSE(found.contains("collection"));
-
-    const auto raw_collision = callTool("kg_node_properties", {
-        {"node_id", "n/relational"}
+    const auto result = callTool("kg_node_properties", {
+        {"node_id", "n/1"}, {"collection", "allowed"}
     });
-    EXPECT_EQ(raw_collision["status"], "success");
-    EXPECT_FALSE(raw_collision["found"].get<bool>());
-    EXPECT_TRUE(raw_collision["properties"].empty());
-
-    const auto raw_only_result = callTool("kg_node_properties", {
-        {"node_id", "n/raw-only"}
-    });
-    EXPECT_EQ(raw_only_result["status"], "success");
-    EXPECT_FALSE(raw_only_result["found"].get<bool>());
-    EXPECT_TRUE(raw_only_result["properties"].empty());
-}
-
-TEST_F(McpKgToolsTest, NodePropertiesDistinguishUnavailableAndCorruptStorage) {
-    attachOpenDatabase();
-    database->close();
-    const auto unavailable = callTool("kg_node_properties", {{"node_id", "n/1"}});
-    EXPECT_EQ(unavailable["error_code"], "DATABASE_UNAVAILABLE");
-
-    ASSERT_TRUE(database->open());
-    const std::vector<uint8_t> corrupt_blob{0xff, 0x00, 0x01};
-    ASSERT_TRUE(database->put(
-        themis::KeySchema::makeGraphNodeKey("n/corrupt"), corrupt_blob));
-    const auto corrupt = callTool("kg_node_properties", {
-        {"node_id", "n/corrupt"}
-    });
-    EXPECT_EQ(corrupt["error_code"], "DESERIALIZATION_ERROR");
-}
-
-TEST_F(McpKgToolsTest, NodePropertiesReportSstReadFailureAsStorageError) {
-    attachOpenDatabaseWithoutBlockCache();
-    const auto node = themis::BaseEntity::fromFields(
-        "n/read-error", {{"label", std::string("persisted graph vertex")}});
-    ASSERT_TRUE(database->put(
-        themis::KeySchema::makeGraphNodeKey("n/read-error"), node.serialize()));
-    database->flush();
-    database->close();
-    ASSERT_TRUE(database->open());
-
-    read_env.failSstReads(true);
-    const auto result = callTool("kg_node_properties", {{"node_id", "n/read-error"}});
-    read_env.failSstReads(false);
-
-    EXPECT_TRUE(read_env.readFailureTriggered());
     EXPECT_EQ(result["status"], "error");
-    EXPECT_EQ(result["error_code"], "STORAGE_ERROR");
-    EXPECT_FALSE(result.contains("found"));
+    EXPECT_EQ(result["error_code"], "ENTITY_PROVIDER_UNAVAILABLE");
+    EXPECT_EQ(result.dump().find("relational raw-key collision"), std::string::npos);
+}
+
+class McpKgScopedEntityTest : public ::testing::Test {
+protected:
+    boost::asio::io_context io;
+    std::filesystem::path path;
+    std::shared_ptr<themis::RocksDBWrapper> database;
+    std::shared_ptr<themis::SecondaryIndexManager> secondary;
+    std::shared_ptr<themis::GraphIndexManager> graph;
+    std::shared_ptr<themis::VectorIndexManager> vector;
+    std::shared_ptr<themis::TransactionManager> transactions;
+    std::shared_ptr<themis::AuthMiddleware> auth;
+    std::unique_ptr<themis::PolicyEngine> policies;
+    std::shared_ptr<themis::server::TenantEntityOperationService> entities;
+    std::shared_ptr<themis::server::McpServer> server;
+    themis::TenantManager& tenants = themis::TenantManager::instance();
+    std::string tenant_id;
+    themis::server::TenantEntityOperationService::Identity identity;
+    bool tenant_created = false;
+
+    void SetUp() override {
+        tenant_id = "mcp-graph-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count());
+        path = std::filesystem::temp_directory_path() / tenant_id;
+        themis::TenantConfig tenant;
+        tenant.tenant_id = tenant_id;
+        tenant.display_name = tenant_id;
+        ASSERT_EQ(tenants.createTenant(tenant),
+                  themis::TenantManager::CreateResult::Success);
+        tenant_created = true;
+
+        themis::RocksDBWrapper::Config db_config;
+        db_config.db_path = path.string();
+        database = std::make_shared<themis::RocksDBWrapper>(db_config);
+        ASSERT_TRUE(database->open());
+        secondary = std::make_shared<themis::SecondaryIndexManager>(*database);
+        graph = std::make_shared<themis::GraphIndexManager>(*database);
+        vector = std::make_shared<themis::VectorIndexManager>(*database);
+        transactions = std::make_shared<themis::TransactionManager>(
+            *database, *secondary, *graph, *vector);
+
+        auth = std::make_shared<themis::AuthMiddleware>();
+        themis::AuthMiddleware::TokenConfig token;
+        token.token = "mcp-graph-reader";
+        token.user_id = "graph-reader";
+        token.tenant_id = tenant_id;
+        token.scopes = {"data:read", "data:write"};
+        auth->addToken(token);
+        const auto authorization = auth->authorize(token.token, "data:read");
+        ASSERT_TRUE(authorization.authorized);
+        identity = {authorization.user_id, authorization.tenant_id,
+                    authorization.credential_revision_handle};
+
+        policies = std::make_unique<themis::PolicyEngine>();
+        grant("graph-a");
+        grant("graph-empty");
+        entities = std::make_shared<
+            themis::server::TenantEntityOperationService>(
+                transactions, auth, policies.get(), &tenants);
+
+        themis::server::McpServer::Config config;
+        config.enable_stdio = false;
+        config.enable_sse = false;
+        config.enable_websocket = false;
+        server = std::make_shared<themis::server::McpServer>(io, config);
+        server->attachDatabase(database);
+        server->attachTenantEntityOperationService(entities);
+        server->start();
+    }
+
+    void TearDown() override {
+        if (server) {
+            server->stop();
+        }
+        server.reset();
+        entities.reset();
+        transactions.reset();
+        vector.reset();
+        graph.reset();
+        secondary.reset();
+        if (database) {
+            (void)database->close();
+        }
+        if (tenant_created) {
+            (void)tenants.deleteTenant(tenant_id);
+        }
+        std::error_code ignored;
+        std::filesystem::remove_all(path, ignored);
+    }
+
+    void grant(const std::string& collection) {
+        const auto resource =
+            themis::PolicyEngine::canonicalTenantCollectionResource(
+                tenant_id, collection);
+        ASSERT_TRUE(resource);
+        themis::PolicyEngine::Policy policy;
+        policy.id = "grant-" + collection;
+        policy.name = policy.id;
+        policy.subjects = {"graph-reader"};
+        policy.actions = {"read", "write"};
+        policy.resources = {*resource};
+        policies->addPolicy(std::move(policy));
+    }
+
+    json callAuthenticated(const std::string& tool, const json& arguments) {
+        const auto response =
+            themis::server::McpServerTestAccess::dispatchAuthenticatedLocal(
+                *server, {
+                    {"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+                    {"params", {
+                        {"_meta", {
+                            {"io.modelcontextprotocol/protocolVersion", "2026-07-28"},
+                            {"io.modelcontextprotocol/clientCapabilities", json::object()}
+                        }},
+                        {"name", tool}, {"arguments", arguments}
+                    }}
+                }, identity.principal, identity.tenant_id, {},
+                identity.credential_revision_handle);
+        if (!response.contains("result")) {
+            ADD_FAILURE() << response.dump();
+            return json::object();
+        }
+        return json::parse(
+            response.at("result").at("content").at(0).at("text")
+                .get<std::string>());
+    }
+};
+
+TEST_F(McpKgScopedEntityTest, NodePropertiesAreExactCollectionScoped) {
+    ASSERT_TRUE(entities->put(
+        identity, "graph-a", "same-node", R"({"source":"graph-a"})").ok());
+    const auto found = callAuthenticated("kg_node_properties", {
+        {"collection", "graph-a"}, {"node_id", "same-node"}
+    });
+    EXPECT_EQ(found["status"], "success");
+    EXPECT_EQ(found["outcome"], "FOUND");
+    EXPECT_EQ(found["collection"], "graph-a");
+    EXPECT_EQ(found["properties"]["source"], "graph-a");
+
+    const auto cross_collection = callAuthenticated("kg_node_properties", {
+        {"collection", "graph-empty"}, {"node_id", "same-node"}
+    });
+    EXPECT_EQ(cross_collection["status"], "success");
+    EXPECT_EQ(cross_collection["outcome"], "NOT_FOUND");
+    EXPECT_FALSE(cross_collection["found"].get<bool>());
+    EXPECT_TRUE(cross_collection["properties"].empty());
+}
+
+TEST_F(McpKgScopedEntityTest, NodePropertiesReturnTypedDeniedAndStorageOutcomes) {
+    ASSERT_TRUE(entities->put(
+        identity, "graph-a", "stored", R"({"source":"graph-a"})").ok());
+    database->close();
+    const auto denied = callAuthenticated("kg_node_properties", {
+        {"collection", "graph-denied"}, {"node_id", "stored"}
+    });
+    EXPECT_EQ(denied["status"], "error");
+    EXPECT_EQ(denied["error_code"], "ACCESS_DENIED");
+    EXPECT_FALSE(denied.contains("properties"));
+
+    const auto storage = callAuthenticated("kg_node_properties", {
+        {"collection", "graph-a"}, {"node_id", "stored"}
+    });
+    EXPECT_EQ(storage["status"], "error");
+    EXPECT_EQ(storage["error_code"], "STORAGE_ERROR");
+    EXPECT_FALSE(storage.contains("properties"));
+}
+
+TEST_F(McpKgScopedEntityTest, EntityReadUsesTheSameVerifiedCollectionBoundary) {
+    ASSERT_TRUE(entities->put(
+        identity, "graph-a", "entity", R"({"kind":"vertex"})").ok());
+    const auto found = callAuthenticated("get_entity", {
+        {"collection", "graph-a"}, {"key", "entity"}
+    });
+    EXPECT_EQ(found["outcome"], "FOUND");
+    EXPECT_EQ(found["value"]["kind"], "vertex");
+
+    const auto missing = callAuthenticated("get_entity", {
+        {"collection", "graph-empty"}, {"key", "entity"}
+    });
+    EXPECT_EQ(missing["status"], "success");
+    EXPECT_EQ(missing["outcome"], "NOT_FOUND");
+
+    const auto missing_collection = callAuthenticated(
+        "get_entity", {{"key", "entity"}});
+    EXPECT_EQ(missing_collection["error_code"], "COLLECTION_REQUIRED");
 }
 
 } // namespace

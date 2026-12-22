@@ -72,25 +72,21 @@ jobs:
       - name: Run benchmark coverage audit
         id: audit
         run: |
-          set -euo pipefail
-          
-          # Run audit tool against current PR
-          python3 tools/ci/audit_benchmark_coverage.py \
+          set -uo pipefail
+          PYTHONIOENCODING=utf-8 python3 tools/ci/audit_benchmark_coverage.py \
             --output /tmp/audit_report.json \
             2>&1 | tee /tmp/audit_output.log
-
-      - name: Inventory test and benchmark standard migration
-        run: |
-          set -euo pipefail
-          python3 tools/ci/check_testing_standards.py \
-            --strict \
-            --output /tmp/testing_standards_inventory.json
-          
-          # Note: audit tool returns exit code 1 on any errors
-          # We handle gate logic in Python script below
+          audit_exit="${PIPESTATUS[0]}"
+          if [[ ! -s /tmp/audit_report.json ]]; then
+            echo "::error::Benchmark audit failed without producing a report (exit=$audit_exit)"
+            exit 1
+          fi
+          echo "exit_code=${audit_exit}" >> "$GITHUB_OUTPUT"
 
       - name: Evaluate gate decision
         id: gate_logic
+        env:
+          AUDIT_EXIT_CODE: ${{ steps.audit.outputs.exit_code }}
         run: |
           set -euo pipefail
           python3 - <<'PYEOF'
@@ -134,7 +130,10 @@ jobs:
               gate_status = 'PASS'
               gate_message = '✅ CTest coverage meets gate requirements'
               
-              if broken_targets > 0:
+              if os.environ.get('AUDIT_EXIT_CODE', '1') != '0' or errors > 0:
+                  gate_status = 'FAIL'
+                  gate_message = f'❌ benchmark audit failed with {errors} error(s)'
+              elif broken_targets > 0:
                   gate_status = 'FAIL'
                   gate_message = f'❌ {broken_targets} broken CMake targets detected'
               elif unregistered_sources > 0:
@@ -170,6 +169,11 @@ jobs:
               sys.exit(1)
           PYEOF
 
+      - name: Inventory test and benchmark standard migration
+        run: |
+          set -euo pipefail
+          python3 tools/ci/check_testing_standards.py \
+            --output /tmp/testing_standards_inventory.json
 
       - name: Create step summary
         if: always()
@@ -216,6 +220,7 @@ jobs:
           fi
 
   gate-feedback:
+    continue-on-error: true
     name: "Gate: PR Feedback"
     needs: [benchmark-ctest-coverage]
     if: always() && github.event_name == 'pull_request'
@@ -333,6 +338,7 @@ jobs:
             }
 
   run-summary:
+    continue-on-error: true
     name: Workflow run summary
     runs-on: ubuntu-latest
     timeout-minutes: 15

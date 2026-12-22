@@ -1,4 +1,30 @@
+---
+Author: ThemisDB Contributors
+Created: 2026-11-24
+Last Updated: 2026-12-21
+Status: active
+AI_Used: true
+AI_Models: unknown
+AI_Contributor: GitHub Copilot
+Human_Review: false
+Human_Author: ThemisDB Team
+Source_Level: level1
+SOT_Domain: build-test
+Canonical_References:
+  - .github/workflows/reusable-mainline-validation-gates.yml
+  - .github/workflows/status-mainline-benchmarks.yml
+  - benchmarks/BENCHMARK_STANDARDS.md
+Related_Milestone: DOC-WEEKLY-2026-W52
+---
+
 # Benchmark CI lanes
+
+Exact model backend not verifiable from final document text alone.
+
+`status-mainline-benchmarks.yml` projects only the exact
+`Gate: Mainline Benchmarks` result from a completed `Build: Mainline` run. It
+does not execute benchmarks; its badge is not baseline, workload, hardware, or
+release-performance evidence.
 
 - `benchmark-gate.yml` is a Wave 4 **smoke**, despite its historical filename.
   It validates Google Benchmark JSON against all 13 registered W4A cases and
@@ -15,6 +41,25 @@
   the identity of the runner executing a suite.
 - Benchmark CTest registration coverage and benchmark smokes do not measure
   performance. Skips are not performance evidence.
+
+## Bounded PostgreSQL JDBC / BenchBase smoke
+
+`postgres-jdbc-benchbase-smoke.yml` is a manual, self-hosted Windows lane.
+It requires explicit runner-local paths and SHA/revision pins for an upstream
+PostgreSQL JDBC JAR and BenchBase JAR; the server binary/config are also
+explicit inputs. The workflow does not download or provision artifacts. It
+runs the real Java JDBC harness first, then only the tiny YCSB
+create/load/read smoke (`--smoke`) while retaining server, JDBC and BenchBase
+logs. Failure of either phase fails the job and uploads diagnostics when
+available.
+
+This lane does not claim full PostgreSQL compatibility, full BenchBase
+workload correctness, SERIALIZABLE semantics or performance compliance.
+`transaction_semantics` remains false. The checked-in capability
+`jdbc_interoperability` must be promoted only from a reviewed passing
+manifest, never from workflow YAML or source presence. The lane can be
+statically validated locally, but this worktree does not claim a self-hosted
+execution without an actual runner job.
 
 The expectations comparator's strict mode does not treat every `NO_MAPPING`
 or warning verdict as incomplete. A diagnostic success therefore does not

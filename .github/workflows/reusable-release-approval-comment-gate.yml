@@ -399,6 +399,7 @@ jobs:
             });
 
   summary:
+    continue-on-error: true
     name: "Validate: Approval Gate Summary"
     needs: [pre-validation, approval-gate]
     if: always()

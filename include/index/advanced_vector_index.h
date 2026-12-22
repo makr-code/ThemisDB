@@ -119,6 +119,14 @@ public:
      */
     SearchResult search(const float* query, size_t k);
 
+    /// @brief True when a real FAISS index was initialized.
+    [[nodiscard]] bool isInitialized() const noexcept { return index_ != nullptr; }
+
+    /// @brief Last backend failure, empty when the last operation succeeded.
+    [[nodiscard]] const std::string& getLastError() const noexcept {
+        return last_error_;
+    }
+
     /**
      * @brief Request-context-aware search (checkpoint-only cancellation).
      *
@@ -235,6 +243,11 @@ private:
     Config config_;
     void* index_;  // Opaque FAISS index pointer
     bool is_trained_ = false;
+    mutable std::string last_error_;
+    void setLastError_(std::string message) const {
+        last_error_ = std::move(message);
+    }
+    void clearLastError_() const noexcept { last_error_.clear(); }
     
     /**
      * @brief Initialize Index.

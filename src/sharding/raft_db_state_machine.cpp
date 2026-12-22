@@ -787,7 +787,8 @@ RaftDbStateMachine::Result RaftDbStateMachine::initializeEmptyDatabaseLocked() {
         transaction->rollback();
         return makeResult(Status::STORAGE_ERROR, "Unable to persist Raft DB genesis watermark");
     }
-    if (!transaction->commit()) {
+    if (transaction->commitWithOutcome() !=
+        themis::RocksDBWrapper::CommitOutcome::Committed) {
         return makeResult(Status::STORAGE_ERROR, "Unable to commit Raft DB genesis watermark");
     }
     return makeResult(Status::READY, {}, genesis.value);
@@ -1247,7 +1248,8 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
                           "Unable to stage Raft DB applied watermark",
                           current.value);
     }
-    if (!transaction->commit()) {
+    if (transaction->commitWithOutcome() !=
+        themis::RocksDBWrapper::CommitOutcome::Committed) {
         return makeResult(Status::STORAGE_ERROR,
                           "Unable to atomically commit Raft DB mutation and applied watermark",
                           current.value);

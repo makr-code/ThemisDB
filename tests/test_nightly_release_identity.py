@@ -10,8 +10,12 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
-NIGHTLY = yaml.safe_load((ROOT / ".github/workflows/release-nightly.yml").read_text())
-MATRIX = yaml.safe_load((ROOT / ".github/workflows/release-build-matrix.yml").read_text())
+NIGHTLY = yaml.safe_load(
+    (ROOT / ".github/workflows/release-nightly.yml").read_text(encoding="utf-8")
+)
+MATRIX = yaml.safe_load(
+    (ROOT / ".github/workflows/release-build-matrix.yml").read_text(encoding="utf-8")
+)
 SHA_EXPR = "${{ github.event.workflow_run.head_sha || github.sha }}"
 
 
@@ -165,8 +169,14 @@ class NightlyReleaseIdentityTests(unittest.TestCase):
           listReleaseAssets: listAssets,
           getRelease: async () => {calls.push('getDraft'); return {data:state.release};},
           updateRelease: async x => {
-            calls.push('publish:' + x.draft);
-            state.release.draft = x.draft;
+            if (x.draft === undefined) {
+              calls.push('metadata:' + x.name);
+              state.release.name = x.name;
+              state.release.body = x.body;
+            } else {
+              calls.push('publish:' + x.draft);
+              state.release.draft = x.draft;
+            }
           }
         }, git: {
           createRef: async x => {
@@ -223,6 +233,11 @@ class NightlyReleaseIdentityTests(unittest.TestCase):
             (directory / "release-artifacts").mkdir()
             (directory / "release-artifacts/package.tgz").write_text("data")
             (directory / "release-notes.md").write_text("notes")
+            (directory / "packaging").mkdir()
+            shutil.copyfile(
+                ROOT / "packaging/PUBLISHING_METADATA.json",
+                directory / "packaging/PUBLISHING_METADATA.json",
+            )
             for scenario in ("success", "wrong-source", "wrong-metadata", "matching-orphan-tag",
                              "matching-partial-draft", "mismatched-source", "non-draft-release",
                              "unexpected-assets", "upload-failure-retry", "newer-publication-race"):
@@ -281,6 +296,11 @@ class NightlyReleaseIdentityTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(directory), "-c", "user.name=Test", "-c",
                             "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", subject], check=True)
             (directory / "build-metadata.json").write_text('{"release":"nightly"}\n')
+            (directory / "packaging").mkdir()
+            shutil.copyfile(
+                ROOT / "packaging/PUBLISHING_METADATA.json",
+                directory / "packaging/PUBLISHING_METADATA.json",
+            )
             result = subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=directory,
                                     env={**os.environ, "LAST_NIGHTLY": "", "SOURCE_BRANCH": "develop",
                                          "GITHUB_RUN_NUMBER": "42", "GITHUB_SERVER_URL": "https://github.com",

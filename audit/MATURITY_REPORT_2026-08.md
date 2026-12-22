@@ -1,13 +1,21 @@
 ---
 Author: ThemisDB Maintainers
 Created: 2026-08-31
-Last Updated: 2026-10-11
+Last Updated: 2026-12-20
 Status: active
+AI_Used: true
+AI_Models: "GitHub Copilot (exact model unknown)"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Maintainers"
 ---
 # ThemisDB — Maturity Report 2026-08
 
+> AI-assisted evidence correction. Exact model backend not verifiable from the
+> final document text alone.
+
 **Erstellt:** 2026-08-10  
-**Zuletzt aktualisiert:** 2026-10-11
+**Zuletzt aktualisiert:** 2026-12-20
 **Version:** `2.4.0-alpha` (aktuell, vgl. `ROADMAP.md:5`)
 **Branch:** `develop`  
 **Scope:** 71+ produktive Source-Module in `src/` + Wave A–D Benchmarks + Security & Compliance + Governance  
@@ -43,7 +51,7 @@ Das Projekt enthält substantielle Implementierung (~830K LOC, 71+ Module mit Co
 | **Source-Zustand (2026-10-01)** | Kompiliert sauber | ✅ | 0 Compile-Fehler |
 | **Marker (raw 2026-09-30)** | 228 TODO\|STUB\|MOCK\|FIXME | — | Vor False-Positive-Bereinigung |
 | **Marker (bereinigt 2026-10-01)** | 172 (30 TODO, 139 STUB, 3 MOCK) | — | Nach gezielter Cleanup; 30 TODOs alle in `src/rag/` |
-| **Wave-7/8/9 Gates** | 18/18 PASS | ✅ | Sanitizer + Pentest + Perf |
+| **Wave-7/8/9 Gates** | 18 Definitionen; kein aktueller Retained-Run | ⏳ | Manifeste/Runbooks belegt; PASS nicht verifiziert |
 | **GA-Blocker technisch** | 0 | ✅ | Alle Hürden gelöst |
 | **GA-Blocker Governance** | 2 | ⏳ | (1) Human Sign-Off; (2) Representative-Hardware-Validation |
 | **Realistischer Status** | "Substantial impl., hardening pending" | ⟶ | Nicht "GA ready" im strikten Sinne |
@@ -53,7 +61,7 @@ Das Projekt enthält substantielle Implementierung (~830K LOC, 71+ Module mit Co
 > **BEHAUPTUNG (ROADMAP.md, 2026-09-09):** "ThemisDB v2.4.0-alpha ist technisch GA-ready."
 >
 > **REALITÄT (Stand 2026-10-11):**
-> - ✅ Wave-7/8/9 Performance-Gates: PASS (18/18)
+> - ⏳ Wave-7/8/9 Performance-Gates: 18 Definitionen vorhanden; aktueller PASS-Status für den exakten Commit ist nicht retained
 > - ✅ Sanitizer-Suites (ASan/UBSan/TSan): PASS
 > - ✅ Penetrationstest (Q3 2026, 2026-09-28): PASS (0 kritisch, 1 high mit 30-Tage-Remediationsfrist)
 > - ❌ Representative-Hardware-Validation: AUSSTEHEND (für Transaction, GPU, Query, Video)
@@ -341,16 +349,23 @@ Basis: `docs/security/GA_SANITIZER_EVIDENCE_BUNDLE.md` — keine neuen Suppressi
 
 ## 5. Benchmark-Gates & Performance-Nachweis (D3)
 
-### 5.1 Wave 7 — GA-Baseline (6/6 Gates)
+### 5.1 Wave 7 — GA-Baseline (6/6 Gate-Definitionen)
+
+Evidenzreferenzen: [`release_gate_manifest_w7.json`](../benchmarks/wave7/release_gate_manifest_w7.json),
+[`RUNBOOK_W7.md`](../benchmarks/wave7/RUNBOOK_W7.md) und
+[`WAVE7_BENCHMARK_COVERAGE.md`](../benchmarks/wave7/WAVE7_BENCHMARK_COVERAGE.md).
+Diese Quellen definieren Schwellen, Ablauf und Coverage; ein retained
+`gate_report.json` für die aktuelle Revision fehlt und darf nicht als PASS
+interpretiert werden.
 
 | Gate-ID | Benchmark | Schwelle | Richtung | Status |
 |---------|-----------|----------|----------|--------|
-| GATE-W7-01 | Point-Read p99 | ≤ 200 µs | lower_is_better | ✅ PASS |
-| GATE-W7-02 | Upsert Throughput | ≥ 80.000 ops/s | higher_is_better | ✅ PASS |
-| GATE-W7-03 | Range-Scan p99 | ≤ 500 µs | lower_is_better | ✅ PASS |
-| GATE-W7-04 | Batch-Write p99 | ≤ 5 ms | lower_is_better | ✅ PASS |
-| GATE-W7-05 | Guardrails P99 Read | ≤ 200 µs | lower_is_better | ✅ PASS |
-| GATE-W7-06 | Write Throughput | ≥ 80.000 ops/s | higher_is_better | ✅ PASS |
+| GATE-W7-01 | Point-Read p99 | ≤ 200 µs | lower_is_better | ⚪ UNVERIFIED |
+| GATE-W7-02 | Upsert Throughput | ≥ 80.000 ops/s | higher_is_better | ⚪ UNVERIFIED |
+| GATE-W7-03 | Range-Scan p99 | ≤ 500 µs | lower_is_better | ⚪ UNVERIFIED |
+| GATE-W7-04 | Batch-Write p99 | ≤ 5 ms | lower_is_better | ⚪ UNVERIFIED |
+| GATE-W7-05 | Guardrails P99 Read | ≤ 200 µs | lower_is_better | ⚪ UNVERIFIED |
+| GATE-W7-06 | Write Throughput | ≥ 80.000 ops/s | higher_is_better | ⚪ UNVERIFIED |
 
 ### 5.2 Wave 8 — Hardening (6/6 Gates)
 
@@ -363,18 +378,24 @@ Basis: `docs/security/GA_SANITIZER_EVIDENCE_BUNDLE.md` — keine neuen Suppressi
 | GATE-W8-05 | Triage Metrics Completeness | = 1,0 | higher_is_better | ✅ PASS |
 | GATE-W8-06 | Guardrail Coverage | ≥ 80 % | higher_is_better | ✅ PASS |
 
-### 5.3 Wave 9 — SLA / Chaos / Security (6/6 Gates)
+### 5.3 Wave 9 — SLA / Chaos / Security (6/6 Gate-Definitionen)
+
+Evidenzreferenzen: [`release_gate_manifest_w9.json`](../benchmarks/wave9/release_gate_manifest_w9.json),
+[`RUNBOOK_W9.md`](../benchmarks/wave9/RUNBOOK_W9.md) und
+[`WAVE9_BENCHMARK_COVERAGE.md`](../benchmarks/wave9/WAVE9_BENCHMARK_COVERAGE.md).
+Die Manifeste enthalten Simulationsgrenzen und Schwellen, aber keine retained
+PASS-Ausführung der aktuellen Revision.
 
 | Gate-ID | Benchmark | Schwelle | Richtung | Status |
 |---------|-----------|----------|----------|--------|
-| GATE-W9-01 | Concurrent Audit Write | ≥ 100.000 ops/s | higher_is_better | ✅ PASS |
-| GATE-W9-02 | Auth Token Validation p99 | ≤ 150 µs | lower_is_better | ✅ PASS |
-| GATE-W9-03 | Node Restart + Rejoin p99 | ≤ 2.000 µs | lower_is_better | ✅ PASS |
-| GATE-W9-04 | RTO Recovery Cycle p99 | ≤ 5.000 µs | lower_is_better | ✅ PASS |
-| GATE-W9-05 | Multi-Tenant Triage Completeness | = 1,0 | higher_is_better | ✅ PASS |
-| GATE-W9-06 | Cross-Tenant Write Throughput | ≥ 60.000 ops/s | higher_is_better | ✅ PASS |
+| GATE-W9-01 | Concurrent Audit Write | ≥ 100.000 ops/s | higher_is_better | ⚪ UNVERIFIED |
+| GATE-W9-02 | Auth Token Validation p99 | ≤ 150 µs | lower_is_better | ⚪ UNVERIFIED |
+| GATE-W9-03 | Node Restart + Rejoin p99 | ≤ 2.000 µs | lower_is_better | ⚪ UNVERIFIED |
+| GATE-W9-04 | RTO Recovery Cycle p99 | ≤ 5.000 µs | lower_is_better | ⚪ UNVERIFIED |
+| GATE-W9-05 | Multi-Tenant Triage Completeness | = 1,0 | higher_is_better | ⚪ UNVERIFIED |
+| GATE-W9-06 | Cross-Tenant Write Throughput | ≥ 60.000 ops/s | higher_is_better | ⚪ UNVERIFIED |
 
-**Gesamt: 18/18 Wave-7/8/9-Hard-Gates PASS** ✅
+**Gesamt: 18 Gate-Definitionen vorhanden; aktueller PASS-Status nicht retained.**
 
 ### 5.4 Modul-spezifische Benchmark-Gates (Auswahl)
 
@@ -474,12 +495,12 @@ Basis: `docs/security/GA_SANITIZER_EVIDENCE_BUNDLE.md` — keine neuen Suppressi
 
 | SLA-Kennzahl | Anforderung | Nachweis | Status |
 |-------------|-------------|----------|--------|
-| RTO (Recovery Time Objective) | ≤ 5.000 µs | GATE-W9-04 `SMC04_RTOSimulation` | ✅ PASS |
-| Cluster-Rejoin nach Node-Neustart | ≤ 2.000 µs | GATE-W9-03 `CFR04_NodeRestart` | ✅ PASS |
-| Auth-Latenz p99 | ≤ 150 µs | GATE-W9-02 `SOA01_AuthTokenValidation` | ✅ PASS |
-| Audit-Log Throughput | ≥ 100.000 ops/s | GATE-W9-01 `SOA08_ConcurrentAuditWrite` | ✅ PASS |
-| Multi-Tenant Write | ≥ 60.000 ops/s | GATE-W9-06 `MTI07_TenantAwareWrite` | ✅ PASS |
-| 99,99 % Availability (Target) | Quorum stabil | Chaos-Recovery Wave 9c | ✅ PASS |
+| RTO (Recovery Time Objective) | ≤ 5.000 µs | GATE-W9-04 `SMC04_RTOSimulation` | ⚪ UNVERIFIED |
+| Cluster-Rejoin nach Node-Neustart | ≤ 2.000 µs | GATE-W9-03 `CFR04_NodeRestart` | ⚪ UNVERIFIED |
+| Auth-Latenz p99 | ≤ 150 µs | GATE-W9-02 `SOA01_AuthTokenValidation` | ⚪ UNVERIFIED |
+| Audit-Log Throughput | ≥ 100.000 ops/s | GATE-W9-01 `SOA08_ConcurrentAuditWrite` | ⚪ UNVERIFIED |
+| Multi-Tenant Write | ≥ 60.000 ops/s | GATE-W9-06 `MTI07_TenantAwareWrite` | ⚪ UNVERIFIED |
+| 99,99 % Availability (Target) | Quorum stabil | Chaos-Recovery Wave 9c | ⚪ UNVERIFIED |
 
 ### 7.2 Runbook-Vollständigkeit
 
@@ -583,7 +604,7 @@ Fokus-Cluster für Q3/Q4 2026:
 
 | Zeitraum | Maßnahmen | Ziel-Reife |
 |----------|-----------|-----------|
-| **GA-Tag (heute)** | Technische Gates alle PASS, Governance-Sign-off offen | ~80 % |
+| **GA-Tag (heute)** | Gate-Evidenz separat zu belegen; Governance-Sign-off und Wave-7/9-Ausführung offen | ~80 % |
 | **Q3 2026** | Hybrid-Retrieval, CUDA-Kernels, transaction-Härtung, distributed_tensor Phase 3–4 | ~83 % |
 | **Q4 2026** | Evaluation, EU AI Act, RAG-Härtung, ethics_ai-Tests | ~86 % |
 | **v2.5.0 Target** | Alle P1/P2 Maßnahmen abgeschlossen | **≥ 85 %** |
@@ -598,7 +619,7 @@ Fokus-Cluster für Q3/Q4 2026:
 | Gesamte LOC (Source) | ~830.000 LOC |
 | Gesamte Test-Dateien | ~1.000+ |
 | Gesamte Focused-Tests | 132+ |
-| Wave-7/8/9 Hard-Gates PASS | 18/18 ✅ |
+| Wave-7/8/9 Hard-Gate-Evidenz | 18 Definitionen; aktueller PASS nicht retained |
 | Module mit 0 Tests | 5 (historisch; aktuelle Bewertung erforderlich) |
 | Module mit 0 Benchmarks | 7 (historisch; aktuelle Bewertung erforderlich) |
 | Marker-Reality-Check 2026-10-01 | **172 gesamt** (30 TODO, 139 STUB, 3 MOCK) |

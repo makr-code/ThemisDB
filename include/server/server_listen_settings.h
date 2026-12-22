@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -326,6 +328,184 @@ struct GrpcListenResolution {
         const bool wildcard = s.host == "0.0.0.0" || s.host == "::" || s.host == "[::]";
         s.web_backend_address = (wildcard ? std::string("127.0.0.1") : s.host) + ":" + std::to_string(s.port);
     }
+    result.ok = true;
+    return result;
+}
+
+/// @brief Effective settings for the opt-in PostgreSQL wire listener.
+struct PostgresListenSettings {
+    bool enabled = false;
+    std::string host = "127.0.0.1";
+    std::uint16_t port = 5432;
+    bool allow_insecure_trust = false;
+    std::string enabled_source;
+    std::string host_source;
+    std::string port_source;
+    std::string trust_source;
+};
+
+/// @brief Result of resolvePostgresListenSettings().
+struct PostgresListenResolution {
+    bool ok = false;
+    PostgresListenSettings settings;
+    std::string error;
+};
+
+/**
+ * @brief Resolve the opt-in PostgreSQL wire listener configuration.
+ * @param env Environment lookup; may be empty to ignore environment values.
+ * @param config Parsed server configuration, if any.
+ * @return `ok == false` for malformed booleans, ports, or bind addresses.
+ * @note The listener is disabled unless `enabled` is explicitly true.
+ *       Environment values override `protocols.postgres_wire`.
+ */
+[[nodiscard]] inline PostgresListenResolution resolvePostgresListenSettings(
+    const EnvLookupFn& env,
+    const std::optional<nlohmann::json>& config
+) {
+    PostgresListenResolution result;
+    auto& settings = result.settings;
+
+    auto fail = [&](std::string message) {
+        result.ok = false;
+        result.error = std::move(message);
+        return result;
+    };
+    auto parse_bool = [](const std::string& text)
+        -> std::optional<bool> {
+        std::string normalized = text;
+        std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                       [](unsigned char c) {
+                           return static_cast<char>(std::tolower(c));
+                       });
+        if (normalized == "1" || normalized == "true" ||
+            normalized == "yes" || normalized == "on") {
+            return true;
+        }
+        if (normalized == "0" || normalized == "false" ||
+            normalized == "no" || normalized == "off") {
+            return false;
+        }
+        return std::nullopt;
+    };
+
+    if (auto value = detail::nonEmptyEnv(env, "THEMIS_POSTGRES_WIRE_ENABLED")) {
+        const auto parsed = parse_bool(*value);
+        if (!parsed) {
+            return fail(
+                "env.THEMIS_POSTGRES_WIRE_ENABLED must be boolean, got '" +
+                *value + "'");
+        }
+        settings.enabled = *parsed;
+        settings.enabled_source = "env.THEMIS_POSTGRES_WIRE_ENABLED";
+    } else if (const auto* node =
+                   detail::jsonAt(config, "protocols", "postgres_wire")) {
+        if (!node->is_object() || !node->contains("enabled") ||
+            !(*node)["enabled"].is_boolean()) {
+            return fail(
+                "config.protocols.postgres_wire.enabled must be boolean");
+        }
+        settings.enabled = (*node)["enabled"].get<bool>();
+        settings.enabled_source =
+            "config.protocols.postgres_wire.enabled";
+    } else {
+        settings.enabled_source = "default";
+    }
+
+    if (auto value = detail::nonEmptyEnv(env, "THEMIS_POSTGRES_WIRE_HOST")) {
+        settings.host = *value;
+        settings.host_source = "env.THEMIS_POSTGRES_WIRE_HOST";
+    } else if (const auto* node =
+                   detail::jsonAt(config, "protocols", "postgres_wire")) {
+        if (!node->is_object()) {
+            return fail("config.protocols.postgres_wire must be an object");
+        }
+        if (const auto host = node->find("host"); host != node->end()) {
+            if (!host->is_string() || host->get<std::string>().empty()) {
+                return fail(
+                    "config.protocols.postgres_wire.host must be a non-empty string");
+            }
+            settings.host = host->get<std::string>();
+            settings.host_source = "config.protocols.postgres_wire.host";
+        } else {
+            settings.host_source = "default";
+        }
+    } else {
+        settings.host_source = "default";
+    }
+
+    const auto valid_port = [](std::uint64_t value) {
+        return value >= 1 && value <= 65535;
+    };
+    if (auto value = detail::nonEmptyEnv(env, "THEMIS_POSTGRES_WIRE_PORT")) {
+        const auto parsed = detail::parseUnsigned(*value);
+        if (!parsed || !valid_port(*parsed)) {
+            return fail(
+                "env.THEMIS_POSTGRES_WIRE_PORT must be an integer in 1..65535, got '" +
+                *value + "'");
+        }
+        settings.port = static_cast<std::uint16_t>(*parsed);
+        settings.port_source = "env.THEMIS_POSTGRES_WIRE_PORT";
+    } else if (const auto* node =
+                   detail::jsonAt(config, "protocols", "postgres_wire")) {
+        if (!node->is_object()) {
+            return fail("config.protocols.postgres_wire must be an object");
+        }
+        if (const auto port = node->find("port"); port != node->end()) {
+            if (!port->is_number_integer() ||
+                port->get<std::int64_t>() < 1 ||
+                port->get<std::int64_t>() > 65535) {
+                return fail(
+                    "config.protocols.postgres_wire.port must be an integer in 1..65535");
+            }
+            settings.port =
+                static_cast<std::uint16_t>(port->get<std::int64_t>());
+            settings.port_source = "config.protocols.postgres_wire.port";
+        } else {
+            settings.port_source = "default";
+        }
+    } else {
+        settings.port_source = "default";
+    }
+
+    if (auto value =
+            detail::nonEmptyEnv(env, "THEMIS_POSTGRES_WIRE_ALLOW_INSECURE_TRUST")) {
+        const auto parsed = parse_bool(*value);
+        if (!parsed) {
+            return fail(
+                "env.THEMIS_POSTGRES_WIRE_ALLOW_INSECURE_TRUST must be boolean, got '" +
+                *value + "'");
+        }
+        settings.allow_insecure_trust = *parsed;
+        settings.trust_source =
+            "env.THEMIS_POSTGRES_WIRE_ALLOW_INSECURE_TRUST";
+    } else if (const auto* node =
+                   detail::jsonAt(config, "protocols", "postgres_wire")) {
+        if (!node->is_object()) {
+            return fail("config.protocols.postgres_wire must be an object");
+        }
+        if (const auto trust = node->find("allow_insecure_trust");
+            trust != node->end()) {
+            if (!trust->is_boolean()) {
+                return fail(
+                    "config.protocols.postgres_wire.allow_insecure_trust must be boolean");
+            }
+            settings.allow_insecure_trust = trust->get<bool>();
+            settings.trust_source =
+                "config.protocols.postgres_wire.allow_insecure_trust";
+        } else {
+            settings.trust_source = "default";
+        }
+    } else {
+        settings.trust_source = "default";
+    }
+
+    if (settings.enabled && !settings.allow_insecure_trust) {
+        return fail(
+            "enabled PostgreSQL wire listener requires explicit "
+            "allow_insecure_trust=true until principal authentication is wired");
+    }
+
     result.ok = true;
     return result;
 }

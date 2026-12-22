@@ -18,7 +18,8 @@ Documentation is part of the definition of done.
 - Document error/edge-case behavior explicitly (invalid input, empty state, cancellation, timeout).
 - Public APIs that have ownership/lifetime semantics, thread-safety guarantees, or cancellation/timeout behavior must state those contracts in the API docs explicitly.
 - If a function is deprecated or superseded, mark it in both source comments and Doxygen with `@deprecated` and the migration path.
-- Simulation/Stub/Mockup paths are forbidden without explicit human approval and explicit human marking.
+- Production shims, wrappers, stubs, mocks, simulations, compatibility aliases,
+  dual APIs, and fallback paths are forbidden.
 
 ## Mandatory Doxygen Rules for Public C++ APIs
 
@@ -75,18 +76,12 @@ std::size_t storeRecords(std::span<const Record> records, std::size_t max_batch_
 
 This is not acceptable because it omits contract details, failure behavior, ownership/lifetime expectations, and thread-safety semantics.
 
-## Mandatory Human Marking For Approved Non-Production Paths
+## Direct-removal documentation rule
 
-If a human explicitly approves a Simulation/Stub/Mockup path, documentation and code comments must include:
-
-```cpp
-// NON-PRODUCTION PATH (Simulation/Stub/Mockup)
-// Reason: <why needed>
-// Activation: <when active>
-// Production Delta: <difference to primary path>
-// Approved By: <human name/role + ticket/PR reference>
-// Removal Target: <date or milestone>
-```
+When an API is removed, migrate all documented consumers and remove the
+obsolete documentation in the same change. Do not document a compatibility
+layer, wrapper, stub, simulation, or retired alias as a current production path.
+Test-only doubles may be documented only in test-scoped documentation.
 
 ## Review Expectations
 

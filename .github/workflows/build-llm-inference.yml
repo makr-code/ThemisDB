@@ -98,6 +98,8 @@ jobs:
           fetch-depth: 1
           submodules: false
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         run: |
           set -euo pipefail
@@ -251,6 +253,8 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install runtime dependencies
         run: |
           sudo apt-get update -qq
@@ -375,6 +379,8 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install runtime dependencies
         run: |
           sudo apt-get update -qq
@@ -457,6 +463,8 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install runtime dependencies
         run: |
           sudo apt-get update -qq

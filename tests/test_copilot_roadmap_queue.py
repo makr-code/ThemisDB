@@ -1,0 +1,253 @@
+from __future__ import annotations
+
+import importlib.util
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    "copilot_roadmap_queue",
+    ROOT / "scripts" / "copilot_roadmap_queue.py",
+)
+queue = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = queue
+SPEC.loader.exec_module(queue)
+
+
+def issue(number: int, **kwargs):
+    result = {
+        "number": number,
+        "title": f"Issue {number}",
+        "body": "Developer diary source key: diary:test",
+        "labels": [{"name": queue.QUEUE_LABEL}],
+        "assignees": [],
+        "createdAt": f"2026-01-{number:02d}T00:00:00Z",
+        "url": f"https://example.test/issues/{number}",
+    }
+    result.update(kwargs)
+    return result
+
+
+class CopilotRoadmapQueueTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp_dir.name)
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_dispatches_oldest_candidate_only(self):
+        queued = [issue(2), issue(1)]
+        with (
+            patch.object(queue, "_list_queue", return_value=queued),
+            patch.object(queue, "_api") as api,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "assign")
+        self.assertEqual(result["issue"], 1)
+        self.assertEqual(api.call_args_list[0].args[1], "owner/repo/issues/1/assignees")
+        self.assertEqual(api.call_args_list[0].kwargs["fields"]["assignees"], ["Copilot"])
+
+    def test_dispatches_highest_priority_then_oldest_candidate(self):
+        low = issue(
+            1,
+            labels=[{"name": queue.QUEUE_LABEL}, {"name": "priority:low"}],
+        )
+        critical = issue(
+            2,
+            labels=[{"name": queue.QUEUE_LABEL}, {"name": "priority:critical"}],
+        )
+        with (
+            patch.object(queue, "_list_queue", return_value=[low, critical]),
+            patch.object(queue, "_api") as api,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["issue"], 2)
+        self.assertEqual(api.call_args_list[0].args[1], "owner/repo/issues/2/assignees")
+
+    def test_multiple_active_issues_fail_closed(self):
+        delegated = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        assigned = issue(2, assignees=[{"login": "Copilot"}])
+        with patch.object(queue, "_list_queue", return_value=[delegated, assigned]):
+            with self.assertRaisesRegex(RuntimeError, "multiple delegated issues"):
+                queue.process_queue(self.root, "owner/repo")
+
+    def test_unrelated_copilot_queue_items_are_ignored(self):
+        unrelated = issue(
+            8,
+            body="<!-- agentic-developer-doc-refresh:weekly -->",
+        )
+        with patch.object(queue, "_json", return_value=[unrelated]):
+            queued = queue._list_queue(self.root, "owner/repo")
+
+        self.assertEqual(queued, [])
+
+    def test_queue_inventory_limit_fails_closed(self):
+        with patch.object(
+            queue,
+            "_json",
+            return_value=[issue(number) for number in range(queue.MAX_QUEUE_ISSUES + 1)],
+        ):
+            with self.assertRaisesRegex(RuntimeError, "exceeds the bounded"):
+                queue._list_queue(self.root, "owner/repo")
+
+    def test_waits_for_copilot_pr_without_dispatching_another_issue(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        with (
+            patch.object(queue, "_list_queue", return_value=[active, issue(2)]),
+            patch.object(queue, "_linked_pull_requests", return_value=[]),
+        ):
+            result = queue.process_queue(self.root, "owner/repo")
+
+        self.assertEqual(result["action"], "waiting_for_copilot_pr")
+        self.assertEqual(result["issue"], 1)
+
+    def test_multiple_waiting_issues_keep_single_active_slot(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        with (
+            patch.object(
+                queue,
+                "_list_queue",
+                return_value=[active, *[issue(number) for number in range(2, 8)]],
+            ),
+            patch.object(queue, "_linked_pull_requests", return_value=[]),
+            patch.object(queue, "_api") as api,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "waiting_for_copilot_pr")
+        self.assertEqual(result["issue"], 1)
+        api.assert_not_called()
+
+    def test_draft_pr_is_not_ready_while_required_check_is_pending(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        pull = {"state": "open", "draft": True, "mergeable_state": "clean"}
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(
+                queue,
+                "_checks",
+                return_value=[{"name": "build", "bucket": "pending"}],
+            ),
+            patch.object(queue, "_run") as run,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "waiting_for_checks")
+        run.assert_not_called()
+
+    def test_draft_pr_with_passing_required_checks_becomes_ready(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        pull = {"state": "open", "draft": True, "mergeable_state": "clean"}
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(
+                queue,
+                "_checks",
+                return_value=[
+                    {"name": "build", "bucket": "pass"},
+                    {"name": "optional", "bucket": "skipping"},
+                ],
+            ),
+            patch.object(queue, "_run") as run,
+            patch.object(queue, "_replace_labels") as replace,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "marked_ready")
+        run.assert_called_once_with(
+            self.root,
+            ["pr", "ready", "9", "--repo", "owner/repo"],
+        )
+        replace.assert_called_once()
+
+    def test_closed_unmerged_pr_requires_human(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(
+                queue,
+                "_pull_request",
+                return_value={"state": "closed", "merged": False},
+            ),
+            patch.object(queue, "_replace_labels") as replace,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "needs_human")
+        self.assertIn(queue.NEEDS_HUMAN_LABEL, replace.call_args.args[3])
+        self.assertIn(queue.QUEUE_LABEL, replace.call_args.args[4])
+
+    def test_merged_pr_releases_slot_without_merge_operation(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(
+                queue,
+                "_pull_request",
+                return_value={"state": "closed", "merged": True},
+            ),
+            patch.object(queue, "_replace_labels") as replace,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "released_slot")
+        self.assertIn("status:ready", replace.call_args.args[3])
+
+
+if __name__ == "__main__":
+    unittest.main()

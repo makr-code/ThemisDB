@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-09"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-21"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,15 +33,17 @@ Canonical references:
 
 ## Measured Baseline
 
-The local source tree contains 104 workflow YAML files with 411 jobs and
-42,909 lines. The trigger graph includes 31 PR workflows, 16 push workflows,
-40 scheduled workflows, 77 dispatch workflows, 26 reusable entry points, and
-7 `workflow_run` consumers. No workflow accepts both `push` and
+The local source tree contains 112 workflow YAML files with 426 jobs and
+44,055 lines. The trigger graph includes 31 PR workflows, 16 push workflows,
+40 scheduled workflows, 77 dispatch workflows, 28 reusable entry points, and
+12 `workflow_run` consumers. No workflow accepts both `push` and
 `pull_request`; validation and post-merge paths are now separated.
+
+The checked-in job-outcome manifest covers all 112 workflows and 426 jobs.
 
 The initial GitHub API inventory returned 124 active entries on 2026-12-19.
 Ten confirmed stale paths were then disabled. The current live inventory is
-113 active entries: 104 local workflows, five superseded paths awaiting cutover
+121 active entries: 112 local workflows, five superseded paths awaiting cutover
 after merge, and four platform/dynamic entries. This discrepancy is a
 cutover checklist, not evidence that all active entries execute.
 
@@ -116,6 +118,10 @@ must be scoped to the missing platform, architecture, target, or test set.
 - Releases have one canonical manifest and package identity.
 - Docker, WinGet, Linux, and Windows delivery consume rather than rebuild the
   canonical package set.
+- Release documentation stays version-aligned: Windows packages retain the
+  canonical root docs, WinGet embeds release notes or a matching
+  `CHANGELOG.md` section, Docker images carry the same root docs, and the
+  Docker Hub README updates only after signed image publication.
 - Approval gates authorize publication; they do not duplicate build logic.
 
 ### Layer 4: security, maintenance, and observability
@@ -124,6 +130,39 @@ must be scoped to the missing platform, architecture, target, or test set.
 - Schedules are staggered and consolidated after duration analysis.
 - Health reporting is read-only by default and issue/label mutation remains
   job-scoped and idempotent.
+
+### CI feedback and mutation routing
+
+- CI checks and `$GITHUB_STEP_SUMMARY` remain the primary signal. PR comments
+  contain only actionable failures attributable to the change.
+- `status-flags-and-issues` is the canonical mutation router for Issue, comment,
+  label, recovery, and Draft-PR operations. It provides fingerprinting,
+  occurrence thresholds, idempotent marker updates, and dry-run behavior.
+- `develop` Issues are created only after the configured number of matching
+  failures. A recovery closes an Issue only after three consecutive successes
+  unless the caller supplies a stricter threshold.
+- Automated PRs are Draft-only and use one stable branch and marker per domain,
+  so a newer run updates the same PR instead of accumulating open PRs.
+- Existing direct mutations are temporary, owned exceptions in
+  `tools/ci/ci_feedback_legacy_allowlist.json`; CI rejects new or stale
+  exceptions and enforces removal targets for the remaining legacy surface.
+
+### Build telemetry adapter
+
+- Every direct `cmake`, `ctest`, `ninja`, or `cpack` build path enables the
+  transparent `.github/actions/build-telemetry` adapter. The canonical
+  reusable CMake pipeline enables it as well, in addition to its native cache
+  and phase-duration accounting.
+- The adapter records per-command duration, working directory, exit status,
+  arguments, and sccache request/hit/miss metrics in the job summary and a
+  bounded JSONL file under `RUNNER_TEMP`.
+- `check_build_telemetry_policy.py` fails when a direct build job lacks the
+  adapter, so new build lanes cannot silently omit telemetry.
+- Release binaries compile the in-process low-overhead cycle/metrics adapters by
+  default through `THEMIS_ENABLE_CYCLE_METRICS=ON` and
+  `THEMIS_ENABLE_METRICS_EXPORT=ON`. This is local runtime instrumentation and
+  does not enable outbound OpenTelemetry tracing; detailed, GPU, and PMU
+  instrumentation remain explicit opt-ins.
 
 ## Acceptance Criteria for Later Changes
 
@@ -145,7 +184,7 @@ Each optimization change must prove:
 
 | Priority | Candidate | Gate before change |
 |---|---|---|
-| P0 | Generate registry and workflow-call graph from source | Compare generated output with 104-file inventory |
+| P0 | Generate registry and workflow-call graph from source | Compare generated output with 112-file inventory |
 | P1 | Normalize Mainline, Nightly, and Packaging artifact reuse and fallback reporting | Producer/consumer contract tests |
 | P1 | Route remaining eligible direct CMake/CTest jobs through the reusable build engine | Hardware/tooling exception review |
 | P2 | Split oversized mixed-responsibility workflows into reusable policy/build/report stages | No increase in top-level entry points without owner approval |
@@ -177,13 +216,21 @@ Each optimization change must prove:
   lanes, while preserving existing budgets.
 - The deprecated `codeql.yml` no-op stub was removed; `security-codeql.yml`
   remains the sole local CodeQL workflow.
-- `tools/ci/analyze_workflows.py` now generates the complete 104-workflow
+- `tools/ci/analyze_workflows.py` now generates the complete 112-workflow
   inventory, including timeout budgets, and three unreferenced composite
   actions (`setup-python-script`, `capture-build-errors`,
   `manage-governance-issue`) were retired in favor of canonical tools/actions.
-- All 104 workflows now have an explicit concurrency contract. The Mainline
-  validation reusable uses ref-stable grouping with cancellation disabled to
-  preserve running evidence.
+- All 112 workflows now have an explicit concurrency contract. The Mainline
+  validation and status-projector reusables use source-run/ref-stable grouping
+  with cancellation disabled to preserve running evidence.
+- The Mainline producer serializes runs with `queue: max`: up to 100 runs can
+  wait rather than replacing an older pending run. A full queue still cancels
+  additional runs; long build times can delay newer commits.
+- All manually dispatchable workflows with repository/external side effects
+  now default to `dry_run: true`: governance, supply-chain, developer diary
+  publication, and DevDB Marketplace joins the existing side-effect entry
+  points. Manual validation-only workflows remain read-only and do not need a
+  redundant dry-run switch.
 - Housekeeping's three Monday schedules were collapsed into one run; one
   schedule now executes labels, milestones, and closure recommendations once
   instead of repeating all three jobs three times.
@@ -199,10 +246,42 @@ Each optimization change must prove:
   attestation and tracker writes are scoped to the mutating job. A security
   policy checker enforces this plus privileged-cache and release-attestation
   rules.
-- Live cache metrics on 2026-12-19 report 38 caches totaling 7.265 GiB
-  (72.6% of the 10 GiB default budget), with no entry at the seven-day
-  eviction-risk threshold. The two largest CMake snapshots consume 3.69 GiB
-  and 2.38 GiB, making key consolidation/retention the next cost focus.
+- Live cache metrics on 2026-12-21 exposed 57 caches totaling 12.58 GB. Three
+  dependency snapshots alone occupied about 9.7 GB: one ARM64 snapshot and two
+  Windows vcpkg snapshots. The 194-byte `sccache-gpu` entry confirmed that a
+  local-cache archive is the wrong transport when the active sccache backend
+  is remote.
+- CMake dependency/compiler snapshots now use one daily immutable key per
+  lane, restore older compatible snapshots by prefix, and no longer include
+  the source SHA or `github.run_id` in dependency identities. A prefix-restored
+  cache is upgraded only when content changed; exact hits do not create another
+  snapshot. This permits one refresh per day while preventing per-run churn.
+  Mainline Linux AMD64, Linux ARM64, and the Windows compile consumer use
+  sccache's GitHub Actions cache backend directly through
+  `SCCACHE_GHA_ENABLED` and `mozilla-actions/sccache-action`. Windows dependency
+  preparation remains local because it builds vcpkg prerequisites separately;
+  the package archives are still transported by the verified Windows
+  dependency snapshot. The installed vcpkg version does not expose an `x-gha`
+  binary source, so inventing that provider would fail the workflow rather than
+  improve hits.
+- Five read-only `status-mainline-*` projectors convert exact job outcomes from
+  completed Mainline runs into distinct badges for three platform lanes, CTest
+  and benchmarks. Their reusable API reader is fail-closed on missing or
+  non-success job conclusions, but does not rerun builds or cover macOS kqueue.
+- Docker release platform builds still read legacy per-ref lane scopes but
+  write only the architecture/model shared scope. This removes duplicate
+  full-scope BuildKit exports that were the dominant cache-quota consumer.
+- Manual `release-mainline.yml` dispatches expose a single `scope_profile`
+  choice for standard, Linux-only, Windows-only, ARM64-only, or custom scope.
+  Custom exposes the existing matrix selectors; presets avoid contradictory
+  OS/architecture combinations in routine operator use.
+- Nightly Docker no longer forces a base-image pull on a digest-pinned
+  Dockerfile. BuildKit can use the shared cache directly while the existing
+  runtime no-cache filter still refreshes the production layer.
+- Docker release platform and nightly producers already use BuildKit's native
+  `type=gha` backend. The three DAST jobs now share one Community AMD64 scope,
+  avoiding repeated cold image builds without sharing cache across incompatible
+  targets.
 - Security scanner and governance multi-schedule workflows are now routed by
   `github.event.schedule`: weekly scanners and daily/weekly/quarterly
   governance jobs no longer execute on every cron of the same workflow.
@@ -212,22 +291,26 @@ Each optimization change must prove:
   distinct.
 - `gate-pr-rag-security.yml` and `gate-pr-rag-version.yml` now call
   `reusable-cmake-build.yml`; their target-help and CTest-registration checks
-  remain fail-closed. The CMake-reuse CSV is generated for all 104 workflows
-  by `tools/ci/generate_cmake_reuse_audit.py`.
+  remain fail-closed. `tools/ci/generate_cmake_reuse_audit.py` and the
+  checked-in CSV cover all 112 workflows.
 - Mainline Windows CTest is event-scoped: `release_critical` for push/manual
   runs and the full inventory for scheduled evidence. The Windows consume job
-  persists its post-compile local sccache state so the next dependency-prepare
-  job can restore it. Reusable build summaries expose dependency state and
-  compiler/vcpkg cache metrics.
+  uses the GHA-backed compiler cache so post-compile results do not depend on a
+  3 GB dependency-prepare snapshot. Reusable build summaries expose dependency
+  state and compiler/vcpkg cache metrics.
 - Exact cron collisions were removed across the 40 scheduled workflows.
   Coverage, GPU, DevDB, Security, Docs, and Governance jobs now use distinct
   windows; the redundant Wiki-PR-Gate schedule was removed because it already
   follows upstream `workflow_run` events. A contract test prevents exact cron
   reuse.
-- Docker, WinGet, Linux, and Windows publication Environments now require
-  reviewer approval and permit deployment only from `develop`. The reusable
-  approval policy independently verifies that required-reviewer protection
-  remains present and fails closed on drift.
+- Docker, WinGet, Linux, and Windows workflows now target a shared protected
+  publication Environment gate. The reusable approval policy is designed to
+  verify required-reviewer protection and fail closed on drift; the actual
+  reviewer, branch and wait-timer settings remain remote evidence.
+- `packaging/PUBLISHING_METADATA.json` centralizes GitHub, Docker Hub and
+  WinGet publishing fields. The validator is invoked by the PR policy and
+  release preflight path; a release caller must render the exact version and
+  the actual external publication remains behind the Environment gate.
 
 ## Anti-Patterns
 

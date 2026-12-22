@@ -127,6 +127,12 @@
       "type": "report"
     },
     {
+      "name": "CI_CD_P0_REMEDIATION_PLAN.md",
+      "sha256_prefix": "438bacf3add6406e",
+      "size_bytes": "2071",
+      "type": "design"
+    },
+    {
       "name": "CLEANUP_2026-06-02.md",
       "sha256_prefix": "12cd073cc120b219",
       "size_bytes": "2721",
@@ -3115,27 +3121,27 @@
     ]
   },
   "developer_wiki": {
-    "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-12-18\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `e73a3ba4977fe9fc`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
+    "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-12-20\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `e73a3ba4977fe9fc`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
     "module_api_count": 80,
-    "source_count": 9729,
-    "wiki_generated_at": "2026-12-18T13:01:33+00:00",
-    "wiki_source_hash": "ec583f762b51c3c81f0b8fee321fac30845d0077eaa0d0b5befe01eb4e946f12"
+    "source_count": 9728,
+    "wiki_generated_at": "2026-12-20T10:18:02+00:00",
+    "wiki_source_hash": "d1b9260f6a0754c8f01d2c7c3a22729082033357ad1628e8ba44a1b61c3cd538"
   },
   "documentation_sources": [
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "2d99f34324083039"
+      "sha256_prefix": "4e7523235e3072a2"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "d7f73aeeabe2bc9c"
+      "sha256_prefix": "1fe2069a1607a3d3"
     },
     {
       "category": "governance",
       "path": "FUTURE_ENHANCEMENTS.md",
-      "sha256_prefix": "04604948731bec24"
+      "sha256_prefix": "8490a071159a1e89"
     },
     {
       "category": "governance",
@@ -3145,17 +3151,17 @@
     {
       "category": "governance",
       "path": "RELEASE_STRATEGY.md",
-      "sha256_prefix": "4e41cf92113a835e"
+      "sha256_prefix": "108b1d3f76bfe087"
     },
     {
       "category": "governance",
       "path": "DOCUMENTATION_GOVERNANCE.md",
-      "sha256_prefix": "75ec298f5e873fe4"
+      "sha256_prefix": "b3bc0a88f6e334ef"
     },
     {
       "category": "governance",
       "path": "CHANGELOG.md",
-      "sha256_prefix": "4234608ae7556dea"
+      "sha256_prefix": "4e06df27399303bb"
     },
     {
       "category": "governance",
@@ -3165,7 +3171,7 @@
     {
       "category": "governance",
       "path": "VERSIONING.md",
-      "sha256_prefix": "e6295bbf1414247a"
+      "sha256_prefix": "be09829e36701b64"
     },
     {
       "category": "governance",
@@ -3245,7 +3251,7 @@
     {
       "category": "docs",
       "path": "docs/CI_CD_WORKFLOWS.md",
-      "sha256_prefix": "1d8c4b49e7644299"
+      "sha256_prefix": "2a43135c93a1c1e3"
     },
     {
       "category": "docs",
@@ -3760,12 +3766,12 @@
     {
       "category": "docs",
       "path": "docs/WIKI_BEST_PRACTICES.md",
-      "sha256_prefix": "ef867565b854a1e9"
+      "sha256_prefix": "1fbcba7963307b07"
     },
     {
       "category": "docs",
       "path": "docs/WIKI_GENERATION_IMPLEMENTATION.md",
-      "sha256_prefix": "54d6f500dea38bfd"
+      "sha256_prefix": "0337bf5431fbdc34"
     },
     {
       "category": "docs",
@@ -4080,7 +4086,7 @@
     {
       "category": "docs",
       "path": "docs/api/REST_API_REFERENCE.md",
-      "sha256_prefix": "3b5143acb83e132e"
+      "sha256_prefix": "7f0f530aa769cb3e"
     },
     {
       "category": "docs",
@@ -5020,7 +5026,7 @@
     {
       "category": "docs",
       "path": "docs/ci-cd/README.md",
-      "sha256_prefix": "3e1aa9f313af6f2e"
+      "sha256_prefix": "bac692bb1aec5c1d"
     },
     {
       "category": "docs",
@@ -5055,7 +5061,7 @@
     {
       "category": "docs",
       "path": "docs/ci-cd/ci-architecture.md",
-      "sha256_prefix": "ccd37c6680c9bba5"
+      "sha256_prefix": "487a2ae732794bc0"
     },
     {
       "category": "docs",
@@ -5090,12 +5096,12 @@
     {
       "category": "docs",
       "path": "docs/ci-cd/workflows-inventory.md",
-      "sha256_prefix": "9c32ce6e0d8c2775"
+      "sha256_prefix": "59dd2dffb2bc7776"
     },
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "0279dc7ab3890f3f"
+      "sha256_prefix": "fd7ddcc4d0e6c933"
     },
     {
       "category": "docs",
@@ -6165,7 +6171,7 @@
     {
       "category": "docs",
       "path": "docs/governance/RELEASE_GOVERNANCE.md",
-      "sha256_prefix": "7fd93ca09f175819"
+      "sha256_prefix": "e60077b0644dc80d"
     },
     {
       "category": "docs",
@@ -6240,7 +6246,7 @@
     {
       "category": "docs",
       "path": "docs/governance/WIKI_PUBLISH_TRACKING_GUIDE.md",
-      "sha256_prefix": "fe8bc525b15b9f10"
+      "sha256_prefix": "6fd0a48d3808c667"
     },
     {
       "category": "docs",
@@ -7849,6 +7855,11 @@
     },
     {
       "category": "docs",
+      "path": "docs/operations/CHANGED_SCOPE_VALIDATION.md",
+      "sha256_prefix": "3ddf6bf4ca7d15d5"
+    },
+    {
+      "category": "docs",
       "path": "docs/operations/DEVELOPER_DIARY_SYNC.md",
       "sha256_prefix": "5bf0acae5b7bd637"
     },
@@ -7885,7 +7896,7 @@
     {
       "category": "docs",
       "path": "docs/operations/README.md",
-      "sha256_prefix": "dd1cf1b80c0b5e5d"
+      "sha256_prefix": "0ba7e0ce7f9a045c"
     },
     {
       "category": "docs",
@@ -9633,7 +9644,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-19T08:03:06.564561+00:00",
+  "generated_at": "2026-12-21T10:04:18.599638+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -11533,19 +11544,19 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "2d99f34324083039",
-    "FUTURE_ENHANCEMENTS.md": "04604948731bec24",
-    "ROADMAP.md": "d7f73aeeabe2bc9c",
+    "ARCHITECTURE.md": "4e7523235e3072a2",
+    "FUTURE_ENHANCEMENTS.md": "8490a071159a1e89",
+    "ROADMAP.md": "1fe2069a1607a3d3",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
     "ai_context/api_contracts/": "61bb6c256f654a6c",
-    "ai_context/developer_llm_wiki/": "a52bcc1693b360b2",
-    "ai_working/": "5b8629bef1c1ae2d",
-    "docs/": "fbbd709144b26b3b"
+    "ai_context/developer_llm_wiki/": "87fdeb9b905b4fc6",
+    "ai_working/": "cfb23a3988f8b272",
+    "docs/": "68c6135115e794a3"
   },
   "statistics": {
-    "ai_working_artifact_count": 428,
-    "documentation_source_count": 1302,
+    "ai_working_artifact_count": 429,
+    "documentation_source_count": 1303,
     "isolated_module_count": 31,
     "modules_with_api_contracts": 6,
     "modules_with_private_plugin": 4,

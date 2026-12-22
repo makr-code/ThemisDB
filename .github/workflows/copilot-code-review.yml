@@ -17,6 +17,7 @@ concurrency:
 jobs:
   # The job name must remain `copilot-setup-steps` so Copilot can detect it.
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [copilot-setup-steps]

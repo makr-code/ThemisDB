@@ -432,17 +432,25 @@ public:
     /// @param value Value bytes.
     /// @return true on success.
     bool put(std::string_view key, const std::vector<uint8_t>& value);
+    /// @brief Store bytes and expose the confirmed local completion outcome.
+    [[nodiscard]] CommitOutcome putWithOutcome(
+        std::string_view key, const std::vector<uint8_t>& value);
 
     /// @brief Store a string value.
     /// @param key Lookup key.
     /// @param value String value.
     /// @return true on success.
     bool put(std::string_view key, std::string_view value);
+    /// @brief Store a string and expose the confirmed local completion outcome.
+    [[nodiscard]] CommitOutcome putWithOutcome(
+        std::string_view key, std::string_view value);
 
     /// @brief Delete a key.
     /// @param key Lookup key.
     /// @return true if at least one entry was removed.
     bool del(std::string_view key);
+    /// @brief Delete a key and expose the confirmed local completion outcome.
+    [[nodiscard]] CommitOutcome delWithOutcome(std::string_view key);
 
     /// @brief Struct for a key-value pair used in batch writes.
     struct KeyValuePair {
@@ -454,6 +462,9 @@ public:
     /// @param pairs Key-value pairs to write.
     /// @return true if all writes were committed successfully.
     bool putBatch(const std::vector<KeyValuePair>& pairs);
+    /// @brief Atomically store pairs with an explicit local completion outcome.
+    [[nodiscard]] CommitOutcome putBatchWithOutcome(
+        const std::vector<KeyValuePair>& pairs);
 
     /**
      * @brief Effective durability used by ordinary wrapper-managed writes.
@@ -512,13 +523,24 @@ public:
         /// @param key Lookup key.
         /// @param value Value bytes.
         void put(std::string_view key, const std::vector<uint8_t>& value);
+        /// @brief Stage a put and report admission or pre-commit failure.
+        [[nodiscard]] bool putChecked(
+            std::string_view key, const std::vector<uint8_t>& value);
         /// @brief Delete a key from the batch.
         /// @param key Lookup key.
         void del(std::string_view key);
+        /// @brief Stage a delete and report admission or pre-commit failure.
+        [[nodiscard]] bool delChecked(std::string_view key);
 
         /// @brief Commit the batch atomically.
         /// @return true on success.
         bool commit();
+        /// @brief Commit and expose the explicit local completion outcome.
+        [[nodiscard]] CommitOutcome commitWithOutcome();
+        /// @brief Outcome of the most recent explicit or bool commit.
+        [[nodiscard]] CommitOutcome getLastCommitOutcome() const noexcept {
+            return last_commit_outcome_;
+        }
 
         /// @brief Roll back the batch.
         void rollback();
@@ -545,6 +567,8 @@ public:
         bool rejected_secondary_index_write_ = false;
         bool rejected_graph_write_ = false;
         bool rejected_scoped_vector_write_ = false;
+        bool rejected_staging_write_ = false;
+        CommitOutcome last_commit_outcome_ = CommitOutcome::Failed;
         friend class RocksDBWrapper;
         friend class SecondaryIndexManager;
         friend class GraphIndexManager;
@@ -569,9 +593,14 @@ public:
         /// @param key Lookup key.
         /// @param value Value bytes.
         void put(std::string_view key, const std::vector<uint8_t>& value);
+        /// @brief Stage a put and report admission or pre-commit failure.
+        [[nodiscard]] bool putChecked(
+            std::string_view key, const std::vector<uint8_t>& value);
         /// @brief Delete a key from the batch.
         /// @param key Lookup key.
         void del(std::string_view key);
+        /// @brief Stage a delete and report admission or pre-commit failure.
+        [[nodiscard]] bool delChecked(std::string_view key);
 
         /// @brief Get from batch only.
         std::optional<std::vector<uint8_t>> getFromBatch(std::string_view key) const;
@@ -587,6 +616,12 @@ public:
         /// @brief Commit the batch atomically.
         /// @return true on success.
         bool commit();
+        /// @brief Commit and expose the explicit local completion outcome.
+        [[nodiscard]] CommitOutcome commitWithOutcome();
+        /// @brief Outcome of the most recent explicit or bool commit.
+        [[nodiscard]] CommitOutcome getLastCommitOutcome() const noexcept {
+            return last_commit_outcome_;
+        }
 
         /// @brief Roll back the batch.
         void rollback();
@@ -597,6 +632,8 @@ public:
         std::vector<std::string> mutation_keys_;
         bool rejected_graph_write_ = false;
         bool rejected_scoped_vector_write_ = false;
+        bool rejected_staging_write_ = false;
+        CommitOutcome last_commit_outcome_ = CommitOutcome::Failed;
         friend class RocksDBWrapper;
     };
 
@@ -1418,6 +1455,10 @@ private:
     [[nodiscard]] Result<void> closeLocked();
     bool commitBatch(rocksdb::WriteBatch* batch);
     bool commitBatch(
+        rocksdb::WriteBatch* batch, rocksdb::TransactionDB* guarded_db);
+    [[nodiscard]] CommitOutcome commitBatchWithOutcome(
+        rocksdb::WriteBatch* batch);
+    [[nodiscard]] CommitOutcome commitBatchWithOutcome(
         rocksdb::WriteBatch* batch, rocksdb::TransactionDB* guarded_db);
 
     friend class VectorIndexManager;

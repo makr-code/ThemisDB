@@ -1,11 +1,11 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-20"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot; OpenAI API assistant"
+AI_Contributor: "OpenAI API assistant"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
 Source_Level: "level1"
@@ -51,6 +51,9 @@ Canonical_References:
   - "../../src/server/chunked_response_writer.cpp"
   - "../../src/server/mcp_server.cpp"
   - "../../src/server/postgres_session.cpp"
+  - "../../include/query/relational_sql_executor.h"
+  - "../../src/query/relational_sql_executor.cpp"
+  - "../../tests/network/test_postgres_wire_listener.cpp"
   - "../../src/server/auth_middleware.cpp"
   - "../../include/server/policy_engine.h"
   - "../../src/server/policy_engine.cpp"
@@ -1474,22 +1477,67 @@ evidence of a committed data merge or an executed end-to-end test.
 **Contract:** These components implement server-owned protocol/session behavior. Their I/O, synchronization, and teardown details are protocol-specific; consult the corresponding implementation and tests before relying on a shared lifecycle or thread-safety guarantee.
 
 **PostgreSQL wire status:** `THEMIS_ENABLE_POSTGRES_WIRE` conditionally compiles
-`postgres_session.cpp` and is off by default. The inspected host composition
-contains no PostgreSQL acceptor or construction of `PostgresSession`, so this
-does not establish a reachable server endpoint. The session itself is not
-production-ready: startup accepts any non-empty username and sends
-`AuthenticationOk` without credential verification; simple queries are mostly
-translated and answered with `SELECT 0` rather than executed; extended Execute
-has a direct `QueryEngine` path for SELECT only, while mutations also return
-`SELECT 0`. Its BEGIN/COMMIT/ROLLBACK handling only changes protocol status and
-does not use `TransactionManager`. The SELECT path materializes results through
-`executeAndEntities` and does not honor `maxRows`; COPY TO returns sample rows,
-and COPY FROM buffers input before processing. `queryEngine_` is a non-owning
-raw pointer whose host lifetime contract is not established. The current
-`tests/test_postgres_wire.cpp` checks protocol constants and expected strings,
-not a socket-level server/database flow. Do not claim authenticated,
-transactional, bounded, or end-to-end PostgreSQL support until
-[SVR-PG-01](ROADMAP.md#in-progress) passes.
+the production `PostgresWireListener`, `PostgresSession` and framing lifecycle.
+Runtime exposure remains off by default. `main_server.cpp` creates one
+host-owned `query::RelationalSqlExecutor` from its RocksDB and
+`SecondaryIndexManager` collaborators plus the existing host
+`TransactionManager`, rather than letting a transport create providers. The
+listener owns its
+acceptor, workers and accepted sessions; explicit stop drains no socket work,
+closes every retained session and joins workers in reverse transport shutdown
+order. Fragmented/coalesced startup and regular frames share one bounded
+incremental receive buffer. Invalid bind/configuration and malformed/oversized
+frames fail closed. Enabling the listener requires an explicit insecure-trust
+acknowledgement because principal authentication is not yet wired; binary
+parameter/result formats are rejected and extended protocol errors are drained
+until `Sync` before further command responses.
+
+The separately acknowledged development mode still accepts any non-empty
+username and sends `AuthenticationOk` without credential verification. It is
+the only active PostgreSQL authentication path and is not broadened here.
+Simple Query and extended Parse/Bind/Describe/Execute both route to the canonical SQL
+parser and the persistent relational provider. The bounded admitted surface
+covers table/index DDL, primary/unique/foreign-key metadata, prepared
+INSERT/UPDATE/DELETE with row counts, typed text/numeric/bool/date/timestamp
+values, and SELECT predicates, joins, DISTINCT, ordering, aggregates,
+LIMIT/OFFSET and schema-complete rows. Bind validates declared typed values
+or infers zero/omitted OIDs from provider column/operator context before
+conversion, and Describe(S) reports the inferred OIDs. Validation completes
+before BindComplete. Extended Execute does not emit RowDescription; portal
+metadata is supplied by Describe and simple Query emits its own metadata.
+Portals cache only completed provider rows and honor `maxRows`. Explicit
+transactions are manager-owned SERIALIZABLE sessions. All DML and SELECT in
+the session use that ID, so own staged INSERT/UPDATE/DELETE values are visible
+while other sessions remain on the precommit view. A statement error changes
+ReadyForQuery to `E` and suppresses later statements until rollback. COMMIT
+requires a confirmed manager commit; disconnect, terminate and listener stop
+roll back live sessions before teardown. DDL is rejected inside BEGIN and
+remains an outside-transaction operation. Only the existing SERIALIZABLE
+provider level is admitted; other isolation syntax is explicit fail-closed.
+Because the canonical predicate locks are not complete SSI, the compatibility
+provider allows one explicit SERIALIZABLE transaction and rejects overlap.
+Autocommit INSERT/UPDATE/DELETE from another session are atomically rejected
+with retryable serialization failure before an autocommit transaction begins;
+reads remain available. Admission and transaction lifecycle are serialized by
+the executor mutex.
+Per-session transaction state is protected by a recursive mutex through
+statement execution and cleanup, so multiple configured listener workers do
+not race BEGIN installation, COMMIT/ROLLBACK state transitions or close.
+Catalog SQL, COPY and all unsupported forms return explicit errors; there is
+no transport-local translator, transaction engine or synthetic `SELECT 0`
+fallback. PostgreSQL remains an opt-in compatibility transport beside AQL.
+
+Focused synthetic socket evidence now covers real RocksDB schema/row/index
+publication, extended prepared writes, Describe framing, readback across
+reconnect and database reopen, RowDescription/DataRows, joins, aggregates,
+bounded multi-statement commit/rollback, own-write visibility, secondary-index
+state for non-unique/unique/composite indexes, failed-state gating,
+cross-session precommit invisibility, conservative SERIALIZABLE overlap
+rejection, no-mutation autocommit DML admission failure and retry, and
+disconnect/listener-stop rollback. It does not prove real JDBC
+interoperability. PostgreSQL principal authentication, binary formats and the
+full catalog remain open; do not claim benchmark-complete support until
+[SVR-PG-01](ROADMAP.md#in-progress) passes its remaining gates.
 
 ## Datenfluss
 

@@ -95,7 +95,8 @@ bool MVCCSnapshotPinRegistry::persist(const Pin& pin) {
         txn->rollback();
         return false;
     }
-    return txn->commit();
+    return txn->commitWithOutcome() ==
+           RocksDBWrapper::CommitOutcome::Committed;
 }
 
 std::optional<MVCCSnapshotPinRegistry::Pin>
@@ -160,7 +161,10 @@ bool MVCCSnapshotPinRegistry::releaseImpl(std::string_view lease_id,
             txn->rollback();
             return false;
         }
-        if (!txn->commit()) return false;
+        if (txn->commitWithOutcome() !=
+            RocksDBWrapper::CommitOutcome::Committed) {
+            return false;
+        }
     }
     pins_.erase(it);
     return true;

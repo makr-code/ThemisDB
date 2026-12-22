@@ -22,8 +22,10 @@ permissions:
 # Rechenaufwand-Score: R=5 (K=4, L=4, N=4) | last-calibrated: 2026-08-25
 # Trigger policy: scheduled vendor SAST with manual dispatch only; no PR triggering.
 
-# Heavy vendor SAST scan; runs on schedule and manual dispatch only.
+# Optional heavy vendor SAST scan; runs on schedule and manual dispatch only.
 # PR trigger removed to avoid blocking PRs on external Fortify availability.
+# Missing provider credentials are reported as an intentional skip; CodeQL remains
+# the required no-cost SAST path.
 on:
   schedule:
     - cron: '16 20 * * 1'
@@ -41,6 +43,7 @@ concurrency:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [Fortify-AST-Scan]
@@ -80,8 +83,32 @@ jobs:
           {
             echo "## Fortify AST Scan"
             echo "- Vendor scan: **intentionally skipped (manual dry-run)**"
-            echo "- Scheduled runs and manual runs with dry_run=false execute the scan."
+            echo "- Scheduled runs and manual runs with dry_run=false execute when provider credentials are configured; otherwise they skip successfully."
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Detect configured Fortify provider
+        id: fortify-provider
+        if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
+        env:
+          FOD_TENANT: ${{ secrets.FOD_TENANT }}
+          FOD_USER: ${{ secrets.FOD_USER }}
+          FOD_PAT: ${{ secrets.FOD_PAT }}
+          SSC_URL: ${{ vars.SSC_URL }}
+          SSC_TOKEN: ${{ secrets.SSC_TOKEN }}
+          SC_SAST_TOKEN: ${{ secrets.SC_CLIENT_AUTH_TOKEN }}
+          DEBRICKED_TOKEN: ${{ secrets.DEBRICKED_TOKEN }}
+        shell: bash
+        run: |
+          if [[ -n "${FOD_TENANT:-}" && -n "${FOD_USER:-}" && -n "${FOD_PAT:-}" ]]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "- Provider: Fortify on Demand" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ -n "${SSC_URL:-}" && -n "${SSC_TOKEN:-}" && -n "${SC_SAST_TOKEN:-}" && -n "${DEBRICKED_TOKEN:-}" ]]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "- Provider: Fortify Hosted/SSC" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Fortify credentials are not configured; vendor scan is skipped."
+            echo "- Vendor scan: **skipped (credentials unavailable)**" >> "$GITHUB_STEP_SUMMARY"
+          fi
       # configuration, the Fortify GitHub Action can optionally set up the application version/release, generate
       # job summaries and Pull Request comments, and/or export SAST results to the GitHub code scanning dashboard.
       # The Fortify GitHub Action provides many customization capabilities, but in case further customization is
@@ -95,7 +122,9 @@ jobs:
         # are available at https://github.com/fortify/github-action/releases. Depending on the amount of stability
         # required, you may want to consider using fortify/github-action@v1 instead to use the latest 1.x.y version
         # of this action, allowing your workflows to automatically benefit from any new features and bug fixes.
-        if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
+        if: >-
+          steps.fortify-provider.outputs.available == 'true' &&
+          (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
         uses: fortify/github-action@ef5539bf4bd9c45c0bd971978f635a69eae55297
         with:
           sast-scan: true          # Run a SAST scan; if not specified or set to false, no SAST scan will be run

@@ -1,28 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { DevDbError, normalizeBaseUrl } from "./devdbClient";
+import { normalizeBaseUrl } from "./devdbClient";
 
 const PROFILE_KEY = "themisdbDevdb.profileNamespace";
 const LEGACY_SECRET_KEY = "themisdbDevdb.bearerToken";
-const DEFAULT_ORIGIN = "http://127.0.0.1:28091";
-
-interface ConfigurationInspection {
-  globalValue?: unknown;
-  defaultValue?: unknown;
-  workspaceValue?: unknown;
-  workspaceFolderValue?: unknown;
-}
-
 interface ProfileState {
   get<T>(key: string): T | undefined;
   update(key: string, value: unknown): Thenable<void>;
-}
-
-export function userOrigin(inspection: ConfigurationInspection | undefined): string {
-  const configured = inspection?.globalValue ?? inspection?.defaultValue ?? DEFAULT_ORIGIN;
-  if (typeof configured !== "string") {
-    throw new DevDbError("User-level DevDB base URL must be a string.");
-  }
-  return normalizeBaseUrl(configured);
 }
 
 export function secretKey(profileId: string, origin: string): string {

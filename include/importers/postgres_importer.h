@@ -34,6 +34,13 @@ public:
     std::vector<std::string> getSupportedTypes() const override;
     bool initialize(const std::string& config) override;
     bool validateSource(const std::string& source_path, std::vector<std::string>& errors) override;
+    /// @brief Imports a PostgreSQL dump with bounded, structured failure handling.
+    /// @param source_path Dump file read by the importer; must be a regular readable file.
+    /// @param options Import policy, limits, and callbacks.
+    /// @param progress_callback Optional progress notification invoked during parsing.
+    /// @return Import statistics including parser, I/O, validation, and conversion errors.
+    /// @note Malformed SQL and parser exceptions are converted into
+    ///       `ImportStats::structured_errors`; they do not escape to synchronous callers.
     ImportStats importData(
         const std::string& source_path,
         const ImportOptions& options,

@@ -1,17 +1,17 @@
 {
-  "schema_version": "1.0",
-  "description": "Maturity Evidence Registry - Links every GA gate and compliance checkpoint to its verification artifacts",
-  "generated": "2026-08-10T18:43:00Z",
+  "schema_version": "2.0",
+  "description": "Thematic release-readiness evidence registry linking technical gates to verification artifacts",
+  "generated": "2026-12-21T12:20:00Z",
   "gates": {
-    "wave_7_performance": [
+    "performance_and_capacity": [
       {
         "gate_id": "GATE-W7-01",
         "requirement": "Throughput baseline: YCSB at 50k ops/sec",
-        "artifact_path": "benchmarks/wave7/bench_ycsb_throughput.cpp",
+        "artifact_path": "benchmarks/performance/bench_ycsb_throughput.cpp",
         "artifact_type": "benchmark_executable",
         "content_type": "C++ benchmark",
         "expected_freshness_days": 7,
-        "baseline_file": "benchmarks/wave7/GATE_BASELINE_W7-01.json",
+        "baseline_file": "benchmarks/performance/GATE_BASELINE_PERF-01.json",
         "validation_rule": "file_exists AND file_modified_within(7_days) AND contains_gate_id",
         "last_verified": "2026-08-04T14:30:00Z",
         "status": "PASS",
@@ -20,11 +20,11 @@
       {
         "gate_id": "GATE-W7-02",
         "requirement": "Latency p99 < 50 ms (query operations)",
-        "artifact_path": "benchmarks/wave7/bench_query_latency.cpp",
+        "artifact_path": "benchmarks/performance/bench_query_latency.cpp",
         "artifact_type": "benchmark_executable",
         "content_type": "C++ benchmark",
         "expected_freshness_days": 7,
-        "baseline_file": "benchmarks/wave7/GATE_BASELINE_W7-02.json",
+        "baseline_file": "benchmarks/performance/GATE_BASELINE_PERF-02.json",
         "validation_rule": "file_exists AND file_modified_within(7_days) AND contains_gate_id",
         "last_verified": "2026-08-04T14:30:00Z",
         "status": "PASS",
@@ -33,11 +33,11 @@
       {
         "gate_id": "GATE-W7-03",
         "requirement": "Memory footprint: baseline index < 2GB for 1M tuples",
-        "artifact_path": "benchmarks/wave7/bench_memory_footprint.cpp",
+        "artifact_path": "benchmarks/performance/bench_memory_footprint.cpp",
         "artifact_type": "benchmark_executable",
         "content_type": "C++ benchmark",
         "expected_freshness_days": 7,
-        "baseline_file": "benchmarks/wave7/GATE_BASELINE_W7-03.json",
+        "baseline_file": "benchmarks/performance/GATE_BASELINE_PERF-03.json",
         "validation_rule": "file_exists AND file_modified_within(7_days) AND contains_gate_id",
         "last_verified": "2026-08-04T14:30:00Z",
         "status": "PASS",
@@ -46,11 +46,11 @@
       {
         "gate_id": "GATE-W7-04",
         "requirement": "Concurrency: 100 concurrent connections stable",
-        "artifact_path": "benchmarks/wave7/bench_concurrency.cpp",
+        "artifact_path": "benchmarks/performance/bench_concurrency.cpp",
         "artifact_type": "benchmark_executable",
         "content_type": "C++ benchmark",
         "expected_freshness_days": 7,
-        "baseline_file": "benchmarks/wave7/GATE_BASELINE_W7-04.json",
+        "baseline_file": "benchmarks/performance/GATE_BASELINE_PERF-04.json",
         "validation_rule": "file_exists AND file_modified_within(7_days) AND contains_gate_id",
         "last_verified": "2026-08-04T14:30:00Z",
         "status": "PASS",
@@ -59,11 +59,11 @@
       {
         "gate_id": "GATE-W7-05",
         "requirement": "Replication sync: cluster convergence < 1000 ms",
-        "artifact_path": "benchmarks/wave7/bench_replication_sync.cpp",
+        "artifact_path": "benchmarks/resilience/bench_replication_sync.cpp",
         "artifact_type": "benchmark_executable",
         "content_type": "C++ benchmark",
         "expected_freshness_days": 7,
-        "baseline_file": "benchmarks/wave7/GATE_BASELINE_W7-05.json",
+        "baseline_file": "benchmarks/resilience/GATE_BASELINE_REPL-01.json",
         "validation_rule": "file_exists AND file_modified_within(7_days) AND contains_gate_id",
         "last_verified": "2026-08-04T14:30:00Z",
         "status": "PASS",
@@ -72,18 +72,18 @@
       {
         "gate_id": "GATE-W7-06",
         "requirement": "Recovery: RTO ≤ 5000 µs (node restart)",
-        "artifact_path": "benchmarks/wave7/bench_recovery_rto.cpp",
+        "artifact_path": "benchmarks/resilience/bench_recovery_rto.cpp",
         "artifact_type": "benchmark_executable",
         "content_type": "C++ benchmark",
         "expected_freshness_days": 7,
-        "baseline_file": "benchmarks/wave7/GATE_BASELINE_W7-06.json",
+        "baseline_file": "benchmarks/resilience/GATE_BASELINE_RECOVERY-01.json",
         "validation_rule": "file_exists AND file_modified_within(7_days) AND contains_gate_id",
         "last_verified": "2026-08-04T14:30:00Z",
         "status": "PASS",
         "owner": "performance_lead"
       }
     ],
-    "wave_8_security": [
+    "security_assurance": [
       {
         "gate_id": "GATE-W8-01",
         "requirement": "ASan: zero new memory defects",
@@ -137,15 +137,15 @@
         "owner": "security_lead"
       }
     ],
-    "wave_9_operational": [
+    "operational_resilience": [
       {
         "gate_id": "GATE-W9-01",
         "requirement": "Chaos engineering: cluster survives 3x random node failures",
-        "artifact_path": "benchmarks/wave9/bench_chaos_fault_injection.cpp",
+        "artifact_path": "benchmarks/resilience/bench_chaos_fault_injection.cpp",
         "artifact_type": "benchmark_executable",
         "content_type": "C++ benchmark",
         "expected_freshness_days": 14,
-        "baseline_file": "benchmarks/wave9/GATE_BASELINE_W9-01.json",
+        "baseline_file": "benchmarks/resilience/GATE_BASELINE_CHAOS-01.json",
         "validation_rule": "file_exists AND file_modified_within(14_days) AND contains_gate_id",
         "last_verified": "2026-08-07T14:30:00Z",
         "status": "PASS",
@@ -154,7 +154,7 @@
       {
         "gate_id": "GATE-W9-02",
         "requirement": "Security overhead: auth p99 ≤ 150 µs",
-        "artifact_path": "benchmarks/wave9/WAVE9_BENCHMARK_COVERAGE.md",
+        "artifact_path": "benchmarks/resilience/RESILIENCE_BENCHMARK_COVERAGE.md",
         "artifact_type": "markdown_report",
         "content_type": "benchmark_results",
         "expected_freshness_days": 14,
@@ -166,7 +166,7 @@
       {
         "gate_id": "GATE-W9-03",
         "requirement": "Cluster rejoin: recovery ≤ 2000 µs",
-        "artifact_path": "benchmarks/wave9/WAVE9_BENCHMARK_COVERAGE.md",
+        "artifact_path": "benchmarks/resilience/RESILIENCE_BENCHMARK_COVERAGE.md",
         "artifact_type": "markdown_report",
         "content_type": "benchmark_results",
         "expected_freshness_days": 14,
@@ -178,7 +178,7 @@
       {
         "gate_id": "GATE-W9-04",
         "requirement": "99.99% SLA: RTO ≤ 5000 µs",
-        "artifact_path": "benchmarks/wave9/WAVE9_BENCHMARK_COVERAGE.md",
+        "artifact_path": "benchmarks/resilience/RESILIENCE_BENCHMARK_COVERAGE.md",
         "artifact_type": "markdown_report",
         "content_type": "benchmark_results",
         "expected_freshness_days": 14,
@@ -190,7 +190,7 @@
       {
         "gate_id": "GATE-W9-05",
         "requirement": "SLA measurement compliance: automated tracking",
-        "artifact_path": "docs/operations/RUNBOOK_W9.md",
+        "artifact_path": "docs/operations/RUNBOOK_RESILIENCE.md",
         "artifact_type": "markdown_report",
         "content_type": "runbook",
         "expected_freshness_days": 30,
@@ -202,7 +202,7 @@
       {
         "gate_id": "GATE-W9-06",
         "requirement": "Operational readiness: incident runbooks tested",
-        "artifact_path": "docs/operations/RUNBOOK_W9.md",
+        "artifact_path": "docs/operations/RUNBOOK_RESILIENCE.md",
         "artifact_type": "markdown_report",
         "content_type": "runbook",
         "expected_freshness_days": 30,

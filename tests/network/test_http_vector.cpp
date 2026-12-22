@@ -85,7 +85,8 @@ protected:
 
     void TearDown() override {
         if (server_) {
-            server_->stop();
+            server_->stop(
+                themis::server::HttpServer::StorageShutdownPolicy::DeferToHost);
             server_.reset();
         }
         tx_manager_.reset();
@@ -140,7 +141,8 @@ protected:
                                 size_t leaves = 1,
                                 size_t leaves_to_search = 1) {
         if (server_) {
-            server_->stop();
+            server_->stop(
+                themis::server::HttpServer::StorageShutdownPolicy::DeferToHost);
             server_.reset();
         }
         tx_manager_.reset();
@@ -155,9 +157,12 @@ protected:
         config.scann_leaves_to_search = leaves_to_search;
         config.scann_reorder_num_neighbors = 200;
         config.pq_m = 1;
-        ASSERT_TRUE(vector_index_->setAdvancedIndexConfig(config).ok);
-        ASSERT_TRUE(vector_index_->init(
-            object_name, 3, themis::VectorIndexManager::Metric::L2).ok);
+        const auto configured =
+            vector_index_->setAdvancedIndexConfig(config);
+        ASSERT_TRUE(configured.ok) << configured.message;
+        const auto initialized = vector_index_->init(
+            object_name, 3, themis::VectorIndexManager::Metric::L2);
+        ASSERT_TRUE(initialized.ok) << initialized.message;
         vector_index_->setVectorEncryptionEnabled(false);
         tx_manager_ = std::make_shared<themis::TransactionManager>(
             *storage_, *secondary_index_, *graph_index_, *vector_index_);
@@ -326,8 +331,9 @@ TEST_F(HttpVectorApiTest, VectorBatchInsertFailsClosedWithoutScopedWriter) {
     auto resp = httpPost("/vector/batch_insert", request);
     ASSERT_TRUE(resp.contains("error"));
     EXPECT_TRUE(resp["error"].get<bool>());
-    EXPECT_FALSE(
-        storage_->get("test_docs:sec1").has_value());
+    const auto stored = storage_->get("test_docs:sec1");
+    ASSERT_TRUE(stored) << stored.error().message();
+    EXPECT_FALSE(stored.value().has_value());
 }
 
 TEST_F(HttpVectorApiTest, VectorIndexConfigGet_ReturnsCurrentConfig) {
@@ -623,12 +629,16 @@ TEST_F(HttpVectorApiTest, VectorBatchInsert_RejectsUnverifiableIdentityBeforeAny
             ASSERT_EQ(response.result(), http::status::bad_request) << response.body();
             EXPECT_EQ(json::parse(response.body()).at("message"),
                       "Field 'model_id' cannot be verified by the vector index");
-            EXPECT_FALSE(storage_->get(
-                themis::KeySchema::makeVectorKey("test_docs", "identity-first"))
-                             .has_value());
-            EXPECT_FALSE(storage_->get(
-                themis::KeySchema::makeVectorKey("test_docs", "identity-second"))
-                             .has_value());
+            const auto first = storage_->get(
+                themis::KeySchema::makeVectorKey(
+                    "test_docs", "identity-first"));
+            const auto second = storage_->get(
+                themis::KeySchema::makeVectorKey(
+                    "test_docs", "identity-second"));
+            ASSERT_TRUE(first) << first.error().message();
+            ASSERT_TRUE(second) << second.error().message();
+            EXPECT_FALSE(first.value().has_value());
+            EXPECT_FALSE(second.value().has_value());
             const auto search = httpPostResponse("/vector/search", {{"vector", {1.0, 0.0, 0.0}}, {"k", 10}});
             ASSERT_EQ(search.result(), http::status::ok) << search.body();
             EXPECT_EQ(json::parse(search.body()).at("count"), 3);
@@ -650,9 +660,10 @@ TEST_F(HttpVectorApiTest, VectorBatchInsert_IdentityPreflightPrecedesAutoInit) {
     const auto response = handler.handleBatchInsert(req);
     EXPECT_EQ(response.result(), http::status::bad_request) << response.body();
     EXPECT_LE(uninitialized->getDimension(), 0);
-    EXPECT_FALSE(storage_->get(
-        themis::KeySchema::makeVectorKey("vectors", "first"))
-                     .has_value());
+    const auto stored = storage_->get(
+        themis::KeySchema::makeVectorKey("vectors", "first"));
+    ASSERT_TRUE(stored) << stored.error().message();
+    EXPECT_FALSE(stored.value().has_value());
 }
 
 TEST_F(HttpVectorApiTest, VectorSearch_RespectsKParameter) {
@@ -700,20 +711,30 @@ TEST_F(HttpVectorApiTest, VectorSearchScannIncompleteTopKIsExplicitAtHttpBoundar
     EXPECT_LT(body.at("count"), 9);
 }
 
-TEST_F(HttpVectorApiTest, VectorSearchUnwiredFaissInitializationFailsClosedAtHandlerBoundary) {
+TEST_F(HttpVectorApiTest, VectorSearchFaissBuildAvailabilityFailsClosedAtHandlerBoundary) {
     auto rejected = std::make_shared<themis::VectorIndexManager>(*storage_);
     themis::VectorIndexManager::AdvancedIndexConfig config;
     config.enabled = true;
     config.index_type =
         themis::VectorIndexManager::AdvancedIndexConfig::Type::IVF_FLAT;
     const auto configure = rejected->setAdvancedIndexConfig(config);
-    (void)configure;
+#ifndef THEMIS_HAS_FAISS
+    ASSERT_FALSE(configure.ok);
+    EXPECT_NE(configure.message.find("THEMIS_HAS_FAISS"),
+              std::string::npos);
     const auto initialized = rejected->init(
         "rejected-faiss", 3, themis::VectorIndexManager::Metric::L2);
     ASSERT_FALSE(initialized.ok);
-    EXPECT_TRUE(
-        initialized.message.find("no verified manager") != std::string::npos ||
-        initialized.message.find("THEMIS_GPU_ENABLED") != std::string::npos);
+#else
+    ASSERT_TRUE(configure.ok) << configure.message;
+    const auto initialized = rejected->init(
+        "faiss-http", 3, themis::VectorIndexManager::Metric::L2);
+    ASSERT_TRUE(initialized.ok) << initialized.message;
+    EXPECT_TRUE(rejected->isAdvancedIndexEnabled());
+    // An empty FAISS IVF index is not queried; add enough training data before
+    // claiming an HTTP success contract.
+    return;
+#endif
 
     themis::server::VectorApiHandler handler(storage_, rejected, nullptr);
     http::request<http::string_body> req{
@@ -732,7 +753,9 @@ TEST_F(HttpVectorApiTest, VectorSearchUnwiredFaissInitializationFailsClosedAtHan
 
 TEST_F(HttpVectorApiTest, VectorSearchScannFilterReportsExactFallbackAtHttpBoundary) {
     replaceServerWithScann("scann_http_filter", 1, 1);
-    ASSERT_TRUE(secondary_index_->createIndex("scann_http_filter", "group", true).ok);
+    const auto group_index =
+        secondary_index_->createIndex("scann_http_filter", "group", true);
+    ASSERT_TRUE(group_index.ok) << group_index.message;
 
     for (size_t i = 0; i < 2; ++i) {
         themis::BaseEntity entity("pk-" + std::to_string(i));

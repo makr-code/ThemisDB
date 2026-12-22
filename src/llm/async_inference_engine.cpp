@@ -279,6 +279,34 @@ std::optional<std::string> makeDedupKey(
     return identity.dump();
 }
 
+void resolveRequestPromise(
+    const AsyncInferenceRequest& request,
+    const std::shared_ptr<std::promise<InferenceResponse>>& promise,
+    const InferenceResponse& response) {
+    if (!promise) {
+        return;
+    }
+
+    try {
+        const auto zero = std::chrono::steady_clock::time_point{};
+        const bool timed_out =
+            request.deadline != zero &&
+            std::chrono::steady_clock::now() >= request.deadline;
+        const bool cancelled =
+            request.cancel_token &&
+            request.cancel_token->load(std::memory_order_acquire);
+        if (timed_out || cancelled) {
+            promise->set_exception(std::make_exception_ptr(
+                std::runtime_error(
+                    timed_out ? "Request timed out" : "Request cancelled")));
+            return;
+        }
+        promise->set_value(response);
+    } catch (...) {
+        // Timeout/cancellation monitoring may already have resolved the promise.
+    }
+}
+
 }  // namespace
 
 // ═══════════════════════════════════════════════════════════
@@ -513,7 +541,7 @@ InferenceHandle AsyncInferenceEngine::submit(
                     if (async_req->callback) {
                         async_req->callback(response);
                     }
-                    try { promise->set_value(response); } catch (...) { /* Promise already satisfied; ignore. */ }
+                    resolveRequestPromise(*async_req, promise, response);
                 } catch (...) {
                     THEMIS_WARN("async_inference_engine: unhandled exception caught");
                     try { promise->set_exception(std::current_exception()); } catch (...) { /* Promise already satisfied; ignore. */ }
@@ -804,7 +832,7 @@ InferenceHandle AsyncInferenceEngine::submitStreaming(
                     if (async_req->callback) {
                       async_req->callback(response);
                     }
-                    try { promise->set_value(response); } catch (...) {}
+                    resolveRequestPromise(*async_req, promise, response);
                 } catch (...) {
                     THEMIS_WARN("async_inference_engine: unhandled exception caught");
                     try { promise->set_exception(std::current_exception()); } catch (...) {}
@@ -1205,7 +1233,7 @@ void AsyncInferenceEngine::workerLoop(size_t worker_id) {
             // Guard against double-resolve: timeout monitor may have already
             // resolved the promise while the plugin was still running.
             if (item.promise) {
-                try { item.promise->set_value(response); } catch (...) { /* Promise already satisfied; ignore. */ }
+                resolveRequestPromise(*item.request, item.promise, response);
             }
             
             spdlog::debug("Worker {} completed request {} in {:.1f}ms",

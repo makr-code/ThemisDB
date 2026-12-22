@@ -4,19 +4,20 @@ description: |
   Unified interface for workflow status labels and issue lifecycle operations.
 
   Supported operations:
+  - upsert_pr
   - upsert_issue
   - set_status
   - clear_status
   - replace_status_group
   - comment_issue
-  - close_issue (deprecated: no-op)
+  - close_issue (threshold-gated lifecycle recovery)
 
 inputs:
   repo-token:
     description: 'GitHub token with issues:write permission'
     required: true
   operation:
-    description: 'Operation: upsert_issue|set_status|clear_status|replace_status_group|comment_issue|close_issue(no-op)'
+    description: 'Operation: upsert_pr|upsert_issue|set_status|clear_status|replace_status_group|comment_issue|close_issue'
     required: true
   issue-number:
     description: 'Target issue number (optional if resolving by marker/title)'
@@ -78,6 +79,42 @@ inputs:
     description: 'If true, skip the operation when the target issue cannot be resolved'
     required: false
     default: 'false'
+  dry-run:
+    description: 'Preview intended mutations without writing issues, labels, comments, or pull requests'
+    required: false
+    default: 'false'
+  failure-fingerprint:
+    description: 'Stable normalized failure fingerprint used to deduplicate automated issues'
+    required: false
+    default: ''
+  occurrence-count:
+    description: 'Number of consecutive matching failures observed'
+    required: false
+    default: '1'
+  required-occurrences:
+    description: 'Failures required before a new issue may be created'
+    required: false
+    default: '1'
+  recovery-run-count:
+    description: 'Consecutive successful runs observed for recovery'
+    required: false
+    default: '0'
+  close-after-recoveries:
+    description: 'Successful runs required before a recovery may close an issue'
+    required: false
+    default: '3'
+  pr-head:
+    description: 'Head branch for upsert_pr'
+    required: false
+    default: ''
+  pr-base:
+    description: 'Base branch for upsert_pr'
+    required: false
+    default: ''
+  pr-draft:
+    description: 'Create automation pull requests as drafts'
+    required: false
+    default: 'true'
 
 outputs:
   issue-number:
@@ -116,6 +153,15 @@ runs:
         INPUT_SOURCE_SHA: ${{ inputs.source-sha }}
         INPUT_CLOSE_REASON: ${{ inputs.close-reason }}
         INPUT_ALLOW_MISSING: ${{ inputs.allow-missing }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        INPUT_FAILURE_FINGERPRINT: ${{ inputs.failure-fingerprint }}
+        INPUT_OCCURRENCE_COUNT: ${{ inputs.occurrence-count }}
+        INPUT_REQUIRED_OCCURRENCES: ${{ inputs.required-occurrences }}
+        INPUT_RECOVERY_RUN_COUNT: ${{ inputs.recovery-run-count }}
+        INPUT_CLOSE_AFTER_RECOVERIES: ${{ inputs.close-after-recoveries }}
+        INPUT_PR_HEAD: ${{ inputs.pr-head }}
+        INPUT_PR_BASE: ${{ inputs.pr-base }}
+        INPUT_PR_DRAFT: ${{ inputs.pr-draft }}
       with:
         github-token: ${{ inputs.repo-token }}
         script: |
@@ -150,6 +196,19 @@ runs:
           const sourceSha = process.env.INPUT_SOURCE_SHA || (context.sha || '');
           const closeReason = (process.env.INPUT_CLOSE_REASON || 'completed').trim();
           const allowMissing = ((process.env.INPUT_ALLOW_MISSING || 'false').trim().toLowerCase() === 'true');
+          const dryRun = ((process.env.INPUT_DRY_RUN || 'false').trim().toLowerCase() === 'true');
+          const failureFingerprint = (process.env.INPUT_FAILURE_FINGERPRINT || '').trim();
+          const parseCount = (name, fallback) => {
+            const value = Number.parseInt(process.env[name] || String(fallback), 10);
+            return Number.isFinite(value) && value >= 0 ? value : fallback;
+          };
+          const occurrenceCount = parseCount('INPUT_OCCURRENCE_COUNT', 1);
+          const requiredOccurrences = Math.max(1, parseCount('INPUT_REQUIRED_OCCURRENCES', 1));
+          const recoveryRunCount = parseCount('INPUT_RECOVERY_RUN_COUNT', 0);
+          const closeAfterRecoveries = Math.max(1, parseCount('INPUT_CLOSE_AFTER_RECOVERIES', 3));
+          const prHead = (process.env.INPUT_PR_HEAD || '').trim();
+          const prBase = (process.env.INPUT_PR_BASE || '').trim();
+          const prDraft = ((process.env.INPUT_PR_DRAFT || 'true').trim().toLowerCase() === 'true');
 
           const parseList = (raw) =>
             (raw || '')
@@ -331,18 +390,119 @@ runs:
             return;
           }
 
+          if (op === 'upsert_pr') {
+            if (!prHead || !prBase || !issueTitle || !issueBody) {
+              core.setFailed('status-flags-and-issues: upsert_pr requires pr-head, pr-base, issue-title, and issue-body');
+              setOutputs();
+              return;
+            }
+            const { data: pulls } = await github.rest.pulls.list({
+              owner,
+              repo,
+              state: 'open',
+              base: prBase,
+              per_page: 100,
+            });
+            const repositoryOwned = pulls.filter(
+              (pull) => pull.head?.repo?.full_name === `${owner}/${repo}`
+            );
+            const markerMatch = issueMarker
+              ? repositoryOwned.find(
+                  (pull) => (pull.body || '').includes(issueMarker)
+                )
+              : null;
+            const exact = repositoryOwned.find(
+              (pull) => pull.head.ref === prHead && pull.base.ref === prBase
+            );
+            const superseded = markerMatch && markerMatch.number !== exact?.number
+              ? markerMatch
+              : null;
+            const body = `${issueMarker ? `${issueMarker}\n` : ''}${issueBody}${buildAuditSuffix()}`;
+            if (dryRun) {
+              out.issue_number = exact ? String(exact.number) : '';
+              out.action_result = exact
+                ? 'dry-run-pr-update'
+                : superseded
+                  ? 'dry-run-pr-replace'
+                  : 'dry-run-pr-create';
+              core.notice(`status-flags-and-issues: ${out.action_result}`);
+              setOutputs();
+              return;
+            }
+            if (exact) {
+              await github.rest.pulls.update({
+                owner,
+                repo,
+                pull_number: exact.number,
+                title: issueTitle,
+                body,
+              });
+              out.issue_number = String(exact.number);
+              out.action_result = 'pr-updated';
+              setOutputs();
+              return;
+            }
+            const { data: created } = await github.rest.pulls.create({
+              owner,
+              repo,
+              head: prHead,
+              base: prBase,
+              title: issueTitle,
+              body,
+              draft: prDraft,
+            });
+            if (superseded) {
+              await github.rest.pulls.update({
+                owner,
+                repo,
+                pull_number: superseded.number,
+                state: 'closed',
+              });
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: superseded.number,
+                body: `Superseded by #${created.number}. Only one open automation PR is retained for this domain.`,
+              });
+            }
+            out.issue_number = String(created.number);
+            out.action_result = superseded ? 'pr-replaced' : 'pr-created';
+            setOutputs();
+            return;
+          }
+
           if (op === 'upsert_issue') {
             const finalLabelsToAdd = ensureArrayUnique([...labelsToAdd, ...statusGroup]);
             let issue = await resolveIssue();
+            if (!issue && occurrenceCount < requiredOccurrences) {
+              core.notice(
+                `status-flags-and-issues: occurrence threshold not met ` +
+                `(${occurrenceCount}/${requiredOccurrences}) for ${failureFingerprint || issueMarker || issueTitle}`
+              );
+              out.action_result = dryRun ? 'dry-run-threshold-not-met' : 'threshold-not-met';
+              setOutputs();
+              return;
+            }
             if (!issue && allowMissing) {
               out.action_result = 'unchanged';
               setOutputs();
               return;
             }
-            for (const label of finalLabelsToAdd) {
-              await ensureLabel(label);
+            if (!dryRun) {
+              for (const label of finalLabelsToAdd) {
+                await ensureLabel(label);
+              }
             }
-            const body = `${issueBody}${buildAuditSuffix()}`;
+            const fingerprintLine = failureFingerprint
+              ? `\n\n<!-- ci-feedback:fingerprint:${failureFingerprint} -->`
+              : '';
+            const body = `${issueBody}${fingerprintLine}${buildAuditSuffix()}`;
+            if (dryRun) {
+              out.action_result = issue ? 'dry-run-update' : 'dry-run-create';
+              core.notice(`status-flags-and-issues: ${out.action_result}`);
+              setOutputs();
+              return;
+            }
             if (issue) {
               const currentLabels = (issue.labels || []).map((l) => l.name);
               const merged = ensureArrayUnique([...currentLabels, ...finalLabelsToAdd]);
@@ -440,6 +600,12 @@ runs:
 
             const annotatedBody = `Target: ${resolvedTarget}\n\n${body}\n\n---\nsource_workflow: ${sourceWorkflow}\nsource_run: ${sourceRunId}\nsource_sha: ${sourceSha ? sourceSha.slice(0, 7) : ''}`;
             const boundedBody = trimCommentForGitHubLimit(annotatedBody);
+            if (dryRun) {
+              out.action_result = existing ? 'dry-run-comment-update' : 'dry-run-comment-create';
+              core.notice(`status-flags-and-issues: ${out.action_result} for #${issueNumber}`);
+              setOutputs();
+              return;
+            }
 
             if (existing) {
               await github.rest.issues.updateComment({
@@ -461,12 +627,16 @@ runs:
 
           if (op === 'set_status') {
             const finalLabelsToAdd = ensureArrayUnique([...labelsToAdd, ...statusGroup]);
-            for (const label of finalLabelsToAdd) {
-              await ensureLabel(label);
+            if (!dryRun) {
+              for (const label of finalLabelsToAdd) {
+                await ensureLabel(label);
+              }
             }
             const merged = ensureArrayUnique([...current, ...finalLabelsToAdd]);
-            await github.rest.issues.update({ owner, repo, issue_number: issueNumber, labels: merged });
-            out.action_result = 'labels-updated';
+            if (!dryRun) {
+              await github.rest.issues.update({ owner, repo, issue_number: issueNumber, labels: merged });
+            }
+            out.action_result = dryRun ? 'dry-run-labels-updated' : 'labels-updated';
             out.applied_labels = finalLabelsToAdd.join(',');
             setOutputs();
             return;
@@ -475,8 +645,10 @@ runs:
           if (op === 'clear_status') {
             const finalLabelsToRemove = ensureArrayUnique([...labelsToRemove, ...statusGroup]);
             const filtered = current.filter((l) => !finalLabelsToRemove.includes(l));
-            await github.rest.issues.update({ owner, repo, issue_number: issueNumber, labels: filtered });
-            out.action_result = 'labels-updated';
+            if (!dryRun) {
+              await github.rest.issues.update({ owner, repo, issue_number: issueNumber, labels: filtered });
+            }
+            out.action_result = dryRun ? 'dry-run-labels-updated' : 'labels-updated';
             out.removed_labels = finalLabelsToRemove.join(',');
             setOutputs();
             return;
@@ -485,14 +657,18 @@ runs:
           if (op === 'replace_status_group') {
             const finalLabelsToAdd = normalizeStatusGroup([...labelsToAdd]);
             const finalLabelsToRemove = normalizeStatusGroup([...statusGroup, ...labelsToRemove]);
-            for (const label of ensureArrayUnique([...finalLabelsToAdd, ...finalLabelsToRemove])) {
-              await ensureLabel(label);
+            if (!dryRun) {
+              for (const label of ensureArrayUnique([...finalLabelsToAdd, ...finalLabelsToRemove])) {
+                await ensureLabel(label);
+              }
             }
             const removedSet = new Set(finalLabelsToRemove);
             const base = current.filter((l) => !removedSet.has(l));
             const merged = ensureArrayUnique([...base, ...finalLabelsToAdd]);
-            await github.rest.issues.update({ owner, repo, issue_number: issueNumber, labels: merged });
-            out.action_result = 'labels-updated';
+            if (!dryRun) {
+              await github.rest.issues.update({ owner, repo, issue_number: issueNumber, labels: merged });
+            }
+            out.action_result = dryRun ? 'dry-run-labels-updated' : 'labels-updated';
             out.applied_labels = finalLabelsToAdd.join(',');
             out.removed_labels = finalLabelsToRemove.join(',');
             setOutputs();
@@ -500,8 +676,34 @@ runs:
           }
 
           if (op === 'close_issue') {
-            core.warning('status-flags-and-issues: close_issue is disabled by policy; issue state remains unchanged');
-            out.action_result = 'unchanged';
+            if (recoveryRunCount < closeAfterRecoveries) {
+              core.notice(
+                `status-flags-and-issues: recovery threshold not met ` +
+                `(${recoveryRunCount}/${closeAfterRecoveries}); issue remains open`
+              );
+              out.action_result = 'recovery-threshold-not-met';
+              setOutputs();
+              return;
+            }
+            if (issue.state === 'closed') {
+              out.action_result = 'unchanged';
+              setOutputs();
+              return;
+            }
+            if (dryRun) {
+              out.action_result = 'dry-run-close';
+              core.notice(`status-flags-and-issues: dry-run close for #${issueNumber}`);
+              setOutputs();
+              return;
+            }
+            await github.rest.issues.update({
+              owner,
+              repo,
+              issue_number: issueNumber,
+              state: 'closed',
+              state_reason: closeReason === 'not_planned' ? 'not_planned' : 'completed',
+            });
+            out.action_result = 'closed';
             setOutputs();
             return;
           }

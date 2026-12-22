@@ -145,7 +145,8 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     if((_stem STREQUAL "test_rope_search_request_context" OR
         _stem STREQUAL "test_model_artifact_api_handler" OR
         _stem STREQUAL "test_aql_automl_inference" OR
-        _stem STREQUAL "test_route_authorization_ingress") AND
+        _stem STREQUAL "test_route_authorization_ingress" OR
+        _stem STREQUAL "test_timeseries_request_context") AND
        NOT THEMIS_ENABLE_HTTP_SERVER)
         continue()
     endif()
@@ -312,8 +313,17 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TARGET ${_target}
             TIER unit
             TIMEOUT 180
-            ARGS --gtest_filter=IsolatedTransactionApiIntegrationTest.*:AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress:AuthenticatedApiIntegrationTest.ModelArtifactPurgeUsesAuthenticatedHttpIngress:AuthenticatedTensorProjectionIntegrationTest.HttpTensorMutationSurvivesConcurrentProjectionRefresh:TensorIndexApiIntegrationTest.*:AuthenticatedTensorIndexApiIntegrationTest.*:ExcerptApiIntegrationTest.*:PlainExcerptApiIntegrationTest.*
+            ARGS --gtest_filter=ApiIntegrationTest.IndexRebuild_*:IsolatedTransactionApiIntegrationTest.*:AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress:AuthenticatedApiIntegrationTest.ModelArtifactPurgeUsesAuthenticatedHttpIngress:AuthenticatedTensorProjectionIntegrationTest.HttpTensorMutationSurvivesConcurrentProjectionRefresh:TensorIndexApiIntegrationTest.*:AuthenticatedTensorIndexApiIntegrationTest.*:ExcerptApiIntegrationTest.*:PlainExcerptApiIntegrationTest.*
             LABELS release_critical server transaction http_ingress rollback
+        )
+        themis_register_module_focused_test(
+            MODULE server
+            NAME test_api_integration_entity_write_concern_server_FocusedTests
+            TARGET ${_target}
+            TIER unit
+            TIMEOUT 180
+            ARGS --gtest_filter=ApiIntegrationTest.EntityWriteConcernOneSucceedsOverHttp:ApiIntegrationTest.EntityInvalidWriteConcernFailsOverHttpBeforeMutation:ApiIntegrationTest.EntityUnavailableReplicationConcernFailsOverHttpBeforeMutation:ApiIntegrationTest.EntityAllConcernWithDisabledCoordinatorFailsOverHttpBeforeMutation:ApiIntegrationTest.EntityAllConcernWaitsForEveryConfiguredAckOverHttp
+            LABELS release_critical server http_ingress write_concern
         )
         themis_register_module_focused_test(
             MODULE server
@@ -323,6 +333,24 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TIMEOUT 240
             ARGS --gtest_filter=AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress:AuthenticatedApiIntegrationTest.ModelArtifactPurgeUsesAuthenticatedHttpIngress
             LABELS automl_lifecycle server http_ingress model_artifact
+        )
+        themis_register_module_focused_test(
+            MODULE server
+            NAME test_api_integration_collection_query_semantics_server_FocusedTests
+            TARGET ${_target}
+            TIER integration
+            TIMEOUT 180
+            ARGS --gtest_filter=ApiIntegrationTest.QueryEndpoint_EqualityAndRangePreservedForAllReturns:ApiIntegrationTest.QueryEndpoint_RangeOnlyPreservedForAllReturns:ApiIntegrationTest.QueryEndpoint_OrderDirectionAndLimitForAllReturns
+            LABELS server query optimizer range order http_ingress
+        )
+        themis_register_module_focused_test(
+            MODULE server
+            NAME test_api_integration_index_ddl_server_FocusedTests
+            TARGET ${_target}
+            TIER integration
+            TIMEOUT 180
+            ARGS --gtest_filter=ApiIntegrationTest.IndexCreate_ValidRequest_Returns200:ApiIntegrationTest.IndexCreateAndDrop_DispatchesExactSupportedTypes:ApiIntegrationTest.IndexCreateAndDropRejectUnknownTypesBeforeMutation:ApiIntegrationTest.IndexCreateRejectsLegacyFieldAliasAndTypeOptionsMismatch:ApiIntegrationTest.IndexCreateManagerFailureReturns503WithoutPublication:ApiIntegrationTest.IndexDropClosedStorageReturns503Not400
+            LABELS server index ddl http_ingress
         )
     elseif(_stem STREQUAL "test_wave4a_server_hardening2")
         themis_register_module_focused_test(

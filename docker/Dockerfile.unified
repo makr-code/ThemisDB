@@ -568,6 +568,10 @@ RUN ldconfig && \
     ! grep -q "not found" /tmp/runtime-libraries.txt
 
 COPY docker/config/config.yaml /etc/themis/config.yaml
+COPY --chown=root:root --chmod=0644 \
+    README.md CHANGELOG.md QUICKSTART.md SETUP.md RELEASE_STRATEGY.md VERSIONING.md LICENSE \
+    /opt/themis/share/doc/
+COPY --chown=root:root --chmod=0644 docker/README.md /opt/themis/share/doc/DOCKER.md
 COPY --from=prometheus-upstream /bin/prometheus /usr/local/bin/prometheus
 COPY --from=prometheus-upstream /LICENSE /NOTICE /usr/share/licenses/prometheus/
 COPY --from=grafana-upstream /usr/share/grafana /usr/share/grafana

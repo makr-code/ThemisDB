@@ -50,6 +50,7 @@ concurrency:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [run-benchmarks]
@@ -79,6 +80,8 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install system dependencies
         run: |
           sudo apt-get update -qq

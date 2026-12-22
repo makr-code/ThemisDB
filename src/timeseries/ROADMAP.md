@@ -82,6 +82,16 @@ readiness or end-to-end integration.
   heterogeneous labels/metadata, zero/negative and boundary timestamps, and
   query results by entity and time range.
 
+- [~] **[TS-SVR-01]** Propagate request cancellation/deadlines through
+  strict query and raw aggregation (Target: v2.5.0). `QueryOptions` now carries
+  an optional `RequestContext`; scans and Gorilla decoding poll cancellation
+  and deadlines and strict query failures preserve malformed raw/chunk
+  corruption. `aggregateStrict()` deliberately uses raw scans because the
+  legacy aggregate optimizer probes TSStore without request context; requesting
+  that optimizer path with a context returns an explicit error. Focused server
+  handler tests cover cancellation, deadline expiry, and malformed raw/chunk
+  records. Target/CTest execution remains required before closure.
+
 - [ ] **[TS-AGG-01]** Make aggregate publication and progress fail-visible
   (Owner: `timeseries` continuous aggregates/downsampling and their query
   consumers; Target: v2.5.0, proposed). Specify whether raw samples or

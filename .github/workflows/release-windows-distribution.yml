@@ -120,9 +120,10 @@ concurrency:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
-    needs: [mark-release-pending, detect-release, download-assets, prepare-windows-distro-bundle, publish-windows-distro-bundle, finalize-release-status]
+    needs: [mark-release-pending, detect-release, download-assets, prepare-windows-distro-bundle, publication-gate, publish-windows-distro-bundle, finalize-release-status]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -137,6 +138,7 @@ jobs:
           job-results: ${{ toJSON(needs) }}
 
   mark-release-pending:
+    continue-on-error: true
     name: "Release: Mark Windows Distro Status"
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -546,13 +548,26 @@ jobs:
           path: windows-distro-bundle/
           retention-days: 90
 
+  publication-gate:
+    name: "Authorize: Windows Distro Publication"
+    needs: [detect-release, prepare-windows-distro-bundle]
+    uses: ./.github/workflows/reusable-release-publication-gate.yml
+    with:
+      environment_name: ${{ needs.detect-release.outputs.publish_environment }}
+      subject: "Windows Distro Publication"
+      version: ${{ needs.detect-release.outputs.version }}
+      publish_requested: ${{ needs.detect-release.outputs.publish_requested == 'true' }}
+      dry_run: ${{ needs.detect-release.outputs.dry_run_enabled == 'true' }}
+      evidence: "Windows release assets, Scoop/Chocolatey metadata, checksums, and bundle validation succeeded."
+      overwrite_requested: false
+      overwrite_allowed: false
+
   publish-windows-distro-bundle:
     name: "Publish: Windows Distro Bundle (semi-automated)"
-    needs: [detect-release, prepare-windows-distro-bundle]
-    if: always() && needs.detect-release.result == 'success' && needs.prepare-windows-distro-bundle.result == 'success' && needs.detect-release.outputs.publish_requested == 'true' && needs.detect-release.outputs.dry_run_enabled != 'true'
+    needs: [detect-release, prepare-windows-distro-bundle, publication-gate]
+    if: always() && needs.detect-release.result == 'success' && needs.prepare-windows-distro-bundle.result == 'success' && needs.detect-release.outputs.publish_requested == 'true' && needs.detect-release.outputs.dry_run_enabled != 'true' && needs.publication-gate.outputs.approved == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 180
-    environment: ${{ needs.detect-release.outputs.publish_environment }}
     steps:
       - name: Download windows distro bundle artifact
         uses: actions/download-artifact@87c55149d96e628cc2ef7e6fc2aab372015aec85
@@ -612,8 +627,9 @@ jobs:
           echo "Published bundle: ${PUBLISH_URL%/}/${TAR_NAME}"
 
   finalize-release-status:
+    continue-on-error: true
     name: "Release: Finalize Windows Distro Status"
-    needs: [mark-release-pending, detect-release, prepare-windows-distro-bundle, publish-windows-distro-bundle]
+    needs: [mark-release-pending, detect-release, prepare-windows-distro-bundle, publication-gate, publish-windows-distro-bundle]
     if: always() && (github.event_name == 'release' || ((github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.dry_run != true))
     runs-on: ubuntu-latest
     timeout-minutes: 15

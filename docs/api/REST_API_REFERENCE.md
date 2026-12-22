@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-04-06"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-19"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -13,6 +13,9 @@ SOT_Domain: "api-contract"
 Canonical_References:
   - "../../src/server/ARCHITECTURE.md"
   - "../../src/server/ROADMAP.md"
+  - "../../src/server/index_api_handler.cpp"
+  - "../../src/index/ROADMAP.md"
+  - "../../openapi/openapi.yaml"
   - "../../src/server/http_server.cpp"
   - "../../src/server/http2_session.cpp"
   - "../../src/server/http3_session.cpp"
@@ -26,7 +29,7 @@ Exact model backend not verifiable from final document text alone.
 # REST/HTTP API Reference
 
 **Version:** 1.5.0-dev  
-**Last Updated:** 2026-12-04
+**Last Updated:** 2026-12-19
 
 ## Overview
 
@@ -340,9 +343,9 @@ POST /index/create
 Content-Type: application/json
 
 {
-  "name": "idx_email",
-  "field": "email",
-  "type": "hash"
+  "table": "users",
+  "column": "email",
+  "unique": false
 }
 ```
 
@@ -356,7 +359,8 @@ POST /index/drop
 Content-Type: application/json
 
 {
-  "name": "idx_email"
+  "table": "users",
+  "column": "email"
 }
 ```
 
@@ -366,7 +370,7 @@ Content-Type: application/json
 #### Index Statistics
 
 ```http
-GET /index/stats?name=idx_email
+GET /index/stats?table=users&column=email
 ```
 
 **Authentication**: Required (`data:read`)  
@@ -379,12 +383,20 @@ POST /index/rebuild
 Content-Type: application/json
 
 {
-  "name": "idx_email"
+  "table": "users",
+  "column": "email",
+  "online": true,
+  "throttle_us": 0
 }
 ```
 
 **Authentication**: Required (`data:write`)  
 **Rate Limit**: 100 req/min
+
+Rebuilds always use atomic shadow publication; `online` is accepted for
+compatibility and cannot select a legacy non-atomic path. The response
+`outcome` is `success` (200), `in_progress` (409), `unsupported` (501), or
+`failure` (500). Only `success` returns `"success": true` and rebuilt counts.
 
 ### Vector Operations
 

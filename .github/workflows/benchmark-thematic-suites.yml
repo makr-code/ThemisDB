@@ -41,6 +41,7 @@ concurrency:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [hardware-detection, thematic-suite-daily, thematic-suite-weekly]

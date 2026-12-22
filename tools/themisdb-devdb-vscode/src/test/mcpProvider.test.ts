@@ -9,6 +9,7 @@ import {
   beginSetupReview, evidenceFromCompatibility, notInstalledState,
   SETUP_STATE_KEY, transitionSetupState
 } from "../setupState";
+import { RepositoryRegistry, repositoryIdForPath } from "../repositoryRegistry";
 
 test("MCP is explicitly enabled, scoped to user origin, and invalidated on configuration change", async (t) => {
   const commands = new Map<string, () => Promise<void>>();
@@ -18,6 +19,7 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
   let choice: string | undefined;
   let origin = "http://127.0.0.1:28091";
   let configChanged: ((event: { affectsConfiguration(key: string): boolean }) => void) | undefined;
+  let foldersChanged: (() => void) | undefined;
   let provider: { provideMcpServerDefinitions(): Array<{ args: string[]; env: Record<string, unknown> }> } | undefined;
   let codeqlProvider: typeof provider;
   let selected: Array<Array<{ scheme: string; fsPath: string }> | undefined> = [];
@@ -62,6 +64,21 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
     });
   };
   stateValues.set(SETUP_STATE_KEY, healthyState());
+  const globalStorage = mkdtempSync(join(tmpdir(), "themis-vsix-registry-"));
+  const workspaceRoot = join(globalStorage, "workspace");
+  const workspaceIdentity = repositoryIdForPath(workspaceRoot);
+  const registry = new RepositoryRegistry(globalStorage);
+  await registry.initialize();
+  await registry.create({
+    workspace: workspaceIdentity,
+    originUrl: null,
+    githubRepository: "makr-code/themisdb",
+    port: 28091,
+    globalBackendsPath: join(globalStorage, "backends")
+  });
+  const repositoryStorage = registry.setupStorage(workspaceIdentity.id);
+  await repositoryStorage.update(SETUP_STATE_KEY, healthyState());
+  let workspaceFolders = [{ uri: { scheme: "file", fsPath: workspaceRoot } }];
   const vscode = {
     ProgressLocation: { Notification: 1 },
     EventEmitter: class {
@@ -95,7 +112,12 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
       }
     },
     workspace: {
+      get workspaceFolders() { return workspaceFolders; },
       onDidChangeConfiguration(callback: typeof configChanged) { configChanged = callback; return { dispose() {} }; },
+      onDidChangeWorkspaceFolders(callback: () => void) {
+        foldersChanged = callback;
+        return { dispose() {} };
+      },
       getConfiguration() {
         return {
           inspect(key: string) {
@@ -192,6 +214,7 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
     const extension = require("../extension") as typeof import("../extension");
     extension.activate({
       subscriptions: [], extensionPath: resolve(__dirname, "../.."),
+      globalStorageUri: { scheme: "file", fsPath: globalStorage },
       secrets: { async get() { secretReads++; return "secret"; } },
       globalState: {
         get<T>(key: string) { return stateValues.get(key) as T | undefined; },
@@ -284,19 +307,19 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
     delayedWarning = new Promise((resolve) => { approveMcp = resolve; });
     const pendingApproval = enable();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    configChanged?.({ affectsConfiguration: (key) => key === "themisdbDevdb.baseUrl" });
+    configChanged?.({ affectsConfiguration: (key) => key === "themisdbDevdb.requestTimeoutMs" });
     approveMcp("Enable MCP");
     await pendingApproval;
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
     assert.equal(contextValues.get("themisdbDevdb.mcpEnabled"), false);
     delayedWarning = undefined;
     choice = undefined;
-    stateValues.set(SETUP_STATE_KEY, notInstalledState());
+    await repositoryStorage.update(SETUP_STATE_KEY, notInstalledState());
     choice = "Enable MCP";
     await enable();
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
     assert.match(errors.at(-1) ?? "", /healthy setup/);
-    stateValues.set(SETUP_STATE_KEY, healthyState());
+    await repositoryStorage.update(SETUP_STATE_KEY, healthyState());
     choice = undefined;
     await enable();
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
@@ -310,26 +333,43 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
     assert.equal(secretReads, 0);
     assert.equal(contextValues.get("themisdbDevdb.mcpEnabled"), true);
     assert.equal(
-      (stateValues.get(SETUP_STATE_KEY) as { phase: string }).phase,
+      (repositoryStorage.get(SETUP_STATE_KEY) as { phase: string }).phase,
       "MCP_ENABLED"
     );
     await disable();
     assert.equal(
-      (stateValues.get(SETUP_STATE_KEY) as { phase: string }).phase,
+      (repositoryStorage.get(SETUP_STATE_KEY) as { phase: string }).phase,
       "READY"
     );
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
     assert.equal(information.at(-1), "DevDB MCP definition withdrawn. This does not guarantee process termination or revoke access or credentials. Check and stop any running or forwarded servers in the host's MCP controls.");
     await enable();
     assert.equal(provider.provideMcpServerDefinitions().length, 1);
-    configChanged?.({ affectsConfiguration: (key) => key === "themisdbDevdb.baseUrl" });
-    await Promise.resolve();
+    configChanged?.({ affectsConfiguration: (key) => key === "themisdbDevdb.requestTimeoutMs" });
+    await new Promise(resolve => setTimeout(resolve, 50));
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
     assert.equal(contextValues.get("themisdbDevdb.mcpEnabled"), false);
-    origin = "http://localhost:28091";
+    choice = "Enable MCP";
+    await enable();
+    assert.equal(provider.provideMcpServerDefinitions().length, 1);
+    workspaceFolders = [
+      { uri: { scheme: "file", fsPath: workspaceRoot } },
+      { uri: { scheme: "file", fsPath: join(globalStorage, "second") } }
+    ];
+    foldersChanged?.();
+    assert.deepEqual(provider.provideMcpServerDefinitions(), []);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(contextValues.get("themisdbDevdb.mcpEnabled"), false);
+    workspaceFolders = [];
+    foldersChanged?.();
+    assert.deepEqual(provider.provideMcpServerDefinitions(), []);
+    workspaceFolders = [{ uri: { scheme: "file", fsPath: join(globalStorage, "replacement") } }];
+    foldersChanged?.();
     await enable();
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
-    assert.match(errors.at(-1) ?? "", /numeric loopback/);
+    assert.match(errors.at(-1) ?? "", /not configured/);
+    workspaceFolders = [{ uri: { scheme: "file", fsPath: workspaceRoot } }];
+    foldersChanged?.();
     await disable();
 
     assert.ok(codeqlProvider);
@@ -401,8 +441,10 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
     await pending;
     delayedSelection = undefined;
     assert.deepEqual(codeqlProvider.provideMcpServerDefinitions(), []);
+    await new Promise(resolve => setTimeout(resolve, 200));
   } finally {
     globalThis.fetch = previousFetch;
     loader._load = previous;
+    rmSync(globalStorage, { recursive: true, force: true });
   }
 });

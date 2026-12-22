@@ -816,7 +816,8 @@ TenantEntityOperationService::persistSkillExecutionRecord(
             std::ranges::any_of(
                 execution_metadata["tool_calls"],
                 [](const auto& tool) {
-                    const auto& name = tool.get_ref<const std::string&>();
+                    const auto& name =
+                        tool.template get_ref<const std::string&>();
                     return !validBoundedMetadataString(name, 128);
                 })) {
             return {Failure::InvalidInput,

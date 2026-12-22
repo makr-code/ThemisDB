@@ -141,6 +141,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
@@ -148,7 +150,8 @@ jobs:
             build-essential ninja-build \
             librocksdb-dev libgtest-dev libgmock-dev libssl-dev zlib1g-dev \
             libfmt-dev libspdlog-dev libtbb-dev nlohmann-json3-dev \
-            libboost-dev libboost-system-dev libbenchmark-dev pkg-config
+            libboost-dev libboost-system-dev libbenchmark-dev pkg-config \
+            libcurl4-openssl-dev libcpp-httplib-dev
 
       - name: Configure with THEMIS_ENABLE_VOICE_ASSISTANT=ON
         id: cmake_configure
@@ -242,6 +245,8 @@ jobs:
           fetch-depth: 0
           submodules: false
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Prepare repository
         run: |
           set -euo pipefail
@@ -271,7 +276,7 @@ jobs:
             libyaml-cpp-dev libmimalloc-dev libcurl4-openssl-dev \
             libboost-dev libboost-system-dev libboost-filesystem-dev \
             libgrpc++-dev libprotobuf-dev protobuf-compiler-grpc \
-            libpugixml-dev libcpp-httplib-dev
+            libpugixml-dev libcpp-httplib-dev libgtest-dev libgmock-dev
 
       - name: Cache sccache
         uses: actions/cache@v5
@@ -445,6 +450,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
@@ -455,7 +462,7 @@ jobs:
             libyaml-cpp-dev libmimalloc-dev libcurl4-openssl-dev \
             libboost-dev libboost-system-dev libboost-filesystem-dev \
             libgrpc++-dev libprotobuf-dev protobuf-compiler-grpc \
-            libpugixml-dev libcpp-httplib-dev
+            libpugixml-dev libcpp-httplib-dev libgtest-dev libgmock-dev
 
       - name: Cache sccache
         uses: actions/cache@v5
@@ -556,6 +563,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
@@ -654,6 +663,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Configure CUDA build
         run: |
           git submodule update --init --depth 1 -- llama.cpp || exit 1
@@ -711,6 +722,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Configure HIP build
         run: |
           git submodule update --init --depth 1 -- llama.cpp || exit 1
@@ -754,12 +767,16 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y ninja-build libbenchmark-dev libfmt-dev libspdlog-dev \
             nlohmann-json3-dev librocksdb-dev libssl-dev zlib1g-dev \
-            libboost-dev libboost-system-dev libboost-dev libboost-filesystem-dev libpugixml-dev
+            libboost-dev libboost-system-dev libboost-filesystem-dev libpugixml-dev \
+            libcurl4-openssl-dev libcpp-httplib-dev libtbb-dev libmimalloc-dev \
+            libgtest-dev libgmock-dev
           if ! command -v sccache >/dev/null 2>&1; then
             echo "::warning::sccache not found on PATH; attempting sccache package installation."
             sudo apt-get install -y sccache || true
@@ -784,12 +801,9 @@ jobs:
 
       - name: Build GPU benchmark targets (CPU fallback)
         run: |
-          if ! cmake --build build/gpu-cpu-fallback \
+          cmake --build build/gpu-cpu-fallback \
             --target bench_fused_kernels bench_gpu_backends \
-            -j"$(nproc)"; then
-            echo "::warning::CPU fallback compile check failed (non-blocking benchmark lane)."
-          fi
-          exit 0
+            -j"$(nproc)"
 
       - name: Document CPU fallback result
         run: |
@@ -819,6 +833,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
@@ -827,7 +843,7 @@ jobs:
             nlohmann-json3-dev libboost-filesystem-dev libboost-system-dev \
             libzstd-dev zlib1g-dev libtbb-dev libcurl4-openssl-dev libssl-dev \
             libpugixml-dev libyaml-cpp-dev libmimalloc-dev \
-            libvulkan-dev glslc
+            libvulkan-dev glslc libgtest-dev libgmock-dev libcpp-httplib-dev
 
       - name: Configure nightly sweep (system-packages, no vcpkg)
         run: |
@@ -899,6 +915,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
@@ -1013,6 +1031,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
@@ -1132,6 +1152,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq

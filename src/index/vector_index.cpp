@@ -897,6 +897,10 @@ void VectorIndexManager::publishHnswRemove_(const std::string& pk) {
 }
 
 VectorIndexManager::Status VectorIndexManager::validateAnnRemoval_(std::string_view pk) const {
+	if (advanced_index_) {
+		return Status::Error(
+			"ANN deletion is not supported by manager-managed FAISS");
+	}
 	if (!ann_backend_) return Status::OK();
 	if (!dynamic_cast<index::ScaNN*>(ann_backend_.get())) {
 		return Status::Error("ANN deletion is supported only for ScaNN");
@@ -923,6 +927,84 @@ void VectorIndexManager::publishAnnRemove_(const std::string& pk) {
 	}
 	idToPk_[it->second].clear();
 	pkToId_.erase(it);
+}
+
+VectorIndexManager::Status VectorIndexManager::rebuildAdvancedFaiss_() {
+	if (!advanced_index_) return Status::Error("FAISS backend is not initialized");
+	if (cache_.empty()) {
+		advanced_index_dirty_ = false;
+		return Status::OK();
+	}
+
+	AdvancedVectorIndex::Config config = advanced_index_->getConfig();
+	auto candidate = std::make_unique<AdvancedVectorIndex>(
+		static_cast<size_t>(dim_), config);
+	if (!candidate->isInitialized()) {
+		return Status::Error("FAISS rebuild failed: runtime backend is unavailable");
+	}
+
+	std::vector<float> flat;
+	std::vector<int64_t> ids;
+	ids.reserve(idToPk_.size());
+	flat.reserve(idToPk_.size() * static_cast<size_t>(dim_));
+	for (size_t id = 0; id < idToPk_.size(); ++id) {
+		const auto& pk = idToPk_[id];
+		const auto it = cache_.find(pk);
+		if (pk.empty() || it == cache_.end() ||
+		    it->second.size() != static_cast<size_t>(dim_)) {
+			return Status::Error("FAISS rebuild failed: cache/label mapping is incomplete");
+		}
+		ids.push_back(static_cast<int64_t>(id));
+		flat.insert(flat.end(), it->second.begin(), it->second.end());
+	}
+
+	const bool requires_training =
+		config.index_type == AdvancedVectorIndex::Config::Type::IVF_FLAT ||
+		config.index_type == AdvancedVectorIndex::Config::Type::IVF_PQ;
+	if (requires_training &&
+	    !candidate->train(flat.data(), ids.size())) {
+		const auto error = candidate->getLastError();
+		return Status::Error(
+			"FAISS training failed" +
+			(error.empty() ? std::string{} : ": " + error));
+	}
+	if (!candidate->addWithIds(flat.data(), ids.data(), ids.size())) {
+		const auto error = candidate->getLastError();
+		return Status::Error(
+			"FAISS publication failed" +
+			(error.empty() ? std::string{} : ": " + error));
+	}
+	advanced_index_ = std::move(candidate);
+	advanced_index_dirty_ = false;
+	return Status::OK();
+}
+
+VectorIndexManager::Status VectorIndexManager::publishAdvancedFaissAdd_(
+	const std::string& pk, const std::vector<float>& vector) {
+	if (!advanced_index_) return Status::OK();
+	advanced_index_dirty_ = true;
+	if (advanced_config_.index_type ==
+	    AdvancedIndexConfig::Type::HNSW_FLAT) {
+		const auto id = static_cast<int64_t>(
+			assignVectorLabelId(pkToId_, idToPk_, pk));
+		if (!advanced_index_->addWithIds(
+				vector.data(), &id, 1)) {
+			const auto error = advanced_index_->getLastError();
+			return Status::Error(
+				"FAISS HNSW publication failed" +
+				(error.empty() ? std::string{} : ": " + error));
+		}
+		advanced_index_dirty_ = false;
+		return Status::OK();
+	}
+	(void)assignVectorLabelId(pkToId_, idToPk_, pk);
+	const auto threshold = advanced_config_.nlist > 0
+		? advanced_config_.nlist * 40
+		: 1;
+	if (cache_.size() < threshold) {
+		return Status::OK(); // Explicitly pending; search fails closed below.
+	}
+	return rebuildAdvancedFaiss_();
 }
 
 const std::string& VectorIndexManager::hnswLabelPk_(size_t id) const {
@@ -1003,24 +1085,61 @@ VectorIndexManager::Status VectorIndexManager::setAdvancedIndexConfig(const Adva
 	     config.pq_m == 0 || config.pq_nbits == 0 || config.pq_nbits > 8)) {
 		return Status::Error("ScaNN requires positive leaf counts and PQ subspaces, and PQ bits in [1, 8]");
 	}
-	
+	if (config.enabled &&
+	    config.index_type != AdvancedIndexConfig::Type::SCANN &&
+	    config.index_type != AdvancedIndexConfig::Type::DISKANN) {
+		if (config.index_type == AdvancedIndexConfig::Type::IVF_HNSW_PQ) {
+			return Status::Error(
+				"FAISS IVF_HNSW_PQ is not available through VectorIndexManager");
+		}
+		if (config.nlist == 0 || config.nprobe == 0 ||
+		    config.nprobe > config.nlist) {
+			return Status::Error("FAISS requires positive nlist and nprobe, with nprobe <= nlist");
+		}
+		if (config.nlist > std::numeric_limits<size_t>::max() / 40) {
+			return Status::Error("FAISS nlist exceeds the bounded training requirement");
+		}
+		if ((config.index_type == AdvancedIndexConfig::Type::IVF_FLAT ||
+		     config.index_type == AdvancedIndexConfig::Type::IVF_PQ) &&
+		    config.train_size < config.nlist * 40) {
+			return Status::Error("FAISS train_size must be at least 40 * nlist");
+		}
+		if ((config.index_type == AdvancedIndexConfig::Type::IVF_PQ ||
+		     config.index_type == AdvancedIndexConfig::Type::IVF_HNSW_PQ) &&
+		    (config.pq_m == 0 || config.pq_nbits == 0 || config.pq_nbits > 8)) {
+			return Status::Error("FAISS PQ requires positive pq_m and pq_nbits in [1, 8]");
+		}
+		if (config.use_gpu) {
+			return Status::Error(
+				"VectorIndexManager FAISS integration is CPU-backed; GPU requests are managed by the primary Vulkan path");
+		}
+#ifndef THEMIS_HAS_FAISS
+		advanced_config_ = config;
+		advanced_configuration_error_ =
+			"FAISS requested but this build was compiled without THEMIS_HAS_FAISS";
+		return Status::Error(advanced_configuration_error_);
+#endif
+	}
+	if (config.enabled &&
+	    config.index_type == AdvancedIndexConfig::Type::DISKANN) {
+		if (config.diskann_index_path.empty()) {
+			return Status::Error("DiskANN requires a non-empty diskann_index_path");
+		}
+#ifndef THEMIS_ENABLE_DISKANN
+		advanced_config_ = config;
+		advanced_configuration_error_ =
+			"DiskANN requested but this build was compiled without THEMIS_ENABLE_DISKANN";
+		return Status::Error(advanced_configuration_error_);
+#endif
+	}
+
 	advanced_config_ = config;
-	
+	advanced_configuration_error_.clear();
 	if (config.enabled) {
 		THEMIS_INFO("Advanced vector indexing enabled: type={}, nlist={}, nprobe={}, use_pq={}, gpu={}",
 		           static_cast<int>(config.index_type), config.nlist, config.nprobe, 
 		           config.use_pq, config.use_gpu);
 		
-		// SCANN and DISKANN are pure-C++ backends that do not require FAISS/GPU
-		bool needs_faiss = (config.index_type != AdvancedIndexConfig::Type::SCANN &&
-		                    config.index_type != AdvancedIndexConfig::Type::DISKANN);
-		#ifndef THEMIS_GPU_ENABLED
-		if (needs_faiss) {
-			THEMIS_WARN("Advanced vector indexing requires THEMIS_GPU_ENABLED (FAISS support). "
-			            "The manager will not fall back during initialization.");
-			return Status::Error("Advanced indexing requires FAISS support (THEMIS_GPU_ENABLED not defined)");
-		}
-		#endif
 	}
 	
 	return Status::OK();
@@ -1142,25 +1261,6 @@ VectorIndexManager::Status VectorIndexManager::shutdown() {
 	if (const auto status = flushEncBatch(); !status.ok) {
 		return Status::Error("shutdown: " + status.message);
 	}
-	
-	// Save advanced index if enabled
-	#ifdef THEMIS_GPU_ENABLED
-	if (advanced_index_ && !savePath_.empty()) {
-		try {
-			namespace fs = std::filesystem;
-			std::string advanced_path = savePath_ + "/advanced";
-			fs::create_directories(advanced_path);
-			
-			if (advanced_index_->save(advanced_path)) {
-				THEMIS_INFO("Advanced vector index saved to '{}'", advanced_path);
-			} else {
-				THEMIS_WARN("Failed to save advanced vector index to '{}'", advanced_path);
-			}
-		} catch (const std::exception& e) {
-			THEMIS_WARN("Exception while saving advanced index: {}", e.what());
-		}
-	}
-	#endif
 	
 	if (autoSave_ && !savePath_.empty() && !objectName_.empty() &&
 	    (scoped_namespace_ || useHnsw_)) {
@@ -2031,6 +2131,9 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 	if (cache_inconsistent_) return Status::Error("init: vector cache is inconsistent");
 	if (ann_inconsistent_) return Status::Error("init: ANN state is inconsistent");
 	if (hnsw_inconsistent_) return Status::Error("init: HNSW state is inconsistent");
+	if (!advanced_configuration_error_.empty()) {
+		return Status::Error("init: " + advanced_configuration_error_);
+	}
 	if (objectName.empty()) {
 	  return Status::Error("init: objectName darf nicht leer sein");
 	}
@@ -2061,13 +2164,6 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 		}
 	}
 #endif
-	if (advanced_config_.enabled &&
-	    advanced_config_.index_type != AdvancedIndexConfig::Type::SCANN &&
-	    advanced_config_.index_type != AdvancedIndexConfig::Type::DISKANN) {
-		return Status::Error(
-			"init: FAISS advanced indexing has no verified manager write/publication "
-			"and query lifecycle; select ScaNN or a supported standard backend");
-	}
 	objectName_ = std::string(objectName);
 	dim_ = dim;
 	metric_ = metric;
@@ -2078,6 +2174,77 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 	if (!savePath.empty()) {
 		savePath_ = savePath;
 		autoSave_ = true;
+	}
+
+	// Initialize the selected production backend. No manager fallback is
+	// performed when a requested optional backend is unavailable.
+	if (advanced_config_.enabled &&
+	    advanced_config_.index_type != AdvancedIndexConfig::Type::SCANN &&
+	    advanced_config_.index_type != AdvancedIndexConfig::Type::DISKANN) {
+		if (metric == Metric::DOT) {
+			return Status::Error("init: manager-managed FAISS supports L2 and COSINE only");
+		}
+		AdvancedVectorIndex::Config faiss_config;
+		if ((advanced_config_.index_type ==
+		         AdvancedIndexConfig::Type::IVF_PQ) &&
+		    static_cast<size_t>(dim) % advanced_config_.pq_m != 0) {
+			objectName_.clear();
+			dim_ = 0;
+			return Status::Error(
+				"init: FAISS PQ dimension must be divisible by pq_m");
+		}
+		faiss_config.nlist = advanced_config_.nlist;
+		faiss_config.nprobe = advanced_config_.nprobe;
+		faiss_config.use_pq = advanced_config_.use_pq;
+		faiss_config.pq_m = advanced_config_.pq_m;
+		faiss_config.pq_nbits = advanced_config_.pq_nbits;
+		faiss_config.train_size = advanced_config_.train_size;
+		faiss_config.use_gpu = false;
+		switch (advanced_config_.index_type) {
+			case AdvancedIndexConfig::Type::IVF_FLAT:
+				faiss_config.index_type = AdvancedVectorIndex::Config::Type::IVF_FLAT;
+				break;
+			case AdvancedIndexConfig::Type::IVF_PQ:
+				faiss_config.index_type = AdvancedVectorIndex::Config::Type::IVF_PQ;
+				break;
+			case AdvancedIndexConfig::Type::HNSW_FLAT:
+				faiss_config.index_type = AdvancedVectorIndex::Config::Type::HNSW_FLAT;
+				break;
+			default:
+				return Status::Error("init: unsupported FAISS index type");
+		}
+		try {
+			advanced_index_ = std::make_unique<AdvancedVectorIndex>(
+				static_cast<size_t>(dim), faiss_config);
+			if (!advanced_index_->isInitialized()) {
+				const auto error = advanced_index_->getLastError();
+				advanced_index_.reset();
+				objectName_.clear();
+				dim_ = 0;
+				advanced_configuration_error_ =
+					"init: FAISS runtime initialization failed" +
+					(error.empty() ? std::string{} : ": " + error);
+				return Status::Error(advanced_configuration_error_);
+			}
+			advanced_index_dirty_ = true;
+			useHnsw_ = false;
+			return Status::OK();
+		} catch (const std::exception& e) {
+			advanced_index_.reset();
+			objectName_.clear();
+			dim_ = 0;
+			advanced_configuration_error_ =
+				"init: FAISS runtime initialization failed: " + std::string(e.what());
+			return Status::Error(advanced_configuration_error_);
+		}
+	}
+	if (advanced_config_.enabled &&
+	    (advanced_config_.index_type == AdvancedIndexConfig::Type::SCANN ||
+	     advanced_config_.index_type == AdvancedIndexConfig::Type::DISKANN) &&
+	    metric != Metric::L2) {
+		objectName_.clear();
+		dim_ = 0;
+		return Status::Error("init: ScaNN and DiskANN support L2 metric only");
 	}
 
 	// Initialize Advanced Vector Index if enabled
@@ -2103,9 +2270,36 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 					ann_inconsistent_ = true;
 					return Status::Error("init: DiskANN index_path must be set");
 				} else {
+					namespace fs = std::filesystem;
+					std::error_code ec;
+					const auto graph_path =
+						fs::path(advanced_config_.diskann_index_path);
+					const bool has_existing_graph =
+						fs::exists(graph_path, ec) &&
+						fs::file_size(graph_path, ec) > 0;
+					const bool has_existing_meta =
+						fs::exists(graph_path.string() + ".meta", ec);
+					if (ec || has_existing_graph || has_existing_meta) {
+						objectName_.clear();
+						dim_ = 0;
+						advanced_configuration_error_ =
+							"init: DiskANN restore requires a verified generation and label mapping");
+						return Status::Error(advanced_configuration_error_);
+					}
 					ann_backend_ = std::make_unique<index::DiskAnnAdapter>(
 					    advanced_config_.diskann_index_path,
 					    advanced_config_.diskann_cache_mb);
+					auto* diskann =
+					    dynamic_cast<index::DiskAnnAdapter*>(ann_backend_.get());
+					if (!diskann || !diskann->initialize(static_cast<size_t>(dim))) {
+						ann_backend_.reset();
+						objectName_.clear();
+						dim_ = 0;
+						advanced_configuration_error_ =
+							"init: DiskANN runtime initialization failed for '" +
+							advanced_config_.diskann_index_path + "'";
+						return Status::Error(advanced_configuration_error_);
+					}
 					THEMIS_INFO("DiskANN index backend initialized for '{}' at '{}'",
 					            objectName_, advanced_config_.diskann_index_path);
 				}
@@ -2269,12 +2463,20 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, st
 	if (objectName_.empty()) {
 	  return Status::Error("addEntity: Manager nicht initialisiert");
 	}
-	if (ann_backend_ && (advanced_config_.index_type != AdvancedIndexConfig::Type::SCANN ||
-	                     metric_ != Metric::L2)) {
-		return Status::Error("addEntity: alternative ANN writes require ScaNN with L2 metric");
+	if (ann_backend_ &&
+	    (advanced_config_.index_type != AdvancedIndexConfig::Type::SCANN &&
+	     advanced_config_.index_type != AdvancedIndexConfig::Type::DISKANN)) {
+		return Status::Error("addEntity: unsupported alternative ANN backend");
+	}
+	if (ann_backend_ && metric_ != Metric::L2) {
+		return Status::Error("addEntity: ScaNN and DiskANN writes require L2 metric");
 	}
 	if (auto validation = validateVectorWrite(e, vectorField, dim_); !validation.ok) return validation;
 	const std::string& pk = e.getPrimaryKey();
+	if (advanced_index_ && pkToId_.find(pk) != pkToId_.end()) {
+		return Status::Error(
+			"addEntity: manager-managed FAISS replacement requires a rebuild; update rejected");
+	}
 	auto v = e.extractVector(vectorField);
 	if (!v) {
 	  return Status::Error("addEntity: Vektor-Feld fehlt oder hat falsches Format");
@@ -2468,6 +2670,12 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, st
 		if (metric_ == Metric::COSINE && !encryptVectors) normalizeL2(vv);
 		cache_[pk] = vv;
 		publishHnswAdd_(pk, vv);
+		if (advanced_index_) {
+			ann_inconsistent_ = true;
+			if (auto status = publishAdvancedFaissAdd_(pk, vv); !status.ok) {
+				return Status::Error("addEntity: storage committed; " + status.message);
+			}
+		}
 		if (ann_backend_) {
 			const auto id = static_cast<int64_t>(assignVectorLabelId(pkToId_, idToPk_, pk));
 			if (!ann_backend_->add(id, vv.data(), static_cast<size_t>(dim_))) {
@@ -2956,6 +3164,11 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 	 */
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
 	if (auto readable = checkHnswReadable_(); !readable.ok) return {readable, {}};
+	if (!advanced_configuration_error_.empty()) {
+		return {Status::Error(
+			"searchKnn: selected advanced backend is unavailable: " +
+			advanced_configuration_error_), {}};
+	}
 	const size_t expected_dim = static_cast<size_t>(dim_);
 	if (query.size() != expected_dim) {
 		return {Status::Error("searchKnn: Query-Dimension passt nicht"), std::vector<Result>()};
@@ -3272,6 +3485,57 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 	if (stopIfRequested()) {
 		return {Status::OK(), {}};
 	}
+	// Manager-managed FAISS uses only real, synchronized backend state.
+	// Pending IVF training and backend faults never become exact/fallback results.
+	if (advanced_index_ && (!whitelist || whitelist->empty())) {
+		if (advanced_index_dirty_) {
+			return {Status::Error(
+				"searchKnn: FAISS backend is pending training; add at least 40 * nlist vectors before querying"), {}};
+		}
+		std::vector<float> q = query;
+		if (metric_ == Metric::COSINE) normalizeL2(q);
+		AdvancedVectorIndex::SearchResult raw;
+		try {
+			raw = request
+				? advanced_index_->search(
+					q.data(), static_cast<size_t>(k), *request, stop_reason)
+				: advanced_index_->search(
+					q.data(), static_cast<size_t>(k));
+		} catch (const std::exception& ex) {
+			ann_inconsistent_ = true;
+			return {Status::Error(
+				"searchKnn: FAISS search failed: " + std::string(ex.what())), {}};
+		}
+		if (request && request->shouldStop()) return {Status::OK(), {}};
+		if (!advanced_index_->getLastError().empty()) {
+			ann_inconsistent_ = true;
+			return {Status::Error(
+				"searchKnn: FAISS search failed: " +
+				advanced_index_->getLastError()), {}};
+		}
+		const auto count = std::min(raw.ids.size(), raw.distances.size());
+		std::vector<Result> out;
+		out.reserve(count);
+		for (size_t i = 0; i < count; ++i) {
+			if (raw.ids[i] < 0) continue;
+			const auto id = static_cast<size_t>(raw.ids[i]);
+			if (id >= idToPk_.size() || idToPk_[id].empty()) {
+				ann_inconsistent_ = true;
+				return {Status::Error("searchKnn: FAISS returned an unknown label"), {}};
+			}
+			const auto distance =
+				metric_ == Metric::COSINE ? raw.distances[i] * 0.5f
+										  : raw.distances[i];
+			out.push_back({idToPk_[id], distance});
+		}
+		const auto expected = std::min(k, idToPk_.size());
+		if (out.size() < expected) {
+			return {Status::SearchIncomplete(
+				"searchKnn: FAISS returned fewer than the requested available top-k results",
+				"faiss"), std::move(out)};
+		}
+		return {Status::SearchComplete("faiss"), std::move(out)};
+	}
 	// Alternative ANN backend (ScaNN / DiskANN)
 	if ((ann_backend_ && (!whitelist || whitelist->empty()))) {
 		auto* ann_backend = ann_backend_.get();
@@ -3553,7 +3817,11 @@ VectorIndexManager::searchKnnRadiusEvaluated(
 		}
 	}
 
-	return {Status::OK(), std::move(filtered)};
+	if (!status.complete) {
+		return {status, std::move(filtered)};
+	}
+	return {Status::SearchComplete(status.backend, status.fallback),
+		std::move(filtered)};
 }
 
 // =============================================================================
@@ -3680,7 +3948,13 @@ VectorIndexManager::searchKnnFiltered(
 				}
 			}
 			
-			return {Status::OK(), std::move(filtered)};
+			if (filtered.size() < k && candidateCount < pkToId_.size()) {
+				return {Status::SearchIncomplete(
+					"searchKnnFiltered: candidate multiplier exhausted before "
+					"top-k completion",
+					"hnsw"), std::move(filtered)};
+			}
+			return {Status::SearchComplete("hnsw"), std::move(filtered)};
 			
 		} catch (const std::exception& ex) {
 			hnsw_inconsistent_ = true;
@@ -3693,8 +3967,15 @@ VectorIndexManager::searchKnnFiltered(
 	}
 #endif
 
-	// Fallback: Brute-force with filtering
-	std::vector<Result> allResults = bruteForceSearch_(query, candidateCount, encryptVectors, nullptr);
+	// Fallback: Brute-force with filtering. A candidate scan failure is an
+	// operational error, not an empty successful fallback.
+	auto fallback_status = Status::OK();
+	std::vector<Result> allResults = bruteForceSearch_(
+		query, candidateCount, encryptVectors, nullptr, nullptr, nullptr,
+		&fallback_status);
+	if (!fallback_status.ok) {
+		return {std::move(fallback_status), {}};
+	}
 	std::vector<Result> filtered;
 	
 	for (const auto& candidate : allResults) {
@@ -3753,7 +4034,12 @@ VectorIndexManager::searchKnnFiltered(
 		}
 	}
 	
-	return {Status::OK(), std::move(filtered)};
+	if (filtered.size() < k && allResults.size() == candidateCount) {
+		return {Status::SearchIncomplete(
+			"searchKnnFiltered: candidate multiplier exhausted before top-k completion",
+			"brute-force"), std::move(filtered)};
+	}
+	return {Status::SearchComplete("brute-force"), std::move(filtered)};
 }
 
 // =============================================================================
@@ -4807,12 +5093,27 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 		return Status::OK();
 	}
 	if (objectName_.empty()) return Status::Error("addBatch: manager not initialized");
-	if (ann_backend_ && (advanced_config_.index_type != AdvancedIndexConfig::Type::SCANN ||
-	                     metric_ != Metric::L2)) {
-		return Status::Error("addBatch: alternative ANN batches require ScaNN with L2 metric");
+	if (ann_backend_ &&
+	    (advanced_config_.index_type != AdvancedIndexConfig::Type::SCANN &&
+	     advanced_config_.index_type != AdvancedIndexConfig::Type::DISKANN)) {
+		return Status::Error("addBatch: unsupported alternative ANN backend");
 	}
+	if (ann_backend_ && metric_ != Metric::L2) {
+		return Status::Error("addBatch: ScaNN and DiskANN batches require L2 metric");
+	}
+	std::unordered_set<std::string> batchPrimaryKeys;
 	for (const auto& entity : entities) {
 		if (auto validation = validateVectorWrite(entity, vectorField, dim_); !validation.ok) return validation;
+		if (advanced_index_ &&
+		    !batchPrimaryKeys.insert(entity.getPrimaryKey()).second) {
+			return Status::Error(
+				"addBatch: manager-managed FAISS duplicate primary key rejected");
+		}
+		if (advanced_index_ &&
+		    pkToId_.find(entity.getPrimaryKey()) != pkToId_.end()) {
+			return Status::Error(
+				"addBatch: manager-managed FAISS replacement requires a rebuild; update rejected");
+		}
 	}
 	std::unordered_map<std::string, std::optional<VectorOwnership>> batchOwners;
 	for (const auto& entity : entities) {
@@ -4995,6 +5296,14 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 			if (metric_ == Metric::COSINE && !encryptVectors) normalizeL2(vv);
 			cache_[entity.getPrimaryKey()] = vv;
 			publishHnswAdd_(entity.getPrimaryKey(), vv);
+			if (advanced_index_) {
+				ann_inconsistent_ = true;
+				if (auto status = publishAdvancedFaissAdd_(
+						entity.getPrimaryKey(), vv); !status.ok) {
+					return Status::Error(
+						"addBatch: storage committed; " + status.message);
+				}
+			}
 			if (ann_backend_) {
 				const auto id = static_cast<int64_t>(
 					assignVectorLabelId(pkToId_, idToPk_, entity.getPrimaryKey()));

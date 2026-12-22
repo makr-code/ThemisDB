@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-22"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -49,10 +49,12 @@ Related issues: #7093, #7167
   `RecoveryRecordPending`, and `RecoveryRecordUnknown`; the bool
   `rollbackTransaction()` is true only for a confirmed rollback.
   `Transaction::commit()` and `rollbackOutcome()` delegate to the manager while
-  it is alive. Manager destruction rejects later handle
-  finalization and marks retained active handles as lost; it does not perform
-  rollback, compensation, or recovery-record publication in the destructor.
-  If RocksDB cleanup is unconfirmed, the manager retains
+  it is alive. Manager destruction stops new calls, attempts rollback for
+  every outstanding active session, and publishes the corresponding ABORT
+  recovery record when storage cleanup is confirmed. A transaction whose
+  rollback or record publication remains unresolved is detached from storage,
+  logged, and cannot be finalized later through the destroyed manager.
+  If RocksDB cleanup is unconfirmed during normal operation, the manager retains
   the session with its rollback decision fixed; a later rollback request retries
   storage cleanup without repeating SAGA compensation or publishing counters /
   recovery records. An indeterminate RocksDB commit outcome is tracked
@@ -146,6 +148,19 @@ Related issues: #7093, #7167
   namespace and serializes with finalization, but does not authorize the
   caller, impose a byte limit, or establish a skill data provider. The existing
   `readEntityJson()` contract is unchanged.
+- `Transaction::scanPrefix()` enumerates the transaction-visible prefix view.
+  Snapshot levels use the transaction's RocksDB snapshot and manager-staged
+  entity writes are merged after removing superseded committed values.
+  SERIALIZABLE scans acquire the full prefix range through
+  `trackPredicateRead()` before iteration and fail closed if predicate-lock
+  capacity cannot be admitted. The callback must not retain returned
+  `string_view` values. This is a storage/query provider primitive, not an
+  authorization or result-limit policy; callers enforce those boundaries.
+  Predicate ranges are conflict checks, not complete serializable snapshot
+  isolation: the current manager can admit a delayed write after an earlier
+  predicate transaction commits. Consumers requiring a bounded fail-closed
+  outcome must add admission policy; the PostgreSQL compatibility executor does
+  so by admitting only one explicit SERIALIZABLE transaction.
 - `CrashRecoveryManager::logBegin()` and `logOperation()` return checked bool
   status; `logCommit()` and `logAbort()` retain bool compatibility APIs and
   have result-returning counterparts with retryable-versus-uncertain

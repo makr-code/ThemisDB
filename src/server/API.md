@@ -1,11 +1,11 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-22"
 Status: "review"
 AI_Used: true
-AI_Models: "MAI Code 2"
-AI_Contributor: "GitHub Copilot powered by MAI Code 2"
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
 ---
@@ -16,6 +16,11 @@ Source level: 1
 SOT domain: api-contract
 Canonical references: `include/server/api_gateway.h`, `include/server/distributed_gateway.h`, `include/server/auth_middleware.h`, `include/server/mcp_server.h`, `include/server/vector_api_handler.h`, `include/utils/logger.h`, `src/server/api_gateway.cpp`, `src/server/distributed_gateway.cpp`, `src/server/auth_middleware.cpp`, `src/server/http_server.cpp`, `src/server/mcp_server.cpp`, `src/server/entity_api_handler.cpp`, `src/server/vector_api_handler.cpp`, `src/server/buffer_api_handler.cpp`, `src/utils/logger.cpp`, `src/gpu/gpu_error.cpp`, `tests/server/test_api_gateway.cpp`, `tests/server/test_api_integration.cpp`, `tests/server/test_mcp_graph_query.cpp`, `tests/test_distributed_gateway.cpp`
 Additional canonical references for HTTP listener TLS and certificate identity: `include/server/http_server.h`, `include/auth/mtls_authenticator.h`, `src/main_server.cpp`, `src/auth/mtls_authenticator.cpp`, `config/config.yaml`, `config/core/security.yaml`, `config/editions/military.yaml`, `cmake/features/NetworkFeatures.cmake`, `tests/network/test_http_server_network.cpp`, `tests/server/test_mcp_network.cpp`, `tests/server/test_mcp_server_startup.py`, `tests/auth/test_auth_middleware.cpp`, `tests/auth/CMakeLists.txt`, `tests/security/test_mtls_authenticator.cpp`, `tests/CMakeLists.txt`, `tests/server/CMakeLists.txt`
+Additional canonical references for PostgreSQL wire listener and framing: `include/server/postgres_wire_listener.h`, `include/server/postgres_session.h`, `include/server/server_listen_settings.h`, `src/server/postgres_wire_listener.cpp`, `src/server/postgres_session.cpp`, `src/main_server.cpp`, `tests/network/test_postgres_wire_listener.cpp`, `tests/network/CMakeLists.txt`, `config/config.yaml`
+Additional canonical references for provider-backed relational SQL:
+`include/query/sql_parser.h`, `src/query/sql_parser.cpp`,
+`include/query/relational_sql_executor.h`,
+`src/query/relational_sql_executor.cpp`
 Additional canonical references for PolicyEngine composition: `include/server/policy_engine.h`, `include/server/opa_adapter.h`, `src/server/policy_engine.cpp`, `src/server/opa_adapter.cpp`, `src/server/policy_api_handler.cpp`, `src/governance/policy_file_watcher.cpp`, `include/server/route_auth_policy.inc`, `tests/server/test_rag_collection_policy.cpp`, `tests/server/CMakeLists.txt`, `tests/CMakeLists.txt`
 Additional canonical references for client-address provenance and proxy trust: `src/server/http2_session.cpp`, `src/server/http3_session.cpp`, `config/gateway/nginx-gateway.conf`, `docker/nginx/nginx.conf`, `docs/api/AUTHENTICATION_AND_RATE_LIMITING.md`
 Additional canonical references for HTTP rate limiting: `include/server/rate_limiting_middleware.h`, `include/server/rate_limiter.h`, `include/server/rate_limiter_v2.h`, `src/server/rate_limiting_middleware.cpp`, `src/server/rate_limiter_v2.cpp`, `tests/test_rate_limiting_middleware.cpp`, `tests/CMakeLists.txt`, `config/config.yaml`
@@ -33,6 +38,95 @@ Additional canonical references for internal tenant entity reads: `include/serve
 Additional canonical references for the entity WAL profile: `include/storage/rocksdb_wrapper.h`, `include/sharding/mtls_client.h`, `include/sharding/wal_shipper.h`, `include/server/wal_grpc_service.h`, `src/storage/rocksdb_wrapper.cpp`, `src/main_server.cpp`, `src/server/entity_api_handler.cpp`, `src/server/wal_api_handler.cpp`, `src/server/wal_grpc_service.cpp`, `src/sharding/entity_wal_outbox.cpp`, `src/sharding/mtls_client.cpp`, `src/sharding/wal_applier.cpp`, `src/sharding/wal_manager.cpp`, `src/sharding/wal_shipper.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/wal/test_entity_wal_outbox.cpp`, `tests/wal/test_wal_http_transport.cpp`, `tests/wal/test_wal_manager.cpp`, `tests/wal/test_wal_replica_apply.cpp`
 
 # Server API contract
+
+## PostgreSQL wire listener contract
+
+`THEMIS_ENABLE_POSTGRES_WIRE` makes the implementation available but does not
+expose a port. Runtime startup requires
+`protocols.postgres_wire.enabled: true` (or
+`THEMIS_POSTGRES_WIRE_ENABLED=true`). `host` and `port` resolve from
+`THEMIS_POSTGRES_WIRE_HOST` / `THEMIS_POSTGRES_WIRE_PORT` before the matching
+config fields; the secure fallback is `127.0.0.1:5432` and the default runtime
+state is disabled. Because authentication is still development trust mode,
+runtime activation additionally requires
+`allow_insecure_trust: true` (or
+`THEMIS_POSTGRES_WIRE_ALLOW_INSECURE_TRUST=true`). Invalid booleans/ports,
+missing explicit trust acknowledgement, invalid addresses, bind failures and
+runtime requests for a binary without the compile-time capability are startup
+errors. The server never substitutes the old protocol-only session path.
+
+`PostgresWireListener` is the process-owned acceptor. It receives one
+host-owned `query::RelationalSqlExecutor`, which retains the same RocksDB,
+secondary-index and `TransactionManager` providers composed by `main_server`;
+it owns accepted sessions and worker threads and removes sessions when their
+sockets close.
+Shutdown is ordered after HTTP intake and before gRPC/provider teardown: intake
+is canceled, active sessions are closed, and workers are joined.
+
+Frontend framing is incremental. Startup and regular frames may be fragmented
+or coalesced. Startup packets are capped at 64 KiB and regular frontend
+lengths at 16 MiB; malformed lengths, unterminated strings, invalid extended
+fields, unsupported message types and trailing bytes receive a PostgreSQL error
+frame and close the connection rather than producing command success. SSL
+negotiation requests receive `N` and continue on plaintext. Extended-protocol
+errors suppress subsequent command responses until `Sync`. Parameter and result
+format code `0` remains text. Format `1` is admitted for bool, int2/int4/int8,
+float4/float8, numeric, text/varchar, date and timestamp. Invalid byte lengths,
+numeric/date/time encodings and unsupported codes/OIDs receive an explicit
+PostgreSQL error; NULL remains length `-1`. GSSENCRequest is also answered `N`.
+
+Simple Query and extended Parse/Bind/Describe/Execute use the same provider. The
+canonical `SQLParser` AST admits bounded `CREATE TABLE`/`CREATE INDEX`,
+prepared INSERT/UPDATE/DELETE, and SELECT with equality/range predicates, inner
+joins, DISTINCT, ordering, COUNT/numeric aggregates, LIMIT and OFFSET. Schemas preserve
+column types, nullability and primary/unique/foreign-key/index metadata under
+RocksDB keys owned by the relational provider; rows and index changes are
+published atomically through `SecondaryIndexManager` transactions. Text
+parameters are accepted for PostgreSQL text/varchar, int2/int4/int8,
+numeric/float4/float8, boolean, DATE and TIMESTAMP OIDs. The wire listener
+decodes binary parameters to those same provider values and encodes admitted
+binary result columns according to Bind's result formats. Malformed values and
+unsupported OIDs/codes fail closed. Zero or omitted OIDs are inferred from
+column/operator context before raw text conversion, and Describe(S) returns
+those inferred OIDs. Bind conversion, result-format validation and provider-level semantic
+validation complete before BindComplete; failed extended messages are
+ignored until Sync. Persisted `NUMERIC(p,s)` values are rounded to their
+declared scale before each atomic write. Simple SELECT emits a schema-derived text RowDescription. In the extended
+protocol, Describe(S/P) emits ParameterDescription and/or RowDescription or
+NoData; Portal Execute emits a RowDescription only when that portal has not
+already been described, followed by DataRows and one exact command row count.
+PortalSuspended honors Execute `maxRows`. Provider, scan and result limits are bounded at
+100,000 rows and 64 MiB per statement.
+
+Explicit `BEGIN` / `START TRANSACTION` binds a manager-owned `SERIALIZABLE`
+transaction to the PostgreSQL session. Simple and extended DML/SELECT execute
+against that ID: own writes are visible, other sessions retain precommit
+isolation, and table-prefix predicate reads use the canonical serializable
+provider. The canonical predicate mechanism is not complete SSI. To keep the
+compatibility path bounded, the provider rejects a second explicit
+SERIALIZABLE transaction until the first finalizes and rejects another
+session's no-transaction INSERT/UPDATE/DELETE with retryable SQLSTATE `40001`
+before mutation. Reads may continue, and the write may retry after the first
+transaction finalizes; this is not an SSI claim.
+Session transaction ID and failed-state transitions are mutex-protected so
+BEGIN, COMMIT, ROLLBACK and stop/close cleanup cannot race, including with
+more than one listener worker. `COMMIT` returns success only for a confirmed manager commit.
+`ROLLBACK`/`ABORT` discard staged writes. Any statement error enters PostgreSQL
+failed-transaction state; later statements are ignored until rollback. Session
+disconnect and listener shutdown attempt rollback before socket teardown.
+
+Only SERIALIZABLE syntax is admitted for explicit sessions. Other isolation
+syntax and DDL inside BEGIN fail closed. DDL remains an outside-transaction,
+ordered-publication operation; transactional DDL is not simulated. Catalog
+SQL, COPY and unadmitted SQL fail with an explicit error rather than a
+synthetic result. Authentication still preserves the explicitly acknowledged
+development trust behavior.
+The focused Java/PostgreSQL-JDBC smoke establishes the bounded connection,
+prepared DDL/DML/SELECT and admitted type surface; synthetic tests alone do
+not. The bounded
+transaction behavior is provider/socket evidence for the compatibility
+adapter, not a replacement for AQL and not complete PostgreSQL compatibility.
+It does not set BenchBase's `transaction_semantics` capability true.
 
 ## Public surfaces
 
@@ -839,10 +933,24 @@ acceptance.
   return 503. Authorized reads retain existing decrypted output.
   The network-owned MCP registry removes the built-in `put_entity`,
   `get_entity`, `delete_entity`, `create_index`, and `drop_index` tools at
-  startup: those handlers bypass trusted tenant/collection authorization for
-  entity and index operations. They remain unavailable over network MCP until
-  that contract is implemented and tested; other tools remain subject to the
-  MCP admin gate.
+  startup. This removal is an independent network policy and remains in force
+  after the entity read handler is migrated to the canonical provider. The
+  current entity tools remain unavailable over network MCP; no removed tool is
+  re-enabled as a prerequisite for graph-node property reads.
+  `get_entity` and `kg_node_properties` use only
+  `TenantEntityOperationService::read` with a middleware-issued principal,
+  tenant and credential revision plus the exact client-selected collection and
+  unqualified key. Collection is mandatory and an omitted/empty value fails
+  before provider access. The service applies the exact tenant collection grant
+  and live `data:read` credential fence before opening a tenant transaction.
+  There is no raw RocksDB-key read, global graph-node lookup, AQL
+  `DOCUMENT()` fallback, or alternate collection path. Standalone calls without
+  a verified identity or attached provider are typed errors. Confirmed absence
+  returns `outcome=NOT_FOUND` and `found=false`; found values return the
+  collection and properties/value. Authorization, authentication, tenant,
+  result-limit, deserialization and storage failures remain distinct MCP error
+  codes. Network MCP continues to reject tool dispatch by the existing removal
+  and ingress policy rather than relying on the provider boundary.
   `/mcp/ws` accepts text JSON-RPC frames only. A binary frame receives
   WebSocket close code 1003 using an asynchronous close handshake; the
   connection read loop is not restarted while that handshake is in progress,
@@ -1097,7 +1205,10 @@ acceptance.
   failures return HTTP 503; storage timeouts return HTTP 504; other checked
   read failures return HTTP 500. Client responses use the generic
   `Entity storage read failed` message while typed backend diagnostics remain
-  server-side.
+  server-side. Direct entity tests cover present, absent, null/closed,
+  I/O, timeout and corruption outcomes; dedicated live-HTTP entity tests cover
+  closed storage, backend-unavailable and typed-timeout responses without
+  exposing backend diagnostics.
 - `PUT /entities/{key}` takes its canonical entity key from the URL. An
   optional JSON body `key` must be a string exactly matching that URL key;
   mismatch or a non-string value returns HTTP 400 before mutation. `POST
@@ -1118,14 +1229,21 @@ acceptance.
   durable WAL/outbox publication and does not require a remote coordinator.
   Stronger concerns preflight an enabled replication coordinator,
   authenticated source identity, positive-health configured replicas and a
-  durable WAL before the primary mutation. They do not fall back to ONE.
-  Replica-ack wait failure returns 504 on
-  timeout or 503 for other replication failures and reports a
+  durable WAL before the primary mutation. They do not fall back to `ONE`;
+  a disabled coordinator therefore fails before mutation and cannot be treated
+  as a primary-only success. For `ALL`, the HTTP request remains pending and
+  cannot return 201 until every configured replica has supplied a valid
+  `applied` ACK for the expected primary identity, epoch and LSN.
+  Replica-ack wait failure returns 504 on timeout or 503 for other replication
+  failures and reports a
   `locally_committed_indeterminate` outcome with `primary_committed: true` and
   `retry_safe: false` because the transaction may already have committed.
   Callers must apply their own idempotency contract before retrying. Configured
   RAID dependencies and acknowledgements use the same fail-closed rule rather
-  than degrading to a primary-only success. The focused HTTP integration test verifies POST
+  than degrading to a primary-only success. Registered HTTP integration
+  source covers disabled-coordinator rejection and the intermediate state
+  where one of two required `ALL` ACKs has arrived, but no retained result is
+  claimed here. The focused HTTP integration source verifies POST
   and PUT versions 1->2, a stale optimistic transaction write being rejected,
   DELETE tombstone version 3, and recreation version 4.
 - `POST /entities/batch` accepts 1–10,000 entity `put` or `delete`
@@ -1320,7 +1438,14 @@ acceptance.
   backend cannot produce the requested available top-k, or an evaluator cannot
   inspect enough candidates to establish completion, the response is HTTP 206
   with `complete:false`, `incomplete_reason`, and only the candidates actually
-  produced. Operational backend failures remain errors and return no result set.
+  produced. An empty-cache brute-force record/decryption failure or terminal
+  RocksDB scan failure is HTTP 500 with no `results`; it is not represented as
+  an empty successful fallback. An unavailable requested FAISS/DiskANN build or
+  runtime, pending FAISS IVF training, and backend execution failure likewise
+  return an HTTP error with no result set. The server does not invent a backend
+  or silently switch an explicitly selected FAISS/DiskANN request to
+  HNSW/brute-force. Vulkan remains the primary GPU route; the vector manager's
+  FAISS path is CPU-backed.
 - `POST /vector/batch_insert` validates items and uses a manager-owned batch:
 - `POST /vector/batch_insert` and `DELETE /vector/by-filter` require a
   `collection` and optionally an exact `logical_index_name`. Scope is derived
@@ -1463,6 +1588,15 @@ acceptance.
 - `POST /search/fulltext` applies the same server-configured `request_timeout_ms` (live value; `0` disables the timeout) as a cooperative deadline beginning at handler dispatch. The request context reaches BM25 prefix scans and candidate/ranking loops; an observed stop returns HTTP 504 with no partial results. A valid search with no matching tokens/results remains HTTP 200 with `count: 0`; a missing full-text index remains HTTP 400 and is not reported as an empty result. Synchronous RocksDB reads and sorting are checkpoint-only. The session peer-disconnect probe reaches these poll sites; an observed disconnect suppresses response writing.
 - `POST /search/fusion` applies the live server-configured `request_timeout_ms` (`0` means unbounded) to its text and vector stages and the fusion/materialization loops. BM25 and request-aware KNN stop outcomes become HTTP 504 with no partial fusion response; valid no-match input remains HTTP 200 with `count: 0`. Synchronous RocksDB reads, ANN calls, and sorting are checkpoint-only. The session peer-disconnect probe is observed only at cooperative poll sites; an observed disconnect suppresses response writing.
 - `POST /search/hybrid` applies the live server-configured `request_timeout_ms` (`0` means unbounded) to base vector retrieval, graph expansion, result filtering, and response construction. An observed deadline/cancellation returns HTTP 504 without partial results; a valid no-match result remains HTTP 200 with `count: 0`. The legacy `ContentManager` behavior also maps an unavailable/uninitialized vector index, a missing text processor, or a base KNN status error to an empty result (HTTP 200); this degraded fallback is not evidence of a successful indexed search. The built-in `TextProcessor` fallback polls during tokenization/embedding; injected callbacks, vector ANN calls, graph neighbor/Dijkstra reads, whitelist scans, and sorting are checkpoint-only. The session peer-disconnect probe is observed at cooperative poll sites, and the response write is suppressed after disconnect.
+- `POST /query` is a structured collection query with required string `table`.
+  It accepts string equality `predicates`, optional string `range` bounds,
+  `order_by` with `column`, `desc` and `limit`, and
+  `return=entities|keys|count`. `optimize=true` is the default. Optimized
+  execution copies the complete `ConjunctiveQuery` and changes only the
+  equality-predicate order, so equality-plus-range, range-only, ordering,
+  direction and limit are identical across all three return shapes. Invalid
+  combinations and unavailable indexes return explicit errors; optimized paths
+  do not silently fall back to an equality-only result set.
 - `POST /query` receives the live server-configured `request_timeout_ms` (`0` means unbounded) and the connection peer-disconnect probe. An observed server deadline/cancellation returns HTTP 504 and discards results; the existing body `timeout_ms` is a stricter per-query bound and retains HTTP 408 when it expires first. The explicitly enabled `allow_full_scan` path polls the storage scan and discards partial results. Indexed execution and synchronous storage/index operations are checked at stage boundaries and can overrun until they return; they are not described as interruptible.
 - `POST /query/aql` applies the live server-configured `request_timeout_ms` (`0` means unbounded) to AQL full-text scans, structural key-list intersection, score lookups, full-text result hydration, non-full-text `allow_full_scan` fallback collection/filtering, range-aware key processing/entity hydration, optimized equality plan checkpoints/key intersection/entity hydration. The request-aware full-scan fallback and optimized equality path process rows sequentially, poll cooperatively, and discard partial results on stop. Equality-plan selection checks cancellation before and after each index estimate, statistics access, sorting, cost-advice stage, and metrics emission; each individual estimate, sorting operation, statistics/cost operation, and metrics call remains synchronous. `allow_full_scan` does not bypass the indexed `FULLTEXT()` predicate. Structural equality/range index reads and sorting are checked at stage boundaries; the synchronous index operations themselves remain non-interruptible. An observed server deadline/cancellation returns HTTP 504 and discards partial results; the existing body `timeout_ms` remains an additional limit and continues to return HTTP 408 when it expires first. Caller-provided limits cannot extend the server deadline. AQL parsing, non-optimized indexed execution, result sorting, serialization, and synchronous storage/index calls remain checkpoint-only; the session peer-disconnect probe is observed at cooperative poll sites, and response writing is suppressed after disconnect.
 - Authenticated HTTP single-`FOR` AQL supports read-only
@@ -1503,6 +1637,13 @@ acceptance.
   cancellation and deadlines retain their timeout responses. Entity point
   reads and MVCC/transaction reads return storage failure responses (503/5xx,
   as applicable) rather than 404; 404 remains reserved for confirmed absence.
+- MVCC `GET /api/v1/mvcc/keys/{key}`, timestamped reads, and
+  `GET /api/v1/mvcc/keys/{key}/versions` preserve typed storage failures.
+  Point reads return 404 only for confirmed missing versions. Storage timeout
+  returns 504; unavailable, closed, cancelled or I/O failure returns 503; and
+  corruption or other internal storage failure returns 500. Error bodies contain
+  no backend status text, and version-list scans return an empty list only for a
+  successful scan with no versions and never publish partial success.
 - `server.aql_full_scan_entry_limit` in the `themis_server` startup JSON or
   YAML config sets an immutable per-scan entry budget; e.g.
   `server: { aql_full_scan_entry_limit: 10000 }`. It must be a non-negative
@@ -1600,50 +1741,68 @@ acceptance.
 
 ### HTTP `POST /index/create` contract
 
-The route is guarded by the `index:write` scope. The registered request schema
-currently requires `field` and lists `field`, `type` and `options`, but
-`IndexApiHandler::handleCreate()` reads `table` and `column` or `columns`;
-`field` is not consumed there. Full-text configuration is read from `config`,
-which the registered schema does not list. Request validation runs before
-handler dispatch, so the handler's payload shape and route schema are
-inconsistent. `tests/network/test_http_range_index.cpp` sends table/column
-payloads without `field`, but that source-level expectation is not evidence
-that the HTTP integration test currently passes.
-`tests/server/test_api_integration.cpp` instead supplies both `field` and
-`column` (plus `table`) and uses `type: "hash"`; the test sources therefore do
-not share one canonical request shape, and their presence does not establish a
-passing route.
+The route is guarded by the `index:write` scope and uses one canonical payload:
+`table`, `column` or `columns`, and `type`. `field` and undeclared properties
+are rejected; there is no compatibility alias. A missing `type` defaults to
+`regular` for `column` requests and `composite` for `columns` requests.
+`regular`, `hash`, `range`, `sparse`, `geo`, `ttl`, `fulltext` and `partial`
+use `column`; `composite` requires at least two `columns`. The handler rejects
+type/shape and type/option mismatches before calling the manager:
+
+- `unique`: regular, hash, sparse, partial and composite only;
+- `ttl_seconds`: required for TTL only;
+- `predicate`: required for partial only;
+- `config`: full-text only.
+
+The schema and handler both reject unknown types before mutation. Full-text
+configuration is carried in `config`. Registered live-ingress tests cover the
+canonical schema, exact specialized dispatch, unknown types, incompatible
+options and backend create failures.
 
 The handler calls `SecondaryIndexManager` directly rather than the separate
-`IndexManager` facade/adapter path. It maps every failed create status to HTTP
-400, including storage, scan or commit failures that are not necessarily
-client errors. The route scope also does not authorize the caller-selected
-table/tenant resource. Align schema and handler input, preserve typed failure
-semantics, and perform resource authorization before any table scan or index
+`IndexManager` facade/adapter path. Successful publication is HTTP 200.
+Manager `InProgress`, `Unsupported` and `Failure` outcomes are HTTP 409, 501
+and 503 respectively; malformed requests are HTTP 400. The route scope still
+does not authorize the caller-selected table/tenant resource. Resource
+authorization remains a separate requirement before any table scan or index
 mutation; see the [server roadmap](ROADMAP.md) and
 [index lifecycle contract](../index/ARCHITECTURE.md#secondary-index-lifecycle-boundary).
 
 ### HTTP index drop and rebuild outcomes
 
-`POST /index/drop` dispatches to `IndexApiHandler::handleDrop()`. Only
-`type: "range"` selects `dropRangeIndex()`; other values use `dropIndex()`.
-Consequently this route does not dispatch composite, sparse, geo, partial or
-full-text drops and can return success while the requested specialized index
-remains active. The manager's type-specific drop methods are separate APIs.
-The inspected HTTP test covers range drop only; no `/index/rebuild` route
-test was found in `tests/network` or `tests/server`.
+`POST /index/drop` dispatches to the manager method matching the exact
+requested type. Regular and hash use the regular index, while range, sparse,
+geo, TTL, full-text, partial and composite use their type-specific drop
+operations. It uses the same `table` plus `column`/`columns` shape as create.
+Unknown types, shape mismatches and the `field` alias are rejected before
+mutation. Manager outcomes use the same 409/501/503 mapping as create rather
+than being mislabeled as request validation errors. Focused live-ingress
+coverage verifies create/drop visibility for every supported HTTP type and a
+closed-storage drop failure.
 
-`POST /index/rebuild` dispatches to `IndexApiHandler::handleRebuild()`, which
-calls `rebuildIndex()` or `rebuildIndexOnline()` and then returns a JSON
-response with `success: true` and `getIndexStats()`. Both rebuild methods return
-`void`; no-index, scan/write failure and commit failure are not represented as
-a typed outcome.
-The handler does not pass a progress/cancellation callback or request context.
-Manager-level callbacks can abort direct rebuild calls, but their outcome is
-also not returned as a status. Statistics reads use statusless storage access.
-Do not treat the HTTP success response or reported counts as proof of a
-complete rebuild. The route-level `index:write` scope is not a resource
-authorization decision for create, drop or rebuild.
+`POST /index/rebuild` dispatches to `IndexApiHandler::handleRebuild()`. It
+always uses `SecondaryIndexManager::rebuildIndexOnline()`; accepting the
+legacy `online` input does not select the older, non-atomic
+`rebuildIndex()` path. The request requires `table` and `column`, and
+`throttle_us` remains an optional build throttle.
+
+The response always carries an explicit `outcome`:
+
+| Manager outcome | HTTP | JSON `outcome` |
+| --- | --- | --- |
+| completed | 200 | `success` |
+| writer/rebuild gate busy | 409 | `in_progress` |
+| no matching index | 501 | `unsupported` |
+| metadata, scan, write, cancellation or publication failure | 500 | `failure` |
+
+Only `success` is success-shaped (`"success": true` with post-build counts).
+All other outcomes use `"success": false` and a message. Atomic shadow
+publication retains the live generation until commit. HTTP does not expose the
+C++ progress callback; its real-ingress test source covers all four outcomes. The
+route-level `index:write` scope is not a resource authorization decision for
+rebuild. The four outcomes and their real-ingress test source are
+implemented; execution and restart/concurrent-writer acceptance remain
+roadmap gates.
 
 ### Index DDL provider boundary across transports
 
@@ -1742,6 +1901,22 @@ its boolean verification result conflates absent/unavailable records with
 signature or hash failure. These outcomes must not be presented as confirmed
 tampering; the utility contract is tracked by
 [`UTL-SAGA-LOG-01`](../utils/ROADMAP.md#short-term-3-6-months).
+
+## Time-series query HTTP contract
+
+`POST /ts/query` and `POST /ts/aggregate` inherit the live
+`request_timeout_ms` setting and the HTTP connection's cooperative
+cancellation probe. A stopped request discards partial data and maps
+cancellation to HTTP 499 and deadline expiry to HTTP 408. The handlers use
+`TSStore::queryStrict()` and `TSStore::aggregateStrict()`; malformed matching
+raw JSON or Gorilla chunks therefore return HTTP 500 instead of a partial
+success. Storage availability/transaction failures return 503, storage
+timeouts return 504, and query resource exhaustion returns 413. Error bodies
+include the numeric `error_code`. Strict aggregation scans raw source records
+because the legacy aggregate optimizer's existence probe cannot carry
+`RequestContext`; request-aware optimizer use is explicitly rejected rather
+than falling back to an unbounded alternative. Cancellation and deadline
+checks are cooperative around synchronous RocksDB and decode work.
 
 ## Validation references
 

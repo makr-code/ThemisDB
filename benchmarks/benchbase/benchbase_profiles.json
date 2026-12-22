@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "suite": "benchbase-postgres",
+  "status": "blocked",
+  "profiles": {
+    "tpcc": {
+      "template": "config/sample_tpcc_config.xml",
+      "isolation": "TRANSACTION_SERIALIZABLE",
+      "weights": "45,43,4,4,4",
+      "transactions": [
+        "NewOrder",
+        "Payment",
+        "OrderStatus",
+        "Delivery",
+        "StockLevel"
+      ]
+    },
+    "ycsb": {
+      "template": "config/sample_ycsb_config.xml",
+      "isolation": "TRANSACTION_SERIALIZABLE",
+      "weights": "50,5,15,10,10,10",
+      "record_count": 10000,
+      "smoke": {
+        "record_count": 100,
+        "weights": "100,0,0,0,0,0",
+        "measurement_seconds_max": 5
+      },
+      "transactions": [
+        "ReadRecord",
+        "InsertRecord",
+        "ScanRecord",
+        "UpdateRecord",
+        "DeleteRecord",
+        "ReadModifyWriteRecord"
+      ]
+    },
+    "smallbank": {
+      "template": "config/sample_smallbank_config.xml",
+      "isolation": "TRANSACTION_SERIALIZABLE",
+      "weights": "15,15,15,25,15,15",
+      "transactions": [
+        "Amalgamate",
+        "Balance",
+        "DepositChecking",
+        "SendPayment",
+        "TransactSavings",
+        "WriteCheck"
+      ]
+    }
+  },
+  "upstream": {
+    "project": "cmu-db/benchbase",
+    "license": "Apache-2.0",
+    "source": "https://github.com/cmu-db/benchbase"
+  },
+  "capabilities": {
+    "postgres_listener": {
+      "verified": true,
+      "evidence": "F:\\\\CopilotSessionBuilds\\\\benchmark-ctest-llm\\\\bin\\\\themis_server.exe built with HTTP+PostgreSQL, started on isolated F: data/config paths, accepted a PostgreSQL StartupMessage on the configured port and returned ReadyForQuery (153 response bytes); the focused listener CTest separately proves owned stop/restart/session cleanup."
+    },
+    "framed_protocol": {
+      "verified": true,
+      "evidence": "Focused production-listener socket tests cover fragmented/coalesced frames, SSL/GSS fallback, Parse/Bind/Describe/Execute framing, malformed/oversized rejection, extended error-to-Sync handling, explicit unsupported-format rejection, restart and cleanup. This is not real JDBC evidence."
+    },
+    "describe_protocol": {
+      "verified": true,
+      "evidence": "The focused synthetic socket CTest exercises Describe(S) and Describe(P): an OID-0 BIGINT parameter is returned as OID 20, and the standard Parse -> Bind -> Describe(P) -> Execute sequence emits exactly one RowDescription."
+    },
+    "ddl_create_table": {
+      "verified": true,
+      "evidence": "Provider/socket tests persist CREATE TABLE metadata only after all UNIQUE/composite physical indexes succeed, and explicit CREATE INDEX metadata only after physical creation succeeds. A failed CREATE TABLE index path is not exposed after reopen; a failed unique CREATE INDEX is retryable after resolving duplicates. This is ordered publication plus cleanup/retry evidence, not a crash-atomic DDL claim."
+    },
+    "prepared_dml": {
+      "verified": true,
+      "evidence": "The focused synthetic CTest proves extended Parse/Bind/Describe/Execute prepared INSERT, UPDATE and DELETE, exact command row counts, OID-0 inference for a BIGINT predicate, persisted readback, and invalid inferred or unsupported binds before BindComplete. A real F: themis_server process additionally completed CREATE TABLE, prepared INSERT and OID-0 BIGINT SELECT with the expected 1/2/n/C/Z and 1/2/T/C/Z frames. Direct provider-only arithmetic, overflow, temporal and multi-row FK checks are not represented as PostgreSQL protocol cases."
+    },
+    "relational_select": {
+      "verified": true,
+      "evidence": "The same focused socket CTest proves schema-derived RowDescription, complete DataRows, equality/range predicates, inner joins, ordering, COUNT/SUM aggregates, LIMIT/OFFSET, prepared SELECT, reconnect readback and explicit unsupported-query errors. Mixed aggregate/non-aggregate SELECT and GROUP BY fail closed."
+    },
+    "provider_arithmetic_temporal_fk": {
+      "verified": true,
+      "evidence": "Direct RelationalSqlExecutor tests cover checked INT64 addition/subtraction and both overflow boundaries, strict date/timestamp conversion, DDL retry visibility, and final-row multi-update self-referential FK validation. These are provider tests, not JDBC or extended-protocol claims."
+    },
+    "binary_formats": {
+      "verified": true,
+      "evidence": "The production-listener socket suite verifies binary Bind and result DataRow encodings for every admitted OID: bool(16), int2(21), int4(23), int8(20), float4(700), float8(701), exact numeric(1700), text(25), varchar(1043), date(1082), timestamp(1114), plus NULL length -1. GSSENC and SSL fallback are covered separately."
+    },
+    "transaction_semantics": {
+      "verified": false,
+      "evidence": "Focused production-listener tests cover bounded TransactionManager-backed BEGIN/COMMIT/ROLLBACK mechanics, same-session INSERT/UPDATE/DELETE visibility, index maintenance, cross-session precommit invisibility, reopen persistence, rollback absence, failed-state handling, and disconnect/stop cleanup. The conservative admission gate rejects an overlapping explicit SERIALIZABLE BEGIN with SQLSTATE 0A000 and other-session autocommit INSERT/UPDATE/DELETE with retryable SQLSTATE 40001 while the first transaction is active, without mutation; SELECT/autocommit reads continue and the blocked write succeeds after rollback. Full transaction_semantics remains unverified: canonical predicate tracking does not prevent every delayed write-skew history after an earlier predicate transaction commits. This is not JDBC, binary-format, full-SERIALIZABLE, power-loss or replica-durability evidence."
+    },
+    "jdbc_interoperability": {
+      "verified": true,
+      "verified": true,
+      "evidence": "Repository-owned Java harness and exact CTest pass against the real Session-backed fixture with upstream PostgreSQL JDBC 42.7.8 (SHA-256 2a32a9dcbc42d67a50ad3a0de5efd102c8d2be46720045f2cbd6689f160ab7c7), covering extended SELECT version() identity, SSL/GSS fallback, prepared DDL/DML/SELECT, exact NUMERIC scale/precision, all admitted binary OIDs, NULL and canonical JDBC conversion. Server/config/revision and endpoint identity are separately checked. This is bounded interoperability evidence, not full PostgreSQL/BenchBase/transaction compliance."
+    }
+  }
+}

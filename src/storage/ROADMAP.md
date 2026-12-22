@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-19"
-Last Updated: "2026-12-18"
+Last Updated: "2026-12-19"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -54,6 +54,39 @@ Exact model backend not verifiable from final document text alone.
 <!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md -->
 
 ## Current Status
+
+### P0 direct/batch write completion contract (2026-12-19)
+
+- [~] `RocksDBWrapper` now exposes explicit completion outcomes for direct
+  put/delete, atomic `putBatch`, transactions, `WriteBatch`, and
+  `WriteBatchWithIndex`. Checked staging methods reject partial batch admission.
+  Synchronous backend errors are classified as `DurabilityUnconfirmed`;
+  unsupported synchronous durability is `UnsupportedDurability`. There is no
+  asynchronous fallback or automatic retry.
+- **Critical caller inventory:** synchronous/schema state transitions in
+  `metadata/schema_manager.cpp`, durable snapshot-pin publication/release in
+  `storage/mvcc_snapshot_pins.cpp`, Raft database watermark/application paths
+  in `sharding/raft_db_state_machine.cpp`, and adapter-manifest application in
+  `sharding/adapter_manifest_state_machine.cpp` now acknowledge only
+  `CommitOutcome::Committed`. Server/index/cache ingestion still commonly uses
+  the boolean compatibility surface, which also fails closed and maps only
+  `Committed` to `true`; those callers have no durability downgrade path.
+- **Focused source coverage:** `test_rocksdb_typed_read_lifecycle.cpp` covers
+  transaction, direct-write, `WriteBatch`, and `WriteBatchWithIndex`
+  synchronous-sync fault classification, plus all-or-nothing rejection after
+  failed checked staging. `tests/storage/test_rocksdb_wrapper_process_crash.py`
+  and `rocksdb_wrapper_process_crash_worker.cpp` add real subprocess
+  termination coverage through the production wrapper APIs. The worker requests
+  `SynchronousWal`, accepts only `CommitOutcome::Committed`, is killed after the
+  acknowledged commit while holding the RocksDB directory, and is followed by
+  a fresh-process exact-value/absence check for every acknowledged prefix. The
+  exact focused target is `RocksDBWrapperProcessCrashTests`.
+- **Process/filesystem evidence limit:** the harness is designed to exercise
+  process-crash recovery, outcome classification, and acknowledged-value
+  visibility on one local filesystem; it remains unverified until its build
+  and execution results are retained. Even a passing run would not establish
+  power loss, storage/cache writeback, corruption, network/FUSE filesystems,
+  emulated storage, kill-inside-an-active fsync/syscall, or other platforms.
 
 The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and integrity components listed below. Their presence does not establish a combined transaction path, deployment configuration, or blanket production-readiness claim. `StorageEngine` production-mode dependency checks are implemented in `storage_engine.cpp`; other status claims require matching current execution evidence.
 
@@ -617,7 +650,7 @@ roadmap until executed host evidence exists.
   rollback WAL retry; those remain open.
   isolated lifecycle and
   sanitizer evidence remain open.
-- [ ] **P0: Make local commit durability explicit** (Target: v2.5.0).
+- [~] **P0: Make local commit durability explicit** (Target: v2.5.0).
   Map `beginTransaction`, `beginDurableTransaction`, batch and direct-write
   options to configured WAL/sync behavior and to their actual callers. Document
   process-crash versus power-loss guarantees and reject any unsupported
@@ -633,22 +666,16 @@ roadmap until executed host evidence exists.
   is unavailable in that mode. `commitWithOutcome()` distinguishes confirmed
   commit from retryable conflict, ordinary failure, unsupported sync, and
   durability-unconfirmed synchronous failure without fallback. Focused
-  effective-option and sync-failure/reopen cases were added. Platform/filesystem
-  limits, batch completion APIs, caller inventory, and process-kill evidence
-  remain open.
+  effective-option and sync-failure/reopen cases are represented in source.
+  Batch completion APIs, caller inventory, platform/filesystem limits, and the
+  wrapper process-kill harness are source-complete; build, execution, benchmark
+  baselines, and release-platform evidence remain open.
   `TransactionManager::Transaction` uses the ordinary constructor;
   `beginDurableTransaction` is used by inspected sharding paths. The current
-  source confirms that the wrapper does not read `Config::enable_wal` or
-  `wal_enabled`; it assigns `disableWAL` from `disable_wal_for_benchmark` and
-  `sync` from `force_sync_on_write`. Thus `enable_wal=false` does not disable
-  the internal WAL through the wrapper, while the benchmark flag can disable
-  it with `enable_wal=true`. `getConfig()` and the server discovery response
-  expose the configured flag, not the effective `WriteOptions`. Define one
-  canonical configuration contract and migration before changing behavior.
-  Add focused coverage for both `enable_wal` values and the benchmark flag
-  across direct writes, batches, ordinary transactions, and durable
-  transactions; verify the effective WAL mode rather than only the returned
-  config. Verify process-crash recovery separately from power-loss durability,
+  wrapper now reads `Config::enable_wal` and `disable_wal_for_benchmark` when
+  deriving effective write options. Focused direct-write and batch completion
+  source coverage now accompanies the ordinary/durable transaction cases.
+  Verify process-crash recovery separately from power-loss durability,
   and make the diagnostics distinguish configured intent from effective
   behavior.
   Windows WAL directory-entry durability is now explicit on 2026-12-17:

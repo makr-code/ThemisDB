@@ -87,6 +87,7 @@
 #include "index/graph_index.h"
 #include "index/vector_index.h"
 #include "query/query_engine.h"
+#include "query/relational_sql_executor.h"
 #include "query/aql_runner.h"
 #include "themis/base/interfaces/query_interface.h"
 #include "tensor/tensor_index_manager.h"
@@ -101,6 +102,9 @@
 #include "transaction/transaction_manager.h"
 #ifdef THEMIS_ENABLE_HTTP_SERVER
 #include "server/http_server.h"
+#endif
+#ifdef THEMIS_ENABLE_POSTGRES_WIRE
+#include "server/postgres_wire_listener.h"
 #endif
 #include "server/server_activation_profile.h"
 #include "server/server_listen_settings.h"
@@ -750,6 +754,9 @@ bool parse_server_command_line(int argc,
 #endif
 #ifdef THEMIS_ENABLE_HSM_REAL
     capabilities.hsm_real = true;
+#endif
+#ifdef THEMIS_ENABLE_POSTGRES_WIRE
+    capabilities.postgres_wire = true;
 #endif
     return capabilities;
 }
@@ -1640,6 +1647,27 @@ int main(int argc, char* argv[]) {
                     host, listen.host_source, port, listen.port_source,
                     db_path, listen.data_dir_source, num_threads, listen.worker_threads_source);
 
+        const auto postgres_listen_resolution =
+            themis::server::resolvePostgresListenSettings(
+                themis::server::processEnvLookup, cfg);
+        if (!postgres_listen_resolution.ok) {
+            THEMIS_CRITICAL(
+                "Invalid PostgreSQL wire listen configuration: {}",
+                postgres_listen_resolution.error);
+            return 1;
+        }
+        const auto& postgres_listen =
+            postgres_listen_resolution.settings;
+        if (postgres_listen.enabled) {
+            THEMIS_INFO(
+                "PostgreSQL wire requested: enabled={} host={} ({}) port={} ({})",
+                postgres_listen.enabled,
+                postgres_listen.host,
+                postgres_listen.host_source,
+                postgres_listen.port,
+                postgres_listen.port_source);
+        }
+
         size_t aql_full_scan_entry_limit = 0;
         size_t aql_max_rows = 0;
         size_t aql_max_memory_bytes = 0;
@@ -1690,8 +1718,10 @@ int main(int argc, char* argv[]) {
         const bool allow_degraded_build = has_allow_degraded_build_flag(argc, argv);
         const bool production_mode = themis::security::HSMSecurityChecker::isProductionMode();
         const auto build_capabilities = collect_server_build_capabilities();
-        const auto runtime_requests = themis::server::extractRuntimeFeatureRequests(
+        auto runtime_requests = themis::server::extractRuntimeFeatureRequests(
             cfg, themis::security::isHSMStubOptInEnabled(argc, argv));
+        runtime_requests.postgres_wire_enabled =
+            postgres_listen.enabled;
 
         constexpr const char* kDefaultServerProfile = THEMIS_SERVER_PROFILE_DEFAULT;
         const auto profile_resolution = themis::server::resolveServerActivationProfile(
@@ -5710,6 +5740,25 @@ int main(int argc, char* argv[]) {
         THEMIS_INFO("HTTP server disabled at build time (THEMIS_ENABLE_HTTP_SERVER=OFF)");
 #endif
 
+        bool host_query_engine_required = false;
+#ifdef THEMIS_ENABLE_GRPC
+        host_query_engine_required = true;
+#endif
+        std::shared_ptr<themis::query::QueryEngine> host_query_engine;
+        if (host_query_engine_required) {
+            host_query_engine =
+                std::make_shared<themis::query::QueryEngine>(
+                    *db, *secondary_index, *graph_index,
+                    vector_index.get(), nullptr);
+        }
+
+#ifdef THEMIS_ENABLE_POSTGRES_WIRE
+        std::shared_ptr<themis::server::PostgresWireListener>
+            postgres_wire_listener;
+        std::shared_ptr<themis::query::RelationalSqlExecutor>
+            postgres_sql_executor;
+#endif
+
 #ifdef THEMIS_ENABLE_GRPC
         // Start gRPC services (WAL Apply + ThemisDB API) when available.
         if (shipper_cfg.authorization_header.empty() ||
@@ -5724,11 +5773,8 @@ int main(int argc, char* argv[]) {
                 local_shard_id,
                 shipper_cfg.authorization_header);
         }
-        auto concrete_query_engine =
-            std::make_shared<themis::query::QueryEngine>(
-                *db, *secondary_index, *graph_index, vector_index.get(), nullptr);
         auto aql_engine =
-            std::make_shared<MainServerQueryEngineAdapter>(concrete_query_engine);
+            std::make_shared<MainServerQueryEngineAdapter>(host_query_engine);
         g_themisdb_grpc_service =
             std::make_unique<api::ThemisDBGrpcService>(
                 db, tx_manager, aql_engine,
@@ -5860,11 +5906,11 @@ int main(int argc, char* argv[]) {
 
                     credentials = grpc::SslServerCredentials(ssl_opts);
                     grpc_tls_active = true;
-                } catch (const std::exception& error) {
+                } catch (const std::exception&) {
                     THEMIS_ERROR("WAL gRPC: TLS/mTLS configuration failed (credential details redacted)");
                     THEMIS_ERROR("WAL gRPC: fail-closed active; gRPC server will not start");
                     host_readiness->reportFailed(
-                        "transport.grpc", error.what());
+                        "transport.grpc", "TLS/mTLS configuration failed (credential details redacted)");
                     credentials = nullptr;
                     grpc_tls_active = false;
                 }
@@ -5931,6 +5977,47 @@ int main(int argc, char* argv[]) {
             THEMIS_CRITICAL("Server startup aborted: configured gRPC services failed to start");
             return 1;
         }
+#endif
+
+#ifdef THEMIS_ENABLE_POSTGRES_WIRE
+        if (postgres_listen.enabled) {
+            postgres_sql_executor =
+                std::make_shared<themis::query::RelationalSqlExecutor>(
+                    db, secondary_index, tx_manager);
+            themis::server::PostgresWireListener::Config postgres_config;
+            postgres_config.host = postgres_listen.host;
+            postgres_config.port = postgres_listen.port;
+            postgres_config.worker_threads = 1;
+            postgres_config.allow_insecure_trust =
+                postgres_listen.allow_insecure_trust;
+            postgres_wire_listener =
+                std::make_shared<themis::server::PostgresWireListener>(
+                    std::move(postgres_config), postgres_sql_executor);
+            host_readiness->declare(
+                "transport.postgres",
+                true,
+                "PostgreSQL wire listener enabled");
+            try {
+                postgres_wire_listener->start();
+                host_readiness->reportReady(
+                    "transport.postgres",
+                    "PostgreSQL wire listener started");
+            } catch (const std::exception& exception) {
+                host_readiness->reportFailed(
+                    "transport.postgres", exception.what());
+                throw;
+            }
+        } else {
+            host_readiness->declare(
+                "transport.postgres",
+                false,
+                "PostgreSQL wire listener disabled");
+        }
+#else
+        host_readiness->declare(
+            "transport.postgres",
+            false,
+            "PostgreSQL wire absent from this build");
 #endif
         
         // Setup signal handlers
@@ -6696,6 +6783,24 @@ int main(int argc, char* argv[]) {
         THEMIS_INFO("Shutdown signal received, initiating graceful shutdown...");
         hardware_telemetry_reporter->stopBackgroundReporting();
 
+#ifdef THEMIS_ENABLE_HTTP_SERVER
+        g_server->stop(server::HttpServer::StorageShutdownPolicy::DeferToHost);
+#ifdef THEMIS_ENABLE_LLM
+        if (agent_skills.host) {
+            agent_skills.host->shutdown();
+        }
+#endif
+#endif
+
+#ifdef THEMIS_ENABLE_POSTGRES_WIRE
+        if (postgres_wire_listener) {
+            THEMIS_INFO("Stopping PostgreSQL wire listener...");
+            postgres_wire_listener->stop();
+            postgres_wire_listener.reset();
+        }
+        postgres_sql_executor.reset();
+#endif
+
 #ifdef THEMIS_ENABLE_GRPC
 #ifdef THEMIS_ENABLE_LLM
         if (lora_domain_follower_thread.joinable()) {
@@ -6741,14 +6846,6 @@ int main(int argc, char* argv[]) {
         }
     g_wal_grpc_service.reset();
     g_themisdb_grpc_service.reset();
-#endif
-#ifdef THEMIS_ENABLE_HTTP_SERVER
-        g_server->stop(server::HttpServer::StorageShutdownPolicy::DeferToHost);
-#ifdef THEMIS_ENABLE_LLM
-        if (agent_skills.host) {
-            agent_skills.host->shutdown();
-        }
-#endif
 #endif
 #if THEMIS_ENABLE_LLM
         if (agent_skills_host_runtime) {
@@ -6803,6 +6900,7 @@ int main(int argc, char* argv[]) {
         g_server.reset();
 #endif
         g_entity_wal_outbox_relay.reset();
+        host_query_engine.reset();
         tx_manager.reset();
         if (scoped_vector_writer_registry) {
             scoped_vector_writer_registry->clear();

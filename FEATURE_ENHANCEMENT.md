@@ -15502,12 +15502,6 @@
 
 ---
 
-### `scripts/sync-issues-from-roadmap.py` (v0.0.13)
-
-**Maturity Level:** 🟢 PRODUCTION-READY (100.0/100)
-
----
-
 ### `scripts/sync-milestones-from-roadmap.py` (v0.0.15)
 
 **Maturity Level:** 🟢 PRODUCTION-READY (100.0/100)
@@ -38356,12 +38350,6 @@
 ---
 
 ### `tests/test_stt_wav_pcm.cpp` (v0.0.47)
-
-**Maturity Level:** 🟢 PRODUCTION-READY (100.0/100)
-
----
-
-### `tests/test_sync_issues_from_roadmap.py` (v0.0.13)
 
 **Maturity Level:** 🟢 PRODUCTION-READY (100.0/100)
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-12"
+Last Updated: "2026-12-20"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -38,6 +38,7 @@ This directory contains operational handbooks, runbooks, and specialized guides 
 | [PIPELINE_E2E_SOPs.md](PIPELINE_E2E_SOPs.md) | Role-based SOPs for the full RAG→Package→Build→Deploy→Recover pipeline (Dev, Operator, Auditor, Data Owner) |
 | [SOURCE_IMPLEMENTATION_AUDIT.md](SOURCE_IMPLEMENTATION_AUDIT.md) | Weekly source-evidence collection, explicit Copilot opt-in, permissions, retention, recovery, and review boundaries |
 | [DEVELOPER_DIARY_SYNC.md](DEVELOPER_DIARY_SYNC.md) | Preview-first module diary generation, Copilot configuration, issue synchronization, and review-only PR publication |
+| [CHANGED_SCOPE_VALIDATION.md](CHANGED_SCOPE_VALIDATION.md) | Git-diff-driven focused build/CTest selection for large roadmap batches; keeps full Release validation as a separate gate |
 
 ### Access Management
 

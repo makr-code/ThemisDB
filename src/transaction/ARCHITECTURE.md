@@ -451,6 +451,18 @@ Isolation mapping is exact but narrower than SQL naming may imply:
 the other local levels select RocksDB read-committed behavior. Serializable
 predicate conflicts are an additional manager/`LockManager` check, not a
 storage-wide claim that every read path is predicate-locked.
+`Transaction::scanPrefix()` is the transaction-visible range primitive used by
+the opt-in PostgreSQL compatibility SQL provider. It combines a snapshot-aware
+RocksDB iterator with this manager transaction's staged relational values and
+tracks the complete prefix as one predicate range for SERIALIZABLE. Every
+admitted relational SELECT/FK scan therefore acquires a conservative range
+lock; later entity/index writes check that range through the canonical
+manager. This is not complete SSI: a delayed write in a newly overlapping
+transaction can miss an earlier predicate transaction after that transaction
+commits. The PostgreSQL compatibility executor compensates only for its own
+bounded scope by rejecting a second explicit SERIALIZABLE admission. The
+adapter is not ThemisDB's canonical language and does not replace AQL or
+introduce a second transaction engine.
 The optional `CrashRecoveryManager` writes a separate helper log, not the
 RocksDB WAL. Its BEGIN/OPERATION methods return checked bool status; COMMIT and
 ABORT also have result APIs that distinguish pre-output open failure from

@@ -1,8 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-18"
-Last Updated: "2026-12-14"
+Last Updated: "2026-12-22"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -28,7 +27,7 @@ Human_Author: "unknown"
 # Server Module Roadmap
 
 ## Current Status
-The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL wire, gRPC, and GraphQL components. PostgreSQL wire is currently only an opt-in session implementation: the inspected host composition has no listener or `PostgresSession` construction, and its existing tests do not establish end-to-end database behavior; see [SVR-PG-01](#in-progress). Native MCP networking is opt-in and wired into `HttpServer` startup, but MCP is not production-ready and remains disabled by default until its security, cancellation, transport, and interoperability gates pass.
+The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL wire, gRPC, and GraphQL components. PostgreSQL wire now has a production-owned, opt-in listener and bounded provider-backed DDL/DML/SELECT framing, but it does not establish authenticated PostgreSQL principal context, real JDBC interoperability, or durable multi-statement transaction semantics; see [SVR-PG-01](#in-progress). Native MCP networking is opt-in and wired into `HttpServer` startup, but MCP is not production-ready and remains disabled by default until its security, cancellation, transport, and interoperability gates pass.
 
 On 2026-12-08, `themis_server` began constructing one process-shared
 `LoRAOrchestrator`, registering it with the lightweight LoRA factory and
@@ -178,20 +177,24 @@ and [server API contract](API.md).
   Measured coverage and full enabled-transport CI evidence remain acceptance
   requirements; do not infer them from registration or workflow changes.
 
-- [ ] **P0: Make index DDL providers consistent across transports**
-  (Target: v2.5.0). `POST /index/create` has a route-schema/handler mismatch:
-  request validation requires `field`, while `IndexApiHandler::handleCreate()`
-  consumes `table` and `column` or `columns`; full-text config is read from
-  undeclared `config`. The handler calls `SecondaryIndexManager` directly and
-  maps failed create statuses to HTTP 400, including storage/scan/commit
-  failures. `POST /index/drop` dispatches only regular or range drop; other
-  type values fall through to regular drop and can return success without
-  removing a specialized index. `POST /index/rebuild` calls void manager APIs
-  and returns `success: true` plus statusless stats even when the manager
-  returns early or does no work; the handler passes no progress/cancellation
-  callback or request context. Align payloads and type dispatch with the
-  supported index operations, expose typed completion/failure outcomes, and
-  preserve backend failures through HTTP. MCP's local index handlers also use
+- [~] **P0: Make index DDL providers consistent across transports**
+  (Target: v2.5.0). The bounded HTTP create/drop slice is implemented:
+  request validation and `IndexApiHandler` now share the canonical `table` plus
+  `column`/`columns` shape, reject `field`, undeclared properties and
+  incompatible type options, and dispatch regular/hash/range/sparse/geo/TTL/
+  full-text/partial/composite create and drop to the matching
+  `SecondaryIndexManager` operation. Unknown types fail before mutation.
+  Manager `InProgress`, `Unsupported` and `Failure` outcomes map to HTTP 409,
+  501 and 503 instead of request-error HTTP 400. Focused live-ingress tests
+  are registered for all supported type lifecycles, validation failures and
+  storage/manager errors; no execution result is claimed in this worktree.
+  `POST /index/rebuild` now always uses the
+  atomic online manager path and returns explicit `success`, `in_progress`,
+  `unsupported`, or `failure` outcomes; no offline success-shaped fallback is
+  available. Registered HTTP test source covers all four outcomes, but no
+  retained execution result was available for this worktree. The handler still
+  has no request-context cancellation. The remaining cross-transport work is
+  still open. MCP's local index handlers also use
   `SecondaryIndexManager`, but `HttpServer` unregisters `create_index` and
   `drop_index` before network exposure. RPC create/drop only write/delete
   `_idx_meta:` descriptors, and `get_index_operations` lists those descriptors;
@@ -200,7 +203,7 @@ and [server API contract](API.md).
   make that distinction explicit in its response and docs. Treat differing
   test request shapes and handler registration as source evidence, not proof
   that any transport contract passes.
-  Acceptance: exercise HTTP validation and create/drop/rebuild outcomes,
+  Acceptance: retain HTTP validation and create/drop/rebuild outcomes,
   standalone MCP handler behavior and network MCP publication, and RPC
   create/list/drop against real RocksDB. Verify query-visible index contents,
   metadata across HTTP AQL and local MCP AQL, typed errors, unsupported types,
@@ -281,13 +284,20 @@ and [server API contract](API.md).
   certificate-looking static token; direct authenticator tests do not provide
   this end-to-end evidence.
 
-- [ ] **SVR-TS-01: Propagate HTTP deadline/cancellation and strict status through TimeSeriesApiHandler → TSStore**
-  (Target: v2.5.0). Carry request deadline and cooperative cancellation into
+- [x] **SVR-TS-01: Propagate HTTP deadline/cancellation and strict status through TimeSeriesApiHandler → TSStore**
+  (Target: v2.5.0 — completed 2026-12-22). Carry request deadline and cooperative cancellation into
   TSStore work metering/query execution; select strict versus tolerant
   decoding explicitly and preserve storage, corruption, resource-exhaustion
   and timeout outcomes in the HTTP response rather than returning successful
-  partial results. Test cancelled/deadline-bound requests and malformed raw
-  records/chunks through HTTP dispatch. Coordinate lower-level semantics with
+  partial results. `HttpServer` now supplies its live request timeout and
+  connection cancellation probe, HTTP query/aggregate use strict TSStore
+  variants, and unsupported optimizer probing fails explicitly when a request
+  context is supplied. Focused handler coverage was added for cancellation,
+  deadlines, and malformed raw/chunk records.
+  `test_timeseries_request_context_server_FocusedTests` and
+  `test_continuous_agg_materialization_TimeseriesFocusedTests` passed.
+  Cancellation remains cooperative at synchronous RocksDB and decode
+  boundaries. Coordinate lower-level semantics with
   [timeseries](../timeseries/ROADMAP.md).
 
 - [ ] **P0: Move tenant quota admission behind verified principal resolution**
@@ -302,19 +312,87 @@ and [server API contract](API.md).
   stable and observable. Coordinate the implementation with
   [SEC-13](#in-progress) and add a 2xx/4xx/503 response matrix.
 
-- [ ] **SVR-PG-01: Complete the PostgreSQL wire path from listener to storage**
-  (Target: v2.5.0). `THEMIS_ENABLE_POSTGRES_WIRE` only conditionally compiles
-  `postgres_session.cpp`; no production acceptor or session construction was
-  found in the inspected host composition. Close the gap by wiring an opt-in
-  listener with an explicitly owned session lifetime and verified
-  authentication/principal context; reject unauthenticated startup rather than
-  trusting a supplied username. Route Simple Query and extended Parse/Bind/
-  Execute through the same validated query and transaction services.
-  Implement actual mutation execution and TransactionManager-backed
-  BEGIN/COMMIT/ROLLBACK semantics; do not return success-shaped `SELECT 0`
-  results for unexecuted statements. Replace literal placeholder substitution
-  with parser-aware typed binding. Reuse the query module's `SQLParser`/
-  `SQLToAQLTranspiler` rather than maintaining transport-local SQL translation.
+- [~] **SVR-PG-01: Complete the PostgreSQL wire path from listener to storage**
+  (Target: v2.5.0). On 2026-12-19, `main_server.cpp` gained a
+  production-owned `PostgresWireListener` behind `protocols.postgres_wire` and
+  `THEMIS_POSTGRES_WIRE_*` activation. It fails startup for malformed binds and
+  for runtime enablement without `THEMIS_ENABLE_POSTGRES_WIRE`; accepted
+  sessions retain the same host-owned `RelationalSqlExecutor` used by the
+  production composition, and no protocol-only constructor remains. Shutdown closes
+  intake, closes sessions, and joins workers before provider teardown. The
+  frontend parser now retains fragmented bytes, drains coalesced messages,
+  supports SSLRequest fallback, bounds startup/regular frames, validates
+  Simple/Parse/Bind/Execute/Describe/Close/Sync/Copy framing, and rejects
+  malformed or oversized input without reporting success; extended errors
+  suppress responses until `Sync`, and unsupported binary formats are rejected.
+  Runtime trust authentication requires a separate explicit opt-in. The focused
+  `test_postgres_wire_listener_network_FocusedTests` exercises enable/disable
+  resolution, bind failure, fragmented startup/query, coalesced startup,
+  simple and extended frames, protocol rejection, restart, and stop cleanup.
+  On 2026-12-20 the focused CTest passed 15/15 GTests and the full
+  `themis_server` build with HTTP+PostgreSQL accepted a real StartupMessage on
+  an isolated configured port and returned `ReadyForQuery`; the BenchBase
+  `framed_protocol` and `postgres_listener` capabilities are therefore
+  verified. The next bounded provider-backed slice now persists relational
+  schemas, primary/unique/foreign-key/index metadata and rows in RocksDB and
+  uses `SecondaryIndexManager` for entity and index publication. Simple Query
+  and extended Parse/Bind/Describe/Execute share one `RelationalSqlExecutor`; prepared
+  INSERT/UPDATE/DELETE return real row counts and typed text/integer/bigint/
+  numeric/bool/date/timestamp parameters are parsed in the canonical
+  `SQLParser` AST rather
+  than substituted as SQL literals. SELECT supports schema-backed row
+  descriptions, equality/range predicates, inner joins, DISTINCT, ordering,
+  COUNT and numeric aggregates, `LIMIT`/`OFFSET`, complete DataRows and explicit
+  bounded errors. Extended Execute does not duplicate the Describe
+  RowDescription. Zero/omitted OIDs are inferred from column/operator context
+  before conversion and returned by Describe(S); invalid inferred values fail
+  before BindComplete. CREATE TABLE metadata is published after constraint
+  indexes succeed and CREATE INDEX metadata after physical creation; same-DDL
+  retry is the recovery behavior, not a crash-atomic DDL claim. The focused
+  socket CTest exercises persisted DDL, extended DML,
+  readback after reconnect/restart, joins/aggregates and unsupported SQL; the
+  BenchBase `ddl_create_table`, `prepared_dml` and `relational_select` gates
+  are therefore incrementally verified. Checked BIGINT arithmetic, temporal
+  conversion and multi-row final-state FK checks have direct-provider evidence
+  and are not claimed as extended-protocol tests. The PostgreSQL compatibility
+  session now binds BEGIN/START TRANSACTION to a manager-owned SERIALIZABLE
+  context shared by all statements in that session. DML INSERT/UPDATE/DELETE
+  and SELECT use that same provider transaction; own writes are visible while
+  another session remains on committed state until COMMIT. DDL inside BEGIN is
+  rejected; transactional DDL is not simulated. COMMIT requires a confirmed
+  manager outcome, ROLLBACK discards staged row/index state, and any statement
+  error returns ReadyForQuery `E` and ignores subsequent statements until
+  rollback. Disconnect and listener shutdown attempt deterministic rollback
+  before session release. Transaction ID/failed-state transitions are
+  mutex-protected for multi-worker cleanup races. The relational scans use
+  conservative table-prefix predicate tracking, but canonical SSI is
+  incomplete. The adapter now fails closed by rejecting an overlapping
+  explicit SERIALIZABLE BEGIN and another session's autocommit
+  INSERT/UPDATE/DELETE while the active transaction holds the gate, including
+  the delayed write-skew interleaving. The autocommit failure is retryable
+  SQLSTATE `40001`, occurs before mutation, and release on rollback/commit
+  permits a successful retry.
+  Database reopen verifies committed rows survive and rollback/disconnect rows
+  are absent; direct secondary-index lookups verify non-unique, unique and
+  composite index commit/rollback/update/delete state. The focused socket CTest
+  has 31 bounded-mechanics/protocol GTests, but `transaction_semantics` remains false
+  because full SERIALIZABLE behavior is not verified. Synthetic
+  framing/Describe/transaction tests are still not real JDBC evidence.
+  Binary PostgreSQL Bind and result formats are now implemented for bool,
+  int2/int4/int8, float4/float8, numeric, text/varchar, date and timestamp;
+  the focused socket CTest covers every admitted OID plus NULL. The repository
+  also passed a real Java/PostgreSQL-JDBC 42.7.8 process harness with
+  external JAR pinning, prepared DDL/DML/SELECT and all admitted types. The
+  `jdbc_interoperability` capability is bounded smoke evidence, not full
+  BenchBase or transaction semantics.
+  Remaining acceptance is verification of authentication/principal context;
+  reject unauthenticated startup rather than trusting a supplied username.
+  Route Simple Query and extended Parse/Bind/Execute through the same validated
+  auth, query and transaction services.
+  Preserve this provider-backed bridge rather than adding transport-local state
+  or a second transaction engine. Extend the canonical parser/provider only for
+  workload evidence-backed SQL shapes; do not restore transport-local SQL
+  translation or `SELECT 0` fallbacks.
   Bound message, parameter, COPY and result
   memory; honor portal `maxRows`, and propagate deadline/cancellation and
   backend errors without converting failures into empty success results.
@@ -324,17 +402,23 @@ and [server API contract](API.md).
   COPY bounds, cancellation, disconnect and shutdown; verify persisted results
   through the storage/query API after reconnect. Also test SQL translation
   parity and fragmented/coalesced protocol messages at the socket boundary.
-  Existing string-shape tests alone do not satisfy this gate.
+  BenchBase acceptance additionally requires provider-backed DDL, prepared
+  DML, relation-complete SELECTs and serializable rollback/restart behavior for
+  the pinned TPC-C, YCSB and SmallBank profiles in
+  `benchmarks/benchbase/`. Existing string-shape tests alone do not satisfy this
+  gate.
 
-- [ ] **P0: Wire or retire ImportApiHandler (SVR-IMP-01)**
-  (Target: v2.5.0). Define one production owner and shutdown order for its
-  import POST routes, selected importer and destination consumer, or explicitly
-  remove/mark the handler unsupported. An integration test must exercise the
-  real registered HTTP route through `ImportApiHandler` to the configured
-  destination, then verify status propagation and persisted destination state;
-  a synthetic importer or source-only parser test is insufficient. Coordinate
-  sink/outcome and async-lifetime semantics with
-  [importers](../importers/ROADMAP.md) rather than duplicating those tasks.
+- [x] **P0: Retire ImportApiHandler (SVR-IMP-01)**
+  (Target: v2.5.0 — completed 2026-12-22). Semantic reference tracing found no
+  construction or production owner/consumer in `src/`; the handler was not
+  route-registered by `HttpServer` and had no selected destination sink,
+  authorization context, shutdown owner, or external/public consumer. Its
+  public header, implementation, `/api/v1/import/*` routes, `/import/wizard`
+  route, wizard builder, build registrations, obsolete API specification and
+  synthetic route tests were removed. `/content/import` remains independently
+  owned by `ContentApiHandler`; it is not a compatibility alias. Any future
+  relational/object import HTTP API must introduce an owned sink and shutdown
+  contract through a new design rather than restoring this surface.
 
 ### RocksDB startup configuration
 
@@ -967,19 +1051,19 @@ and storage closes exactly once.
   backend-read, malformed-ciphertext, unavailable-dependency, and multi-field
   partial-failure matrices also remain open; a 200 decrypted response must be
   claimed only after every requested field satisfies its contract.
-- [ ] **P0: Preserve filters and ordering in optimized collection queries**
-  (Target: v2.5.0). `QueryApiHandler::handleQuery` parses `range` and
-  `order_by` into `ConjunctiveQuery`, but the default `optimize=true` branches
-  call `QueryOptimizer::executeOptimized*`, which forwards only
-  `plan.orderedPredicates` to equality-only sequential execution. A query with
-  equality plus range predicates can therefore return rows outside the range;
-  requested ordering is not applied. The range-aware `optimize=false` and
-  `allow_full_scan=true` paths have different semantics. Coordinate execution
-  support with [query](../query/ROADMAP.md). Acceptance: real HTTP `POST /query`
-  tests compare optimized and non-optimized results against an exact oracle for
-  equality-plus-range, range-only and order-by asc/desc/limit cases across
-  `entities`, `keys` and `count`; unsupported combinations must fail explicitly,
-  never return success-shaped incorrect candidates.
+- [x] **P0: Preserve filters and ordering in optimized collection queries**
+  (Target: v2.5.0; completed 2026-12-21).
+  `QueryOptimizer::executeOptimized*` now copies the complete
+  `ConjunctiveQuery` and replaces only the equality-predicate order before
+  delegating to the canonical key/entity engine paths. `count` and `keys` use
+  the same request-aware helper as `entities`, so range predicates, range-only
+  requests, ordering direction and limits are retained. The `/query` route
+  schema now matches the handler's structured `table` contract instead of
+  requiring an unused `query` string. Focused live HTTP coverage in
+  `test_api_integration_collection_query_semantics_server_FocusedTests`
+  passes for equality-plus-range, range-only and descending order-with-limit
+  across `entities`, `keys` and `count`. Unsupported combinations continue to
+  return typed engine errors rather than a partial equality-only result.
 - [ ] **P1: Bound and incrementally write collection-query responses**
   (Target: v2.5.0). The `stream` branch first materializes query entities and
   JSON, then copies items for `ChunkedResponseWriter::fromJsonVector`, which
@@ -1039,7 +1123,7 @@ and storage closes exactly once.
   delivery before stream termination, disconnect, restart and duplicate ACK
   via real HTTP dispatch where the path is enabled. Measure concurrent stream
   impact and p95/p99 latency against an approved isolated-server baseline.
-- [ ] **P0: Reject unsatisfied entity write concerns before success**
+- [~] **P0: Reject unsatisfied entity write concerns before success**
   (Target: v2.5.0). `handlePut` now rejects malformed concern values and
   preflights WAL/coordinator topology and identity before mutation for
   MAJORITY, ALL and QUORUM. ONE remains a primary-local concern. There is no
@@ -1050,48 +1134,52 @@ and storage closes exactly once.
   `retry_safe: false`; they do not claim rollback. Focused tests cover
   invalid values, missing/disabled dependencies, timeout after primary
   commit, verified durable ACKs and RAID failure. Real HTTP coverage covers
-  ONE, invalid values and unavailable replication. The checkbox remains open
-  until the isolated entity target and server HTTP integration target execute
-  successfully, including a real HTTP ALL and disabled-coordinator path.
+  ONE, invalid values and unavailable replication. Registered real-HTTP test
+  source now drives ALL with two configured replicas, asserts that the request
+  remains pending after the first ACK, and checks disabled-coordinator
+  rejection, an empty WAL and no mutation. No retained 2026-12-19 execution
+  result was available for either the isolated entity target or the registered
+  HTTP target, so this source-complete P0 remains execution-gated.
 - [ ] **P0: Correct entity storage-error responses** (Target: v2.5.0).
   `src/server/entity_api_handler.cpp::handleGet` consumes the status-aware
   storage contract and returns 404 only for a confirmed missing key. Checked
   I/O or unavailable errors map to 503, typed timeouts to 504, and other
   internal storage failures to 500; null storage is handled as unavailable.
   Responses do not expose backend status text or fall back to a success shape.
-  Direct handler coverage now includes present, absent, null/closed storage,
-  injected I/O and timeout outcomes, and the integration suite includes the
-  closed-storage path through real HTTP dispatch. The checkbox remains open
-  until that isolated target and HTTP integration target are executed and
-  validated.
-- [ ] **P0: Preserve MVCC read failures through HTTP** (Target: v2.5.0).
-  `MvccApiHandler` maps `nullopt` from `MVCCStore::getLatest()` and
-  `getAtTimestamp()` to 404, but those optional results can also represent
-  iterator creation/read failures. `getAtTimestamp()` does not inspect
-  iterator status after seeking. Consume a checked MVCC read contract and
-  return 404 only for a confirmed missing version; map storage failures to an
-  explicit server error without exposing backend details. Coordinate with the
-  [storage failure-identity task](../storage/ROADMAP.md).
-  Acceptance: direct handler and real HTTP tests distinguish a missing
-  version from iterator-creation and read failures for latest and timestamp
-  reads, while preserving snapshot timestamp semantics and successful response
-  shape.
-- [ ] **P0: Prevent indirect raw entity access through MCP graph tools**
+  Direct handler coverage includes present, absent, null/closed storage,
+  injected I/O, timeout and corruption outcomes. A dedicated entity test target
+  now also drives closed storage and injected unavailable/timeout outcomes
+  through real HTTP dispatch. The checkbox remains open until that isolated
+  handler target and live-HTTP target are executed and validated.
+- [~] **P0: Preserve MVCC read failures through HTTP** (Target: v2.5.0).
+  `MVCCStore` now distinguishes successful absence from checked iterator
+  creation/read failures, and `MvccApiHandler` maps typed storage timeouts to
+  504, unavailable/cancelled I/O states to 503, and corruption/internal
+  failures to 500. Only a successful empty optional becomes 404. Version-list
+  scans preserve the same typed identity through `StorageReadException`;
+  responses never expose backend status text and no partial list is published.
+  Direct handler and real-HTTP regression tests cover latest, timestamp and
+  version-list reads for absence, unavailable, I/O, timeout and corruption.
+  The checkbox remains execution-gated because the focused target and CTest
+  have not been run in this worktree.
+- [x] **P0: Prevent indirect raw entity access through MCP graph tools**
   (Target: v2.5.0). The default `kg_node_properties` registration remains
-  after network MCP removes `get_entity`; it calls `toolGetEntity` using the
-  client-supplied node ID as a raw RocksDB key before its AQL fallback. The
-  optional `collection` does not scope that initial lookup. Network MCP
-  requires its existing admin/peer policy, but that is not a per-resource
-  decision; standalone deployment protections are not established. Until a
-  trusted resource-authorized graph/entity path exists, prevent the indirect
-  raw read at each exposed ingress without re-enabling removed tools. Test
-  real network and configured standalone dispatch with allowed/denied
-  principals and collections, raw internal keys, missing data and fallback
-  behavior; verify denied calls do not access storage and preserve protocol
-  error contracts. Audit other registered tools for similar indirect calls.
-  Reconcile `tests/test_mcp_integration.cpp`'s post-delete error expectation
-  with the helper's current success/null result as part of the approved
-  missing-entity contract; the source mismatch is not an executed test result.
+  after network MCP removes `get_entity`, but no longer calls `toolGetEntity`
+  or reads a raw/global RocksDB key. It and `toolGetEntity` now require an
+  exact non-empty collection and independently call the canonical
+  tenant entity provider with middleware-issued principal, tenant and
+  credential-revision identity. The provider enforces the exact
+  tenant/collection read grant and live `data:read` credential before the
+  checked transaction read. Missing collection, provider, identity, denied
+  access, absence and storage failure are distinct outcomes; there is no AQL
+  or raw-key fallback. `test_mcp_kg_tools.cpp` now covers exact-collection
+  isolation, raw/global graph-key collisions, not-found, denied and storage
+  outcomes, and `test_mcp_network.cpp` retains the network registry removal
+  policy. The focused graph-query and KG-tool CTests passed, and the changed
+  network fail-closed cases passed directly. Reconcile any legacy
+  `tests/test_api_integration.cpp`
+  post-delete expectation separately if that broader suite adopts the MCP
+  entity-read contract; it remains outside this focused change.
 - [~] **P0: Do not acknowledge failed NDJSON writes** (Target: v2.5.0).
   `handleBulkNdjson` now counts only successful `RocksDBWrapper::put` calls,
   reports a false return and unavailable storage per document, returns HTTP
@@ -1292,10 +1380,11 @@ and storage closes exactly once.
 - [x] `path_traversal` (`llm_api_handler.cpp`): validate the user-supplied model path against the model-store root before `verifyModel`/`loadModel` (Target: Q4 2026 → Completed 2026-08-26)
   - Tests: `../` path blocked, absolute path outside model root blocked
 - [x] `missing_audit_log` (`lora_api_handler.cpp`): add `THEMIS_INFO("[AUDIT] authorize result={} scope={}", result, scope)` after `authorize()` on ALLOW+DENY branches (Target: Q4 2026 → Completed 2026-08-26)
-- [x] `missing_audit_log` (`import_api_handler.cpp`): same pattern (Target: Q4 2026 → Completed 2026-08-26)
+- [x] `missing_audit_log` for the former import handler was retired with the
+  ownerless component under SVR-IMP-01 (Target: Q4 2026 → superseded 2026-12-22)
 - [x] `missing_audit_log` (~3 small handlers): `bpmn_api_handler.cpp`, `cache_admin_api_handler.cpp`, `entity_api_handler.cpp` — `[AUDIT] authorize result={} scope={}` injected on ALLOW and DENY branches (Target: Q4 2026 → Completed 2026-08-26)
 - [x] `mcp_server.cpp:2814`: 4-field `// STUB/SIMULATION NOTE` for non-Linux Unix socket path / abstract namespace gap with removal plan Q2 2027 (Target: Q4 2026 → Completed 2026-08-26)
-- **Regression tests:** `tests/server/test_wave4a_server_hardening.cpp` (8 tests) + `tests/server/test_wave4a_server_hardening2.cpp` (14 tests, labels: wave_a release_critical)
+- **Regression tests:** `tests/server/test_wave4a_server_hardening.cpp` (8 tests) + `tests/server/test_wave4a_server_hardening2.cpp` (12 tests, labels: wave_a release_critical)
 
 > **Note:** `prompt_injection` (src/llm/docs_assistant.cpp:678) and `deadlock_risk` (src/llm/ai_orchestrator.cpp:264–289) are real CRITICAL findings in the LLM module — tracked in LLM ROADMAP, not server scope.
 
@@ -1324,6 +1413,17 @@ and storage closes exactly once.
   prefiltering before ANN, with shared string/integer/double/boolean index
   encoding between request JSON and stored `BaseEntity` values; missing filter
   dependencies fail visibly.
+  Progress (2026-12-19): direct vector search now exposes real FAISS/DiskANN
+  manager availability and runtime errors as HTTP failures with no result set,
+  while complete and explicitly partial outcomes retain `backend`, `fallback`,
+  `complete` and `incomplete_reason`. Real-RocksDB focused test source now
+  covers malformed fallback records, encrypted-record decryption failure and
+  a physically corrupted SST iterator failure at the direct `/vector/search`
+  handler boundary; each verifies no result set is returned as fallback
+  success. Existing focused source also covers unavailable build gates plus
+  selected available/unavailable backend runtime paths. No build or execution
+  evidence was produced for this update. This does not close pagination bounds
+  or treat CUDA as a preferred GPU route; Vulkan stays the primary GPU path.
   Define bounded `k`, cursor and result-memory limits, reject
   malformed/overflowing cursors, and document snapshot/stability semantics
   across repeated searches. Acceptance: focused HTTP tests cover maximum and
@@ -1353,10 +1453,13 @@ and storage closes exactly once.
   coupling with a typed operation boundary where needed, enforce traversal,
   result-size and cancellation budgets at execution, and return consistent
   found/missing/limit/backend outcomes. The separate P0 for
-  [`kg_node_properties` raw entity access](#in-progress) remains controlling:
-  graph identifier validation and network admin access are not
-  per-resource authorization.
-  `test_mcp_kg_tools.cpp` contains three no-database/missing-argument cases.
+  [`kg_node_properties` raw entity access](#in-progress) now uses the canonical
+  tenant entity provider; graph traversal tools still lack equivalent
+  per-resource authorization. Graph identifier validation and network admin
+  access are not substitutes for that authorization.
+  `test_mcp_kg_tools.cpp` now also contains focused collection-scoped
+  `kg_node_properties` provider tests; traversal result and positive-bound
+  coverage remains incomplete.
   `AttachedQueryEngineRetainsGraphBackend` in `test_mcp_graph_query.cpp`
   verifies direct AQL traversal plus graph-tool error inputs, but not a
   successful mapped graph-tool result or positive execution bounds. Add real

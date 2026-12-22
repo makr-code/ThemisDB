@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-09"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-20"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -70,7 +70,9 @@ Details und Dateizwecke: [AI_WIKI_CONTEXT.md](copilot/AI_WIKI_CONTEXT.md)
 
 ## 1) Ziel
 
-Roadmap-Einträge müssen so konkret sein, dass Copilot **produktiven Sourcecode** statt Stub/Rumpf erzeugen kann.
+Roadmap-Einträge müssen so konkret sein, dass Copilot sauberen,
+direkt ausführbaren **Produktionscode** statt Stub, Rumpf, Shim, Wrapper oder
+Simulation erzeugt.
 
 ## 1.1) Branch / Edition Governance (MUST)
 
@@ -234,10 +236,25 @@ Beim Implementieren aus Roadmap/Future-Enhancement gilt:
 
 1. Keine Stub-Methoden ohne Produktionslogik.
 2. Kein rein syntaktischer "TODO-Code" als Endergebnis.
-3. Tests müssen reale Funktionalität verifizieren.
-4. Akzeptanzkriterien aus Roadmap sind bindend.
-5. Bei fehlenden Details zuerst Roadmap/Future-Enhancement präzisieren statt raten.
-6. Wenn Stubs, Mock-Pfade oder Simulationen im Sourcecode erforderlich sind, müssen sie explizit dokumentiert werden (Zweck, Aktivierungsbedingungen, Unterschiede zur Produktionslogik, geplanter Entfernungspfad).
+3. Keine neuen Produktions-Shims, Wrapper, Adapter-Aliase,
+   Kompatibilitäts- oder Fallback-Pfade. Bestehenden obsoleten oder
+   redundanten Code direkt entfernen und Call-Sites migrieren.
+4. Simulation, Mock-up und Fake-Verhalten ist ausschließlich in isoliertem
+   Testcode erlaubt; niemals als Laufzeitpfad, Feature-Flag oder Produktions-
+   Fallback.
+5. Tests müssen reale Funktionalität verifizieren.
+6. Akzeptanzkriterien aus Roadmap sind bindend.
+7. Bei fehlenden Details zuerst Roadmap/Future-Enhancement präzisieren statt
+   einen nichtproduktiven Ersatzpfad zu erraten.
+8. Wenn bestehender Legacy-Code die direkte Entfernung blockiert, keine
+   Übergangsschicht hinzufügen: Abhängigkeiten analysieren, Call-Sites
+   migrieren und Code löschen. Verbleibt ein externer Blocker, Task eng
+   stoppen und einen dokumentierten Human-Entscheid anfordern.
+9. Große Backlogs in kohärente Modul-Batches aufteilen. Vor Build/Test den
+   geplanten Scope mit
+   `pwsh -NoProfile -File scripts/run-changed-scope.ps1 -PlanOnly`
+   prüfen und danach nur die exakt abgeleiteten Build-Targets und fokussierten
+   CTests ausführen. Full-Release-Builds bleiben Meilenstein-/Release-Gates.
 
 ## 7) Beispiel für guten Roadmap-Eintrag
 
@@ -322,18 +339,12 @@ cpp_best_practices:
     - "Prevent deadlocks by consistent locking order."
     - "Write clear, const-correct, exception-safe functions; prefer std::string_view/std::span for non-owning parameters."
     - "Optimize only after profiling and consider cache friendliness; prefer std::ranges pipelines over manual loops when they improve clarity."
-    - "If stubs, mocks, or simulation paths are introduced in source code, document them explicitly (purpose, activation conditions, production delta, and removal plan)."
+    - "Never introduce production stubs, mocks, simulations, shims, wrappers, dual APIs, or compatibility fallbacks."
+    - "Remove obsolete source and migrate call sites directly; do not preserve dead or redundant paths behind flags."
 ```
 
-  Empfohlenes Kommentar-Template direkt ueber Stub/Mock/Simulation-Codepfaden:
-
-  ```cpp
-  // STUB/SIMULATION NOTE:
-  // Purpose: <why this non-production path exists>
-  // Activation: <build flag/runtime condition/test-only gate>
-  // Production Delta: <how behavior differs from production>
-  // Removal Plan: <when/how this path will be removed>
-  ```
+Test doubles may exist only under `tests/**` and must not be reachable from
+production targets or expose runtime behavior through a build flag.
 
 ## 9) Optional local model router
 
@@ -408,55 +419,36 @@ If the exact model backend cannot be determined with certainty, the document mus
 
 This requirement applies to Markdown docs, architecture notes, roadmap entries, public docs, and any AI-generated narrative content in this repository.
 
-## 11) Legacy-Code Governance (mandatory)
+## 11) Legacy- und Nichtproduktionspfade (MUST)
 
-Legacy code paths are forbidden by default in AI-generated changes.
+### 11.1 Verbindliches Produktionsprinzip
 
-### 11.1 Default rule
+- Produktionscode darf keinen Shim, Wrapper, Stub, Mock, Simulation,
+  Kompatibilitäts-Alias, Dual-API-Pfad oder stillen Fallback enthalten.
+- Bestehender Legacy-Code wird direkt entfernt, nicht gekapselt. Betroffene
+  Call-Sites, Tests, Dokumentation und Build-Registrierung werden in derselben
+  Änderung auf den kanonischen Pfad migriert.
+- Ein Feature-Flag, Kommentar, Namespace oder Adapter darf keinen entfernten
+  Produktionspfad am Leben halten.
+- Menschliche Freigabe darf nicht zur Einführung eines neuen Wrappers oder
+  Kompatibilitätspfads verwendet werden. Ein architektureller Ausnahmebedarf
+  wird als Governance-Entscheidung außerhalb der Implementierungsänderung
+  behandelt.
 
-- No new legacy/compatibility fallback paths without explicit prior human approval.
-- "No approval" means: do not add legacy branches, dual APIs, or hidden migration shims.
+### 11.2 Stop-und-Migrationsregel
 
-### 11.2 Approval requirement
+- Wenn eine direkte Entfernung ohne Verlust von Produktionsfunktion nicht
+  vollständig möglich ist, nicht improvisieren und keinen Übergangspfad bauen.
+- Den betroffenen Narrow-Scope stoppen, vorhandenen kanonischen Code nicht
+  duplizieren, und die blockierende Abhängigkeit mit betroffenen Dateien,
+  Call-Sites, Migration und Eigentümer dokumentieren.
+- Historische Issues, Maintainer-Silence oder eine frühere Ausnahme zählen
+  nicht als Freigabe, Legacy-Code zu erhalten.
 
-- A human maintainer must explicitly approve legacy introduction in the same task/PR context.
-- Approval must include scope and sunset/removal expectation.
-- If required approval is missing, the agent MUST stop the narrow decision path,
-  preserve the existing canonical behavior, and request human approval. The
-  request MUST state scope, activation conditions, behavior delta, proposed
-  owner, and removal target.
-- Approval is task-scoped. It must not be inferred from another path, another
-  module, a historical issue, or maintainer silence.
+### 11.3 PR-/Review-Regel
 
-### 11.3 Mandatory marking when approved
-
-- Every approved legacy path MUST be clearly marked in code comments with:
-  - reason/business need
-  - activation conditions
-  - behavior delta to the primary path
-  - owner and removal target (date/milestone)
-
-Recommended marker template:
-
-```cpp
-// LEGACY PATH (requires human approval)
-// Reason: <why needed>
-// Activation: <when active>
-// Primary Delta: <difference to primary path>
-// Approved By: <name/role + reference>
-// Removal Target: <date/milestone>
-```
-
-### 11.4 PR policy
-
-- Unmarked legacy code or legacy code without explicit human approval is a hard review blocker.
-- AI agents must prefer migration to the canonical API/path over adding compatibility aliases.
-
-### 11.5 Non-production path ban (Simulation/Stub/Mockup)
-
-- Simulations, stubs, and mockup code paths are forbidden by default in production code changes.
-- Such paths are only allowed after explicit human approval and must be marked by a human with purpose, activation, production delta, approver reference, and removal target.
-- AI-generated unapproved or unmarked Simulation/Stub/Mockup code is a hard blocker and must be removed before merge.
-- Agents MUST request human approval before introducing, extending, or
-  preserving a production stub/mock/simulation exception when the exception is
-  not already explicitly approved and marked for the exact path.
+- Ein neuer Produktions-Shim, Wrapper, Stub, Mock, Simulationspfad oder
+  Kompatibilitäts-Fallback ist ein Hard Blocker und wird vor Merge entfernt.
+- Test-Doubles und Mocks bleiben auf `tests/**` beschränkt und dürfen nicht in
+  Produktions-Bibliotheken, installierte Targets oder Runtime-Konfiguration
+  gelangen.

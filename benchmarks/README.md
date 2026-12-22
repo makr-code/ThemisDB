@@ -76,6 +76,11 @@ Benchmark-Client; Serverressourcen und Netzwerklatenz werden nicht gemessen.
 Die vollständige Suite enthält
 wissenschaftliche Read-/Write-Messungen und YCSB-inspirierte Workloads, aber
 keine validierten TPC-C-, TPC-H-, Sysbench- oder Wettbewerbervergleiche.
+Die neuen fail-closed Integrationsrahmen unter
+[`benchbase/`](benchbase/) und [`map_bench/`](map_bench/) definieren die
+nächsten standardisierten Prüfpunkte für BenchBase OLTP bzw. MAP-Bench
+Multi-Model/Graph-RAG. Beide bleiben bis zum Bestehen ihrer Capability-Gates
+`blocked`.
 Entsprechende Modi von `complete_benchmark_suite.py` brechen ausdrücklich ab;
 die direkten Klassen erfordern explizite Operationsadapter.
 Der Unified-Runner gibt pro Iteration und Workload `--operations` Messungen

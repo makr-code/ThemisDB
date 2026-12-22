@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-03-15"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-21"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,6 +33,8 @@ Exact model backend not verifiable from final document text alone.
 - Nightly Docker manifest promotion remains multi-architecture and requires successful runtime-validated `amd64` and `arm64` images, even when a partial GitHub package release is available.
 - Do not create separate Git tags for ZIP, MSI, Docker image, or other package variants.
 - Every release tag must have release notes.
+- The GitHub Release, WinGet metadata, Docker Hub README, and packaged runtime
+  documentation must resolve from the same release version and source tag.
 - GitHub Issues for a release must be linked via the corresponding milestone.
 - Pull requests and routine development use fast, targeted validation to minimize resource usage and keep velocity high.
 - Scheduled nightly builds perform the deeper full validation pass for integration, packaging, and distribution readiness.
@@ -103,7 +105,7 @@ For the current release-candidate hardening path, execution is tracked in four m
 
 Batch boundaries are not advisory: each batch requires updated evidence references in `ROADMAP.md`, `NEXT_PHASE_IMPLEMENTATION_PLAN.md`, and `ai_working/NEXT_PHASE_STATUS.md` before the next batch starts.
 
-Current release status comes only from `ROADMAP.md`. Batch completion and evidence statements below this point are historical records, not current GA or production-readiness evidence. The current root release pair is `VERSION=2.4.0`, `RELEASE_TYPE=alpha`; current full-suite evidence is unavailable (EVD-01), release closure manifests remain open, and D-11 human sign-off is pending.
+Current release status comes only from `ROADMAP.md`. Batch completion and evidence statements below this point are historical records, not current GA or production-readiness evidence. The current root release pair is `VERSION=2.4.5`, `RELEASE_TYPE=alpha`; current full-suite evidence is unavailable (EVD-01), release closure manifests remain open, and D-11 human sign-off is pending.
 
 ## 3. Tags
 
@@ -645,12 +647,14 @@ All downstream build and deployment paths resolve release and package metadata t
 
 | Workflow | Resolution | Metadata consumers |
 |---|---|---|
-| `release-winget.yml` | `version` input optional; blank resolves the newest published canonical `vX.Y.Z[-suffix]` release (prereleases only with `allow_prerelease=true`, nightly tags excluded). Requires exactly one non-empty `windows-x64/amd64 .zip` asset. | Installer URL from the GitHub asset, SHA-256 cross-checked against the GitHub asset digest, `-MetadataPath` for publisher, URLs, license, short description, release notes, tags |
+| `release-winget.yml` | An explicit `version` is required for manual and reusable calls, including dry runs; blank values fail. The exact published release requires one non-empty `windows-x64/amd64 .zip` asset that passes runtime payload validation; no other release is substituted. Prereleases require `allow_prerelease=true`. | Installer URL from the GitHub asset, SHA-256 cross-checked against the GitHub asset digest, `-MetadataPath` for publisher, URLs, license, short description, release notes, tags |
 | `release-windows-distribution.yml` | Explicit release tag; release must be published | Scoop `homepage`/`license`/`description`, Chocolatey `authors`/`projectUrl`/`licenseUrl`/`description`/`releaseNotes`/`tags`; JSON in `meta/release-metadata.json` |
 | `release-linux-distribution.yml` | Explicit release tag; release must be published | DEB `Release` description; JSON validated and shipped in `meta/release-metadata.json` |
 | `reusable-docker-image-platform.yml` | Repository metadata only (`--repository-only`) | OCI labels `source`, `url`, `documentation`, `description`, `licenses`, `vendor`, `version`, `revision` |
 
 Field sources: GitHub repository `description`, `homepage` (invalid values such as `https:\\host` fall back to the repository URL with a warning), `topics` (tags), the license SPDX id (or the first line of `LICENSE` when GitHub reports `NOASSERTION`), the `LICENSE` copyright holder (publisher), and the GitHub Release body/URL. Missing description, missing license, unpublished/draft releases, non-ISO `published_at`, missing/ambiguous/empty assets, and invalid version or repository values stop the workflow with an `::error::` message. Payload validation (`validate_runtime_payload.py`), the separate Preview identifier, prerelease opt-in, `dry_run=true` defaults and human approval are unchanged.
+
+The shared resolver still supports automatic release selection when used without a version; the WinGet workflow does not expose that behavior.
 
 ### Correcting a defective published asset
 
@@ -882,7 +886,7 @@ After the GitHub Release exists, maintainers can independently approve these dow
 **Action:**
 1. Validates commenter permissions
 2. After passing the configured target Environment boundary, dispatches `release-winget.yml` with the version extracted from that issue
-3. The downstream workflow resolves that published, non-draft GitHub Release and its Windows ZIP, validates the payload and generates manifests
+3. The downstream workflow resolves that published, non-draft GitHub Release and its Windows ZIP, validates the payload and generates manifests; Release Notes come from the release body or, when empty, the matching `CHANGELOG.md` version section
 4. It attempts to create a draft PR to `microsoft/winget-pkgs`; monitor the downstream run and PR separately
 5. Community review and merge are required before verifying package availability
 
@@ -902,7 +906,17 @@ After the GitHub Release exists, maintainers can independently approve these dow
 **Action:**
 1. Validates commenter permissions
 2. After passing the configured target Environment boundary, dispatches `release-docker-image.yml` for the issue version with `push_to_registry=true`
-3. Comments that dispatch was requested; inspect the downstream run for build and publication results
+3. The published runtime image contains `README.md`, `CHANGELOG.md`,
+   `QUICKSTART.md`, `SETUP.md`, `RELEASE_STRATEGY.md`, `VERSIONING.md`, and
+   `LICENSE`, plus `DOCKER.md`, under `/opt/themis/share/doc`
+   The Community entrypoint defaults unauthenticated development mode only when
+   `THEMIS_ALLOW_UNAUTHENTICATED` is absent; explicit caller values remain
+   unchanged
+4. Docker Hub publication updates the repository short description and the
+   rendered `docker/HUB_README.md` with the exact release version and URL
+5. OCI metadata links to the same versioned GitHub Release
+6. Comments that dispatch was requested; inspect the downstream run for build,
+   documentation synchronization, and publication results
 
 **Security Note:**
 - `release-docker-image.yml` defaults to `push_to_registry=false` in `workflow_dispatch` (manual safety)
@@ -916,6 +930,31 @@ On the corresponding open tracking issue, use standalone `/publish-linux`, `/app
 All four publication routes in the router accept the standalone `/hold-<registry>` or `/pause-<registry>`, `/reject-<registry>` or `/cancel-<registry>`, and `/rollback-<registry>` commands, where `<registry>` is `winget`, `docker`, `linux`, or `windows`. These decisions do not dispatch the downstream workflow. Commands must be newly created comments; editing an existing comment does not trigger a command, so post a new comment to retry. Extra text or multiple commands are not valid approval comments.
 
 After the Environment job becomes eligible and before dispatch, the reusable registry gate rechecks that the issue is open and its body and required label have not changed. Required reviewers or wait timers remain a GitHub-side SOC control and are not proven by repository YAML.
+
+The dispatched Docker, WinGet, Linux and Windows consumer workflows use the
+same second-stage gate `reusable-release-publication-gate.yml`. Build, scan,
+checksum and payload validation complete before this single protected
+Environment job; only after approval may the final external publication job
+run. Docker Hub overwrite is permitted only for an explicit
+`overwrite_dockerhub_image=true` request with a non-empty reason. The
+issue-comment approval authorizes dispatch, while this downstream job authorizes
+the actual registry mutation.
+
+Portal metadata is governed by `packaging/PUBLISHING_METADATA.json`. GitHub
+Release titles and overview, Docker Hub short/long descriptions and immutable-tag
+policy, and WinGet publisher/identifier/tag defaults derive from this single
+source. The Docker release workflow
+verifies configured categories, and emits a 90-day metadata evidence artifact.
+Logo/avatar, source-link, collaborator, visibility and automated-build settings
+are portal-only fields without a documented update endpoint; the workflow
+reports their exact required values and the `.logo` source asset as a manual
+human check instead of claiming successful automation.
+
+The same product metadata is resolved into WinGet manifests through
+`resolve_release_metadata.py`; the GitHub Release staging script applies the
+central title and managed Overview block before the generated/dynamic changelog
+content. Version, commit, checksum, release notes and assets remain release
+inputs, not duplicated static metadata.
 
 ### Approval Workflow Permission Model
 

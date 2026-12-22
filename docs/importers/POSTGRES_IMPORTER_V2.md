@@ -1,6 +1,6 @@
 # PostgreSQL Importer v2.0
 
-> Alignment note (2026-05-31): This document is a secondary feature guide.
+> Alignment note (updated 2026-12-22): This document is a secondary feature guide.
 > Authoritative current workload and target behavior are defined in:
 > - `src/importers/FUTURE_ENHANCEMENTS.md`
 > - `src/importers/MODULE_GAPS.md`
@@ -154,49 +154,14 @@ opts.relationship_mapping_mode = "auto";   // "auto" | "manual" | "skip"
 
 ---
 
-## REST API
+## HTTP boundary
 
-### Validate Schema Before Import
-
-```bash
-curl -X POST http://localhost:8765/api/v1/import/schema/validate \
-  -H "Content-Type: application/json" \
-  -d '{"source_path": "/path/to/dump.sql"}'
-```
-
-Response:
-```json
-{
-  "valid": true,
-  "tables": 3,
-  "relationships": 2,
-  "warnings": [],
-  "errors": [],
-  "circular_references": []
-}
-```
-
-### Preview Schema with Relationships
-
-```bash
-# After starting an import job:
-curl http://localhost:8765/api/v1/import/schema/{job_id}
-```
-
-### Configure Custom Relationship Mappings
-
-```bash
-curl -X PUT http://localhost:8765/api/v1/import/{job_id}/relationships \
-  -H "Content-Type: application/json" \
-  -d '[{
-    "edge_type": "orders_belongs_to_users",
-    "source_table": "orders",
-    "source_column": "user_id",
-    "target_table": "users",
-    "target_column": "id",
-    "cardinality": "MANY_TO_ONE"
-  }]'
-```
+The PostgreSQL importer exposes schema operations through `IImporter`; the
+former `/api/v1/import/*` HTTP handler was retired because it had no production
+owner or destination sink. These operations are not available over HTTP in the
+current server. A future HTTP API must provide its own authenticated
+tenant/resource context, durable sink, async-lifetime policy and cancellation
+contract.
 
 ---
 
@@ -221,8 +186,10 @@ v1.x imports continue to work without changes. The new v2.0 features are additiv
 
 1. No code changes required for existing imports
 2. Enable relationship preservation: `opts.preserve_relationships = true;`
-3. Use the new validation API before large imports: `POST /api/v1/import/schema/validate`
-4. Review auto-generated relationships, customize if needed: `PUT /api/v1/import/{job_id}/relationships`
+3. Invoke schema inspection through an owned importer consumer before a large
+   import.
+4. Review and configure auto-generated relationships in that consumer before
+   callback-driven publication.
 
 ---
 

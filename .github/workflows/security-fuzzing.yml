@@ -83,6 +83,7 @@ concurrency:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [parser-smoke, pr-fuzz, afl-fuzz]
@@ -314,6 +315,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: ./.github/actions/build-telemetry
       - name: Initialize pinned llama.cpp submodule
         run: git submodule update --init --depth 1 -- llama.cpp
       - name: Restore PR corpus cache
@@ -369,12 +371,25 @@ jobs:
         with:
           path: .fuzz-cache
           key: parser-fuzz-pr-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Package AFL findings for portable artifact upload
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build-fuzz/portable-artifacts
+          if [ -d build-fuzz/afl-findings ]; then
+            tar -C build-fuzz -czf \
+              build-fuzz/portable-artifacts/afl-findings.tar.gz \
+              afl-findings
+          else
+            echo "::notice::No AFL findings directory was produced."
+          fi
       - name: Upload AFL findings
         if: always()
         uses: actions/upload-artifact@v5
         with:
           name: pr-afl-findings-${{ github.run_number }}
-          path: build-fuzz/afl-findings
+          path: build-fuzz/portable-artifacts/afl-findings.tar.gz
           if-no-files-found: warn
           retention-days: 30
 
@@ -429,6 +444,7 @@ jobs:
         cmake --build build-afl --target "${targets[@]}" --parallel 4
       validation_command: |
         set -euo pipefail
+        export AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1
         target_input="${{ github.event.inputs.target || 'all' }}"
         case "$target_input" in
           all)

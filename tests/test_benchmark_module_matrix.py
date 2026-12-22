@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Focused tests for the generated benchmark module evidence matrix."""
 
+import hashlib
+import json
 import sys
 import re
 import tempfile
@@ -34,10 +36,16 @@ class BenchmarkModuleMatrixTests(unittest.TestCase):
             )
 
     def test_benchmark_sources_avoid_nondeterministic_random_device_seeds(self):
+        sources = audit_benchmark_coverage.collect_benchmark_sources(REPO_ROOT)
+        audit_benchmark_coverage.classify_migrated_duplicate_sources(
+            sources,
+            audit_benchmark_coverage.collect_cmake_targets(REPO_ROOT),
+        )
         violations = []
-        for source in (REPO_ROOT / "benchmarks").rglob("*"):
-            if source.suffix not in {".cpp", ".cc", ".cxx"}:
+        for relative_path, inventory in sources.items():
+            if inventory.is_excluded or inventory.migrated_to is not None:
                 continue
+            source = REPO_ROOT / "benchmarks" / relative_path
             code = re.sub(
                 r"/\*.*?\*/|//[^\n]*",
                 "",
@@ -113,6 +121,58 @@ class BenchmarkModuleMatrixTests(unittest.TestCase):
         self.assertEqual(matrix["unassigned_benchmark_sources"], [
             "benchmarks/shared/benchmark_shared.cpp"
         ])
+
+    def test_migrated_root_copy_is_not_reported_as_unregistered(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            repo = Path(temp_dir)
+            (repo / "src" / "alpha").mkdir(parents=True)
+            benchmarks = repo / "benchmarks"
+            (benchmarks / "alpha").mkdir(parents=True)
+            (benchmarks / "bench_alpha.cpp").write_text(
+                "// historical root-level copy\n"
+            )
+            (benchmarks / "alpha" / "bench_alpha.cpp").write_text(
+                "int main() { return 0; }\n"
+            )
+            (benchmarks / "alpha" / "CMakeLists.txt").write_text(
+                "themis_add_standard_benchmark(alpha_target bench_alpha.cpp)\n"
+                "themis_register_benchmark_ctest("
+                "NAME alpha_smoke TARGET alpha_target)\n"
+            )
+            manifest = {
+                "version": 1,
+                "entries": [{
+                    "root": "bench_alpha.cpp",
+                    "canonical": "alpha/bench_alpha.cpp",
+                    "root_sha256": hashlib.sha256(
+                        (benchmarks / "bench_alpha.cpp").read_bytes()
+                    ).hexdigest(),
+                    "canonical_sha256": hashlib.sha256(
+                        (benchmarks / "alpha" / "bench_alpha.cpp").read_bytes()
+                    ).hexdigest(),
+                }],
+            }
+            (benchmarks / "MIGRATED_ROOT_BENCHMARK_COPIES.json").write_text(
+                json.dumps(manifest),
+                encoding="utf-8",
+            )
+
+            findings, stats, _ = audit_benchmark_coverage.audit_coverage(repo)
+            matrix = audit_benchmark_coverage.generate_module_matrix(repo)
+
+        self.assertFalse(
+            [finding for finding in findings
+             if finding.code == "UNREGISTERED_SOURCE"]
+        )
+        self.assertEqual(stats["migrated_legacy_duplicates"], 1)
+        self.assertNotIn(
+            "benchmarks/bench_alpha.cpp",
+            matrix["unassigned_benchmark_sources"],
+        )
+        self.assertEqual(
+            matrix["tooling"]["migrated_legacy_duplicates"],
+            [["bench_alpha.cpp", "alpha/bench_alpha.cpp"]],
+        )
 
     def test_does_not_promote_a_claim_without_workload_evidence(self):
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -347,9 +347,7 @@ http::response<http::string_body> VectorApiHandler::handleSearch(
 
         if (!status.ok) {
             span.setStatus(false, status.message);
-            return makeErrorResponse(filters->empty()
-                                         ? http::status::internal_server_error
-                                         : http::status::bad_request,
+            return makeErrorResponse(http::status::internal_server_error,
                 "Vector search failed: " + status.message, req);
         }
         const auto response_status = status.complete

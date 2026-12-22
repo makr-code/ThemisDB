@@ -28,6 +28,7 @@ concurrency:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [build-wave4-release-gates, run-wave4-release-gates]

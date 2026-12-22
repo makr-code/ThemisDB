@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-12-18"
+Last Updated: "2026-12-20"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,6 +15,9 @@ Exact model backend not verifiable from final document text alone.
 Source level: 1
 SOT domain: api-contract
 Canonical references: `include/query/aql_parser.h`, `include/query/query_engine.h`, `include/query/mutation_execution_plan.h`, `include/query/mutation_executor.h`, `include/query/mutation_transaction.h`, `src/query/aql_parser.cpp`, `src/query/aql_mutation_translator.cpp`, `src/query/mutation_executor.cpp`, `src/query/aql_runner.cpp`, `tests/query/test_aql_parser_service.cpp`
+Additional relational-SQL references: `include/query/sql_parser.h`,
+`src/query/sql_parser.cpp`, `include/query/relational_sql_executor.h`,
+`src/query/relational_sql_executor.cpp`
 Related issues: #7093, #7167
 
 # Query API contract
@@ -24,6 +27,60 @@ Related issues: #7093, #7167
 This page is for callers and maintainers integrating the AQL parser and query execution APIs. Public declarations in `include/query/` take precedence over this summary.
 
 ## Public surfaces
+
+### Bounded relational SQL
+
+- `SQLParser::parse()` is the canonical SELECT/DML/DDL AST authority. The
+  admitted AST is bounded to BenchBase-relevant inner joins, equality/range
+  expressions, prepared `$n` parameters, DISTINCT, ORDER BY, aggregates,
+  LIMIT/OFFSET, CREATE TABLE/INDEX and INSERT/UPDATE/DELETE. `COUNT(column)`
+  excludes SQL NULL while `COUNT(*)` counts every admitted row.
+- `RelationalSqlExecutor` is a host-owned provider for ThemisDB's opt-in
+  PostgreSQL compatibility transport, not a replacement for AQL. It retains
+  shared `RocksDBWrapper`, `SecondaryIndexManager` and `TransactionManager`
+  ownership, persists schema metadata, executes statement-atomic DML and
+  returns complete bounded PostgreSQL-style column/row/value results.
+- `beginTransaction()`/`commitTransaction()`/`rollbackTransaction()` bridge
+  explicit compatibility sessions to manager-owned transaction IDs. The
+  explicit session level is `SERIALIZABLE`; `READ_COMMITTED` is internal
+  autocommit only. The execute overload with a transaction ID reads committed,
+  snapshot and staged values from the same manager session. Transaction reads
+  see staged INSERT/UPDATE/DELETE state, while other sessions cannot observe
+  it before commit. The canonical predicate provider is not complete SSI, so
+  the executor admits only one explicit `SERIALIZABLE` transaction at a time
+  and fails a second overlapping `beginTransaction()` closed. While that
+  transaction is active, no-transaction INSERT/UPDATE/DELETE admission also
+  fails closed with a retryable concurrency conflict before an autocommit
+  transaction is created; SELECT and transaction-ID DML are unchanged. This
+  is a bounded compatibility policy, not full SERIALIZABLE semantics.
+- `prepare()` validates one statement and PostgreSQL parameter OIDs, including
+  omitted/zero declarations that can be inferred, and rejects safely detectable
+  unknown tables/columns. `bind()` applies column/operator-context inference
+  before converting raw optional text values, while `describeParameterTypes()`
+  reports the same inferred OIDs for PostgreSQL Describe(S). Supported
+  values are text/varchar, integer/smallint, bigint, numeric/floating, boolean,
+  strict ISO date/timestamp text and SQL NULL. DATE accepts `YYYY-MM-DD`;
+  TIMESTAMP accepts `YYYY-MM-DD[ T]HH:MM:SS[.fraction]`. Binary wire
+  encoding is transport-owned by `PostgresSession` and is converted to this
+  same typed text boundary before `bind()`. Unsupported binary OIDs/codes,
+  malformed typed values and unsupported provider OIDs fail closed.
+- Table schemas are persisted only after all UNIQUE/composite physical indexes
+  for CREATE TABLE succeed. CREATE INDEX publishes SQL metadata only after
+  physical index creation, with same-statement retry as the recovery path if
+  publication is interrupted; this is not a crash-atomic DDL contract.
+  Foreign-key DDL is persisted only after local/referenced columns, arity,
+  type shape and exact PRIMARY/UNIQUE target matching are validated. Multi-row
+  updates validate outgoing/self references against the assembled final row
+  set while still rejecting incoming-parent orphaning before commit.
+  CREATE INDEX cannot replace an existing physical index's UNIQUE semantics.
+- BIGINT `+` and `-` use checked signed-64-bit operations and retain integer
+  type. Mixed aggregate/non-aggregate SELECT and all GROUP BY shapes fail
+  closed.
+- Every public operation is serialized internally. The executor bounds scans
+  at 100,000 rows and results at 64 MiB and reports unsupported shapes as
+  errors. DDL is allowed only outside an explicit transaction and fails closed
+  inside BEGIN. A statement failure leaves transaction disposition to the
+  transport; the transport must ignore later statements until rollback.
 
 - `AQLParser::parse(const std::string&)` returns `Result<std::shared_ptr<Query>>`. The header also declares transaction-block, DDL, mutation, and schema-DDL parse methods with typed results.
 - `AQLParser::parse()` is query-only; mutation AST parsing and transaction-block parsing are separate paths. Parser acceptance does not imply executable or production-ready DML.

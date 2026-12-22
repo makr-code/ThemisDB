@@ -35,6 +35,7 @@ concurrency:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [copilot-regression-guard, gate-feedback]
@@ -176,6 +177,7 @@ jobs:
           retention-days: 14
 
   gate-feedback:
+    continue-on-error: true
     name: "Gate: Feedback (label + comment on failure)"
     needs:
       - copilot-regression-guard

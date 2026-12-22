@@ -125,6 +125,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Setup C++ runtime dependencies
         uses: ./.github/actions/setup-cpp-build
         with:
@@ -169,6 +171,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Setup C++ runtime dependencies
         uses: ./.github/actions/setup-cpp-build
         with:
@@ -272,6 +276,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   gate-feedback:
+    continue-on-error: true
     name: "Gate: Feedback (label + comment on failure)"
     needs:
       - build-distributed-knowledge
@@ -283,24 +288,48 @@ jobs:
     timeout-minutes: 15
     permissions:
       issues: write
+      pull-requests: write
     steps:
-      - name: "Post failure feedback"
-        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+      - uses: actions/checkout@v5
         with:
-          script: |
-            const label = 'ci/failure';
-            const gate  = 'Gate: Module Validation [distributed_knowledge]';
-            const runUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const prNumber = context.payload.pull_request.number;
-            await github.rest.issues.addLabels({
-              owner: context.repo.owner,
-              repo:  context.repo.repo,
-              issue_number: prNumber,
-              labels: [label],
-            });
-            await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo:  context.repo.repo,
-              issue_number: prNumber,
-              body: `> [!CAUTION]\n> **${gate}** gate failed.\n> Review the [workflow run](${runUrl}) for details.\n> The \`ci/failure\` label has been applied.`,
-            });
+          persist-credentials: false
+      - name: Post or update failure feedback
+        id: feedback-comment
+        uses: ./.github/actions/status-flags-and-issues
+        with:
+          repo-token: ${{ github.token }}
+          operation: comment_issue
+          issue-number: ${{ github.event.pull_request.number }}
+          target-type: pr
+          issue-marker: '<!-- ci-feedback:distributed-knowledge -->'
+          issue-body: |
+            > [!CAUTION]
+            > **Gate: Module Validation [distributed_knowledge]** failed.
+            > Review the [workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
+          source-workflow: ${{ github.workflow }}
+          source-run-id: ${{ github.run_id }}
+          source-sha: ${{ github.sha }}
+      - name: Apply failure label
+        id: feedback-label
+        uses: ./.github/actions/status-flags-and-issues
+        with:
+          repo-token: ${{ github.token }}
+          operation: set_status
+          issue-number: ${{ github.event.pull_request.number }}
+          labels-to-add: ci/failure
+          source-workflow: ${{ github.workflow }}
+          source-run-id: ${{ github.run_id }}
+          source-sha: ${{ github.sha }}
+      - name: Record feedback limitations
+        if: always()
+        shell: bash
+        run: |
+          if [[ "${{ steps.feedback-comment.outcome }}" != "success" ||
+                "${{ steps.feedback-label.outcome }}" != "success" ]]; then
+            echo "::warning::PR feedback could not be mutated; inspect the workflow run and apply labels/comments manually."
+          fi
+          {
+            echo "## Distributed knowledge feedback"
+            echo "- Comment outcome: \`${{ steps.feedback-comment.outcome || 'not-run' }}\`"
+            echo "- Label outcome: \`${{ steps.feedback-label.outcome || 'not-run' }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

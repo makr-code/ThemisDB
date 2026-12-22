@@ -2122,7 +2122,7 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full Wave A → B → C → D
 - [?] Current `release_critical` CI status on `develop`
 - [?] Representative-hardware p95/p99 baselines refreshed; 2026-08-17 SRG figures remain historical
 
-### Wave A Closure Evidence Block
+### Release-Critical Closure Evidence
 - [x] Focused regression closure: TXC-01..32, FLR-01..20, FI-01..40, and SCR-01..16 suites are delivered and referenced in this roadmap.
 - [x] Chaos/fault-injection evidence: Wave-8 fault-injection coverage is delivered in `tests/sharding/test_sharding_p6_fault_injection.cpp` and integrated into the gate board.
 - [x] Fail-closed verification: thread-safety and lock-order hardening plus multi-shard exact gate validation are complete (`MULTISHARD_GATE_VALIDATION_REPORT.md`).

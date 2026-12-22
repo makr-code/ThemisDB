@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2025-12-14"
-Last Updated: "2026-12-09"
+Last Updated: "2026-12-20"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -176,6 +176,16 @@ Ports `18765`, `8765`, `8529` and `5432` are not served by the container; older 
 | `/etc/themis/config.yaml` | Default config ([config/config.yaml](config/config.yaml)); mount your own file read-only to replace it |
 | `/var/lib/themis/data` | RocksDB data (`VOLUME`); `THEMIS_DATA_DIR` / `storage.rocksdb_path` |
 | `/logs` | Audit logs (`audit.jsonl`, `retention_audit.jsonl`) of the published image |
+| `/opt/themis/share/doc` | Matching `README.md`, `CHANGELOG.md`, quick-start, setup, release, versioning, and license documents, plus this guide as `DOCKER.md` |
+
+The release workflow validates these documentation files inside every platform
+image. It also renders [HUB_README.md](HUB_README.md) with the exact release tag
+from the canonical [../packaging/PUBLISHING_METADATA.json](../packaging/PUBLISHING_METADATA.json) configuration. After
+the signed multi-architecture manifest is published, it updates the Docker Hub
+short description, repository Overview, and immutable-tag policy, then verifies
+the configured categories and records portal-only manual fields (logo, source
+link, collaborators, visibility, automated builds) in the job summary and
+90-day evidence artifact.
 
 Settings precedence: **CLI flag > environment variable > config file > built-in default**.
 
@@ -200,7 +210,9 @@ not transport-measured quorum, until `OPERATOR-RUNTIME-01` and
 | Worker threads | `--threads` | `THEMIS_WORKER_THREADS` | `server.worker_threads` |
 
 Authentication-disabled operation is explicit development opt-in only:
-`THEMIS_ALLOW_UNAUTHENTICATED=true`. Non-loopback production listeners must
+`THEMIS_ALLOW_UNAUTHENTICATED=true`. Community images set this default in the
+entrypoint only when the variable is absent; a caller-provided value is never
+overwritten. Non-loopback production listeners must
 configure authentication. Authenticated non-loopback listeners require TLS or
 `THEMIS_TRUSTED_PROXY=true` behind a verified trusted-proxy topology.
 
@@ -242,17 +254,19 @@ artifact, including when the gate fails. This scope exception does not mean
 the bundled monitoring components are vulnerability-free; review the full
 report before enabling them or exposing their ports.
 
-To enable both services, provide a non-empty Grafana admin password. Publish
+To enable both services, provide a non-empty Grafana admin password through a
+protected environment file. Publish
 their ports on loopback or protect them with your own authenticated proxy;
 Prometheus itself has no authentication. Grafana's default user is `admin`.
 
 ```bash
-export GRAFANA_ADMIN_PASSWORD='<choose-a-strong-password>'
+# monitoring.env contains the GF_SECURITY_ADMIN_PASSWORD entry
+# with a secret sourced from your password manager or deployment secret store.
 docker run -d --name themisdb \
   -p 8080:8080 -p 9090:9090 \
   -p 127.0.0.1:9091:9091 -p 127.0.0.1:3000:3000 \
   -e THEMIS_MONITORING_ENABLED=true \
-  -e GF_SECURITY_ADMIN_PASSWORD="$GRAFANA_ADMIN_PASSWORD" \
+  --env-file ./monitoring.env \
   -v themis_data:/var/lib/themis/data \
   -v themis_prometheus:/var/lib/prometheus \
   -v themis_grafana:/var/lib/grafana \

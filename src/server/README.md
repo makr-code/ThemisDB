@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-19"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -90,6 +90,13 @@ commands are listed below. For request and gateway contracts, see
   predicates over configured secondary indexes; request and stored scalar
   values share one canonical encoding for string, integer, finite double, and
   boolean keys. Missing filter infrastructure fails visibly.
+- Stronger entity `write_concern` values preflight enabled replication/WAL
+  dependencies before mutation and wait for the required valid replica ACKs.
+  They do not downgrade to `ONE`. Post-commit uncertainty is non-success and
+  explicitly non-retry-safe.
+- `/index/rebuild` always uses the atomic shadow path and returns an explicit
+  outcome for success, in-progress, unsupported, or failure. The legacy
+  `online=false` input does not select a non-atomic implementation.
 - Group-context entity and query decryption now requires exact agreement
   between verified principal groups, persisted `<field>_group`, and schema
   `allowed_groups` before a group DEK is read. Unauthorized/malformed/missing

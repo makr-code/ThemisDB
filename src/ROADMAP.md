@@ -3,7 +3,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-30
-**Last Updated:** 2026-12-18
+**Last Updated:** 2026-12-19
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -37,13 +37,13 @@ release or security claim has been verified.
 
 ## Generated Module Roadmap Status
 
-> Generated: 2026-12-18 · Source SHA: `2aeb67c1a0a1eeee1eb42529d4d1dd35018f48c1`
+> Generated: 2026-12-19 · Source SHA: `fab94cd817c9bcd5018cb3a4888523f70ffc05e2`
 
 This managed section consolidates current checkbox posture from `src/*/ROADMAP.md`. Detailed implementation state and acceptance criteria remain in each module roadmap.
 
 - Modules scanned: **75**
-- Extracted `ROADMAP.md` entries: **3168**
-- Open: **2358** · in progress: **703** · uncertain/blocked: **101**
+- Extracted `ROADMAP.md` entries: **3169**
+- Open: **2351** · in progress: **711** · uncertain/blocked: **101**
 
 Counts describe checkbox state in module-owned documents. They do not prove implementation, execution, acceptance, or release readiness.
 
@@ -52,9 +52,9 @@ Counts describe checkbox state in module-owned documents. They do not prove impl
 | `query` | 60 | 47 | 4 | **107** | [ROADMAP.md](query/ROADMAP.md) |
 | `transaction` | 56 | 45 | 7 | **101** | [ROADMAP.md](transaction/ROADMAP.md) |
 | `rag` | 53 | 47 | 0 | **100** | [ROADMAP.md](rag/ROADMAP.md) |
-| `server` | 55 | 31 | 0 | **86** | [ROADMAP.md](server/ROADMAP.md) |
+| `server` | 53 | 33 | 0 | **86** | [ROADMAP.md](server/ROADMAP.md) |
 | `llm_wiki` | 66 | 14 | 1 | **80** | [ROADMAP.md](llm_wiki/ROADMAP.md) |
-| `index` | 45 | 32 | 1 | **77** | [ROADMAP.md](index/ROADMAP.md) |
+| `index` | 41 | 36 | 1 | **77** | [ROADMAP.md](index/ROADMAP.md) |
 | `llm` | 36 | 40 | 1 | **76** | [ROADMAP.md](llm/ROADMAP.md) |
 | `tensor` | 52 | 18 | 0 | **70** | [ROADMAP.md](tensor/ROADMAP.md) |
 | `training` | 66 | 4 | 0 | **70** | [ROADMAP.md](training/ROADMAP.md) |
@@ -65,7 +65,7 @@ Counts describe checkbox state in module-owned documents. They do not prove impl
 | `gpu` | 36 | 22 | 0 | **58** | [ROADMAP.md](gpu/ROADMAP.md) |
 | `llm_streaming` | 55 | 3 | 0 | **58** | [ROADMAP.md](llm_streaming/ROADMAP.md) |
 | `image_analysis` | 55 | 2 | 0 | **57** | [ROADMAP.md](image_analysis/ROADMAP.md) |
-| `storage` | 25 | 29 | 1 | **54** | [ROADMAP.md](storage/ROADMAP.md) |
+| `storage` | 24 | 31 | 1 | **55** | [ROADMAP.md](storage/ROADMAP.md) |
 | `access_model` | 35 | 16 | 0 | **51** | [ROADMAP.md](access_model/ROADMAP.md) |
 | `distributed_tensor` | 23 | 28 | 3 | **51** | [ROADMAP.md](distributed_tensor/ROADMAP.md) |
 | `projects` | 50 | 1 | 0 | **51** | [ROADMAP.md](projects/ROADMAP.md) |
@@ -132,9 +132,9 @@ This ranking is calculated from explicit open plus in-progress checkboxes in `sr
 1. `query` — **107 active** (60 open, 47 in progress)
 2. `transaction` — **101 active** (56 open, 45 in progress)
 3. `rag` — **100 active** (53 open, 47 in progress)
-4. `server` — **86 active** (55 open, 31 in progress)
+4. `server` — **86 active** (53 open, 33 in progress)
 5. `llm_wiki` — **80 active** (66 open, 14 in progress)
-6. `index` — **77 active** (45 open, 32 in progress)
+6. `index` — **77 active** (41 open, 36 in progress)
 7. `llm` — **76 active** (36 open, 40 in progress)
 8. `tensor` — **70 active** (52 open, 18 in progress)
 9. `training` — **70 active** (66 open, 4 in progress)

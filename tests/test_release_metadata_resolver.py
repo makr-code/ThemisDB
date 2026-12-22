@@ -1,17 +1,24 @@
 """Tests for scripts/release/resolve_release_metadata.py (GitHub release/repository metadata resolver)."""
 
+import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
 RESOLVER = ROOT / "scripts/release/resolve_release_metadata.py"
+SPEC = importlib.util.spec_from_file_location("resolve_release_metadata", RESOLVER)
+RESOLVER_MODULE = importlib.util.module_from_spec(SPEC)
+assert SPEC.loader is not None
+SPEC.loader.exec_module(RESOLVER_MODULE)
 REPO = "makr-code/ThemisDB"
 
 FAKE_GH = """#!/usr/bin/env python3
@@ -132,6 +139,34 @@ class ReleaseMetadataResolverTests(unittest.TestCase):
         self.assertEqual(outputs["license"], "MIT License with Government Clause")
         self.assertEqual(outputs["source"], "explicit")
 
+    def test_publishing_metadata_is_single_source_for_portal_defaults(self):
+        target = self.directory / "packaging"
+        target.mkdir()
+        shutil.copyfile(
+            ROOT / "packaging/PUBLISHING_METADATA.json",
+            target / "PUBLISHING_METADATA.json",
+        )
+        with mock.patch.object(
+            RESOLVER_MODULE, "gh_api", return_value=repository_response()
+        ):
+            metadata = RESOLVER_MODULE.resolve_repository(
+                REPO, self.directory
+            )
+        self.assertEqual(
+            metadata["description"],
+            "High-performance multi-model database with ACID, graph, vector, time-series, and AQL.",
+        )
+        self.assertEqual(metadata["publisher"], "ThemisDB Team")
+        self.assertEqual(metadata["homepage"], "https://github.com/makr-code/ThemisDB")
+        self.assertEqual(
+            metadata["publishing_metadata_source"],
+            "packaging/PUBLISHING_METADATA.json",
+        )
+        self.assertEqual(
+            metadata["winget"]["preview_package_identifier"],
+            "ThemisDB.ThemisDB.Preview",
+        )
+
     def test_spdx_license_and_valid_homepage_are_used(self):
         self.responses[f"repos/{REPO}"] = repository_response(
             license={"spdx_id": "MIT"}, homepage="https://www.themisdb.org")
@@ -163,6 +198,47 @@ class ReleaseMetadataResolverTests(unittest.TestCase):
         self.assertLessEqual(len(metadata["description"]), 256)
         self.assertLessEqual(len(metadata["release_notes"]), 10000)
         self.assertIn("truncated", result.stderr)
+
+    def test_missing_release_body_uses_matching_changelog_section(self):
+        release = {
+            "tag_name": "v2.4.5-alpha",
+            "draft": False,
+            "prerelease": True,
+            "published_at": "2026-12-20T00:00:00Z",
+            "html_url": "https://github.com/example/ThemisDB/releases/tag/v2.4.5-alpha",
+            "body": "",
+            "assets": [{"name": "themisdb.zip", "browser_download_url": "https://example.test/themisdb.zip"}],
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "CHANGELOG.md").write_text(
+                "## [2.4.4] - 2026-12-01\n\nold\n\n"
+                "## [2.4.5-alpha] - 2026-12-20\n\n- Matching notes\n\n"
+                "## [2.4.3]\n\nolder\n",
+                encoding="utf-8",
+            )
+            with mock.patch.object(RESOLVER_MODULE, "select_release", return_value=release):
+                metadata = RESOLVER_MODULE.resolve_release(
+                    "example/ThemisDB", "2.4.5-alpha", True, False, [], "", root
+                )
+        self.assertEqual(metadata["release_notes"], "- Matching notes")
+        self.assertEqual(metadata["release_notes_source"], "changelog")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            with mock.patch.object(RESOLVER_MODULE, "select_release", return_value=release):
+                with self.assertRaisesRegex(
+                    RESOLVER_MODULE.MetadataError,
+                    "has no release notes body and CHANGELOG.md has no matching",
+                ):
+                    RESOLVER_MODULE.resolve_release(
+                        "example/ThemisDB",
+                        "2.4.5-alpha",
+                        True,
+                        False,
+                        [],
+                        "",
+                        Path(temporary),
+                    )
 
     def test_auto_resolution_selects_latest_published_stable_release(self):
         self.set_releases(
@@ -280,6 +356,28 @@ class ReleaseMetadataResolverTests(unittest.TestCase):
         result, metadata, outputs = self.run_resolver("--version", "1.3.0", *requirements)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("v1.3.0 runtime asset", result.stderr)
+        self.assertIsNone(metadata)
+        self.assertEqual(outputs, {})
+
+    def test_runtime_selection_can_explicitly_allow_optional_docs_database(self):
+        self.set_releases(release_response("v1.3.0"))
+        self.responses["downloads"] = {
+            "v1.3.0": self.create_runtime_archive("legacy.zip", docs=False),
+        }
+        requirements = ("--require-asset", r"windows-zip=windows.*\.zip$",
+                        "--validate-runtime-asset", "windows-zip")
+
+        result, metadata, outputs = self.run_resolver(*requirements, "--allow-missing-docs-db")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(metadata["tag"], "v1.3.0")
+        self.assertEqual(outputs["source"], "latest-published")
+
+        self.responses["downloads"]["v1.3.0"] = self.create_runtime_archive(
+            "missing-model.zip", docs=False, model=False
+        )
+        result, metadata, outputs = self.run_resolver(*requirements, "--allow-missing-docs-db")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("TinyLlama GGUF is missing", result.stderr)
         self.assertIsNone(metadata)
         self.assertEqual(outputs, {})
 

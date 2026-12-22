@@ -724,6 +724,7 @@ set(THEMIS_QUERY_SOURCES
     ../src/query/index_cache.cpp
     ../src/query/bm25_scorer.cpp
     ../src/query/sql_parser.cpp
+    ../src/query/relational_sql_executor.cpp
     ../src/query/aql_translator.cpp
     ../src/query/aql_mutation_translator.cpp
     ../src/query/aql_runner.cpp
@@ -793,6 +794,7 @@ set(THEMIS_QUERY_SOURCES
     ../src/query/functions/tensor_functions.cpp
     ../src/query/tensor_aware_query_optimizer.cpp
     ../src/query/tensor_contraction_engine.cpp
+    ../src/rag/kg/knowledge_graph_adapter.cpp
     ../src/rag/ontology_aware_retriever.cpp
     ../src/rag/graph_truth_validator.cpp
     ../src/rag/explainability_reason_builder.cpp
@@ -1555,7 +1557,6 @@ set(THEMIS_LLM_SOURCES
     ../src/rag/judge_config.cpp
     ../src/rag/judge_ensemble.cpp
     ../src/rag/knowledge_graph_retriever.cpp
-    ../src/rag/kg/knowledge_graph_adapter.cpp
     ../src/rag/learning_metrics.cpp
     ../src/rag/llm_judge_integration.cpp
     ../src/rag/llm_meta_analyzer.cpp
@@ -2037,8 +2038,6 @@ set(THEMIS_NETWORK_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_HTTP3}>:../src/server/http3_datagram.cpp>
     $<$<BOOL:${THEMIS_ENABLE_HTTP3}>:../src/server/http3_production_config.cpp>
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/cdn_cache_middleware.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/import_api_handler.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/import_wizard_builder.cpp>
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/profiling_api_handler.cpp>
     $<$<AND:$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>,$<BOOL:${THEMIS_ENABLE_LLM}>>:../src/server/ethics_api_handler.cpp>
     $<$<AND:$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>,$<BOOL:${THEMIS_ENABLE_VOICE_ASSISTANT}>>:../src/server/voice_api_handler.cpp>
@@ -2048,6 +2047,7 @@ set(THEMIS_NETWORK_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_MQTT}>:../src/server/mqtt_session.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MQTT}>:../src/server/mqtt_client_service.cpp>
     $<$<BOOL:${THEMIS_ENABLE_POSTGRES_WIRE}>:../src/server/postgres_session.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_POSTGRES_WIRE}>:../src/server/postgres_wire_listener.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/server/mcp_server.cpp>
     $<$<AND:$<BOOL:${THEMIS_ENABLE_MCP}>,$<BOOL:${THEMIS_ENABLE_LLM}>>:../src/llm/mcp_tool_bridge.cpp>
     ../src/server/grpc_web_proxy_handler.cpp
@@ -2059,8 +2059,6 @@ set(THEMIS_NETWORK_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_VOICE_ASSISTANT}>:../src/server/voice_api_handler.cpp>
     ../src/server/cdn_cache_middleware.cpp
     ../src/server/ethics_api_handler.cpp
-    ../src/server/import_api_handler.cpp
-    ../src/server/import_wizard_builder.cpp
     ../src/server/profiling_api_handler.cpp
     ../src/server/buffer_api_handler.cpp
     ../src/server/buffer_binary_protocol.cpp
@@ -2450,6 +2448,9 @@ function(themis_build_modular)
         SOURCES ${THEMIS_STORAGE_SOURCES}
         DEPENDENCIES ${_themis_storage_deps}
     )
+    if(THEMIS_ENABLE_DISKANN)
+        target_compile_definitions(themis_storage PUBLIC THEMIS_ENABLE_DISKANN=1)
+    endif()
     if(THEMIS_HAS_GGML)
         target_compile_definitions(themis_storage PRIVATE THEMIS_ENABLE_GGML_BRIDGE=1)
     endif()
@@ -2831,6 +2832,10 @@ function(themis_build_modular)
     endif()
     if(THEMIS_ENABLE_WEBSOCKET)
         target_compile_definitions(themis_network PUBLIC THEMIS_ENABLE_WEBSOCKET)
+    endif()
+    if(THEMIS_ENABLE_POSTGRES_WIRE)
+        target_compile_definitions(
+            themis_network PUBLIC THEMIS_ENABLE_POSTGRES_WIRE)
     endif()
     if(MSVC)
         option(THEMIS_MSVC_HEAVY_HANDLER_LOW_MEMORY

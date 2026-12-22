@@ -19,6 +19,7 @@
 #include "server/policy_engine.h"
 #include "server/query_api_handler.h"
 #include "storage/base_entity.h"
+#include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
 #include "transaction/transaction_manager.h"
 #include "utils/hkdf_helper.h"
@@ -169,8 +170,14 @@ protected:
             entity.setField("secret_group", test_case.persisted_group);
         }
 
+        ASSERT_TRUE(
+            secondary_index_->createIndex("records", "category").ok);
         const auto put = secondary_index_->put("records", entity);
         ASSERT_TRUE(put.ok) << put.message;
+        const auto stored_json = entity.toJson();
+        ASSERT_TRUE(db_->put(
+            themis::KeySchema::makeRelationalKey("records", "protected-1"),
+            std::vector<uint8_t>(stored_json.begin(), stored_json.end())));
     }
 
     http::response<http::string_body> entityGet() {
@@ -266,15 +273,15 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(
         GroupReadCase{"allowed", {"team-a"}, "team-a", {"team-a"}, true,
                       http::status::ok},
-        GroupReadCase{"missing-principal-group", {}, "team-a", {"team-a"}, true,
+        GroupReadCase{"missing_principal_group", {}, "team-a", {"team-a"}, true,
                       http::status::forbidden},
-        GroupReadCase{"wrong-group", {"team-b"}, "team-a", {"team-a"}, true,
+        GroupReadCase{"wrong_group", {"team-b"}, "team-a", {"team-a"}, true,
                       http::status::forbidden},
-        GroupReadCase{"schema-disallowed", {"team-b"}, "team-b", {"team-a"},
+        GroupReadCase{"schema_disallowed", {"team-b"}, "team-b", {"team-a"},
                       false, http::status::forbidden},
-        GroupReadCase{"missing-persisted-group", {"team-a"}, {}, {"team-a"},
+        GroupReadCase{"missing_persisted_group", {"team-a"}, {}, {"team-a"},
                       false, http::status::not_found},
-        GroupReadCase{"missing-key", {"team-a"}, "team-a", {"team-a"}, false,
+        GroupReadCase{"missing_key", {"team-a"}, "team-a", {"team-a"}, false,
                       http::status::not_found}),
     [](const ::testing::TestParamInfo<GroupReadCase>& info) {
         return info.param.name;

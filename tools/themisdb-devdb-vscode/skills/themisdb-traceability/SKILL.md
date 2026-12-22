@@ -36,6 +36,14 @@ is a snapshot, not GitHub or the repository source of truth.
      each HTTP response and the complete MCP result are capped at 60,000 bytes.
      Any failed read fails the whole call, so do not infer missing records from
      an error or treat this as collection listing.
+   - `themis_graph_traverse` performs bounded BFS from an exact vertex ID in
+     the active default graph. Keep depth at four or less and report the
+     returned identifiers as observed stored relationships, not a complete
+     current graph proof.
+   - `themis_get_repo_file` reads one exact stored repository-relative path
+     through its SHA-256 path key. It is not a live workspace or GitHub read.
+   - `themis_read_query` exposes only fixed `count` and `page_numbers`
+     operations over allowlisted collections. It is not arbitrary AQL.
    - `themis_trace_pr` reads one selected PR snapshot.
    - `themis_trace_issue` checks only 1–20 caller-selected PRs for stored
      closing references to one selected issue.

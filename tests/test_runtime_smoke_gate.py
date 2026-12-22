@@ -352,7 +352,7 @@ else:
             GATE.validate_image("fixture", {}, 3, False)
 
         self.assertEqual(len(creates), 1)
-        self.assertIn("THEMIS_ALLOW_UNAUTHENTICATED=true", creates[0])
+        self.assertNotIn("THEMIS_ALLOW_UNAUTHENTICATED", " ".join(creates[0]))
         self.assertIn("THEMIS_WAL_GRPC_HOST=127.0.0.1", creates[0])
         self.assertIn("THEMIS_WAL_GRPC_ENABLE_MTLS=false", creates[0])
         self.assertIn("THEMIS_WAL_GRPC_ALLOW_INSECURE=true", creates[0])
@@ -400,6 +400,9 @@ docker() {
             self.assertEqual(len(launches), 2)
             for launch in launches:
                 self.assertIn("THEMIS_ALLOW_UNAUTHENTICATED=true", launch.split())
+                self.assertIn("THEMIS_WAL_GRPC_HOST=127.0.0.1", launch.split())
+                self.assertIn("THEMIS_WAL_GRPC_ENABLE_MTLS=false", launch.split())
+                self.assertIn("THEMIS_WAL_GRPC_ALLOW_INSECURE=true", launch.split())
                 self.assertIn("--network none", launch)
                 for option in ("-p", "-P", "--publish", "--publish-all"):
                     self.assertNotIn(option, launch.split())

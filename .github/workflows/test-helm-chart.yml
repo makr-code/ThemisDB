@@ -232,6 +232,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   gate-feedback:
+    continue-on-error: true
     name: "Gate: Config and Helm Failure Feedback"
     needs:
       - config-version-integrity
@@ -241,8 +242,10 @@ jobs:
     timeout-minutes: 15
     permissions:
       issues: write
+      pull-requests: write
     steps:
       - name: Post gate failure feedback
+        id: feedback-comment
         uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
         with:
           script: |
@@ -255,3 +258,14 @@ jobs:
               issue_number: prNumber,
               body: `> [!CAUTION]\n> **${gate}** gate failed.\n> Review the [workflow run](${runUrl}) for config lint, the package version matrix, or Helm validation details.`,
             });
+      - name: Record feedback limitations
+        if: always()
+        shell: bash
+        run: |
+          if [[ "${{ steps.feedback-comment.outcome }}" != "success" ]]; then
+            echo "::warning::PR feedback could not be posted; inspect the workflow run manually."
+          fi
+          {
+            echo "## Helm gate feedback"
+            echo "- Comment outcome: \`${{ steps.feedback-comment.outcome || 'not-run' }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

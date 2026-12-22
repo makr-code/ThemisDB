@@ -45,6 +45,7 @@ concurrency:
 
 jobs:
   mark-release-pending:
+    continue-on-error: true
     name: "Release: Mark WordPress Status"
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -712,6 +713,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   finalize-release-status:
+    continue-on-error: true
     name: "Release: Finalize WordPress Status"
     needs: [mark-release-pending, wordpress-press]
     if: always() && (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.dry_run != true))
@@ -721,6 +723,9 @@ jobs:
       contents: read
       issues: write
     steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Resolve final WordPress outcome
         id: status
         shell: bash

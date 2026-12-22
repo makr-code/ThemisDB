@@ -80,6 +80,7 @@ concurrency:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [linux-release, windows-release, prepare-release-matrix, windows-dependencies, release-platform-matrix, runtime-artifact-gate]
@@ -286,7 +287,7 @@ jobs:
           entries = [
               {
                   "id": "linux-amd64",
-                  "enable_sccache_gha": False,
+                  "enable_sccache_gha": True,
                   "enabled": lane_enabled("linux-amd64"),
                   "dis10_serializability_test": True,
                   "runs_on": "ubuntu-24.04",

@@ -123,9 +123,13 @@ public:
     );
 
     /**
-     * @brief Handle Get.
-     * @param[in] req Input parameter.
-     * @return Return value.
+     * @brief Read an entity while preserving checked storage failure semantics.
+     * @param[in] req Input request.
+     * @return HTTP 200 for a confirmed value, 404 only for a confirmed absent
+     *         key, 503 for unavailable storage, 504 for a typed storage
+     *         timeout, or 500 for another checked storage failure.
+     * @note Backend status text is logged server-side and is not returned to
+     *       the client.
      */
     http::response<http::string_body> handleGet(const http::request<http::string_body>& req);
 

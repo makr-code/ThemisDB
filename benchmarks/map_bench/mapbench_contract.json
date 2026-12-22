@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "workload_id": "themisdb:reference_workload/map-bench-openalex@1",
+  "status": "blocked",
+  "upstream": {
+    "project": "user-kk/MAP-Bench",
+    "revision": "5b19fbf65b2df88fe7ccb822b1df7c842fb73261",
+    "paper": "arXiv:2611.38913v1",
+    "repository": "https://github.com/user-kk/MAP-Bench",
+    "license": "not_declared"
+  },
+  "dataset": {
+    "source": "OpenAlex",
+    "variants": ["MAP-S", "MAP-M", "MAP-L"],
+    "manifest_required": true,
+    "artifact_sha256": null,
+    "snapshot_id": null,
+    "etl_revision": null,
+    "legal_review_approved": false,
+    "cross_model_global_id_validation": true
+  },
+  "measurement": {
+    "query_count": 19,
+    "read_only": true,
+    "cache_states": ["cold", "hot"],
+    "primary_latency_statistic": "median",
+    "independent_runs_minimum": 3,
+    "resource_metrics_required": true,
+    "query_complexity_required": true
+  },
+  "queries": [
+    {"id": "H1", "models": ["D", "G", "R"], "pattern": "hybrid-lookup"},
+    {"id": "H2", "models": ["G", "R"], "pattern": "hybrid-lookup"},
+    {"id": "H3", "models": ["R", "G", "V"], "pattern": "hybrid-lookup"},
+    {"id": "H4", "models": ["G", "D"], "pattern": "hybrid-lookup"},
+    {"id": "H5", "models": ["G", "D", "V"], "pattern": "hybrid-lookup"},
+    {"id": "A1", "models": ["R", "D", "G"], "pattern": "attribute-aggregation"},
+    {"id": "A2", "models": ["G", "D", "R"], "pattern": "attribute-aggregation"},
+    {"id": "A3", "models": ["R", "G"], "pattern": "attribute-aggregation"},
+    {"id": "A4", "models": ["R", "D", "G"], "pattern": "attribute-aggregation"},
+    {"id": "A5", "models": ["R", "D"], "pattern": "attribute-aggregation"},
+    {"id": "A6", "models": ["V", "G", "R"], "pattern": "attribute-aggregation"},
+    {"id": "V1", "models": ["R", "D", "G", "V"], "pattern": "vector-similarity"},
+    {"id": "V2", "models": ["V", "G"], "pattern": "vector-similarity"},
+    {"id": "V3", "models": ["V", "R", "D"], "pattern": "vector-similarity"},
+    {"id": "V4", "models": ["R", "D", "V"], "pattern": "vector-similarity"},
+    {"id": "G1", "models": ["R", "G", "D", "V"], "pattern": "graph-traversal"},
+    {"id": "G2", "models": ["G", "R", "D"], "pattern": "graph-traversal"},
+    {"id": "G3", "models": ["G", "R", "D"], "pattern": "graph-traversal"},
+    {"id": "G4", "models": ["R", "G", "D"], "pattern": "graph-traversal"}
+  ],
+  "capabilities": {
+    "dataset_rights_and_hashes": {
+      "verified": false,
+      "evidence": "Upstream repository declares no license; MAP-S/M/L artifact checksums and legal permission remain unrecorded."
+    },
+    "unified_aql_relational_document": {
+      "verified": false,
+      "evidence": "All 19 native AQL translations and result validators are not implemented."
+    },
+    "graph_patterns": {
+      "verified": false,
+      "evidence": "Multi-hop traversal and shortest-path correctness coverage is incomplete for MAP-Bench semantics."
+    },
+    "vector_quality": {
+      "verified": false,
+      "evidence": "MAP-Bench ANN result identity/recall and filtered-ranking semantics are not pinned."
+    },
+    "resource_observer": {
+      "verified": false,
+      "evidence": "Server-scoped CPU, memory, I/O and GPU observations are not attached to the MAP-Bench profile."
+    },
+    "query_plan_and_complexity": {
+      "verified": false,
+      "evidence": "Native AQL query plans and upstream query-writing complexity accounting are not captured."
+    }
+  }
+}

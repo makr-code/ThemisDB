@@ -2,7 +2,7 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-12-19
+> Last Updated: 2026-12-21
 > Status: active
 > AI_Used: true
 > AI_Models: unknown
@@ -26,6 +26,7 @@ Die kanonische Liste aktiver Workflows steht in `.github/WORKFLOW_REGISTRY.md`.
 - **Ich will Labels korrekt setzen/entfernen** → `## Label Policy`
 - **Ich will lokal vor PR pruefen** → `## Lokales Testsystem fuer GitHub Actions` + `## Troubleshooting`
 - **Ich will wissen, welche Workflows kanonisch sind** → `.github/WORKFLOW_REGISTRY.md` (Source of Truth)
+- **Ich will Fehler und Feedback eines Jobs einordnen** → `.github/docs/WORKFLOW_JOB_OUTCOMES.md` + `.github/workflow-job-outcomes.json`
 
 ## Thematische Workflow-Orchestrierung (Mermaid)
 Hinweis: Die Grafik ist eine thematische Übersicht der Lanes; die kanonische und vollständige Workflow-Liste bleibt `.github/WORKFLOW_REGISTRY.md`.
@@ -93,6 +94,54 @@ flowchart TD
 6. Lokal validieren (`pwsh ... test-github-actions-local.ps1 -Mode lint`).
 7. Bei Struktur-/Governance-Aenderungen `WORKFLOW_REGISTRY.md` + diese Guideline synchron halten.
 
+## Job outcome and feedback classification
+
+Alle Jobs werden vor Merge in
+`.github/workflow-job-outcomes.json` exakt einer von vier Klassen zugeordnet:
+
+- `error-issue`: harter Fehler, blockiert; nur mit verifizierten, handlungsfähigen
+  Logs issue-fähig;
+- `error-summary`: harter Fehler, blockiert; ausschließlich Summary-/Statuspfad;
+- `warning-summary`: explizit nicht blockierend; ausschließlich Summary;
+- `info-summary`: Summary, Benachrichtigung oder Statusrouting; kein eigenständiger
+  Defekt.
+
+Ein job-interner `continue-on-error`-Schritt macht den kompletten Job nicht zu
+einer Warnung. Der Job ist nur dann `warning-summary`, wenn der Job selbst
+nicht blockiert. Fehlerhafte Build-, Test-, Gate-, Sicherheits- oder
+Package-Jobs sind nicht pauschal Issue-Trigger: Die
+`AUTOMATED_ISSUES_AND_PRS.md`-Evidenzregeln entscheiden nach Log-Inhalt,
+Fingerprint, Wiederholung und Infra-Ausschluss. Release- und Approval-Fehler
+bleiben im Summary/Tracking-Issue dieses Releases.
+
+Bei jeder Workflow-Änderung:
+
+```bash
+python3 tools/ci/workflow_job_outcomes.py --write --apply-nonblocking
+python3 tools/ci/workflow_job_outcomes.py
+```
+
+Das Policy-Gate verlangt eine vollständige, aktuelle Signatur pro Workflow-Job.
+Der aktuelle Pending-Stand enthält sechs noch nicht manifestierte
+Mainline-Statusprojektoren-Jobs: fünf `status-mainline-*.yml`-Wrapper plus den
+Job `project` im Reusable. Vor Merge müssen diese Einträge mit dem Generator
+erzeugt und geprüft werden; 112/426 live darf nicht als 420 manifestierte Jobs
+ausgegeben werden.
+Failure-propagierende Summary-Jobs bleiben `error-summary` und blockieren
+weiter; nur reine Reporting-/Notification-Jobs werden technisch
+nicht-blockierend gesetzt.
+Details: `.github/docs/WORKFLOW_JOB_OUTCOMES.md`.
+
+Finale externe Veröffentlichung verwendet zusätzlich
+`.github/workflows/reusable-release-publication-gate.yml`: Build und
+Validierung werden zuerst ausgeführt, danach hält genau ein Job am geschützten
+Environment an. Erst nach dessen Freigabe darf Docker, WinGet, Linux oder
+Windows publiziert werden. Ein bestehendes Ziel darf nur bei explizitem
+`overwrite` und begründeter Ausnahme ersetzt werden.
+Die kanalübergreifenden Titel-, Beschreibungs-, Repository- und
+Paketidentitäten stammen aus `packaging/PUBLISHING_METADATA.json`; Version und
+Release-Typ bleiben ausschließlich von `VERSION` und `RELEASE_TYPE` abgeleitet.
+
 ### Source-grounded implementation audit
 
 - `maintenance-source-audit.yml` compares C/C++ content hashes with the last
@@ -104,6 +153,16 @@ flowchart TD
 - Manual dispatch defaults to dry-run. Scheduled jobs may assign Copilot only
   after deterministic evidence collection succeeds and the audit/source
   threshold is met.
+
+### Mainline-Statusprojektionen
+
+Die fünf `status-mainline-*.yml`-Workflows reagieren nur auf einen
+abgeschlossenen `Build: Mainline` des `develop`-Branches. Sie verlangen pro
+konfiguriertem Regex genau einen Job und übernehmen dessen `success`-Ergebnis:
+drei Plattform-Builds, Linux+Windows-CTest und Benchmarks. macOS-kqueue wird
+nicht projiziert. Die Workflows führen keine Builds erneut aus und ersetzen
+weder JUnit/CTest- noch Benchmarkartefakte. Das pending Reusable muss vor Merge
+die bestehende Concurrency-Policy erfüllen.
 
 ### DevDB VS Code Marketplace publishing
 
@@ -571,9 +630,12 @@ Kanonische Implementierungen: [reusable-cmake-build.yml](workflows/reusable-cmak
 
 | Cache-Ebene | Persistierter Inhalt | Schlüssel und Backend |
 |---|---|---|
-| Reusable-Abhängigkeiten | `.cache/vcpkg-downloads/<tag>`, `.cache/vcpkg-binary/<tag>` und sccache-Speicher | GHA-sccache-Lanes: stabiler `cmake-cache-<OS>-<tag>-<Dependency-Hash>-<vcpkg-Revision>-<Compilerkennung>-gha`-Schlüssel; passende frühere Run-Snapshots dienen einmalig als Migrations-Restore. Andere Lanes behalten Run-/Attempt-Snapshots. |
+| Reusable-Abhängigkeiten | `.cache/vcpkg-downloads/<tag>`, `.cache/vcpkg-binary/<tag>` und sccache-Speicher | täglicher `cmake-cache-<OS>-<tag>-<Dependency-Hash>-<vcpkg-Revision>-<Compilerkennung>-...-<YYYY-MM-DD>`-Schlüssel; Restore-Präfixe verwenden kompatible ältere Generationen |
 | CMake-Konfiguration | CMakeCache, CMakeFiles und Ninja-Metadaten im deklarierten `build_directory` | Separater `cmake-build-tree`-Key mit Lane, Build-Modus, Binärverzeichnis und CMake-/Manifest-Hash; kein vollständiger Objektdatei-Cache |
-| MSVC-Analyse | `.vcpkg-downloads`, `.vcpkg-binary-cache`, `vcpkg/installed` | `msvc-vcpkg-<OS>-<vcpkg-Commit>-<Dependency-Hash>-snapshot-<run_id>-<run_attempt>`; Restore-Präfix bleibt beim gleichen vcpkg-Commit |
+| MSVC-Analyse | `.vcpkg-downloads`, `.vcpkg-binary-cache`, `vcpkg/installed` | täglicher `msvc-vcpkg-<OS>-<vcpkg-Commit>-<Dependency-Hash>-<YYYY-MM-DD>`-Schlüssel; Restore-Präfix bleibt beim gleichen vcpkg-Commit |
+
+Snapshot-Saves werden nur ausgeführt, wenn der Inhalts-Fingerprint nach der
+Arbeit geändert wurde und kein exakter Schlüssel wiederhergestellt wurde.
 
 Der Dependency-Hash umfasst Manifest, Configuration, `ports/**` und `triplets/**`.
 Die Reusable-vcpkg-Revision stammt aus dem Gitlink des ausgecheckten Source-Commits,
@@ -632,10 +694,12 @@ Für die Auswertung diese Signale getrennt erfassen:
   von Runner-Wartezeit messen.
 
 Die Abhängigkeiten verwenden getrennte `actions/cache/restore`- und
-`actions/cache/save`-Schritte. Snapshots erhalten Run-ID und Versuch im Schlüssel,
-damit neue Pakete nicht hinter einem unveränderlichen exakten Cache-Treffer
-verloren gehen. Restore erfolgt normalerweise über das Lane-Präfix;
-`cache-matched-key` zeigt im Reusable den tatsächlich verwendeten Snapshot.
+`actions/cache/save`-Schritte. CMake-/Dependency-Snapshots verwenden pro Lane
+einen täglichen unveränderlichen Schlüssel und stellen kompatible ältere
+Generation über ein Präfix wieder her. Ein Save erfolgt nur bei verändertem
+Inhalts-Fingerprint und ohne exakten Treffer; `cache-matched-key` zeigt den
+tatsächlich verwendeten Snapshot. `workflow_run`-Consumer erhalten
+`cache_write_enabled=false`; Push- und manuelle Producer bleiben Cache-Schreiber.
 Ein plattformunabhängiger Python-Fingerprint aus relativen Dateinamen und Größen erkennt Inventaränderungen
 ohne das erneute Lesen mehrerer GiB. Unveränderte Inventare werden nicht hochgeladen;
 der Fingerprint ist keine Integritätsprüfung und erkennt gleich große Änderungen

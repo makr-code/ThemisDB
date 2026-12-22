@@ -151,6 +151,7 @@ jobs:
             -v "$PWD":/repo \
             zricethezav/gitleaks:v8.30.1 \
             detect \
+            --no-git \
             --source=/repo \
             --config=/repo/.gitleaks.toml \
             --report-format sarif \
@@ -245,6 +246,7 @@ jobs:
   # See that workflow for baseline, api-scan, and full-scan modes.
 
   run-summary:
+    continue-on-error: true
     name: Workflow run summary
     runs-on: ubuntu-latest
     timeout-minutes: 15

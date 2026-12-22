@@ -2270,6 +2270,7 @@ set(THEMIS_CORE_SOURCES
     ../src/query/result_type_annotation.cpp
     ../src/query/query_plan_visualizer.cpp
     ../src/query/sql_parser.cpp
+    ../src/query/relational_sql_executor.cpp
     ../src/query/sparql_parser.cpp
     ../src/query/cypher_parser.cpp
     ../src/query/gremlin_parser.cpp
@@ -2452,8 +2453,6 @@ set(THEMIS_CORE_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/snapshot_api_handler.cpp>
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/pitr_api_handler.cpp>
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/cdn_cache_middleware.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/import_api_handler.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/import_wizard_builder.cpp>
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/profiling_api_handler.cpp>
     $<$<AND:$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>,$<BOOL:${THEMIS_ENABLE_LLM}>>:../src/server/ethics_api_handler.cpp>
     $<$<AND:$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>,$<BOOL:${THEMIS_ENABLE_VOICE_ASSISTANT}>>:../src/server/voice_api_handler.cpp>
@@ -2487,6 +2486,7 @@ set(THEMIS_CORE_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_WEBSOCKET}>:../src/server/websocket_session.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MQTT}>:../src/server/mqtt_session.cpp>
     $<$<BOOL:${THEMIS_ENABLE_POSTGRES_WIRE}>:../src/server/postgres_session.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_POSTGRES_WIRE}>:../src/server/postgres_wire_listener.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/server/mcp_server.cpp>
     ../src/server/grpc_web_proxy_handler.cpp
     $<$<BOOL:${THEMIS_ENABLE_SERVICE_MESH}>:../src/server/service_mesh_api_handler.cpp>
@@ -2517,8 +2517,6 @@ set(THEMIS_CORE_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_LLM}>:../src/voice/wake_word_detector.cpp>
     ../src/server/cdn_cache_middleware.cpp
     ../src/server/ethics_api_handler.cpp
-    ../src/server/import_api_handler.cpp
-    ../src/server/import_wizard_builder.cpp
     ../src/server/profiling_api_handler.cpp
     
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/content_type.cpp>
@@ -3803,6 +3801,14 @@ if(Protobuf_FOUND)
         COMMENT "Generating protobuf C++ sources for themis_wire_v1.proto"
         VERBATIM
     )
+    add_custom_target(themis_wire_v1_proto
+        DEPENDS ${WIRE_V1_PROTO_SRC} ${WIRE_V1_PROTO_HDR}
+    )
+    set_source_files_properties(
+        ${WIRE_V1_PROTO_SRC}
+        ${WIRE_V1_PROTO_HDR}
+        PROPERTIES GENERATED TRUE
+    )
 
     # Generated protobuf code may legitimately use size_t->int paths from protoc output.
     # Limit suppression strictly to generated translation units.
@@ -5059,6 +5065,9 @@ endif()
 # PostgreSQL Wire Protocol Support
 if(THEMIS_ENABLE_POSTGRES_WIRE)
     target_compile_definitions(themis_core PUBLIC THEMIS_ENABLE_POSTGRES_WIRE)
+    if(TARGET themis_network)
+        target_compile_definitions(themis_network PUBLIC THEMIS_ENABLE_POSTGRES_WIRE)
+    endif()
     message(STATUS "PostgreSQL Wire Protocol support enabled")
 endif()
 
@@ -5272,10 +5281,13 @@ if(THEMIS_ENABLE_MQTT)
     # find_package(PahoMqttCpp CONFIG)
 endif()
 
-# PostgreSQL Wire Protocol Support (placeholder for future implementation)
+# PostgreSQL Wire Protocol Support
 if(THEMIS_ENABLE_POSTGRES_WIRE)
     target_compile_definitions(themis_core PUBLIC THEMIS_ENABLE_POSTGRES_WIRE)
-    message(STATUS "PostgreSQL Wire Protocol support enabled (stub - full implementation pending)")
+    if(TARGET themis_network)
+        target_compile_definitions(themis_network PUBLIC THEMIS_ENABLE_POSTGRES_WIRE)
+    endif()
+    message(STATUS "PostgreSQL Wire Protocol support enabled")
 endif()
 
 # v1.1.0: vLLM Co-Location compile definitions

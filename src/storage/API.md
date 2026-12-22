@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-19"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -42,6 +42,15 @@ Related milestone: DOC-WEEKLY-2026-W49
   maintenance methods such as `restoreFromCheckpoint()` with this config.
   Optional NVMe capability detection during construction may create a temporary
   probe file independently of `open()`.
+- Direct `put()`/`del()`, atomic `putBatch()`, transaction, `WriteBatch`, and
+  `WriteBatchWithIndex` writes expose `CommitOutcome`-returning completion
+  variants. Only `Committed` confirms the synchronous local outcome.
+  `DurabilityUnconfirmed` describes a synchronous durability failure and
+  `UnsupportedDurability` describes a rejected requested mode; neither has an
+  asynchronous fallback or automatic retry. Checked batch staging rejects
+  partial admission. Boolean compatibility methods return true only for
+  `Committed`. Focused test source covers these paths, but execution is not
+  claimed by this contract.
 - `open()`, `close()`, checkpoint restore, and backup restore use one serialized
   lifecycle transition. `close()` rejects new guarded operations, waits for
   admitted reads, writes, write batches, snapshots, and transactions to drain,

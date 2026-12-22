@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-22"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -30,6 +30,19 @@ Cross-module transaction wiring gaps are listed centrally as
 production) and [WR-05](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog)
 (history/conflict binding). These entries distinguish transaction APIs from
 proven host composition and durable audit recovery.
+
+The opt-in PostgreSQL compatibility transport now has a verified local
+multi-statement consumer of manager-owned transactions. The focused socket
+CTest proves `SERIALIZABLE` same-session INSERT/UPDATE/DELETE read-your-writes,
+cross-session precommit invisibility, commit/reopen persistence, rollback,
+failed-state ignore-until-rollback, listener-stop/disconnect rollback and
+secondary-index update/delete state. These are bounded protocol mechanics, not
+full SERIALIZABLE evidence: delayed write-skew histories remain a canonical
+manager limitation. The PostgreSQL provider fails closed by allowing only one
+explicit SERIALIZABLE transaction at a time and rejecting overlapping BEGIN.
+This evidence is limited to the bounded relational adapter; it is not AQL or
+real JDBC compatibility evidence and does not change the distributed/replica
+recovery gates below.
 
 ## In Progress
 
@@ -404,10 +417,13 @@ proven host composition and durable audit recovery.
   callbacks. Counters and ABORT
   publication still occur once for the confirmed storage rollback; later calls
   retry only incomplete compensation. Neither `Saga` nor `Transaction`
-  destruction executes compensation callbacks, and manager destruction marks
-  retained active handles as lost rather than finalizing them implicitly.
-  Focused tests cover side-effect-free destruction, retry bounds, and recovery
-  from a first-attempt compensation failure.
+  destruction executes compensation callbacks. `TransactionManager`
+  destruction attempts one coordinated rollback and ABORT publication for
+  every active session before detaching retained handles from storage; an
+  unresolved rollback or publication is logged and never presented as a
+  successful finalization. Focused tests cover shutdown rollback/ABORT
+  publication, retry bounds, and recovery from a first-attempt compensation
+  failure.
   Direct `begin()` no
   longer increments managed-session begun counters. Participant COMMIT-intent replay reconstructs
   a prepared/in-doubt state when the PREPARE record is not present in that
@@ -767,7 +783,7 @@ The v2.5.0 and v3.0.0 targets below are module-planning proposals, not release c
 
 | Area | In-repository evidence | Gap and consequence |
 |---|---|---|
-| Local isolation | `include/transaction/transaction_manager.h`; SSI scenarios in `tests/transaction/test_transaction_ssi.cpp` include write-skew and predicate conflict checks. | `test_transaction_isolation_contention_phase1.cpp`'s named high-concurrent-write case starts and ends transactions without writes; it does not establish behavior under conflicting data mutations. |
+| Local isolation | `include/transaction/transaction_manager.h`; SSI scenarios in `tests/transaction/test_transaction_ssi.cpp` include write-skew and predicate conflict checks. | Existing predicate checks do not cover every delayed dependency after a prior predicate transaction commits. `test_transaction_isolation_contention_phase1.cpp`'s named high-concurrent-write case starts and ends transactions without writes; it does not establish behavior under conflicting data mutations. |
 | Performance and scale | `benchmarks/transaction/bench_transaction_phase4.cpp` exercises RocksDB-backed local transactions; benchmark targets are registered in `benchmarks/transaction/CMakeLists.txt`. | `bench_transaction_throughput.cpp` now performs ten deterministic point reads per read-only transaction through `Transaction::readEntityJson` against 1,000 pre-populated RocksDB entities and validates each result; fixture population also checks writes and commits. Its read/write/mixed cases use one thread, so this workload does not establish contended or production/deployment performance. Phase-4 distributed transactions use in-process mock participants; `bench_transaction_dedicated_gates.cpp` explicitly benchmarks stubs. These do not establish end-to-end distributed or representative-hardware performance. |
 | Recovery and resilience | `include/transaction/distributed_transaction_manager.h`, `src/transaction/distributed_transaction_manager.cpp`, and registered crash/fault tests under `tests/transaction/`. | The current roadmap records recovery/CI evidence as pending and explicitly distinguishes process/WAL harness evidence from network replication or storage-engine application proof. |
 | Operations and governance | `src/transaction/OPERATIONS.md`, `src/transaction/SECURITY.md`, and `src/transaction/ROADMAP.md`. | Component metric APIs do not prove deployment-level export or alerting; no current benchmark result or compliance certification is claimed here. |
@@ -1126,7 +1142,7 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full Wave A → B → C → D
 - [ ] `release_critical` CI green on `develop` (Target: Q4 2026)
 - [ ] Representative-hardware p95/p99 baselines refreshed (Target: Q4 2026)
 
-### Wave A Closure Evidence Block
+### Release-Critical Closure Evidence
 - [x] Focused regression closure: current source declares 70 Phase 1-3 test cases and 15 Wave A closure cases. See `WAVE_A_CLOSURE_EVIDENCE_BUNDLE.md`; these counts are not execution results.
 - [x] Source declarations for TXN-RECOVERY-01..04, TXN-SAGA-HARDENING-01..04, TXN-BYZANTINE-01..02, and TXN-XSHARD-01..02 are present in `test_transaction_wave_a_closure.cpp` (15 cases, registered `release_critical`); execution is not established by this audit.
 - [ ] Fail-closed behavior, WAL replay idempotency, and timeout outcomes require current test execution evidence; source declarations alone do not verify runtime results.

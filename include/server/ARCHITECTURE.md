@@ -50,6 +50,12 @@ For full pipeline details — request routing, middleware chain, gRPC reflection
 | `rpc_service_impl.h` | `RPCServiceImpl` | gRPC/RPC service multiplexer |
 | `mcp_server.h` | `MCPServer` | Model Context Protocol server |
 
+`PostgresSession` is an opt-in compatibility transport over the host-owned
+`RelationalSqlExecutor`. Its bounded protocol state includes text/binary Bind
+format decoding, portal result formats, one-time RowDescription and
+`maxRows` pagination. AQL remains canonical; this session does not own a
+second SQL or transaction engine.
+
 ### 2.2 API Handlers (REST)
 
 | Header | Public Type | Area |
@@ -95,7 +101,6 @@ For full pipeline details — request routing, middleware chain, gRPC reflection
 | `buffer_api_handler.h` | `BufferApiHandler` | Write buffer management |
 | `async_job_api_handler.h` | `AsyncJobApiHandler` | Async job tracking |
 | `export_api_handler.h` | `ExportApiHandler` | Data export |
-| `import_api_handler.h` | `ImportApiHandler` | Data import |
 | `udf_api_handler.h` | `UDFApiHandler` | User-defined function management |
 | `classification_api_handler.h` | `ClassificationApiHandler` | ML classification API |
 | `ethics_api_handler.h` | `EthicsApiHandler` | AI ethics API |
@@ -183,7 +188,6 @@ For full pipeline details — request routing, middleware chain, gRPC reflection
 | `sse_connection_manager.h` | `SSEConnectionManager` | Server-Sent Events connection pool |
 | `mqtt_client_service.h` | `MQTTClientService` | MQTT broker client |
 | `buffer_binary_protocol.h` | `BufferBinaryProtocol` | Binary framing for buffer API |
-| `import_wizard_builder.h` | `ImportWizardBuilder` | Guided import builder |
 | `http_type_adapter.h` | `HTTPTypeAdapter` | HTTP ↔ internal type conversion |
 | `workload_fingerprint_engine.h` | `WorkloadFingerprintEngine` | Workload classification |
 | `server_activation_profile.h` | `ServerActivationProfile` | Feature-flag activation profile |

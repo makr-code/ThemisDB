@@ -6,12 +6,11 @@
  * (Automatisch generiert, Änderungen werden überschrieben)
  */
 
-// Tests for Phase 2 async import API and Phase 3 import REST/metrics API.
+// Tests for the importer async handle and job-registry contracts.
 //
 // These tests are self-contained – they re-use the same stand-alone
 // StringImporter harness from the other test files and test the new
-// ImportHandle / ImportJobRegistry types + ImportApiHandler logic
-// without requiring a running HTTP server.
+// ImportHandle / ImportJobRegistry types without requiring a running server.
 
 #include <gtest/gtest.h>
 #include <string>
@@ -28,7 +27,6 @@
 #include <future>
 #include <thread>
 #include <chrono>
-#include <nlohmann/json.hpp>
 
 // ---------------------------------------------------------------------------
 // Minimal importer types (mirrors importer_interface.h)
@@ -111,7 +109,6 @@ struct ImportHandle {
             return ImportStatus::RUNNING;
         return ImportStatus::COMPLETED;
     }
-
     std::string getStage() const {
         std::lock_guard<std::mutex> lk(stage_mutex);
         return stage;
@@ -203,44 +200,6 @@ static std::shared_ptr<ImportHandle> startAsync(const std::string& content,
     }).detach();
 
     return handle;
-}
-
-// ---------------------------------------------------------------------------
-// Minimal Prometheus text-format builder (mirrors ImportApiHandler::handleMetrics)
-// ---------------------------------------------------------------------------
-
-static std::string buildPrometheusText(const ImportJobRegistry& registry) {
-    auto jobs = registry.all();
-    size_t imported = 0, failed = 0, skipped = 0;
-    size_t running = 0, completed = 0;
-    double duration = 0.0;
-
-    for (auto& h : jobs) {
-        switch (h->getStatus()) {
-            case ImportStatus::RUNNING:   ++running;   break;
-            case ImportStatus::COMPLETED: ++completed; break;
-            default: break;
-        }
-        if (h->getStatus() == ImportStatus::COMPLETED &&
-            h->future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-            try {
-                auto stats = h->future.get();
-                imported += stats.imported_records;
-                failed   += stats.failed_records;
-                skipped  += stats.skipped_records;
-                duration += stats.elapsed_seconds;
-            } catch (...) {}
-        }
-    }
-
-    std::ostringstream o;
-    o << "themisdb_import_jobs_total{status=\"running\"} " << running << "\n"
-      << "themisdb_import_jobs_total{status=\"completed\"} " << completed << "\n"
-      << "themisdb_import_rows_total{status=\"imported\"} " << imported << "\n"
-      << "themisdb_import_rows_total{status=\"failed\"} "   << failed   << "\n"
-      << "themisdb_import_rows_total{status=\"skipped\"} "  << skipped  << "\n"
-      << "themisdb_import_duration_seconds_total " << duration << "\n";
-    return o.str();
 }
 
 // ===========================================================================
@@ -432,253 +391,4 @@ TEST(AsyncImportTest, JobRegistryTracksMultipleJobs) {
         h->future.wait_for(std::chrono::seconds(2));
         EXPECT_EQ(h->getStatus(), ImportStatus::COMPLETED);
     }
-}
-
-// ===========================================================================
-// Tests: Prometheus text-format metrics endpoint
-// ===========================================================================
-
-TEST(ImportMetricsEndpointTest, EmptyRegistryProducesValidPrometheus) {
-    ImportJobRegistry reg;
-    std::string prom = buildPrometheusText(reg);
-    EXPECT_NE(prom.find("themisdb_import_jobs_total{status=\"running\"} 0"), std::string::npos);
-    EXPECT_NE(prom.find("themisdb_import_jobs_total{status=\"completed\"} 0"), std::string::npos);
-    EXPECT_NE(prom.find("themisdb_import_rows_total{status=\"imported\"} 0"), std::string::npos);
-}
-
-TEST(ImportMetricsEndpointTest, CompletedJobRowsAreAggregated) {
-    ImportJobRegistry reg;
-    ImportOptions opts;
-    for (int i = 0; i < 2; ++i) {
-        auto h = startAsync("-- dump\n", opts);
-        h->future.wait_for(std::chrono::seconds(2));
-        reg.add(h);
-    }
-    std::string prom = buildPrometheusText(reg);
-    // 2 jobs × 6 rows = 12 imported
-    EXPECT_NE(prom.find("themisdb_import_rows_total{status=\"imported\"} 12"), std::string::npos);
-    EXPECT_NE(prom.find("themisdb_import_jobs_total{status=\"completed\"} 2"), std::string::npos);
-}
-
-TEST(ImportMetricsEndpointTest, RunningJobCountedCorrectly) {
-    ImportJobRegistry reg;
-    ImportOptions opts;
-    // Submit job but don't wait for it to finish
-    auto h = startAsync("-- dump\n", opts);
-    if (h->getStatus() == ImportStatus::RUNNING) {
-        reg.add(h);
-        std::string prom = buildPrometheusText(reg);
-        EXPECT_NE(prom.find("themisdb_import_jobs_total{status=\"running\"} 1"), std::string::npos);
-    }
-    // Cleanup
-    h->future.wait_for(std::chrono::seconds(2));
-}
-
-TEST(ImportMetricsEndpointTest, PrometheusTextContainsAllRequiredMetricNames) {
-    ImportJobRegistry reg;
-    std::string prom = buildPrometheusText(reg);
-    EXPECT_NE(prom.find("themisdb_import_jobs_total"), std::string::npos);
-    EXPECT_NE(prom.find("themisdb_import_rows_total"), std::string::npos);
-    EXPECT_NE(prom.find("themisdb_import_duration_seconds_total"), std::string::npos);
-}
-
-TEST(ImportMetricsEndpointTest, DurationAccumulatesAcrossJobs) {
-    ImportJobRegistry reg;
-    ImportOptions opts;
-    for (int i = 0; i < 3; ++i) {
-        auto h = startAsync("-- dump\n", opts);
-        h->future.wait_for(std::chrono::seconds(2));
-        reg.add(h);
-    }
-    std::string prom = buildPrometheusText(reg);
-    // 3 × 0.012 = 0.036s; line should not be zero
-    EXPECT_EQ(prom.find("themisdb_import_duration_seconds_total 0\n"), std::string::npos);
-}
-
-// ===========================================================================
-// Tests: ImportApiHandler option parsing (JSON → ImportOptions round-trip)
-// ===========================================================================
-
-static ImportOptions optionsFromJson(const std::string& json_str) {
-    // Minimal re-implementation of ImportApiHandler::optionsFromJson
-    // GAP-020: mirrors the production cap of 100,000 for batch_size.
-    static constexpr size_t kMaxBatchSize = 100'000;
-    auto j = nlohmann::json::parse(json_str);
-    ImportOptions opts;
-    if (j.contains("dry_run") && j["dry_run"].is_boolean())
-        opts.dry_run = j["dry_run"].get<bool>();
-    if (j.contains("continue_on_error") && j["continue_on_error"].is_boolean())
-        opts.continue_on_error = j["continue_on_error"].get<bool>();
-    if (j.contains("batch_size") && j["batch_size"].is_number_unsigned()) {
-        const size_t requested = j["batch_size"].get<size_t>();
-        opts.batch_size = std::min(requested, kMaxBatchSize);
-    }
-    if (j.contains("default_namespace") && j["default_namespace"].is_string())
-        opts.default_namespace = j["default_namespace"].get<std::string>();
-    if (j.contains("enforce_utf8") && j["enforce_utf8"].is_boolean())
-        opts.enforce_utf8 = j["enforce_utf8"].get<bool>();
-    if (j.contains("include_tables") && j["include_tables"].is_array())
-        for (auto& t : j["include_tables"])
-            if (t.is_string()) opts.include_tables.push_back(t.get<std::string>());
-    if (j.contains("type_overrides") && j["type_overrides"].is_object())
-        for (auto& [k, v] : j["type_overrides"].items())
-            if (v.is_string()) opts.type_overrides[k] = v.get<std::string>();
-    return opts;
-}
-
-TEST(ImportApiHandlerOptionsTest, DryRunParsed) {
-    auto opts = optionsFromJson(R"({"dry_run": true})");
-    EXPECT_TRUE(opts.dry_run);
-}
-
-TEST(ImportApiHandlerOptionsTest, BatchSizeParsed) {
-    auto opts = optionsFromJson(R"({"batch_size": 5000})");
-    EXPECT_EQ(opts.batch_size, 5000u);
-}
-
-TEST(ImportApiHandlerOptionsTest, EnforceUtf8Parsed) {
-    auto opts = optionsFromJson(R"({"enforce_utf8": true})");
-    EXPECT_TRUE(opts.enforce_utf8);
-}
-
-TEST(ImportApiHandlerOptionsTest, IncludeTablesParsed) {
-    auto opts = optionsFromJson(R"({"include_tables": ["users", "orders"]})");
-    ASSERT_EQ(opts.include_tables.size(), 2u);
-    EXPECT_EQ(opts.include_tables[0], "users");
-    EXPECT_EQ(opts.include_tables[1], "orders");
-}
-
-TEST(ImportApiHandlerOptionsTest, TypeOverridesParsed) {
-    auto opts = optionsFromJson(R"({"type_overrides": {"bigint": "integer", "jsonb": "json"}})");
-    EXPECT_EQ(opts.type_overrides.at("bigint"), "integer");
-    EXPECT_EQ(opts.type_overrides.at("jsonb"), "json");
-}
-
-TEST(ImportApiHandlerOptionsTest, UnknownFieldsIgnored) {
-    // Should not throw
-    EXPECT_NO_THROW({
-        auto opts = optionsFromJson(R"({"unknown_field": 42, "dry_run": false})");
-        EXPECT_FALSE(opts.dry_run);
-    });
-}
-
-TEST(ImportApiHandlerOptionsTest, EmptyJsonGivesDefaults) {
-    auto opts = optionsFromJson("{}");
-    EXPECT_FALSE(opts.dry_run);
-    EXPECT_TRUE(opts.continue_on_error);
-    EXPECT_EQ(opts.batch_size, 1000u);
-}
-
-// ===========================================================================
-// Tests: S3 API route validation helpers
-// (mirror the logic in ImportApiHandler::handleStartS3Import)
-// ===========================================================================
-
-/// Minimal re-implementation of S3Importer::parseS3Url for isolated testing.
-static bool parseS3UrlForApi(const std::string& url,
-                               std::string& bucket, std::string& key) {
-    static const std::string prefix = "s3://";
-    if (url.size() < prefix.size() || url.substr(0, prefix.size()) != prefix)
-        return false;
-    std::string rest = url.substr(prefix.size());
-    auto slash = rest.find('/');
-    if (slash == std::string::npos) {
-        bucket = rest; key.clear();
-    } else {
-        bucket = rest.substr(0, slash); key = rest.substr(slash + 1);
-    }
-    return !bucket.empty();
-}
-
-TEST(ImportApiS3RouteTest, ValidS3UrlAccepted) {
-    std::string bucket, key;
-    EXPECT_TRUE(parseS3UrlForApi("s3://my-bucket/data/file.csv", bucket, key));
-    EXPECT_EQ(bucket, "my-bucket");
-    EXPECT_EQ(key, "data/file.csv");
-}
-
-TEST(ImportApiS3RouteTest, ValidS3PrefixUrlAccepted) {
-    std::string bucket, key;
-    EXPECT_TRUE(parseS3UrlForApi("s3://logs/2026/", bucket, key));
-    EXPECT_EQ(bucket, "logs");
-    EXPECT_EQ(key, "2026/");
-}
-
-TEST(ImportApiS3RouteTest, RejectHttpUrl) {
-    std::string bucket, key;
-    EXPECT_FALSE(parseS3UrlForApi("https://s3.amazonaws.com/bucket/key",
-                                   bucket, key));
-}
-
-TEST(ImportApiS3RouteTest, RejectFileUrl) {
-    std::string bucket, key;
-    EXPECT_FALSE(parseS3UrlForApi("/local/path/data.csv", bucket, key));
-}
-
-TEST(ImportApiS3RouteTest, RejectEmptyString) {
-    std::string bucket, key;
-    EXPECT_FALSE(parseS3UrlForApi("", bucket, key));
-}
-
-TEST(ImportApiS3RouteTest, RejectS3SchemeOnly) {
-    std::string bucket, key;
-    EXPECT_FALSE(parseS3UrlForApi("s3://", bucket, key));
-}
-
-TEST(ImportApiS3RouteTest, ValidS3UrlNoKey) {
-    std::string bucket, key;
-    EXPECT_TRUE(parseS3UrlForApi("s3://bucket-only", bucket, key));
-    EXPECT_EQ(bucket, "bucket-only");
-    EXPECT_TRUE(key.empty());
-}
-
-/// Simulates ImportApiHandler::handleStartS3Import validation logic.
-/// Returns HTTP-like status: 200 (OK), 400 (bad request), 501 (not configured).
-static int simulateS3RouteValidation(const std::string& source_path,
-                                      bool s3_importer_configured) {
-    if (!s3_importer_configured) return 501;
-    if (source_path.empty()) return 400;
-    std::string bucket, key;
-    if (!parseS3UrlForApi(source_path, bucket, key)) return 400;
-    return 200;
-}
-
-TEST(ImportApiS3RouteTest, Returns501WhenS3ImporterNotConfigured) {
-    EXPECT_EQ(simulateS3RouteValidation("s3://bucket/key", false), 501);
-}
-
-TEST(ImportApiS3RouteTest, Returns400ForInvalidUrl) {
-    EXPECT_EQ(simulateS3RouteValidation("/not/s3", true), 400);
-    EXPECT_EQ(simulateS3RouteValidation("", true), 400);
-    EXPECT_EQ(simulateS3RouteValidation("http://bucket/key", true), 400);
-}
-
-TEST(ImportApiS3RouteTest, Returns200ForValidS3Url) {
-    EXPECT_EQ(simulateS3RouteValidation("s3://bucket/data.csv", true), 200);
-    EXPECT_EQ(simulateS3RouteValidation("s3://bucket/prefix/", true), 200);
-    EXPECT_EQ(simulateS3RouteValidation("s3://bucket", true), 200);
-}
-
-// ===========================================================================
-// GAP-020 — batch_size DoS cap (CWE-400)
-// ===========================================================================
-
-// GAP-020-01: batch_size at the maximum boundary is preserved exactly.
-TEST(ImportApiHandlerOptionsTest, GAP020_BatchSizeAtMaxBoundary_Preserved) {
-    static constexpr size_t kMaxBatchSize = 100'000;
-    auto opts = optionsFromJson(R"({"batch_size": 100000})");
-    EXPECT_EQ(opts.batch_size, kMaxBatchSize);
-}
-
-// GAP-020-02: batch_size exceeding the cap is clamped to the cap.
-TEST(ImportApiHandlerOptionsTest, GAP020_OversizeBatchSize_ClampedToCap) {
-    auto opts = optionsFromJson(R"({"batch_size": 9999999999})");
-    EXPECT_LE(opts.batch_size, 100'000u)
-        << "batch_size must be clamped to prevent DoS via memory exhaustion";
-}
-
-// GAP-020-03: Normal batch_size below the cap passes through unchanged.
-TEST(ImportApiHandlerOptionsTest, GAP020_NormalBatchSize_Unchanged) {
-    auto opts = optionsFromJson(R"({"batch_size": 500})");
-    EXPECT_EQ(opts.batch_size, 500u);
 }

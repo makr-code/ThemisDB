@@ -54,7 +54,7 @@ permissions:
 
 concurrency:
   group: ci-sanitizer-nightly-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   run-summary:
@@ -156,7 +156,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      issues: write
     uses: ./.github/workflows/reusable-cmake-build.yml
     with:
       runs_on: ubuntu-24.04
@@ -275,7 +274,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      issues: write
     uses: ./.github/workflows/reusable-cmake-build.yml
     with:
       runs_on: ubuntu-24.04
@@ -291,7 +289,7 @@ jobs:
           libgtest-dev libgmock-dev libbenchmark-dev libssl-dev \
           zlib1g-dev libzstd-dev libfmt-dev libspdlog-dev \
           nlohmann-json3-dev libtbb-dev libyaml-cpp-dev libmimalloc-dev \
-          libcurl4-openssl-dev libvulkan-dev glslc spirv-headers libboost-dev \
+          libcurl4-openssl-dev libvulkan-dev glslc spirv-headers libcpp-httplib-dev libboost-dev \
           libboost-system-dev libboost-filesystem-dev libgrpc++-dev \
           libprotobuf-dev protobuf-compiler-grpc libpugixml-dev
       build_directory: build-tsan

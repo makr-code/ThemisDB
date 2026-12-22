@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -u
 
+edition="$(printf '%s' "${THEMIS_EDITION:-}" | tr '[:lower:]' '[:upper:]')"
+if [[ "$edition" == "COMMUNITY" && -z "${THEMIS_ALLOW_UNAUTHENTICATED+x}" ]]; then
+    export THEMIS_ALLOW_UNAUTHENTICATED=true
+    echo "Community container default: authentication is disabled for the development-ready image; set a token/JWT provider or bind only to loopback for production use." >&2
+fi
+
 case "${THEMIS_MONITORING_ENABLED:-false}" in
     false|0) exec "$@" ;;
     true|1) ;;

@@ -251,6 +251,14 @@ public:
 
     /// @brief Returns the backend that direct manager searches currently use.
     [[nodiscard]] std::string getSearchBackendName() const {
+        if (advanced_config_.enabled &&
+            !advanced_configuration_error_.empty()) {
+            if (advanced_config_.index_type ==
+                AdvancedIndexConfig::Type::DISKANN) return "diskann-unavailable";
+            if (advanced_config_.index_type ==
+                AdvancedIndexConfig::Type::SCANN) return "scann-unavailable";
+            return "faiss-unavailable";
+        }
         if (ann_backend_) {
             return advanced_config_.index_type ==
                            AdvancedIndexConfig::Type::DISKANN
@@ -1216,9 +1224,15 @@ private:
     
     // Advanced Vector Index Integration (v1.5.0+)
     AdvancedIndexConfig advanced_config_;
+    std::string advanced_configuration_error_;
     std::unique_ptr<class AdvancedVectorIndex> advanced_index_;
+    mutable bool advanced_index_dirty_ = false;
     // Alternative ANN backends (ScaNN / DiskANN) – active when index_type is SCANN or DISKANN
     std::unique_ptr<index::IAnnIndex> ann_backend_;
+
+    [[nodiscard]] Status rebuildAdvancedFaiss_();
+    [[nodiscard]] Status publishAdvancedFaissAdd_(
+        const std::string& pk, const std::vector<float>& vector);
     
     // Helper: Log audit event if logger is set
     void logAuditEvent_(const std::string& event_type, const std::string& resource,

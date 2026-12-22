@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -834,6 +835,40 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         self.assertLess(stage.index("USER themis"), stage.index("RUN /app/themis_server --version"))
         packages = extract_installed_packages(stage, "runtime")
         self.assertTrue({"curl", "libfmt9", "libspdlog1.12"}.issubset(packages))
+
+    def test_community_entrypoint_defaults_only_unauthenticated_runtime(self) -> None:
+        entrypoint = REPO_ROOT / "docker/monitoring/entrypoint.sh"
+        entrypoint_arg = entrypoint.as_posix()
+        if os.name == "nt" and len(entrypoint_arg) > 2 and entrypoint_arg[1] == ":":
+            entrypoint_arg = f"/mnt/{entrypoint_arg[0].lower()}{entrypoint_arg[2:]}"
+        for edition, override, expected in (
+            ("COMMUNITY", None, "true"),
+            ("community", None, "true"),
+            ("COMMUNITY", "false", "false"),
+            ("MINIMAL", None, "unset"),
+            ("", None, "unset"),
+        ):
+            with self.subTest(edition=edition, override=override):
+                env = {**os.environ, "THEMIS_EDITION": edition,
+                       "THEMIS_MONITORING_ENABLED": "false"}
+                override_command = (
+                    "unset THEMIS_ALLOW_UNAUTHENTICATED"
+                    if override is None
+                    else f"export THEMIS_ALLOW_UNAUTHENTICATED={shlex.quote(override)}"
+                )
+                script = (
+                    f"export THEMIS_EDITION={shlex.quote(edition)}; "
+                    "export THEMIS_MONITORING_ENABLED=false; "
+                    f"{override_command}; "
+                    f"{shlex.quote(entrypoint_arg)} env"
+                )
+                command = ["bash", "-c", script]
+                result = subprocess.run(command, env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                child_env = dict(
+                    line.split("=", 1) for line in result.stdout.splitlines() if "=" in line
+                )
+                self.assertEqual(child_env.get("THEMIS_ALLOW_UNAUTHENTICATED", "unset"), expected)
 
     def test_runtime_checks_accept_newer_ubuntu_base(self) -> None:
         dockerfile = re.sub(
