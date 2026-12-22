@@ -420,7 +420,7 @@ Build-/Validation-Kommandos.
 | `maintenance-soll-ist-gap-issues.yml` | Maintenance: SOLL-IST Gap Issues (Roadmap vs. reality tracking) | governance |
 | `maintenance-source-audit.yml` | Maintenance: source, test, benchmark, and coverage evidence audit with review-only tracker and Copilot draft-PR handoff | governance |
 | `maintenance-developer-diaries.yml` | Maintenance: Developer Diaries (Preview-first module diary, issue synchronization, review-only develop PR) | docs |
-| `maintenance-copilot-roadmap-queue.yml` | Maintenance: Copilot Roadmap Queue (one active issue, required-check readiness, human merge boundary) | automation |
+| `maintenance-copilot-roadmap-queue.yml` | Maintenance: Copilot Roadmap Queue (PR-event advancement, one active issue, required-check readiness, human merge boundary) | automation |
 | `maintenance-ai-working.yml` | Maintenance: AI Working Cleanup - LLM Wiki (AI context cleanup) | automation |
 | `nightly-governance-audit.yml` | Governance: Nightly Audit Scope (Nightly governance artifact and checklist audit) | governance |
 | `maintenance-docs-db-build.yml` | Maintenance: Docs-to-ThemisDB Database Build (Documentation database sync) | automation |

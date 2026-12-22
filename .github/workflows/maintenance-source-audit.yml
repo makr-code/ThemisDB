@@ -288,11 +288,21 @@ jobs:
               --jq '[.assignees[].login] | index("Copilot") != null'
           )"
           if [ "$ASSIGNED" != "true" ]; then
-            gh api \
-              --method POST \
-              -H "Accept: application/vnd.github+json" \
-              "/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/assignees" \
-              -f "assignees[]=Copilot"
+            TASK_OUTPUT="$(
+              gh issue view "$ISSUE_NUMBER" \
+                --repo "$GITHUB_REPOSITORY" \
+                --json title,body,url \
+                --jq "\"Complete source audit issue: \\(.title)\\n\\nSource issue: \\(.url)\\n\\n\\(.body)\\n\\nKeep the pull request as a Draft until the required checks pass. Preserve the repository PR template and compact Copilot Task Summary contract.\\n\\nFixes #$ISSUE_NUMBER\"" |
+              gh agent-task create \
+                -F - \
+                --repo "$GITHUB_REPOSITORY" \
+                --base develop
+            )"
+            if [ -z "$TASK_OUTPUT" ]; then
+              echo "::error::GitHub accepted source audit issue #$ISSUE_NUMBER without returning agent task evidence."
+              exit 1
+            fi
+            echo "Created Copilot task for issue #$ISSUE_NUMBER: $TASK_OUTPUT"
           else
             echo "Copilot is already assigned to issue #$ISSUE_NUMBER."
           fi

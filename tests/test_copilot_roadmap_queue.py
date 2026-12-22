@@ -54,14 +54,14 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         queued = [issue(2), issue(1)]
         with (
             patch.object(queue, "_list_queue", return_value=queued),
-            patch.object(queue, "_api") as api,
+            patch.object(queue, "_create_copilot_task", return_value="task:1") as create,
+            patch.object(queue, "_api"),
         ):
             result = queue.process_queue(self.root, "owner/repo", apply=True)
 
         self.assertEqual(result["action"], "assign")
         self.assertEqual(result["issue"], 1)
-        self.assertEqual(api.call_args_list[0].args[1], "owner/repo/issues/1/assignees")
-        self.assertEqual(api.call_args_list[0].kwargs["fields"]["assignees"], ["Copilot"])
+        create.assert_called_once_with(self.root, "owner/repo", queued[1])
 
     def test_dispatches_highest_priority_then_oldest_candidate(self):
         low = issue(
@@ -74,12 +74,56 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         )
         with (
             patch.object(queue, "_list_queue", return_value=[low, critical]),
-            patch.object(queue, "_api") as api,
+            patch.object(queue, "_create_copilot_task", return_value="task:2") as create,
+            patch.object(queue, "_api"),
         ):
             result = queue.process_queue(self.root, "owner/repo", apply=True)
 
         self.assertEqual(result["issue"], 2)
-        self.assertEqual(api.call_args_list[0].args[1], "owner/repo/issues/2/assignees")
+        create.assert_called_once_with(self.root, "owner/repo", critical)
+
+    def test_copilot_task_prompt_carries_issue_contract_and_link(self):
+        queued = issue(7, title="Fix queue dispatch")
+        with patch.object(queue, "_run", return_value="https://example.test/task/7") as run:
+            output = queue._create_copilot_task(
+                self.root,
+                "owner/repo",
+                queued,
+            )
+
+        self.assertEqual(output, "https://example.test/task/7")
+        self.assertEqual(
+            run.call_args.args[1],
+            [
+                "agent-task",
+                "create",
+                "-F",
+                "-",
+                "--repo",
+                "owner/repo",
+                "--base",
+                "develop",
+            ],
+        )
+        self.assertIn("Fixes #7", run.call_args.kwargs["stdin"])
+        self.assertIn(queued["url"], run.call_args.kwargs["stdin"])
+        self.assertIn("Copilot Task Summary", run.call_args.kwargs["stdin"])
+
+    def test_failed_task_creation_does_not_mark_issue_delegated(self):
+        queued = issue(7)
+        with (
+            patch.object(queue, "_list_queue", return_value=[queued]),
+            patch.object(
+                queue,
+                "_create_copilot_task",
+                side_effect=RuntimeError("Copilot task creation failed"),
+            ),
+            patch.object(queue, "_replace_labels") as replace,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "task creation failed"):
+                queue.process_queue(self.root, "owner/repo", apply=True)
+
+        replace.assert_not_called()
 
     def test_multiple_active_issues_fail_closed(self):
         delegated = issue(
@@ -184,6 +228,40 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         self.assertIn(queue.QUEUE_LABEL, replace.call_args.args[4])
         self.assertIn(queue.DELEGATED_LABEL, replace.call_args.args[4])
         self.assertIn(queue.NEEDS_REVIEW_LABEL, replace.call_args.args[3])
+
+    def test_ready_pr_dispatches_next_issue_in_same_run(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+                {"name": queue.WORKING_LABEL},
+            ],
+        )
+        candidate = issue(2, labels=[{"name": queue.QUEUE_LABEL}])
+        with (
+            patch.object(queue, "_list_queue", return_value=[active, candidate]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(
+                queue,
+                "_pull_request",
+                return_value={
+                    "state": "open",
+                    "draft": False,
+                    "body": CONTRACT_BODY,
+                    "mergeable_state": "clean",
+                },
+            ),
+            patch.object(queue, "_replace_labels") as replace,
+            patch.object(queue, "_create_copilot_task", return_value="task:2") as create,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "ready_for_human_review")
+        self.assertEqual(result["next"]["action"], "assign")
+        self.assertEqual(result["next"]["issue"], 2)
+        create.assert_called_once_with(self.root, "owner/repo", candidate)
+        self.assertEqual(replace.call_count, 2)
 
     def test_draft_pr_is_not_ready_while_required_check_is_pending(self):
         active = issue(
@@ -349,6 +427,7 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         self.assertIn(queue.NEEDS_REVIEW_LABEL, replace.call_args.args[3])
         self.assertIn(queue.QUEUE_LABEL, replace.call_args.args[4])
         self.assertIn(queue.DELEGATED_LABEL, replace.call_args.args[4])
+        self.assertEqual(result["next"]["action"], "idle")
 
     def test_closed_unmerged_pr_requires_human(self):
         active = issue(

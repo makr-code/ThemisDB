@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-21"
+Last Updated: "2026-12-22"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -123,6 +123,14 @@ Status: Active
   task documents with `scripts/developer_diary_sync.py` and proposes one
   review-only Draft PR for the managed regions of `src/ROADMAP.md`,
   `src/FUTURE_ENHANCEMENTS.md`, and `src/DEVELOPER_DIARIES.md`.
+- The serialized Copilot Roadmap queue reconciles twice daily and advances
+  immediately on a coding-agent PR's `ready_for_review` or `closed` event.
+  Production checkout is pinned to `develop`; the event is ignored unless the
+  PR contains the coding-agent suffix and a `Fixes #` reference. Releasing a
+  ready PR's slot and assigning the next priority issue happen in one run.
+  Initial dispatch uses `gh agent-task create` with the full issue context;
+  active labels are written only after the native task command returns
+  evidence, so an assignment failure cannot produce a false delegated state.
 - Module-local documents remain authoritative. The generated files distinguish
   checkbox posture from implementation, execution, acceptance, release and
   security evidence.
