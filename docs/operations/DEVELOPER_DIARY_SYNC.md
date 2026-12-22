@@ -231,6 +231,15 @@ Scheduled and PR-event queue mutation requires
 `COPILOT_ROADMAP_QUEUE_ENABLED=true`. Manual runs remain dry-run by default.
 The two scheduled runs are reconciliation points; the PR lifecycle event is
 the normal path to advance without waiting for the next cron.
+Copilot task creation requires the repository secret `THEMIS_TOKEN` to provide
+OAuth-backed `gh agent-task create` access. The Actions `github.token` can read
+and update issues but cannot create Copilot coding-agent sessions; dispatch
+therefore fails visibly when the OAuth secret is unavailable rather than
+claiming delegation through labels alone.
+The dispatch prompt places an exact mandatory PR-body template before the issue
+content and requires the agent to record the five task-summary fields and exact
+validation outcomes before completion. The queue still verifies that text; it
+does not fabricate a completion contract for the agent.
 This is separate from issue creation: `DEVELOPER_DIARY_ISSUE_SYNC_ENABLED`
 controls source backlog issue writes, while the Copilot queue variable controls
 assignment and PR readiness.

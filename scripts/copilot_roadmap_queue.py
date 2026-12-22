@@ -215,15 +215,30 @@ def _create_copilot_task(
     repo: str,
     issue: dict[str, Any],
 ) -> str:
+    pr_contract = """\
+MANDATORY COMPLETION CONTRACT
+
+Before the agent task completes, update the pull request body itself with this exact section:
+
+## Copilot Task Summary
+
+- Objective: <one sentence for the acceptance criterion>
+- Scope: <changed files and explicit non-goals>
+- Acceptance: <result for the single source checkbox>
+- Validation: <exact build/test commands and outcomes>
+- Risks: <remaining risks or "none">
+
+Do not report the task as complete while that section is missing or while the
+single acceptance criterion is unresolved. Keep the pull request as a Draft
+until all required checks report pass or skip.
+"""
     prompt = "\n\n".join(
         [
+            pr_contract,
             f"Complete Roadmap issue #{issue['number']}: {issue['title']}",
             f"Source issue: {issue.get('url') or f'https://github.com/{repo}/issues/{issue['number']}'}",
             str(issue.get("body") or ""),
-            (
-                "Keep the pull request as a Draft until the required checks pass. "
-                "Add the compact Copilot Task Summary contract and preserve the repository PR template."
-            ),
+            "Preserve the repository PR template outside the required task summary.",
             f"Fixes #{issue['number']}",
         ]
     )

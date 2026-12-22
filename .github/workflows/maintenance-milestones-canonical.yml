@@ -81,3 +81,13 @@ jobs:
             --repo-root . \
             --repo "$GITHUB_REPOSITORY" \
             assign-milestones "${args[@]}"
+      - name: Write canonical milestones summary
+        if: always()
+        run: |
+          {
+            echo "## Canonical milestones"
+            echo "- Event: \`${{ github.event_name }}\`"
+            echo "- Mutation mode: \`${{ steps.mode.outputs.apply || 'false' }}\`"
+            echo "- Missing-milestone assignment: \`${{ github.event_name == 'schedule' || inputs.assign_open_issues == true }}\`"
+            echo "- Result: \`${{ job.status }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

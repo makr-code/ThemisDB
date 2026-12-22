@@ -736,6 +736,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request'", advance["run"])
         self.assertIn("inputs.dry_run == false", advance["run"])
         self.assertIn("--apply", advance["run"])
+        self.assertEqual(advance["env"]["GH_TOKEN"], "${{ secrets.THEMIS_TOKEN }}")
         self.assertIn("COPILOT_ROADMAP_QUEUE_ENABLED", job["if"])
         self.assertIn(
             "github.event.pull_request.head.repo.full_name == github.repository",
@@ -743,6 +744,27 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn("START COPILOT CODING AGENT SUFFIX", job["if"])
         self.assertIn("Fixes #", job["if"])
+
+    def test_canonical_metadata_workflows_publish_run_summaries(self) -> None:
+        for name in (
+            "maintenance-label-aliases.yml",
+            "maintenance-labels-canonical.yml",
+            "maintenance-milestones-canonical.yml",
+        ):
+            with self.subTest(workflow=name):
+                workflow = load_workflow(name)
+                text = (ROOT / ".github" / "workflows" / name).read_text(
+                    encoding="utf-8",
+                )
+                self.assertIn("GITHUB_STEP_SUMMARY", text)
+                jobs = workflow["jobs"]
+                self.assertTrue(
+                    any(
+                        "GITHUB_STEP_SUMMARY" in step.get("run", "")
+                        for job in jobs.values()
+                        for step in job.get("steps", [])
+                    )
+                )
 
     def test_mainline_and_llm_manual_dry_runs_preserve_validation_and_suppress_tracker_writes(self) -> None:
         mainline = load_workflow("build-mainline.yml")

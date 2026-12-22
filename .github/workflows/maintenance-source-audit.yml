@@ -270,7 +270,7 @@ jobs:
           steps.task.outputs.issue != '' &&
           (github.event_name == 'schedule' || inputs.copilot_dispatch_enabled != false)
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.THEMIS_TOKEN }}
           ISSUE_NUMBER: ${{ steps.task.outputs.issue }}
         run: |
           set -euo pipefail

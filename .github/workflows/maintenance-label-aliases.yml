@@ -72,3 +72,14 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             prune-label-aliases \
             --apply
+      - name: Write canonical label-alias summary
+        if: always()
+        env:
+          APPLY: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.apply == true && inputs.dry_run != true)) && 'true' || 'false' }}
+        run: |
+          {
+            echo "## Canonical label aliases"
+            echo "- Event: \`${{ github.event_name }}\`"
+            echo "- Mutation mode: \`$APPLY\`"
+            echo "- Result: \`${{ job.status }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
