@@ -34,6 +34,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <thread>
 #include <variant>
@@ -345,6 +346,51 @@ int compareRangeValue_(std::string_view lhs, std::string_view rhs) {
 	if (lhs.size() >= 2 && lhs[1] == ':') lhs.remove_prefix(2);
 	if (rhs.size() >= 2 && rhs[1] == ':') rhs.remove_prefix(2);
 	return lhs == rhs ? 0 : (lhs < rhs ? -1 : 1);
+}
+
+SecondaryIndexManager::Status stageSecondaryIndexDropPrefixDeletes(
+	std::string_view operation,
+	RocksDBWrapper& db,
+	RocksDBWrapper::WriteBatchWrapper& batch,
+	std::initializer_list<std::string_view> prefixes) {
+	for (const auto prefix : prefixes) {
+		bool staging_failed = false;
+		const auto scan = db.scanPrefix(
+			prefix, [&batch, &staging_failed](
+						std::string_view key, std::string_view) {
+				if (!batch.delChecked(key)) {
+					staging_failed = true;
+					return false;
+				}
+				return true;
+			});
+		if (!scan) {
+			return SecondaryIndexManager::Status::Error(
+				std::string(operation) + ": index scan failed for prefix '" +
+				std::string(prefix) + "': " + scan.error().context());
+		}
+		if (staging_failed) {
+			return SecondaryIndexManager::Status::Error(
+				std::string(operation) +
+				": failed to stage index deletion for prefix '" +
+				std::string(prefix) + "'");
+		}
+	}
+	return SecondaryIndexManager::Status::OK();
+}
+
+SecondaryIndexManager::Status stageSecondaryIndexDropKeyDeletes(
+	std::string_view operation,
+	RocksDBWrapper::WriteBatchWrapper& batch,
+	std::initializer_list<std::string_view> keys) {
+	for (const auto key : keys) {
+		if (!batch.delChecked(key)) {
+			return SecondaryIndexManager::Status::Error(
+				std::string(operation) +
+				": failed to stage deletion for key '" + std::string(key) + "'");
+		}
+	}
+	return SecondaryIndexManager::Status::OK();
 }
 } // namespace
 /**
@@ -1225,10 +1271,26 @@ SecondaryIndexManager::Status SecondaryIndexManager::dropIndex(std::string_view 
 	if (!batch) {
 		return Status::Error("dropIndex: Write-Batch konnte nicht erzeugt werden");
 	}
-	batch->del(metaKey);
-	batch->del(makeSecondaryIndexStateKey("regular", table, column));
+	const std::string entryPrefix =
+		"idx:" + std::string(table) + ":" + std::string(column) + ":";
+	const std::string shadowPrefix = "__rb__:" + entryPrefix;
+	auto cleanup = stageSecondaryIndexDropPrefixDeletes(
+		"dropIndex", db_, *batch, {entryPrefix, shadowPrefix});
+	if (!cleanup.ok) {
+		batch->rollback();
+		return cleanup;
+	}
+	cleanup = stageSecondaryIndexDropKeyDeletes(
+		"dropIndex", *batch,
+		{metaKey, makeSecondaryIndexStateKey("regular", table, column)});
+	if (!cleanup.ok) {
+		batch->rollback();
+		return cleanup;
+	}
 	if (!batch->commit()) {
-		return Status::Error("dropIndex: Löschen des Metaschlüssels fehlgeschlagen: " + metaKey);
+		return Status::Error(
+			"dropIndex: atomic cleanup commit failed for " +
+			std::string(table) + "." + std::string(column));
 	}
 	
 	// v1.3.4: Invalidate cache when index structure changes
@@ -1254,15 +1316,31 @@ SecondaryIndexManager::Status SecondaryIndexManager::dropCompositeIndex(std::str
 	if (!batch) {
 		return Status::Error("dropCompositeIndex: Write-Batch konnte nicht erzeugt werden");
 	}
-	batch->del(metaKey);
 	std::string joined_columns;
 	for (const auto& column : columns) {
 		if (!joined_columns.empty()) joined_columns += '+';
 		joined_columns += column;
 	}
-	batch->del(makeSecondaryIndexStateKey("regular", table, joined_columns));
+	const std::string entryPrefix =
+		"idx:" + std::string(table) + ":" + joined_columns + ":";
+	const std::string shadowPrefix = "__rb__:" + entryPrefix;
+	auto cleanup = stageSecondaryIndexDropPrefixDeletes(
+		"dropCompositeIndex", db_, *batch, {entryPrefix, shadowPrefix});
+	if (!cleanup.ok) {
+		batch->rollback();
+		return cleanup;
+	}
+	cleanup = stageSecondaryIndexDropKeyDeletes(
+		"dropCompositeIndex", *batch,
+		{metaKey, makeSecondaryIndexStateKey("regular", table, joined_columns)});
+	if (!cleanup.ok) {
+		batch->rollback();
+		return cleanup;
+	}
 	if (!batch->commit()) {
-		return Status::Error("dropCompositeIndex: Löschen des Metaschlüssels fehlgeschlagen: " + metaKey);
+		return Status::Error(
+			"dropCompositeIndex: atomic cleanup commit failed for " +
+			std::string(table));
 	}
 	
 	// v1.3.4: Invalidate cache when index structure changes
@@ -1397,22 +1475,30 @@ SecondaryIndexManager::Status SecondaryIndexManager::dropRangeIndex(std::string_
 	std::string metaKey = makeRangeIndexMetaKey(table, column);
 	const std::string legacyPrefix = "ridx:" + std::string(table) + ":" + std::string(column) + ":";
 	const std::string v1Prefix = "ridx:v1:" + std::string(table) + ":" + std::string(column) + ":";
+	const std::string shadowLegacyPrefix = "__rb__:" + legacyPrefix;
+	const std::string shadowV1Prefix = "__rb__:" + v1Prefix;
 	auto batch = db_.createWriteBatch();
 	if (!batch) {
 		return Status::Error("dropRangeIndex: Write-Batch konnte nicht erzeugt werden");
 	}
-	db_.scanPrefix(legacyPrefix, [&batch](std::string_view key, [[maybe_unused]] std::string_view value) {
-		batch->del(key);
-		return true;
-	});
-	db_.scanPrefix(v1Prefix, [&batch](std::string_view key, [[maybe_unused]] std::string_view value) {
-		batch->del(key);
-		return true;
-	});
-	batch->del(metaKey);
-	batch->del(makeRangeIndexStateKey(table, column));
+	auto cleanup = stageSecondaryIndexDropPrefixDeletes(
+		"dropRangeIndex", db_, *batch,
+		{legacyPrefix, v1Prefix, shadowLegacyPrefix, shadowV1Prefix});
+	if (!cleanup.ok) {
+		batch->rollback();
+		return cleanup;
+	}
+	cleanup = stageSecondaryIndexDropKeyDeletes(
+		"dropRangeIndex", *batch,
+		{metaKey, makeRangeIndexStateKey(table, column)});
+	if (!cleanup.ok) {
+		batch->rollback();
+		return cleanup;
+	}
 	if (!batch->commit()) {
-	  return Status::Error("dropRangeIndex: Löschen des Metaschlüssels fehlgeschlagen: " + metaKey);
+		return Status::Error(
+			"dropRangeIndex: atomic cleanup commit failed for " +
+			std::string(table) + "." + std::string(column));
 	}
 	db_.secondaryIndexMetadataCache().invalidate(table);
 	THEMIS_INFO("Range Index gelöscht: {}.{}", table, column);
@@ -1528,10 +1614,26 @@ SecondaryIndexManager::Status SecondaryIndexManager::dropSparseIndex(std::string
 	if (!batch) {
 		return Status::Error("dropSparseIndex: Write-Batch konnte nicht erzeugt werden");
 	}
-	batch->del(metaKey);
-	batch->del(makeSecondaryIndexStateKey("sparse", table, column));
+	const std::string entryPrefix =
+		"sidx:" + std::string(table) + ":" + std::string(column) + ":";
+	const std::string shadowPrefix = "__rb__:" + entryPrefix;
+	auto cleanup = stageSecondaryIndexDropPrefixDeletes(
+		"dropSparseIndex", db_, *batch, {entryPrefix, shadowPrefix});
+	if (!cleanup.ok) {
+		batch->rollback();
+		return cleanup;
+	}
+	cleanup = stageSecondaryIndexDropKeyDeletes(
+		"dropSparseIndex", *batch,
+		{metaKey, makeSecondaryIndexStateKey("sparse", table, column)});
+	if (!cleanup.ok) {
+		batch->rollback();
+		return cleanup;
+	}
 	if (!batch->commit()) {
-	  return Status::Error("dropSparseIndex: Löschen des Metaschlüssels fehlgeschlagen: " + metaKey);
+		return Status::Error(
+			"dropSparseIndex: atomic cleanup commit failed for " +
+			std::string(table) + "." + std::string(column));
 	}
 	db_.secondaryIndexMetadataCache().invalidate(table);
 	THEMIS_INFO("Sparse Index gelöscht: {}.{}", table, column);
@@ -1812,10 +1914,37 @@ SecondaryIndexManager::Status SecondaryIndexManager::dropFulltextIndex(std::stri
 	if (!batch) {
 		return Status::Error("dropFulltextIndex: Write-Batch konnte nicht erzeugt werden");
 	}
-	batch->del(metaKey);
-	batch->del(makeSecondaryIndexStateKey("fulltext", table, column));
+	const std::string postingPrefix =
+		"ftidx:" + std::string(table) + ":" + std::string(column) + ":";
+	const std::string termFrequencyPrefix =
+		"fttf:" + std::string(table) + ":" + std::string(column) + ":";
+	const std::string documentLengthPrefix =
+		makeFulltextDocLenPrefix(table, column);
+	const std::string shadowPostingPrefix = "__rb__:" + postingPrefix;
+	const std::string shadowTermFrequencyPrefix =
+		"__rb__:" + termFrequencyPrefix;
+	const std::string shadowDocumentLengthPrefix =
+		"__rb__:" + documentLengthPrefix;
+	auto cleanup = stageSecondaryIndexDropPrefixDeletes(
+		"dropFulltextIndex", db_, *batch,
+		{postingPrefix, termFrequencyPrefix, documentLengthPrefix,
+		 shadowPostingPrefix, shadowTermFrequencyPrefix,
+		 shadowDocumentLengthPrefix});
+	if (!cleanup.ok) {
+		batch->rollback();
+		return cleanup;
+	}
+	cleanup = stageSecondaryIndexDropKeyDeletes(
+		"dropFulltextIndex", *batch,
+		{metaKey, makeSecondaryIndexStateKey("fulltext", table, column)});
+	if (!cleanup.ok) {
+		batch->rollback();
+		return cleanup;
+	}
 	if (!batch->commit()) {
-	  return Status::Error("dropFulltextIndex: Löschen des Metaschlüssels fehlgeschlagen: " + metaKey);
+		return Status::Error(
+			"dropFulltextIndex: atomic cleanup commit failed for " +
+			std::string(table) + "." + std::string(column));
 	}
 	db_.secondaryIndexMetadataCache().invalidate(table);
 	THEMIS_INFO("Fulltext Index gelöscht: {}.{}", table, column);
@@ -2670,10 +2799,26 @@ SecondaryIndexManager::Status SecondaryIndexManager::dropPartialIndex(
 	if (!batch) {
 		return Status::Error("dropPartialIndex: Write-Batch konnte nicht erzeugt werden");
 	}
-	batch->del(metaKey);
-	batch->del(makeSecondaryIndexStateKey("partial", table, column));
+	const std::string entryPrefix =
+		"pidx:" + std::string(table) + ":" + std::string(column) + ":";
+	const std::string shadowPrefix = "__rb__:" + entryPrefix;
+	auto cleanup = stageSecondaryIndexDropPrefixDeletes(
+		"dropPartialIndex", db_, *batch, {entryPrefix, shadowPrefix});
+	if (!cleanup.ok) {
+		batch->rollback();
+		return cleanup;
+	}
+	cleanup = stageSecondaryIndexDropKeyDeletes(
+		"dropPartialIndex", *batch,
+		{metaKey, makeSecondaryIndexStateKey("partial", table, column)});
+	if (!cleanup.ok) {
+		batch->rollback();
+		return cleanup;
+	}
 	if (!batch->commit())
-		return Status::Error("dropPartialIndex: Löschen des Metaschlüssels fehlgeschlagen: " + metaKey);
+		return Status::Error(
+			"dropPartialIndex: atomic cleanup commit failed for " +
+			std::string(table) + "." + std::string(column));
 
 	db_.secondaryIndexMetadataCache().invalidate(table);
 	THEMIS_INFO("Partial Index gelöscht: {}.{}", table, column);

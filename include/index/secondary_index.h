@@ -133,7 +133,11 @@ public:
      * @note Concurrent entity writes are not fenced during backfill.
      */
     Status createCompositeIndex(std::string_view table, const std::vector<std::string>& columns, bool unique = false);
+    /// @brief Atomically removes regular-index entries, shadow entries, metadata, and state.
+    /// @return Error on scan, staging, or commit failure; the committed index is then unchanged.
     Status dropIndex(std::string_view table, std::string_view column);
+    /// @brief Atomically removes composite-index entries, shadow entries, metadata, and state.
+    /// @return Error on scan, staging, or commit failure; the committed index is then unchanged.
     Status dropCompositeIndex(std::string_view table, const std::vector<std::string>& columns);
     bool hasIndex(std::string_view table, std::string_view column) const;
     bool hasCompositeIndex(std::string_view table, const std::vector<std::string>& columns) const;
@@ -147,6 +151,8 @@ public:
     // Key schema: pidx:<table>:<column>:<encoded_value>:<PK>
     Status createPartialIndex(std::string_view table, std::string_view column,
                               std::string_view predicate, bool unique = false);
+    /// @brief Atomically removes partial entries, shadow entries, metadata, and state.
+    /// @return Error on scan, staging, or commit failure; the committed index is then unchanged.
     Status dropPartialIndex(std::string_view table, std::string_view column);
     bool hasPartialIndex(std::string_view table, std::string_view column) const;
     std::optional<std::string> getPartialIndexPredicate(std::string_view table,
@@ -165,6 +171,8 @@ public:
      * @note Concurrent entity writes are not fenced during backfill.
      */
     Status createRangeIndex(std::string_view table, std::string_view column);
+    /// @brief Atomically removes legacy/v1 and shadow entries, metadata, and state.
+    /// @return Error on scan, staging, or commit failure; the committed index is then unchanged.
     Status dropRangeIndex(std::string_view table, std::string_view column);
     bool hasRangeIndex(std::string_view table, std::string_view column) const;
 
@@ -178,6 +186,8 @@ public:
      * @note Concurrent entity writes are not fenced during backfill.
      */
     Status createSparseIndex(std::string_view table, std::string_view column, bool unique = false);
+    /// @brief Atomically removes sparse entries, shadow entries, metadata, and state.
+    /// @return Error on scan, staging, or commit failure; the committed index is then unchanged.
     Status dropSparseIndex(std::string_view table, std::string_view column);
     bool hasSparseIndex(std::string_view table, std::string_view column) const;
 
@@ -208,6 +218,9 @@ public:
     // Overload: use default FulltextConfig
     Status createFulltextIndex(std::string_view table, std::string_view column);
     Status createFulltextIndex(std::string_view table, std::string_view column, const FulltextConfig& config);
+    /// @brief Atomically removes postings, scoring, document lengths, shadow keys, metadata, and state.
+    /// @return Error on scan, staging, or commit failure; the committed index is then unchanged.
+    /// @note Existing full-text key namespaces and standalone InvertedIndex ownership stay unchanged.
     Status dropFulltextIndex(std::string_view table, std::string_view column);
     bool hasFulltextIndex(std::string_view table, std::string_view column) const;
     
