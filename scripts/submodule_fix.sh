@@ -5,7 +5,7 @@ set -uo pipefail
 git config --global url."git@github.com:".insteadOf "https://github.com/" || true
 echo "SSH mapping set"
 
-paths=(vcpkg llama.cpp whisper.cpp stable-diffusion.cpp ffmpeg external/GIUF plugins/themisdb_ethic_ai plugins/themisdb_llm_wiki plugins/themisdb_storage plugins/themisdb_importer plugins/themisdb_plugin_signer plugins/themisdb_geo plugins/themisdb_timeseries projects/Themis.AdminTools.Shared docker/tmp/openssl tools/semgrep tools/codeql)
+paths=(vcpkg llama.cpp whisper.cpp stable-diffusion.cpp ffmpeg external/GIUF plugins/themisdb_ethic_ai plugins/themisdb_llm_wiki plugins/themisdb_storage plugins/themisdb_importer plugins/themisdb_plugin_signer plugins/themisdb_geo plugins/themisdb_timeseries projects/Themis.AdminTools.Shared)
 log=submodule_fix_run.txt
 
 echo "Run started: $(date -Iseconds)" > "$log"

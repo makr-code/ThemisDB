@@ -12,6 +12,7 @@ on:
       - cmake/Dependencies.cmake
       - cmake/CMakeLists.txt
       - tests/cmake/llama_submodule/**
+      - tests/test_dependabot_submodules.py
   workflow_dispatch:
 
 permissions:
@@ -34,6 +35,10 @@ jobs:
         with:
           persist-credentials: false
           submodules: false
+
+      - name: Validate declared submodule gitlinks
+        if: runner.os == 'Linux'
+        run: python3 tests/test_dependabot_submodules.py
 
       - name: Enable build telemetry
         uses: ./.github/actions/build-telemetry
