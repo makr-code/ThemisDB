@@ -2,6 +2,8 @@ import importlib.util
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/release/project_mainline_job_status.py"
@@ -9,6 +11,18 @@ SPEC = importlib.util.spec_from_file_location("project_mainline_job_status", SCR
 PROJECTOR = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
 SPEC.loader.exec_module(PROJECTOR)
+
+
+def test_mainline_queues_pending_runs_without_cancelling_running_evidence() -> None:
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/build-mainline.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    assert workflow["concurrency"] == {
+        "group": "ci-build-mainline-${{ github.ref }}-matrix.mainline",
+        "cancel-in-progress": "false",
+        "queue": "max",
+    }
 
 
 def test_mainline_projector_accepts_exact_successful_jobs() -> None:
