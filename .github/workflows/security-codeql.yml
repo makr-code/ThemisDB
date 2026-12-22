@@ -37,6 +37,25 @@ on:
       - enterprise
       - hyperscaler
       - military
+    paths:
+      - 'src/**'
+      - 'include/**'
+      - 'tests/**/*.c'
+      - 'tests/**/*.cc'
+      - 'tests/**/*.cpp'
+      - 'benchmarks/**/*.c'
+      - 'benchmarks/**/*.cc'
+      - 'benchmarks/**/*.cpp'
+      - 'tools/**/*.c'
+      - 'tools/**/*.cc'
+      - 'tools/**/*.cpp'
+      - 'cmake/**'
+      - CMakeLists.txt
+      - CMakePresets.json
+      - 'proto/**'
+      - '**/*.proto'
+      - vcpkg.json
+      - vcpkg-configuration.json
   schedule:
     # Weekly full scan (security-and-quality) — Sunday 12:00 UTC
     - cron: '5 12 * * 0'

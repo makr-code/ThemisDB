@@ -121,10 +121,11 @@ CLI’s no-tools invocation and output contract again.
 ## Issue preview and synchronization
 
 Manual dispatch defaults to no issue writes and no documentation PR. Issue
-preview reads a paginated repository issue inventory once, then reports the
-first 50 candidates in explicit priority/source order. It checks explicit
-source issue references first, then matches the stable synchronizer marker
-locally, and finally checks for an exact title collision. Ambiguous or
+preview reads only issues bearing the exclusive `queue/roadmap-copilot` label,
+then reports the first 50 candidates in explicit priority/source order. It
+checks explicit source issue references first, then matches the stable
+synchronizer marker locally, and performs a targeted exact-title search only
+before creating a new issue. Ambiguous or
 unmanaged matches are reported as conflicts, not rewritten or duplicated. All
 later candidates and new-issue-limit omissions appear in the result artifact
 and step summary.
@@ -189,8 +190,15 @@ This is separate from issue creation: `DEVELOPER_DIARY_ISSUE_SYNC_ENABLED`
 controls source backlog issue writes, while the Copilot queue variable controls
 assignment and PR readiness.
 
+Maintenance-only changes to this Python/workflow contract do not trigger the
+post-merge Mainline build or advanced CodeQL. `build-mainline.yml` and
+`security-codeql.yml` run on pushes containing build-relevant production,
+dependency, test, CMake, benchmark, or packaging paths; their scheduled runs
+remain unchanged. PR Core classifies the changed files and executes only
+workflow-contract/Python automation tests for this maintenance scope.
+
 The hard code limit is one new issue per run, and the candidate scan is limited
-to 50. GitHub reads are paginated; an issue inventory above 10,000
+to 50. GitHub reads are paginated; a roadmap-queue inventory above 1,000
 entries or an API failure fails visibly instead of permitting an incomplete
 match. The workflow serializes runs with one concurrency group. The first run
 cannot write issues unless both the workflow opt-in and the repository

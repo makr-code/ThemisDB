@@ -55,7 +55,7 @@ MAX_COPILOT_PROMPT_BYTES = 64 * 1024
 MAX_COPILOT_SUMMARY_LENGTH = 500
 MAX_ISSUES_PER_RUN = 1
 MAX_ISSUE_CANDIDATES = 50
-MAX_ISSUE_INDEX_ITEMS = 10000
+MAX_ISSUE_INDEX_ITEMS = 1000
 ISSUE_INDEX_TIMEOUT_SECONDS = 600
 MAX_TASK_TEXT_LENGTH = 1000
 MAX_TASKS_PER_ISSUE = 20
@@ -923,15 +923,41 @@ def _issue_index(repo_root: Path, repo: str) -> list[dict[str, Any]]:
     response = _gh_api(
         repo_root,
         f"repos/{repo}/issues",
-        fields={"state": "all", "per_page": 100},
+        fields={
+            "state": "all",
+            "labels": "queue/roadmap-copilot",
+            "per_page": 100,
+        },
         timeout=ISSUE_INDEX_TIMEOUT_SECONDS,
     )
-    issues = [item for item in _flatten_pages(response) if isinstance(item, dict)]
+    issues = [
+        item
+        for item in _flatten_pages(response)
+        if isinstance(item, dict)
+        and "Developer diary source key:" in (item.get("body") or "")
+    ]
     if len(issues) > MAX_ISSUE_INDEX_ITEMS:
         raise RuntimeError(
             f"GitHub issue inventory exceeds the safe limit of {MAX_ISSUE_INDEX_ITEMS} entries"
         )
     return issues
+
+
+def _exact_title_issues(repo_root: Path, repo: str, title: str) -> list[dict[str, Any]]:
+    escaped = title.replace("\\", "\\\\").replace('"', '\\"')
+    response = _gh_api(
+        repo_root,
+        "search/issues",
+        fields={"q": f'repo:{repo} in:title "{escaped}"', "per_page": 100},
+    )
+    issues = [
+        item
+        for page in (response if isinstance(response, list) else [response])
+        if isinstance(page, dict)
+        for item in page.get("items", [])
+        if isinstance(item, dict)
+    ]
+    return [issue for issue in issues if (issue.get("title") or "").casefold() == title.casefold()]
 
 
 def _issue_metadata_index(repo_root: Path, repo: str) -> dict[str, Any]:
@@ -1227,6 +1253,11 @@ def sync_issues(
             results.append(record)
             continue
 
+        if creates >= max_new_issues:
+            record["status"] = "skipped_run_limit"
+            results.append(record)
+            continue
+
         title_matches = [
             issue
             for issue in issues
@@ -1239,6 +1270,12 @@ def sync_issues(
                 ]
             )
         ]
+        if not title_matches:
+            title_matches = _exact_title_issues(
+                repo_root,
+                repo,
+                _issue_title(task),
+            )
         if title_matches:
             record.update(
                 status="conflict_unmanaged_title_match",
@@ -1255,10 +1292,6 @@ def sync_issues(
         )
         if len(body.encode("utf-8")) > MAX_ISSUE_BODY_BYTES:
             raise RuntimeError(f"new issue body exceeds {MAX_ISSUE_BODY_BYTES} bytes: {task['source']}:{task['line']}")
-        if creates >= max_new_issues:
-            record["status"] = "skipped_run_limit"
-            results.append(record)
-            continue
         metadata_patch = _metadata_patch(task, None, metadata_index)
         record.update(
             status="would_create" if apply else "preview_create",

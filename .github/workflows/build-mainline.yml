@@ -7,6 +7,28 @@ on:
   push:
     branches:
       - develop
+    paths:
+      - CMakeLists.txt
+      - CMakePresets.json
+      - 'cmake/**'
+      - 'src/**'
+      - 'include/**'
+      - 'proto/**'
+      - '**/*.proto'
+      - 'tests/**/*.c'
+      - 'tests/**/*.cc'
+      - 'tests/**/*.cpp'
+      - 'tests/**/CMakeLists.txt'
+      - 'benchmarks/**'
+      - 'docker/**'
+      - Dockerfile
+      - 'packaging/**'
+      - 'scripts/release/**'
+      - vcpkg.json
+      - vcpkg-configuration.json
+      - .gitmodules
+      - llama.cpp
+      - vcpkg
   schedule:
     - cron: '5 2 * * *'
   workflow_dispatch:

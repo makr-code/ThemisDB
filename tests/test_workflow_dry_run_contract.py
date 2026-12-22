@@ -85,6 +85,43 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn("push", triggers)
         self.assertEqual(triggers["push"]["branches"], ["develop"])
+        self.assertIn("CMakeLists.txt", triggers["push"]["paths"])
+        self.assertIn("src/**", triggers["push"]["paths"])
+        self.assertNotIn(".github/workflows/**", triggers["push"]["paths"])
+
+    def test_post_merge_heavy_scans_are_build_path_scoped(self) -> None:
+        codeql = load_workflow("security-codeql.yml").get(
+            True, load_workflow("security-codeql.yml").get("on", {})
+        )
+        self.assertIn("src/**", codeql["push"]["paths"])
+        self.assertIn("include/**", codeql["push"]["paths"])
+        self.assertNotIn(".github/workflows/**", codeql["push"]["paths"])
+
+    def test_pr_core_heavy_steps_are_changed_scope_gated(self) -> None:
+        workflow = load_workflow("gate-pr-core.yml")
+        steps = workflow["jobs"]["preflight-ci-policy"]["steps"]
+        by_name = {step.get("name"): step for step in steps}
+        self.assertIn("Classify changed files for focused PR checks", by_name)
+        for name, output in (
+            ("Test test-registration guard", "cmake"),
+            ("Test CMake registration contracts", "cmake"),
+            ("Validate centralized publishing metadata", "publishing"),
+            ("Test final runtime inference gate configuration", "runtime"),
+            ("Test transaction evidence gate", "transaction"),
+            ("Test deployment runtime and package guards", "deployment"),
+        ):
+            self.assertIn(
+                f"steps.scope.outputs.{output}",
+                by_name[name]["if"],
+            )
+        self.assertIn(
+            "steps.scope.outputs.workflow",
+            by_name["Test workflow automation contracts"]["if"],
+        )
+        self.assertIn(
+            "steps.scope.outputs.automation",
+            by_name["Test roadmap issue automation"]["if"],
+        )
 
     def test_mainline_queues_pending_runs_without_cancelling_builds(self) -> None:
         concurrency = load_workflow("build-mainline.yml")["concurrency"]
