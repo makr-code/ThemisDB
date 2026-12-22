@@ -67,7 +67,13 @@ COPILOT_BLOCKER_RE = re.compile(
     r"investigat(?:e|ion)|decid(?:e|ing|sion)|owner approval|approver|"
     r"representative hardware|owner disposition|hardware|named-topology|"
     r"multi-device|support tiers|release thresholds|human review required|"
-    r"unverified)\b",
+    r"publish|record|establish|specif(?:y|ication)|define|unverified)\b",
+    re.I,
+)
+COPILOT_ACTION_RE = re.compile(
+    r"\b(?:add|extend|implement|fix|remove|replace|migrate|update|support|"
+    r"verify|validate|test|harden|deduplicate|serialize|enforce|ensure|"
+    r"introduce|refactor|wire|reject|limit|guard|route|integrate)\b",
     re.I,
 )
 
@@ -296,6 +302,7 @@ def _issue_context(task: dict[str, Any]) -> str:
 
 def copilot_ready(task: dict[str, Any]) -> bool:
     members = task.get("package_tasks") or [task]
+    action_text = "\n".join(str(item.get("text") or "") for item in members)
     evidence = "\n".join(
         " ".join(
             str(item.get(field) or "")
@@ -303,7 +310,10 @@ def copilot_ready(task: dict[str, Any]) -> bool:
         )
         for item in members
     )
-    return COPILOT_BLOCKER_RE.search(evidence) is None
+    return (
+        COPILOT_ACTION_RE.search(action_text) is not None
+        and COPILOT_BLOCKER_RE.search(evidence) is None
+    )
 
 
 def build_work_packages(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -312,6 +322,15 @@ def build_work_packages(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for task in tasks:
         if task["issue_refs"]:
             linked.append(task)
+            continue
+        if copilot_ready(task):
+            linked.append(
+                {
+                    **task,
+                    "package_tasks": [task],
+                    "copilot_ready": True,
+                }
+            )
             continue
         grouped[(task["module"], task["source"], _issue_context(task))].append(task)
 
@@ -351,7 +370,7 @@ def build_work_packages(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         }
                     ),
                     "package_tasks": part,
-                    "copilot_ready": all(copilot_ready(item) for item in part),
+                    "copilot_ready": False,
                     "text_truncated": False,
                 }
             )
@@ -949,22 +968,26 @@ def _flatten_pages(data: Any) -> list[Any]:
 
 
 def _issue_index(repo_root: Path, repo: str) -> list[dict[str, Any]]:
-    response = _gh_api(
-        repo_root,
-        f"repos/{repo}/issues",
-        fields={
-            "state": "all",
-            "labels": "queue/roadmap-copilot",
-            "per_page": 100,
-        },
-        timeout=ISSUE_INDEX_TIMEOUT_SECONDS,
-    )
-    issues = [
-        item
-        for item in _flatten_pages(response)
-        if isinstance(item, dict)
-        and "Developer diary source key:" in (item.get("body") or "")
-    ]
+    by_number: dict[int, dict[str, Any]] = {}
+    for label in (MANAGED_QUEUE_LABEL, HUMAN_INPUT_LABEL):
+        response = _gh_api(
+            repo_root,
+            f"repos/{repo}/issues",
+            fields={
+                "state": "all",
+                "labels": label,
+                "per_page": 100,
+            },
+            timeout=ISSUE_INDEX_TIMEOUT_SECONDS,
+        )
+        for item in _flatten_pages(response):
+            if (
+                isinstance(item, dict)
+                and isinstance(item.get("number"), int)
+                and "Developer diary source key:" in (item.get("body") or "")
+            ):
+                by_number[item["number"]] = item
+    issues = list(by_number.values())
     if len(issues) > MAX_ISSUE_INDEX_ITEMS:
         raise RuntimeError(
             f"managed issue inventory exceeds the safe limit of {MAX_ISSUE_INDEX_ITEMS} entries"
@@ -1026,10 +1049,21 @@ def _managed_matches(issues: list[dict[str, Any]], key: str) -> list[dict[str, A
 def _work_package_matches(issues: list[dict[str, Any]], task: dict[str, Any]) -> list[dict[str, Any]]:
     keys = [task["source_key"]]
     keys.extend(item["source_key"] for item in task.get("package_tasks") or [])
+    eligible = issues
+    if copilot_ready(task):
+        eligible = [
+            issue
+            for issue in issues
+            if any(
+                isinstance(label, dict)
+                and label.get("name") == MANAGED_QUEUE_LABEL
+                for label in issue.get("labels", [])
+            )
+        ]
     matches = {
         issue.get("number"): issue
         for key in keys
-        for issue in _managed_matches(issues, key)
+        for issue in _managed_matches(eligible, key)
         if issue.get("number")
     }
     return list(matches.values())
@@ -1157,16 +1191,29 @@ def _managed_block(task: dict[str, Any]) -> str:
     )
     for item in package_tasks:
         lines.append(f"- [ ] Resolve: {_safe_markdown(item['text'])}")
-    lines.extend(
-        [
-            "",
-            "## PR Contract",
-            "- Open a Draft PR against `develop` and link this issue with `Fixes #<issue-number>`.",
-            "- Preserve the repository PR template and add one compact `## Copilot Task Summary` section.",
-            "- The summary must contain: `Objective`, `Scope`, `Acceptance`, `Validation`, and `Risks`.",
-            "- Do not mark the PR ready until every acceptance checkbox and required validation is addressed.",
-        ]
-    )
+    if copilot_ready(task):
+        lines.extend(
+            [
+                "",
+                "## PR Contract",
+                "- Open a Draft PR against `develop` and link this issue with `Fixes #<issue-number>`.",
+                "- Implement the single acceptance criterion; do not expand this issue into a module or roadmap audit.",
+                "- Preserve the repository PR template and add one compact `## Copilot Task Summary` section.",
+                "- The summary must contain: `Objective`, `Scope`, `Acceptance`, `Validation`, and `Risks`.",
+                "- Do not mark the PR ready until the acceptance checkbox and required validation are addressed.",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "",
+                "## Human Scoping Gate",
+                "- Do not assign Copilot or open a coding PR for this aggregate.",
+                "- Resolve the historical, research, ownership, specification, hardware, or release-policy blocker first.",
+                "- Split concrete implementation work into one source checkbox per new Copilot issue.",
+                "- Re-add `queue/roadmap-copilot` only after one implementation-ready acceptance criterion is recorded.",
+            ]
+        )
     if task["duplicate_sources"]:
         lines.extend(["", "Duplicate source entries: " + ", ".join(_safe_markdown(item) for item in task["duplicate_sources"])])
     lines.extend(["", "This section is maintained by the developer diary synchronizer. Human-authored text outside these markers is preserved.", "", MANAGED_END])
@@ -1352,21 +1399,13 @@ def sync_issues(
         creates += 1
         results.append(record)
 
-    for task in candidates[max_candidates:]:
-        results.append(
-            {
-                "source_key": task["source_key"],
-                "source": f"{task['source']}:{task['line']}",
-                "title": _issue_title(task),
-                "status": "skipped_candidate_limit",
-            }
-        )
     return {
         "scan_complete": True,
         "apply": apply,
         "max_new_issues": max_new_issues,
         "candidate_count": len(candidates),
         "processed_count": min(len(candidates), max_candidates),
+        "omitted_candidate_count": max(0, len(candidates) - max_candidates),
         "created_count": creates if apply else 0,
         "would_create_count": (
             0 if apply else sum(record.get("status") == "preview_create" for record in results)

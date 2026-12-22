@@ -126,7 +126,12 @@ Status: Active
 - Issue synchronization now separates concrete autonomous work from historical,
   research, analysis, decision, approval, and representative-hardware packets.
   The latter receive `status:needs-info` and never enter the Copilot coding queue
-  until a human supplies implementation-ready acceptance criteria.
+  until a human supplies implementation-ready acceptance criteria. Copilot-ready
+  checkboxes are emitted as one issue with one acceptance criterion; title-only,
+  specification/evidence, and multi-wave packets remain human-scoped. Preview
+  output is bounded to the first 50 processed candidates and records omitted
+  candidates as a count instead of serializing   every skipped task. Human-scoped bodies carry an explicit scoping gate instead
+  of a coding-PR contract and cannot retain a Copilot coding assignment.
 - The serialized Copilot Roadmap queue reconciles twice daily and advances
   immediately on a coding-agent PR's `ready_for_review` or `closed` event.
   Production checkout is pinned to `develop`; the event is ignored unless the
