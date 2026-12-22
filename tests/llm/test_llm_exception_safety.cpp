@@ -483,6 +483,45 @@ TEST(LLMExceptionSafety, GpuVramAllocatorRollbackUsesReservedRequestSize) {
     EXPECT_EQ(policy.GetGPUMemoryUsed(), 0u);
 }
 
+TEST(LLMExceptionSafety, GpuVramAllocatorResetRollsBackActiveReservations) {
+    themis::llm::lora::VRAMAllocator allocator(
+        themis::acceleration::BackendType::CUDA);
+    if (!allocator.is_available()) {
+        GTEST_SKIP() << "CUDA backend unavailable";
+    }
+
+    auto& policy = themis::gpu::GPUMemoryManager::GetInstance();
+    policy.Reset();
+
+    void* allocation = allocator.allocate(65, 256);
+    ASSERT_NE(allocation, nullptr);
+    ASSERT_GT(policy.GetGPUMemoryUsed(), 0u);
+
+    allocator.reset();
+
+    EXPECT_EQ(policy.GetGPUMemoryUsed(), 0u);
+    EXPECT_EQ(allocator.get_stats().allocated_bytes, 0u);
+}
+
+TEST(LLMExceptionSafety, VramAllocatorCoalescingDoesNotReenterMutex) {
+    themis::llm::lora::VRAMAllocator allocator(
+        themis::acceleration::BackendType::CPU);
+    ASSERT_TRUE(allocator.is_available());
+
+    std::vector<void*> allocations;
+    for (int index = 0; index < 101; ++index) {
+        void* allocation = allocator.allocate(64);
+        ASSERT_NE(allocation, nullptr);
+        allocations.push_back(allocation);
+    }
+
+    for (void* allocation : allocations) {
+        allocator.deallocate(allocation);
+    }
+
+    EXPECT_EQ(allocator.get_stats().allocated_bytes, 0u);
+}
+
 /**
  * @test KVCacheBufferDestructorIsNoexcept
  * @brief KVCacheBuffer destructor must be declared noexcept.

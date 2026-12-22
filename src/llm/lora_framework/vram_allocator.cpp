@@ -853,6 +853,12 @@ void VRAMAllocator::reset() {
     for (auto& block : memory_pool_) {
         if (block.ptr != nullptr) {
             release_backend_ptr_(block.ptr, block.size);
+            if (!block.is_free && is_gpu_backend(backend_)) {
+                auto& policy = themis::gpu::GPUMemoryManager::GetInstance();
+                if (policy.isGPUEnabled()) {
+                    policy.DeallocateGPU(static_cast<uint64_t>(block.policy_bytes));
+                }
+            }
         }
     }
 
@@ -1080,7 +1086,7 @@ void VRAMAllocator::coalesce_free_blocks() {
     auto it = memory_pool_.begin();
     while (it != memory_pool_.end()) {
         if (it->is_free) {
-            deallocate_to_backend(it->ptr);
+            release_backend_ptr_(it->ptr, it->size);
             it = memory_pool_.erase(it);
         } else {
             ++it;

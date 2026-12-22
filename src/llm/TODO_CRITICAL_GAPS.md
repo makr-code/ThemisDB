@@ -51,8 +51,7 @@ Exact model backend not verifiable from final document text alone.
     roll back canonical VRAM reservations and cannot double-free after handoff.
   - Validation: focused failure-injection tests cover holder construction and
     metadata allocation for CPU, default-GPU, device-specific GPU, and LoRA
-    backend pooling; equivalent production-source harnesses passed under
-    ASan/LSan with leak detection.
+    backend pooling.
 **Action:**
 - Use RAII wrappers for all resources
 - Ensure all resources are released in exception paths
