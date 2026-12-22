@@ -54,6 +54,21 @@ struct ServerAuthorizationTestAccess {
                       const http::request<http::string_body>& request) {
         return server.routeRequest(request);
     }
+    static void configureRateLimit(HttpServer& server, std::size_t capacity) {
+        themis::server::RateLimitingMiddleware::Config config;
+        config.default_capacity = capacity;
+        config.default_refill_rate = 0.0001;
+        server.rate_limiting_middleware_ =
+            std::make_unique<themis::server::RateLimitingMiddleware>(config);
+    }
+    static void resetRateLimit(HttpServer& server) {
+        if (server.rate_limiting_middleware_) {
+            server.rate_limiting_middleware_->reset();
+        }
+    }
+    static auto rateLimitStats(HttpServer& server) {
+        return server.rate_limiting_middleware_->getStats();
+    }
     static uint16_t boundPort(const HttpServer& server) {
         return server.acceptor_.is_open()
             ? server.acceptor_.local_endpoint().port() : 0;
@@ -221,6 +236,10 @@ protected:
     }
 
     void TearDown() override {
+        auto& tenants = themis::TenantManager::instance();
+        for (const auto& tenant_id : tenant_ids_) {
+            (void)tenants.deleteTenant(tenant_id);
+        }
         server_.reset();
 #if THEMIS_ENABLE_LLM
         if (skills_runtime_) {
@@ -282,6 +301,24 @@ protected:
         std::replace(encoded.begin(), encoded.end(), '/', '_');
         while (!encoded.empty() && encoded.back() == '=') encoded.pop_back();
         return encoded;
+    }
+
+    std::string createQuotaTenant(
+        std::string suffix,
+        std::uint32_t max_connections = 1,
+        std::uint32_t max_queries = 1) {
+        const auto id = "quota-ingress-" + std::move(suffix) + "-" +
+            std::to_string(
+                std::chrono::steady_clock::now().time_since_epoch().count());
+        themis::TenantConfig tenant;
+        tenant.tenant_id = id;
+        tenant.display_name = id;
+        tenant.max_connections = max_connections;
+        tenant.max_concurrent_queries = max_queries;
+        const auto created = themis::TenantManager::instance().createTenant(tenant);
+        EXPECT_EQ(created, themis::TenantManager::CreateResult::Success);
+        tenant_ids_.push_back(id);
+        return id;
     }
 
 #if THEMIS_ENABLE_LLM
@@ -346,6 +383,7 @@ modes:
     std::shared_ptr<themis::VectorIndexManager> vector_;
     std::shared_ptr<themis::TransactionManager> transactions_;
     std::unique_ptr<themis::server::HttpServer> server_;
+    std::vector<std::string> tenant_ids_;
 #if THEMIS_ENABLE_LLM
     std::shared_ptr<themis::llm::AgentSkillsHostRuntime> skills_runtime_;
 #endif
@@ -443,6 +481,125 @@ TEST_F(RouteAuthorizationIngress, NativeHttp2SubscriptionsRequireRegisteredScope
     }
     ASSERT_TRUE(Access::http2(*server_, request("/cdc/subscribe/other", "reader")));
     ASSERT_TRUE(Access::http2(*server_, request("/cdc/subscribe?other=1", "reader")));
+}
+
+TEST_F(RouteAuthorizationIngress, TenantAdmissionUsesOnlyVerifiedPrincipal) {
+    const auto tenant_a = createQuotaTenant("principal-a");
+    const auto tenant_b = createQuotaTenant("principal-b");
+    auto& auth = Access::auth(*server_);
+    auth.addToken(
+        {"tenant-stats", "reader", tenant_a, {"metrics:read"}});
+    auth.addToken(
+        {"tenant-query", "reader", tenant_a, {"data:read"}});
+    auth.addToken(
+        {"tenant-unbound", "reader", "", {"metrics:read"}});
+
+    auto& tenants = themis::TenantManager::instance();
+    const auto* usage_a = tenants.getUsage(tenant_a);
+    const auto* usage_b = tenants.getUsage(tenant_b);
+    ASSERT_NE(usage_a, nullptr);
+    ASSERT_NE(usage_b, nullptr);
+
+    Access::configureRateLimit(*server_, 1);
+    server_->start();
+    ASSERT_NE(Access::boundPort(*server_), 0);
+
+    auto stats_request = request("/stats");
+    const auto denied_before_admission = networkRequest(stats_request);
+    EXPECT_EQ(denied_before_admission.result(), http::status::unauthorized);
+    EXPECT_EQ(Access::rateLimitStats(*server_).active_clients, 0u);
+    EXPECT_EQ(usage_a->total_requests.load(), 0u);
+    EXPECT_EQ(usage_b->total_requests.load(), 0u);
+
+    stats_request = request("/stats", "invalid");
+    EXPECT_EQ(networkRequest(stats_request).result(), http::status::unauthorized);
+    stats_request = request("/stats", "tenant-unbound");
+    stats_request.set("X-Tenant-ID", tenant_a);
+    EXPECT_EQ(networkRequest(stats_request).result(), http::status::forbidden);
+
+    stats_request = request("/stats", "tenant-stats");
+    stats_request.set("X-Tenant-ID", "");
+    EXPECT_EQ(networkRequest(stats_request).result(), http::status::forbidden);
+    stats_request.set("X-Tenant-ID", tenant_b);
+    EXPECT_EQ(networkRequest(stats_request).result(), http::status::forbidden);
+    stats_request = request("/stats", "tenant-stats");
+    stats_request.insert("X-Tenant-ID", tenant_a);
+    stats_request.insert("X-Tenant-ID", tenant_b);
+    EXPECT_EQ(networkRequest(stats_request).result(), http::status::forbidden);
+    EXPECT_EQ(usage_a->active_connections.load(), 0u);
+    EXPECT_EQ(usage_a->active_queries.load(), 0u);
+    EXPECT_EQ(usage_a->total_requests.load(), 0u);
+    EXPECT_EQ(usage_b->active_connections.load(), 0u);
+    EXPECT_EQ(usage_b->active_queries.load(), 0u);
+    EXPECT_EQ(usage_b->total_requests.load(), 0u);
+    EXPECT_EQ(Access::rateLimitStats(*server_).active_clients, 0u);
+
+    // Headerless admission is retained: the verified principal tenant supplies
+    // the quota namespace, and a matching header is only an optional assertion.
+    stats_request = request("/stats", "tenant-stats");
+    EXPECT_EQ(networkRequest(stats_request).result(), http::status::ok);
+    EXPECT_EQ(usage_a->active_connections.load(), 0u);
+    EXPECT_EQ(usage_a->total_requests.load(), 1u);
+    stats_request.set("X-Tenant-ID", tenant_a);
+    EXPECT_EQ(networkRequest(stats_request).result(), http::status::too_many_requests);
+
+    // Identity denial remains ahead of an already-consumed 429 path and of a
+    // subsequently exhausted 503 path.
+    EXPECT_EQ(networkRequest(request("/stats", "invalid")).result(),
+              http::status::unauthorized);
+    themis::AuthMiddleware::JWTConfig jwt_config;
+    jwt_config.jwks_url = "http://127.0.0.1:1/jwks";
+    jwt_config.expected_issuer = "quota-issuer";
+    jwt_config.expected_audience = "quota-audience";
+    auth.enableJWT(jwt_config);
+    const auto expired = base64Url(R"({"alg":"RS256","kid":"expired"})") + "." +
+        base64Url(nlohmann::json{
+            {"sub", "expired-user"}, {"iss", jwt_config.expected_issuer},
+            {"aud", jwt_config.expected_audience}, {"exp", 1}}.dump()) +
+        ".AA";
+    EXPECT_EQ(networkRequest(request("/stats", expired)).result(),
+              http::status::unauthorized);
+
+    Access::resetRateLimit(*server_);
+    ASSERT_TRUE(tenants.acquireConnection(tenant_a));
+    EXPECT_EQ(networkRequest(request("/stats", "tenant-stats")).result(),
+              http::status::service_unavailable);
+    EXPECT_EQ(networkRequest(request("/stats", "invalid")).result(),
+              http::status::unauthorized);
+    tenants.releaseConnection(tenant_a);
+
+    Access::resetRateLimit(*server_);
+    ASSERT_TRUE(tenants.acquireQuerySlot(tenant_a));
+    auto query = request("/query", "tenant-query");
+    query.method(http::verb::post);
+    query.set(http::field::content_type, "application/json");
+    query.body() = R"({"table":"unreachable"})";
+    query.prepare_payload();
+    EXPECT_EQ(networkRequest(query).result(), http::status::service_unavailable);
+    EXPECT_EQ(usage_a->active_queries.load(), 1u);
+    auto denied_query = query;
+    denied_query.erase(http::field::authorization);
+    denied_query.set(http::field::authorization, "Bearer invalid");
+    EXPECT_EQ(networkRequest(denied_query).result(), http::status::unauthorized);
+    EXPECT_EQ(usage_a->active_queries.load(), 1u);
+    tenants.releaseQuerySlot(tenant_a);
+    EXPECT_EQ(usage_a->active_queries.load(), 0u);
+}
+
+TEST_F(RouteAuthorizationIngress, AuthDisabledTrustedModePreservesTenantRouting) {
+    const auto tenant = createQuotaTenant("trusted-disabled");
+    Access::auth(*server_).clearTokens();
+    auto& tenants = themis::TenantManager::instance();
+    Access::configureRateLimit(*server_, 10);
+    server_->start();
+
+    auto request_with_tenant = request("/stats");
+    request_with_tenant.set("X-Tenant-ID", tenant);
+    EXPECT_EQ(networkRequest(request_with_tenant).result(), http::status::ok);
+    ASSERT_TRUE(tenants.acquireConnection(tenant));
+    EXPECT_EQ(networkRequest(request_with_tenant).result(),
+              http::status::service_unavailable);
+    tenants.releaseConnection(tenant);
 }
 
 TEST_F(RouteAuthorizationIngress, ForeignTenantIsDeniedAcrossIngressTransports) {

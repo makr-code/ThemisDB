@@ -57,8 +57,11 @@ protected:
             const auto put_status = index_->put("articles", entity);
             ASSERT_TRUE(put_status.ok) << put_status.message;
         }
+        themis::server::ContentApiConfig content_config;
+        content_config.trusted_single_tenant_mode = true;
         handler_ = std::make_unique<themis::server::ContentApiHandler>(
-            db_, nullptr, nullptr, nullptr, index_, nullptr);
+            db_, nullptr, nullptr, nullptr, index_, nullptr,
+            content_config, nullptr);
     }
 
     void TearDown() override {

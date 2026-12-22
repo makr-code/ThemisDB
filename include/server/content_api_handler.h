@@ -14,6 +14,7 @@
 #include "query/request_context.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <boost/beast/http.hpp>
 
@@ -27,6 +28,7 @@ namespace themis {
 class RocksDBWrapper;
 class SecondaryIndexManager;
 class VectorIndexManager;
+class PolicyEngine;
 
 namespace content {
 class ContentManager;
@@ -35,15 +37,43 @@ class ContentProcessor;
 
 namespace server {
 
+/**
+ * @brief Sole-tenant authorization configuration for content read selection.
+ */
+struct ContentApiConfig {
+    /** @brief The sole tenant that may access this dedicated database. */
+    std::string tenant_id;
+    /**
+     * @brief Explicitly permit unauthenticated reads in a trusted local single-tenant deployment.
+     * @note No caller-selected identity is accepted in this mode.
+     */
+    bool trusted_single_tenant_mode = false;
+};
+
 class ContentApiHandler {
 public:
+    /**
+     * @brief Constructs the content handler and its full-text authorization boundary.
+     * @param storage Borrowed-shared storage owner used by content operations.
+     * @param content_manager Optional content manager.
+     * @param content_processor Optional content processor.
+     * @param auth Optional authentication middleware; disabled or absent auth is
+     *        denied unless trusted single-tenant mode is explicitly configured.
+     * @param secondary_index Optional secondary-index provider.
+     * @param vector_index Optional vector-index provider.
+     * @param config Sole-tenant policy for table-selecting full-text reads.
+     * @param policy_engine Borrowed exact collection-policy provider; it must
+     *        outlive this handler. Null fails authenticated requests closed.
+     */
     ContentApiHandler(
         std::shared_ptr<RocksDBWrapper> storage,
         std::shared_ptr<content::ContentManager> content_manager,
         std::shared_ptr<content::ContentProcessor> content_processor,
         std::shared_ptr<themis::AuthMiddleware> auth,
         std::shared_ptr<SecondaryIndexManager> secondary_index,
-        std::shared_ptr<VectorIndexManager> vector_index
+        std::shared_ptr<VectorIndexManager> vector_index,
+        ContentApiConfig config = {},
+        PolicyEngine* policy_engine = nullptr
     );
 
     /**
@@ -193,6 +223,22 @@ private:
     std::shared_ptr<themis::AuthMiddleware> auth_;
     std::shared_ptr<SecondaryIndexManager> secondary_index_;
     std::shared_ptr<VectorIndexManager> vector_index_;
+    ContentApiConfig config_;
+    PolicyEngine* policy_engine_ = nullptr;
+
+    /**
+     * @brief Authorize full-text table selection before index metadata or data access.
+     * @param req HTTP request containing a provider-verified credential, when enabled.
+     * @param collection Server-validated logical collection selected by the request.
+     * @return Empty on success; otherwise an HTTP denial response.
+     * @note Auth-disabled operation requires explicit trusted single-tenant mode and
+     *       never derives identity from headers or request JSON. Authenticated
+     *       operation additionally requires a nonempty matching configured tenant
+     *       and an exact `collection:<table>`/`read` PolicyEngine grant.
+     */
+    std::optional<http::response<http::string_body>> requireFulltextReadAccess(
+        const http::request<http::string_body>& req,
+        const std::string& collection);
 
     /**
      * @brief Make Error Response.

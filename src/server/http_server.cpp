@@ -2101,13 +2101,6 @@ HttpServer::HttpServer(
         THEMIS_INFO("BPMN API Handler initialized (ProcessGraphManager not available - endpoints will return 503)");
     }
     
-    // Initialize Content API Handler
-    content_api_ = std::make_unique<themis::server::ContentApiHandler>(
-        storage_, content_manager_, nullptr, auth_,
-        secondary_index_, vector_index_
-    );
-    THEMIS_INFO("Content API Handler initialized");
-
     // Initialize ContentFS (binary content CRUD over HTTP: PUT/GET/HEAD/DELETE /api/v1/content/fs/{pk})
     if (storage_) {
         try {
@@ -2797,6 +2790,15 @@ HttpServer::HttpServer(
     if (entity_api_) {
         entity_api_->setPolicyEngine(policy_engine_.get());
     }
+    server::ContentApiConfig content_config;
+    content_config.tenant_id = config_.entity_tenant_id;
+    content_config.trusted_single_tenant_mode =
+        config_.trusted_single_tenant_entity_crud;
+    content_api_ = std::make_unique<themis::server::ContentApiHandler>(
+        storage_, content_manager_, nullptr, auth_,
+        secondary_index_, vector_index_, std::move(content_config),
+        policy_engine_.get());
+    THEMIS_INFO("Content API Handler initialized with collection policy");
     // ExportApiHandler expects themis::governance::PolicyEngine while HttpServer
     // currently owns themis::PolicyEngine. Keep exports operational without
     // unsafe cross-namespace pointer casting.
@@ -7552,7 +7554,17 @@ http::response<http::string_body> HttpServer::routeRequest(
         }
     }
 
-    // Check rate limit BEFORE processing request
+    // Identity and route-scope authorization precede all stateful admission.
+    // This prevents denied or malformed requests from consuming rate-limit,
+    // tenant/session, connection, or query capacity.
+    AuthContext authenticated_identity;
+    if (auto denied = requireRegisteredAccess(
+            req, false, &authenticated_identity)) {
+        return std::move(*denied);
+    }
+
+    // A verified identity may now own rate-limit state. Tenant quota selection
+    // below uses only the identity returned by that same authorization decision.
     if (auto rate_limit_response = checkRateLimit(req)) {
         auto end = std::chrono::steady_clock::now();
         auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
@@ -7561,46 +7573,46 @@ http::response<http::string_body> HttpServer::routeRequest(
         return *rate_limit_response;
     }
 
-    // Check tenant quotas BEFORE processing request
-    // Note: Tenant context will be acquired if tenant is identified
     std::optional<themis::TenantContext> tenant_ctx_opt;
     std::unique_ptr<themis::TenantContextGuard> tenant_guard;
     {
         auto& tenant_mgr = themis::TenantManager::instance();
-        
-        // Extract tenant ID from request - optimize by checking header directly first
         std::optional<std::string> tenant_id_opt;
-        auto tenant_header_it = req.find("X-Tenant-ID");
-        if (tenant_header_it != req.end()) {
-            tenant_id_opt = std::string(tenant_header_it->value());
+        const bool auth_enabled = auth_ && auth_->isEnabled();
+        if (auth_enabled) {
+            if (!authenticated_identity.tenant_id.empty()) {
+                tenant_id_opt = authenticated_identity.tenant_id;
+            }
         } else {
-            // Fallback: check path prefix (only if header not present)
+            // This is the only trusted exception to principal-derived tenant
+            // admission. Authentication-disabled operation is established
+            // explicitly by the loopback/development construction policy and
+            // preserves its existing header/domain/path/default routing.
+            if (!allow_unauthenticated_) {
+                return makeErrorResponse(
+                    http::status::service_unavailable,
+                    "Authentication is required for this deployment", req);
+            }
             std::unordered_map<std::string, std::string> headers = {};
-
             for (auto const& field : req) {
                 headers[std::string(field.name_string())] = std::string(field.value());
             }
             tenant_id_opt = tenant_mgr.extractTenantId(headers, target);
         }
-        
+
         if (tenant_id_opt) {
             const std::string& tenant_id = *tenant_id_opt;
-            
-            // Get tenant config and create context
             auto tenant_config = tenant_mgr.getTenant(tenant_id);
             if (tenant_config) {
-                tenant_ctx_opt = themis::TenantContext::fromConfig(*tenant_config, "");
-                
-                // Use RAII guard to acquire connection slot (automatically released on scope exit)
+                tenant_ctx_opt = themis::TenantContext::fromConfig(
+                    *tenant_config, authenticated_identity.user_id,
+                    authenticated_identity.groups);
                 tenant_guard = std::make_unique<themis::TenantContextGuard>(*tenant_ctx_opt);
-                
+
                 if (!tenant_guard->hasConnection()) {
-                    // Connection quota exceeded
                     auto end = std::chrono::steady_clock::now();
                     auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-                    
                     THEMIS_WARN("Tenant connection quota exceeded: tenant={}", tenant_id);
-                    
                     http::response<http::string_body> res{http::status::service_unavailable, req.version()};
                     res.set(http::field::content_type, "application/json");
                     nlohmann::json body = {
@@ -7612,34 +7624,25 @@ http::response<http::string_body> HttpServer::routeRequest(
                     res.body() = body.dump();
                     applyGovernanceHeaders(req, res);
                     res.prepare_payload();
-                    // Use separate metric for quota exceeded (not rate limited)
-                    // tenant_mgr has no recordQuotaExceeded, so we document this in logs only
                     recordLatency(duration);
                     span.setStatus(false, "tenant_quota_exceeded");
                     return res;
                 }
-                
-                // Check query quota for query endpoints
+
                 std::string quota_path = target;
                 auto qpos = quota_path.find('?');
                 if (qpos != std::string::npos) {
                   quota_path = quota_path.substr(0, qpos);
                 }
-                
-                // Use prefix match for /search/* to catch all search endpoints
                 bool is_query_endpoint = (quota_path == "/query" || 
                                          quota_path.rfind("/search/", 0) == 0 ||
                                          quota_path.rfind("/api/aql", 0) == 0);
-                
+
                 if (is_query_endpoint) {
-                    // Acquire query slot via RAII guard
                     if (!tenant_guard->acquireQuerySlot()) {
-                        // Query quota exceeded
                         auto end = std::chrono::steady_clock::now();
                         auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-                        
                         THEMIS_WARN("Tenant query quota exceeded: tenant={}", tenant_id);
-                        
                         http::response<http::string_body> res{http::status::service_unavailable, req.version()};
                         res.set(http::field::content_type, "application/json");
                         nlohmann::json body = {
@@ -7658,13 +7661,6 @@ http::response<http::string_body> HttpServer::routeRequest(
                 }
             }
         }
-    }
-    // tenant_guard will automatically release connection/query slots when it goes out of scope
-
-    // HTTP/1, HTTP/2 and HTTP/3 all enter here, including REST and SSE.
-    // Enforce before early plugin dispatch and before parsing request bodies.
-    if (auto denied = requireRegisteredAccess(req)) {
-        return *denied;
     }
 
     // Early routing for Ethics AI API
@@ -15163,8 +15159,12 @@ http::response<http::string_body> HttpServer::handleConfig(
 
 std::optional<http::response<http::string_body>> HttpServer::requireScope(
     const http::request<http::string_body>& req,
-    std::string_view scope
+    std::string_view scope,
+    AuthContext* auth_context
 ) {
+    if (auth_context != nullptr) {
+        *auth_context = {};
+    }
     if (!auth_ || !auth_->isEnabled()) {
         if (allow_unauthenticated_) {
             return std::nullopt;
@@ -15201,11 +15201,17 @@ std::optional<http::response<http::string_body>> HttpServer::requireScope(
         return res;
     }
     auto ar = auth_->authorize(*token, scope);
-    // Tenant headers select a namespace, never grant access to another tenant.
-    // Preserve existing headerless and unbound-principal behavior.
-    const auto tenant = req.find("X-Tenant-ID");
-    if (ar.authorized && !ar.tenant_id.empty() && tenant != req.end() &&
-        std::string_view(tenant->value().data(), tenant->value().size()) != ar.tenant_id) {
+    // A tenant header is only a consistency check against the verified
+    // principal. It never supplies tenant identity for admission.
+    const auto tenant_headers = req.equal_range("X-Tenant-ID");
+    const auto tenant_header_count =
+        std::distance(tenant_headers.first, tenant_headers.second);
+    if (ar.authorized && tenant_header_count != 0 &&
+        (tenant_header_count != 1 || ar.tenant_id.empty() ||
+         tenant_headers.first->value().empty() ||
+         std::string_view(
+             tenant_headers.first->value().data(),
+             tenant_headers.first->value().size()) != ar.tenant_id)) {
         ar.authorized = false;
         ar.failure = AuthMiddleware::AuthResult::Failure::PermissionDenied;
         ar.reason = "Tenant mismatch";
@@ -15229,11 +15235,22 @@ std::optional<http::response<http::string_body>> HttpServer::requireScope(
     res.prepare_payload();
         return res;
     }
+    if (auth_context != nullptr) {
+        auth_context->user_id = ar.user_id;
+        auth_context->tenant_id = ar.tenant_id;
+        auth_context->groups = ar.groups;
+        auth_context->credential_revision_handle =
+            ar.credential_revision_handle;
+    }
     return std::nullopt;
 }
 
 std::optional<http::response<http::string_body>> HttpServer::requireRegisteredAccess(
-    const http::request<http::string_body>& req, bool websocket_upgrade) {
+    const http::request<http::string_body>& req, bool websocket_upgrade,
+    AuthContext* auth_context) {
+    if (auth_context != nullptr) {
+        *auth_context = {};
+    }
     std::string_view path(req.target().data(), req.target().size());
     path = path.substr(0, path.find('?'));
     const auto* policy = websocket_upgrade
@@ -15255,9 +15272,9 @@ std::optional<http::response<http::string_body>> HttpServer::requireRegisteredAc
     }
     if (policy->scope.empty()) return std::nullopt;
     if (policy->name == "Config" && req.method() != http::verb::get) {
-        return requireScope(req, "config:write");
+        return requireScope(req, "config:write", auth_context);
     }
-    return requireScope(req, policy->scope);
+    return requireScope(req, policy->scope, auth_context);
 }
 
 std::optional<http::response<http::string_body>> HttpServer::requireHttp2StreamAccess(

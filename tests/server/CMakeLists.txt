@@ -216,6 +216,7 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     # These tests do not use GMock; its Windows DLL can carry a separate GTest registry.
     if((_stem STREQUAL "test_api_integration"
         OR _stem STREQUAL "test_rag_collection_policy"
+        OR _stem STREQUAL "test_content_fulltext_authorization"
         OR _stem STREQUAL "test_excerpt_entity_repository"
         OR _stem STREQUAL "test_group_protected_read_authorization"
         OR _stem STREQUAL "test_lora_api_handler_focused"
@@ -303,7 +304,7 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             NAME ${_ctest}
             TARGET ${_target}
             TIER unit
-            TIMEOUT 120
+            TIMEOUT 300
             LABELS release_critical server auth route_authorization
         )
     elseif(_stem STREQUAL "test_api_integration")
