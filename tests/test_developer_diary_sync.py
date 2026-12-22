@@ -29,7 +29,7 @@ def sample_tree(tmp_path: Path) -> dict:
         tmp_path / "src" / "ROADMAP.md",
         """\
 ## Consolidated Tasks
-- [ ] alpha: reduce cache memory use
+- [ ] alpha: implement cache memory reduction
 - [ ] An unassigned root task
 """,
     )
@@ -37,7 +37,7 @@ def sample_tree(tmp_path: Path) -> dict:
         tmp_path / "src" / "alpha" / "ROADMAP.md",
         """\
 ## High Priority
-- [ ] alpha: reduce cache memory use
+- [ ] alpha: implement cache memory reduction
 
 ## Other Work
 - [~] Keep bounded cache metrics
@@ -136,7 +136,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         )
     def test_issue_metadata_defaults_only_unknown_target_to_backlog(self):
         metadata_index = diary._issue_metadata_index(self.tmp_path, "owner/repo")
-        task = {"module": "missing-area", "priority": "unspecified", "text": "Plan future work"}
+        task = {"module": "missing-area", "priority": "unspecified", "text": "Implement future work"}
 
         metadata = diary._issue_metadata(task, metadata_index)
 
@@ -179,11 +179,21 @@ class DeveloperDiarySyncTests(unittest.TestCase):
             **ready,
             "text": "Publish named-topology multi-device benchmark evidence",
         }
+        specification = {
+            **ready,
+            "text": "Specify stable overload and ownership semantics",
+        }
+        title_only = {
+            **ready,
+            "text": "ACC-DISPATCH-01 — Index/backend boundary and actual device",
+        }
 
         self.assertTrue(diary.copilot_ready(ready))
         self.assertFalse(diary.copilot_ready(historical))
         self.assertFalse(diary.copilot_ready(approval))
         self.assertFalse(diary.copilot_ready(release_evidence))
+        self.assertFalse(diary.copilot_ready(specification))
+        self.assertFalse(diary.copilot_ready(title_only))
 
     def test_issue_metadata_fails_closed_without_required_governance_metadata(self):
         metadata_index = {
@@ -199,8 +209,8 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         tasks = [
             {
                 "module": "alpha",
-                "text": f"Task {number}",
-                "context": "Roadmap > Planned Features",
+                "text": f"Historical task {number}",
+                "context": "Roadmap > Historical Analysis",
                 "status": "open",
                 "priority": "unspecified",
                 "source": "src/alpha/ROADMAP.md",
@@ -218,6 +228,53 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         self.assertEqual([len(item["package_tasks"]) for item in packages], [20, 20, 2])
         self.assertTrue(all(" (part " in item["text"] for item in packages))
         self.assertEqual(len({item["source_key"] for item in packages}), 3)
+
+    def test_copilot_ready_tasks_create_one_issue_each(self):
+        tasks = [
+            {
+                "module": "alpha",
+                "text": f"Implement focused behavior {number}",
+                "context": "Roadmap > Planned Features",
+                "status": "open",
+                "priority": "unspecified",
+                "source": "src/alpha/ROADMAP.md",
+                "line": number,
+                "source_key": f"key-{number}",
+                "issue_refs": [],
+                "duplicate_sources": [],
+            }
+            for number in range(1, 4)
+        ]
+
+        packages = diary.build_work_packages(tasks)
+
+        self.assertEqual(len(packages), 3)
+        self.assertTrue(all(len(item["package_tasks"]) == 1 for item in packages))
+        self.assertEqual(
+            [item["text"] for item in packages],
+            [task["text"] for task in tasks],
+        )
+        self.assertTrue(all(item["copilot_ready"] for item in packages))
+
+    def test_ready_task_does_not_reuse_human_scoped_package_issue(self):
+        task = {
+            "module": "alpha",
+            "text": "Implement focused behavior",
+            "context": "Roadmap > Planned Features",
+            "source": "src/alpha/ROADMAP.md",
+            "line": 4,
+            "source_key": "key-4",
+            "issue_refs": [],
+            "duplicate_sources": [],
+            "package_tasks": [],
+        }
+        human_issue = {
+            "number": 88,
+            "body": diary.SOURCE_MARKER.format(key="key-4"),
+            "labels": [{"name": "status:needs-info"}],
+        }
+
+        self.assertEqual(diary._work_package_matches([human_issue], task), [])
 
     def test_issue_body_has_only_acceptance_task_checkboxes(self):
         tasks = [
@@ -247,12 +304,16 @@ class DeveloperDiarySyncTests(unittest.TestCase):
             },
         ]
 
-        package = diary.build_work_packages(tasks)[0]
-        body = diary._managed_block(package)
+        packages = diary.build_work_packages(tasks)
+        bodies = [diary._managed_block(package) for package in packages]
 
-        self.assertEqual(len(re.findall(r"(?m)^- \[[ xX]\] ", body)), 2)
-        self.assertIn(r"\[ \] parser", body)
-        self.assertIn(r"\[x\] compatibility", body)
+        self.assertEqual(len(packages), 2)
+        self.assertTrue(
+            all(len(re.findall(r"(?m)^- \[[ xX]\] ", body)) == 1 for body in bodies)
+        )
+        combined = "\n".join(bodies)
+        self.assertIn(r"\[ \] parser", combined)
+        self.assertIn(r"\[x\] compatibility", combined)
 
     def test_scan_ignores_examples_code_blocks_and_historical_statuses(self):
         report = sample_tree(self.tmp_path)
@@ -284,7 +345,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
 
     def test_root_and_module_roadmap_duplicates_merge_without_duplicate_task(self):
         report = sample_tree(self.tmp_path)
-        matching = [task for task in report["tasks"] if task["text"] == "alpha: reduce cache memory use"]
+        matching = [task for task in report["tasks"] if task["text"] == "alpha: implement cache memory reduction"]
 
         self.assertEqual(len(matching), 1)
         self.assertEqual(matching[0]["module"], "alpha")
@@ -533,8 +594,10 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         self.assertEqual(result["results"][0]["milestone"], 1)
         self.assertEqual(
             [entry["status"] for entry in result["results"]],
-            ["preview_create", "preview_create", "skipped_run_limit", "skipped_candidate_limit"],
+            ["preview_create", "preview_create", "skipped_run_limit"],
         )
+        self.assertEqual(result["processed_count"], 3)
+        self.assertEqual(result["omitted_candidate_count"], 1)
         self.assertEqual(self.title_search_mock.call_count, 2)
 
     def test_issue_batch_limit_remains_bounded(self):
@@ -655,7 +718,13 @@ class DeveloperDiarySyncTests(unittest.TestCase):
             "Human-maintained acceptance criteria.\n"
         )
         report["tasks"] = [task]
-        issue = {"number": 88, "state": "open", "body": body, "html_url": "https://example.test/88"}
+        issue = {
+            "number": 88,
+            "state": "open",
+            "body": body,
+            "labels": [{"name": "queue/roadmap-copilot"}],
+            "html_url": "https://example.test/88",
+        }
         with patch.object(diary, "_issue_index", return_value=[issue]), patch.object(
             diary, "_run_issue_mutation", return_value={"number": 88}
         ) as mutation:
@@ -685,6 +754,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
                 {"name": "human-review"},
                 {"name": "type:enhancement"},
                 {"name": "status:open"},
+                {"name": "queue/roadmap-copilot"},
             ],
             "milestone": {"number": 99, "title": "Human milestone"},
             "html_url": "https://example.test/88",
@@ -772,6 +842,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
             "number": 88,
             "state": "open",
             "body": marker,
+            "labels": [{"name": "queue/roadmap-copilot"}],
             "pull_request": {"url": "https://api.example/pulls/88"},
         }
 
@@ -874,16 +945,17 @@ class DeveloperDiarySyncTests(unittest.TestCase):
             issues = diary._issue_index(self.tmp_path, "owner/repo")
 
         self.assertEqual([issue["number"] for issue in issues], [1, 2])
-        self.assertEqual(api.call_args.args[1], "repos/owner/repo/issues")
+        self.assertEqual(api.call_count, 2)
         self.assertEqual(
-            api.call_args.kwargs["fields"],
-            {
-                "state": "all",
-                "labels": "queue/roadmap-copilot",
-                "per_page": 100,
-            },
+            [call.kwargs["fields"]["labels"] for call in api.call_args_list],
+            ["queue/roadmap-copilot", "status:needs-info"],
         )
-        self.assertEqual(api.call_args.kwargs["timeout"], diary.ISSUE_INDEX_TIMEOUT_SECONDS)
+        self.assertTrue(
+            all(
+                call.kwargs["timeout"] == diary.ISSUE_INDEX_TIMEOUT_SECONDS
+                for call in api.call_args_list
+            )
+        )
 
         too_many = [
             {"number": number, "body": f"Developer diary source key: {number}"}
@@ -907,12 +979,13 @@ class DeveloperDiarySyncTests(unittest.TestCase):
             issues,
             [{"number": 1, "body": "Developer diary source key: one"}],
         )
+        self.assertEqual(len(run.call_args_list), 2)
         self.assertEqual(
-            run.call_args.args[0],
+            run.call_args_list[-1].args[0],
             [
                 "gh", "api", "--method", "GET", "--paginate", "--slurp",
                 "repos/owner/repo/issues", "-f", "state=all",
-                "-f", "labels=queue/roadmap-copilot",
+                "-f", "labels=status:needs-info",
                 "-f", "per_page=100",
             ],
         )

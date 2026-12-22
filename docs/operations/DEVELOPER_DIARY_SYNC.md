@@ -46,9 +46,12 @@ triage workflows. Historical reports and specialized cross-module analyses
 outside these three managed outputs are not overwritten.
 
 Open source tasks are converted into compact work packages before issue
-synchronization. Tasks are grouped deterministically by module, source document,
-and the first two section headings. A package contains at most 20 checkbox tasks;
-larger sections are split into stable numbered parts. Existing issues referenced
+synchronization. A Copilot-ready source checkbox becomes its own issue with one
+acceptance criterion, so the coding agent never receives a multi-wave bundle.
+Tasks requiring human scoping are grouped deterministically by module, source
+document, and the first two section headings; a human-scoped package contains at
+most 20 checkbox tasks and is never admitted to the Copilot queue. Larger human
+sections are split into stable numbered parts. Existing issues referenced
 directly by a source remain individual links and are not merged into packages.
 The issue body lists every source path/line and turns each task into a reviewable
 acceptance item, while omitting unrelated tasks from the same module.
@@ -121,8 +124,9 @@ CLI’s no-tools invocation and output contract again.
 ## Issue preview and synchronization
 
 Manual dispatch defaults to no issue writes and no documentation PR. Issue
-preview reads only issues bearing the exclusive `queue/roadmap-copilot` label,
-then reports the first 50 candidates in explicit priority/source order. It
+preview reads managed issues bearing either `queue/roadmap-copilot` or
+`status:needs-info`, then reports only the first 50 candidates in explicit
+priority/source order plus the omitted-candidate count. It
 checks explicit source issue references first, then matches the stable
 synchronizer marker locally, and performs a targeted exact-title search only
 before creating a new issue. Ambiguous or
@@ -154,7 +158,12 @@ Every new issue receives the repository labels `type:enhancement`,
 `status:open`, and `automation`. Packets with explicit historical, research,
 gap-analysis, investigation, decision, approval, or representative-hardware
 and named-topology/release-policy blockers receive `status:needs-info` and are
-not admitted to the coding queue.
+not admitted to the coding queue. Specification and evidence verbs such as
+`publish`, `record`, `establish`, `specify`, and `define` are also treated as
+human-scoping work; a Copilot coding issue must request a concrete production
+change with a code/test deliverable. The checkbox text itself must contain an
+implementation verb such as `add`, `implement`, `fix`, `verify`, `test`, or
+`harden`; section titles and noun-only roadmap labels are not executable tasks.
 Other packets receive `queue/roadmap-copilot`. The synchronizer adds the matching `area:<module>` and explicit
 `priority:<level>` labels when those labels exist in the repository. A task
 with exactly one active milestone named in its text is assigned to that
