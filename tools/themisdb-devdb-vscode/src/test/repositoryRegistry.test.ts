@@ -124,3 +124,73 @@ test("registry lock reconciles empty, partial, crashed and PID-reused owners wit
       kill.mock.restore();
     }
   }));
+
+test("Windows replacement keeps readers on the backup while repeated writes preserve the live registry", () =>
+  fixture(async directory => {
+    const registry = new RepositoryRegistry(directory);
+    await registry.initialize();
+    const workspace = repositoryIdForPath(join(directory, "repo-windows-race"));
+    await registry.create({
+      workspace, originUrl: null, githubRepository: "example/windows-race",
+      port: deterministicPort(workspace.id), globalBackendsPath: join(directory, "backends")
+    });
+
+    const originalRename = fs.rename.bind(fs);
+    let exposeGap!: () => void;
+    const gapExposed = new Promise<void>(resolve => { exposeGap = resolve; });
+    let continueReplacement!: () => void;
+    const replacementMayContinue = new Promise<void>(resolve => { continueReplacement = resolve; });
+    let pauseOnce = true;
+    let backupRestores = 0;
+    const rename = mock.method(fs, "rename", async (
+      source: Parameters<typeof fs.rename>[0], destination: Parameters<typeof fs.rename>[1]
+    ) => {
+      const from = String(source);
+      const to = String(destination);
+      if (from === `${registry.path}.bak` && to === registry.path) backupRestores++;
+      if (to === registry.path && from.endsWith(".tmp") &&
+          await fs.lstat(registry.path).then(() => true, () => false)) {
+        const error = new Error("Windows cannot replace an existing file") as NodeJS.ErrnoException;
+        error.code = "EPERM";
+        throw error;
+      }
+      await originalRename(source, destination);
+      if (pauseOnce && from === registry.path && to === `${registry.path}.bak`) {
+        pauseOnce = false;
+        exposeGap();
+        await replacementMayContinue;
+      }
+    });
+    try {
+      const firstWrite = registry.update(workspace.id, current => ({
+        ...current, last_used_at: new Date().toISOString()
+      }));
+      await gapExposed;
+      assert.equal((await registry.find(workspace.id))?.repository_id, workspace.id);
+      assert.equal((await new RepositoryRegistry(directory).find(workspace.id))?.repository_id, workspace.id);
+      assert.equal(registry.findSync(workspace.id)?.repository_id, workspace.id);
+      assert.equal(backupRestores, 0);
+      continueReplacement();
+      await firstWrite;
+
+      const readers = Array.from({ length: 6 }, async () => {
+        for (let index = 0; index < 30; ++index) {
+          assert.equal((await registry.find(workspace.id))?.repository_id, workspace.id);
+        }
+      });
+      const writers = (async () => {
+        for (let index = 0; index < 20; ++index) {
+          await registry.update(workspace.id, current => ({
+            ...current, last_used_at: new Date(Date.now() + index + 1).toISOString()
+          }));
+        }
+      })();
+      await Promise.all([...readers, writers]);
+      assert.equal((await registry.list()).length, 1);
+      assert.equal(backupRestores, 0);
+      await assert.rejects(fs.stat(`${registry.path}.bak`), { code: "ENOENT" });
+    } finally {
+      continueReplacement();
+      rename.mock.restore();
+    }
+  }));

@@ -245,7 +245,10 @@ test("resume verifies installation confinement, executable/config hashes and mis
   const signal = new AbortController().signal;
   await fs.writeFile(join(runtimeDirectory, "runtime.json"), JSON.stringify({
     directory: runtimeDirectory, executable, executableSha256: await hashFile(executable, signal),
-    model: false, release: "v2.4.0-alpha", sha256: digest
+    model: false, release: "v2.4.0-alpha",
+    asset: "backend.zip",
+    source: "https://github.com/makr-code/ThemisDB/releases/download/v2.4.0-alpha/backend.zip",
+    sha256: digest
   }));
   const receipt = {
     directory, runtimeIdentity, executable, config, model: false, tag: "v2.4.0-alpha", port: 28092,
@@ -340,6 +343,81 @@ test("installation reuses the verified runtime while retaining isolated reposito
     disk.mock.restore();
   }
 }));
+
+test("Windows EPERM publication adopts only a fully matching concurrent runtime and rejects unsafe mismatches", () =>
+  fixture(async root => {
+    const reservation = createServer();
+    await new Promise<void>(done => reservation.listen(0, "127.0.0.1", done));
+    const address = reservation.address();
+    assert.ok(address && typeof address !== "string");
+    const port = address.port;
+    await new Promise<void>((done, reject) => reservation.close(error => error ? reject(error) : done()));
+    const parsed = parseRelease(release());
+    const disk = mock.method(fs, "statfs", async () => ({
+      type: 0, bsize: 1, blocks: 8 * 1024 ** 3,
+      bfree: 8 * 1024 ** 3, bavail: 8 * 1024 ** 3, files: 0, ffree: 0
+    }));
+    const download = mock.method(downloads, "downloadRelease", async (options: downloads.DownloadOptions) => {
+      const target = join(options.directory, options.filename);
+      await fs.writeFile(target, zipfile([{
+        name: process.platform === "win32" ? "bin/themis_server.exe" : "bin/themis_server",
+        text: "concurrent runtime"
+      }]));
+      return target;
+    });
+    const originalRename = fs.rename.bind(fs);
+    try {
+      for (const mismatch of [undefined, "package", "executable"] as const) {
+        const scenario = join(root, mismatch ?? "matching");
+        await fs.mkdir(scenario, { recursive: true });
+        let injected = false;
+        const rename = mock.method(fs, "rename", async (
+          source: Parameters<typeof fs.rename>[0], destination: Parameters<typeof fs.rename>[1]
+        ) => {
+          const from = String(source);
+          const to = String(destination);
+          if (!injected && /[\\/]\.runtime-[^\\/]+$/.test(from) &&
+              /[\\/]runtimes[\\/][0-9a-f]{64}$/.test(to)) {
+            injected = true;
+            await fs.cp(from, to, { recursive: true });
+            if (mismatch !== undefined) {
+              const receiptPath = join(to, "runtime.json");
+              const receipt = JSON.parse(await fs.readFile(receiptPath, "utf8"));
+              if (mismatch === "package") receipt.sha256 = "e".repeat(64);
+              else receipt.executableSha256 = "f".repeat(64);
+              await fs.writeFile(receiptPath, JSON.stringify(receipt));
+            }
+            const error = new Error("Windows target directory is non-empty") as NodeJS.ErrnoException;
+            error.code = "EPERM";
+            throw error;
+          }
+          await originalRename(source, destination);
+        });
+        try {
+          const operation = installBackend(
+            scenario, parsed, parsed.assets[0], port, false, digest, new AbortController().signal, () => undefined
+          );
+          if (mismatch === undefined) {
+            const installed = await operation;
+            assert.equal(await fs.readFile(installed.executable, "utf8"), "concurrent runtime");
+            assert.equal(injected, true);
+            assert.deepEqual(await fs.readdir(join(scenario, "runtimes")),
+              [installed.runtimeIdentity]);
+          } else {
+            await assert.rejects(operation, /Invalid backend runtime receipt/);
+            assert.equal(injected, true);
+            assert.deepEqual(await fs.readdir(join(scenario, "repositories")), []);
+            assert.equal((await fs.readdir(join(scenario, "runtimes"))).length, 1);
+          }
+        } finally {
+          rename.mock.restore();
+        }
+      }
+    } finally {
+      download.mock.restore();
+      disk.mock.restore();
+    }
+  }));
 
 test("application-control failures show the Windows status and do not recommend bypassing protection", () => fixture(async directory => {
   for (const code of [0xC0E90002, 0xC0E90002 | 0]) {

@@ -99,8 +99,11 @@ export class RepositoryRegistry {
 
   async initialize(): Promise<void> {
     await fs.mkdir(this.globalStoragePath, { recursive: true, mode: 0o700 });
-    const manifest = await this.read();
-    await this.writeIfMissing(manifest);
+    await this.withLock(async () => {
+      const manifest = await this.read();
+      await this.writeIfMissing(manifest);
+      await fs.rm(`${this.path}.bak`, { force: true });
+    });
   }
 
   async find(repositoryId: string): Promise<RepositoryRegistration | undefined> {
@@ -110,7 +113,7 @@ export class RepositoryRegistry {
 
   findSync(repositoryId: string): RepositoryRegistration | undefined {
     try {
-      return parseManifest(JSON.parse(readFileSync(this.path, "utf8")))
+      return this.readSync()
         .repositories.find(repository => repository.repository_id === repositoryId);
     } catch {
       return undefined;
@@ -195,14 +198,12 @@ export class RepositoryRegistry {
     return {
       get: <T>(requested: string): T | undefined => {
         if (requested !== key) return undefined;
-        let raw: unknown;
         try {
-          raw = JSON.parse(readFileSync(this.path, "utf8"));
+          return this.readSync().repositories
+            .find(value => value.repository_id === repositoryId)?.setup as T | undefined;
         } catch {
           return undefined;
         }
-        const manifest = parseManifest(raw);
-        return manifest.repositories.find(value => value.repository_id === repositoryId)?.setup as T | undefined;
       },
       update: async (requested: string, value: unknown): Promise<void> => {
         if (requested !== key) throw new Error("Unexpected setup state key.");
@@ -212,22 +213,33 @@ export class RepositoryRegistry {
   }
 
   private async read(): Promise<RegistryManifest> {
-    try {
-      return parseManifest(JSON.parse(await fs.readFile(this.path, "utf8")));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+    const candidates = [this.path, `${this.path}.bak`];
+    for (let attempt = 0; attempt < 3; ++attempt) {
+      for (const candidate of candidates) {
         try {
-          await fs.rename(`${this.path}.bak`, this.path);
-          return parseManifest(JSON.parse(await fs.readFile(this.path, "utf8")));
-        } catch (recoveryError) {
-          if ((recoveryError as NodeJS.ErrnoException).code !== "ENOENT") {
-            throw new Error(`Repository registry recovery failed: ${String(recoveryError)}`);
+          return parseManifest(JSON.parse(await fs.readFile(candidate, "utf8")));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            throw new Error(`Repository registry could not be read safely: ${String(error)}`);
           }
         }
-        return { manifest_version: 1, repositories: [] };
       }
-      throw new Error(`Repository registry could not be read safely: ${String(error)}`);
     }
+    return { manifest_version: 1, repositories: [] };
+  }
+
+  private readSync(): RegistryManifest {
+    const candidates = [this.path, `${this.path}.bak`];
+    for (let attempt = 0; attempt < 3; ++attempt) {
+      for (const candidate of candidates) {
+        try {
+          return parseManifest(JSON.parse(readFileSync(candidate, "utf8")));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+      }
+    }
+    return { manifest_version: 1, repositories: [] };
   }
 
   private async writeIfMissing(manifest: RegistryManifest): Promise<void> {
@@ -256,6 +268,7 @@ export class RepositoryRegistry {
   private async replaceManifest(temporary: string): Promise<void> {
     try {
       await fs.rename(temporary, this.path);
+      await fs.rm(`${this.path}.bak`, { force: true });
       return;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;

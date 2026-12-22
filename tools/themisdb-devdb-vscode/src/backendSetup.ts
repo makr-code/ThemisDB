@@ -183,10 +183,12 @@ export async function installBackend(
     }
     let executable: string;
     if (await pathExists(runtimeDirectory)) {
-      const runtime = await loadRuntime(root, runtimeDirectory, signal);
-      if (runtime.release !== release.tag || runtime.packageSha256 !== asset.sha256) {
-        throw new Error("Installed runtime identity does not match the selected release.");
-      }
+      const runtime = await loadRuntime(root, runtimeDirectory, signal, {
+        release: release.tag,
+        asset: asset.name,
+        source: asset.source,
+        packageSha256: asset.sha256
+      });
       executable = runtime.executable;
     } else {
       const staging = await fs.mkdtemp(join(runtimesRoot, ".runtime-"));
@@ -212,8 +214,16 @@ export async function installBackend(
           await fs.rename(staging, runtimeDirectory);
           executable = executable.replace(staging, runtimeDirectory);
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "EEXIST" && (error as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw error;
-          const runtime = await loadRuntime(root, runtimeDirectory, signal);
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code !== "EEXIST" && code !== "ENOTEMPTY" && code !== "EPERM") throw error;
+          if (code === "EPERM" && !await pathExists(runtimeDirectory)) throw error;
+          const runtime = await loadRuntime(root, runtimeDirectory, signal, {
+            release: release.tag,
+            asset: asset.name,
+            source: asset.source,
+            packageSha256: asset.sha256,
+            executableSha256
+          });
           executable = runtime.executable;
         }
       } finally {
@@ -262,7 +272,13 @@ async function removeOwnedAttempt(path: string, repositoryId: string, owner: str
   await fs.rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
-async function loadRuntime(root: string, directory: string, signal: AbortSignal): Promise<{
+async function loadRuntime(root: string, directory: string, signal: AbortSignal, expected: {
+  release: string;
+  asset: string;
+  source: string;
+  packageSha256: string;
+  executableSha256?: string;
+}): Promise<{
   executable: string; executableSha256: string; release: string;
   packageSha256: string;
 }> {
@@ -270,11 +286,22 @@ async function loadRuntime(root: string, directory: string, signal: AbortSignal)
   const actual = await fs.realpath(directory);
   const local = relative(actualRoot, actual);
   if (!/^runtimes[\\/][0-9a-f]{64}$/.test(local)) throw new Error("Runtime is not inside extension storage.");
-  const value: unknown = JSON.parse(await fs.readFile(join(actual, "runtime.json"), "utf8"));
+  const receiptPath = join(actual, "runtime.json");
+  const receiptStat = await fs.lstat(receiptPath);
+  if (receiptStat.isSymbolicLink() || !receiptStat.isFile() || receiptStat.size > 16_384) {
+    throw new Error("Invalid backend runtime receipt.");
+  }
+  const bytes = await fs.readFile(receiptPath);
+  if (bytes.length > 16_384) throw new Error("Invalid backend runtime receipt.");
+  const value: unknown = JSON.parse(bytes.toString("utf8"));
   if (!record(value) || value.directory !== actual || typeof value.executable !== "string" ||
       typeof value.executableSha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.executableSha256) ||
       typeof value.release !== "string" ||
-      typeof value.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.sha256)) {
+      typeof value.asset !== "string" || typeof value.source !== "string" ||
+      typeof value.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.sha256) ||
+      value.release !== expected.release || value.asset !== expected.asset ||
+      value.source !== expected.source || value.sha256 !== expected.packageSha256 ||
+      (expected.executableSha256 !== undefined && value.executableSha256 !== expected.executableSha256)) {
     throw new Error("Invalid backend runtime receipt.");
   }
   const executable = await findBackend(join(actual, "backend"), process.platform === "win32");
@@ -319,7 +346,12 @@ export async function loadInstallation(root: string, directory: string, signal: 
       typeof value.source !== "string" || value.source.length === 0 ||
       typeof value.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.sha256)) throw new Error("Invalid backend receipt.");
   const runtimeDirectory = join(await fs.realpath(root), "runtimes", value.runtimeIdentity);
-  const runtime = await loadRuntime(root, runtimeDirectory, signal);
+  const runtime = await loadRuntime(root, runtimeDirectory, signal, {
+    release: value.tag,
+    asset: value.asset,
+    source: value.source,
+    packageSha256: value.sha256
+  });
   const executable = runtime.executable;
   if (executable !== value.executable || await fs.realpath(executable) !== executable ||
       await fs.realpath(value.config) !== value.config ||
