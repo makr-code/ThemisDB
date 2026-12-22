@@ -149,8 +149,11 @@ P0-Korrekturen wurden auf den kanonischen Verträgen umgesetzt:
 - `gate-pr-merge-readiness.yml` owns the single Final Runtime API invocation;
   the build-components reusable workflow now checks only its release-critical
   suite.
-- `build-sanitizer-nightly.yml` and `build-wave-b-transaction.yml` retain their
-  scheduled/manual runs, but no longer trigger for PRs.
+- `build-sanitizer-nightly.yml`, `wave-a-gpu-ci-execution.yml`, `msvc.yml`, and
+  advanced `security-codeql.yml` retain their scheduled/manual evidence runs but
+  do not run for routine pushes or PRs. GitHub-managed Default CodeQL remains
+  the authoritative PR/push scanner; MSVC, sanitizer, GPU and advanced CodeQL
+  analyses run periodically to avoid duplicate heavy work on every merge.
 - Branch-protection requirements remain unchanged: the release-critical check
   and all-path file-size check stay required. This repository workflow change
   does not alter live branch-protection settings.
@@ -158,7 +161,7 @@ P0-Korrekturen wurden auf den kanonischen Verträgen umgesetzt:
 ### Core-module sanitizer PR lane (2026-11-30)
 
 - `build-sanitizer-nightly.yml` now runs ASan+UBSan for changed storage,
-  transaction, network, query, and auth paths on `develop` and `community` PRs.
+  transaction, network, query, and auth paths in scheduled/manual evidence lanes.
   The existing changed-file selector builds only affected focused targets; the
   PR run is limited to 45 minutes.
 - The scheduled/manual ASan+UBSan suite and TSan suite for transaction,

@@ -1744,11 +1744,11 @@
     "security-codeql.yml": {
       "analyze": {
         "class": "error-summary",
-        "signature": "9bcef8fa9c9af79b"
+        "signature": "6c67f538d4f56156"
       },
       "analyze-csharp": {
         "class": "error-summary",
-        "signature": "6fd3ec73ee09e1f9"
+        "signature": "e8370b18f58de9a7"
       },
       "analyze-rust": {
         "class": "error-summary",

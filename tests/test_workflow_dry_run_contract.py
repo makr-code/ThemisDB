@@ -93,9 +93,9 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         codeql = load_workflow("security-codeql.yml").get(
             True, load_workflow("security-codeql.yml").get("on", {})
         )
-        self.assertIn("src/**", codeql["push"]["paths"])
-        self.assertIn("include/**", codeql["push"]["paths"])
-        self.assertNotIn(".github/workflows/**", codeql["push"]["paths"])
+        self.assertNotIn("push", codeql)
+        self.assertIn("schedule", codeql)
+        self.assertIn("workflow_dispatch", codeql)
 
     def test_pr_core_heavy_steps_are_changed_scope_gated(self) -> None:
         workflow = load_workflow("gate-pr-core.yml")
@@ -141,6 +141,28 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("unset CMAKE_TOOLCHAIN_FILE VCPKG_ROOT", script)
         self.assertGreaterEqual(script.count("-DTHEMIS_ENABLE_LLM=OFF"), 2)
         self.assertGreaterEqual(script.count("-DCMAKE_TOOLCHAIN_FILE="), 2)
+
+    def test_heavy_analysis_uses_periodic_triggers_not_all_pushes(self) -> None:
+        for name in ("msvc.yml", "build-sanitizer-nightly.yml", "wave-a-gpu-ci-execution.yml"):
+            triggers = load_workflow(name).get(
+                True, load_workflow(name).get("on", {})
+            )
+            self.assertNotIn("push", triggers)
+            self.assertNotIn("pull_request", triggers)
+            self.assertIn("schedule", triggers)
+            self.assertIn("workflow_dispatch", triggers)
+
+    def test_dependency_scan_is_manifest_scoped_on_pr_and_weekly(self) -> None:
+        triggers = load_workflow("crda.yml").get(
+            True, load_workflow("crda.yml").get("on", {})
+        )
+        self.assertEqual(
+            triggers["pull_request"]["types"],
+            ["opened", "synchronize", "reopened", "ready_for_review"],
+        )
+        self.assertIn("vcpkg.json", triggers["pull_request"]["paths"])
+        self.assertIn("**/package-lock.json", triggers["pull_request"]["paths"])
+        self.assertIn("schedule", triggers)
 
     def test_ctest_evidence_monitor_fails_closed_for_missing_or_expired_artifacts(self) -> None:
         workflow = load_workflow("maintenance-ctest-evidence-monitor.yml")
@@ -565,6 +587,8 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             {"actions": "read", "contents": "read", "issues": "write"},
         )
         self.assertIn("DEVELOPER_DIARY_ISSUE_SYNC_ENABLED", jobs["issue-sync"]["if"])
+        self.assertIn("inputs.sync_issues == 'true'", jobs["issue-sync"]["if"])
+        self.assertIn("inputs.dry_run != 'true'", jobs["issue-sync"]["if"])
         self.assertEqual(
             jobs["documentation-pr"]["permissions"],
             {"actions": "read", "contents": "read"},

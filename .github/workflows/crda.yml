@@ -78,7 +78,25 @@ on:
   # restricted token and scans the PR merge ref rather than only the base.
   pull_request:
     branches: [ "develop" ]
-    types: [ assigned, opened, synchronize, reopened, labeled, edited ]
+    types: [ opened, synchronize, reopened, ready_for_review ]
+    paths:
+      - 'vcpkg.json'
+      - 'vcpkg-configuration.json'
+      - '.gitmodules'
+      - 'package.json'
+      - 'package-lock.json'
+      - '**/package.json'
+      - '**/package-lock.json'
+      - '**/requirements*.txt'
+      - '**/pyproject.toml'
+      - '**/poetry.lock'
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - '**/go.mod'
+      - '**/go.sum'
+      - '.github/workflows/crda.yml'
+  schedule:
+    - cron: '35 6 * * 1'
 
 permissions:
   contents: read

@@ -280,8 +280,9 @@ jobs:
       (github.event_name == 'schedule' &&
        vars.DEVELOPER_DIARY_ISSUE_SYNC_ENABLED == 'true') ||
       (github.event_name == 'workflow_dispatch' &&
-       inputs.sync_issues == true &&
+       (inputs.sync_issues == true || inputs.sync_issues == 'true') &&
        inputs.dry_run != true &&
+       inputs.dry_run != 'true' &&
        vars.DEVELOPER_DIARY_ISSUE_SYNC_ENABLED == 'true')
     needs: [issue-preview]
     runs-on: ubuntu-latest
