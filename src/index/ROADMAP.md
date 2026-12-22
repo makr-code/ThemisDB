@@ -406,8 +406,15 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   and preservation of an existing active index and its entries for each
   type; structural parsing is not a checksum or proof of arbitrary data
   integrity. Rebuild paths have
-  not received this check. This is not an isolated generation because no shared
-  writer fence covers the scan-to-commit interval. Geo, partial and full-text
+  not received this check. Regular, composite, sparse and range creation now
+  acquire the shared RocksDB secondary-index writer gate for the full
+  scan-to-atomic-publication interval; concurrent direct, batch and MVCC
+  writers cannot publish inside that interval, and gate contention returns
+  `InProgress` without a fallback. Focused concurrent put/delete, contention,
+  rollback/retry and reopen cases pass in
+  `test_secondary_index_staged_writes_IndexFocusedTests`. This does not define
+  complete replacement/generation semantics or fence the unsupported index
+  categories. Geo, partial and full-text
   creation reject populated tables instead of backfilling. The bounded drop
   slice is now implemented for regular, composite, sparse, range, partial and
   SecondaryIndexManager full-text categories: cleanup scans are checked,
@@ -417,8 +424,7 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   and the injected scan/commit-failure case in
   `test_secondary_index_staged_writes_IndexFocusedTests` passed with real
   RocksDB reopen/query coverage. This bounded cleanup slice is verified; the
-  P0 item remains open for writer fencing and complete create/replace
-  semantics.
+  P0 item remains open for complete create/replace and generation semantics.
   The full-text namespace layout is unchanged; the standalone `InvertedIndex`
   retains its separate direct-write, reverse-key and metadata-state lifecycle.
   Repeated creation can still replace definitions or encounter stale entries

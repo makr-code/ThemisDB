@@ -907,12 +907,19 @@ acceptance.
   remaining reviewed-tool and all custom/prompt registrations remain
   unavailable over the network transports.
 
-  The `get_schema` tool and `schema://database` resource require a non-empty
-  verified principal and tenant (matching the configured database tenant when
-  one exists) and the host-configured metadata provider's exact
-  `READ_SCHEMA` permission on `*`. A missing/failed provider or denied grant
-  stops dispatch before `SchemaManager`; no empty-schema or availability note
-  is substituted for an authorization denial.
+  HTTP schema/metadata routes and the `get_schema` tool or
+  `schema://database` resource share the same fail-closed identity and metadata
+  permission boundary. They require enabled authentication, a bearer-backed
+  non-empty principal and tenant, a tenant match when the host configures a
+  database tenant, and the host-configured metadata provider's applicable
+  permission. A missing provider makes HTTP unavailable with 503 and produces
+  `MCP_METADATA_PROVIDER_UNAVAILABLE` for MCP. Missing/invalid HTTP
+  credentials are 401; tenant mismatch or a denied metadata grant is 403.
+  These decisions occur before `SchemaManager`, metadata statistics/lineage or
+  other scan providers; no empty-schema or availability fallback is
+  substituted. Direct non-network MCP dispatch retains its existing explicit
+  local transport contract and must not be treated as an HTTP auth-disabled
+  mode.
 
   The network `query` tool parses or transpiles the complete request before
   execution, derives every explicit AQL `FOR` collection (including nested

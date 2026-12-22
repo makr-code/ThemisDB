@@ -62,7 +62,7 @@ struct McpHttpTestAccess {
         tenant.token = "mcp-network-tenant-token";
         tenant.user_id = "mcp-tenant-admin";
         tenant.tenant_id = "tenant-a";
-        tenant.scopes = {"admin"};
+        tenant.scopes = {"admin", "schema:read"};
         server.auth_->addToken(std::move(tenant));
         themis::AuthMiddleware::TokenConfig denied;
         denied.token = "mcp-network-denied-token";
@@ -139,6 +139,12 @@ struct McpHttpTestAccess {
 
     static void clearAuth(HttpServer& server) {
         server.auth_.reset();
+    }
+
+    static void clearSchemaAuthorizationProviders(HttpServer& server) {
+        server.schema_api_handler_->setMetadataSecurityProvider(nullptr);
+        themis::server::McpServerTestAccess::clearAuthorizationProviders(
+            *server.mcp_server_);
     }
 
     static auto routeWithoutPeerContext(
@@ -2342,6 +2348,55 @@ TEST_F(McpNetworkTest, SchemaAndQueryAuthorizationFailBeforeProvidersExecute) {
     ASSERT_TRUE(spoofed.contains("error")) << spoofed.dump();
     EXPECT_EQ(spoofed["error"]["data"]["error_code"],
               "MCP_CALLER_IDENTITY_IN_ARGUMENTS");
+}
+
+TEST_F(McpNetworkTest, HttpAndMcpSchemaReadsRejectMissingProvider) {
+    themis::server::McpHttpTestAccess::clearSchemaAuthorizationProviders(
+        *server_);
+
+    asio::io_context io;
+    beast::tcp_stream stream(io);
+    stream.expires_after(std::chrono::seconds(10));
+    stream.connect(tcp::resolver(io).resolve(
+        "127.0.0.1", std::to_string(port_)));
+    http::request<http::string_body> schema_request{
+        http::verb::get, "/api/v1/schema", 11};
+    schema_request.set(http::field::host, "127.0.0.1");
+    schema_request.set(
+        http::field::authorization, "Bearer mcp-network-tenant-token");
+    schema_request.set(http::field::connection, "close");
+    http::write(stream, schema_request);
+    beast::flat_buffer buffer;
+    http::response<http::string_body> schema_response;
+    http::read(stream, buffer, schema_response);
+    ASSERT_EQ(schema_response.result(), http::status::service_unavailable)
+        << schema_response.body();
+    EXPECT_NE(
+        schema_response.body().find("Metadata authorization provider"),
+        std::string::npos);
+
+    const json metadata = {
+        {"io.modelcontextprotocol/protocolVersion", kProtocolVersion},
+        {"io.modelcontextprotocol/clientCapabilities", json::object()}
+    };
+    const auto mcp_response = postMcp({
+        {"jsonrpc", "2.0"}, {"id", "schema-provider-missing"},
+        {"method", "tools/call"},
+        {"params", {{"_meta", metadata}, {"name", "get_schema"},
+                    {"arguments", json::object()}}}
+    }, std::string(kProtocolVersion), std::string(kOrigin),
+        "Bearer mcp-network-tenant-token");
+    ASSERT_EQ(mcp_response.result(), http::status::ok) << mcp_response.body();
+    constexpr std::string_view prefix = "data: ";
+    ASSERT_EQ(mcp_response.body().rfind(prefix, 0), 0);
+    const auto event_end = mcp_response.body().find("\r\n\r\n");
+    ASSERT_NE(event_end, std::string::npos);
+    const auto event = json::parse(mcp_response.body().substr(
+        prefix.size(), event_end - prefix.size()));
+    ASSERT_TRUE(event.contains("error")) << event.dump();
+    EXPECT_EQ(
+        event["error"]["data"]["error_code"],
+        "MCP_METADATA_PROVIDER_UNAVAILABLE");
 }
 
 TEST_F(McpNetworkTest, ProductionWiringAllowsExactSchemaAndQueryGrants) {

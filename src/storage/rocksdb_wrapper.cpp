@@ -2434,6 +2434,17 @@ bool RocksDBWrapper::WriteBatchWrapper::commit() {
 
 RocksDBWrapper::CommitOutcome
 RocksDBWrapper::WriteBatchWrapper::commitWithOutcome() {
+    return commitWithOutcomeInternal(true);
+}
+
+bool RocksDBWrapper::WriteBatchWrapper::
+commitSecondaryIndexPublication() {
+    return commitWithOutcomeInternal(false) == CommitOutcome::Committed;
+}
+
+RocksDBWrapper::CommitOutcome
+RocksDBWrapper::WriteBatchWrapper::commitWithOutcomeInternal(
+    bool release_secondary_index_write_lock) {
     // observability scanner alert (line 1299): WriteBatchWrapper::commit() delegates
     // to commitBatch() which contains its own THEMIS_DEBUG trace — false positive.
     if (!db_ ||
@@ -2447,7 +2458,8 @@ RocksDBWrapper::WriteBatchWrapper::commitWithOutcome() {
     }
     if (graph_writer_) {
         last_commit_outcome_ = db_->commitBatchWithOutcome(batch_.get());
-        if (last_commit_outcome_ == CommitOutcome::Committed) {
+        if (last_commit_outcome_ == CommitOutcome::Committed &&
+            release_secondary_index_write_lock) {
             releaseSecondaryIndexWriteLock();
         }
         return last_commit_outcome_;
@@ -2469,7 +2481,8 @@ RocksDBWrapper::WriteBatchWrapper::commitWithOutcome() {
     std::lock_guard<std::mutex> graph_lock(db_->graph_write_mutex_);
     last_commit_outcome_ =
         db_->commitBatchWithOutcome(batch_.get(), operation_guard.get());
-    if (last_commit_outcome_ == CommitOutcome::Committed) {
+    if (last_commit_outcome_ == CommitOutcome::Committed &&
+        release_secondary_index_write_lock) {
         releaseSecondaryIndexWriteLock();
     }
     return last_commit_outcome_;

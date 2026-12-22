@@ -118,9 +118,11 @@ public:
      * @param table Nonempty table name without ':'.
      * @param column Nonempty column name without ':'.
      * @param unique Reject duplicate indexed values when true.
-     * @return Error on invalid input, malformed entity, duplicate value,
-     *         scan or write failure. Pre-commit errors discard the staged batch.
-     * @note Concurrent entity writes are not fenced during backfill.
+     * @return InProgress on writer-gate contention; Error on invalid input,
+     *         malformed entity, duplicate value, scan or write failure.
+     *         Pre-commit errors discard the staged batch.
+     * @note Concurrent secondary-index entity writes are excluded from the
+     *       scan-to-atomic-publication interval by the RocksDB writer gate.
      */
     Status createIndex(std::string_view table, std::string_view column, bool unique = false);
     /**
@@ -128,9 +130,11 @@ public:
      * @param table Nonempty table name.
      * @param columns At least two valid, nonempty column names.
      * @param unique Reject duplicate indexed tuples when true.
-     * @return Error on invalid input, malformed entity, duplicate tuple,
-     *         scan or write failure. Pre-commit errors discard the staged batch.
-     * @note Concurrent entity writes are not fenced during backfill.
+     * @return InProgress on writer-gate contention; Error on invalid input,
+     *         malformed entity, duplicate tuple, scan or write failure.
+     *         Pre-commit errors discard the staged batch.
+     * @note Concurrent secondary-index entity writes are excluded from the
+     *       scan-to-atomic-publication interval by the RocksDB writer gate.
      */
     Status createCompositeIndex(std::string_view table, const std::vector<std::string>& columns, bool unique = false);
     /// @brief Atomically removes regular-index entries, shadow entries, metadata, and state.
@@ -166,9 +170,11 @@ public:
      * @brief Build a lexicographic range index from existing entities.
      * @param table Nonempty table name without ':'.
      * @param column Nonempty column name without ':'.
-     * @return Error on invalid input, malformed entity, scan or write failure.
-     *         Pre-commit errors discard the staged batch.
-     * @note Concurrent entity writes are not fenced during backfill.
+     * @return InProgress on writer-gate contention; Error on invalid input,
+     *         malformed entity, scan or write failure. Pre-commit errors
+     *         discard the staged batch.
+     * @note Concurrent secondary-index entity writes are excluded from the
+     *       scan-to-atomic-publication interval by the RocksDB writer gate.
      */
     Status createRangeIndex(std::string_view table, std::string_view column);
     /// @brief Atomically removes legacy/v1 and shadow entries, metadata, and state.
@@ -181,9 +187,11 @@ public:
      * @param table Nonempty table name without ':'.
      * @param column Nonempty column name without ':'.
      * @param unique Reject duplicate indexed values when true.
-     * @return Error on invalid input, malformed entity, duplicate value,
-     *         scan or write failure. Pre-commit errors discard the staged batch.
-     * @note Concurrent entity writes are not fenced during backfill.
+     * @return InProgress on writer-gate contention; Error on invalid input,
+     *         malformed entity, duplicate value, scan or write failure.
+     *         Pre-commit errors discard the staged batch.
+     * @note Concurrent secondary-index entity writes are excluded from the
+     *       scan-to-atomic-publication interval by the RocksDB writer gate.
      */
     Status createSparseIndex(std::string_view table, std::string_view column, bool unique = false);
     /// @brief Atomically removes sparse entries, shadow entries, metadata, and state.

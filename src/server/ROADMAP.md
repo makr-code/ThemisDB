@@ -824,7 +824,10 @@ and storage closes exactly once.
   replacements remain removed. Focused network tests cover denied metadata,
   query, and spoofed-identity cases plus the production host's allowed schema,
   resource, and AQL path. The focused `McpNetwork` schema/query production
-  wiring cases and exact discovery inventory passed. Broader revocation, sustained-load, and credential
+  wiring cases and exact discovery inventory passed. HTTP schema/metadata
+  routes also fail closed with 503 when the production metadata provider is
+  absent; the real socket-path HTTP and MCP missing-provider case passed along
+  with `SchemaApiMetadataSecurityFocusedTests`. Broader revocation, sustained-load, and credential
   mutation evidence remains part of the transport qualification gates.
 - [ ] **P1: Reconcile the published HTTP stats schema**
   (Target: v2.5.0). The static

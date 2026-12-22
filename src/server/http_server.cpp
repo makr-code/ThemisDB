@@ -2487,6 +2487,7 @@ HttpServer::HttpServer(
             schema_api_handler_->setMetadataSecurityProvider(
                 config_.metadata_security_provider);
             schema_api_handler_->setAuthMiddleware(auth_);
+            schema_api_handler_->setDatabaseTenantId(config_.entity_tenant_id);
 
             // Wire metadata sub-components into SchemaApiHandler
             stats_collector_    = std::make_unique<StatisticsCollector>(*storage_);

@@ -546,6 +546,11 @@ public:
         void rollback();
 
     private:
+        /// Commits while retaining a held secondary-index writer gate for
+        /// post-commit metadata publication.
+        [[nodiscard]] bool commitSecondaryIndexPublication();
+        [[nodiscard]] CommitOutcome commitWithOutcomeInternal(
+            bool release_secondary_index_write_lock);
         bool acquireSecondaryIndexWriteLock();
         void releaseSecondaryIndexWriteLock() noexcept;
         void rejectSecondaryIndexWrite() noexcept;

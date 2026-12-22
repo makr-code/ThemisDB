@@ -24,6 +24,7 @@ std::shared_ptr<AuthMiddleware> makeAuthenticatedUser() {
     AuthMiddleware::TokenConfig token;
     token.token = std::string{kTestToken};
     token.user_id = "metadata-test-user";
+    token.tenant_id = "tenant-a";
     auth->addToken(token);
     return auth;
 }
@@ -49,6 +50,7 @@ struct MetadataSecurityHandlerFixture : testing::Test {
     MetadataSecurityHandlerFixture() {
         handler.setMetadataSecurityProvider(provider);
         handler.setAuthMiddleware(auth);
+        handler.setDatabaseTenantId("tenant-a");
     }
 };
 
@@ -57,6 +59,42 @@ TEST_F(MetadataSecurityHandlerFixture, MissingBearerIdentityIsRejected) {
         makeRequest(http::verb::get, "/api/v1/schema", false));
 
     EXPECT_EQ(response.result(), http::status::unauthorized);
+}
+
+TEST_F(MetadataSecurityHandlerFixture, InvalidPrincipalIsRejectedBeforeProviderScan) {
+    auto request = makeRequest(http::verb::get, "/api/v1/schema", false);
+    request.set(http::field::authorization, "Bearer unknown-token");
+
+    const auto response = handler.handleGetSchema(request);
+
+    EXPECT_EQ(response.result(), http::status::unauthorized);
+}
+
+TEST_F(MetadataSecurityHandlerFixture, MissingAuthenticatedTenantIsRejected) {
+    AuthMiddleware::TokenConfig token;
+    token.token = "tenantless-token";
+    token.user_id = "tenantless-user";
+    auth->addToken(std::move(token));
+    auto request = makeRequest(http::verb::get, "/api/v1/schema", false);
+    request.set(http::field::authorization, "Bearer tenantless-token");
+
+    const auto response = handler.handleGetSchema(request);
+
+    EXPECT_EQ(response.result(), http::status::unauthorized);
+}
+
+TEST_F(MetadataSecurityHandlerFixture, CrossTenantPrincipalIsRejected) {
+    AuthMiddleware::TokenConfig token;
+    token.token = "cross-tenant-token";
+    token.user_id = "cross-tenant-user";
+    token.tenant_id = "tenant-b";
+    auth->addToken(std::move(token));
+    auto request = makeRequest(http::verb::get, "/api/v1/schema", false);
+    request.set(http::field::authorization, "Bearer cross-tenant-token");
+
+    const auto response = handler.handleGetSchema(request);
+
+    EXPECT_EQ(response.result(), http::status::forbidden);
 }
 
 TEST_F(MetadataSecurityHandlerFixture, SchemaReadChecksTheRequestedTableGrant) {
@@ -104,12 +142,14 @@ TEST_F(MetadataSecurityHandlerFixture, StatisticsCollectionRequiresWriteGrant) {
     EXPECT_EQ(allowed.result(), http::status::service_unavailable);
 }
 
-TEST(SchemaApiMetadataSecurityTest, MissingProviderPreservesExistingHandlerBehavior) {
+TEST(SchemaApiMetadataSecurityTest, MissingProviderFailsClosedBeforeSchemaManager) {
     SchemaApiHandler handler{nullptr, nullptr, nullptr};
     const auto response = handler.handleGetSchema(
         makeRequest(http::verb::get, "/api/v1/schema", false));
 
     EXPECT_EQ(response.result(), http::status::service_unavailable);
+    EXPECT_NE(response.body().find("Metadata authorization provider is not configured"),
+              std::string::npos);
 }
 
 class SchemaMutationResponseTest : public testing::Test {
@@ -128,6 +168,13 @@ protected:
         schema_manager_ = std::make_unique<SchemaManager>(*storage_);
         handler_ = std::make_unique<SchemaApiHandler>(
             storage_, nullptr, schema_manager_.get());
+        provider_ = std::make_shared<InMemoryRbacMetadataSecurityProvider>();
+        provider_->grant(
+            "metadata-test-user", MetadataOperation::WRITE_SCHEMA, "*");
+        auth_ = makeAuthenticatedUser();
+        handler_->setMetadataSecurityProvider(provider_);
+        handler_->setAuthMiddleware(auth_);
+        handler_->setDatabaseTenantId("tenant-a");
     }
 
     void TearDown() override {
@@ -156,6 +203,8 @@ protected:
     std::shared_ptr<RocksDBWrapper> storage_;
     std::unique_ptr<SchemaManager> schema_manager_;
     std::unique_ptr<SchemaApiHandler> handler_;
+    std::shared_ptr<InMemoryRbacMetadataSecurityProvider> provider_;
+    std::shared_ptr<AuthMiddleware> auth_;
 };
 
 TEST_F(SchemaMutationResponseTest, PutRejectsInvalidSchemaAsBadRequest) {
