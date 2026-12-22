@@ -894,7 +894,7 @@ TEST_F(WalHttpTransportTest, CompressedShipperRequestReachesRocksDB) {
     std::string marker;
     ASSERT_TRUE(readStored(db_, "http:replica:key", value));
     EXPECT_EQ(nlohmann::json::parse(value), entry.data["value"]);
-    ASSERT_TRUE(readStored(db_, 
+    ASSERT_TRUE(readStored(db_,
         walReplicaMarkerKey("primary-http", entry.lsn), marker));
     std::string cursor;
     ASSERT_TRUE(readStored(db_, std::string(kWalReplicaCursorKey), cursor));
@@ -1066,7 +1066,7 @@ TEST_F(WalHttpTransportTest, AmbiguousWireFailsBeforeStorageMutation) {
 
     std::string value;
     EXPECT_FALSE(readStored(db_, "http:must-not-exist", value));
-    EXPECT_FALSE(readStored(db_, 
+    EXPECT_FALSE(readStored(db_,
         walReplicaMarkerKey("primary-http", entry.lsn), value));
     EXPECT_FALSE(readStored(db_, std::string(kWalReplicaCursorKey), value));
     EXPECT_TRUE(applier_->getSourceId().empty());
@@ -1115,7 +1115,7 @@ TEST_F(WalHttpTransportTest, MissingOrInvalidPrimaryIdFailsBeforeMutation) {
     EXPECT_TRUE(applier_->getSourceId().empty());
     std::string value;
     EXPECT_FALSE(readStored(db_, "http:invalid-source", value));
-    EXPECT_FALSE(readStored(db_, 
+    EXPECT_FALSE(readStored(db_,
         walReplicaMarkerKey("17", entry.lsn), value));
     EXPECT_FALSE(readStored(db_, std::string(kWalReplicaCursorKey), value));
 }
@@ -1211,7 +1211,7 @@ TEST_F(WalHttpTransportTest, RejectsMissingMalformedAndNoncanonicalLsn) {
     EXPECT_TRUE(applier_->getSourceId().empty());
     std::string stored;
     EXPECT_FALSE(readStored(db_, "http:invalid-lsn", stored));
-    EXPECT_FALSE(readStored(db_, 
+    EXPECT_FALSE(readStored(db_,
         walReplicaMarkerKey("primary-http", LSN(1, 1)), stored));
     EXPECT_FALSE(readStored(db_, std::string(kWalReplicaCursorKey), stored));
 }
@@ -1251,7 +1251,7 @@ TEST_F(WalHttpTransportTest, RejectsUnknownAndUnsupportedTypes) {
 
     std::string stored;
     EXPECT_FALSE(readStored(db_, "http:invalid-type", stored));
-    EXPECT_FALSE(readStored(db_, 
+    EXPECT_FALSE(readStored(db_,
         walReplicaMarkerKey("primary-http", LSN(1, 1)), stored));
     EXPECT_FALSE(readStored(db_, std::string(kWalReplicaCursorKey), stored));
 }
@@ -1305,7 +1305,7 @@ TEST_F(
              "http:unknown-field"}) {
         EXPECT_FALSE(readStored(db_, key, stored));
     }
-    EXPECT_FALSE(readStored(db_, 
+    EXPECT_FALSE(readStored(db_,
         walReplicaMarkerKey("primary-http", LSN(1, 1)), stored));
     EXPECT_FALSE(readStored(db_, std::string(kWalReplicaCursorKey), stored));
 }
@@ -1372,21 +1372,21 @@ TEST_F(
         http::status::internal_server_error);
     EXPECT_EQ(applier_->getCurrentLSN(), LSN(0, 0));
     std::string value;
-    EXPECT_FALSE(readStored(db_, 
+    EXPECT_FALSE(readStored(db_,
         themis::KeySchema::makeRelationalKey(
             "http_users", "first"),
         value));
-    EXPECT_FALSE(readStored(db_, 
+    EXPECT_FALSE(readStored(db_,
         themis::KeySchema::makeRelationalKey(
             "http_users", "second"),
         value));
     EXPECT_TRUE(indexes->scanKeysEqual(
         "http_users", "email", "free@example.test").second.empty());
-    EXPECT_FALSE(readStored(db_, 
+    EXPECT_FALSE(readStored(db_,
         walReplicaMarkerKey("primary-http-atomic", first.lsn), value));
-    EXPECT_FALSE(readStored(db_, 
+    EXPECT_FALSE(readStored(db_,
         walReplicaMarkerKey("primary-http-atomic", second.lsn), value));
-    EXPECT_FALSE(readStored(db_, 
+    EXPECT_FALSE(readStored(db_,
         std::string(kWalReplicaCursorKey), value));
 }
 
@@ -1449,9 +1449,9 @@ TEST_F(WalHttpTransportTest, PartialBatchRetryAppliesOnlyMissingSuffix) {
     ASSERT_TRUE(readStored(db_, "http:partial:first", value));
     EXPECT_EQ(nlohmann::json::parse(value), first.data["value"]);
     EXPECT_FALSE(readStored(db_, "http:partial:second", value));
-    ASSERT_TRUE(readStored(db_, 
+    ASSERT_TRUE(readStored(db_,
         walReplicaMarkerKey("primary-partial", first.lsn), value));
-    EXPECT_FALSE(readStored(db_, 
+    EXPECT_FALSE(readStored(db_,
         walReplicaMarkerKey("primary-partial", second.lsn), value));
 
     const auto retried = post(request);
@@ -1468,7 +1468,7 @@ TEST_F(WalHttpTransportTest, PartialBatchRetryAppliesOnlyMissingSuffix) {
     EXPECT_EQ(nlohmann::json::parse(value), first.data["value"]);
     ASSERT_TRUE(readStored(db_, "http:partial:second", value));
     EXPECT_EQ(nlohmann::json::parse(value), second.data["value"]);
-    ASSERT_TRUE(readStored(db_, 
+    ASSERT_TRUE(readStored(db_,
         walReplicaMarkerKey("primary-partial", second.lsn), value));
     std::string cursor;
     ASSERT_TRUE(readStored(db_, std::string(kWalReplicaCursorKey), cursor));
@@ -1595,11 +1595,11 @@ TEST_F(
     ASSERT_EQ(replicas.size(), 1u);
     EXPECT_EQ(replicas.front().last_confirmed_lsn, second.lsn);
     std::string value;
-    EXPECT_TRUE(readStored(db_, 
+    EXPECT_TRUE(readStored(db_,
         themis::KeySchema::makeRelationalKey(
             "http_users", "group-first"),
         value));
-    EXPECT_TRUE(readStored(db_, 
+    EXPECT_TRUE(readStored(db_,
         themis::KeySchema::makeRelationalKey(
             "http_users", "group-second"),
         value));
@@ -1850,7 +1850,7 @@ TEST_F(
             }
 
             std::string previous_value;
-            const bool user_value_existed = readStored(db_, 
+            const bool user_value_existed = readStored(db_,
                 entry.data.at("key").get<std::string>(), previous_value);
             const bool applied =
                 applyReplicaEntryToRocksDB(
@@ -1897,9 +1897,9 @@ TEST_F(
                 readStored(db_, "https:partial:first", value);
             first_request.second_value_absent =
                 !readStored(db_, "https:partial:second", value);
-            first_request.first_marker_present = readStored(db_, 
+            first_request.first_marker_present = readStored(db_,
                 walReplicaMarkerKey("primary-https", first.lsn), value);
-            first_request.second_marker_absent = !readStored(db_, 
+            first_request.second_marker_absent = !readStored(db_,
                 walReplicaMarkerKey("primary-https", second.lsn), value);
             readStored(db_, std::string(kWalReplicaCursorKey),
                      first_request.cursor);
@@ -1978,9 +1978,9 @@ TEST_F(
     EXPECT_EQ(nlohmann::json::parse(value), first.data["value"]);
     ASSERT_TRUE(readStored(db_, "https:partial:second", value));
     EXPECT_EQ(nlohmann::json::parse(value), second.data["value"]);
-    ASSERT_TRUE(readStored(db_, 
+    ASSERT_TRUE(readStored(db_,
         walReplicaMarkerKey("primary-https", first.lsn), value));
-    ASSERT_TRUE(readStored(db_, 
+    ASSERT_TRUE(readStored(db_,
         walReplicaMarkerKey("primary-https", second.lsn), value));
     ASSERT_TRUE(readStored(db_, std::string(kWalReplicaCursorKey), value));
     const auto receiver_cursor = nlohmann::json::parse(value);
@@ -2129,7 +2129,7 @@ TEST_F(
     wal = std::make_shared<WALManager>(wal_config);
 
     std::string primary_entity;
-    ASSERT_TRUE(readStored(primary_db, 
+    ASSERT_TRUE(readStored(primary_db,
         themis::KeySchema::makeRelationalKey(collection, primary_key),
         primary_entity));
     EXPECT_EQ(
@@ -2146,7 +2146,7 @@ TEST_F(
     ASSERT_TRUE(primary_status.ok);
     EXPECT_EQ(primary_keys, (std::vector<std::string>{primary_key}));
     std::string primary_occ;
-    ASSERT_TRUE(readStored(primary_db, 
+    ASSERT_TRUE(readStored(primary_db,
         themis::storage::makeEntityOCCVersionKey(
             collection, primary_key),
         primary_occ));
@@ -2174,7 +2174,7 @@ TEST_F(
     EXPECT_EQ(*publication.tail_lsn, stable_lsn);
     EXPECT_FALSE(readStored(primary_db, pending_key, pending_bytes));
     std::string published_bytes;
-    ASSERT_TRUE(readStored(primary_db, 
+    ASSERT_TRUE(readStored(primary_db,
         themis::storage::entityWALOutboxPublishedKey(operation_id),
         published_bytes));
     EXPECT_EQ(
@@ -2219,7 +2219,7 @@ TEST_F(
     EXPECT_TRUE(server.error().empty()) << server.error();
 
     std::string receiver_entity;
-    ASSERT_TRUE(readStored(db_, 
+    ASSERT_TRUE(readStored(db_,
         themis::KeySchema::makeRelationalKey(collection, primary_key),
         receiver_entity));
     EXPECT_EQ(nlohmann::json::parse(receiver_entity).at("email"), email);
@@ -2228,7 +2228,7 @@ TEST_F(
     ASSERT_TRUE(receiver_status.ok);
     EXPECT_EQ(receiver_keys, (std::vector<std::string>{primary_key}));
     std::string receiver_occ;
-    ASSERT_TRUE(readStored(db_, 
+    ASSERT_TRUE(readStored(db_,
         themis::storage::makeEntityOCCVersionKey(
             collection, primary_key),
         receiver_occ));
@@ -2238,13 +2238,13 @@ TEST_F(
                 receiver_occ.begin(), receiver_occ.end())),
         std::optional<uint64_t>(1u));
     std::string marker;
-    ASSERT_TRUE(readStored(db_, 
+    ASSERT_TRUE(readStored(db_,
         walReplicaMarkerKey(primary_id, stable_lsn), marker));
     const auto marker_json = nlohmann::json::parse(marker);
     EXPECT_EQ(marker_json.at("source_id"), primary_id);
     EXPECT_EQ(marker_json.at("lsn"), stable_lsn.toString());
     std::string receiver_cursor;
-    ASSERT_TRUE(readStored(db_, 
+    ASSERT_TRUE(readStored(db_,
         std::string(kWalReplicaCursorKey), receiver_cursor));
     const auto receiver_cursor_json =
         nlohmann::json::parse(receiver_cursor);
@@ -2402,7 +2402,7 @@ TEST_F(
     EXPECT_EQ(recovered.current_lsn, entry.lsn);
 
     std::string entity_before;
-    ASSERT_TRUE(readStored(receiver_db, 
+    ASSERT_TRUE(readStored(receiver_db,
         themis::KeySchema::makeRelationalKey(collection, primary_key),
         entity_before));
     const auto [index_status_before, index_keys_before] =
@@ -2410,15 +2410,15 @@ TEST_F(
     ASSERT_TRUE(index_status_before.ok);
     EXPECT_EQ(index_keys_before, (std::vector<std::string>{primary_key}));
     std::string occ_before;
-    ASSERT_TRUE(readStored(receiver_db, 
+    ASSERT_TRUE(readStored(receiver_db,
         themis::storage::makeEntityOCCVersionKey(
             collection, primary_key),
         occ_before));
     std::string marker_before;
-    ASSERT_TRUE(readStored(receiver_db, 
+    ASSERT_TRUE(readStored(receiver_db,
         walReplicaMarkerKey(primary_id, entry.lsn), marker_before));
     std::string cursor_before;
-    ASSERT_TRUE(readStored(receiver_db, 
+    ASSERT_TRUE(readStored(receiver_db,
         std::string(kWalReplicaCursorKey), cursor_before));
 
     WALApplierConfig receiver_applier_config;
@@ -2484,7 +2484,7 @@ TEST_F(
     EXPECT_EQ(receiver_applier->getCurrentLSN(), entry.lsn);
 
     std::string entity_after;
-    ASSERT_TRUE(readStored(receiver_db, 
+    ASSERT_TRUE(readStored(receiver_db,
         themis::KeySchema::makeRelationalKey(collection, primary_key),
         entity_after));
     EXPECT_EQ(entity_after, entity_before);
@@ -2493,7 +2493,7 @@ TEST_F(
     ASSERT_TRUE(index_status_after.ok);
     EXPECT_EQ(index_keys_after, index_keys_before);
     std::string occ_after;
-    ASSERT_TRUE(readStored(receiver_db, 
+    ASSERT_TRUE(readStored(receiver_db,
         themis::storage::makeEntityOCCVersionKey(
             collection, primary_key),
         occ_after));
@@ -2503,11 +2503,11 @@ TEST_F(
             std::vector<uint8_t>(occ_after.begin(), occ_after.end())),
         std::optional<uint64_t>(1u));
     std::string marker_after;
-    ASSERT_TRUE(readStored(receiver_db, 
+    ASSERT_TRUE(readStored(receiver_db,
         walReplicaMarkerKey(primary_id, entry.lsn), marker_after));
     EXPECT_EQ(marker_after, marker_before);
     std::string cursor_after;
-    ASSERT_TRUE(readStored(receiver_db, 
+    ASSERT_TRUE(readStored(receiver_db,
         std::string(kWalReplicaCursorKey), cursor_after));
     EXPECT_EQ(cursor_after, cursor_before);
 
@@ -2634,20 +2634,20 @@ TEST_F(
     }
 
     std::string entity_before_retry;
-    ASSERT_TRUE(readStored(db_, 
+    ASSERT_TRUE(readStored(db_,
         themis::KeySchema::makeRelationalKey(collection, primary_key),
         entity_before_retry));
     std::string occ_before_retry;
-    ASSERT_TRUE(readStored(db_, 
+    ASSERT_TRUE(readStored(db_,
         themis::storage::makeEntityOCCVersionKey(
             collection, primary_key),
         occ_before_retry));
     std::string marker_before_retry;
-    ASSERT_TRUE(readStored(db_, 
+    ASSERT_TRUE(readStored(db_,
         walReplicaMarkerKey(primary_id, entry.lsn),
         marker_before_retry));
     std::string cursor_before_retry;
-    ASSERT_TRUE(readStored(db_, 
+    ASSERT_TRUE(readStored(db_,
         std::string(kWalReplicaCursorKey), cursor_before_retry));
 
     wal = std::make_shared<WALManager>(wal_config);
@@ -2691,7 +2691,7 @@ TEST_F(
     EXPECT_EQ(handler_->getApplyFailCount(), 0u);
 
     std::string entity_after_retry;
-    ASSERT_TRUE(readStored(db_, 
+    ASSERT_TRUE(readStored(db_,
         themis::KeySchema::makeRelationalKey(collection, primary_key),
         entity_after_retry));
     EXPECT_EQ(entity_after_retry, entity_before_retry);
@@ -2700,18 +2700,18 @@ TEST_F(
     ASSERT_TRUE(index_status.ok);
     EXPECT_EQ(index_keys, (std::vector<std::string>{primary_key}));
     std::string occ_after_retry;
-    ASSERT_TRUE(readStored(db_, 
+    ASSERT_TRUE(readStored(db_,
         themis::storage::makeEntityOCCVersionKey(
             collection, primary_key),
         occ_after_retry));
     EXPECT_EQ(occ_after_retry, occ_before_retry);
     std::string marker_after_retry;
-    ASSERT_TRUE(readStored(db_, 
+    ASSERT_TRUE(readStored(db_,
         walReplicaMarkerKey(primary_id, entry.lsn),
         marker_after_retry));
     EXPECT_EQ(marker_after_retry, marker_before_retry);
     std::string cursor_after_retry;
-    ASSERT_TRUE(readStored(db_, 
+    ASSERT_TRUE(readStored(db_,
         std::string(kWalReplicaCursorKey), cursor_after_retry));
     EXPECT_EQ(cursor_after_retry, cursor_before_retry);
 
