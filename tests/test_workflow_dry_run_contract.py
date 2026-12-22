@@ -586,9 +586,24 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             jobs["issue-sync"]["permissions"],
             {"actions": "read", "contents": "read", "issues": "write"},
         )
-        self.assertIn("DEVELOPER_DIARY_ISSUE_SYNC_ENABLED", jobs["issue-sync"]["if"])
-        self.assertIn("inputs.sync_issues == 'true'", jobs["issue-sync"]["if"])
-        self.assertIn("inputs.dry_run != 'true'", jobs["issue-sync"]["if"])
+        self.assertEqual(
+            jobs["issue-sync"]["if"],
+            "always() && needs.issue-preview.result == 'success'",
+        )
+        activation = jobs["issue-sync"]["steps"][0]
+        self.assertEqual(activation["id"], "activation")
+        self.assertIn("SYNC_INPUT", activation["env"])
+        self.assertIn("DRY_RUN_INPUT", activation["env"])
+        self.assertIn(
+            "vars.DEVELOPER_DIARY_ISSUE_SYNC_ENABLED",
+            activation["env"]["SYNC_ENABLED"],
+        )
+        self.assertTrue(
+            all(
+                step.get("if") == "steps.activation.outputs.enabled == 'true'"
+                for step in jobs["issue-sync"]["steps"][1:]
+            )
+        )
         self.assertEqual(
             jobs["documentation-pr"]["permissions"],
             {"actions": "read", "contents": "read"},
