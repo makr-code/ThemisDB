@@ -1964,6 +1964,12 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn("milestones", registry["run"])
         self.assertIn("assign-milestones", assignment["run"])
+        aliases = load_workflow("maintenance-label-aliases.yml")
+        alias_triggers = aliases.get(True, aliases.get("on", {}))
+        self.assertIn("schedule", alias_triggers)
+        alias_step = aliases["jobs"]["migrate"]["steps"][-1]
+        self.assertIn("migrate-label-aliases", alias_step["run"])
+        self.assertIn("--limit", alias_step["run"])
         self.assertNotIn("github.event.pull_request.head", str(workflow["jobs"]))
         self.assertNotIn("github.head_ref", str(workflow["jobs"]))
 

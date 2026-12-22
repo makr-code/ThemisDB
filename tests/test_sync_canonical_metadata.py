@@ -36,6 +36,24 @@ def test_label_sync_reports_non_canonical_without_deleting(tmp_path: Path) -> No
     run.assert_not_called()
 
 
+def test_label_sync_updates_with_edit_command(tmp_path: Path) -> None:
+    with patch.object(
+        sync,
+        "_run",
+        return_value=[
+            {"name": "canonical", "color": "111111", "description": "old"},
+        ],
+    ), patch("subprocess.run") as run:
+        sync._labels(
+            [{"name": "canonical", "color": "222222", "description": "new"}],
+            repo="owner/repo",
+            repo_root=tmp_path,
+            apply=True,
+        )
+
+    assert run.call_args.args[0][2] == "edit"
+
+
 def test_assignment_preserves_existing_and_uses_only_trusted_labels(tmp_path: Path) -> None:
     issues = [
         {
@@ -78,3 +96,49 @@ def test_assignment_preserves_existing_and_uses_only_trusted_labels(tmp_path: Pa
         {"issue": 3, "milestone": "Backlog"},
     ]
     assert run.call_count == 2
+
+
+def test_label_alias_migration_preserves_non_alias_labels(tmp_path: Path) -> None:
+    issues = [
+        {
+            "number": 1,
+            "state": "open",
+            "labels": [
+                {"name": "priority:P1"},
+                {"name": "status:in_progress"},
+                {"name": "human-label"},
+            ],
+        }
+    ]
+    pulls = [
+        {
+            "number": 2,
+            "state": "closed",
+            "labels": [{"name": "pr/copilot"}, {"name": "copilot-pr"}],
+        }
+    ]
+    with patch.object(sync, "_run", side_effect=[issues, pulls]), patch(
+        "subprocess.run"
+    ) as run:
+        result = sync._migrate_label_aliases(
+            {
+                "priority:P1": "priority:high",
+                "status:in_progress": "status:in-progress",
+                "copilot-pr": "pr/copilot",
+            },
+            repo="owner/repo",
+            repo_root=tmp_path,
+            apply=True,
+            limit=100,
+        )
+
+    assert result["migration_count"] == 2
+    assert result["migrations"][0]["replace"] == {
+        "priority:P1": "priority:high",
+        "status:in_progress": "status:in-progress",
+    }
+    assert run.call_count == 2
+    first_command = run.call_args_list[0].args[0]
+    assert "--add-label" in first_command
+    assert "--remove-label" in first_command
+    assert "human-label" not in first_command

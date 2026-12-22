@@ -1083,6 +1083,12 @@
         "signature": "bdb8d733e304ac43"
       }
     },
+    "maintenance-label-aliases.yml": {
+      "migrate": {
+        "class": "error-summary",
+        "signature": "9fd0eb2a9ce695a3"
+      }
+    },
     "maintenance-labels-canonical.yml": {
       "sync": {
         "class": "error-summary",

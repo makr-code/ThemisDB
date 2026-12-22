@@ -62,7 +62,7 @@ def _labels(registry: list[dict[str, Any]], *, repo: str, repo_root: Path, apply
             args = [
                 "gh",
                 "label",
-                action,
+                "create" if action == "create" else "edit",
                 item["name"],
                 "--repo",
                 repo,
@@ -185,18 +185,113 @@ def _assign_milestones(
     return {"mode": "apply" if apply else "preview", "updates": updates}
 
 
+def _migrate_label_aliases(
+    aliases: dict[str, str],
+    *,
+    repo: str,
+    repo_root: Path,
+    apply: bool,
+    limit: int,
+) -> dict[str, Any]:
+    issues = _run(
+        [
+            "gh",
+            "issue",
+            "list",
+            "--repo",
+            repo,
+            "--state",
+            "all",
+            "--limit",
+            str(limit),
+            "--json",
+            "number,labels,state",
+        ],
+        repo_root=repo_root,
+    )
+    pulls = _run(
+        [
+            "gh",
+            "pr",
+            "list",
+            "--repo",
+            repo,
+            "--state",
+            "all",
+            "--limit",
+            str(limit),
+            "--json",
+            "number,labels,state",
+        ],
+        repo_root=repo_root,
+    )
+    results = []
+    for item_type, items in (("issue", issues), ("pull", pulls)):
+        for item in items:
+            labels = {label["name"] for label in item.get("labels", [])}
+            replacements = {
+                alias: target
+                for alias, target in aliases.items()
+                if alias in labels and target != alias
+            }
+            if not replacements:
+                continue
+            final_labels = sorted((labels - set(replacements)) | set(replacements.values()))
+            results.append(
+                {
+                    "type": item_type,
+                    "number": item["number"],
+                    "state": item["state"],
+                    "replace": replacements,
+                }
+            )
+            if apply:
+                command = [
+                    "gh",
+                    item_type,
+                    "edit",
+                    str(item["number"]),
+                    "--repo",
+                    repo,
+                ]
+                for alias in replacements:
+                    command.extend(["--remove-label", alias])
+                for target in sorted(set(replacements.values()) - labels):
+                    command.extend(["--add-label", target])
+                subprocess.run(command, cwd=repo_root, check=True)
+    return {
+        "mode": "apply" if apply else "preview",
+        "migrations": results,
+        "migration_count": len(results),
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo-root", type=Path, default=Path("."))
     parser.add_argument("--repo", default="makr-code/ThemisDB")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--limit", type=int, default=1000)
-    parser.add_argument("kind", choices=["labels", "milestones", "assign-milestones"])
+    parser.add_argument(
+        "kind",
+        choices=["labels", "milestones", "assign-milestones", "migrate-label-aliases"],
+    )
     args = parser.parse_args()
     root = args.repo_root.resolve()
     if args.kind == "labels":
         registry = yaml.safe_load((root / ".github" / "labels.yml").read_text(encoding="utf-8"))
         result = _labels(registry, repo=args.repo, repo_root=root, apply=args.apply)
+    elif args.kind == "migrate-label-aliases":
+        aliases = yaml.safe_load(
+            (root / ".github" / "label-aliases.yml").read_text(encoding="utf-8")
+        )["aliases"]
+        result = _migrate_label_aliases(
+            aliases,
+            repo=args.repo,
+            repo_root=root,
+            apply=args.apply,
+            limit=args.limit,
+        )
     else:
         config = yaml.safe_load((root / ".github" / "milestones.yml").read_text(encoding="utf-8"))
         if args.kind == "milestones":
