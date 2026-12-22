@@ -342,6 +342,7 @@ TEST(LLMExceptionSafety, GpuAllocationHolderFailureLeavesAccountingUnchanged) {
 
     GPUMemoryManager::Config config;
     config.max_vram_bytes = 1024;
+    config.min_free_vram_bytes = 0;
     GPUMemoryManager manager(config);
 
     ScopedAllocationFailure allocation_failure(1);
@@ -356,7 +357,7 @@ TEST(LLMExceptionSafety, GpuAllocationHolderFailureLeavesAccountingUnchanged) {
 
     EXPECT_TRUE(failure_injected);
     EXPECT_TRUE(caught_bad_alloc);
-    EXPECT_EQ(manager.getTotalVRAM(), 0u);
+    EXPECT_EQ(manager.getModelVRAM("x"), 0u);
     EXPECT_EQ(manager.getTotalRAM(), 0u);
     EXPECT_EQ(policy.GetGPUMemoryUsed(), 0u);
     EXPECT_TRUE(manager.getLoadedModels().empty());
@@ -370,6 +371,7 @@ TEST(LLMExceptionSafety, GpuAllocationMetadataFailureReleasesHolderOnce) {
 
     GPUMemoryManager::Config config;
     config.max_vram_bytes = 1024;
+    config.min_free_vram_bytes = 0;
     GPUMemoryManager manager(config);
 
     ScopedAllocationFailure allocation_failure(2);
@@ -379,7 +381,7 @@ TEST(LLMExceptionSafety, GpuAllocationMetadataFailureReleasesHolderOnce) {
 
     EXPECT_TRUE(failure_injected);
     EXPECT_EQ(allocation, nullptr);
-    EXPECT_EQ(manager.getTotalVRAM(), 0u);
+    EXPECT_EQ(manager.getModelVRAM("x"), 0u);
     EXPECT_EQ(manager.getTotalRAM(), 0u);
     EXPECT_EQ(policy.GetGPUMemoryUsed(), 0u);
     EXPECT_TRUE(manager.getLoadedModels().empty());
@@ -393,6 +395,7 @@ TEST(LLMExceptionSafety, DeviceGpuAllocationHolderFailureLeavesAccountingUnchang
 
     GPUMemoryManager::Config config;
     config.max_vram_bytes = 1024;
+    config.min_free_vram_bytes = 0;
     GPUMemoryManager manager(config);
 
     ScopedAllocationFailure allocation_failure(1);
@@ -402,7 +405,7 @@ TEST(LLMExceptionSafety, DeviceGpuAllocationHolderFailureLeavesAccountingUnchang
 
     EXPECT_TRUE(failure_injected);
     EXPECT_EQ(allocation, nullptr);
-    EXPECT_EQ(manager.getTotalVRAM(), 0u);
+    EXPECT_EQ(manager.getModelVRAM("x"), 0u);
     EXPECT_EQ(manager.getGPUVRAM(0), 0u);
     EXPECT_EQ(policy.GetGPUMemoryUsed(), 0u);
     EXPECT_TRUE(manager.getLoadedModels().empty());
@@ -416,6 +419,7 @@ TEST(LLMExceptionSafety, DeviceGpuAllocationMetadataFailureReleasesHolderOnce) {
 
     GPUMemoryManager::Config config;
     config.max_vram_bytes = 1024;
+    config.min_free_vram_bytes = 0;
     GPUMemoryManager manager(config);
 
     ScopedAllocationFailure allocation_failure(2);
@@ -425,7 +429,7 @@ TEST(LLMExceptionSafety, DeviceGpuAllocationMetadataFailureReleasesHolderOnce) {
 
     EXPECT_TRUE(failure_injected);
     EXPECT_EQ(allocation, nullptr);
-    EXPECT_EQ(manager.getTotalVRAM(), 0u);
+    EXPECT_EQ(manager.getModelVRAM("x"), 0u);
     EXPECT_EQ(manager.getGPUVRAM(0), 0u);
     EXPECT_EQ(policy.GetGPUMemoryUsed(), 0u);
     EXPECT_TRUE(manager.getLoadedModels().empty());

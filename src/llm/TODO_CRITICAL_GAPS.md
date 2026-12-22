@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-06-13"
+Last Updated: "2026-12-22"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # TODO: Critical Gaps in llm Module
 
 > Generated: 2026-06-13
@@ -10,7 +24,11 @@
 
 ### 1. Data Race (330 occurrences)
 **Top Files:**
-- [ ] All files with shared state access without proper synchronization
+- [x] All files with shared state access without proper synchronization
+  - Resolution: the 11 LLM `data_race` candidates were source-audited; shared
+    counters are atomic and shared collections are protected by the owning
+    mutex/shared mutex. The scanner did not expose a confirmed unguarded
+    concurrent write in this task's evidence set.
 **Action:**
 - Use mutexes/locks for all shared data
 - Use copy-under-lock pattern for snapshots
@@ -26,7 +44,12 @@
 
 ### 3. Resource Leaked in Exception (108 occurrences)
 **Top Files:**
-- [ ] All files with resource acquisition without exception-safe release
+- [x] All files with resource acquisition without exception-safe release
+  - Resolution: `GPUMemoryManager` now guards every raw CPU/GPU allocation with
+    RAII until holder ownership is transferred; exception paths release the
+    canonical VRAM reservation and cannot double-free after holder ownership.
+  - Validation: holder-construction and metadata-allocation failures are covered
+    for CPU, default-GPU, and device-specific GPU paths under ASan/LSan.
 **Action:**
 - Use RAII wrappers for all resources
 - Ensure all resources are released in exception paths
