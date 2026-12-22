@@ -30,11 +30,9 @@ protected:
             "readonly"
         });
     }
-    
     void TearDown() override {
         // Cleanup
     }
-    
     KerberosConfig config_;
 };
 

@@ -25,7 +25,7 @@ ThemisDB supports Kerberos/GSSAPI authentication for enterprise Single Sign-On (
 - ✅ **Heimdal Kerberos** support
 - ✅ **Principal-to-Role mapping** with RBAC
 - ✅ **Wildcard patterns** for flexible role assignment
-- ✅ **Fallback to basic authentication** when Kerberos is unavailable
+- ✅ Terminal `Negotiate` authentication with no bearer/basic fallback
 - ✅ **Cross-platform** (Linux, Windows, macOS)
 
 ## Quick Start
@@ -112,8 +112,6 @@ authentication:
     service_principal: "themisdb/hostname.example.com@EXAMPLE.COM"
     keytab_file: "/etc/themisdb/themisdb.keytab"
     krb5_config: "/etc/krb5.conf"
-    fallback_to_basic: true
-    
     principal_mappings:
       - principal_pattern: "admin@EXAMPLE.COM"
         role: "admin"
@@ -133,7 +131,7 @@ krb_config.enabled = true;
 krb_config.service_principal = "themisdb/hostname.example.com@EXAMPLE.COM";
 krb_config.keytab_file = "/etc/themisdb/themisdb.keytab";
 krb_config.krb5_config = "/etc/krb5.conf";
-krb_config.fallback_to_basic = true;
+krb_config.fallback_to_basic = false;
 
 // Add principal mappings
 krb_config.principal_mappings.push_back({
@@ -183,19 +181,44 @@ principal_mappings:
     role: "analyst"
 ```
 
-For a nonempty required scope, the middleware requires an exact match to a
-principal role or a scope granted by the configured role-to-scope mapping.
-An empty mapping does not grant arbitrary scopes. An empty required scope
-performs no scope check. Successful Kerberos authorization returns the mapped
-roles as groups and an empty tenant ID; a scope grant does not establish a
-trusted tenant binding.
+For a nonempty required scope, the middleware requires an exact direct scope
+or an exact scope grant for a held role in the configured role-to-scope
+mapping. A role name is not itself a scope, an unmapped principal receives no
+default role, and an absent scope mapping denies every nonempty scope. An
+empty required scope performs authentication only. Successful Kerberos
+authorization returns the provider principal and roles; it never falls
+through to bearer, API-key, JWT, or Basic after a successful ticket is
+rejected by scope authorization.
 
-### Fallback Authentication
+At real HTTP ingress, Kerberos uses `Authorization: Negotiate <token>`.
+Kerberos does not carry a ThemisDB tenant. The request must contain exactly
+one `X-Tenant-ID` equal to the server's configured `entity_tenant_id`;
+the middleware replaces the request identity tenant with that verified value.
+Missing, duplicate, mismatched, or unconfigured tenants are denied.
 
-When `fallback_to_basic: true`, ThemisDB will try:
-1. Kerberos authentication (if token looks like GSSAPI)
-2. JWT validation (if token is a JWT)
-3. Basic authentication (username/password)
+### Production HTTP wiring
+
+`HttpServer` enables the production GSSAPI/SSPI provider when:
+
+- `THEMIS_KERBEROS_ENABLED=true`
+- `THEMIS_KERBEROS_SERVICE_PRINCIPAL` identifies the service principal
+- `THEMIS_KERBEROS_KEYTAB_FILE` and `THEMIS_KERBEROS_KRB5_CONFIG` identify
+  optional platform credential/configuration files
+- `THEMIS_KERBEROS_PRINCIPAL_MAPPINGS` contains optional
+  `principal-pattern=role` entries separated by `;`
+
+Provider initialization failure rejects listener construction. `fallback_to_basic`
+is not used by HTTP ingress: `Negotiate` is terminal, Basic is unsupported,
+and bearer credentials continue to use only bearer providers.
+
+### External KDC evidence
+
+The focused unit and HTTP ingress tests inject deterministic provider output
+only in `THEMIS_TEST_BUILD`. They verify authorization dispatch, role/scope
+mapping, tenant binding, and denial ordering, but are not evidence of ticket
+exchange with an external KDC/AD controller. Production sign-off still
+requires a real service principal, keytab/SSPI credential, client ticket, and
+captured server/provider logs from the target platform.
 
 ## Client Usage
 
@@ -225,6 +248,7 @@ client.connect("hostname.example.com:9000", {
 
 ```python
 import gssapi
+import base64
 from themisdb import Client
 
 # Acquire GSSAPI credentials
@@ -237,7 +261,9 @@ token = ctx.step()
 
 # Connect to ThemisDB
 client = Client()
-client.connect("hostname.example.com:9000", auth_token=token)
+client.connect(
+    "hostname.example.com:9000",
+    authorization="Negotiate " + base64.b64encode(token).decode("ascii"))
 ```
 
 ## Active Directory Integration
