@@ -13,6 +13,8 @@
 
 #include "server/mcp_server.h"
 #include "server/tenant_entity_operation_service.h"
+#include "server/policy_engine.h"
+#include "metadata/imetadata_security_provider.h"
 #include <stdexcept>
 #include "server/http_server.h"
 #include "storage/rocksdb_wrapper.h"
@@ -50,6 +52,7 @@
 #include <deque>
 #include <mutex>
 #include <system_error>
+#include <unordered_set>
 #include <fmt/format.h>
 #include <regex>
 #include <cctype>
@@ -355,10 +358,23 @@ struct RequestIdentity {
 };
 
 bool networkHandlerDispatch(const McpServer* server, const RequestIdentity* identity) {
-    // Names and schemas do not establish the resources accessed by a handler,
-    // including handlers registered or replaced after startup. No network
-    // handler is safe until that contract and policy enforcement exist.
+    // The registry separately marks only reviewed immutable production bindings
+    // as network-authorized. Replacements clear that admission.
     return identity && identity->network_server == server;
+}
+
+json authorizationError(std::string_view error_code, std::string_view message) {
+    return {
+        {"jsonrpc", "2.0"},
+        {"error", {
+            {"code", -32001},
+            {"message", "Authorization denied"},
+            {"data", {
+                {"error_code", std::string(error_code)},
+                {"message", std::string(message)}
+            }}
+        }}
+    };
 }
 
 struct ApprovedOperation {
@@ -980,6 +996,19 @@ void McpServer::attachTenantEntityOperationService(
     tenant_entity_service_ = std::move(service);
 }
 
+void McpServer::setAuthorizationProviders(
+    std::shared_ptr<const metadata::IMetadataSecurityProvider> metadata_provider,
+    PolicyEngine* policy_engine,
+    std::string database_tenant_id) {
+    if (isRunning()) {
+        throw std::logic_error(
+            "MCP authorization providers must be attached before transports start");
+    }
+    metadata_security_provider_ = std::move(metadata_provider);
+    policy_engine_ = policy_engine;
+    database_tenant_id_ = std::move(database_tenant_id);
+}
+
 /**
  * @brief ============================================================================ ASL-12: AI Session Audit Trail — setAuditLogger + logAiEvent Docs: docs/de/security/ai_safety/AI_SAFETY_AUDIT_TRAIL.
  * @param[in] logger Input parameter.
@@ -1451,6 +1480,188 @@ json McpServer::handleInitialize(const json& params) {
     return createSuccessResponse(result);
 }
 
+std::optional<json> McpServer::authorizeMetadataRead() const {
+    if (!current_request_identity) {
+        return std::nullopt;
+    }
+
+    const auto& identity = *current_request_identity;
+    if (identity.principal_id.empty() || identity.tenant_id.empty()) {
+        return authorizationError(
+            "MCP_VERIFIED_IDENTITY_REQUIRED",
+            "Metadata access requires a verified principal and tenant");
+    }
+    if (!database_tenant_id_.empty() &&
+        identity.tenant_id != database_tenant_id_) {
+        return authorizationError(
+            "MCP_TENANT_MISMATCH",
+            "Verified tenant does not own this database");
+    }
+    if (!metadata_security_provider_) {
+        return authorizationError(
+            "MCP_METADATA_PROVIDER_UNAVAILABLE",
+            "Metadata authorization provider is not configured");
+    }
+
+    try {
+        metadata_security_provider_->assertPermission(
+            identity.principal_id, metadata::MetadataOperation::READ_SCHEMA, "*");
+    } catch (const metadata::MetadataAccessDeniedException&) {
+        return authorizationError(
+            "MCP_METADATA_ACCESS_DENIED",
+            "Metadata schema permission denied");
+    } catch (const std::exception&) {
+        return authorizationError(
+            "MCP_METADATA_PROVIDER_FAILED",
+            "Metadata authorization provider failed");
+    }
+    return std::nullopt;
+}
+
+std::optional<json> McpServer::authorizeQueryExecution(
+    const json& args) const {
+    if (!current_request_identity) {
+        return std::nullopt;
+    }
+
+    for (const auto* identity_field :
+         {"principal", "principal_id", "tenant", "tenant_id",
+          "user_id", "credential_revision_handle", "groups"}) {
+        if (args.contains(identity_field)) {
+            return authorizationError(
+                "MCP_CALLER_IDENTITY_IN_ARGUMENTS",
+                "Caller identity must come from transport authentication");
+        }
+    }
+
+    const auto& identity = *current_request_identity;
+    if (identity.principal_id.empty() || identity.tenant_id.empty()) {
+        return authorizationError(
+            "MCP_VERIFIED_IDENTITY_REQUIRED",
+            "Query execution requires a verified principal and tenant");
+    }
+    if (!database_tenant_id_.empty() &&
+        identity.tenant_id != database_tenant_id_) {
+        return authorizationError(
+            "MCP_TENANT_MISMATCH",
+            "Verified tenant does not own this database");
+    }
+    if (!policy_engine_) {
+        return authorizationError(
+            "MCP_QUERY_POLICY_UNAVAILABLE",
+            "Tenant collection policy provider is not configured");
+    }
+    if (!args.contains("query") || !args["query"].is_string()) {
+        return authorizationError(
+            "MCP_QUERY_INVALID",
+            "A string query is required");
+    }
+
+    const std::string query = args["query"].get<std::string>();
+    std::string language = args.value("language", "aql");
+    if (language == "auto") {
+        std::string upper_query = query;
+        std::transform(
+            upper_query.begin(), upper_query.end(), upper_query.begin(),
+            [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+        if (upper_query.find("FOR ") != std::string::npos &&
+            upper_query.find("RETURN") != std::string::npos) {
+            language = "aql";
+        } else if (upper_query.find("SELECT") != std::string::npos) {
+            language = "sql";
+        } else if (upper_query.find("MATCH") != std::string::npos) {
+            language = "cypher";
+        } else {
+            language = "aql";
+        }
+    }
+
+    std::string aql_query = query;
+    if (language == "sql") {
+        query::SQLParser parser;
+        const auto parsed = parser.parse(query);
+        if (!parsed) {
+            return authorizationError("MCP_QUERY_INVALID", "SQL query cannot be parsed");
+        }
+        query::SQLToAQLTranspiler transpiler;
+        const auto transpiled = transpiler.transpile(*parsed);
+        if (!transpiled) {
+            return authorizationError(
+                "MCP_QUERY_INVALID", "SQL query cannot be translated to AQL");
+        }
+        aql_query = *transpiled;
+    } else if (language == "cypher") {
+        query::CypherParser parser;
+        const auto parsed = parser.parse(query);
+        if (!parsed) {
+            return authorizationError("MCP_QUERY_INVALID", "Cypher query cannot be parsed");
+        }
+        query::CypherToAQLTranspiler transpiler;
+        const auto transpiled = transpiler.transpile(*parsed);
+        if (!transpiled) {
+            return authorizationError(
+                "MCP_QUERY_INVALID", "Cypher query cannot be translated to AQL");
+        }
+        aql_query = *transpiled;
+    } else if (language != "aql") {
+        return authorizationError("MCP_QUERY_INVALID", "Unsupported query language");
+    }
+
+    query::AQLParser parser;
+    const auto parsed = parser.parse(aql_query);
+    if (!parsed || !*parsed) {
+        return authorizationError("MCP_QUERY_INVALID", "AQL query cannot be parsed");
+    }
+
+    std::unordered_set<std::string> collections;
+    const auto collect_collections = [&collections](
+                                         const auto& self, const json& value) -> void {
+        if (value.is_object()) {
+            if (value.contains("type") && value["type"].is_string() &&
+                value["type"] == "for" &&
+                value.contains("collection") && value["collection"].is_string()) {
+                collections.insert(value["collection"].get<std::string>());
+            }
+            for (const auto& [unused, child] : value.items()) {
+                (void)unused;
+                self(self, child);
+            }
+        } else if (value.is_array()) {
+            for (const auto& child : value) {
+                self(self, child);
+            }
+        }
+    };
+    collect_collections(collect_collections, (*parsed)->toJSON());
+    collections.erase("");
+    if (collections.empty()) {
+        return authorizationError(
+            "MCP_QUERY_SCOPE_REQUIRED",
+            "Query must address at least one explicit collection");
+    }
+
+    try {
+        for (const auto& collection : collections) {
+            const auto decision = policy_engine_->authorizeTenantCollection(
+                identity.principal_id, identity.tenant_id, collection, "read");
+            if (!decision.allowed || !decision.grant ||
+                decision.grant->principal != identity.principal_id ||
+                decision.grant->tenant_id != identity.tenant_id ||
+                decision.grant->collection != collection ||
+                decision.grant->action != "read") {
+                return authorizationError(
+                    "MCP_QUERY_ACCESS_DENIED",
+                    "Exact tenant collection read permission denied");
+            }
+        }
+    } catch (const std::exception&) {
+        return authorizationError(
+            "MCP_QUERY_POLICY_FAILED",
+            "Tenant collection authorization failed");
+    }
+    return std::nullopt;
+}
+
 /**
  * @brief Handle Tools List.
  * @param[in] params Input parameter.
@@ -1460,6 +1671,17 @@ json McpServer::handleInitialize(const json& params) {
 json McpServer::handleToolsList(const json& params) {
     json tools_list = json::array();
     if (networkHandlerDispatch(this, current_request_identity)) {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        for (const auto& [name, info] : tools_) {
+            if (!info.network_authorized) {
+                continue;
+            }
+            tools_list.push_back({
+                {"name", name},
+                {"description", info.description},
+                {"inputSchema", info.input_schema}
+            });
+        }
         return createSuccessResponse({{"tools", tools_list}});
     }
     std::lock_guard<std::mutex> lock(registry_mutex_);
@@ -1486,12 +1708,10 @@ json McpServer::handleToolsCall(const json& params) {
     }
 
     std::string name = params["name"];
-    if (networkHandlerDispatch(this, current_request_identity)) {
-        return createError(-32602, "Tool not found: " + name);
-    }
     ToolHandler handler;
     std::uint64_t handler_identity = 0;
     bool approval_bound = false;
+    bool network_authorized = false;
     {
         std::lock_guard<std::mutex> lock(registry_mutex_);
         const auto it = tools_.find(name);
@@ -1501,11 +1721,27 @@ json McpServer::handleToolsCall(const json& params) {
         handler = it->second.handler;
         handler_identity = it->second.handler_identity;
         approval_bound = it->second.approval_bound;
+        network_authorized = it->second.network_authorized;
+    }
+    if (networkHandlerDispatch(this, current_request_identity) &&
+        !network_authorized) {
+        return createError(-32602, "Tool not found: " + name);
     }
 
     json args = params.contains("arguments") ? params["arguments"] : json::object();
     if (!args.is_object()) {
         return createError(-32602, "Invalid params: 'arguments' must be an object");
+    }
+    if (current_request_identity && network_authorized) {
+        std::optional<json> authorization_failure;
+        if (name == "get_schema") {
+            authorization_failure = authorizeMetadataRead();
+        } else if (name == "query") {
+            authorization_failure = authorizeQueryExecution(args);
+        }
+        if (authorization_failure) {
+            return *authorization_failure;
+        }
     }
     
     // Guard against an empty/null std::function stored for this tool.
@@ -1551,6 +1787,18 @@ json McpServer::handleToolsCall(const json& params) {
 json McpServer::handleResourcesList(const json& params) {
     json resources_list = json::array();
     if (networkHandlerDispatch(this, current_request_identity)) {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        for (const auto& [uri, info] : resources_) {
+            if (!info.network_authorized) {
+                continue;
+            }
+            resources_list.push_back({
+                {"uri", uri},
+                {"name", uri},
+                {"description", info.description},
+                {"mimeType", info.mime_type}
+            });
+        }
         return createSuccessResponse({{"resources", resources_list}});
     }
     std::lock_guard<std::mutex> lock(registry_mutex_);
@@ -1578,9 +1826,6 @@ json McpServer::handleResourcesRead(const json& params) {
     }
 
     std::string uri = params["uri"];
-    if (networkHandlerDispatch(this, current_request_identity)) {
-        return createError(-32602, "Resource not found: " + uri);
-    }
     ResourceInfo resource;
     {
         std::lock_guard<std::mutex> lock(registry_mutex_);
@@ -1590,10 +1835,20 @@ json McpServer::handleResourcesRead(const json& params) {
         }
         resource = it->second;
     }
+    if (networkHandlerDispatch(this, current_request_identity) &&
+        !resource.network_authorized) {
+        return createError(-32602, "Resource not found: " + uri);
+    }
 
     // Guard against an empty/null std::function stored for this resource.
     if (!resource.handler) {
         return createError(-32601, "Resource handler not available: " + uri);
+    }
+    if (current_request_identity && resource.network_authorized &&
+        uri == "schema://database") {
+        if (const auto denied = authorizeMetadataRead()) {
+            return *denied;
+        }
     }
     try {
         json content = resource.handler(uri);
@@ -2043,6 +2298,15 @@ void McpServer::registerDefaultTools() {
             {"required", {"query"}}
         },
         [this](const json& args) { return toolExplainQuery(args); });
+
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        for (const auto* name : {"query", "get_schema"}) {
+            if (const auto it = tools_.find(name); it != tools_.end()) {
+                it->second.network_authorized = true;
+            }
+        }
+    }
 }
 
 /**
@@ -3485,6 +3749,14 @@ void McpServer::registerDefaultResources() {
     registerResource("examples://queries", "Example query patterns",
         "application/json",
         [this](const std::string& uri) { return resourceExamples(uri); });
+
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        if (const auto it = resources_.find("schema://database");
+            it != resources_.end()) {
+            it->second.network_authorized = true;
+        }
+    }
 }
 
 /**
