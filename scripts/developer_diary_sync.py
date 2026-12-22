@@ -881,8 +881,13 @@ def _gh_api(
     if method == "GET":
         command.extend(["--paginate", "--slurp"])
     command.append(path)
-    for name, value in (fields or {}).items():
-        command.extend(["-f", f"{name}={value}"])
+    request_input: str | None = None
+    if method == "GET":
+        for name, value in (fields or {}).items():
+            command.extend(["-f", f"{name}={value}"])
+    elif fields:
+        command.extend(["--input", "-"])
+        request_input = json.dumps(fields)
     try:
         result = subprocess.run(
             command,
@@ -894,6 +899,7 @@ def _gh_api(
             check=False,
             env=os.environ.copy(),
             timeout=timeout,
+            input=request_input,
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(f"GitHub API request timed out: {path}") from exc

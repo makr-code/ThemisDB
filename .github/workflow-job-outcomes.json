@@ -154,7 +154,7 @@
     "build-llama-submodule.yml": {
       "patched-training": {
         "class": "error-summary",
-        "signature": "eb08c90929670591"
+        "signature": "6165346f1878ec9c"
       }
     },
     "build-llm-inference.yml": {
@@ -542,7 +542,7 @@
     "gate-pr-core.yml": {
       "build-components-gate": {
         "class": "error-issue",
-        "signature": "4b5c94e6faa0af49"
+        "signature": "bbd577b1bb31e88c"
       },
       "community-pipeline-policy": {
         "class": "error-summary",
@@ -562,7 +562,7 @@
       },
       "preflight-ci-policy": {
         "class": "error-summary",
-        "signature": "3363b18c3777e5f9"
+        "signature": "d32f182d307f8950"
       },
       "private-credential-scan": {
         "class": "error-issue",
@@ -957,6 +957,12 @@
         "signature": "0394c75da00096af"
       }
     },
+    "maintenance-copilot-roadmap-queue.yml": {
+      "queue": {
+        "class": "error-summary",
+        "signature": "a35ca4a5aab9241a"
+      }
+    },
     "maintenance-ctest-evidence-monitor.yml": {
       "inspect-latest-develop-evidence": {
         "class": "error-issue",
@@ -970,15 +976,15 @@
       },
       "documentation-pr": {
         "class": "error-summary",
-        "signature": "08bd795acff529fd"
+        "signature": "144c8b70cf65ca87"
       },
       "issue-preview": {
         "class": "error-summary",
-        "signature": "81a7c37de0137f92"
+        "signature": "c859397b5f53ba2c"
       },
       "issue-sync": {
         "class": "error-summary",
-        "signature": "b21db51a0719331a"
+        "signature": "b9b29ef38513c91e"
       },
       "render": {
         "class": "error-summary",
@@ -1514,7 +1520,7 @@
     "release-winget.yml": {
       "create-fork-pr": {
         "class": "error-summary",
-        "signature": "6631d2ab7afb95f5"
+        "signature": "743cb992c4552ff9"
       },
       "detect-release": {
         "class": "error-summary",
@@ -1630,7 +1636,7 @@
     "reusable-mainline-job-status.yml": {
       "project": {
         "class": "error-summary",
-        "signature": "c7864c7128893609"
+        "signature": "613422895db32db3"
       }
     },
     "reusable-mainline-validation-gates.yml": {
@@ -1738,11 +1744,11 @@
     "security-codeql.yml": {
       "analyze": {
         "class": "error-summary",
-        "signature": "9bcef8fa9c9af79b"
+        "signature": "6c67f538d4f56156"
       },
       "analyze-csharp": {
         "class": "error-summary",
-        "signature": "6fd3ec73ee09e1f9"
+        "signature": "e8370b18f58de9a7"
       },
       "analyze-rust": {
         "class": "error-summary",
@@ -1804,7 +1810,7 @@
     "security-fortify.yml": {
       "Fortify-AST-Scan": {
         "class": "error-issue",
-        "signature": "c2ba83406c60dd11"
+        "signature": "aaf451593dbba0bd"
       },
       "run-summary": {
         "class": "info-summary",

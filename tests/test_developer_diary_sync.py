@@ -771,7 +771,32 @@ class DeveloperDiarySyncTests(unittest.TestCase):
             write_command = run.call_args.args[0]
             self.assertNotIn("--paginate", write_command)
             self.assertNotIn("--slurp", write_command)
+            self.assertIn("--input", write_command)
+            self.assertEqual(
+                json.loads(run.call_args.kwargs["input"]),
+                {"title": "title", "body": "body"},
+            )
             self.assertEqual(run.call_args.kwargs["timeout"], 30)
+
+    def test_issue_mutation_preserves_json_array_fields(self):
+        with patch.object(diary.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = json.dumps({"number": 2})
+            run.return_value.stderr = ""
+            diary._gh_api(
+                self.tmp_path,
+                "repos/owner/repo/issues",
+                method="POST",
+                fields={
+                    "title": "title",
+                    "labels": ["area:llm", "status:open"],
+                    "milestone": 144,
+                },
+            )
+
+        payload = json.loads(run.call_args.kwargs["input"])
+        self.assertEqual(payload["labels"], ["area:llm", "status:open"])
+        self.assertEqual(payload["milestone"], 144)
 
     def test_issue_index_timeout_remains_bounded_and_fails_closed(self):
         with patch.object(diary.subprocess, "run") as run:

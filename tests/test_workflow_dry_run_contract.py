@@ -93,9 +93,9 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         codeql = load_workflow("security-codeql.yml").get(
             True, load_workflow("security-codeql.yml").get("on", {})
         )
-        self.assertIn("src/**", codeql["push"]["paths"])
-        self.assertIn("include/**", codeql["push"]["paths"])
-        self.assertNotIn(".github/workflows/**", codeql["push"]["paths"])
+        self.assertNotIn("push", codeql)
+        self.assertIn("schedule", codeql)
+        self.assertIn("workflow_dispatch", codeql)
 
     def test_pr_core_heavy_steps_are_changed_scope_gated(self) -> None:
         workflow = load_workflow("gate-pr-core.yml")
@@ -122,6 +122,47 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             "steps.scope.outputs.automation",
             by_name["Test roadmap issue automation"]["if"],
         )
+        self.assertEqual(
+            workflow["jobs"]["build-components-gate"]["if"],
+            "github.event_name == 'pull_request' && needs.preflight-ci-policy.outputs.build == 'true'",
+        )
+
+    def test_mainline_status_projector_skips_cancelled_source_runs(self) -> None:
+        workflow = load_workflow("reusable-mainline-job-status.yml")
+        self.assertEqual(
+            workflow["jobs"]["project"]["if"],
+            "github.event.workflow_run.conclusion == 'success'",
+        )
+
+    def test_wave_a_runner_disables_llm_and_external_toolchain_fallback(self) -> None:
+        script = (ROOT / "scripts" / "run_wave_a_gpu_tests.sh").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("unset CMAKE_TOOLCHAIN_FILE VCPKG_ROOT", script)
+        self.assertGreaterEqual(script.count("-DTHEMIS_ENABLE_LLM=OFF"), 2)
+        self.assertGreaterEqual(script.count("-DCMAKE_TOOLCHAIN_FILE="), 2)
+
+    def test_heavy_analysis_uses_periodic_triggers_not_all_pushes(self) -> None:
+        for name in ("msvc.yml", "build-sanitizer-nightly.yml", "wave-a-gpu-ci-execution.yml"):
+            triggers = load_workflow(name).get(
+                True, load_workflow(name).get("on", {})
+            )
+            self.assertNotIn("push", triggers)
+            self.assertNotIn("pull_request", triggers)
+            self.assertIn("schedule", triggers)
+            self.assertIn("workflow_dispatch", triggers)
+
+    def test_dependency_scan_is_manifest_scoped_on_pr_and_weekly(self) -> None:
+        triggers = load_workflow("crda.yml").get(
+            True, load_workflow("crda.yml").get("on", {})
+        )
+        self.assertEqual(
+            triggers["pull_request"]["types"],
+            ["opened", "synchronize", "reopened", "ready_for_review"],
+        )
+        self.assertIn("vcpkg.json", triggers["pull_request"]["paths"])
+        self.assertIn("**/package-lock.json", triggers["pull_request"]["paths"])
+        self.assertIn("schedule", triggers)
 
     def test_ctest_evidence_monitor_fails_closed_for_missing_or_expired_artifacts(self) -> None:
         workflow = load_workflow("maintenance-ctest-evidence-monitor.yml")
@@ -545,7 +586,26 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             jobs["issue-sync"]["permissions"],
             {"actions": "read", "contents": "read", "issues": "write"},
         )
-        self.assertIn("DEVELOPER_DIARY_ISSUE_SYNC_ENABLED", jobs["issue-sync"]["if"])
+        self.assertEqual(
+            jobs["issue-sync"]["if"],
+            "always() && needs.issue-preview.result == 'success'",
+        )
+        activation = jobs["issue-sync"]["steps"][0]
+        self.assertEqual(activation["id"], "activation")
+        self.assertIn("SYNC_INPUT", activation["env"])
+        self.assertIn("DRY_RUN_INPUT", activation["env"])
+        self.assertIn(
+            "vars.DEVELOPER_DIARY_ISSUE_SYNC_ENABLED",
+            activation["env"]["SYNC_ENABLED"],
+        )
+        self.assertTrue(
+            all(
+                step.get("if") == "steps.activation.outputs.enabled == 'true'"
+                for step in jobs["issue-sync"]["steps"][1:]
+            )
+        )
+        checkout = jobs["issue-sync"]["steps"][1]
+        self.assertIn("github.ref_name", checkout["with"]["ref"])
         self.assertEqual(
             jobs["documentation-pr"]["permissions"],
             {"actions": "read", "contents": "read"},
@@ -580,6 +640,10 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
 
         job = workflow["jobs"]["queue"]
+        self.assertIn(
+            "github.ref_name",
+            job["steps"][0]["with"]["ref"],
+        )
         self.assertEqual(
             job["permissions"],
             {

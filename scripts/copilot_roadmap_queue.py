@@ -20,6 +20,13 @@ NEEDS_HUMAN_LABEL = "status:needs-info"
 COPILOT_ASSIGNEE = "Copilot"
 MAX_QUEUE_ISSUES = 100
 ROADMAP_SOURCE_MARKER = "Developer diary source key:"
+REQUIRED_REVIEW_WORKFLOWS = {
+    "Gate: PR Core",
+    "Gate: PR File Size",
+    "Gate: PR Doc Metadata",
+    "Gate: Workflow Guidelines Compliance",
+    "CodeQL",
+}
 PRIORITY_ORDER = {
     "priority:critical": 0,
     "priority:high": 1,
@@ -170,13 +177,12 @@ def _checks(repo_root: Path, repo: str, number: int) -> list[dict[str, Any]]:
             str(number),
             "--repo",
             repo,
-            "--required",
             "--json",
             "bucket,name,state,workflow",
         ],
     )
-    if not isinstance(checks, list) or not checks:
-        raise RuntimeError(f"pull request #{number} has no required checks; refusing to mark it ready")
+    if not isinstance(checks, list):
+        raise RuntimeError(f"pull request #{number} returned invalid required-check data")
     return checks
 
 
@@ -279,8 +285,7 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
 
     number, pull = linked_open[0]
     if not pull.get("draft"):
-        if NEEDS_REVIEW_LABEL not in _label_names(issue) and apply:
-            _replace_labels(repo_root, repo, issue, {NEEDS_REVIEW_LABEL}, {WORKING_LABEL})
+        _release_to_review(issue, repo_root, repo, apply=apply)
         return {
             "action": "ready_for_human_review",
             "issue": issue["number"],
@@ -288,6 +293,25 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
         }
 
     checks = _checks(repo_root, repo, number)
+    if not checks:
+        return {
+            "action": "waiting_for_checks",
+            "issue": issue["number"],
+            "pull_request": number,
+            "reason": "required_checks_not_reported",
+        }
+    workflow_names = {
+        str(check.get("workflow") or "")
+        for check in checks
+    }
+    missing_workflows = sorted(REQUIRED_REVIEW_WORKFLOWS - workflow_names)
+    if missing_workflows:
+        return {
+            "action": "waiting_for_checks",
+            "issue": issue["number"],
+            "pull_request": number,
+            "missing_workflows": missing_workflows,
+        }
     blocking = [
         check.get("name")
         for check in checks
@@ -309,12 +333,29 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
         }
     if apply:
         _run(repo_root, ["pr", "ready", str(number), "--repo", repo])
-        _replace_labels(repo_root, repo, issue, {NEEDS_REVIEW_LABEL}, {WORKING_LABEL})
+        _release_to_review(issue, repo_root, repo, apply=True)
     return {
         "action": "marked_ready" if apply else "would_mark_ready",
         "issue": issue["number"],
         "pull_request": number,
     }
+
+
+def _release_to_review(
+    issue: dict[str, Any],
+    repo_root: Path,
+    repo: str,
+    *,
+    apply: bool,
+) -> None:
+    if apply:
+        _replace_labels(
+            repo_root,
+            repo,
+            issue,
+            {NEEDS_REVIEW_LABEL},
+            {QUEUE_LABEL, DELEGATED_LABEL, WORKING_LABEL},
+        )
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

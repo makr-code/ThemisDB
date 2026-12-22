@@ -57,6 +57,7 @@ permissions:
 concurrency:
   group: ci-build-mainline-${{ github.ref }}-matrix.mainline
   cancel-in-progress: false
+  queue: max
 
 jobs:
   mark-build-pending:

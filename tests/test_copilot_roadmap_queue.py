@@ -143,6 +143,37 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         self.assertEqual(result["issue"], 1)
         api.assert_not_called()
 
+    def test_ready_pr_releases_active_slot_for_next_issue(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+                {"name": queue.WORKING_LABEL},
+            ],
+        )
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(
+                queue,
+                "_pull_request",
+                return_value={
+                    "state": "open",
+                    "draft": False,
+                    "mergeable_state": "clean",
+                },
+            ),
+            patch.object(queue, "_replace_labels") as replace,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "ready_for_human_review")
+        replace.assert_called_once()
+        self.assertIn(queue.QUEUE_LABEL, replace.call_args.args[4])
+        self.assertIn(queue.DELEGATED_LABEL, replace.call_args.args[4])
+        self.assertIn(queue.NEEDS_REVIEW_LABEL, replace.call_args.args[3])
+
     def test_draft_pr_is_not_ready_while_required_check_is_pending(self):
         active = issue(
             1,
@@ -168,6 +199,56 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         self.assertEqual(result["action"], "waiting_for_checks")
         run.assert_not_called()
 
+    def test_draft_pr_waits_until_contract_workflows_are_visible(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        pull = {"state": "open", "draft": True, "mergeable_state": "clean"}
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(
+                queue,
+                "_checks",
+                return_value=[{"name": "CodeQL", "workflow": "CodeQL", "bucket": "pass"}],
+            ),
+        ):
+            result = queue.process_queue(self.root, "owner/repo")
+
+        self.assertEqual(result["action"], "waiting_for_checks")
+        self.assertGreater(len(result["missing_workflows"]), 0)
+
+    def test_fresh_draft_pr_waits_until_required_checks_exist(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        pull = {"state": "open", "draft": True, "mergeable_state": "clean"}
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(queue, "_checks", return_value=[]),
+            patch.object(queue, "_run") as run,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "waiting_for_checks")
+        self.assertEqual(result["reason"], "required_checks_not_reported")
+        run.assert_not_called()
+
+    def test_new_pr_without_checks_is_not_a_queue_error(self):
+        with patch.object(queue, "_json", return_value=[]):
+            self.assertEqual(queue._checks(self.root, "owner/repo", 9), [])
+
     def test_draft_pr_with_passing_required_checks_becomes_ready(self):
         active = issue(
             1,
@@ -186,6 +267,14 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
                 "_checks",
                 return_value=[
                     {"name": "build", "bucket": "pass"},
+                    *[
+                        {
+                            "name": workflow,
+                            "workflow": workflow,
+                            "bucket": "pass",
+                        }
+                        for workflow in sorted(queue.REQUIRED_REVIEW_WORKFLOWS)
+                    ],
                     {"name": "optional", "bucket": "skipping"},
                 ],
             ),
@@ -200,6 +289,9 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
             ["pr", "ready", "9", "--repo", "owner/repo"],
         )
         replace.assert_called_once()
+        self.assertIn(queue.NEEDS_REVIEW_LABEL, replace.call_args.args[3])
+        self.assertIn(queue.QUEUE_LABEL, replace.call_args.args[4])
+        self.assertIn(queue.DELEGATED_LABEL, replace.call_args.args[4])
 
     def test_closed_unmerged_pr_requires_human(self):
         active = issue(

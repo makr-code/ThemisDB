@@ -9,10 +9,9 @@
 name: "Security: Microsoft C++ Code Analysis"
 
 on:
-  push:
-    branches: [ "develop" ]
   schedule:
     - cron: '24 20 * * 5'
+  workflow_dispatch:
 
 concurrency:
   group: msvc-analysis-${{ github.ref }}

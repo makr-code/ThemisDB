@@ -34,7 +34,7 @@ jobs:
       - name: Checkout queue implementation
         uses: actions/checkout@v5
         with:
-          ref: develop
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || 'develop' }}
           persist-credentials: false
       - name: Inspect or advance serialized queue
         env:
@@ -62,7 +62,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "- The queue permits one delegated Copilot issue."
+            echo "- The queue permits one active Copilot coding issue; the slot is released when its PR becomes ready for review."
             echo "- Draft PRs become ready only after all required checks report pass/skip and no merge conflict is present."
             echo "- Approval, merge, and protected branch policy remain human-controlled."
           } >> "$GITHUB_STEP_SUMMARY"
