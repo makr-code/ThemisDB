@@ -208,10 +208,16 @@ the next priority candidate is assigned in the same queue run. The PR remains
 human-gated through review and merge.
 
 Every Copilot-ready issue and Copilot PR uses the same compact task packet contract:
-`Objective`, `Scope`, `Acceptance`, `Validation`, and `Risks`. The issue keeps
-the detailed source/checklist evidence; the PR preserves the repository PR
-template and adds a `## Copilot Task Summary` block with those five fields. The
-queue does not mark a Draft PR ready until that block is present.
+`Objective`, `Research`, `Plan`, `TODOs`, `Execution`, `Scope`, `Acceptance`,
+`Validation`, and `Risks`. The issue keeps the detailed source/checklist
+evidence; the PR preserves the repository PR template and adds a
+`## Copilot Task Summary` block with those fields. The
+queue does not mark a Draft PR ready until that block is present. If the agent
+records the same required fields in a Copilot-authored PR comment because its
+editing interface is unavailable, the queue materializes that comment into the
+PR body. If neither location contains the contract, the queue posts one
+SHA-keyed `DERIVED WORK ORDER` to the existing PR; it reuses the branch and
+never creates a second PR or asks the agent to re-plan completed work.
 Human-scoped issues instead carry a `## Human Scoping Gate`: they must not be
 assigned to Copilot and must be split into single-checkbox implementation
 issues before entering `queue/roadmap-copilot`.

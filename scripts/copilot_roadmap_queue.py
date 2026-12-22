@@ -18,6 +18,7 @@ WORKING_LABEL = "copilot/status-working"
 NEEDS_REVIEW_LABEL = "status:needs-review"
 NEEDS_HUMAN_LABEL = "status:needs-info"
 COPILOT_ASSIGNEE = "Copilot"
+COPILOT_COMMENT_AUTHORS = {"copilot", "copilot-swe-agent"}
 MAX_QUEUE_ISSUES = 100
 ROADMAP_SOURCE_MARKER = "Developer diary source key:"
 REQUIRED_REVIEW_WORKFLOWS = {
@@ -28,7 +29,17 @@ REQUIRED_REVIEW_WORKFLOWS = {
     "CodeQL",
 }
 PR_CONTRACT_HEADING = "## Copilot Task Summary"
-PR_CONTRACT_FIELDS = {"Objective", "Scope", "Acceptance", "Validation", "Risks"}
+PR_CONTRACT_FIELDS = {
+    "Objective",
+    "Research",
+    "Plan",
+    "TODOs",
+    "Execution",
+    "Scope",
+    "Acceptance",
+    "Validation",
+    "Risks",
+}
 PRIORITY_ORDER = {
     "priority:critical": 0,
     "priority:high": 1,
@@ -44,6 +55,8 @@ def _run(repo_root: Path, args: list[str], *, stdin: str | None = None) -> str:
         input=stdin,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=120,
         check=False,
     )
@@ -200,6 +213,128 @@ def _checks(repo_root: Path, repo: str, number: int) -> list[dict[str, Any]]:
     return checks
 
 
+def _pull_request_comments(
+    repo_root: Path,
+    repo: str,
+    number: int,
+) -> list[dict[str, Any]]:
+    pages = _json(
+        repo_root,
+        [
+            "api",
+            "--paginate",
+            "--slurp",
+            f"repos/{repo}/issues/{number}/comments?per_page=100",
+        ],
+    )
+    return [
+        comment
+        for page in (pages if isinstance(pages, list) else [pages])
+        for comment in (page if isinstance(page, list) else [page])
+        if isinstance(comment, dict)
+    ]
+
+
+def _summary_from_text(text: str) -> str | None:
+    markers = list(
+        re.finditer(
+            r"(?i)(?:\*\*)?(Objective|Research|Plan|TODOs?|Execution|Scope|Acceptance/Validation|Acceptance|Validation|Risks?)(?:\*\*)?\s*:",
+            text,
+        )
+    )
+    values: dict[str, str] = {}
+    for index, marker in enumerate(markers):
+        end = markers[index + 1].start() if index + 1 < len(markers) else len(text)
+        raw_field = marker.group(1).casefold()
+        fields = (
+            ("Acceptance", "Validation")
+            if raw_field == "acceptance/validation"
+            else ("TODOs",)
+            if raw_field in {"todo", "todos"}
+            else ("Risks",)
+            if raw_field == "risk"
+            else (marker.group(1).title(),)
+        )
+        value = text[marker.end():end].strip(" \t\r\n-*")
+        value = re.sub(r"\s+", " ", value)
+        if value:
+            for field in fields:
+                values[field] = value
+    if set(values) != PR_CONTRACT_FIELDS:
+        return None
+    return "\n".join(
+        [
+            PR_CONTRACT_HEADING,
+            "",
+            *[
+                f"- {field}: {values[field]}"
+                for field in (
+                    "Objective",
+                    "Research",
+                    "Plan",
+                    "TODOs",
+                    "Execution",
+                    "Scope",
+                    "Acceptance",
+                    "Validation",
+                    "Risks",
+                )
+            ],
+        ]
+    )
+
+
+def _copilot_comment_contract(
+    repo_root: Path,
+    repo: str,
+    number: int,
+) -> str | None:
+    comments = _pull_request_comments(repo_root, repo, number)
+    for comment in reversed(comments):
+        user = comment.get("user") or {}
+        login = str(user.get("login") or "").casefold()
+        if login not in COPILOT_COMMENT_AUTHORS:
+            continue
+        summary = _summary_from_text(str(comment.get("body") or ""))
+        if summary:
+            return summary
+    return None
+
+
+def _request_pr_work_order(
+    repo_root: Path,
+    repo: str,
+    issue: dict[str, Any],
+    number: int,
+    pull: dict[str, Any],
+    *,
+    apply: bool,
+) -> bool:
+    head_sha = str((pull.get("head") or {}).get("sha") or "unknown")
+    marker = (
+        f"<!-- copilot-roadmap-work-order:"
+        f"{issue['number']}:{head_sha} -->"
+    )
+    comments = _pull_request_comments(repo_root, repo, number)
+    if any(marker in str(comment.get("body") or "") for comment in comments):
+        return False
+    if apply:
+        body = "\n\n".join(
+            [
+                marker,
+                "@copilot Continue this existing pull request. Do not create a new PR or ask for a technical approval.",
+                _work_order(issue),
+            ]
+        )
+        _api(
+            repo_root,
+            f"{repo}/issues/{number}/comments",
+            method="POST",
+            fields={"body": body},
+        )
+    return True
+
+
 def _replace_labels(repo_root: Path, repo: str, issue: dict[str, Any], add: set[str], remove: set[str]) -> None:
     labels = sorted((_label_names(issue) - remove) | add)
     _api(
@@ -207,6 +342,62 @@ def _replace_labels(repo_root: Path, repo: str, issue: dict[str, Any], add: set[
         f"{repo}/issues/{issue['number']}",
         method="PATCH",
         fields={"labels": labels},
+    )
+
+
+def _work_order(issue: dict[str, Any]) -> str:
+    body = str(issue.get("body") or "")
+    sections = {
+        "Objective": re.search(
+            r"(?im)^-\s+Objective:\s*(.+?)\s*$",
+            body,
+        ),
+        "Scope": re.search(
+            r"(?im)^-\s+Scope:\s*(.+?)\s*$",
+            body,
+        ),
+        "Acceptance": re.findall(
+            r"(?im)^-\s+\[\s\]\s+Resolve:\s*(.+?)\s*$",
+            body,
+        ),
+        "Validation": re.findall(
+            r"(?im)^-\s+(Keep the implementation|Run the smallest|Add or update|Record exact)\s+(.+?)\s*$",
+            body,
+        ),
+    }
+    objective = sections["Objective"].group(1) if sections["Objective"] else issue["title"]
+    scope = sections["Scope"].group(1) if sections["Scope"] else "Only files required by the acceptance criterion"
+    acceptance = sections["Acceptance"] or [issue["title"]]
+    validation = [
+        f"{prefix} {detail}".strip()
+        for prefix, detail in sections["Validation"]
+    ] or ["Run the smallest build and test target covering the changed files."]
+    acceptance_lines = "\n".join(
+        f"{index}. {criterion}"
+        for index, criterion in enumerate(acceptance, start=1)
+    )
+    validation_lines = "\n".join(
+        f"{index}. {criterion}"
+        for index, criterion in enumerate(validation, start=1)
+    )
+    return "\n".join(
+        [
+            "DERIVED WORK ORDER",
+            f"Objective: {objective}",
+            f"Scope: {scope}",
+            "Acceptance:",
+            acceptance_lines,
+            "Validation:",
+            validation_lines,
+            "Research → Plan → TODO → Execute → Verify:",
+            "1. Research the exact source, existing implementation, tests, architecture/API evidence, and prior PRs.",
+            "2. Plan the smallest repository-consistent solution and record non-goals.",
+            "3. Convert the plan into a concrete TODO checklist with one item per verifiable change.",
+            "4. Execute the TODOs without pausing for approval on ordinary technical choices; reuse existing PR work.",
+            "5. Verify each TODO with the smallest focused build, test, lint, or CI contract.",
+            "6. Update the PR Research, Plan, TODO, Execution, and Copilot Task Summary sections.",
+            "7. Stop only for an external blocker; choose repository-consistent best practice otherwise.",
+        ]
     )
 
 
@@ -236,18 +427,23 @@ Before the agent task completes, update the pull request body itself with this e
 ## Copilot Task Summary
 
 - Objective: <one sentence for the acceptance criterion>
+- Research: <evidence reviewed and constraints found>
+- Plan: <ordered repository-consistent approach and non-goals>
+- TODOs: <completed checklist derived from the plan>
+- Execution: <what was implemented and which TODOs were completed>
 - Scope: <changed files and explicit non-goals>
 - Acceptance: <result for the single source checkbox>
 - Validation: <exact build/test commands and outcomes>
 - Risks: <remaining risks or "none">
 
-Do not report the task as complete while that section is missing or while the
-single acceptance criterion is unresolved. Keep the pull request as a Draft
-until all required checks report pass or skip.
+Do not report the task as complete while Research, Plan, TODO, or the final
+section is missing, or while the single acceptance criterion is unresolved.
+Keep the pull request as a Draft until all required checks report pass or skip.
 """
     prompt = "\n\n".join(
         [
             pr_contract,
+            _work_order(issue),
             f"Complete Roadmap issue #{issue['number']}: {issue['title']}",
             f"Source issue: {issue.get('url') or f'https://github.com/{repo}/issues/{issue['number']}'}",
             str(issue.get("body") or ""),
@@ -405,6 +601,39 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
         )
     )
     if missing_contract:
+        comment_contract = _copilot_comment_contract(repo_root, repo, number)
+        if comment_contract:
+            if not apply:
+                return {
+                    "action": "would_materialize_pr_contract",
+                    "issue": issue["number"],
+                    "pull_request": number,
+                    "source": "copilot_comment",
+                }
+            body = f"{body.rstrip()}\n\n{comment_contract}\n"
+            _api(
+                repo_root,
+                f"{repo}/pulls/{number}",
+                method="PATCH",
+                fields={"body": body},
+            )
+            pull["body"] = body
+            missing_contract = []
+    if missing_contract:
+        if _request_pr_work_order(
+            repo_root,
+            repo,
+            issue,
+            number,
+            pull,
+            apply=apply,
+        ):
+            return {
+                "action": "requested_pr_work_order" if apply else "would_request_pr_work_order",
+                "issue": issue["number"],
+                "pull_request": number,
+                "missing": missing_contract,
+            }
         return {
             "action": "waiting_for_pr_contract",
             "issue": issue["number"],

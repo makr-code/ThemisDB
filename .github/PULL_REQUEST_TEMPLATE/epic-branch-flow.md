@@ -4,6 +4,11 @@ about: Use for PRs that either merge feature work into an EPIC branch or integra
 title: "[EPIC #<id>] <short summary>"
 labels: ""
 assignees: ""
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
 ---
 
 # EPIC Branch Flow Pull Request
@@ -24,6 +29,29 @@ assignees: ""
 ## Change Summary
 
 <!-- Describe what changed and why in the EPIC context -->
+
+## Research, Plan, and TODO
+
+### Research
+
+- EPIC/module evidence reviewed:
+- Existing implementation, tests, and constraints:
+
+### Plan
+
+1. <!-- bounded implementation step -->
+2. <!-- focused validation step -->
+
+### TODO
+
+- [ ] <!-- concrete EPIC acceptance task -->
+- [ ] <!-- validation/documentation task -->
+
+### Execution and Validation
+
+- Executed TODOs:
+- Commands and outcomes:
+- Deviations and rationale:
 
 ## Linked Issues
 
