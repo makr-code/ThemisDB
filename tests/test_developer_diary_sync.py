@@ -314,6 +314,28 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         combined = "\n".join(bodies)
         self.assertIn(r"\[ \] parser", combined)
         self.assertIn(r"\[x\] compatibility", combined)
+        self.assertTrue(all("## PR Contract" in body for body in bodies))
+
+    def test_human_scoped_package_has_gate_instead_of_coding_pr_contract(self):
+        task = {
+            "module": "alpha",
+            "text": "Historical roadmap analysis",
+            "context": "Historical Gap Analysis",
+            "status": "open",
+            "priority": "critical",
+            "source": "src/alpha/ROADMAP.md",
+            "line": 4,
+            "source_key": "key-4",
+            "issue_refs": [],
+            "duplicate_sources": [],
+            "package_tasks": [],
+        }
+
+        body = diary._managed_block(task)
+
+        self.assertIn("## Human Scoping Gate", body)
+        self.assertIn("Do not assign Copilot", body)
+        self.assertNotIn("## PR Contract", body)
 
     def test_scan_ignores_examples_code_blocks_and_historical_statuses(self):
         report = sample_tree(self.tmp_path)

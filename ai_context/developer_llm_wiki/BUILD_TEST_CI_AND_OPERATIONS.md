@@ -130,7 +130,8 @@ Status: Active
   checkboxes are emitted as one issue with one acceptance criterion; title-only,
   specification/evidence, and multi-wave packets remain human-scoped. Preview
   output is bounded to the first 50 processed candidates and records omitted
-  candidates as a count instead of serializing every skipped task.
+  candidates as a count instead of serializing   every skipped task. Human-scoped bodies carry an explicit scoping gate instead
+  of a coding-PR contract and cannot retain a Copilot coding assignment.
 - The serialized Copilot Roadmap queue reconciles twice daily and advances
   immediately on a coding-agent PR's `ready_for_review` or `closed` event.
   Production checkout is pinned to `develop`; the event is ignored unless the

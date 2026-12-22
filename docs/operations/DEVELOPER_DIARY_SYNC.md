@@ -212,6 +212,9 @@ Every Copilot-ready issue and Copilot PR uses the same compact task packet contr
 the detailed source/checklist evidence; the PR preserves the repository PR
 template and adds a `## Copilot Task Summary` block with those five fields. The
 queue does not mark a Draft PR ready until that block is present.
+Human-scoped issues instead carry a `## Human Scoping Gate`: they must not be
+assigned to Copilot and must be split into single-checkbox implementation
+issues before entering `queue/roadmap-copilot`.
 
 The queue promotes a Draft PR to ready-for-review only when every required
 check reports `pass` or an explicitly expected `skip`, the PR exposes evidence

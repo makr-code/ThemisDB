@@ -1191,16 +1191,29 @@ def _managed_block(task: dict[str, Any]) -> str:
     )
     for item in package_tasks:
         lines.append(f"- [ ] Resolve: {_safe_markdown(item['text'])}")
-    lines.extend(
-        [
-            "",
-            "## PR Contract",
-            "- Open a Draft PR against `develop` and link this issue with `Fixes #<issue-number>`.",
-            "- Preserve the repository PR template and add one compact `## Copilot Task Summary` section.",
-            "- The summary must contain: `Objective`, `Scope`, `Acceptance`, `Validation`, and `Risks`.",
-            "- Do not mark the PR ready until every acceptance checkbox and required validation is addressed.",
-        ]
-    )
+    if copilot_ready(task):
+        lines.extend(
+            [
+                "",
+                "## PR Contract",
+                "- Open a Draft PR against `develop` and link this issue with `Fixes #<issue-number>`.",
+                "- Implement the single acceptance criterion; do not expand this issue into a module or roadmap audit.",
+                "- Preserve the repository PR template and add one compact `## Copilot Task Summary` section.",
+                "- The summary must contain: `Objective`, `Scope`, `Acceptance`, `Validation`, and `Risks`.",
+                "- Do not mark the PR ready until the acceptance checkbox and required validation are addressed.",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "",
+                "## Human Scoping Gate",
+                "- Do not assign Copilot or open a coding PR for this aggregate.",
+                "- Resolve the historical, research, ownership, specification, hardware, or release-policy blocker first.",
+                "- Split concrete implementation work into one source checkbox per new Copilot issue.",
+                "- Re-add `queue/roadmap-copilot` only after one implementation-ready acceptance criterion is recorded.",
+            ]
+        )
     if task["duplicate_sources"]:
         lines.extend(["", "Duplicate source entries: " + ", ".join(_safe_markdown(item) for item in task["duplicate_sources"])])
     lines.extend(["", "This section is maintained by the developer diary synchronizer. Human-authored text outside these markers is preserved.", "", MANAGED_END])
