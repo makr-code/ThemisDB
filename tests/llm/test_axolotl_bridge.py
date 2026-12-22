@@ -1,4 +1,5 @@
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,6 +27,18 @@ def make_config(output_dir: str) -> ThemisDBTrainingConfig:
 
 
 class AxolotlBridgeTest(unittest.TestCase):
+    def test_training_transformers_requirement_is_pinned(self) -> None:
+        requirements = (
+            Path(__file__).resolve().parents[2]
+            / "src/llm/lora_framework/requirements-training.txt"
+        ).read_text(encoding="utf-8").splitlines()
+        transformers = [
+            line for line in requirements
+            if re.match(r"(?i)^transformers(?=[\s\[=<>!~;]|$)", line)
+        ]
+        self.assertEqual(len(transformers), 1)
+        self.assertRegex(transformers[0], r"^transformers==\d+(?:\.\d+)+$")
+
     def test_normalizes_documentation_chunks_to_alpaca_samples(self) -> None:
         artifact = {
             "artifact_documents": [{"doc_id": "doc-1", "title": "Storage Guide"}],
