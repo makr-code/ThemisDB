@@ -236,6 +236,18 @@ def _pull_request_comments(
 
 
 def _summary_from_text(text: str) -> str | None:
+    heading_matches = list(
+        re.finditer(
+            r"(?im)^#{1,3}\s+(Research|Plan|TODOs?|Execution)\s*$",
+            text,
+        )
+    )
+    sections = {}
+    for match in heading_matches:
+        tail = text[match.end():]
+        next_heading = re.search(r"(?im)^#{1,3}\s+.+$", tail)
+        value = tail[: next_heading.start()] if next_heading else tail
+        sections[match.group(1).casefold()] = re.sub(r"\s+", " ", value).strip()
     markers = list(
         re.finditer(
             r"(?i)(?:\*\*)?(Objective|Research|Plan|TODOs?|Execution|Scope|Acceptance/Validation|Acceptance|Validation|Risks?)(?:\*\*)?\s*:",
@@ -260,6 +272,16 @@ def _summary_from_text(text: str) -> str | None:
         if value:
             for field in fields:
                 values[field] = value
+    phase_fields = {
+        "research": "Research",
+        "plan": "Plan",
+        "todo": "TODOs",
+        "todos": "TODOs",
+        "execution": "Execution",
+    }
+    for key, field in phase_fields.items():
+        if sections.get(key) and field not in values:
+            values[field] = sections[key]
     if set(values) != PR_CONTRACT_FIELDS:
         return None
     return "\n".join(
@@ -610,7 +632,13 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
                     "pull_request": number,
                     "source": "copilot_comment",
                 }
-            body = f"{body.rstrip()}\n\n{comment_contract}\n"
+            existing_summary = body.casefold().find(
+                PR_CONTRACT_HEADING.casefold()
+            )
+            if existing_summary >= 0:
+                body = f"{body[:existing_summary].rstrip()}\n\n{comment_contract}\n"
+            else:
+                body = f"{body.rstrip()}\n\n{comment_contract}\n"
             _api(
                 repo_root,
                 f"{repo}/pulls/{number}",
