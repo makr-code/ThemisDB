@@ -127,7 +127,7 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         self.assertIn("Fixes #7", run.call_args.kwargs["stdin"])
         self.assertIn(queued["url"], run.call_args.kwargs["stdin"])
         self.assertIn("Copilot Task Summary", run.call_args.kwargs["stdin"])
-        self.assertIn("AUTONOMOUS DECISION POLICY", run.call_args.kwargs["stdin"])
+        self.assertIn("EXECUTION POLICY ONLY — NOT A DELIVERABLE", run.call_args.kwargs["stdin"])
         self.assertIn(
             "choose the smallest repository-consistent",
             run.call_args.kwargs["stdin"],
@@ -140,8 +140,12 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
             run.call_args.kwargs["stdin"],
         )
         self.assertLess(
-            run.call_args.kwargs["stdin"].index("AUTONOMOUS DECISION POLICY"),
-            run.call_args.kwargs["stdin"].index("Complete Roadmap issue"),
+            run.call_args.kwargs["stdin"].index("PRIMARY TASK — COMPLETE ISSUE"),
+            run.call_args.kwargs["stdin"].index("EXECUTION POLICY ONLY"),
+        )
+        self.assertNotIn(
+            "PRIMARY TASK — COMPLETE ISSUE #7: Fix queue dispatch\n\nEXECUTION POLICY",
+            run.call_args.kwargs["stdin"],
         )
         self.assertIn("DERIVED WORK ORDER", run.call_args.kwargs["stdin"])
         self.assertIn("Research → Plan → TODO → Execute → Verify:", run.call_args.kwargs["stdin"])

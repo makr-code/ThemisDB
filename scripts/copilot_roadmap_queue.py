@@ -459,7 +459,7 @@ def _create_copilot_task(
     issue: dict[str, Any],
 ) -> str:
     pr_contract = """\
-AUTONOMOUS DECISION POLICY
+EXECUTION POLICY ONLY — NOT A DELIVERABLE
 
 For a Copilot-ready issue, choose the smallest repository-consistent
 best-practice solution without asking for approval on ordinary technical
@@ -494,9 +494,9 @@ Keep the pull request as a Draft until all required checks report pass or skip.
 """
     prompt = "\n\n".join(
         [
-            pr_contract,
+            f"PRIMARY TASK — COMPLETE ISSUE #{issue['number']}: {issue['title']}",
             _work_order(issue),
-            f"Complete Roadmap issue #{issue['number']}: {issue['title']}",
+            pr_contract,
             f"Source issue: {issue.get('url') or f'https://github.com/{repo}/issues/{issue['number']}'}",
             str(issue.get("body") or ""),
             "Preserve the repository PR template outside the required task summary.",
