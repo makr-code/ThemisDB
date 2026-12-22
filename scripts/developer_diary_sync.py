@@ -1001,7 +1001,7 @@ def _issue_metadata(task: dict[str, Any], metadata_index: dict[str, Any]) -> dic
     desired_labels = [
         "type:enhancement",
         "status:open",
-        "queue/copilot",
+        "queue/roadmap-copilot",
         "automation",
     ]
     missing_required_labels = [

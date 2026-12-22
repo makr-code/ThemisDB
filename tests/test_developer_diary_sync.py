@@ -90,7 +90,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
                     "priority:critical",
                     "status:open",
                     "type:enhancement",
-                    "queue/copilot",
+                    "queue/roadmap-copilot",
                     "automation",
                 },
                 "milestones": {"Backlog": 1, "v2.5.0": 2},
@@ -117,7 +117,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
                 "labels": [
                     "type:enhancement",
                     "status:open",
-                    "queue/copilot",
+                    "queue/roadmap-copilot",
                     "automation",
                     "area:alpha",
                     "priority:critical",
@@ -126,7 +126,6 @@ class DeveloperDiarySyncTests(unittest.TestCase):
                 "milestone_title": "v2.5.0",
             },
         )
-
     def test_issue_metadata_defaults_only_unknown_target_to_backlog(self):
         metadata_index = diary._issue_metadata_index(self.tmp_path, "owner/repo")
         task = {"module": "missing-area", "priority": "unspecified", "text": "Plan future work"}
@@ -135,7 +134,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
 
         self.assertEqual(
             metadata["labels"],
-            ["type:enhancement", "status:open", "queue/copilot", "automation"],
+            ["type:enhancement", "status:open", "queue/roadmap-copilot", "automation"],
         )
         self.assertEqual(metadata["milestone"], 1)
         self.assertEqual(metadata["milestone_title"], "Backlog")
@@ -233,7 +232,6 @@ class DeveloperDiarySyncTests(unittest.TestCase):
             "````\n"
             "- [ ] Real task after the code block\n",
         )
-
         tasks = diary._scan_markdown(source, "alpha", self.tmp_path)
 
         self.assertEqual([task["text"] for task in tasks], ["Real task after the code block"])
@@ -482,7 +480,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         self.assertEqual(result["would_create_count"], 1)
         self.assertEqual(
             result["results"][0]["labels"],
-            ["area:alpha", "automation", "priority:high", "queue/copilot", "status:open", "type:enhancement"],
+            ["area:alpha", "automation", "priority:high", "queue/roadmap-copilot", "status:open", "type:enhancement"],
         )
         self.assertEqual(result["results"][0]["milestone"], 1)
         self.assertEqual(
@@ -611,7 +609,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         self.assertIn(task["text"], updated_body)
         self.assertEqual(
             mutation.call_args.args[4]["labels"],
-            ["area:alpha", "automation", "priority:critical", "queue/copilot", "status:open", "type:enhancement"],
+            ["area:alpha", "automation", "priority:critical", "queue/roadmap-copilot", "status:open", "type:enhancement"],
         )
         self.assertEqual(mutation.call_args.args[4]["milestone"], 1)
 
@@ -669,7 +667,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         payload = mutation.call_args.args[4]
         self.assertEqual(
             payload["labels"],
-            ["area:alpha", "automation", "priority:high", "queue/copilot", "status:open", "type:enhancement"],
+            ["area:alpha", "automation", "priority:high", "queue/roadmap-copilot", "status:open", "type:enhancement"],
         )
         self.assertEqual(payload["milestone"], 1)
 

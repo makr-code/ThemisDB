@@ -149,7 +149,7 @@ are checked per source point, and unrelated issues are never rewritten.
 
 New issues include a stable source-key marker and generated managed block.
 Every new issue receives the repository labels `type:enhancement`,
-`status:open`, `queue/copilot`, and `automation`. The synchronizer adds the matching `area:<module>` and explicit
+`status:open`, `queue/roadmap-copilot`, and `automation`. The synchronizer adds the matching `area:<module>` and explicit
 `priority:<level>` labels when those labels exist in the repository. A task
 with exactly one active milestone named in its text is assigned to that
 milestone; all other tasks use the `Backlog` milestone. Missing required labels
@@ -170,7 +170,7 @@ before synchronization.
 ## Serialized Copilot delivery queue
 
 `.github/workflows/maintenance-copilot-roadmap-queue.yml` consumes issues marked
-with `queue/copilot`. It runs twice daily and can have at most one active issue:
+with `queue/roadmap-copilot`. It runs twice daily and can have at most one active issue:
 the highest-priority waiting issue is assigned to `Copilot`
 (`critical`, `high`, `medium`, `low`, then unprioritized; oldest first on ties),
 and the workflow waits for its Draft PR.

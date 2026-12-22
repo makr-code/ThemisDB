@@ -12,7 +12,7 @@ from typing import Any
 
 
 REPO_DEFAULT = "makr-code/ThemisDB"
-QUEUE_LABEL = "queue/copilot"
+QUEUE_LABEL = "queue/roadmap-copilot"
 DELEGATED_LABEL = "copilot/delegated"
 WORKING_LABEL = "copilot/status-working"
 NEEDS_REVIEW_LABEL = "status:needs-review"
