@@ -26,6 +26,7 @@
 #include "llm/kv_cache_buffer.h"
 #include "llm/gguf_loader.h"
 #include "llm/gpu_memory_manager.h"
+#include "llm/lora_framework/vram_allocator.h"
 #include "themis/gpu/memory_manager.h"
 
 #include <atomic>
@@ -433,6 +434,27 @@ TEST(LLMExceptionSafety, DeviceGpuAllocationMetadataFailureReleasesHolderOnce) {
     EXPECT_EQ(manager.getGPUVRAM(0), 0u);
     EXPECT_EQ(policy.GetGPUMemoryUsed(), 0u);
     EXPECT_TRUE(manager.getLoadedModels().empty());
+}
+
+TEST(LLMExceptionSafety, VramAllocatorMetadataFailureReleasesBackendAllocation) {
+    themis::llm::lora::VRAMAllocator allocator(
+        themis::acceleration::BackendType::CPU);
+    ASSERT_TRUE(allocator.is_available());
+
+    ScopedAllocationFailure allocation_failure(1);
+    bool caught_bad_alloc = false;
+    try {
+        (void)allocator.allocate(64);
+    } catch (const std::bad_alloc&) {
+        caught_bad_alloc = true;
+    }
+    const bool failure_injected = allocation_failure.wasInjected();
+    allocation_failure.disable();
+
+    EXPECT_TRUE(failure_injected);
+    EXPECT_TRUE(caught_bad_alloc);
+    EXPECT_EQ(allocator.get_stats().allocated_bytes, 0u);
+    EXPECT_EQ(allocator.get_stats().allocation_count, 0u);
 }
 
 /**

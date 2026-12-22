@@ -45,11 +45,14 @@ Exact model backend not verifiable from final document text alone.
 ### 3. Resource Leaked in Exception (108 occurrences)
 **Top Files:**
 - [x] All files with resource acquisition without exception-safe release
-  - Resolution: `GPUMemoryManager` now guards every raw CPU/GPU allocation with
-    RAII until holder ownership is transferred; exception paths release the
-    canonical VRAM reservation and cannot double-free after holder ownership.
-  - Validation: holder-construction and metadata-allocation failures are covered
-    for CPU, default-GPU, and device-specific GPU paths under ASan/LSan.
+  - Resolution: the issue-scoped raw-acquisition audit covered the LLM
+    `GPUMemoryManager` and LoRA `VRAMAllocator` acquisition sites. Raw blocks now
+    remain RAII-owned until metadata ownership is committed; exception paths
+    roll back canonical VRAM reservations and cannot double-free after handoff.
+  - Validation: focused failure-injection tests cover holder construction and
+    metadata allocation for CPU, default-GPU, device-specific GPU, and LoRA
+    backend pooling; equivalent production-source harnesses passed under
+    ASan/LSan with leak detection.
 **Action:**
 - Use RAII wrappers for all resources
 - Ensure all resources are released in exception paths

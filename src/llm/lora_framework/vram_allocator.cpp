@@ -621,14 +621,31 @@ void* VRAMAllocator::allocate(size_t size_bytes, size_t alignment) {
         }
         return nullptr;
     }
-    
+
+    auto raw_allocation_deleter = [this, size_bytes](void* allocation) noexcept {
+        release_backend_ptr_(allocation, size_bytes);
+    };
+    std::unique_ptr<void, decltype(raw_allocation_deleter)> raw_allocation(
+        ptr, raw_allocation_deleter);
+
     // Add to memory pool
     VRAMBlock new_block;
     new_block.ptr = ptr;
     new_block.size = size_bytes;
     new_block.is_free = false;
     new_block.alignment = alignment;
-    memory_pool_.push_back(new_block);
+    try {
+        memory_pool_.push_back(new_block);
+    } catch (...) {
+        if (use_canonical) {
+            auto& policy = themis::gpu::GPUMemoryManager::GetInstance();
+            if (policy.isGPUEnabled()) {
+                policy.DeallocateGPU(static_cast<uint64_t>(size_bytes));
+            }
+        }
+        throw;
+    }
+    raw_allocation.release();
     
     allocated_bytes_ += size_bytes;
     peak_usage_bytes_ = std::max(peak_usage_bytes_, allocated_bytes_);
