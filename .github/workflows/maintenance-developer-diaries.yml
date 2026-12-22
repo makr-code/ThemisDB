@@ -24,9 +24,9 @@ on:
       max_new_issues:
         description: "Maximum new issues for this run"
         required: false
-        default: "1"
+        default: "10"
         type: choice
-        options: ["0", "1"]
+        options: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
 permissions:
   contents: read
@@ -236,7 +236,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          MAX_NEW_ISSUES: ${{ inputs.max_new_issues || vars.DEVELOPER_DIARY_MAX_NEW_ISSUES || '1' }}
+          MAX_NEW_ISSUES: ${{ inputs.max_new_issues || vars.DEVELOPER_DIARY_MAX_NEW_ISSUES || '10' }}
         run: |
           python scripts/developer_diary_sync.py \
             --repo-root . \

@@ -134,11 +134,12 @@ To enable writes:
 
 1. Review at least one `issue-preview` artifact and its conflicts.
 2. Set repository variable `DEVELOPER_DIARY_ISSUE_SYNC_ENABLED` to `true`.
-3. For scheduled writes, set `DEVELOPER_DIARY_MAX_NEW_ISSUES` to `0` or `1`.
-   The workflow creates at most one new issue per run; the default when the
-   variable is absent is `0` so scheduled writes remain explicitly opt-in.
+3. For scheduled writes, set `DEVELOPER_DIARY_MAX_NEW_ISSUES` to a value from
+   `0` through `10`. The workflow can create a bounded batch of up to ten new
+   issues per run; the default when the variable is absent is `0` so scheduled
+   writes remain explicitly opt-in.
 4. For a manual run, explicitly check `sync_issues`; select a new-issue limit
-   of 0 or 1. The manual checkbox remains false by default.
+   from 0 through 10. The manual checkbox remains false by default.
 
 GitHub issue inspection found the earlier source/documentation audit (#2623)
 already closed by merged PR #3451, and the roadmap-status-drift issue (#7793)
@@ -178,6 +179,11 @@ and the workflow waits for its Draft PR.
 Before another issue is dispatched, the previous PR must be merged or explicitly
 released into the `needs-info` human intervention state.
 
+Issue creation and PR concurrency are intentionally independent: a scheduled
+scan may create several backlog items, while this queue still admits exactly one
+active Copilot issue/PR at a time. Additional `queue/roadmap-copilot` issues
+remain waiting until the active slot is released.
+
 The queue promotes a Draft PR to ready-for-review only when every required
 check reports `pass` or an explicitly expected `skip`, and no merge conflict is
 present. It never approves or merges a PR. Multiple delegated queue issues,
@@ -190,14 +196,7 @@ This is separate from issue creation: `DEVELOPER_DIARY_ISSUE_SYNC_ENABLED`
 controls source backlog issue writes, while the Copilot queue variable controls
 assignment and PR readiness.
 
-Maintenance-only changes to this Python/workflow contract do not trigger the
-post-merge Mainline build or advanced CodeQL. `build-mainline.yml` and
-`security-codeql.yml` run on pushes containing build-relevant production,
-dependency, test, CMake, benchmark, or packaging paths; their scheduled runs
-remain unchanged. PR Core classifies the changed files and executes only
-workflow-contract/Python automation tests for this maintenance scope.
-
-The hard code limit is one new issue per run, and the candidate scan is limited
+The hard code limit is ten new issues per run, and the candidate scan is limited
 to 50. GitHub reads are paginated; a roadmap-queue inventory above 1,000
 entries or an API failure fails visibly instead of permitting an incomplete
 match. The workflow serializes runs with one concurrency group. The first run
