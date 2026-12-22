@@ -52,7 +52,7 @@ jobs:
           persist-credentials: false
       - name: Inspect or advance serialized queue
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.THEMIS_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           args=()

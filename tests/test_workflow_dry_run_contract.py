@@ -736,6 +736,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request'", advance["run"])
         self.assertIn("inputs.dry_run == false", advance["run"])
         self.assertIn("--apply", advance["run"])
+        self.assertEqual(advance["env"]["GH_TOKEN"], "${{ secrets.THEMIS_TOKEN }}")
         self.assertIn("COPILOT_ROADMAP_QUEUE_ENABLED", job["if"])
         self.assertIn(
             "github.event.pull_request.head.repo.full_name == github.repository",
