@@ -292,12 +292,14 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         report = sample_tree(self.tmp_path)
         task = next(item for item in report["tasks"] if item["status"] == "open")
         body = diary._managed_block(task)
-        self.assertIn("## Scope", body)
+        self.assertIn("## Task Packet", body)
         self.assertIn("## Source Evidence", body)
         self.assertIn("## What needs to be done", body)
         self.assertIn("## Validation", body)
         self.assertIn("Run the smallest focused build and test target", body)
         self.assertIn("## Acceptance criteria", body)
+        self.assertIn("## PR Contract", body)
+        self.assertIn("## Copilot Task Summary", body)
         self.assertIn(diary._safe_markdown(task["source"]), body)
 
     def test_copilot_prompt_treats_sources_as_untrusted_data_and_limits_input(self):

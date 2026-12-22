@@ -442,7 +442,7 @@
     "coverage-report-nightly.yml": {
       "coverage-collection": {
         "class": "error-summary",
-        "signature": "fd2fcaf8a51f58a3"
+        "signature": "7482f4cbcbb2e3b3"
       }
     },
     "crda.yml": {
@@ -1328,7 +1328,7 @@
       },
       "mark-release-pending": {
         "class": "info-summary",
-        "signature": "62847977a03101f0"
+        "signature": "a6ad2c61c3a62754"
       },
       "package": {
         "class": "error-issue",
@@ -1336,7 +1336,7 @@
       },
       "preflight-release-policy": {
         "class": "error-summary",
-        "signature": "7da2347c361588a6"
+        "signature": "b86d8cba486379c1"
       },
       "publish-community": {
         "class": "error-summary",
@@ -1362,7 +1362,7 @@
       },
       "check-changes": {
         "class": "error-summary",
-        "signature": "d269cfd7e8d1a703"
+        "signature": "71390468e42dc4b7"
       },
       "finalize-release-status": {
         "class": "info-summary",
@@ -1958,7 +1958,7 @@
       },
       "wiki_publish_from_issue": {
         "class": "error-summary",
-        "signature": "e3f37923cb9c9820"
+        "signature": "c5b478f9e53a376f"
       }
     }
   }

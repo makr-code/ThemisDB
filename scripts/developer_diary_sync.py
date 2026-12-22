@@ -1098,16 +1098,18 @@ def _managed_block(task: dict[str, Any]) -> str:
     lines = [
         MANAGED_START,
         "",
-        "## Scope",
+        "## Task Packet",
+        f"- Objective: {_safe_markdown(task['text'])}",
         f"- Module: {_safe_markdown(task['module'])}",
-        f"- Files: {_safe_markdown(task['source'])}",
+        f"- Scope: {_safe_markdown(task['source'])}",
+        f"- Context: {context}",
+        f"- Priority: {_safe_markdown(task['priority'])}",
         "- Status: open in the source checkbox; implementation status has not been independently verified.",
         "",
         "## Source Evidence",
         f"- Source checkbox: {_safe_markdown(source)}",
         f"- {SOURCE_MARKER.format(key=task['source_key'])}",
-        f"- Context: {context}",
-        f"- Explicit priority: {_safe_markdown(task['priority'])}",
+        f"- Stable packet key: {task['source_key']}",
         "",
         "## What needs to be done",
     ]
@@ -1131,6 +1133,16 @@ def _managed_block(task: dict[str, Any]) -> str:
     )
     for item in package_tasks:
         lines.append(f"- [ ] Resolve: {_safe_markdown(item['text'])}")
+    lines.extend(
+        [
+            "",
+            "## PR Contract",
+            "- Open a Draft PR against `develop` and link this issue with `Fixes #<issue-number>`.",
+            "- Preserve the repository PR template and add one compact `## Copilot Task Summary` section.",
+            "- The summary must contain: `Objective`, `Scope`, `Acceptance`, `Validation`, and `Risks`.",
+            "- Do not mark the PR ready until every acceptance checkbox and required validation is addressed.",
+        ]
+    )
     if task["duplicate_sources"]:
         lines.extend(["", "Duplicate source entries: " + ", ".join(_safe_markdown(item) for item in task["duplicate_sources"])])
     lines.extend(["", "This section is maintained by the developer diary synchronizer. Human-authored text outside these markers is preserved.", "", MANAGED_END])

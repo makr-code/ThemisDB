@@ -242,6 +242,24 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn("inputs.cache_write_enabled", save["if"])
 
+    def test_nightly_release_requires_successful_scheduled_mainline(self) -> None:
+        nightly = load_workflow("release-nightly.yml")
+        condition = nightly["jobs"]["check-changes"]["if"]
+        self.assertIn("conclusion == 'success'", condition)
+        self.assertNotIn("conclusion == 'failure'", condition)
+        mainline = load_workflow("release-mainline.yml")
+        triggers = mainline.get(True, mainline.get("on", {}))
+        self.assertNotIn("workflow_run", triggers)
+
+    def test_scheduled_coverage_push_failures_are_visible(self) -> None:
+        workflow = load_workflow("coverage-report-nightly.yml")
+        step = next(
+            item for item in workflow["jobs"]["coverage-collection"]["steps"]
+            if item.get("name") == "Update baseline on develop"
+        )
+        self.assertNotIn('git push || echo', step["run"])
+        self.assertIn("git push", step["run"])
+
     def test_release_dispatch_scope_profiles_are_user_facing_and_safe(self) -> None:
         workflow = load_workflow("release-mainline.yml")
         inputs = workflow[True]["workflow_dispatch"]["inputs"]
@@ -2243,6 +2261,26 @@ async function exercise(operation, existing, allowMissing = false, existingState
             {"contents": "write", "issues": "write"},
         )
         self.assertEqual(wiki_publish["jobs"]["run-summary"]["permissions"], {"contents": "read"})
+
+    def test_wiki_publish_uses_only_trusted_bot_branch_metadata(self) -> None:
+        workflow = load_workflow("wiki-publish-from-issue.yml")
+        steps = workflow["jobs"]["wiki_publish_from_issue"]["steps"]
+        extraction = next(
+            step for step in steps
+            if step.get("id") == "extract_branch"
+        )
+        script = extraction["with"]["script"]
+        self.assertIn("comment.user?.login === 'github-actions[bot]'", script)
+        self.assertIn("wiki-run-[0-9]+", script)
+        self.assertIn("core.setFailed", script)
+        build = next(step for step in steps if step.get("name") == "Build wiki staging")
+        self.assertEqual(
+            build["env"]["SOURCE_BRANCH"],
+            "${{ steps.extract_branch.outputs.source_branch }}",
+        )
+        self.assertNotIn("${{ steps.extract_branch.outputs.source_branch }}", build["run"])
+        self.assertIn('git check-ref-format --branch "$SOURCE_BRANCH"', build["run"])
+        self.assertIn("refs/heads/${SOURCE_BRANCH}", build["run"])
 
     def test_maintenance_issue_triage_dry_run_preserves_analysis_and_scheduled_writes(self) -> None:
         workflow = load_workflow("maintenance-issues.yml")

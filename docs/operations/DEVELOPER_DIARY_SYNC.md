@@ -186,6 +186,12 @@ remain waiting until the active Draft PR reaches ready-for-review. At that
 point the agent slot is released and the issue leaves the active queue label;
 the PR remains human-gated through review and merge.
 
+Every generated issue and Copilot PR uses the same compact task packet contract:
+`Objective`, `Scope`, `Acceptance`, `Validation`, and `Risks`. The issue keeps
+the detailed source/checklist evidence; the PR preserves the repository PR
+template and adds a `## Copilot Task Summary` block with those five fields. The
+queue does not mark a Draft PR ready until that block is present.
+
 The queue promotes a Draft PR to ready-for-review only when every required
 check reports `pass` or an explicitly expected `skip`, the PR exposes evidence
 from the Core, File-Size, Docs-Metadata, Workflow-Guidelines, and CodeQL
