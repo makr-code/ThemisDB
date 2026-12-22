@@ -25,6 +25,7 @@ Exact model backend not verifiable from final document text alone.
 ### 1. Data Race (330 occurrences)
 **Top Files:**
 - [x] All files with shared state access without proper synchronization
+  (issue-scoped `data_race` evidence)
   - Resolution: the 11 LLM `data_race` candidates were source-audited; shared
     counters are atomic and shared collections are protected by the owning
     mutex/shared mutex. The scanner did not expose a confirmed unguarded
@@ -45,6 +46,7 @@ Exact model backend not verifiable from final document text alone.
 ### 3. Resource Leaked in Exception (108 occurrences)
 **Top Files:**
 - [x] All files with resource acquisition without exception-safe release
+  (issue-scoped raw-acquisition evidence)
   - Resolution: the issue-scoped raw-acquisition audit covered the LLM
     `GPUMemoryManager` and LoRA `VRAMAllocator` acquisition sites. Raw blocks now
     remain RAII-owned until metadata ownership is committed; exception paths
@@ -52,6 +54,9 @@ Exact model backend not verifiable from final document text alone.
   - Validation: focused failure-injection tests cover holder construction and
     metadata allocation for CPU, default-GPU, device-specific GPU, and LoRA
     backend pooling.
+
+> These two closures cover the issue-scoped evidence. The broader generated
+> backlog below remains independently tracked.
 **Action:**
 - Use RAII wrappers for all resources
 - Ensure all resources are released in exception paths
