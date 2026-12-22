@@ -26,6 +26,7 @@
 #include "llm/kv_cache_buffer.h"
 #include "llm/gguf_loader.h"
 #include "llm/gpu_memory_manager.h"
+#include "themis/gpu/memory_manager.h"
 
 #include <atomic>
 #include <chrono>
@@ -331,6 +332,103 @@ TEST(LLMExceptionSafety, CpuAllocationMetadataFailureReleasesHolderOnce) {
     EXPECT_EQ(allocations_before_failure, 1u);
     EXPECT_EQ(allocation, nullptr);
     EXPECT_EQ(manager.getTotalRAM(), 0u);
+}
+
+TEST(LLMExceptionSafety, GpuAllocationHolderFailureLeavesAccountingUnchanged) {
+    auto& policy = themis::gpu::GPUMemoryManager::GetInstance();
+    policy.Reset();
+    ASSERT_TRUE(policy.TryAllocateGPU(1, "x"));
+    policy.DeallocateGPU(1);
+
+    GPUMemoryManager::Config config;
+    config.max_vram_bytes = 1024;
+    GPUMemoryManager manager(config);
+
+    ScopedAllocationFailure allocation_failure(1);
+    bool caught_bad_alloc = false;
+    try {
+        (void)manager.allocateGPU("x", 64);
+    } catch (const std::bad_alloc&) {
+        caught_bad_alloc = true;
+    }
+    const bool failure_injected = allocation_failure.wasInjected();
+    allocation_failure.disable();
+
+    EXPECT_TRUE(failure_injected);
+    EXPECT_TRUE(caught_bad_alloc);
+    EXPECT_EQ(manager.getTotalVRAM(), 0u);
+    EXPECT_EQ(manager.getTotalRAM(), 0u);
+    EXPECT_EQ(policy.GetGPUMemoryUsed(), 0u);
+    EXPECT_TRUE(manager.getLoadedModels().empty());
+}
+
+TEST(LLMExceptionSafety, GpuAllocationMetadataFailureReleasesHolderOnce) {
+    auto& policy = themis::gpu::GPUMemoryManager::GetInstance();
+    policy.Reset();
+    ASSERT_TRUE(policy.TryAllocateGPU(1, "x"));
+    policy.DeallocateGPU(1);
+
+    GPUMemoryManager::Config config;
+    config.max_vram_bytes = 1024;
+    GPUMemoryManager manager(config);
+
+    ScopedAllocationFailure allocation_failure(2);
+    void* allocation = manager.allocateGPU("x", 64);
+    const bool failure_injected = allocation_failure.wasInjected();
+    allocation_failure.disable();
+
+    EXPECT_TRUE(failure_injected);
+    EXPECT_EQ(allocation, nullptr);
+    EXPECT_EQ(manager.getTotalVRAM(), 0u);
+    EXPECT_EQ(manager.getTotalRAM(), 0u);
+    EXPECT_EQ(policy.GetGPUMemoryUsed(), 0u);
+    EXPECT_TRUE(manager.getLoadedModels().empty());
+}
+
+TEST(LLMExceptionSafety, DeviceGpuAllocationHolderFailureLeavesAccountingUnchanged) {
+    auto& policy = themis::gpu::GPUMemoryManager::GetInstance();
+    policy.Reset();
+    ASSERT_TRUE(policy.TryAllocateGPU(1, "x"));
+    policy.DeallocateGPU(1);
+
+    GPUMemoryManager::Config config;
+    config.max_vram_bytes = 1024;
+    GPUMemoryManager manager(config);
+
+    ScopedAllocationFailure allocation_failure(1);
+    void* allocation = manager.allocateGPU("x", 64, 0);
+    const bool failure_injected = allocation_failure.wasInjected();
+    allocation_failure.disable();
+
+    EXPECT_TRUE(failure_injected);
+    EXPECT_EQ(allocation, nullptr);
+    EXPECT_EQ(manager.getTotalVRAM(), 0u);
+    EXPECT_EQ(manager.getGPUVRAM(0), 0u);
+    EXPECT_EQ(policy.GetGPUMemoryUsed(), 0u);
+    EXPECT_TRUE(manager.getLoadedModels().empty());
+}
+
+TEST(LLMExceptionSafety, DeviceGpuAllocationMetadataFailureReleasesHolderOnce) {
+    auto& policy = themis::gpu::GPUMemoryManager::GetInstance();
+    policy.Reset();
+    ASSERT_TRUE(policy.TryAllocateGPU(1, "x"));
+    policy.DeallocateGPU(1);
+
+    GPUMemoryManager::Config config;
+    config.max_vram_bytes = 1024;
+    GPUMemoryManager manager(config);
+
+    ScopedAllocationFailure allocation_failure(2);
+    void* allocation = manager.allocateGPU("x", 64, 0);
+    const bool failure_injected = allocation_failure.wasInjected();
+    allocation_failure.disable();
+
+    EXPECT_TRUE(failure_injected);
+    EXPECT_EQ(allocation, nullptr);
+    EXPECT_EQ(manager.getTotalVRAM(), 0u);
+    EXPECT_EQ(manager.getGPUVRAM(0), 0u);
+    EXPECT_EQ(policy.GetGPUMemoryUsed(), 0u);
+    EXPECT_TRUE(manager.getLoadedModels().empty());
 }
 
 /**
