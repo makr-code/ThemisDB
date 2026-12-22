@@ -14,9 +14,6 @@ paths=(
   plugins/themisdb_geo
   plugins/themisdb_timeseries
   projects/Themis.AdminTools.Shared
-  docker/tmp/openssl
-  tools/semgrep
-  tools/codeql
 )
 for p in "${paths[@]}"; do
   echo

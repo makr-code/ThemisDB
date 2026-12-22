@@ -3,7 +3,7 @@ set -uo pipefail
 
 org="makr-code"
 log=submodule_fix_run_filtered.txt
-paths=(vcpkg llama.cpp whisper.cpp stable-diffusion.cpp ffmpeg external/GIUF plugins/themisdb_ethic_ai plugins/themisdb_llm_wiki plugins/themisdb_storage plugins/themisdb_importer plugins/themisdb_plugin_signer plugins/themisdb_geo plugins/themisdb_timeseries projects/Themis.AdminTools.Shared docker/tmp/openssl tools/semgrep tools/codeql)
+paths=(vcpkg llama.cpp whisper.cpp stable-diffusion.cpp ffmpeg external/GIUF plugins/themisdb_ethic_ai plugins/themisdb_llm_wiki plugins/themisdb_storage plugins/themisdb_importer plugins/themisdb_plugin_signer plugins/themisdb_geo plugins/themisdb_timeseries projects/Themis.AdminTools.Shared)
 
 echo "Run started: $(date -Iseconds)" > "$log"
 stashed=()
