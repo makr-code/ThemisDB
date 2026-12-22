@@ -45,6 +45,19 @@ public:
         return delegate_->Prefetch(offset, length);
     }
 
+    rocksdb::Status MultiRead(
+        rocksdb::ReadRequest* requests,
+        size_t count) override {
+        if (!fail_reads_->load(std::memory_order_acquire)) {
+            return delegate_->MultiRead(requests, count);
+        }
+        for (size_t index = 0; index < count; ++index) {
+            requests[index].status = rocksdb::Status::IOError(
+                "injected secondary-index read failure");
+        }
+        return rocksdb::Status::OK();
+    }
+
 private:
     std::unique_ptr<rocksdb::RandomAccessFile> delegate_;
     std::shared_ptr<std::atomic<bool>> fail_reads_;
@@ -815,6 +828,108 @@ TEST_F(SecondaryIndexStagedWritesTest,
     EXPECT_EQ(live_keys, std::vector<std::string>{"preserved"});
     ASSERT_TRUE(index_->rebuildIndex("read_failure", "value").ok);
     EXPECT_EQ(countPrefix("__rb__:idx:read_failure:value:"), 0u);
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       DropScanFailurePreservesEverySecondaryIndexCategory) {
+    index_.reset();
+    db_->close();
+    db_.reset();
+
+    read_failure_ = std::make_shared<std::atomic<bool>>(false);
+    read_failure_env_ =
+        std::make_unique<IndexReadFailureEnv>(read_failure_);
+    RocksDBWrapper::Config config;
+    config.db_path = db_path_.string();
+    config.env = read_failure_env_.get();
+    config.enable_high_parallel_tuning = false;
+    config.block_cache_size_mb = 0;
+    config.bloom_bits_per_key = 0;
+    config.cache_index_and_filter_blocks = false;
+    config.pin_l0_filter_and_index_blocks_in_cache = false;
+    config.enable_blobdb = false;
+    config.enable_statistics = false;
+    db_ = std::make_unique<RocksDBWrapper>(config);
+    ASSERT_TRUE(db_->open());
+    index_ = std::make_unique<SecondaryIndexManager>(*db_);
+
+    ASSERT_TRUE(index_->createIndex("regular", "value").ok);
+    ASSERT_TRUE(index_->createCompositeIndex(
+                    "composite", {"first", "second"}).ok);
+    ASSERT_TRUE(index_->createSparseIndex("sparse", "value").ok);
+    ASSERT_TRUE(index_->createPartialIndex(
+                    "partial", "value", "active = 'yes'").ok);
+    ASSERT_TRUE(index_->put("regular", entity("regular-one")).ok);
+    ASSERT_TRUE(index_->put("composite", entity("composite-one")).ok);
+    ASSERT_TRUE(index_->put("sparse", entity("sparse-one")).ok);
+    ASSERT_TRUE(index_->put("partial", entity("partial-one")).ok);
+    ASSERT_TRUE(index_->put("range", entity("range-one")).ok);
+    ASSERT_TRUE(index_->createRangeIndex("range", "value").ok);
+    ASSERT_TRUE(index_->createFulltextIndex("fulltext", "value").ok);
+    ASSERT_TRUE(index_->put("fulltext", entity("fulltext-one")).ok);
+    db_->flush();
+    ASSERT_TRUE(db_->close());
+    ASSERT_TRUE(db_->open());
+
+    const auto expectScanFailure = [this](
+                                       const std::string& kind,
+                                       const auto& drop) {
+        SCOPED_TRACE(kind);
+        ASSERT_TRUE(db_->close());
+        ASSERT_TRUE(db_->open());
+        read_failure_->store(true, std::memory_order_release);
+        const auto failed = drop();
+        read_failure_->store(false, std::memory_order_release);
+        EXPECT_FALSE(failed.ok);
+        EXPECT_TRUE(
+            failed.message.find("scan failed") != std::string::npos ||
+            failed.message.find("injected secondary-index read failure") !=
+                std::string::npos)
+            << failed.message;
+    };
+
+    expectScanFailure("regular",
+                      [this] { return index_->dropIndex("regular", "value"); });
+    EXPECT_TRUE(index_->hasIndex("regular", "value"));
+    EXPECT_EQ(countPrefix("idx:regular:value:"), 1u);
+
+    expectScanFailure(
+        "composite",
+        [this] {
+            return index_->dropCompositeIndex(
+                "composite", {"first", "second"});
+        });
+    EXPECT_TRUE(index_->hasCompositeIndex(
+        "composite", {"first", "second"}));
+    EXPECT_EQ(countPrefix("idx:composite:first+second:"), 1u);
+
+    expectScanFailure(
+        "sparse",
+        [this] { return index_->dropSparseIndex("sparse", "value"); });
+    EXPECT_TRUE(index_->hasSparseIndex("sparse", "value"));
+    EXPECT_EQ(countPrefix("sidx:sparse:value:"), 1u);
+
+    expectScanFailure(
+        "range",
+        [this] { return index_->dropRangeIndex("range", "value"); });
+    EXPECT_TRUE(index_->hasRangeIndex("range", "value"));
+    EXPECT_EQ(countPrefix("ridx:v1:range:value:"), 1u);
+
+    expectScanFailure(
+        "partial",
+        [this] { return index_->dropPartialIndex("partial", "value"); });
+    EXPECT_TRUE(index_->hasPartialIndex("partial", "value"));
+    EXPECT_EQ(countPrefix("pidx:partial:value:"), 1u);
+
+    expectScanFailure(
+        "fulltext",
+        [this] {
+            return index_->dropFulltextIndex("fulltext", "value");
+        });
+    EXPECT_TRUE(index_->hasFulltextIndex("fulltext", "value"));
+    EXPECT_EQ(countPrefix("ftidx:fulltext:value:"), 1u);
+    EXPECT_GT(countPrefix("fttf:fulltext:value:"), 0u);
+    EXPECT_GT(countPrefix("ftdlen:fulltext:value:"), 0u);
 }
 
 TEST_F(SecondaryIndexStagedWritesTest,

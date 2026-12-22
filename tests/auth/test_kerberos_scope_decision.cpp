@@ -17,16 +17,23 @@ TEST(KerberosScopeDecision, NoMappingsDenyUnrelatedScopeAndNoRoles) {
     EXPECT_FALSE(authorizeKerberosPrincipal(principal, {}, "data:write", {}).authorized);
 }
 
-TEST(KerberosScopeDecision, DirectRoleGrantsScopeWithOrWithoutMappings) {
-    const std::vector<std::string> roles{"readonly", "data:write", "auditor"};
+TEST(KerberosScopeDecision, ExactDirectScopeGrantsWithOrWithoutMappings) {
+    const std::vector<std::string> roles{"readonly", "auditor"};
     for (const Mapping& mapping : {Mapping{}, Mapping{{"readonly", {"data:read"}}}}) {
-        const auto result = authorizeKerberosPrincipal(principal, roles, "data:write", mapping);
+        const auto result = authorizeKerberosPrincipal(
+            principal, roles, {"data:write"}, "data:write", mapping);
         EXPECT_TRUE(result.authorized);
         EXPECT_EQ(result.user_id, principal);
         EXPECT_TRUE(result.tenant_id.empty());
         EXPECT_EQ(result.groups, roles);
         EXPECT_TRUE(result.reason.empty());
     }
+}
+
+TEST(KerberosScopeDecision, RoleNameIsNotAnImplicitScope) {
+    const auto result = authorizeKerberosPrincipal(
+        principal, {"data:write"}, "data:write", {});
+    EXPECT_FALSE(result.authorized);
 }
 
 TEST(KerberosScopeDecision, MappedRoleGrantsScopeAndPreservesAllRoles) {

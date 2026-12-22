@@ -58,7 +58,7 @@ struct KerberosConfig {
     std::string service_principal;      // e.g., "themisdb/hostname@REALM.COM"
     std::string keytab_file;            // Path to keytab file
     std::string krb5_config;            // Path to krb5.conf (optional)
-    bool fallback_to_basic = true;      // Allow fallback to basic auth if Kerberos fails
+    bool fallback_to_basic = false;     // Retained config value; HTTP ingress never falls back
     int context_timeout_seconds{DEFAULT_GSSAPI_CONTEXT_TIMEOUT}; // GSSAPI context timeout
     
     // Principal to role mapping
@@ -127,7 +127,7 @@ public:
     
     /**
      * @brief Authenticate Token.
-     * @param[in] token Input parameter.
+     * @param[in] token Strict base64 encoding of the GSSAPI/Negotiate token.
      * @return Return value.
      */
     GSSAPIAuthResult authenticateToken(const std::string& token);

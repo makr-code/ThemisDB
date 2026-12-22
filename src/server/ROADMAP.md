@@ -251,9 +251,17 @@ and [server API contract](API.md).
   `AuthMiddleware` decision and be consumed directly by QueryEngine, index
   APIs and RLS without re-authentication or caller-supplied identity.
   `POST /search/fulltext` is statically scoped to `data:read`; its handler
-  currently accepts a caller-selected table and column and invokes the global
-  secondary index without a verified resource/tenant context. Authorize the
-  resolved collection before any posting or entity read.
+  now validates the selected table and requires a provider-verified
+  `data:read` principal, the configured sole tenant and an exact
+  `PolicyEngine` `collection:<table>`/`read` grant before index metadata,
+  posting scans or entity access. Authentication-disabled operation requires
+  explicit trusted single-tenant mode; missing context/provider and tenant or
+  collection mismatches fail closed with no index/storage access and no
+  caller-selected identity fallback. Direct and real-HTTP focused coverage is
+  registered for allowed and denied tenants, missing auth/provider, exact
+  policy denial, disabled-auth policy and returned keys. Keep the broader
+  immutable shared request-context propagation and host wiring in progress;
+  this handler-local slice does not complete the other listed transports.
   `IndexCreatePost` is statically scoped to `index:write`, but the body selects
   the target table and `IndexApiHandler` receives no verified resource/tenant
   context. Authorize that table before any build scan or metadata/data write;
@@ -300,17 +308,19 @@ and [server API contract](API.md).
   boundaries. Coordinate lower-level semantics with
   [timeseries](../timeseries/ROADMAP.md).
 
-- [ ] **P0: Move tenant quota admission behind verified principal resolution**
-  (Target: v2.5.0). The HTTP gateway may acquire a tenant connection/query
-  quota before bearer/auth policy has resolved the caller. A forged or denied
-  `X-Tenant-ID` can therefore consume another tenant's quota or receive a
-  quota/admission response before 401/403 identity mapping.
-  Acceptance: missing, malformed and foreign tenant headers, invalid/expired
-  tokens and exhausted/available tenant quotas are permuted through real
-  ingress. No denied request increments connection/query counters or creates
-  a retained tenant/session entry; denied identity and quota outcomes are
-  stable and observable. Coordinate the implementation with
-  [SEC-13](#in-progress) and add a 2xx/4xx/503 response matrix.
+- [x] **P0: Move tenant quota admission behind verified principal resolution**
+  (Target: v2.5.0 — completed 2026-12-22). Generic HTTP ingress now completes
+  registered route-scope authorization before rate-limit and tenant admission.
+  Authenticated quota selection uses only the identity returned by that
+  decision; `X-Tenant-ID` is an exact optional assertion rather than a tenant
+  selector. Malformed or foreign values fail closed. Explicit trusted
+  authentication-disabled mode preserves the former header/domain/path/default
+  tenant routing. Real route-ingress coverage exercises headerless, malformed,
+  foreign and unbound tenant cases, invalid/expired credentials, 2xx/429/503
+  admission outcomes, and connection/query exhaustion without denied
+  principal requests retaining rate-limit or tenant counters. See the
+  `test_route_authorization_ingress_server_FocusedTests` target and
+  [API contract](API.md#tenant-quota-admission).
 
 - [~] **SVR-PG-01: Complete the PostgreSQL wire path from listener to storage**
   (Target: v2.5.0). On 2026-12-19, `main_server.cpp` gained a
@@ -800,20 +810,22 @@ and storage closes exactly once.
   provider-unavailable behavior, and ownership/teardown ordering.
   Coordinate
   cache safety and snapshot semantics with the [metadata roadmap](../metadata/ROADMAP.md).
-- [ ] **P0: Preserve metadata authorization across schema transports**
-  (Target: v2.5.0). HTTP full-schema authorization consults an optional
-  metadata provider for `READ_SCHEMA` on `*`; without a provider that local
-  check permits the request. MCP `get_schema` and the `schema://database`
-  resource call the schema manager without that provider check, even though
-  network MCP has its own admin gate. Resource reads must preserve the same
-  tenant/schema authorization contract as the HTTP API.
-  Specify a trusted identity and tenant/resource policy for each enabled
-  ingress, including absent/NoOp provider, disabled authentication and
-  standalone MCP. Do not equate protocol admin access with metadata grants or
-  broaden disclosure during migration. Test allowed, denied, revoked and
-  missing-identity/provider cases through real configured ingress and compare
-  actual returned schema, not just status. Existing direct-handler tests are
-  not proof of end-to-end policy; external exposure remains deployment-dependent.
+- [x] **P0: Preserve metadata authorization across schema transports**
+  (Target: v2.5.0). The HTTP host now injects the same configured metadata
+  provider and exact tenant/collection policy engine into its MCP dispatcher.
+  Network and other protocol dispatch for the reviewed `get_schema` tool and
+  `schema://database` resource require middleware-issued principal and tenant
+  identity plus the exact metadata `READ_SCHEMA` permission on `*`; denial
+  occurs before `SchemaManager` and has no empty-schema fallback. The reviewed
+  network `query` tool derives every explicit collection from parsed or
+  transpiled AQL and requires exact `read` policy before `QueryEngine` or
+  storage. Caller-supplied identity fields are rejected. Only these reviewed
+  read bindings are network-admitted; entity/index tools, prompts, and custom
+  replacements remain removed. Focused network tests cover denied metadata,
+  query, and spoofed-identity cases plus the production host's allowed schema,
+  resource, and AQL path. The focused `McpNetwork` schema/query production
+  wiring cases and exact discovery inventory passed. Broader revocation, sustained-load, and credential
+  mutation evidence remains part of the transport qualification gates.
 - [ ] **P1: Reconcile the published HTTP stats schema**
   (Target: v2.5.0). The static
   [OpenAPI document](../../docs/openapi.yaml) describes top-level
@@ -907,17 +919,25 @@ and storage closes exactly once.
   no mappings exist. Preserve principal and mapped roles. Verify the decision
   with focused tests and separately exercise real tickets and HTTP ingress
   with a configured KDC; scope checks do not establish tenant isolation.
+  Production Negotiate initialization is now host-wired, rejected tickets do
+  not fall through to another auth scheme, and exact role/scope plus tenant
+  denial cases passed through real HTTP ingress. The item remains open until
+  real KDC/AD ticket exchange, SSPI/GSSAPI platform behavior and captured
+  provider evidence are available.
 - [ ] **P0: Bind RPC metadata reads to resource authorization**
   (Target: v2.5.0). `ThemisRPCService::dispatch` applies `rpc:read` to
-  `get_collection_metadata` when authentication is configured and enabled;
-  its helper permits requests when middleware is absent or disabled. The
-  handler scans the requested collection without an observed metadata-provider
-  or tenant/collection permission check. Establish actual host wiring and a
-  trusted resource decision before publication, and define explicit behavior
-  for absent/disabled auth without broadening access. Exercise real configured
-  RPC ingress with missing, invalid, scoped, revoked and cross-tenant
-  credentials, denied collections and unavailable dependencies. Direct
-  handler calls and source presence do not prove a live RPC endpoint.
+  `get_collection_metadata` and the metadata authorization path now requires
+  enabled authentication, a verified bearer principal and tenant, a configured
+  tenant policy provider and an exact tenant/collection `read` grant before
+  storage iteration. Absent or disabled authentication and unavailable policy
+  or data providers return typed unavailable outcomes; missing/invalid
+  credentials, scope denial, tenant mismatch and missing exact grants are
+  distinct authentication/authorization failures. Keep the implementation and
+  focused source tests fail-closed. Remaining work is actual production host
+  wiring and configured-ingress coverage for missing, invalid, scoped, revoked
+  and cross-tenant credentials, denied collections and unavailable
+  dependencies. Direct dispatch tests and source presence do not prove a live
+  RPC endpoint.
 - [ ] **P0: Close CDC WebSocket authorization and rejection gaps**
   (Target: v2.5.0). Dedicated `/v2/changes` and `/v2/cdc/stream` upgrades
   validate `cdc:subscribe` after the outer registered policy checks only
@@ -1569,13 +1589,15 @@ and storage closes exactly once.
   `setCollectionAccessChecker()`, so direct engine consumers do not inherit
   them. The SSE handler forwards its query and Authorization header to
   `handleQueryAql()` and is expected to inherit that check; keep this delegation
-  covered by registered-route tests. HTTP-hosted MCP authorizes ingress action
-  `mcp.request` and passes the verified user ID, but `attachDatabase()` creates
-  its engine without a collection checker. MCP `toolQuery` executes AQL and
-  SQL/Cypher-transpiled AQL directly through `executeAql()`, not through
-  `QueryApiHandler`. A route-scope or MCP ingress allow alone is not evidence
-  of collection access. HTTP RAG is a separate resource-bound path that
-  authorizes the requested collection and installs a matching checker.
+  covered by registered-route tests. HTTP-hosted MCP now has a separate
+  pre-execution gate: it propagates verified principal/tenant identity, parses
+  AQL or translates SQL/Cypher, and requires every explicit collection to have
+  an exact tenant policy `read` grant before `executeAql()`. Its engine remains
+  directly owned rather than sharing `QueryApiHandler`'s route checker, so the
+  MCP gate must remain explicit and covered independently. A route-scope or MCP
+  ingress allow alone is not evidence of collection access. HTTP RAG is a
+  separate resource-bound path that authorizes the requested collection and
+  installs a matching checker.
   Acceptance: through configured ingress, test allowed and denied collections
   for structured HTTP, AQL, SSE, MCP AQL and translated SQL/Cypher; verify
   denied requests perform zero storage/index reads, missing policy fails

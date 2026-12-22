@@ -1399,13 +1399,20 @@ distinct; acceptance is tracked in the [server roadmap](ROADMAP.md) and
 `ContentApiHandler::handleFulltextSearch()` with a server-derived cooperative
 deadline, and the handler calls the injected `SecondaryIndexManager` directly.
 The result contains primary keys and scores; this route does not use
-`src/search/HybridSearch` or hydrate documents. Route policy requires
-`data:read`, but the handler receives no verified principal/tenant context and
-does not apply a collection-level resource filter in this call. The JSON
-`limit` caps returned rows only: BM25 currently materializes and scores all
-candidates before sorting and slicing. Synchronous RocksDB gets and sorting
-remain checkpoint-only. Keep route/resource authorization separate from index
-availability and request-budget work; see the [server roadmap](ROADMAP.md),
+`src/search/HybridSearch` or hydrate documents. After validating the table name
+and before calling `hasFulltextIndex()` or scanning the index, the handler
+requires a provider-verified principal with `data:read`, a nonempty tenant
+matching the content handler's configured sole tenant, and an exact
+`PolicyEngine` grant for `collection:<table>` plus `read`. Disabled or absent
+authentication is allowed only by the same explicit trusted single-tenant
+switch; it never takes identity from request headers or JSON. A missing policy
+provider denies, and denied requests do not inspect index metadata or touch
+storage. The host composition must supply the tenant and policy provider;
+otherwise the route remains fail closed. The JSON `limit` caps returned rows
+only: BM25 currently materializes and scores all candidates before sorting and
+slicing. Synchronous RocksDB gets and sorting remain checkpoint-only. Keep
+route/resource authorization separate from index availability and request
+budget work; see the [server roadmap](ROADMAP.md),
 [search budget task](../search/ROADMAP.md#in-progress) and
 [index architecture](../index/ARCHITECTURE.md#full-text-lifecycle-and-consumer-boundary).
 

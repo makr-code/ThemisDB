@@ -31,6 +31,7 @@
 #include <functional>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <optional>
 
 #include "content/content_manager.h"
@@ -1721,15 +1722,21 @@ private:
         http::response<http::string_body>& res
     );
 
+    struct AuthContext;
+
     /**
      * @brief Require Scope.
      * @param[in] req Input parameter.
      * @param[in] scope Input parameter.
-     * @return Return value.
+     * @param[out] auth_context Receives the identity from the successful
+     *        authorization decision. It remains empty on denial and when
+     *        authentication is disabled.
+     * @return Denial response, or no value after successful authorization.
      */
     std::optional<http::response<http::string_body>> requireScope(
         const http::request<http::string_body>& req,
-        std::string_view scope
+        std::string_view scope,
+        AuthContext* auth_context = nullptr
     );
 
     /**
@@ -1737,12 +1744,16 @@ private:
      * @param req Request with its canonical target.
      * @param websocket_upgrade Whether to use the exact WebSocket path registry.
      * @return Rejection response, or no value when the ingress gate permits dispatch.
+     * @param[out] auth_context Receives the verified identity used by the
+     *        route-scope decision. It remains empty on denial and when the
+     *        route is public or authentication is explicitly disabled.
      * @details Unknown policies fail closed even when authentication is disabled.
-     * Handler-owned resource and conditional authorization is not replaced.
+     *        Handler-owned resource and conditional authorization is not replaced.
      */
     std::optional<http::response<http::string_body>> requireRegisteredAccess(
         const http::request<http::string_body>& req,
-        bool websocket_upgrade = false);
+        bool websocket_upgrade = false,
+        AuthContext* auth_context = nullptr);
 #if THEMIS_ENABLE_LLM
     /**
      * @brief Serve read-only Agent Skills catalog requests after ingress authentication.
@@ -2239,6 +2250,10 @@ private:
 
     // Authorization middleware
     std::shared_ptr<themis::AuthMiddleware> auth_;
+#ifdef THEMIS_TEST_BUILD
+    /// @brief Counts requests that passed registered ingress authorization.
+    std::atomic<std::uint64_t> test_route_dispatch_count_{0};
+#endif
     /// @brief Explicitly permits authentication-disabled operation in a
     ///        loopback or development-only deployment.
     bool allow_unauthenticated_{false};

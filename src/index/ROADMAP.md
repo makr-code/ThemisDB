@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-22"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -408,13 +408,21 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   integrity. Rebuild paths have
   not received this check. This is not an isolated generation because no shared
   writer fence covers the scan-to-commit interval. Geo, partial and full-text
-  creation reject populated tables instead of backfilling. Drop remains
-  inconsistent: regular, composite, sparse and partial drops can remove
-  metadata while leaving entries; range cleanup does not fully surface scan
-  errors, and full-text drops leave posting and scoring keys. Repeated
-  creation can replace definitions or encounter stale entries. The standalone
-  `InvertedIndex` shares full-text key families but has separate direct-write,
-  reverse-key and metadata-state behavior.
+  creation reject populated tables instead of backfilling. The bounded drop
+  slice is now implemented for regular, composite, sparse, range, partial and
+  SecondaryIndexManager full-text categories: cleanup scans are checked,
+  prefix and exact-key deletes are admitted with status, and live/shadow
+  entry/posting, scoring, document-length, metadata and state removals commit
+  in one RocksDB `WriteBatch`. `test_secondary_index_drop_secondary_FocusedTests`
+  and the injected scan/commit-failure case in
+  `test_secondary_index_staged_writes_IndexFocusedTests` passed with real
+  RocksDB reopen/query coverage. This bounded cleanup slice is verified; the
+  P0 item remains open for writer fencing and complete create/replace
+  semantics.
+  The full-text namespace layout is unchanged; the standalone `InvertedIndex`
+  retains its separate direct-write, reverse-key and metadata-state lifecycle.
+  Repeated creation can still replace definitions or encounter stale entries
+  outside this bounded cleanup behavior.
 
   Define create, replace and drop semantics with explicit build/active/failed
   state, duplicate detection, safe type-specific cleanup, and a writer fence
@@ -434,7 +442,9 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   assuming their metadata or mutation operations are interchangeable. Verify
   cancellation and peak memory for large builds; the current synchronous
   implementation is O(N), and unique builds retain an additional O(N) value
-  set.
+  set. Completion of the full P0 still requires implemented and executed
+  creation/replacement, writer-fence, standalone `InvertedIndex`, cancellation,
+  memory and failure evidence; the drop cleanup slice alone must not close it.
 - [~] **P0: Make secondary-index rebuilds complete and recoverable**
   (Target: v2.5.0). The direct `rebuildIndex` contract returns `Status` and
   uses the same checked shadow build/publication protocol as online rebuild.
