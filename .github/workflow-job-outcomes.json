@@ -1358,7 +1358,7 @@
     "release-nightly.yml": {
       "build-matrix": {
         "class": "error-issue",
-        "signature": "f90ae2f6bff146d3"
+        "signature": "00a8ae72b3ae98a6"
       },
       "check-changes": {
         "class": "error-summary",
@@ -1366,11 +1366,11 @@
       },
       "finalize-release-status": {
         "class": "info-summary",
-        "signature": "6122a7e07102542a"
+        "signature": "7dfd91b90c5d97f9"
       },
       "generate-metadata": {
         "class": "error-summary",
-        "signature": "2226edeb3d38e55d"
+        "signature": "208d1a6257ea606d"
       },
       "mark-release-pending": {
         "class": "info-summary",
@@ -1390,11 +1390,15 @@
       },
       "publish-release": {
         "class": "error-summary",
-        "signature": "cb0ca92d9281d462"
+        "signature": "7a5ce34167d07cff"
+      },
+      "reuse-mainline-packages": {
+        "class": "error-issue",
+        "signature": "54215ab69eaec9a3"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "8bd9b052f1bb39cb"
+        "signature": "e676a5640c6ea5f7"
       },
       "set-release-type": {
         "class": "error-summary",

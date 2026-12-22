@@ -277,6 +277,25 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         triggers = mainline.get(True, mainline.get("on", {}))
         self.assertNotIn("workflow_run", triggers)
 
+    def test_nightly_reuses_exact_mainline_run_packages(self) -> None:
+        nightly = load_workflow("release-nightly.yml")
+        jobs = nightly["jobs"]
+        build = jobs["build-matrix"]
+        reuse = jobs["reuse-mainline-packages"]
+        self.assertIn("github.event_name == 'workflow_dispatch'", build["if"])
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", reuse["if"])
+        download = next(
+            step for step in reuse["steps"]
+            if step.get("name") == "Download exact Mainline package artifacts"
+        )
+        self.assertIn("github.event.workflow_run.run_number", download["with"]["pattern"])
+        self.assertEqual(download["with"]["run-id"], "${{ github.event.workflow_run.id }}")
+        verify = next(
+            step for step in reuse["steps"]
+            if step.get("name") == "Verify reusable package identity"
+        )
+        self.assertIn("github.event.workflow_run.head_sha", verify["env"]["SOURCE_SHA"])
+
     def test_scheduled_coverage_push_failures_are_visible(self) -> None:
         workflow = load_workflow("coverage-report-nightly.yml")
         step = next(
