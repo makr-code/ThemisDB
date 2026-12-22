@@ -102,6 +102,9 @@ Status: Active
   `status-flags-and-issues`.
 - All 112 workflows declare concurrency. Mainline validation uses
   `mainline-validation-${{ github.ref }}` with `cancel-in-progress: false`.
+- The Mainline producer uses `queue: max` to retain up to 100 pending runs.
+  Additional runs are cancelled when the queue is full, and queued builds can
+  delay validation of newer commits.
 - The RAG security and embedding-version test lanes now use the canonical
   `reusable-cmake-build.yml` while preserving target-help and CTest
   registration guards. `.github/workflows/cmake-reuse-audit.csv` is generated
