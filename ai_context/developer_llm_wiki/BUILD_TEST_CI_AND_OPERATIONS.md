@@ -155,7 +155,10 @@ Status: Active
   agent to reuse the branch; a complete Copilot comment is materialized into the
   PR body instead of generating another task or leaving the loop waiting. The
   work order and PR contract use the same Research, Plan, TODOs, Execute/Verify,
-  and Task Summary phases.
+  and Task Summary phases. Coding Agent status alone cannot release a slot:
+  completion additionally requires changed files, no open TODO checkbox,
+  actionable Research/Plan/Execution text, and all configured check families,
+  including for PRs already marked Ready for review.
 - Module-local documents remain authoritative. The generated files distinguish
   checkbox posture from implementation, execution, acceptance, release and
   security evidence.

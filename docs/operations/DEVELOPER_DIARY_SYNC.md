@@ -218,6 +218,12 @@ editing interface is unavailable, the queue materializes that comment into the
 PR body. If neither location contains the contract, the queue posts one
 SHA-keyed `DERIVED WORK ORDER` to the existing PR; it reuses the branch and
 never creates a second PR or asks the agent to re-plan completed work.
+Completion is derived from the PR, never from the Coding Agent task status.
+The queue additionally requires a non-empty changed-file set, completed TODO
+checkboxes, actionable Research/Plan/Execution fields, and every configured
+workflow family before a non-Draft PR can release the slot. This prevents an
+agent from reporting a completed task while the implementation or checks remain
+incomplete.
 Human-scoped issues instead carry a `## Human Scoping Gate`: they must not be
 assigned to Copilot and must be split into single-checkbox implementation
 issues before entering `queue/roadmap-copilot`.
