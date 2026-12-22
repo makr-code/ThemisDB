@@ -306,6 +306,36 @@ def _summary_from_text(text: str) -> str | None:
     )
 
 
+def _pr_contract_issues(summary: str) -> list[str]:
+    issues: list[str] = []
+    todo_match = re.search(
+        r"(?im)^-\s+TODOs:\s*(.+?)\s*$",
+        summary,
+    )
+    if not todo_match:
+        issues.append("TODOs field is missing")
+    else:
+        todo_text = todo_match.group(1)
+        completed = len(re.findall(r"\[x\]", todo_text, re.I))
+        open_items = len(re.findall(r"\[\s\]", todo_text))
+        if completed == 0:
+            issues.append("TODOs contain no completed checkbox")
+        if open_items:
+            issues.append("TODOs contain open checkboxes")
+    for field in ("Research", "Plan", "Execution"):
+        match = re.search(
+            rf"(?im)^-\s+{field}:\s*(.+?)\s*$",
+            summary,
+        )
+        if not match:
+            issues.append(f"{field} field is missing")
+        else:
+            value = match.group(1).strip().casefold()
+            if not value or "<" in value or value in {"todo", "tbd", "n/a", "pending"}:
+                issues.append(f"{field} field is not actionable")
+    return issues
+
+
 def _copilot_comment_contract(
     repo_root: Path,
     repo: str,
@@ -668,23 +698,23 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
             "pull_request": number,
             "missing": missing_contract,
         }
-    if not pull.get("draft"):
-        _release_to_review(issue, repo_root, repo, apply=apply)
-        result = {
-            "action": "ready_for_human_review",
+    summary_start = body.casefold().rfind(PR_CONTRACT_HEADING.casefold())
+    summary = body[summary_start:] if summary_start >= 0 else body
+    completion_issues = _pr_contract_issues(summary)
+    if completion_issues:
+        return {
+            "action": "waiting_for_completion",
             "issue": issue["number"],
             "pull_request": number,
+            "missing": completion_issues,
         }
-        if apply:
-            result["next"] = _dispatch_next(
-                repo_root,
-                repo,
-                queue,
-                issue["number"],
-                apply=True,
-            )
-        return result
-
+    if "changed_files" in pull and int(pull["changed_files"]) <= 0:
+        return {
+            "action": "waiting_for_implementation",
+            "issue": issue["number"],
+            "pull_request": number,
+            "reason": "pull_request_has_no_changed_files",
+        }
     checks = _checks(repo_root, repo, number)
     if not checks:
         return {
@@ -724,6 +754,22 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
             "pull_request": number,
             "reason": "merge_conflict",
         }
+    if not pull.get("draft"):
+        _release_to_review(issue, repo_root, repo, apply=apply)
+        result = {
+            "action": "ready_for_human_review",
+            "issue": issue["number"],
+            "pull_request": number,
+        }
+        if apply:
+            result["next"] = _dispatch_next(
+                repo_root,
+                repo,
+                queue,
+                issue["number"],
+                apply=True,
+            )
+        return result
     if apply:
         _run(repo_root, ["pr", "ready", str(number), "--repo", repo])
         _release_to_review(issue, repo_root, repo, apply=True)
