@@ -184,6 +184,7 @@ static inline void portable_gmtime_r_impl(const time_t* t, std::tm* out) {
 }
 
 #include "server/reports_api_handler.h"
+#include "auth/gssapi_authenticator.h"
 #include "server/auth_middleware.h"
 #include "server/route_auth_policy.h"
 #include "server/ranger_adapter.h"
@@ -1596,6 +1597,82 @@ HttpServer::HttpServer(
         jwt_cfg.require_audience_validation = true;
         auth_->enableJWT(jwt_cfg);
         THEMIS_INFO("Auth: JWT validation configured via environment");
+    }
+
+    const bool kerberos_requested =
+        themis_env_enabled("THEMIS_KERBEROS_ENABLED");
+    const auto kerberos_principal =
+        themis_get_env("THEMIS_KERBEROS_SERVICE_PRINCIPAL");
+    if (kerberos_requested || kerberos_principal) {
+        if (!kerberos_requested || !kerberos_principal ||
+            kerberos_principal->empty()) {
+            throw std::invalid_argument(
+                "Kerberos requires THEMIS_KERBEROS_ENABLED=true and "
+                "THEMIS_KERBEROS_SERVICE_PRINCIPAL");
+        }
+
+        themis::auth::KerberosConfig kerberos_config;
+        kerberos_config.enabled = true;
+        kerberos_config.service_principal = *kerberos_principal;
+        if (auto keytab = themis_get_env("THEMIS_KERBEROS_KEYTAB_FILE")) {
+            kerberos_config.keytab_file = *keytab;
+        }
+        if (auto krb5_config =
+                themis_get_env("THEMIS_KERBEROS_KRB5_CONFIG")) {
+            kerberos_config.krb5_config = *krb5_config;
+        }
+        if (auto timeout =
+                themis_get_env("THEMIS_KERBEROS_CONTEXT_TIMEOUT_SECONDS")) {
+            try {
+                kerberos_config.context_timeout_seconds =
+                    std::stoi(*timeout);
+            } catch (const std::exception&) {
+                throw std::invalid_argument(
+                    "THEMIS_KERBEROS_CONTEXT_TIMEOUT_SECONDS must be an integer");
+            }
+            if (kerberos_config.context_timeout_seconds <= 0) {
+                throw std::invalid_argument(
+                    "THEMIS_KERBEROS_CONTEXT_TIMEOUT_SECONDS must be positive");
+            }
+        }
+        // A successful Negotiate exchange is terminal. ThemisDB does not
+        // reinterpret its rejection as Basic, bearer, API-key, or JWT.
+        kerberos_config.fallback_to_basic = false;
+
+        if (auto mappings =
+                themis_get_env("THEMIS_KERBEROS_PRINCIPAL_MAPPINGS")) {
+            std::size_t begin = 0;
+            while (begin < mappings->size()) {
+                const auto end = mappings->find(';', begin);
+                const auto entry = mappings->substr(
+                    begin, end == std::string::npos
+                               ? std::string::npos
+                               : end - begin);
+                const auto equals = entry.find('=');
+                if (entry.empty() || equals == std::string::npos ||
+                    equals == 0 || equals + 1 == entry.size()) {
+                    throw std::invalid_argument(
+                        "THEMIS_KERBEROS_PRINCIPAL_MAPPINGS must use "
+                        "principal-pattern=role entries separated by ';'");
+                }
+                kerberos_config.principal_mappings.push_back({
+                    entry.substr(0, equals), entry.substr(equals + 1)});
+                if (end == std::string::npos) {
+                    break;
+                }
+                begin = end + 1;
+            }
+        }
+
+        if (!auth_->enableKerberos(kerberos_config)) {
+            throw std::runtime_error(
+                "Kerberos provider initialization failed; listener startup "
+                "was rejected");
+        }
+        THEMIS_INFO(
+            "Auth: Kerberos/GSSAPI validation configured via environment "
+            "(principal_mappings={})",
+            kerberos_config.principal_mappings.size());
     }
 
     if (config_.entity_tenant_id.empty()) {
@@ -3546,6 +3623,10 @@ void HttpServer::start() {
                     graph_index_->storageMode() ==
                         GraphIndexManager::StorageMode::FreshV2);
         }
+        mcp_server_->setAuthorizationProviders(
+            config_.metadata_security_provider,
+            policy_engine_.get(),
+            config_.entity_tenant_id);
         THEMIS_WARN("MCP tenant entity mutations remain disabled: entity side-effect and tenant isolation parity is not established");
     }
 #else
@@ -6236,10 +6317,6 @@ std::optional<http::response<http::string_body>> HttpServer::authorizeMcpRequest
         return makeErrorResponse(http::status::forbidden,
                                  "MCP network transport requires an authenticated identity", req);
     }
-    if (!identity.tenant_id.empty()) {
-        return makeErrorResponse(http::status::forbidden,
-                                 "Tenant-scoped identities are not supported by MCP tools", req);
-    }
     if (authenticated_identity) {
         *authenticated_identity = std::move(identity);
     }
@@ -7562,6 +7639,9 @@ http::response<http::string_body> HttpServer::routeRequest(
             req, false, &authenticated_identity)) {
         return std::move(*denied);
     }
+#ifdef THEMIS_TEST_BUILD
+    test_route_dispatch_count_.fetch_add(1, std::memory_order_relaxed);
+#endif
 
     // A verified identity may now own rate-limit state. Tenant quota selection
     // below uses only the identity returned by that same authorization decision.
@@ -15157,6 +15237,60 @@ http::response<http::string_body> HttpServer::handleConfig(
  * @details Calls: isEnabled(), empty(), version(), set(), keep_alive(), body(), applyGovernanceHeaders(), prepare_payload().
  */
 
+namespace {
+
+void verifyIngressTenant(
+    const http::request<http::string_body>& req,
+    std::string_view authentication_scheme,
+    std::string_view server_tenant,
+    AuthMiddleware::AuthResult& decision)
+{
+    if (!decision.authorized) {
+        return;
+    }
+
+    const auto tenant_headers = req.equal_range("X-Tenant-ID");
+    const auto tenant_header_count =
+        std::distance(tenant_headers.first, tenant_headers.second);
+
+    if (authentication_scheme == "negotiate") {
+        // Kerberos establishes the principal, not a tenant. Admission binds the
+        // principal to this dedicated server's configured tenant; a client
+        // header alone is never sufficient.
+        if (server_tenant.empty() || tenant_header_count != 1 ||
+            tenant_headers.first->value().empty() ||
+            std::string_view(tenant_headers.first->value().data(),
+                             tenant_headers.first->value().size()) !=
+                server_tenant) {
+            decision.authorized = false;
+            decision.failure =
+                AuthMiddleware::AuthResult::Failure::PermissionDenied;
+            decision.reason = server_tenant.empty()
+                ? "Kerberos tenant authorization is unavailable"
+                : "Missing or invalid tenant";
+            return;
+        }
+        decision.tenant_id = std::string(server_tenant);
+        return;
+    }
+
+    // A bearer tenant header is only a consistency check against the verified
+    // provider identity. It never supplies tenant identity for admission.
+    if (tenant_header_count != 0 &&
+        (tenant_header_count != 1 || decision.tenant_id.empty() ||
+         tenant_headers.first->value().empty() ||
+         std::string_view(tenant_headers.first->value().data(),
+                          tenant_headers.first->value().size()) !=
+             decision.tenant_id)) {
+        decision.authorized = false;
+        decision.failure =
+            AuthMiddleware::AuthResult::Failure::PermissionDenied;
+        decision.reason = "Tenant mismatch";
+    }
+}
+
+} // namespace
+
 std::optional<http::response<http::string_body>> HttpServer::requireScope(
     const http::request<http::string_body>& req,
     std::string_view scope,
@@ -15189,33 +15323,22 @@ std::optional<http::response<http::string_body>> HttpServer::requireScope(
     res.prepare_payload();
         return res;
     }
-    auto token = themis::AuthMiddleware::extractBearerToken(std::string_view(auth_header.data(),auth_header.size()));
-    if (!token) {
+    auto credential = themis::AuthMiddleware::extractAuthorizationCredential(
+        std::string_view(auth_header.data(), auth_header.size()));
+    if (!credential) {
         http::response<http::string_body> res{http::status::unauthorized, req.version()};
         res.set(http::field::www_authenticate, "Bearer realm=\"themis\"");
         res.set(http::field::content_type, "application/json");
         res.keep_alive(req.keep_alive());
-    res.body() = R"({"error":"invalid_authorization","message":"Invalid Bearer token format"})";
+    res.body() = R"({"error":"invalid_authorization","message":"Unsupported Authorization header format"})";
     applyGovernanceHeaders(req, res);
     res.prepare_payload();
         return res;
     }
-    auto ar = auth_->authorize(*token, scope);
-    // A tenant header is only a consistency check against the verified
-    // principal. It never supplies tenant identity for admission.
-    const auto tenant_headers = req.equal_range("X-Tenant-ID");
-    const auto tenant_header_count =
-        std::distance(tenant_headers.first, tenant_headers.second);
-    if (ar.authorized && tenant_header_count != 0 &&
-        (tenant_header_count != 1 || ar.tenant_id.empty() ||
-         tenant_headers.first->value().empty() ||
-         std::string_view(
-             tenant_headers.first->value().data(),
-             tenant_headers.first->value().size()) != ar.tenant_id)) {
-        ar.authorized = false;
-        ar.failure = AuthMiddleware::AuthResult::Failure::PermissionDenied;
-        ar.reason = "Tenant mismatch";
-    }
+    auto ar = auth_->authorizeCredential(
+        credential->scheme, credential->value, scope);
+    verifyIngressTenant(
+        req, credential->scheme, config_.entity_tenant_id, ar);
     if (audit_logger_) {
         nlohmann::json entry;
         entry["event"]      = "authorization";
@@ -15369,20 +15492,22 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
             return res;
         }
         // Authorization header presence validated
-        auto token = themis::AuthMiddleware::extractBearerToken(std::string_view(auth_header.data(),auth_header.size()));
-        if (!token) {
+        auto credential =
+            themis::AuthMiddleware::extractAuthorizationCredential(
+                std::string_view(auth_header.data(), auth_header.size()));
+        if (!credential) {
             http::response<http::string_body> res{http::status::unauthorized, req.version()};
             res.set(http::field::www_authenticate, "Bearer realm=\"themis\"");
             res.set(http::field::content_type, "application/json");
             res.keep_alive(req.keep_alive());
-            res.body() = R"({"error":"invalid_authorization","message":"Invalid Bearer token format"})";
+            res.body() = R"({"error":"invalid_authorization","message":"Unsupported Authorization header format"})";
             applyGovernanceHeaders(req, res);
             res.prepare_payload();
             return res;
         }
-        if (audit_token_validation) {
+        if (audit_token_validation && credential->scheme == "bearer") {
             try {
-                auto vres = auth_->validateToken(*token);
+                auto vres = auth_->validateToken(credential->value);
                 // Diagnostic only: validateToken does not cover every provider
                 // (notably Kerberos). The provider-complete authorize below owns
                 // the decision, including outages; do not preempt it here.
@@ -15403,7 +15528,10 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
             } catch (...) {
             }
         }
-        auto ar = auth_->authorize(*token, required_scope);
+        auto ar = auth_->authorizeCredential(
+            credential->scheme, credential->value, required_scope);
+        verifyIngressTenant(
+            req, credential->scheme, config_.entity_tenant_id, ar);
         if (audit_logger_) {
             audit_logger_->logSecurityEvent(
                 ar.authorized ? themis::utils::SecurityEventType::LOGIN_SUCCESS
@@ -15545,16 +15673,20 @@ HttpServer::AuthContext HttpServer::extractAuthContext(const http::request<http:
         return ctx; // No token -> empty context
     }
     
-    // Extract Bearer token
-    auto token = themis::AuthMiddleware::extractBearerToken(
+    auto credential = themis::AuthMiddleware::extractAuthorizationCredential(
         std::string_view(auth_header.data(),auth_header.size())
     );
-    if (!token) {
+    if (!credential) {
         return ctx; // Invalid token format -> empty context
     }
     
-    // Validate token and extract user_id + groups
-    auto ar = auth_->validateToken(*token);
+    // Re-evaluate the exact provider selected at ingress. This is a
+    // provider-specific authentication-only decision; provider fallback is
+    // intentionally unavailable.
+    auto ar = auth_->authorizeCredential(
+        credential->scheme, credential->value, "");
+    verifyIngressTenant(
+        req, credential->scheme, config_.entity_tenant_id, ar);
     if (ar.authorized) {
         ctx.user_id = ar.user_id;
         ctx.tenant_id = ar.tenant_id;

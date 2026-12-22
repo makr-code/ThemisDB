@@ -28,6 +28,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -53,6 +54,15 @@ struct ServerAuthorizationTestAccess {
     static auto route(HttpServer& server,
                       const http::request<http::string_body>& request) {
         return server.routeRequest(request);
+    }
+    static std::uint64_t routeDispatchCount(const HttpServer& server) {
+#ifdef THEMIS_TEST_BUILD
+        return server.test_route_dispatch_count_.load(
+            std::memory_order_relaxed);
+#else
+        (void)server;
+        return 0;
+#endif
     }
     static void configureRateLimit(HttpServer& server, std::size_t capacity) {
         themis::server::RateLimitingMiddleware::Config config;
@@ -222,6 +232,7 @@ protected:
         config.host = "127.0.0.1";
         config.port = 0;
         config.num_threads = 2;
+        config.entity_tenant_id = "tenant-a";
         config.health_error_service_enabled = false;
         server_ = std::make_unique<themis::server::HttpServer>(
             config, storage_, secondary_, graph_, vector_, transactions_);
@@ -263,6 +274,48 @@ protected:
         if (!token.empty())
             req.set(http::field::authorization, "Bearer " + std::string(token));
         return req;
+    }
+
+    static http::request<http::string_body> kerberosRequest(
+        std::string_view path, bool include_tenant = true) {
+        auto req = request(path);
+        req.set(http::field::authorization, "Negotiate deterministic-ticket");
+        if (include_tenant) {
+            req.set("X-Tenant-ID", "tenant-a");
+        }
+        return req;
+    }
+
+    void configureKerberosIdentity(
+        std::vector<std::string> roles,
+        std::vector<std::string> scopes,
+        std::unordered_map<std::string, std::vector<std::string>> mapping) {
+        auto& auth = Access::auth(*server_);
+        auth.clearTokens();
+        // A matching bearer token proves that a rejected Negotiate request
+        // cannot fall through to another provider.
+        auth.addToken({
+            "deterministic-ticket", "fallback-bearer", "tenant-a",
+            {"config:read"}});
+        auth.setRoleScopeMapping(std::move(mapping));
+#ifdef THEMIS_TEST_BUILD
+        auth.setKerberosIdentityProviderForTesting(
+            [roles = std::move(roles), scopes = std::move(scopes)](
+                std::string_view credential) {
+                themis::AuthMiddleware::VerifiedIdentity identity;
+                if (credential == "deterministic-ticket") {
+                    identity.valid = true;
+                    identity.subject = "alice@EXAMPLE.COM";
+                    identity.roles = roles;
+                    identity.scopes = scopes;
+                } else {
+                    identity.reason = "Invalid test ticket";
+                }
+                return identity;
+            });
+#else
+        GTEST_SKIP() << "Kerberos ingress identity injection requires a test build";
+#endif
     }
 
     http::response<http::string_body> networkRequest(
@@ -388,6 +441,59 @@ modes:
     std::shared_ptr<themis::llm::AgentSkillsHostRuntime> skills_runtime_;
 #endif
 };
+
+TEST_F(RouteAuthorizationIngress, KerberosMappedRoleIsAuthoritativeAtHttpIngress) {
+    configureKerberosIdentity({"config-reader"}, {}, {
+        {"config-reader", {"config:read"}}});
+    server_->start();
+
+    const auto response = networkRequest(kerberosRequest("/config"));
+    EXPECT_EQ(response.result(), http::status::ok) << response.body();
+    EXPECT_EQ(Access::routeDispatchCount(*server_), 1u);
+}
+
+TEST_F(RouteAuthorizationIngress, KerberosWrongScopeDeniesWithoutBearerFallback) {
+    configureKerberosIdentity({"reader"}, {}, {{"reader", {"data:read"}}});
+    server_->start();
+
+    const auto response = networkRequest(kerberosRequest("/config"));
+    EXPECT_EQ(response.result(), http::status::forbidden) << response.body();
+}
+
+TEST_F(RouteAuthorizationIngress, KerberosUnheldMappedRoleIsDenied) {
+    configureKerberosIdentity({"reader"}, {}, {{"admin", {"config:read"}}});
+    server_->start();
+
+    const auto response = networkRequest(kerberosRequest("/config"));
+    EXPECT_EQ(response.result(), http::status::forbidden) << response.body();
+}
+
+TEST_F(RouteAuthorizationIngress, KerberosMissingScopeMappingFailsClosed) {
+    configureKerberosIdentity({"config:read"}, {}, {});
+    server_->start();
+
+    const auto response = networkRequest(kerberosRequest("/config"));
+    EXPECT_EQ(response.result(), http::status::forbidden) << response.body();
+}
+
+TEST_F(RouteAuthorizationIngress, KerberosMissingTenantIsDenied) {
+    configureKerberosIdentity({"config-reader"}, {}, {
+        {"config-reader", {"config:read"}}});
+    server_->start();
+
+    const auto response = networkRequest(kerberosRequest("/config", false));
+    EXPECT_EQ(response.result(), http::status::forbidden) << response.body();
+}
+
+TEST_F(RouteAuthorizationIngress, KerberosDenialPrecedesRouteHandler) {
+    configureKerberosIdentity({"reader"}, {}, {{"reader", {"data:read"}}});
+    server_->start();
+
+    EXPECT_EQ(Access::routeDispatchCount(*server_), 0u);
+    const auto response = networkRequest(kerberosRequest("/config"));
+    EXPECT_EQ(response.result(), http::status::forbidden) << response.body();
+    EXPECT_EQ(Access::routeDispatchCount(*server_), 0u);
+}
 
 TEST_F(RouteAuthorizationIngress, UnknownHttpAndUpgradePoliciesFailClosedEvenForAdmin) {
     for (bool upgrade : {false, true}) {

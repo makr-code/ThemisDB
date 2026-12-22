@@ -31,6 +31,7 @@
 #include <functional>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <optional>
 
 #include "content/content_manager.h"
@@ -2250,6 +2251,10 @@ private:
 
     // Authorization middleware
     std::shared_ptr<themis::AuthMiddleware> auth_;
+#ifdef THEMIS_TEST_BUILD
+    /// @brief Counts requests that passed registered ingress authorization.
+    std::atomic<std::uint64_t> test_route_dispatch_count_{0};
+#endif
     /// @brief Explicitly permits authentication-disabled operation in a
     ///        loopback or development-only deployment.
     bool allow_unauthenticated_{false};

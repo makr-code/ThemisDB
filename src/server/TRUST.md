@@ -65,7 +65,10 @@ The server layer assumes the following:
 - operators have enough visibility to separate auth, quota, and overload incidents.
 - production uses secure authentication defaults rather than the development profile, which disables auth and endpoint-specific restrictions.
 - route-level public exceptions (including health/status endpoints) are intentional and their metadata is safe to expose.
-- any Kerberos `fallback_to_basic` setting is explicitly reviewed as a change to the authentication boundary.
+- Kerberos `Negotiate` is terminal at HTTP ingress; the server never weakens a
+  successful ticket's scope rejection with bearer or Basic fallback.
+- Kerberos admission has a server-configured dedicated tenant; the request's
+  single `X-Tenant-ID` must match it before dispatch.
 
 ## Incident handling
 

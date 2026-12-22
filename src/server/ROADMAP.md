@@ -810,20 +810,22 @@ and storage closes exactly once.
   provider-unavailable behavior, and ownership/teardown ordering.
   Coordinate
   cache safety and snapshot semantics with the [metadata roadmap](../metadata/ROADMAP.md).
-- [ ] **P0: Preserve metadata authorization across schema transports**
-  (Target: v2.5.0). HTTP full-schema authorization consults an optional
-  metadata provider for `READ_SCHEMA` on `*`; without a provider that local
-  check permits the request. MCP `get_schema` and the `schema://database`
-  resource call the schema manager without that provider check, even though
-  network MCP has its own admin gate. Resource reads must preserve the same
-  tenant/schema authorization contract as the HTTP API.
-  Specify a trusted identity and tenant/resource policy for each enabled
-  ingress, including absent/NoOp provider, disabled authentication and
-  standalone MCP. Do not equate protocol admin access with metadata grants or
-  broaden disclosure during migration. Test allowed, denied, revoked and
-  missing-identity/provider cases through real configured ingress and compare
-  actual returned schema, not just status. Existing direct-handler tests are
-  not proof of end-to-end policy; external exposure remains deployment-dependent.
+- [x] **P0: Preserve metadata authorization across schema transports**
+  (Target: v2.5.0). The HTTP host now injects the same configured metadata
+  provider and exact tenant/collection policy engine into its MCP dispatcher.
+  Network and other protocol dispatch for the reviewed `get_schema` tool and
+  `schema://database` resource require middleware-issued principal and tenant
+  identity plus the exact metadata `READ_SCHEMA` permission on `*`; denial
+  occurs before `SchemaManager` and has no empty-schema fallback. The reviewed
+  network `query` tool derives every explicit collection from parsed or
+  transpiled AQL and requires exact `read` policy before `QueryEngine` or
+  storage. Caller-supplied identity fields are rejected. Only these reviewed
+  read bindings are network-admitted; entity/index tools, prompts, and custom
+  replacements remain removed. Focused network tests cover denied metadata,
+  query, and spoofed-identity cases plus the production host's allowed schema,
+  resource, and AQL path. The focused `McpNetwork` schema/query production
+  wiring cases and exact discovery inventory passed. Broader revocation, sustained-load, and credential
+  mutation evidence remains part of the transport qualification gates.
 - [ ] **P1: Reconcile the published HTTP stats schema**
   (Target: v2.5.0). The static
   [OpenAPI document](../../docs/openapi.yaml) describes top-level
@@ -917,6 +919,11 @@ and storage closes exactly once.
   no mappings exist. Preserve principal and mapped roles. Verify the decision
   with focused tests and separately exercise real tickets and HTTP ingress
   with a configured KDC; scope checks do not establish tenant isolation.
+  Production Negotiate initialization is now host-wired, rejected tickets do
+  not fall through to another auth scheme, and exact role/scope plus tenant
+  denial cases passed through real HTTP ingress. The item remains open until
+  real KDC/AD ticket exchange, SSPI/GSSAPI platform behavior and captured
+  provider evidence are available.
 - [ ] **P0: Bind RPC metadata reads to resource authorization**
   (Target: v2.5.0). `ThemisRPCService::dispatch` applies `rpc:read` to
   `get_collection_metadata` and the metadata authorization path now requires
@@ -1582,13 +1589,15 @@ and storage closes exactly once.
   `setCollectionAccessChecker()`, so direct engine consumers do not inherit
   them. The SSE handler forwards its query and Authorization header to
   `handleQueryAql()` and is expected to inherit that check; keep this delegation
-  covered by registered-route tests. HTTP-hosted MCP authorizes ingress action
-  `mcp.request` and passes the verified user ID, but `attachDatabase()` creates
-  its engine without a collection checker. MCP `toolQuery` executes AQL and
-  SQL/Cypher-transpiled AQL directly through `executeAql()`, not through
-  `QueryApiHandler`. A route-scope or MCP ingress allow alone is not evidence
-  of collection access. HTTP RAG is a separate resource-bound path that
-  authorizes the requested collection and installs a matching checker.
+  covered by registered-route tests. HTTP-hosted MCP now has a separate
+  pre-execution gate: it propagates verified principal/tenant identity, parses
+  AQL or translates SQL/Cypher, and requires every explicit collection to have
+  an exact tenant policy `read` grant before `executeAql()`. Its engine remains
+  directly owned rather than sharing `QueryApiHandler`'s route checker, so the
+  MCP gate must remain explicit and covered independently. A route-scope or MCP
+  ingress allow alone is not evidence of collection access. HTTP RAG is a
+  separate resource-bound path that authorizes the requested collection and
+  installs a matching checker.
   Acceptance: through configured ingress, test allowed and denied collections
   for structured HTTP, AQL, SSE, MCP AQL and translated SQL/Cypher; verify
   denied requests perform zero storage/index reads, missing policy fails

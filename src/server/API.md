@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-21"
+Last Updated: "2026-12-22"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -893,16 +893,33 @@ acceptance.
   verified peer fail closed, including HTTP/2 and HTTP/3 until their peer
   context is propagated. SSE and WebSocket reauthorization retain the verified
   peer from the original connection.
-  Tenant-scoped identities are rejected because MCP tool execution does not
-  yet propagate tenant policy.
-  The authenticated user ID is passed to `McpServer::handleProtocolRequest()`
-  and scoped to tool dispatch, but is not bound to the `QueryEngine` collection
-  access checker. `attachDatabase()` constructs the MCP query engine without
-  calling `setCollectionAccessChecker()`; its optional check therefore does
-  not establish collection-level authorization for AQL or SQL/Cypher
-  transpiled to AQL. An ingress allow for `mcp.request` is not evidence that
-  the caller may read every collection. Keep this distinction explicit until
-  configured-ingress tests prove the intended resource policy.
+  Network MCP propagates only the middleware-verified principal, tenant,
+  groups, and credential-revision handle. Arguments cannot replace those
+  identities. The network registry admits only the reviewed `query` and
+  `get_schema` read tools plus the `schema://database` resource; replacing a
+  reviewed registration after startup clears its network admission. The
+  remaining reviewed-tool and all custom/prompt registrations remain
+  unavailable over the network transports.
+
+  The `get_schema` tool and `schema://database` resource require a non-empty
+  verified principal and tenant (matching the configured database tenant when
+  one exists) and the host-configured metadata provider's exact
+  `READ_SCHEMA` permission on `*`. A missing/failed provider or denied grant
+  stops dispatch before `SchemaManager`; no empty-schema or availability note
+  is substituted for an authorization denial.
+
+  The network `query` tool parses or transpiles the complete request before
+  execution, derives every explicit AQL `FOR` collection (including nested
+  serialized subqueries), and requires an exact `read` grant from
+  `PolicyEngine::authorizeTenantCollection()` for the verified principal and
+  tenant. Missing identity, provider, collection scope, exact grant, or a
+  caller-supplied identity field stops dispatch before `QueryEngine` or
+  storage. This is a request-bound authorization gate; it is not an
+  engine-global collection checker. An ingress allow for `mcp.request` is
+  therefore not evidence that the caller may read a collection. Standalone
+  MCP transport dispatch fails closed for these reviewed operations as well;
+  direct in-process handler calls used by embedded integrations remain
+  separate from transport authorization.
   The ordinary HTTP query routes have a separate, route-level boundary:
   `POST /query`, `POST /query/aql`, and `GET /v2/query/stream` are registered
   for `data:read`. The dispatcher checks that scope, but does not derive a
@@ -944,11 +961,10 @@ acceptance.
   context or confirmed absent key state returns 404; group-key backend errors
   return 503. Authorized reads retain existing decrypted output.
   The network-owned MCP registry removes the built-in `put_entity`,
-  `get_entity`, `delete_entity`, `create_index`, and `drop_index` tools at
-  startup. This removal is an independent network policy and remains in force
-  after the entity read handler is migrated to the canonical provider. The
-  current entity tools remain unavailable over network MCP; no removed tool is
-  re-enabled as a prerequisite for graph-node property reads.
+  `get_entity`, `delete_entity`, `create_index`, `drop_index`, `list_indexes`,
+  and `vector_index_list` tools at startup. This removal is an independent
+  network policy and remains in force; no removed tool is re-enabled by the
+  reviewed `query`/schema read admission.
   `get_entity` and `kg_node_properties` use only
   `TenantEntityOperationService::read` with a middleware-issued principal,
   tenant and credential revision plus the exact client-selected collection and
