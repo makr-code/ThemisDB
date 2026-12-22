@@ -124,7 +124,7 @@
       },
       "wave-d-soak-tests": {
         "class": "error-issue",
-        "signature": "87df652bccc4f1bf"
+        "signature": "b92b2ec18e60d226"
       }
     },
     "build-clang-fast.yml": {
@@ -442,7 +442,7 @@
     "coverage-report-nightly.yml": {
       "coverage-collection": {
         "class": "error-summary",
-        "signature": "fd2fcaf8a51f58a3"
+        "signature": "7482f4cbcbb2e3b3"
       }
     },
     "crda.yml": {
@@ -1060,25 +1060,13 @@
       }
     },
     "maintenance-housekeeping.yml": {
-      "assign-milestone": {
-        "class": "error-summary",
-        "signature": "42ad2631ef4e6387"
-      },
       "recommend-closures": {
         "class": "error-summary",
         "signature": "635903a2690377c4"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "5c5542c03166f65f"
-      },
-      "sync-labels": {
-        "class": "error-summary",
-        "signature": "0f6820687b954ff5"
-      },
-      "sync-milestones": {
-        "class": "error-summary",
-        "signature": "afbbfe457bb11196"
+        "signature": "756c86d87ecf341b"
       }
     },
     "maintenance-issues.yml": {
@@ -1093,6 +1081,24 @@
       "security-alert-triage": {
         "class": "error-issue",
         "signature": "bdb8d733e304ac43"
+      }
+    },
+    "maintenance-label-aliases.yml": {
+      "migrate": {
+        "class": "error-summary",
+        "signature": "9116792338849437"
+      }
+    },
+    "maintenance-labels-canonical.yml": {
+      "sync": {
+        "class": "error-summary",
+        "signature": "e198b02f06041b0d"
+      }
+    },
+    "maintenance-milestones-canonical.yml": {
+      "sync": {
+        "class": "error-summary",
+        "signature": "d50d8b4bfa8dc026"
       }
     },
     "maintenance-pr-failure-diagnosis.yml": {
@@ -1168,7 +1174,7 @@
     "publish-wiki.yml": {
       "publish-wiki": {
         "class": "error-summary",
-        "signature": "70d842b3615fecbb"
+        "signature": "81ea35d461123279"
       }
     },
     "release-build-matrix.yml": {
@@ -1240,7 +1246,7 @@
       },
       "merge-image-manifest": {
         "class": "error-summary",
-        "signature": "9ccd82b7a41be4ba"
+        "signature": "ccbebe4770e81eac"
       },
       "prepare-release-context": {
         "class": "error-summary",
@@ -1328,7 +1334,7 @@
       },
       "mark-release-pending": {
         "class": "info-summary",
-        "signature": "62847977a03101f0"
+        "signature": "a6ad2c61c3a62754"
       },
       "package": {
         "class": "error-issue",
@@ -1336,7 +1342,7 @@
       },
       "preflight-release-policy": {
         "class": "error-summary",
-        "signature": "7da2347c361588a6"
+        "signature": "b86d8cba486379c1"
       },
       "publish-community": {
         "class": "error-summary",
@@ -1358,19 +1364,19 @@
     "release-nightly.yml": {
       "build-matrix": {
         "class": "error-issue",
-        "signature": "f90ae2f6bff146d3"
+        "signature": "00a8ae72b3ae98a6"
       },
       "check-changes": {
         "class": "error-summary",
-        "signature": "d269cfd7e8d1a703"
+        "signature": "71390468e42dc4b7"
       },
       "finalize-release-status": {
         "class": "info-summary",
-        "signature": "6122a7e07102542a"
+        "signature": "7dfd91b90c5d97f9"
       },
       "generate-metadata": {
         "class": "error-summary",
-        "signature": "2226edeb3d38e55d"
+        "signature": "208d1a6257ea606d"
       },
       "mark-release-pending": {
         "class": "info-summary",
@@ -1382,7 +1388,7 @@
       },
       "publish-docker": {
         "class": "error-summary",
-        "signature": "5157b36ce463ae3c"
+        "signature": "4cbc247603379301"
       },
       "publish-docker-manifest": {
         "class": "error-summary",
@@ -1390,11 +1396,15 @@
       },
       "publish-release": {
         "class": "error-summary",
-        "signature": "cb0ca92d9281d462"
+        "signature": "7a5ce34167d07cff"
+      },
+      "reuse-mainline-packages": {
+        "class": "error-issue",
+        "signature": "54215ab69eaec9a3"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "8bd9b052f1bb39cb"
+        "signature": "e676a5640c6ea5f7"
       },
       "set-release-type": {
         "class": "error-summary",
@@ -1796,15 +1806,15 @@
       },
       "zap-api-scan": {
         "class": "error-issue",
-        "signature": "784b3a75f0339d7b"
+        "signature": "e046d1d12b911de1"
       },
       "zap-baseline": {
         "class": "error-summary",
-        "signature": "590b408778323282"
+        "signature": "43ad04a8cc8b683d"
       },
       "zap-full-scan": {
         "class": "error-issue",
-        "signature": "e3eba28f4d0855fe"
+        "signature": "034471caf4c1fa74"
       }
     },
     "security-fortify.yml": {
@@ -1958,7 +1968,7 @@
       },
       "wiki_publish_from_issue": {
         "class": "error-summary",
-        "signature": "e3f37923cb9c9820"
+        "signature": "c5b478f9e53a376f"
       }
     }
   }

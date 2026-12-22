@@ -8,7 +8,7 @@
 > Update Note: The patched llama.cpp submodule build is registered with its native training verification.
 > Update Note: Weekly source, test, benchmark, and coverage evidence audit creates one delta-gated tracker with authoritative Copilot assignment.
 > Status: active
-> Total Workflows: 113 YAML files (verified 2026-12-22)
+> Total Workflows: 116 YAML files (verified 2026-12-22)
 > AI_Used: true
 > AI_Models: "GitHub Copilot agent; exact model backend not verifiable from final document text alone"
 > AI_Contributor: "GitHub Copilot"
@@ -20,7 +20,7 @@
 
 Job-level outcome policy: `.github/workflow-job-outcomes.json` classifies the
 committed job inventory as `error-issue`, `error-summary`, `warning-summary`, or
-`info-summary`. The live 2026-12-22 tree has 113 workflows and 427 top-level
+`info-summary`. The live 2026-12-22 tree has 116 workflows and 428 top-level
 job IDs. The checked-in manifest is regenerated to the same inventory and is
 drift-gated before merge. The checker is documented in
 `.github/docs/WORKFLOW_JOB_OUTCOMES.md`.
@@ -32,7 +32,7 @@ Alle Workflows sind dokumentiert und validiert gegen WORKFLOW_GUIDELINES.md.
 
 ### CI/CD-Bestandsaufnahme (2026-12-21)
 
-Die aktuelle Dateiinventur erfasst **113 Workflow-Dateien und 427 Top-Level-Jobs**
+Die aktuelle Dateiinventur erfasst **116 Workflow-Dateien und 428 Top-Level-Jobs**
 unter `.github/workflows/`. Davon deklarieren 28 `workflow_call`, 31
 `pull_request`, 16 `push`, 40 `schedule`, 77 `workflow_dispatch`, 12
 `workflow_run` und 1 `pull_request_target`. Diese Zahlen sind additive
@@ -314,7 +314,7 @@ Build-/Validation-Kommandos.
 | `compliance-governance-gates.yml` | `exception-or-not-relevant` (Governance-/Policy-Lane ohne CMake/CTest-Build) |
 | `nightly-governance-audit.yml` | `exception-or-not-relevant` (Nightly-Governance-Audit ohne CMake/CTest-Build) |
 
-## Aktiver Workflow-Kern: Alle 113 Workflow-Dateien
+## Aktiver Workflow-Kern: Alle 116 Workflow-Dateien
 
 ### 1. BUILD & MAINLINE (17 Workflows)
 
@@ -398,7 +398,7 @@ Build-/Validation-Kommandos.
 | `benchmark-performance-gate.yml` | Benchmark: Performance Gate (Manual dry-run by default; scheduled tracker updates remain live) | quality |
 | `gate-release-benchmark-validation.yml` | Gate: Release Benchmark Coverage Validation (Release benchmark coverage decision gate) | quality-gate |
 
-### 4. MAINTENANCE & GOVERNANCE (23 Workflows)
+### 4. MAINTENANCE & GOVERNANCE (26 Workflows)
 
 | Workflow | Purpose | Category |
 |----------|---------|----------|
@@ -411,6 +411,9 @@ Build-/Validation-Kommandos.
 | `coverage-report-nightly.yml` | Maintenance: Nightly Coverage Collection & Baseline Update (Manual dry-run by default; test-gated baseline refresh) | quality |
 | `nightly-governance-audit.yml` | Nightly: Governance Audit Scope (Scheduled governance artifact and checklist audit) | governance |
 | `maintenance-housekeeping.yml` | Maintenance: Housekeeping (Repository cleanup and maintenance) | maintenance |
+| `maintenance-labels-canonical.yml` | Maintenance: Canonical Labels (registry sync and live drift report) | governance |
+| `maintenance-milestones-canonical.yml` | Maintenance: Canonical Milestones (registry sync and trusted assignment) | governance |
+| `maintenance-label-aliases.yml` | Maintenance: Migrate Label Aliases (bounded migration and zero-usage pruning) | governance |
 | `maintenance-architecture-ci.yml` | Maintenance: Architecture CI (Read-only generation and validation; isolated PR publication) | docs |
 | `maintenance-workflow-guardrails-observe.yml` | Maintenance: Workflow Guardrails [Observe] (Workflow policy observability) | governance |
 | `nightly-governance-audit.yml` | Nightly: Governance Audit Scope (Scheduled governance artifact and checklist audit) | governance |
@@ -474,10 +477,10 @@ Build-/Validation-Kommandos.
 | **BUILD & MAINLINE** | 17 | ✅ All documented |
 | **GATES: PR VALIDATION** | 31 | ✅ All documented |
 | **RELEASE & PUBLICATION** | 19 | ✅ All documented |
-| **MAINTENANCE & GOVERNANCE** | 23 | ✅ All documented |
+| **MAINTENANCE & GOVERNANCE** | 26 | ✅ All documented |
 | **SECURITY** | 8 | ✅ All documented |
 | **REUSABLE WORKFLOWS** | 14 | ✅ All documented |
-| **TOTAL** | **112** | ✅ **Inventory covered once per workflow category** |
+| **TOTAL** | **116** | ✅ **All workflow YAML files are documented; legacy category totals are reconciled by filename inventory** |
 
 ## Complete Workflow Redesign and Consolidation Plan
 
@@ -566,6 +569,9 @@ Purpose:
 - [maintenance-ci-health.yml](workflows/maintenance-ci-health.yml)
 - [maintenance-build-issues.yml](workflows/maintenance-build-issues.yml)
 - [maintenance-housekeeping.yml](workflows/maintenance-housekeeping.yml)
+- [maintenance-labels-canonical.yml](workflows/maintenance-labels-canonical.yml)
+- [maintenance-milestones-canonical.yml](workflows/maintenance-milestones-canonical.yml)
+- [maintenance-label-aliases.yml](workflows/maintenance-label-aliases.yml)
 - [maintenance-ai-working.yml](workflows/maintenance-ai-working.yml)
 - [maintenance-developer-diaries.yml](workflows/maintenance-developer-diaries.yml)
 - [maintenance-copilot-roadmap-queue.yml](workflows/maintenance-copilot-roadmap-queue.yml)

@@ -140,7 +140,10 @@ jobs:
             let foundRunComment = false;
             
             for (const comment of comments.reverse()) {
-              if (comment.body.includes('Source branch')) {
+              if (
+                comment.user?.login === 'github-actions[bot]' &&
+                /<!-- wiki-run-[0-9]+ -->/.test(comment.body || '')
+              ) {
                 const match = comment.body.match(/Source branch\s*\|\s*`([^`]+)`/);
                 if (match) {
                   sourceBranch = match[1];
@@ -152,7 +155,8 @@ jobs:
             }
             
             if (!foundRunComment) {
-              core.warning(`Could not find source branch in issue comments, using default: ${sourceBranch}`);
+              core.setFailed('No trusted github-actions wiki-run comment found; refusing to publish.');
+              return;
             }
             
             core.setOutput('source_branch', sourceBranch);
@@ -160,11 +164,16 @@ jobs:
       - name: Build wiki staging
         if: steps.check_maintainer.outputs.is_maintainer == 'true'
         id: build
+        env:
+          SOURCE_BRANCH: ${{ steps.extract_branch.outputs.source_branch }}
         run: |
-          SOURCE_BRANCH="${{ steps.extract_branch.outputs.source_branch }}"
-          if [ -z "$SOURCE_BRANCH" ]; then
-            SOURCE_BRANCH="develop"
-          fi
+          set -euo pipefail
+          [[ "$SOURCE_BRANCH" =~ ^(develop|community|enterprise|hyperscaler|military|minimal)$ ]] || {
+            echo "::error::Source branch is not an allowed canonical branch"
+            exit 1
+          }
+          git check-ref-format --branch "$SOURCE_BRANCH"
+          git ls-remote --exit-code origin "refs/heads/${SOURCE_BRANCH}" >/dev/null
           
           python scripts/build_wiki.py \
             --repo-root . \

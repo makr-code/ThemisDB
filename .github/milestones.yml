@@ -3,8 +3,8 @@
 
 settings:
   default_milestone: Backlog
-  allow_target_version_override: true
-  auto_create_missing_milestones: true
+  allow_target_version_override: false
+  auto_create_missing_milestones: false
 
 milestones:
   - title: HOTPATCH
@@ -56,6 +56,243 @@ milestones:
     state: open
     due_on: 2027-01-31T23:59:59Z
     description: LLM inference pipeline failures and triage tasks.
+
+  - title: "v1.6.0"
+    state: "open"
+    description: "Enhanced query capabilities, improved observability, performance benchmarking, and distributed search foundations"
+
+  - title: "v1.7.0"
+    state: "open"
+    description: "Plugin watchdog, advanced training features, WASM isolation, storage improvements, and Raft-based coordination"
+
+  - title: "v0.9.0"
+    state: "open"
+    description: "Release v0.9.0 - Historical milestone"
+
+  - title: "v1.0.0"
+    state: "open"
+    description: "Release v1.0.0 - Historical milestone"
+
+  - title: "v1.0.1"
+    state: "open"
+    description: "Release v1.0.1 - Historical milestone"
+
+  - title: "v1.0.2"
+    state: "open"
+    description: "Release v1.0.2 - Historical milestone"
+
+  - title: "v1.1.0"
+    state: "open"
+    description: "Release v1.1.0 - Historical milestone"
+
+  - title: "v1.1.1"
+    state: "open"
+    description: "Release v1.1.1 - Historical milestone"
+
+  - title: "v1.1.2"
+    state: "open"
+    description: "Release v1.1.2 - Historical milestone"
+
+  - title: "v1.2.0"
+    state: "open"
+    description: "Release v1.2.0 - Historical milestone"
+
+  - title: "v1.2.1"
+    state: "open"
+    description: "Release v1.2.1 - Historical milestone"
+
+  - title: "v1.2.2"
+    state: "open"
+    description: "Release v1.2.2 - Historical milestone"
+
+  - title: "v1.3.0"
+    state: "open"
+    description: "Release v1.3.0 - Historical milestone"
+
+  - title: "v1.3.1"
+    state: "open"
+    description: "Release v1.3.1 - Historical milestone"
+
+  - title: "v1.3.2"
+    state: "open"
+    description: "Release v1.3.2 - Historical milestone"
+
+  - title: "v1.4.1"
+    state: "open"
+    description: "Release v1.4.1 - Historical milestone"
+
+  - title: "v3.0.0"
+    state: "open"
+    description: ""
+
+  - title: "v1.16.0"
+    state: "open"
+    description: "LLM module roadmap release line from src/llm/ROADMAP.md"
+
+  - title: "v1.18.0"
+    state: "open"
+    description: ""
+
+  - title: "v1.10.0"
+    state: "open"
+    description: ""
+
+  - title: "v1.9.1"
+    state: "open"
+    description: ""
+
+  - title: "v2.4.0"
+    state: "open"
+    description: ""
+
+  - title: "v1.9.0-alpha"
+    state: "open"
+    description: "Alpha pre-release milestone for Windows packaging, central logs directory, and manual release hardening."
+
+  - title: "backlog"
+    state: "open"
+    description: ""
+
+  - title: "documentation"
+    state: "open"
+    description: ""
+
+  - title: "v2.5.0"
+    state: "open"
+    description: ""
+
+  - title: "v2.6.0"
+    state: "open"
+    description: ""
+
+  - title: "v2.7.0"
+    state: "open"
+    description: ""
+
+  - title: "v2.8.0"
+    state: "open"
+    description: ""
+
+  - title: "v2.9.0"
+    state: "open"
+    description: ""
+
+  - title: "[Unreleased]"
+    state: "open"
+    description: "Auto-created by maintenance-milestones workflow from assignment logic."
+
+  - title: "v2.5.0-alpha1"
+    state: "open"
+    description: "Auto-created by maintenance-milestones workflow from assignment logic."
+
+  - title: "v2.4.1"
+    state: "open"
+    description: "Auto-created by maintenance-milestones workflow from assignment logic."
+
+  - title: "v2.4.0-alpha"
+    state: "open"
+    description: "Auto-created by maintenance-housekeeping assign-milestone job."
+
+  - title: "Q4 2026 / release evidence closure"
+    state: "open"
+    description: "Auto-created by maintenance-housekeeping assign-milestone job."
+
+  - title: "Q4 2026 / governance and release health"
+    state: "open"
+    description: "Auto-created by maintenance-housekeeping assign-milestone job."
+
+  - title: "v2.5.0 → v3.0.0 module rollout"
+    state: "open"
+    description: "Evidence-first module rollout from v2.5.0 to v3.0.0"
+
+  - title: "v2.5.0 (M1 / Single-Node RC, Q1 2027)"
+    state: "open"
+    description: "Auto-created by maintenance-housekeeping assign-milestone job."
+
+  - title: "v2.5.0 (M0/M1 operational readiness, Q1 2027)"
+    state: "open"
+    description: "Auto-created by maintenance-housekeeping assign-milestone job."
+
+  - title: "v3.0.0 M2 by 2027-06-30 (production HA profile); NetworkPolicy profile is a prerequisite for v2.5.0 M1 readiness."
+    state: "open"
+    description: "Auto-created by maintenance-housekeeping assign-milestone job."
+
+  - title: "v2.5.0 M1 by 2027-03-31; unresolved module-specific coverage gates remain explicitly open for v3.0.0 M3 sign-off."
+    state: "open"
+    description: "Auto-created by maintenance-housekeeping assign-milestone job."
+
+  - title: "v2.5.0 M1 portfolio and release-critical baseline by 2027-03-31; remaining Wave A representative-hardware evidence is gated by its existing M0/Wave A criteria."
+    state: "open"
+    description: "Auto-created by maintenance-housekeeping assign-milestone job."
+
+  - title: "v2.4.5"
+    state: "open"
+    description: "Auto-created by maintenance-housekeeping assign-milestone job."
+
+  - title: "v1.4.0"
+    state: "open"
+    due_on: "2026-02-28T00:00:00Z"
+    description: "Release v1.4.0 - Historical milestone"
+
+  - title: "v1.5.0"
+    state: "open"
+    due_on: "2026-03-31T00:00:00Z"
+    description: "Foundation release with core module stabilization, GPU support basics, and production-ready features"
+
+  - title: "v1.8.2"
+    state: "open"
+    due_on: "2026-05-01T00:00:00Z"
+    description: ""
+
+  - title: "v1.8.0"
+    state: "open"
+    due_on: "2026-05-31T00:00:00Z"
+    description: "Redis rate limiting, GPU VRAM allocation, advanced config validation, HuggingFace Hub integration, and metadata enhancements"
+
+  - title: "Research Review Wave 2026-05"
+    state: "open"
+    due_on: "2026-06-30T00:00:00Z"
+    description: "Review and revision wave for all research articles under research/"
+
+  - title: "v1.9.0"
+    state: "open"
+    due_on: "2026-08-31T00:00:00Z"
+    description: "IPv6 support, temporal tables with SQL PERIOD FOR, advanced network resilience patterns, and performance optimization"
+
+  - title: "v2.0.0"
+    state: "open"
+    due_on: "2026-10-31T00:00:00Z"
+    description: "Major release with OAuth2/OIDC provider, SAML 2.0 SP, full encryption config, schema resolution, and v2.x breaking changes"
+
+  - title: "v2.1.0"
+    state: "open"
+    due_on: "2026-12-31T00:00:00Z"
+    description: "Distributed API Gateway, WASM handler registry, index GPU memory budgeting, online rebuild, and gRPC inter-shard communication"
+
+  - title: "v1.20.0"
+    state: "open"
+    due_on: "2026-12-31T00:00:00Z"
+    description: "Wave A: Critical ML Enhancements (Q3–Q4 2026)"
+
+  - title: "v2.2.0"
+    state: "open"
+    due_on: "2027-02-28T00:00:00Z"
+    description: "Distributed search across shards, adaptive compression, Reed-Solomon repair parallelization, and advanced sharding features"
+
+  - title: "v2.3.0"
+    state: "open"
+    due_on: "2027-04-30T00:00:00Z"
+    description: "Distributed search optimization, sharding finalization, cross-shard result merging with RRF, and advanced federation"
+
+  - title: "v1.21.0"
+    state: "open"
+    due_on: "2027-06-30T00:00:00Z"
+    description: "Wave B: High-Value ML Enhancements (Q1–Q2 2027)"
+
+  - title: "v1.22.0"
+    state: "open"
+    due_on: "2027-12-31T00:00:00Z"
+    description: "Wave C: Strategic ML Enhancements (Q3 2027+)"
 
 assignment_rules:
   - name: Hot patch priority

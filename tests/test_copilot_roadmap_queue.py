@@ -17,6 +17,16 @@ queue = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = queue
 SPEC.loader.exec_module(queue)
 
+CONTRACT_BODY = """\
+## Copilot Task Summary
+
+- Objective: resolve the linked task
+- Scope: listed module files
+- Acceptance: task checkboxes complete
+- Validation: focused tests passed
+- Risks: human review required
+"""
+
 
 def issue(number: int, **kwargs):
     result = {
@@ -161,6 +171,7 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
                 return_value={
                     "state": "open",
                     "draft": False,
+                    "body": CONTRACT_BODY,
                     "mergeable_state": "clean",
                 },
             ),
@@ -182,7 +193,12 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
                 {"name": queue.DELEGATED_LABEL},
             ],
         )
-        pull = {"state": "open", "draft": True, "mergeable_state": "clean"}
+        pull = {
+            "state": "open",
+            "draft": True,
+            "body": CONTRACT_BODY,
+            "mergeable_state": "clean",
+        }
         with (
             patch.object(queue, "_list_queue", return_value=[active]),
             patch.object(queue, "_linked_pull_requests", return_value=[9]),
@@ -207,7 +223,12 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
                 {"name": queue.DELEGATED_LABEL},
             ],
         )
-        pull = {"state": "open", "draft": True, "mergeable_state": "clean"}
+        pull = {
+            "state": "open",
+            "draft": True,
+            "body": CONTRACT_BODY,
+            "mergeable_state": "clean",
+        }
         with (
             patch.object(queue, "_list_queue", return_value=[active]),
             patch.object(queue, "_linked_pull_requests", return_value=[9]),
@@ -231,7 +252,12 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
                 {"name": queue.DELEGATED_LABEL},
             ],
         )
-        pull = {"state": "open", "draft": True, "mergeable_state": "clean"}
+        pull = {
+            "state": "open",
+            "draft": True,
+            "body": CONTRACT_BODY,
+            "mergeable_state": "clean",
+        }
         with (
             patch.object(queue, "_list_queue", return_value=[active]),
             patch.object(queue, "_linked_pull_requests", return_value=[9]),
@@ -245,6 +271,32 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         self.assertEqual(result["reason"], "required_checks_not_reported")
         run.assert_not_called()
 
+    def test_pr_without_compact_task_packet_waits_for_agent_update(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        pull = {
+            "state": "open",
+            "draft": True,
+            "body": "## Pull Request\n\nFixes #1",
+            "mergeable_state": "clean",
+        }
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(queue, "_checks") as checks,
+        ):
+            result = queue.process_queue(self.root, "owner/repo")
+
+        self.assertEqual(result["action"], "waiting_for_pr_contract")
+        self.assertIn(queue.PR_CONTRACT_HEADING, result["missing"])
+        checks.assert_not_called()
+
     def test_new_pr_without_checks_is_not_a_queue_error(self):
         with patch.object(queue, "_json", return_value=[]):
             self.assertEqual(queue._checks(self.root, "owner/repo", 9), [])
@@ -257,7 +309,12 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
                 {"name": queue.DELEGATED_LABEL},
             ],
         )
-        pull = {"state": "open", "draft": True, "mergeable_state": "clean"}
+        pull = {
+            "state": "open",
+            "draft": True,
+            "body": CONTRACT_BODY,
+            "mergeable_state": "clean",
+        }
         with (
             patch.object(queue, "_list_queue", return_value=[active]),
             patch.object(queue, "_linked_pull_requests", return_value=[9]),

@@ -1,0 +1,55 @@
+name: "Maintenance: Canonical Labels"
+
+on:
+  schedule:
+    - cron: "5 5 * * 1"
+  push:
+    branches: [develop]
+    paths:
+      - ".github/labels.yml"
+      - "scripts/ci/sync_canonical_metadata.py"
+      - ".github/workflows/maintenance-labels-canonical.yml"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        type: boolean
+        default: true
+      apply:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: canonical-labels
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: "Canonical: Sync and report labels"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || 'develop' }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --disable-pip-version-check pyyaml
+      - name: Sync canonical labels and report drift
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPLY: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.apply == true && inputs.dry_run != true)) && 'true' || 'false' }}
+        run: |
+          args=()
+          [ "$APPLY" = "true" ] && args+=(--apply)
+          python scripts/ci/sync_canonical_metadata.py \
+            --repo-root . \
+            --repo "$GITHUB_REPOSITORY" \
+            labels "${args[@]}"

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-21"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-22"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,9 +14,9 @@ Exact model backend not verifiable from final document text alone.
 
 # GitHub Actions Workflows Inventory
 
-**Generated:** 2026-12-19 14:31:27
+**Generated:** 2026-12-22 15:45:30
 
-**Total Workflows:** 104
+**Total Workflows:** 116
 
 ## Table of Contents
 
@@ -28,24 +28,25 @@ Exact model backend not verifiable from final document text alone.
 
 ## Summary Statistics
 
-- **Total Workflows:** 104
-- **Total Jobs:** 412
-- **Unique Actions Used:** 62
+- **Total Workflows:** 116
+- **Total Jobs:** 428
+- **Unique Actions Used:** 66
 
 ### Workflows by Category
 
-- **Branch CI:** 13 workflows
+- **Branch CI:** 20 workflows
 - **Container & Deployment:** 2 workflows
+- **Cross-Compilation:** 1 workflows
 - **Documentation:** 6 workflows
 - **LoRA/LLM:** 2 workflows
 - **Other:** 16 workflows
-- **Performance & Benchmarking:** 8 workflows
-- **Release:** 17 workflows
+- **Performance & Benchmarking:** 9 workflows
+- **Release:** 18 workflows
 - **SDK Testing:** 2 workflows
 - **Sanitizers:** 1 workflows
-- **Scheduled & Manual:** 27 workflows
+- **Scheduled & Manual:** 28 workflows
 - **Security & Compliance:** 9 workflows
-- **Testing:** 1 workflows
+- **Testing:** 2 workflows
 
 ## Workflows by Category
 
@@ -57,18 +58,29 @@ Exact model backend not verifiable from final document text alone.
 - **maintenance-build-issues.yml** - Maintenance: Build Error Issues
 - **maintenance-ci-health.yml** - Maintenance: CI Health Dashboard
 - **maintenance-compendium-sync.yml** - Maintenance: Compendium Sync
+- **maintenance-copilot-roadmap-queue.yml** - Maintenance: Copilot Roadmap Queue
 - **maintenance-developer-diaries.yml** - Maintenance: Source Backlogs, Diaries and Issue Preview
 - **maintenance-housekeeping.yml** - Maintenance: Housekeeping
 - **maintenance-issues.yml** - Maintenance: Issues [GS3 + Security Alerts]
+- **maintenance-label-aliases.yml** - Maintenance: Migrate Label Aliases
+- **maintenance-labels-canonical.yml** - Maintenance: Canonical Labels
+- **maintenance-milestones-canonical.yml** - Maintenance: Canonical Milestones
 - **maintenance-pr-failure-diagnosis.yml** - Maintenance: PR Failure Diagnosis [Recommend-Only]
 - **maintenance-soll-ist-gap-issues.yml** - Maintenance: Soll-Ist Gap Issues
 - **maintenance-workflow-guardrails-observe.yml** - Maintenance: Workflow Guardrails [Observe]
+- **reusable-mainline-job-status.yml** - Reusable: Mainline Job Status
 - **reusable-mainline-validation-gates.yml** - Reusable: Mainline Validation Gates
+- **status-mainline-linux-amd64.yml** - Gate: Mainline Linux AMD64 Build
+- **status-mainline-windows-amd64.yml** - Gate: Mainline Windows AMD64 Build
 
 ### Container & Deployment
 
 - **reusable-docker-image-platform.yml** - Reusable: Docker Image Platform Build
 - **test-helm-chart.yml** - Gate: Helm Chart
+
+### Cross-Compilation
+
+- **status-mainline-linux-arm64.yml** - Gate: Mainline Linux ARM64 Build
 
 ### Documentation
 
@@ -113,6 +125,7 @@ Exact model backend not verifiable from final document text alone.
 - **gate-pr-benchmark-ctest.yml** - Gate: PR Benchmark CTest Coverage
 - **reusable-benchmark-build-run-report.yml** - Reusable: Benchmark Build/Run/Report
 - **reusable-benchmark-runner.yml** - Reusable: Benchmark Runner
+- **status-mainline-benchmarks.yml** - Gate: Mainline Benchmarks
 
 ### Release
 
@@ -133,6 +146,7 @@ Exact model backend not verifiable from final document text alone.
 - **release-winget.yml** - Release: WinGet Consumer
 - **release-wordpress-press.yml** - Release: WordPress Press
 - **reusable-release-approval-comment-gate.yml** - Reusable: Release Approval Comment Gate
+- **reusable-release-publication-gate.yml** - Reusable: Release Publication Gate
 
 ### SDK Testing
 
@@ -170,6 +184,7 @@ Exact model backend not verifiable from final document text alone.
 - **gate-wave-closure.yml** - Gate: Wave Closure Governance
 - **gate-workflow-guidelines.yml** - Gate: Workflow Guidelines Compliance
 - **msvc.yml** - Security: Microsoft C++ Code Analysis
+- **postgres-jdbc-benchbase-smoke.yml** - Build: PostgreSQL JDBC / BenchBase Bounded Smoke
 - **wave-a-gpu-ci-execution.yml** - Build: Wave A GPU CI Execution (GPU + CPU Fallback)
 - **wave-a-gpu-phase3-baseline-execution.yml** - Build: Wave A GPU Phase 3 Baseline Capture & Measurement
 
@@ -188,6 +203,7 @@ Exact model backend not verifiable from final document text alone.
 ### Testing
 
 - **maintenance-ctest-evidence-monitor.yml** - Maintenance: CTest Evidence Expiry Monitor
+- **status-mainline-ctest.yml** - Gate: Mainline CTest
 
 ## Detailed Workflow Inventory
 
@@ -337,8 +353,8 @@ Exact model backend not verifiable from final document text alone.
   - Timeout: `120` minutes
 - `sharding-release-gates`: Gate: Sharding Release-Gate Benchmarks (SRG-01..06) (runs-on: ubuntu-latest)
   - Timeout: `30` minutes
-- `wave-d-soak-tests`: Benchmark: Wave D Soak Tests (48-hour Endurance) (runs-on: ubuntu-latest)
-  - Timeout: `2880` minutes
+- `wave-d-soak-tests`: Benchmark: Wave D Soak Tests (12-hour Endurance) (runs-on: ubuntu-latest)
+  - Timeout: `720` minutes
 
 **Technologies:** CMake, LoRA/LLM, Python, vcpkg
 
@@ -349,8 +365,9 @@ Exact model backend not verifiable from final document text alone.
 - group: ci-benchmarks-${{ github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (5):**
+**Actions Used (6):**
 - `./.github/actions/bootstrap-build-tracker`
+- `./.github/actions/build-telemetry`
 - `./.github/actions/check-build-status`
 - `actions/cache`
 - `actions/checkout`
@@ -420,7 +437,8 @@ Exact model backend not verifiable from final document text alone.
 - group: build-content-regression-${{ github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (3):**
+**Actions Used (4):**
+- `./.github/actions/build-telemetry`
 - `./.github/actions/write-run-summary`
 - `actions/checkout`
 - `actions/upload-artifact`
@@ -436,13 +454,13 @@ Exact model backend not verifiable from final document text alone.
 **Triggers:**
 - Events: pull_request, workflow_dispatch
 - Branches: develop
-- Paths: 8 path filters
+- Paths: 9 path filters
 
 **Jobs (1):**
 - `patched-training`: patched-training (runs-on: ${{ matrix.os }})
   - Timeout: `30` minutes
 
-**Technologies:** CMake, LoRA/LLM
+**Technologies:** CMake, LoRA/LLM, Python
 
 **Permissions:**
 - contents: read
@@ -451,7 +469,8 @@ Exact model backend not verifiable from final document text alone.
 - group: llama-submodule-${{ github.ref }}
 - cancel-in-progress: True
 
-**Actions Used (2):**
+**Actions Used (3):**
+- `./.github/actions/build-telemetry`
 - `actions/checkout`
 - `actions/upload-artifact`
 
@@ -492,7 +511,8 @@ Exact model backend not verifiable from final document text alone.
 - group: ci-llm-inference-${{ github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (6):**
+**Actions Used (7):**
+- `./.github/actions/build-telemetry`
 - `./.github/actions/status-flags-and-issues`
 - `actions/cache`
 - `actions/checkout`
@@ -511,6 +531,7 @@ Exact model backend not verifiable from final document text alone.
 **Triggers:**
 - Events: push, schedule, workflow_dispatch
 - Branches: develop
+- Paths: 21 path filters
 - Schedule: 5 2 * * *
 
 **Jobs (4):**
@@ -523,15 +544,16 @@ Exact model backend not verifiable from final document text alone.
 - `update-build-labels`: Build: Update build-status labels (runs-on: ubuntu-24.04)
   - Timeout: `5` minutes
 
-**Technologies:** Sanitizers
+**Technologies:** CMake, Docker, LoRA/LLM, Sanitizers, vcpkg
 
 **Permissions:**
 - contents: read
 - actions: read
 
 **Concurrency:**
-- group: ci-build-mainline-${{ github.ref }}-matrix.mainline
-- cancel-in-progress: False
+- group: ci-build-mainline-${{ github.event_name == 'push' && 'push' || 'protected' }}-${{ github.ref }}-matrix.mainline
+- cancel-in-progress: ${{ github.event_name == 'push' }}
+- queue: max
 
 **Actions Used (4):**
 - `./.github/actions/status-flags-and-issues`
@@ -581,9 +603,7 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\build-sanitizer-nightly.yml`
 
 **Triggers:**
-- Events: schedule, pull_request, workflow_dispatch
-- Branches: develop, community
-- Paths: 24 path filters
+- Events: schedule, workflow_dispatch
 - Schedule: 20 2 * * *
 
 **Jobs (3):**
@@ -602,7 +622,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Concurrency:**
 - group: ci-sanitizer-nightly-${{ github.ref }}
-- cancel-in-progress: False
+- cancel-in-progress: True
 
 **Actions Used (4):**
 - `./.github/actions/write-run-summary`
@@ -651,7 +671,8 @@ Exact model backend not verifiable from final document text alone.
 - group: build-wave-a-gpu-${{ github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (5):**
+**Actions Used (6):**
+- `./.github/actions/build-telemetry`
 - `./.github/actions/write-run-summary`
 - `actions/cache`
 - `actions/checkout`
@@ -734,7 +755,8 @@ Exact model backend not verifiable from final document text alone.
 - group: build-wave-b-transaction-${{ github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (6):**
+**Actions Used (7):**
+- `./.github/actions/build-telemetry`
 - `./.github/actions/write-run-summary`
 - `actions/cache`
 - `actions/checkout`
@@ -810,7 +832,7 @@ Exact model backend not verifiable from final document text alone.
   - Timeout: `60` minutes
 - `rc-validation`: Release: Candidate Validation (runs-on: ubuntu-latest)
   - Timeout: `60` minutes
-- `sbom-hash-verification`: Security: SBOM/Hash Verification (Wave C Batch 3) (runs-on: ubuntu-latest)
+- `sbom-hash-verification`: Security: SBOM & Hash Integrity (runs-on: ubuntu-latest)
   - Timeout: `60` minutes
 - `gate-audit-summary`: Compliance: Weekly Gate Audit Summary (runs-on: ubuntu-latest)
   - Timeout: `15` minutes
@@ -945,7 +967,8 @@ Exact model backend not verifiable from final document text alone.
 - group: coverage-report-nightly-${{ github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (4):**
+**Actions Used (5):**
+- `./.github/actions/build-telemetry`
 - `actions/cache`
 - `actions/checkout`
 - `actions/github-script`
@@ -960,9 +983,11 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\crda.yml`
 
 **Triggers:**
-- Events: workflow_call, workflow_dispatch, pull_request
+- Events: workflow_call, workflow_dispatch, pull_request, schedule
 - Branches: develop
-- Types: assigned, opened, synchronize, reopened, labeled, edited
+- Paths: 15 path filters
+- Schedule: 35 6 * * 1
+- Types: opened, synchronize, reopened, ready_for_review
 
 **Jobs (2):**
 - `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
@@ -970,14 +995,14 @@ Exact model backend not verifiable from final document text alone.
 - `crda-scan`: Scan project vulnerabilities with CRDA (runs-on: ubuntu-latest)
   - Timeout: `60` minutes
 
-**Technologies:** CodeQL, Docker, Go
+**Technologies:** CodeQL, Docker, Go, Rust, vcpkg
 
 **Permissions:**
 - contents: read
 
 **Concurrency:**
 - group: crda-${{ github.ref }}
-- cancel-in-progress: False
+- cancel-in-progress: True
 
 **Actions Used (4):**
 - `./.github/actions/write-run-summary`
@@ -1124,11 +1149,12 @@ Exact model backend not verifiable from final document text alone.
 - group: ci-gate-distributed-knowledge-${{ github.event.pull_request.number || github.ref }}
 - cancel-in-progress: True
 
-**Actions Used (5):**
+**Actions Used (6):**
+- `./.github/actions/build-telemetry`
 - `./.github/actions/setup-cpp-build`
+- `./.github/actions/status-flags-and-issues`
 - `actions/checkout`
 - `actions/download-artifact`
-- `actions/github-script`
 - `workflow:./.github/workflows/reusable-cmake-build.yml`
 
 ---
@@ -1214,7 +1240,7 @@ Exact model backend not verifiable from final document text alone.
 **Triggers:**
 - Events: pull_request, workflow_dispatch
 - Branches: develop, community, enterprise, hyperscaler, military, minimal
-- Paths: 57 path filters
+- Paths: 56 path filters
 - Types: opened, edited, synchronize, reopened
 
 **Jobs (14):**
@@ -1236,18 +1262,18 @@ Exact model backend not verifiable from final document text alone.
   - Timeout: `5` minutes
 - `workflow-boundary-guard`: Validate: Workflow Boundary Guard (runs-on: ubuntu-latest)
   - Timeout: `10` minutes
-- `scoped-checkout-validation`: Validate: Scoped Checkout Validation (Wave C Batch 3) (runs-on: ubuntu-latest)
+- `scoped-checkout-validation`: Validate: Private Plugin Checkout Boundary (runs-on: ubuntu-latest)
   - Timeout: `5` minutes
-- `manifest-edition-gates`: Validate: Plugin Manifest Edition Gates (Wave C Batch 2) (runs-on: ubuntu-latest)
+- `manifest-edition-gates`: Validate: Plugin Manifest Edition & License Policy (runs-on: ubuntu-latest)
   - Timeout: `10` minutes
-- `private-credential-scan`: Validate: Private-Credential Scanning (Wave C Batch 3) (runs-on: ubuntu-latest)
+- `private-credential-scan`: Validate: Private Credential Exposure (runs-on: ubuntu-latest)
   - Timeout: `10` minutes
 - `secret-scan`: Validate: Secret Scanning (TruffleHog) (runs-on: ubuntu-latest)
   - Timeout: `10` minutes
 - `gates-summary`: Validate: PR Gates Summary (runs-on: ubuntu-latest)
   - Timeout: `15` minutes
 
-**Technologies:** CMake, Docker, Go, LoRA/LLM, Python
+**Technologies:** CMake, Docker, Go, LoRA/LLM, Python, vcpkg
 
 **Permissions:**
 - contents: read
@@ -1256,7 +1282,8 @@ Exact model backend not verifiable from final document text alone.
 - group: ci-pr-gates-matrix.${{ github.event.pull_request.number || github.ref }}
 - cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-**Actions Used (4):**
+**Actions Used (5):**
+- `./.github/actions/build-telemetry`
 - `actions/checkout`
 - `actions/setup-python`
 - `actions/upload-artifact`
@@ -1395,8 +1422,9 @@ Exact model backend not verifiable from final document text alone.
 - group: gate-pr-file-size-${{ github.event.pull_request.number || github.ref }}
 - cancel-in-progress: True
 
-**Actions Used (2):**
-- `actions/github-script`
+**Actions Used (3):**
+- `./.github/actions/status-flags-and-issues`
+- `actions/checkout`
 - `workflow:./.github/workflows/reusable-pr-file-size.yml`
 
 ---
@@ -1427,7 +1455,8 @@ Exact model backend not verifiable from final document text alone.
 - group: gate-pr-final-runtime-api-${{ github.event.pull_request.number || github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (4):**
+**Actions Used (5):**
+- `./.github/actions/build-telemetry`
 - `./.github/actions/write-run-summary`
 - `actions/cache`
 - `actions/checkout`
@@ -2075,7 +2104,8 @@ Exact model backend not verifiable from final document text alone.
 - group: architecture-ci-${{ github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (5):**
+**Actions Used (6):**
+- `./.github/actions/status-flags-and-issues`
 - `./.github/actions/write-run-summary`
 - `actions/checkout`
 - `actions/download-artifact`
@@ -2197,6 +2227,35 @@ Exact model backend not verifiable from final document text alone.
 
 ---
 
+### maintenance-copilot-roadmap-queue.yml
+
+**Name:** Maintenance: Copilot Roadmap Queue
+
+**Path:** `.github\workflows\maintenance-copilot-roadmap-queue.yml`
+
+**Triggers:**
+- Events: schedule, workflow_dispatch
+- Schedule: 45 3 * * *, 45 15 * * *
+
+**Jobs (1):**
+- `queue`: Route: One Copilot Roadmap Issue (runs-on: ubuntu-latest)
+  - Timeout: `10` minutes
+
+**Technologies:** Python
+
+**Permissions:**
+- contents: read
+
+**Concurrency:**
+- group: copilot-roadmap-queue
+- cancel-in-progress: False
+
+**Actions Used (2):**
+- `actions/checkout`
+- `actions/upload-artifact`
+
+---
+
 ### maintenance-ctest-evidence-monitor.yml
 
 **Name:** Maintenance: CTest Evidence Expiry Monitor
@@ -2229,7 +2288,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: schedule, workflow_dispatch
-- Schedule: 15 3 * * 2
+- Schedule: 15 3 * * 2, 15 3 * * 0,1,3,4,5,6
 
 **Jobs (7):**
 - `scan`: Analyze: Module Task Sources (runs-on: ubuntu-latest)
@@ -2361,21 +2420,12 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\maintenance-housekeeping.yml`
 
 **Triggers:**
-- Events: schedule, push, workflow_dispatch, pull_request_target, issues
-- Branches: develop, develop, community
-- Paths: 6 path filters
+- Events: schedule, workflow_dispatch
 - Schedule: 5 5 * * 1
-- Types: opened, reopened, edited, synchronize, ready_for_review, labeled, unlabeled, opened, reopened, edited, labeled, unlabeled
 
-**Jobs (5):**
+**Jobs (2):**
 - `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
   - Timeout: `15` minutes
-- `sync-labels`: Maintenance: Sync labels from .github/labels.yml (runs-on: ubuntu-latest)
-  - Timeout: `10` minutes
-- `sync-milestones`: Maintenance: Sync milestones from .github/milestones.yml (runs-on: ubuntu-latest)
-  - Timeout: `10` minutes
-- `assign-milestone`: Maintenance: Assign milestone by labels / Target Version (runs-on: ubuntu-latest)
-  - Timeout: `10` minutes
 - `recommend-closures`: Maintenance: Recommend Issue Closures (runs-on: ubuntu-latest)
   - Timeout: `15` minutes
 
@@ -2427,6 +2477,97 @@ Exact model backend not verifiable from final document text alone.
 - `actions/github-script`
 - `actions/setup-python`
 - `actions/upload-artifact`
+
+---
+
+### maintenance-label-aliases.yml
+
+**Name:** Maintenance: Migrate Label Aliases
+
+**Path:** `.github\workflows\maintenance-label-aliases.yml`
+
+**Triggers:**
+- Events: workflow_dispatch, schedule
+- Schedule: 35 5 * * 1
+
+**Jobs (1):**
+- `migrate`: Canonical: Migrate duplicate labels (runs-on: ubuntu-24.04)
+  - Timeout: `20` minutes
+
+**Technologies:** Python
+
+**Permissions:**
+- contents: read
+
+**Concurrency:**
+- group: label-alias-migration
+- cancel-in-progress: False
+
+**Actions Used (2):**
+- `actions/checkout`
+- `actions/setup-python`
+
+---
+
+### maintenance-labels-canonical.yml
+
+**Name:** Maintenance: Canonical Labels
+
+**Path:** `.github\workflows\maintenance-labels-canonical.yml`
+
+**Triggers:**
+- Events: schedule, push, workflow_dispatch
+- Branches: develop
+- Paths: 3 path filters
+- Schedule: 5 5 * * 1
+
+**Jobs (1):**
+- `sync`: Canonical: Sync and report labels (runs-on: ubuntu-24.04)
+  - Timeout: `10` minutes
+
+**Technologies:** Python
+
+**Permissions:**
+- contents: read
+
+**Concurrency:**
+- group: canonical-labels
+- cancel-in-progress: False
+
+**Actions Used (2):**
+- `actions/checkout`
+- `actions/setup-python`
+
+---
+
+### maintenance-milestones-canonical.yml
+
+**Name:** Maintenance: Canonical Milestones
+
+**Path:** `.github\workflows\maintenance-milestones-canonical.yml`
+
+**Triggers:**
+- Events: schedule, push, workflow_dispatch
+- Branches: develop
+- Paths: 3 path filters
+- Schedule: 20 5 * * 1
+
+**Jobs (1):**
+- `sync`: Canonical: Sync milestones (runs-on: ubuntu-24.04)
+  - Timeout: `15` minutes
+
+**Technologies:** Python, Rust
+
+**Permissions:**
+- contents: read
+
+**Concurrency:**
+- group: canonical-milestones
+- cancel-in-progress: False
+
+**Actions Used (2):**
+- `actions/checkout`
+- `actions/setup-python`
 
 ---
 
@@ -2576,8 +2717,7 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\msvc.yml`
 
 **Triggers:**
-- Events: push, schedule
-- Branches: develop
+- Events: schedule, workflow_dispatch
 - Schedule: 24 20 * * 5
 
 **Jobs (2):**
@@ -2595,7 +2735,8 @@ Exact model backend not verifiable from final document text alone.
 - group: msvc-analysis-${{ github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (6):**
+**Actions Used (7):**
+- `./.github/actions/build-telemetry`
 - `./.github/actions/write-run-summary`
 - `actions/cache/restore`
 - `actions/cache/save`
@@ -2635,6 +2776,37 @@ Exact model backend not verifiable from final document text alone.
 
 ---
 
+### postgres-jdbc-benchbase-smoke.yml
+
+**Name:** Build: PostgreSQL JDBC / BenchBase Bounded Smoke
+
+**Path:** `.github\workflows\postgres-jdbc-benchbase-smoke.yml`
+
+**Triggers:**
+- Events: workflow_dispatch
+
+**Jobs (2):**
+- `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
+  - Timeout: `15` minutes
+- `bounded-smoke`: Bounded JDBC and YCSB smoke (not compatibility evidence) (runs-on: self-hosted, Windows)
+  - Timeout: `30` minutes
+
+**Technologies:** Python
+
+**Permissions:**
+- contents: read
+
+**Concurrency:**
+- group: postgres-jdbc-benchbase-smoke
+- cancel-in-progress: False
+
+**Actions Used (3):**
+- `./.github/actions/write-run-summary`
+- `actions/checkout`
+- `actions/upload-artifact`
+
+---
+
 ### publish-wiki.yml
 
 **Name:** Publish: GitHub Wiki
@@ -2642,9 +2814,8 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\publish-wiki.yml`
 
 **Triggers:**
-- Events: workflow_run, schedule, workflow_dispatch
+- Events: schedule, workflow_dispatch
 - Schedule: 5 1 * * *
-- Types: completed
 
 **Jobs (1):**
 - `publish-wiki`: Publish: Validate and publish wiki (runs-on: ubuntu-24.04)
@@ -2785,7 +2956,7 @@ Exact model backend not verifiable from final document text alone.
 **Triggers:**
 - Events: workflow_call, workflow_dispatch
 
-**Jobs (6):**
+**Jobs (8):**
 - `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
   - Timeout: `15` minutes
 - `mark-release-pending`: Release: Mark Docker Status (runs-on: ubuntu-latest)
@@ -2794,6 +2965,10 @@ Exact model backend not verifiable from final document text alone.
   - Timeout: `20` minutes
 - `build-platforms`: Build: Docker Platform Images (runs-on: N/A)
   - Reusable workflow: `./.github/workflows/reusable-docker-image-platform.yml`
+- `publication-gate`: Authorize: Docker Registry Publication (runs-on: N/A)
+  - Reusable workflow: `./.github/workflows/reusable-release-publication-gate.yml`
+- `create-release-tag`: Release: Create Missing Tag (runs-on: ubuntu-latest)
+  - Timeout: `5` minutes
 - `merge-image-manifest`: Publish: Docker Multi-Arch Manifest (runs-on: ubuntu-latest)
   - Timeout: `20` minutes
 - `finalize-release-status`: Release: Finalize Docker Status (runs-on: ubuntu-latest)
@@ -2809,15 +2984,18 @@ Exact model backend not verifiable from final document text alone.
 - group: docker-image-${{ github.workflow }}-${{ github.ref_type || 'ref' }}-${{ github.ref_name || github.sha }}-${{ inputs.registry || github.event.inputs.registry || 'ghcr.io' }}-${{ inputs.push_to_registry || github.event.inputs.push_to_registry || 'false' }}-${{ inputs.dry_run || github.event.inputs.dry_run || 'false' }}
 - cancel-in-progress: False
 
-**Actions Used (8):**
+**Actions Used (11):**
 - `./.github/actions/status-flags-and-issues`
 - `./.github/actions/write-run-summary`
 - `actions/attest-build-provenance`
 - `actions/checkout`
 - `actions/download-artifact`
+- `actions/github-script`
+- `actions/upload-artifact`
 - `docker/login-action`
 - `sigstore/cosign-installer`
 - `workflow:./.github/workflows/reusable-docker-image-platform.yml`
+- ... and 1 more
 
 ---
 
@@ -2861,7 +3039,7 @@ Exact model backend not verifiable from final document text alone.
 **Triggers:**
 - Events: workflow_call, workflow_dispatch
 
-**Jobs (7):**
+**Jobs (8):**
 - `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
   - Timeout: `15` minutes
 - `mark-release-pending`: Release: Mark Linux Distro Status (runs-on: ubuntu-latest)
@@ -2872,6 +3050,8 @@ Exact model backend not verifiable from final document text alone.
   - Timeout: `180` minutes
 - `prepare-linux-distro-bundle`: Build: Prepare Linux Distro Bundle (runs-on: ubuntu-latest)
   - Timeout: `180` minutes
+- `publication-gate`: Authorize: Linux Distro Publication (runs-on: N/A)
+  - Reusable workflow: `./.github/workflows/reusable-release-publication-gate.yml`
 - `publish-linux-distro-bundle`: Publish: Linux Distro Bundle (semi-automated) (runs-on: ubuntu-latest)
   - Timeout: `180` minutes
 - `finalize-release-status`: Release: Finalize Linux Distro Status (runs-on: ubuntu-latest)
@@ -2887,12 +3067,13 @@ Exact model backend not verifiable from final document text alone.
 - group: release-linux-distribution-${{ github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (5):**
+**Actions Used (6):**
 - `./.github/actions/status-flags-and-issues`
 - `./.github/actions/write-run-summary`
 - `actions/checkout`
 - `actions/download-artifact`
 - `actions/upload-artifact`
+- `workflow:./.github/workflows/reusable-release-publication-gate.yml`
 
 ---
 
@@ -2935,9 +3116,7 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\release-mainline.yml`
 
 **Triggers:**
-- Events: workflow_run, workflow_dispatch, workflow_call
-- Branches: develop
-- Types: completed
+- Events: workflow_dispatch, workflow_call
 
 **Jobs (12):**
 - `mark-release-pending`: Release: Mark Pending State (runs-on: ubuntu-24.04)
@@ -2965,7 +3144,7 @@ Exact model backend not verifiable from final document text alone.
 - `llm-inference-gate`: Gate: LLM Inference (optional) (runs-on: ubuntu-24.04)
   - Timeout: `90` minutes
 
-**Technologies:** CMake, Docker, LoRA/LLM, vcpkg
+**Technologies:** CMake, Docker, LoRA/LLM, Python, vcpkg
 
 **Permissions:**
 - contents: read
@@ -2973,11 +3152,12 @@ Exact model backend not verifiable from final document text alone.
 - pull-requests: read
 
 **Concurrency:**
-- group: ci-release-matrix.${{ github.ref_name || github.ref }}-${{ inputs.build_matrix || 'os' }}-${{ inputs.os || 'all' }}-${{ inputs.architecture || 'all' }}
+- group: ci-release-matrix.${{ github.ref_name || github.ref }}-${{ inputs.scope_profile || 'standard' }}-${{ inputs.scope_profile == 'custom' && inputs.build_matrix || 'preset' }}-${{ inputs.scope_profile == 'custom' && inputs.os || 'preset' }}-${{ inputs.scope_profile == 'custom' && inputs.architecture || 'preset' }}
 - cancel-in-progress: False
 
-**Actions Used (12):**
+**Actions Used (13):**
 - `./.github/actions/bootstrap-build-tracker`
+- `./.github/actions/build-telemetry`
 - `./.github/actions/check-build-status`
 - `./.github/actions/status-flags-and-issues`
 - `./.github/actions/write-run-summary`
@@ -2986,8 +3166,7 @@ Exact model backend not verifiable from final document text alone.
 - `actions/checkout`
 - `actions/download-artifact`
 - `actions/github-script`
-- `actions/upload-artifact`
-- ... and 2 more
+- ... and 3 more
 
 ---
 
@@ -3002,7 +3181,7 @@ Exact model backend not verifiable from final document text alone.
 - Branches: develop
 - Types: completed
 
-**Jobs (12):**
+**Jobs (13):**
 - `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
   - Timeout: `15` minutes
 - `mark-release-pending`: Release: Mark Nightly Status (runs-on: ubuntu-latest)
@@ -3013,6 +3192,8 @@ Exact model backend not verifiable from final document text alone.
   - Timeout: `180` minutes
 - `build-matrix`: Build: Nightly (Matrix) (runs-on: N/A)
   - Reusable workflow: `./.github/workflows/release-build-matrix.yml`
+- `reuse-mainline-packages`: Reuse: Validated Mainline Packages (runs-on: ubuntu-24.04)
+  - Timeout: `20` minutes
 - `generate-metadata`: Release: Generate Build Metadata (runs-on: ubuntu-latest)
   - Timeout: `180` minutes
 - `publish-release`: Publish: GitHub Release (runs-on: ubuntu-latest)
@@ -3185,7 +3366,7 @@ Exact model backend not verifiable from final document text alone.
 **Triggers:**
 - Events: workflow_call, workflow_dispatch
 
-**Jobs (7):**
+**Jobs (8):**
 - `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
   - Timeout: `15` minutes
 - `mark-release-pending`: Release: Mark Windows Distro Status (runs-on: ubuntu-latest)
@@ -3196,6 +3377,8 @@ Exact model backend not verifiable from final document text alone.
   - Timeout: `180` minutes
 - `prepare-windows-distro-bundle`: Build: Prepare Windows Distro Bundle (runs-on: ubuntu-latest)
   - Timeout: `180` minutes
+- `publication-gate`: Authorize: Windows Distro Publication (runs-on: N/A)
+  - Reusable workflow: `./.github/workflows/reusable-release-publication-gate.yml`
 - `publish-windows-distro-bundle`: Publish: Windows Distro Bundle (semi-automated) (runs-on: ubuntu-latest)
   - Timeout: `180` minutes
 - `finalize-release-status`: Release: Finalize Windows Distro Status (runs-on: ubuntu-latest)
@@ -3211,12 +3394,13 @@ Exact model backend not verifiable from final document text alone.
 - group: release-windows-distribution-${{ github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (5):**
+**Actions Used (6):**
 - `./.github/actions/status-flags-and-issues`
 - `./.github/actions/write-run-summary`
 - `actions/checkout`
 - `actions/download-artifact`
 - `actions/upload-artifact`
+- `workflow:./.github/workflows/reusable-release-publication-gate.yml`
 
 ---
 
@@ -3229,7 +3413,7 @@ Exact model backend not verifiable from final document text alone.
 **Triggers:**
 - Events: workflow_call, workflow_dispatch
 
-**Jobs (10):**
+**Jobs (11):**
 - `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
   - Timeout: `15` minutes
 - `mark-release-pending`: Release: Mark WinGet Status (runs-on: ubuntu-latest)
@@ -3244,6 +3428,8 @@ Exact model backend not verifiable from final document text alone.
   - Timeout: `180` minutes
 - `validate-manifests`: Validate: WinGet Manifests (runs-on: windows-latest)
   - Timeout: `180` minutes
+- `publication-gate`: Authorize: WinGet Submission (runs-on: N/A)
+  - Reusable workflow: `./.github/workflows/reusable-release-publication-gate.yml`
 - `create-fork-pr`: Publish: Create PR to WinGet Community Repository (runs-on: windows-latest)
   - Timeout: `180` minutes
 - `finalize-release-status`: Release: Finalize WinGet Status (runs-on: ubuntu-latest)
@@ -3262,12 +3448,13 @@ Exact model backend not verifiable from final document text alone.
 - group: release-winget-${{ github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (5):**
+**Actions Used (6):**
 - `./.github/actions/status-flags-and-issues`
 - `./.github/actions/write-run-summary`
 - `actions/checkout`
 - `actions/download-artifact`
 - `actions/upload-artifact`
+- `workflow:./.github/workflows/reusable-release-publication-gate.yml`
 
 ---
 
@@ -3330,7 +3517,8 @@ Exact model backend not verifiable from final document text alone.
 - group: ${{ github.workflow }}-${{ github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (3):**
+**Actions Used (4):**
+- `./.github/actions/build-telemetry`
 - `./.github/actions/write-run-summary`
 - `actions/checkout`
 - `actions/upload-artifact`
@@ -3361,7 +3549,8 @@ Exact model backend not verifiable from final document text alone.
 - group: ${{ github.workflow }}-${{ github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (3):**
+**Actions Used (4):**
+- `./.github/actions/build-telemetry`
 - `./.github/actions/write-run-summary`
 - `actions/checkout`
 - `actions/upload-artifact`
@@ -3391,7 +3580,9 @@ Exact model backend not verifiable from final document text alone.
 - group: ${{ github.workflow }}-${{ github.ref_name || github.ref }}-${{ inputs.runs_on }}-${{ inputs.summary_title }}
 - cancel-in-progress: False
 
-**Actions Used (8):**
+**Actions Used (10):**
+- `./.ci-cache-tools/.github/actions/build-telemetry`
+- `./.github/actions/build-telemetry`
 - `actions/cache`
 - `actions/cache/restore`
 - `actions/cache/save`
@@ -3429,7 +3620,9 @@ Exact model backend not verifiable from final document text alone.
 - group: docker-platform-${{ github.workflow }}-${{ github.ref }}-${{ inputs.platform }}
 - cancel-in-progress: False
 
-**Actions Used (7):**
+**Actions Used (9):**
+- `./.ci-cache-tools/.github/actions/build-telemetry`
+- `./.github/actions/build-telemetry`
 - `./.github/actions/write-run-summary`
 - `actions/checkout`
 - `actions/upload-artifact`
@@ -3503,6 +3696,34 @@ Exact model backend not verifiable from final document text alone.
 
 ---
 
+### reusable-mainline-job-status.yml
+
+**Name:** Reusable: Mainline Job Status
+
+**Path:** `.github\workflows\reusable-mainline-job-status.yml`
+
+**Triggers:**
+- Events: workflow_call
+
+**Jobs (1):**
+- `project`: Gate: ${{ inputs.summary }} (runs-on: ubuntu-24.04)
+  - Timeout: `10` minutes
+
+**Technologies:** Python
+
+**Permissions:**
+- contents: read
+- actions: read
+
+**Concurrency:**
+- group: mainline-job-status-${{ github.event.workflow_run.id }}-${{ inputs.summary }}
+- cancel-in-progress: False
+
+**Actions Used (1):**
+- `actions/checkout`
+
+---
+
 ### reusable-mainline-validation-gates.yml
 
 **Name:** Reusable: Mainline Validation Gates
@@ -3533,7 +3754,8 @@ Exact model backend not verifiable from final document text alone.
 - group: mainline-validation-${{ github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (4):**
+**Actions Used (5):**
+- `./.github/actions/build-telemetry`
 - `actions/checkout`
 - `actions/upload-artifact`
 - `workflow:./.github/workflows/reusable-benchmark-runner.yml`
@@ -3571,7 +3793,8 @@ Exact model backend not verifiable from final document text alone.
 - group: pr-build-components-${{ github.event.pull_request.number || github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (4):**
+**Actions Used (5):**
+- `./.github/actions/build-telemetry`
 - `./.github/actions/setup-cpp-build`
 - `actions/checkout`
 - `actions/upload-artifact`
@@ -3673,6 +3896,28 @@ Exact model backend not verifiable from final document text alone.
 
 ---
 
+### reusable-release-publication-gate.yml
+
+**Name:** Reusable: Release Publication Gate
+
+**Path:** `.github\workflows\reusable-release-publication-gate.yml`
+
+**Triggers:**
+- Events: workflow_call
+
+**Jobs (1):**
+- `approve`: Authorize: ${{ inputs.subject }} (runs-on: ubuntu-24.04)
+  - Timeout: `60` minutes
+
+**Permissions:**
+- contents: read
+
+**Concurrency:**
+- group: release-publication-gate-${{ inputs.environment_name }}-${{ inputs.version }}
+- cancel-in-progress: False
+
+---
+
 ### reusable-status-flags-and-issues.yml
 
 **Name:** Reusable: Status Flags and Issues
@@ -3709,8 +3954,7 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\security-codeql.yml`
 
 **Triggers:**
-- Events: push, schedule, workflow_dispatch
-- Branches: develop, minimal, community, enterprise, hyperscaler, military
+- Events: schedule, workflow_dispatch
 - Schedule: 5 12 * * 0
 
 **Jobs (6):**
@@ -3737,7 +3981,8 @@ Exact model backend not verifiable from final document text alone.
 - group: ${{ github.workflow }}-${{ github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (7):**
+**Actions Used (8):**
+- `./.github/actions/build-telemetry`
 - `./.github/actions/write-run-summary`
 - `actions/checkout`
 - `actions/setup-dotnet`
@@ -3891,7 +4136,8 @@ Exact model backend not verifiable from final document text alone.
 - group: security-fuzzing-${{ github.ref }}
 - cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-**Actions Used (6):**
+**Actions Used (7):**
+- `./.github/actions/build-telemetry`
 - `./.github/actions/write-run-summary`
 - `actions/cache/restore`
 - `actions/cache/save`
@@ -3927,6 +4173,146 @@ Exact model backend not verifiable from final document text alone.
 **Actions Used (2):**
 - `./.github/actions/write-run-summary`
 - `actions/checkout`
+
+---
+
+### status-mainline-benchmarks.yml
+
+**Name:** Gate: Mainline Benchmarks
+
+**Path:** `.github\workflows\status-mainline-benchmarks.yml`
+
+**Triggers:**
+- Events: workflow_run
+- Branches: develop
+- Types: completed
+
+**Jobs (1):**
+- `status`: status (runs-on: N/A)
+  - Reusable workflow: `./.github/workflows/reusable-mainline-job-status.yml`
+
+**Permissions:**
+- contents: read
+- actions: read
+
+**Concurrency:**
+- group: mainline-status-benchmarks-${{ github.event.workflow_run.id }}
+- cancel-in-progress: False
+
+**Actions Used (1):**
+- `workflow:./.github/workflows/reusable-mainline-job-status.yml`
+
+---
+
+### status-mainline-ctest.yml
+
+**Name:** Gate: Mainline CTest
+
+**Path:** `.github\workflows\status-mainline-ctest.yml`
+
+**Triggers:**
+- Events: workflow_run
+- Branches: develop
+- Types: completed
+
+**Jobs (1):**
+- `status`: status (runs-on: N/A)
+  - Reusable workflow: `./.github/workflows/reusable-mainline-job-status.yml`
+
+**Permissions:**
+- contents: read
+- actions: read
+
+**Concurrency:**
+- group: mainline-status-ctest-${{ github.event.workflow_run.id }}
+- cancel-in-progress: False
+
+**Actions Used (1):**
+- `workflow:./.github/workflows/reusable-mainline-job-status.yml`
+
+---
+
+### status-mainline-linux-amd64.yml
+
+**Name:** Gate: Mainline Linux AMD64 Build
+
+**Path:** `.github\workflows\status-mainline-linux-amd64.yml`
+
+**Triggers:**
+- Events: workflow_run
+- Branches: develop
+- Types: completed
+
+**Jobs (1):**
+- `status`: status (runs-on: N/A)
+  - Reusable workflow: `./.github/workflows/reusable-mainline-job-status.yml`
+
+**Permissions:**
+- contents: read
+- actions: read
+
+**Concurrency:**
+- group: mainline-status-linux-amd64-${{ github.event.workflow_run.id }}
+- cancel-in-progress: False
+
+**Actions Used (1):**
+- `workflow:./.github/workflows/reusable-mainline-job-status.yml`
+
+---
+
+### status-mainline-linux-arm64.yml
+
+**Name:** Gate: Mainline Linux ARM64 Build
+
+**Path:** `.github\workflows\status-mainline-linux-arm64.yml`
+
+**Triggers:**
+- Events: workflow_run
+- Branches: develop
+- Types: completed
+
+**Jobs (1):**
+- `status`: status (runs-on: N/A)
+  - Reusable workflow: `./.github/workflows/reusable-mainline-job-status.yml`
+
+**Permissions:**
+- contents: read
+- actions: read
+
+**Concurrency:**
+- group: mainline-status-linux-arm64-${{ github.event.workflow_run.id }}
+- cancel-in-progress: False
+
+**Actions Used (1):**
+- `workflow:./.github/workflows/reusable-mainline-job-status.yml`
+
+---
+
+### status-mainline-windows-amd64.yml
+
+**Name:** Gate: Mainline Windows AMD64 Build
+
+**Path:** `.github\workflows\status-mainline-windows-amd64.yml`
+
+**Triggers:**
+- Events: workflow_run
+- Branches: develop
+- Types: completed
+
+**Jobs (1):**
+- `status`: status (runs-on: N/A)
+  - Reusable workflow: `./.github/workflows/reusable-mainline-job-status.yml`
+
+**Permissions:**
+- contents: read
+- actions: read
+
+**Concurrency:**
+- group: mainline-status-windows-amd64-${{ github.event.workflow_run.id }}
+- cancel-in-progress: False
+
+**Actions Used (1):**
+- `workflow:./.github/workflows/reusable-mainline-job-status.yml`
 
 ---
 
@@ -3978,9 +4364,7 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\wave-a-gpu-ci-execution.yml`
 
 **Triggers:**
-- Events: push, schedule, workflow_dispatch
-- Branches: develop, wave-a-*
-- Paths: 7 path filters
+- Events: schedule, workflow_dispatch
 - Schedule: 15 8 * * *
 
 **Jobs (6):**
@@ -3997,7 +4381,7 @@ Exact model backend not verifiable from final document text alone.
 - `phase5-summary`: Automation: Phase 5 - Wave A CI Summary (runs-on: ubuntu-latest)
   - Timeout: `15` minutes
 
-**Technologies:** CMake, Python
+**Technologies:** CMake, LoRA/LLM, Python
 
 **Permissions:**
 - contents: read
@@ -4006,7 +4390,8 @@ Exact model backend not verifiable from final document text alone.
 - group: wave-a-gpu-ci-exec-${{ github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (3):**
+**Actions Used (4):**
+- `./.github/actions/build-telemetry`
 - `./.github/actions/write-run-summary`
 - `actions/checkout`
 - `actions/upload-artifact`
@@ -4101,7 +4486,7 @@ Exact model backend not verifiable from final document text alone.
 - `wiki_publish_from_issue`: Publish: Wiki on approval comment (runs-on: ubuntu-24.04)
   - Timeout: `15` minutes
 
-**Technologies:** Python
+**Technologies:** Python, Rust
 
 **Permissions:**
 - contents: read
@@ -4122,34 +4507,34 @@ Exact model backend not verifiable from final document text alone.
 
 ### Most Used Actions
 
-- `actions/checkout`: used in 97 workflows
-- `actions/upload-artifact`: used in 62 workflows
-- `./.github/actions/write-run-summary`: used in 59 workflows
-- `actions/github-script`: used in 33 workflows
-- `actions/setup-python`: used in 31 workflows
-- `./.github/actions/status-flags-and-issues`: used in 25 workflows
+- `actions/checkout`: used in 104 workflows
+- `actions/upload-artifact`: used in 65 workflows
+- `./.github/actions/write-run-summary`: used in 60 workflows
+- `actions/setup-python`: used in 34 workflows
+- `actions/github-script`: used in 32 workflows
+- `./.github/actions/status-flags-and-issues`: used in 28 workflows
 - `actions/download-artifact`: used in 22 workflows
+- `./.github/actions/build-telemetry`: used in 21 workflows
 - `workflow:./.github/workflows/reusable-cmake-build.yml`: used in 13 workflows
 - `actions/cache`: used in 10 workflows
 - `workflow:./.github/workflows/reusable-status-flags-and-issues.yml`: used in 8 workflows
 - `github/codeql-action/upload-sarif`: used in 5 workflows
 - `./.github/actions/post-failure-comment`: used in 5 workflows
+- `workflow:./.github/workflows/reusable-mainline-job-status.yml`: used in 5 workflows
 - `workflow:./.github/workflows/reusable-rag-phase-gate.yml`: used in 4 workflows
-- `actions/cache/save`: used in 4 workflows
-- `workflow:./.github/workflows/release-build-matrix.yml`: used in 3 workflows
 
 ### Technology Distribution
 
-- Python: 66 workflows
-- CMake: 42 workflows
+- Python: 74 workflows
+- CMake: 43 workflows
 - Go: 37 workflows
-- LoRA/LLM: 33 workflows
-- vcpkg: 23 workflows
-- Docker: 18 workflows
+- LoRA/LLM: 35 workflows
+- vcpkg: 26 workflows
+- Docker: 19 workflows
+- Rust: 10 workflows
 - Node.js: 8 workflows
 - SBOM/Anchore: 7 workflows
 - CodeQL: 7 workflows
-- Rust: 7 workflows
 - Sanitizers: 3 workflows
 - .NET: 2 workflows
 - Java: 2 workflows
@@ -4161,14 +4546,15 @@ Exact model backend not verifiable from final document text alone.
 ### Runner Distribution
 
 - ubuntu-latest: 275 jobs
-- ubuntu-24.04: 46 jobs
+- ubuntu-24.04: 52 jobs
 - ubuntu-22.04: 13 jobs
 - windows-latest: 6 jobs
-- self-hosted: 3 jobs
+- self-hosted: 4 jobs
 - ${{ matrix.os }}: 2 jobs
 - gpu-cuda: 2 jobs
 - ${{ inputs.runs_on }}: 2 jobs
 - gpu-hip: 1 jobs
+- Windows: 1 jobs
 - ${{ matrix.runs_on }}: 1 jobs
 - ${{ matrix.runner }}: 1 jobs
 - ${{ inputs.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}: 1 jobs
@@ -4176,11 +4562,11 @@ Exact model backend not verifiable from final document text alone.
 
 ## Actions Usage Summary
 
-**Total Unique Actions:** 62
+**Total Unique Actions:** 66
 
 - GitHub Official Actions: 12
-- Third-Party Actions: 31
-- Reusable Workflows: 19
+- Third-Party Actions: 33
+- Reusable Workflows: 21
 
 ### GitHub Official Actions
 
@@ -4212,10 +4598,12 @@ Exact model backend not verifiable from final document text alone.
 - `workflow:./.github/workflows/reusable-docker-image-platform.yml`
 - `workflow:./.github/workflows/reusable-docs-db-builder.yml`
 - `workflow:./.github/workflows/reusable-llm-model-cache.yml`
+- `workflow:./.github/workflows/reusable-mainline-job-status.yml`
 - `workflow:./.github/workflows/reusable-mainline-validation-gates.yml`
 - `workflow:./.github/workflows/reusable-pr-build-components-gate.yml`
 - `workflow:./.github/workflows/reusable-pr-file-size.yml`
 - `workflow:./.github/workflows/reusable-rag-phase-gate.yml`
 - `workflow:./.github/workflows/reusable-release-approval-comment-gate.yml`
+- `workflow:./.github/workflows/reusable-release-publication-gate.yml`
 - `workflow:./.github/workflows/reusable-status-flags-and-issues.yml`
 
