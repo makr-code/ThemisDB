@@ -63,13 +63,13 @@ protected:
     }
 
     void expectPropertyAdjacencyIntact() {
-        auto out = db_->get("graph:out:g:root:link");
-        auto in = db_->get("graph:in:g:target:link");
+        auto out = db_->get("graph:out:g:root:link").value();
+        auto in = db_->get("graph:in:g:target:link").value();
         ASSERT_TRUE(out);
         ASSERT_TRUE(in);
         EXPECT_EQ(std::string(out->begin(), out->end()), "target");
         EXPECT_EQ(std::string(in->begin(), in->end()), "root");
-        EXPECT_TRUE(db_->get("edge:g:link"));
+        EXPECT_TRUE(db_->get("edge:g:link").value());
     }
 
     void expectOverwriteRejected(const themis::BaseEntity& existing,
@@ -99,11 +99,11 @@ protected:
         EXPECT_FALSE(graph_->addEdge(replacement, *txn).ok) << suffix << " transaction add";
         ASSERT_TRUE(txn->commit());
 
-        EXPECT_EQ(db_->get(key), stored);
-        EXPECT_FALSE(db_->get("graph:out:replacement-root:" + *id));
-        EXPECT_FALSE(db_->get("graph:in:replacement-target:" + *id));
-        EXPECT_EQ(db_->get(batchSentinelKey), batchSentinel);
-        EXPECT_EQ(db_->get(transactionSentinelKey), transactionSentinel);
+        EXPECT_EQ(db_->get(key).value(), stored);
+        EXPECT_FALSE(db_->get("graph:out:replacement-root:" + *id).value());
+        EXPECT_FALSE(db_->get("graph:in:replacement-target:" + *id).value());
+        EXPECT_EQ(db_->get(batchSentinelKey).value(), batchSentinel);
+        EXPECT_EQ(db_->get(transactionSentinelKey).value(), transactionSentinel);
     }
 
     std::string path_;
@@ -124,7 +124,7 @@ TEST_F(GraphLegacyCollisionGuardTest, RejectsCollidingAddsBeforeAnyWrites) {
     ASSERT_TRUE(txn && txn->isActive());
     EXPECT_FALSE(graph_->addEdge(colliding, *txn).ok);
     ASSERT_TRUE(txn->commit());
-    EXPECT_FALSE(db_->get("edge:link"));
+    EXPECT_FALSE(db_->get("edge:link").value());
     expectPropertyAdjacencyIntact();
 }
 
@@ -170,7 +170,7 @@ TEST_F(GraphLegacyCollisionGuardTest, RejectsAmbiguousExistingDeletesEvenIfCalle
     ASSERT_TRUE(txn && txn->isActive());
     EXPECT_FALSE(graph_->deleteEdge("link", *txn).ok);
     ASSERT_TRUE(txn->commit());
-    EXPECT_EQ(db_->get("edge:link"), legacy);
+    EXPECT_EQ(db_->get("edge:link").value(), legacy);
     expectPropertyAdjacencyIntact();
     txn.reset();
     batch.reset();
@@ -208,17 +208,17 @@ TEST_F(GraphLegacyCollisionGuardTest, RejectsAllAmbiguousComponentsAndPreservesM
     ASSERT_TRUE(txn && txn->isActive());
     EXPECT_FALSE(graph_->deleteEdge("bad", *txn).ok);
     ASSERT_TRUE(txn->commit());
-    EXPECT_EQ(db_->get("edge:bad"), bytes);
+    EXPECT_EQ(db_->get("edge:bad").value(), bytes);
     expectPropertyAdjacencyIntact();
 }
 
 TEST_F(GraphLegacyCollisionGuardTest, UnambiguousEdgeStillRoundTrips) {
     ASSERT_TRUE(graph_->addEdge(edge("link", "root", "target")).ok);
-    EXPECT_TRUE(db_->get("graph:out:root:link"));
+    EXPECT_TRUE(db_->get("graph:out:root:link").value());
     ASSERT_TRUE(graph_->deleteEdge("link").ok);
-    EXPECT_FALSE(db_->get("edge:link"));
-    EXPECT_FALSE(db_->get("graph:out:root:link"));
-    EXPECT_FALSE(db_->get("graph:in:target:link"));
+    EXPECT_FALSE(db_->get("edge:link").value());
+    EXPECT_FALSE(db_->get("graph:out:root:link").value());
+    EXPECT_FALSE(db_->get("graph:in:target:link").value());
 }
 
 TEST_F(GraphLegacyCollisionGuardTest, ParallelRejectedMutationsDoNotRemovePropertyAdjacency) {
