@@ -1086,7 +1086,7 @@
     "maintenance-label-aliases.yml": {
       "migrate": {
         "class": "error-summary",
-        "signature": "9fd0eb2a9ce695a3"
+        "signature": "9116792338849437"
       }
     },
     "maintenance-labels-canonical.yml": {

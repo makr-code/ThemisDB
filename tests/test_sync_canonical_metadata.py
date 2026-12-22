@@ -142,3 +142,26 @@ def test_label_alias_migration_preserves_non_alias_labels(tmp_path: Path) -> Non
     assert "--add-label" in first_command
     assert "--remove-label" in first_command
     assert "human-label" not in first_command
+
+
+def test_alias_pruning_requires_zero_usage(tmp_path: Path) -> None:
+    with patch.object(
+        sync,
+        "_run",
+        side_effect=[
+            [{"name": "old-empty"}, {"name": "old-used"}, {"name": "new"}],
+            [],
+            [{"number": 1}],
+        ],
+    ), patch("subprocess.run") as run:
+        result = sync._prune_label_aliases(
+            {"old-empty": "new", "old-used": "new"},
+            repo="owner/repo",
+            repo_root=tmp_path,
+            apply=True,
+        )
+
+    assert result["delete_candidates"] == ["old-empty"]
+    assert result["blocked"] == [{"label": "old-used", "remaining_items": True}]
+    run.assert_called_once()
+    assert run.call_args.args[0][2] == "delete"

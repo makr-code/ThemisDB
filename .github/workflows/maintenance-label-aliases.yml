@@ -62,3 +62,13 @@ jobs:
             migrate-label-aliases \
             --limit "${{ inputs.limit || 1000 }}" \
             "${args[@]}"
+      - name: Prune aliases only after zero-usage verification
+        if: success() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.apply == true && inputs.dry_run != true))
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/ci/sync_canonical_metadata.py \
+            --repo-root . \
+            --repo "$GITHUB_REPOSITORY" \
+            prune-label-aliases \
+            --apply

@@ -266,6 +266,58 @@ def _migrate_label_aliases(
     }
 
 
+def _prune_label_aliases(
+    aliases: dict[str, str],
+    *,
+    repo: str,
+    repo_root: Path,
+    apply: bool,
+) -> dict[str, Any]:
+    protected = set(aliases.values())
+    live = _run(
+        ["gh", "label", "list", "--repo", repo, "--limit", "500", "--json", "name"],
+        repo_root=repo_root,
+    )
+    live_names = {item["name"] for item in live}
+    candidates = sorted(set(aliases) & live_names - protected)
+    blocked = []
+    deletions = []
+    for alias in candidates:
+        search = _run(
+            [
+                "gh",
+                "issue",
+                "list",
+                "--repo",
+                repo,
+                "--state",
+                "all",
+                "--label",
+                alias,
+                "--limit",
+                "1",
+                "--json",
+                "number",
+            ],
+            repo_root=repo_root,
+        )
+        if search:
+            blocked.append({"label": alias, "remaining_items": True})
+            continue
+        deletions.append(alias)
+        if apply:
+            subprocess.run(
+                ["gh", "label", "delete", alias, "--repo", repo, "--yes"],
+                cwd=repo_root,
+                check=True,
+            )
+    return {
+        "mode": "apply" if apply else "preview",
+        "delete_candidates": deletions,
+        "blocked": blocked,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo-root", type=Path, default=Path("."))
@@ -274,7 +326,13 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=1000)
     parser.add_argument(
         "kind",
-        choices=["labels", "milestones", "assign-milestones", "migrate-label-aliases"],
+        choices=[
+            "labels",
+            "milestones",
+            "assign-milestones",
+            "migrate-label-aliases",
+            "prune-label-aliases",
+        ],
     )
     args = parser.parse_args()
     root = args.repo_root.resolve()
@@ -291,6 +349,16 @@ def main() -> int:
             repo_root=root,
             apply=args.apply,
             limit=args.limit,
+        )
+    elif args.kind == "prune-label-aliases":
+        aliases = yaml.safe_load(
+            (root / ".github" / "label-aliases.yml").read_text(encoding="utf-8")
+        )["aliases"]
+        result = _prune_label_aliases(
+            aliases,
+            repo=args.repo,
+            repo_root=root,
+            apply=args.apply,
         )
     else:
         config = yaml.safe_load((root / ".github" / "milestones.yml").read_text(encoding="utf-8"))
