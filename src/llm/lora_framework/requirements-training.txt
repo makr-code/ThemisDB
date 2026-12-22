@@ -1,5 +1,5 @@
 # Install a PyTorch build matching the local CUDA runtime separately.
-transformers>=4.45,<5
+transformers==5.27.1
 peft>=0.14
 accelerate>=1.0
 safetensors>=0.4
