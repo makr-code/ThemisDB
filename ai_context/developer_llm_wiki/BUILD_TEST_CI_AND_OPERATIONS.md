@@ -142,7 +142,9 @@ Status: Active
   evidence, so an assignment failure cannot produce a false delegated state.
   The agent-task command uses repository secret `THEMIS_TOKEN`; the default
   Actions token is intentionally not used because it cannot create OAuth-backed
-  Copilot sessions.
+  Copilot sessions. Its prompt starts with an exact mandatory PR-body template
+  so the five summary fields and exact validation outcomes must be present
+  before completion; queue validation remains independent and fail-closed.
 - Module-local documents remain authoritative. The generated files distinguish
   checkbox posture from implementation, execution, acceptance, release and
   security evidence.

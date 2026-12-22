@@ -109,6 +109,16 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         self.assertIn("Fixes #7", run.call_args.kwargs["stdin"])
         self.assertIn(queued["url"], run.call_args.kwargs["stdin"])
         self.assertIn("Copilot Task Summary", run.call_args.kwargs["stdin"])
+        self.assertIn("- Objective: <one sentence", run.call_args.kwargs["stdin"])
+        self.assertIn("- Validation: <exact build/test commands and outcomes>", run.call_args.kwargs["stdin"])
+        self.assertIn(
+            "Do not report the task as complete while that section is missing",
+            run.call_args.kwargs["stdin"],
+        )
+        self.assertLess(
+            run.call_args.kwargs["stdin"].index("MANDATORY COMPLETION CONTRACT"),
+            run.call_args.kwargs["stdin"].index("Complete Roadmap issue"),
+        )
 
     def test_failed_task_creation_does_not_mark_issue_delegated(self):
         queued = issue(7)
