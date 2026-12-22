@@ -43,6 +43,12 @@ Status: Active
 
 ### Built-in gRPC query/search authorization
 
+- Structured HTTP `POST /query` now validates the handler's actual `table`
+  contract and supports complete optimized query semantics. Optimized key,
+  entity and count execution retain equality predicates, range predicates,
+  sort direction and limit; range-only requests no longer enter the
+  equality-only sequential executor. A dedicated live HTTP CTest covers these
+  return shapes and fails on schema or execution drift.
 - The built-in `src/api/` service preserves verified bearer `data:read` checks,
   then requires an exact tenant/collection read grant before query execution.
   Its AQL RPCs currently accept only one static collection scan.

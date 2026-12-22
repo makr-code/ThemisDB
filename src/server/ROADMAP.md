@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-20"
+Last Updated: "2026-12-21"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -178,21 +178,23 @@ and [server API contract](API.md).
   requirements; do not infer them from registration or workflow changes.
 
 - [~] **P0: Make index DDL providers consistent across transports**
-  (Target: v2.5.0). `POST /index/create` has a route-schema/handler mismatch:
-  request validation requires `field`, while `IndexApiHandler::handleCreate()`
-  consumes `table` and `column` or `columns`; full-text config is read from
-  undeclared `config`. The handler calls `SecondaryIndexManager` directly and
-  maps failed create statuses to HTTP 400, including storage/scan/commit
-  failures. `POST /index/drop` dispatches only regular or range drop; other
-  type values fall through to regular drop and can return success without
-  removing a specialized index. `POST /index/rebuild` now always uses the
+  (Target: v2.5.0). The bounded HTTP create/drop slice is implemented:
+  request validation and `IndexApiHandler` now share the canonical `table` plus
+  `column`/`columns` shape, reject `field`, undeclared properties and
+  incompatible type options, and dispatch regular/hash/range/sparse/geo/TTL/
+  full-text/partial/composite create and drop to the matching
+  `SecondaryIndexManager` operation. Unknown types fail before mutation.
+  Manager `InProgress`, `Unsupported` and `Failure` outcomes map to HTTP 409,
+  501 and 503 instead of request-error HTTP 400. Focused live-ingress tests
+  are registered for all supported type lifecycles, validation failures and
+  storage/manager errors; no execution result is claimed in this worktree.
+  `POST /index/rebuild` now always uses the
   atomic online manager path and returns explicit `success`, `in_progress`,
   `unsupported`, or `failure` outcomes; no offline success-shaped fallback is
   available. Registered HTTP test source covers all four outcomes, but no
   retained execution result was available for this worktree. The handler still
-  has no request-context cancellation. Align payloads and type dispatch with
-  the remaining supported index operations and preserve backend failures
-  through HTTP. MCP's local index handlers also use
+  has no request-context cancellation. The remaining cross-transport work is
+  still open. MCP's local index handlers also use
   `SecondaryIndexManager`, but `HttpServer` unregisters `create_index` and
   `drop_index` before network exposure. RPC create/drop only write/delete
   `_idx_meta:` descriptors, and `get_index_operations` lists those descriptors;
@@ -201,7 +203,7 @@ and [server API contract](API.md).
   make that distinction explicit in its response and docs. Treat differing
   test request shapes and handler registration as source evidence, not proof
   that any transport contract passes.
-  Acceptance: exercise HTTP validation and create/drop/rebuild outcomes,
+  Acceptance: retain HTTP validation and create/drop/rebuild outcomes,
   standalone MCP handler behavior and network MCP publication, and RPC
   create/list/drop against real RocksDB. Verify query-visible index contents,
   metadata across HTTP AQL and local MCP AQL, typed errors, unsupported types,
@@ -1040,19 +1042,19 @@ and storage closes exactly once.
   backend-read, malformed-ciphertext, unavailable-dependency, and multi-field
   partial-failure matrices also remain open; a 200 decrypted response must be
   claimed only after every requested field satisfies its contract.
-- [ ] **P0: Preserve filters and ordering in optimized collection queries**
-  (Target: v2.5.0). `QueryApiHandler::handleQuery` parses `range` and
-  `order_by` into `ConjunctiveQuery`, but the default `optimize=true` branches
-  call `QueryOptimizer::executeOptimized*`, which forwards only
-  `plan.orderedPredicates` to equality-only sequential execution. A query with
-  equality plus range predicates can therefore return rows outside the range;
-  requested ordering is not applied. The range-aware `optimize=false` and
-  `allow_full_scan=true` paths have different semantics. Coordinate execution
-  support with [query](../query/ROADMAP.md). Acceptance: real HTTP `POST /query`
-  tests compare optimized and non-optimized results against an exact oracle for
-  equality-plus-range, range-only and order-by asc/desc/limit cases across
-  `entities`, `keys` and `count`; unsupported combinations must fail explicitly,
-  never return success-shaped incorrect candidates.
+- [x] **P0: Preserve filters and ordering in optimized collection queries**
+  (Target: v2.5.0; completed 2026-12-21).
+  `QueryOptimizer::executeOptimized*` now copies the complete
+  `ConjunctiveQuery` and replaces only the equality-predicate order before
+  delegating to the canonical key/entity engine paths. `count` and `keys` use
+  the same request-aware helper as `entities`, so range predicates, range-only
+  requests, ordering direction and limits are retained. The `/query` route
+  schema now matches the handler's structured `table` contract instead of
+  requiring an unused `query` string. Focused live HTTP coverage in
+  `test_api_integration_collection_query_semantics_server_FocusedTests`
+  passes for equality-plus-range, range-only and descending order-with-limit
+  across `entities`, `keys` and `count`. Unsupported combinations continue to
+  return typed engine errors rather than a partial equality-only result.
 - [ ] **P1: Bound and incrementally write collection-query responses**
   (Target: v2.5.0). The `stream` branch first materializes query entities and
   JSON, then copies items for `ChunkedResponseWriter::fromJsonVector`, which
@@ -1135,23 +1137,22 @@ and storage closes exactly once.
   I/O or unavailable errors map to 503, typed timeouts to 504, and other
   internal storage failures to 500; null storage is handled as unavailable.
   Responses do not expose backend status text or fall back to a success shape.
-  Direct handler coverage now includes present, absent, null/closed storage,
-  injected I/O and timeout outcomes, and the integration suite includes the
-  closed-storage path through real HTTP dispatch. The checkbox remains open
-  until that isolated target and HTTP integration target are executed and
-  validated.
-- [ ] **P0: Preserve MVCC read failures through HTTP** (Target: v2.5.0).
-  `MvccApiHandler` maps `nullopt` from `MVCCStore::getLatest()` and
-  `getAtTimestamp()` to 404, but those optional results can also represent
-  iterator creation/read failures. `getAtTimestamp()` does not inspect
-  iterator status after seeking. Consume a checked MVCC read contract and
-  return 404 only for a confirmed missing version; map storage failures to an
-  explicit server error without exposing backend details. Coordinate with the
-  [storage failure-identity task](../storage/ROADMAP.md).
-  Acceptance: direct handler and real HTTP tests distinguish a missing
-  version from iterator-creation and read failures for latest and timestamp
-  reads, while preserving snapshot timestamp semantics and successful response
-  shape.
+  Direct handler coverage includes present, absent, null/closed storage,
+  injected I/O, timeout and corruption outcomes. A dedicated entity test target
+  now also drives closed storage and injected unavailable/timeout outcomes
+  through real HTTP dispatch. The checkbox remains open until that isolated
+  handler target and live-HTTP target are executed and validated.
+- [~] **P0: Preserve MVCC read failures through HTTP** (Target: v2.5.0).
+  `MVCCStore` now distinguishes successful absence from checked iterator
+  creation/read failures, and `MvccApiHandler` maps typed storage timeouts to
+  504, unavailable/cancelled I/O states to 503, and corruption/internal
+  failures to 500. Only a successful empty optional becomes 404. Version-list
+  scans preserve the same typed identity through `StorageReadException`;
+  responses never expose backend status text and no partial list is published.
+  Direct handler and real-HTTP regression tests cover latest, timestamp and
+  version-list reads for absence, unavailable, I/O, timeout and corruption.
+  The checkbox remains execution-gated because the focused target and CTest
+  have not been run in this worktree.
 - [ ] **P0: Prevent indirect raw entity access through MCP graph tools**
   (Target: v2.5.0). The default `kg_node_properties` registration remains
   after network MCP removes `get_entity`; it calls `toolGetEntity` using the

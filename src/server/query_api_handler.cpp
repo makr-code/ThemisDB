@@ -665,18 +665,15 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                         return timeoutResponse();
                     }
                     query::StopReason stop_reason = query::StopReason::None;
-                    auto keys_result = engine.executeAndKeysSequential(
-                        q.table, plan.orderedPredicates, query_context, &stop_reason);
+                    auto keys_result = opt.executeOptimizedCount(
+                        engine, q, plan, query_context, &stop_reason);
                     if (stop_reason != query::StopReason::None) {
                         return stoppedResponse(stop_reason);
                     }
-                    Result<std::size_t> result = keys_result
-                        ? Ok(keys_result->size())
-                        : Err<std::size_t>(keys_result.error().code(), keys_result.error().message());
-                    if (!result) {
-                        res = {make_error_status(result.error()), 0};
+                    if (!keys_result) {
+                        res = {make_error_status(keys_result.error()), 0};
                     } else {
-                        res = {make_ok_status(), *result};
+                        res = {make_ok_status(), *keys_result};
                     }
                     exec_mode = "index_optimized";
                     if (explain) {
@@ -775,8 +772,8 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                         return timeoutResponse();
                     }
                     query::StopReason stop_reason = query::StopReason::None;
-                    auto result = engine.executeAndKeysSequential(
-                        q.table, plan.orderedPredicates, query_context, &stop_reason);
+                    auto result = opt.executeOptimizedKeys(
+                        engine, q, plan, query_context, &stop_reason);
                     if (stop_reason != query::StopReason::None) {
                         return stoppedResponse(stop_reason);
                     }

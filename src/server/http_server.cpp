@@ -3036,13 +3036,50 @@ HttpServer::HttpServer(
     // POST /query - structured query
     request_validator_->registerSchema("POST", "/query", {
         {"type", "object"},
-        {"required", {"query"}},
+        {"required", {"table"}},
         {"properties", {
-            {"query",   {{"type", "string"}, {"minLength", 1}}},
-            {"limit",   {{"type", "integer"}, {"minimum", 1}, {"maximum", MAX_QUERY_LIMIT}}},
-            {"offset",  {{"type", "integer"}, {"minimum", 0}}},
-            {"filters", {{"type", "object"}}},
-            {"sort",    {{"type", "array"}}}
+            {"table",      {{"type", "string"}, {"minLength", 1}}},
+            {"predicates", {
+                {"type", "array"},
+                {"items", {
+                    {"type", "object"},
+                    {"required", {"column", "value"}},
+                    {"properties", {
+                        {"column", {{"type", "string"}, {"minLength", 1}}},
+                        {"value",  {{"type", "string"}}}
+                    }}
+                }}
+            }},
+            {"range", {
+                {"type", "array"},
+                {"items", {
+                    {"type", "object"},
+                    {"required", {"column"}},
+                    {"properties", {
+                        {"column",       {{"type", "string"}, {"minLength", 1}}},
+                        {"gte",          {{"type", "string"}}},
+                        {"lte",          {{"type", "string"}}},
+                        {"includeLower", {{"type", "boolean"}}},
+                        {"includeUpper", {{"type", "boolean"}}}
+                    }}
+                }}
+            }},
+            {"order_by", {
+                {"type", "object"},
+                {"required", {"column"}},
+                {"properties", {
+                    {"column", {{"type", "string"}, {"minLength", 1}}},
+                    {"desc",   {{"type", "boolean"}}},
+                    {"limit",  {{"type", "integer"}, {"minimum", 0}, {"maximum", MAX_QUERY_LIMIT}}}
+                }}
+            }},
+            {"timeout_ms",     {{"type", "integer"}, {"minimum", 0}, {"maximum", 120000}}},
+            {"optimize",       {{"type", "boolean"}}},
+            {"allow_full_scan",{{"type", "boolean"}}},
+            {"return",         {{"type", "string"}, {"enum", {"entities", "keys", "count"}}}},
+            {"decrypt",        {{"type", "boolean"}}},
+            {"stream",         {{"type", "boolean"}}},
+            {"explain",        {{"type", "boolean"}}}
         }}
     });
 
@@ -3076,11 +3113,49 @@ HttpServer::HttpServer(
     // POST /index/create - create index
     request_validator_->registerSchema("POST", "/index/create", {
         {"type", "object"},
-        {"required", {"field"}},
+        {"required", {"table"}},
         {"properties", {
-            {"field",   {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
-            {"type",    {{"type", "string"}}},
-            {"options", {{"type", "object"}}}
+            {"table",    {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
+            {"column",   {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
+            {"columns",  {{"type", "array"}, {"minItems", 2}, {"items", {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}}}},
+            {"type", {
+                {"type", "string"},
+                {"enum", {"regular", "hash", "range", "sparse", "geo", "ttl",
+                          "fulltext", "partial", "composite"}}
+            }},
+            {"unique",       {{"type", "boolean"}}},
+            {"ttl_seconds",  {{"type", "integer"}, {"minimum", 1}}},
+            {"predicate",    {{"type", "string"}, {"minLength", 1}}},
+            {"config",       {{"type", "object"}}}
+        }},
+        {"additionalProperties", false}
+    });
+
+    // POST /index/drop - remove one exact index type
+    request_validator_->registerSchema("POST", "/index/drop", {
+        {"type", "object"},
+        {"required", {"table"}},
+        {"properties", {
+            {"table",   {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
+            {"column",  {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
+            {"columns", {{"type", "array"}, {"minItems", 2}, {"items", {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}}}},
+            {"type", {
+                {"type", "string"},
+                {"enum", {"regular", "hash", "range", "sparse", "geo", "ttl",
+                          "fulltext", "partial", "composite"}}
+            }}
+        }},
+        {"additionalProperties", false}
+    });
+
+    // POST /index/rebuild - atomically rebuild one existing index
+    request_validator_->registerSchema("POST", "/index/rebuild", {
+        {"type", "object"},
+        {"required", {"table", "column"}},
+        {"properties", {
+            {"table",       {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
+            {"column",      {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
+            {"throttle_us", {{"type", "integer"}, {"minimum", 0}}}
         }}
     });
 

@@ -36,6 +36,19 @@
 namespace themis {
 namespace query {
 
+namespace {
+[[nodiscard]] bool requiresCompleteQueryExecution(const ConjunctiveQuery& query) {
+	return query.predicates.empty() ||
+	       !query.rangePredicates.empty() ||
+	       query.orderBy.has_value() ||
+	       query.fulltextPredicate.has_value() ||
+	       query.phrasePredicate.has_value() ||
+	       query.fuzzyPredicate.has_value() ||
+	       query.spatialPredicate.has_value() ||
+	       query.pk_eq.has_value();
+}
+} // namespace
+
 /**
  * @brief Get Optimizer Nlp.
  * @return Return value.
@@ -420,7 +433,11 @@ QueryOptimizer::Plan QueryOptimizer::chooseOrderForAndQueryWithNLP(
 
 Result<std::vector<std::string>>
 QueryOptimizer::executeOptimizedKeys(QueryEngine& engine, const ConjunctiveQuery& q, const Plan& plan) const {
-	auto result = engine.executeAndKeysSequential(q.table, plan.orderedPredicates);
+	auto planned_query = q;
+	planned_query.predicates = plan.orderedPredicates;
+	auto result = requiresCompleteQueryExecution(q)
+		? engine.executeAndKeys(planned_query)
+		: engine.executeAndKeysSequential(q.table, plan.orderedPredicates);
 	if (!result.has_value()) {
 		const size_t estimated_rows = plan.details.empty() ? 0 : plan.details.front().estimatedCount;
 		std::string diagMsg = "Optimized key execution failed for table '" + q.table + "'";
@@ -436,9 +453,44 @@ QueryOptimizer::executeOptimizedKeys(QueryEngine& engine, const ConjunctiveQuery
 	return Ok(result.value());
 }
 
+Result<std::vector<std::string>>
+QueryOptimizer::executeOptimizedKeys(
+	QueryEngine& engine,
+	const ConjunctiveQuery& q,
+	const Plan& plan,
+	const RequestContext& request,
+	StopReason* stop_reason
+) const {
+	if (stop_reason) {
+		*stop_reason = StopReason::None;
+	}
+	auto planned_query = q;
+	planned_query.predicates = plan.orderedPredicates;
+	auto result = requiresCompleteQueryExecution(q)
+		? engine.executeAndKeys(planned_query, request, stop_reason)
+		: engine.executeAndKeysSequential(
+			q.table, plan.orderedPredicates, request, stop_reason);
+	if (!result.has_value()) {
+		const size_t estimated_rows = plan.details.empty() ? 0 : plan.details.front().estimatedCount;
+		std::string diag_msg = "Optimized key execution failed for table '" + q.table + "'";
+		if (!plan.orderedPredicates.empty()) {
+			diag_msg += "; predicates: " + std::to_string(plan.orderedPredicates.size());
+		}
+		diag_msg += "; estimated_rows: " + std::to_string(estimated_rows);
+		return Err<std::vector<std::string>>(
+			result.error().code(),
+			diag_msg + ": " + result.error().message());
+	}
+	return Ok(std::move(*result));
+}
+
 Result<std::vector<BaseEntity>>
 QueryOptimizer::executeOptimizedEntities(QueryEngine& engine, const ConjunctiveQuery& q, const Plan& plan) const {
-	auto result = engine.executeAndEntitiesSequential(q.table, plan.orderedPredicates);
+	auto planned_query = q;
+	planned_query.predicates = plan.orderedPredicates;
+	auto result = requiresCompleteQueryExecution(q)
+		? engine.executeAndEntities(planned_query)
+		: engine.executeAndEntitiesSequential(q.table, plan.orderedPredicates);
 	if (!result.has_value()) {
 		const size_t estimated_rows = plan.details.empty() ? 0 : plan.details.front().estimatedCount;
 		const double plan_cost = static_cast<double>(estimated_rows);
@@ -467,8 +519,12 @@ QueryOptimizer::executeOptimizedEntities(
 	if (stop_reason) {
 		*stop_reason = StopReason::None;
 	}
-	auto result = engine.executeAndEntitiesSequential(
-		q.table, plan.orderedPredicates, request, stop_reason);
+	auto planned_query = q;
+	planned_query.predicates = plan.orderedPredicates;
+	auto result = requiresCompleteQueryExecution(q)
+		? engine.executeAndEntities(planned_query, request, stop_reason)
+		: engine.executeAndEntitiesSequential(
+			q.table, plan.orderedPredicates, request, stop_reason);
 	if (!result.has_value()) {
 		const size_t estimated_rows = plan.details.empty() ? 0 : plan.details.front().estimatedCount;
 		const double plan_cost = static_cast<double>(estimated_rows);
@@ -487,7 +543,7 @@ QueryOptimizer::executeOptimizedEntities(
 
 Result<size_t>
 QueryOptimizer::executeOptimizedCount(QueryEngine& engine, const ConjunctiveQuery& q, const Plan& plan) const {
-	auto result = engine.executeAndKeysSequential(q.table, plan.orderedPredicates);
+	auto result = executeOptimizedKeys(engine, q, plan);
 	if (!result.has_value()) {
 		const double cost_estimate =
 			static_cast<double>(plan.details.empty() ? 0 : plan.details.front().estimatedCount);
@@ -502,6 +558,21 @@ QueryOptimizer::executeOptimizedCount(QueryEngine& engine, const ConjunctiveQuer
 		);
 	}
 	return Ok(result.value().size());
+}
+
+Result<size_t>
+QueryOptimizer::executeOptimizedCount(
+	QueryEngine& engine,
+	const ConjunctiveQuery& q,
+	const Plan& plan,
+	const RequestContext& request,
+	StopReason* stop_reason
+) const {
+	auto result = executeOptimizedKeys(engine, q, plan, request, stop_reason);
+	if (!result) {
+		return Err<size_t>(result.error().code(), result.error().message());
+	}
+	return Ok(result->size());
 }
 
 

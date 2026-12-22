@@ -405,8 +405,9 @@ public:
      * @param key      The logical record key.
      * @param callback Called once per version in ascending timestamp order.
      *                 Return @c false to stop iteration early.
-     * @throws std::runtime_error if the storage scan fails. Callback effects
-     *         from versions already delivered are not rolled back.
+     * @throws StorageReadException carrying the typed storage error if the
+     *         storage scan fails. Callback effects from versions already
+     *         delivered are not rolled back.
      */
     void scanVersions(
         std::string_view key,

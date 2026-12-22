@@ -333,6 +333,24 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             ARGS --gtest_filter=AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress:AuthenticatedApiIntegrationTest.ModelArtifactPurgeUsesAuthenticatedHttpIngress
             LABELS automl_lifecycle server http_ingress model_artifact
         )
+        themis_register_module_focused_test(
+            MODULE server
+            NAME test_api_integration_collection_query_semantics_server_FocusedTests
+            TARGET ${_target}
+            TIER integration
+            TIMEOUT 180
+            ARGS --gtest_filter=ApiIntegrationTest.QueryEndpoint_EqualityAndRangePreservedForAllReturns:ApiIntegrationTest.QueryEndpoint_RangeOnlyPreservedForAllReturns:ApiIntegrationTest.QueryEndpoint_OrderDirectionAndLimitForAllReturns
+            LABELS server query optimizer range order http_ingress
+        )
+        themis_register_module_focused_test(
+            MODULE server
+            NAME test_api_integration_index_ddl_server_FocusedTests
+            TARGET ${_target}
+            TIER integration
+            TIMEOUT 180
+            ARGS --gtest_filter=ApiIntegrationTest.IndexCreate_ValidRequest_Returns200:ApiIntegrationTest.IndexCreateAndDrop_DispatchesExactSupportedTypes:ApiIntegrationTest.IndexCreateAndDropRejectUnknownTypesBeforeMutation:ApiIntegrationTest.IndexCreateRejectsLegacyFieldAliasAndTypeOptionsMismatch:ApiIntegrationTest.IndexCreateManagerFailureReturns503WithoutPublication:ApiIntegrationTest.IndexDropClosedStorageReturns503Not400
+            LABELS server index ddl http_ingress
+        )
     elseif(_stem STREQUAL "test_wave4a_server_hardening2")
         themis_register_module_focused_test(
             MODULE server

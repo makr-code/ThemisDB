@@ -468,7 +468,7 @@ void MVCCStore::scanVersions(
         return callback(entry);
     });
     if (!scan) {
-        throw std::runtime_error("MVCCStore: version scan failed: " + scan.error().context());
+        throw StorageReadException(scan.error());
     }
 }
 

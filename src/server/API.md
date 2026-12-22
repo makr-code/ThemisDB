@@ -1,11 +1,11 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-20"
+Last Updated: "2026-12-21"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "OpenAI API assistant"
+AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
 ---
@@ -1185,7 +1185,10 @@ acceptance.
   failures return HTTP 503; storage timeouts return HTTP 504; other checked
   read failures return HTTP 500. Client responses use the generic
   `Entity storage read failed` message while typed backend diagnostics remain
-  server-side.
+  server-side. Direct entity tests cover present, absent, null/closed,
+  I/O, timeout and corruption outcomes; dedicated live-HTTP entity tests cover
+  closed storage, backend-unavailable and typed-timeout responses without
+  exposing backend diagnostics.
 - `PUT /entities/{key}` takes its canonical entity key from the URL. An
   optional JSON body `key` must be a string exactly matching that URL key;
   mismatch or a non-string value returns HTTP 400 before mutation. `POST
@@ -1467,6 +1470,15 @@ acceptance.
 - `POST /search/fulltext` applies the same server-configured `request_timeout_ms` (live value; `0` disables the timeout) as a cooperative deadline beginning at handler dispatch. The request context reaches BM25 prefix scans and candidate/ranking loops; an observed stop returns HTTP 504 with no partial results. A valid search with no matching tokens/results remains HTTP 200 with `count: 0`; a missing full-text index remains HTTP 400 and is not reported as an empty result. Synchronous RocksDB reads and sorting are checkpoint-only. The session peer-disconnect probe reaches these poll sites; an observed disconnect suppresses response writing.
 - `POST /search/fusion` applies the live server-configured `request_timeout_ms` (`0` means unbounded) to its text and vector stages and the fusion/materialization loops. BM25 and request-aware KNN stop outcomes become HTTP 504 with no partial fusion response; valid no-match input remains HTTP 200 with `count: 0`. Synchronous RocksDB reads, ANN calls, and sorting are checkpoint-only. The session peer-disconnect probe is observed only at cooperative poll sites; an observed disconnect suppresses response writing.
 - `POST /search/hybrid` applies the live server-configured `request_timeout_ms` (`0` means unbounded) to base vector retrieval, graph expansion, result filtering, and response construction. An observed deadline/cancellation returns HTTP 504 without partial results; a valid no-match result remains HTTP 200 with `count: 0`. The legacy `ContentManager` behavior also maps an unavailable/uninitialized vector index, a missing text processor, or a base KNN status error to an empty result (HTTP 200); this degraded fallback is not evidence of a successful indexed search. The built-in `TextProcessor` fallback polls during tokenization/embedding; injected callbacks, vector ANN calls, graph neighbor/Dijkstra reads, whitelist scans, and sorting are checkpoint-only. The session peer-disconnect probe is observed at cooperative poll sites, and the response write is suppressed after disconnect.
+- `POST /query` is a structured collection query with required string `table`.
+  It accepts string equality `predicates`, optional string `range` bounds,
+  `order_by` with `column`, `desc` and `limit`, and
+  `return=entities|keys|count`. `optimize=true` is the default. Optimized
+  execution copies the complete `ConjunctiveQuery` and changes only the
+  equality-predicate order, so equality-plus-range, range-only, ordering,
+  direction and limit are identical across all three return shapes. Invalid
+  combinations and unavailable indexes return explicit errors; optimized paths
+  do not silently fall back to an equality-only result set.
 - `POST /query` receives the live server-configured `request_timeout_ms` (`0` means unbounded) and the connection peer-disconnect probe. An observed server deadline/cancellation returns HTTP 504 and discards results; the existing body `timeout_ms` is a stricter per-query bound and retains HTTP 408 when it expires first. The explicitly enabled `allow_full_scan` path polls the storage scan and discards partial results. Indexed execution and synchronous storage/index operations are checked at stage boundaries and can overrun until they return; they are not described as interruptible.
 - `POST /query/aql` applies the live server-configured `request_timeout_ms` (`0` means unbounded) to AQL full-text scans, structural key-list intersection, score lookups, full-text result hydration, non-full-text `allow_full_scan` fallback collection/filtering, range-aware key processing/entity hydration, optimized equality plan checkpoints/key intersection/entity hydration. The request-aware full-scan fallback and optimized equality path process rows sequentially, poll cooperatively, and discard partial results on stop. Equality-plan selection checks cancellation before and after each index estimate, statistics access, sorting, cost-advice stage, and metrics emission; each individual estimate, sorting operation, statistics/cost operation, and metrics call remains synchronous. `allow_full_scan` does not bypass the indexed `FULLTEXT()` predicate. Structural equality/range index reads and sorting are checked at stage boundaries; the synchronous index operations themselves remain non-interruptible. An observed server deadline/cancellation returns HTTP 504 and discards partial results; the existing body `timeout_ms` remains an additional limit and continues to return HTTP 408 when it expires first. Caller-provided limits cannot extend the server deadline. AQL parsing, non-optimized indexed execution, result sorting, serialization, and synchronous storage/index calls remain checkpoint-only; the session peer-disconnect probe is observed at cooperative poll sites, and response writing is suppressed after disconnect.
 - Authenticated HTTP single-`FOR` AQL supports read-only
@@ -1507,6 +1519,12 @@ acceptance.
   cancellation and deadlines retain their timeout responses. Entity point
   reads and MVCC/transaction reads return storage failure responses (503/5xx,
   as applicable) rather than 404; 404 remains reserved for confirmed absence.
+- MVCC `GET /api/v1/mvcc/keys/{key}`, timestamped reads, and
+  `GET /api/v1/mvcc/keys/{key}/versions` preserve typed storage failures.
+  Confirmed missing versions return 404; storage timeout returns 504;
+  unavailable, closed, cancelled or I/O failure returns 503; and corruption or
+  other internal storage failure returns 500. Error bodies contain no backend
+  status text, and version-list scans never publish partial success.
 - `server.aql_full_scan_entry_limit` in the `themis_server` startup JSON or
   YAML config sets an immutable per-scan entry budget; e.g.
   `server: { aql_full_scan_entry_limit: 10000 }`. It must be a non-negative
@@ -1604,37 +1622,44 @@ acceptance.
 
 ### HTTP `POST /index/create` contract
 
-The route is guarded by the `index:write` scope. The registered request schema
-currently requires `field` and lists `field`, `type` and `options`, but
-`IndexApiHandler::handleCreate()` reads `table` and `column` or `columns`;
-`field` is not consumed there. Full-text configuration is read from `config`,
-which the registered schema does not list. Request validation runs before
-handler dispatch, so the handler's payload shape and route schema are
-inconsistent. `tests/network/test_http_range_index.cpp` sends table/column
-payloads without `field`, but that source-level expectation is not evidence
-that the HTTP integration test currently passes.
-`tests/server/test_api_integration.cpp` instead supplies both `field` and
-`column` (plus `table`) and uses `type: "hash"`; the test sources therefore do
-not share one canonical request shape, and their presence does not establish a
-passing route.
+The route is guarded by the `index:write` scope and uses one canonical payload:
+`table`, `column` or `columns`, and `type`. `field` and undeclared properties
+are rejected; there is no compatibility alias. A missing `type` defaults to
+`regular` for `column` requests and `composite` for `columns` requests.
+`regular`, `hash`, `range`, `sparse`, `geo`, `ttl`, `fulltext` and `partial`
+use `column`; `composite` requires at least two `columns`. The handler rejects
+type/shape and type/option mismatches before calling the manager:
+
+- `unique`: regular, hash, sparse, partial and composite only;
+- `ttl_seconds`: required for TTL only;
+- `predicate`: required for partial only;
+- `config`: full-text only.
+
+The schema and handler both reject unknown types before mutation. Full-text
+configuration is carried in `config`. Registered live-ingress tests cover the
+canonical schema, exact specialized dispatch, unknown types, incompatible
+options and backend create failures.
 
 The handler calls `SecondaryIndexManager` directly rather than the separate
-`IndexManager` facade/adapter path. It maps every failed create status to HTTP
-400, including storage, scan or commit failures that are not necessarily
-client errors. The route scope also does not authorize the caller-selected
-table/tenant resource. Align schema and handler input, preserve typed failure
-semantics, and perform resource authorization before any table scan or index
+`IndexManager` facade/adapter path. Successful publication is HTTP 200.
+Manager `InProgress`, `Unsupported` and `Failure` outcomes are HTTP 409, 501
+and 503 respectively; malformed requests are HTTP 400. The route scope still
+does not authorize the caller-selected table/tenant resource. Resource
+authorization remains a separate requirement before any table scan or index
 mutation; see the [server roadmap](ROADMAP.md) and
 [index lifecycle contract](../index/ARCHITECTURE.md#secondary-index-lifecycle-boundary).
 
 ### HTTP index drop and rebuild outcomes
 
-`POST /index/drop` dispatches to `IndexApiHandler::handleDrop()`. Only
-`type: "range"` selects `dropRangeIndex()`; other values use `dropIndex()`.
-Consequently this route does not dispatch composite, sparse, geo, partial or
-full-text drops and can return success while the requested specialized index
-remains active. The manager's type-specific drop methods are separate APIs.
-The inspected HTTP drop test covers range drop only.
+`POST /index/drop` dispatches to the manager method matching the exact
+requested type. Regular and hash use the regular index, while range, sparse,
+geo, TTL, full-text, partial and composite use their type-specific drop
+operations. It uses the same `table` plus `column`/`columns` shape as create.
+Unknown types, shape mismatches and the `field` alias are rejected before
+mutation. Manager outcomes use the same 409/501/503 mapping as create rather
+than being mislabeled as request validation errors. Focused live-ingress
+coverage verifies create/drop visibility for every supported HTTP type and a
+closed-storage drop failure.
 
 `POST /index/rebuild` dispatches to `IndexApiHandler::handleRebuild()`. It
 always uses `SecondaryIndexManager::rebuildIndexOnline()`; accepting the

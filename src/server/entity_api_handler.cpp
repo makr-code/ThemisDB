@@ -104,6 +104,9 @@ http::status entityStorageReadStatus(errors::ErrorCode code) noexcept {
         case errors::ErrorCode::ERR_STORAGE_BACKEND_ERROR:
         case errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED:
             return http::status::service_unavailable;
+        case errors::ErrorCode::ERR_STORAGE_CORRUPTION:
+        case errors::ErrorCode::ERR_STORAGE_INVALID_STATE:
+            return http::status::internal_server_error;
         default:
             return http::status::internal_server_error;
     }

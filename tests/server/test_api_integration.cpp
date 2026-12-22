@@ -2644,6 +2644,131 @@ TEST_F(ApiIntegrationTest, AqlQuery_AlternativeEndpoint_ApiAql) {
     EXPECT_NE(res.result(), http::status::internal_server_error) << res.body();
 }
 
+namespace {
+void createCollectionQuerySemanticsFixture(
+    themis::SecondaryIndexManager& secondary_index,
+    themis::RocksDBWrapper& storage
+) {
+    ASSERT_TRUE(secondary_index.createIndex(
+        "query_semantics_col", "city", false).ok);
+    ASSERT_TRUE(secondary_index.createRangeIndex(
+        "query_semantics_col", "score").ok);
+
+    const std::vector<themis::BaseEntity> documents = {
+        themis::BaseEntity::fromFields(
+            "query-doc-a",
+            themis::BaseEntity::FieldMap{
+                {"id", "query-doc-a"}, {"city", "Berlin"}, {"score", "10"}}),
+        themis::BaseEntity::fromFields(
+            "query-doc-b",
+            themis::BaseEntity::FieldMap{
+                {"id", "query-doc-b"}, {"city", "Berlin"}, {"score", "20"}}),
+        themis::BaseEntity::fromFields(
+            "query-doc-c",
+            themis::BaseEntity::FieldMap{
+                {"id", "query-doc-c"}, {"city", "Berlin"}, {"score", "30"}}),
+        themis::BaseEntity::fromFields(
+            "query-doc-d",
+            themis::BaseEntity::FieldMap{
+                {"id", "query-doc-d"}, {"city", "Munich"}, {"score", "25"}}),
+    };
+    const auto put_result =
+        secondary_index.putBatch("query_semantics_col", documents);
+    ASSERT_TRUE(put_result.ok) << put_result.message;
+    storage.flush();
+}
+
+std::vector<std::string> responseKeys(const json& response) {
+    if (response.contains("keys")) {
+        return response["keys"].get<std::vector<std::string>>();
+    }
+    std::vector<std::string> keys;
+    for (const auto& serialized : response.at("entities")) {
+        keys.push_back(json::parse(serialized.get<std::string>()).value("id", ""));
+    }
+    return keys;
+}
+} // namespace
+
+TEST_F(ApiIntegrationTest, QueryEndpoint_EqualityAndRangePreservedForAllReturns) {
+    createCollectionQuerySemanticsFixture(*secondary_index_, *storage_);
+    json query = {
+        {"table", "query_semantics_col"},
+        {"predicates", json::array({{{"column", "city"}, {"value", "Berlin"}}})},
+        {"range", json::array({{{"column", "score"}, {"gte", "20"}, {"lte", "30"}}})},
+    };
+
+    for (const bool optimize : {false, true}) {
+        query["optimize"] = optimize;
+        for (const auto& return_type : {"keys", "entities"}) {
+            auto request = query;
+            request["return"] = return_type;
+            auto response = post("/query", request);
+            ASSERT_EQ(response.result(), http::status::ok) << response.body();
+            EXPECT_EQ(responseKeys(json::parse(response.body())),
+                      (std::vector<std::string>{"query-doc-b", "query-doc-c"}));
+        }
+
+        auto count_request = query;
+        count_request["return"] = "count";
+        auto count_response = post("/query", count_request);
+        ASSERT_EQ(count_response.result(), http::status::ok) << count_response.body();
+        EXPECT_EQ(json::parse(count_response.body()).at("count").get<size_t>(), 2u);
+    }
+}
+
+TEST_F(ApiIntegrationTest, QueryEndpoint_RangeOnlyPreservedForAllReturns) {
+    createCollectionQuerySemanticsFixture(*secondary_index_, *storage_);
+    json query = {
+        {"table", "query_semantics_col"},
+        {"range", json::array({{{"column", "score"}, {"gte", "20"}, {"lte", "25"}}})},
+    };
+
+    for (const bool optimize : {false, true}) {
+        query["optimize"] = optimize;
+        for (const auto& return_type : {"keys", "entities"}) {
+            auto request = query;
+            request["return"] = return_type;
+            auto response = post("/query", request);
+            ASSERT_EQ(response.result(), http::status::ok) << response.body();
+            EXPECT_EQ(responseKeys(json::parse(response.body())),
+                      (std::vector<std::string>{"query-doc-b", "query-doc-d"}));
+        }
+
+        auto count_request = query;
+        count_request["return"] = "count";
+        auto count_response = post("/query", count_request);
+        ASSERT_EQ(count_response.result(), http::status::ok) << count_response.body();
+        EXPECT_EQ(json::parse(count_response.body()).at("count").get<size_t>(), 2u);
+    }
+}
+
+TEST_F(ApiIntegrationTest, QueryEndpoint_OrderDirectionAndLimitForAllReturns) {
+    createCollectionQuerySemanticsFixture(*secondary_index_, *storage_);
+    json query = {
+        {"table", "query_semantics_col"},
+        {"order_by", {{"column", "score"}, {"desc", true}, {"limit", 2}}},
+    };
+
+    for (const bool optimize : {false, true}) {
+        query["optimize"] = optimize;
+        for (const auto& return_type : {"keys", "entities"}) {
+            auto request = query;
+            request["return"] = return_type;
+            auto response = post("/query", request);
+            ASSERT_EQ(response.result(), http::status::ok) << response.body();
+            EXPECT_EQ(responseKeys(json::parse(response.body())),
+                      (std::vector<std::string>{"query-doc-c", "query-doc-d"}));
+        }
+
+        auto count_request = query;
+        count_request["return"] = "count";
+        auto count_response = post("/query", count_request);
+        ASSERT_EQ(count_response.result(), http::status::ok) << count_response.body();
+        EXPECT_EQ(json::parse(count_response.body()).at("count").get<size_t>(), 2u);
+    }
+}
+
 TEST_F(ApiIntegrationTest, QueryEndpoint_InvalidTimeoutType_Returns400) {
     json req = {
         {"table", "api_test_col"},
@@ -2675,12 +2800,222 @@ TEST_F(ApiIntegrationTest, QueryEndpoint_TimeoutTooLarge_Returns400) {
 TEST_F(ApiIntegrationTest, IndexCreate_ValidRequest_Returns200) {
     json req = {
         {"table",      "idx_test_col"},
-        {"field",      "country"},
         {"column",     "country"},
         {"type",       "hash"}
     };
     auto res = post("/index/create", req);
     EXPECT_EQ(res.result(), http::status::ok) << res.body();
+}
+
+TEST_F(ApiIntegrationTest, IndexCreateAndDrop_DispatchesExactSupportedTypes) {
+    const auto expect_lifecycle = [this](
+        const std::string& table,
+        const json& create,
+        const auto& is_present,
+        const json& drop
+    ) {
+        auto created = post("/index/create", create);
+        ASSERT_EQ(created.result(), http::status::ok) << created.body();
+        EXPECT_TRUE(is_present());
+
+        auto dropped = post("/index/drop", drop);
+        ASSERT_EQ(dropped.result(), http::status::ok) << dropped.body();
+        EXPECT_FALSE(is_present()) << table;
+    };
+
+    expect_lifecycle(
+        "idx_regular",
+        {{"table", "idx_regular"}, {"column", "value"}, {"type", "regular"}},
+        [this] { return secondary_index_->hasIndex("idx_regular", "value"); },
+        {{"table", "idx_regular"}, {"column", "value"}, {"type", "regular"}});
+    expect_lifecycle(
+        "idx_hash",
+        {{"table", "idx_hash"}, {"column", "value"}, {"type", "hash"}},
+        [this] { return secondary_index_->hasIndex("idx_hash", "value"); },
+        {{"table", "idx_hash"}, {"column", "value"}, {"type", "hash"}});
+    expect_lifecycle(
+        "idx_range",
+        {{"table", "idx_range"}, {"column", "value"}, {"type", "range"}},
+        [this] { return secondary_index_->hasRangeIndex("idx_range", "value"); },
+        {{"table", "idx_range"}, {"column", "value"}, {"type", "range"}});
+    expect_lifecycle(
+        "idx_sparse",
+        {{"table", "idx_sparse"}, {"column", "value"}, {"type", "sparse"}},
+        [this] { return secondary_index_->hasSparseIndex("idx_sparse", "value"); },
+        {{"table", "idx_sparse"}, {"column", "value"}, {"type", "sparse"}});
+    expect_lifecycle(
+        "idx_geo",
+        {{"table", "idx_geo"}, {"column", "location"}, {"type", "geo"}},
+        [this] { return secondary_index_->hasGeoIndex("idx_geo", "location"); },
+        {{"table", "idx_geo"}, {"column", "location"}, {"type", "geo"}});
+    expect_lifecycle(
+        "idx_ttl",
+        {{"table", "idx_ttl"}, {"column", "expires_at"},
+         {"type", "ttl"}, {"ttl_seconds", 3600}},
+        [this] { return secondary_index_->hasTTLIndex("idx_ttl", "expires_at"); },
+        {{"table", "idx_ttl"}, {"column", "expires_at"}, {"type", "ttl"}});
+    expect_lifecycle(
+        "idx_fulltext",
+        {{"table", "idx_fulltext"}, {"column", "text"},
+         {"type", "fulltext"}, {"config", {{"language", "en"}}}},
+        [this] {
+            return secondary_index_->hasFulltextIndex("idx_fulltext", "text");
+        },
+        {{"table", "idx_fulltext"}, {"column", "text"}, {"type", "fulltext"}});
+    expect_lifecycle(
+        "idx_partial",
+        {{"table", "idx_partial"}, {"column", "state"},
+         {"type", "partial"}, {"predicate", "enabled = true"}},
+        [this] {
+            return secondary_index_->hasPartialIndex("idx_partial", "state");
+        },
+        {{"table", "idx_partial"}, {"column", "state"}, {"type", "partial"}});
+
+    const std::vector<std::string> composite_columns = {"tenant", "score"};
+    auto composite_create = post("/index/create", {
+        {"table", "idx_composite"},
+        {"columns", composite_columns},
+        {"type", "composite"}
+    });
+    ASSERT_EQ(composite_create.result(), http::status::ok)
+        << composite_create.body();
+    EXPECT_TRUE(secondary_index_->hasCompositeIndex(
+        "idx_composite", composite_columns));
+    auto composite_drop = post("/index/drop", {
+        {"table", "idx_composite"},
+        {"columns", composite_columns},
+        {"type", "composite"}
+    });
+    ASSERT_EQ(composite_drop.result(), http::status::ok)
+        << composite_drop.body();
+    EXPECT_FALSE(secondary_index_->hasCompositeIndex(
+        "idx_composite", composite_columns));
+}
+
+TEST_F(ApiIntegrationTest, IndexCreateAndDropRejectUnknownTypesBeforeMutation) {
+    auto create_response = post("/index/create", {
+        {"table", "idx_unknown"},
+        {"column", "value"},
+        {"type", "mystery"}
+    });
+    ASSERT_EQ(create_response.result(), http::status::bad_request)
+        << create_response.body();
+    EXPECT_FALSE(secondary_index_->hasIndex("idx_unknown", "value"));
+
+    const auto created = secondary_index_->createFulltextIndex(
+        "idx_unknown_drop", "text");
+    ASSERT_TRUE(created.ok) << created.message;
+    const auto alias_drop = post("/index/drop", {
+        {"table", "idx_unknown_drop"},
+        {"column", "text"},
+        {"field", "text"},
+        {"type", "fulltext"}
+    });
+    ASSERT_EQ(alias_drop.result(), http::status::bad_request)
+        << alias_drop.body();
+    EXPECT_TRUE(secondary_index_->hasFulltextIndex(
+        "idx_unknown_drop", "text"));
+
+    const auto shape_drop = post("/index/drop", {
+        {"table", "idx_unknown_drop"},
+        {"columns", {"text", "title"}},
+        {"type", "fulltext"}
+    });
+    ASSERT_EQ(shape_drop.result(), http::status::bad_request)
+        << shape_drop.body();
+    EXPECT_TRUE(secondary_index_->hasFulltextIndex(
+        "idx_unknown_drop", "text"));
+
+    auto drop_response = post("/index/drop", {
+        {"table", "idx_unknown_drop"},
+        {"column", "text"},
+        {"type", "mystery"}
+    });
+    ASSERT_EQ(drop_response.result(), http::status::bad_request)
+        << drop_response.body();
+    EXPECT_TRUE(secondary_index_->hasFulltextIndex(
+        "idx_unknown_drop", "text"));
+}
+
+TEST_F(ApiIntegrationTest, IndexCreateRejectsLegacyFieldAliasAndTypeOptionsMismatch) {
+    auto alias = post("/index/create", {
+        {"table", "idx_legacy"},
+        {"field", "value"},
+        {"type", "hash"}
+    });
+    ASSERT_EQ(alias.result(), http::status::bad_request) << alias.body();
+    EXPECT_FALSE(secondary_index_->hasIndex("idx_legacy", "value"));
+
+    auto ttl = post("/index/create", {
+        {"table", "idx_ttl_invalid"},
+        {"column", "expires_at"},
+        {"type", "ttl"}
+    });
+    EXPECT_EQ(ttl.result(), http::status::bad_request) << ttl.body();
+
+    const json mismatches[] = {
+        {{"table", "idx_shape_column"}, {"column", "a"},
+         {"columns", {"a", "b"}}, {"type", "composite"}},
+        {{"table", "idx_shape_columns"}, {"columns", {"a", "b"}},
+         {"type", "range"}},
+        {{"table", "idx_option_unique"}, {"column", "value"},
+         {"type", "range"}, {"unique", true}},
+        {{"table", "idx_option_ttl"}, {"column", "value"},
+         {"type", "hash"}, {"ttl_seconds", 60}},
+        {{"table", "idx_option_predicate"}, {"column", "value"},
+         {"type", "hash"}, {"predicate", "enabled = true"}},
+        {{"table", "idx_option_config"}, {"column", "value"},
+         {"type", "hash"}, {"config", {{"language", "en"}}}}
+    };
+    for (const auto& mismatch : mismatches) {
+        const auto response = post("/index/create", mismatch);
+        EXPECT_EQ(response.result(), http::status::bad_request)
+            << response.body();
+    }
+    EXPECT_FALSE(secondary_index_->hasIndex(
+        "idx_option_ttl", "value"));
+    EXPECT_FALSE(secondary_index_->hasIndex(
+        "idx_option_predicate", "value"));
+    EXPECT_FALSE(secondary_index_->hasIndex(
+        "idx_option_config", "value"));
+}
+
+TEST_F(ApiIntegrationTest, IndexCreateManagerFailureReturns503WithoutPublication) {
+    const auto inserted = secondary_index_->putBatch(
+        "idx_unique_failure",
+        {themis::BaseEntity::fromFields(
+             "row-1",
+             themis::BaseEntity::FieldMap{{"value", "duplicate"}}),
+         themis::BaseEntity::fromFields(
+             "row-2",
+             themis::BaseEntity::FieldMap{{"value", "duplicate"}})});
+    ASSERT_TRUE(inserted.ok) << inserted.message;
+
+    const auto response = post("/index/create", {
+        {"table", "idx_unique_failure"},
+        {"column", "value"},
+        {"type", "regular"},
+        {"unique", true}
+    });
+    EXPECT_EQ(response.result(), http::status::service_unavailable)
+        << response.body();
+    EXPECT_FALSE(secondary_index_->hasIndex(
+        "idx_unique_failure", "value"));
+}
+
+TEST_F(ApiIntegrationTest, IndexDropClosedStorageReturns503Not400) {
+    const auto created = secondary_index_->createIndex(
+        "idx_drop_closed", "value", false);
+    ASSERT_TRUE(created.ok) << created.message;
+    ASSERT_TRUE(storage_->close());
+
+    const auto response = post("/index/drop", {
+        {"table", "idx_drop_closed"},
+        {"column", "value"},
+        {"type", "regular"}
+    });
+    EXPECT_EQ(response.result(), http::status::service_unavailable)
+        << response.body();
 }
 
 TEST_F(ApiIntegrationTest, IndexStats_Returns200) {
@@ -2695,7 +3030,6 @@ TEST_F(ApiIntegrationTest, IndexStats_Returns200) {
 TEST_F(ApiIntegrationTest, IndexStats_QueryPreservesTableAndColumn) {
     const json request = {
         {"table", "idx_test_col"},
-        {"field", "country"},
         {"column", "country"},
         {"type", "hash"}
     };
