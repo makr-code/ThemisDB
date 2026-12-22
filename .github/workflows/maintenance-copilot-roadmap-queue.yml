@@ -4,6 +4,8 @@ on:
   schedule:
     - cron: "45 3 * * *"
     - cron: "45 15 * * *"
+  push:
+    branches: [develop]
   pull_request:
     types: [ready_for_review, closed]
     branches: [develop]
@@ -34,6 +36,7 @@ jobs:
         vars.COPILOT_ROADMAP_QUEUE_ENABLED == 'true' &&
         (
           github.event_name == 'schedule' ||
+          github.event_name == 'push' ||
           (
             github.event_name == 'pull_request' &&
             github.event.pull_request.head.repo.full_name == github.repository &&
@@ -65,7 +68,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           args=()
-          if [ "${{ github.event_name == 'schedule' || github.event_name == 'pull_request' || github.event_name == 'issue_comment' || inputs.dry_run == false }}" = "true" ]; then
+          if [ "${{ github.event_name == 'schedule' || github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'issue_comment' || inputs.dry_run == false }}" = "true" ]; then
             args+=(--apply)
           fi
           python3 scripts/copilot_roadmap_queue.py \
@@ -86,6 +89,7 @@ jobs:
         run: |
           {
             echo "- The queue permits one active Copilot coding issue; the slot is released when its PR becomes ready for review."
+            echo "- Trusted pushes to develop reconcile merged Copilot PRs without requiring Copilot-branch workflow approval."
             echo "- Draft PRs become ready only after all required checks report pass/skip and no merge conflict is present."
             echo "- Approval, merge, and protected branch policy remain human-controlled."
           } >> "$GITHUB_STEP_SUMMARY"

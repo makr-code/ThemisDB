@@ -134,6 +134,8 @@ Status: Active
   of a coding-PR contract and cannot retain a Copilot coding assignment.
 - The serialized Copilot Roadmap queue reconciles twice daily and advances
   immediately on a coding-agent PR's `ready_for_review` or `closed` event.
+  A trusted push to `develop` repeats the reconciliation because Copilot-branch
+  pull-request runs can remain `action_required` before any job starts.
   Production checkout is pinned to `develop`; the event is ignored unless the
   PR contains the coding-agent suffix and a `Fixes #` reference. Releasing a
   ready PR's slot and assigning the next priority issue happen in one run.
