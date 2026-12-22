@@ -45,6 +45,17 @@ completion, or modify the existing documentation-compliance and security
 triage workflows. Historical reports and specialized cross-module analyses
 outside these three managed outputs are not overwritten.
 
+Open source tasks are converted into compact work packages before issue
+synchronization. Tasks are grouped deterministically by module, source document,
+and the first two section headings. A package contains at most 20 checkbox tasks;
+larger sections are split into stable numbered parts. Existing issues referenced
+directly by a source remain individual links and are not merged into packages.
+The issue body lists every source path/line and turns each task into a reviewable
+acceptance item, while omitting unrelated tasks from the same module.
+Checkboxes are reserved for these source-task acceptance items. Validation and
+explanatory text uses ordinary bullets; Markdown task markers embedded in source
+text are escaped so GitHub and Copilot count only real deliverable tasks.
+
 ## Inventory and supported source format
 
 `developer_diary_sync.py` recursively inventories `src/` module directories,
@@ -122,11 +133,11 @@ To enable writes:
 
 1. Review at least one `issue-preview` artifact and its conflicts.
 2. Set repository variable `DEVELOPER_DIARY_ISSUE_SYNC_ENABLED` to `true`.
-3. For scheduled writes, set `DEVELOPER_DIARY_MAX_NEW_ISSUES` to `0`, `1`,
-   `2`, or `3`. The default when the variable is absent is `0`, so schedules
-   can update existing marked issues without creating issues.
+3. For scheduled writes, set `DEVELOPER_DIARY_MAX_NEW_ISSUES` to `0` or `1`.
+   The workflow creates at most one new issue per run; the default when the
+   variable is absent is `0` so scheduled writes remain explicitly opt-in.
 4. For a manual run, explicitly check `sync_issues`; select a new-issue limit
-   from 0–3. The manual checkbox remains false by default.
+   of 0 or 1. The manual checkbox remains false by default.
 
 GitHub issue inspection found the earlier source/documentation audit (#2623)
 already closed by merged PR #3451, and the roadmap-status-drift issue (#7793)
@@ -137,15 +148,49 @@ left untouched; exact references, managed markers, and exact-title conflicts
 are checked per source point, and unrelated issues are never rewritten.
 
 New issues include a stable source-key marker and generated managed block.
-Only that block is replaced on a later update; titles, labels, comments, and
-all body text outside the managed markers are preserved. No labels are
-automatically added or changed. Existing issues explicitly referenced by a
-source are linked only; closed issues are not reopened. The workflow never
-closes or reopens issues. A complete source scan and successful GitHub API
-access are required before synchronization.
+Every new issue receives the repository labels `type:enhancement`,
+`status:open`, `queue/roadmap-copilot`, and `automation`. The synchronizer adds the matching `area:<module>` and explicit
+`priority:<level>` labels when those labels exist in the repository. A task
+with exactly one active milestone named in its text is assigned to that
+milestone; all other tasks use the `Backlog` milestone. Missing required labels
+or the required fallback milestone fail the run visibly rather than creating an
+incomplete issue.
 
-The hard code limit is three new issues per run, and the candidate scan is
-limited to 50. GitHub reads are paginated; an issue inventory above 10,000
+When a managed issue is updated, only that generated block and missing managed
+metadata are reconciled. Human-authored labels and an existing milestone are
+preserved; titles, comments, and all body text outside the managed markers are
+not changed. Assignees, Projects, and parent/child relationships are not set by
+this source scan because there is no trustworthy source-backed owner or
+relationship in the roadmap checkbox. Copilot assignment remains a separate
+queue operation. Existing issues explicitly referenced by a source are linked
+only; closed issues are not reopened. The workflow never closes or reopens
+issues. A complete source scan and successful GitHub API access are required
+before synchronization.
+
+## Serialized Copilot delivery queue
+
+`.github/workflows/maintenance-copilot-roadmap-queue.yml` consumes issues marked
+with `queue/roadmap-copilot`. It runs twice daily and can have at most one active issue:
+the highest-priority waiting issue is assigned to `Copilot`
+(`critical`, `high`, `medium`, `low`, then unprioritized; oldest first on ties),
+and the workflow waits for its Draft PR.
+Before another issue is dispatched, the previous PR must be merged or explicitly
+released into the `needs-info` human intervention state.
+
+The queue promotes a Draft PR to ready-for-review only when every required
+check reports `pass` or an explicitly expected `skip`, and no merge conflict is
+present. It never approves or merges a PR. Multiple delegated queue issues,
+missing required checks, ambiguous linked PRs, or closed-unmerged PRs fail
+closed or route to human intervention.
+
+Scheduled queue mutation requires
+`COPILOT_ROADMAP_QUEUE_ENABLED=true`. Manual runs remain dry-run by default.
+This is separate from issue creation: `DEVELOPER_DIARY_ISSUE_SYNC_ENABLED`
+controls source backlog issue writes, while the Copilot queue variable controls
+assignment and PR readiness.
+
+The hard code limit is one new issue per run, and the candidate scan is limited
+to 50. GitHub reads are paginated; an issue inventory above 10,000
 entries or an API failure fails visibly instead of permitting an incomplete
 match. The workflow serializes runs with one concurrency group. The first run
 cannot write issues unless both the workflow opt-in and the repository
@@ -153,10 +198,11 @@ variable are explicitly enabled.
 
 ## Scheduled/manual execution and PR publication
 
-- Schedule: Tuesday at 03:15 UTC. GitHub schedules run only from the default
-  branch, so the workflow file must be present on that branch. Each job
-  explicitly checks out `develop` for source data; any generated PR targets
-  `develop`.
+- Schedule: issue synchronization runs every day at 03:15 UTC. The scheduled
+  documentation PR remains Tuesday-only at the same time. GitHub schedules run
+  only from the default branch, so the workflow file must be present on that
+  branch. Each job explicitly checks out `develop` for source data; any
+  generated PR targets `develop`.
 - Manual preview: run the workflow with the default inputs. It produces the
   scan, diary, and issue-preview artifacts without creating an issue or PR.
 - Manual documentation PR: explicitly enable `create_docs_pr`. Scheduled runs

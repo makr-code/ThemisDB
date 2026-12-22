@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -79,9 +80,133 @@ class DeveloperDiarySyncTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.tmp_path = Path(self.temp_dir.name)
+        self.metadata_patcher = patch.object(
+            diary,
+            "_issue_metadata_index",
+            return_value={
+                "labels": {
+                    "area:alpha",
+                    "priority:high",
+                    "priority:critical",
+                    "status:open",
+                    "type:enhancement",
+                    "queue/roadmap-copilot",
+                    "automation",
+                },
+                "milestones": {"Backlog": 1, "v2.5.0": 2},
+            },
+        )
+        self.metadata_patcher.start()
 
     def tearDown(self):
+        self.metadata_patcher.stop()
         self.temp_dir.cleanup()
+
+    def test_issue_metadata_maps_area_priority_and_explicit_milestone(self):
+        task = {
+            "module": "alpha",
+            "priority": "critical",
+            "text": "Implement cache validation (Target: v2.5.0)",
+        }
+
+        metadata = diary._issue_metadata(task, diary._issue_metadata_index(self.tmp_path, "owner/repo"))
+
+        self.assertEqual(
+            metadata,
+            {
+                "labels": [
+                    "type:enhancement",
+                    "status:open",
+                    "queue/roadmap-copilot",
+                    "automation",
+                    "area:alpha",
+                    "priority:critical",
+                ],
+                "milestone": 2,
+                "milestone_title": "v2.5.0",
+            },
+        )
+    def test_issue_metadata_defaults_only_unknown_target_to_backlog(self):
+        metadata_index = diary._issue_metadata_index(self.tmp_path, "owner/repo")
+        task = {"module": "missing-area", "priority": "unspecified", "text": "Plan future work"}
+
+        metadata = diary._issue_metadata(task, metadata_index)
+
+        self.assertEqual(
+            metadata["labels"],
+            ["type:enhancement", "status:open", "queue/roadmap-copilot", "automation"],
+        )
+        self.assertEqual(metadata["milestone"], 1)
+        self.assertEqual(metadata["milestone_title"], "Backlog")
+
+    def test_issue_metadata_fails_closed_without_required_governance_metadata(self):
+        metadata_index = {
+            "labels": {"type:enhancement"},
+            "milestones": {},
+        }
+        task = {"module": "alpha", "priority": "unspecified", "text": "Plan future work"}
+
+        with self.assertRaisesRegex(RuntimeError, "required issue labels"):
+            diary._issue_metadata(task, metadata_index)
+
+    def test_work_packages_group_by_module_source_and_context_and_split_at_twenty(self):
+        tasks = [
+            {
+                "module": "alpha",
+                "text": f"Task {number}",
+                "context": "Roadmap > Planned Features",
+                "status": "open",
+                "priority": "unspecified",
+                "source": "src/alpha/ROADMAP.md",
+                "line": number,
+                "source_key": f"key-{number}",
+                "issue_refs": [],
+                "duplicate_sources": [],
+            }
+            for number in range(1, 43)
+        ]
+
+        packages = diary.build_work_packages(tasks)
+
+        self.assertEqual(len(packages), 3)
+        self.assertEqual([len(item["package_tasks"]) for item in packages], [20, 20, 2])
+        self.assertTrue(all(" (part " in item["text"] for item in packages))
+        self.assertEqual(len({item["source_key"] for item in packages}), 3)
+
+    def test_issue_body_has_only_acceptance_task_checkboxes(self):
+        tasks = [
+            {
+                "module": "alpha",
+                "text": "Implement [ ] parser and keep [x] compatibility",
+                "context": "Roadmap > Planned Features",
+                "status": "open",
+                "priority": "unspecified",
+                "source": "src/alpha/ROADMAP.md",
+                "line": 4,
+                "source_key": "key-4",
+                "issue_refs": [],
+                "duplicate_sources": [],
+            },
+            {
+                "module": "alpha",
+                "text": "Validate writer",
+                "context": "Roadmap > Planned Features",
+                "status": "open",
+                "priority": "unspecified",
+                "source": "src/alpha/ROADMAP.md",
+                "line": 5,
+                "source_key": "key-5",
+                "issue_refs": [],
+                "duplicate_sources": [],
+            },
+        ]
+
+        package = diary.build_work_packages(tasks)[0]
+        body = diary._managed_block(package)
+
+        self.assertEqual(len(re.findall(r"(?m)^- \[[ xX]\] ", body)), 2)
+        self.assertIn(r"\[ \] parser", body)
+        self.assertIn(r"\[x\] compatibility", body)
 
     def test_scan_ignores_examples_code_blocks_and_historical_statuses(self):
         report = sample_tree(self.tmp_path)
@@ -107,7 +232,6 @@ class DeveloperDiarySyncTests(unittest.TestCase):
             "````\n"
             "- [ ] Real task after the code block\n",
         )
-
         tasks = diary._scan_markdown(source, "alpha", self.tmp_path)
 
         self.assertEqual([task["text"] for task in tasks], ["Real task after the code block"])
@@ -165,7 +289,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         self.assertIn("## Source Evidence", body)
         self.assertIn("## What needs to be done", body)
         self.assertIn("## Validation", body)
-        self.assertIn("maintainers must define these", body)
+        self.assertIn("Run the smallest focused build and test target", body)
         self.assertIn("## Acceptance criteria", body)
         self.assertIn(diary._safe_markdown(task["source"]), body)
 
@@ -340,7 +464,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
                 "text": f"Implement feature {number}",
                 "status": "open",
                 "priority": "high" if number == 1 else "unspecified",
-                "source": "src/alpha/ROADMAP.md",
+                "source": f"src/alpha/ROADMAP-{number}.md",
                 "line": number,
                 "source_key": f"diary:alpha:{number}",
                 "issue_refs": [],
@@ -349,14 +473,19 @@ class DeveloperDiarySyncTests(unittest.TestCase):
             for number in range(1, 5)
         ]
         with patch.object(diary, "_issue_index", return_value=[]):
-            result = diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", max_new_issues=2, max_candidates=3)
+            result = diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", max_new_issues=1, max_candidates=3)
 
         self.assertEqual(result["candidate_count"], 4)
         self.assertEqual(result["created_count"], 0)
-        self.assertEqual(result["would_create_count"], 2)
+        self.assertEqual(result["would_create_count"], 1)
+        self.assertEqual(
+            result["results"][0]["labels"],
+            ["area:alpha", "automation", "priority:high", "queue/roadmap-copilot", "status:open", "type:enhancement"],
+        )
+        self.assertEqual(result["results"][0]["milestone"], 1)
         self.assertEqual(
             [entry["status"] for entry in result["results"]],
-            ["preview_create", "preview_create", "skipped_run_limit", "skipped_candidate_limit"],
+            ["preview_create", "skipped_run_limit", "skipped_run_limit", "skipped_candidate_limit"],
         )
 
     def test_issue_sync_rejects_untrusted_repository_path_before_api_calls(self):
@@ -459,6 +588,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
     def test_existing_managed_issue_is_updated_only_inside_markers(self):
         report = sample_tree(self.tmp_path)
         task = next(item for item in report["tasks"] if item["status"] == "open" and not item["issue_refs"])
+        task["priority"] = "critical"
         body = (
             "Human-maintained context.\n\n"
             f"{diary.SOURCE_MARKER.format(key=task['source_key'])}\n"
@@ -470,13 +600,76 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         with patch.object(diary, "_issue_index", return_value=[issue]), patch.object(
             diary, "_run_issue_mutation", return_value={"number": 88}
         ) as mutation:
-            result = diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", max_new_issues=3, apply=True)
+            result = diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", max_new_issues=1, apply=True)
 
         self.assertEqual(result["results"][0]["status"], "updated")
         updated_body = mutation.call_args.args[4]["body"]
         self.assertTrue(updated_body.startswith("Human-maintained context."))
         self.assertTrue(updated_body.endswith("Human-maintained acceptance criteria.\n"))
         self.assertIn(task["text"], updated_body)
+        self.assertEqual(
+            mutation.call_args.args[4]["labels"],
+            ["area:alpha", "automation", "priority:critical", "queue/roadmap-copilot", "status:open", "type:enhancement"],
+        )
+        self.assertEqual(mutation.call_args.args[4]["milestone"], 1)
+
+    def test_existing_managed_issue_preserves_human_labels_and_milestone(self):
+        report = sample_tree(self.tmp_path)
+        task = next(item for item in report["tasks"] if item["status"] == "open" and not item["issue_refs"])
+        report["tasks"] = [task]
+        body = diary._managed_block(task)
+        issue = {
+            "number": 88,
+            "state": "open",
+            "body": body,
+            "labels": [
+                {"name": "human-review"},
+                {"name": "type:enhancement"},
+                {"name": "status:open"},
+            ],
+            "milestone": {"number": 99, "title": "Human milestone"},
+            "html_url": "https://example.test/88",
+        }
+        with patch.object(diary, "_issue_index", return_value=[issue]), patch.object(
+            diary, "_run_issue_mutation", return_value={"number": 88}
+        ) as mutation:
+            result = diary.sync_issues(
+                report,
+                repo_root=self.tmp_path,
+                repo="owner/repo",
+                max_new_issues=1,
+                apply=True,
+            )
+
+        self.assertEqual(result["results"][0]["status"], "updated")
+        patch_fields = mutation.call_args.args[4]
+        self.assertIn("human-review", patch_fields["labels"])
+        self.assertNotIn("milestone", patch_fields)
+
+    def test_new_issue_payload_contains_governance_metadata(self):
+        report = sample_tree(self.tmp_path)
+        task = next(item for item in report["tasks"] if item["status"] == "open" and not item["issue_refs"])
+        task["priority"] = "high"
+        report["tasks"] = [task]
+        created = {"number": 89, "html_url": "https://example.test/89"}
+        with patch.object(diary, "_issue_index", return_value=[]), patch.object(
+            diary, "_run_issue_mutation", return_value=created
+        ) as mutation:
+            result = diary.sync_issues(
+                report,
+                repo_root=self.tmp_path,
+                repo="owner/repo",
+                max_new_issues=1,
+                apply=True,
+            )
+
+        self.assertEqual(result["created_count"], 1)
+        payload = mutation.call_args.args[4]
+        self.assertEqual(
+            payload["labels"],
+            ["area:alpha", "automation", "priority:high", "queue/roadmap-copilot", "status:open", "type:enhancement"],
+        )
+        self.assertEqual(payload["milestone"], 1)
 
     def test_managed_issue_uses_searchable_stable_source_identifier(self):
         report = sample_tree(self.tmp_path)
@@ -505,7 +698,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         task = next(item for item in report["tasks"] if item["status"] == "open" and item["issue_refs"])
         report["tasks"] = [task]
         with patch.object(diary, "_run_issue_mutation", return_value={"number": 73, "state": "closed", "html_url": "https://example.test/73"}) as mutation:
-            result = diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", max_new_issues=3, apply=True)
+            result = diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", max_new_issues=1, apply=True)
 
         self.assertEqual(result["results"][0]["status"], "linked_closed")
         self.assertEqual(mutation.call_count, 1)

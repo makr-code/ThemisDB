@@ -5,7 +5,7 @@
 > Status: active
 > Last Updated: 2026-12-22
 
-**Analyzed Files:** 11181  
+**Analyzed Files:** 11181
 **Average Maturity Score:** 96.6/100
 ## 🧭 Repository Context
 
@@ -28042,12 +28042,6 @@
 ---
 
 ### `scripts/src-include-docs-align.py` (v0.0.500)
-
-**Maturity Level:** 🟢 PRODUCTION-READY (100.0/100)
-
----
-
-### `scripts/sync-issues-from-roadmap.py` (v0.0.503)
 
 **Maturity Level:** 🟢 PRODUCTION-READY (100.0/100)
 
@@ -91175,12 +91169,6 @@
 
 **🎭 SIMULATION** (1 occurrences):
   - Line 37: `/// Mock plugin that always returns MODIFY with predetermined overrides.`
-
----
-
-### `tests/test_sync_issues_from_roadmap.py` (v0.0.503)
-
-**Maturity Level:** 🟢 PRODUCTION-READY (100.0/100)
 
 ---
 

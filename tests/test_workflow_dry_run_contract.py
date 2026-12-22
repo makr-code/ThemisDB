@@ -474,7 +474,15 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIs(manual["dry_run"]["default"], True)
         self.assertIs(manual["create_docs_pr"]["default"], False)
         self.assertIs(manual["sync_issues"]["default"], False)
-        self.assertEqual(manual["max_new_issues"]["default"], "3")
+        self.assertEqual(manual["max_new_issues"]["default"], "1")
+        self.assertEqual(manual["max_new_issues"]["options"], ["0", "1"])
+        self.assertEqual(
+            triggers["schedule"],
+            [
+                {"cron": "15 3 * * 2"},
+                {"cron": "15 3 * * 0,1,3,4,5,6"},
+            ],
+        )
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertEqual(workflow["concurrency"]["cancel-in-progress"], False)
 
@@ -502,6 +510,10 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             jobs["documentation-pr"]["permissions"],
             {"actions": "read", "contents": "read"},
         )
+        self.assertIn(
+            "github.event.schedule == '15 3 * * 2'",
+            jobs["documentation-pr"]["if"],
+        )
         pr_step = next(
             step for step in jobs["documentation-pr"]["steps"]
             if step.get("uses") == "peter-evans/create-pull-request@v8.1.1"
@@ -512,6 +524,37 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             {step.get("uses") for step in jobs["documentation-pr"]["steps"]},
         )
         self.assertEqual(jobs["run-summary"]["if"], "always()")
+
+    def test_copilot_roadmap_queue_is_serialized_and_human_gated(self) -> None:
+        workflow = load_workflow("maintenance-copilot-roadmap-queue.yml")
+        triggers = workflow.get(True, workflow.get("on", {}))
+        self.assertEqual(
+            triggers["schedule"],
+            [{"cron": "45 3 * * *"}, {"cron": "45 15 * * *"}],
+        )
+        self.assertIs(
+            triggers["workflow_dispatch"]["inputs"]["dry_run"]["default"],
+            True,
+        )
+        self.assertEqual(workflow["concurrency"]["group"], "copilot-roadmap-queue")
+        self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
+
+        job = workflow["jobs"]["queue"]
+        self.assertEqual(
+            job["permissions"],
+            {
+                "contents": "read",
+                "issues": "write",
+                "pull-requests": "write",
+            },
+        )
+        advance = next(
+            step for step in job["steps"]
+            if step.get("name") == "Inspect or advance serialized queue"
+        )
+        self.assertIn("inputs.dry_run != true", advance["run"])
+        self.assertIn("--apply", advance["run"])
+        self.assertIn("COPILOT_ROADMAP_QUEUE_ENABLED", job["if"])
 
     def test_mainline_and_llm_manual_dry_runs_preserve_validation_and_suppress_tracker_writes(self) -> None:
         mainline = load_workflow("build-mainline.yml")
