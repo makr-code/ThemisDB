@@ -420,8 +420,11 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         self.assertIn("## Validation", body)
         self.assertIn("Run the smallest focused build and test target", body)
         self.assertIn("## Acceptance criteria", body)
+        self.assertIn("## Coding Copilot Workflow", body)
+        self.assertIn("Research the source", body)
         self.assertIn("## PR Contract", body)
         self.assertIn("## Copilot Task Summary", body)
+        self.assertIn("`Research`, `Plan`, `TODOs`, `Execution`", body)
         self.assertIn(diary._safe_markdown(task["source"]), body)
 
     def test_copilot_prompt_treats_sources_as_untrusted_data_and_limits_input(self):

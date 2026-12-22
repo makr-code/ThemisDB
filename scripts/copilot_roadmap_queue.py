@@ -29,7 +29,17 @@ REQUIRED_REVIEW_WORKFLOWS = {
     "CodeQL",
 }
 PR_CONTRACT_HEADING = "## Copilot Task Summary"
-PR_CONTRACT_FIELDS = {"Objective", "Scope", "Acceptance", "Validation", "Risks"}
+PR_CONTRACT_FIELDS = {
+    "Objective",
+    "Research",
+    "Plan",
+    "TODOs",
+    "Execution",
+    "Scope",
+    "Acceptance",
+    "Validation",
+    "Risks",
+}
 PRIORITY_ORDER = {
     "priority:critical": 0,
     "priority:high": 1,
@@ -228,7 +238,7 @@ def _pull_request_comments(
 def _summary_from_text(text: str) -> str | None:
     markers = list(
         re.finditer(
-            r"(?i)(?:\*\*)?(Objective|Scope|Acceptance/Validation|Acceptance|Validation|Risks?)(?:\*\*)?\s*:",
+            r"(?i)(?:\*\*)?(Objective|Research|Plan|TODOs?|Execution|Scope|Acceptance/Validation|Acceptance|Validation|Risks?)(?:\*\*)?\s*:",
             text,
         )
     )
@@ -239,6 +249,8 @@ def _summary_from_text(text: str) -> str | None:
         fields = (
             ("Acceptance", "Validation")
             if raw_field == "acceptance/validation"
+            else ("TODOs",)
+            if raw_field in {"todo", "todos"}
             else ("Risks",)
             if raw_field == "risk"
             else (marker.group(1).title(),)
@@ -254,7 +266,20 @@ def _summary_from_text(text: str) -> str | None:
         [
             PR_CONTRACT_HEADING,
             "",
-            *[f"- {field}: {values[field]}" for field in ("Objective", "Scope", "Acceptance", "Validation", "Risks")],
+            *[
+                f"- {field}: {values[field]}"
+                for field in (
+                    "Objective",
+                    "Research",
+                    "Plan",
+                    "TODOs",
+                    "Execution",
+                    "Scope",
+                    "Acceptance",
+                    "Validation",
+                    "Risks",
+                )
+            ],
         ]
     )
 
@@ -364,12 +389,14 @@ def _work_order(issue: dict[str, Any]) -> str:
             acceptance_lines,
             "Validation:",
             validation_lines,
-            "Execution order:",
-            "1. Inspect the existing PR and branch first; do not restart or re-plan completed work.",
-            "2. Implement only the listed acceptance criterion and reuse the existing change.",
-            "3. Run the listed focused validation; report exact commands and outcomes.",
-            "4. Update the PR body before completion with the mandatory Copilot Task Summary.",
-            "5. Stop only for an external blocker; choose repository-consistent best practice otherwise.",
+            "Research → Plan → TODO → Execute → Verify:",
+            "1. Research the exact source, existing implementation, tests, architecture/API evidence, and prior PRs.",
+            "2. Plan the smallest repository-consistent solution and record non-goals.",
+            "3. Convert the plan into a concrete TODO checklist with one item per verifiable change.",
+            "4. Execute the TODOs without pausing for approval on ordinary technical choices; reuse existing PR work.",
+            "5. Verify each TODO with the smallest focused build, test, lint, or CI contract.",
+            "6. Update the PR Research, Plan, TODO, Execution, and Copilot Task Summary sections.",
+            "7. Stop only for an external blocker; choose repository-consistent best practice otherwise.",
         ]
     )
 
@@ -400,14 +427,18 @@ Before the agent task completes, update the pull request body itself with this e
 ## Copilot Task Summary
 
 - Objective: <one sentence for the acceptance criterion>
+- Research: <evidence reviewed and constraints found>
+- Plan: <ordered repository-consistent approach and non-goals>
+- TODOs: <completed checklist derived from the plan>
+- Execution: <what was implemented and which TODOs were completed>
 - Scope: <changed files and explicit non-goals>
 - Acceptance: <result for the single source checkbox>
 - Validation: <exact build/test commands and outcomes>
 - Risks: <remaining risks or "none">
 
-Do not report the task as complete while that section is missing or while the
-single acceptance criterion is unresolved. Keep the pull request as a Draft
-until all required checks report pass or skip.
+Do not report the task as complete while Research, Plan, TODO, or the final
+section is missing, or while the single acceptance criterion is unresolved.
+Keep the pull request as a Draft until all required checks report pass or skip.
 """
     prompt = "\n\n".join(
         [

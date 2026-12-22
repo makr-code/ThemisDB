@@ -749,6 +749,22 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("START COPILOT CODING AGENT SUFFIX", job["if"])
         self.assertIn("Fixes #", job["if"])
 
+    def test_copilot_templates_require_research_plan_todo_execute_verify(self) -> None:
+        templates = [
+            ROOT / ".github" / "pull_request_template.md",
+            ROOT / ".github" / "PULL_REQUEST_TEMPLATE" / "ci-fix.md",
+            ROOT / ".github" / "PULL_REQUEST_TEMPLATE" / "epic-branch-flow.md",
+            ROOT / ".github" / "copilot" / "PR_AI_REPORT_TEMPLATE.md",
+        ]
+        for template in templates:
+            with self.subTest(template=template.name):
+                text = template.read_text(encoding="utf-8")
+                self.assertRegex(text, r"(?i)research")
+                self.assertRegex(text, r"(?i)plan")
+                self.assertRegex(text, r"(?i)todo")
+                self.assertRegex(text, r"(?i)execut")
+                self.assertRegex(text, r"(?i)validat")
+
     def test_canonical_metadata_workflows_publish_run_summaries(self) -> None:
         for name in (
             "maintenance-label-aliases.yml",

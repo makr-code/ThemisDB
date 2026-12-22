@@ -21,6 +21,10 @@ CONTRACT_BODY = """\
 ## Copilot Task Summary
 
 - Objective: resolve the linked task
+- Research: inspected repository evidence
+- Plan: derive and execute the smallest change
+- TODOs: [x] inspect, [x] implement, [x] verify
+- Execution: TODOs completed
 - Scope: listed module files
 - Acceptance: task checkboxes complete
 - Validation: focused tests passed
@@ -132,7 +136,7 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         self.assertIn("- Objective: <one sentence", run.call_args.kwargs["stdin"])
         self.assertIn("- Validation: <exact build/test commands and outcomes>", run.call_args.kwargs["stdin"])
         self.assertIn(
-            "Do not report the task as complete while that section is missing",
+            "Do not report the task as complete while Research, Plan, TODO",
             run.call_args.kwargs["stdin"],
         )
         self.assertLess(
@@ -140,8 +144,9 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
             run.call_args.kwargs["stdin"].index("Complete Roadmap issue"),
         )
         self.assertIn("DERIVED WORK ORDER", run.call_args.kwargs["stdin"])
-        self.assertIn("Execution order:", run.call_args.kwargs["stdin"])
-        self.assertIn("Inspect the existing PR and branch first", run.call_args.kwargs["stdin"])
+        self.assertIn("Research → Plan → TODO → Execute → Verify:", run.call_args.kwargs["stdin"])
+        self.assertIn("Research the exact source", run.call_args.kwargs["stdin"])
+        self.assertIn("Execute the TODOs without pausing", run.call_args.kwargs["stdin"])
 
     def test_work_order_extracts_issue_acceptance_and_validation(self):
         queued = issue(
@@ -170,6 +175,10 @@ Developer diary source key: diary:test
     def test_copilot_comment_with_inline_summary_is_recoverable(self):
         body = (
             "**Objective:** verify retry outcomes. "
+            "**Research:** inspected implementation and tests. "
+            "**Plan:** add one focused regression. "
+            "**TODOs:** inspect, implement, verify. "
+            "**Execution:** all TODOs completed. "
             "**Scope:** one test file. "
             "**Acceptance:** test added. "
             "**Validation:** 7/7 passed. "
@@ -188,6 +197,10 @@ Developer diary source key: diary:test
         summary = (
             "## Copilot Task Summary\n\n"
             "- Objective: done\n"
+            "- Research: inspected\n"
+            "- Plan: one change\n"
+            "- TODOs: inspect, implement, verify\n"
+            "- Execution: complete\n"
             "- Scope: one file\n"
             "- Acceptance: complete\n"
             "- Validation: passed\n"
@@ -577,6 +590,10 @@ Developer diary source key: diary:test
         comment_contract = (
             "## Copilot Task Summary\n\n"
             "- Objective: task completed\n"
+            "- Research: repository evidence inspected\n"
+            "- Plan: one focused change\n"
+            "- TODOs: inspect, implement, verify\n"
+            "- Execution: all TODOs completed\n"
             "- Scope: one focused file\n"
             "- Acceptance: single checkbox resolved\n"
             "- Validation: focused test passed\n"

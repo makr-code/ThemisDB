@@ -1195,11 +1195,20 @@ def _managed_block(task: dict[str, Any]) -> str:
         lines.extend(
             [
                 "",
+                "## Coding Copilot Workflow",
+                "1. Research the source, implementation, tests, module docs, and prior related work.",
+                "2. Plan the smallest repository-consistent production solution and explicit non-goals.",
+                "3. Convert the plan into concrete TODOs with one verifiable outcome per item.",
+                "4. Execute the TODOs without pausing for ordinary technical approval.",
+                "5. Verify the focused build, tests, lint, policy, and documentation evidence.",
+                "6. Record Research, Plan, TODOs, Execution, and Verification in the PR.",
+                "",
                 "## PR Contract",
                 "- Open a Draft PR against `develop` and link this issue with `Fixes #<issue-number>`.",
                 "- Implement the single acceptance criterion; do not expand this issue into a module or roadmap audit.",
-                "- Preserve the repository PR template and add one compact `## Copilot Task Summary` section.",
-                "- The summary must contain: `Objective`, `Scope`, `Acceptance`, `Validation`, and `Risks`.",
+                "- Preserve the repository PR template, including Research, Plan, TODO, and Execution evidence.",
+                "- Add one compact `## Copilot Task Summary` section.",
+                "- The summary must contain: `Objective`, `Research`, `Plan`, `TODOs`, `Execution`, `Scope`, `Acceptance`, `Validation`, and `Risks`.",
                 "- Do not mark the PR ready until the acceptance checkbox and required validation are addressed.",
             ]
         )

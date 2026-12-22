@@ -153,7 +153,9 @@ Status: Active
   WORK ORDER` before the agent sees the raw issue body. For an existing Draft PR
   without the summary contract, one SHA-keyed continuation comment directs the
   agent to reuse the branch; a complete Copilot comment is materialized into the
-  PR body instead of generating another task or leaving the loop waiting.
+  PR body instead of generating another task or leaving the loop waiting. The
+  work order and PR contract use the same Research, Plan, TODOs, Execute/Verify,
+  and Task Summary phases.
 - Module-local documents remain authoritative. The generated files distinguish
   checkbox posture from implementation, execution, acceptance, release and
   security evidence.
