@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-22"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,20 +27,20 @@ failure and bounds work below; they are proposed acceptance, not implemented
 behavior or a new universal importer abstraction. Evidence is in the
 [selected source-to-consumer analysis](ARCHITECTURE.md#source-to-consumer-contracts-selected-source-analysis-2026-12-04).
 
-- [ ] **IMP-PC-01 — Outcome and persistence ownership.** Importers and server
-  owners: `src/importers/flatfile_importer.cpp`,
-  `src/importers/gui_import_wizard.cpp`, `src/server/import_api_handler.cpp`,
-  and the selected destination owner must define typed, connector-appropriate
+- [ ] **IMP-PC-01 — Outcome and persistence ownership.** Importer and
+  destination owners: `src/importers/flatfile_importer.cpp`,
+  `src/importers/gui_import_wizard.cpp`, and the selected destination owner
+  must define typed, connector-appropriate
   composition and distinguish parsed, callback-accepted, durably committed,
   stopped, failed and dry-run outcomes. Do not claim persistence unless an
   explicitly configured sink confirms it; assign tenant, table, stable key,
   conflict and index/transaction ownership before wiring. Preserve a callback
   stop and preceding partial effects rather than reporting full completion.
   **Acceptance:** no-callback, dry-run, sink failure at row N, callback stop,
-  and server/wizard completion tests assert counts and durable sink state;
-  verify the production host-to-handler-to-importer-to-sink path, or explicitly
-  record the route as unintegrated if no host owner exists; do not infer host
-  wiring from route implementation or adapter registration.
+  and consumer completion tests assert counts and durable sink state; verify
+  the production importer-to-sink path through an actual owner. The ownerless
+  `ImportApiHandler` and `/api/v1/import/*` routes were retired under
+  SVR-IMP-01; do not infer host wiring from adapter registration.
   concurrent tenants with overlapping source IDs remain isolated; restart
   after a partial commit demonstrates the selected retry/idempotency policy.
   Cover CSV missing/excess columns and mapped-name collisions plus JSONL null,
@@ -76,12 +76,11 @@ behavior or a new universal importer abstraction. Evidence is in the
 - [ ] **IMP-PC-04 — Bounded progress and callback pressure.** Flat-file and
   Wikipedia importer owners: `src/importers/flatfile_importer.cpp`,
   `src/importers/wikipedia_dump_reader.cpp`,
-  `src/importers/wikipedia_pipeline.cpp` and server option validation must
+  `src/importers/wikipedia_pipeline.cpp` and any future owning entry point must
   reject or define zero batch size before modulo, set configurable observable
   row/page/statement and in-flight budgets, and define connector-specific
   timeout behavior. The shared timeout and size-limit defaults are disabled or
-  unlimited; the HTTP options parser caps `batch_size` only, and flat-file
-  parsing has no deadline ([option parser](../server/import_api_handler.cpp);
+  unlimited; flat-file parsing has no deadline (see
   [`ImportOptions`](../../include/importers/importer_interface.h)). Document
   synchronous backpressure and cancellation while callbacks block. Avoid
   holding a pipeline lock across an unbounded external callback; preserve
@@ -102,13 +101,12 @@ behavior or a new universal importer abstraction. Evidence is in the
 
 - [ ] Resolve async worker ownership and cancellation routing:
   [`FlatFileImporter::importDataAsync`](flatfile_importer.cpp) detaches a
-  worker capturing `this`, while its destructor only signals cancellation;
-  [`ImportApiHandler`](../server/import_api_handler.cpp) signals the default
-  importer even for other registered job types. Define shutdown/join and
-  per-job routing without assuming rollback. **Validation:** focused tests
-  destroy the caller during a blocked async import and cancel concurrent
-  default/S3/plugin jobs independently; run with a memory/race sanitizer where
-  supported and assert terminal outcomes and no access after destruction.
+  worker capturing `this`, while its destructor only signals cancellation.
+  Define shutdown/join and per-job routing without assuming rollback.
+  **Validation:** focused tests destroy the caller during a blocked async
+  import and cancel concurrent importer instances independently; run with a
+  memory/race sanitizer where supported and assert terminal outcomes and no
+  access after destruction.
   Target: proposed v2.5.0; coordinate with the existing cancellation wave.
 - [ ] With the `llm_wiki` owner, decide whether to wire the actual
   [`WikipediaIngestionPipeline`](../../include/importers/wikipedia_pipeline.hpp)
