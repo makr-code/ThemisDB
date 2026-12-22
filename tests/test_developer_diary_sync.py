@@ -349,14 +349,14 @@ class DeveloperDiarySyncTests(unittest.TestCase):
             for number in range(1, 5)
         ]
         with patch.object(diary, "_issue_index", return_value=[]):
-            result = diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", max_new_issues=2, max_candidates=3)
+            result = diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", max_new_issues=1, max_candidates=3)
 
         self.assertEqual(result["candidate_count"], 4)
         self.assertEqual(result["created_count"], 0)
-        self.assertEqual(result["would_create_count"], 2)
+        self.assertEqual(result["would_create_count"], 1)
         self.assertEqual(
             [entry["status"] for entry in result["results"]],
-            ["preview_create", "preview_create", "skipped_run_limit", "skipped_candidate_limit"],
+            ["preview_create", "skipped_run_limit", "skipped_run_limit", "skipped_candidate_limit"],
         )
 
     def test_issue_sync_rejects_untrusted_repository_path_before_api_calls(self):
@@ -470,7 +470,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         with patch.object(diary, "_issue_index", return_value=[issue]), patch.object(
             diary, "_run_issue_mutation", return_value={"number": 88}
         ) as mutation:
-            result = diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", max_new_issues=3, apply=True)
+            result = diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", max_new_issues=1, apply=True)
 
         self.assertEqual(result["results"][0]["status"], "updated")
         updated_body = mutation.call_args.args[4]["body"]
@@ -505,7 +505,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         task = next(item for item in report["tasks"] if item["status"] == "open" and item["issue_refs"])
         report["tasks"] = [task]
         with patch.object(diary, "_run_issue_mutation", return_value={"number": 73, "state": "closed", "html_url": "https://example.test/73"}) as mutation:
-            result = diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", max_new_issues=3, apply=True)
+            result = diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", max_new_issues=1, apply=True)
 
         self.assertEqual(result["results"][0]["status"], "linked_closed")
         self.assertEqual(mutation.call_count, 1)

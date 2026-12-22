@@ -41863,14 +41863,6 @@
     "score": 100.0,
     "recent_commits": 0
   },
-  "scripts/sync-issues-from-roadmap.py": {
-    "version": "0.0.502",
-    "last_update": "2026-12-21 19:46:36 UTC",
-    "author": "unknown",
-    "maturity_level": "🟢 PRODUCTION-READY",
-    "score": 100.0,
-    "recent_commits": 0
-  },
   "src/api/graphql_ws_handler.cpp": {
     "version": "0.0.502",
     "last_update": "2026-12-21 19:46:36 UTC",
@@ -44544,14 +44536,6 @@
     "recent_commits": 0
   },
   "tests/test_slo_reporter.cpp": {
-    "version": "0.0.502",
-    "last_update": "2026-12-21 19:47:02 UTC",
-    "author": "unknown",
-    "maturity_level": "🟢 PRODUCTION-READY",
-    "score": 100.0,
-    "recent_commits": 0
-  },
-  "tests/test_sync_issues_from_roadmap.py": {
     "version": "0.0.502",
     "last_update": "2026-12-21 19:47:02 UTC",
     "author": "unknown",

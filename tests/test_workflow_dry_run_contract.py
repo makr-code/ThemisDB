@@ -474,7 +474,15 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIs(manual["dry_run"]["default"], True)
         self.assertIs(manual["create_docs_pr"]["default"], False)
         self.assertIs(manual["sync_issues"]["default"], False)
-        self.assertEqual(manual["max_new_issues"]["default"], "3")
+        self.assertEqual(manual["max_new_issues"]["default"], "1")
+        self.assertEqual(manual["max_new_issues"]["options"], ["0", "1"])
+        self.assertEqual(
+            triggers["schedule"],
+            [
+                {"cron": "15 3 * * 2"},
+                {"cron": "15 3 * * 0,1,3,4,5,6"},
+            ],
+        )
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertEqual(workflow["concurrency"]["cancel-in-progress"], False)
 
@@ -501,6 +509,10 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertEqual(
             jobs["documentation-pr"]["permissions"],
             {"actions": "read", "contents": "read"},
+        )
+        self.assertIn(
+            "github.event.schedule == '15 3 * * 2'",
+            jobs["documentation-pr"]["if"],
         )
         pr_step = next(
             step for step in jobs["documentation-pr"]["steps"]

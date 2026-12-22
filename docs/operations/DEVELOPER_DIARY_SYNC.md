@@ -122,11 +122,11 @@ To enable writes:
 
 1. Review at least one `issue-preview` artifact and its conflicts.
 2. Set repository variable `DEVELOPER_DIARY_ISSUE_SYNC_ENABLED` to `true`.
-3. For scheduled writes, set `DEVELOPER_DIARY_MAX_NEW_ISSUES` to `0`, `1`,
-   `2`, or `3`. The default when the variable is absent is `0`, so schedules
-   can update existing marked issues without creating issues.
+3. For scheduled writes, set `DEVELOPER_DIARY_MAX_NEW_ISSUES` to `0` or `1`.
+   The workflow creates at most one new issue per run; the default when the
+   variable is absent is `0` so scheduled writes remain explicitly opt-in.
 4. For a manual run, explicitly check `sync_issues`; select a new-issue limit
-   from 0–3. The manual checkbox remains false by default.
+   of 0 or 1. The manual checkbox remains false by default.
 
 GitHub issue inspection found the earlier source/documentation audit (#2623)
 already closed by merged PR #3451, and the roadmap-status-drift issue (#7793)
@@ -144,8 +144,8 @@ source are linked only; closed issues are not reopened. The workflow never
 closes or reopens issues. A complete source scan and successful GitHub API
 access are required before synchronization.
 
-The hard code limit is three new issues per run, and the candidate scan is
-limited to 50. GitHub reads are paginated; an issue inventory above 10,000
+The hard code limit is one new issue per run, and the candidate scan is limited
+to 50. GitHub reads are paginated; an issue inventory above 10,000
 entries or an API failure fails visibly instead of permitting an incomplete
 match. The workflow serializes runs with one concurrency group. The first run
 cannot write issues unless both the workflow opt-in and the repository
@@ -153,10 +153,11 @@ variable are explicitly enabled.
 
 ## Scheduled/manual execution and PR publication
 
-- Schedule: Tuesday at 03:15 UTC. GitHub schedules run only from the default
-  branch, so the workflow file must be present on that branch. Each job
-  explicitly checks out `develop` for source data; any generated PR targets
-  `develop`.
+- Schedule: issue synchronization runs every day at 03:15 UTC. The scheduled
+  documentation PR remains Tuesday-only at the same time. GitHub schedules run
+  only from the default branch, so the workflow file must be present on that
+  branch. Each job explicitly checks out `develop` for source data; any
+  generated PR targets `develop`.
 - Manual preview: run the workflow with the default inputs. It produces the
   scan, diary, and issue-preview artifacts without creating an issue or PR.
 - Manual documentation PR: explicitly enable `create_docs_pr`. Scheduled runs

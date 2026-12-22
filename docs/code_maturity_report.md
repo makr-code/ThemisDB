@@ -28047,12 +28047,6 @@
 
 ---
 
-### `scripts/sync-issues-from-roadmap.py` (v0.0.502)
-
-**Maturity Level:** 🟢 PRODUCTION-READY (100.0/100)
-
----
-
 ### `scripts/sync-milestones-from-roadmap.py` (v0.0.504)
 
 **Maturity Level:** 🟢 PRODUCTION-READY (100.0/100)
@@ -91140,12 +91134,6 @@
 
 **🎭 SIMULATION** (1 occurrences):
   - Line 37: `/// Mock plugin that always returns MODIFY with predetermined overrides.`
-
----
-
-### `tests/test_sync_issues_from_roadmap.py` (v0.0.502)
-
-**Maturity Level:** 🟢 PRODUCTION-READY (100.0/100)
 
 ---
 
