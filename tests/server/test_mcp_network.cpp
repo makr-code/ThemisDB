@@ -2288,7 +2288,7 @@ TEST_F(McpNetworkTest, NetworkMcpDoesNotExposeUnscopedEntityOrIndexTools) {
     }
 }
 
-TEST_F(McpNetworkTest, NodePropertiesRejectCollectionAndNetworkRemainsFailClosed) {
+TEST_F(McpNetworkTest, NodePropertiesNeedsProviderAndNetworkRemainsRemoved) {
     const std::string key = "internal-node-properties-probe";
     ASSERT_TRUE(db_->put(key, R"({"secret":"raw-value"})"));
     auto request = discoverRequest("raw-key");
@@ -2296,13 +2296,13 @@ TEST_F(McpNetworkTest, NodePropertiesRejectCollectionAndNetworkRemainsFailClosed
     request["params"]["name"] = "kg_node_properties";
     request["params"]["arguments"] = {{"node_id", key}, {"collection", "unrelated"}};
 
-    // Direct/stdio dispatch rejects the unsupported collection rather than
-    // treating it as scope or reading a raw storage key.
+    // Standalone dispatch cannot use a database attachment as an authorization
+    // source. It fails before reading either the raw or global graph key.
     const auto direct = themis::server::McpHttpTestAccess::dispatch(*server_, request);
     ASSERT_TRUE(direct["result"]["isError"].get<bool>()) << direct.dump();
     const auto direct_content = json::parse(
         direct["result"]["content"][0]["text"].get<std::string>());
-    EXPECT_EQ(direct_content["error_code"], "COLLECTION_SCOPE_UNSUPPORTED");
+    EXPECT_EQ(direct_content["error_code"], "ENTITY_PROVIDER_UNAVAILABLE");
     EXPECT_EQ(direct.dump().find("raw-value"), std::string::npos);
 
     const auto http_response = postMcp(request);

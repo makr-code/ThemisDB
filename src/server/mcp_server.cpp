@@ -1928,16 +1928,17 @@ void McpServer::registerDefaultTools() {
         [this](const json& args) { return toolKgShortestPath(args); });
 
     registerTool("kg_node_properties",
-        "Get all properties of a graph node by unqualified vertex ID (contract v2)",
+        "Get all properties of a graph node from one verified collection",
         {
             {"type", "object"},
             {"properties", {
                 {"node_id",    {{"type", "string"}, {"minLength", 1}, {"maxLength", 1024},
                                 {"description", "Unqualified graph vertex primary key; no control characters or ':'"}}},
                 {"collection", {{"type", "string"},
-                                {"description", "Must be omitted or empty; non-empty values are unsupported"}}}
+                                {"minLength", 1},
+                                {"description", "Exact tenant collection to read"}}}
             }},
-            {"required", {"node_id"}}
+            {"required", {"node_id", "collection"}}
         },
         [this](const json& args) { return toolKgNodeProperties(args); });
 
@@ -2317,14 +2318,94 @@ json McpServer::toolPutEntity(const json& args) {
 }
 
 /**
- * @brief Keeps MCP entity reads fail-closed until a fenced read service exists.
- * @param[in] args Unused; caller-provided keys are never sent to raw storage.
- * @return A fixed error result; this handler never reads a raw or global key.
+ * @brief Read one entity through the verified tenant collection provider.
+ * @param[in] args Requires collection and an unqualified entity key.
+ * @return Typed success, not-found, authorization, input, or storage outcome.
+ * @note No raw or global RocksDB key is constructed by MCP code.
  */
 json McpServer::toolGetEntity(const json& args) {
-    (void)args;
-    return {{"status", "error"},
-            {"message", "Tenant-aware entity reads are not enabled"}};
+    if (!args.is_object()) {
+        return {{"status", "error"}, {"error_code", "INVALID_INPUT"},
+                {"message", "Tool arguments must be an object"}};
+    }
+    if (!args.contains("collection") ||
+        !args["collection"].is_string() ||
+        args["collection"].get_ref<const std::string&>().empty()) {
+        return {{"status", "error"}, {"error_code", "COLLECTION_REQUIRED"},
+                {"message", "An exact collection is required"}};
+    }
+    if (!args.contains("key") || !args["key"].is_string()) {
+        return {{"status", "error"}, {"error_code", "INVALID_ENTITY_KEY"},
+                {"message", "key must be an unqualified entity primary key"}};
+    }
+    if (!tenant_entity_service_) {
+        return {{"status", "error"}, {"error_code", "ENTITY_PROVIDER_UNAVAILABLE"},
+                {"message", "Tenant-aware entity provider is unavailable"}};
+    }
+    if (!current_request_identity) {
+        return {{"status", "error"}, {"error_code", "AUTHENTICATION_REQUIRED"},
+                {"message", "Verified tenant identity is required"}};
+    }
+
+    constexpr std::size_t kMaxEntityBytes = 1024 * 1024;
+    const auto collection = args["collection"].get<std::string>();
+    const auto key = args["key"].get<std::string>();
+    const TenantEntityOperationService::Identity identity{
+        current_request_identity->principal_id,
+        current_request_identity->tenant_id,
+        current_request_identity->credential_revision_handle};
+    TenantEntityOperationService::Result result;
+    try {
+        result = tenant_entity_service_->read(
+            identity, collection, key, kMaxEntityBytes);
+    } catch (const std::exception&) {
+        return {{"status", "error"}, {"error_code", "STORAGE_ERROR"},
+                {"message", "Entity storage read failed"}};
+    }
+    if (result.ok()) {
+        if (!result.entity_json) {
+            return {{"status", "success"}, {"outcome", "NOT_FOUND"},
+                    {"collection", collection}, {"key", key}, {"found", false}};
+        }
+        try {
+            return {{"status", "success"}, {"outcome", "FOUND"},
+                    {"collection", collection}, {"key", key},
+                    {"value", json::parse(*result.entity_json)},
+                    {"found", true}};
+        } catch (const std::exception&) {
+            return {{"status", "error"}, {"error_code", "DESERIALIZATION_ERROR"},
+                    {"message", "Entity data could not be decoded"}};
+        }
+    }
+
+    using Failure = TenantEntityOperationService::Failure;
+    switch (result.failure) {
+        case Failure::InvalidInput:
+            return {{"status", "error"}, {"error_code", "INVALID_INPUT"},
+                    {"message", result.message}};
+        case Failure::AuthenticationRequired:
+            return {{"status", "error"}, {"error_code", "AUTHENTICATION_REQUIRED"},
+                    {"message", result.message}};
+        case Failure::AuthorizationDenied:
+            return {{"status", "error"}, {"error_code", "ACCESS_DENIED"},
+                    {"message", result.message}};
+        case Failure::TenantUnavailable:
+            return {{"status", "error"}, {"error_code", "TENANT_UNAVAILABLE"},
+                    {"message", result.message}};
+        case Failure::NotFound:
+            return {{"status", "success"}, {"outcome", "NOT_FOUND"},
+                    {"collection", collection}, {"key", key}, {"found", false}};
+        case Failure::TransactionFailure:
+        case Failure::ResultTooLarge:
+            return {{"status", "error"},
+                    {"error_code", result.failure == Failure::ResultTooLarge
+                                       ? "ENTITY_TOO_LARGE" : "STORAGE_ERROR"},
+                    {"message", result.message}};
+        case Failure::None:
+            break;
+    }
+    return {{"status", "error"}, {"error_code", "STORAGE_ERROR"},
+            {"message", "Entity lookup failed"}};
 }
 
 /**
@@ -5411,84 +5492,99 @@ json McpServer::toolKgShortestPath(const json& args) {
 }
 
 /**
- * @brief Tool Kg Node Properties.
- * @param[in] args Input parameter.
- * @return Return value.
- * @details Performs one graph-index-owned canonical node lookup. It never uses
- *          raw entity-key access or AQL DOCUMENT() as a fallback.
+ * @brief Read graph-node properties through the exact tenant entity provider.
+ * @param[in] args Requires collection and an unqualified node primary key.
+ * @return Typed found, not-found, denied, input, or storage outcome.
+ * @note The operation performs no global graph key read and has no fallback.
  */
 json McpServer::toolKgNodeProperties(const json& args) {
-    try {
-        if (!args.is_object()) {
-            return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
-                    {"message", "Tool arguments must be an object"}};
-        }
-        if (!args.contains("node_id")) {
-            spdlog::warn("kg_node_properties: missing required parameter node_id");
-            return {{"error", "missing parameter: node_id"}};
-        }
-        if (!args["node_id"].is_string()) {
-            return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
-                    {"message", "node_id must be an unqualified graph vertex primary key"}};
-        }
-
-        if (!graph_mgr_) {
-            return {{"status", "error"}, {"error_code", "DATABASE_UNAVAILABLE"},
-                    {"message", "Database not attached or not open"}};
-        }
-        if (graph_mgr_->storageMode() ==
-            GraphIndexManager::StorageMode::FreshV2) {
-            return {{"status", "error"},
-                    {"error_code", "NODE_PROPERTIES_UNSUPPORTED"},
-                    {"message", "Fresh-v2 graph storage stores edge topology only; node properties are unavailable"}};
-        }
-
-        const std::string node_id = args["node_id"].get<std::string>();
-        if (!validGraphNodeId(node_id)) {
-            return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
-                    {"message", "node_id must be non-empty, at most 1024 bytes, unqualified, and contain no control characters"}};
-        }
-
-        if (args.contains("collection") && !args["collection"].is_string()) {
-            return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
-                    {"message", "collection must be a string"}};
-        }
-        if (args.contains("collection") &&
-            !args["collection"].get_ref<const std::string&>().empty()) {
-            return {{"status", "error"}, {"error_code", "COLLECTION_SCOPE_UNSUPPORTED"},
-                    {"message", "Graph-node keys do not encode collection membership"}};
-        }
-
-        const auto result = graph_mgr_->getNodeProperties(node_id);
-        switch (result.status) {
-            case GraphIndexManager::NodePropertiesStatus::Found:
-                return {{"status", "success"}, {"id", node_id},
-                        {"properties", json::parse(result.properties.toJson())},
-                        {"found", true}};
-            case GraphIndexManager::NodePropertiesStatus::NotFound:
-                return {{"status", "success"}, {"id", node_id},
-                        {"properties", json::object()}, {"found", false}};
-            case GraphIndexManager::NodePropertiesStatus::InvalidInput:
-                return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
-                        {"message", "node_id is not a valid unqualified graph vertex primary key"}};
-            case GraphIndexManager::NodePropertiesStatus::DatabaseUnavailable:
-                return {{"status", "error"}, {"error_code", "DATABASE_UNAVAILABLE"},
-                        {"message", "Database not attached or not open"}};
-            case GraphIndexManager::NodePropertiesStatus::StorageError:
-                return {{"status", "error"}, {"error_code", "STORAGE_ERROR"},
-                        {"message", "Graph node storage read failed"}};
-            case GraphIndexManager::NodePropertiesStatus::DeserializationError:
-                return {{"status", "error"}, {"error_code", "DESERIALIZATION_ERROR"},
-                        {"message", "Graph node data could not be decoded"}};
-        }
-
-        return {{"status", "error"}, {"error_code", "STORAGE_ERROR"},
-                {"message", "Graph node lookup failed"}};
-    } catch (const std::exception& e) {
-        spdlog::warn("kg_node_properties: lookup failed: {}", e.what());
-        return {{"status", "error"}, {"error_code", "DESERIALIZATION_ERROR"},
-                {"message", "Graph node data could not be decoded"}};
+    if (!args.is_object()) {
+        return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
+                {"message", "Tool arguments must be an object"}};
     }
+    if (!args.contains("node_id") || !args["node_id"].is_string()) {
+        return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
+                {"message", "node_id must be an unqualified graph vertex primary key"}};
+    }
+    const auto node_id = args["node_id"].get<std::string>();
+    if (!validGraphNodeId(node_id)) {
+        return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
+                {"message", "node_id must be non-empty, at most 1024 bytes, unqualified, and contain no control characters"}};
+    }
+    if (!args.contains("collection") || !args["collection"].is_string() ||
+        args["collection"].get_ref<const std::string&>().empty()) {
+        return {{"status", "error"}, {"error_code", "COLLECTION_REQUIRED"},
+                {"message", "An exact collection is required"}};
+    }
+    if (!tenant_entity_service_) {
+        return {{"status", "error"}, {"error_code", "ENTITY_PROVIDER_UNAVAILABLE"},
+                {"message", "Tenant-aware entity provider is unavailable"}};
+    }
+    if (!current_request_identity) {
+        return {{"status", "error"}, {"error_code", "AUTHENTICATION_REQUIRED"},
+                {"message", "Verified tenant identity is required"}};
+    }
+
+    constexpr std::size_t kMaxEntityBytes = 1024 * 1024;
+    const auto collection = args["collection"].get<std::string>();
+    const TenantEntityOperationService::Identity identity{
+        current_request_identity->principal_id,
+        current_request_identity->tenant_id,
+        current_request_identity->credential_revision_handle};
+    TenantEntityOperationService::Result result;
+    try {
+        result = tenant_entity_service_->read(
+            identity, collection, node_id, kMaxEntityBytes);
+    } catch (const std::exception&) {
+        return {{"status", "error"}, {"error_code", "STORAGE_ERROR"},
+                {"message", "Graph node storage read failed"}};
+    }
+    if (result.ok()) {
+        if (!result.entity_json) {
+            return {{"status", "success"}, {"outcome", "NOT_FOUND"},
+                    {"collection", collection}, {"id", node_id},
+                    {"properties", json::object()}, {"found", false}};
+        }
+        try {
+            return {{"status", "success"}, {"outcome", "FOUND"},
+                    {"collection", collection}, {"id", node_id},
+                    {"properties", json::parse(*result.entity_json)},
+                    {"found", true}};
+        } catch (const std::exception&) {
+            return {{"status", "error"}, {"error_code", "DESERIALIZATION_ERROR"},
+                    {"message", "Graph node data could not be decoded"}};
+        }
+    }
+
+    using Failure = TenantEntityOperationService::Failure;
+    switch (result.failure) {
+        case Failure::InvalidInput:
+            return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
+                    {"message", result.message}};
+        case Failure::AuthenticationRequired:
+            return {{"status", "error"}, {"error_code", "AUTHENTICATION_REQUIRED"},
+                    {"message", result.message}};
+        case Failure::AuthorizationDenied:
+            return {{"status", "error"}, {"error_code", "ACCESS_DENIED"},
+                    {"message", result.message}};
+        case Failure::TenantUnavailable:
+            return {{"status", "error"}, {"error_code", "TENANT_UNAVAILABLE"},
+                    {"message", result.message}};
+        case Failure::NotFound:
+            return {{"status", "success"}, {"outcome", "NOT_FOUND"},
+                    {"collection", collection}, {"id", node_id},
+                    {"properties", json::object()}, {"found", false}};
+        case Failure::TransactionFailure:
+        case Failure::ResultTooLarge:
+            return {{"status", "error"},
+                    {"error_code", result.failure == Failure::ResultTooLarge
+                                       ? "ENTITY_TOO_LARGE" : "STORAGE_ERROR"},
+                    {"message", result.message}};
+        case Failure::None:
+            break;
+    }
+    return {{"status", "error"}, {"error_code", "STORAGE_ERROR"},
+            {"message", "Graph node lookup failed"}};
 }
 
 /**
