@@ -137,12 +137,24 @@ left untouched; exact references, managed markers, and exact-title conflicts
 are checked per source point, and unrelated issues are never rewritten.
 
 New issues include a stable source-key marker and generated managed block.
-Only that block is replaced on a later update; titles, labels, comments, and
-all body text outside the managed markers are preserved. No labels are
-automatically added or changed. Existing issues explicitly referenced by a
-source are linked only; closed issues are not reopened. The workflow never
-closes or reopens issues. A complete source scan and successful GitHub API
-access are required before synchronization.
+Every new issue receives the repository labels `type:enhancement` and
+`status:open`. The synchronizer adds the matching `area:<module>` and explicit
+`priority:<level>` labels when those labels exist in the repository. A task
+with exactly one active milestone named in its text is assigned to that
+milestone; all other tasks use the `Backlog` milestone. Missing required labels
+or the required fallback milestone fail the run visibly rather than creating an
+incomplete issue.
+
+When a managed issue is updated, only that generated block and missing managed
+metadata are reconciled. Human-authored labels and an existing milestone are
+preserved; titles, comments, and all body text outside the managed markers are
+not changed. Assignees, Projects, and parent/child relationships are not set by
+this source scan because there is no trustworthy source-backed owner or
+relationship in the roadmap checkbox. Copilot assignment remains a separate
+queue operation. Existing issues explicitly referenced by a source are linked
+only; closed issues are not reopened. The workflow never closes or reopens
+issues. A complete source scan and successful GitHub API access are required
+before synchronization.
 
 The hard code limit is one new issue per run, and the candidate scan is limited
 to 50. GitHub reads are paginated; an issue inventory above 10,000

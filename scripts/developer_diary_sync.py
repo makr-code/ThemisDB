@@ -58,6 +58,7 @@ MAX_ISSUE_CANDIDATES = 50
 MAX_ISSUE_INDEX_ITEMS = 10000
 ISSUE_INDEX_TIMEOUT_SECONDS = 600
 MAX_TASK_TEXT_LENGTH = 1000
+DEFAULT_ISSUE_MILESTONE = "Backlog"
 
 
 class ScanError(RuntimeError):
@@ -867,6 +868,35 @@ def _issue_index(repo_root: Path, repo: str) -> list[dict[str, Any]]:
     return issues
 
 
+def _issue_metadata_index(repo_root: Path, repo: str) -> dict[str, Any]:
+    labels = _flatten_pages(
+        _gh_api(
+            repo_root,
+            f"repos/{repo}/labels",
+            fields={"per_page": 100},
+            timeout=ISSUE_INDEX_TIMEOUT_SECONDS,
+        )
+    )
+    milestones = _flatten_pages(
+        _gh_api(
+            repo_root,
+            f"repos/{repo}/milestones",
+            fields={"state": "open", "per_page": 100},
+            timeout=ISSUE_INDEX_TIMEOUT_SECONDS,
+        )
+    )
+    return {
+        "labels": {item["name"] for item in labels if isinstance(item, dict) and item.get("name")},
+        "milestones": {
+            item["title"]: item["number"]
+            for item in milestones
+            if isinstance(item, dict)
+            and item.get("title")
+            and isinstance(item.get("number"), int)
+        },
+    }
+
+
 def _managed_matches(issues: list[dict[str, Any]], key: str) -> list[dict[str, Any]]:
     marker = SOURCE_MARKER.format(key=key)
     return [issue for issue in issues if marker in (issue.get("body") or "")]
@@ -886,6 +916,61 @@ def _issue_title(task: dict[str, Any]) -> str:
     if len(title) > 240:
         title = title[:237].rsplit(" ", 1)[0] + "..."
     return title
+
+
+def _issue_metadata(task: dict[str, Any], metadata_index: dict[str, Any]) -> dict[str, Any]:
+    available_labels = metadata_index["labels"]
+    desired_labels = ["type:enhancement", "status:open"]
+    missing_required_labels = [
+        label for label in desired_labels if label not in available_labels
+    ]
+    if missing_required_labels:
+        raise RuntimeError(
+            "required issue labels are not available in the repository: "
+            + ", ".join(missing_required_labels)
+        )
+    area_label = f"area:{task['module']}"
+    if area_label in available_labels:
+        desired_labels.append(area_label)
+    priority = str(task.get("priority") or "").strip().casefold()
+    priority_label = f"priority:{priority}"
+    if priority != "unspecified" and priority_label in available_labels:
+        desired_labels.append(priority_label)
+
+    milestone_titles = metadata_index["milestones"]
+    target_text = task.get("text") or ""
+    target_matches = [
+        title
+        for title in milestone_titles
+        if re.search(rf"(?<![A-Za-z0-9_.-]){re.escape(title)}(?![A-Za-z0-9_.-])", target_text, re.I)
+    ]
+    milestone_title = target_matches[0] if len(target_matches) == 1 else DEFAULT_ISSUE_MILESTONE
+    milestone_number = milestone_titles.get(milestone_title)
+    if milestone_number is None:
+        raise RuntimeError(
+            f"required issue milestone {milestone_title!r} is not available in the repository"
+        )
+    return {
+        "labels": [label for label in desired_labels if label in available_labels],
+        "milestone": milestone_number,
+        "milestone_title": milestone_title,
+    }
+
+
+def _metadata_patch(task: dict[str, Any], issue: dict[str, Any] | None, metadata_index: dict[str, Any]) -> dict[str, Any]:
+    desired = _issue_metadata(task, metadata_index)
+    patch: dict[str, Any] = {}
+    desired_labels = set(desired["labels"])
+    if issue is not None:
+        current_labels = {
+            label["name"] for label in issue.get("labels", [])
+            if isinstance(label, dict) and label.get("name")
+        }
+        desired_labels.update(current_labels)
+    patch["labels"] = sorted(desired_labels)
+    if issue is None or issue.get("milestone") is None:
+        patch["milestone"] = desired["milestone"]
+    return patch
 
 
 def _managed_block(task: dict[str, Any]) -> str:
@@ -972,6 +1057,9 @@ def sync_issues(
         not task["issue_refs"] for task in processed_candidates
     )
     issues = _issue_index(repo_root, repo) if has_unreferenced_candidate else []
+    metadata_index = (
+        _issue_metadata_index(repo_root, repo) if has_unreferenced_candidate else {}
+    )
     results: list[dict[str, Any]] = []
     creates = 0
     for task in processed_candidates:
@@ -1008,14 +1096,30 @@ def sync_issues(
                 continue
             if len(new_body.encode("utf-8")) > MAX_ISSUE_BODY_BYTES:
                 raise RuntimeError(f"managed issue body exceeds {MAX_ISSUE_BODY_BYTES} bytes: #{issue['number']}")
-            record.update(status="would_update" if apply else "preview_update", issue_number=issue["number"], issue_url=issue.get("html_url"))
-            if apply and new_body != body:
+            metadata_patch = _metadata_patch(task, issue, metadata_index)
+            metadata_changed = (
+                sorted(
+                    label["name"] for label in issue.get("labels", [])
+                    if isinstance(label, dict) and label.get("name")
+                )
+                != metadata_patch["labels"]
+                or ("milestone" in metadata_patch
+                    and issue.get("milestone") is None)
+            )
+            record.update(
+                status="would_update" if apply else "preview_update",
+                issue_number=issue["number"],
+                issue_url=issue.get("html_url"),
+                labels=metadata_patch["labels"],
+                milestone=metadata_patch.get("milestone"),
+            )
+            if apply and (new_body != body or metadata_changed):
                 updated = _run_issue_mutation(
                     repo_root,
                     repo,
                     "PATCH",
                     f"repos/{repo}/issues/{issue['number']}",
-                    {"body": new_body},
+                    {"body": new_body, **metadata_patch},
                 )
                 record.update(status="updated", issue_url=updated.get("html_url") or issue.get("html_url"))
             elif apply:
@@ -1044,14 +1148,19 @@ def sync_issues(
             record["status"] = "skipped_run_limit"
             results.append(record)
             continue
-        record["status"] = "would_create" if apply else "preview_create"
+        metadata_patch = _metadata_patch(task, None, metadata_index)
+        record.update(
+            status="would_create" if apply else "preview_create",
+            labels=metadata_patch["labels"],
+            milestone=metadata_patch["milestone"],
+        )
         if apply:
             created = _run_issue_mutation(
                 repo_root,
                 repo,
                 "POST",
                 f"repos/{repo}/issues",
-                {"title": record["title"], "body": body},
+                {"title": record["title"], "body": body, **metadata_patch},
             )
             record.update(status="created", issue_number=created["number"], issue_url=created.get("html_url"))
         creates += 1
