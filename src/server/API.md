@@ -1521,10 +1521,11 @@ acceptance.
   as applicable) rather than 404; 404 remains reserved for confirmed absence.
 - MVCC `GET /api/v1/mvcc/keys/{key}`, timestamped reads, and
   `GET /api/v1/mvcc/keys/{key}/versions` preserve typed storage failures.
-  Confirmed missing versions return 404; storage timeout returns 504;
-  unavailable, closed, cancelled or I/O failure returns 503; and corruption or
-  other internal storage failure returns 500. Error bodies contain no backend
-  status text, and version-list scans never publish partial success.
+  Point reads return 404 only for confirmed missing versions. Storage timeout
+  returns 504; unavailable, closed, cancelled or I/O failure returns 503; and
+  corruption or other internal storage failure returns 500. Error bodies contain
+  no backend status text, and version-list scans return an empty list only for a
+  successful scan with no versions and never publish partial success.
 - `server.aql_full_scan_entry_limit` in the `themis_server` startup JSON or
   YAML config sets an immutable per-scan entry budget; e.g.
   `server: { aql_full_scan_entry_limit: 10000 }`. It must be a non-negative

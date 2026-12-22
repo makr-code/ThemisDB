@@ -19,6 +19,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -36,7 +37,6 @@
 
 namespace {
 
-namespace errors = themis::errors;
 using json = nlohmann::json;
 
 enum class ReadFailure {
