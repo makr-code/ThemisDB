@@ -480,11 +480,11 @@ class DeveloperDiarySyncTests(unittest.TestCase):
             for number in range(1, 5)
         ]
         with patch.object(diary, "_issue_index", return_value=[]):
-            result = diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", max_new_issues=1, max_candidates=3)
+            result = diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", max_new_issues=2, max_candidates=3)
 
         self.assertEqual(result["candidate_count"], 4)
         self.assertEqual(result["created_count"], 0)
-        self.assertEqual(result["would_create_count"], 1)
+        self.assertEqual(result["would_create_count"], 2)
         self.assertEqual(
             result["results"][0]["labels"],
             ["area:alpha", "automation", "priority:high", "queue/roadmap-copilot", "status:open", "type:enhancement"],
@@ -492,9 +492,19 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         self.assertEqual(result["results"][0]["milestone"], 1)
         self.assertEqual(
             [entry["status"] for entry in result["results"]],
-            ["preview_create", "skipped_run_limit", "skipped_run_limit", "skipped_candidate_limit"],
+            ["preview_create", "preview_create", "skipped_run_limit", "skipped_candidate_limit"],
         )
-        self.assertEqual(self.title_search_mock.call_count, 1)
+        self.assertEqual(self.title_search_mock.call_count, 2)
+
+    def test_issue_batch_limit_remains_bounded(self):
+        self.assertEqual(diary.MAX_ISSUES_PER_RUN, 10)
+        with self.assertRaisesRegex(ValueError, "between 0 and 10"):
+            diary.sync_issues(
+                sample_tree(self.tmp_path),
+                repo_root=self.tmp_path,
+                repo="owner/repo",
+                max_new_issues=11,
+            )
 
     def test_issue_sync_rejects_untrusted_repository_path_before_api_calls(self):
         report = sample_tree(self.tmp_path)

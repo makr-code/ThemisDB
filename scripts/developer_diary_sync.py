@@ -53,7 +53,7 @@ MAX_ISSUE_BODY_BYTES = 60000
 MAX_COPILOT_INPUT_TASKS = 150
 MAX_COPILOT_PROMPT_BYTES = 64 * 1024
 MAX_COPILOT_SUMMARY_LENGTH = 500
-MAX_ISSUES_PER_RUN = 1
+MAX_ISSUES_PER_RUN = 10
 MAX_ISSUE_CANDIDATES = 50
 MAX_ISSUE_INDEX_ITEMS = 1000
 ISSUE_INDEX_TIMEOUT_SECONDS = 600
@@ -938,7 +938,7 @@ def _issue_index(repo_root: Path, repo: str) -> list[dict[str, Any]]:
     ]
     if len(issues) > MAX_ISSUE_INDEX_ITEMS:
         raise RuntimeError(
-            f"GitHub issue inventory exceeds the safe limit of {MAX_ISSUE_INDEX_ITEMS} entries"
+            f"managed issue inventory exceeds the safe limit of {MAX_ISSUE_INDEX_ITEMS} entries"
         )
     return issues
 
