@@ -1037,10 +1037,16 @@ static void BM_PointLookup_WithDeserialize(benchmark::State& state) {
     for (auto _ : state) {
         const auto& [storage_key, pk] = lookup_pairs[idx % N];
         auto blob = env.storage->get(storage_key);
-        if (blob.has_value()) {
-            auto entity = BaseEntity::deserialize(pk, *blob);
-            benchmark::DoNotOptimize(entity);
+        if (!blob) {
+            state.SkipWithError(blob.error().message().c_str());
+            break;
         }
+        if (!*blob) {
+            state.SkipWithError("Point lookup returned no entity");
+            break;
+        }
+        auto entity = BaseEntity::deserialize(pk, **blob);
+        benchmark::DoNotOptimize(entity);
         ++idx;
     }
     state.SetItemsProcessed(static_cast<int64_t>(state.iterations()));
@@ -1072,15 +1078,24 @@ static void BM_PointLookup_P99(benchmark::State& state) {
             const auto& [storage_key, pk] = lookup_pairs[i % N];
             auto t0 = std::chrono::high_resolution_clock::now();
             auto blob = env.storage->get(storage_key);
-            if (blob.has_value()) {
-                auto entity = BaseEntity::deserialize(pk, *blob);
-                benchmark::DoNotOptimize(entity);
+            if (!blob) {
+                state.SkipWithError(blob.error().message().c_str());
+                break;
             }
+            if (!*blob) {
+                state.SkipWithError("Point lookup returned no entity");
+                break;
+            }
+            auto entity = BaseEntity::deserialize(pk, **blob);
+            benchmark::DoNotOptimize(entity);
             auto t1 = std::chrono::high_resolution_clock::now();
             samples_us.push_back(
                 std::chrono::duration_cast<std::chrono::duration<double, std::micro>>(t1 - t0).count());
         }
 
+        if (state.skipped()) {
+            break;
+        }
         const double p99_us  = percentile_us(samples_us, 99.0);
         const double mean_us = std::accumulate(samples_us.begin(), samples_us.end(), 0.0)
                                / static_cast<double>(samples_us.size());

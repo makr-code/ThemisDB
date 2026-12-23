@@ -145,12 +145,25 @@ foreach(_src IN LISTS REPLICATION_AUTOGEN_PREFIX_TEST_SOURCES)
         ${THEMIS_ROOT_DIR}/include
         ${THEMIS_ROOT_DIR}/src
     )
-    target_link_libraries(${_target} PRIVATE
-        ${_replication_test_libs}
-        themis_core
-        spdlog::spdlog
-        Threads::Threads
-    )
+    if(_stem STREQUAL "test_replication_geo_placement_wal_shipping_focused" OR
+       _stem STREQUAL "test_replication_ha")
+        # This suite does not use GMock. Avoid the separate Windows GMock
+        # registry, which can make gtest_main register zero tests.
+        target_link_libraries(${_target} PRIVATE
+            GTest::gtest
+            GTest::gtest_main
+            themis_core
+            spdlog::spdlog
+            Threads::Threads
+        )
+    else()
+        target_link_libraries(${_target} PRIVATE
+            ${_replication_test_libs}
+            themis_core
+            spdlog::spdlog
+            Threads::Threads
+        )
+    endif()
     target_compile_definitions(${_target} PRIVATE THEMIS_TEST_BUILD=1)
     if(_stem STREQUAL "test_replication_ha")
         target_link_libraries(${_target} PRIVATE zstd::zstd)

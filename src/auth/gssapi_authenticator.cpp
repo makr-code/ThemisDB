@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <sstream>
 #include <cstring>
+#include <openssl/evp.h>
 
 #ifdef _WIN32
 #ifndef MICROSOFT_KERBEROS_NAME_A
@@ -28,6 +29,55 @@
 
 namespace themis {
 namespace auth {
+namespace {
+
+std::optional<std::vector<uint8_t>> decodeGSSAPIToken(
+    const std::string& token)
+{
+    if (token.empty() || token.size() > MAX_GSSAPI_TOKEN_SIZE ||
+        token.size() % 4 != 0) {
+        return std::nullopt;
+    }
+    for (std::size_t index = 0; index < token.size(); ++index) {
+        const unsigned char value =
+            static_cast<unsigned char>(token[index]);
+        const bool padding =
+            value == '=' && index + 2 >= token.size();
+        const bool alphabet =
+            (value >= 'A' && value <= 'Z') ||
+            (value >= 'a' && value <= 'z') ||
+            (value >= '0' && value <= '9') ||
+            value == '+' || value == '/';
+        if (!alphabet && !padding) {
+            return std::nullopt;
+        }
+        if (value == '=' &&
+            (index < token.size() - 2 ||
+             (index + 1 < token.size() && token[index + 1] != '='))) {
+            return std::nullopt;
+        }
+    }
+
+    std::vector<uint8_t> decoded((token.size() / 4) * 3);
+    const int length = EVP_DecodeBlock(
+        decoded.data(),
+        reinterpret_cast<const unsigned char*>(token.data()),
+        static_cast<int>(token.size()));
+    if (length < 0) {
+        return std::nullopt;
+    }
+    std::size_t padding = 0;
+    if (!token.empty() && token.back() == '=') {
+        ++padding;
+    }
+    if (token.size() > 1 && token[token.size() - 2] == '=') {
+        ++padding;
+    }
+    decoded.resize(static_cast<std::size_t>(length) - padding);
+    return decoded;
+}
+
+} // namespace
 
 GSSAPIAuthenticator::GSSAPIAuthenticator()
     : initialized_(false)
@@ -199,12 +249,18 @@ GSSAPIAuthResult GSSAPIAuthenticator::authenticateToken(const std::string& token
         return GSSAPIAuthResult::Failed("Empty authentication token");
     }
     
-    // Decode base64 token (simplified - in production use proper base64 decoder)
-    // For now, assume token is already in binary format or use existing base64 utilities
-    std::vector<uint8_t> token_bytes(token.begin(), token.end());
+    const auto token_bytes = decodeGSSAPIToken(token);
+    if (!token_bytes) {
+        if (audit_logger_) {
+            audit_logger_->logSecurityEvent(
+                utils::SecurityEventType::LOGIN_FAILED,
+                "", "kerberos/principal", {{"reason", "invalid_token_encoding"}});
+        }
+        return GSSAPIAuthResult::Failed("Invalid GSSAPI token encoding");
+    }
     
     std::string principal_name = {};
-    if (!acceptSecurityContext(token_bytes, principal_name)) {
+    if (!acceptSecurityContext(*token_bytes, principal_name)) {
         if (audit_logger_) {
             audit_logger_->logSecurityEvent(utils::SecurityEventType::LOGIN_FAILED,
                 "", "kerberos/principal", {{"reason", "context_rejected"}});
@@ -383,10 +439,11 @@ std::vector<std::string> GSSAPIAuthenticator::mapPrincipalToRoles(
         }
     }
     
-    // If no roles matched, assign default readonly role
+    // A successful ticket authenticates the principal but is not an
+    // authorization grant. Leave unmapped principals roleless so the
+    // middleware fails closed for every nonempty scope.
     if (roles.empty()) {
-        THEMIS_WARN("No role mapping found for principal '{}', assigning 'readonly'", principal);
-        roles.push_back("readonly");
+        THEMIS_WARN("No role mapping found for principal '{}'", principal);
     }
     
     return roles;

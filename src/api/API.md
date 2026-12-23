@@ -29,7 +29,13 @@ Related issues: #7093, #7167
 
 - `TransportPolicyMiddleware` wraps an `IHttpHandler`; its `handle()` returns `Result<HttpResponse>`.
 - `GrpcApiServer` exposes `initialize`, service registration, `start`, `stop`, and `isRunning`; initialization/start report success as `bool`.
-- `WsChangeHandler::validate()` returns an `UpgradeDecision`; its fields include upgrade decision, rejection status/reason, and parsed subscription context.
+- `WsChangeHandler::validate()` returns an `UpgradeDecision`; it now requires an
+  enabled `cdc:subscribe` credential, a verified nonempty principal/tenant and
+  an exact collection grant for `/v2/changes`. The decision carries the exact
+  `collection` and authorization header needed by the session's delayed
+  revalidation; `key_prefix` is rejected rather than converted to a global
+  scope. The constructor accepts the server policy engine when collection
+  validation is required.
 - `GraphQLWsHandler` is a frame processor, not proof of a server route. Its
   literal-only CDC binding, callback lifetime and queued-frame delivery limits
   are described in [architecture](ARCHITECTURE.md) and [roadmap](ROADMAP.md).

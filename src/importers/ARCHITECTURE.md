@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-22"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -10,7 +10,7 @@ Human_Review: false
 Human_Author: "ThemisDB Team"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
-Canonical_References: "include/importers/importer_interface.h; include/importers/importers_api_contract.h; src/importers/*.cpp; src/server/import_api_handler.cpp; tools/import_cli.cpp"
+Canonical_References: "include/importers/importer_interface.h; include/importers/importers_api_contract.h; src/importers/*.cpp; tools/import_cli.cpp"
 Related_Reference: "makr-code/ThemisDB#7353"
 ---
 
@@ -34,8 +34,12 @@ not imply that every connector implements every option.
 
 - Connectors own source-specific parsing and I/O; destination publication is
   owned by the caller-provided callback or host.
-- `ImportApiHandler` and the CLI are separate consumers with different wiring;
-  neither establishes production storage publication for every connector.
+- The standalone CLI is a consumer of importer-related parsing, but it does not
+  establish production storage publication for every connector.
+- The former `ImportApiHandler` HTTP surface was retired because it had no
+  production owner, route registration, authorization context, destination
+  sink, or shutdown/lifetime owner. `/content/import` remains a separate
+  `ContentApiHandler` contract and is not a migration alias for connector jobs.
 - Wizard and Debezium paths currently report callback/count activity without
   proving durable storage writes.
 
@@ -43,13 +47,10 @@ not imply that every connector implements every option.
 
 **Provides.** [`IImporter`](../../include/importers/importer_interface.h)
 exposes synchronous and asynchronous import, stats/errors and cancellation.
-[`ImportApiHandler`](../server/import_api_handler.cpp) holds injected
-`shared_ptr` importers and calls `importDataAsync`; its MySQL route instead
-resolves a registry plugin, and its S3 route uses the injected S3 importer.
-These are implemented route paths, not proof of host integration: a search of
-`src/` found no construction of `ImportApiHandler`, so route registration and
-production availability remain unverified. The PostgreSQL route dereferences
-its injected importer without a null guard.
+The `/api/v1/import/*` and `/import/wizard` routes are not provided by
+`HttpServer`. SVR-IMP-01 found no construction or production consumer for the
+former handler; its public header, source, route wizard, build registrations,
+and synthetic route tests were removed instead of adding an ownerless wrapper.
 The [`WikipediaIngestionPlugin`](wikipedia_plugin.cpp) owns the Wikipedia pipeline.
 The [Wikipedia LLM plugin](../llm_wiki/wikipedia/llm_wiki_plugin_impl.cpp)
 does not currently call it: `ingestWikipediaDump()` ignores its inputs and
@@ -64,9 +65,6 @@ and registry lookup do not establish that an artifact is installed or loaded.
 **Contract.** Callers must supply authorization and tenant-scoped source,
 destination and artifact access: omitting `permission_check` is not a denial.
 Stats may contain failed or skipped rows; cancellation does not prove rollback.
-The server cancellation handler signals its default importer even for a
-registered job, and its comment warns that jobs sharing that importer share
-cancellation; do not assume per-job or S3/MySQL cancellation isolation.
 Flat-file asynchronous work captures `this` in a detached thread while its
 destructor only calls `cancel()`; the caller must keep the importer alive until
 the future completes. Cancellation alone is not a join. Flat-file capabilities
@@ -117,10 +115,9 @@ count and an unknown total, not a durable checkpoint; these paths do not
 consume `checkpoint_file` or provide source identity/replay coordination. The
 loops synchronously wait for a slow callback, but there is no queue budget or
 cancellation while a callback blocks.
-The [server handler](../server/import_api_handler.cpp#L243) creates options from
-JSON and launches an injected importer, but installs no row-writing callback.
-This only implies the above behavior **if** that importer is a flat-file
-implementation; deployment injection is not established by this inspection.
+There is no server import handler that installs a row-writing callback. A
+future HTTP owner must explicitly define authorization, tenant, sink, option
+validation, async lifetime and cancellation before exposing a route.
 
 ### SQLite SQL dump
 
@@ -221,9 +218,9 @@ connector-specific acceptance refinements.
 ```mermaid
 flowchart TD
     prod["Production process"] --> http["HttpServer"]
-    api["ImportApiHandler"] -. "no production construction found" .-> http
-    api --> injected["Injected importer"]
-    injected --> connector["Connector parsing and source I/O"]
+    retired["Retired /api/v1/import/* and /import/wizard"] -. "removed; no production owner" .-> http
+    retired --> no_sink["No migration wrapper or fallback"]
+    connector["Connector parsing and source I/O"]
     connector --> callback["Caller-owned row callback"]
     callback --> sink["Destination commit is not established"]
     wizard["ImportWizard"] --> count["Callback/count only"]

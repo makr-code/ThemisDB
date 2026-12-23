@@ -99,8 +99,18 @@ class SourceAuditWorkflowTests(unittest.TestCase):
         self.assertIn("if-no-files-found: error", self.text)
 
     def test_copilot_assignment_requires_draft_pr_contract(self) -> None:
-        self.assertIn("/assignees", self.text)
-        self.assertIn("-f \"assignees[]=Copilot\"", self.text)
+        self.assertIn("gh agent-task create", self.text)
+        self.assertIn("DERIVED WORK ORDER", self.text)
+        self.assertIn("Convert the plan into concrete TODOs", self.text)
+        self.assertIn("PRIMARY TASK", self.text)
+        self.assertIn("GH_TOKEN: ${{ secrets.THEMIS_TOKEN }}", self.text)
+        self.assertIn("Fixes #$ISSUE_NUMBER", self.text)
+        dispatch = self.text.split("- name: Assign Copilot to source audit task", 1)[1]
+        dispatch = dispatch.split("- name: Write dispatch summary", 1)[0]
+        self.assertIn("GH_TOKEN: ${{ secrets.THEMIS_TOKEN }}", dispatch)
+        self.assertNotIn("GH_TOKEN: ${{ github.token }}", dispatch)
+        self.assertIn("without returning agent task evidence", self.text)
+        self.assertIn("Preserve the repository PR template", self.text)
         self.assertIn("draft PR against", self.text)
         self.assertIn("develop", self.text)
         self.assertIn(

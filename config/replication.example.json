@@ -2,6 +2,9 @@
   "replication": {
     "shipper_enabled": true,
     "primary_id": "primary-node-1",
+    "source_epoch": 1,
+    "receiver_source_id": "primary-node-1",
+    "receiver_source_epoch": 1,
     "batch_size": 100,
     "max_batch_bytes": 1048576,
     "ship_interval_ms": 100,
@@ -9,6 +12,7 @@
     "max_retry_delay_ms": 60000,
     "max_retries": 5,
     "health_check_interval_ms": 10000,
+    "authorization_header": "Bearer replace-with-receiver-admin-token",
     "compression": "zstd",
     "compression_level": 3,
     "replicas": [

@@ -541,8 +541,12 @@ MCP reads metadata through its own `SchemaManager`. Their response shapes and
 edge policies differ. The [plan's candidate inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#stats-candidate-inventory)
 records the evidence and leaves the shared-slice selection open.
 By contrast, HTTP `/api/v1/schema` and MCP `get_schema` both invoke
-`SchemaManager::toJSON()` on separately owned managers; they differ in
-authorization, response envelope and cache state. The
+`SchemaManager::toJSON()` on separately owned managers. Their reviewed
+authorization boundary is aligned: the host-injected metadata provider,
+enabled authenticator, verified principal/tenant, database-tenant check and
+metadata grant are evaluated before either manager is called. A missing
+provider is terminal (HTTP 503; MCP provider-unavailable error), never an
+instruction to scan. Response envelope and cache state may still differ. The
 [schema candidate inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#schema-candidate-inventory)
 specifies the prerequisites before treating this as a shared vertical slice.
 The [RPC/wire inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#schema-across-rpc-and-wire)
@@ -748,16 +752,14 @@ See the [CDC architecture](../cdc/ARCHITECTURE.md) and
 [`changefeed_api_handler.cpp`](changefeed_api_handler.cpp).
 
 HTTP/1 plain and TLS WebSocket upgrades are intercepted before the ordinary
-route pipeline and invoke the exact-path registered access check. The upgrade
-path does not inherit normal HTTP rate limiting or body checks. Dedicated
-`/v2/changes` and `/v2/cdc/stream` validation requires `cdc:subscribe` after
-the outer registered policy checks only `cdc:read`; current TCP and TLS denial
-branches do schedule the HTTP error with `doWrite()`. Generic `/v1/ws` and
-`/v2/ws` upgrades validate a token when auth is enabled, but the message-level
-CDC subscription dispatch does not enforce `cdc:subscribe`, collection
-visibility, or tenant isolation. The dedicated decision carries user/tenant
-values, but the inspected handoff does not propagate those values into
-`/v2/cdc/stream` frame dispatch. Generic query messages call `QueryApiHandler`
+route pipeline and invoke the exact-path registered access check. The dedicated
+CDC routes require `cdc:subscribe` at that boundary and retain the
+provider-verified principal/tenant in the session. CDC subscription frames and
+delivery bind one exact collection to the tenant and current credential; raw
+`key_prefix`, identity drift, missing policy providers and unavailable
+group/partition decisions fail closed. Manager polling rechecks authorization
+and revocation closes/removes the session before another delivery. Generic
+query messages call `QueryApiHandler`
 directly rather than re-entering the HTTP route pipeline; the validated upgrade
 token is not automatically forwarded. `/mcp/ws` has separate Origin checks and
 per-message authorization against the original request identity. See the
@@ -771,18 +773,17 @@ tenant/collection isolation or revocation handling.
 
 The HTTP session queue is count-bounded, not byte-bounded; the separate wire
 WebSocket queue has no observed bound. HTTP CDC progress after enqueue is not a
-network acknowledgement or proof of peer delivery. A disconnected HTTP
-WebSocket becomes inactive but remains owned in the manager map until
-`closeAll()`; no production `removeSession()` caller was found. The HTTP
+network acknowledgement or proof of peer delivery. Handshake/read/write
+failure, normal close and delayed CDC authorization denial now remove the
+session from the manager. This addresses stale ownership, not byte limits. The HTTP
 connection counter is released with the original session after socket
 transfer, not by an independent upgraded-WebSocket admission cap. Shutdown
 dispatches Beast close on the session executor, but latency has not been
 measured. The existing [session lifecycle task](ROADMAP.md#in-progress) owns
 byte bounds, admission, removal/reaping, delivery semantics and asynchronous
 close tests. These are source observations, not measured resource or delivery
-guarantees. The CDC poll scans the retained map, and
-`isSubscribedToCDC()` reads `cdc_subscribed_` without the mutex used by its
-writers; multi-worker subscription-state synchronization remains open.
+guarantees. The CDC poll still scans the active manager map, and queued writes
+remain an entry-count rather than a byte-bound contract.
 
 The wire-protocol WebSocket server is a separate network ingress and does not
 inherit HTTP auth or route scopes. Its explicit identity/resource
@@ -1399,13 +1400,20 @@ distinct; acceptance is tracked in the [server roadmap](ROADMAP.md) and
 `ContentApiHandler::handleFulltextSearch()` with a server-derived cooperative
 deadline, and the handler calls the injected `SecondaryIndexManager` directly.
 The result contains primary keys and scores; this route does not use
-`src/search/HybridSearch` or hydrate documents. Route policy requires
-`data:read`, but the handler receives no verified principal/tenant context and
-does not apply a collection-level resource filter in this call. The JSON
-`limit` caps returned rows only: BM25 currently materializes and scores all
-candidates before sorting and slicing. Synchronous RocksDB gets and sorting
-remain checkpoint-only. Keep route/resource authorization separate from index
-availability and request-budget work; see the [server roadmap](ROADMAP.md),
+`src/search/HybridSearch` or hydrate documents. After validating the table name
+and before calling `hasFulltextIndex()` or scanning the index, the handler
+requires a provider-verified principal with `data:read`, a nonempty tenant
+matching the content handler's configured sole tenant, and an exact
+`PolicyEngine` grant for `collection:<table>` plus `read`. Disabled or absent
+authentication is allowed only by the same explicit trusted single-tenant
+switch; it never takes identity from request headers or JSON. A missing policy
+provider denies, and denied requests do not inspect index metadata or touch
+storage. The host composition must supply the tenant and policy provider;
+otherwise the route remains fail closed. The JSON `limit` caps returned rows
+only: BM25 currently materializes and scores all candidates before sorting and
+slicing. Synchronous RocksDB gets and sorting remain checkpoint-only. Keep
+route/resource authorization separate from index availability and request
+budget work; see the [server roadmap](ROADMAP.md),
 [search budget task](../search/ROADMAP.md#in-progress) and
 [index architecture](../index/ARCHITECTURE.md#full-text-lifecycle-and-consumer-boundary).
 

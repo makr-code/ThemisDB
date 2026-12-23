@@ -96,9 +96,11 @@ struct ChangefeedBufferStats {
     
     std::chrono::steady_clock::time_point last_flush_time;
     
-    // Delete copy and move operations due to atomic members.
-    ChangefeedBufferStats(const ChangefeedBufferStats&) = delete;
-    ChangefeedBufferStats& operator=(const ChangefeedBufferStats&) = delete;
+    // Stats are returned as a value snapshot. Atomic counters retain their
+    // existing accessor shape while the snapshot itself is isolated from
+    // subsequent buffer mutations.
+    ChangefeedBufferStats(const ChangefeedBufferStats& other);
+    ChangefeedBufferStats& operator=(const ChangefeedBufferStats& other);
     ChangefeedBufferStats(ChangefeedBufferStats&&) noexcept = delete;
     ChangefeedBufferStats& operator=(ChangefeedBufferStats&&) noexcept = delete;
     ChangefeedBufferStats() = default;
@@ -151,7 +153,7 @@ public:
      * @brief Get Stats.
      * @return Return value.
      */
-    const ChangefeedBufferStats& getStats() const;
+    ChangefeedBufferStats getStats() const;
     
     const CDCMetrics& getMetrics() const { return metrics_; }
     
@@ -161,7 +163,7 @@ public:
      */
     void resetMetrics() { metrics_.reset(); }
     
-    const ChangefeedBufferConfig& getConfig() const { return config_; }
+    ChangefeedBufferConfig getConfig() const;
     
     /**
      * @brief Set Config.
@@ -195,7 +197,10 @@ private:
             // Rough memory estimate
             memory_bytes = sizeof(Changefeed::ChangeEvent) + 
                           event.key.size() + 
-                          (event.value.has_value() ? event.value->size() : 0);
+                          (event.value.has_value() ? event.value->size() : 0) +
+                          (event.before_snapshot.has_value() ? event.before_snapshot->size() : 0) +
+                          (event.after_snapshot.has_value() ? event.after_snapshot->size() : 0) +
+                          event.metadata.dump().size();
         }
     };
     
@@ -258,14 +263,21 @@ private:
      * @brief Flush Thread.
      */
     void flushThread();
-    size_t flushInternal(bool lock_held = false);
+    size_t flushInternal();
     /**
      * @brief Flush Buffer.
      * @param[in] event_type Input parameter.
      * @param[in,out] buffer Input/output parameter.
      * @return Return value.
      */
-    size_t flushBuffer(Changefeed::ChangeEventType event_type, EventTypeBuffer& buffer);
+    struct FlushResult {
+        size_t flushed = 0;
+        size_t failed = 0;
+        size_t memory_flushed = 0;
+    };
+    FlushResult flushBuffer(Changefeed::ChangeEventType event_type,
+                            EventTypeBuffer& buffer,
+                            const ChangefeedBufferConfig& config);
     /**
      * @brief Should Flush Buffer.
      * @param[in] buffer Input parameter.

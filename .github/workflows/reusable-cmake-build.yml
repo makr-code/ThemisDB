@@ -576,7 +576,7 @@ jobs:
           DEPENDENCY_MODE: ${{ inputs.windows_dependency_mode }}
         run: |
           set -euo pipefail
-          if [ "${RUNNER_OS:-}" = "Windows" ] && [ "${DEPENDENCY_MODE:-off}" != "off" ]; then
+          if [ "${RUNNER_OS:-}" = "Windows" ] && [ "${DEPENDENCY_MODE:-off}" = "prepare" ]; then
             sccache_gha_enabled=false
           else
             sccache_gha_enabled=true
@@ -588,12 +588,12 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Install sccache
-        if: steps.reuse_validate.outcome != 'success' && inputs.enable_sccache_gha && !(runner.os == 'Windows' && inputs.windows_dependency_mode != 'off')
+        if: steps.reuse_validate.outcome != 'success' && inputs.enable_sccache_gha && !(runner.os == 'Windows' && inputs.windows_dependency_mode == 'prepare')
         continue-on-error: true
         uses: mozilla-actions/sccache-action@v0.0.6
 
       - name: Prioritize the configured sccache binary
-        if: steps.reuse_validate.outcome != 'success' && inputs.enable_sccache_gha && !(runner.os == 'Windows' && inputs.windows_dependency_mode != 'off')
+        if: steps.reuse_validate.outcome != 'success' && inputs.enable_sccache_gha && !(runner.os == 'Windows' && inputs.windows_dependency_mode == 'prepare')
         shell: bash
         run: |
           set -euo pipefail

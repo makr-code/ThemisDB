@@ -184,6 +184,7 @@ static inline void portable_gmtime_r_impl(const time_t* t, std::tm* out) {
 }
 
 #include "server/reports_api_handler.h"
+#include "auth/gssapi_authenticator.h"
 #include "server/auth_middleware.h"
 #include "server/route_auth_policy.h"
 #include "server/ranger_adapter.h"
@@ -989,37 +990,13 @@ HttpServer::HttpServer(
     std::shared_ptr<TransactionManager> tx_manager,
     std::shared_ptr<sharding::WALApplier> wal_applier,
     std::shared_ptr<sharding::WALManager> wal_manager,
-    std::shared_ptr<sharding::ReplicationCoordinator> replication_coordinator
-)
-    : HttpServer(
-        config,
-        std::move(storage),
-        std::move(secondary_index),
-        std::move(graph_index),
-        std::move(vector_index),
-        std::move(tx_manager),
-        std::move(wal_applier),
-        std::move(wal_manager),
-        std::move(replication_coordinator),
-        nullptr,
-        nullptr)
-{}
-
-HttpServer::HttpServer(
-    const Config& config,
-    std::shared_ptr<themis::RocksDBWrapper> storage,
-    std::shared_ptr<themis::SecondaryIndexManager> secondary_index,
-    std::shared_ptr<GraphIndexManager> graph_index,
-    std::shared_ptr<VectorIndexManager> vector_index,
-    std::shared_ptr<TransactionManager> tx_manager,
-    std::shared_ptr<sharding::WALApplier> wal_applier,
-    std::shared_ptr<sharding::WALManager> wal_manager,
     std::shared_ptr<sharding::ReplicationCoordinator> replication_coordinator,
     std::shared_ptr<sharding::MultiPrimaryCoordinator> multi_primary_coordinator,
     std::shared_ptr<sharding::HealthMonitor> health_monitor,
     std::shared_ptr<sharding::CollectionRedundancyManager> redundancy_manager,
     std::shared_ptr<sharding::ConsistentHashRing> hash_ring,
-    std::shared_ptr<sharding::ShardTopology> shard_topology
+    std::shared_ptr<sharding::ShardTopology> shard_topology,
+    std::shared_ptr<sharding::EntityWALOutboxRelay> entity_wal_outbox_relay
 )
     : config_(config)
     , storage_(std::move(storage))
@@ -1035,6 +1012,7 @@ HttpServer::HttpServer(
     , redundancy_manager_(std::move(redundancy_manager))
     , hash_ring_(std::move(hash_ring))
     , shard_topology_(std::move(shard_topology))
+    , entity_wal_outbox_relay_(std::move(entity_wal_outbox_relay))
     , request_timeout_ms_live_(config.request_timeout_ms)
     , ioc_(static_cast<int>(config_.num_threads))
     , acceptor_(ioc_)
@@ -1598,6 +1576,82 @@ HttpServer::HttpServer(
         THEMIS_INFO("Auth: JWT validation configured via environment");
     }
 
+    const bool kerberos_requested =
+        themis_env_enabled("THEMIS_KERBEROS_ENABLED");
+    const auto kerberos_principal =
+        themis_get_env("THEMIS_KERBEROS_SERVICE_PRINCIPAL");
+    if (kerberos_requested || kerberos_principal) {
+        if (!kerberos_requested || !kerberos_principal ||
+            kerberos_principal->empty()) {
+            throw std::invalid_argument(
+                "Kerberos requires THEMIS_KERBEROS_ENABLED=true and "
+                "THEMIS_KERBEROS_SERVICE_PRINCIPAL");
+        }
+
+        themis::auth::KerberosConfig kerberos_config;
+        kerberos_config.enabled = true;
+        kerberos_config.service_principal = *kerberos_principal;
+        if (auto keytab = themis_get_env("THEMIS_KERBEROS_KEYTAB_FILE")) {
+            kerberos_config.keytab_file = *keytab;
+        }
+        if (auto krb5_config =
+                themis_get_env("THEMIS_KERBEROS_KRB5_CONFIG")) {
+            kerberos_config.krb5_config = *krb5_config;
+        }
+        if (auto timeout =
+                themis_get_env("THEMIS_KERBEROS_CONTEXT_TIMEOUT_SECONDS")) {
+            try {
+                kerberos_config.context_timeout_seconds =
+                    std::stoi(*timeout);
+            } catch (const std::exception&) {
+                throw std::invalid_argument(
+                    "THEMIS_KERBEROS_CONTEXT_TIMEOUT_SECONDS must be an integer");
+            }
+            if (kerberos_config.context_timeout_seconds <= 0) {
+                throw std::invalid_argument(
+                    "THEMIS_KERBEROS_CONTEXT_TIMEOUT_SECONDS must be positive");
+            }
+        }
+        // A successful Negotiate exchange is terminal. ThemisDB does not
+        // reinterpret its rejection as Basic, bearer, API-key, or JWT.
+        kerberos_config.fallback_to_basic = false;
+
+        if (auto mappings =
+                themis_get_env("THEMIS_KERBEROS_PRINCIPAL_MAPPINGS")) {
+            std::size_t begin = 0;
+            while (begin < mappings->size()) {
+                const auto end = mappings->find(';', begin);
+                const auto entry = mappings->substr(
+                    begin, end == std::string::npos
+                               ? std::string::npos
+                               : end - begin);
+                const auto equals = entry.find('=');
+                if (entry.empty() || equals == std::string::npos ||
+                    equals == 0 || equals + 1 == entry.size()) {
+                    throw std::invalid_argument(
+                        "THEMIS_KERBEROS_PRINCIPAL_MAPPINGS must use "
+                        "principal-pattern=role entries separated by ';'");
+                }
+                kerberos_config.principal_mappings.push_back({
+                    entry.substr(0, equals), entry.substr(equals + 1)});
+                if (end == std::string::npos) {
+                    break;
+                }
+                begin = end + 1;
+            }
+        }
+
+        if (!auth_->enableKerberos(kerberos_config)) {
+            throw std::runtime_error(
+                "Kerberos provider initialization failed; listener startup "
+                "was rejected");
+        }
+        THEMIS_INFO(
+            "Auth: Kerberos/GSSAPI validation configured via environment "
+            "(principal_mappings={})",
+            kerberos_config.principal_mappings.size());
+    }
+
     if (config_.entity_tenant_id.empty()) {
         if (auto tenant = themis_get_env("THEMIS_ENTITY_TENANT_ID")) {
             config_.entity_tenant_id = *tenant;
@@ -2020,7 +2074,8 @@ HttpServer::HttpServer(
     THEMIS_INFO("Prompt API Handler initialized");
     // Initialize Graph API Handler
     graph_api_ = std::make_unique<themis::server::GraphApiHandler>(
-        storage_, graph_index_, auth_
+        storage_, graph_index_, auth_, tx_manager_,
+        entity_wal_outbox_relay_
     );
     THEMIS_INFO("Graph API Handler initialized");
     // Initialize Index API Handler
@@ -2036,7 +2091,8 @@ HttpServer::HttpServer(
     server::EntityApiConfig entity_config;
     entity_config.feature_cdc = config_.feature_cdc;
     entity_config.feature_geo = true; // Enable geo if spatial_index exists
-    entity_config.feature_replication = (replication_coordinator_ != nullptr);
+    entity_config.feature_replication =
+        entity_wal_outbox_relay_ != nullptr;
     entity_config.feature_raid = (redundancy_manager_ != nullptr && hash_ring_ != nullptr && shard_topology_ != nullptr);
     entity_config.local_shard_id = config_.raid_local_shard_id;
     entity_config.shard_rpc_tls_cert_path = config_.shard_rpc_tls_cert_path;
@@ -2069,7 +2125,8 @@ HttpServer::HttpServer(
         multi_primary_coordinator_,
         redundancy_manager_,
         hash_ring_,
-        shard_topology_
+        shard_topology_,
+        entity_wal_outbox_relay_
     );
     THEMIS_INFO("Entity API Handler initialized (RAID: {})", entity_config.feature_raid ? "enabled" : "disabled");
 
@@ -2101,13 +2158,6 @@ HttpServer::HttpServer(
         THEMIS_INFO("BPMN API Handler initialized (ProcessGraphManager not available - endpoints will return 503)");
     }
     
-    // Initialize Content API Handler
-    content_api_ = std::make_unique<themis::server::ContentApiHandler>(
-        storage_, content_manager_, nullptr, auth_,
-        secondary_index_, vector_index_
-    );
-    THEMIS_INFO("Content API Handler initialized");
-
     // Initialize ContentFS (binary content CRUD over HTTP: PUT/GET/HEAD/DELETE /api/v1/content/fs/{pk})
     if (storage_) {
         try {
@@ -2120,21 +2170,10 @@ HttpServer::HttpServer(
     
     // Initialize Changefeed API Handler if changefeed is available
     if (changefeed_) {
-#ifdef THEMIS_ENABLE_SSE
-        auto sse_manager_view = sse_manager_
-            ? std::shared_ptr<themis::server::SseConnectionManager>(
-                  sse_manager_.get(),
-                  [](themis::server::SseConnectionManager*) {})
-            : std::shared_ptr<themis::server::SseConnectionManager>();
-#endif
         changefeed_api_ = std::make_unique<themis::server::ChangefeedApiHandler>(
             storage_, changefeed_,
-#ifdef THEMIS_ENABLE_SSE
-            sse_manager_view,
-#else
-            nullptr,
-#endif
-            auth_, config_.feature_cdc
+            auth_, config_.feature_cdc, config_.entity_tenant_id,
+            config_.trusted_single_tenant_entity_crud, policy_engine_.get()
         );
         THEMIS_INFO("Changefeed API Handler initialized");
     }
@@ -2166,14 +2205,22 @@ HttpServer::HttpServer(
         tt_cfg.base_uncertainty_us = 1000;
         auto truetime = std::make_shared<themis::sharding::TrueTime>(tt_cfg);
         themis::sharding::DistributedTransactionCoordinator::Config dtxn_cfg;
-        dtxn_cfg.enable_recovery_log = true;
-        if (storage_) {
-            const auto& storage_config = storage_->getConfig();
-            const auto& wal_base = storage_config.wal_dir.empty()
-                ? storage_config.db_path
-                : storage_config.wal_dir;
-            dtxn_cfg.wal_directory =
-                (std::filesystem::path(wal_base) / "distributed_transactions_2pc").string();
+        dtxn_cfg.enable_recovery_log =
+            static_cast<bool>(
+                config_.distributed_txn_shared_wal_owner);
+        dtxn_cfg.wal_directory.clear();
+        dtxn_cfg.shared_wal_owner =
+            config_.distributed_txn_shared_wal_owner;
+        dtxn_cfg.shared_wal_stream_id =
+            config_.distributed_txn_shared_wal_stream_id;
+        dtxn_cfg.shared_wal_shard_id =
+            config_.distributed_txn_shared_wal_shard_id;
+        if (dtxn_cfg.enable_recovery_log &&
+            (dtxn_cfg.shared_wal_stream_id.empty() ||
+             dtxn_cfg.shared_wal_shard_id.empty())) {
+            throw std::runtime_error(
+                "HTTP distributed transaction coordinator requires the "
+                "canonical shared-WAL owner and stream binding");
         }
         distributed_txn_coordinator_ = std::make_shared<
             themis::sharding::DistributedTransactionCoordinator>(truetime, dtxn_cfg);
@@ -2429,6 +2476,7 @@ HttpServer::HttpServer(
             schema_api_handler_->setMetadataSecurityProvider(
                 config_.metadata_security_provider);
             schema_api_handler_->setAuthMiddleware(auth_);
+            schema_api_handler_->setDatabaseTenantId(config_.entity_tenant_id);
 
             // Wire metadata sub-components into SchemaApiHandler
             stats_collector_    = std::make_unique<StatisticsCollector>(*storage_);
@@ -2797,6 +2845,15 @@ HttpServer::HttpServer(
     if (entity_api_) {
         entity_api_->setPolicyEngine(policy_engine_.get());
     }
+    server::ContentApiConfig content_config;
+    content_config.tenant_id = config_.entity_tenant_id;
+    content_config.trusted_single_tenant_mode =
+        config_.trusted_single_tenant_entity_crud;
+    content_api_ = std::make_unique<themis::server::ContentApiHandler>(
+        storage_, content_manager_, nullptr, auth_,
+        secondary_index_, vector_index_, std::move(content_config),
+        policy_engine_.get());
+    THEMIS_INFO("Content API Handler initialized with collection policy");
     // ExportApiHandler expects themis::governance::PolicyEngine while HttpServer
     // currently owns themis::PolicyEngine. Keep exports operational without
     // unsafe cross-namespace pointer casting.
@@ -3036,13 +3093,50 @@ HttpServer::HttpServer(
     // POST /query - structured query
     request_validator_->registerSchema("POST", "/query", {
         {"type", "object"},
-        {"required", {"query"}},
+        {"required", {"table"}},
         {"properties", {
-            {"query",   {{"type", "string"}, {"minLength", 1}}},
-            {"limit",   {{"type", "integer"}, {"minimum", 1}, {"maximum", MAX_QUERY_LIMIT}}},
-            {"offset",  {{"type", "integer"}, {"minimum", 0}}},
-            {"filters", {{"type", "object"}}},
-            {"sort",    {{"type", "array"}}}
+            {"table",      {{"type", "string"}, {"minLength", 1}}},
+            {"predicates", {
+                {"type", "array"},
+                {"items", {
+                    {"type", "object"},
+                    {"required", {"column", "value"}},
+                    {"properties", {
+                        {"column", {{"type", "string"}, {"minLength", 1}}},
+                        {"value",  {{"type", "string"}}}
+                    }}
+                }}
+            }},
+            {"range", {
+                {"type", "array"},
+                {"items", {
+                    {"type", "object"},
+                    {"required", {"column"}},
+                    {"properties", {
+                        {"column",       {{"type", "string"}, {"minLength", 1}}},
+                        {"gte",          {{"type", "string"}}},
+                        {"lte",          {{"type", "string"}}},
+                        {"includeLower", {{"type", "boolean"}}},
+                        {"includeUpper", {{"type", "boolean"}}}
+                    }}
+                }}
+            }},
+            {"order_by", {
+                {"type", "object"},
+                {"required", {"column"}},
+                {"properties", {
+                    {"column", {{"type", "string"}, {"minLength", 1}}},
+                    {"desc",   {{"type", "boolean"}}},
+                    {"limit",  {{"type", "integer"}, {"minimum", 0}, {"maximum", MAX_QUERY_LIMIT}}}
+                }}
+            }},
+            {"timeout_ms",     {{"type", "integer"}, {"minimum", 0}, {"maximum", 120000}}},
+            {"optimize",       {{"type", "boolean"}}},
+            {"allow_full_scan",{{"type", "boolean"}}},
+            {"return",         {{"type", "string"}, {"enum", {"entities", "keys", "count"}}}},
+            {"decrypt",        {{"type", "boolean"}}},
+            {"stream",         {{"type", "boolean"}}},
+            {"explain",        {{"type", "boolean"}}}
         }}
     });
 
@@ -3076,11 +3170,49 @@ HttpServer::HttpServer(
     // POST /index/create - create index
     request_validator_->registerSchema("POST", "/index/create", {
         {"type", "object"},
-        {"required", {"field"}},
+        {"required", {"table"}},
         {"properties", {
-            {"field",   {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
-            {"type",    {{"type", "string"}}},
-            {"options", {{"type", "object"}}}
+            {"table",    {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
+            {"column",   {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
+            {"columns",  {{"type", "array"}, {"minItems", 2}, {"items", {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}}}},
+            {"type", {
+                {"type", "string"},
+                {"enum", {"regular", "hash", "range", "sparse", "geo", "ttl",
+                          "fulltext", "partial", "composite"}}
+            }},
+            {"unique",       {{"type", "boolean"}}},
+            {"ttl_seconds",  {{"type", "integer"}, {"minimum", 1}}},
+            {"predicate",    {{"type", "string"}, {"minLength", 1}}},
+            {"config",       {{"type", "object"}}}
+        }},
+        {"additionalProperties", false}
+    });
+
+    // POST /index/drop - remove one exact index type
+    request_validator_->registerSchema("POST", "/index/drop", {
+        {"type", "object"},
+        {"required", {"table"}},
+        {"properties", {
+            {"table",   {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
+            {"column",  {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
+            {"columns", {{"type", "array"}, {"minItems", 2}, {"items", {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}}}},
+            {"type", {
+                {"type", "string"},
+                {"enum", {"regular", "hash", "range", "sparse", "geo", "ttl",
+                          "fulltext", "partial", "composite"}}
+            }}
+        }},
+        {"additionalProperties", false}
+    });
+
+    // POST /index/rebuild - atomically rebuild one existing index
+    request_validator_->registerSchema("POST", "/index/rebuild", {
+        {"type", "object"},
+        {"required", {"table", "column"}},
+        {"properties", {
+            {"table",       {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
+            {"column",      {{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}},
+            {"throttle_us", {{"type", "integer"}, {"minimum", 0}}}
         }}
     });
 
@@ -3469,6 +3601,11 @@ void HttpServer::start() {
                     graph_index_->storageMode() ==
                         GraphIndexManager::StorageMode::FreshV2);
         }
+        mcp_server_->setAuthorizationProviders(
+            auth_,
+            config_.metadata_security_provider,
+            policy_engine_.get(),
+            config_.entity_tenant_id);
         THEMIS_WARN("MCP tenant entity mutations remain disabled: entity side-effect and tenant isolation parity is not established");
     }
 #else
@@ -4443,6 +4580,7 @@ namespace {
     PiiRevealGet,
     PiiDeleteDelete,
     WalApplyPost,
+    WalCapabilitiesGet,
        // Audit API
        AuditQueryGet,
        AuditExportCsvGet,
@@ -4775,6 +4913,10 @@ namespace {
     }
     if (path_only == "/api/v1/wal/apply" && method == http::verb::post) {
       return Route::WalApplyPost;
+    }
+    if (path_only == "/api/v1/wal/capabilities" &&
+        method == http::verb::get) {
+      return Route::WalCapabilitiesGet;
     }
     if ((target == "/config") && (method == http::verb::get || method == http::verb::post)) {
       return Route::Config;
@@ -6159,10 +6301,6 @@ std::optional<http::response<http::string_body>> HttpServer::authorizeMcpRequest
         return makeErrorResponse(http::status::forbidden,
                                  "MCP network transport requires an authenticated identity", req);
     }
-    if (!identity.tenant_id.empty()) {
-        return makeErrorResponse(http::status::forbidden,
-                                 "Tenant-scoped identities are not supported by MCP tools", req);
-    }
     if (authenticated_identity) {
         *authenticated_identity = std::move(identity);
     }
@@ -6540,7 +6678,13 @@ http::response<http::string_body> HttpServer::handleMcpRequest(
     auto status = http::status::ok;
     if (response_body.contains("error") && response_body["error"].is_object()) {
         const int error_code = response_body["error"].value("code", 0);
-        if (error_code == -32601) {
+        const auto data = response_body["error"].value("data", json::object());
+        const auto authorization_status = data.value("http_status", 0);
+        if (authorization_status == 401) {
+            status = http::status::unauthorized;
+        } else if (authorization_status == 503) {
+            status = http::status::service_unavailable;
+        } else if (error_code == -32601) {
             status = http::status::not_found;
         } else if (error_code == -32022) {
             status = http::status::bad_request;
@@ -7477,7 +7621,20 @@ http::response<http::string_body> HttpServer::routeRequest(
         }
     }
 
-    // Check rate limit BEFORE processing request
+    // Identity and route-scope authorization precede all stateful admission.
+    // This prevents denied or malformed requests from consuming rate-limit,
+    // tenant/session, connection, or query capacity.
+    AuthContext authenticated_identity;
+    if (auto denied = requireRegisteredAccess(
+            req, false, &authenticated_identity)) {
+        return std::move(*denied);
+    }
+#ifdef THEMIS_TEST_BUILD
+    test_route_dispatch_count_.fetch_add(1, std::memory_order_relaxed);
+#endif
+
+    // A verified identity may now own rate-limit state. Tenant quota selection
+    // below uses only the identity returned by that same authorization decision.
     if (auto rate_limit_response = checkRateLimit(req)) {
         auto end = std::chrono::steady_clock::now();
         auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
@@ -7486,46 +7643,46 @@ http::response<http::string_body> HttpServer::routeRequest(
         return *rate_limit_response;
     }
 
-    // Check tenant quotas BEFORE processing request
-    // Note: Tenant context will be acquired if tenant is identified
     std::optional<themis::TenantContext> tenant_ctx_opt;
     std::unique_ptr<themis::TenantContextGuard> tenant_guard;
     {
         auto& tenant_mgr = themis::TenantManager::instance();
-        
-        // Extract tenant ID from request - optimize by checking header directly first
         std::optional<std::string> tenant_id_opt;
-        auto tenant_header_it = req.find("X-Tenant-ID");
-        if (tenant_header_it != req.end()) {
-            tenant_id_opt = std::string(tenant_header_it->value());
+        const bool auth_enabled = auth_ && auth_->isEnabled();
+        if (auth_enabled) {
+            if (!authenticated_identity.tenant_id.empty()) {
+                tenant_id_opt = authenticated_identity.tenant_id;
+            }
         } else {
-            // Fallback: check path prefix (only if header not present)
+            // This is the only trusted exception to principal-derived tenant
+            // admission. Authentication-disabled operation is established
+            // explicitly by the loopback/development construction policy and
+            // preserves its existing header/domain/path/default routing.
+            if (!allow_unauthenticated_) {
+                return makeErrorResponse(
+                    http::status::service_unavailable,
+                    "Authentication is required for this deployment", req);
+            }
             std::unordered_map<std::string, std::string> headers = {};
-
             for (auto const& field : req) {
                 headers[std::string(field.name_string())] = std::string(field.value());
             }
             tenant_id_opt = tenant_mgr.extractTenantId(headers, target);
         }
-        
+
         if (tenant_id_opt) {
             const std::string& tenant_id = *tenant_id_opt;
-            
-            // Get tenant config and create context
             auto tenant_config = tenant_mgr.getTenant(tenant_id);
             if (tenant_config) {
-                tenant_ctx_opt = themis::TenantContext::fromConfig(*tenant_config, "");
-                
-                // Use RAII guard to acquire connection slot (automatically released on scope exit)
+                tenant_ctx_opt = themis::TenantContext::fromConfig(
+                    *tenant_config, authenticated_identity.user_id,
+                    authenticated_identity.groups);
                 tenant_guard = std::make_unique<themis::TenantContextGuard>(*tenant_ctx_opt);
-                
+
                 if (!tenant_guard->hasConnection()) {
-                    // Connection quota exceeded
                     auto end = std::chrono::steady_clock::now();
                     auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-                    
                     THEMIS_WARN("Tenant connection quota exceeded: tenant={}", tenant_id);
-                    
                     http::response<http::string_body> res{http::status::service_unavailable, req.version()};
                     res.set(http::field::content_type, "application/json");
                     nlohmann::json body = {
@@ -7537,34 +7694,25 @@ http::response<http::string_body> HttpServer::routeRequest(
                     res.body() = body.dump();
                     applyGovernanceHeaders(req, res);
                     res.prepare_payload();
-                    // Use separate metric for quota exceeded (not rate limited)
-                    // tenant_mgr has no recordQuotaExceeded, so we document this in logs only
                     recordLatency(duration);
                     span.setStatus(false, "tenant_quota_exceeded");
                     return res;
                 }
-                
-                // Check query quota for query endpoints
+
                 std::string quota_path = target;
                 auto qpos = quota_path.find('?');
                 if (qpos != std::string::npos) {
                   quota_path = quota_path.substr(0, qpos);
                 }
-                
-                // Use prefix match for /search/* to catch all search endpoints
                 bool is_query_endpoint = (quota_path == "/query" || 
                                          quota_path.rfind("/search/", 0) == 0 ||
                                          quota_path.rfind("/api/aql", 0) == 0);
-                
+
                 if (is_query_endpoint) {
-                    // Acquire query slot via RAII guard
                     if (!tenant_guard->acquireQuerySlot()) {
-                        // Query quota exceeded
                         auto end = std::chrono::steady_clock::now();
                         auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-                        
                         THEMIS_WARN("Tenant query quota exceeded: tenant={}", tenant_id);
-                        
                         http::response<http::string_body> res{http::status::service_unavailable, req.version()};
                         res.set(http::field::content_type, "application/json");
                         nlohmann::json body = {
@@ -7583,13 +7731,6 @@ http::response<http::string_body> HttpServer::routeRequest(
                 }
             }
         }
-    }
-    // tenant_guard will automatically release connection/query slots when it goes out of scope
-
-    // HTTP/1, HTTP/2 and HTTP/3 all enter here, including REST and SSE.
-    // Enforce before early plugin dispatch and before parsing request bodies.
-    if (auto denied = requireRegisteredAccess(req)) {
-        return *denied;
     }
 
     // Early routing for Ethics AI API
@@ -9021,7 +9162,57 @@ http::response<http::string_body> HttpServer::routeRequest(
         return !peer_error && address.is_loopback();
     };
     try {
-        switch (classifyRoute(req)) {
+        const auto route = classifyRoute(req);
+        auto metadataRouteScope = [](Route candidate) -> std::string_view {
+            switch (candidate) {
+                case Route::SchemaPut:
+                case Route::SchemaPatch:
+                case Route::SchemaVersionsPost:
+                case Route::MetadataStatsPost:
+                case Route::MetadataLineagePost:
+                case Route::MetadataSchemaImportPut:
+                    return "schema:write";
+                case Route::SchemaGetFull:
+                case Route::SchemaGetTables:
+                case Route::SchemaGetTable:
+                case Route::SchemaVersionsGet:
+                case Route::SchemaDiffGet:
+                case Route::InformationSchemaGet:
+                case Route::MetadataStatsGet:
+                case Route::MetadataConstraintsGet:
+                case Route::MetadataIndexRecsGet:
+                case Route::MetadataAuditGet:
+                case Route::MetadataLineageGet:
+                case Route::MetadataBatchValidatePost:
+                    return "schema:read";
+                default:
+                    return {};
+            }
+        };
+        const auto schema_scope = metadataRouteScope(route);
+        if (!schema_scope.empty()) {
+            if (!auth_ || authenticated_identity.user_id.empty() ||
+                authenticated_identity.tenant_id.empty() ||
+                authenticated_identity.credential_revision_handle.empty()) {
+                return makeErrorResponse(
+                    http::status::unauthorized,
+                    "Schema metadata credential is no longer current", req);
+            }
+            const auto schema_credential_fence =
+                auth_->acquireCredentialCommitFence({{
+                    authenticated_identity.credential_revision_handle,
+                    authenticated_identity.user_id,
+                    authenticated_identity.tenant_id,
+                    std::string(schema_scope)
+                }});
+            if (!schema_credential_fence) {
+                return makeErrorResponse(
+                    http::status::unauthorized,
+                    "Schema metadata credential is no longer current", req);
+            }
+        }
+
+        switch (route) {
             case Route::McpEndpoint:
                 response = handleMcpRequest(req, verified_peer);
                 break;
@@ -9123,6 +9314,16 @@ http::response<http::string_body> HttpServer::routeRequest(
             // Delegate to MonitoringApiHandler for Prometheus metrics export
             if (monitoring_api_snap) {
                 response = monitoring_api_snap->handleMetrics(req);
+                response.body() +=
+                    "# HELP vccdb_sse_dropped_events_total Total CDC SSE events "
+                    "dropped at the bounded live-delivery queue\n"
+                    "# TYPE vccdb_sse_dropped_events_total counter\n"
+                    "vccdb_sse_dropped_events_total " +
+                    std::to_string(
+                        themis::server::AsyncSSEStream::
+                            getTotalDroppedEventCount()) +
+                    "\n";
+                response.prepare_payload();
             } else {
                 response = makeErrorResponse(http::status::service_unavailable,
                     "Monitoring API handler not initialized", req);
@@ -9271,6 +9472,21 @@ http::response<http::string_body> HttpServer::routeRequest(
                 break;
             }
             response = wal_api_->handleApply(req);
+            break;
+        case Route::WalCapabilitiesGet:
+            if (auto auth_err = requireAccess(
+                    req,
+                    "admin",
+                    "admin",
+                    "/api/v1/wal/capabilities")) {
+                response = *auth_err;
+                break;
+            }
+            if (!ensure_handler_ready(
+                    "WAL API handler", wal_api_.get())) {
+                break;
+            }
+            response = wal_api_->handleCapabilities(req);
             break;
         case Route::Config:
             response = handleConfig(req);
@@ -9468,6 +9684,15 @@ http::response<http::string_body> HttpServer::routeRequest(
             
         // G5: Spatial Index Management handlers
         case Route::SpatialIndexCreatePost:
+            if (storage_ &&
+                storage_->canonicalEntityWALRequired()) {
+                response = makeErrorResponse(
+                    http::status::service_unavailable,
+                    "Geo WAL mutation is unsupported while canonical entity "
+                    "replication is enabled",
+                    req);
+                break;
+            }
             if (!ensure_handler_ready("Spatial API handler", spatial_api_.get())) {
                 break;
             }
@@ -9475,6 +9700,15 @@ http::response<http::string_body> HttpServer::routeRequest(
             applyGovernanceHeaders(req, response);
             break;
         case Route::SpatialIndexRebuildPost:
+            if (storage_ &&
+                storage_->canonicalEntityWALRequired()) {
+                response = makeErrorResponse(
+                    http::status::service_unavailable,
+                    "Geo WAL rebuild is unsupported while canonical entity "
+                    "replication is enabled",
+                    req);
+                break;
+            }
             if (!ensure_handler_ready("Spatial API handler", spatial_api_.get())) {
                 break;
             }
@@ -9633,6 +9867,15 @@ http::response<http::string_body> HttpServer::routeRequest(
            }
             break;
         case Route::TensorIndexAddPost:
+           if (storage_ &&
+               storage_->canonicalEntityWALRequired()) {
+               response = makeErrorResponse(
+                   http::status::service_unavailable,
+                   "Tensor WAL mutation is unsupported while canonical entity "
+                   "replication is enabled",
+                   req);
+               break;
+           }
            response = handleTensorIndexRequest(req, false);
            break;
         case Route::TensorIndexSearchPost:
@@ -9640,6 +9883,15 @@ http::response<http::string_body> HttpServer::routeRequest(
            break;
         case Route::VectorBatchInsertPost:
            {
+               if (storage_ &&
+                   storage_->canonicalEntityWALRequired()) {
+                   response = makeErrorResponse(
+                       http::status::service_unavailable,
+                       "Vector WAL mutation is unsupported while canonical "
+                       "entity replication is enabled",
+                       req);
+                   break;
+               }
                std::lock_guard<std::mutex> lock(api_handlers_mutex_);
                if (vector_api_) {
                    response = vector_api_->handleBatchInsert(req);
@@ -9650,6 +9902,15 @@ http::response<http::string_body> HttpServer::routeRequest(
             break;
         case Route::VectorDeleteByFilterDelete:
            {
+               if (storage_ &&
+                   storage_->canonicalEntityWALRequired()) {
+                   response = makeErrorResponse(
+                       http::status::service_unavailable,
+                       "Vector WAL mutation is unsupported while canonical "
+                       "entity replication is enabled",
+                       req);
+                   break;
+               }
                std::lock_guard<std::mutex> lock(api_handlers_mutex_);
                if (vector_api_) {
                    response = vector_api_->handleDeleteByFilter(req);
@@ -10645,7 +10906,12 @@ http::response<http::string_body> HttpServer::routeRequest(
                 break;
             }
             if (timeseries_api_) {
-                response = timeseries_api_->handleQuery(req);
+                const uint32_t timeout_ms =
+                    request_timeout_ms_live_.load(std::memory_order_relaxed);
+                const auto timeseries_request =
+                    requestContextForTimeout(connection_request, timeout_ms);
+                response = timeseries_api_->handleQuery(
+                    req, timeseries_request);
             } else {
                 response = makeErrorResponse(http::status::service_unavailable, 
                     "Time-series feature not enabled", req);
@@ -10657,7 +10923,12 @@ http::response<http::string_body> HttpServer::routeRequest(
                 break;
             }
             if (timeseries_api_) {
-                response = timeseries_api_->handleAggregate(req);
+                const uint32_t timeout_ms =
+                    request_timeout_ms_live_.load(std::memory_order_relaxed);
+                const auto timeseries_request =
+                    requestContextForTimeout(connection_request, timeout_ms);
+                response = timeseries_api_->handleAggregate(
+                    req, timeseries_request);
             } else {
                 response = makeErrorResponse(http::status::service_unavailable, 
                     "Time-series feature not enabled", req);
@@ -10748,6 +11019,15 @@ http::response<http::string_body> HttpServer::routeRequest(
             response = index_api_->handleClearPatterns(req);
             break;
         case Route::VectorIndexSavePost:
+            if (storage_ &&
+                storage_->canonicalEntityWALRequired()) {
+                response = makeErrorResponse(
+                    http::status::service_unavailable,
+                    "Vector WAL lifecycle operation is unsupported while "
+                    "canonical entity replication is enabled",
+                    req);
+                break;
+            }
             if (auto access = requireAccess(req, "admin", "vector.index.save", path_only)) {
                 response = *access;
                 break;
@@ -10762,6 +11042,15 @@ http::response<http::string_body> HttpServer::routeRequest(
            }
             break;
         case Route::VectorIndexLoadPost:
+           if (storage_ &&
+               storage_->canonicalEntityWALRequired()) {
+               response = makeErrorResponse(
+                   http::status::service_unavailable,
+                   "Vector WAL lifecycle operation is unsupported while "
+                   "canonical entity replication is enabled",
+                   req);
+               break;
+           }
            if (auto access = requireAccess(req, "admin", "vector.index.load", path_only)) {
                response = *access;
                break;
@@ -10790,6 +11079,15 @@ http::response<http::string_body> HttpServer::routeRequest(
            }
             break;
         case Route::VectorIndexConfigPut:
+           if (storage_ &&
+               storage_->canonicalEntityWALRequired()) {
+               response = makeErrorResponse(
+                   http::status::service_unavailable,
+                   "Vector WAL lifecycle operation is unsupported while "
+                   "canonical entity replication is enabled",
+                   req);
+               break;
+           }
            if (auto access = requireAccess(req, "config:write", "config.write", path_only)) {
                response = *access;
                break;
@@ -10818,6 +11116,15 @@ http::response<http::string_body> HttpServer::routeRequest(
            }
             break;
         case Route::VectorIndexIncrementalReindexPost:
+           if (storage_ &&
+               storage_->canonicalEntityWALRequired()) {
+               response = makeErrorResponse(
+                   http::status::service_unavailable,
+                   "Vector WAL lifecycle operation is unsupported while "
+                   "canonical entity replication is enabled",
+                   req);
+               break;
+           }
            if (auto access = requireAccess(req, "index:write",
                                            "vector.incremental-reindex", path_only)) {
                response = *access;
@@ -10833,6 +11140,15 @@ http::response<http::string_body> HttpServer::routeRequest(
            }
             break;
         case Route::RopeConfigPost:
+            if (storage_ &&
+                storage_->canonicalEntityWALRequired()) {
+                response = makeErrorResponse(
+                    http::status::service_unavailable,
+                    "RoPE WAL mutation is unsupported while canonical entity "
+                    "replication is enabled",
+                    req);
+                break;
+            }
             if (auto access = requireAccess(req, "vector:write", "rope.config", path_only)) {
                 response = *access;
                 break;
@@ -10855,6 +11171,15 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::RopeConfigDelete:
+            if (storage_ &&
+                storage_->canonicalEntityWALRequired()) {
+                response = makeErrorResponse(
+                    http::status::service_unavailable,
+                    "RoPE WAL mutation is unsupported while canonical entity "
+                    "replication is enabled",
+                    req);
+                break;
+            }
             if (auto access = requireAccess(req, "vector:write", "rope.config", path_only)) {
                 response = *access;
                 break;
@@ -10866,6 +11191,15 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::RopeAddPost:
+            if (storage_ &&
+                storage_->canonicalEntityWALRequired()) {
+                response = makeErrorResponse(
+                    http::status::service_unavailable,
+                    "RoPE WAL mutation is unsupported while canonical entity "
+                    "replication is enabled",
+                    req);
+                break;
+            }
             if (auto access = requireAccess(req, "data:write", "rope.add", path_only)) {
                 response = *access;
                 break;
@@ -10877,6 +11211,15 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::RopeAddRelationalPost:
+            if (storage_ &&
+                storage_->canonicalEntityWALRequired()) {
+                response = makeErrorResponse(
+                    http::status::service_unavailable,
+                    "RoPE WAL mutation is unsupported while canonical entity "
+                    "replication is enabled",
+                    req);
+                break;
+            }
             if (auto access = requireAccess(req, "data:write", "rope.add_relational", path_only)) {
                 response = *access;
                 break;
@@ -10903,6 +11246,15 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::RopeBatchAddPost:
+            if (storage_ &&
+                storage_->canonicalEntityWALRequired()) {
+                response = makeErrorResponse(
+                    http::status::service_unavailable,
+                    "RoPE WAL mutation is unsupported while canonical entity "
+                    "replication is enabled",
+                    req);
+                break;
+            }
             if (auto access = requireAccess(req, "data:write", "rope.batch_add", path_only)) {
                 response = *access;
                 break;
@@ -15076,10 +15428,68 @@ http::response<http::string_body> HttpServer::handleConfig(
  * @details Calls: isEnabled(), empty(), version(), set(), keep_alive(), body(), applyGovernanceHeaders(), prepare_payload().
  */
 
+namespace {
+
+void verifyIngressTenant(
+    const http::request<http::string_body>& req,
+    std::string_view authentication_scheme,
+    std::string_view server_tenant,
+    AuthMiddleware::AuthResult& decision)
+{
+    if (!decision.authorized) {
+        return;
+    }
+
+    const auto tenant_headers = req.equal_range("X-Tenant-ID");
+    const auto tenant_header_count =
+        std::distance(tenant_headers.first, tenant_headers.second);
+
+    if (authentication_scheme == "negotiate") {
+        // Kerberos establishes the principal, not a tenant. Admission binds the
+        // principal to this dedicated server's configured tenant; a client
+        // header alone is never sufficient.
+        if (server_tenant.empty() || tenant_header_count != 1 ||
+            tenant_headers.first->value().empty() ||
+            std::string_view(tenant_headers.first->value().data(),
+                             tenant_headers.first->value().size()) !=
+                server_tenant) {
+            decision.authorized = false;
+            decision.failure =
+                AuthMiddleware::AuthResult::Failure::PermissionDenied;
+            decision.reason = server_tenant.empty()
+                ? "Kerberos tenant authorization is unavailable"
+                : "Missing or invalid tenant";
+            return;
+        }
+        decision.tenant_id = std::string(server_tenant);
+        return;
+    }
+
+    // A bearer tenant header is only a consistency check against the verified
+    // provider identity. It never supplies tenant identity for admission.
+    if (tenant_header_count != 0 &&
+        (tenant_header_count != 1 || decision.tenant_id.empty() ||
+         tenant_headers.first->value().empty() ||
+         std::string_view(tenant_headers.first->value().data(),
+                          tenant_headers.first->value().size()) !=
+             decision.tenant_id)) {
+        decision.authorized = false;
+        decision.failure =
+            AuthMiddleware::AuthResult::Failure::PermissionDenied;
+        decision.reason = "Tenant mismatch";
+    }
+}
+
+} // namespace
+
 std::optional<http::response<http::string_body>> HttpServer::requireScope(
     const http::request<http::string_body>& req,
-    std::string_view scope
+    std::string_view scope,
+    AuthContext* auth_context
 ) {
+    if (auth_context != nullptr) {
+        *auth_context = {};
+    }
     if (!auth_ || !auth_->isEnabled()) {
         if (allow_unauthenticated_) {
             return std::nullopt;
@@ -15104,27 +15514,22 @@ std::optional<http::response<http::string_body>> HttpServer::requireScope(
     res.prepare_payload();
         return res;
     }
-    auto token = themis::AuthMiddleware::extractBearerToken(std::string_view(auth_header.data(),auth_header.size()));
-    if (!token) {
+    auto credential = themis::AuthMiddleware::extractAuthorizationCredential(
+        std::string_view(auth_header.data(), auth_header.size()));
+    if (!credential) {
         http::response<http::string_body> res{http::status::unauthorized, req.version()};
         res.set(http::field::www_authenticate, "Bearer realm=\"themis\"");
         res.set(http::field::content_type, "application/json");
         res.keep_alive(req.keep_alive());
-    res.body() = R"({"error":"invalid_authorization","message":"Invalid Bearer token format"})";
+    res.body() = R"({"error":"invalid_authorization","message":"Unsupported Authorization header format"})";
     applyGovernanceHeaders(req, res);
     res.prepare_payload();
         return res;
     }
-    auto ar = auth_->authorize(*token, scope);
-    // Tenant headers select a namespace, never grant access to another tenant.
-    // Preserve existing headerless and unbound-principal behavior.
-    const auto tenant = req.find("X-Tenant-ID");
-    if (ar.authorized && !ar.tenant_id.empty() && tenant != req.end() &&
-        std::string_view(tenant->value().data(), tenant->value().size()) != ar.tenant_id) {
-        ar.authorized = false;
-        ar.failure = AuthMiddleware::AuthResult::Failure::PermissionDenied;
-        ar.reason = "Tenant mismatch";
-    }
+    auto ar = auth_->authorizeCredential(
+        credential->scheme, credential->value, scope);
+    verifyIngressTenant(
+        req, credential->scheme, config_.entity_tenant_id, ar);
     if (audit_logger_) {
         nlohmann::json entry;
         entry["event"]      = "authorization";
@@ -15144,11 +15549,22 @@ std::optional<http::response<http::string_body>> HttpServer::requireScope(
     res.prepare_payload();
         return res;
     }
+    if (auth_context != nullptr) {
+        auth_context->user_id = ar.user_id;
+        auth_context->tenant_id = ar.tenant_id;
+        auth_context->groups = ar.groups;
+        auth_context->credential_revision_handle =
+            ar.credential_revision_handle;
+    }
     return std::nullopt;
 }
 
 std::optional<http::response<http::string_body>> HttpServer::requireRegisteredAccess(
-    const http::request<http::string_body>& req, bool websocket_upgrade) {
+    const http::request<http::string_body>& req, bool websocket_upgrade,
+    AuthContext* auth_context) {
+    if (auth_context != nullptr) {
+        *auth_context = {};
+    }
     std::string_view path(req.target().data(), req.target().size());
     path = path.substr(0, path.find('?'));
     const auto* policy = websocket_upgrade
@@ -15170,9 +15586,9 @@ std::optional<http::response<http::string_body>> HttpServer::requireRegisteredAc
     }
     if (policy->scope.empty()) return std::nullopt;
     if (policy->name == "Config" && req.method() != http::verb::get) {
-        return requireScope(req, "config:write");
+        return requireScope(req, "config:write", auth_context);
     }
-    return requireScope(req, policy->scope);
+    return requireScope(req, policy->scope, auth_context);
 }
 
 std::optional<http::response<http::string_body>> HttpServer::requireHttp2StreamAccess(
@@ -15267,20 +15683,22 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
             return res;
         }
         // Authorization header presence validated
-        auto token = themis::AuthMiddleware::extractBearerToken(std::string_view(auth_header.data(),auth_header.size()));
-        if (!token) {
+        auto credential =
+            themis::AuthMiddleware::extractAuthorizationCredential(
+                std::string_view(auth_header.data(), auth_header.size()));
+        if (!credential) {
             http::response<http::string_body> res{http::status::unauthorized, req.version()};
             res.set(http::field::www_authenticate, "Bearer realm=\"themis\"");
             res.set(http::field::content_type, "application/json");
             res.keep_alive(req.keep_alive());
-            res.body() = R"({"error":"invalid_authorization","message":"Invalid Bearer token format"})";
+            res.body() = R"({"error":"invalid_authorization","message":"Unsupported Authorization header format"})";
             applyGovernanceHeaders(req, res);
             res.prepare_payload();
             return res;
         }
-        if (audit_token_validation) {
+        if (audit_token_validation && credential->scheme == "bearer") {
             try {
-                auto vres = auth_->validateToken(*token);
+                auto vres = auth_->validateToken(credential->value);
                 // Diagnostic only: validateToken does not cover every provider
                 // (notably Kerberos). The provider-complete authorize below owns
                 // the decision, including outages; do not preempt it here.
@@ -15301,7 +15719,10 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
             } catch (...) {
             }
         }
-        auto ar = auth_->authorize(*token, required_scope);
+        auto ar = auth_->authorizeCredential(
+            credential->scheme, credential->value, required_scope);
+        verifyIngressTenant(
+            req, credential->scheme, config_.entity_tenant_id, ar);
         if (audit_logger_) {
             audit_logger_->logSecurityEvent(
                 ar.authorized ? themis::utils::SecurityEventType::LOGIN_SUCCESS
@@ -15443,16 +15864,20 @@ HttpServer::AuthContext HttpServer::extractAuthContext(const http::request<http:
         return ctx; // No token -> empty context
     }
     
-    // Extract Bearer token
-    auto token = themis::AuthMiddleware::extractBearerToken(
+    auto credential = themis::AuthMiddleware::extractAuthorizationCredential(
         std::string_view(auth_header.data(),auth_header.size())
     );
-    if (!token) {
+    if (!credential) {
         return ctx; // Invalid token format -> empty context
     }
     
-    // Validate token and extract user_id + groups
-    auto ar = auth_->validateToken(*token);
+    // Re-evaluate the exact provider selected at ingress. This is a
+    // provider-specific authentication-only decision; provider fallback is
+    // intentionally unavailable.
+    auto ar = auth_->authorizeCredential(
+        credential->scheme, credential->value, "");
+    verifyIngressTenant(
+        req, credential->scheme, config_.entity_tenant_id, ar);
     if (ar.authorized) {
         ctx.user_id = ar.user_id;
         ctx.tenant_id = ar.tenant_id;
@@ -17925,7 +18350,9 @@ void HttpServer::Session::processRequest() {
                                             ? ws_target
                                             : ws_target.substr(0, ws_qpos);
 
-            if (auto denied = server_->requireRegisteredAccess(request_, true)) {
+            HttpServer::AuthContext upgrade_auth;
+            if (auto denied = server_->requireRegisteredAccess(
+                    request_, true, &upgrade_auth)) {
                 response_ = std::move(*denied);
                 response_.keep_alive(false);
                 doWrite();
@@ -17966,15 +18393,24 @@ void HttpServer::Session::processRequest() {
                 // Dedicated /v2/changes endpoint: validate auth and CDC params
                 // before accepting the WebSocket handshake.
                 api::WsChangeHandler ws_handler(server_->auth_,
-                                                server_->changefeed_.get());
+                                                server_->changefeed_.get(),
+                                                server_->policy_engine_.get());
                 const auto decision = ws_handler.validate(request_);
-                if (!decision.should_upgrade) {
+                if (!decision.should_upgrade ||
+                    decision.user_id != upgrade_auth.user_id ||
+                    decision.tenant_id != upgrade_auth.tenant_id) {
                     THEMIS_WARN("WebSocket /v2/changes rejected ({}): {}",
                                 static_cast<int>(decision.reject_status),
                                 decision.reject_reason);
-                    response_.result(decision.reject_status);
+                    response_.result(decision.should_upgrade
+                        ? http::status::forbidden
+                        : decision.reject_status);
                     response_.set(http::field::content_type, "application/json");
-                    nlohmann::json err = {{"error", decision.reject_reason}};
+                    response_.keep_alive(false);
+                    nlohmann::json err = {
+                        {"error", decision.should_upgrade
+                            ? "Upgrade authorization identity changed"
+                            : decision.reject_reason}};
                     response_.body() = err.dump();
                     response_.prepare_payload();
                     doWrite();
@@ -17983,17 +18419,20 @@ void HttpServer::Session::processRequest() {
                 THEMIS_INFO("WebSocket /v2/changes upgrade accepted "
                             "(user={}, from_seq={}, prefix='{}')",
                             decision.user_id, decision.from_sequence,
-                            decision.key_prefix);
+                            decision.collection);
 
                 auto ws_session = std::make_shared<WebSocketSession>(
                     std::move(socket_), server_);
                 ws_session->setRequestPath(ws_path);
+                ws_session->setAuthenticatedIdentity(
+                    decision.authorization_header, decision.user_id,
+                    decision.tenant_id);
                 // Pre-configure CDC subscription from URL parameters for the
                 // legacy /v2/changes protocol only.  The new /v2/cdc/stream
                 // endpoint receives subscriptions via JSON frames after connect.
                 if (ws_path == "/v2/changes") {
                     ws_session->subscribeToCDC(decision.from_sequence,
-                                               decision.key_prefix);
+                                               decision.collection);
                 }
                 if (server_->websocket_manager_) {
                     server_->websocket_manager_->addSession(ws_session);
@@ -18005,54 +18444,17 @@ void HttpServer::Session::processRequest() {
             // Generic WebSocket upgrade (any path other than /v2/changes)
             THEMIS_INFO("WebSocket upgrade requested from plain HTTP");
 
-            // Validate JWT from the HTTP upgrade Authorization header before
-            // accepting the WebSocket handshake so that auth cannot be bypassed
-            // via the WebSocket upgrade path.
-            std::string ws_auth_token = {};
-            if (server_->auth_ && server_->auth_->isEnabled()) {
-                const auto auth_header = request_[http::field::authorization];
-                if (auth_header.empty()) {
-                    response_.result(http::status::unauthorized);
-                    response_.set(http::field::www_authenticate, "Bearer realm=\"themis\"");
-                    response_.set(http::field::content_type, "application/json");
-                    response_.keep_alive(false);
-                    response_.body() = R"({"error":"missing_authorization","message":"Missing Authorization header"})";
-                    response_.prepare_payload();
-                    doWrite();
-                    return;
-                }
-                auto token = themis::AuthMiddleware::extractBearerToken(
-                    std::string_view(auth_header.data(),auth_header.size()));
-                if (!token) {
-                    response_.result(http::status::unauthorized);
-                    response_.set(http::field::content_type, "application/json");
-                    response_.keep_alive(false);
-                    response_.body() = R"({"error":"invalid_authorization","message":"Invalid Authorization header"})";
-                    response_.prepare_payload();
-                    doWrite();
-                    return;
-                }
-                auto ar = server_->auth_->validateToken(*token);
-                if (!ar.authorized) {
-                    response_.result(static_cast<http::status>(ar.httpStatus()));
-                    response_.set(http::field::content_type, "application/json");
-                    response_.keep_alive(false);
-                    response_.body() = R"({"error":"forbidden","message":"Access denied"})";
-                    response_.prepare_payload();
-                    doWrite();
-                    return;
-                }
-                ws_auth_token = *token;
-            }
-            
             // Create WebSocket session and transfer socket ownership
             auto ws_session = std::make_shared<WebSocketSession>(
                 std::move(socket_),
                 server_
             );
             ws_session->setRequestPath(ws_path);
-            if (!ws_auth_token.empty()) {
-                ws_session->setAuthToken(ws_auth_token);
+            const auto auth_header = request_[http::field::authorization];
+            if (!auth_header.empty()) {
+                ws_session->setAuthenticatedIdentity(
+                    std::string(auth_header.data(), auth_header.size()),
+                    upgrade_auth.user_id, upgrade_auth.tenant_id);
             }
             
             // Add to manager
@@ -18404,7 +18806,9 @@ void HttpServer::SslSession::processRequest() {
                                             ? ws_target
                                             : ws_target.substr(0, ws_qpos);
 
-            if (auto denied = server_->requireRegisteredAccess(request_, true)) {
+            HttpServer::AuthContext upgrade_auth;
+            if (auto denied = server_->requireRegisteredAccess(
+                    request_, true, &upgrade_auth)) {
                 response_ = std::move(*denied);
                 response_.keep_alive(false);
                 doWrite();
@@ -18445,15 +18849,24 @@ void HttpServer::SslSession::processRequest() {
                 // Dedicated /v2/changes endpoint: validate auth and CDC params
                 // before accepting the WebSocket handshake.
                 api::WsChangeHandler ws_handler(server_->auth_,
-                                                server_->changefeed_.get());
+                                                server_->changefeed_.get(),
+                                                server_->policy_engine_.get());
                 const auto decision = ws_handler.validate(request_);
-                if (!decision.should_upgrade) {
+                if (!decision.should_upgrade ||
+                    decision.user_id != upgrade_auth.user_id ||
+                    decision.tenant_id != upgrade_auth.tenant_id) {
                     THEMIS_WARN("WebSocket /v2/changes (TLS) rejected ({}): {}",
                                 static_cast<int>(decision.reject_status),
                                 decision.reject_reason);
-                    response_.result(decision.reject_status);
+                    response_.result(decision.should_upgrade
+                        ? http::status::forbidden
+                        : decision.reject_status);
                     response_.set(http::field::content_type, "application/json");
-                    nlohmann::json err = {{"error", decision.reject_reason}};
+                    response_.keep_alive(false);
+                    nlohmann::json err = {
+                        {"error", decision.should_upgrade
+                            ? "Upgrade authorization identity changed"
+                            : decision.reject_reason}};
                     response_.body() = err.dump();
                     response_.prepare_payload();
                     doWrite();
@@ -18462,17 +18875,20 @@ void HttpServer::SslSession::processRequest() {
                 THEMIS_INFO("WebSocket /v2/changes (TLS) upgrade accepted "
                             "(user={}, from_seq={}, prefix='{}')",
                             decision.user_id, decision.from_sequence,
-                            decision.key_prefix);
+                            decision.collection);
 
                 auto ws_session = std::make_shared<WebSocketSession>(
                     std::move(stream_), server_);
                 ws_session->setRequestPath(ws_path);
+                ws_session->setAuthenticatedIdentity(
+                    decision.authorization_header, decision.user_id,
+                    decision.tenant_id);
                 // Pre-configure CDC subscription from URL parameters for the
                 // legacy /v2/changes protocol only.  The new /v2/cdc/stream
                 // endpoint receives subscriptions via JSON frames after connect.
                 if (ws_path == "/v2/changes") {
                     ws_session->subscribeToCDC(decision.from_sequence,
-                                               decision.key_prefix);
+                                               decision.collection);
                 }
                 if (server_->websocket_manager_) {
                     server_->websocket_manager_->addSession(ws_session);
@@ -18484,53 +18900,17 @@ void HttpServer::SslSession::processRequest() {
             // Generic WebSocket upgrade (any path other than /v2/changes)
             THEMIS_INFO("WebSocket upgrade requested from HTTPS");
 
-            // Validate JWT from the HTTP upgrade Authorization header before
-            // accepting the WebSocket handshake.
-            std::string ws_auth_token = {};
-            if (server_->auth_ && server_->auth_->isEnabled()) {
-                const auto auth_header = request_[http::field::authorization];
-                if (auth_header.empty()) {
-                    response_.result(http::status::unauthorized);
-                    response_.set(http::field::www_authenticate, "Bearer realm=\"themis\"");
-                    response_.set(http::field::content_type, "application/json");
-                    response_.keep_alive(false);
-                    response_.body() = R"({"error":"missing_authorization","message":"Missing Authorization header"})";
-                    response_.prepare_payload();
-                    doWrite();
-                    return;
-                }
-                auto token = themis::AuthMiddleware::extractBearerToken(
-                    std::string_view(auth_header.data(),auth_header.size()));
-                if (!token) {
-                    response_.result(http::status::unauthorized);
-                    response_.set(http::field::content_type, "application/json");
-                    response_.keep_alive(false);
-                    response_.body() = R"({"error":"invalid_authorization","message":"Invalid Authorization header"})";
-                    response_.prepare_payload();
-                    doWrite();
-                    return;
-                }
-                auto ar = server_->auth_->validateToken(*token);
-                if (!ar.authorized) {
-                    response_.result(static_cast<http::status>(ar.httpStatus()));
-                    response_.set(http::field::content_type, "application/json");
-                    response_.keep_alive(false);
-                    response_.body() = R"({"error":"forbidden","message":"Access denied"})";
-                    response_.prepare_payload();
-                    doWrite();
-                    return;
-                }
-                ws_auth_token = *token;
-            }
-
             // Create WebSocket session and transfer SSL stream ownership
             auto ws_session = std::make_shared<WebSocketSession>(
                 std::move(stream_),
                 server_
             );
             ws_session->setRequestPath(ws_path);
-            if (!ws_auth_token.empty()) {
-                ws_session->setAuthToken(ws_auth_token);
+            const auto auth_header = request_[http::field::authorization];
+            if (!auth_header.empty()) {
+                ws_session->setAuthenticatedIdentity(
+                    std::string(auth_header.data(), auth_header.size()),
+                    upgrade_auth.user_id, upgrade_auth.tenant_id);
             }
             
             // Add to manager
@@ -19423,6 +19803,7 @@ std::vector<HttpServer::RegisteredEndpoint> HttpServer::getRegisteredEndpoints()
 
     // WAL API (Replication)
     endpoints.push_back({"POST", "/api/v1/wal/apply",         "Apply WAL entries"});
+    endpoints.push_back({"GET", "/api/v1/wal/capabilities",   "Inspect WAL apply identity"});
 
     // Admin API
     endpoints.push_back({"POST", "/admin/backup",             "Backup database"});

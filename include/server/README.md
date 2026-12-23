@@ -536,8 +536,6 @@ Real-time change streaming for data synchronization.
 - **geo_topology_api_handler.h** - Geo-topology and region routing API
 - **http3_datagram.h** - HTTP/3 QUIC datagram support
 - **http3_production_config.h** - Production-tuned HTTP/3 configuration
-- **import_api_handler.h** - Bulk data import API
-- **import_wizard_builder.h** - Import wizard pipeline builder
 - **maintenance_api_handler.h** - Maintenance mode and operations API
 - **mqtt_client_service.h** - MQTT outbound client service
 - **mvcc_api_handler.h** - MVCC snapshot and version API

@@ -9,6 +9,8 @@
 
 #include <filesystem>
 #include <memory>
+#include <atomic>
+#include <chrono>
 #include <stdexcept>
 #include <string>
 #include <unordered_set>
@@ -45,12 +47,16 @@ protected:
     }
 
     void SetUp() override {
-#ifdef _WIN32
-        GTEST_SKIP() << "Skipping CDC cross-collection focused tests on Windows due to fixture crash in current runtime.";
-#endif
-        orders_db_    = openDB("./data/themis_cdc_xcs_orders");
-        inventory_db_ = openDB("./data/themis_cdc_xcs_inventory");
-        users_db_     = openDB("./data/themis_cdc_xcs_users");
+        static std::atomic<uint64_t> sequence{0};
+        test_root_ = std::filesystem::temp_directory_path() /
+            ("themis_cdc_xcs_" +
+             std::to_string(
+                 std::chrono::steady_clock::now().time_since_epoch().count()) +
+             "_" + std::to_string(sequence.fetch_add(1)));
+        std::filesystem::create_directories(test_root_);
+        orders_db_ = openDB((test_root_ / "orders").string());
+        inventory_db_ = openDB((test_root_ / "inventory").string());
+        users_db_ = openDB((test_root_ / "users").string());
 
         ASSERT_NE(orders_db_->getDB(),    nullptr);
         ASSERT_NE(inventory_db_->getDB(), nullptr);
@@ -81,13 +87,8 @@ protected:
         orders_db_.reset();
         inventory_db_.reset();
         users_db_.reset();
-        for (const auto& p : {"./data/themis_cdc_xcs_orders",
-                               "./data/themis_cdc_xcs_inventory",
-                               "./data/themis_cdc_xcs_users"}) {
-            if (std::filesystem::exists(p)) {
-              std::filesystem::remove_all(p);
-            }
-        }
+        std::error_code ignored;
+        std::filesystem::remove_all(test_root_, ignored);
     }
 
     // Helper: build a ChangeEvent with explicit fields.
@@ -111,6 +112,7 @@ protected:
     std::unique_ptr<Changefeed>     orders_feed_;
     std::unique_ptr<Changefeed>     inventory_feed_;
     std::unique_ptr<Changefeed>     users_feed_;
+    std::filesystem::path test_root_;
 
     std::unique_ptr<CrossCollectionStream> stream_ =
         std::make_unique<CrossCollectionStream>();
@@ -172,8 +174,8 @@ TEST_F(CrossCollectionStreamTest, AddCollectionRejectsNullFeed) {
 // ============================================================
 
 TEST_F(CrossCollectionStreamTest, ListEventsEmptyStream) {
-    auto events = stream_->listEvents();
-    EXPECT_TRUE(events.empty());
+    auto result = stream_->listEvents();
+    EXPECT_TRUE(result.events.empty());
 }
 
 TEST_F(CrossCollectionStreamTest, ListEventsFromSingleCollection) {
@@ -182,12 +184,12 @@ TEST_F(CrossCollectionStreamTest, ListEventsFromSingleCollection) {
     orders_feed_->recordEvent(makeEvent("orders:1", Changefeed::ChangeEventType::EVENT_PUT, "a", 1000));
     orders_feed_->recordEvent(makeEvent("orders:2", Changefeed::ChangeEventType::EVENT_PUT, "b", 2000));
 
-    auto events = stream_->listEvents();
-    ASSERT_EQ(events.size(), 2u);
-    EXPECT_EQ(events[0].collection, "orders");
-    EXPECT_EQ(events[1].collection, "orders");
-    EXPECT_EQ(events[0].event.key, "orders:1");
-    EXPECT_EQ(events[1].event.key, "orders:2");
+    auto result = stream_->listEvents();
+    ASSERT_EQ(result.events.size(), 2u);
+    EXPECT_EQ(result.events[0].collection, "orders");
+    EXPECT_EQ(result.events[1].collection, "orders");
+    EXPECT_EQ(result.events[0].event.key, "orders:1");
+    EXPECT_EQ(result.events[1].event.key, "orders:2");
 }
 
 TEST_F(CrossCollectionStreamTest, ListEventsMergedAndSortedByTimestamp) {
@@ -200,22 +202,22 @@ TEST_F(CrossCollectionStreamTest, ListEventsMergedAndSortedByTimestamp) {
     orders_feed_->recordEvent(    makeEvent("orders:2",    Changefeed::ChangeEventType::EVENT_PUT, "v", 3000));
     inventory_feed_->recordEvent( makeEvent("inventory:2", Changefeed::ChangeEventType::EVENT_PUT, "v", 2000));
 
-    auto events = stream_->listEvents();
-    ASSERT_EQ(events.size(), 4u);
-    EXPECT_EQ(events[0].event.timestamp_ms, 500);
-    EXPECT_EQ(events[1].event.timestamp_ms, 1000);
-    EXPECT_EQ(events[2].event.timestamp_ms, 2000);
-    EXPECT_EQ(events[3].event.timestamp_ms, 3000);
+    auto result = stream_->listEvents();
+    ASSERT_EQ(result.events.size(), 4u);
+    EXPECT_EQ(result.events[0].event.timestamp_ms, 500);
+    EXPECT_EQ(result.events[1].event.timestamp_ms, 1000);
+    EXPECT_EQ(result.events[2].event.timestamp_ms, 2000);
+    EXPECT_EQ(result.events[3].event.timestamp_ms, 3000);
 }
 
 TEST_F(CrossCollectionStreamTest, ListEventsAggregatedEventCarriesCollectionName) {
     stream_->addCollection("users", users_feed_.get());
     users_feed_->recordEvent(makeEvent("user:42"));
 
-    auto events = stream_->listEvents();
-    ASSERT_EQ(events.size(), 1u);
-    EXPECT_EQ(events[0].collection, "users");
-    EXPECT_EQ(events[0].event.key, "user:42");
+    auto result = stream_->listEvents();
+    ASSERT_EQ(result.events.size(), 1u);
+    EXPECT_EQ(result.events[0].collection, "users");
+    EXPECT_EQ(result.events[0].event.key, "user:42");
 }
 
 // ============================================================
@@ -232,9 +234,9 @@ TEST_F(CrossCollectionStreamTest, FilterByKeyPrefix) {
 
     CrossCollectionStream::StreamOptions opts;
     opts.key_prefix = "orders:US-";
-    auto events = stream_->listEvents(opts);
-    ASSERT_EQ(events.size(), 1u);
-    EXPECT_EQ(events[0].event.key, "orders:US-1");
+    auto result = stream_->listEvents(opts);
+    ASSERT_EQ(result.events.size(), 1u);
+    EXPECT_EQ(result.events[0].event.key, "orders:US-1");
 }
 
 TEST_F(CrossCollectionStreamTest, FilterByEventType) {
@@ -245,10 +247,10 @@ TEST_F(CrossCollectionStreamTest, FilterByEventType) {
 
     CrossCollectionStream::StreamOptions opts;
     opts.event_types = { Changefeed::ChangeEventType::EVENT_DELETE };
-    auto events = stream_->listEvents(opts);
-    ASSERT_EQ(events.size(), 1u);
-    EXPECT_EQ(events[0].event.type, Changefeed::ChangeEventType::EVENT_DELETE);
-    EXPECT_EQ(events[0].event.key, "orders:2");
+    auto result = stream_->listEvents(opts);
+    ASSERT_EQ(result.events.size(), 1u);
+    EXPECT_EQ(result.events[0].event.type, Changefeed::ChangeEventType::EVENT_DELETE);
+    EXPECT_EQ(result.events[0].event.key, "orders:2");
 }
 
 TEST_F(CrossCollectionStreamTest, FilterByCollectionSubset) {
@@ -260,12 +262,12 @@ TEST_F(CrossCollectionStreamTest, FilterByCollectionSubset) {
     inventory_feed_->recordEvent( makeEvent("inventory:1", Changefeed::ChangeEventType::EVENT_PUT, "v", 1000));
     users_feed_->recordEvent(     makeEvent("user:1",      Changefeed::ChangeEventType::EVENT_PUT, "v", 1000));
 
-    auto events = stream_->listEventsFor({"orders", "users"});
-    ASSERT_EQ(events.size(), 2u);
+    auto result = stream_->listEventsFor({"orders", "users"});
+    ASSERT_EQ(result.events.size(), 2u);
 
     std::unordered_set<std::string> col_set = {};
 
-    for (const auto& e : events) {
+    for (const auto& e : result.events) {
       col_set.insert(e.collection);
     }
     EXPECT_TRUE(col_set.count("orders"));
@@ -287,10 +289,10 @@ TEST_F(CrossCollectionStreamTest, FromSequenceCursorResumesCorrectly) {
     CrossCollectionStream::StreamOptions opts;
     opts.from_sequence["orders"] = ev1.sequence; // start after first event
 
-    auto events = stream_->listEvents(opts);
-    ASSERT_EQ(events.size(), 2u);
-    EXPECT_EQ(events[0].event.sequence, ev2.sequence);
-    EXPECT_EQ(events[1].event.sequence, ev3.sequence);
+    auto result = stream_->listEvents(opts);
+    ASSERT_EQ(result.events.size(), 2u);
+    EXPECT_EQ(result.events[0].event.sequence, ev2.sequence);
+    EXPECT_EQ(result.events[1].event.sequence, ev3.sequence);
 }
 
 TEST_F(CrossCollectionStreamTest, IndependentCursorsPerCollection) {
@@ -306,11 +308,11 @@ TEST_F(CrossCollectionStreamTest, IndependentCursorsPerCollection) {
     opts.from_sequence["orders"]    = o1.sequence; // skip first orders event
     opts.from_sequence["inventory"] = i1.sequence; // skip first inventory event
 
-    auto events = stream_->listEvents(opts);
-    ASSERT_EQ(events.size(), 2u);
+    auto result = stream_->listEvents(opts);
+    ASSERT_EQ(result.events.size(), 2u);
     // Sorted by timestamp: orders:2 @2000, inventory:2 @2500
-    EXPECT_EQ(events[0].event.sequence, o2.sequence);
-    EXPECT_EQ(events[1].event.key, "inventory:2");
+    EXPECT_EQ(result.events[0].event.sequence, o2.sequence);
+    EXPECT_EQ(result.events[1].event.key, "inventory:2");
 }
 
 // ============================================================
@@ -332,8 +334,8 @@ TEST_F(CrossCollectionStreamTest, LimitCapsReturnedEvents) {
 
     CrossCollectionStream::StreamOptions opts;
     opts.limit = 5;
-    auto events = stream_->listEvents(opts);
-    EXPECT_EQ(events.size(), 5u);
+    auto result = stream_->listEvents(opts);
+    EXPECT_EQ(result.events.size(), 5u);
 }
 
 // ============================================================
@@ -344,10 +346,12 @@ TEST_F(CrossCollectionStreamTest, HighWatermarkAllCollections) {
     stream_->addCollection("orders",    orders_feed_.get());
     stream_->addCollection("inventory", inventory_feed_.get());
 
-    EXPECT_EQ(stream_->getHighWatermark(), 0u);
+    EXPECT_EQ(stream_->getHighWatermark().watermark, 0u);
 
     auto ev = orders_feed_->recordEvent(makeEvent("orders:1"));
-    EXPECT_GE(stream_->getHighWatermark(), ev.sequence);
+    auto watermark = stream_->getHighWatermark();
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_GE(*watermark.watermark, ev.sequence);
 }
 
 TEST_F(CrossCollectionStreamTest, HighWatermarkSubsetOfCollections) {
@@ -358,12 +362,14 @@ TEST_F(CrossCollectionStreamTest, HighWatermarkSubsetOfCollections) {
     auto inv_ev = inventory_feed_->recordEvent(makeEvent("inventory:1"));
 
     // Watermark restricted to orders (which has no events) should be 0
-    uint64_t wm_orders = stream_->getHighWatermark({"orders"});
-    EXPECT_EQ(wm_orders, 0u);
+    auto wm_orders = stream_->getHighWatermark({"orders"});
+    ASSERT_TRUE(wm_orders.watermark.has_value());
+    EXPECT_EQ(*wm_orders.watermark, 0u);
 
     // Watermark restricted to inventory should reflect the recorded event
-    uint64_t wm_inventory = stream_->getHighWatermark({"inventory"});
-    EXPECT_GE(wm_inventory, inv_ev.sequence);
+    auto wm_inventory = stream_->getHighWatermark({"inventory"});
+    ASSERT_TRUE(wm_inventory.watermark.has_value());
+    EXPECT_GE(*wm_inventory.watermark, inv_ev.sequence);
 }
 
 // ============================================================
@@ -398,6 +404,6 @@ TEST_F(CrossCollectionStreamTest, ListEventsForEmptySetReturnsAll) {
     inventory_feed_->recordEvent( makeEvent("inventory:1", Changefeed::ChangeEventType::EVENT_PUT, "v", 200));
 
     // Empty collection_names set => all collections
-    auto events = stream_->listEventsFor({});
-    EXPECT_EQ(events.size(), 2u);
+    auto result = stream_->listEventsFor({});
+    EXPECT_EQ(result.events.size(), 2u);
 }

@@ -137,24 +137,45 @@ protected:
         themis::AuthMiddleware::TokenConfig read_cfg;
         read_cfg.token   = TOKEN_READ;
         read_cfg.user_id = "cdc-reader";
+        read_cfg.tenant_id = "tenant-a";
         read_cfg.scopes  = {"cdc:read"};
         auth_->addToken(read_cfg);
 
         themis::AuthMiddleware::TokenConfig admin_cfg;
         admin_cfg.token   = TOKEN_ADMIN;
         admin_cfg.user_id = "cdc-admin";
+        admin_cfg.tenant_id = "tenant-a";
         admin_cfg.scopes  = {"cdc:read", "cdc:admin"};
         auth_->addToken(admin_cfg);
 
         themis::AuthMiddleware::TokenConfig noscope_cfg;
         noscope_cfg.token   = TOKEN_NOSCOPE;
         noscope_cfg.user_id = "other-user";
+        noscope_cfg.tenant_id = "tenant-a";
         noscope_cfg.scopes  = {"data:read"};
         auth_->addToken(noscope_cfg);
 
-        // SseConnectionManager is optional; pass nullptr for unit tests
+        policy_engine_ = std::make_shared<themis::PolicyEngine>();
+        for (const auto& principal : {"cdc-reader", "cdc-admin"}) {
+            for (const auto& collection : {"orders", "invoices", "cart"}) {
+                const auto resource =
+                    themis::PolicyEngine::canonicalTenantCollectionResource(
+                        "tenant-a", collection);
+                ASSERT_TRUE(resource.has_value());
+                themis::PolicyEngine::Policy policy;
+                policy.id = std::string(principal) + "-" + collection;
+                policy.subjects = {principal};
+                policy.actions = {"read"};
+                policy.resources = {*resource};
+                policy.effect_allow = true;
+                policy_engine_->addPolicy(policy);
+            }
+        }
+
         handler_ = std::make_unique<themis::server::ChangefeedApiHandler>(
-            storage_, changefeed_, /*sse_manager=*/nullptr, auth_, /*feature_cdc=*/true);
+            storage_, changefeed_, auth_, /*feature_cdc=*/true,
+            "tenant-a", /*trusted_single_tenant_mode=*/false,
+            policy_engine_.get());
     }
 
     void TearDown() override {
@@ -184,6 +205,7 @@ protected:
     std::shared_ptr<themis::RocksDBWrapper>                 storage_;
     std::shared_ptr<themis::Changefeed>                     changefeed_;
     std::shared_ptr<themis::AuthMiddleware>                 auth_;
+    std::shared_ptr<themis::PolicyEngine>                    policy_engine_;
     std::unique_ptr<themis::server::ChangefeedApiHandler>   handler_;
 };
 
@@ -216,14 +238,14 @@ TEST_F(CdcSubscriptionAuthTest, Get_TokenMissingCdcReadScope_Returns403) {
 }
 
 TEST_F(CdcSubscriptionAuthTest, Get_CdcReadToken_Returns200) {
-    auto req = makeGet("/changefeed?from_seq=0&limit=10", bearer(TOKEN_READ));
+    auto req = makeGet("/changefeed?from_seq=0&limit=10&collection=orders", bearer(TOKEN_READ));
     auto res = handler_->handleGet(req);
     EXPECT_EQ(res.result(), http::status::ok);
 }
 
 TEST_F(CdcSubscriptionAuthTest, Get_CdcAdminToken_Returns200) {
     // Admin token also has cdc:read → should succeed on read endpoint
-    auto req = makeGet("/changefeed?from_seq=0&limit=10", bearer(TOKEN_ADMIN));
+    auto req = makeGet("/changefeed?from_seq=0&limit=10&collection=orders", bearer(TOKEN_ADMIN));
     auto res = handler_->handleGet(req);
     EXPECT_EQ(res.result(), http::status::ok);
 }
@@ -260,7 +282,7 @@ TEST_F(CdcSubscriptionAuthTest, Stream_TokenMissingCdcReadScope_Returns403) {
 TEST_F(CdcSubscriptionAuthTest, Stream_CdcReadToken_Returns200) {
     // max_seconds=1 so the handler terminates quickly in test
     auto req = makeGet(
-        "/changefeed/stream?from_seq=0&keep_alive=false&max_seconds=1",
+        "/changefeed/stream?from_seq=0&keep_alive=false&max_seconds=1&collection=orders",
         bearer(TOKEN_READ));
     auto res = handler_->handleStreamSse(req);
     EXPECT_EQ(res.result(), http::status::ok);
@@ -268,7 +290,7 @@ TEST_F(CdcSubscriptionAuthTest, Stream_CdcReadToken_Returns200) {
 
 TEST_F(CdcSubscriptionAuthTest, Stream_InvalidConsumerId_Returns400) {
     auto req = makeGet(
-        "/changefeed/stream?from_seq=0&keep_alive=false&max_seconds=1&consumer_id=../bad",
+        "/changefeed/stream?from_seq=0&keep_alive=false&max_seconds=1&collection=orders&consumer_id=../bad",
         bearer(TOKEN_READ));
     auto res = handler_->handleStreamSse(req);
     EXPECT_EQ(res.result(), http::status::bad_request);
@@ -366,7 +388,8 @@ TEST_F(CdcSubscriptionAuthTest, RetentionPut_CdcAdminToken_Returns200) {
 
 TEST_F(CdcSubscriptionAuthTest, StreamAck_InvalidConsumerId_Returns400) {
     auto req = makePost("/changefeed/stream/ack",
-                        {{"consumer_id", "../bad"}, {"up_to_sequence", 1}},
+                        {{"collection", "orders"}, {"consumer_id", "../bad"},
+                         {"up_to_sequence", 1}},
                         bearer(TOKEN_READ));
     auto res = handler_->handleStreamAck(req);
     EXPECT_EQ(res.result(), http::status::bad_request);
@@ -449,12 +472,15 @@ protected:
         themis::AuthMiddleware::TokenConfig admin_cfg;
         admin_cfg.token   = "test-admin-feat-disabled";
         admin_cfg.user_id = "admin";
+        admin_cfg.tenant_id = "tenant-a";
         admin_cfg.scopes  = {"cdc:read", "cdc:admin"};
         auth_->addToken(admin_cfg);
 
         // feature_cdc = FALSE
         handler_ = std::make_unique<themis::server::ChangefeedApiHandler>(
-            storage_, changefeed_, nullptr, auth_, /*feature_cdc=*/false);
+            storage_, changefeed_, auth_, /*feature_cdc=*/false,
+            "tenant-a", /*trusted_single_tenant_mode=*/false,
+            /*policy_engine=*/nullptr);
     }
 
     void TearDown() override {
@@ -516,7 +542,7 @@ TEST_F(CdcSubscriptionAuthTest, KeyPrefixFilter_OnlyReturnsMatchingEvents) {
     recordEvent("users:bob");
 
     // Subscribe to "orders:" prefix only
-    auto req = makeGet("/changefeed?from_seq=0&limit=100&key_prefix=orders:",
+    auto req = makeGet("/changefeed?from_seq=0&limit=100&collection=orders",
                        bearer(TOKEN_READ));
     auto res = handler_->handleGet(req);
     ASSERT_EQ(res.result(), http::status::ok);
@@ -542,7 +568,7 @@ TEST_F(CdcSubscriptionAuthTest, KeyPrefixFilter_NoEventsOutsidePrefix) {
     recordEvent("accounts:A1");
 
     // Subscribe to "invoices:" prefix
-    auto req = makeGet("/changefeed?from_seq=0&limit=100&key_prefix=invoices:",
+    auto req = makeGet("/changefeed?from_seq=0&limit=100&collection=invoices",
                        bearer(TOKEN_READ));
     auto res = handler_->handleGet(req);
     ASSERT_EQ(res.result(), http::status::ok);
@@ -561,13 +587,11 @@ TEST_F(CdcSubscriptionAuthTest, KeyPrefixFilter_EmptyPrefix_ReturnsAllEvents) {
     recordEvent("ns1:key1");
     recordEvent("ns2:key2");
 
-    // No key_prefix filter → all events returned
-    auto req = makeGet("/changefeed?from_seq=0&limit=100", bearer(TOKEN_READ));
+    auto req = makeGet("/changefeed?from_seq=0&limit=100&collection=orders",
+                       bearer(TOKEN_READ));
     auto res = handler_->handleGet(req);
     ASSERT_EQ(res.result(), http::status::ok);
-
-    json body = json::parse(res.body());
-    EXPECT_GE(body["events"].size(), 2u);
+    EXPECT_TRUE(json::parse(res.body())["events"].empty());
 }
 
 TEST_F(CdcSubscriptionAuthTest, KeyPrefixFilter_NonMatchingPrefix_ReturnsEmpty) {
@@ -575,7 +599,7 @@ TEST_F(CdcSubscriptionAuthTest, KeyPrefixFilter_NonMatchingPrefix_ReturnsEmpty) 
     recordEvent("product:002");
 
     // Subscribe to a prefix that has no events
-    auto req = makeGet("/changefeed?from_seq=0&limit=100&key_prefix=cart:",
+    auto req = makeGet("/changefeed?from_seq=0&limit=100&collection=cart",
                        bearer(TOKEN_READ));
     auto res = handler_->handleGet(req);
     ASSERT_EQ(res.result(), http::status::ok);

@@ -164,8 +164,9 @@ public:
     /**
      * @brief Enable Kerberos.
      * @param[in] config Input parameter.
+     * @return True when the provider initialized successfully.
      */
-    void enableKerberos(const auth::KerberosConfig& config);
+    bool enableKerberos(const auth::KerberosConfig& config);
 
     /**
      * @brief Enable MTLS.
@@ -306,6 +307,42 @@ public:
      */
     static std::optional<std::string> extractBearerToken(std::string_view auth_header);
 
+    struct AuthorizationCredential {
+        std::string scheme;
+        std::string value;
+    };
+
+    /**
+     * @brief Parse a supported HTTP authorization scheme without trying fallback schemes.
+     * @note `bearer` and `negotiate` are accepted. Unsupported schemes, including
+     *       Basic, fail closed at the ingress boundary.
+     */
+    static std::optional<AuthorizationCredential> extractAuthorizationCredential(
+        std::string_view auth_header);
+
+    /**
+     * @brief Authorize a scheme-specific ingress credential.
+     * @note Negotiate is handled only by the Kerberos provider. A successful
+     *       Kerberos ticket whose scope decision is denied cannot fall through
+     *       to bearer, API-key, JWT, or Basic authentication.
+     */
+    AuthResult authorizeCredential(
+        std::string_view scheme, std::string_view credential,
+        std::string_view required_scope) const;
+
+#ifdef THEMIS_TEST_BUILD
+    using KerberosIdentityProviderForTesting =
+        std::function<VerifiedIdentity(std::string_view)>;
+
+    /**
+     * @brief Install a deterministic Kerberos identity provider in test builds.
+     * @note This hook does not exist in production builds and does not change
+     *       provider selection or scope/tenant enforcement.
+     */
+    void setKerberosIdentityProviderForTesting(
+        KerberosIdentityProviderForTesting provider);
+#endif
+
     struct Metrics {
         std::atomic<uint64_t> authz_success_total{0};
         std::atomic<uint64_t> authz_denied_total{0};
@@ -354,6 +391,9 @@ private:
     // Kerberos/GSSAPI authentication
     std::unique_ptr<auth::GSSAPIAuthenticator> kerberos_auth_;
     bool kerberos_enabled_ = false;
+#ifdef THEMIS_TEST_BUILD
+    KerberosIdentityProviderForTesting kerberos_identity_provider_for_testing_;
+#endif
     
     // mTLS certificate authentication
     std::unique_ptr<auth::MTLSAuthenticator> mtls_auth_;
@@ -405,6 +445,10 @@ private:
      * @return Return value.
      */
     AuthResult authorizeViaKerberos(std::string_view token, std::string_view required_scope) const;
+
+    AuthResult authorizeInternal(
+        std::string_view token, std::string_view required_scope,
+        bool allow_kerberos_fallback) const;
 
     /**
      * @brief Authorize Via MTLS.

@@ -310,6 +310,13 @@ struct CrossShardTransactionConfig {
      *         binding is incomplete or inconsistent.
      */
     std::string shared_transaction_wal_stream_id;
+
+    /**
+     * @brief Stable `themis.raft/v1` stream for a composed Raft shard.
+     * @note Required by startup composition only when the bundle is intended
+     *       to configure RaftShardManager; it binds to coordinator_id.
+     */
+    std::string shared_raft_wal_stream_id;
 };
 
 /**

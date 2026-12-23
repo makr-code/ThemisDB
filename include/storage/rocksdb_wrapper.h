@@ -373,6 +373,24 @@ public:
     /// Check if database is open
     bool isOpen() const;
 
+    /**
+     * @brief Require production mutations to enter through the canonical entity WAL transaction boundary.
+     * @param required When true, direct put/delete/blob/batch commits and
+     *        capability batch writers fail closed. Existing manager, receiver
+     *        and outbox transaction wrappers remain available.
+     * @note This process-local admission policy is enabled only after startup
+     *       proves durable WAL and replica readiness.
+     */
+    void requireCanonicalEntityWAL() noexcept {
+        canonical_entity_wal_required_.store(
+            true, std::memory_order_release);
+    }
+
+    [[nodiscard]] bool canonicalEntityWALRequired() const noexcept {
+        return canonical_entity_wal_required_.load(
+            std::memory_order_acquire);
+    }
+
     /// @brief Register a RocksDB event listener.
     /// @param listener Listener that will receive compaction/flush/deletion events.
     void addEventListener(std::shared_ptr<rocksdb::EventListener> listener);
@@ -528,6 +546,11 @@ public:
         void rollback();
 
     private:
+        /// Commits while retaining a held secondary-index writer gate for
+        /// post-commit metadata publication.
+        [[nodiscard]] bool commitSecondaryIndexPublication();
+        [[nodiscard]] CommitOutcome commitWithOutcomeInternal(
+            bool release_secondary_index_write_lock);
         bool acquireSecondaryIndexWriteLock();
         void releaseSecondaryIndexWriteLock() noexcept;
         void rejectSecondaryIndexWrite() noexcept;
@@ -813,6 +836,19 @@ public:
         bool acquireSecondaryIndexWriteLock();
         void releaseSecondaryIndexWriteLock() noexcept;
         void rejectSecondaryIndexWrite() noexcept;
+        /**
+         * @brief Acquire the manager-owned graph writer capability for this transaction.
+         * @return true when the capability is held through terminal transaction cleanup.
+         * @note Only `GraphIndexManager` may call this operation. The returned
+         *       capability is not a public raw-write bypass and is retained for
+         *       the complete transaction lifetime.
+         */
+        bool acquireGraphWriteCapability();
+        /** @brief Stage a graph key through the acquired graph capability. */
+        bool putGraph(std::string_view key, const std::vector<uint8_t>& value);
+        /** @brief Stage a graph-key deletion through the acquired capability. */
+        bool delGraph(std::string_view key);
+        void releaseGraphWriteCapability() noexcept;
 
         RocksDBWrapper* db_;
         std::unique_ptr<OperationGuard> operation_guard_;
@@ -824,6 +860,7 @@ public:
         bool rejected_secondary_index_write_ = false;
         bool rejected_scoped_vector_write_ = false;
         bool graph_writer_ = false;
+        std::unique_ptr<std::unique_lock<std::mutex>> graph_write_lock_;
         const ScopedVectorWriteGuard* scoped_vector_writer_ = nullptr;
         std::vector<std::string> mutation_keys_;
         // Last staged state for secondary-index visibility and conflict checks.
@@ -1322,8 +1359,10 @@ private:
      * The lock is intentionally not exposed to callers. Graph managers acquire
      * it before any consistency preflight and retain it through the batch
      * commit. The offline staging operation also holds it for its isolated
-     * destination. Caller-owned batches and transactions cannot write graph
-     * keyspaces.
+     * destination. Generic caller-owned batches and public transaction writes
+     * cannot write graph keyspaces; `TransactionWrapper` grants a private
+     * capability only to `GraphIndexManager` transaction overloads, retaining
+     * the mutex through terminal cleanup.
      */
     class GraphWriteGuard {
     public:
@@ -1378,6 +1417,7 @@ private:
     // Set to true inside db_lifecycle_mutex_ when close() starts so that new
     // OperationGuards see it under the same lock and refuse to start (R-1 fix).
     mutable std::atomic<bool> closing_{false};
+    std::atomic<bool> canonical_entity_wal_required_{false};
     // Shared by both graph managers on this wrapper. RocksDB's database lock
     // prevents another process from opening the same path; this mutex orders
     // in-process graph preflight through commit.

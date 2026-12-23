@@ -1,3 +1,11 @@
+/*
+ * ThemisDB | File: test_wal_replication.cpp | Version: 0.0.47
+ * Maturity: 🟢 PRODUCTION-READY | Score: 98/100
+ * Gap Summary: total=6; TODO=1, Stub=1, Unimpl=0, Mock=2, Sim=2, Debt=0, C=n/a, H=n/a, M=n/a, L=n/a
+ * Status: Production Ready
+ * (Automatisch generiert, Änderungen werden überschrieben)
+ */
+
 /**
  * Integration tests for WAL Shipper and Applier
  * 
@@ -47,7 +55,7 @@ protected:
         primary_wal_.reset();
         replica_wal_.reset();
 
-        std::error_code ec = {};
+        std::error_code ec;
         std::filesystem::remove_all(primary_dir_, ec);
         ec.clear();
         std::filesystem::remove_all(replica_dir_, ec);
@@ -79,8 +87,7 @@ TEST_F(WALReplicationTest, ApplierBasicApply) {
     });
     
     // Create entries to apply
-    std::vector<WALEntry> entries = {};
-
+    std::vector<WALEntry> entries;
     for (int i = 0; i < 5; ++i) {
         WALEntry entry;
         entry.lsn = LSN(0, i * 100);
@@ -295,8 +302,7 @@ TEST_F(WALReplicationTest, SimulatedReplication) {
     });
     
     // Write entries to primary
-    std::vector<LSN> primary_lsns = {};
-
+    std::vector<LSN> primary_lsns;
     for (int i = 0; i < 10; ++i) {
         WALEntry entry;
         entry.type = WALEntryType::INSERT;

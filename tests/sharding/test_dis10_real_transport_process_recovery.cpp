@@ -959,8 +959,7 @@ int runParticipantProcess(const fs::path& root,
 
     std::unique_ptr<ParticipantRaftDatabase> raft_db;
     std::shared_ptr<themisdb::sharding::RaftShardManager> raft_manager;
-    std::function<bool(const std::string&, const std::string&,
-                       const nlohmann::json&, int64_t)> raft_apply;
+    ApplyOperationsCallback raft_apply;
     const bool crash_during_db_publication =
         behavior == "raft_db_crash_during_publication";
     const bool uses_raft_db =
@@ -985,6 +984,7 @@ int runParticipantProcess(const fs::path& root,
         if (!raft_apply) {
             return 105;
         }
+        participant_config.raft_commit_authority = true;
     }
 
     themis::sharding::EpochFencingConfig fencing;

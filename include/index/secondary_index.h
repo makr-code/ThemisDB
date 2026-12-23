@@ -118,9 +118,13 @@ public:
      * @param table Nonempty table name without ':'.
      * @param column Nonempty column name without ':'.
      * @param unique Reject duplicate indexed values when true.
-     * @return Error on invalid input, malformed entity, duplicate value,
-     *         scan or write failure. Pre-commit errors discard the staged batch.
-     * @note Concurrent entity writes are not fenced during backfill.
+     * @return InProgress on writer-gate contention; Error on invalid input,
+     *         malformed entity, duplicate value, scan or write failure.
+     *         Pre-commit errors discard the staged batch.
+     *         An exact active recreation succeeds without mutation; a changed
+     *         active definition is rejected before staging.
+     * @note Concurrent secondary-index entity writes are excluded from the
+     *       scan-to-atomic-publication interval by the RocksDB writer gate.
      */
     Status createIndex(std::string_view table, std::string_view column, bool unique = false);
     /**
@@ -128,12 +132,20 @@ public:
      * @param table Nonempty table name.
      * @param columns At least two valid, nonempty column names.
      * @param unique Reject duplicate indexed tuples when true.
-     * @return Error on invalid input, malformed entity, duplicate tuple,
-     *         scan or write failure. Pre-commit errors discard the staged batch.
-     * @note Concurrent entity writes are not fenced during backfill.
+     * @return InProgress on writer-gate contention; Error on invalid input,
+     *         malformed entity, duplicate tuple, scan or write failure.
+     *         Pre-commit errors discard the staged batch.
+     *         An exact active recreation succeeds without mutation; changed
+     *         columns, order or uniqueness are rejected.
+     * @note Concurrent secondary-index entity writes are excluded from the
+     *       scan-to-atomic-publication interval by the RocksDB writer gate.
      */
     Status createCompositeIndex(std::string_view table, const std::vector<std::string>& columns, bool unique = false);
+    /// @brief Atomically removes regular-index entries, shadow entries, metadata, and state.
+    /// @return Error on scan, staging, or commit failure; the committed index is then unchanged.
     Status dropIndex(std::string_view table, std::string_view column);
+    /// @brief Atomically removes composite-index entries, shadow entries, metadata, and state.
+    /// @return Error on scan, staging, or commit failure; the committed index is then unchanged.
     Status dropCompositeIndex(std::string_view table, const std::vector<std::string>& columns);
     bool hasIndex(std::string_view table, std::string_view column) const;
     bool hasCompositeIndex(std::string_view table, const std::vector<std::string>& columns) const;
@@ -145,8 +157,11 @@ public:
     // Partial (filtered) index: only indexes rows satisfying the given predicate.
     // Predicate syntax: "field = 'value'", "field > 123", "field IS NOT NULL", etc.
     // Key schema: pidx:<table>:<column>:<encoded_value>:<PK>
+    /// Exact active recreations are idempotent; changed predicates or uniqueness are rejected.
     Status createPartialIndex(std::string_view table, std::string_view column,
                               std::string_view predicate, bool unique = false);
+    /// @brief Atomically removes partial entries, shadow entries, metadata, and state.
+    /// @return Error on scan, staging, or commit failure; the committed index is then unchanged.
     Status dropPartialIndex(std::string_view table, std::string_view column);
     bool hasPartialIndex(std::string_view table, std::string_view column) const;
     std::optional<std::string> getPartialIndexPredicate(std::string_view table,
@@ -160,11 +175,17 @@ public:
      * @brief Build a lexicographic range index from existing entities.
      * @param table Nonempty table name without ':'.
      * @param column Nonempty column name without ':'.
-     * @return Error on invalid input, malformed entity, scan or write failure.
-     *         Pre-commit errors discard the staged batch.
-     * @note Concurrent entity writes are not fenced during backfill.
+     * @return InProgress on writer-gate contention; Error on invalid input,
+     *         malformed entity, scan or write failure. Pre-commit errors
+     *         discard the staged batch.
+     *         An exact active recreation succeeds without mutation; a changed
+     *         active type or definition is rejected.
+     * @note Concurrent secondary-index entity writes are excluded from the
+     *       scan-to-atomic-publication interval by the RocksDB writer gate.
      */
     Status createRangeIndex(std::string_view table, std::string_view column);
+    /// @brief Atomically removes legacy/v1 and shadow entries, metadata, and state.
+    /// @return Error on scan, staging, or commit failure; the committed index is then unchanged.
     Status dropRangeIndex(std::string_view table, std::string_view column);
     bool hasRangeIndex(std::string_view table, std::string_view column) const;
 
@@ -173,20 +194,30 @@ public:
      * @param table Nonempty table name without ':'.
      * @param column Nonempty column name without ':'.
      * @param unique Reject duplicate indexed values when true.
-     * @return Error on invalid input, malformed entity, duplicate value,
-     *         scan or write failure. Pre-commit errors discard the staged batch.
-     * @note Concurrent entity writes are not fenced during backfill.
+     * @return InProgress on writer-gate contention; Error on invalid input,
+     *         malformed entity, duplicate value, scan or write failure.
+     *         Pre-commit errors discard the staged batch.
+     *         An exact active recreation succeeds without mutation; changed
+     *         type or uniqueness is rejected.
+     * @note Concurrent secondary-index entity writes are excluded from the
+     *       scan-to-atomic-publication interval by the RocksDB writer gate.
      */
     Status createSparseIndex(std::string_view table, std::string_view column, bool unique = false);
+    /// @brief Atomically removes sparse entries, shadow entries, metadata, and state.
+    /// @return Error on scan, staging, or commit failure; the committed index is then unchanged.
     Status dropSparseIndex(std::string_view table, std::string_view column);
     bool hasSparseIndex(std::string_view table, std::string_view column) const;
 
+    /// Exact active recreations are idempotent; changed definitions are rejected.
+    /// The writer gate is held through check and publication.
     // Geo-Index: GeoJSON-Punkt-Speicherung mit Bounding-Box und Radius-Queries
     // Erwartet Felder: "lat" (double) und "lon" (double) oder GeoJSON "geometry"
     Status createGeoIndex(std::string_view table, std::string_view column);
     Status dropGeoIndex(std::string_view table, std::string_view column);
     bool hasGeoIndex(std::string_view table, std::string_view column) const;
 
+    /// Exact active recreations are idempotent; changed TTL values are rejected.
+    /// The writer gate is held through check and publication.
     // TTL-Index: Time-To-Live für automatisches Löschen nach Ablauf
     // ttl_seconds: Lebensdauer in Sekunden
     Status createTTLIndex(std::string_view table, std::string_view column, int64_t ttl_seconds);
@@ -205,9 +236,13 @@ public:
         bool normalize_umlauts = false; // de: ä->a, ö->o, ü->u, ß->ss
     };
     
+    /// Exact active recreations are idempotent; changed full-text configuration is rejected.
     // Overload: use default FulltextConfig
     Status createFulltextIndex(std::string_view table, std::string_view column);
     Status createFulltextIndex(std::string_view table, std::string_view column, const FulltextConfig& config);
+    /// @brief Atomically removes postings, scoring, document lengths, shadow keys, metadata, and state.
+    /// @return Error on scan, staging, or commit failure; the committed index is then unchanged.
+    /// @note Existing full-text key namespaces and standalone InvertedIndex ownership stay unchanged.
     Status dropFulltextIndex(std::string_view table, std::string_view column);
     bool hasFulltextIndex(std::string_view table, std::string_view column) const;
     

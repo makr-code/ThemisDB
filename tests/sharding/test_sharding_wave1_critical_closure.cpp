@@ -206,7 +206,7 @@ TEST(Wave1CriticalClosure, EXD_02_SpeculativeDecoderDestructorIsNoexcept) {
 // §3  no_timeout  (WV1-NTO-01..02)
 //
 //  Critical lock acquisition paths must enforce a deadline.  We model the
-//  `try_lock_for` pattern used in RaftWALIntegration and PaxosStatePersistence.
+//  `try_lock_for` pattern used in quorum persistence and Raft state access.
 // ─────────────────────────────────────────────────────────────────────────────
 
 namespace wave1_nto {

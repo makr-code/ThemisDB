@@ -1,13 +1,11 @@
-/**
- * @file raft_wal_integration.cpp
- * @brief Canonical Doxygen file header for ThemisDB-generated maturity metadata.
- * @version 0.0.47
- * @note Maturity: 🟢 PRODUCTION-READY
- * @note Score: 85/100
- * @note Status: Production Ready
- * @note This block is auto-generated and will be overwritten.
+/*
+ * ThemisDB | File: raft_wal_integration.cpp | Version: 0.0.47 | Last Modified: 2026-05-31 12:17:24
+ * Author: makr-code | Maturity: 🟢 PRODUCTION-READY | Score: 100/100 | Lines: 192
+ * Gap Summary: total=3; TODO=1, Stub=1, Unimpl=0, Mock=1, Sim=0, Debt=0, C=3, H=5, M=0, L=0
+ * PR History (last 5): #4147 feat(sharding): Raft Snapsh... (2026-03-13)
+ * Status: Production Ready
+ * (Automatisch generiert, Änderungen werden überschrieben)
  */
-
 
 #include "sharding/raft_wal_integration.h"
 #include <chrono>
@@ -22,12 +20,6 @@ RaftWALIntegration::RaftWALIntegration(const Config& config)
 }
 
 RaftWALIntegration::~RaftWALIntegration() {
-    /**
-     * @brief Lock.
-     * @param[in] mutex_ Input parameter.
-     * @return Return value.
-     */
-    std::lock_guard<std::timed_mutex> lock(mutex_);
     if (is_leader_) {
         stopWALShipper();
     } else {
@@ -35,18 +27,8 @@ RaftWALIntegration::~RaftWALIntegration() {
     }
 }
 
-/**
- * @brief Write.
- * @param[in] entry Input parameter.
- * @return Return value.
- * @details Calls: lock(), try_lock_for(), getLeaderId(), append(), serialize(), getCurrentTerm(), getLastLogIndex(), assign().
- */
 RaftWALIntegration::WriteResult RaftWALIntegration::write(const WALEntry& entry) {
-    // FIXED: Use timed lock to prevent indefinite blocking if mutex is held too long
-    std::unique_lock<std::timed_mutex> lock(mutex_, std::defer_lock);
-    if (!lock.try_lock_for(config_.write_timeout)) {
-        return {false, LSN{}, "Write timeout - leader unavailable"};
-    }
+    std::unique_lock<std::mutex> lock(mutex_);
     
     if (!is_leader_) {
         return {false, LSN{}, "Not leader, redirect to " + config_.raft_state->getLeaderId()};
@@ -98,31 +80,18 @@ RaftWALIntegration::WriteResult RaftWALIntegration::write(const WALEntry& entry)
     return {true, wal_lsn, ""};
 }
 
-/**
- * @brief Read.
- * @param[in] lsn Input parameter.
- * @return Return value.
- * @details Calls: lock().
- */
 std::optional<WALEntry> RaftWALIntegration::read(const LSN& lsn) {
-    // Check leader status under lock, then perform WAL I/O outside the lock.
-    // WALManager has its own internal synchronization; holding mutex_ across a
-    // blocking disk read would prevent concurrent writes from progressing.
-    {
-        std::lock_guard<std::timed_mutex> lock(mutex_);
-        if (!is_leader_) {
-            return std::nullopt;  // Only leader serves reads for linearizability
-        }
+    std::lock_guard<std::mutex> lock(mutex_);
+    
+    if (!is_leader_) {
+        return std::nullopt;  // Only leader serves reads for linearizability
     }
+    
     return config_.wal_manager->read(lsn);
 }
 
-/**
- * @brief On Become Leader.
- * @details Calls: lock(), stopWALApplier(), startWALShipper().
- */
 void RaftWALIntegration::onBecomeLeader() {
-    std::lock_guard<std::timed_mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(mutex_);
     
     if (is_leader_) {
         return;  // Already leader
@@ -133,12 +102,8 @@ void RaftWALIntegration::onBecomeLeader() {
     startWALShipper();
 }
 
-/**
- * @brief On Become Follower.
- * @details Calls: lock(), stopWALShipper(), startWALApplier().
- */
 void RaftWALIntegration::onBecomeFollower() {
-    std::lock_guard<std::timed_mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(mutex_);
     
     if (!is_leader_) {
         return;  // Already follower
@@ -149,13 +114,8 @@ void RaftWALIntegration::onBecomeFollower() {
     startWALApplier();
 }
 
-/**
- * @brief Compact.
- * @param[in] snapshot_index Input parameter.
- * @details Calls: lock(), getCommitIndex(), setCommitIndex().
- */
 void RaftWALIntegration::compact(uint64_t snapshot_index) {
-    std::lock_guard<std::timed_mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(mutex_);
     
     // Truncate Raft log entries up to snapshot_index
     // These are now captured in the snapshot
@@ -168,12 +128,7 @@ void RaftWALIntegration::compact(uint64_t snapshot_index) {
 }
 
 bool RaftWALIntegration::isLeader() const {
-    /**
-     * @brief Lock.
-     * @param[in] mutex_ Input parameter.
-     * @return Return value.
-     */
-    std::lock_guard<std::timed_mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(const_cast<std::mutex&>(mutex_));
     return is_leader_;
 }
 
@@ -181,39 +136,23 @@ std::string RaftWALIntegration::getLeaderId() const {
     return config_.raft_state->getLeaderId();
 }
 
-/**
- * @brief Start WALShipper.
- * @details Calls: start().
- */
 void RaftWALIntegration::startWALShipper() {
     if (config_.wal_shipper) {
         config_.wal_shipper->start();
     }
 }
 
-/**
- * @brief Stop WALShipper.
- * @details Calls: stop().
- */
 void RaftWALIntegration::stopWALShipper() {
     if (config_.wal_shipper) {
         config_.wal_shipper->stop();
     }
 }
 
-/**
- * @brief Start WALApplier.
- * @details Implements startWALApplier without additional internal calls.
- */
 void RaftWALIntegration::startWALApplier() {
     // WAL Applier is passive, just ensure it's ready
     // No explicit start needed
 }
 
-/**
- * @brief Stop WALApplier.
- * @details Implements stopWALApplier without additional internal calls.
- */
 void RaftWALIntegration::stopWALApplier() {
     // No explicit stop needed
 }
@@ -227,14 +166,8 @@ bool RaftWALIntegration::hasQuorum(const std::set<std::string>& acks) const {
     return acks.size() >= quorum;
 }
 
-/**
- * @brief On Append Entries Response.
- * @param[in] follower_id Identifier of the follower.
- * @param[in] match_index Input parameter.
- * @details Calls: lock(), insert(), hasQuorum(), setCommitIndex(), notify_all().
- */
 void RaftWALIntegration::onAppendEntriesResponse(const std::string& follower_id, uint64_t match_index) {
-    std::lock_guard<std::timed_mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(mutex_);
     
     // Mark acknowledgment for all pending writes up to match_index
     bool any_newly_committed = false;

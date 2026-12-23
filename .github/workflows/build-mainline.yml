@@ -7,6 +7,28 @@ on:
   push:
     branches:
       - develop
+    paths:
+      - CMakeLists.txt
+      - CMakePresets.json
+      - 'cmake/**'
+      - 'src/**'
+      - 'include/**'
+      - 'proto/**'
+      - '**/*.proto'
+      - 'tests/**/*.c'
+      - 'tests/**/*.cc'
+      - 'tests/**/*.cpp'
+      - 'tests/**/CMakeLists.txt'
+      - 'benchmarks/**'
+      - 'docker/**'
+      - Dockerfile
+      - 'packaging/**'
+      - 'scripts/release/**'
+      - 'vcpkg.json'
+      - 'vcpkg-configuration.json'
+      - '.gitmodules'
+      - llama.cpp
+      - vcpkg
   schedule:
     - cron: '5 2 * * *'
   workflow_dispatch:
@@ -33,8 +55,9 @@ permissions:
   actions: read
 
 concurrency:
-  group: ci-build-mainline-${{ github.ref }}-matrix.mainline
-  cancel-in-progress: false
+  group: ci-build-mainline-${{ github.event_name == 'push' && 'push' || 'protected' }}-${{ github.ref }}-matrix.mainline
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+  queue: max
 
 jobs:
   mark-build-pending:

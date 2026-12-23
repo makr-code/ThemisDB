@@ -86,10 +86,9 @@ public:
 
     ~GraphQLWsHandler();
 
-    // Non-copyable and non-movable: each instance owns a shared alive_ flag that
-    // is captured by value in CDC lambda closures.  Allowing moves would leave
-    // the source's alive_ null; the source's destructor would then call reset(),
-    // which dereferences alive_ → null-pointer UB.
+    // Non-copyable and non-movable: each instance owns callback state captured
+    // independently of this handler, so teardown cannot invalidate a copied CDC
+    // callback even when Changefeed is already dispatching a snapshot.
     GraphQLWsHandler(const GraphQLWsHandler&)            = delete;
     GraphQLWsHandler& operator=(const GraphQLWsHandler&) = delete;
     GraphQLWsHandler(GraphQLWsHandler&&)                 = delete;
@@ -245,8 +244,11 @@ private:
     std::unordered_map<std::string, SubscriptionEntry> subscriptions_;
     mutable std::mutex mutex_;
 
-    // Frames queued by CDC callbacks for delivery.  Guarded by mutex_.
-    std::vector<std::string> pending_frames_;
+    struct DeliveryState {
+        std::mutex mutex;
+        std::vector<std::string> pending_frames;
+    };
+    std::shared_ptr<DeliveryState> delivery_state_;
 };
 
 } // namespace api

@@ -20,6 +20,7 @@
 #include "sharding/shard_topology.h"
 #include "sharding/consistent_hash.h"
 #include "sharding/static_federation_config.h"
+#include "sharding/two_phase_commit_participant.h"
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -185,6 +186,24 @@ public:
             raft_journal_path_resolver;
 
         /**
+         * @brief Caller-owned physical WAL owner for managed Raft journals.
+         * @note Mutually exclusive with `raft_journal_path_resolver` and the
+         *       nested RaftConfig `persistence_path`. The complete owner
+         *       manifest must already contain every resolved group stream.
+         */
+        std::shared_ptr<themis::sharding::WALManagerSharedOwner>
+            shared_wal_owner;
+
+        /**
+         * @brief Resolve the exact registered `themis.raft/v1` stream per group.
+         * @return Non-empty stable stream ID, or `std::nullopt` to reject
+         *         shard initialization.
+         * @note The registered shard identity must equal the logical group ID.
+         */
+        std::function<std::optional<std::string>(
+            const std::string& shard_id)> raft_shared_wal_stream_resolver;
+
+        /**
          * @brief Resolve the local durable snapshot source for startup and follower catch-up.
          * @param shard_id Logical Raft group whose local snapshot should be sent.
          * @return Shared snapshot manager, or null when the group has no available snapshot.
@@ -303,9 +322,9 @@ public:
     /**
      * @brief Remove Raft instance for a shard
      * @param shard_id Shard identifier
-     * @note A durable journal path remains reserved for this group until the
-     *       manager is destroyed. Reinitialization must use the same normalized
-     *       path; another group cannot reuse the reservation.
+     * @note A durable journal path or shared-WAL stream remains reserved for
+     *       this group until the manager is destroyed. Reinitialization must use
+     *       the same identity; another group cannot reuse the reservation.
      */
     void removeShard(const std::string& shard_id);
     
@@ -431,8 +450,7 @@ public:
      *       reject before proposal. The callback holds a weak manager reference,
      *       so stale callbacks after manager destruction fail closed.
      */
-    [[nodiscard]] std::function<bool(
-        const std::string&, const std::string&, const nlohmann::json&, int64_t)>
+    [[nodiscard]] themis::sharding::ApplyOperationsCallback
     makeTwoPhaseCommitParticipantApplyCallback(
         const std::string& shard_id);
     
@@ -539,6 +557,8 @@ private:
         adapter_manifest_state_machines_;
     std::map<std::string, std::string>
         raft_journal_paths_; ///< Normalized durable path reservations for this manager's lifetime.
+    std::map<std::string, std::string>
+        raft_shared_wal_streams_; ///< Stable group-to-shared-stream reservations for this manager's lifetime.
     mutable std::map<std::string, std::vector<std::weak_ptr<
         themis::sharding::RaftTwoPhaseCommitDecisionStore>>> active_decision_stores_;
     mutable std::mutex mutex_;                                              ///< Protects instance map and lifecycle operations.

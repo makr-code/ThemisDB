@@ -59,6 +59,9 @@ TwoPhaseCommitParticipant::TwoPhaseCommitParticipant(
         throw std::invalid_argument(
             "participant shared_wal_stream_id requires shared_wal_owner");
     }
+    if (apply_operations_.raft_commit_authority()) {
+        config_.raft_commit_authority = true;
+    }
     if (!config_.wal_directory.empty() || config_.shared_wal_owner) {
         WALManagerConfig wal_cfg;
         wal_cfg.wal_directory = config_.wal_directory;
@@ -423,16 +426,18 @@ bool TwoPhaseCommitParticipant::onCommitInternal(
         return false;
     }
 
-    // Durable commit record
-    if (!logToWAL(WALEntryType::COMMIT_TX, transaction_id, {
-        {"transaction_id", transaction_id},
-        {"shard_id",       shard_id_},
-        {"commit_timestamp", txn.commit_timestamp}
-    }, true)) {
-        THEMIS_ERROR("2PC participant [{}] COMMIT {} could not be durably recorded",
-                     shard_id_, transaction_id);
-        durability_failed_ = true;
-        return false;
+    if (!config_.raft_commit_authority) {
+        if (!logToWAL(WALEntryType::COMMIT_TX, transaction_id, {
+            {"transaction_id", transaction_id},
+            {"shard_id",       shard_id_},
+            {"commit_timestamp", txn.commit_timestamp}
+        }, true)) {
+            THEMIS_ERROR(
+                "2PC participant [{}] COMMIT {} could not be durably recorded",
+                shard_id_, transaction_id);
+            durability_failed_ = true;
+            return false;
+        }
     }
 
     txn.state = ParticipantTxnState::COMMITTED;

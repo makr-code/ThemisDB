@@ -322,7 +322,7 @@ TEST_F(EntityApiBatchTest, UnknownOpTypeReportedAsError) {
     EXPECT_TRUE(resp_json.contains("errors"));
 }
 
-enum class EntityReadFailureKind { IoError, Timeout };
+enum class EntityReadFailureKind { IoError, Timeout, Corruption };
 
 class EntityReadFailureFile final : public rocksdb::RandomAccessFile {
 public:
@@ -343,8 +343,12 @@ public:
             return rocksdb::Status::IOError(
                 "sensitive entity backend read marker");
         }
-        return rocksdb::Status::TimedOut(
-            "sensitive entity backend timeout marker");
+        if (kind_ == EntityReadFailureKind::Timeout) {
+            return rocksdb::Status::TimedOut(
+                "sensitive entity backend timeout marker");
+        }
+        return rocksdb::Status::Corruption(
+            "sensitive entity backend corruption marker");
     }
 
     rocksdb::Status Prefetch(
@@ -539,7 +543,7 @@ TEST_P(EntityApiStorageBackendFailureTest,
 }
 
 INSTANTIATE_TEST_SUITE_P(
-    IoAndTimeout,
+    IoTimeoutAndCorruption,
     EntityApiStorageBackendFailureTest,
     ::testing::Values(
         EntityReadFailureCase{
@@ -547,4 +551,7 @@ INSTANTIATE_TEST_SUITE_P(
             http::status::service_unavailable},
         EntityReadFailureCase{
             EntityReadFailureKind::Timeout,
-            http::status::gateway_timeout}));
+            http::status::gateway_timeout},
+        EntityReadFailureCase{
+            EntityReadFailureKind::Corruption,
+            http::status::internal_server_error}));

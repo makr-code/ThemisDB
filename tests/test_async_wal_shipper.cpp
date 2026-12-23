@@ -76,6 +76,25 @@ TEST_F(AsyncWalShipperTest, EnqueueSegment)
     EXPECT_EQ(stats.segments_enqueued, 1);
 }
 
+TEST_F(AsyncWalShipperTest, MissingTransportHandlerDropsInsteadOfSucceeding)
+{
+    auto cfg = makeConfig();
+    AsyncWalShipper shipper(cfg);
+
+    WalSegment seg;
+    seg.sequence_number = 1;
+    seg.data = "must-not-be-successful";
+    seg.enqueue_time = std::chrono::steady_clock::now();
+    seg.target_dc = "dc-eu-west";
+    ASSERT_TRUE(shipper.enqueueSegment(std::move(seg)));
+
+    shipper.stop();
+    const auto stats = shipper.stats();
+    EXPECT_EQ(stats.segments_shipped, 0u);
+    EXPECT_EQ(stats.segments_dropped, 1u);
+    EXPECT_EQ(stats.bytes_shipped, 0u);
+}
+
 TEST_F(AsyncWalShipperTest, EnqueueMultipleSegments)
 {
     auto cfg = makeConfig();

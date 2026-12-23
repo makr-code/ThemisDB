@@ -5,6 +5,7 @@
 #include "index/vector_index.h"
 #include "server/transaction_api_handler.h"
 #include "storage/base_entity.h"
+#include "storage/entity_wal_outbox_schema.h"
 #include "storage/rocksdb_wrapper.h"
 #include "transaction/crash_recovery_manager.h"
 #include "transaction/saga.h"
@@ -189,6 +190,365 @@ private:
     WalAppendFailure failure_;
     FaultInjectingWalEnv env_{failure_};
 };
+
+TEST_F(TransactionFinalizationTest, CanonicalEntityWALRequiredRejectsUnstagedMutation) {
+    manager_->setEntityWALOutboxRequired(true);
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    BaseEntity entity("unstaged");
+    entity.setField("value", std::string("must-not-commit"));
+    ASSERT_TRUE(txn->putEntity("users", entity).ok);
+
+    const auto commit = manager_->commitTransaction(id);
+    EXPECT_FALSE(commit.ok);
+    EXPECT_EQ(
+        commit.finalization_outcome,
+        TransactionManager::FinalizationOutcome::RolledBack);
+    EXPECT_NE(
+        commit.message.find("canonical entity WAL outbox coverage mismatch"),
+        std::string::npos);
+    EXPECT_FALSE(entityExists("rel:users:unstaged"));
+    EXPECT_FALSE(entityExists("occ:ver:users:unstaged"));
+    EXPECT_FALSE(entityExists(
+        std::string(storage::kEntityWALOutboxSequenceKey)));
+}
+
+TEST_F(TransactionFinalizationTest, CanonicalEntityWALRequiredCommitsExactOutboxCoverage) {
+    manager_->setEntityWALOutboxRequired(true);
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    BaseEntity entity("covered");
+    entity.setField("value", std::string("committed"));
+    ASSERT_TRUE(txn->putEntity("users", entity).ok);
+
+    const nlohmann::json payload = {
+        {"representation", "entity-v1"},
+        {"collection", "users"},
+        {"primary_key", "covered"},
+        {"entity", nlohmann::json::parse(entity.toJson())},
+        {"batch_id", std::to_string(id)},
+        {"batch_index", 0u},
+        {"batch_size", 1u},
+    };
+    uint64_t operation_id = 0;
+    ASSERT_TRUE(txn->stageEntityWALOutbox(
+        "INSERT", payload.dump(), operation_id).ok);
+    EXPECT_EQ(operation_id, 1u);
+
+    const auto commit = manager_->commitTransaction(id);
+    ASSERT_TRUE(commit.ok) << commit.message;
+    EXPECT_EQ(
+        commit.finalization_outcome,
+        TransactionManager::FinalizationOutcome::Committed);
+    EXPECT_TRUE(entityExists("rel:users:covered"));
+    EXPECT_TRUE(entityExists("occ:ver:users:covered"));
+    EXPECT_TRUE(entityExists(
+        storage::entityWALOutboxPendingKey(operation_id)));
+    EXPECT_EQ(
+        db_->get(storage::entityWALOutboxPublishedKey(operation_id))
+            .value()
+            .value_or(std::vector<uint8_t>{})
+            .empty(),
+        true);
+}
+
+TEST_F(TransactionFinalizationTest, CanonicalGraphCommitStagesDataIndexCDCAndOutbox) {
+    manager_->setEntityWALOutboxRequired(true);
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+
+    BaseEntity edge("graph-edge");
+    edge.setField("id", std::string("graph-edge"));
+    edge.setField("_from", std::string("source"));
+    edge.setField("_to", std::string("target"));
+    edge.setField("_graph", std::string("default"));
+    ASSERT_TRUE(txn->addEdge(edge).ok);
+
+    uint64_t operation_id = 0;
+    const nlohmann::json payload = {
+        {"representation", "graph-v1"},
+        {"graph_id", "default"},
+        {"object_type", "edge"},
+        {"object_id", "graph-edge"},
+        {"entity", nlohmann::json::parse(edge.toJson())},
+    };
+    ASSERT_TRUE(txn->stageGraphWALOutbox(
+        "INSERT", payload.dump(), operation_id).ok);
+    const auto commit = manager_->commitTransaction(id);
+    ASSERT_TRUE(commit.ok) << commit.message;
+
+    EXPECT_TRUE(entityExists("edge:graph-edge"));
+    EXPECT_TRUE(entityExists("graph:out:source:graph-edge"));
+    EXPECT_TRUE(entityExists("graph:in:target:graph-edge"));
+    EXPECT_TRUE(entityExists(
+        storage::entityWALOutboxPendingKey(operation_id)));
+    size_t cdc_records = 0;
+    ASSERT_TRUE(db_->scanPrefix(
+        "cdc_outbox:",
+        [&cdc_records](std::string_view, std::string_view) {
+            ++cdc_records;
+            return true;
+        }));
+    EXPECT_EQ(cdc_records, 1u);
+}
+
+TEST_F(
+    TransactionFinalizationTest,
+    TransactionalGraphMutationsExposeExactPredecessorForNotifications) {
+    BaseEntity original("notification-edge");
+    original.setField("id", std::string("notification-edge"));
+    original.setField("_from", std::string("old-source"));
+    original.setField("_to", std::string("old-target"));
+    ASSERT_TRUE(graph_->addEdge(original).ok);
+
+    const auto replace_id = manager_->beginTransaction();
+    auto replace = manager_->getTransaction(replace_id);
+    ASSERT_NE(replace, nullptr);
+    BaseEntity replacement("notification-edge");
+    replacement.setField("id", std::string("notification-edge"));
+    replacement.setField("_from", std::string("new-source"));
+    replacement.setField("_to", std::string("new-target"));
+    TransactionManager::Transaction::GraphMutationOutcome replace_outcome;
+    ASSERT_TRUE(replace->addEdge(replacement, replace_outcome).ok);
+    ASSERT_TRUE(replace_outcome.previous_from.has_value());
+    ASSERT_TRUE(replace_outcome.previous_to.has_value());
+    EXPECT_EQ(*replace_outcome.previous_from, "old-source");
+    EXPECT_EQ(*replace_outcome.previous_to, "old-target");
+    ASSERT_TRUE(manager_->rollbackTransaction(replace_id));
+
+    const auto delete_id = manager_->beginTransaction();
+    auto remove = manager_->getTransaction(delete_id);
+    ASSERT_NE(remove, nullptr);
+    TransactionManager::Transaction::GraphMutationOutcome delete_outcome;
+    ASSERT_TRUE(remove->deleteEdge(
+        "notification-edge", delete_outcome).ok);
+    ASSERT_TRUE(delete_outcome.previous_from.has_value());
+    ASSERT_TRUE(delete_outcome.previous_to.has_value());
+    EXPECT_EQ(*delete_outcome.previous_from, "old-source");
+    EXPECT_EQ(*delete_outcome.previous_to, "old-target");
+
+    ASSERT_TRUE(manager_->rollbackTransaction(delete_id));
+}
+
+TEST_F(TransactionFinalizationTest, CanonicalGraphCoverageMismatchRollsBack) {
+    manager_->setEntityWALOutboxRequired(true);
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+
+    BaseEntity edge("uncovered-edge");
+    edge.setField("id", std::string("uncovered-edge"));
+    edge.setField("_from", std::string("source"));
+    edge.setField("_to", std::string("target"));
+    ASSERT_TRUE(txn->addEdge(edge).ok);
+
+    const auto commit = manager_->commitTransaction(id);
+    EXPECT_FALSE(commit.ok);
+    EXPECT_EQ(
+        commit.finalization_outcome,
+        TransactionManager::FinalizationOutcome::RolledBack);
+    EXPECT_NE(
+        commit.message.find("canonical graph WAL outbox coverage mismatch"),
+        std::string::npos);
+    EXPECT_FALSE(entityExists("edge:uncovered-edge"));
+    EXPECT_FALSE(entityExists("graph:out:source:uncovered-edge"));
+    EXPECT_FALSE(entityExists(
+        std::string(storage::kEntityWALOutboxSequenceKey)));
+}
+
+TEST_F(TransactionFinalizationTest, CanonicalEntityWALCoverageRestoresAcrossSavepoint) {
+    manager_->setEntityWALOutboxRequired(true);
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->setSavePoint().ok);
+
+    BaseEntity entity("savepoint-covered");
+    entity.setField("value", std::string("rolled-back"));
+    ASSERT_TRUE(txn->putEntity("users", entity).ok);
+    const nlohmann::json payload = {
+        {"representation", "entity-v1"},
+        {"collection", "users"},
+        {"primary_key", "savepoint-covered"},
+        {"entity", nlohmann::json::parse(entity.toJson())},
+    };
+    uint64_t operation_id = 0;
+    ASSERT_TRUE(txn->stageEntityWALOutbox(
+        "INSERT", payload.dump(), operation_id).ok);
+    ASSERT_TRUE(txn->rollbackToSavePoint().ok);
+
+    const auto commit = manager_->commitTransaction(id);
+    ASSERT_TRUE(commit.ok) << commit.message;
+    EXPECT_FALSE(entityExists("rel:users:savepoint-covered"));
+    EXPECT_FALSE(entityExists(
+        storage::entityWALOutboxPendingKey(operation_id)));
+    EXPECT_FALSE(entityExists(
+        std::string(storage::kEntityWALOutboxSequenceKey)));
+}
+
+TEST_F(TransactionFinalizationTest, CanonicalEntityWALRejectsDuplicateCoverage) {
+    manager_->setEntityWALOutboxRequired(true);
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+
+    BaseEntity first("wal-identity-first");
+    first.setField("value", std::string("first"));
+    BaseEntity second("wal-identity-second");
+    second.setField("value", std::string("second"));
+    ASSERT_TRUE(txn->putEntity("users", first).ok);
+    ASSERT_TRUE(txn->putEntity("users", second).ok);
+
+    const nlohmann::json first_payload = {
+        {"representation", "entity-v1"},
+        {"collection", "users"},
+        {"primary_key", first.getPrimaryKey()},
+        {"entity", nlohmann::json::parse(first.toJson())},
+    };
+    uint64_t operation_id = 0;
+    ASSERT_TRUE(txn->stageEntityWALOutbox(
+        "INSERT", first_payload.dump(), operation_id).ok);
+    const auto duplicate = txn->stageEntityWALOutbox(
+        "INSERT", first_payload.dump(), operation_id);
+    EXPECT_FALSE(duplicate.ok);
+    EXPECT_NE(
+        duplicate.message.find("does not exactly match one staged entity mutation"),
+        std::string::npos);
+    EXPECT_EQ(
+        manager_->commitTransaction(id).finalization_outcome,
+        TransactionManager::FinalizationOutcome::RolledBack);
+    EXPECT_FALSE(entityExists("rel:users:wal-identity-first"));
+    EXPECT_FALSE(entityExists("rel:users:wal-identity-second"));
+}
+
+TEST_F(TransactionFinalizationTest, CanonicalEntityWALRejectsMismatchedTypeAndBody) {
+    manager_->setEntityWALOutboxRequired(true);
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+
+    BaseEntity entity("wal-identity-body");
+    entity.setField("value", std::string("canonical"));
+    ASSERT_TRUE(txn->putEntity("users", entity).ok);
+    uint64_t operation_id = 0;
+
+    const nlohmann::json wrong_type = {
+        {"representation", "entity-v1"},
+        {"collection", "users"},
+        {"primary_key", entity.getPrimaryKey()},
+    };
+    EXPECT_FALSE(txn->stageEntityWALOutbox(
+        "DELETE", wrong_type.dump(), operation_id).ok);
+
+    auto wrong_body = nlohmann::json::parse(entity.toJson());
+    wrong_body["value"] = "different";
+    const nlohmann::json wrong_payload = {
+        {"representation", "entity-v1"},
+        {"collection", "users"},
+        {"primary_key", entity.getPrimaryKey()},
+        {"entity", wrong_body},
+    };
+    EXPECT_FALSE(txn->stageEntityWALOutbox(
+        "INSERT", wrong_payload.dump(), operation_id).ok);
+    EXPECT_FALSE(entityExists("rel:users:wal-identity-body"));
+    EXPECT_EQ(
+        manager_->commitTransaction(id).finalization_outcome,
+        TransactionManager::FinalizationOutcome::RolledBack);
+}
+
+TEST_F(TransactionFinalizationTest, DirectMovePreservesCanonicalEntityWALPolicy) {
+    manager_->setEntityWALOutboxRequired(true);
+    auto source = manager_->begin();
+    BaseEntity entity("wal-policy-moved");
+    entity.setField("value", std::string("must-not-bypass"));
+    ASSERT_TRUE(source.putEntity("users", entity).ok);
+
+    auto moved = std::move(source);
+    const auto commit = moved.commit();
+    EXPECT_FALSE(commit.ok);
+    EXPECT_EQ(
+        commit.finalization_outcome,
+        TransactionManager::FinalizationOutcome::RolledBack);
+    EXPECT_FALSE(entityExists("rel:users:wal-policy-moved"));
+}
+
+TEST_F(TransactionFinalizationTest, DirectMovePreservesDDLGenerationFence) {
+    ASSERT_TRUE(db_->put("idxddl:generation", std::string_view("7")));
+    auto source = manager_->begin();
+    auto moved = std::move(source);
+    BaseEntity entity("ddl-fence-moved");
+    entity.setField("value", std::string("allowed"));
+    EXPECT_TRUE(moved.putEntity("users", entity).ok);
+    EXPECT_TRUE(moved.commit().ok);
+    EXPECT_TRUE(entityExists("rel:users:ddl-fence-moved"));
+}
+
+TEST_F(TransactionFinalizationTest, CommitRechecksDDLGenerationBeforePersistence) {
+    ASSERT_TRUE(db_->put("idxddl:generation", std::string_view("7")));
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    BaseEntity entity("ddl-fence-commit");
+    entity.setField("value", std::string("must-not-commit"));
+    ASSERT_TRUE(txn->putEntity("users", entity).ok);
+    ASSERT_TRUE(db_->put("idxddl:generation", std::string_view("8")));
+
+    const auto commit = manager_->commitTransaction(id);
+    EXPECT_FALSE(commit.ok);
+    EXPECT_NE(commit.message.find("DDL generation changed"),
+              std::string::npos);
+    EXPECT_EQ(
+        commit.finalization_outcome,
+        TransactionManager::FinalizationOutcome::RolledBack);
+    EXPECT_FALSE(entityExists("rel:users:ddl-fence-commit"));
+}
+
+TEST_F(TransactionFinalizationTest, CanonicalStorageGateRejectsDirectAndBatchBypass) {
+    db_->requireCanonicalEntityWAL();
+
+    EXPECT_FALSE(db_->put(
+        "rpc:raw:bypass",
+        std::string_view("{\"value\":\"must-not-commit\"}")));
+    auto batch = db_->createWriteBatch();
+    ASSERT_NE(batch, nullptr);
+    batch->put(
+        "rpc:raw:batch-bypass",
+        std::vector<uint8_t>{'x'});
+    EXPECT_FALSE(batch->commit());
+    EXPECT_FALSE(db_->putBlob(
+        "rpc:raw:blob-bypass",
+        std::vector<uint8_t>{'x'}));
+    auto raw_transaction = db_->beginTransaction();
+    ASSERT_NE(raw_transaction, nullptr);
+    ASSERT_TRUE(raw_transaction->put(
+        "rpc:raw:transaction-bypass",
+        std::vector<uint8_t>{'x'}));
+    EXPECT_FALSE(raw_transaction->commit());
+    raw_transaction->rollback();
+
+    BaseEntity edge("canonical-replication-edge");
+    edge.setField("_from", std::string("source"));
+    edge.setField("_to", std::string("target"));
+    const auto graph_status = graph_->addEdge(edge);
+    EXPECT_FALSE(graph_status.ok);
+
+    EXPECT_FALSE(entityExists("rpc:raw:bypass"));
+    EXPECT_FALSE(entityExists("rpc:raw:batch-bypass"));
+    EXPECT_FALSE(entityExists("rpc:raw:blob-bypass"));
+    EXPECT_FALSE(entityExists("rpc:raw:transaction-bypass"));
+    EXPECT_THROW(
+        TransactionManager::Transaction(
+            99u,
+            *db_,
+            *secondary_,
+            *graph_,
+            *vector_,
+            IsolationLevel::ReadCommitted),
+        std::invalid_argument);
+}
 
 TEST_F(TransactionFinalizationTest, ConcurrentCommitAndRollbackHaveOnePublisher) {
     const auto id = manager_->beginTransaction();

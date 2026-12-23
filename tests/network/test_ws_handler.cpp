@@ -4,6 +4,7 @@
 
 #include "api/ws_handler.h"
 #include "server/auth_middleware.h"
+#include "server/policy_engine.h"
 #include "server/websocket_session.h"
 #include <nlohmann/json.hpp>
 
@@ -66,24 +67,22 @@ TEST(WsChangeHandlerTest, ValidateRejectsWrongPath) {
     EXPECT_EQ(decision.reject_status, http::status::not_found);
 }
 
-TEST(WsChangeHandlerTest, ValidateAcceptsCorrectPath_NoAuth) {
-    WsChangeHandler handler(nullptr);   // auth bypassed (nullptr)
+TEST(WsChangeHandlerTest, ValidateRejectsCorrectPathWithoutAuth) {
+    WsChangeHandler handler(nullptr);
     auto req      = make_upgrade_request("/v2/changes");
     auto decision = handler.validate(req);
 
-    EXPECT_TRUE(decision.should_upgrade);
-    EXPECT_EQ(decision.from_sequence, 0u);
-    EXPECT_TRUE(decision.key_prefix.empty());
+    EXPECT_FALSE(decision.should_upgrade);
+    EXPECT_EQ(decision.reject_status, http::status::unauthorized);
 }
 
-TEST(WsChangeHandlerTest, ValidateAcceptsCdcStreamPath_NoAuth) {
-    WsChangeHandler handler(nullptr);   // auth bypassed (nullptr)
+TEST(WsChangeHandlerTest, ValidateRejectsCdcStreamPathWithoutAuth) {
+    WsChangeHandler handler(nullptr);
     auto req      = make_upgrade_request("/v2/cdc/stream");
     auto decision = handler.validate(req);
 
-    EXPECT_TRUE(decision.should_upgrade);
-    EXPECT_EQ(decision.from_sequence, 0u);
-    EXPECT_TRUE(decision.key_prefix.empty());
+    EXPECT_FALSE(decision.should_upgrade);
+    EXPECT_EQ(decision.reject_status, http::status::unauthorized);
 }
 
 // ============================================================================
@@ -95,8 +94,7 @@ TEST(WsChangeHandlerTest, ValidateExtractsFromSequence) {
     auto req      = make_upgrade_request("/v2/changes?from_sequence=42");
     auto decision = handler.validate(req);
 
-    ASSERT_TRUE(decision.should_upgrade);
-    EXPECT_EQ(decision.from_sequence, 42u);
+    EXPECT_FALSE(decision.should_upgrade);
 }
 
 TEST(WsChangeHandlerTest, ValidateExtractsKeyPrefix) {
@@ -104,8 +102,7 @@ TEST(WsChangeHandlerTest, ValidateExtractsKeyPrefix) {
     auto req      = make_upgrade_request("/v2/changes?key_prefix=user:");
     auto decision = handler.validate(req);
 
-    ASSERT_TRUE(decision.should_upgrade);
-    EXPECT_EQ(decision.key_prefix, "user:");
+    EXPECT_FALSE(decision.should_upgrade);
 }
 
 TEST(WsChangeHandlerTest, ValidateExtractsBothParams) {
@@ -114,9 +111,7 @@ TEST(WsChangeHandlerTest, ValidateExtractsBothParams) {
         "/v2/changes?from_sequence=99&key_prefix=orders:");
     auto decision = handler.validate(req);
 
-    ASSERT_TRUE(decision.should_upgrade);
-    EXPECT_EQ(decision.from_sequence, 99u);
-    EXPECT_EQ(decision.key_prefix, "orders:");
+    EXPECT_FALSE(decision.should_upgrade);
 }
 
 TEST(WsChangeHandlerTest, ValidateIgnoresInvalidFromSequence) {
@@ -124,9 +119,7 @@ TEST(WsChangeHandlerTest, ValidateIgnoresInvalidFromSequence) {
     auto req      = make_upgrade_request("/v2/changes?from_sequence=notanumber");
     auto decision = handler.validate(req);
 
-    ASSERT_TRUE(decision.should_upgrade);
-    // Invalid value → default 0
-    EXPECT_EQ(decision.from_sequence, 0u);
+    EXPECT_FALSE(decision.should_upgrade);
 }
 
 TEST(WsChangeHandlerTest, ValidateZeroFromSequenceIsValid) {
@@ -134,8 +127,7 @@ TEST(WsChangeHandlerTest, ValidateZeroFromSequenceIsValid) {
     auto req      = make_upgrade_request("/v2/changes?from_sequence=0");
     auto decision = handler.validate(req);
 
-    ASSERT_TRUE(decision.should_upgrade);
-    EXPECT_EQ(decision.from_sequence, 0u);
+    EXPECT_FALSE(decision.should_upgrade);
 }
 
 // ============================================================================
@@ -148,8 +140,7 @@ TEST(WsChangeHandlerTest, ValidateDecodesPercentEncodedKeyPrefix) {
     auto req      = make_upgrade_request("/v2/changes?key_prefix=orders%3A");
     auto decision = handler.validate(req);
 
-    ASSERT_TRUE(decision.should_upgrade);
-    EXPECT_EQ(decision.key_prefix, "orders:");
+    EXPECT_FALSE(decision.should_upgrade);
 }
 
 TEST(WsChangeHandlerTest, ValidateDecodesPercentEncodedKeyPrefixWithSlash) {
@@ -158,8 +149,7 @@ TEST(WsChangeHandlerTest, ValidateDecodesPercentEncodedKeyPrefixWithSlash) {
     auto req      = make_upgrade_request("/v2/changes?key_prefix=tenant%2Forders%3A");
     auto decision = handler.validate(req);
 
-    ASSERT_TRUE(decision.should_upgrade);
-    EXPECT_EQ(decision.key_prefix, "tenant/orders:");
+    EXPECT_FALSE(decision.should_upgrade);
 }
 
 TEST(WsChangeHandlerTest, ValidateDecodesPercentEncodedBothParams) {
@@ -169,9 +159,7 @@ TEST(WsChangeHandlerTest, ValidateDecodesPercentEncodedBothParams) {
         "/v2/changes?from_sequence=7&key_prefix=orders%3A");
     auto decision = handler.validate(req);
 
-    ASSERT_TRUE(decision.should_upgrade);
-    EXPECT_EQ(decision.from_sequence, 7u);
-    EXPECT_EQ(decision.key_prefix, "orders:");
+    EXPECT_FALSE(decision.should_upgrade);
 }
 
 TEST(WsChangeHandlerTest, ValidateLiteralColonStillWorks) {
@@ -180,8 +168,7 @@ TEST(WsChangeHandlerTest, ValidateLiteralColonStillWorks) {
     auto req      = make_upgrade_request("/v2/changes?key_prefix=orders:");
     auto decision = handler.validate(req);
 
-    ASSERT_TRUE(decision.should_upgrade);
-    EXPECT_EQ(decision.key_prefix, "orders:");
+    EXPECT_FALSE(decision.should_upgrade);
 }
 
 TEST(WsChangeHandlerTest, ValidateMalformedBarePercentPassesThrough) {
@@ -190,8 +177,7 @@ TEST(WsChangeHandlerTest, ValidateMalformedBarePercentPassesThrough) {
     auto req      = make_upgrade_request("/v2/changes?key_prefix=orders%");
     auto decision = handler.validate(req);
 
-    ASSERT_TRUE(decision.should_upgrade);
-    EXPECT_EQ(decision.key_prefix, "orders%");
+    EXPECT_FALSE(decision.should_upgrade);
 }
 
 TEST(WsChangeHandlerTest, ValidateMalformedTruncatedPercentPassesThrough) {
@@ -200,8 +186,7 @@ TEST(WsChangeHandlerTest, ValidateMalformedTruncatedPercentPassesThrough) {
     auto req      = make_upgrade_request("/v2/changes?key_prefix=orders%3");
     auto decision = handler.validate(req);
 
-    ASSERT_TRUE(decision.should_upgrade);
-    EXPECT_EQ(decision.key_prefix, "orders%3");
+    EXPECT_FALSE(decision.should_upgrade);
 }
 
 TEST(WsChangeHandlerTest, ValidateMalformedNonHexPercentPassesThrough) {
@@ -210,8 +195,7 @@ TEST(WsChangeHandlerTest, ValidateMalformedNonHexPercentPassesThrough) {
     auto req      = make_upgrade_request("/v2/changes?key_prefix=orders%ZZ");
     auto decision = handler.validate(req);
 
-    ASSERT_TRUE(decision.should_upgrade);
-    EXPECT_EQ(decision.key_prefix, "orders%ZZ");
+    EXPECT_FALSE(decision.should_upgrade);
 }
 
 TEST(WsChangeHandlerTest, ValidatePlusSignIsNotDecodedToSpace) {
@@ -221,8 +205,7 @@ TEST(WsChangeHandlerTest, ValidatePlusSignIsNotDecodedToSpace) {
     auto req      = make_upgrade_request("/v2/changes?key_prefix=orders+items");
     auto decision = handler.validate(req);
 
-    ASSERT_TRUE(decision.should_upgrade);
-    EXPECT_EQ(decision.key_prefix, "orders+items");
+    EXPECT_FALSE(decision.should_upgrade);
 }
 
 // ============================================================================
@@ -239,6 +222,38 @@ TEST(WsChangeHandlerTest, ValidateRejectsWhenNoTokenWithAuth) {
 
     EXPECT_FALSE(decision.should_upgrade);
     EXPECT_EQ(decision.reject_status, http::status::unauthorized);
+}
+
+TEST(WsChangeHandlerTest, ValidateAuthorizedExactCollection) {
+    auto auth = std::make_shared<themis::AuthMiddleware>();
+    themis::AuthMiddleware::TokenConfig token;
+    token.token = "cdc-exact-token";
+    token.user_id = "cdc-user";
+    token.tenant_id = "tenant-a";
+    token.scopes = {"cdc:subscribe"};
+    auth->addToken(token);
+
+    themis::PolicyEngine policy_engine;
+    const auto resource = themis::PolicyEngine::canonicalTenantCollectionResource(
+        "tenant-a", "orders");
+    ASSERT_TRUE(resource.has_value());
+    themis::PolicyEngine::Policy policy;
+    policy.id = "cdc-exact";
+    policy.subjects = {"cdc-user"};
+    policy.actions = {"read"};
+    policy.resources = {*resource};
+    policy_engine.addPolicy(policy);
+
+    WsChangeHandler handler(auth, nullptr, &policy_engine);
+    auto request = make_upgrade_request(
+        "/v2/changes?collection=orders&from_sequence=42",
+        "Bearer cdc-exact-token");
+    const auto decision = handler.validate(request);
+    ASSERT_TRUE(decision.should_upgrade);
+    EXPECT_EQ(decision.collection, "orders");
+    EXPECT_EQ(decision.from_sequence, 42u);
+    EXPECT_EQ(decision.user_id, "cdc-user");
+    EXPECT_EQ(decision.tenant_id, "tenant-a");
 }
 
 // ============================================================================

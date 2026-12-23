@@ -19,30 +19,36 @@ namespace sharding {
 
 ReplicationCoordinator::ReplicationCoordinator(std::shared_ptr<WALShipper> shipper)
     : shipper_(std::move(shipper)) {
-    if (!shipper_) {
-        THEMIS_WARN("ReplicationCoordinator created without WALShipper; stronger write concerns will fail closed");
+    if (shipper_) {
+        shipper_->setAcknowledgementObserver(
+            [this](const std::string& replica_id, const LSN& lsn) {
+                recordAcknowledgment(ReplicationAcknowledgment{
+                    replica_id,
+                    shipper_->getPrimaryId(),
+                    shipper_->getSourceEpoch(),
+                    lsn,
+                    "applied"});
+            },
+            this);
     } else {
-        shipper_->setAcknowledgmentCallback(
-            [this](const ReplicationAcknowledgment& acknowledgment) {
-                recordAcknowledgment(acknowledgment);
-            });
+        THEMIS_WARN(
+            "ReplicationCoordinator created without WALShipper; "
+            "non-ONE write concerns will fail closed");
     }
 }
 
 ReplicationCoordinator::~ReplicationCoordinator() {
+    enabled_.store(false, std::memory_order_release);
+
+    // Clearing the observer synchronizes with an active callback before this
+    // coordinator's pending state is destroyed.
     if (shipper_) {
-        shipper_->setAcknowledgmentCallback({});
+        shipper_->clearAcknowledgementObserver(this);
     }
-    // Notify any waiting threads
+
     pending_cv_.notify_all();
     
-    // Clean up all pending writes and their connections
     try {
-        /**
-         * @brief Lock.
-         * @param[in] pending_mutex_ Input parameter.
-         * @return Return value.
-         */
         std::lock_guard<std::mutex> lock(pending_mutex_);
         for (auto& [lsn_key, pending] : pending_writes_) {
             try {
@@ -71,7 +77,7 @@ ReplicationCoordinator::ReplicationResult ReplicationCoordinator::waitForReplica
     const WriteConcernConfig& concern
 ) {
     ReplicationResult result;
-
+    result.replicas_acknowledged = 1;
     result = preflightWriteConcern(concern);
     if (!result.success || concern.level == WriteConcern::ONE) {
         return result;
@@ -87,45 +93,63 @@ ReplicationCoordinator::ReplicationResult ReplicationCoordinator::waitForReplica
         }
     }
     const size_t total_replicas = expected_replica_ids.size() + 1;
-    const size_t required =
-        calculateRequiredReplicas(concern.level, total_replicas);
+    const size_t required = std::max<size_t>(
+        calculateRequiredReplicas(concern.level, total_replicas), 2);
+    result.replicas_required = required;
 
     auto start = std::chrono::steady_clock::now();
     std::string lsn_key = entry_lsn.toString();
 
-    // Register pending write
+    // Register first. A durable ACK that arrives after registration is caught
+    // by recordAcknowledgment(); one committed before the topology snapshot
+    // is visible in ReplicaInfo and seeded below. This closes both sides of
+    // the early-ACK race.
     {
         std::lock_guard<std::mutex> lock(pending_mutex_);
         auto [pending, inserted] =
-            pending_writes_.try_emplace(lsn_key, entry_lsn, concern, 1,
+            pending_writes_.try_emplace(lsn_key, entry_lsn, concern,
                                         expected_replica_ids);
         if (!inserted) {
-            result.error_message = "Replication wait already registered for LSN " + lsn_key;
+            result.error_message =
+                "Replication wait already registered for LSN " + lsn_key;
             return result;
+        }
+
+        for (const auto& replica : replica_info) {
+            if (!replica.replica_id.empty() &&
+                replica.is_healthy &&
+                !replica.shipping_blocked &&
+                entry_lsn <= replica.last_confirmed_lsn) {
+                pending->second.acknowledged_replicas.insert(
+                    replica.replica_id);
+            }
         }
         auto early = early_acknowledgements_.find(lsn_key);
         if (early != early_acknowledgements_.end()) {
             for (const auto& replica_id : early->second.replica_ids) {
-                if (pending->second.expected_replica_ids.contains(replica_id) &&
-                    pending->second.acknowledged_replica_ids.insert(replica_id).second) {
-                    pending->second.ack_count.fetch_add(1, std::memory_order_relaxed);
+                if (pending->second.expected_replica_ids.contains(replica_id)) {
+                    pending->second.acknowledged_replicas.insert(replica_id);
                 }
             }
             early_acknowledgements_.erase(early);
         }
+        result.replicas_acknowledged =
+            1 + pending->second.acknowledged_replicas.size();
     }
 
     bool met_concern = false;
     {
-        // Wait for acknowledgments with timeout
         std::unique_lock<std::mutex> lock(pending_mutex_);
         met_concern = pending_cv_.wait_for(
             lock,
             concern.timeout,
-            [this, &lsn_key, required, total_replicas]() {
+            [this, &lsn_key, total_replicas]() {
+                if (!enabled_.load(std::memory_order_acquire)) {
+                    return true;
+                }
                 auto it = pending_writes_.find(lsn_key);
                 if (it == pending_writes_.end()) {
-                  return false;
+                    return true;
                 }
                 if (!enabled_.load(std::memory_order_acquire)) {
                     return true;
@@ -133,22 +157,23 @@ ReplicationCoordinator::ReplicationResult ReplicationCoordinator::waitForReplica
                 return hasMetConcern(it->second, total_replicas);
             }
         );
+        if (!enabled_.load(std::memory_order_acquire)) {
+            met_concern = false;
+        }
 
         auto end = std::chrono::steady_clock::now();
         result.latency = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
 
-        // Check final status
         auto it = pending_writes_.find(lsn_key);
         if (it != pending_writes_.end()) {
-            result.replicas_acknowledged = it->second.ack_count.load(std::memory_order_acquire);
-            it->second.completed.store(true, std::memory_order_release);
+            result.replicas_acknowledged =
+                1 + it->second.acknowledged_replicas.size();
+            it->second.completed = true;
         }
 
-        // FIXED: Close DB connection before erasing entry to prevent pool exhaustion
         if (it != pending_writes_.end()) {
             try {
                 if (it->second.db_connection) {
-                    // Connection will be released when shared_ptr goes out of scope
                     it->second.db_connection.reset();
                 }
             } catch (...) {
@@ -157,7 +182,6 @@ ReplicationCoordinator::ReplicationResult ReplicationCoordinator::waitForReplica
             }
         }
 
-        // Cleanup this entry
         pending_writes_.erase(lsn_key);
     }
 
@@ -174,7 +198,6 @@ ReplicationCoordinator::ReplicationResult ReplicationCoordinator::waitForReplica
         THEMIS_WARN("{}", result.error_message);
     }
 
-    // Periodic cleanup of old entries
     cleanupPendingWrites();
 
     return result;
@@ -199,40 +222,15 @@ ReplicationCoordinator::preflightWriteConcern(
         return result;
     }
 
-    if (!enabled_.load(std::memory_order_acquire) || !shipper_) {
-        result.error_message =
-            "Replication unavailable for requested write concern";
-        result.replicas_required =
-            calculateRequiredReplicas(concern.level, getReplicaCount() + 1);
+    result.replicas_required = 2;
+    if (!preflightWriteConcern(concern.level, result.error_message)) {
         return result;
     }
-
-    if (shipper_->getPrimaryId().empty() ||
-        shipper_->getSourceEpoch() == 0) {
-        result.error_message =
-            "Replication source identity is unavailable for requested write concern";
-        result.replicas_required =
-            calculateRequiredReplicas(concern.level, getReplicaCount() + 1);
-        return result;
-    }
-
     const auto replica_info = shipper_->getReplicaInfo();
-    std::unordered_set<std::string> expected_replica_ids;
-    expected_replica_ids.reserve(replica_info.size());
-    for (const auto& replica : replica_info) {
-        if (!replica.replica_id.empty()) {
-            expected_replica_ids.insert(replica.replica_id);
-        }
-    }
-
-    const size_t total_replicas = expected_replica_ids.size() + 1;
-    result.replicas_required =
-        calculateRequiredReplicas(concern.level, total_replicas);
-    if (replica_info.empty() || expected_replica_ids.empty()) {
-        result.error_message =
-            "No configured replicas are available for requested write concern";
-        return result;
-    }
+    result.replicas_required = std::max<size_t>(
+        calculateRequiredReplicas(
+            concern.level, replica_info.size() + 1),
+        2);
 
     result.success = true;
     return result;
@@ -251,8 +249,8 @@ void ReplicationCoordinator::recordAcknowledgment(
         return;
     }
 
-    if (!enabled_) {
-      return;
+    if (!enabled_.load(std::memory_order_acquire)) {
+        return;
     }
 
     if (acknowledgment.outcome != "applied" ||
@@ -276,34 +274,41 @@ void ReplicationCoordinator::recordAcknowledgment(
                     acknowledgment.replica_id, acknowledgment.applied_lsn.toString());
         return;
     }
-
-    std::string lsn_key = acknowledgment.applied_lsn.toString();
     bool notify = false;
+    bool covered_pending_write = false;
 
     {
         std::lock_guard<std::mutex> lock(pending_mutex_);
-        auto it = pending_writes_.find(lsn_key);
-        if (it != pending_writes_.end() &&
-            !it->second.completed.load(std::memory_order_acquire)) {
-            if (it->second.expected_replica_ids.contains(acknowledgment.replica_id) &&
-                it->second.acknowledged_replica_ids.insert(acknowledgment.replica_id).second) {
-                it->second.ack_count.fetch_add(1, std::memory_order_release);
-                notify = true;
-                THEMIS_DEBUG("Replica {} acknowledged LSN {} after {}",
-                             acknowledgment.replica_id, lsn_key,
-                             acknowledgment.outcome);
+        for (auto& [pending_lsn, pending] : pending_writes_) {
+            if (pending.completed ||
+                acknowledgment.applied_lsn < pending.lsn ||
+                !pending.expected_replica_ids.contains(
+                    acknowledgment.replica_id)) {
+                continue;
             }
-        } else {
+            covered_pending_write = true;
+            if (pending.acknowledged_replicas
+                    .insert(acknowledgment.replica_id).second) {
+                notify = true;
+                THEMIS_DEBUG(
+                    "Replica {} acknowledged pending LSN {} through {}",
+                    acknowledgment.replica_id, pending_lsn,
+                    acknowledgment.applied_lsn.toString());
+            }
+        }
+        if (!covered_pending_write) {
             constexpr size_t kMaxEarlyAcknowledgements = 10000;
-            const auto now = std::chrono::steady_clock::now();
+            const std::string lsn_key =
+                acknowledgment.applied_lsn.toString();
             if (early_acknowledgements_.size() >= kMaxEarlyAcknowledgements &&
-                early_acknowledgements_.find(lsn_key) == early_acknowledgements_.end()) {
+                !early_acknowledgements_.contains(lsn_key)) {
+                const auto now = std::chrono::steady_clock::now();
                 for (auto early = early_acknowledgements_.begin();
                      early != early_acknowledgements_.end();) {
-                    const auto age = now - early->second.received_at;
-                    early = age > std::chrono::seconds(60)
-                        ? early_acknowledgements_.erase(early)
-                        : std::next(early);
+                    early = now - early->second.received_at >
+                                    std::chrono::seconds(60)
+                                ? early_acknowledgements_.erase(early)
+                                : std::next(early);
                 }
             }
             if (early_acknowledgements_.size() < kMaxEarlyAcknowledgements ||
@@ -322,6 +327,66 @@ void ReplicationCoordinator::recordAcknowledgment(
     if (notify) {
         pending_cv_.notify_all();
     }
+}
+
+bool ReplicationCoordinator::preflightLogicalBatch(
+    size_t entry_count,
+    size_t serialized_bytes,
+    std::string& error) const {
+    if (!shipper_) {
+        error = "canonical logical batch has no WAL shipper";
+        return false;
+    }
+    return shipper_->preflightLogicalBatch(
+        entry_count, serialized_bytes, error);
+}
+
+bool ReplicationCoordinator::preflightWriteConcern(
+    WriteConcern concern,
+    std::string& error) const {
+    error.clear();
+    if (concern == WriteConcern::INVALID) {
+        error = "unsupported or malformed write concern";
+        return false;
+    }
+    if (concern == WriteConcern::ONE) {
+        return true;
+    }
+    if (!enabled_.load(std::memory_order_acquire)) {
+        error = "Replication unavailable: coordinator is disabled";
+        return false;
+    }
+    if (!shipper_) {
+        error = "Replication unavailable: WAL shipper is unavailable";
+        return false;
+    }
+    if (shipper_->getPrimaryId().empty() ||
+        shipper_->getSourceEpoch() == 0) {
+        error = "Replication source identity is unavailable";
+        return false;
+    }
+
+    const auto replicas = shipper_->getReplicaInfo();
+    size_t eligible_replicas = 0;
+    for (const auto& replica : replicas) {
+        if (!replica.replica_id.empty() &&
+            replica.is_healthy &&
+            !replica.shipping_blocked) {
+            ++eligible_replicas;
+        }
+    }
+
+    const size_t total_participants = replicas.size() + 1;
+    const size_t required = std::max<size_t>(
+        calculateRequiredReplicas(concern, total_participants), 2);
+    const size_t eligible_participants = eligible_replicas + 1;
+    if (eligible_participants < required) {
+        error = "Write concern " + toString(concern) + " requires " +
+                std::to_string(required) + " eligible participants but only " +
+                std::to_string(eligible_participants) + " are available";
+        return false;
+    }
+    return true;
 }
 
 size_t ReplicationCoordinator::getReplicaCount() const {
@@ -364,7 +429,8 @@ WALShipperStats ReplicationCoordinator::getShipperStats() const {
 
 bool ReplicationCoordinator::hasMetConcern(const PendingWrite& write, size_t total_replicas) const {
     size_t required = calculateRequiredReplicas(write.concern.level, total_replicas);
-    size_t current_acks = write.ack_count.load(std::memory_order_acquire);
+    required = std::max<size_t>(required, 2);
+    const size_t current_acks = 1 + write.acknowledged_replicas.size();
     return current_acks >= required;
 }
 
@@ -380,9 +446,8 @@ void ReplicationCoordinator::cleanupPendingWrites() {
         auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
             now - pending.start_time
         );
-        // Remove entries older than 60 seconds or already completed
         if (elapsed.count() > 60000 ||
-            pending.completed.load(std::memory_order_acquire)) {
+            pending.completed) {
             to_remove.push_back(lsn);
         }
     }

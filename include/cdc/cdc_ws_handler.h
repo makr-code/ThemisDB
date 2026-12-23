@@ -19,6 +19,7 @@
 #include <deque>
 #include <set>
 #include <mutex>
+#include <optional>
 #include <vector>
 #include <chrono>
 
@@ -65,6 +66,25 @@ public:
      */
     bool hasSubscriptions() const;
 
+    /**
+     * @brief Return the exact collection bound to a frame's subscription.
+     * @param frame Subscribe, unsubscribe, or acknowledgement frame.
+     * @return Collection name, or no value for a missing/ambiguous subscription.
+     */
+    std::optional<std::string> subscriptionCollection(
+        const nlohmann::json& frame) const;
+
+    /**
+     * @brief Snapshot all exact collections currently owned by the session.
+     * @return De-duplicated collection names; an empty result means no scope.
+     */
+    std::vector<std::string> subscriptionCollections() const;
+
+    /**
+     * @brief Remove all named and group subscriptions after authorization loss.
+     */
+    void clearSubscriptions();
+
 private:
     struct PendingEvent {
         nlohmann::json frame;
@@ -73,6 +93,7 @@ private:
 
     struct Subscription {
         std::string id;
+        std::string collection;
         std::string key_prefix;
         std::set<Changefeed::ChangeEventType> event_types;
         uint64_t last_acked_sequence{0};

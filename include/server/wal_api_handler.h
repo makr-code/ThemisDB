@@ -47,7 +47,9 @@ public:
         std::shared_ptr<themis::AuthMiddleware> auth,
         const std::string& wal_shared_secret = "",
         const std::string& wal_hmac_secret = "",
-        const std::string& local_shard_id = ""
+        const std::string& local_shard_id = "",
+        const std::string& expected_source_id = "",
+        uint64_t expected_source_epoch = 0
     );
 
     /**
@@ -56,6 +58,9 @@ public:
      * @return Return value.
      */
     http::response<http::string_body> handleApply(const http::request<http::string_body>& req);
+    /** @brief Return exact receiver identity and supported WAL apply capabilities. */
+    http::response<http::string_body> handleCapabilities(
+        const http::request<http::string_body>& req);
 
     uint64_t getApplySuccessCount() const { return wal_apply_success_.load(std::memory_order_relaxed); }
     uint64_t getApplyFailCount() const { return wal_apply_fail_.load(std::memory_order_relaxed); }
@@ -86,6 +91,8 @@ private:
     std::string wal_shared_secret_;
     std::string wal_hmac_secret_;
     std::string local_shard_id_;
+    std::string expected_source_id_;
+    uint64_t expected_source_epoch_;
     
     // Metrics
     std::atomic<uint64_t> wal_apply_success_{0};

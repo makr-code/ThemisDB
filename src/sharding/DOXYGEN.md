@@ -2,7 +2,7 @@
 
 Author: ThemisDB Contributors
 Created: 2026-09-20
-Last Updated: 2026-12-02
+Last Updated: 2026-12-20
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -320,7 +320,6 @@ source_weight: 60
 - themisdb::sharding::RaftShardManager
 - themisdb::sharding::RaftSnapshotManager
 - themisdb::sharding::RaftState
-- themisdb::sharding::RaftWALIntegration
 - themisdb::sharding::ReplicaConsistencyManager
 - themisdb::sharding::ShardDurability
 - themisdb::sharding::ShardRepairEngine
@@ -694,9 +693,6 @@ source_weight: 60
 - themisdb::sharding::RaftSnapshot
 - themisdb::sharding::RaftSnapshotChunk
 - themisdb::sharding::RaftSnapshotManager::Config
-- themisdb::sharding::RaftWALIntegration::Config
-- themisdb::sharding::RaftWALIntegration::PendingWrite
-- themisdb::sharding::RaftWALIntegration::WriteResult
 - themisdb::sharding::RecoveryStats
 - themisdb::sharding::RepairConfig
 - themisdb::sharding::RepairJob
@@ -27007,105 +27003,6 @@ source_weight: 60
 #### `~RaftState()=default`
 - Source: `include/sharding/raft_state.h`:113
 - Brief: Destructor.
-- Parameters: none
-
-### themisdb::sharding::RaftWALIntegration
-
-#### `RaftWALIntegration(const Config &config)`
-- Source: `include/sharding/raft_wal_integration.h`:74
-- Brief: Construct Raft/WAL integration bridge.
-- Parameters:
-  - `config` (const Config &): Shared subsystem dependencies and node identity.
-- Details: config Shared subsystem dependencies and node identity.
-
-#### `void compact(uint64_t snapshot_index)`
-- Source: `include/sharding/raft_wal_integration.h`:106
-- Brief: Advance compaction-related commit metadata up to snapshot index.
-- Parameters:
-  - `snapshot_index` (uint64_t): Input parameter.
-- Details: Compact. snapshot_index Highest index captured by snapshot. snapshot_index Input parameter. Calls: lock(), getCommitIndex(), setCommitIndex().
-
-#### `std::string getLeaderId() const`
-- Source: `include/sharding/raft_wal_integration.h`:112
-- Brief: Return current leader ID from shared Raft state.
-- Parameters: none
-
-#### `bool hasQuorum(const std::set< std::string > &acks) const`
-- Source: `include/sharding/raft_wal_integration.h`:146
-- Brief: Check whether acknowledgment set satisfies current cluster quorum.
-- Parameters:
-  - `acks` (const std::set< std::string > &): Node IDs that acknowledged write.
-- Return: True when majority quorum is reached.
-- Details: acks Node IDs that acknowledged write. True when majority quorum is reached.
-
-#### `bool isLeader() const`
-- Source: `include/sharding/raft_wal_integration.h`:110
-- Brief: Return whether integration is currently in leader mode.
-- Parameters: none
-
-#### `void onAppendEntriesResponse(const std::string &follower_id, uint64_t match_index)`
-- Source: `include/sharding/raft_wal_integration.h`:153
-- Brief: Record follower replication progress and notify waiting writers.
-- Parameters:
-  - `follower_id` (const std::string &): Identifier of the follower.
-  - `match_index` (uint64_t): Input parameter.
-- Details: On Append Entries Response. follower_id Follower node that responded. match_index Highest replicated log index on that follower. follower_id Identifier of the follower. match_index Input parameter. Calls: lock(), insert(), hasQuorum(), setCommitIndex(), notify_all().
-
-#### `void onBecomeFollower()`
-- Source: `include/sharding/raft_wal_integration.h`:99
-- Brief: Switch to follower mode and start follower-side apply readiness.
-- Parameters: none
-- Details: On Become Follower. Calls: lock(), stopWALShipper(), startWALApplier().
-
-#### `void onBecomeLeader()`
-- Source: `include/sharding/raft_wal_integration.h`:97
-- Brief: Switch to leader mode and start leader-side WAL shipping.
-- Parameters: none
-- Details: On Become Leader. Calls: lock(), stopWALApplier(), startWALShipper().
-
-#### `std::optional< WALEntry > read(const LSN &lsn)`
-- Source: `include/sharding/raft_wal_integration.h`:93
-- Brief: Read WAL entry only when this node is current leader.
-- Parameters:
-  - `lsn` (const LSN &): Input parameter.
-- Return: WAL entry when present and served by leader, otherwise nullopt.
-- Details: Read. lsn WAL LSN to read. WAL entry when present and served by leader, otherwise nullopt. lsn Input parameter. Return value. Calls: lock().
-
-#### `void startWALApplier()`
-- Source: `include/sharding/raft_wal_integration.h`:137
-- Brief: Prepare follower-side WAL applier for use.
-- Parameters: none
-- Details: Start WALApplier. Implements startWALApplier without additional internal calls.
-
-#### `void startWALShipper()`
-- Source: `include/sharding/raft_wal_integration.h`:133
-- Brief: Start leader-side WAL shipper if configured.
-- Parameters: none
-- Details: Start WALShipper. Calls: start().
-
-#### `void stopWALApplier()`
-- Source: `include/sharding/raft_wal_integration.h`:139
-- Brief: Stop follower-side WAL applier when role changes.
-- Parameters: none
-- Details: Stop WALApplier. Implements stopWALApplier without additional internal calls.
-
-#### `void stopWALShipper()`
-- Source: `include/sharding/raft_wal_integration.h`:135
-- Brief: Stop leader-side WAL shipper if configured.
-- Parameters: none
-- Details: Stop WALShipper. Calls: stop().
-
-#### `WriteResult write(const WALEntry &entry)`
-- Source: `include/sharding/raft_wal_integration.h`:85
-- Brief: Append WAL entry locally and wait for Raft/WAL quorum acknowledgment.
-- Parameters:
-  - `entry` (const WALEntry &): Input parameter.
-- Return: Write result including assigned LSN and timeout/redirect errors.
-- Details: Write. entry WAL entry payload to append and replicate. Write result including assigned LSN and timeout/redirect errors. entry Input parameter. Return value. Calls: lock(), try_lock_for(), getLeaderId(), append(), serialize(), getCurrentTerm(), getLastLogIndex(), assign().
-
-#### `~RaftWALIntegration()`
-- Source: `include/sharding/raft_wal_integration.h`:77
-- Brief: Stop active shipper/applier role during destruction.
 - Parameters: none
 
 ### themisdb::sharding::ReplicaConsistencyManager

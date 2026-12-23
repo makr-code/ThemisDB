@@ -7,7 +7,7 @@
     "color": "#071C2C",
     "theme": "dark"
   },
-  "version": "0.1.25",
+  "version": "0.1.27",
   "publisher": "makr-code",
   "license": "LicenseRef-ThemisDB-Government-Clause",
   "repository": {
@@ -107,6 +107,21 @@
       },
       {
         "path": "./skills/themisdb-vsix-skill-authoring/SKILL.md"
+      },
+      {
+        "path": "./skills/themisdb-default-routing/SKILL.md"
+      },
+      {
+        "path": "./skills/themisdb-devdb-readiness/SKILL.md"
+      },
+      {
+        "path": "./skills/themisdb-change-impact/SKILL.md"
+      },
+      {
+        "path": "./skills/themisdb-consistency-audit/SKILL.md"
+      },
+      {
+        "path": "./skills/themisdb-sync-operator/SKILL.md"
       }
     ],
     "chatInstructions": [
@@ -236,12 +251,6 @@
     "configuration": {
       "title": "ThemisDB DevDB",
       "properties": {
-        "themisdbDevdb.baseUrl": {
-          "type": "string",
-          "scope": "application",
-          "default": "http://127.0.0.1:28091",
-          "description": "User-level loopback DevDB REST base URL; workspace overrides are ignored. Only localhost, 127.0.0.0/8, or [::1] is accepted."
-        },
         "themisdbDevdb.requestTimeoutMs": {
           "type": "number",
           "scope": "application",

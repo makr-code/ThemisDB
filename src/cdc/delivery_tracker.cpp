@@ -13,6 +13,7 @@
 #include "utils/logger.h"
 #include <rocksdb/db.h>
 #include <rocksdb/utilities/transaction_db.h>
+#include <algorithm>
 #include <charconv>
 #include <limits>
 
@@ -167,6 +168,8 @@ bool DeliveryTracker::trackDelivery(const std::string& consumer_id,
             state.pending.count(ev.sequence) != 0) {
             continue;
         }
+        state.highest_delivered_sequence =
+            std::max(state.highest_delivered_sequence, ev.sequence);
         ++new_pending;
     }
 
@@ -225,6 +228,11 @@ bool DeliveryTracker::acknowledge(const std::string& consumer_id, uint64_t seque
     if (sequence <= state.acknowledged_up_to) {
         return true;
     }
+    state.highest_delivered_sequence =
+        std::max(state.highest_delivered_sequence, state.acknowledged_up_to);
+    if (sequence > state.highest_delivered_sequence) {
+        return false;
+    }
     if (!persistAcknowledgedUpTo(consumer_id, sequence)) {
         return false;
     }
@@ -268,6 +276,12 @@ size_t DeliveryTracker::acknowledgeUpTo(const std::string& consumer_id,
     }
     if (up_to_sequence <= state.acknowledged_up_to) {
         return 0;
+    }
+    state.highest_delivered_sequence =
+        std::max(state.highest_delivered_sequence, state.acknowledged_up_to);
+    if (up_to_sequence > state.highest_delivered_sequence) {
+        throw std::invalid_argument(
+            "CDC ACK sequence exceeds the highest delivered sequence");
     }
     if (!persistAcknowledgedUpTo(consumer_id, up_to_sequence)) {
         return 0;

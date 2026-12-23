@@ -37,10 +37,10 @@ struct MTLSClient::Impl {
 
 MTLSClient::MTLSClient(const Config& config)
     : config_(config), impl_(std::make_unique<Impl>()) {
-    initSSLContext();
+    ssl_context_ready_ = initSSLContext();
     
     // Initialize connection pool manager if enabled
-    if (config_.use_connection_pool) {
+    if (ssl_context_ready_ && config_.use_connection_pool) {
         MTLSConnectionPoolManager::Config pool_config;
         pool_config.endpoint_config.min_connections = config_.pool_min_connections;
         pool_config.endpoint_config.max_connections = config_.pool_max_connections;
@@ -118,6 +118,14 @@ bool MTLSClient::initSSLContext() {
  */
 MTLSClient::Response MTLSClient::get(const std::string& endpoint, const std::string& path) {
     return request("GET", endpoint, path);
+}
+
+MTLSClient::Response MTLSClient::get(
+    const std::string& endpoint,
+    const std::string& path,
+    const std::string& authorization_header) {
+    return request(
+        "GET", endpoint, path, std::nullopt, authorization_header);
 }
 
 /**
@@ -209,6 +217,10 @@ MTLSClient::Response MTLSClient::request(const std::string& method,
             
             // Create SSL stream
             beast::ssl_stream<beast::tcp_stream> stream(impl_->ioc, impl_->ssl_ctx);
+
+            if (config_.verify_hostname) {
+                stream.set_verify_callback(ssl::host_name_verification(host));
+            }
             
             // Set SNI (Server Name Indication)
             if (!SSL_set_tlsext_host_name(stream.native_handle(), host.c_str())) {
@@ -348,13 +360,18 @@ public:
     CancellableExchange(net::io_context& ioc, ssl::context& ssl_ctx,
                         const themis::query::RequestContext& ctx,
                         std::chrono::milliseconds connect_timeout,
-                        std::chrono::milliseconds request_timeout)
+                        std::chrono::milliseconds request_timeout,
+                        bool verify_hostname)
         : resolver_(ioc), stream_(ioc, ssl_ctx), poll_(ioc), ctx_(ctx),
-          connect_timeout_(connect_timeout), request_timeout_(request_timeout) {}
+          connect_timeout_(connect_timeout), request_timeout_(request_timeout),
+          verify_hostname_(verify_hostname) {}
 
     void start(const std::string& host, const std::string& port,
                http::request<http::string_body> req) {
         req_ = std::move(req);
+        if (verify_hostname_) {
+            stream_.set_verify_callback(ssl::host_name_verification(host));
+        }
         if (!SSL_set_tlsext_host_name(stream_.native_handle(), host.c_str())) {
             ec_ = beast::error_code(static_cast<int>(::ERR_get_error()),
                                     net::error::get_ssl_category());
@@ -477,6 +494,7 @@ private:
     themis::query::RequestContext ctx_;
     std::chrono::milliseconds connect_timeout_;
     std::chrono::milliseconds request_timeout_;
+    bool verify_hostname_;
     http::request<http::string_body> req_;
     beast::flat_buffer buffer_;
     http::response<http::string_body> res_;
@@ -608,7 +626,8 @@ MTLSClient::Response MTLSClient::requestWithContext(
             auto exchange = std::make_shared<CancellableExchange>(
                 local_ioc, impl_->ssl_ctx, ctx,
                 std::chrono::milliseconds(config_.connect_timeout_ms),
-                std::chrono::milliseconds(config_.request_timeout_ms));
+                std::chrono::milliseconds(config_.request_timeout_ms),
+                config_.verify_hostname);
             exchange->start(host, port, std::move(req));
             local_ioc.run();
 
@@ -672,9 +691,8 @@ MTLSClient::Response MTLSClient::requestWithContext(
 }
 
 bool MTLSClient::isReady() const {
-    // Check if SSL context was initialized successfully
-    // In a real implementation, we'd track initialization state
-    return !config_.cert_path.empty() && 
+    return ssl_context_ready_ &&
+           !config_.cert_path.empty() &&
            !config_.key_path.empty() && 
            !config_.ca_cert_path.empty();
 }
@@ -686,12 +704,14 @@ bool MTLSClient::isReady() const {
 void MTLSClient::reset() {
     // Recreate IO context and SSL context
     impl_ = std::make_unique<Impl>();
-    initSSLContext();
+    ssl_context_ready_ = initSSLContext();
     
     // Reset connection pool if enabled
     if (pool_manager_) {
         pool_manager_->shutdown();
-        
+        pool_manager_.reset();
+    }
+    if (ssl_context_ready_ && config_.use_connection_pool) {
         // Reinitialize pool manager
         MTLSConnectionPoolManager::Config pool_config;
         pool_config.endpoint_config.min_connections = config_.pool_min_connections;
@@ -699,7 +719,8 @@ void MTLSClient::reset() {
         pool_config.endpoint_config.connection_ttl = std::chrono::seconds(config_.pool_connection_ttl_s);
         pool_config.endpoint_config.idle_timeout = std::chrono::seconds(config_.pool_idle_timeout_s);
         
-        pool_manager_ = std::make_shared<MTLSConnectionPoolManager>(pool_config);
+        pool_manager_ =
+            std::make_shared<MTLSConnectionPoolManager>(pool_config);
     }
 }
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-20"
+Last Updated: "2026-12-22"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -178,21 +178,23 @@ and [server API contract](API.md).
   requirements; do not infer them from registration or workflow changes.
 
 - [~] **P0: Make index DDL providers consistent across transports**
-  (Target: v2.5.0). `POST /index/create` has a route-schema/handler mismatch:
-  request validation requires `field`, while `IndexApiHandler::handleCreate()`
-  consumes `table` and `column` or `columns`; full-text config is read from
-  undeclared `config`. The handler calls `SecondaryIndexManager` directly and
-  maps failed create statuses to HTTP 400, including storage/scan/commit
-  failures. `POST /index/drop` dispatches only regular or range drop; other
-  type values fall through to regular drop and can return success without
-  removing a specialized index. `POST /index/rebuild` now always uses the
+  (Target: v2.5.0). The bounded HTTP create/drop slice is implemented:
+  request validation and `IndexApiHandler` now share the canonical `table` plus
+  `column`/`columns` shape, reject `field`, undeclared properties and
+  incompatible type options, and dispatch regular/hash/range/sparse/geo/TTL/
+  full-text/partial/composite create and drop to the matching
+  `SecondaryIndexManager` operation. Unknown types fail before mutation.
+  Manager `InProgress`, `Unsupported` and `Failure` outcomes map to HTTP 409,
+  501 and 503 instead of request-error HTTP 400. Focused live-ingress tests
+  are registered for all supported type lifecycles, validation failures and
+  storage/manager errors; no execution result is claimed in this worktree.
+  `POST /index/rebuild` now always uses the
   atomic online manager path and returns explicit `success`, `in_progress`,
   `unsupported`, or `failure` outcomes; no offline success-shaped fallback is
   available. Registered HTTP test source covers all four outcomes, but no
   retained execution result was available for this worktree. The handler still
-  has no request-context cancellation. Align payloads and type dispatch with
-  the remaining supported index operations and preserve backend failures
-  through HTTP. MCP's local index handlers also use
+  has no request-context cancellation. The remaining cross-transport work is
+  still open. MCP's local index handlers also use
   `SecondaryIndexManager`, but `HttpServer` unregisters `create_index` and
   `drop_index` before network exposure. RPC create/drop only write/delete
   `_idx_meta:` descriptors, and `get_index_operations` lists those descriptors;
@@ -201,7 +203,7 @@ and [server API contract](API.md).
   make that distinction explicit in its response and docs. Treat differing
   test request shapes and handler registration as source evidence, not proof
   that any transport contract passes.
-  Acceptance: exercise HTTP validation and create/drop/rebuild outcomes,
+  Acceptance: retain HTTP validation and create/drop/rebuild outcomes,
   standalone MCP handler behavior and network MCP publication, and RPC
   create/list/drop against real RocksDB. Verify query-visible index contents,
   metadata across HTTP AQL and local MCP AQL, typed errors, unsupported types,
@@ -249,9 +251,17 @@ and [server API contract](API.md).
   `AuthMiddleware` decision and be consumed directly by QueryEngine, index
   APIs and RLS without re-authentication or caller-supplied identity.
   `POST /search/fulltext` is statically scoped to `data:read`; its handler
-  currently accepts a caller-selected table and column and invokes the global
-  secondary index without a verified resource/tenant context. Authorize the
-  resolved collection before any posting or entity read.
+  now validates the selected table and requires a provider-verified
+  `data:read` principal, the configured sole tenant and an exact
+  `PolicyEngine` `collection:<table>`/`read` grant before index metadata,
+  posting scans or entity access. Authentication-disabled operation requires
+  explicit trusted single-tenant mode; missing context/provider and tenant or
+  collection mismatches fail closed with no index/storage access and no
+  caller-selected identity fallback. Direct and real-HTTP focused coverage is
+  registered for allowed and denied tenants, missing auth/provider, exact
+  policy denial, disabled-auth policy and returned keys. Keep the broader
+  immutable shared request-context propagation and host wiring in progress;
+  this handler-local slice does not complete the other listed transports.
   `IndexCreatePost` is statically scoped to `index:write`, but the body selects
   the target table and `IndexApiHandler` receives no verified resource/tenant
   context. Authorize that table before any build scan or metadata/data write;
@@ -282,26 +292,35 @@ and [server API contract](API.md).
   certificate-looking static token; direct authenticator tests do not provide
   this end-to-end evidence.
 
-- [ ] **SVR-TS-01: Propagate HTTP deadline/cancellation and strict status through TimeSeriesApiHandler → TSStore**
-  (Target: v2.5.0). Carry request deadline and cooperative cancellation into
+- [x] **SVR-TS-01: Propagate HTTP deadline/cancellation and strict status through TimeSeriesApiHandler → TSStore**
+  (Target: v2.5.0 — completed 2026-12-22). Carry request deadline and cooperative cancellation into
   TSStore work metering/query execution; select strict versus tolerant
   decoding explicitly and preserve storage, corruption, resource-exhaustion
   and timeout outcomes in the HTTP response rather than returning successful
-  partial results. Test cancelled/deadline-bound requests and malformed raw
-  records/chunks through HTTP dispatch. Coordinate lower-level semantics with
+  partial results. `HttpServer` now supplies its live request timeout and
+  connection cancellation probe, HTTP query/aggregate use strict TSStore
+  variants, and unsupported optimizer probing fails explicitly when a request
+  context is supplied. Focused handler coverage was added for cancellation,
+  deadlines, and malformed raw/chunk records.
+  `test_timeseries_request_context_server_FocusedTests` and
+  `test_continuous_agg_materialization_TimeseriesFocusedTests` passed.
+  Cancellation remains cooperative at synchronous RocksDB and decode
+  boundaries. Coordinate lower-level semantics with
   [timeseries](../timeseries/ROADMAP.md).
 
-- [ ] **P0: Move tenant quota admission behind verified principal resolution**
-  (Target: v2.5.0). The HTTP gateway may acquire a tenant connection/query
-  quota before bearer/auth policy has resolved the caller. A forged or denied
-  `X-Tenant-ID` can therefore consume another tenant's quota or receive a
-  quota/admission response before 401/403 identity mapping.
-  Acceptance: missing, malformed and foreign tenant headers, invalid/expired
-  tokens and exhausted/available tenant quotas are permuted through real
-  ingress. No denied request increments connection/query counters or creates
-  a retained tenant/session entry; denied identity and quota outcomes are
-  stable and observable. Coordinate the implementation with
-  [SEC-13](#in-progress) and add a 2xx/4xx/503 response matrix.
+- [x] **P0: Move tenant quota admission behind verified principal resolution**
+  (Target: v2.5.0 — completed 2026-12-22). Generic HTTP ingress now completes
+  registered route-scope authorization before rate-limit and tenant admission.
+  Authenticated quota selection uses only the identity returned by that
+  decision; `X-Tenant-ID` is an exact optional assertion rather than a tenant
+  selector. Malformed or foreign values fail closed. Explicit trusted
+  authentication-disabled mode preserves the former header/domain/path/default
+  tenant routing. Real route-ingress coverage exercises headerless, malformed,
+  foreign and unbound tenant cases, invalid/expired credentials, 2xx/429/503
+  admission outcomes, and connection/query exhaustion without denied
+  principal requests retaining rate-limit or tenant counters. See the
+  `test_route_authorization_ingress_server_FocusedTests` target and
+  [API contract](API.md#tenant-quota-admission).
 
 - [~] **SVR-PG-01: Complete the PostgreSQL wire path from listener to storage**
   (Target: v2.5.0). On 2026-12-19, `main_server.cpp` gained a
@@ -399,15 +418,17 @@ and [server API contract](API.md).
   `benchmarks/benchbase/`. Existing string-shape tests alone do not satisfy this
   gate.
 
-- [ ] **P0: Wire or retire ImportApiHandler (SVR-IMP-01)**
-  (Target: v2.5.0). Define one production owner and shutdown order for its
-  import POST routes, selected importer and destination consumer, or explicitly
-  remove/mark the handler unsupported. An integration test must exercise the
-  real registered HTTP route through `ImportApiHandler` to the configured
-  destination, then verify status propagation and persisted destination state;
-  a synthetic importer or source-only parser test is insufficient. Coordinate
-  sink/outcome and async-lifetime semantics with
-  [importers](../importers/ROADMAP.md) rather than duplicating those tasks.
+- [x] **P0: Retire ImportApiHandler (SVR-IMP-01)**
+  (Target: v2.5.0 — completed 2026-12-22). Semantic reference tracing found no
+  construction or production owner/consumer in `src/`; the handler was not
+  route-registered by `HttpServer` and had no selected destination sink,
+  authorization context, shutdown owner, or external/public consumer. Its
+  public header, implementation, `/api/v1/import/*` routes, `/import/wizard`
+  route, wizard builder, build registrations, obsolete API specification and
+  synthetic route tests were removed. `/content/import` remains independently
+  owned by `ContentApiHandler`; it is not a compatibility alias. Any future
+  relational/object import HTTP API must introduce an owned sink and shutdown
+  contract through a new design rather than restoring this surface.
 
 ### RocksDB startup configuration
 
@@ -789,20 +810,33 @@ and storage closes exactly once.
   provider-unavailable behavior, and ownership/teardown ordering.
   Coordinate
   cache safety and snapshot semantics with the [metadata roadmap](../metadata/ROADMAP.md).
-- [ ] **P0: Preserve metadata authorization across schema transports**
-  (Target: v2.5.0). HTTP full-schema authorization consults an optional
-  metadata provider for `READ_SCHEMA` on `*`; without a provider that local
-  check permits the request. MCP `get_schema` and the `schema://database`
-  resource call the schema manager without that provider check, even though
-  network MCP has its own admin gate. Resource reads must preserve the same
-  tenant/schema authorization contract as the HTTP API.
-  Specify a trusted identity and tenant/resource policy for each enabled
-  ingress, including absent/NoOp provider, disabled authentication and
-  standalone MCP. Do not equate protocol admin access with metadata grants or
-  broaden disclosure during migration. Test allowed, denied, revoked and
-  missing-identity/provider cases through real configured ingress and compare
-  actual returned schema, not just status. Existing direct-handler tests are
-  not proof of end-to-end policy; external exposure remains deployment-dependent.
+- [x] **P0: Preserve metadata authorization across schema transports**
+  (Target: v2.5.0). The HTTP host now injects the same configured metadata
+  provider and exact tenant/collection policy engine into its MCP dispatcher.
+  Network and other protocol dispatch for the reviewed `get_schema` tool and
+  `schema://database` resource require middleware-issued principal and tenant
+  identity plus the exact metadata `READ_SCHEMA` permission on `*`; denial
+  occurs before `SchemaManager` and has no empty-schema fallback. The reviewed
+  network `query` tool derives every explicit collection from parsed or
+  transpiled AQL and requires exact `read` policy before `QueryEngine` or
+  storage. Caller-supplied identity fields are rejected. Only these reviewed
+  read bindings are network-admitted; entity/index tools, prompts, and custom
+  replacements remain removed. Focused network tests cover denied metadata,
+  query, and spoofed-identity cases plus the production host's allowed schema,
+  resource, and AQL path. The focused `McpNetwork` schema/query production
+  wiring cases and exact discovery inventory passed. HTTP schema/metadata
+  routes also fail closed with 503 when the production metadata provider is
+  absent; the real socket-path HTTP and MCP missing-provider case passed along
+  with `SchemaApiMetadataSecurityFocusedTests`. Source now revalidates the
+  ingress credential revision, principal and tenant immediately before exact
+  metadata/collection policy and again before reviewed schema/query provider
+  dispatch. Removed, replaced or otherwise stale revisions are typed 401
+  outcomes, missing currentness providers are 503, and no cached-authorization
+  fallback is permitted. Focused source regressions cover real HTTP schema
+  dispatch plus MCP schema/query dispatch, missing providers and zero metadata-
+  provider access after revocation; execution evidence is not claimed in this
+  worktree. Broader sustained-load and credential-provider qualification remain
+  part of the transport qualification gates.
 - [ ] **P1: Reconcile the published HTTP stats schema**
   (Target: v2.5.0). The static
   [OpenAPI document](../../docs/openapi.yaml) describes top-level
@@ -896,54 +930,83 @@ and storage closes exactly once.
   no mappings exist. Preserve principal and mapped roles. Verify the decision
   with focused tests and separately exercise real tickets and HTTP ingress
   with a configured KDC; scope checks do not establish tenant isolation.
+  Production Negotiate initialization is now host-wired, rejected tickets do
+  not fall through to another auth scheme, and exact role/scope plus tenant
+  denial cases passed through real HTTP ingress. The item remains open until
+  real KDC/AD ticket exchange, SSPI/GSSAPI platform behavior and captured
+  provider evidence are available.
 - [ ] **P0: Bind RPC metadata reads to resource authorization**
   (Target: v2.5.0). `ThemisRPCService::dispatch` applies `rpc:read` to
-  `get_collection_metadata` when authentication is configured and enabled;
-  its helper permits requests when middleware is absent or disabled. The
-  handler scans the requested collection without an observed metadata-provider
-  or tenant/collection permission check. Establish actual host wiring and a
-  trusted resource decision before publication, and define explicit behavior
-  for absent/disabled auth without broadening access. Exercise real configured
-  RPC ingress with missing, invalid, scoped, revoked and cross-tenant
-  credentials, denied collections and unavailable dependencies. Direct
-  handler calls and source presence do not prove a live RPC endpoint.
-- [ ] **P0: Close CDC WebSocket authorization and rejection gaps**
-  (Target: v2.5.0). Dedicated `/v2/changes` and `/v2/cdc/stream` upgrades
-  validate `cdc:subscribe` after the outer registered policy checks only
-  `cdc:read`; current TCP/TLS denial branches do schedule their HTTP response.
-  Generic `/v1/ws` and `/v2/ws` upgrades validate a token when auth is enabled,
-  but generic CDC subscriptions have no subscription-time `cdc:subscribe`
-  check. Preserve the authenticated principal/tenant from the dedicated
-  decision through frame dispatch, authorize each requested collection, and
-  define revocation, disabled-auth and reconnect behavior. Add per-message
-  authorization tests across generic and dedicated paths, both TCP and TLS,
-  including no token, valid token without scope, scoped/revoked tokens and
-  cross-tenant requests; assert an actual denial response and zero unauthorized
-  event delivery. Existing fixtures are not live-ingress proof.
-- [ ] **P0: Bind changefeed reads and ACKs to trusted identity**
+  `get_collection_metadata` and the metadata authorization path now requires
+  enabled authentication, a verified bearer principal and tenant, a configured
+  tenant policy provider and an exact tenant/collection `read` grant before
+  storage iteration. Absent or disabled authentication and unavailable policy
+  or data providers return typed unavailable outcomes; missing/invalid
+  credentials, scope denial, tenant mismatch and missing exact grants are
+  distinct authentication/authorization failures. Keep the implementation and
+  focused source tests fail-closed. Remaining work is actual production host
+  wiring and configured-ingress coverage for missing, invalid, scoped, revoked
+  and cross-tenant credentials, denied collections and unavailable
+  dependencies. Direct dispatch tests and source presence do not prove a live
+  RPC endpoint.
+- [~] **P0: Close CDC WebSocket authorization and rejection gaps**
+  (Target: v2.5.0). The dedicated registered routes now require
+  `cdc:subscribe` directly. `WsChangeHandler`, `WebSocketSession` and
+  `CdcWebSocketHandler` bind the verified principal/tenant and exact
+  tenant/collection grant to upgrade, frame processing and event polling;
+  global `key_prefix`, identity drift and group/partition fallbacks fail
+  closed. Manager delivery rechecks current authorization and revocation
+  closes/removes the session. Source evidence is in `route_auth_policy.h`,
+  `api/ws_handler.cpp`, `server/websocket_session.cpp` and
+  `cdc/cdc_ws_handler.cpp`. `test_cdc_websocket_network.cpp` adds real TCP
+  HTTP-upgrade coverage for missing/insufficient scope, cross-tenant
+  collection denial, generic-frame rejection, revocation, zero subsequent
+  delivery and manager/session cleanup. The revocation path performs an
+  executor-owned transport abort instead of waiting for a synchronous
+  WebSocket close handshake, so an outstanding async read cannot retain the
+  session. Exact target:
+  `module_server_test_cdc_websocket_network_focused`; CTest:
+  `test_cdc_websocket_network_server_FocusedTests`. On 2026-12-22 the focused
+  target built and all six real TCP cases passed, including credential and
+  policy revocation, zero subsequent delivery and manager cleanup. Keep in
+  progress until TLS/reconnect, credential replacement and retained-queue
+  race coverage are executed.
+- [~] **P0: Bind changefeed reads and ACKs to trusted identity**
   (Target: v2.5.0). `handleGet`, `handleStreamSse` and `handleStreamAck`
-  perform `cdc:read` scope checks but do not call
-  `checkAuthAndResolveTenant`; prefixes and `consumer_id` are caller-supplied,
-  and the delivery tracker is keyed by the latter. Define tenant/collection
-  visibility and principal-scoped consumer ownership before wiring shared
-  authorization into these paths; do not infer isolation from a prefix.
-  Verify two principals/tenants, conflicting IDs, no prefix, replay, ACK,
-  revocation and disabled-auth policy through real HTTP dispatch and real
-  persisted events. Unauthorized reads/ACKs must not reveal or mutate another
-  principal's state.
-- [ ] **P0: Synchronize fallback SSE callback teardown**
+  now require an exact `collection`, verified `cdc:read`, matching configured
+  tenant, and an exact tenant/collection `read` grant. Raw `key_prefix` is
+  rejected; credential revision and policy fences are rechecked before batch
+  delivery and ACK mutation. Delivery tracker keys are namespaced by verified
+  tenant, principal and collection, and ACKs above the highest delivered
+  sequence are rejected. `THEMIS_ENABLE_SSE` is now propagated to the production
+  `themis_network` target, so the live subscription path is actually compiled.
+  Progress (2026-12-22): `test_cdc_http_authorization_network_server_FocusedTests`
+  passed real HTTP missing/cross-tenant/policy/revocation cases, principal-
+  scoped ACKs, future-ACK rejection, positive live delivery and termination
+  after revocation. The delivery-tracker and direct subscription-auth focused
+  CTests, plus basic and extended real-HTTP SSE CTests, passed. Extended
+  coverage verifies Last-Event-ID resume, bounded `max_events` live drains and
+  exported queue-drop metrics. Keep in progress for disabled-auth deployment
+  coverage, TLS, sustained sanitizer/race testing and durable consumer/group
+  ownership.
+- [~] **P0: Synchronize fallback SSE callback teardown**
   (Target: v2.5.0). `AsyncSSEStream` registers a callback capturing `this`;
   Changefeed may have already copied it when stream destruction unsubscribes.
-  Prevent callbacks from accessing destroyed stream/output state and drain or
-  cancel in-flight callbacks without deadlock. Test deterministic callback
-  versus disconnect, timeout, exception and shutdown interleavings with real
-  Changefeed and sanitizers; keep bounded backpressure and replay semantics
-  aligned with the SSE task below.
-- [ ] **P0: Bound WebSocket session lifecycle and synchronize subscription state**
+  The callback now captures only independently owned queue state and closes the
+  delivery flag before cancelling the subscription; copied in-flight callbacks
+  cannot dereference the stream or its output. Progress (2026-12-22):
+  `test_changefeed_callback_lifetime_server_FocusedTests` passed concurrent
+  publication versus close using real Changefeed/RocksDB. Keep in progress for
+  sanitizer-enabled callback/disconnect/timeout/exception interleavings and
+  alignment of bounded replay semantics with the SSE task below.
+- [~] **P0: Bound WebSocket session lifecycle and synchronize subscription state**
   (Target: v2.5.0). `WebSocketManager` stores owning session pointers;
-  inspected `src/` has no caller of `removeSession` on close/error, and
-  `getCDCSubscribedSessions` scans retained sessions. `isSubscribedToCDC`
-  reads `cdc_subscribed_` without the writer's mutex in a multi-worker server.
+  Handshake/read/write failure, normal close and CDC authorization rejection
+  now call `removeSession`; `isSubscribedToCDC` synchronizes legacy state.
+  Authorization rejection now aborts the transport on its owning executor
+  after atomically retiring the session, and the real-TCP cleanup/revocation
+  cases pass. This closes the stale-manager and inspected data-race portion
+  only.
   The HTTP outbound queue is bounded by entry count, not bytes, and slow
   readers can retain queued entries; the separate wire-WebSocket queue has no
   observed bound. HTTP CDC progress after enqueue is not a network ACK or
@@ -1040,19 +1103,19 @@ and storage closes exactly once.
   backend-read, malformed-ciphertext, unavailable-dependency, and multi-field
   partial-failure matrices also remain open; a 200 decrypted response must be
   claimed only after every requested field satisfies its contract.
-- [ ] **P0: Preserve filters and ordering in optimized collection queries**
-  (Target: v2.5.0). `QueryApiHandler::handleQuery` parses `range` and
-  `order_by` into `ConjunctiveQuery`, but the default `optimize=true` branches
-  call `QueryOptimizer::executeOptimized*`, which forwards only
-  `plan.orderedPredicates` to equality-only sequential execution. A query with
-  equality plus range predicates can therefore return rows outside the range;
-  requested ordering is not applied. The range-aware `optimize=false` and
-  `allow_full_scan=true` paths have different semantics. Coordinate execution
-  support with [query](../query/ROADMAP.md). Acceptance: real HTTP `POST /query`
-  tests compare optimized and non-optimized results against an exact oracle for
-  equality-plus-range, range-only and order-by asc/desc/limit cases across
-  `entities`, `keys` and `count`; unsupported combinations must fail explicitly,
-  never return success-shaped incorrect candidates.
+- [x] **P0: Preserve filters and ordering in optimized collection queries**
+  (Target: v2.5.0; completed 2026-12-21).
+  `QueryOptimizer::executeOptimized*` now copies the complete
+  `ConjunctiveQuery` and replaces only the equality-predicate order before
+  delegating to the canonical key/entity engine paths. `count` and `keys` use
+  the same request-aware helper as `entities`, so range predicates, range-only
+  requests, ordering direction and limits are retained. The `/query` route
+  schema now matches the handler's structured `table` contract instead of
+  requiring an unused `query` string. Focused live HTTP coverage in
+  `test_api_integration_collection_query_semantics_server_FocusedTests`
+  passes for equality-plus-range, range-only and descending order-with-limit
+  across `entities`, `keys` and `count`. Unsupported combinations continue to
+  return typed engine errors rather than a partial equality-only result.
 - [ ] **P1: Bound and incrementally write collection-query responses**
   (Target: v2.5.0). The `stream` branch first materializes query entities and
   JSON, then copies items for `ChunkedResponseWriter::fromJsonVector`, which
@@ -1135,39 +1198,40 @@ and storage closes exactly once.
   I/O or unavailable errors map to 503, typed timeouts to 504, and other
   internal storage failures to 500; null storage is handled as unavailable.
   Responses do not expose backend status text or fall back to a success shape.
-  Direct handler coverage now includes present, absent, null/closed storage,
-  injected I/O and timeout outcomes, and the integration suite includes the
-  closed-storage path through real HTTP dispatch. The checkbox remains open
-  until that isolated target and HTTP integration target are executed and
-  validated.
-- [ ] **P0: Preserve MVCC read failures through HTTP** (Target: v2.5.0).
-  `MvccApiHandler` maps `nullopt` from `MVCCStore::getLatest()` and
-  `getAtTimestamp()` to 404, but those optional results can also represent
-  iterator creation/read failures. `getAtTimestamp()` does not inspect
-  iterator status after seeking. Consume a checked MVCC read contract and
-  return 404 only for a confirmed missing version; map storage failures to an
-  explicit server error without exposing backend details. Coordinate with the
-  [storage failure-identity task](../storage/ROADMAP.md).
-  Acceptance: direct handler and real HTTP tests distinguish a missing
-  version from iterator-creation and read failures for latest and timestamp
-  reads, while preserving snapshot timestamp semantics and successful response
-  shape.
-- [ ] **P0: Prevent indirect raw entity access through MCP graph tools**
+  Direct handler coverage includes present, absent, null/closed storage,
+  injected I/O, timeout and corruption outcomes. A dedicated entity test target
+  now also drives closed storage and injected unavailable/timeout outcomes
+  through real HTTP dispatch. The checkbox remains open until that isolated
+  handler target and live-HTTP target are executed and validated.
+- [~] **P0: Preserve MVCC read failures through HTTP** (Target: v2.5.0).
+  `MVCCStore` now distinguishes successful absence from checked iterator
+  creation/read failures, and `MvccApiHandler` maps typed storage timeouts to
+  504, unavailable/cancelled I/O states to 503, and corruption/internal
+  failures to 500. Only a successful empty optional becomes 404. Version-list
+  scans preserve the same typed identity through `StorageReadException`;
+  responses never expose backend status text and no partial list is published.
+  Direct handler and real-HTTP regression tests cover latest, timestamp and
+  version-list reads for absence, unavailable, I/O, timeout and corruption.
+  The checkbox remains execution-gated because the focused target and CTest
+  have not been run in this worktree.
+- [x] **P0: Prevent indirect raw entity access through MCP graph tools**
   (Target: v2.5.0). The default `kg_node_properties` registration remains
-  after network MCP removes `get_entity`; it calls `toolGetEntity` using the
-  client-supplied node ID as a raw RocksDB key before its AQL fallback. The
-  optional `collection` does not scope that initial lookup. Network MCP
-  requires its existing admin/peer policy, but that is not a per-resource
-  decision; standalone deployment protections are not established. Until a
-  trusted resource-authorized graph/entity path exists, prevent the indirect
-  raw read at each exposed ingress without re-enabling removed tools. Test
-  real network and configured standalone dispatch with allowed/denied
-  principals and collections, raw internal keys, missing data and fallback
-  behavior; verify denied calls do not access storage and preserve protocol
-  error contracts. Audit other registered tools for similar indirect calls.
-  Reconcile `tests/test_mcp_integration.cpp`'s post-delete error expectation
-  with the helper's current success/null result as part of the approved
-  missing-entity contract; the source mismatch is not an executed test result.
+  after network MCP removes `get_entity`, but no longer calls `toolGetEntity`
+  or reads a raw/global RocksDB key. It and `toolGetEntity` now require an
+  exact non-empty collection and independently call the canonical
+  tenant entity provider with middleware-issued principal, tenant and
+  credential-revision identity. The provider enforces the exact
+  tenant/collection read grant and live `data:read` credential before the
+  checked transaction read. Missing collection, provider, identity, denied
+  access, absence and storage failure are distinct outcomes; there is no AQL
+  or raw-key fallback. `test_mcp_kg_tools.cpp` now covers exact-collection
+  isolation, raw/global graph-key collisions, not-found, denied and storage
+  outcomes, and `test_mcp_network.cpp` retains the network registry removal
+  policy. The focused graph-query and KG-tool CTests passed, and the changed
+  network fail-closed cases passed directly. Reconcile any legacy
+  `tests/test_api_integration.cpp`
+  post-delete expectation separately if that broader suite adopts the MCP
+  entity-read contract; it remains outside this focused change.
 - [~] **P0: Do not acknowledge failed NDJSON writes** (Target: v2.5.0).
   `handleBulkNdjson` now counts only successful `RocksDBWrapper::put` calls,
   reports a false return and unavailable storage per document, returns HTTP
@@ -1368,10 +1432,11 @@ and storage closes exactly once.
 - [x] `path_traversal` (`llm_api_handler.cpp`): validate the user-supplied model path against the model-store root before `verifyModel`/`loadModel` (Target: Q4 2026 → Completed 2026-08-26)
   - Tests: `../` path blocked, absolute path outside model root blocked
 - [x] `missing_audit_log` (`lora_api_handler.cpp`): add `THEMIS_INFO("[AUDIT] authorize result={} scope={}", result, scope)` after `authorize()` on ALLOW+DENY branches (Target: Q4 2026 → Completed 2026-08-26)
-- [x] `missing_audit_log` (`import_api_handler.cpp`): same pattern (Target: Q4 2026 → Completed 2026-08-26)
+- [x] `missing_audit_log` for the former import handler was retired with the
+  ownerless component under SVR-IMP-01 (Target: Q4 2026 → superseded 2026-12-22)
 - [x] `missing_audit_log` (~3 small handlers): `bpmn_api_handler.cpp`, `cache_admin_api_handler.cpp`, `entity_api_handler.cpp` — `[AUDIT] authorize result={} scope={}` injected on ALLOW and DENY branches (Target: Q4 2026 → Completed 2026-08-26)
 - [x] `mcp_server.cpp:2814`: 4-field `// STUB/SIMULATION NOTE` for non-Linux Unix socket path / abstract namespace gap with removal plan Q2 2027 (Target: Q4 2026 → Completed 2026-08-26)
-- **Regression tests:** `tests/server/test_wave4a_server_hardening.cpp` (8 tests) + `tests/server/test_wave4a_server_hardening2.cpp` (14 tests, labels: wave_a release_critical)
+- **Regression tests:** `tests/server/test_wave4a_server_hardening.cpp` (8 tests) + `tests/server/test_wave4a_server_hardening2.cpp` (12 tests, labels: wave_a release_critical)
 
 > **Note:** `prompt_injection` (src/llm/docs_assistant.cpp:678) and `deadlock_risk` (src/llm/ai_orchestrator.cpp:264–289) are real CRITICAL findings in the LLM module — tracked in LLM ROADMAP, not server scope.
 
@@ -1440,10 +1505,13 @@ and storage closes exactly once.
   coupling with a typed operation boundary where needed, enforce traversal,
   result-size and cancellation budgets at execution, and return consistent
   found/missing/limit/backend outcomes. The separate P0 for
-  [`kg_node_properties` raw entity access](#in-progress) remains controlling:
-  graph identifier validation and network admin access are not
-  per-resource authorization.
-  `test_mcp_kg_tools.cpp` contains three no-database/missing-argument cases.
+  [`kg_node_properties` raw entity access](#in-progress) now uses the canonical
+  tenant entity provider; graph traversal tools still lack equivalent
+  per-resource authorization. Graph identifier validation and network admin
+  access are not substitutes for that authorization.
+  `test_mcp_kg_tools.cpp` now also contains focused collection-scoped
+  `kg_node_properties` provider tests; traversal result and positive-bound
+  coverage remains incomplete.
   `AttachedQueryEngineRetainsGraphBackend` in `test_mcp_graph_query.cpp`
   verifies direct AQL traversal plus graph-tool error inputs, but not a
   successful mapped graph-tool result or positive execution bounds. Add real
@@ -1553,13 +1621,15 @@ and storage closes exactly once.
   `setCollectionAccessChecker()`, so direct engine consumers do not inherit
   them. The SSE handler forwards its query and Authorization header to
   `handleQueryAql()` and is expected to inherit that check; keep this delegation
-  covered by registered-route tests. HTTP-hosted MCP authorizes ingress action
-  `mcp.request` and passes the verified user ID, but `attachDatabase()` creates
-  its engine without a collection checker. MCP `toolQuery` executes AQL and
-  SQL/Cypher-transpiled AQL directly through `executeAql()`, not through
-  `QueryApiHandler`. A route-scope or MCP ingress allow alone is not evidence
-  of collection access. HTTP RAG is a separate resource-bound path that
-  authorizes the requested collection and installs a matching checker.
+  covered by registered-route tests. HTTP-hosted MCP now has a separate
+  pre-execution gate: it propagates verified principal/tenant identity, parses
+  AQL or translates SQL/Cypher, and requires every explicit collection to have
+  an exact tenant policy `read` grant before `executeAql()`. Its engine remains
+  directly owned rather than sharing `QueryApiHandler`'s route checker, so the
+  MCP gate must remain explicit and covered independently. A route-scope or MCP
+  ingress allow alone is not evidence of collection access. HTTP RAG is a
+  separate resource-bound path that authorizes the requested collection and
+  installs a matching checker.
   Acceptance: through configured ingress, test allowed and denied collections
   for structured HTTP, AQL, SSE, MCP AQL and translated SQL/Cypher; verify
   denied requests perform zero storage/index reads, missing policy fails

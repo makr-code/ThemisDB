@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-29"
-Last Updated: "2026-12-14"
+Last Updated: "2026-12-19"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -63,6 +63,19 @@ counters or recovery records. The new outcome/status fields change public
 structure layout and dependent binaries must be rebuilt. The transaction
 recovery helper is distinct from RocksDB's internal WAL and no process-restart
 replay or durability guarantee is established.
+
+When a production host has a healthy dedicated canonical entity shipper, it
+must call `TransactionManager::setEntityWALOutboxRequired(true)` before any
+session starts. The manager snapshots that decision into manager-created
+transactions. A transaction with unequal successful entity mutation and
+`stageEntityWALOutbox()` counts is rolled back before RocksDB commit and
+returns a confirmed rollback outcome (or an explicit unknown-cleanup outcome).
+Savepoint rollback restores the counts. The same manager supports bounded
+`graph-v1` coverage: one exact graph object/type/ID/graph and canonical
+stored document must match each admitted GraphIndex mutation, and canonical
+commit rolls back incomplete coverage. Vector, geo and other unsupported
+domains still have no transport semantics and do not acquire graph
+authority from this fence.
 
 | API | Namespace | Input Contract | Output Contract | Errors | Thread-Safety | Ownership/Lifetime | Notes |
 |---|---|---|---|---|---|---|---|

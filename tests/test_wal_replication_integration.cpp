@@ -1,3 +1,11 @@
+/*
+ * ThemisDB | File: test_wal_replication_integration.cpp | Version: 0.0.47
+ * Maturity: 🟢 PRODUCTION-READY | Score: 98/100
+ * Gap Summary: total=17; TODO=1, Stub=1, Unimpl=0, Mock=8, Sim=7, Debt=0, C=n/a, H=n/a, M=n/a, L=n/a
+ * Status: Production Ready
+ * (Automatisch generiert, Änderungen werden überschrieben)
+ */
+
 #include <gtest/gtest.h>
 #include <memory>
 #include <chrono>
@@ -15,7 +23,7 @@
 
 using json = nlohmann::json;
 
-namespace themis { namespace sharding { namespace tests { 
+namespace themis::sharding::tests {
 
 /**
  * WAL Replication MAJORITY Quorum Integration Tests
@@ -464,4 +472,5 @@ TEST_F(WALReplicationIntegrationTest, AutoFailover) {
     auto stats = health_monitor->getStatistics();
     EXPECT_GE(stats.manual_failovers_triggered, 1);
 }
-} } } // namespace themis::sharding::tests
+
+} // namespace themis::sharding::tests

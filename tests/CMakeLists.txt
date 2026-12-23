@@ -1630,7 +1630,6 @@ target_sources(themis_tests PRIVATE
     ${THEMIS_ROOT_DIR}/src/process/process_model_generator.cpp
     ${THEMIS_ROOT_DIR}/src/projects/collaboration_manager.cpp
     ${THEMIS_ROOT_DIR}/src/projects/in_memory_project_audit_log.cpp
-    ${THEMIS_ROOT_DIR}/src/server/import_wizard_builder.cpp
     ${THEMIS_ROOT_DIR}/src/llm/mode_spec_loader.cpp
     ${THEMIS_ROOT_DIR}/src/llm/ai_orchestrator.cpp
     ${THEMIS_ROOT_DIR}/src/llm/llm_security_utils.cpp
@@ -1791,13 +1790,6 @@ if(THEMIS_BUILD_MODULAR)
         endif()
         list(FILTER _themis_test_core_sources EXCLUDE REGEX ".*/src/server/http_server\\.cpp>?$")
         list(FILTER _themis_test_core_sources EXCLUDE REGEX ".*[\\\\/]src[\\\\/]server[\\\\/]http_server\\.cpp>?$")
-        if(NOT THEMIS_ENABLE_POSTGRES_WIRE)
-            list(REMOVE_ITEM _themis_test_core_sources
-                ../src/server/import_api_handler.cpp
-                ${THEMIS_ROOT_DIR}/src/server/import_api_handler.cpp
-                ${THEMIS_ROOT_DIR}/src/server/import_api_handler.cpp
-            )
-        endif()
         list(FILTER _themis_test_core_sources EXCLUDE REGEX ".*/src/security/stubs\\.cpp$")
         list(FILTER _themis_test_core_sources EXCLUDE REGEX ".*/src/stubs\\.cpp$")
         list(FILTER _themis_test_core_sources EXCLUDE REGEX ".*/src/security/pii_redaction_policy\\.cpp$")
@@ -2039,14 +2031,6 @@ if(THEMIS_BUILD_MODULAR)
                 ${THEMIS_ROOT_DIR}/src/maintenance/maintenance_schedule_store.cpp
                 ${THEMIS_ROOT_DIR}/src/maintenance/maintenance_registry.cpp
                 ${THEMIS_ROOT_DIR}/src/server/maintenance_api_handler.cpp
-            )
-        endif()
-
-        # Import API currently references PostgreSQL importer symbols directly.
-        # Exclude the API source from unified tests when PostgreSQL wire support is OFF.
-        if(NOT THEMIS_ENABLE_POSTGRES_WIRE)
-            list(REMOVE_ITEM _themis_test_extra_sources
-                ${THEMIS_ROOT_DIR}/src/server/import_api_handler.cpp
             )
         endif()
 
@@ -3887,45 +3871,6 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/sse/test_sse_connection_manager.cpp")
     message(STATUS "  SSE Connection Manager: unregister/remove path and disconnect accounting")
 else()
     message(STATUS "SSE Connection Manager tests not found")
-endif()
-
-# ============================================================================
-# Changefeed SSE Writer Bridge Tests (W1-S05 follow-up 5)
-# Unit tests for ChangefeedApiHandler::setSseStreamWriterFn / clearSseStreamWriterFn.
-# Exercises Path A (async writer injection), exception fallthrough to Path B,
-# clear/replace semantics, and concurrent set/clear thread-safety.
-# ============================================================================
-
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/changefeed/test_changefeed_sse_writer.cpp")
-    message(STATUS "Adding Changefeed SSE Writer Bridge tests (W1-S05 follow-up 5)")
-
-    add_executable(test_changefeed_sse_writer
-        changefeed/test_changefeed_sse_writer.cpp
-    )
-
-    target_link_libraries(test_changefeed_sse_writer PRIVATE
-        ${TEST_LIBS}
-        themis_core
-        RocksDB::rocksdb
-        spdlog::spdlog
-        Threads::Threads
-    )
-
-    target_compile_definitions(test_changefeed_sse_writer PRIVATE
-        THEMIS_TEST_BUILD=1
-        $<$<BOOL:${THEMIS_ENABLE_SSE}>:THEMIS_ENABLE_SSE>
-    )
-
-    add_test(NAME ChangefeedSseWriterTests COMMAND $<TARGET_FILE:test_changefeed_sse_writer>)
-
-    set_tests_properties(ChangefeedSseWriterTests PROPERTIES
-        LABELS "sse;cdc;changefeed;writer-bridge;unit"
-        TIMEOUT 60
-    )
-
-    message(STATUS "  Changefeed SSE Writer: Path A/B dispatch, clear/replace, exception fallthrough, thread-safety")
-else()
-    message(STATUS "Changefeed SSE Writer Bridge tests not found")
 endif()
 
 # ============================================================================
@@ -9283,7 +9228,6 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/importer/test_importer_async_api.cpp")
 
     target_link_libraries(test_importer_async_api_focused PRIVATE
         ${TEST_LIBS}
-        nlohmann_json::nlohmann_json
         Threads::Threads
     )
 
@@ -9344,7 +9288,7 @@ endif()
 # MySQLImporter Registry Tests (standalone binary)
 #
 # Tests that MySQLImporterSchemePlugin registers with IImporterPluginRegistry
-# at static-init time and that POST /api/v1/import/mysql is reachable.
+# at static-init time and resolves its supported schemes.
 # Links mysql_importer.cpp so the REGISTER_IMPORTER_PLUGIN static initialiser
 # fires; a no-op logger stub satisfies Logger symbol dependencies.
 # ============================================================================
@@ -9380,7 +9324,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/mysql/test_mysql_importer_registry.cpp")
         TIMEOUT 60
     )
 
-    message(STATUS "  MySQLImporterRegistry: IImporterPluginRegistry static-init, mysql/mariadb scheme resolution, admin API route")
+    message(STATUS "  MySQLImporterRegistry: IImporterPluginRegistry static-init and mysql/mariadb scheme resolution")
 else()
     message(STATUS "MySQLImporter registry tests not found at ${CMAKE_CURRENT_SOURCE_DIR}/mysql/test_mysql_importer_registry.cpp")
 endif()
@@ -9669,45 +9613,6 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/postgres/test_postgres_importer_v2.cpp")
     message(STATUS "  PostgresImporterV2: schema_inference, column_importance, crdt, cdc, data_quality, audit_trail, adaptive_import, polyglot_mapper, temporal_support, blockchain_integrity, federated_learning, graphql_federation")
 else()
     message(STATUS "PostgresImporterV2 focused tests not found at ${CMAKE_CURRENT_SOURCE_DIR}/postgres/test_postgres_importer_v2.cpp")
-endif()
-
-# ============================================================================
-# Import Wizard Focused Tests (standalone binary)
-# ============================================================================
-
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/import/test_import_wizard.cpp")
-    message(STATUS "Adding ImportWizard focused tests (standalone binary)")
-
-    add_executable(test_import_wizard_focused
-        import/test_import_wizard.cpp
-        ${THEMIS_ROOT_DIR}/src/server/import_wizard_builder.cpp
-    )
-
-    target_include_directories(test_import_wizard_focused PRIVATE
-        ${THEMIS_ROOT_DIR}/include
-    )
-
-    target_link_libraries(test_import_wizard_focused PRIVATE
-        ${TEST_LIBS}
-        themis_core
-        nlohmann_json::nlohmann_json
-        Threads::Threads
-    )
-
-    target_compile_definitions(test_import_wizard_focused PRIVATE
-        THEMIS_TEST_BUILD=1
-    )
-
-    add_test(NAME ImportWizardFocusedTests COMMAND $<TARGET_FILE:test_import_wizard_focused>)
-
-    set_tests_properties(ImportWizardFocusedTests PROPERTIES
-        LABELS "importers;wizard;gui;unit"
-        TIMEOUT 60
-    )
-
-    message(STATUS "  ImportWizard: step-by-step configuration, source type selection, schema mapping, dry-run preview")
-else()
-    message(STATUS "ImportWizard focused tests not found at ${CMAKE_CURRENT_SOURCE_DIR}/import/test_import_wizard.cpp")
 endif()
 
 # ============================================================================
@@ -19736,6 +19641,17 @@ endif()
 # Server Module Focused Tests
 # ============================================================================
 
+if(Python3_Interpreter_FOUND)
+    add_test(
+        NAME ImportApiRetirementFocusedTests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_import_api_retired.py"
+    )
+    set_tests_properties(ImportApiRetirementFocusedTests PROPERTIES
+        LABELS "server;import;route-inventory;focused;static"
+        TIMEOUT 60
+    )
+endif()
+
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cdn/test_cdn_cache_middleware.cpp")
     message(STATUS "Adding Server: CDNCacheMiddleware focused tests")
     add_executable(test_cdn_cache_middleware_focused cdn/test_cdn_cache_middleware.cpp)
@@ -19745,17 +19661,6 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cdn/test_cdn_cache_middleware.cpp")
     add_test(NAME CDNCacheMiddlewareFocusedTests COMMAND $<TARGET_FILE:test_cdn_cache_middleware_focused>)
     set_tests_properties(CDNCacheMiddlewareFocusedTests PROPERTIES LABELS "server;cdn;cache;middleware;focused;unit" TIMEOUT 60)
     message(STATUS "  CDNCacheMiddleware: Cache-Control headers, ETag, surrogate keys")
-endif()
-
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/import/test_import_wizard.cpp")
-    message(STATUS "Adding Server: ImportWizardBuilder focused tests")
-    add_executable(test_import_wizard_builder_focused import/test_import_wizard.cpp)
-    target_include_directories(test_import_wizard_builder_focused PRIVATE ${THEMIS_ROOT_DIR}/include)
-    target_link_libraries(test_import_wizard_builder_focused PRIVATE ${TEST_LIBS} themis_core spdlog::spdlog Threads::Threads)
-    target_compile_definitions(test_import_wizard_builder_focused PRIVATE THEMIS_TEST_BUILD=1)
-    add_test(NAME ImportWizardBuilderFocusedTests COMMAND $<TARGET_FILE:test_import_wizard_builder_focused>)
-    set_tests_properties(ImportWizardBuilderFocusedTests PROPERTIES LABELS "server;import;wizard;focused;unit" TIMEOUT 60)
-    message(STATUS "  ImportWizardBuilder: multi-format import builder, schema inference")
 endif()
 
 # ============================================================================

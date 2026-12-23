@@ -36,6 +36,38 @@ struct AggregatedEvent {
     nlohmann::json toJson() const;
 };
 
+enum class AggregationCompletion {
+    COMPLETE,
+    PARTIAL,
+    FAILED
+};
+
+struct CollectionFailure {
+    std::string collection;
+    std::string message;
+};
+
+struct AggregatedEventsResult {
+    std::vector<AggregatedEvent> events;
+    AggregationCompletion completion{AggregationCompletion::COMPLETE};
+    std::vector<CollectionFailure> failed_collections;
+    bool has_more{false};
+
+    bool isComplete() const {
+        return completion == AggregationCompletion::COMPLETE;
+    }
+};
+
+struct AggregatedWatermarkResult {
+    std::optional<uint64_t> watermark;
+    AggregationCompletion completion{AggregationCompletion::COMPLETE};
+    std::vector<CollectionFailure> failed_collections;
+
+    bool isComplete() const {
+        return completion == AggregationCompletion::COMPLETE;
+    }
+};
+
 class CrossCollectionStream {
 public:
     struct StreamOptions {
@@ -107,14 +139,14 @@ public:
     // Aggregated query
     // ----------------------------------------------------------------
 
-    std::vector<AggregatedEvent> listEvents(
+    AggregatedEventsResult listEvents(
         const StreamOptions& options = StreamOptions::defaults()) const;
 
-    std::vector<AggregatedEvent> listEventsFor(
+    AggregatedEventsResult listEventsFor(
         const std::set<std::string>& collection_names,
         size_t limit = 100) const;
 
-    uint64_t getHighWatermark(
+    AggregatedWatermarkResult getHighWatermark(
         const std::set<std::string>& collection_names = {}) const;
 
 private:

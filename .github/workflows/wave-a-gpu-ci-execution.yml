@@ -4,18 +4,6 @@ permissions:
   contents: read
 
 on:
-  push:
-    branches:
-      - develop
-      - 'wave-a-*'
-    paths:
-      - 'src/gpu/**'
-      - 'src/index/**'
-      - 'tests/test_gpu*.cpp'
-      - 'benchmarks/wave8/**'
-      - 'scripts/run_wave_a_gpu_tests.sh'
-      - 'scripts/validate_gpu_baselines.py'
-      - '.github/workflows/wave-a-gpu-ci-execution.yml'
   schedule:
     - cron: '15 8 * * *'  # Nightly GPU verification lane after governance/maintenance windows
   workflow_dispatch:

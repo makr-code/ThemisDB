@@ -645,6 +645,9 @@ http::response<http::string_body> MonitoringApiHandler::handleCapabilities(
         {"read_tools_version", 1},
         {"provider_name", "themisdb-devdb-readonly"},
         {"database_schema_version", 1},
+        // Advertise only after the HTTP traversal deadlock and separator-safe
+        // graph-key cutover are part of this server build.
+        {"graph_traversal_contract_version", 1},
         {"embedding_generation", "not-used-for-read-only-snapshot-tools"}
     };
 

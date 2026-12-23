@@ -101,7 +101,6 @@ second SQL or transaction engine.
 | `buffer_api_handler.h` | `BufferApiHandler` | Write buffer management |
 | `async_job_api_handler.h` | `AsyncJobApiHandler` | Async job tracking |
 | `export_api_handler.h` | `ExportApiHandler` | Data export |
-| `import_api_handler.h` | `ImportApiHandler` | Data import |
 | `udf_api_handler.h` | `UDFApiHandler` | User-defined function management |
 | `classification_api_handler.h` | `ClassificationApiHandler` | ML classification API |
 | `ethics_api_handler.h` | `EthicsApiHandler` | AI ethics API |
@@ -189,7 +188,6 @@ second SQL or transaction engine.
 | `sse_connection_manager.h` | `SSEConnectionManager` | Server-Sent Events connection pool |
 | `mqtt_client_service.h` | `MQTTClientService` | MQTT broker client |
 | `buffer_binary_protocol.h` | `BufferBinaryProtocol` | Binary framing for buffer API |
-| `import_wizard_builder.h` | `ImportWizardBuilder` | Guided import builder |
 | `http_type_adapter.h` | `HTTPTypeAdapter` | HTTP ↔ internal type conversion |
 | `workload_fingerprint_engine.h` | `WorkloadFingerprintEngine` | Workload classification |
 | `server_activation_profile.h` | `ServerActivationProfile` | Feature-flag activation profile |

@@ -38,8 +38,10 @@
 #include <memory>
 #include <atomic>
 #include <chrono>
+#include <concepts>
 #include <functional>
 #include <optional>
+#include <utility>
 #include <nlohmann/json.hpp>
 
 namespace themis::sharding {
@@ -84,11 +86,55 @@ struct ParticipantTransaction {
  *       coordinator identity comes from the stored PREPARE/WAL state and is
  *       never taken from mutable COMMIT input.
  */
-using ApplyOperationsCallback =
-    std::function<bool(const std::string& coordinator_id,
-                       const std::string& txn_id,
-                       const nlohmann::json& ops,
-                       int64_t commit_ts)>;
+class ApplyOperationsCallback {
+public:
+    using Function =
+        std::function<bool(const std::string& coordinator_id,
+                           const std::string& txn_id,
+                           const nlohmann::json& ops,
+                           int64_t commit_ts)>;
+
+    ApplyOperationsCallback() = default;
+    ApplyOperationsCallback(std::nullptr_t) {}
+
+    template <typename Callable>
+    requires (!std::same_as<std::decay_t<Callable>, ApplyOperationsCallback>)
+    ApplyOperationsCallback(Callable&& callable)
+        : callback_(std::forward<Callable>(callable)) {}
+
+    [[nodiscard]] static ApplyOperationsCallback raft(
+        Function callback) {
+        return ApplyOperationsCallback(
+            std::move(callback), true);
+    }
+
+    [[nodiscard]] bool raft_commit_authority() const noexcept {
+        return raft_commit_authority_;
+    }
+
+    explicit operator bool() const noexcept {
+        return static_cast<bool>(callback_);
+    }
+
+    bool operator()(
+        const std::string& coordinator_id,
+        const std::string& txn_id,
+        const nlohmann::json& ops,
+        int64_t commit_ts) const {
+        return callback_(
+            coordinator_id, txn_id, ops, commit_ts);
+    }
+
+private:
+    ApplyOperationsCallback(
+        Function callback,
+        bool raft_commit_authority)
+        : callback_(std::move(callback)),
+          raft_commit_authority_(raft_commit_authority) {}
+
+    Function callback_;
+    bool raft_commit_authority_ = false;
+};
 
 /**
  * @brief Callback for validating and locking operations in PREPARE phase
@@ -114,11 +160,12 @@ using ReleaseLockCallback = std::function<void(const std::string& txn_id)>;
  * Attach to a ShardRPCServer via setRequestHandler() to handle
  * incoming PREPARE/COMMIT/ABORT messages from the coordinator.
  *
- * All state transitions are written to a WAL before the response is
- * sent, ensuring that a crash between phases can be recovered on restart.
- * The apply callback must be idempotent by transaction ID because a crash
- * after applying operations but before the durable COMMIT record can cause
- * recovery to redeliver the coordinator's durable COMMIT decision.
+ * Protocol state is written to WAL before the response is sent so a crash
+ * between phases can be recovered. The apply callback must be idempotent by
+ * transaction ID. When `Config::raft_commit_authority` is enabled, the Raft
+ * apply receipt is the sole terminal commit authority and a COMMIT_TX is not
+ * appended to a second participant WAL; crash recovery redrives the exact
+ * apply from the persisted COMMIT_INTENT.
  */
 class TwoPhaseCommitParticipant : public ShardRPCServer::RequestHandler {
 public:
@@ -129,6 +176,15 @@ public:
         std::string wal_directory; ///< Required for votes/terminal acknowledgements; empty permits introspection only.
         std::chrono::milliseconds prepare_timeout{60000}; ///< PREPARED age before reporting unresolved recovery, never auto-ABORT.
         bool sync_wal_writes = true; ///< Erzwingt synchrones WAL-Flush pro Eintrag.
+        /**
+         * @brief Select a quorum receipt as the terminal apply authority.
+         * @note The RaftShardManager factory sets this automatically through
+         *       the tagged callback. Set it manually only for an explicit
+         *       wrapper that preserves the same durable Raft receipt and
+         *       watermark contract. COMMIT_INTENT remains the recovery request;
+         *       no duplicate participant COMMIT is appended.
+         */
+        bool raft_commit_authority = false;
         std::shared_ptr<EpochFencingManager> fencing_manager; ///< Required for write authorization.
         /**
          * @brief Opt-in physical owner for an explicitly registered shared WAL.

@@ -134,6 +134,9 @@ public:
     /// @brief Return the immutable storage mode selected at construction.
     [[nodiscard]] StorageMode storageMode() const noexcept;
 
+    /** @brief Return whether this manager owns indexes for the exact wrapper object. */
+    [[nodiscard]] bool isBoundTo(const RocksDBWrapper& db) const noexcept;
+
     /**
      * @brief Read one edge document through the selected mode's exact key.
      * @param edgeId Edge identifier used by the manager-owned document key.
@@ -142,6 +145,37 @@ public:
      */
     [[nodiscard]] std::optional<std::vector<uint8_t>>
     readEdgeDocument(std::string_view edgeId) const;
+
+    /**
+     * @brief Read one node document through the manager's exact storage mode.
+     * @param vertexId Canonical node identifier.
+     * @return Stored bytes, or an empty optional when absent.
+     * @note No fallback between legacy and fresh-v2 keyspaces is performed.
+     */
+    [[nodiscard]] std::optional<std::vector<uint8_t>>
+    readNodeDocument(std::string_view vertexId) const;
+
+    /**
+     * @brief Read the staged edge after ownership-safe transaction writes.
+     * @param edgeId Canonical edge identifier.
+     * @param transaction Active manager-capable transaction.
+     * @return Stored/staged bytes, absence, or a storage error encoded by Status.
+     */
+    [[nodiscard]] std::pair<Status, std::optional<std::vector<uint8_t>>>
+    readEdgeDocument(
+        std::string_view edgeId,
+        RocksDBWrapper::TransactionWrapper& transaction);
+
+    /**
+     * @brief Read the staged node after ownership-safe transaction writes.
+     * @param vertexId Canonical node identifier.
+     * @param transaction Active manager-capable transaction.
+     * @return Stored/staged bytes, absence, or a storage error encoded by Status.
+     */
+    [[nodiscard]] std::pair<Status, std::optional<std::vector<uint8_t>>>
+    readNodeDocument(
+        std::string_view vertexId,
+        RocksDBWrapper::TransactionWrapper& transaction);
     
     // Set optional audit logger for tracking graph operations (Phase 1)
     void setAuditLogger(std::shared_ptr<utils::AuditLogger> logger, std::string user_context = "system");
@@ -247,13 +281,68 @@ public:
     Status deleteEdge(std::string_view edgeId, RocksDBWrapper::WriteBatchWrapper& batch);
 
     // MVCC Transaction Varianten
-    /// @brief Caller-owned graph transactions fail closed.
+    /// @brief Stage an edge through a transaction-owned graph capability.
     /// @param edge Edge with non-empty, unambiguous id, _from, and _to fields.
-    /// @param txn Active transaction that remains owned by the caller.
-    /// @return Status::Error(); graph mutations require an internally managed
-    ///         fence spanning the complete transaction lifetime.
+    /// @param txn Active transaction; its lifetime retains the graph writer lock.
+    /// @return OK only after exact document and both adjacency mutations are staged.
+    /// @note The topology cache is conservatively invalidated, never changed
+    ///       before commit. Callers must roll back a failed transaction.
     Status addEdge(const BaseEntity& edge, RocksDBWrapper::TransactionWrapper& txn);
+    /**
+     * @brief Stage an edge and capture its exact fenced predecessor identity.
+     * @param edge Edge with non-empty, unambiguous id, _from, and _to fields.
+     * @param txn Active manager-capable transaction.
+     * @param[out] outcome Predecessor identity and canonical edge ID on a
+     *        successful staging result; unchanged endpoint state on failure.
+     * @return OK only when document and adjacency mutations are staged.
+     * @note `committedChange` is deliberately false until the caller commits;
+     *       the returned predecessor remains valid for the transaction that
+     *       acquired the graph writer capability.
+     */
+    Status addEdge(
+        const BaseEntity& edge,
+        RocksDBWrapper::TransactionWrapper& txn,
+        EdgeMutationResult& outcome);
+    /// @brief Stage a node document in an exact manager-owned transaction.
+    /// @param node Node whose primary key is the canonical vertex ID.
+    /// @param txn Active transaction retaining the graph writer capability.
+    /// @return OK only when the exact mode-selected node key is staged.
+    Status putNode(const BaseEntity& node,
+                   RocksDBWrapper::TransactionWrapper& txn);
+    /// @brief Stage deletion of an orphan node document.
+    /// @param vertexId Non-empty canonical node identifier.
+    /// @param txn Active transaction retaining the graph writer capability.
+    /// @return OK when absent/already deleted; error while any outgoing or
+    ///         incoming adjacency is present.
     Status deleteEdge(std::string_view edgeId, RocksDBWrapper::TransactionWrapper& txn);
+    /**
+     * @brief Stage an edge delete and return its exact fenced graph identity.
+     * @param edgeId Canonical edge identifier.
+     * @param txn Active manager-capable transaction.
+     * @param[out] graphId Previous `_graph` value normalized to `default`
+     *        when absent/empty. Set to `default` for an idempotent missing edge.
+     * @return OK only after exact document/adjacency deletion staging.
+     */
+    Status deleteEdge(
+        std::string_view edgeId,
+        RocksDBWrapper::TransactionWrapper& txn,
+        std::string& graphId);
+    /**
+     * @brief Stage edge deletion and report the exact fenced predecessor.
+     * @param edgeId Canonical edge identifier.
+     * @param txn Active manager-capable transaction.
+     * @param[out] outcome Exact prior endpoints/graph identity. An idempotent
+     *        missing edge reports `committedChange=false`.
+     * @return OK only after deletion staging succeeds.
+     * @note As with addEdge, the outcome becomes committed only after the
+     *       containing transaction commits; failed transactions must roll back.
+     */
+    Status deleteEdge(
+        std::string_view edgeId,
+        RocksDBWrapper::TransactionWrapper& txn,
+        EdgeMutationResult& outcome);
+    Status deleteNode(std::string_view vertexId,
+                      RocksDBWrapper::TransactionWrapper& txn);
 
     /// Create a generic write batch. Graph mutations through this batch currently
     /// fail closed; atomic caller-owned graph batches are not supported.
@@ -548,6 +637,7 @@ private:
     RocksDBWrapper& db_;
     StorageMode storage_mode_ = StorageMode::Legacy;
 
+    [[nodiscard]] std::string nodeKey_(std::string_view vertexId) const;
     [[nodiscard]] std::string edgeKey_(std::string_view edgeId) const;
     [[nodiscard]] std::string outKey_(std::string_view fromPk,
                                        std::string_view edgeId) const;

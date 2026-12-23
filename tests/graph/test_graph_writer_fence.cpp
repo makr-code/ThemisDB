@@ -189,6 +189,7 @@ TEST_F(GraphWriterFenceTest, GenericWrapperBatchAndTransactionWritesRejectGraphP
     auto txn = db_->beginTransaction();
     ASSERT_TRUE(txn && txn->isActive());
     EXPECT_FALSE(txn->put("edge:g:from-transaction", std::vector<uint8_t>{8}));
+    ASSERT_TRUE(txn->put("sentinel:graph-transaction", std::vector<uint8_t>{9}));
     EXPECT_TRUE(txn->commit());
 
     for (const auto& [key, unused] : graph_keys) {
@@ -208,7 +209,7 @@ TEST_F(GraphWriterFenceTest, GenericWrapperBatchAndTransactionWritesRejectGraphP
     EXPECT_FALSE(transaction_read.value());
 }
 
-TEST_F(GraphWriterFenceTest, CallerOwnedGraphBatchAndTransactionFailClosed) {
+TEST_F(GraphWriterFenceTest, RawGraphBatchFailsWhileManagerTransactionIsOwned) {
     auto batch = db_->createWriteBatch();
     ASSERT_TRUE(batch);
     batch->put("sentinel:batch", std::vector<uint8_t>{1});
@@ -227,15 +228,14 @@ TEST_F(GraphWriterFenceTest, CallerOwnedGraphBatchAndTransactionFailClosed) {
     ASSERT_TRUE(txn && txn->isActive());
     ASSERT_TRUE(txn->put("sentinel:transaction", std::vector<uint8_t>{2}));
     const auto txn_status = graph_->addEdge(indexEdge("txn-edge", "from", "to"), *txn);
-    EXPECT_FALSE(txn_status.ok);
-    EXPECT_NE(txn_status.message.find("caller-owned graph transactions"), std::string::npos);
+    EXPECT_TRUE(txn_status.ok) << txn_status.message;
     ASSERT_TRUE(txn->commit());
     const auto sentinel_transaction = db_->get("sentinel:transaction");
     const auto rejected_transaction = db_->get("edge:txn-edge");
     ASSERT_TRUE(sentinel_transaction);
     ASSERT_TRUE(rejected_transaction);
     EXPECT_TRUE(sentinel_transaction.value());
-    EXPECT_FALSE(rejected_transaction.value());
+    EXPECT_TRUE(rejected_transaction.value());
 }
 
 TEST_F(GraphWriterFenceTest, TransactionDbOpenExcludesAnotherProcessOnTheSamePath) {

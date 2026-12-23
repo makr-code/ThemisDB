@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-20"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -12,14 +12,14 @@ Human_Author: "ThemisDB Contributors"
 
 Exact model backend not verifiable from final document text alone.
 
-Source level: 1; SOT domain: module-behavior. Canonical references: `include/transaction/transaction_manager.h`, `include/transaction/crash_recovery_manager.h`, `include/transaction/distributed_transaction_manager.h`, `include/transaction/lock_manager.h`, `include/transaction/saga.h`, `include/transaction/saga_orchestrator.h`, `include/transaction/distributed_saga.h`, `include/transaction/saga_plugin_bridge.h`, `include/server/saga_api_handler.h`, `include/storage/history_manager.h`, `src/transaction/transaction_manager.cpp`, `src/transaction/crash_recovery_manager.cpp`, `src/transaction/distributed_transaction_manager.cpp`, `src/transaction/saga.cpp`, `src/transaction/saga_orchestrator.cpp`, `src/transaction/distributed_saga.cpp`, `src/transaction/saga_plugin_bridge.cpp`, `src/storage/history_manager.cpp`, `src/server/http_server.cpp`, `src/server/saga_api_handler.cpp`, `src/server/transaction_api_handler.cpp`, `tests/test_time_travel_queries.cpp`, `tests/test_savepoints.cpp`, `tests/test_mvcc_history.cpp`, `tests/test_distributed_saga.cpp`, `tests/transaction/test_saga_orchestration_hardening.cpp`, `tests/transaction/test_transaction_finalization.cpp`, and `tests/server/test_api_integration.cpp`. Related issue: #7390.
+Source level: 1; SOT domain: module-behavior. Canonical references: `include/transaction/transaction_manager.h`, `include/transaction/crash_recovery_manager.h`, `include/transaction/distributed_transaction_manager.h`, `include/transaction/lock_manager.h`, `include/transaction/saga.h`, `include/transaction/saga_orchestrator.h`, `include/transaction/distributed_saga.h`, `include/transaction/saga_plugin_bridge.h`, `include/server/saga_api_handler.h`, `include/storage/history_manager.h`, `include/storage/rocksdb_wrapper.h`, `src/transaction/transaction_manager.cpp`, `src/transaction/crash_recovery_manager.cpp`, `src/transaction/distributed_transaction_manager.cpp`, `src/transaction/saga.cpp`, `src/transaction/saga_orchestrator.cpp`, `src/transaction/distributed_saga.cpp`, `src/transaction/saga_plugin_bridge.cpp`, `src/storage/history_manager.cpp`, `src/storage/rocksdb_wrapper.cpp`, `src/main_server.cpp`, `src/sharding/entity_wal_outbox.cpp`, `src/server/http_server.cpp`, `src/server/saga_api_handler.cpp`, `src/server/transaction_api_handler.cpp`, `tests/test_time_travel_queries.cpp`, `tests/test_savepoints.cpp`, `tests/test_mvcc_history.cpp`, `tests/test_distributed_saga.cpp`, `tests/transaction/test_saga_orchestration_hardening.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/wal/test_entity_wal_outbox.cpp`, and `tests/server/test_api_integration.cpp`. Related issue: #7390.
 
 > **Architecture note:** Verify classes/types/namespaces against current source. Mark unresolved implementation-level claims with `TODO` rather than inferring them.
 
 # Transaction Module - Architecture Guide
 
 **Version:** 1.2
-**Last Updated:** 2026-12-16
+**Last Updated:** 2026-12-20
 **Module Path:** `src/transaction/`
 
 ## Kontext
@@ -63,6 +63,33 @@ shared handle in `active_transactions_` and returns the ID. The
 layers: the ID identifies the manager session, while the storage wrapper owns
 the native RocksDB transaction. `getTransaction(id)` returns a shared manager
 handle; it does not create a new storage transaction.
+
+Replication-enabled HTTP entity writes, including `WriteConcern::ONE`, invoke
+`stageEntityWALOutbox()` on that same managed transaction. The method owns the
+reserved sequence lock and stages a versioned pending record together with the
+entity mutation; it does not reserve its ID through a second RocksDB commit.
+External logical-WAL publication remains a distinct relay step only after the
+local transaction commits. `ONE` waits for that synchronous local publication
+and does not claim a replica acknowledgement. New entity-v1 records carry the session transaction
+ID as `batch_id`, a zero-based operation index and the complete operation
+count. This identity is transport metadata, not a second local transaction
+authority: the shipper keeps the group intact, and the replica receiver chooses
+one atomic RocksDB apply for the complete group while retaining sequential
+handling for raw/mixed compatibility traffic.
+`EntityWALOutboxRelay::publishThrough()` keeps scanning and publishing while
+the requested operation is beyond the current bounded scan window. The
+configured record and byte limits bound one materialization, not the cumulative
+number of records the synchronous request may publish.
+
+The MVCC path has one application-level logical WAL authority:
+`sharding::WALManager` at the primary. The outbox is a set of reserved
+publication-intent/state keys inside the same RocksDB transaction; it is not
+a journal, is not replayed by a second consumer, and cannot independently
+commit or order mutations. RocksDB's native transaction WAL remains its
+physical storage durability mechanism, not a second Themis application WAL.
+The replica receiver likewise does not append incoming entries to a local
+`WALManager`; its sole apply authority is one RocksDB transaction containing
+data, indexes, idempotency marker and source cursor.
 
 Normal, bulk and optimistic entity mutations converge on
 `stageEntityPut`/`stageEntityErase`, which stage the OCC marker, an
@@ -323,7 +350,7 @@ transport call is enlisted in the same local transaction.
 |--------|-----------------|---------|
 | `storage` | `include/storage/rocksdb_wrapper.h`, `include/storage/history_manager.h` | RocksDB-backed operations and history integration; exact durability options are configured elsewhere |
 | `index` | `include/index/` | TODO: verify which index mutations are enlisted atomically for each transaction operation |
-| `sharding` | `include/sharding/wal_manager.h` | TODO: establish the specific transaction-to-sharding call path before asserting dependency direction |
+| `sharding` | canonical entity outbox policy composed by `main_server` | The production relay enables the transaction mutation/outbox decision fence for local single-node and configured-shipping hosts. Remote coordinator readiness is a separate concern; canonical external-WAL publication remains owned by the outbox relay. |
 | `plugins` | — | TODO: no transaction-manager plugin hook was established by the inspected manager header/source |
 | `utils` | `include/utils/` | Utility helpers (error codes, logging) |
 
@@ -357,6 +384,35 @@ With the default `force_sync_on_write=false`, a successful local commit must
 not be described as a power-loss-durable or replica-acknowledged commit.
 Process-crash recovery depends on the configured RocksDB WAL; no in-module
 transport retry loop is implemented.
+
+When composed for canonical replication, the manager snapshots a startup-only
+logical-WAL requirement into each transaction. Successful entity PUT/DELETE
+side effects record operation type, collection, primary key, canonical OCC
+version and body. `stageEntityWALOutbox()` consumes exactly one matching
+mutation and increments the outbox count. Commit rejects missing, duplicate or
+mismatched coverage and performs confirmed rollback before the RocksDB
+commit. Savepoints restore counts and exact mutation/coverage state together
+with storage bookkeeping, and direct transaction moves preserve the immutable
+policy and current exact state. GraphIndex node/edge methods acquire the
+manager-owned graph transaction capability, invalidate speculative topology,
+and record exact object/type/ID/graph/canonical-document mutations; optional
+`stageGraphWALOutbox()` coverage is checked by the same commit fence. The
+transaction module does not publish network WAL itself. Vector, geo and the
+PropertyGraph encoding remain unsupported and fail closed.
+Ordinary direct RocksDB put/delete and write-batch commit entry points are
+separately blocked by the storage canonical-mode fence.
+The transaction snapshots `idxddl:generation` at construction. PUT and erase
+staging both compare the current generation with that snapshot, and `commit()`
+rechecks it after acquiring the terminal decision but before RocksDB
+persistence. A changed or malformed generation rolls back the active
+transaction when cleanup succeeds; it cannot be treated as a successful
+mutation against stale index metadata.
+
+After a confirmed entity transaction commit, external WAL publication and
+replica acknowledgement are later outcome phases. Failures there must not be
+rendered as rollback: the HTTP POST/PUT, DELETE and batch surfaces return a
+locally committed, indeterminate result and require caller-side reconciliation
+before retry.
 
 The HTTP transaction handler calls the manager's begin/commit/rollback methods
 and maps numeric IDs through its HTTP contract. `ThemisCoreServiceImpl` also
@@ -437,6 +493,9 @@ checked optional and preserves closed/backend read failures. See
 ### Critical Integration: Transaction ↔ Sharding (2PC Circular)
 **Files:** `src/transaction/distributed_transaction_manager.cpp` ↔ `include/sharding/truetime.h`; `src/sharding/cross_shard_transaction.cpp` ↔ `include/transaction/recoverable_two_phase_coordinator.h`
 **Contract:** A recoverable 2PC interface is declared in the transaction headers and the distributed manager has participant callbacks and RPC injection points. TODO: document concrete sharding callers and recovery behavior from those source paths; this guide does not assert TrueTime timestamps or a managed circular dependency.
+The 2PC, Raft, Paxos, metadata, snapshot and dynamic-membership paths are
+separate/open ownership domains; none is unified with the canonical `entity-v1`
+production profile.
 
 ### Critical Integration: Transaction → Index (Co-ordinated Updates)
 **Files:** `src/transaction/transaction_manager.cpp` ↔ `include/index/secondary/`, `include/index/graph/`, `include/index/vector/`

@@ -1,11 +1,11 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-20"
+Last Updated: "2026-12-22"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "OpenAI API assistant"
+AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
 ---
@@ -35,6 +35,7 @@ Related issues: #7093, #7167
 Related milestone: DOC-WEEKLY-2026-W49
 Additional canonical references for transaction rollback outcomes: `include/server/transaction_api_handler.h`, `src/server/transaction_api_handler.cpp`, `include/transaction/transaction_manager.h`, `include/transaction/crash_recovery_manager.h`, `src/transaction/transaction_manager.cpp`, `src/transaction/crash_recovery_manager.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/server/test_api_integration.cpp`
 Additional canonical references for internal tenant entity reads: `include/server/tenant_entity_operation_service.h`, `src/server/tenant_entity_operation_service.cpp`, `include/transaction/transaction_manager.h`, `src/transaction/transaction_manager.cpp`, `tests/server/test_excerpt_entity_repository.cpp`
+Additional canonical references for the entity WAL profile: `include/storage/rocksdb_wrapper.h`, `include/sharding/mtls_client.h`, `include/sharding/wal_shipper.h`, `include/server/wal_grpc_service.h`, `src/storage/rocksdb_wrapper.cpp`, `src/main_server.cpp`, `src/server/entity_api_handler.cpp`, `src/server/wal_api_handler.cpp`, `src/server/wal_grpc_service.cpp`, `src/sharding/entity_wal_outbox.cpp`, `src/sharding/mtls_client.cpp`, `src/sharding/wal_applier.cpp`, `src/sharding/wal_manager.cpp`, `src/sharding/wal_shipper.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/wal/test_entity_wal_outbox.cpp`, `tests/wal/test_wal_http_transport.cpp`, `tests/wal/test_wal_manager.cpp`, `tests/wal/test_wal_replica_apply.cpp`
 
 # Server API contract
 
@@ -306,6 +307,11 @@ credential failures. `THEMIS_WAL_GRPC_ALLOW_INSECURE=true` is a development
 plaintext opt-in only when TLS is disabled; it is never a fallback for a
 failed TLS/mTLS request. Malformed gRPC boolean settings fail closed rather
 than defaulting into plaintext or changing client-certificate policy.
+The WAL gRPC service itself is registered only when production composition
+has both a non-empty receiver identity and a non-empty configured
+authorization value. `ApplyWalBatch` requires exact authorization metadata and
+an exact request `replica_id`; mismatches fail before apply. There is no
+service-pointer or unauthenticated fallback.
 
 ### Standalone `APIGateway` / `DistributedGateway`: removal target
 
@@ -361,6 +367,24 @@ controls, per-endpoint or per-client fail-closed limiting, cache
 TTL/LRU/invalidation, or gateway-independent cross-node scaling as
 implemented. Any surviving capability claim must be re-established against
 the active `HttpServer` contract and its owning source.
+
+### Tenant quota admission
+
+For generic HTTP ingress, registered route-scope authorization completes
+before rate-limit or tenant quota state is touched. When authentication is
+enabled, the quota tenant comes from the verified `AuthResult` returned by the
+same route authorization decision. `X-Tenant-ID` is only an optional exact
+consistency assertion: malformed, empty, duplicate, or foreign values are
+denied and never select a tenant. A headerless request may use the tenant bound
+to the verified principal.
+
+An invalid/expired identity or route-scope denial therefore takes precedence
+over 429 rate limiting and 503 tenant connection/query quota responses. Tenant
+request, connection, and query admission is skipped for those denials.
+Authentication-disabled operation is an explicit trusted-mode exception:
+loopback/development construction that allows unauthenticated requests retains
+the existing tenant header/domain/path/default routing for quotas. This is not
+a fallback for authenticated ingress.
 
 ### HTTP request-body buffering and size checks
 
@@ -469,25 +493,26 @@ The HTTP/1 plain and TLS sessions intercept WebSocket upgrades before the
 ordinary route pipeline. They invoke `requireRegisteredAccess(request, true)`
 for exact registered paths, but do not run the normal HTTP rate-limit or
 request-body checks. The current handshake policy table is `/v1/ws` and
-`/v2/ws` (`data:read`), `/v2/changes` and `/v2/cdc/stream` (`cdc:read`), and
+`/v2/ws` (`data:read`), `/v2/changes` and `/v2/cdc/stream` (`cdc:subscribe`), and
 `/mcp/ws` (`admin`). Generic upgrades additionally validate a bearer token when
 auth is enabled. These are source-level path boundaries, not claims about
 deployed exposure (`http_server.cpp:15704-15855,16176-16326`;
 `route_auth_policy.h:24-34,71-79`).
 
-The CDC paths have separate checks beyond that outer route scope:
-`WsChangeHandler::validate` requires `cdc:subscribe` for its dedicated
-`/v2/changes` and `/v2/cdc/stream` upgrade decisions, even though their outer
-registered scope is `cdc:read`. The current TCP and TLS rejection branches
-schedule their HTTP response through `doWrite()`. On the generic `/v1/ws` and
-`/v2/ws` paths, upgrade-token validation is not a subscription-time
-`cdc:subscribe` check. The generic message dispatcher accepts CDC subscriptions
-without that action check, and does not enforce collection visibility or
-tenant isolation for the supplied filtering context. The dedicated decision
-contains user and tenant identifiers, but the inspected handoff does not carry
-that identity into `/v2/cdc/stream` frame dispatch or CDC filtering. Do not
-infer authorization or isolation from an accepted upgrade or a prefix
-(`ws_handler.cpp:82-151`; `websocket_session.cpp:304-356`).
+The dedicated CDC paths now use the exact registered scope `cdc:subscribe`.
+`WsChangeHandler::validate` requires an enabled provider, a verified nonempty
+principal and tenant, and an exact tenant/collection `read` grant. The
+`/v2/changes` upgrade requires `collection=<name>`; caller-selected
+`key_prefix` values are rejected. Generic `/v1/ws` and `/v2/ws` upgrades retain
+their `data:read` boundary, but any CDC subscription frame must independently
+pass the current `cdc:subscribe` and exact collection checks. The session keeps
+the verified upgrade principal/tenant and authorization header, and
+re-authorizes each subscribe/ACK/unsubscribe frame and each queued CDC poll
+result. Revocation, credential replacement, tenant/principal drift, or policy
+removal closes the session before further event publication. `/v2/cdc/stream`
+does not accept a global prefix or fall back from an unavailable consumer group
+or partition decision (`ws_handler.cpp`, `websocket_session.cpp`,
+`cdc_ws_handler.cpp`).
 
 Generic WebSocket query dispatch constructs a synthetic request and calls
 `QueryApiHandler` directly rather than re-entering the HTTP route pipeline.
@@ -777,10 +802,10 @@ acceptance.
   Any non-security/test-only exception requires source evidence and explicit
   separation. The implementation and test evidence remain open in the
   [security roadmap](../security/ROADMAP.md).
-- Dedicated CDC WebSocket upgrades apply the outer `cdc:read` scope and a
-  separate `cdc:subscribe` validation; generic `/v1/ws` and `/v2/ws` CDC
-  subscriptions still lack a subscription-time `cdc:subscribe` check and
-  tenant/collection authorization. See the source-backed WebSocket contract
+- Dedicated CDC WebSocket upgrades, frames and deliveries now apply current
+  `cdc:subscribe` plus exact tenant/collection authorization. Generic
+  `/v1/ws` and `/v2/ws` CDC frames use the same delayed checks and cannot
+  inherit generic upgrade access. See the source-backed WebSocket contract
   above and the existing [CDC authorization task](ROADMAP.md#in-progress).
   Changefeed GET/SSE/ACK
   also do not establish tenant-scoped delivery or consumer ownership.
@@ -875,16 +900,49 @@ acceptance.
   verified peer fail closed, including HTTP/2 and HTTP/3 until their peer
   context is propagated. SSE and WebSocket reauthorization retain the verified
   peer from the original connection.
-  Tenant-scoped identities are rejected because MCP tool execution does not
-  yet propagate tenant policy.
-  The authenticated user ID is passed to `McpServer::handleProtocolRequest()`
-  and scoped to tool dispatch, but is not bound to the `QueryEngine` collection
-  access checker. `attachDatabase()` constructs the MCP query engine without
-  calling `setCollectionAccessChecker()`; its optional check therefore does
-  not establish collection-level authorization for AQL or SQL/Cypher
-  transpiled to AQL. An ingress allow for `mcp.request` is not evidence that
-  the caller may read every collection. Keep this distinction explicit until
-  configured-ingress tests prove the intended resource policy.
+  Network MCP propagates only the middleware-verified principal, tenant,
+  groups, and credential-revision handle. Arguments cannot replace those
+  identities. The network registry admits only the reviewed `query` and
+  `get_schema` read tools plus the `schema://database` resource; replacing a
+  reviewed registration after startup clears its network admission. The
+  remaining reviewed-tool and all custom/prompt registrations remain
+  unavailable over the network transports.
+
+  HTTP schema/metadata routes and the `get_schema` tool or
+  `schema://database` resource share the same fail-closed identity and metadata
+  permission boundary. They require enabled authentication, a bearer-backed
+  non-empty principal and tenant, a tenant match when the host configures a
+  database tenant, and the host-configured metadata provider's applicable
+  permission. A missing provider makes HTTP unavailable with 503 and produces
+  `MCP_METADATA_PROVIDER_UNAVAILABLE` for MCP. Missing/invalid HTTP
+  credentials are 401; tenant mismatch or a denied metadata grant is 403.
+  The HTTP schema dispatcher also binds the original middleware-issued
+  principal, tenant, scope and credential revision. Immediately before schema
+  or metadata authorization and again before provider execution, the credential
+  must still be current. MCP schema and `query` dispatch performs the same
+  currentness check with the original network identity before exact policy and
+  immediately before the reviewed handler. Removed, replaced, unsupported or
+  otherwise stale revisions are typed 401 failures; a missing MCP credential-
+  currentness provider is 503. There is no fallback to a cached authorized
+  identity, principal, tenant or policy result.
+  These decisions occur before `SchemaManager`, `QueryEngine`, policy providers,
+  metadata statistics/lineage, or storage; no empty-schema or availability
+  fallback is substituted. Direct non-network MCP dispatch retains its
+  existing explicit local transport contract and must not be treated as an
+  HTTP auth-disabled mode.
+
+  The network `query` tool parses or transpiles the complete request before
+  execution, derives every explicit AQL `FOR` collection (including nested
+  serialized subqueries), and requires an exact `read` grant from
+  `PolicyEngine::authorizeTenantCollection()` for the verified principal and
+  tenant. Missing identity, provider, collection scope, exact grant, or a
+  caller-supplied identity field stops dispatch before `QueryEngine` or
+  storage. This is a request-bound authorization gate; it is not an
+  engine-global collection checker. An ingress allow for `mcp.request` is
+  therefore not evidence that the caller may read a collection. Standalone
+  MCP transport dispatch fails closed for these reviewed operations as well;
+  direct in-process handler calls used by embedded integrations remain
+  separate from transport authorization.
   The ordinary HTTP query routes have a separate, route-level boundary:
   `POST /query`, `POST /query/aql`, and `GET /v2/query/stream` are registered
   for `data:read`. The dispatcher checks that scope, but does not derive a
@@ -926,11 +984,24 @@ acceptance.
   context or confirmed absent key state returns 404; group-key backend errors
   return 503. Authorized reads retain existing decrypted output.
   The network-owned MCP registry removes the built-in `put_entity`,
-  `get_entity`, `delete_entity`, `create_index`, and `drop_index` tools at
-  startup: those handlers bypass trusted tenant/collection authorization for
-  entity and index operations. They remain unavailable over network MCP until
-  that contract is implemented and tested; other tools remain subject to the
-  MCP admin gate.
+  `get_entity`, `delete_entity`, `create_index`, `drop_index`, `list_indexes`,
+  and `vector_index_list` tools at startup. This removal is an independent
+  network policy and remains in force; no removed tool is re-enabled by the
+  reviewed `query`/schema read admission.
+  `get_entity` and `kg_node_properties` use only
+  `TenantEntityOperationService::read` with a middleware-issued principal,
+  tenant and credential revision plus the exact client-selected collection and
+  unqualified key. Collection is mandatory and an omitted/empty value fails
+  before provider access. The service applies the exact tenant collection grant
+  and live `data:read` credential fence before opening a tenant transaction.
+  There is no raw RocksDB-key read, global graph-node lookup, AQL
+  `DOCUMENT()` fallback, or alternate collection path. Standalone calls without
+  a verified identity or attached provider are typed errors. Confirmed absence
+  returns `outcome=NOT_FOUND` and `found=false`; found values return the
+  collection and properties/value. Authorization, authentication, tenant,
+  result-limit, deserialization and storage failures remain distinct MCP error
+  codes. Network MCP continues to reject tool dispatch by the existing removal
+  and ingress policy rather than relying on the provider boundary.
   `/mcp/ws` accepts text JSON-RPC frames only. A binary frame receives
   WebSocket close code 1003 using an asynchronous close handshake; the
   connection read loop is not restarted while that handshake is in progress,
@@ -1185,7 +1256,10 @@ acceptance.
   failures return HTTP 503; storage timeouts return HTTP 504; other checked
   read failures return HTTP 500. Client responses use the generic
   `Entity storage read failed` message while typed backend diagnostics remain
-  server-side.
+  server-side. Direct entity tests cover present, absent, null/closed,
+  I/O, timeout and corruption outcomes; dedicated live-HTTP entity tests cover
+  closed storage, backend-unavailable and typed-timeout responses without
+  exposing backend diagnostics.
 - `PUT /entities/{key}` takes its canonical entity key from the URL. An
   optional JSON body `key` must be a string exactly matching that URL key;
   mismatch or a non-string value returns HTTP 400 before mutation. `POST
@@ -1201,15 +1275,18 @@ acceptance.
   version or `If-Match` precondition; this is not a conditional-write API.
   Commit-time MVCC conflicts return 409; a failed write whose rollback cannot
   be confirmed returns 503. The optional `write_concern` query parameter accepts
-  `ONE`, `MAJORITY`, `ALL` or `QUORUM`; unknown values return 400. Stronger
-  concerns preflight an enabled replication coordinator, authenticated source
-  identity, configured replicas and a durable WAL before the primary mutation.
-  They do not fall back to ONE. A disabled coordinator therefore fails before
-  mutation; it cannot be treated as a primary-only success. For `ALL`, the
-  HTTP request remains pending and cannot return 201 until every configured
-  replica has supplied a valid `applied` ACK for the expected primary identity,
-  epoch and LSN. Replica-ack wait failure returns
-  504 on timeout or 503 for other replication failures and reports a
+  `ONE`, `MAJORITY`, `ALL` or `QUORUM`; unknown values return 400. With the
+  production entity relay active, `ONE` waits for the synchronous local
+  durable WAL/outbox publication and does not require a remote coordinator.
+  Stronger concerns preflight an enabled replication coordinator,
+  authenticated source identity, positive-health configured replicas and a
+  durable WAL before the primary mutation. They do not fall back to `ONE`;
+  a disabled coordinator therefore fails before mutation and cannot be treated
+  as a primary-only success. For `ALL`, the HTTP request remains pending and
+  cannot return 201 until every configured replica has supplied a valid
+  `applied` ACK for the expected primary identity, epoch and LSN.
+  Replica-ack wait failure returns 504 on timeout or 503 for other replication
+  failures and reports a
   `locally_committed_indeterminate` outcome with `primary_committed: true` and
   `retry_safe: false` because the transaction may already have committed.
   Callers must apply their own idempotency contract before retrying. Configured
@@ -1238,9 +1315,41 @@ acceptance.
   DELETE likewise uses the transaction JSON preimage and removes the sidecar
   only after commit; this best-effort cleanup does not participate in the
   entity transaction.
+  When a replication coordinator is present, PUT constructs the exact
+  worst-case-identity `entity-v1` transport candidate and checks it against the
+  configured entry and serialized-byte limits; batch sums the exact candidate
+  sizes and checks both the total entry count and bytes. These checks occur
+  before the primary mutation/commit and return HTTP 413 on rejection. The
+  API-level 1–10,000 request bound is separate: `WALShipper`'s logical
+  `batch_size` and `max_batch_bytes` can be lower.
+  The transaction snapshots the DDL generation before mutation, rechecks it
+  during erase staging and immediately before commit; changed or malformed
+  index metadata fences the mutation.
+  Entity POST/PUT/DELETE and batch requests parse `write_concern` strictly:
+  only one exact query parameter with a supported `ONE`, `MAJORITY`, `ALL`,
+  or `QUORUM` token is accepted. Unknown tokens, a missing value, and
+  duplicate parameters return HTTP 400 before mutation. When the production
+  entity relay is composed, every executable
+  POST/PUT/DELETE and batch write preflights the WAL manager and entity-WAL
+  outbox relay before mutation, and stages one exact `entity-v1` match in the
+  primary RocksDB transaction. The match binds operation type, collection,
+  primary key, canonical OCC version and body; savepoint rollback preserves
+  that coverage policy. The relay synchronously appends, flushes and marks it
+  published before returning. This applies to `ONE`, which is a local durable
+  publish. Stronger concerns additionally preflight the
+  replication coordinator and eligible replica capacity, then wait for remote
+  acknowledgement at the published tail. Missing required components return
+  HTTP 503 before mutation. `ONE` without a composed production relay is a
+  different local-only test/embedding mode and is not the production-host contract.
+  `publishThrough()` can traverse multiple bounded relay scans; a 10,000-record
+  scan setting is not a cumulative publication limit. If publication,
+  flush/state-transition, or acknowledgement processing fails after primary
+  commit, POST/PUT, DELETE and batch return
+  `outcome:"locally_committed_indeterminate"` with
+  `primary_committed:true` and `retry_safe:false`.
   This endpoint does not by itself establish RAID replication or a particular
   durability mode.
-  Single PUT's non-ONE logical WAL value and its CDC/geo after-images also use
+  Single PUT logical WAL values and CDC/geo after-images also use
   the post-encryption entity representation. This does not prove remote replica
   delivery, and existing WAL records or sidecars for untouched entities are
   not retroactively sanitized when an encryption policy changes.
@@ -1252,6 +1361,66 @@ acceptance.
   and do not expose RocksDB status text. The same checked treatment applies to
   the optional decryption-schema read; no read failure is reported with a
   success-shaped entity response.
+  The canonical entity replication sender is `WALShipper`: it requires exact
+  receiver acknowledgements before advancing sender cursors. HTTP and gRPC
+  Apply requests additionally require a positive unsigned `source_epoch`;
+  the production receiver binds configured `receiver_source_id` and
+  `receiver_source_epoch` to the persisted cursor and idempotency markers.
+  Foreign, stale, future or changed epochs fail before storage mutation. Sender
+  ACK state is versioned by primary, replica, endpoint and epoch; old records
+  are rejected rather than migrated. This is a configured single-source
+  membership fence, not replicated membership or election authority. The generated
+  WAL gRPC service is registered only under the identity-plus-authorization
+  gate described above; there is no injected service-pointer fallback. The obsolete `ReplicationStream::sendBatch()`
+  false/ retry path has been removed rather than being mistaken for delivery;
+  `ReplicationManager` membership state is not an acknowledgement authority.
+  The legacy compression helper exposes `encodeBatch()` explicitly and never
+  claims network delivery. Snappy remains codec-only because the WAL receiver
+  does not support it as a transport codec. When `THEMIS_ENABLE_GRPC=OFF`, the
+  WAL gRPC translation unit is intentionally not part of the build; this is a
+  compile-time feature absence, not a runtime stub. Snapshot transfer likewise
+  has no test-only success branch and fails without a ready real mTLS client.
+  Production startup with `replication.shipper_enabled=true` requires at
+  least one valid replica, a healthy persisted sender binding, a successfully
+  initialized mTLS SSL context, complete credential paths, a protected
+  capabilities response and a running shipper. The capabilities response must
+  carry the exact replica ID, expected source ID, configured positive source
+  epoch and both `entity-v1` and `graph-v1`.
+  `replication.authorization_header` is required and is
+  sent to both capabilities and apply. Fresh registrations are unhealthy until
+  that health succeeds. Startup aborts instead of silently presenting
+  replication as disabled. Independently of a remote coordinator, composing the production
+  relay enables `TransactionManager`'s exact entity-mutation/outbox commit
+  fence, so single-node entity writes also require exact coverage. Therefore
+  alternate transaction/HTTP/gRPC entity producers cannot commit an entity
+  without staging the canonical outbox: the transaction reports an explicit
+  rollback-confirmed failure. The entity HTTP producer is the only supported
+  automatic staging path in this block. At relay startup, every published
+  RocksDB state must match the exact recovered WAL transaction ID,
+  fingerprint and LSN; absent or mismatched WAL state fails startup.
+  While canonical mode is active, direct RocksDB put/delete and batch paths
+  are rejected at the storage boundary. The bounded GraphIndex edge
+  POST/DELETE path instead enters `TransactionManager`, whose graph capability
+  retains the graph mutex to terminal cleanup and stages graph document,
+  outgoing/incoming adjacency, CDC and exact `graph-v1` logical-WAL outbox
+  coverage in one RocksDB transaction. A successful primary commit is followed
+  by synchronous outbox publication; publication failure returns 503 as a
+  locally committed/indeterminate outcome. The response explicitly reports
+  that incremental graph-query notification was not performed on this branch.
+  Raw graph writes, PropertyGraph, graph auto-buffer, ingestion graph sinks and
+  node HTTP CRUD remain unsupported under canonical mode. Vector and spatial
+  create/rebuild/lifecycle operations return 503, and writes to collections
+  with a spatial index are rejected before entity commit. The production
+  `entity-v1` receiver atomically commits the entity,
+  configured secondary indexes, OCC state, identity marker/cursor and its
+  separate local CDC outbox record. An exact replay does not duplicate the CDC
+  record. The `graph-v1` receiver likewise commits node/edge document,
+  mode-selected graph keys/adjacency, CDC, exact marker and cursor atomically;
+  complete optional graph batches are all-or-none. CDC itself is not an
+  independent network-WAL mutation protocol. Vector and geo remain unsupported
+  for their own WAL domains. These bounded entity and GraphIndex profiles are
+  not repository-wide GA and do not unify 2PC, Raft, Paxos, metadata,
+  PropertyGraph migration, snapshots or dynamic membership.
 - **Entity CRUD authorization contract:** Authenticated entity GET/POST/PUT/
   DELETE and batch operations require the appropriate `data:read` or
   `data:write` scope, a verified principal tenant matching the database's
@@ -1277,16 +1446,19 @@ acceptance.
   single-tenant mode. This mode provides no tenant or collection isolation and
   is intended only for an isolated local developer database; the supplied
   `docker-compose.devdb.yml` binds published ports to `127.0.0.1`.
-- Authenticated `POST /v2/documents` is denied until import keys can be mapped
-  to canonical collections and receive the same tenant and policy checks. The
-  unauthenticated trusted-local path remains a raw-key import and must not be
-  exposed as a multi-tenant boundary. It writes raw keys directly and does not
-  advance canonical entity OCC version markers. `inserted` counts only writes
-  whose storage call succeeds; rejected writes, unavailable storage, and
-  per-line parse errors are listed in `errors` and produce HTTP 207. `total`
-  counts parsed documents plus parse errors, not the additional storage-error
-  entries. Generated keys use the parsed-document position, so a failed write
-  does not cause a later generated key to be reused.
+- `POST /v2/documents` maps each valid NDJSON line into one PUT for canonical
+  collection `documents`. `_key` or `key` is the primary-key suffix; otherwise
+  the handler generates `doc_<position>`. Import delegates to
+  `POST /entities/batch`, so tenant policy, field encryption, secondary
+  indexes, OCC, transaction rollback, and replication-enabled entity-WAL
+  outbox publication use the same production path as entity CRUD. The request
+  accepts the same strict `write_concern` query parameter. `inserted` counts
+  only committed canonical writes. Per-line parse and item-validation errors
+  produce HTTP 207; canonical authorization, availability, transaction and
+  post-commit WAL-publication failures retain the underlying batch status.
+  `total` counts parsed documents plus parse errors. Generated keys use the
+  parsed-document position, so a failed write does not cause a later generated
+  key to be reused.
 - `GET /vector/index/config` reports `fallbackPersistenceSupported` alongside
   `hnswEnabled`, `searchBackend`, and `advancedSearchEnabled`. The fallback flag
   describes build/backend availability, not
@@ -1464,9 +1636,18 @@ acceptance.
   tenant/collection-scoped manager or establish a collection authorization
   boundary; a route-level scope check alone does not provide tenant isolation.
 - `POST /api/v1/tensor/index/add` and `POST /api/v1/tensor/index/search` operate on indexes declared under `tensor_index.indexes` at server startup. Both require `collection`, `field` and a `vector` of exactly the configured dimension with finite float32 values; add also requires an int64 `id`, while search accepts `top_k` from 1 to 1000 (default 10). The tenant is taken from the authenticated identity, or from the server's configured `entity_tenant_id` when the identity has no tenant; caller-supplied `tenant_id` is rejected. Authenticated non-admin requests require `data:write`/`data:read` plus an explicit collection policy for `data.write`/`data.read`. Add returns 201 on success and 409 when the index rejects an insertion; search returns `{results:[{id,distance,tt_norm}],count}`. Invalid input returns 400, tenant mismatch or missing tenant scope returns 403, an undeclared scope returns 404, and an unattached manager returns 503. Index mutations remain in memory until the host's clean-shutdown `flushAll()` writes the route-specific snapshot; this is not per-write or power-loss durability.
-- `POST /search/fulltext` applies the same server-configured `request_timeout_ms` (live value; `0` disables the timeout) as a cooperative deadline beginning at handler dispatch. The request context reaches BM25 prefix scans and candidate/ranking loops; an observed stop returns HTTP 504 with no partial results. A valid search with no matching tokens/results remains HTTP 200 with `count: 0`; a missing full-text index remains HTTP 400 and is not reported as an empty result. Synchronous RocksDB reads and sorting are checkpoint-only. The session peer-disconnect probe reaches these poll sites; an observed disconnect suppresses response writing.
+- `POST /search/fulltext` applies the same server-configured `request_timeout_ms` (live value; `0` disables the timeout) as a cooperative deadline beginning at handler dispatch. Before checking index metadata or scanning postings, the content handler requires either explicit trusted single-tenant mode with authentication disabled, or a provider-verified `data:read` principal whose nonempty tenant exactly matches the configured database tenant plus an exact `PolicyEngine` allow for action `read` and resource `collection:<table>`. Missing auth is HTTP 401; missing/invalid scope, tenant mismatch, missing policy provider, and collection denial are fail-closed non-success outcomes. Request headers and JSON cannot select or replace the verified tenant, and admin has no implicit collection bypass. The request context reaches BM25 prefix scans and candidate/ranking loops; an observed stop returns HTTP 504 with no partial results. A valid search with no matching tokens/results remains HTTP 200 with `count: 0`; a missing full-text index remains HTTP 400 and is not reported as an empty result. The response still contains matching primary keys and scores only. Synchronous RocksDB reads and sorting are checkpoint-only. The session peer-disconnect probe reaches these poll sites; an observed disconnect suppresses response writing.
 - `POST /search/fusion` applies the live server-configured `request_timeout_ms` (`0` means unbounded) to its text and vector stages and the fusion/materialization loops. BM25 and request-aware KNN stop outcomes become HTTP 504 with no partial fusion response; valid no-match input remains HTTP 200 with `count: 0`. Synchronous RocksDB reads, ANN calls, and sorting are checkpoint-only. The session peer-disconnect probe is observed only at cooperative poll sites; an observed disconnect suppresses response writing.
 - `POST /search/hybrid` applies the live server-configured `request_timeout_ms` (`0` means unbounded) to base vector retrieval, graph expansion, result filtering, and response construction. An observed deadline/cancellation returns HTTP 504 without partial results; a valid no-match result remains HTTP 200 with `count: 0`. The legacy `ContentManager` behavior also maps an unavailable/uninitialized vector index, a missing text processor, or a base KNN status error to an empty result (HTTP 200); this degraded fallback is not evidence of a successful indexed search. The built-in `TextProcessor` fallback polls during tokenization/embedding; injected callbacks, vector ANN calls, graph neighbor/Dijkstra reads, whitelist scans, and sorting are checkpoint-only. The session peer-disconnect probe is observed at cooperative poll sites, and the response write is suppressed after disconnect.
+- `POST /query` is a structured collection query with required string `table`.
+  It accepts string equality `predicates`, optional string `range` bounds,
+  `order_by` with `column`, `desc` and `limit`, and
+  `return=entities|keys|count`. `optimize=true` is the default. Optimized
+  execution copies the complete `ConjunctiveQuery` and changes only the
+  equality-predicate order, so equality-plus-range, range-only, ordering,
+  direction and limit are identical across all three return shapes. Invalid
+  combinations and unavailable indexes return explicit errors; optimized paths
+  do not silently fall back to an equality-only result set.
 - `POST /query` receives the live server-configured `request_timeout_ms` (`0` means unbounded) and the connection peer-disconnect probe. An observed server deadline/cancellation returns HTTP 504 and discards results; the existing body `timeout_ms` is a stricter per-query bound and retains HTTP 408 when it expires first. The explicitly enabled `allow_full_scan` path polls the storage scan and discards partial results. Indexed execution and synchronous storage/index operations are checked at stage boundaries and can overrun until they return; they are not described as interruptible.
 - `POST /query/aql` applies the live server-configured `request_timeout_ms` (`0` means unbounded) to AQL full-text scans, structural key-list intersection, score lookups, full-text result hydration, non-full-text `allow_full_scan` fallback collection/filtering, range-aware key processing/entity hydration, optimized equality plan checkpoints/key intersection/entity hydration. The request-aware full-scan fallback and optimized equality path process rows sequentially, poll cooperatively, and discard partial results on stop. Equality-plan selection checks cancellation before and after each index estimate, statistics access, sorting, cost-advice stage, and metrics emission; each individual estimate, sorting operation, statistics/cost operation, and metrics call remains synchronous. `allow_full_scan` does not bypass the indexed `FULLTEXT()` predicate. Structural equality/range index reads and sorting are checked at stage boundaries; the synchronous index operations themselves remain non-interruptible. An observed server deadline/cancellation returns HTTP 504 and discards partial results; the existing body `timeout_ms` remains an additional limit and continues to return HTTP 408 when it expires first. Caller-provided limits cannot extend the server deadline. AQL parsing, non-optimized indexed execution, result sorting, serialization, and synchronous storage/index calls remain checkpoint-only; the session peer-disconnect probe is observed at cooperative poll sites, and response writing is suppressed after disconnect.
 - Authenticated HTTP single-`FOR` AQL supports read-only
@@ -1507,6 +1688,13 @@ acceptance.
   cancellation and deadlines retain their timeout responses. Entity point
   reads and MVCC/transaction reads return storage failure responses (503/5xx,
   as applicable) rather than 404; 404 remains reserved for confirmed absence.
+- MVCC `GET /api/v1/mvcc/keys/{key}`, timestamped reads, and
+  `GET /api/v1/mvcc/keys/{key}/versions` preserve typed storage failures.
+  Point reads return 404 only for confirmed missing versions. Storage timeout
+  returns 504; unavailable, closed, cancelled or I/O failure returns 503; and
+  corruption or other internal storage failure returns 500. Error bodies contain
+  no backend status text, and version-list scans return an empty list only for a
+  successful scan with no versions and never publish partial success.
 - `server.aql_full_scan_entry_limit` in the `themis_server` startup JSON or
   YAML config sets an immutable per-scan entry budget; e.g.
   `server: { aql_full_scan_entry_limit: 10000 }`. It must be a non-negative
@@ -1604,37 +1792,44 @@ acceptance.
 
 ### HTTP `POST /index/create` contract
 
-The route is guarded by the `index:write` scope. The registered request schema
-currently requires `field` and lists `field`, `type` and `options`, but
-`IndexApiHandler::handleCreate()` reads `table` and `column` or `columns`;
-`field` is not consumed there. Full-text configuration is read from `config`,
-which the registered schema does not list. Request validation runs before
-handler dispatch, so the handler's payload shape and route schema are
-inconsistent. `tests/network/test_http_range_index.cpp` sends table/column
-payloads without `field`, but that source-level expectation is not evidence
-that the HTTP integration test currently passes.
-`tests/server/test_api_integration.cpp` instead supplies both `field` and
-`column` (plus `table`) and uses `type: "hash"`; the test sources therefore do
-not share one canonical request shape, and their presence does not establish a
-passing route.
+The route is guarded by the `index:write` scope and uses one canonical payload:
+`table`, `column` or `columns`, and `type`. `field` and undeclared properties
+are rejected; there is no compatibility alias. A missing `type` defaults to
+`regular` for `column` requests and `composite` for `columns` requests.
+`regular`, `hash`, `range`, `sparse`, `geo`, `ttl`, `fulltext` and `partial`
+use `column`; `composite` requires at least two `columns`. The handler rejects
+type/shape and type/option mismatches before calling the manager:
+
+- `unique`: regular, hash, sparse, partial and composite only;
+- `ttl_seconds`: required for TTL only;
+- `predicate`: required for partial only;
+- `config`: full-text only.
+
+The schema and handler both reject unknown types before mutation. Full-text
+configuration is carried in `config`. Registered live-ingress tests cover the
+canonical schema, exact specialized dispatch, unknown types, incompatible
+options and backend create failures.
 
 The handler calls `SecondaryIndexManager` directly rather than the separate
-`IndexManager` facade/adapter path. It maps every failed create status to HTTP
-400, including storage, scan or commit failures that are not necessarily
-client errors. The route scope also does not authorize the caller-selected
-table/tenant resource. Align schema and handler input, preserve typed failure
-semantics, and perform resource authorization before any table scan or index
+`IndexManager` facade/adapter path. Successful publication is HTTP 200.
+Manager `InProgress`, `Unsupported` and `Failure` outcomes are HTTP 409, 501
+and 503 respectively; malformed requests are HTTP 400. The route scope still
+does not authorize the caller-selected table/tenant resource. Resource
+authorization remains a separate requirement before any table scan or index
 mutation; see the [server roadmap](ROADMAP.md) and
 [index lifecycle contract](../index/ARCHITECTURE.md#secondary-index-lifecycle-boundary).
 
 ### HTTP index drop and rebuild outcomes
 
-`POST /index/drop` dispatches to `IndexApiHandler::handleDrop()`. Only
-`type: "range"` selects `dropRangeIndex()`; other values use `dropIndex()`.
-Consequently this route does not dispatch composite, sparse, geo, partial or
-full-text drops and can return success while the requested specialized index
-remains active. The manager's type-specific drop methods are separate APIs.
-The inspected HTTP drop test covers range drop only.
+`POST /index/drop` dispatches to the manager method matching the exact
+requested type. Regular and hash use the regular index, while range, sparse,
+geo, TTL, full-text, partial and composite use their type-specific drop
+operations. It uses the same `table` plus `column`/`columns` shape as create.
+Unknown types, shape mismatches and the `field` alias are rejected before
+mutation. Manager outcomes use the same 409/501/503 mapping as create rather
+than being mislabeled as request validation errors. Focused live-ingress
+coverage verifies create/drop visibility for every supported HTTP type and a
+closed-storage drop failure.
 
 `POST /index/rebuild` dispatches to `IndexApiHandler::handleRebuild()`. It
 always uses `SecondaryIndexManager::rebuildIndexOnline()`; accepting the
@@ -1708,6 +1903,28 @@ parity evidence. Until that work is complete, do not treat successful
 create/list/drop responses from different transports as equivalent lifecycle
 state.
 
+### JSON RPC collection metadata authorization
+
+The `get_collection_metadata` dispatch path retains the `rpc:read` route gate
+and additionally resolves the exact `collection` before creating a storage
+iterator. It requires an enabled `AuthMiddleware`, one bearer credential, a
+verified identity with a nonempty tenant, a configured tenant policy provider,
+and an exact `PolicyEngine` tenant/collection `read` grant. An optional request
+`tenant_id` must equal the provider-verified configured database tenant;
+caller-supplied identity is never substituted for the credential tenant.
+Wildcard or broad administrator metadata grants do not satisfy this decision.
+
+Absent or disabled authentication, an unavailable tenant policy provider, and
+an unavailable collection metadata provider are reported as
+`SERVICE_UNAVAILABLE`. Missing or invalid credentials are
+`AUTHENTICATION_FAILED`; missing `rpc:read`, verified-tenant mismatch, and a
+missing exact collection grant are `AUTHORIZATION_FAILED`. Missing or invalid
+collection input remains `INVALID_PARAMETERS`. Every denial/unavailability
+branch occurs before the collection document and index-metadata scans.
+
+This contract describes `ThemisRPCService::dispatch`; no production JSON RPC
+listener binding is established by the service source or direct tests.
+
 ## Auth-disabled startup and query authorization
 
 An HTTP listener with no configured authentication provider fails closed when
@@ -1757,6 +1974,22 @@ its boolean verification result conflates absent/unavailable records with
 signature or hash failure. These outcomes must not be presented as confirmed
 tampering; the utility contract is tracked by
 [`UTL-SAGA-LOG-01`](../utils/ROADMAP.md#short-term-3-6-months).
+
+## Time-series query HTTP contract
+
+`POST /ts/query` and `POST /ts/aggregate` inherit the live
+`request_timeout_ms` setting and the HTTP connection's cooperative
+cancellation probe. A stopped request discards partial data and maps
+cancellation to HTTP 499 and deadline expiry to HTTP 408. The handlers use
+`TSStore::queryStrict()` and `TSStore::aggregateStrict()`; malformed matching
+raw JSON or Gorilla chunks therefore return HTTP 500 instead of a partial
+success. Storage availability/transaction failures return 503, storage
+timeouts return 504, and query resource exhaustion returns 413. Error bodies
+include the numeric `error_code`. Strict aggregation scans raw source records
+because the legacy aggregate optimizer's existence probe cannot carry
+`RequestContext`; request-aware optimizer use is explicitly rejected rather
+than falling back to an unbounded alternative. Cancellation and deadline
+checks are cooperative around synchronous RocksDB and decode work.
 
 ## Validation references
 

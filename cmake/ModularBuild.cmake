@@ -1100,8 +1100,10 @@ set(THEMIS_TRANSACTION_SOURCES
     ../src/temporal/interval_tree_index.cpp
     ../src/temporal/temporal_compressor.cpp
     ../src/temporal/temporal_cdc.cpp
-    
-    # Replication
+
+    # Replication domain sources remain in the transaction aggregate because
+    # transaction APIs consume these types directly. Network delivery itself
+    # is now fail-closed here and owned by WALShipper/ReplicationCoordinator.
     ../src/replication/replication_manager.cpp
     ../src/replication/observability.cpp
     ../src/replication/conflict_resolution.cpp
@@ -1114,7 +1116,6 @@ set(THEMIS_TRANSACTION_SOURCES
     ../src/replication/logical_replication.cpp
     ../src/replication/async_wal_shipper.cpp
     ../src/replication/geo_placement.cpp
-    
 )
 
 set(THEMIS_SHARDING_SOURCES
@@ -1163,7 +1164,6 @@ set(THEMIS_SHARDING_SOURCES
     ../src/sharding/static_federation_config.cpp
     ../src/sharding/raft_log.cpp
     ../src/sharding/raft_state.cpp
-    ../src/sharding/raft_wal_integration.cpp
     ../src/sharding/raft_consensus.cpp
     ../src/sharding/raft_db_state_machine.cpp
     ../src/sharding/recovery_set_activation_journal.cpp
@@ -1177,6 +1177,8 @@ set(THEMIS_SHARDING_SOURCES
     # WAL and replication
     ../src/sharding/stream_protocol.cpp
     ../src/sharding/wal_applier.cpp
+    ../src/sharding/entity_wal_outbox.cpp
+    ../src/sharding/wal_replica_apply.cpp
     ../src/sharding/wal_manager.cpp
     ../src/sharding/wal_shipper.cpp
     ../src/sharding/secure_transport_client.cpp
@@ -2036,8 +2038,6 @@ set(THEMIS_NETWORK_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_HTTP3}>:../src/server/http3_datagram.cpp>
     $<$<BOOL:${THEMIS_ENABLE_HTTP3}>:../src/server/http3_production_config.cpp>
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/cdn_cache_middleware.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/import_api_handler.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/import_wizard_builder.cpp>
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/profiling_api_handler.cpp>
     $<$<AND:$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>,$<BOOL:${THEMIS_ENABLE_LLM}>>:../src/server/ethics_api_handler.cpp>
     $<$<AND:$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>,$<BOOL:${THEMIS_ENABLE_VOICE_ASSISTANT}>>:../src/server/voice_api_handler.cpp>
@@ -2059,8 +2059,6 @@ set(THEMIS_NETWORK_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_VOICE_ASSISTANT}>:../src/server/voice_api_handler.cpp>
     ../src/server/cdn_cache_middleware.cpp
     ../src/server/ethics_api_handler.cpp
-    ../src/server/import_api_handler.cpp
-    ../src/server/import_wizard_builder.cpp
     ../src/server/profiling_api_handler.cpp
     ../src/server/buffer_api_handler.cpp
     ../src/server/buffer_binary_protocol.cpp
@@ -2834,6 +2832,9 @@ function(themis_build_modular)
     endif()
     if(THEMIS_ENABLE_WEBSOCKET)
         target_compile_definitions(themis_network PUBLIC THEMIS_ENABLE_WEBSOCKET)
+    endif()
+    if(THEMIS_ENABLE_SSE)
+        target_compile_definitions(themis_network PUBLIC THEMIS_ENABLE_SSE)
     endif()
     if(THEMIS_ENABLE_POSTGRES_WIRE)
         target_compile_definitions(

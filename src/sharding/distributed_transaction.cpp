@@ -161,7 +161,29 @@ DistributedTransactionCoordinator::DistributedTransactionCoordinator(
     // Initialize WAL manager if recovery logging is enabled
     if (config_.enable_recovery_log) {
         WALManagerConfig wal_config;
-        wal_config.wal_directory = config_.wal_directory;
+        if (config_.shared_wal_owner) {
+            if (!config_.wal_directory.empty() ||
+                config_.shared_wal_stream_id.empty() ||
+                config_.shared_wal_shard_id.empty()) {
+                throw std::invalid_argument(
+                    "distributed coordinator shared WAL requires stream/shard "
+                    "identity and forbids a dedicated directory");
+            }
+            wal_config.shared_owner = config_.shared_wal_owner;
+            wal_config.shared_stream_id =
+                config_.shared_wal_stream_id;
+            wal_config.shared_codec_id =
+                std::string(
+                    kDistributedCoordinatorSharedWALCodec);
+            wal_config.shared_shard_id =
+                config_.shared_wal_shard_id;
+        } else if (!config_.shared_wal_stream_id.empty() ||
+                   !config_.shared_wal_shard_id.empty()) {
+            throw std::invalid_argument(
+                "distributed coordinator shared WAL identities require an owner");
+        } else {
+            wal_config.wal_directory = config_.wal_directory;
+        }
         wal_config.segment_size = 16 * 1024 * 1024;  // 16 MB
         wal_config.sync_on_write = true;             // Durability
         wal_config.reject_incomplete_tail = true;
@@ -177,7 +199,11 @@ DistributedTransactionCoordinator::DistributedTransactionCoordinator(
             return true;
         };
         
-        wal_manager_ = std::make_unique<WALManager>(wal_config);
+        wal_manager_ = std::make_unique<WALManager>(
+            wal_config,
+            config_.shared_wal_owner
+                ? WALTypeDomain::DISTRIBUTED_COORDINATOR
+                : WALTypeDomain::CANONICAL);
         
         // Recover any in-doubt transactions from WAL
         [[maybe_unused]] const auto recovered_count = recoverInDoubtTransactions();

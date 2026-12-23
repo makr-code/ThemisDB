@@ -14,10 +14,12 @@
 #include "api/ws_handler.h"
 #include "api/graphql_audit_logger.h"
 #include "server/auth_middleware.h"
+#include "server/policy_engine.h"
 #include "utils/logger.h"
 
 #include <charconv>
 #include <cctype>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -31,9 +33,11 @@ namespace http = boost::beast::http;
 // ---------------------------------------------------------------------------
 
 WsChangeHandler::WsChangeHandler(std::shared_ptr<AuthMiddleware> auth,
-                                 Changefeed* changefeed) :
+                                 Changefeed* changefeed,
+                                 PolicyEngine* policy_engine) :
     auth_(std::move(auth)),
-    changefeed_(changefeed) {}
+    changefeed_(changefeed),
+    policy_engine_(policy_engine) {}
 
 // ---------------------------------------------------------------------------
 // Static helpers
@@ -99,92 +103,161 @@ WsChangeHandler::validate(const http::request<http::string_body>& req) const
         return decision;
     }
 
-    // ── 2. Bearer token / JWT authentication ─────────────────────────────────
-    // Auth middleware is optional (may be nullptr in test environments).
-    if (auth_) {
-        const auto auth_hdr = req[http::field::authorization];
-        std::string token = {};
-
-        if (!auth_hdr.empty()) {
-            /**
-             * @brief Auth str.
-             * @param[in] auth_hdr Input parameter.
-             * @return Return value.
-             */
-            const std::string auth_str(auth_hdr);
-            constexpr std::string_view kBearer = "Bearer ";
-            if (auth_str.size() > kBearer.size() &&
-                auth_str.substr(0,kBearer.size()) == kBearer)
-            {
-                token = auth_str.substr(kBearer.size());
-            } else {
-                token = auth_str;
-            }
-        }
-
-        // "cdc:subscribe" scope is required for the change-stream endpoint.
-        const auto result = auth_->authorize(token, "cdc:subscribe");
-        if (!result.authorized) {
-            THEMIS_WARN("WsChangeHandler audit: auth rejected for /v2/changes – {}",
-                        result.reason);
-
-            // Emit structured audit event so compliance sinks capture the
-            // rejection (Wave B/C: missing_audit_log finding — ws_handler.cpp).
-            themis::graphql::AuditLogBuilder(
-                themis::graphql::AuditLogEntry::EventType::AuthorizationFailure)
-                .operationName("WsChangeHandler::validate")
-                .operationType("WebSocket/CDC")
-                .user(result.user_id.empty() ? "<anonymous>" : result.user_id)
-                .error("cdc:subscribe authorization rejected: " + result.reason)
-                .metadata("endpoint", "/v2/changes")
-                .metadata("scope_required", "cdc:subscribe")
-                .log();
-
-            decision.reject_status = http::status::unauthorized;
-            decision.reject_reason = "Unauthorized: " + result.reason;
-            return decision;
-        }
-
-        decision.user_id   = result.user_id;
-        decision.tenant_id = result.tenant_id;
+    // ── 2. Scheme-specific provider authentication ───────────────────────────
+    const auto auth_hdr = req[http::field::authorization];
+    if (auth_hdr.empty()) {
+        decision.reject_status = http::status::unauthorized;
+        decision.reject_reason = "Unauthorized: missing authorization";
+        return decision;
     }
+    decision.authorization_header.assign(auth_hdr.data(), auth_hdr.size());
+    const auto credential =
+        AuthMiddleware::extractAuthorizationCredential(decision.authorization_header);
+    if (!credential) {
+        decision.reject_status = http::status::unauthorized;
+        decision.reject_reason = "Unauthorized: invalid authorization";
+        return decision;
+    }
+    if (!auth_ || !auth_->isEnabled()) {
+        decision.reject_status = http::status::service_unavailable;
+        decision.reject_reason = "CDC WebSocket authentication is unavailable";
+        return decision;
+    }
+
+    const auto result = auth_->authorizeCredential(
+        credential->scheme, credential->value, "cdc:subscribe");
+    if (!result.authorized || result.user_id.empty() || result.tenant_id.empty()) {
+        THEMIS_WARN("WsChangeHandler audit: auth rejected for {} – {}",
+                    path_only, result.reason);
+
+        themis::graphql::AuditLogBuilder(
+            themis::graphql::AuditLogEntry::EventType::AuthorizationFailure)
+            .operationName("WsChangeHandler::validate")
+            .operationType("WebSocket/CDC")
+            .user(result.user_id.empty() ? "<anonymous>" : result.user_id)
+            .error("cdc:subscribe authorization rejected: " + result.reason)
+            .metadata("endpoint", path_only)
+            .metadata("scope_required", "cdc:subscribe")
+            .log();
+
+        decision.reject_status = static_cast<http::status>(
+            result.authorized ? 403u : result.httpStatus());
+        decision.reject_reason = "CDC WebSocket authorization failed";
+        return decision;
+    }
+
+    decision.user_id   = result.user_id;
+    decision.tenant_id = result.tenant_id;
 
     // ── 3. Extract CDC filter parameters from the query string ───────────────
     // Supported parameters:
-    //   from_sequence=<uint64>   – start delivering events from this sequence
-    //   key_prefix=<string>      – only deliver events whose key starts with
-    //                              this prefix (empty = all keys)
+    //   from_sequence=<uint64> – start delivering events from this sequence
+    //   collection=<string>    – one exact tenant/collection scope
+    // A key_prefix is rejected instead of widening collection visibility.
 
     auto parse_param = [&](const std::string& qs,
-                           const std::string& key) -> std::string
+                           const std::string& key) -> std::optional<std::string>
     {
-        const std::string search = key + "=";
-        const auto pos = qs.find(search);
-        if (pos == std::string::npos) return {};
-        const auto val_start = pos + search.size() ;
-        const auto val_end   = qs.find('&', val_start);
-        const std::string raw = (val_end == std::string::npos)
-                   ? qs.substr(val_start)
-                   : qs.substr(val_start, val_end - val_start);
-        return url_decode(raw);
+        std::optional<std::string> value;
+        std::size_t begin = 0;
+        while (begin <= qs.size()) {
+            const auto end = qs.find('&', begin);
+            const std::string_view pair(qs.data() + begin,
+                (end == std::string::npos ? qs.size() : end) - begin);
+            const auto equals = pair.find('=');
+            const std::string_view name = pair.substr(0, equals);
+            if (url_decode(std::string(name)) == key) {
+                if (value) {
+                    return std::nullopt;
+                }
+                value = url_decode(std::string(
+                    equals == std::string_view::npos
+                        ? std::string_view{} : pair.substr(equals + 1)));
+            }
+            if (end == std::string::npos) {
+                break;
+            }
+            begin = end + 1;
+        }
+        return value;
     };
 
-    const std::string from_seq_str = parse_param(query_str, "from_sequence");
-    if (!from_seq_str.empty()) {
+    auto count_param = [](const std::string& qs, std::string_view key) {
+        std::size_t count = 0;
+        std::size_t begin = 0;
+        while (begin <= qs.size()) {
+            const auto end = qs.find('&', begin);
+            const std::string_view pair(qs.data() + begin,
+                (end == std::string::npos ? qs.size() : end) - begin);
+            if (pair.substr(0, pair.find('=')) == key) {
+                ++count;
+            }
+            if (end == std::string::npos) {
+                break;
+            }
+            begin = end + 1;
+        }
+        return count;
+    };
+    if (count_param(query_str, "from_sequence") > 1 ||
+        count_param(query_str, "collection") > 1 ||
+        count_param(query_str, "key_prefix") > 1) {
+        decision.reject_status = http::status::bad_request;
+        decision.reject_reason = "Duplicate CDC query parameter";
+        return decision;
+    }
+
+    const auto from_seq_param = parse_param(query_str, "from_sequence");
+    if (from_seq_param && !from_seq_param->empty()) {
         uint64_t v = 0;
         const auto [ptr, ec] = std::from_chars(
-            from_seq_str.data(),
-            from_seq_str.data() + from_seq_str.size() ,
+            from_seq_param->data(),
+            from_seq_param->data() + from_seq_param->size(),
             v);
-        if (ec == std::errc{}) {
+        if (ec == std::errc{} &&
+            ptr == from_seq_param->data() + from_seq_param->size()) {
             decision.from_sequence = v;
         } else {
-            THEMIS_WARN("WsChangeHandler: invalid from_sequence '{}', using 0",
-                        from_seq_str);
+            decision.reject_status = http::status::bad_request;
+            decision.reject_reason = "Invalid from_sequence";
+            return decision;
         }
     }
 
-    decision.key_prefix = parse_param(query_str, "key_prefix");
+    const auto collection_param = parse_param(query_str, "collection");
+    const auto key_prefix_param = parse_param(query_str, "key_prefix");
+    if (collection_param) {
+        decision.collection = *collection_param;
+    }
+    const bool has_key_prefix = key_prefix_param.has_value();
+    if (has_key_prefix) {
+        decision.reject_status = http::status::bad_request;
+        decision.reject_reason = "key_prefix is not accepted; use one exact collection";
+        return decision;
+    }
+
+    if (path_only == "/v2/changes" && decision.collection.empty()) {
+        decision.reject_status = http::status::bad_request;
+        decision.reject_reason = "collection is required";
+        return decision;
+    }
+    if (!decision.collection.empty()) {
+        const auto canonical = PolicyEngine::canonicalTenantCollectionResource(
+            decision.tenant_id, decision.collection);
+        if (!policy_engine_ || !canonical) {
+            decision.reject_status = http::status::forbidden;
+            decision.reject_reason = "Exact collection authorization is unavailable";
+            return decision;
+        }
+        const auto grant = policy_engine_->authorizeTenantCollection(
+            decision.user_id, decision.tenant_id, decision.collection, "read");
+        if (!grant.allowed || !grant.grant ||
+            grant.grant->resource != *canonical) {
+            decision.reject_status = http::status::forbidden;
+            decision.reject_reason = "Exact tenant collection access denied";
+            return decision;
+        }
+    }
 
     decision.should_upgrade = true;
     return decision;

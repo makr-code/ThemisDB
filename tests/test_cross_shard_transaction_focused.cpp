@@ -770,6 +770,97 @@ TEST_F(CrossShardTransactionCoordinatorTest,
 }
 
 TEST_F(CrossShardTransactionCoordinatorTest,
+       SharedWALCompositionBindsCoordinatorTransactionAndRaftOwner) {
+    themis::sharding::WALManagerSharedConfig owner_config;
+    owner_config.wal_directory =
+        (directory_ / "composition-complete-owner").string();
+    owner_config.sync_on_write = true;
+    owner_config.streams = {
+        {"coord-raft",
+         std::string(
+             themis::sharding::kCoordinator2PCSharedWALCodec),
+         "coord-raft"},
+        {"transaction-raft",
+         std::string(themis::sharding::kTransactionSharedWALCodec),
+         "coord-raft"},
+        {"raft-group",
+         std::string(themis::sharding::kRaftSharedWALCodec),
+         "coord-raft"}};
+
+    CrossShardTransactionConfig config;
+    config.enable_persistence = true;
+    config.data_dir = directory_.string();
+    config.transaction_log_path =
+        (directory_ / "transactions-complete.jsonl").string();
+    config.coordinator_id = "coord-raft";
+    config.shared_wal_stream_id = "coord-raft";
+    config.shared_transaction_wal_stream_id = "transaction-raft";
+    config.shared_raft_wal_stream_id = "raft-group";
+    config.fencing_token_provider =
+        [](const std::string& shard)
+            -> std::optional<themis::sharding::EpochToken> {
+            themis::sharding::EpochToken token;
+            token.epoch = 1;
+            token.issuer = "coord-raft";
+            token.shard_id = shard;
+            token.issued_at = std::chrono::system_clock::now();
+            return token;
+        };
+    config.participant_endpoint_resolver =
+        [](const std::string& shard)
+            -> std::optional<themis::sharding::ShardRPCClient::Config> {
+            themis::sharding::ShardRPCClient::Config endpoint;
+            endpoint.shard_id = shard;
+            endpoint.endpoint = "inproc://" + shard;
+            return endpoint;
+        };
+
+    themisdb::sharding::RaftConsensus::Config raft_config;
+    raft_config.raft_config.node_id = "coord-raft";
+    raft_config.raft_config.cluster_members = {"coord-raft"};
+    raft_config.raft_config.persistence_path =
+        (directory_ / "decision-log").string();
+    raft_config.enable_partition_detection = false;
+    auto raft = std::make_shared<themisdb::sharding::RaftConsensus>(
+        raft_config);
+    raft->getRaftState().becomeCandidate();
+    raft->getRaftState().becomeLeader();
+    config.raft_decision_store =
+        std::make_shared<themis::sharding::RaftTwoPhaseCommitDecisionStore>(
+            raft, "coord-raft-decision");
+
+    auto composed =
+        composeCrossShardWAL(owner_config, config, consensus_);
+    ASSERT_TRUE(composed);
+    ASSERT_TRUE(composed->wal_owner);
+    EXPECT_EQ(
+        composed->config.shared_raft_wal_stream_id,
+        "raft-group");
+
+    themisdb::sharding::RaftShardManager::Config manager_config;
+    manager_config.shared_wal_owner = composed->wal_owner;
+    std::string resolved_stream = "raft-group";
+    manager_config.raft_shared_wal_stream_resolver =
+        [&resolved_stream](
+            const std::string& shard) {
+            return shard == "coord-raft"
+                ? std::optional<std::string>{resolved_stream}
+                : std::nullopt;
+        };
+    manager_config.raft_config.raft_config.node_id = "coord-raft";
+    manager_config.raft_config.enable_partition_detection = false;
+    manager_config.replication_factor = 1;
+    manager_config.enable_auto_start = false;
+    themisdb::sharding::RaftShardManager manager(manager_config);
+    EXPECT_TRUE(manager.initializeShard(
+        "coord-raft", {"coord-raft"}));
+    manager.removeShard("coord-raft");
+    resolved_stream = "other-raft-group";
+    EXPECT_FALSE(manager.initializeShard(
+        "coord-raft", {"coord-raft"}));
+}
+
+TEST_F(CrossShardTransactionCoordinatorTest,
        SharedWALCompositionUsesExistingRaftManagerAndSnapshot) {
     themisdb::sharding::RaftShardManager::Config manager_config;
     manager_config.raft_config.raft_config.node_id = "coord-1";

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import { performance } from "node:perf_hooks";
 import { isDeepStrictEqual } from "node:util";
@@ -11,6 +12,16 @@ const ENTITY_TABLES = new Set(["issues", "prs", "pr_file_sets", "pr_commit_sets"
 const BOOTSTRAP_TABLES = new Set(["issues", "prs"] as const);
 const SCAN_MAX_OFFSET = 10_000;
 const SCAN_MAX_LIMIT = 50;
+const GRAPH_MAX_DEPTH = 4;
+const REPOSITORY_PATH_MAX_BYTES = 4_096;
+const QUERY_MAX_OFFSET = 10_000;
+const QUERY_MAX_LIMIT = 100;
+const READ_QUERY_COLLECTIONS = new Set([
+  "issues", "prs", "pr_file_sets", "pr_commit_sets", "repo_files"
+]);
+const READ_QUERY_NUMERIC_COLLECTIONS = new Set([
+  "issues", "prs", "pr_file_sets", "pr_commit_sets"
+]);
 const PR_PATH_SCOPE_MAX_FILES = 2_999;
 const PR_PATH_SCOPE_MAX_PATH_BYTES = 4_096;
 const PR_PATH_SCOPE_RULES = {
@@ -678,6 +689,183 @@ export class DevDbClient {
     return summarizePRFileSnapshot(snapshot, number);
   }
 
+  async graphTraverse(startVertex: string, maxDepth = 1): Promise<Record<string, unknown>> {
+    const capabilities = await this.get("/api/capabilities");
+    const devdbMcp = isRecord(capabilities) && isRecord(capabilities.devdb_mcp)
+      ? capabilities.devdb_mcp
+      : undefined;
+    if (!devdbMcp ||
+        devdbMcp.graph_traversal_contract_version !== 1) {
+      throw new DevDbError(
+        "DevDB graph traversal is unavailable for this backend; required traversal contract version 1 was not advertised."
+      );
+    }
+    validateGraphVertex(startVertex);
+    if (!Number.isSafeInteger(maxDepth) || maxDepth < 0 || maxDepth > GRAPH_MAX_DEPTH) {
+      throw new DevDbError(`max_depth must be an integer from 0 to ${GRAPH_MAX_DEPTH}.`);
+    }
+    const result = await this.requestJson("POST", "/graph/traverse", {
+      start_vertex: startVertex,
+      max_depth: maxDepth
+    });
+    if (!isRecord(result) || result.start_vertex !== startVertex ||
+        result.max_depth !== maxDepth || !Array.isArray(result.visited) ||
+        !result.visited.every((value: unknown) =>
+          typeof value === "string" && isValidGraphVertex(value)) ||
+        result.visited_count !== result.visited.length) {
+      throw new DevDbError("Graph traversal response is invalid.", undefined, "invalid");
+    }
+    return result;
+  }
+
+  async readRepositoryFile(path: string): Promise<Record<string, unknown>> {
+    validateRepositoryPath(path);
+    const hash = createHash("sha256").update(path, "utf8").digest("hex");
+    const result = await this.get(
+      `/entities/repo_files:${hash}`, false, MAX_RESPONSE_BYTES,
+      this.timeoutMs
+    );
+    if (!isRecord(result) || typeof result.blob !== "string") {
+      throw new DevDbError(`${path}: invalid repository snapshot response.`, undefined, "invalid");
+    }
+    let document: unknown;
+    try {
+      document = JSON.parse(result.blob);
+    } catch {
+      throw new DevDbError(`${path}: invalid repository snapshot JSON.`, undefined, "invalid");
+    }
+    if (!isRecord(document) || document.id !== `file:${hash}` ||
+        document.root_id !== undefined && typeof document.root_id !== "string" ||
+        document.path_hash !== hash || document.path !== path ||
+        typeof document.content_hash !== "string" ||
+        !/^[0-9a-f]{64}$/.test(document.content_hash) ||
+        typeof document.content !== "string" ||
+        document.deleted !== false) {
+      throw new DevDbError(`${path}: invalid or deleted repository snapshot.`, undefined, "invalid");
+    }
+    const actual = createHash("sha256")
+      .update(document.content, "utf8").digest("hex");
+    if (actual !== document.content_hash) {
+      const bomActual = createHash("sha256")
+        .update(Buffer.concat([
+          Buffer.from([0xef, 0xbb, 0xbf]),
+          Buffer.from(document.content, "utf8")
+        ])).digest("hex");
+      if (bomActual !== document.content_hash) {
+        throw new DevDbError(`${path}: repository snapshot content hash mismatch.`, undefined, "invalid");
+      }
+    }
+    const contentBytes = Buffer.byteLength(document.content, "utf8");
+    const outputCandidate = JSON.stringify(document);
+    if (Buffer.byteLength(outputCandidate, "utf8") <= ENTITY_TOOL_RESPONSE_BYTES) {
+      return {
+        ...document,
+        content_bytes: contentBytes,
+        content_omitted: false
+      };
+    }
+    const { content: _content, ...metadata } = document;
+    return {
+      ...metadata,
+      content: null,
+      content_bytes: contentBytes,
+      content_omitted: true,
+      content_omission_reason: "content_exceeds_mcp_output_limit"
+    };
+  }
+
+  async readBoundedQuery(
+    operation: "count" | "page_numbers",
+    collection: string,
+    offset = 0,
+    limit = 100
+  ): Promise<Record<string, unknown>> {
+    if (!READ_QUERY_COLLECTIONS.has(collection)) {
+      throw new DevDbError("collection is not allowlisted for bounded reads.");
+    }
+    if (operation !== "count" && operation !== "page_numbers") {
+      throw new DevDbError("operation is not allowlisted for bounded reads.");
+    }
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > QUERY_MAX_OFFSET) {
+      throw new DevDbError(`offset must be an integer from 0 to ${QUERY_MAX_OFFSET}.`);
+    }
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > QUERY_MAX_LIMIT) {
+      throw new DevDbError(`limit must be an integer from 1 to ${QUERY_MAX_LIMIT}.`);
+    }
+    if (operation === "page_numbers" && !READ_QUERY_NUMERIC_COLLECTIONS.has(collection)) {
+      throw new DevDbError("page_numbers requires a numeric-key collection.");
+    }
+    const query = operation === "count"
+      ? `FOR d IN ${collection} COLLECT AGGREGATE n = COUNT(1) RETURN n`
+      : `FOR d IN ${collection} LIMIT ${offset}, ${limit} RETURN d.number`;
+    const result = await this.requestJson("POST", "/query/aql", {
+      query,
+      // This client never accepts arbitrary AQL. The fixed allowlisted query
+      // above may use a bounded server scan to produce a count or numeric page.
+      allow_full_scan: true
+    });
+    if (!isRecord(result) || result.table !== collection) {
+      throw new DevDbError("Bounded DevDB query response is invalid.", undefined, "invalid");
+    }
+    if (operation === "count") {
+      if (!Array.isArray(result.groups)) {
+        throw new DevDbError("Bounded aggregate count response is invalid.", undefined, "invalid");
+      }
+      if (result.groups.length === 0) {
+        return {
+          operation,
+          collection,
+          count: 0,
+          query_contract: "fixed_allowlisted_aggregate"
+        };
+      }
+      if (result.groups.length !== 1 || !isRecord(result.groups[0]) ||
+          !Number.isSafeInteger(result.groups[0].n) ||
+          (result.groups[0].n as number) < 0) {
+        throw new DevDbError("Bounded aggregate count response is invalid.", undefined, "invalid");
+      }
+      return {
+        operation,
+        collection,
+        count: result.groups[0].n,
+        query_contract: "fixed_allowlisted_aggregate"
+      };
+    }
+    if (!Number.isSafeInteger(result.count) || !Array.isArray(result.result) ||
+        result.count !== result.result.length ||
+        result.result.length > limit ||
+        !result.result.every((value: unknown) =>
+          Number.isSafeInteger(value) && (value as number) >= 1)) {
+      throw new DevDbError("Bounded numeric page response is invalid.", undefined, "invalid");
+    }
+    return {
+      operation,
+      collection,
+      offset,
+      limit,
+      count: result.count,
+      numbers: result.result,
+      ordering: "unordered"
+    };
+  }
+
+  async hybridReadiness(): Promise<Record<string, unknown>> {
+    const [capabilities, config] = await Promise.all([
+      this.get("/api/capabilities"),
+      this.get("/vector/index/config")
+    ]);
+    if (!isRecord(capabilities) || !isRecord(config)) {
+      throw new DevDbError("Hybrid readiness response is invalid.", undefined, "invalid");
+    }
+    return {
+      status: "diagnostic_only",
+      search_enabled: false,
+      reason: "Vector and hybrid execution remain disabled until server-side model identity, dimensions, chunking/index generation, and backend compatibility are verified.",
+      capabilities,
+      index_config: config
+    };
+  }
+
     async scanIssuePrs(number: number, offset = 0, limit = 20): Promise<IssueScan> {
       if (!Number.isSafeInteger(number) || number < 1) {
         throw new DevDbError("number must be a positive safe integer.");
@@ -1200,6 +1388,32 @@ export class DevDbClient {
 function combineSignals(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
   const timeout = AbortSignal.timeout(timeoutMs);
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+function isValidGraphVertex(value: string): boolean {
+  return value.length > 0 &&
+    Buffer.byteLength(value, "utf8") <= 1_024 &&
+    !/[\u0000-\u001f\u007f]/.test(value);
+}
+
+function validateGraphVertex(value: string): void {
+  if (!isValidGraphVertex(value)) {
+    throw new DevDbError("start_vertex must be a non-empty graph vertex identifier of at most 1024 bytes without control characters.");
+  }
+}
+
+function validateRepositoryPath(value: string): void {
+  if (typeof value !== "string" || value.length === 0 ||
+      Buffer.byteLength(value, "utf8") > REPOSITORY_PATH_MAX_BYTES ||
+      value.includes("\\") || value.startsWith("/") ||
+      /[\u0000-\u001f\u007f]/.test(value)) {
+    throw new DevDbError("path must be a bounded repository-relative POSIX path.");
+  }
+  const components = value.split("/");
+  if (components.some(component =>
+      component === "" || component === "." || component === "..")) {
+    throw new DevDbError("path must not contain empty, dot or parent components.");
+  }
 }
 
 function unverifiablePRPathScope(number: number, reason: string): PRPathScope {

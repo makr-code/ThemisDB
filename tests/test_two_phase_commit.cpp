@@ -229,6 +229,64 @@ protected:
     std::set<std::string>                 released_txns_;
 };
 
+TEST(RaftParticipantCommitAuthorityTest,
+     DurableApplyDoesNotAppendDuplicateTerminalWalRecord) {
+    TemporaryTransactionLog participant_log(
+        "themis_2pc_raft_participant_authority");
+    TwoPhaseCommitParticipant::Config config;
+    config.wal_directory =
+        participant_log.logPath().parent_path().string();
+    config.sync_wal_writes = true;
+    config.fencing_manager = testFencingManager("shard-raft");
+
+    {
+        TwoPhaseCommitParticipant participant(
+            "shard-raft",
+            config,
+            [](const std::string&, const nlohmann::json&) {
+                return true;
+            },
+            ApplyOperationsCallback::raft(
+                [](const std::string&, const std::string&,
+                   const nlohmann::json&, int64_t) {
+                    return true;
+                }),
+            [](const std::string&) {});
+
+        const nlohmann::json operations =
+            nlohmann::json::array({{{"key", "value"}}});
+        const auto token = testToken("shard-raft", "coord-raft");
+        const nlohmann::json payload = {
+            {"operations", operations},
+            {"fencing_token", {
+                {"epoch", token.epoch},
+                {"issuer", token.issuer},
+                {"shard_id", token.shard_id},
+                {"issued_at_ms",
+                 std::chrono::duration_cast<std::chrono::milliseconds>(
+                     token.issued_at.time_since_epoch()).count()}
+            }}
+        };
+        ASSERT_TRUE(participant.onPrepare(
+            "raft-authoritative", "coord-raft", payload.dump()));
+        ASSERT_TRUE(participant.onCommitFromCoordinator(
+            "raft-authoritative", "coord-raft", 424242));
+        EXPECT_EQ(
+            participant.getTransactionState("raft-authoritative"),
+            ParticipantTxnState::COMMITTED);
+    }
+
+    WALManagerConfig wal_config;
+    wal_config.wal_directory =
+        participant_log.logPath().parent_path().string();
+    wal_config.sync_on_write = true;
+    WALManager wal(wal_config, WALTypeDomain::PARTICIPANT_2PC);
+    const auto history = wal.readCompleteHistory();
+    ASSERT_EQ(history.size(), 2u);
+    EXPECT_EQ(history[0].type, WALEntryType::PREPARE_TX);
+    EXPECT_EQ(history[1].type, WALEntryType::COMMIT_INTENT);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Normal commit path
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1780,12 +1838,13 @@ TEST_F(TwoPhaseCommitCoordinatorTest,
     };
     config.decision_writer = decision_store->writer();
     config.decision_lookup = decision_store->lookup();
-    TwoPhaseCommitCoordinator coordinator("coord-test", config);
-    coordinator.registerParticipant("shard-1", &participant);
+    auto coordinator =
+        std::make_unique<TwoPhaseCommitCoordinator>("coord-test", config);
+    coordinator->registerParticipant("shard-1", &participant);
 
     auto operations_for_shard = nlohmann::json::array();
     operations_for_shard.push_back({{"key", "raft-backed-commit"}});
-    const auto outcome = coordinator.commit(
+    const auto outcome = coordinator->commit(
         "txn-raft-backed-commit", {{"shard-1", operations_for_shard}});
     ASSERT_TRUE(outcome.committed()) << outcome.reason;
 
@@ -1797,6 +1856,19 @@ TEST_F(TwoPhaseCommitCoordinatorTest,
     EXPECT_EQ(participant.getTransactionState("txn-raft-backed-commit"),
               ParticipantTxnState::COMMITTED);
     EXPECT_EQ(consensus->getRaftState().getLog().getCommitIndex(), 1u);
+
+    coordinator.reset();
+    WALManagerConfig local_wal_config;
+    local_wal_config.wal_directory =
+        coordinator_log.logPath().parent_path().string();
+    local_wal_config.sync_on_write = true;
+    WALManager local_wal(local_wal_config);
+    const auto local_history = local_wal.readCompleteHistory();
+    EXPECT_FALSE(local_history.empty());
+    for (const auto& entry : local_history) {
+        EXPECT_NE(entry.type, WALEntryType::COMMIT_TX);
+        EXPECT_NE(entry.type, WALEntryType::ABORT_TX);
+    }
 }
 
 TEST_F(TwoPhaseCommitCoordinatorTest,

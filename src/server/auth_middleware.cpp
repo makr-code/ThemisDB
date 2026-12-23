@@ -93,7 +93,7 @@ void AuthMiddleware::enableJWT(const JWTConfig& config) {
  * @param[in] config Input parameter.
  * @details Calls: lock(), initialize(), THEMIS_ERROR(), reset(), loadRoleScopeMapping(), THEMIS_INFO().
  */
-void AuthMiddleware::enableKerberos(const auth::KerberosConfig& config) {
+bool AuthMiddleware::enableKerberos(const auth::KerberosConfig& config) {
     std::lock_guard<std::mutex> lock(mutex_);
     
     kerberos_auth_ = std::make_unique<auth::GSSAPIAuthenticator>();
@@ -101,7 +101,7 @@ void AuthMiddleware::enableKerberos(const auth::KerberosConfig& config) {
     if (!kerberos_auth_->initialize(config)) {
         THEMIS_ERROR("Failed to initialize Kerberos authentication");
         kerberos_auth_.reset();
-        return;
+        return false;
     }
     
     kerberos_enabled_ = true;
@@ -112,6 +112,7 @@ void AuthMiddleware::enableKerberos(const auth::KerberosConfig& config) {
 
     THEMIS_INFO("Kerberos/GSSAPI authentication enabled: service_principal='{}', fallback={}",
                 config.service_principal, config.fallback_to_basic);
+    return true;
 }
 
 /**
@@ -267,7 +268,64 @@ bool AuthMiddleware::roleGrantsScope(const std::vector<std::string>& roles,
     return false;
 }
 
-AuthMiddleware::AuthResult AuthMiddleware::authorize(std::string_view token, std::string_view required_scope) const {
+AuthMiddleware::AuthResult AuthMiddleware::authorize(
+    std::string_view token, std::string_view required_scope) const
+{
+    return authorizeInternal(token, required_scope, true);
+}
+
+AuthMiddleware::AuthResult AuthMiddleware::authorizeCredential(
+    std::string_view scheme, std::string_view credential,
+    std::string_view required_scope) const
+{
+    if (scheme == "bearer") {
+        return authorizeInternal(credential, required_scope, false);
+    }
+    if (scheme == "negotiate") {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!kerberos_enabled_) {
+            metrics_.authz_invalid_token_total++;
+            return AuthResult::InvalidToken();
+        }
+        auto result = authorizeViaKerberos(credential, required_scope);
+        if (!result.authorized) {
+            return result;
+        }
+        if (usb_admin_enabled_ && isAdminScope(required_scope)) {
+            try {
+                if (!usb_admin_auth_ ||
+                    !usb_admin_auth_->validateAdminOperation(
+                        std::string(required_scope), result.user_id)) {
+                    metrics_.authz_denied_total++;
+                    return AuthResult::Denied("Insufficient privileges");
+                }
+            } catch (...) {
+                metrics_.authz_denied_total++;
+                return AuthResult::Denied("Insufficient privileges");
+            }
+        }
+        metrics_.authz_success_total++;
+        return result;
+    }
+
+    metrics_.authz_invalid_token_total++;
+    return AuthResult::InvalidToken();
+}
+
+#ifdef THEMIS_TEST_BUILD
+void AuthMiddleware::setKerberosIdentityProviderForTesting(
+    KerberosIdentityProviderForTesting provider)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    kerberos_identity_provider_for_testing_ = std::move(provider);
+    kerberos_enabled_ =
+        static_cast<bool>(kerberos_identity_provider_for_testing_);
+}
+#endif
+
+AuthMiddleware::AuthResult AuthMiddleware::authorizeInternal(
+    std::string_view token, std::string_view required_scope,
+    bool allow_kerberos_fallback) const {
     /**
      * @brief Lock.
      * @param[in] mutex_ Input parameter.
@@ -355,7 +413,7 @@ AuthMiddleware::AuthResult AuthMiddleware::authorize(std::string_view token, std
     }
     
     // If Kerberos is enabled, try Kerberos authentication
-    if (kerberos_enabled_) {
+    if (allow_kerberos_fallback && kerberos_enabled_) {
         return finishAuthorization(authorizeViaKerberos(token, required_scope));
     }
 
@@ -738,28 +796,41 @@ bool AuthMiddleware::isEnabled() const {
  * @details Calls: size(), substr(), token(), find_first_not_of(), find_last_not_of().
  */
 std::optional<std::string> AuthMiddleware::extractBearerToken(std::string_view auth_header) {
-    // Expected format: "Bearer <token>"
-    constexpr std::string_view prefix = "Bearer ";
-    
-    if (auth_header.size() <= prefix.size()) {
+    const auto credential = extractAuthorizationCredential(auth_header);
+    if (!credential || credential->scheme != "bearer") {
+        return std::nullopt;
+    }
+    return credential->value;
+}
+
+std::optional<AuthMiddleware::AuthorizationCredential>
+AuthMiddleware::extractAuthorizationCredential(std::string_view auth_header)
+{
+    constexpr std::string_view separator = " ";
+    const auto separator_position = auth_header.find(separator);
+    if (separator_position == std::string_view::npos ||
+        separator_position == 0) {
         return std::nullopt;
     }
 
-    if (auth_header.substr(0,prefix.size()) != prefix) {
+    const auto raw_scheme = auth_header.substr(0, separator_position);
+    auto credential = auth_header.substr(separator_position + separator.size());
+    const auto start = credential.find_first_not_of(" \t");
+    const auto end = credential.find_last_not_of(" \t");
+    if (start == std::string_view::npos) {
         return std::nullopt;
     }
+    credential = credential.substr(start, end - start + 1);
 
-    std::string token(auth_header.substr(prefix.size()));
-    
-    // Trim whitespace
-    auto start = token.find_first_not_of(" \t");
-    auto end = token.find_last_not_of(" \t");
-    
-    if (start == std::string::npos) {
+    std::string scheme;
+    if (raw_scheme == "Bearer") {
+        scheme = "bearer";
+    } else if (raw_scheme == "Negotiate") {
+        scheme = "negotiate";
+    } else {
         return std::nullopt;
     }
-
-    return token.substr(start, end - start + 1);
+    return AuthorizationCredential{std::move(scheme), std::string(credential)};
 }
 
 std::optional<AuthMiddleware::AuthContext> AuthMiddleware::extractContext(std::string_view token) const {
@@ -810,34 +881,43 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaKerberos(
     
     // Note: mutex is already locked by caller (authorize)
 
-    if (!kerberos_auth_) {
+    VerifiedIdentity identity;
+#ifdef THEMIS_TEST_BUILD
+    if (kerberos_identity_provider_for_testing_) {
+        identity = kerberos_identity_provider_for_testing_(token);
+    }
+#endif
+    if (!identity.valid && !kerberos_auth_) {
         return AuthResult::Denied("Kerberos authentication not configured");
     }
-    auto& kerberos_auth = *kerberos_auth_;
 
     try {
-        // Authenticate the Kerberos token
-        auto result = kerberos_auth.authenticateToken(std::string(token));
+        if (!identity.valid) {
+            auto& kerberos_auth = *kerberos_auth_;
+            auto result = kerberos_auth.authenticateToken(std::string(token));
 
-        if (!result.success) {
-            THEMIS_WARN("Kerberos authentication failed (details redacted)");
-            return AuthResult::Denied("Kerberos authentication failed");
+            if (!result.success) {
+                THEMIS_WARN("Kerberos authentication failed (details redacted)");
+                return AuthResult::Denied("Kerberos authentication failed");
+            }
+            identity.valid = true;
+            identity.subject = std::move(result.principal_name);
+            identity.roles = std::move(result.roles);
         }
 
         THEMIS_INFO("Kerberos authentication successful for principal '{}' (role_count={})",
-                    result.principal_name, result.roles.size());
+                    identity.subject, identity.roles.size());
 
-        // IMPORTANT: Kerberos tickets do not include tenant information.
-        // Clients using Kerberos authentication MUST provide tenant_id via:
-        // - X-Tenant-ID header
-        // - Path parameter (/tenants/{tenant_id}/...)
-        // The tenant_id will be extracted from the request in the API handler.
+        // Kerberos tickets do not carry tenant information. HttpServer binds
+        // the authenticated request to its configured dedicated tenant at
+        // ingress; this provider decision intentionally leaves it empty.
         auto decision = detail::authorizeKerberosPrincipal(
-            result.principal_name, result.roles, required_scope, role_scope_map_);
+            identity.subject, identity.roles, identity.scopes,
+            required_scope, role_scope_map_);
         if (!decision.authorized) {
             THEMIS_WARN("Kerberos authorization denied for principal '{}': "
                         "no role provides the required scope",
-                        result.principal_name);
+                        identity.subject);
             metrics_.authz_denied_total++;
             return decision;
         }

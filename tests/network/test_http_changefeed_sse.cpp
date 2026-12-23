@@ -197,7 +197,7 @@ TEST_F(HttpChangefeedSseTest, SseStream_ReturnsEventsInSseFormat) {
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
     // GET /changefeed/stream should return SSE format (use keep_alive=false for speed)
-    std::string sseBody = httpGetRaw("/changefeed/stream?from_seq=0&keep_alive=false");
+    std::string sseBody = httpGetRaw("/changefeed/stream?from_seq=0&keep_alive=false&collection=test");
 
     // Verify SSE structure: "data: {...}\n\n"
     ASSERT_NE(sseBody.find("data: "), std::string::npos);
@@ -233,13 +233,13 @@ TEST_F(HttpChangefeedSseTest, SseStream_FiltersByKeyPrefix) {
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
     // Stream with key_prefix=alpha (use keep_alive=false for speed)
-    std::string sseBody = httpGetRaw("/changefeed/stream?from_seq=0&key_prefix=alpha&keep_alive=false");
+    std::string sseBody = httpGetRaw("/changefeed/stream?from_seq=0&collection=alpha&keep_alive=false");
 
 }
 
 TEST_F(HttpChangefeedSseTest, SseStream_KeepAlive_EmitsHeartbeats) {
     // No events; start keep-alive stream for 2 seconds with fast heartbeat
-    std::string sseBody = httpGetRaw("/changefeed/stream?from_seq=0&keep_alive=true&max_seconds=2&heartbeat_ms=300");
+    std::string sseBody = httpGetRaw("/changefeed/stream?from_seq=0&keep_alive=true&max_seconds=2&heartbeat_ms=300&collection=orders");
 
     // Expect at least one heartbeat comment line
     ASSERT_NE(sseBody.find(": heartbeat"), std::string::npos);
@@ -248,11 +248,11 @@ TEST_F(HttpChangefeedSseTest, SseStream_KeepAlive_EmitsHeartbeats) {
 TEST_F(HttpChangefeedSseTest, SseStream_KeepAlive_ReceivesIncrementalEvents) {
     // Start keep-alive stream asynchronously for 3 seconds
     std::future<std::string> fut = std::async(std::launch::async, [this]() {
-        return httpGetRaw("/changefeed/stream?from_seq=0&keep_alive=true&max_seconds=3");
+        return httpGetRaw("/changefeed/stream?from_seq=0&keep_alive=true&max_seconds=5&collection=live");
     });
 
-    // After a short delay, generate events that should appear in the stream
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    // Allow the request and subscription to cross the listener/handler boundary.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1200));
     (void)httpPost("/entities", json{{"key","live:1"},{"blob","{\"v\":1}"}});
     std::this_thread::sleep_for(std::chrono::milliseconds(700));
     (void)httpPost("/entities", json{{"key","live:2"},{"blob","{\"v\":2}"}});
@@ -320,7 +320,7 @@ TEST_F(HttpChangefeedSseTest, SseStream_AtLeastOnce_UnackedEventsRedelivered) {
 
     // First fetch: use a very short ack_timeout so events expire immediately
     std::string body1 = httpGetRaw(
-        "/changefeed/stream?from_seq=0&key_prefix=alo&keep_alive=false"
+        "/changefeed/stream?from_seq=0&collection=alo&keep_alive=false"
         "&consumer_id=" + consumer + "&ack_timeout_ms=1");
 
     auto events1 = parseSseEvents(body1);
@@ -338,7 +338,7 @@ TEST_F(HttpChangefeedSseTest, SseStream_AtLeastOnce_UnackedEventsRedelivered) {
     uint64_t max_seq = *std::max_element(ids1.begin(), ids1.end());
     std::string body2 = httpGetRaw(
         "/changefeed/stream?from_seq=" + std::to_string(max_seq + 1) +
-        "&keep_alive=false&consumer_id=" + consumer + "&ack_timeout_ms=1");
+        "&collection=alo&keep_alive=false&consumer_id=" + consumer + "&ack_timeout_ms=1");
 
     auto ids2 = parseSseIds(body2);
 
@@ -360,7 +360,7 @@ TEST_F(HttpChangefeedSseTest, SseStream_AtLeastOnce_AckPreventsRedelivery) {
 
     // First fetch with short ack_timeout
     std::string body1 = httpGetRaw(
-        "/changefeed/stream?from_seq=0&key_prefix=alo&keep_alive=false"
+        "/changefeed/stream?from_seq=0&collection=alo&keep_alive=false"
         "&consumer_id=" + consumer + "&ack_timeout_ms=1");
 
     auto ids1 = parseSseIds(body1);
@@ -369,7 +369,8 @@ TEST_F(HttpChangefeedSseTest, SseStream_AtLeastOnce_AckPreventsRedelivery) {
 
     // ACK all events up to max_seq1
     std::string ack_resp = httpPostRaw("/changefeed/stream/ack",
-        json{{"consumer_id", consumer}, {"up_to_sequence", max_seq1}});
+        json{{"collection", "alo"}, {"consumer_id", consumer},
+             {"up_to_sequence", max_seq1}});
     json ack_json = json::parse(ack_resp);
     ASSERT_TRUE(ack_json.contains("acknowledged"));
     EXPECT_GT(ack_json["acknowledged"].get<int>(), 0);
@@ -380,7 +381,7 @@ TEST_F(HttpChangefeedSseTest, SseStream_AtLeastOnce_AckPreventsRedelivery) {
     // Second fetch: no redelivery expected since all were ACK'd
     std::string body2 = httpGetRaw(
         "/changefeed/stream?from_seq=" + std::to_string(max_seq1 + 1) +
-        "&keep_alive=false&consumer_id=" + consumer + "&ack_timeout_ms=1");
+        "&collection=alo&keep_alive=false&consumer_id=" + consumer + "&ack_timeout_ms=1");
 
     auto ids2 = parseSseIds(body2);
 
@@ -400,7 +401,7 @@ TEST_F(HttpChangefeedSseTest, SseStreamAck_ReturnsAcknowledgedCount) {
 
     // Fetch to generate in-flight tracking
     std::string body1 = httpGetRaw(
-        "/changefeed/stream?from_seq=0&key_prefix=alo&keep_alive=false"
+        "/changefeed/stream?from_seq=0&collection=alo&keep_alive=false"
         "&consumer_id=" + consumer);
 
     auto ids1 = parseSseIds(body1);
@@ -409,7 +410,8 @@ TEST_F(HttpChangefeedSseTest, SseStreamAck_ReturnsAcknowledgedCount) {
 
     // ACK via the dedicated endpoint
     std::string ack_raw = httpPostRaw("/changefeed/stream/ack",
-        json{{"consumer_id", consumer}, {"up_to_sequence", max_seq}});
+        json{{"collection", "alo"}, {"consumer_id", consumer},
+             {"up_to_sequence", max_seq}});
     json ack = json::parse(ack_raw);
 
     ASSERT_TRUE(ack.contains("consumer_id"));
@@ -424,14 +426,15 @@ TEST_F(HttpChangefeedSseTest, SseStreamAck_ReturnsAcknowledgedCount) {
 TEST_F(HttpChangefeedSseTest, SseStreamAck_MissingConsumerIdReturnsBadRequest) {
     // Missing consumer_id
     std::string resp1 = httpPostRaw("/changefeed/stream/ack",
-        json{{"up_to_sequence", 42}});
+        json{{"collection", "alo"}, {"up_to_sequence", 42}});
     // Should not parse as a successful ack (will be an error JSON or non-200)
     // We just verify the server doesn't crash and returns a non-empty body
     ASSERT_FALSE(resp1.empty());
 
     // Empty consumer_id body
     std::string resp2 = httpPostRaw("/changefeed/stream/ack",
-        json{{"consumer_id", ""}, {"up_to_sequence", 42}});
+        json{{"collection", "alo"}, {"consumer_id", ""},
+             {"up_to_sequence", 42}});
     ASSERT_FALSE(resp2.empty());
 }
 
@@ -446,7 +449,7 @@ TEST_F(HttpChangefeedSseTest, SseStream_AtLeastOnce_ReconnectWithLastEventId) {
 
     // First fetch
     std::string body1 = httpGetRaw(
-        "/changefeed/stream?from_seq=0&key_prefix=reconn&keep_alive=false"
+        "/changefeed/stream?from_seq=0&collection=reconn&keep_alive=false"
         "&consumer_id=" + consumer + "&ack_timeout_ms=1");
 
     auto ids1 = parseSseIds(body1);
@@ -458,7 +461,7 @@ TEST_F(HttpChangefeedSseTest, SseStream_AtLeastOnce_ReconnectWithLastEventId) {
 
     // Reconnect using Last-Event-ID header; server should deliver pending events
     std::string body2 = httpGetRawWithHeader(
-        "/changefeed/stream?from_seq=0&key_prefix=reconn&keep_alive=false"
+        "/changefeed/stream?from_seq=0&collection=reconn&keep_alive=false"
         "&consumer_id=" + consumer + "&ack_timeout_ms=1",
         "Last-Event-ID", std::to_string(last_seq));
 

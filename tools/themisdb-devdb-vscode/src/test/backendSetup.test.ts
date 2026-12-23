@@ -10,7 +10,7 @@ import { mock, test } from "node:test";
 import { gzipSync } from "node:zlib";
 import { Header } from "tar";
 import { archivePath, extractBackend, findBackend } from "../backendArchive";
-import { BackendProcess, backendConfig, backendEnvironment, ensurePortFree, hashFile, installBackend, loadInstallation, parseRelease, platformAsset } from "../backendSetup";
+import { BackendProcess, backendConfig, backendEnvironment, ensurePortFree, hashFile, installBackend, loadInstallation, parseRelease, platformAsset, recoverOrphanInstallation } from "../backendSetup";
 import { downloadRelease } from "../modelDownload";
 import * as downloads from "../modelDownload";
 
@@ -231,26 +231,53 @@ test("occupied ports are refused and the existing listener is left running", asy
 });
 
 test("resume verifies installation confinement, executable/config hashes and missing model before launch", () => fixture(async root => {
-  const directory = await fs.mkdtemp(join(root, "instance-"));
-  const bin = join(directory, "backend");
-  await fs.mkdir(bin);
+  const repositoryId = digest;
+  const runtimeIdentity = "b".repeat(64);
+  const directory = join(root, "repositories", repositoryId);
+  const runtimeDirectory = join(root, "runtimes", runtimeIdentity);
+  const bin = join(runtimeDirectory, "backend");
+  await fs.mkdir(bin, { recursive: true });
+  await fs.mkdir(directory, { recursive: true });
   const executable = join(bin, process.platform === "win32" ? "themis_server.exe" : "themis_server");
   const config = join(directory, "server.json");
   await fs.writeFile(executable, "never executed");
   await fs.writeFile(config, JSON.stringify(backendConfig(directory, 28092, false)));
   const signal = new AbortController().signal;
+  await fs.writeFile(join(runtimeDirectory, "runtime.json"), JSON.stringify({
+    directory: runtimeDirectory, executable, executableSha256: await hashFile(executable, signal),
+    model: false, release: "v2.4.0-alpha",
+    asset: "backend.zip",
+    source: "https://github.com/makr-code/ThemisDB/releases/download/v2.4.0-alpha/backend.zip",
+    sha256: digest
+  }));
   const receipt = {
-    directory, executable, config, model: false, tag: "v2.4.0-alpha", port: 28092,
+    directory, repositoryId, runtimeIdentity, executable, config, model: false, tag: "v2.4.0-alpha", port: 28092,
     executableSha256: await hashFile(executable, signal), configSha256: await hashFile(config, signal),
     asset: "backend.zip", source: "https://github.com/makr-code/ThemisDB/releases/download/v2.4.0-alpha/backend.zip",
-    sha256: digest
+    sha256: digest, packageName: "backend.zip",
+    packageSource: "https://github.com/makr-code/ThemisDB/releases/download/v2.4.0-alpha/backend.zip",
+    packageSha256: digest
   };
   await fs.writeFile(join(directory, "receipt.json"), JSON.stringify(receipt));
   assert.deepEqual(await loadInstallation(root, directory, signal), {
-    directory, executable, config, model: false, tag: "v2.4.0-alpha", port: 28092,
+    directory, runtimeIdentity, executable, config, model: false, tag: "v2.4.0-alpha", port: 28092,
     executableSha256: receipt.executableSha256, configSha256: receipt.configSha256,
     packageName: receipt.asset, packageSource: receipt.source, packageSha256: receipt.sha256
   });
+  assert.deepEqual(await recoverOrphanInstallation(root, repositoryId, {
+    release: receipt.tag,
+    packageName: receipt.packageName,
+    packageSource: receipt.packageSource,
+    packageSha256: receipt.packageSha256,
+    port: receipt.port
+  }, signal), await loadInstallation(root, directory, signal));
+  await assert.rejects(recoverOrphanInstallation(root, repositoryId, {
+    release: "v9.9.9",
+    packageName: receipt.packageName,
+    packageSource: receipt.packageSource,
+    packageSha256: receipt.packageSha256,
+    port: receipt.port
+  }, signal), /recovery refused.*does not match.*not changed/i);
   await fs.appendFile(config, " ");
   await assert.rejects(loadInstallation(root, directory, signal), /changed/);
   await fs.writeFile(config, JSON.stringify(backendConfig(directory, 28092, false)));
@@ -262,16 +289,16 @@ test("resume verifies installation confinement, executable/config hashes and mis
 test("spawn failure is surfaced, clears ownership and does not leave a managed process", () => fixture(async directory => {
   const process = new BackendProcess();
   await assert.rejects(process.start({
-    directory, executable: join(directory, "missing-backend"), config: join(directory, "server.json"),
+    directory, runtimeIdentity: digest, executable: join(directory, "missing-backend"), config: join(directory, "server.json"),
     executableSha256: digest, configSha256: digest, packageName: "backend.zip",
     packageSource: "https://github.com/example/backend.zip", packageSha256: digest,
     port: 0, model: false, tag: "v2.4.0-alpha"
-  }, new AbortController().signal, () => undefined), /ENOENT|exited/);
+  }, digest, new AbortController().signal, () => undefined), /ENOENT|exited/);
   assert.equal(process.running, false);
   await process.stop();
 }));
 
-test("installation publishes a resumable isolated instance and cancellation removes only the new attempt", () => fixture(async root => {
+test("installation reuses the verified runtime while retaining isolated repository contexts", () => fixture(async root => {
   const server = createServer();
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
   const address = server.address();
@@ -292,18 +319,28 @@ test("installation publishes a resumable isolated instance and cancellation remo
   });
   try {
     const signal = new AbortController().signal;
-    const installed = await installBackend(root, parsed, parsed.assets[0], port, false, signal, () => undefined);
+    const installed = await installBackend(root, parsed, parsed.assets[0], port, false, digest, signal, () => undefined);
     assert.deepEqual(await loadInstallation(root, installed.directory, signal), installed);
-    assert.equal((await fs.readdir(root)).length, 1);
+    assert.deepEqual((await fs.readdir(root)).sort(), ["repositories", "runtimes"]);
     await fs.writeFile(join(installed.directory, "retained-data"), "must remain");
-    const controller = new AbortController();
-    stub.mock.mockImplementation(async (options: downloads.DownloadOptions) => {
-      await fs.writeFile(join(options.directory, "interrupted.part"), "partial");
-      controller.abort();
-      throw new Error("Download cancelled.");
-    });
-    await assert.rejects(installBackend(root, parsed, parsed.assets[0], port, false, controller.signal, () => undefined), /cancelled/);
-    assert.deepEqual(await fs.readdir(root), [installed.directory.split(/[\\/]/).at(-1)]);
+    const raceId = "d".repeat(64);
+    const raced = await Promise.allSettled([
+      installBackend(root, parsed, parsed.assets[0], port, false, raceId, signal, () => undefined),
+      installBackend(root, parsed, parsed.assets[0], port, false, raceId, signal, () => undefined)
+    ]);
+    assert.equal(raced.filter(result => result.status === "fulfilled").length, 1);
+    const loser = raced.find(result => result.status === "rejected") as PromiseRejectedResult;
+    assert.match(String(loser.reason), /already has an installation context/);
+    assert.equal(await fs.stat(join(root, "repositories", raceId, "receipt.json")).then(() => true), true);
+    const second = await installBackend(
+      root, parsed, parsed.assets[0], port, false, "b".repeat(64), signal, () => undefined
+    );
+    assert.equal(second.runtimeIdentity, installed.runtimeIdentity);
+    assert.equal(second.executable, installed.executable);
+    assert.notEqual(second.directory, installed.directory);
+    assert.notEqual(second.config, installed.config);
+    assert.deepEqual((await fs.readdir(join(root, "repositories"))).sort(),
+      ["a".repeat(64), "b".repeat(64), "d".repeat(64)]);
     assert.equal(await fs.readFile(join(installed.directory, "retained-data"), "utf8"), "must remain");
     stub.mock.mockImplementation(async (options: downloads.DownloadOptions) => {
       const archive = join(options.directory, options.filename);
@@ -312,15 +349,91 @@ test("installation publishes a resumable isolated instance and cancellation remo
     });
     const model = mock.method(downloads, "downloadModel", async () => { throw new Error("Model download must not run."); });
     try {
-      await assert.rejects(installBackend(root, parsed, parsed.assets[0], port, true, signal, () => undefined), /OS-owned DLL/);
-      assert.equal(model.mock.callCount(), 0);
-      assert.deepEqual(await fs.readdir(root), [installed.directory.split(/[\\/]/).at(-1)]);
+      await assert.rejects(installBackend(root, parsed, parsed.assets[0], port, true, "c".repeat(64), signal, () => undefined), /Model download must not run/);
+      assert.equal(model.mock.callCount(), 1);
+      assert.deepEqual((await fs.readdir(join(root, "repositories"))).sort(),
+        ["a".repeat(64), "b".repeat(64), "d".repeat(64)]);
     } finally { model.mock.restore(); }
   } finally {
     stub.mock.restore();
     disk.mock.restore();
   }
 }));
+
+test("Windows EPERM publication adopts only a fully matching concurrent runtime and rejects unsafe mismatches", () =>
+  fixture(async root => {
+    const reservation = createServer();
+    await new Promise<void>(done => reservation.listen(0, "127.0.0.1", done));
+    const address = reservation.address();
+    assert.ok(address && typeof address !== "string");
+    const port = address.port;
+    await new Promise<void>((done, reject) => reservation.close(error => error ? reject(error) : done()));
+    const parsed = parseRelease(release());
+    const disk = mock.method(fs, "statfs", async () => ({
+      type: 0, bsize: 1, blocks: 8 * 1024 ** 3,
+      bfree: 8 * 1024 ** 3, bavail: 8 * 1024 ** 3, files: 0, ffree: 0
+    }));
+    const download = mock.method(downloads, "downloadRelease", async (options: downloads.DownloadOptions) => {
+      const target = join(options.directory, options.filename);
+      await fs.writeFile(target, zipfile([{
+        name: process.platform === "win32" ? "bin/themis_server.exe" : "bin/themis_server",
+        text: "concurrent runtime"
+      }]));
+      return target;
+    });
+    const originalRename = fs.rename.bind(fs);
+    try {
+      for (const mismatch of [undefined, "package", "executable"] as const) {
+        const scenario = join(root, mismatch ?? "matching");
+        await fs.mkdir(scenario, { recursive: true });
+        let injected = false;
+        const rename = mock.method(fs, "rename", async (
+          source: Parameters<typeof fs.rename>[0], destination: Parameters<typeof fs.rename>[1]
+        ) => {
+          const from = String(source);
+          const to = String(destination);
+          if (!injected && /[\\/]\.runtime-[^\\/]+$/.test(from) &&
+              /[\\/]runtimes[\\/][0-9a-f]{64}$/.test(to)) {
+            injected = true;
+            await fs.cp(from, to, { recursive: true });
+            if (mismatch !== undefined) {
+              const receiptPath = join(to, "runtime.json");
+              const receipt = JSON.parse(await fs.readFile(receiptPath, "utf8"));
+              if (mismatch === "package") receipt.sha256 = "e".repeat(64);
+              else receipt.executableSha256 = "f".repeat(64);
+              await fs.writeFile(receiptPath, JSON.stringify(receipt));
+            }
+            const error = new Error("Windows target directory is non-empty") as NodeJS.ErrnoException;
+            error.code = "EPERM";
+            throw error;
+          }
+          await originalRename(source, destination);
+        });
+        try {
+          const operation = installBackend(
+            scenario, parsed, parsed.assets[0], port, false, digest, new AbortController().signal, () => undefined
+          );
+          if (mismatch === undefined) {
+            const installed = await operation;
+            assert.equal(await fs.readFile(installed.executable, "utf8"), "concurrent runtime");
+            assert.equal(injected, true);
+            assert.deepEqual(await fs.readdir(join(scenario, "runtimes")),
+              [installed.runtimeIdentity]);
+          } else {
+            await assert.rejects(operation, /Invalid backend runtime receipt/);
+            assert.equal(injected, true);
+            assert.deepEqual(await fs.readdir(join(scenario, "repositories")), []);
+            assert.equal((await fs.readdir(join(scenario, "runtimes"))).length, 1);
+          }
+        } finally {
+          rename.mock.restore();
+        }
+      }
+    } finally {
+      download.mock.restore();
+      disk.mock.restore();
+    }
+  }));
 
 test("application-control failures show the Windows status and do not recommend bypassing protection", () => fixture(async directory => {
   for (const code of [0xC0E90002, 0xC0E90002 | 0]) {
@@ -334,11 +447,11 @@ test("application-control failures show the Windows status and do not recommend 
     const runtime = new BackendProcess();
     try {
       await assert.rejects(runtime.start({
-        directory, executable: "fixture-never-executed", config: "fixture-not-loaded",
+        directory, runtimeIdentity: digest, executable: "fixture-never-executed", config: "fixture-not-loaded",
         executableSha256: digest, configSha256: digest, packageName: "backend.zip",
         packageSource: "https://github.com/example/backend.zip", packageSha256: digest,
         port: 0, model: false, tag: "v2.4.0-alpha"
-      }, new AbortController().signal, () => undefined),
+      }, digest, new AbortController().signal, () => undefined),
       /Windows application control.*0xC0E90002.*Do not disable Windows protections/);
       assert.equal(runtime.running, false);
     } finally { stub.mock.restore(); }
@@ -386,11 +499,11 @@ test("owned runtime checks real loopback health and bounded inference, stops onl
     const runtime = new BackendProcess();
     try {
       const start = runtime.start({
-        directory: process.cwd(), executable: "fixture-never-executed", config: "fixture-not-loaded",
+        directory: process.cwd(), runtimeIdentity: digest, executable: "fixture-never-executed", config: "fixture-not-loaded",
         executableSha256: digest, configSha256: digest, packageName: "backend.zip",
         packageSource: "https://github.com/example/backend.zip", packageSha256: digest,
         port, model: true, tag: "v2.4.0-alpha"
-      }, new AbortController().signal, () => undefined);
+      }, digest, new AbortController().signal, () => undefined);
       if (tokens === 2) {
         await start;
         assert.equal(runtime.running, true);

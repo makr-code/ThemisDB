@@ -39,16 +39,20 @@ public:
     );
 
     /**
-     * @brief Handle Create.
-     * @param[in] req Input parameter.
-     * @return Return value.
+     * @brief Create a query-visible index through the canonical manager.
+     * @param req JSON request with `table`, `column`/`columns`, and `type`.
+     * @return 200 on publication, 400 for invalid type/payload, 409 for an
+     *         in-progress manager operation, 501 for unsupported manager work,
+     *         or 503 when the backend cannot complete create/backfill.
      */
     http::response<http::string_body> handleCreate(const http::request<http::string_body>& req);
 
     /**
-     * @brief Handle Drop.
-     * @param[in] req Input parameter.
-     * @return Return value.
+     * @brief Drop the exact requested index type.
+     * @param req JSON request with `table`, `column`/`columns`, and `type`.
+     * @return 200 on removal, 400 for invalid type/payload, 409 for an
+     *         in-progress manager operation, 501 for unsupported manager work,
+     *         or 503 on backend deletion failure.
      */
     http::response<http::string_body> handleDrop(const http::request<http::string_body>& req);
 

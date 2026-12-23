@@ -17,6 +17,7 @@
 #include <string>
 #include <memory>
 #include <functional>
+#include <optional>
 #include <unordered_map>
 #include <queue>
 #include <mutex>
@@ -53,8 +54,11 @@ class RocksDBWrapper;
 class SecondaryIndexManager;
 class GraphIndexManager;
 class SchemaManager;
+class PolicyEngine;
+class AuthMiddleware;
 namespace query { class QueryEngine; }
 namespace prompt_engineering { class PromptManager; }
+namespace metadata { class IMetadataSecurityProvider; }
 
 namespace server {
 
@@ -230,6 +234,25 @@ public:
      */
     void attachTenantEntityOperationService(
         std::shared_ptr<TenantEntityOperationService> service);
+
+    /**
+     * @brief Install the host-owned authorization providers used by MCP reads.
+     * @param auth_middleware Host credential-currentness provider. A null
+     *        provider makes reviewed network schema/query dispatch unavailable.
+     * @param metadata_provider Exact metadata permission provider. Null fails
+     *        schema tool/resource requests closed.
+     * @param policy_engine Borrowed tenant/collection policy engine. The host
+     *        must retain it for this server's lifetime.
+     * @param database_tenant_id The trusted tenant owning this database, when
+     *        the host configures a single-tenant namespace.
+     * @note Attach before starting transports or admitting requests. No caller
+     *       identity may be supplied through MCP arguments.
+     */
+    void setAuthorizationProviders(
+        std::shared_ptr<AuthMiddleware> auth_middleware,
+        std::shared_ptr<const metadata::IMetadataSecurityProvider> metadata_provider,
+        PolicyEngine* policy_engine,
+        std::string database_tenant_id);
 
     /**
      * @brief Set Audit Logger.
@@ -585,6 +608,11 @@ private:
      */
     json promptEntityOperation(const std::string& name, const json& args);
 
+    [[nodiscard]] std::optional<json> authorizeMetadataRead() const;
+    [[nodiscard]] std::optional<json> authorizeQueryExecution(
+        const json& args) const;
+    [[nodiscard]] std::optional<json> revalidateNetworkCredential() const;
+
     // Error handling
     /**
      * @brief Create Error.
@@ -612,6 +640,7 @@ private:
         ToolHandler handler;
         std::uint64_t handler_identity = 0;
         bool approval_bound = false;
+        bool network_authorized = false;
     };
     mutable std::mutex registry_mutex_;
     std::atomic<uint64_t> tools_revision_{0};
@@ -625,6 +654,7 @@ private:
         std::string description;
         std::string mime_type;
         ResourceHandler handler;
+        bool network_authorized = false;
     };
     std::unordered_map<std::string, ResourceInfo> resources_;
 
@@ -647,6 +677,11 @@ private:
     // Database reference
     std::shared_ptr<RocksDBWrapper> db_;
     std::shared_ptr<TenantEntityOperationService> tenant_entity_service_;
+    std::shared_ptr<const metadata::IMetadataSecurityProvider>
+        metadata_security_provider_;
+    std::shared_ptr<AuthMiddleware> auth_middleware_;
+    PolicyEngine* policy_engine_ = nullptr;
+    std::string database_tenant_id_;
     
     // Schema management
     std::shared_ptr<SecondaryIndexManager> index_mgr_;

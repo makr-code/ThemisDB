@@ -85,6 +85,110 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn("push", triggers)
         self.assertEqual(triggers["push"]["branches"], ["develop"])
+        self.assertIn("CMakeLists.txt", triggers["push"]["paths"])
+        self.assertIn("src/**", triggers["push"]["paths"])
+        self.assertNotIn(".github/workflows/**", triggers["push"]["paths"])
+        workflow = load_workflow("build-mainline.yml")
+        self.assertIn("github.event_name == 'push'", workflow["concurrency"]["cancel-in-progress"])
+        self.assertIn("github.event_name == 'push'", workflow["concurrency"]["group"])
+
+    def test_long_soak_is_manual_and_bounded(self) -> None:
+        workflow = load_workflow("build-benchmarks.yml")
+        soak = workflow["jobs"]["wave-d-soak-tests"]
+        self.assertEqual(soak["timeout-minutes"], 720)
+        self.assertNotIn("github.event_name == 'schedule'", soak["if"])
+        self.assertIn("github.event_name == 'workflow_dispatch'", soak["if"])
+
+    def test_post_merge_heavy_scans_are_build_path_scoped(self) -> None:
+        codeql = load_workflow("security-codeql.yml").get(
+            True, load_workflow("security-codeql.yml").get("on", {})
+        )
+        self.assertNotIn("push", codeql)
+        self.assertIn("schedule", codeql)
+        self.assertIn("workflow_dispatch", codeql)
+
+    def test_pr_core_heavy_steps_are_changed_scope_gated(self) -> None:
+        workflow = load_workflow("gate-pr-core.yml")
+        steps = workflow["jobs"]["preflight-ci-policy"]["steps"]
+        by_name = {step.get("name"): step for step in steps}
+        self.assertIn("Classify changed files for focused PR checks", by_name)
+        for name, output in (
+            ("Test test-registration guard", "cmake"),
+            ("Test CMake registration contracts", "cmake"),
+            ("Validate centralized publishing metadata", "publishing"),
+            ("Test final runtime inference gate configuration", "runtime"),
+            ("Test transaction evidence gate", "transaction"),
+            ("Test deployment runtime and package guards", "deployment"),
+        ):
+            self.assertIn(
+                f"steps.scope.outputs.{output}",
+                by_name[name]["if"],
+            )
+        self.assertIn(
+            "steps.scope.outputs.workflow",
+            by_name["Test workflow automation contracts"]["if"],
+        )
+        self.assertIn(
+            "steps.scope.outputs.automation",
+            by_name["Test roadmap issue automation"]["if"],
+        )
+        self.assertEqual(
+            workflow["jobs"]["build-components-gate"]["if"],
+            "github.event_name == 'pull_request' && needs.preflight-ci-policy.outputs.build == 'true'",
+        )
+
+    def test_mainline_status_projector_skips_cancelled_source_runs(self) -> None:
+        workflow = load_workflow("reusable-mainline-job-status.yml")
+        self.assertEqual(
+            workflow["jobs"]["project"]["if"],
+            "github.event.workflow_run.conclusion == 'success'",
+        )
+
+    def test_wave_a_runner_disables_llm_and_external_toolchain_fallback(self) -> None:
+        script = (ROOT / "scripts" / "run_wave_a_gpu_tests.sh").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("unset CMAKE_TOOLCHAIN_FILE VCPKG_ROOT", script)
+        self.assertGreaterEqual(script.count("-DTHEMIS_ENABLE_LLM=OFF"), 2)
+        self.assertGreaterEqual(script.count("-DCMAKE_TOOLCHAIN_FILE="), 2)
+
+    def test_heavy_analysis_uses_periodic_triggers_not_all_pushes(self) -> None:
+        for name in ("msvc.yml", "build-sanitizer-nightly.yml", "wave-a-gpu-ci-execution.yml"):
+            triggers = load_workflow(name).get(
+                True, load_workflow(name).get("on", {})
+            )
+            self.assertNotIn("push", triggers)
+            self.assertNotIn("pull_request", triggers)
+            self.assertIn("schedule", triggers)
+            self.assertIn("workflow_dispatch", triggers)
+
+    def test_dependency_scan_is_manifest_scoped_on_pr_and_weekly(self) -> None:
+        triggers = load_workflow("crda.yml").get(
+            True, load_workflow("crda.yml").get("on", {})
+        )
+        self.assertEqual(
+            triggers["pull_request"]["types"],
+            ["opened", "synchronize", "reopened", "ready_for_review"],
+        )
+        self.assertIn("vcpkg.json", triggers["pull_request"]["paths"])
+        self.assertIn("**/package-lock.json", triggers["pull_request"]["paths"])
+        self.assertIn("schedule", triggers)
+
+    def test_dast_security_tooling_is_immutable(self) -> None:
+        workflow_text = (
+            WORKFLOWS / "security-dast-zap.yml"
+        ).read_text(encoding="utf-8")
+        for action in ("action-api-scan", "action-full-scan"):
+            match = re.search(
+                rf"zaproxy/{action}@([0-9a-f]{{40}})",
+                workflow_text,
+            )
+            self.assertIsNotNone(match)
+        self.assertIn(
+            "ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c",
+            workflow_text,
+        )
+        self.assertNotIn("ghcr.io/zaproxy/zaproxy:stable", workflow_text)
 
     def test_ctest_evidence_monitor_fails_closed_for_missing_or_expired_artifacts(self) -> None:
         workflow = load_workflow("maintenance-ctest-evidence-monitor.yml")
@@ -163,6 +267,53 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             if step.get("name") == "Save updated compiler and dependency cache"
         )
         self.assertIn("inputs.cache_write_enabled", save["if"])
+
+    def test_nightly_docker_timeout_leaves_summary_headroom(self) -> None:
+        workflow = load_workflow("release-nightly.yml")
+        job = workflow["jobs"]["publish-docker"]
+        build = next(
+            step for step in job["steps"]
+            if step.get("id") == "build-candidate"
+        )
+        self.assertLessEqual(job["timeout-minutes"], 240)
+        self.assertLessEqual(build["timeout-minutes"], job["timeout-minutes"] - 15)
+
+    def test_nightly_release_requires_successful_scheduled_mainline(self) -> None:
+        nightly = load_workflow("release-nightly.yml")
+        condition = nightly["jobs"]["check-changes"]["if"]
+        self.assertIn("conclusion == 'success'", condition)
+        self.assertNotIn("conclusion == 'failure'", condition)
+        mainline = load_workflow("release-mainline.yml")
+        triggers = mainline.get(True, mainline.get("on", {}))
+        self.assertNotIn("workflow_run", triggers)
+
+    def test_nightly_reuses_exact_mainline_run_packages(self) -> None:
+        nightly = load_workflow("release-nightly.yml")
+        jobs = nightly["jobs"]
+        build = jobs["build-matrix"]
+        reuse = jobs["reuse-mainline-packages"]
+        self.assertIn("github.event_name == 'workflow_dispatch'", build["if"])
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", reuse["if"])
+        download = next(
+            step for step in reuse["steps"]
+            if step.get("name") == "Download exact Mainline package artifacts"
+        )
+        self.assertIn("github.event.workflow_run.run_number", download["with"]["pattern"])
+        self.assertEqual(download["with"]["run-id"], "${{ github.event.workflow_run.id }}")
+        verify = next(
+            step for step in reuse["steps"]
+            if step.get("name") == "Verify reusable package identity"
+        )
+        self.assertIn("github.event.workflow_run.head_sha", verify["env"]["SOURCE_SHA"])
+
+    def test_scheduled_coverage_push_failures_are_visible(self) -> None:
+        workflow = load_workflow("coverage-report-nightly.yml")
+        step = next(
+            item for item in workflow["jobs"]["coverage-collection"]["steps"]
+            if item.get("name") == "Update baseline on develop"
+        )
+        self.assertNotIn('git push || echo', step["run"])
+        self.assertIn("git push", step["run"])
 
     def test_release_dispatch_scope_profiles_are_user_facing_and_safe(self) -> None:
         workflow = load_workflow("release-mainline.yml")
@@ -282,9 +433,12 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                 "project(evidence_fixture C)\n"
                 "enable_testing()\n"
                 "add_executable(runner runner.c)\n"
+                'file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/runner.target-file.txt" '
+                'CONTENT "$<TARGET_FILE:runner>")\n'
                 "foreach(name IN ITEMS normal benchmark)\n"
                 '  add_test(NAME "${name}" COMMAND "${CMAKE_COMMAND}"\n'
-                '    "-DTARGET_NAME=runner" "-DTARGET_FILE=$<TARGET_FILE:runner>"\n'
+                '    "-DTARGET_NAME=runner"\n'
+                '    "-DTARGET_FILE_MANIFEST=${CMAKE_BINARY_DIR}/runner.target-file.txt"\n'
                 f'    "-DBUILD_DIR=${{CMAKE_BINARY_DIR}}" -P "{runner}")\n'
                 "endforeach()\n"
                 'set_tests_properties(benchmark PROPERTIES LABELS "tier:benchmark")\n',
@@ -474,7 +628,18 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIs(manual["dry_run"]["default"], True)
         self.assertIs(manual["create_docs_pr"]["default"], False)
         self.assertIs(manual["sync_issues"]["default"], False)
-        self.assertEqual(manual["max_new_issues"]["default"], "3")
+        self.assertEqual(manual["max_new_issues"]["default"], "10")
+        self.assertEqual(
+            manual["max_new_issues"]["options"],
+            ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
+        )
+        self.assertEqual(
+            triggers["schedule"],
+            [
+                {"cron": "15 3 * * 2"},
+                {"cron": "15 3 * * 0,1,3,4,5,6"},
+            ],
+        )
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertEqual(workflow["concurrency"]["cancel-in-progress"], False)
 
@@ -497,10 +662,34 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             jobs["issue-sync"]["permissions"],
             {"actions": "read", "contents": "read", "issues": "write"},
         )
-        self.assertIn("DEVELOPER_DIARY_ISSUE_SYNC_ENABLED", jobs["issue-sync"]["if"])
+        self.assertIn(
+            "always() && needs.issue-preview.result == 'success'",
+            jobs["issue-sync"]["if"],
+        )
+        self.assertIn("inputs.dry_run != true", jobs["issue-sync"]["if"])
+        activation = jobs["issue-sync"]["steps"][0]
+        self.assertEqual(activation["id"], "activation")
+        self.assertIn("SYNC_INPUT", activation["env"])
+        self.assertIn("DRY_RUN_INPUT", activation["env"])
+        self.assertIn(
+            "vars.DEVELOPER_DIARY_ISSUE_SYNC_ENABLED",
+            activation["env"]["SYNC_ENABLED"],
+        )
+        self.assertTrue(
+            all(
+                step.get("if") == "steps.activation.outputs.enabled == 'true'"
+                for step in jobs["issue-sync"]["steps"][1:]
+            )
+        )
+        checkout = jobs["issue-sync"]["steps"][1]
+        self.assertIn("github.ref_name", checkout["with"]["ref"])
         self.assertEqual(
             jobs["documentation-pr"]["permissions"],
             {"actions": "read", "contents": "read"},
+        )
+        self.assertIn(
+            "github.event.schedule == '15 3 * * 2'",
+            jobs["documentation-pr"]["if"],
         )
         pr_step = next(
             step for step in jobs["documentation-pr"]["steps"]
@@ -512,6 +701,101 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             {step.get("uses") for step in jobs["documentation-pr"]["steps"]},
         )
         self.assertEqual(jobs["run-summary"]["if"], "always()")
+
+    def test_copilot_roadmap_queue_is_serialized_and_human_gated(self) -> None:
+        workflow = load_workflow("maintenance-copilot-roadmap-queue.yml")
+        triggers = workflow.get(True, workflow.get("on", {}))
+        self.assertEqual(
+            triggers["schedule"],
+            [{"cron": "15 * * * *"}],
+        )
+        self.assertIs(
+            triggers["workflow_dispatch"]["inputs"]["dry_run"]["default"],
+            True,
+        )
+        self.assertEqual(
+            triggers["pull_request"],
+            {
+                "types": ["ready_for_review", "closed"],
+                "branches": ["develop"],
+            },
+        )
+        self.assertEqual(triggers["issue_comment"], {"types": ["created"]})
+        self.assertEqual(triggers["push"], {"branches": ["develop"]})
+        self.assertEqual(workflow["concurrency"]["group"], "copilot-roadmap-queue")
+        self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
+
+        job = workflow["jobs"]["queue"]
+        self.assertEqual(job["steps"][0]["with"]["ref"], "develop")
+        self.assertEqual(
+            job["permissions"],
+            {
+                "contents": "read",
+                "issues": "write",
+                "pull-requests": "write",
+            },
+        )
+        advance = next(
+            step for step in job["steps"]
+            if step.get("name") == "Inspect or advance serialized queue"
+        )
+        self.assertIn("github.event_name == 'pull_request'", advance["run"])
+        self.assertIn("github.event_name == 'push'", advance["run"])
+        self.assertIn("inputs.dry_run == false", advance["run"])
+        self.assertIn("--apply", advance["run"])
+        self.assertEqual(advance["env"]["GH_TOKEN"], "${{ github.token }}")
+        self.assertEqual(
+            advance["env"]["COPILOT_OAUTH_TOKEN"],
+            "${{ secrets.THEMIS_TOKEN }}",
+        )
+        self.assertIn("COPILOT_ROADMAP_QUEUE_ENABLED", job["if"])
+        self.assertIn("github.event_name == 'issue_comment'", job["if"])
+        self.assertIn("github.event_name == 'push'", job["if"])
+        self.assertIn("github.event.comment.user.login", job["if"])
+        self.assertIn("github.event_name == 'issue_comment'", advance["run"])
+        self.assertIn(
+            "github.event.pull_request.head.repo.full_name == github.repository",
+            job["if"],
+        )
+        self.assertIn("START COPILOT CODING AGENT SUFFIX", job["if"])
+        self.assertIn("Fixes #", job["if"])
+
+    def test_copilot_templates_require_research_plan_todo_execute_verify(self) -> None:
+        templates = [
+            ROOT / ".github" / "pull_request_template.md",
+            ROOT / ".github" / "PULL_REQUEST_TEMPLATE" / "ci-fix.md",
+            ROOT / ".github" / "PULL_REQUEST_TEMPLATE" / "epic-branch-flow.md",
+            ROOT / ".github" / "copilot" / "PR_AI_REPORT_TEMPLATE.md",
+        ]
+        for template in templates:
+            with self.subTest(template=template.name):
+                text = template.read_text(encoding="utf-8")
+                self.assertRegex(text, r"(?i)research")
+                self.assertRegex(text, r"(?i)plan")
+                self.assertRegex(text, r"(?i)todo")
+                self.assertRegex(text, r"(?i)execut")
+                self.assertRegex(text, r"(?i)validat")
+
+    def test_canonical_metadata_workflows_publish_run_summaries(self) -> None:
+        for name in (
+            "maintenance-label-aliases.yml",
+            "maintenance-labels-canonical.yml",
+            "maintenance-milestones-canonical.yml",
+        ):
+            with self.subTest(workflow=name):
+                workflow = load_workflow(name)
+                text = (ROOT / ".github" / "workflows" / name).read_text(
+                    encoding="utf-8",
+                )
+                self.assertIn("GITHUB_STEP_SUMMARY", text)
+                jobs = workflow["jobs"]
+                self.assertTrue(
+                    any(
+                        "GITHUB_STEP_SUMMARY" in step.get("run", "")
+                        for job in jobs.values()
+                        for step in job.get("steps", [])
+                    )
+                )
 
     def test_mainline_and_llm_manual_dry_runs_preserve_validation_and_suppress_tracker_writes(self) -> None:
         mainline = load_workflow("build-mainline.yml")
@@ -1628,9 +1912,16 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             for name in ("ARCHITECTURE.JSON", "ARCHITECTURE.md"):
                 (artifacts / name).write_text("generated one\n", encoding="utf-8")
 
+            bash = shutil.which("bash")
+            if os.name == "nt":
+                git_bash = Path(os.environ.get("ProgramFiles", "")) / "Git" / "bin" / "bash.exe"
+                if git_bash.is_file():
+                    bash = str(git_bash)
+            self.assertIsNotNone(bash, "A POSIX bash executable is required for this workflow test")
+
             def publish() -> subprocess.CompletedProcess:
                 return subprocess.run(
-                    ["bash", "-e", "-c", script], cwd=work, capture_output=True, text=True,
+                    [bash, "-e", "-c", script], cwd=work, capture_output=True, text=True,
                     env={**os.environ, "GITHUB_OUTPUT": str(root / "output")},
                 )
 
@@ -1693,9 +1984,6 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertEqual(workflow["permissions"], {})
         expected_job_permissions = {
             "run-summary": {"contents": "read"},
-            "sync-labels": {"contents": "read", "issues": "write"},
-            "sync-milestones": {"contents": "read", "issues": "write"},
-            "assign-milestone": {"contents": "read", "issues": "write"},
             "recommend-closures": {"issues": "write", "pull-requests": "read"},
         }
         for job_name, permissions in expected_job_permissions.items():
@@ -1707,16 +1995,14 @@ class WorkflowDryRunContractTests(unittest.TestCase):
 
     def test_housekeeping_pull_request_target_uses_trusted_base_context(self) -> None:
         workflow = load_workflow("maintenance-housekeeping.yml")
+        workflow_text = (WORKFLOWS / "maintenance-housekeeping.yml").read_text(encoding="utf-8")
         triggers = workflow.get(True, workflow.get("on"))
-        pull_request_target = triggers["pull_request_target"]
-
         self.assertNotIn("pull_request", triggers)
-        self.assertEqual(pull_request_target["branches"], ["develop", "community"])
-        self.assertIn(".github/labels.yml", pull_request_target["paths"])
-        self.assertIn(".github/milestones.yml", pull_request_target["paths"])
+        self.assertNotIn("pull_request_target", triggers)
+        self.assertNotIn("issues", triggers)
 
         base_ref = "${{ github.event.pull_request.base.sha || github.sha }}"
-        for job_name in ("run-summary", "assign-milestone"):
+        for job_name in ("run-summary",):
             with self.subTest(job=job_name):
                 checkout = next(
                     step for step in workflow["jobs"][job_name]["steps"]
@@ -1729,6 +2015,46 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             "github.event.pull_request.number || github.ref",
             workflow["concurrency"]["group"],
         )
+
+    def test_canonical_label_and_milestone_workflows_are_separate_and_safe(self) -> None:
+        labels = load_workflow("maintenance-labels-canonical.yml")
+        milestones = load_workflow("maintenance-milestones-canonical.yml")
+        for workflow in (labels, milestones):
+            triggers = workflow.get(True, workflow.get("on", {}))
+            self.assertIn("schedule", triggers)
+            self.assertIn("workflow_dispatch", triggers)
+            self.assertNotIn("issues", triggers)
+            self.assertNotIn("pull_request_target", triggers)
+        label_job = labels["jobs"]["sync"]
+        self.assertEqual(label_job["permissions"]["issues"], "write")
+        label_script = next(
+            step for step in label_job["steps"]
+            if step.get("name") == "Sync canonical labels and report drift"
+        )["run"]
+        self.assertIn("sync_canonical_metadata.py", label_script)
+        self.assertIn("labels", label_script)
+        milestone_job = milestones["jobs"]["sync"]
+        milestone_steps = milestone_job["steps"]
+        registry = next(
+            step for step in milestone_steps if step.get("name") == "Sync registry milestones"
+        )
+        assignment = next(
+            step
+            for step in milestone_steps
+            if step.get("name") == "Assign only missing milestones from trusted labels"
+        )
+        self.assertIn("milestones", registry["run"])
+        self.assertIn("assign-milestones", assignment["run"])
+        aliases = load_workflow("maintenance-label-aliases.yml")
+        alias_triggers = aliases.get(True, aliases.get("on", {}))
+        self.assertIn("schedule", alias_triggers)
+        alias_step = next(
+            step
+            for step in aliases["jobs"]["migrate"]["steps"]
+            if step.get("name") == "Migrate canonical aliases"
+        )
+        self.assertIn("migrate-label-aliases", alias_step["run"])
+        self.assertIn("--limit", alias_step["run"])
         self.assertNotIn("github.event.pull_request.head", str(workflow["jobs"]))
         self.assertNotIn("github.head_ref", str(workflow["jobs"]))
 
@@ -2096,6 +2422,26 @@ async function exercise(operation, existing, allowMissing = false, existingState
             {"contents": "write", "issues": "write"},
         )
         self.assertEqual(wiki_publish["jobs"]["run-summary"]["permissions"], {"contents": "read"})
+
+    def test_wiki_publish_uses_only_trusted_bot_branch_metadata(self) -> None:
+        workflow = load_workflow("wiki-publish-from-issue.yml")
+        steps = workflow["jobs"]["wiki_publish_from_issue"]["steps"]
+        extraction = next(
+            step for step in steps
+            if step.get("id") == "extract_branch"
+        )
+        script = extraction["with"]["script"]
+        self.assertIn("comment.user?.login === 'github-actions[bot]'", script)
+        self.assertIn("wiki-run-[0-9]+", script)
+        self.assertIn("core.setFailed", script)
+        build = next(step for step in steps if step.get("name") == "Build wiki staging")
+        self.assertEqual(
+            build["env"]["SOURCE_BRANCH"],
+            "${{ steps.extract_branch.outputs.source_branch }}",
+        )
+        self.assertNotIn("${{ steps.extract_branch.outputs.source_branch }}", build["run"])
+        self.assertIn('git check-ref-format --branch "$SOURCE_BRANCH"', build["run"])
+        self.assertIn("refs/heads/${SOURCE_BRANCH}", build["run"])
 
     def test_maintenance_issue_triage_dry_run_preserves_analysis_and_scheduled_writes(self) -> None:
         workflow = load_workflow("maintenance-issues.yml")
@@ -2601,12 +2947,20 @@ async function exercise(operation, existing, allowMissing = false, existingState
         )
         self.assertIn("FOD_TENANT", provider["env"])
         self.assertIn("SSC_TOKEN", provider["env"])
-        require_provider = next(
-            step for step in fortify_steps
-            if step.get("name") == "Require configured Fortify provider for live scans"
+        self.assertIn("DEBRICKED_TOKEN", provider["env"])
+        self.assertIn("${DEBRICKED_TOKEN:-}", provider["run"])
+        self.assertFalse(any(
+            "Require configured Fortify provider" in step.get("name", "")
+            for step in fortify_steps
+        ))
+        self.assertIn(
+            "available=false",
+            provider["run"],
         )
-        self.assertIn("available == 'false'", require_provider["if"])
-        self.assertIn("exit 1", require_provider["run"])
+        self.assertIn(
+            "vendor scan is skipped",
+            provider["run"],
+        )
         self.assertEqual(
             {name: scanner["env"][name] for name in (
                 "FOD_TENANT", "FOD_USER", "FOD_PASSWORD", "SSC_URL",
@@ -2628,7 +2982,7 @@ async function exercise(operation, existing, allowMissing = false, existingState
             "github.event_name == 'workflow_dispatch' && inputs.dry_run == true",
         )
         self.assertIn("intentionally skipped", skipped["run"])
-        self.assertIn("Scheduled runs", skipped["run"])
+        self.assertIn("otherwise they skip successfully", skipped["run"])
 
     @unittest.skipIf(os.name == "nt", "Bash script execution is covered by Linux CI")
     def test_dast_dry_run_retains_reports_and_rejects_unsupported_modes(self) -> None:
@@ -2683,6 +3037,27 @@ async function exercise(operation, existing, allowMissing = false, existingState
                     accepted,
                     result.stderr.decode("utf-8", errors="replace"),
                 )
+
+    def test_dast_builds_reuse_one_shared_gha_cache_scope(self) -> None:
+        workflow = load_workflow("security-dast-zap.yml")
+        builds = []
+        for job_id in ("zap-baseline", "zap-api-scan", "zap-full-scan"):
+            step = next(
+                step
+                for step in workflow["jobs"][job_id]["steps"]
+                if step.get("name") == "Build ThemisDB image (Community, CPU-only, no tests)"
+            )
+            builds.append(step["run"])
+
+        for command in builds:
+            self.assertIn(
+                "--cache-from type=gha,scope=themisdb-dast-amd64-community",
+                command,
+            )
+            self.assertIn(
+                "--cache-to type=gha,mode=max,scope=themisdb-dast-amd64-community",
+                command,
+            )
 
         jobs = workflow["jobs"]
         for job_name, upload_name, artifact_name in (

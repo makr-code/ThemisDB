@@ -1,7 +1,7 @@
 # Importers Module: Production-Readiness Assessment & Roadmap
 
 **Version:** 2.1
-**Last Updated:** 2026-04-06
+**Last Updated:** 2026-12-22
 **Scope:** Importers module hardening, observability, and feature coverage
 
 ---
@@ -13,6 +13,8 @@ all supported connectors (PostgreSQL v2.1, MySQL/MariaDB, MongoDB, SQLite, Oracl
 S3, flat files).  All gaps identified in the original assessment have been addressed.
 Advanced capabilities added through v2.1 include MDM entity deduplication, adaptive import
 optimization, data quality assessment, CRDT-based import, and a GUI import wizard.
+This assessment does not include an HTTP import service: the unowned
+`ImportApiHandler` surface was retired under SVR-IMP-01.
 
 > **Note:** "Production-Ready" applies to the v2.1 feature set documented here.
 > Additional features remain planned for future versions (Microsoft SQL Server importer,
@@ -315,13 +317,10 @@ Added explicit mappings for previously unmapped types:
       `themisdb_import_errors_total{code}`,
       `themisdb_import_tables_total`.
       See the [runbook](../features/importers_runbook.md) for PrometheusMetrics wiring example.
-- [x] Prometheus REST endpoint via `ImportApiHandler` (`httplib`, same pattern as
-      `branch_api_handler.cpp`).  Routes:
-      - `POST /api/v1/import/postgresql` – start async import, returns job handle JSON
-      - `GET /api/v1/import/{job_id}/status` – live progress + final stats
-      - `POST /api/v1/import/{job_id}/cancel` – cancel a running job
-      - `GET /api/v1/import/jobs` – list all known jobs
-      - `GET /api/v1/import/metrics` – Prometheus text format (scrape endpoint)
+- [x] Import metrics remain available to owned callers through
+      `ImportOptions.metrics_callback`. The formerly proposed Prometheus
+      `/api/v1/import/*` surface was retired under SVR-IMP-01 because the handler
+      had no production owner, route registration or destination consumer.
 - [x] Add OpenTelemetry spans around batch processing for distributed tracing.
       **Implemented (v1.6):** `SpanCallback` type alias + `ImportOptions.tracing_callback`;
       spans emitted for `import_total`, `parse_table`, `copy_block`, `insert_batch`,
@@ -409,8 +408,9 @@ Added explicit mappings for previously unmapped types:
       `--max-row-size`, `--include-table`, `--exclude-table`, `--output-json`, etc.
 - [x] Delta / incremental import: skip already-imported rows using FNV-1a content hashes
       persisted in `delta_hash_file`; configurable per-column key via `delta_key_columns`.
-- [x] Operator API: list active imports (`GET /api/v1/import/jobs`), cancel by ID
-      (`POST /api/v1/import/{id}/cancel`), live progress (`GET /api/v1/import/{id}/status`).
+- [ ] A future operator API requires an owned HTTP adapter, authenticated
+      tenant/resource context, durable destination, bounded async lifetime and
+      cancellation contract. No compatibility route currently exists.
 
 ---
 
@@ -537,7 +537,6 @@ over upsert, merge, and skip workflows via `ImportOptions.conflict_strategy`.
 
 - [PostgreSQL Importer Source](../src/importers/postgres_importer.cpp)
 - [Importer Interface](../include/importers/importer_interface.h)
-- [Import API Handler](../include/server/import_api_handler.h)
 - [Exporters Roadmap](exporters_roadmap.md)
 - [Importers Runbook](../features/importers_runbook.md)
 - [Error Handling Guide](error_handling/README.md)

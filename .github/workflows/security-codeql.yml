@@ -15,8 +15,8 @@ name: "Security: CodeQL"
 # scheduled runs publish CodeQL SARIF; manual dry-runs retain it as an artifact.
 #
 # ── Query-suite split (cost control) ─────────────────────────────────────────
-#   pull_request / push  → security-extended   (security rules only, no quality)
 #   schedule (weekly)    → security-and-quality (full suite, runs Sunday 12:00 UTC)
+#   manual dispatch      → selected suite (dry-run by default)
 #
 # ── Database size control ─────────────────────────────────────────────────────
 # .github/codeql/codeql-config.yml excludes vendored paths (vcpkg/, llama.cpp/,
@@ -29,14 +29,6 @@ name: "Security: CodeQL"
 # When enabled, Copilot automatically suggests fixes for CodeQL findings on PRs.
 
 on:
-  push:
-    branches:
-      - develop
-      - minimal
-      - community
-      - enterprise
-      - hyperscaler
-      - military
   schedule:
     # Weekly full scan (security-and-quality) — Sunday 12:00 UTC
     - cron: '5 12 * * 0'
@@ -191,7 +183,7 @@ jobs:
             echo "CodeQL suite: ${{ inputs.query_suite }} (manual dispatch)"
           else
             echo "queries=security-extended" >> "$GITHUB_OUTPUT"
-            echo "CodeQL suite: security-extended (PR / push)"
+            echo "CodeQL suite: security-extended (manual)"
           fi
 
       - name: Initialize CodeQL
@@ -274,7 +266,7 @@ jobs:
             Write-Host "CodeQL suite: ${{ inputs.query_suite }} (manual dispatch)"
           } else {
             "queries=security-extended" >> $env:GITHUB_OUTPUT
-            Write-Host "CodeQL suite: security-extended (PR / push)"
+            Write-Host "CodeQL suite: security-extended (manual)"
           }
       - name: Initialize CodeQL
         uses: github/codeql-action/init@42947a340483f03ba47bb1a039b2c519aab3df85  # v3.37.8

@@ -1548,7 +1548,6 @@ TEST(TransactionProcessCrashRecovery, HelperWalReplaysLatestIdIncarnationAfterPr
             std::string(delete_before.value()->begin(),
                         delete_before.value()->end()),
             "created");
-
         CrashRecoveryManager recovery(wal_path.string(), false);
         ASSERT_TRUE(recovery.needsRecovery());
         EXPECT_EQ(recovery.getInFlightTransactionIds(),

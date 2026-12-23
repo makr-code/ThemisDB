@@ -23,7 +23,7 @@ inline constexpr RouteAuthPolicy kRouteAuthPolicies[] = {
 
 inline constexpr RouteAuthPolicy kWebSocketAuthPolicies[] = {
     {"/v1/ws", "data:read"}, {"/v2/ws", "data:read"},
-    {"/v2/changes", "cdc:read"}, {"/v2/cdc/stream", "cdc:read"},
+    {"/v2/changes", "cdc:subscribe"}, {"/v2/cdc/stream", "cdc:subscribe"},
     {"/mcp/ws", "admin"}
 };
 

@@ -10,6 +10,7 @@
 #include "sharding/paxos_snapshot.h"
 #include "sharding/paxos_wal.h"
 #include "sharding/transaction_wal.h"
+#include "sharding/distributed_transaction.h"
 #include "sharding/wal_manager.h"
 #include "storage/wal_storage.h"
 
@@ -33,6 +34,8 @@ using themis::sharding::WALManager;
 using themis::sharding::WALManagerConfig;
 using themis::sharding::WALManagerSharedConfig;
 using themis::sharding::WALManagerSharedOwner;
+using themis::sharding::WALCapacityReservation;
+using themis::sharding::kRaftSharedWALCodec;
 using themis::sharding::WALEntry;
 using themis::sharding::WALEntryType;
 using themis::sharding::WALTypeDomain;
@@ -165,6 +168,290 @@ TEST_F(WALTypeDomainTest, CanonicalDefaultRemainsRestrictedToOneThroughEight) {
     WALManager reopened(config);
     EXPECT_EQ(replayed, 8);
     EXPECT_EQ(reopened.readRange(LSN(0, 0)).size(), 8);
+}
+
+TEST_F(WALTypeDomainTest,
+       DedicatedCursorTracksNextAppendAcrossEmptyAndPopulatedReopens) {
+    const auto directory = domainPath("dedicated-next-lsn");
+    const auto config = managerConfig(directory);
+
+    {
+        WALManager fresh(config);
+        EXPECT_EQ(fresh.getCurrentLSN(), LSN(1, 1));
+        EXPECT_TRUE(fresh.readRange(LSN(0, 0)).empty());
+    }
+    {
+        WALManager empty_reopened(config);
+        EXPECT_EQ(empty_reopened.getCurrentLSN(), LSN(1, 1));
+    }
+
+    {
+        WALManager populated(config);
+        EXPECT_EQ(populated.append(rawEntry(static_cast<uint8_t>(
+                      WALEntryType::INSERT))),
+                  LSN(1, 1));
+        EXPECT_EQ(populated.getCurrentLSN(), LSN(1, 2));
+        EXPECT_EQ(populated.readRange(LSN(1, 1),
+                                      populated.getCurrentLSN()).size(),
+                  1u);
+    }
+
+    for (int reopen = 0; reopen < 2; ++reopen) {
+        WALManager recovered(config);
+        EXPECT_EQ(recovered.getCurrentLSN(), LSN(1, 2));
+        const auto entries =
+            recovered.readRange(LSN(1, 1), recovered.getCurrentLSN());
+        ASSERT_EQ(entries.size(), 1u);
+        EXPECT_EQ(entries.front().lsn, LSN(1, 1));
+    }
+}
+
+TEST_F(WALTypeDomainTest,
+       SharedCursorTracksPhysicalNextAppendAcrossRepeatedReopens) {
+    const auto directory = domainPath("shared-next-lsn");
+    WALManagerSharedConfig shared;
+    shared.wal_directory = directory.string();
+    shared.streams = {{
+        "transaction/a",
+        std::string(themis::sharding::kTransactionSharedWALCodec),
+        "coordinator-a"}};
+
+    const auto configure = [&shared](const std::shared_ptr<WALManagerSharedOwner>& owner) {
+        WALManagerConfig config;
+        config.shared_owner = owner;
+        config.shared_stream_id = "transaction/a";
+        config.shared_codec_id =
+            std::string(themis::sharding::kTransactionSharedWALCodec);
+        config.shared_shard_id = "coordinator-a";
+        config.sync_on_write = shared.sync_on_write;
+        config.reject_incomplete_tail = true;
+        return config;
+    };
+
+    {
+        auto opened = WALManagerSharedOwner::open(shared);
+        ASSERT_TRUE(opened);
+        {
+            WALManager manager(
+                configure(*opened), WALTypeDomain::TRANSACTION);
+            EXPECT_EQ((*opened)->lastSequence(), 1u);
+            EXPECT_EQ(manager.getCurrentLSN(), LSN(1, 2));
+            EXPECT_TRUE(manager.readRange(LSN(0, 0)).empty());
+        }
+    }
+    {
+        auto reopened = WALManagerSharedOwner::open(shared);
+        ASSERT_TRUE(reopened);
+        WALManager manager(
+            configure(*reopened), WALTypeDomain::TRANSACTION);
+        EXPECT_EQ((*reopened)->lastSequence(), 1u);
+        EXPECT_EQ(manager.getCurrentLSN(), LSN(1, 2));
+    }
+
+    {
+        auto reopened = WALManagerSharedOwner::open(shared);
+        ASSERT_TRUE(reopened);
+        WALManager manager(
+            configure(*reopened), WALTypeDomain::TRANSACTION);
+        WALEntry entry;
+        entry.type = static_cast<WALEntryType>(130);
+        entry.data = {{"transaction_id", "txn-current"},
+                      {"protocol", 2}};
+        const auto appended = manager.append(entry);
+        EXPECT_EQ(appended, LSN(1, 2));
+        EXPECT_EQ((*reopened)->lastSequence(), 2u);
+        EXPECT_EQ(manager.getCurrentLSN(), LSN(1, 3));
+    }
+
+    for (int reopen = 0; reopen < 2; ++reopen) {
+        auto reopened = WALManagerSharedOwner::open(shared);
+        ASSERT_TRUE(reopened);
+        WALManager manager(
+            configure(*reopened), WALTypeDomain::TRANSACTION);
+        EXPECT_EQ((*reopened)->lastSequence(), 2u);
+        EXPECT_EQ(manager.getCurrentLSN(), LSN(1, 3));
+        const auto entries =
+            manager.readRange(LSN(0, 0), manager.getCurrentLSN());
+        ASSERT_EQ(entries.size(), 1u);
+        EXPECT_EQ(entries.front().lsn, LSN(1, 2));
+    }
+}
+
+TEST_F(WALTypeDomainTest,
+       SharedShippingWindowProvesLogicalStreamAndRejectsEviction) {
+    const auto directory = domainPath("shared-shipping-window");
+    WALManagerSharedConfig shared;
+    shared.wal_directory = directory.string();
+    shared.streams = {
+        {"transaction/a",
+         std::string(themis::sharding::kTransactionSharedWALCodec),
+         "coordinator-a"},
+        {"transaction/b",
+         std::string(themis::sharding::kTransactionSharedWALCodec),
+         "coordinator-b"}};
+
+    auto opened = WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(opened);
+    auto owner = std::move(*opened);
+
+    WALManagerConfig first_config;
+    first_config.shared_owner = owner;
+    first_config.shared_stream_id = "transaction/a";
+    first_config.shared_codec_id =
+        std::string(themis::sharding::kTransactionSharedWALCodec);
+    first_config.shared_shard_id = "coordinator-a";
+    first_config.max_in_memory_entries = 2;
+    first_config.sync_on_write = shared.sync_on_write;
+    WALManager first(first_config, WALTypeDomain::TRANSACTION);
+
+    WALManagerConfig second_config = first_config;
+    second_config.shared_stream_id = "transaction/b";
+    second_config.shared_shard_id = "coordinator-b";
+    WALManager second(second_config, WALTypeDomain::TRANSACTION);
+
+    WALEntry first_entry;
+    first_entry.type = static_cast<WALEntryType>(130);
+    first_entry.data = {{"transaction_id", "a-1"}, {"protocol", 2}};
+    EXPECT_EQ(first.append(first_entry), LSN(1, 2));
+
+    WALEntry other_entry = first_entry;
+    other_entry.data["transaction_id"] = "b-1";
+    EXPECT_EQ(second.append(other_entry), LSN(1, 3));
+
+    first_entry.data["transaction_id"] = "a-2";
+    EXPECT_EQ(first.append(first_entry), LSN(1, 4));
+
+    themis::sharding::WALShippingWindow complete;
+    ASSERT_TRUE(first.readShippingWindow(LSN(0, 0), complete));
+    ASSERT_EQ(complete.entries.size(), 2u);
+    EXPECT_EQ(complete.entries[0].lsn, LSN(1, 2));
+    EXPECT_EQ(complete.entries[1].lsn, LSN(1, 4));
+    EXPECT_EQ(complete.tail_lsn, LSN(1, 5));
+
+    first_entry.data["transaction_id"] = "a-3";
+    EXPECT_EQ(first.append(first_entry), LSN(1, 5));
+    themis::sharding::WALShippingWindow incomplete;
+    EXPECT_FALSE(first.readShippingWindow(LSN(1, 2), incomplete));
+    EXPECT_TRUE(incomplete.entries.empty());
+    EXPECT_EQ(incomplete.tail_lsn, LSN(1, 6));
+    ASSERT_TRUE(first.readShippingWindow(LSN(1, 3), incomplete));
+    ASSERT_EQ(incomplete.entries.size(), 2u);
+    EXPECT_EQ(incomplete.entries[0].lsn, LSN(1, 4));
+    EXPECT_EQ(incomplete.entries[1].lsn, LSN(1, 5));
+    EXPECT_EQ(incomplete.tail_lsn, LSN(1, 6));
+}
+
+TEST_F(WALTypeDomainTest,
+       SharedShippingWindowSurvivesOtherStreamAppendsAcrossReopen) {
+    const auto directory = domainPath("shared-shipping-reopen-suffix");
+    WALManagerSharedConfig shared;
+    shared.wal_directory = directory.string();
+    shared.streams = {
+        {"transaction/a",
+         std::string(themis::sharding::kTransactionSharedWALCodec),
+         "coordinator-a"},
+        {"transaction/b",
+         std::string(themis::sharding::kTransactionSharedWALCodec),
+         "coordinator-b"}};
+
+    const auto configure = [&shared](
+        const std::shared_ptr<WALManagerSharedOwner>& owner,
+        const std::string& stream,
+        const std::string& shard) {
+        WALManagerConfig config;
+        config.shared_owner = owner;
+        config.shared_stream_id = stream;
+        config.shared_codec_id =
+            std::string(themis::sharding::kTransactionSharedWALCodec);
+        config.shared_shard_id = shard;
+        config.sync_on_write = shared.sync_on_write;
+        config.max_in_memory_entries = 1;
+        return config;
+    };
+
+    auto first_open = WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(first_open);
+    {
+        auto owner = std::move(*first_open);
+        WALManager first(
+            configure(owner, "transaction/a", "coordinator-a"),
+            WALTypeDomain::TRANSACTION);
+        WALManager second(
+            configure(owner, "transaction/b", "coordinator-b"),
+            WALTypeDomain::TRANSACTION);
+
+        WALEntry entry;
+        entry.type = static_cast<WALEntryType>(130);
+        entry.data = {{"transaction_id", "a-1"}, {"protocol", 2}};
+        EXPECT_EQ(first.append(entry), LSN(1, 2));
+        entry.data["transaction_id"] = "b-1";
+        EXPECT_EQ(second.append(entry), LSN(1, 3));
+        entry.data["transaction_id"] = "a-2";
+        EXPECT_EQ(first.append(entry), LSN(1, 4));
+
+        themis::sharding::WALShippingWindow window;
+        EXPECT_FALSE(first.readShippingWindow(LSN(1, 2), window));
+        ASSERT_TRUE(first.readShippingWindow(LSN(1, 3), window));
+        ASSERT_EQ(window.entries.size(), 1u);
+        EXPECT_EQ(window.entries.front().lsn, LSN(1, 4));
+    }
+
+    auto reopened = WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(reopened);
+    WALManager recovered(
+        configure(*reopened, "transaction/a", "coordinator-a"),
+        WALTypeDomain::TRANSACTION);
+    themis::sharding::WALShippingWindow window;
+    EXPECT_FALSE(recovered.readShippingWindow(LSN(1, 2), window));
+    EXPECT_TRUE(window.entries.empty());
+    ASSERT_TRUE(recovered.readShippingWindow(LSN(1, 3), window));
+    ASSERT_EQ(window.entries.size(), 1u);
+    EXPECT_EQ(window.entries.front().lsn, LSN(1, 4));
+}
+
+TEST_F(WALTypeDomainTest,
+       SharedShippingWindowFailsClosedAtTailAfterOwnerPublicationPoison) {
+    const auto directory = domainPath("shared-shipping-poisoned-tail");
+    WALManagerSharedConfig shared;
+    shared.wal_directory = directory.string();
+    shared.streams = {{
+        "transaction/a",
+        std::string(themis::sharding::kTransactionSharedWALCodec),
+        "coordinator-a"}};
+    auto opened = WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(opened);
+    auto owner = std::move(*opened);
+
+    WALManagerConfig config;
+    config.shared_owner = owner;
+    config.shared_stream_id = "transaction/a";
+    config.shared_codec_id =
+        std::string(themis::sharding::kTransactionSharedWALCodec);
+    config.shared_shard_id = "coordinator-a";
+    config.sync_on_write = shared.sync_on_write;
+    WALManager manager(config, WALTypeDomain::TRANSACTION);
+
+#if defined(_WIN32)
+    ASSERT_EQ(_putenv_s(
+                  "THEMIS_TEST_WAL_THROW_AFTER_SHARED_MANAGER_APPEND_ONCE",
+                  "1"),
+              0);
+#else
+    ASSERT_EQ(setenv(
+                  "THEMIS_TEST_WAL_THROW_AFTER_SHARED_MANAGER_APPEND_ONCE",
+                  "1", 1),
+              0);
+#endif
+    WALEntry entry;
+    entry.type = static_cast<WALEntryType>(130);
+    entry.data = {{"transaction_id", "txn-poison"}, {"protocol", 2}};
+    EXPECT_THROW(manager.append(entry), std::runtime_error);
+
+    themis::sharding::WALShippingWindow window;
+    const auto tail = manager.getCurrentLSN();
+    EXPECT_FALSE(manager.readShippingWindow(tail, window));
+    EXPECT_TRUE(window.entries.empty());
+    EXPECT_EQ(window.tail_lsn, tail);
 }
 
 TEST_F(WALTypeDomainTest, ParticipantDomainSurvivesRealCloseAndReopen) {
@@ -1047,6 +1334,226 @@ TEST_F(WALTypeDomainTest,
         coordinator.read(LSN(1, 4))->data.at("coordinator_id"),
         "coordinator-a");
     EXPECT_FALSE(coordinator.read(LSN(1, 5)).has_value());
+}
+
+TEST_F(WALTypeDomainTest, SharedOwnerRejectsMalformedRaftRecordsAndReopens) {
+    const auto directory = domainPath("shared-raft");
+    WALManagerSharedConfig shared;
+    shared.wal_directory = directory.string();
+    shared.streams = {
+        {"raft/a",
+         std::string(kRaftSharedWALCodec),
+         "raft-group-a"}};
+
+    {
+        auto owner_result = WALManagerSharedOwner::open(shared);
+        ASSERT_TRUE(owner_result);
+        auto owner = std::move(*owner_result);
+        WALManagerConfig config;
+        config.shared_owner = owner;
+        config.shared_stream_id = "raft/a";
+        config.shared_codec_id = std::string(kRaftSharedWALCodec);
+        config.shared_shard_id = "raft-group-a";
+        WALManager raft(config, WALTypeDomain::RAFT);
+
+        WALEntry malformed;
+        malformed.type = WALEntryType::INSERT;
+        malformed.data = {{"record", "H|1|node-a"}};
+        EXPECT_THROW(raft.append(malformed), std::runtime_error);
+
+        WALEntry semantically_malformed = malformed;
+        semantically_malformed.data = {
+            {"representation", "raft-journal-v1"},
+            {"record", "H|1|node-a"}};
+        EXPECT_THROW(
+            raft.append(semantically_malformed), std::runtime_error);
+
+        WALEntry record;
+        record.type = WALEntryType::INSERT;
+        record.data = {
+            {"representation", "raft-journal-v1"},
+            {"record", "H|1|6e6f64652d61"}};
+        EXPECT_EQ(raft.append(record), LSN(1, 2));
+    }
+
+    auto reopened_result = WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(reopened_result)
+        << (reopened_result ? "" : reopened_result.error().message());
+    auto reopened = std::move(*reopened_result);
+    EXPECT_EQ(reopened->lastSequence(), 2u);
+    WALManagerConfig config;
+    config.shared_owner = reopened;
+    config.shared_stream_id = "raft/a";
+    config.shared_codec_id = std::string(kRaftSharedWALCodec);
+    config.shared_shard_id = "raft-group-a";
+    size_t recovered = 0;
+    config.recovery_callback =
+        [&recovered](const WALEntry& entry) {
+            ++recovered;
+            EXPECT_EQ(
+                entry.data.at("record"), "H|1|6e6f64652d61");
+            return true;
+        };
+    WALManager raft(config, WALTypeDomain::RAFT);
+    EXPECT_EQ(recovered, 1u);
+}
+
+TEST_F(
+    WALTypeDomainTest,
+    ProductionOwnerCanInterleaveCanonicalAndRaftStreams) {
+    WALManagerSharedConfig shared;
+    shared.wal_directory =
+        domainPath("production-canonical-raft").string();
+    shared.streams = {
+        {"canonical/entity-graph",
+         std::string(
+             themis::sharding::kCanonicalEntitySharedWALCodec),
+         "shard-0"},
+        {"raft/lora/shard-0",
+         std::string(kRaftSharedWALCodec),
+         "shard-0"}};
+    auto owner_result = WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(owner_result);
+    auto owner = std::move(*owner_result);
+
+    WALManagerConfig canonical_config;
+    canonical_config.shared_owner = owner;
+    canonical_config.shared_stream_id = "canonical/entity-graph";
+    canonical_config.shared_codec_id =
+        std::string(
+            themis::sharding::kCanonicalEntitySharedWALCodec);
+    canonical_config.shared_shard_id = "shard-0";
+    WALManager canonical(canonical_config, WALTypeDomain::CANONICAL);
+
+    WALManagerConfig raft_config;
+    raft_config.shared_owner = owner;
+    raft_config.shared_stream_id = "raft/lora/shard-0";
+    raft_config.shared_codec_id = std::string(kRaftSharedWALCodec);
+    raft_config.shared_shard_id = "shard-0";
+    WALManager raft(raft_config, WALTypeDomain::RAFT);
+
+    WALEntry entity;
+    entity.type = WALEntryType::INSERT;
+    entity.transaction_id =
+        "entity-wal-outbox/v1/production-owner";
+    entity.data = {
+        {"representation", "raw-kv-v1"},
+        {"key", "production:key"},
+        {"value", "one"}};
+    const auto entity_lsn = canonical.appendIdempotent(entity);
+    EXPECT_EQ(canonical.appendIdempotent(entity), entity_lsn);
+    EXPECT_TRUE(canonical.verifyIdempotentPublication(
+        entity, entity_lsn));
+
+    WALEntry raft_record;
+    raft_record.type = WALEntryType::INSERT;
+    raft_record.data = {
+        {"representation", "raft-journal-v1"},
+        {"record", "H|1|6e6f64652d61"}};
+    (void)raft.append(raft_record);
+    EXPECT_EQ(canonical.getStatistics().total_entries, 1u);
+    EXPECT_EQ(raft.getStatistics().total_entries, 1u);
+}
+
+TEST_F(
+    WALTypeDomainTest,
+    ProductionHttpCoordinatorUsesSharedOwnerWithoutDedicatedWal) {
+    WALManagerSharedConfig shared;
+    shared.wal_directory =
+        domainPath("production-http-coordinator").string();
+    shared.streams = {
+        {"coordinator/distributed-http",
+         std::string(
+             themis::sharding::
+                 kDistributedCoordinatorSharedWALCodec),
+         "shard-0"}};
+    auto owner_result = WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(owner_result);
+    auto owner = std::move(*owner_result);
+
+    themis::sharding::DistributedTransactionCoordinator::Config config;
+    config.enable_recovery_log = true;
+    config.wal_directory.clear();
+    config.shared_wal_owner = owner;
+    config.shared_wal_stream_id =
+        "coordinator/distributed-http";
+    config.shared_wal_shard_id = "shard-0";
+    auto truetime =
+        std::make_shared<themis::sharding::TrueTime>(
+            themis::sharding::TrueTime::Config{});
+    themis::sharding::DistributedTransactionCoordinator coordinator(
+        truetime, config);
+    const auto transaction_id =
+        coordinator.beginTransaction({"shard-0"});
+    ASSERT_FALSE(transaction_id.empty());
+    EXPECT_TRUE(coordinator.addOperation(
+        transaction_id,
+        "shard-0",
+        {{"op", "put"}, {"key", "k"}, {"value", "v"}}));
+    EXPECT_EQ(owner->lastSequence(), 3u);
+    EXPECT_EQ(
+        coordinator.recoveryBackendName(), "WAL");
+}
+
+TEST_F(
+    WALTypeDomainTest,
+    SharedCapacityReservationPreventsCompetingAdmissionUntilPublication) {
+    WALManagerSharedConfig shared;
+    shared.wal_directory =
+        domainPath("production-capacity-reservation").string();
+    shared.max_recovery_records = 2;
+    shared.max_recovery_bytes = 1024 * 1024;
+    shared.streams = {
+        {"canonical/a",
+         std::string(
+             themis::sharding::kCanonicalEntitySharedWALCodec),
+         "shard-a"}};
+    auto opened = WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(opened);
+    auto owner = std::move(*opened);
+    WALManagerConfig config;
+    config.shared_owner = owner;
+    config.shared_stream_id = "canonical/a";
+    config.shared_codec_id =
+        std::string(
+            themis::sharding::kCanonicalEntitySharedWALCodec);
+    config.shared_shard_id = "shard-a";
+    WALManager manager(config, WALTypeDomain::CANONICAL);
+
+    WALCapacityReservation reservation;
+    std::string error;
+    ASSERT_TRUE(manager.reserveAppendCapacity(
+        1, 512, reservation, error)) << error;
+    WALCapacityReservation competing;
+    EXPECT_FALSE(manager.reserveAppendCapacity(
+        1, 512, competing, error));
+    const std::array<uint64_t, 1> reserved_operation_ids{77u};
+    ASSERT_TRUE(reservation.bindOperationIds(
+        reserved_operation_ids, error)) << error;
+
+    WALEntry unrelated_entry;
+    unrelated_entry.type = WALEntryType::INSERT;
+    unrelated_entry.transaction_id = "entity-wal-outbox/v1/78";
+    unrelated_entry.data = {
+        {"representation", "raw-kv-v1"},
+        {"key", "reserved:key"},
+        {"value", "value"}};
+    EXPECT_THROW(
+        manager.appendIdempotent(unrelated_entry), std::runtime_error);
+    EXPECT_THROW(
+        manager.appendIdempotent(
+            unrelated_entry, &reservation),
+        std::runtime_error);
+
+    WALEntry entry = unrelated_entry;
+    entry.transaction_id = "entity-wal-outbox/v1/77";
+    EXPECT_EQ(
+        manager.appendIdempotent(entry, &reservation),
+        LSN(1, 2));
+    EXPECT_TRUE(manager.verifyIdempotentPublication(
+        entry, LSN(1, 2)));
+    EXPECT_FALSE(manager.reserveAppendCapacity(
+        1, 1, competing, error));
 }
 
 TEST_F(WALTypeDomainTest,

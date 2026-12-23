@@ -108,7 +108,7 @@ protected:
 
 TEST_F(PropertyGraphBatchKeyGuardTest, DuplicateEdgeRollsBackAndPreservesExistingRecords) {
     ASSERT_TRUE(graph_->addEdge(edge("link", "root", "target"), "g").ok);
-    const auto original = db_->get("edge:g:link");
+    const auto original = db_->get("edge:g:link").value();
     ASSERT_TRUE(original);
     const auto status = graph_->addEdgesBatch({
         edge("link", "other", "first"),
@@ -116,19 +116,19 @@ TEST_F(PropertyGraphBatchKeyGuardTest, DuplicateEdgeRollsBackAndPreservesExistin
     }, "g");
     EXPECT_FALSE(status.ok);
     EXPECT_NE(status.message.find("duplicate edge key"), std::string::npos);
-    EXPECT_EQ(db_->get("edge:g:link"), original);
-    EXPECT_TRUE(db_->get("graph:out:g:root:link"));
-    EXPECT_TRUE(db_->get("graph:in:g:target:link"));
-    EXPECT_FALSE(db_->get("graph:out:g:other:link"));
-    EXPECT_FALSE(db_->get("graph:in:g:first:link"));
+    EXPECT_EQ(db_->get("edge:g:link").value(), original);
+    EXPECT_TRUE(db_->get("graph:out:g:root:link").value());
+    EXPECT_TRUE(db_->get("graph:in:g:target:link").value());
+    EXPECT_FALSE(db_->get("graph:out:g:other:link").value());
+    EXPECT_FALSE(db_->get("graph:in:g:first:link").value());
     graph_.reset();
     db_->close();
     ASSERT_TRUE(db_->open());
     graph_ = std::make_unique<themis::PropertyGraphManager>(*db_);
-    EXPECT_EQ(db_->get("edge:g:link"), original);
-    EXPECT_TRUE(db_->get("graph:out:g:root:link"));
-    EXPECT_TRUE(db_->get("graph:in:g:target:link"));
-    EXPECT_FALSE(db_->get("graph:out:g:other:link"));
+    EXPECT_EQ(db_->get("edge:g:link").value(), original);
+    EXPECT_TRUE(db_->get("graph:out:g:root:link").value());
+    EXPECT_TRUE(db_->get("graph:in:g:target:link").value());
+    EXPECT_FALSE(db_->get("graph:out:g:other:link").value());
 }
 
 TEST_F(PropertyGraphBatchKeyGuardTest, RejectsSingleEdgeWithAmbiguousComponentsBeforeWrites) {
@@ -155,10 +155,10 @@ TEST_F(PropertyGraphBatchKeyGuardTest, RejectsSingleEdgeWithAmbiguousComponentsB
         const auto status = graph_->addEdge(test.edge, test.graphId);
         EXPECT_FALSE(status.ok);
         EXPECT_NE(status.message.find("ambiguous"), std::string::npos);
-        EXPECT_FALSE(db_->get("edge:" + test.graphId + ":" + id));
-        EXPECT_FALSE(db_->get("graph:out:" + test.graphId + ":" + from + ":" + id));
-        EXPECT_FALSE(db_->get("graph:in:" + test.graphId + ":" + to + ":" + id));
-        EXPECT_FALSE(db_->get("type:" + test.graphId + ":T:" + id));
+        EXPECT_FALSE(db_->get("edge:" + test.graphId + ":" + id).value());
+        EXPECT_FALSE(db_->get("graph:out:" + test.graphId + ":" + from + ":" + id).value());
+        EXPECT_FALSE(db_->get("graph:in:" + test.graphId + ":" + to + ":" + id).value());
+        EXPECT_FALSE(db_->get("type:" + test.graphId + ":T:" + id).value());
     }
 }
 
@@ -169,10 +169,10 @@ TEST_F(PropertyGraphBatchKeyGuardTest, RejectsAmbiguousLaterBatchEdgeWithoutComm
     }, "g");
     EXPECT_FALSE(status.ok);
     EXPECT_NE(status.message.find("ambiguous"), std::string::npos);
-    EXPECT_FALSE(db_->get("edge:g:good"));
-    EXPECT_FALSE(db_->get("graph:out:g:root:good"));
-    EXPECT_FALSE(db_->get("edge:g:bad"));
-    EXPECT_FALSE(db_->get("graph:out:g:root:other:bad"));
+    EXPECT_FALSE(db_->get("edge:g:good").value());
+    EXPECT_FALSE(db_->get("graph:out:g:root:good").value());
+    EXPECT_FALSE(db_->get("edge:g:bad").value());
+    EXPECT_FALSE(db_->get("graph:out:g:root:other:bad").value());
 }
 
 TEST_F(PropertyGraphBatchKeyGuardTest, DeleteEdgeRejectsAmbiguousStoredEndpointsWithoutDeleting) {
@@ -181,10 +181,10 @@ TEST_F(PropertyGraphBatchKeyGuardTest, DeleteEdgeRejectsAmbiguousStoredEndpoints
     const auto status = graph_->deleteEdge("bad", "g");
     EXPECT_FALSE(status.ok);
     EXPECT_NE(status.message.find("ambiguous"), std::string::npos);
-    EXPECT_TRUE(db_->get("edge:g:bad"));
-    EXPECT_TRUE(db_->get("graph:out:g:root:other:bad"));
-    EXPECT_TRUE(db_->get("graph:in:g:target:bad"));
-    EXPECT_TRUE(db_->get("type:g:T:bad"));
+    EXPECT_TRUE(db_->get("edge:g:bad").value());
+    EXPECT_TRUE(db_->get("graph:out:g:root:other:bad").value());
+    EXPECT_TRUE(db_->get("graph:in:g:target:bad").value());
+    EXPECT_TRUE(db_->get("type:g:T:bad").value());
 }
 
 TEST_F(PropertyGraphBatchKeyGuardTest, DeleteEdgeRejectsMismatchedStoredIdentityWithoutDeleting) {
@@ -197,10 +197,10 @@ TEST_F(PropertyGraphBatchKeyGuardTest, DeleteEdgeRejectsMismatchedStoredIdentity
     const auto status = graph_->deleteEdge("bad", "g");
     EXPECT_FALSE(status.ok);
     EXPECT_NE(status.message.find("identity"), std::string::npos);
-    EXPECT_TRUE(db_->get("edge:g:bad"));
-    EXPECT_TRUE(db_->get("graph:out:g:root:bad"));
-    EXPECT_TRUE(db_->get("graph:in:g:target:bad"));
-    EXPECT_TRUE(db_->get("type:g:T:bad"));
+    EXPECT_TRUE(db_->get("edge:g:bad").value());
+    EXPECT_TRUE(db_->get("graph:out:g:root:bad").value());
+    EXPECT_TRUE(db_->get("graph:in:g:target:bad").value());
+    EXPECT_TRUE(db_->get("type:g:T:bad").value());
 }
 
 TEST_F(PropertyGraphBatchKeyGuardTest, DeleteNodeRejectsAmbiguousCallerComponentsWithoutDeleting) {
@@ -210,37 +210,37 @@ TEST_F(PropertyGraphBatchKeyGuardTest, DeleteNodeRejectsAmbiguousCallerComponent
     const auto status = graph_->deleteNode("root", "g:other");
     EXPECT_FALSE(status.ok);
     EXPECT_NE(status.message.find("ambiguous"), std::string::npos);
-    EXPECT_TRUE(db_->get("node:g:other:root"));
-    EXPECT_TRUE(db_->get("label:g:other:L:root"));
+    EXPECT_TRUE(db_->get("node:g:other:root").value());
+    EXPECT_TRUE(db_->get("label:g:other:L:root").value());
 }
 
 TEST_F(PropertyGraphBatchKeyGuardTest, DuplicateNodeAndLabelAliasRollBack) {
     ASSERT_TRUE(graph_->addNode(node("c", "Original"), "g").ok);
-    const auto original = db_->get("node:g:c");
+    const auto original = db_->get("node:g:c").value();
     ASSERT_TRUE(original);
     auto status = graph_->addNodesBatch({
         node("c", "Changed"), node("c", "Other")
     }, "g");
     EXPECT_FALSE(status.ok);
     EXPECT_NE(status.message.find("duplicate node key"), std::string::npos);
-    EXPECT_EQ(db_->get("node:g:c"), original);
-    EXPECT_TRUE(db_->get("label:g:Original:c"));
-    EXPECT_FALSE(db_->get("label:g:Changed:c"));
+    EXPECT_EQ(db_->get("node:g:c").value(), original);
+    EXPECT_TRUE(db_->get("label:g:Original:c").value());
+    EXPECT_FALSE(db_->get("label:g:Changed:c").value());
 
     status = graph_->addNodesBatch({node("c", "a:b"), node("b:c", "a")}, "g");
     EXPECT_FALSE(status.ok);
     EXPECT_NE(status.message.find("colliding label key"), std::string::npos);
-    EXPECT_EQ(db_->get("node:g:c"), original);
-    EXPECT_FALSE(db_->get("node:g:b:c"));
-    EXPECT_FALSE(db_->get("label:g:a:b:c"));
+    EXPECT_EQ(db_->get("node:g:c").value(), original);
+    EXPECT_FALSE(db_->get("node:g:b:c").value());
+    EXPECT_FALSE(db_->get("label:g:a:b:c").value());
 }
 
 TEST_F(PropertyGraphBatchKeyGuardTest, InvalidLaterRecordDoesNotCommitEarlierWrites) {
     themis::BaseEntity invalid("bad");
     invalid.setField("id", std::string("bad"));
     EXPECT_FALSE(graph_->addEdgesBatch({edge("good", "root", "target"), invalid}, "g").ok);
-    EXPECT_FALSE(db_->get("edge:g:good"));
-    EXPECT_FALSE(db_->get("graph:out:g:root:good"));
+    EXPECT_FALSE(db_->get("edge:g:good").value());
+    EXPECT_FALSE(db_->get("graph:out:g:root:good").value());
 }
 
 TEST_F(PropertyGraphBatchKeyGuardTest, NodeCascadeRejectsAmbiguousAdjacencyWithoutDeletingAnyRecords) {
@@ -266,7 +266,7 @@ TEST_F(PropertyGraphBatchKeyGuardTest, NodeCascadeRejectsAmbiguousAdjacencyWitho
         };
         std::vector<std::vector<uint8_t>> before;
         for (const auto& key : keys) {
-            const auto value = db_->get(key);
+            const auto value = db_->get(key).value();
             ASSERT_TRUE(value) << key;
             before.push_back(*value);
         }
@@ -274,7 +274,7 @@ TEST_F(PropertyGraphBatchKeyGuardTest, NodeCascadeRejectsAmbiguousAdjacencyWitho
         EXPECT_FALSE(status.ok);
         EXPECT_NE(status.message.find("ambiguous"), std::string::npos);
         for (size_t i = 0; i < keys.size(); ++i) {
-            EXPECT_EQ(db_->get(keys[i]), before[i]) << keys[i];
+            EXPECT_EQ(db_->get(keys[i]).value(), before[i]) << keys[i];
         }
     }
 }
@@ -286,9 +286,9 @@ TEST_F(PropertyGraphBatchKeyGuardTest, NodeCascadeRejectsEmptyAdjacencySuffix) {
         const auto key = "graph:" + direction + ":" + direction + ":root:";
         ASSERT_TRUE(rawPut(key, std::vector<uint8_t>{}));
         EXPECT_FALSE(graph_->deleteNode("root", direction).ok);
-        EXPECT_TRUE(db_->get("node:" + direction + ":root"));
-        EXPECT_TRUE(db_->get("label:" + direction + ":L:root"));
-        EXPECT_TRUE(db_->get(key));
+        EXPECT_TRUE(db_->get("node:" + direction + ":root").value());
+        EXPECT_TRUE(db_->get("label:" + direction + ":L:root").value());
+        EXPECT_TRUE(db_->get(key).value());
     }
 }
 
@@ -297,11 +297,11 @@ TEST_F(PropertyGraphBatchKeyGuardTest, NodeCascadeRejectsAnotherNodesPrefixAlias
     ASSERT_TRUE(seedRawEdge(edge("link", "root:other", "target", "T"), "g"));
     const auto status = graph_->deleteNode("root", "g");
     EXPECT_FALSE(status.ok);
-    EXPECT_TRUE(db_->get("node:g:root"));
-    EXPECT_TRUE(db_->get("edge:g:link"));
-    EXPECT_TRUE(db_->get("graph:out:g:root:other:link"));
-    EXPECT_TRUE(db_->get("graph:in:g:target:link"));
-    EXPECT_TRUE(db_->get("type:g:T:link"));
+    EXPECT_TRUE(db_->get("node:g:root").value());
+    EXPECT_TRUE(db_->get("edge:g:link").value());
+    EXPECT_TRUE(db_->get("graph:out:g:root:other:link").value());
+    EXPECT_TRUE(db_->get("graph:in:g:target:link").value());
+    EXPECT_TRUE(db_->get("type:g:T:link").value());
 }
 
 TEST_F(PropertyGraphBatchKeyGuardTest, NodeCascadeRejectsAdjacencyToUnrelatedEdge) {
@@ -312,17 +312,17 @@ TEST_F(PropertyGraphBatchKeyGuardTest, NodeCascadeRejectsAdjacencyToUnrelatedEdg
         const std::string alias = "graph:" + direction + ":" + direction + ":root:victim";
         ASSERT_TRUE(rawPut(alias, std::string_view("target")));
         const auto edgeKey = "edge:" + direction + ":victim";
-        const auto original = db_->get(edgeKey);
+        const auto original = db_->get(edgeKey).value();
         ASSERT_TRUE(original);
 
         const auto status = graph_->deleteNode("root", direction);
         EXPECT_FALSE(status.ok);
-        EXPECT_EQ(db_->get(edgeKey), original);
-        EXPECT_TRUE(db_->get(alias));
-        EXPECT_TRUE(db_->get("node:" + direction + ":root"));
-        EXPECT_TRUE(db_->get("graph:out:" + direction + ":other:victim"));
-        EXPECT_TRUE(db_->get("graph:in:" + direction + ":target:victim"));
-        EXPECT_TRUE(db_->get("type:" + direction + ":T:victim"));
+        EXPECT_EQ(db_->get(edgeKey).value(), original);
+        EXPECT_TRUE(db_->get(alias).value());
+        EXPECT_TRUE(db_->get("node:" + direction + ":root").value());
+        EXPECT_TRUE(db_->get("graph:out:" + direction + ":other:victim").value());
+        EXPECT_TRUE(db_->get("graph:in:" + direction + ":target:victim").value());
+        EXPECT_TRUE(db_->get("type:" + direction + ":T:victim").value());
     }
 }
 
@@ -338,12 +338,12 @@ TEST_F(PropertyGraphBatchKeyGuardTest, NodeCascadeRejectsDamagedReciprocalAdjace
         else ASSERT_TRUE(rawPut(reciprocal, std::string_view("wrong")));
 
         EXPECT_FALSE(graph_->deleteNode("root", graphId).ok);
-        EXPECT_TRUE(db_->get("node:" + graphId + ":root"));
-        EXPECT_TRUE(db_->get("edge:" + graphId + ":good"));
-        EXPECT_TRUE(db_->get("edge:" + graphId + ":bad"));
-        EXPECT_TRUE(db_->get("graph:out:" + graphId + ":root:good"));
-        EXPECT_TRUE(db_->get("graph:in:" + graphId + ":first:good"));
-        EXPECT_TRUE(db_->get("graph:out:" + graphId + ":root:bad"));
+        EXPECT_TRUE(db_->get("node:" + graphId + ":root").value());
+        EXPECT_TRUE(db_->get("edge:" + graphId + ":good").value());
+        EXPECT_TRUE(db_->get("edge:" + graphId + ":bad").value());
+        EXPECT_TRUE(db_->get("graph:out:" + graphId + ":root:good").value());
+        EXPECT_TRUE(db_->get("graph:in:" + graphId + ":first:good").value());
+        EXPECT_TRUE(db_->get("graph:out:" + graphId + ":root:bad").value());
     }
 }
 
@@ -351,8 +351,8 @@ TEST_F(PropertyGraphBatchKeyGuardTest, NodeCascadeRejectsOrphanAdjacency) {
     ASSERT_TRUE(graph_->addNode(node("root", "L"), "g").ok);
     ASSERT_TRUE(rawPut("graph:out:g:root:orphan", std::string_view("target")));
     EXPECT_FALSE(graph_->deleteNode("root", "g").ok);
-    EXPECT_TRUE(db_->get("node:g:root"));
-    EXPECT_TRUE(db_->get("graph:out:g:root:orphan"));
+    EXPECT_TRUE(db_->get("node:g:root").value());
+    EXPECT_TRUE(db_->get("graph:out:g:root:orphan").value());
 }
 
 TEST_F(PropertyGraphBatchKeyGuardTest, NodeCascadeRejectsIncorrectIdentityOrAdjacencyValue) {
@@ -368,10 +368,10 @@ TEST_F(PropertyGraphBatchKeyGuardTest, NodeCascadeRejectsIncorrectIdentityOrAdja
             ASSERT_TRUE(rawPut("graph:out:" + defect + ":root:link", std::string_view("wrong")));
         }
         EXPECT_FALSE(graph_->deleteNode("root", defect).ok);
-        EXPECT_TRUE(db_->get("node:" + defect + ":root"));
-        EXPECT_TRUE(db_->get("edge:" + defect + ":link"));
-        EXPECT_TRUE(db_->get("graph:out:" + defect + ":root:link"));
-        EXPECT_TRUE(db_->get("graph:in:" + defect + ":target:link"));
+        EXPECT_TRUE(db_->get("node:" + defect + ":root").value());
+        EXPECT_TRUE(db_->get("edge:" + defect + ":link").value());
+        EXPECT_TRUE(db_->get("graph:out:" + defect + ":root:link").value());
+        EXPECT_TRUE(db_->get("graph:in:" + defect + ":target:link").value());
     }
 }
 
@@ -388,11 +388,11 @@ TEST_F(PropertyGraphBatchKeyGuardTest, NodeCascadeDeletesUnambiguousEdgesInBothD
                             "graph:out:g:other:in", "graph:in:g:root:in",
                             "graph:out:g:root:loop", "graph:in:g:root:loop",
                             "type:g:T:out", "type:g:T:in", "type:g:T:loop"}) {
-        EXPECT_FALSE(db_->get(key)) << key;
+        EXPECT_FALSE(db_->get(key).value()) << key;
     }
-    EXPECT_TRUE(db_->get("edge:g:keep"));
-    EXPECT_TRUE(db_->get("graph:out:g:other:keep"));
-    EXPECT_TRUE(db_->get("graph:in:g:elsewhere:keep"));
+    EXPECT_TRUE(db_->get("edge:g:keep").value());
+    EXPECT_TRUE(db_->get("graph:out:g:other:keep").value());
+    EXPECT_TRUE(db_->get("graph:in:g:elsewhere:keep").value());
 }
 
 TEST_F(PropertyGraphBatchKeyGuardTest, ValidBatchesSurviveRestartAndUseExistingReaders) {
@@ -414,10 +414,10 @@ TEST_F(PropertyGraphBatchKeyGuardTest, ValidBatchesSurviveRestartAndUseExistingR
     ASSERT_EQ(nodes.size(), 2u);
     EXPECT_EQ(nodes[1], "target");
     ASSERT_TRUE(graph_->deleteEdge("link", "g").ok);
-    EXPECT_FALSE(db_->get("edge:g:link"));
-    EXPECT_FALSE(db_->get("graph:out:g:root:link"));
-    EXPECT_FALSE(db_->get("graph:in:g:target:link"));
-    EXPECT_FALSE(db_->get("type:g:T:link"));
+    EXPECT_FALSE(db_->get("edge:g:link").value());
+    EXPECT_FALSE(db_->get("graph:out:g:root:link").value());
+    EXPECT_FALSE(db_->get("graph:in:g:target:link").value());
+    EXPECT_FALSE(db_->get("type:g:T:link").value());
 }
 
 TEST_F(PropertyGraphBatchKeyGuardTest, ParallelDisjointBatchesRemainReadable) {
@@ -437,8 +437,8 @@ TEST_F(PropertyGraphBatchKeyGuardTest, ParallelDisjointBatchesRemainReadable) {
     for (int i = 0; i < 4; ++i) {
         const auto suffix = std::to_string(i);
         EXPECT_TRUE(graph_->getEdge("id" + suffix, "g").first.ok);
-        EXPECT_TRUE(db_->get("graph:out:g:from" + suffix + ":id" + suffix));
-        EXPECT_TRUE(db_->get("graph:in:g:to" + suffix + ":id" + suffix));
+        EXPECT_TRUE(db_->get("graph:out:g:from" + suffix + ":id" + suffix).value());
+        EXPECT_TRUE(db_->get("graph:in:g:to" + suffix + ":id" + suffix).value());
     }
 }
 

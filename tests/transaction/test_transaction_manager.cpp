@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "transaction/transaction_manager.h"
+#include "transaction/saga.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
@@ -766,41 +767,25 @@ TEST_F(TransactionManagerTest, OlderSnapshotCannotWriteAcrossUniqueIndexDdl) {
 
 // ===== Graph Transaction Tests =====
 
-TEST_F(TransactionManagerTest, RejectedGraphOperationsDoNotStageOrPoisonTransaction) {
-    const std::string existing_key = "tenant:tenant-a:graph:edge:existing";
-    ASSERT_TRUE(db_->put(existing_key, "unchanged"));
+TEST_F(TransactionManagerTest, GraphOperationsStageAtomicallyWithEntityState) {
+    const auto txn_id = tx_manager_->beginTransaction();
+    auto txn = tx_manager_->getTransaction(txn_id);
+    ASSERT_NE(txn, nullptr);
+    BaseEntity entity("preserved");
+    ASSERT_TRUE(txn->putEntity("users", entity).ok);
 
-    for (const std::string tenant : {std::string{}, std::string{"tenant-a"}}) {
-        SCOPED_TRACE(tenant);
-        const auto txn_id = tx_manager_->beginTransaction(tenant);
-        auto txn = tx_manager_->getTransaction(txn_id);
-        ASSERT_NE(txn, nullptr);
-        BaseEntity entity("preserved");
-        ASSERT_TRUE(txn->putEntity("users", entity).ok);
+    BaseEntity edge("new");
+    edge.setField("id", std::string("new"));
+    edge.setField("_from", std::string("user1"));
+    edge.setField("_to", std::string("user2"));
+    ASSERT_TRUE(txn->addEdge(edge).ok);
+    ASSERT_TRUE(txn->deleteEdge("absent").ok);
+    ASSERT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
 
-        BaseEntity edge("new");
-        edge.setField("id", std::string("new"));
-        edge.setField("_from", std::string("user1"));
-        edge.setField("_to", std::string("user2"));
-        const auto add = txn->addEdge(edge);
-        const auto remove = txn->deleteEdge("existing");
-        EXPECT_FALSE(add.ok);
-        EXPECT_FALSE(remove.ok);
-        EXPECT_NE(add.message.find("graph"), std::string::npos);
-        EXPECT_NE(remove.message.find("graph"), std::string::npos);
-        EXPECT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
-
-        const auto prefix = tenant.empty() ? std::string{} : "tenant:" + tenant + ":";
-        EXPECT_FALSE(read(prefix + "graph:edge:new").has_value());
-        const std::string expected_entity_key =
-            tenant.empty() ? "rel:users:preserved"
-                           : "rel:tenant:" + tenant + ":users:preserved";
-        EXPECT_TRUE(read(expected_entity_key).has_value());
-    }
-
-    const auto existing = read(existing_key);
-    ASSERT_TRUE(existing.has_value());
-    EXPECT_EQ(std::string(existing->begin(), existing->end()), "unchanged");
+    EXPECT_TRUE(read("edge:new").has_value());
+    EXPECT_TRUE(read("graph:out:user1:new").has_value());
+    EXPECT_TRUE(read("graph:in:user2:new").has_value());
+    EXPECT_TRUE(read("rel:users:preserved").has_value());
 }
 
 // ===== Isolation Level Tests =====

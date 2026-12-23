@@ -62,11 +62,14 @@ public:
     void run(http::request<http::string_body> req);
     
     /**
-     * @brief Set Auth Token.
-     * @param[in] token Input parameter.
-     * @details Implements setAuthToken without additional internal calls.
+     * @brief Retain the verified upgrade identity for delayed CDC authorization.
+     * @param authorization_header Exact provider credential header; never logged.
+     * @param user_id Verified principal from the same upgrade decision.
+     * @param tenant_id Verified tenant from the same upgrade decision.
      */
-    void setAuthToken(const std::string& token) { auth_token_ = token; }
+    void setAuthenticatedIdentity(const std::string& authorization_header,
+                                  const std::string& user_id,
+                                  const std::string& tenant_id);
 
     /**
      * @brief Set Request Path.
@@ -80,6 +83,13 @@ public:
      * @param[in] message Input parameter.
      */
     void send(const std::string& message);
+
+    /**
+     * @brief Send a CDC event after exact delayed authorization.
+     * @param message Serialized CDC event.
+     * @param collection Exact collection represented by the event.
+     */
+    void sendCDC(const std::string& message, const std::string& collection);
     
     /**
      * @brief Send Binary.
@@ -98,7 +108,14 @@ public:
 
     static constexpr std::size_t kMaxQueueDepth = 1000;
 
-    void subscribeToCDC(uint64_t from_sequence = 0, const std::string& key_prefix = "",
+    /**
+     * @brief Bind a CDC subscription to one exact collection.
+     * @param from_sequence First sequence requested; invalid values are rejected by ingress.
+     * @param collection Exact logical collection; empty/global prefixes are invalid.
+     * @param event_types Optional event-type filter; empty means all types.
+     * @note Call only after exact credential, tenant and collection authorization.
+     */
+    void subscribeToCDC(uint64_t from_sequence = 0, const std::string& collection = "",
                         const std::set<Changefeed::ChangeEventType>& event_types = {});
     
     /**
@@ -106,15 +123,8 @@ public:
      */
     void unsubscribeFromCDC();
     
-    bool isSubscribedToCDC() const {
-        if (cdc_subscribed_) {
-          return true;
-        }
-        if (cdc_stream_handler_) {
-          return cdc_stream_handler_->hasSubscriptions();
-        }
-        return false;
-    }
+    /** @brief Return whether the session currently owns a CDC subscription. */
+    [[nodiscard]] bool isSubscribedToCDC() const;
     
     /**
      * @brief Update CDCLast Sent Sequence.
@@ -124,7 +134,7 @@ public:
     
     struct CDCSubscription {
         uint64_t from_sequence = 0;
-        std::string key_prefix;
+        std::string collection;
         uint64_t last_sent_sequence;
         std::set<Changefeed::ChangeEventType> event_types;
     };
@@ -133,6 +143,21 @@ public:
      * @return Return value.
      */
     CDCSubscription getCDCSubscription() const;
+
+    /**
+     * @brief Revalidate one exact collection at the current credential/policy state.
+     * @return True only for the retained principal, tenant, scope and grant.
+     */
+    [[nodiscard]] bool authorizeCDCCollection(const std::string& collection) const;
+
+    /**
+     * @brief Revalidate every active named CDC subscription before polling.
+     * @return True only when every bound collection is currently authorized.
+     */
+    [[nodiscard]] bool authorizeCDCDataDelivery() const;
+
+    /** @brief Fail closed and remove all state after a delayed authorization denial. */
+    void rejectCDCSession();
 
     /**
      * @brief Get Cdc Stream Handler.
@@ -169,7 +194,7 @@ private:
      * @brief Send On Executor.
      * @param[in] message Input parameter.
      */
-    void sendOnExecutor(std::string message);
+    void sendOnExecutor(std::string message, std::string cdc_collection = {});
     /**
      * @brief Send Binary On Executor.
      * @param[in] data Input parameter.
@@ -178,11 +203,13 @@ private:
     /**
      * @brief Start Write Locked.
      */
-    void startWriteLocked();
+    bool startWriteLocked();
     /**
      * @brief Close Internal Error On Executor.
      */
     void closeInternalErrorOnExecutor();
+    /** @brief Abort the transport after an authorization denial without a close handshake. */
+    void abortTransportOnExecutor();
     /**
      * @brief Process Message.
      * @param[in] message Input parameter.
@@ -197,6 +224,7 @@ private:
      * @brief Do Close.
      */
     void doClose();
+    void detachFromManager();
     
     // WebSocket stream (plain or TLS)
     std::unique_ptr<websocket::stream<beast::tcp_stream>> ws_plain_;
@@ -206,7 +234,9 @@ private:
     beast::flat_buffer buffer_;
     std::string session_id_;
     std::string request_path_;   ///< Target path from the HTTP upgrade request
-    std::string auth_token_;     ///< JWT extracted from the HTTP upgrade Authorization header
+    std::string authorization_header_;
+    std::string authenticated_user_id_;
+    std::string authenticated_tenant_id_;
     std::unique_ptr<http::request<http::string_body>> mcp_auth_request_;
     std::atomic<bool> active_;
     bool is_tls_;
@@ -219,6 +249,7 @@ private:
     struct WriteEntry {
         std::string data;
         bool        is_binary = false;
+        std::string cdc_collection;
     };
     std::queue<WriteEntry> write_queue_;
     std::mutex write_mutex_;
@@ -231,7 +262,7 @@ private:
     bool cdc_subscribed_;
     uint64_t cdc_from_sequence_;
     uint64_t cdc_last_sent_sequence_;
-    std::string cdc_key_prefix_;
+    std::string cdc_collection_;
     std::set<Changefeed::ChangeEventType> cdc_event_types_;  ///< Filtered event types; empty = all
     mutable std::mutex cdc_mutex_;
 

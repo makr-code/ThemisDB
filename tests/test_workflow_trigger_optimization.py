@@ -38,9 +38,15 @@ class WorkflowTriggerOptimizationTests(unittest.TestCase):
 
     def test_housekeeping_separates_safe_pr_target_reads_from_post_merge_writes(self) -> None:
         events = workflow_events("maintenance-housekeeping.yml")
-        self.assertNotIn("pull_request", events)
-        self.assertIn("pull_request_target", events)
-        self.assertIn("push", events)
+        self.assertEqual(events, {"schedule", "workflow_dispatch"})
+        self.assertIn(
+            "schedule",
+            workflow_events("maintenance-labels-canonical.yml"),
+        )
+        self.assertIn(
+            "schedule",
+            workflow_events("maintenance-milestones-canonical.yml"),
+        )
 
 
 if __name__ == "__main__":

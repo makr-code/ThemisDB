@@ -108,13 +108,13 @@ TEST(CdcWsHandlerTest, AckWithoutIdReturnsError) {
     EXPECT_EQ(responses[0]["action"], "error");
 }
 
-TEST(CdcWsHandlerTest, AckForUnknownIdProducesNoResponse) {
+TEST(CdcWsHandlerTest, AckForUnknownIdReturnsError) {
     CdcWebSocketHandler handler;
 
-    // No subscription registered; ack should be silently ignored
     auto responses = handler.handleFrame(
         {{"action", "ack"}, {"id", "ghost"}, {"sequence", 10}});
-    EXPECT_TRUE(responses.empty());
+    ASSERT_EQ(responses.size(), 1u);
+    EXPECT_EQ(responses[0]["action"], "error");
 }
 
 TEST(CdcWsHandlerTest, AckProducesNoResponseOnSuccess) {
@@ -155,7 +155,7 @@ TEST(CdcWsHandlerTest, CollectionMapsToKeyPrefix) {
     EXPECT_EQ(responses[0]["action"], "subscribed");
 }
 
-TEST(CdcWsHandlerTest, ExplicitKeyPrefixOverridesCollection) {
+TEST(CdcWsHandlerTest, ExplicitKeyPrefixIsRejected) {
     CdcWebSocketHandler handler;
 
     json frame = {
@@ -166,7 +166,7 @@ TEST(CdcWsHandlerTest, ExplicitKeyPrefixOverridesCollection) {
     };
     auto responses = handler.handleFrame(frame);
     ASSERT_EQ(responses.size(), 1u);
-    EXPECT_EQ(responses[0]["action"], "subscribed");
+    EXPECT_EQ(responses[0]["action"], "error");
 }
 
 TEST(CdcWsHandlerTest, EventTypesArrayParsed) {
@@ -311,7 +311,7 @@ TEST_F(CdcWsOverflowTest, OverflowCounterIncrementsWhenPendingAckQueueFull) {
 // Consumer-group protocol (v1.8.0) — unit tests (no RocksDB / ConsumerGroupManager)
 // ============================================================================
 
-TEST(CdcWsHandlerGroupTest, SubscribeWithGroupIdCreatesSubscription) {
+TEST(CdcWsHandlerGroupTest, SubscribeWithGroupIdWithoutManagerFailsClosed) {
     CdcWebSocketHandler handler;
 
     json frame = {
@@ -323,13 +323,11 @@ TEST(CdcWsHandlerGroupTest, SubscribeWithGroupIdCreatesSubscription) {
     auto responses = handler.handleFrame(frame);
 
     ASSERT_EQ(responses.size(), 1u);
-    EXPECT_EQ(responses[0]["action"], "subscribed");
-    // Subscription key is "group_id:consumer_id" when no explicit "id" is given.
-    EXPECT_EQ(responses[0]["id"], "etl-workers:worker-3");
-    EXPECT_TRUE(handler.hasSubscriptions());
+    EXPECT_EQ(responses[0]["action"], "error");
+    EXPECT_FALSE(handler.hasSubscriptions());
 }
 
-TEST(CdcWsHandlerGroupTest, SubscribeWithGroupIdAndExplicitIdUsesExplicitId) {
+TEST(CdcWsHandlerGroupTest, SubscribeWithGroupIdAndExplicitIdWithoutManagerFailsClosed) {
     CdcWebSocketHandler handler;
 
     json frame = {
@@ -342,8 +340,8 @@ TEST(CdcWsHandlerGroupTest, SubscribeWithGroupIdAndExplicitIdUsesExplicitId) {
     auto responses = handler.handleFrame(frame);
 
     ASSERT_EQ(responses.size(), 1u);
-    EXPECT_EQ(responses[0]["action"], "subscribed");
-    EXPECT_EQ(responses[0]["id"], "my-sub");
+    EXPECT_EQ(responses[0]["action"], "error");
+    EXPECT_FALSE(handler.hasSubscriptions());
 }
 
 TEST(CdcWsHandlerGroupTest, SubscribeWithNoIdAndNoGroupIdReturnsError) {
@@ -356,24 +354,22 @@ TEST(CdcWsHandlerGroupTest, SubscribeWithNoIdAndNoGroupIdReturnsError) {
     EXPECT_EQ(responses[0]["action"], "error");
 }
 
-TEST(CdcWsHandlerGroupTest, UnsubscribeByGroupId) {
+TEST(CdcWsHandlerGroupTest, UnsubscribeUnavailableGroupReturnsError) {
     CdcWebSocketHandler handler;
 
     handler.handleFrame({{"action", "subscribe"},
                           {"group_id", "grp"}, {"consumer_id", "c0"},
                           {"collection", "items"}});
-    EXPECT_TRUE(handler.hasSubscriptions());
+    EXPECT_FALSE(handler.hasSubscriptions());
 
     auto responses = handler.handleFrame({{"action", "unsubscribe"},
                                            {"group_id", "grp"}, {"consumer_id", "c0"}});
     ASSERT_EQ(responses.size(), 1u);
-    EXPECT_EQ(responses[0]["action"], "unsubscribed");
+    EXPECT_EQ(responses[0]["action"], "error");
     EXPECT_FALSE(handler.hasSubscriptions());
 }
 
-TEST(CdcWsHandlerGroupTest, AckByGroupIdNoConsumerGroupManagerIsNoop) {
-    // Without a ConsumerGroupManager, ack by group_id is silently handled
-    // (no error, no response).
+TEST(CdcWsHandlerGroupTest, AckByGroupIdRejectsUndeliveredSequence) {
     CdcWebSocketHandler handler;
 
     handler.handleFrame({{"action", "subscribe"},
@@ -385,14 +381,11 @@ TEST(CdcWsHandlerGroupTest, AckByGroupIdNoConsumerGroupManagerIsNoop) {
         {"group_id", "etl-workers"},
         {"sequence", uint64_t(100)}
     });
-    // Ack produces no response frames on success.
-    EXPECT_TRUE(responses.empty());
+    ASSERT_EQ(responses.size(), 1u);
+    EXPECT_EQ(responses[0]["action"], "error");
 }
 
-TEST(CdcWsHandlerGroupTest, SubscribeWithGroupIdNoManagerDoesNotCrash) {
-    // When there is no ConsumerGroupManager (e.g. CDC disabled), a subscribe
-    // frame with group_id should succeed with a subscribed ack and deliver
-    // from sequence 0 rather than crashing.
+TEST(CdcWsHandlerGroupTest, SubscribeWithGroupIdNoManagerFailsClosed) {
     CdcWebSocketHandler handler; // no ConsumerGroupManager
 
     auto responses = handler.handleFrame({
@@ -403,8 +396,8 @@ TEST(CdcWsHandlerGroupTest, SubscribeWithGroupIdNoManagerDoesNotCrash) {
     });
 
     ASSERT_EQ(responses.size(), 1u);
-    EXPECT_EQ(responses[0]["action"], "subscribed");
-    EXPECT_TRUE(handler.hasSubscriptions());
+    EXPECT_EQ(responses[0]["action"], "error");
+    EXPECT_FALSE(handler.hasSubscriptions());
 }
 
 TEST(CdcWsHandlerGroupTest, AckByIdWithNoGroupIdOrIdReturnsError) {
@@ -528,6 +521,7 @@ TEST_F(CdcWsGroupIntegrationTest, AckByGroupIdAdvancesCommittedOffset) {
     auto ack_responses = handler.handleFrame({
         {"action",   "ack"},
         {"group_id", "etl-workers"},
+        {"consumer_id", "worker-0"},
         {"sequence", last_seq}
     });
     EXPECT_TRUE(ack_responses.empty());  // No response on success

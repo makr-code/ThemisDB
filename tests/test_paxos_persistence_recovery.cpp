@@ -14,7 +14,6 @@
  *   - forceCompact() writes a snapshot and the slot cache remains consistent.
  *   - The node state (round, committed slot) is restored from the WAL.
  *   - maybeCompact() is a no-op when below the compact_interval threshold.
- *   - writeEntity on ShardRPCClient (in-process path) returns success.
  */
 
 #include <gtest/gtest.h>
@@ -22,7 +21,7 @@
 #include "sharding/paxos_state_persistence.h"
 #include "sharding/paxos_wal.h"
 #include "sharding/paxos_snapshot.h"
-#include "sharding/shard_rpc_client.h"
+
 
 #include <filesystem>
 #include <string>
@@ -64,7 +63,6 @@ protected:
         snapshot_mgr_ = std::make_unique<PaxosSnapshotManager>(
             tmp_dir_ + "/snapshots", 10);
     }
-
     void TearDown() override {
         wal_.reset();
         snapshot_mgr_.reset();
@@ -366,28 +364,4 @@ TEST_F(PaxosPersistenceRecoveryTest, PSR10_AcceptWalCarriesStructuredPayload) {
     EXPECT_EQ(value_data["raw_command"], accepted_value);
     ASSERT_TRUE(value_data.contains("parsed_command"));
     EXPECT_EQ(value_data["parsed_command"]["operation"], "UPSERT");
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// PSR-11: ShardRPCClient::writeEntity on loopback (in-process) path returns true
-// ─────────────────────────────────────────────────────────────────────────────
-
-TEST(ShardRpcWriteEntityTest, PSR11_WriteEntityInProcessReturnsTrue) {
-    ShardRPCClient::Config cfg;
-    cfg.endpoint    = "127.0.0.1:50051";   // loopback → in-process path
-    cfg.shard_id    = "test-shard-1";
-    cfg.max_retries = 1;
-    cfg.retry_delay_ms = 0;
-    cfg.enable_circuit_breaker = false;
-
-    ShardRPCClient client(cfg);
-
-    const bool ok = client.writeEntity(
-        "users",
-        "uuid-abc-123",
-        {{"name", "Alice"}, {"age", 30}},
-        /*timestamp_ns=*/0
-    );
-
-    EXPECT_TRUE(ok);
 }

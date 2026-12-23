@@ -9,6 +9,10 @@ self-hosted-runner:
     - gpu-hip
 
 paths:
+  .github/workflows/build-mainline.yml:
+    ignore:
+      # actionlint 1.7.12 does not yet recognize GitHub's concurrency queue key.
+      - '^unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"$'
   .github/workflows/maintenance-developer-diaries.yml:
     ignore:
       # GitHub documents copilot-requests: write for Copilot CLI in Actions; actionlint's scope list may lag.

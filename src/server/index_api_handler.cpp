@@ -18,11 +18,47 @@
 #include "utils/tracing.h"
 #include "utils/input_validator.h"
 #include <sstream>
+#include <string_view>
+#include <unordered_set>
 
 using json = nlohmann::json;
 
 namespace themis {
 namespace server {
+
+namespace {
+[[nodiscard]] bool validateIdentifier(
+    std::string_view value,
+    std::string& error
+) {
+    utils::InputValidator validator;
+    if (value.empty() ||
+        value.find(':') != std::string_view::npos ||
+        !validator.validateStringLength(std::string(value), 256) ||
+        !validator.validatePathSegment(std::string(value))) {
+        error = "Identifiers must use only alphanumeric, underscore, and hyphen "
+                "characters and be at most 256 bytes";
+        return false;
+    }
+    return true;
+}
+
+http::status managerFailureStatus(
+    SecondaryIndexManager::Status::Outcome outcome
+) {
+    switch (outcome) {
+        case SecondaryIndexManager::Status::Outcome::Success:
+            return http::status::ok;
+        case SecondaryIndexManager::Status::Outcome::InProgress:
+            return http::status::conflict;
+        case SecondaryIndexManager::Status::Outcome::Unsupported:
+            return http::status::not_implemented;
+        case SecondaryIndexManager::Status::Outcome::Failure:
+            return http::status::service_unavailable;
+    }
+    return http::status::service_unavailable;
+}
+} // namespace
 
 IndexApiHandler::IndexApiHandler(
     std::shared_ptr<RocksDBWrapper> storage,
@@ -48,118 +84,224 @@ http::response<http::string_body> IndexApiHandler::handleCreate(
 ) {
     try {
         auto body = json::parse(req.body());
-        if (!body.contains("table")) {
+        if (!secondary_index_) {
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "Secondary index service is unavailable", req);
+        }
+        if (!body.contains("table") || !body["table"].is_string()) {
             return makeErrorResponse(http::status::bad_request, "Missing 'table'", req);
         }
         std::string table = body["table"].get<std::string>();
         
-        // QW-46 Guard: Fail-closed collection name validation
-        {
-            utils::InputValidator validator;
-            if (!validator.validateStringLength(table, 256) || !validator.validatePathSegment(table)) {
-                THEMIS_ERROR("QW-46 Guard: Invalid table name in handleCreate; only alphanumeric, underscore, and hyphen allowed");
-                return makeErrorResponse(http::status::bad_request,
-                    "Invalid table name: only alphanumeric, underscore, and hyphen allowed; max 256 characters", req);
-            }
-        }
-        
-        bool unique = false;
-        if (body.contains("unique")) {
-            unique = body["unique"].get<bool>();
+        std::string identifier_error;
+        if (!validateIdentifier(table, identifier_error)) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "Invalid table: " + identifier_error, req);
         }
 
-        // Support range index creation via type = "range"
-        if (body.contains("type")) {
-            std::string type = body["type"].get<std::string>();
-            if (type == "range") {
-                if (!body.contains("column")) {
-                    return makeErrorResponse(http::status::bad_request, "Missing 'column' for range index", req);
-                }
-                std::string column = body["column"].get<std::string>();
-                auto st = secondary_index_->createRangeIndex(table, column);
-                if (!st.ok) {
-                    return makeErrorResponse(http::status::bad_request, st.message, req);
-                }
-                json resp = {{"success", true}, {"table", table}, {"column", column}, {"type", "range"}};
-                return makeResponse(http::status::ok, resp.dump(), req);
-            } else if (type == "fulltext") {
-                if (!body.contains("column")) {
-                    return makeErrorResponse(http::status::bad_request, "Missing 'column' for fulltext index", req);
-                }
-                std::string column = body["column"].get<std::string>();
-                
-                // Parse optional config
-                SecondaryIndexManager::FulltextConfig config;
-                if (body.contains("config") && body["config"].is_object()) {
-                    auto configObj = body["config"];
-                    config.stemming_enabled = configObj.value("stemming_enabled", false);
-                    config.language = configObj.value("language", "none");
-                    config.stopwords_enabled = configObj.value("stopwords_enabled", false);
-                    if (configObj.contains("stopwords") && configObj["stopwords"].is_array()) {
-                        for (const auto& s : configObj["stopwords"]) {
-                            if (s.is_string()) {
-                              config.stopwords.push_back(s.get<std::string>());
-                            }
-                        }
-                    }
-                    config.normalize_umlauts = configObj.value("normalize_umlauts", false);
-                } else {
-                    config.stemming_enabled = false;
-                    config.language = "none";
-                    config.stopwords_enabled = false;
-                    config.normalize_umlauts = false;
-                }
-                
-                auto st = secondary_index_->createFulltextIndex(table, column, config);
-                if (!st.ok) {
-                    return makeErrorResponse(http::status::bad_request, st.message, req);
-                }
-                
-                json resp = {
-                    {"success", true}, 
-                    {"table", table}, 
-                    {"column", column}, 
-                    {"type", "fulltext"},
-                    {"config", {
-                        {"stemming_enabled", config.stemming_enabled},
-                        {"language", config.language},
-                        {"stopwords_enabled", config.stopwords_enabled},
-                        {"stopwords", config.stopwords},
-                        {"normalize_umlauts", config.normalize_umlauts}
-                    }}
-                };
-                return makeResponse(http::status::ok, resp.dump(), req);
-            }
+        if (body.contains("field")) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "'field' is not supported; use 'column' or 'columns'", req);
+        }
+        if (body.contains("unique") && !body["unique"].is_boolean()) {
+            return makeErrorResponse(
+                http::status::bad_request, "'unique' must be a boolean", req);
+        }
+        if (body.contains("type") && !body["type"].is_string()) {
+            return makeErrorResponse(
+                http::status::bad_request, "'type' must be a string", req);
+        }
+        const bool unique = body.value("unique", false);
+        const std::string type = body.value(
+            "type", body.contains("columns") ? "composite" : "regular");
+        const std::unordered_set<std::string> supported_types = {
+            "regular", "hash", "range", "sparse", "geo", "ttl",
+            "fulltext", "partial", "composite"
+        };
+        if (!supported_types.contains(type)) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "Unsupported index type: " + type, req);
+        }
+        if (type != "regular" && type != "hash" &&
+            type != "sparse" && type != "partial" &&
+            type != "composite" && body.contains("unique")) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "'unique' is not supported for " + type + " indexes", req);
+        }
+        if (type != "ttl" && body.contains("ttl_seconds")) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "'ttl_seconds' is only valid for TTL indexes", req);
+        }
+        if (type != "partial" && body.contains("predicate")) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "'predicate' is only valid for partial indexes", req);
+        }
+        if (type != "fulltext" && body.contains("config")) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "'config' is only valid for full-text indexes", req);
         }
 
-        // Support single-column (column) and composite (columns)
+        if (type == "composite") {
+            if (body.contains("column")) {
+                return makeErrorResponse(
+                    http::status::bad_request,
+                    "Composite indexes use 'columns', not 'column'", req);
+            }
+            if (!body.contains("columns") ||
+                !body["columns"].is_array() ||
+                body["columns"].size() < 2) {
+                return makeErrorResponse(
+                    http::status::bad_request,
+                    "'columns' must contain at least two strings", req);
+            }
+            std::vector<std::string> columns;
+            std::unordered_set<std::string> seen_columns;
+            for (const auto& value : body["columns"]) {
+                if (!value.is_string()) {
+                    return makeErrorResponse(
+                        http::status::bad_request,
+                        "'columns' must contain only strings", req);
+                }
+                auto column = value.get<std::string>();
+                if (!validateIdentifier(column, identifier_error)) {
+                    return makeErrorResponse(
+                        http::status::bad_request,
+                        "Invalid column: " + identifier_error, req);
+                }
+                if (!seen_columns.insert(column).second) {
+                    return makeErrorResponse(
+                        http::status::bad_request,
+                        "Composite 'columns' must not contain duplicates", req);
+                }
+                columns.push_back(std::move(column));
+            }
+            const auto status =
+                secondary_index_->createCompositeIndex(table, columns, unique);
+            if (!status.ok) {
+                return makeErrorResponse(
+                    managerFailureStatus(status.outcome), status.message, req);
+            }
+            const json response = {
+                {"success", true}, {"table", table}, {"columns", columns},
+                {"type", "composite"}, {"unique", unique}
+            };
+            return makeResponse(http::status::ok, response.dump(), req);
+        }
+
         if (body.contains("columns")) {
-            if (!body["columns"].is_array() || body["columns"].empty()) {
-                return makeErrorResponse(http::status::bad_request, "'columns' must be a non-empty array of strings", req);
-            }
-            std::vector<std::string> columns = {};
+            return makeErrorResponse(
+                http::status::bad_request,
+                type + " indexes use 'column', not 'columns'", req);
+        }
+        if (!body.contains("column") || !body["column"].is_string()) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "Missing 'column' for " + type + " index", req);
+        }
+        auto column = body["column"].get<std::string>();
+        if (!validateIdentifier(column, identifier_error)) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "Invalid column: " + identifier_error, req);
+        }
 
-            for (const auto& c : body["columns"]) {
-                columns.push_back(c.get<std::string>());
+        SecondaryIndexManager::Status status;
+        json response = {
+            {"success", true}, {"table", table},
+            {"column", column}, {"type", type}
+        };
+        if (type == "regular" || type == "hash") {
+            status = secondary_index_->createIndex(table, column, unique);
+            response["unique"] = unique;
+        } else if (type == "range") {
+            status = secondary_index_->createRangeIndex(table, column);
+        } else if (type == "sparse") {
+            status = secondary_index_->createSparseIndex(table, column, unique);
+            response["unique"] = unique;
+        } else if (type == "geo") {
+            status = secondary_index_->createGeoIndex(table, column);
+        } else if (type == "ttl") {
+            if (!body.contains("ttl_seconds") ||
+                !body["ttl_seconds"].is_number_integer() ||
+                body["ttl_seconds"].get<int64_t>() <= 0) {
+                return makeErrorResponse(
+                    http::status::bad_request,
+                    "TTL indexes require positive integer 'ttl_seconds'", req);
             }
-            auto st = secondary_index_->createCompositeIndex(table, columns, unique);
-            if (!st.ok) {
-                return makeErrorResponse(http::status::bad_request, st.message, req);
+            const auto ttl_seconds = body["ttl_seconds"].get<int64_t>();
+            status = secondary_index_->createTTLIndex(
+                table, column, ttl_seconds);
+            response["ttl_seconds"] = ttl_seconds;
+        } else if (type == "partial") {
+            if (!body.contains("predicate") ||
+                !body["predicate"].is_string() ||
+                body["predicate"].get<std::string>().empty()) {
+                return makeErrorResponse(
+                    http::status::bad_request,
+                    "Partial indexes require non-empty string 'predicate'", req);
             }
-            json resp = {{"success", true}, {"table", table}, {"columns", columns}, {"unique", unique}};
-            return makeResponse(http::status::ok, resp.dump(), req);
+            const auto predicate = body["predicate"].get<std::string>();
+            status = secondary_index_->createPartialIndex(
+                table, column, predicate, unique);
+            response["predicate"] = predicate;
+            response["unique"] = unique;
+        } else if (type == "fulltext") {
+            SecondaryIndexManager::FulltextConfig config;
+            if (body.contains("config") && !body["config"].is_object()) {
+                return makeErrorResponse(
+                    http::status::bad_request,
+                    "'config' must be an object for full-text indexes", req);
+            }
+            if (body.contains("config")) {
+                const auto config_object = body["config"];
+                config.stemming_enabled =
+                    config_object.value("stemming_enabled", false);
+                config.language = config_object.value("language", "none");
+                config.stopwords_enabled =
+                    config_object.value("stopwords_enabled", false);
+                config.normalize_umlauts =
+                    config_object.value("normalize_umlauts", false);
+                if (config_object.contains("stopwords")) {
+                    if (!config_object["stopwords"].is_array()) {
+                        return makeErrorResponse(
+                            http::status::bad_request,
+                            "'config.stopwords' must be an array", req);
+                    }
+                    for (const auto& stopword : config_object["stopwords"]) {
+                        if (!stopword.is_string()) {
+                            return makeErrorResponse(
+                                http::status::bad_request,
+                                "'config.stopwords' must contain only strings",
+                                req);
+                        }
+                        config.stopwords.push_back(
+                            stopword.get<std::string>());
+                    }
+                }
+            }
+            status = secondary_index_->createFulltextIndex(
+                table, column, config);
+            response["config"] = {
+                {"stemming_enabled", config.stemming_enabled},
+                {"language", config.language},
+                {"stopwords_enabled", config.stopwords_enabled},
+                {"stopwords", config.stopwords},
+                {"normalize_umlauts", config.normalize_umlauts}
+            };
         }
-        
-        if (!body.contains("column")) {
-            return makeErrorResponse(http::status::bad_request, "Missing 'column' or 'columns'", req);
+        if (!status.ok) {
+            return makeErrorResponse(
+                managerFailureStatus(status.outcome), status.message, req);
         }
-        std::string column = body["column"].get<std::string>();
-        auto st = secondary_index_->createIndex(table, column, unique);
-        if (!st.ok) {
-            return makeErrorResponse(http::status::bad_request, st.message, req);
-        }
-        json resp = {{"success", true}, {"table", table}, {"column", column}, {"unique", unique}};
-        return makeResponse(http::status::ok, resp.dump(), req);
+        return makeResponse(http::status::ok, response.dump(), req);
     } catch (const json::exception& e) {
         return makeErrorResponse(http::status::bad_request, "Invalid JSON: " + std::string(e.what()), req);
     }
@@ -176,39 +318,123 @@ http::response<http::string_body> IndexApiHandler::handleDrop(
 ) {
     try {
         auto body = json::parse(req.body());
-        if (!body.contains("table") || !body.contains("column")) {
-            return makeErrorResponse(http::status::bad_request, "Missing 'table' or 'column'", req);
+        if (!secondary_index_) {
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "Secondary index service is unavailable", req);
+        }
+        if (!body.contains("table") || !body["table"].is_string()) {
+            return makeErrorResponse(
+                http::status::bad_request, "Missing 'table'", req);
         }
         std::string table = body["table"].get<std::string>();
         
-        // QW-46 Guard: Fail-closed collection name validation
-        {
-            utils::InputValidator validator;
-            if (!validator.validateStringLength(table, 256) || !validator.validatePathSegment(table)) {
-                THEMIS_ERROR("QW-46 Guard: Invalid table name in handleDrop; only alphanumeric, underscore, and hyphen allowed");
-                return makeErrorResponse(http::status::bad_request,
-                    "Invalid table name: only alphanumeric, underscore, and hyphen allowed; max 256 characters", req);
+        std::string identifier_error;
+        if (!validateIdentifier(table, identifier_error)) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "Invalid table: " + identifier_error, req);
+        }
+        if (body.contains("field")) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "'field' is not supported; use 'column' or 'columns'", req);
+        }
+        if (body.contains("type") && !body["type"].is_string()) {
+            return makeErrorResponse(
+                http::status::bad_request, "'type' must be a string", req);
+        }
+        const auto type = body.value(
+            "type", body.contains("columns") ? "composite" : "regular");
+        const std::unordered_set<std::string> supported_types = {
+            "regular", "hash", "range", "sparse", "geo",
+            "ttl", "fulltext", "partial", "composite"
+        };
+        if (!supported_types.contains(type)) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "Unsupported index type: " + type, req);
+        }
+        SecondaryIndexManager::Status status;
+        json response = {
+            {"success", true}, {"table", table}, {"type", type}
+        };
+        if (type == "composite") {
+            if (body.contains("column")) {
+                return makeErrorResponse(
+                    http::status::bad_request,
+                    "Composite index drops use 'columns', not 'column'", req);
+            }
+            if (!body.contains("columns") ||
+                !body["columns"].is_array() ||
+                body["columns"].size() < 2) {
+                return makeErrorResponse(
+                    http::status::bad_request,
+                    "Composite drop requires at least two 'columns'",
+                    req);
+            }
+            std::vector<std::string> columns;
+            std::unordered_set<std::string> seen_columns;
+            for (const auto& value : body["columns"]) {
+                if (!value.is_string()) {
+                    return makeErrorResponse(
+                        http::status::bad_request,
+                        "'columns' must contain only strings", req);
+                }
+                auto column = value.get<std::string>();
+                if (!validateIdentifier(column, identifier_error)) {
+                    return makeErrorResponse(
+                        http::status::bad_request,
+                        "Invalid column: " + identifier_error, req);
+                }
+                if (!seen_columns.insert(column).second) {
+                    return makeErrorResponse(
+                        http::status::bad_request,
+                        "Composite 'columns' must not contain duplicates", req);
+                }
+                columns.push_back(std::move(column));
+            }
+            status = secondary_index_->dropCompositeIndex(table, columns);
+            response["columns"] = columns;
+        } else {
+            if (body.contains("columns")) {
+                return makeErrorResponse(
+                    http::status::bad_request,
+                    type + " index drops use 'column', not 'columns'", req);
+            }
+            if (!body.contains("column") || !body["column"].is_string()) {
+                return makeErrorResponse(
+                    http::status::bad_request, "Missing 'column'", req);
+            }
+            auto column = body["column"].get<std::string>();
+            if (!validateIdentifier(column, identifier_error)) {
+                return makeErrorResponse(
+                    http::status::bad_request,
+                    "Invalid column: " + identifier_error, req);
+            }
+            response["column"] = column;
+            if (type == "regular" || type == "hash") {
+                status = secondary_index_->dropIndex(table, column);
+            } else if (type == "range") {
+                status = secondary_index_->dropRangeIndex(table, column);
+            } else if (type == "sparse") {
+                status = secondary_index_->dropSparseIndex(table, column);
+            } else if (type == "geo") {
+                status = secondary_index_->dropGeoIndex(table, column);
+            } else if (type == "ttl") {
+                status = secondary_index_->dropTTLIndex(table, column);
+            } else if (type == "fulltext") {
+                status = secondary_index_->dropFulltextIndex(table, column);
+            } else {
+                status = secondary_index_->dropPartialIndex(table, column);
             }
         }
-        
-        std::string column = body["column"].get<std::string>();
 
-        // Optional type for dropping range indexes
-        if (body.contains("type") && body["type"].is_string() && body["type"].get<std::string>() == "range") {
-            auto st = secondary_index_->dropRangeIndex(table, column);
-            if (!st.ok) {
-                return makeErrorResponse(http::status::bad_request, st.message, req);
-            }
-            json resp = {{"success", true}, {"table", table}, {"column", column}, {"type", "range"}};
-            return makeResponse(http::status::ok, resp.dump(), req);
+        if (!status.ok) {
+            return makeErrorResponse(
+                managerFailureStatus(status.outcome), status.message, req);
         }
-
-        auto st = secondary_index_->dropIndex(table, column);
-        if (!st.ok) {
-            return makeErrorResponse(http::status::bad_request, st.message, req);
-        }
-        json resp = {{"success", true}, {"table", table}, {"column", column}};
-        return makeResponse(http::status::ok, resp.dump(), req);
+        return makeResponse(http::status::ok, response.dump(), req);
     } catch (const json::exception& e) {
         return makeErrorResponse(http::status::bad_request, "Invalid JSON: " + std::string(e.what()), req);
     }

@@ -121,10 +121,44 @@ public:
                                        const std::string& original_query_text,
                                        size_t maxProbePerPred = 1000) const;
 
-    // Führt die Anfrage mit der geplanten Reihenfolge aus (sequenziell)
+    /**
+     * @brief Execute a complete optimized query and return matching keys.
+     * @param engine Canonical query engine used for index and range execution.
+     * @param q Original query, including range, ordering and limit semantics.
+     * @param plan Planner-selected equality predicate order.
+     * @return Ordered matching keys, or an execution/storage/index error.
+     * @note The original query is copied before the planned equality order is
+     *       applied; range, ordering and result-shape state remain unchanged.
+     */
     Result<std::vector<std::string>>
     executeOptimizedKeys(QueryEngine& engine, const ConjunctiveQuery& q, const Plan& plan) const;
 
+    /**
+     * @brief Execute an optimized complete query while observing cancellation.
+     * @param engine Canonical query engine used for index and range execution.
+     * @param q Original complete query.
+     * @param plan Planner-selected equality predicate order.
+     * @param request Deadline and cancellation source borrowed for this call.
+     * @param stop_reason Receives the stop cause, or None on normal completion.
+     * @return Ordered matching keys, or an explicit execution error.
+     * @note No partial results are returned after cancellation or timeout.
+     */
+    Result<std::vector<std::string>>
+    executeOptimizedKeys(
+        QueryEngine& engine,
+        const ConjunctiveQuery& q,
+        const Plan& plan,
+        const RequestContext& request,
+        StopReason* stop_reason = nullptr
+    ) const;
+
+    /**
+     * @brief Execute a complete optimized query and hydrate matching entities.
+     * @param engine Canonical query engine used for index and range execution.
+     * @param q Original query, including range, ordering and limit semantics.
+     * @param plan Planner-selected equality predicate order.
+     * @return Hydrated entities in query order, or an explicit execution error.
+     */
     Result<std::vector<BaseEntity>>
     executeOptimizedEntities(QueryEngine& engine, const ConjunctiveQuery& q, const Plan& plan) const;
 
@@ -157,6 +191,25 @@ public:
      */
     Result<size_t>
     executeOptimizedCount(QueryEngine& engine, const ConjunctiveQuery& q, const Plan& plan) const;
+
+    /**
+     * @brief Count results of an optimized complete query with cancellation.
+     * @param engine Canonical query engine used for index and range execution.
+     * @param q Original complete query.
+     * @param plan Planner-selected equality predicate order.
+     * @param request Deadline and cancellation source borrowed for this call.
+     * @param stop_reason Receives the stop cause, or None on normal completion.
+     * @return Number of final ordered/limited keys, or an explicit error.
+     * @note Ordering and limit semantics are applied before counting.
+     */
+    Result<size_t>
+    executeOptimizedCount(
+        QueryEngine& engine,
+        const ConjunctiveQuery& q,
+        const Plan& plan,
+        const RequestContext& request,
+        StopReason* stop_reason = nullptr
+    ) const;
 
     /**
      * @brief ============================= Per-Query Cost Model Integration (Phase 3, Issue #2419) =============================

@@ -40,10 +40,18 @@ Exact model backend not verifiable from final document text alone.
 - Propagate `Result` errors from writes, queries, and decoding. In particular,
   do not retry permanent input/format errors as if they were transient
   backpressure.
-- The compatibility `query()` API may skip malformed raw records or compressed
+- The tolerant `query()` API may skip malformed raw records or compressed
   chunks. Use `queryStrict()` for analyses that require decode failures to abort
   the read; it returns a storage-corruption error rather than a success-shaped
   incomplete result. This strictness does not provide snapshot isolation.
+- `QueryOptions::request_context` carries one optional
+  `query::RequestContext`. `query()`, `queryStrict()`, and `aggregateStrict()`
+  poll it during raw/chunk iteration and Gorilla decoding, returning
+  `ERR_QUERY_CANCELLED` or `ERR_QUERY_TIMEOUT` without partial results.
+  `aggregateStrict()` deliberately avoids pre-computed aggregate optimizer
+  probing because that legacy path has no request-aware interface.
+  `aggregateOptimized()` explicitly rejects a supplied request context rather
+  than dropping it or falling back to unbounded work.
 - The frozen taxonomy in
   [`timeseries_api_contract.h`](../../include/timeseries/timeseries_api_contract.h)
   classifies hard, lifecycle, backpressure, and transient errors. Check the
@@ -61,7 +69,7 @@ Exact model backend not verifiable from final document text alone.
   `ERR_QUERY_RESOURCE_EXHAUSTED` when the callback denies work; metered
   compressed chunks use a bounded decoder instead of materializing an
   unbounded point vector. No meter is installed by default.
-  The added `QueryOptions` field changes its public layout; binary consumers
+  The added `QueryOptions` fields change its public layout; binary consumers
   should rebuild for the planned v3.0.0 release. See the
   [migration guide](../../docs/migration/v2.4-to-v3.0.md).
 - `RetentionManager::apply()` is destructive. Review the policy, ensure the

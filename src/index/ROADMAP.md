@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-22"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -51,6 +51,20 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   and built-in HNSW candidate generation are manager-local; scoped deletes
   validate stored ownership. External batch/transaction mutation APIs remain
   rejected as before.
+  On a production host with canonical entity replication enabled, direct
+  vector batch/delete and vector lifecycle mutation routes now return 503
+  before manager execution. Replica transport has no vector representation.
+  Ordinary direct RocksDB writes/batches are also rejected by the canonical
+  storage boundary. This preserves fail-closed semantics; it is not vector
+  WAL or ANN recovery integration.
+
+  The canonical profile is narrower and implemented/evidence-backed: the
+  `entity-v1` receiver atomically updates the relational entity and configured
+  `SecondaryIndexManager` entries, OCC state and receiver CDC outbox. Vector
+  indexes are not admitted by that protocol and remain fail-closed for their
+  own mutation domain. Canonical references: `src/sharding/wal_applier.cpp`,
+  `src/storage/rocksdb_wrapper.cpp` and
+  `tests/wal/test_wal_replica_apply.cpp`.
 - [x] Scoped startup and `rebuildFromStorage()` validate the complete exact
   `v2:vec:` prefix from one RocksDB snapshot (key, entity, owner, dimension,
   finite vector and supported representation fields) before atomically
@@ -392,15 +406,40 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   and preservation of an existing active index and its entries for each
   type; structural parsing is not a checksum or proof of arbitrary data
   integrity. Rebuild paths have
-  not received this check. This is not an isolated generation because no shared
-  writer fence covers the scan-to-commit interval. Geo, partial and full-text
-  creation reject populated tables instead of backfilling. Drop remains
-  inconsistent: regular, composite, sparse and partial drops can remove
-  metadata while leaving entries; range cleanup does not fully surface scan
-  errors, and full-text drops leave posting and scoring keys. Repeated
-  creation can replace definitions or encounter stale entries. The standalone
-  `InvertedIndex` shares full-text key families but has separate direct-write,
-  reverse-key and metadata-state behavior.
+  not received this check. Regular, composite, sparse and range creation now
+  acquire the shared RocksDB secondary-index writer gate for the full
+  scan-to-atomic-publication interval; concurrent direct, batch and MVCC
+  writers cannot publish inside that interval, and gate contention returns
+  `InProgress` without a fallback. Focused concurrent put/delete, contention,
+  rollback/retry and reopen cases pass in
+  `test_secondary_index_staged_writes_IndexFocusedTests`. Geo, partial and full-text
+  creation reject populated tables instead of backfilling. The bounded drop
+  slice is now implemented for regular, composite, sparse, range, partial and
+  SecondaryIndexManager full-text categories: cleanup scans are checked,
+  prefix and exact-key deletes are admitted with status, and live/shadow
+  entry/posting, scoring, document-length, metadata and state removals commit
+  in one RocksDB `WriteBatch`. `test_secondary_index_drop_secondary_FocusedTests`
+  and the injected scan/commit-failure case in
+  `test_secondary_index_staged_writes_IndexFocusedTests` passed with real
+  RocksDB reopen/query coverage. This bounded cleanup slice is verified; the
+  P0 item remains open for complete create/replace and generation semantics.
+  The full-text namespace layout is unchanged; the standalone `InvertedIndex`
+  retains its separate direct-write, reverse-key and metadata-state lifecycle.
+  Standalone and populated-table unsupported-category publication semantics
+  remain outside this bounded lifecycle.
+  Progress (2026-12-22): every `SecondaryIndexManager::create*Index` path now
+  acquires the shared writer gate before definition comparison and retains it
+  through scan and publication. An active exact definition is an idempotent
+  success that performs no write, generation change, rescan or cache
+  invalidation. A changed type, uniqueness, composite slot/column order, TTL,
+  partial predicate or full-text configuration is rejected before staging
+  replacement state, so the active definition, generation and entries remain
+  unchanged. Geo, TTL, full-text and partial creation now use the same check
+  and gate even though their populated-table backfill remains unsupported.
+  Real-RocksDB focused source coverage records the complete keyspace for exact
+  recreation and rejection across regular, composite, sparse, range, geo, TTL,
+  full-text and partial categories. No replacement/migration fallback was
+  added, and execution remains unclaimed.
 
   Define create, replace and drop semantics with explicit build/active/failed
   state, duplicate detection, safe type-specific cleanup, and a writer fence
@@ -420,7 +459,10 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   assuming their metadata or mutation operations are interchangeable. Verify
   cancellation and peak memory for large builds; the current synchronous
   implementation is O(N), and unique builds retain an additional O(N) value
-  set.
+  set.   Completion of the full P0 still requires implemented and executed replacement
+  decisions, populated-table support for the remaining categories, standalone
+  `InvertedIndex`, cancellation, memory and failure evidence; the exact-create
+  and bounded drop slices alone must not close it.
 - [~] **P0: Make secondary-index rebuilds complete and recoverable**
   (Target: v2.5.0). The direct `rebuildIndex` contract returns `Status` and
   uses the same checked shadow build/publication protocol as online rebuild.
@@ -891,10 +933,11 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full wave model and exit crit
   `INDEX-AUD-GI-01`, `INDEX-AUD-GI-02`, and `INDEX-AUD-GI-03`.
 - [~] Migrate legacy `_sensitive=true` edge inputs on successful direct
   rewrites to the canonical `encrypt_fields` selector while retaining the
-  approved encryption behavior. The GI-02 caller-owned transaction overload
-  remains fail-closed and has no active migration caller; do not report it as
-  completed. Focused coverage verifies the direct persisted selector and
-  encrypted values.
+  approved encryption behavior. The newly active canonical `graph-v1`
+  transaction path deliberately accepts only `encrypt_fields` and does not
+  activate the GI-02 `_sensitive` fallback; generic graph transaction writes
+  remain unavailable. Focused coverage verifies the direct persisted selector
+  and encrypted values.
 - [x] Route temporal aggregation through the canonical pre-v2.0 graph-key
   parser; remove the duplicate aggregate-only interpretation. Focused coverage
   verifies a legacy `graph:out:<from>:<edge>` record remains readable.

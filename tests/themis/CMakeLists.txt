@@ -32,6 +32,7 @@ foreach(_src IN LISTS THEMIS_MODULE_TEST_SOURCES)
             ${THEMIS_ROOT_DIR}/src/themis/wire_protocol_server.cpp
             ${WIRE_V1_PROTO_SRC}
         )
+        add_dependencies(${_target} themis_wire_v1_proto)
         target_include_directories(${_target} PRIVATE
             ${WIRE_V1_PROTO_GEN_DIR}
         )

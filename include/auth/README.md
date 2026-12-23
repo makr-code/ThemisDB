@@ -618,7 +618,7 @@ struct KerberosConfig {
     std::string service_principal;      // e.g., "themisdb/hostname@REALM"
     std::string keytab_file;            // Path to keytab
     std::string krb5_config;            // Optional krb5.conf path
-    bool fallback_to_basic = true;      // Allow fallback
+    bool fallback_to_basic = false;     // Retained only; HTTP Negotiate is terminal
 
     struct PrincipalMapping {
         std::string principal_pattern;   // Supports wildcards
@@ -635,6 +635,11 @@ struct KerberosConfig {
 {"dba/*@EXAMPLE.COM", "dba"}             // Wildcard prefix
 {"service/*@*.EXAMPLE.COM", "service"}   // Multiple wildcards
 ```
+
+An unmapped principal receives no implicit role. Nonempty scopes require an
+exact direct scope or an exact grant for a mapped role; role names are not
+implicit scopes. HTTP ingress accepts Kerberos credentials only through
+`Negotiate` and binds them to the configured server tenant before dispatch.
 
 ---
 

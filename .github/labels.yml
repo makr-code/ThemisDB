@@ -530,3 +530,998 @@
   color: "C2E0C6"
   description: "API / gRPC subsystem"
   type: info
+
+# ── Adopted live labels — canonical baseline 2026-12-22
+# Preserved as source-of-truth; future removals require an explicit alias migration.
+
+- name: "bug"
+  color: "d73a4a"
+  description: "Something isn't working"
+
+- name: "documentation"
+  color: "0075ca"
+  description: "Improvements or additions to documentation"
+
+- name: "duplicate"
+  color: "cfd3d7"
+  description: "Duplicate of another issue"
+
+- name: "good first issue"
+  color: "7057ff"
+  description: "Good for newcomers to the project"
+
+- name: "help wanted"
+  color: "008672"
+  description: "Extra attention is needed, looking for contributors"
+
+- name: "invalid"
+  color: "e4e669"
+  description: "Invalid issue or not reproducible"
+
+- name: "question"
+  color: "d876e3"
+  description: "Further information is requested"
+
+- name: "wontfix"
+  color: "ffffff"
+  description: "This will not be worked on"
+
+- name: "dependencies"
+  color: "0366d6"
+  description: "Dependency updates (vcpkg, submodules)"
+
+- name: "javascript"
+  color: "168700"
+  description: "Pull requests that update javascript code"
+
+- name: ".NET"
+  color: "7121c6"
+  description: "Pull requests that update .NET code"
+
+- name: "raid"
+  color: "d73a4a"
+  description: "RAID and erasure coding related"
+
+- name: "lora"
+  color: "0075ca"
+  description: "LoRA adapter related"
+
+- name: "gpu"
+  color: "e99695"
+  description: "GPU acceleration related"
+
+- name: "ml"
+  color: "d4c5f9"
+  description: "Machine learning related"
+
+- name: "high-priority"
+  color: "d93f0b"
+  description: "High priority"
+
+- name: "medium-priority"
+  color: "fbca04"
+  description: "Medium priority"
+
+- name: "strategic"
+  color: "0e8a16"
+  description: "Strategic long-term feature"
+
+- name: "v1.4.0"
+  color: "bfdadc"
+  description: "Target version 1.4.0"
+
+- name: "v1.5.0"
+  color: "c2e0c6"
+  description: "Target version 1.5.0"
+
+- name: "v1.6.0"
+  color: "c5def5"
+  description: "Target version 1.6.0"
+
+- name: "AQL"
+  color: "fb3a82"
+  description: ""
+
+- name: "Docker"
+  color: "1336ca"
+  description: ""
+
+- name: "priority:P0"
+  color: "b60205"
+  description: "Critical priority - blocks release or causes system failure"
+
+- name: "priority:P1"
+  color: "d93f0b"
+  description: "High priority - important for next release"
+
+- name: "priority:P2"
+  color: "fbca04"
+  description: "Medium priority - planned for future release"
+
+- name: "priority:P3"
+  color: "0e8a16"
+  description: "Low priority - nice to have"
+
+- name: "type:bug"
+  color: "d73a4a"
+  description: "Something isn't working correctly"
+
+- name: "type:enhancement"
+  color: "84b6eb"
+  description: "Improvement to existing functionality"
+
+- name: "type:refactoring"
+  color: "5319e7"
+  description: "Code refactoring without changing functionality"
+
+- name: "type:question"
+  color: "d876e3"
+  description: "Question or support request"
+
+- name: "type:discussion"
+  color: "cc317c"
+  description: "Discussion or RFC (Request for Comments)"
+
+- name: "area:aql"
+  color: "c5def5"
+  description: "AQL query language and parser"
+
+- name: "area:networking"
+  color: "c5def5"
+  description: "Network protocols, gRPC, PostgreSQL wire protocol"
+
+- name: "area:content-processing"
+  color: "c5def5"
+  description: "Content processing (PDF, Office, video, images)"
+
+- name: "area:monitoring"
+  color: "c5def5"
+  description: "Monitoring, metrics, observability"
+
+- name: "area:geo"
+  color: "c5def5"
+  description: "Geospatial features and GIS functionality"
+
+- name: "area:performance"
+  color: "c5def5"
+  description: "Performance subsystem, benchmarks"
+
+- name: "area:voice"
+  color: "c5def5"
+  description: "Voice assistant, STT, TTS"
+
+- name: "area:build"
+  color: "c5def5"
+  description: "Build system, CMake, dependencies"
+
+- name: "area:ci-cd"
+  color: "c5def5"
+  description: "CI/CD pipelines, GitHub Actions"
+
+- name: "area:docker"
+  color: "c5def5"
+  description: "Docker, containers, deployment"
+
+- name: "area:docs"
+  color: "c5def5"
+  description: "Documentation system, MkDocs"
+
+- name: "area:sdks"
+  color: "c5def5"
+  description: "Client SDKs (Python, Java, .NET)"
+
+- name: "status:blocked"
+  color: "000000"
+  description: "Blocked by another issue or external dependency"
+
+- name: "status:in-progress"
+  color: "0052cc"
+  description: "Currently being worked on"
+
+- name: "status:needs-review"
+  color: "fbca04"
+  description: "Needs review or feedback"
+
+- name: "status:needs-info"
+  color: "fef2c0"
+  description: "Needs more information from reporter"
+
+- name: "status:on-hold"
+  color: "d4c5f9"
+  description: "On hold, waiting for decision or resources"
+
+- name: "effort:small"
+  color: "c5e1a5"
+  description: "< 1 day of work"
+
+- name: "status:ready"
+  color: "c2e0c6"
+  description: "Ready to be worked on"
+
+- name: "effort:large"
+  color: "ffcc80"
+  description: "1-2 weeks of work"
+
+- name: "effort:medium"
+  color: "fff59d"
+  description: "1-3 days of work"
+
+- name: "effort:x-large"
+  color: "ef9a9a"
+  description: "> 2 weeks of work"
+
+- name: "mentor available"
+  color: "006b75"
+  description: "A maintainer is available to mentor on this issue"
+
+- name: "regression"
+  color: "e99695"
+  description: "Bug that worked before but is now broken"
+
+- name: "edition:minimal"
+  color: "b4a7d6"
+  description: "Minimal edition specific"
+
+- name: "technical-debt"
+  color: "d4c5f9"
+  description: "Technical debt that should be addressed"
+
+- name: "edition:standard"
+  color: "b4a7d6"
+  description: "Standard edition specific"
+
+- name: "edition:enterprise"
+  color: "b4a7d6"
+  description: "Enterprise edition specific"
+
+- name: "platform:linux"
+  color: "e9d758"
+  description: "Linux specific issue"
+
+- name: "platform:windows"
+  color: "e9d758"
+  description: "Windows specific issue"
+
+- name: "platform:macos"
+  color: "e9d758"
+  description: "macOS specific issue"
+
+- name: "lang:german"
+  color: "fad8c7"
+  description: "German language support or documentation"
+
+- name: "lang:english"
+  color: "fad8c7"
+  description: "English language support or documentation"
+
+- name: "milestone:current"
+  color: "ededed"
+  description: "Planned for current release"
+
+- name: "milestone:next"
+  color: "ededed"
+  description: "Planned for next release"
+
+- name: "milestone:future"
+  color: "ededed"
+  description: "Planned for future release"
+
+- name: "github_actions"
+  color: "000000"
+  description: "Pull requests that update GitHub Actions code"
+
+- name: "rust"
+  color: "000000"
+  description: "Pull requests that update rust code"
+
+- name: "priority:high"
+  color: "d93f0b"
+  description: "High priority"
+
+- name: "priority:medium"
+  color: "fbca04"
+  description: "Medium priority"
+
+- name: "status:ready-for-review"
+  color: "c5def5"
+  description: "Ready for code review"
+
+- name: "production-blocker"
+  color: "b60205"
+  description: "Blocks production release"
+
+- name: "acceleration"
+  color: "5319e7"
+  description: "Auto-created by issue manager"
+
+- name: "core"
+  color: "0052cc"
+  description: "Auto-created by issue manager"
+
+- name: "query"
+  color: "006b75"
+  description: "Auto-created by issue manager"
+
+- name: "type:chore"
+  color: "cfcfcf"
+  description: "Chores"
+
+- name: "status:open"
+  color: "0075ca"
+  description: "Status: open"
+
+- name: "status:in_progress"
+  color: "1f6feb"
+  description: "Status: in progress"
+
+- name: "status:review"
+  color: "6366f1"
+  description: "Status: review"
+
+- name: "area:infrastructure"
+  color: "cfcfcf"
+  description: "Area: infrastructure"
+
+- name: "area:rag"
+  color: "d4a100"
+  description: "Area: RAG"
+
+- name: "help-wanted"
+  color: "008672"
+  description: "Help wanted"
+
+- name: "wip"
+  color: "ffc837"
+  description: "Work in progress"
+
+- name: "index"
+  color: "5319e7"
+  description: "Auto-created by issue manager"
+
+- name: "server"
+  color: "1d76db"
+  description: "Auto-created by issue manager"
+
+- name: "transaction"
+  color: "fbca04"
+  description: "Auto-created by issue manager"
+
+- name: "analytics"
+  color: "1d76db"
+  description: "Auto-created by issue manager"
+
+- name: "api"
+  color: "5319e7"
+  description: "Auto-created by issue manager"
+
+- name: "auth"
+  color: "5319e7"
+  description: "Auto-created by issue manager"
+
+- name: "base"
+  color: "fbca04"
+  description: "Auto-created by issue manager"
+
+- name: "cache"
+  color: "1d76db"
+  description: "Auto-created by issue manager"
+
+- name: "cdc"
+  color: "0e8a16"
+  description: "Auto-created by issue manager"
+
+- name: "chimera"
+  color: "fbca04"
+  description: "Auto-created by issue manager"
+
+- name: "config"
+  color: "0e8a16"
+  description: "Auto-created by issue manager"
+
+- name: "content"
+  color: "fbca04"
+  description: "Auto-created by issue manager"
+
+- name: "exporters"
+  color: "006b75"
+  description: "Auto-created by issue manager"
+
+- name: "geo"
+  color: "5319e7"
+  description: "Auto-created by issue manager"
+
+- name: "governance"
+  color: "5319e7"
+  description: "Auto-created by issue manager"
+
+- name: "graph"
+  color: "006b75"
+  description: "Auto-created by issue manager"
+
+- name: "importers"
+  color: "0052cc"
+  description: "Auto-created by issue manager"
+
+- name: "ingestion"
+  color: "0e8a16"
+  description: "Auto-created by issue manager"
+
+- name: "llm"
+  color: "0e8a16"
+  description: "Auto-created by issue manager"
+
+- name: "metadata"
+  color: "006b75"
+  description: "Auto-created by issue manager"
+
+- name: "network"
+  color: "0e8a16"
+  description: "Auto-created by issue manager"
+
+- name: "observability"
+  color: "006b75"
+  description: "Auto-created by issue manager"
+
+- name: "performance"
+  color: "006b75"
+  description: "Auto-created by issue manager"
+
+- name: "plugins"
+  color: "006b75"
+  description: "Auto-created by issue manager"
+
+- name: "prompt_engineering"
+  color: "006b75"
+  description: "Auto-created by issue manager"
+
+- name: "rag"
+  color: "006b75"
+  description: "Auto-created by issue manager"
+
+- name: "replication"
+  color: "006b75"
+  description: "Auto-created by issue manager"
+
+- name: "scheduler"
+  color: "0052cc"
+  description: "Auto-created by issue manager"
+
+- name: "search"
+  color: "1d76db"
+  description: "Auto-created by issue manager"
+
+- name: "sharding"
+  color: "0e8a16"
+  description: "Auto-created by issue manager"
+
+- name: "themis"
+  color: "fbca04"
+  description: "Auto-created by issue manager"
+
+- name: "timeseries"
+  color: "5319e7"
+  description: "Auto-created by issue manager"
+
+- name: "training"
+  color: "1d76db"
+  description: "Auto-created by issue manager"
+
+- name: "updates"
+  color: "006b75"
+  description: "Auto-created by issue manager"
+
+- name: "utils"
+  color: "0052cc"
+  description: "Auto-created by issue manager"
+
+- name: "voice"
+  color: "1d76db"
+  description: "Auto-created by issue manager"
+
+- name: "queue/copilot"
+  color: "aaaaaa"
+  description: ""
+
+- name: "in-progress/copilot"
+  color: "ededed"
+  description: ""
+
+- name: "copilot/status-working"
+  color: "ededed"
+  description: ""
+
+- name: "pr/copilot"
+  color: "ededed"
+  description: ""
+
+- name: "copilot-pr"
+  color: "ededed"
+  description: ""
+
+- name: "copilot/delegated"
+  color: "ededed"
+  description: ""
+
+- name: "area:auth"
+  color: "c5def5"
+  description: "Governance area label for auth"
+
+- name: "area:core"
+  color: "c5def5"
+  description: "Governance area label for core"
+
+- name: "area:chimera"
+  color: "c5def5"
+  description: "Governance area label for chimera"
+
+- name: "area:governance"
+  color: "c5def5"
+  description: "Governance area label for governance"
+
+- name: "area:temporal"
+  color: "c5def5"
+  description: "Governance area label for temporal"
+
+- name: "area:gpu"
+  color: "c5def5"
+  description: "Governance area label for gpu"
+
+- name: "area:index"
+  color: "c5def5"
+  description: "Governance area label for index"
+
+- name: "area:analytics"
+  color: "c5def5"
+  description: "Governance area label for analytics"
+
+- name: "area:cache"
+  color: "c5def5"
+  description: "Governance area label for cache"
+
+- name: "area:cdc"
+  color: "c5def5"
+  description: "Governance area label for cdc"
+
+- name: "area:config"
+  color: "c5def5"
+  description: "Governance area label for config"
+
+- name: "area:content"
+  color: "c5def5"
+  description: "Governance area label for content"
+
+- name: "area:importers"
+  color: "c5def5"
+  description: "Governance area label for importers"
+
+- name: "area:ingestion"
+  color: "c5def5"
+  description: "Governance area label for ingestion"
+
+- name: "area:network"
+  color: "c5def5"
+  description: "Governance area label for network"
+
+- name: "area:query"
+  color: "c5def5"
+  description: "Governance area label for query"
+
+- name: "area:scheduler"
+  color: "c5def5"
+  description: "Governance area label for scheduler"
+
+- name: "area:server"
+  color: "c5def5"
+  description: "Governance area label for server"
+
+- name: "area:timeseries"
+  color: "c5def5"
+  description: "Governance area label for timeseries"
+
+- name: "area:training"
+  color: "c5def5"
+  description: "Governance area label for training"
+
+- name: "area:transaction"
+  color: "c5def5"
+  description: "Governance area label for transaction"
+
+- name: "area:exporters"
+  color: "c5def5"
+  description: "Governance area label for exporters"
+
+- name: "area:metadata"
+  color: "c5def5"
+  description: "Governance area label for metadata"
+
+- name: "area:utils"
+  color: "c5def5"
+  description: "Governance area label for utils"
+
+- name: "go"
+  color: "16e2e2"
+  description: "Pull requests that update go code"
+
+- name: "build"
+  color: "1D76DB"
+  description: "Added for Copilot regression tracking"
+
+- name: "ci"
+  color: "1D76DB"
+  description: "Added for Copilot regression tracking"
+
+- name: "copilot"
+  color: "1D76DB"
+  description: "Added for Copilot regression tracking"
+
+- name: "tech-debt"
+  color: "1D76DB"
+  description: "Added for Copilot regression tracking"
+
+- name: "research-review"
+  color: "0E8A16"
+  description: "Review and revision work for research articles"
+
+- name: "research-draft"
+  color: "FBCA04"
+  description: "Article is currently in draft state"
+
+- name: "research-finalize"
+  color: "1D76DB"
+  description: "Article is near-final but needs validation/refinement"
+
+- name: "gap-remediation"
+  color: "FF0000"
+  description: "Code quality and gap remediation"
+
+- name: "automation"
+  color: "1D76DB"
+  description: "Automated tooling and workflows"
+
+- name: "phase-1-10"
+  color: "0366D6"
+  description: "7-phase workflow automation"
+
+- name: "gap-scan"
+  color: "ededed"
+  description: ""
+
+- name: "wave1"
+  color: "ededed"
+  description: ""
+
+- name: "area:memory-management"
+  color: "ededed"
+  description: ""
+
+- name: "area:error-handling"
+  color: "ededed"
+  description: ""
+
+- name: "reliability"
+  color: "ededed"
+  description: ""
+
+- name: "epic"
+  color: "5319E7"
+  description: "EPIC umbrella label"
+
+- name: "epic/5518"
+  color: "0E8A16"
+  description: "EPIC 5518: Hybrid retrieval & dynamic tensor update"
+
+- name: "epic-policy"
+  color: "F9D0C4"
+  description: "Policy: EPIC automation and contributor guidance"
+
+- name: "epic/123"
+  color: "F9D0C4"
+  description: "EPIC parent 123"
+
+- name: "area:ai"
+  color: "C2E0C6"
+  description: "Module area label for ai"
+
+- name: "area:base"
+  color: "C2E0C6"
+  description: "Module area label for base"
+
+- name: "area:chaos"
+  color: "C2E0C6"
+  description: "Module area label for chaos"
+
+- name: "area:distributed_knowledge"
+  color: "C2E0C6"
+  description: "Module area label for distributed_knowledge"
+
+- name: "area:distributed_tensor"
+  color: "C2E0C6"
+  description: "Module area label for distributed_tensor"
+
+- name: "area:document"
+  color: "C2E0C6"
+  description: "Module area label for document"
+
+- name: "area:ethics_ai"
+  color: "C2E0C6"
+  description: "Module area label for ethics_ai"
+
+- name: "area:evaluation"
+  color: "C2E0C6"
+  description: "Module area label for evaluation"
+
+- name: "area:failover"
+  color: "C2E0C6"
+  description: "Module area label for failover"
+
+- name: "area:llama_cpp"
+  color: "C2E0C6"
+  description: "Module area label for llama_cpp"
+
+- name: "area:maintenance"
+  color: "C2E0C6"
+  description: "Module area label for maintenance"
+
+- name: "area:onnx_clip"
+  color: "C2E0C6"
+  description: "Module area label for onnx_clip"
+
+- name: "area:projects"
+  color: "C2E0C6"
+  description: "Module area label for projects"
+
+- name: "area:prompt_engineering"
+  color: "C2E0C6"
+  description: "Module area label for prompt_engineering"
+
+- name: "area:retrieval"
+  color: "C2E0C6"
+  description: "Module area label for retrieval"
+
+- name: "area:rpc_grpc"
+  color: "C2E0C6"
+  description: "Module area label for rpc_grpc"
+
+- name: "area:scraper"
+  color: "C2E0C6"
+  description: "Module area label for scraper"
+
+- name: "area:stable_diffusion"
+  color: "C2E0C6"
+  description: "Module area label for stable_diffusion"
+
+- name: "area:tensor"
+  color: "C2E0C6"
+  description: "Module area label for tensor"
+
+- name: "area:themis"
+  color: "C2E0C6"
+  description: "Module area label for themis"
+
+- name: "area:toolbox"
+  color: "C2E0C6"
+  description: "Module area label for toolbox"
+
+- name: "area:user_storage_encrypted"
+  color: "C2E0C6"
+  description: "Module area label for user_storage_encrypted"
+
+- name: "area:whisper"
+  color: "C2E0C6"
+  description: "Module area label for whisper"
+
+- name: "python"
+  color: "2b67c6"
+  description: "Pull requests that update python code"
+
+- name: "blocker"
+  color: "ededed"
+  description: ""
+
+- name: "build-failure"
+  color: "ededed"
+  description: ""
+
+- name: "critical"
+  color: "ededed"
+  description: ""
+
+- name: "p1-critical"
+  color: "ededed"
+  description: ""
+
+- name: "Wave-A1-gate"
+  color: "ededed"
+  description: ""
+
+- name: "roadmap"
+  color: "ededed"
+  description: ""
+
+- name: "wiki-failed"
+  color: "7348FA"
+  description: "Auto-created by workflow status interface for wiki-failed"
+
+- name: "soll-ist"
+  color: "ededed"
+  description: ""
+
+- name: "wiki-review"
+  color: "2BAC15"
+  description: "Auto-created by workflow status interface for wiki-review"
+
+- name: "quality/observability"
+  color: "ededed"
+  description: ""
+
+- name: "rag-phase8-validated"
+  color: "ededed"
+  description: ""
+
+- name: "quality/freshness-sla"
+  color: "ededed"
+  description: ""
+
+- name: "rag-phase7-validated"
+  color: "ededed"
+  description: ""
+
+- name: "quality/evaluation"
+  color: "ededed"
+  description: ""
+
+- name: "rag-eval-required"
+  color: "ededed"
+  description: ""
+
+- name: "quality/versioning"
+  color: "ededed"
+  description: ""
+
+- name: "rag-version-required"
+  color: "ededed"
+  description: ""
+
+- name: "Q3"
+  color: "000DE2"
+  description: "Auto-created by workflow status interface for Q3"
+
+- name: "assignment"
+  color: "ededed"
+  description: ""
+
+- name: "block-d"
+  color: "ededed"
+  description: ""
+
+- name: "wave-10"
+  color: "ededed"
+  description: ""
+
+- name: "block-a"
+  color: "ededed"
+  description: ""
+
+- name: "distributed_tensor"
+  color: "ededed"
+  description: ""
+
+- name: "phase3"
+  color: "ededed"
+  description: ""
+
+- name: "llama_cpp"
+  color: "ededed"
+  description: ""
+
+- name: "stable_diffusion"
+  color: "ededed"
+  description: ""
+
+- name: "execution"
+  color: "ededed"
+  description: ""
+
+- name: "cmake"
+  color: "ededed"
+  description: ""
+
+- name: "integration"
+  color: "ededed"
+  description: ""
+
+- name: "review"
+  color: "ededed"
+  description: ""
+
+- name: "quality/benchmarks-fail"
+  color: "ededed"
+  description: ""
+
+- name: "quality/benchmarks-warn"
+  color: "ededed"
+  description: ""
+
+- name: "module:evidence"
+  color: "0366d6"
+  description: "Module evidence-first issue portfolio"
+
+- name: "wave:primary"
+  color: "d93f0b"
+  description: "Primary v2.5.0 -> v3.0.0 rollout wave"
+
+- name: "wave:secondary"
+  color: "fbca04"
+  description: "Secondary v2.5.0 -> v3.0.0 rollout wave"
+
+- name: "rollout:release"
+  color: "0e8a16"
+  description: "Release-tracked rollout item"
+
+- name: "status/release-gate-failed"
+  color: "32ED1C"
+  description: "Auto-created by workflow status interface for status/release-gate-failed"
+
+- name: "release-gate/benchmark-coverage"
+  color: "E448B6"
+  description: "Auto-created by workflow status interface for release-gate/benchmark-coverage"
+
+- name: "quality/cost-optimization"
+  color: "ededed"
+  description: ""
+
+- name: "rag-phase10-validated"
+  color: "ededed"
+  description: ""
+
+- name: "quality/research-eval"
+  color: "ededed"
+  description: ""
+
+- name: "rag-phase9-validated"
+  color: "ededed"
+  description: ""
+
+- name: "quality/security"
+  color: "ededed"
+  description: ""
+
+- name: "rag-security-required"
+  color: "ededed"
+  description: ""
+
+- name: "quality/benchmarks-pass"
+  color: "ededed"
+  description: ""
+
+- name: "ci/link"
+  color: "FEC403"
+  description: "Auto-created by workflow status interface for ci/link"
+
+- name: "ci/cmake"
+  color: "5C89E8"
+  description: "Auto-created by workflow status interface for ci/cmake"
+
+- name: "ci/test"
+  color: "02589B"
+  description: "Auto-created by workflow status interface for ci/test"
+
+- name: "ci/package"
+  color: "B4B79D"
+  description: "Auto-created by workflow status interface for ci/package"
+
+- name: "ci/compile"
+  color: "76DD8A"
+  description: "Auto-created by workflow status interface for ci/compile"
+
+- name: "ci/container"
+  color: "7D5618"
+  description: "Auto-created by workflow status interface for ci/container"
+
+- name: "queue/copilot-roadmap"
+  color: "BFD4F2"
+  description: "Roadmap issues managed by the serialized one-PR Copilot queue"
+
+- name: "queue/roadmap-copilot"
+  color: "BFD4F2"
+  description: "Roadmap issues managed by the serialized one-PR Copilot queue"

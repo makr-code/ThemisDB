@@ -138,6 +138,10 @@ public:
      * Transition guide: See include/sharding/mtls_connection_factory.h
      */
     Response get(const std::string& endpoint, const std::string& path);
+    Response get(
+        const std::string& endpoint,
+        const std::string& path,
+        const std::string& authorization_header);
     
     /**
      * Perform HTTP POST request with mTLS
@@ -311,6 +315,7 @@ private:
     // Boost.Asio and SSL context (PIMPL to hide Boost headers)
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    bool ssl_context_ready_ = false;
     
     // Connection pool manager (new)
     std::shared_ptr<MTLSConnectionPoolManager> pool_manager_;

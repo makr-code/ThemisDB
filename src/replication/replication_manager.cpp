@@ -270,7 +270,7 @@ std::vector<uint8_t> WALEntry::serialize() const {
     // BATCH A ANNOTATION: Write Consensus and Replication Pipeline
     // This serialize() method writes WAL entries to a binary format destined for
     // replication to followers. The serialized data will be:
-    // 1. Transmitted via ReplicationStream::sendBatch() (async, replication mode-dependent)
+    // 1. Canonical network delivery, when configured, is owned by WALShipper.
     // 2. Checked for quorum acknowledgment via follower responses
     // 3. Applied deterministically on all replicas
     //
@@ -1275,133 +1275,6 @@ std::chrono::steady_clock::time_point LeaderElection::leaseExpiresAt() const {
 }
 
 // ============================================================================
-// ReplicationStream Implementation
-// ============================================================================
-
-ReplicationStream::ReplicationStream(
-    const std::string& follower_endpoint,
-    std::shared_ptr<WALManager> wal,
-    const ReplicationConfig& config)
-    : follower_endpoint_(follower_endpoint)
-    , wal_(wal)
-    , config_(config)
-    , follower_info_{}
-    , last_acked_sequence_(0)
-    , running_(false)
-    , consecutive_failures_(0) {
-    
-    follower_info_.endpoint = follower_endpoint;
-    follower_info_.role = ReplicationRole::FOLLOWER;
-    follower_info_.last_applied_sequence = 0;
-    follower_info_.last_heartbeat = std::chrono::system_clock::now();
-
-}
-
-ReplicationStream::~ReplicationStream() {
-    stop();
-}
-
-/**
- * @brief Start.
- * @details Calls: store(), std::thread().
- */
-void ReplicationStream::start() {
-    running_.store(true);
-    stream_thread_ = std::thread(&ReplicationStream::streamLoop, this);
-}
-
-/**
- * @brief Stop.
- * @details Calls: store(), notify_all(), joinable(), timedJoin().
- */
-void ReplicationStream::stop() {
-    running_.store(false);
-    wait_cv_.notify_all();
-    if (!stream_thread_.joinable()) {
-        return;  // Never started, nothing to join
-    }
-    timedJoin(stream_thread_);
-}
-
-bool ReplicationStream::isHealthy() const {
-    return running_.load() && follower_info_.isHealthy();
-}
-
-/**
- * @brief Stream Loop.
- * @details Calls: load(), computeBackoffMs(), lk(), wait_for(), std::chrono::milliseconds(), readFrom(), empty(), sendBatch().
- */
-void ReplicationStream::streamLoop() {
-    // ACK positions advance only after sendBatch confirms delivery. This stream
-    // currently has no network transport, so it remains unacknowledged and retries
-    // with backoff instead of claiming follower progress.
-    
-    while (running_.load()) {
-        // Apply exponential backoff when the follower is not responsive
-        uint32_t backoff = computeBackoffMs();
-        if (backoff > 0) {
-            std::unique_lock<std::mutex> lk(wait_mutex_);
-            wait_cv_.wait_for(
-                lk,
-                std::chrono::milliseconds(backoff),
-                [this] { return !running_.load(); });
-            if (!running_.load()) {
-                break;
-            }
-        }
-
-        std::vector<WALEntry> entries;
-        uint64_t next_seq = last_acked_sequence_.load() + 1;
-        entries = wal_->readFrom(next_seq, config_.batch_size);
-        
-        if (!entries.empty()) {
-            if (sendBatch(entries)) {
-                consecutive_failures_.store(0);
-                last_acked_sequence_.store(entries.back().sequence_number);
-                follower_info_.last_applied_sequence = entries.back().sequence_number;
-                follower_info_.last_heartbeat = std::chrono::system_clock::now();
-            } else {
-                uint32_t new_failures = consecutive_failures_.fetch_add(1) + 1;
-                THEMIS_WARN("ReplicationStream to {} failed (attempt {}), backing off {}ms",
-                            follower_endpoint_, new_failures, computeBackoffMs());
-            }
-        }
-        
-        {
-            std::unique_lock<std::mutex> lk(wait_mutex_);
-            wait_cv_.wait_for(
-                lk,
-                std::chrono::milliseconds(config_.batch_timeout_ms),
-                [this] { return !running_.load(); });
-        }
-    }
-}
-
-uint32_t ReplicationStream::computeBackoffMs() const {
-    uint32_t failures = consecutive_failures_.load();
-    if (failures == 0) {
-      return 0;
-    }
-    // Exponential backoff: base * 2^(failures-1), capped at max
-    uint32_t backoff = kBaseBackoffMs;
-    for (uint32_t i = 1; i < failures && backoff < kMaxBackoffMs; ++i) {
-        backoff = std::min(backoff * 2, kMaxBackoffMs);
-    }
-    return backoff;
-}
-
-/**
- * @brief Send Batch.
- * @param[in] entries Input parameter.
- * @return False because this stream has no network transport to confirm delivery.
- * @details A locally available batch is not evidence of follower receipt or application.
- */
-bool ReplicationStream::sendBatch(const std::vector<WALEntry>& entries) {
-    (void)entries;
-    return false;
-}
-
-// ============================================================================
 // ReplicationManager Implementation
 // ============================================================================
 
@@ -1499,11 +1372,6 @@ void ReplicationManager::shutdown() {
     timedJoin(compaction_thread_);
     timedJoin(health_monitor_thread_);
     
-    for (auto& stream : streams_) {
-        stream->stop();
-    }
-    streams_.clear();
-    
     initialized_.store(false);
 }
 
@@ -1522,6 +1390,17 @@ bool ReplicationManager::replicate(const WALEntry& entry) {
     // Only leader can accept writes
     if (!election_->isLeader()) {
         return false;
+    }
+
+    {
+        std::shared_lock<std::shared_mutex> lock(replicas_mutex_);
+        if (!replicas_.empty()) {
+            THEMIS_ERROR(
+                "ReplicationManager cannot claim replication success: canonical "
+                "data shipping is owned by WALShipper");
+            stats_.replication_errors++;
+            return false;
+        }
     }
 
     // Keep durable assignment, acknowledgement, and listener publication in
@@ -1568,53 +1447,11 @@ bool ReplicationManager::replicate(const WALEntry& entry) {
  * @details Calls: std::chrono::steady_clock::now(), std::chrono::milliseconds(), lock(), size(), THEMIS_ERROR(), getLastAckedSequence(), std::this_thread::sleep_for().
  */
 bool ReplicationManager::waitForReplication(uint64_t sequence, uint32_t timeout_ms) {
-    auto deadline = std::chrono::steady_clock::now() + 
-                   std::chrono::milliseconds(timeout_ms > 0 ? timeout_ms : config_.replication_timeout_ms);
-    
-    uint32_t acked_count = 0;
-    uint32_t required = {};
-    uint32_t active_streams = {};
-    {
-        std::shared_lock<std::shared_mutex> lock(replicas_mutex_);
-        active_streams = static_cast<uint32_t>(streams_.size());
-        required = (config_.mode == ReplicationMode::SYNC)
-                   ? active_streams
-                   : config_.min_sync_replicas;
-    }
-
-    if (required == 0) {
-        THEMIS_ERROR("Replication wait rejected: mode requires acknowledgements but required=0 "
-                     "(mode={}, active_streams={}, min_sync_replicas={})",
-                     static_cast<int>(config_.mode), active_streams, config_.min_sync_replicas);
-        stats_.replication_errors++;
-        return false;
-    }
-
-    if (required > active_streams) {
-        THEMIS_ERROR("Replication wait rejected: required acknowledgements ({}) exceed active streams ({})",
-                     required, active_streams);
-        stats_.replication_errors++;
-        return false;
-    }
-    
-    while (std::chrono::steady_clock::now() < deadline) {
-        acked_count = 0;
-        {
-            std::shared_lock<std::shared_mutex> lock(replicas_mutex_);
-            for (const auto& stream : streams_) {
-                if (stream->getLastAckedSequence() >= sequence) {
-                    acked_count++;
-                }
-            }
-        }
-        
-        if (acked_count >= required) {
-            return true;
-        }
-        
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    
+    (void)sequence;
+    (void)timeout_ms;
+    THEMIS_ERROR(
+        "ReplicationManager has no receiver-acknowledged data transport; "
+        "use WALShipper/ReplicationCoordinator for non-ASYNC concerns");
     stats_.replication_errors++;
     return false;
 }
@@ -1660,21 +1497,31 @@ void ReplicationManager::addReplica(const ReplicaInfo& replica) {
 
     {
         std::unique_lock<std::shared_mutex> lock(replicas_mutex_);
-            if (!initialized_.load()) {
-                spdlog::warn("ReplicationManager::addReplica called on uninitialized manager");
-                return;
-            }
-            replicas_.push_back(replica);
-        
-        // Witness nodes vote but do not receive WAL data – skip stream creation.
-        if (replica.role != ReplicationRole::WITNESS &&
-            election_ && election_->isLeader()) {
-            auto stream = std::make_unique<ReplicationStream>(
-                replica.endpoint, wal_, config_
-            );
-            stream->start();
-            streams_.push_back(std::move(stream));
+        if (!initialized_.load()) {
+            spdlog::warn("ReplicationManager::addReplica called on uninitialized manager");
+            return;
         }
+        if (replica.node_id == node_id_) {
+            spdlog::error(
+                "ReplicationManager::addReplica: replica identity matches local node_id");
+            return;
+        }
+        if (std::any_of(
+                replicas_.begin(), replicas_.end(),
+                [&replica](const ReplicaInfo& existing) {
+                    return existing.node_id == replica.node_id;
+                })) {
+            spdlog::error(
+                "ReplicationManager::addReplica: duplicate replica identity {}; "
+                "endpoint replacement is unsupported",
+                replica.node_id);
+            return;
+        }
+        replicas_.push_back(replica);
+        THEMIS_WARN(
+            "Replica {} was added for membership/health only; canonical data "
+            "shipping is owned by WALShipper",
+            replica.node_id);
         
         // Update cluster size in election module
         if (election_) {
@@ -1775,37 +1622,11 @@ bool ReplicationManager::removeListener(
  * @details Calls: lock(), THEMIS_WARN(), startElection(), isLeader(), notifyListeners(), onFailoverCompleted().
  */
 bool ReplicationManager::triggerFailover(const std::string& target_node_id) {
-    // Manual failover
     stats_.manual_failovers++;
-
-    // Witness nodes are vote-only members and must never become leaders.
-    {
-        std::shared_lock<std::shared_mutex> lock(replicas_mutex_);
-        for (const auto& replica : replicas_) {
-            if (replica.node_id == target_node_id) {
-                if (replica.role == ReplicationRole::WITNESS) {
-                    THEMIS_WARN("triggerFailover: target '{}' is a WITNESS node and "
-                                "cannot be promoted to leader", target_node_id);
-                    return false;
-                }
-                break;  // Found the target; not a witness – proceed normally.
-            }
-        }
-    }
-
-    // In a real implementation, this would send a message to target node to start election
-    // For now, if this node is the target, start election
-    if (target_node_id == node_id_ && election_) {
-        election_->startElection();
-        
-        if (election_->isLeader()) {
-            notifyListeners([this](IReplicationListener& l) {
-                l.onFailoverCompleted(node_id_, true);
-            });
-            return true;
-        }
-    }
-    
+    THEMIS_ERROR(
+        "ReplicationManager source handoff to '{}' is unsupported: no "
+        "verified source epoch, catch-up, membership and fencing protocol",
+        target_node_id);
     return false;
 }
 
@@ -1828,8 +1649,10 @@ bool ReplicationManager::promoteToLeader() {
  * @details Implements demoteToFollower without additional internal calls.
  */
 bool ReplicationManager::demoteToFollower() {
-    // Implementation would step down from leader role
-    return true;
+    THEMIS_ERROR(
+        "ReplicationManager demotion is unsupported: no remote source "
+        "handoff and fencing protocol");
+    return false;
 }
 
 /**
@@ -1841,38 +1664,12 @@ bool ReplicationManager::demoteToFollower() {
  */
 bool ReplicationManager::enableMultiRegion(const std::string& region_id,
                                           const std::vector<std::string>& peer_regions) {
-    std::unique_lock<std::shared_mutex> lock(replicas_mutex_);
-    
-    THEMIS_INFO("Enabling multi-region replication for region: {}", region_id);
-    
-    // Add peer regions as replicas
-    for (const auto& peer : peer_regions) {
-        ReplicaInfo replica;
-        replica.endpoint = peer;
-        replica.datacenter = peer;  // Use endpoint as datacenter identifier
-        replica.role = ReplicationRole::FOLLOWER;
-        replica.last_heartbeat = std::chrono::system_clock::now();
-        replica.is_voting_member = true;
-        replica.priority = 5;  // Lower priority for remote regions
-        
-        replicas_.push_back(replica);
-        
-        // Create replication stream if we're the leader
-        if (election_ && election_->isLeader()) {
-            auto stream = std::make_unique<ReplicationStream>(
-                replica.endpoint, wal_, config_
-            );
-            stream->start();
-            streams_.push_back(std::move(stream));
-        }
-    }
-    
-    if (election_) {
-        election_->setClusterSize(static_cast<uint32_t>(replicas_.size()) + 1);
-    }
-    
-    THEMIS_INFO("Multi-region replication enabled with {} peer regions",peer_regions.size());
-    return true;
+    (void)region_id;
+    (void)peer_regions;
+    THEMIS_ERROR(
+        "ReplicationManager multi-region data transport is unavailable; use "
+        "the canonical WALShipper integration");
+    return false;
 }
 
 /**
@@ -1882,80 +1679,11 @@ bool ReplicationManager::enableMultiRegion(const std::string& region_id,
  * @details Calls: lock(), THEMIS_INFO(), std::find_if(), begin(), end(), THEMIS_ERROR(), getCurrentSequence(), THEMIS_WARN().
  */
 bool ReplicationManager::promoteReplica(const std::string& replica_id) {
-    std::unique_lock<std::shared_mutex> lock(replicas_mutex_);
-    
-    THEMIS_INFO("Promoting replica {} to primary", replica_id);
-    
-    // Find the replica
-    auto it = std::find_if(replicas_.begin(), replicas_.end(),
-        [&replica_id](const ReplicaInfo& r) { return r.node_id == replica_id; });
-    
-    if (it == replicas_.end()) {
-        THEMIS_ERROR("Replica {} not found", replica_id);
-        return false;
-    }
-    
-    // Step 1: Verify replica has caught up to leader's commit index
-    uint64_t current_sequence = wal_->getCurrentSequence();
-    if (it->last_applied_sequence < current_sequence) {
-        THEMIS_WARN("Replica {} is behind (seq: {} < {}), waiting for catch-up",
-                   replica_id, it->last_applied_sequence, current_sequence);
-        
-        // Wait for replica to catch up (with timeout)
-        auto wait_start = std::chrono::steady_clock::now();
-        auto wait_timeout = std::chrono::milliseconds(config_.replication_timeout_ms);
-        
-        while (it->last_applied_sequence < current_sequence) {
-            if (std::chrono::steady_clock::now() - wait_start > wait_timeout) {
-                THEMIS_ERROR("Replica {} failed to catch up within timeout", replica_id);
-                return false;
-            }
-            // Check every 100ms
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        }
-    }
-    
-    // Step 2: Verify replica has all committed transactions
-    if (it->last_applied_sequence != current_sequence) {
-        THEMIS_ERROR("Replica {} sequence mismatch after catch-up", replica_id);
-        return false;
-    }
-    
-    // Persist the new term before exposing the promotion in local replica state.
-    uint64_t promotion_term = 0;
-    try {
-        promotion_term = wal_->incrementTerm();
-    } catch (const std::exception& e) {
-        THEMIS_ERROR("Cannot promote replica {} because term persistence failed: {}",
-                     replica_id, e.what());
-        return false;
-    }
-
-    // Step 3: Promote replica to primary role
-    it->role = ReplicationRole::LEADER;
-    
-    THEMIS_INFO("Replica {} promoted to LEADER (sequence: {}, term: {})",
-               replica_id, it->last_applied_sequence, promotion_term);
-    
-    // Step 5: Update cluster routing - notify election system
-    if (election_) {
-        election_->receiveHeartbeat(
-            wal_->getCurrentTerm(),
-            replica_id,
-            current_sequence
-        );
-    }
-    
-    // Step 6: Notify all other replicas of new leader via listeners
-    notifyListeners([&replica_id](IReplicationListener& l) {
-        l.onLeaderElected(replica_id);
-    });
-    
-    // Mark failover in statistics
-    stats_.manual_failovers++;
-    
-    THEMIS_INFO("Replica {} promoted successfully to primary", replica_id);
-    return true;
+    (void)replica_id;
+    THEMIS_ERROR(
+        "ReplicationManager replica promotion is unsupported: source epoch, "
+        "verified catch-up, quorum membership and fencing are not bound");
+    return false;
 }
 
 /**
@@ -1967,13 +1695,12 @@ bool ReplicationManager::promoteReplica(const std::string& replica_id) {
  */
 bool ReplicationManager::setupCascadingReplication(const std::string& source_replica,
                                                    const std::vector<std::string>& target_replicas) {
-    THEMIS_INFO("Setting up cascading replication: {} -> {} targets",
-               source_replica,target_replicas.size());
-    
-    // In production, configure source replica to replicate to targets
-    // This reduces load on primary by having intermediate replicas
-    
-    return true;
+    (void)source_replica;
+    (void)target_replicas;
+    THEMIS_ERROR(
+        "ReplicationManager cascading replication is unsupported: no "
+        "receiver-acknowledged transport or source topology protocol");
+    return false;
 }
 
 int64_t ReplicationManager::getReplicationLag(const std::string& replica_id) const {
@@ -2107,12 +1834,14 @@ void ReplicationManager::heartbeatLoop() {
  */
 void ReplicationManager::compactionLoop() {
     while (running_.load()) {
-        // Find minimum acked sequence across all replicas
-        uint64_t min_seq = wal_->getCurrentSequence();
+        uint64_t min_seq = 0;
         {
             std::shared_lock<std::shared_mutex> lock(replicas_mutex_);
-            for (const auto& stream : streams_) {
-                min_seq = std::min(min_seq, stream->getLastAckedSequence());
+            // Membership alone is not proof of receiver acknowledgement.
+            // Compaction is safe only for a replica-free legacy manager; the
+            // canonical WALShipper owns replicated retention otherwise.
+            if (replicas_.empty()) {
+                min_seq = wal_->getCurrentSequence();
             }
         }
         
@@ -5727,8 +5456,8 @@ std::vector<uint8_t> CompressedReplicationStream::compress(
                 bound
             );
             if (compressed <= 0) {
-                THEMIS_WARN("LZ4 compression failed, falling back to uncompressed");
-                return data;  // Production behavior: return original on error
+                THEMIS_ERROR("LZ4 compression failed");
+                return {};
             }
             out.resize(static_cast<size_t>(compressed));
             return out;
@@ -5749,7 +5478,7 @@ std::vector<uint8_t> CompressedReplicationStream::compress(
             );
             if (ZSTD_isError(compressed)) {
                 THEMIS_WARN("ZSTD compression error: {}", ZSTD_getErrorName(compressed));
-                return data;  // Production behavior: return original on error
+                return {};
             }
             out.resize(compressed);
             return out;
@@ -5763,7 +5492,7 @@ std::vector<uint8_t> CompressedReplicationStream::compress(
         }
 
         default:
-            return data;
+            return {};
     }
 }
 
@@ -5843,7 +5572,7 @@ std::vector<uint8_t> CompressedReplicationStream::decompress(
         }
 
         default:
-            return compressed;
+            return {};
     }
 }
 
@@ -5853,9 +5582,10 @@ std::vector<uint8_t> CompressedReplicationStream::decompress(
  * @return True when the operation succeeds.
  * @details Calls: empty(), serializeEntries(), size(), selectAlgorithm(), compress(), lock(), algorithmName().
  */
-bool CompressedReplicationStream::sendBatch(const std::vector<WALEntry>& entries) {
+std::vector<uint8_t> CompressedReplicationStream::encodeBatch(
+    const std::vector<WALEntry>& entries) {
     if (entries.empty()) {
-      return true;
+        return {};
     }
 
     auto raw = serializeEntries(entries);
@@ -5863,10 +5593,10 @@ bool CompressedReplicationStream::sendBatch(const std::vector<WALEntry>& entries
 
     auto algo = selectAlgorithm(uncompressed_size);
     auto compressed = compress(raw, algo);
+    if (compressed.empty()) {
+        return {};
+    }
     uint64_t compressed_size = compressed.size();
-
-    // In production: send `compressed` over the network to `endpoint_`
-    // Here we simply track statistics and return success.
 
     {
         std::lock_guard<std::mutex> lock(stats_mutex_);
@@ -5879,7 +5609,7 @@ bool CompressedReplicationStream::sendBatch(const std::vector<WALEntry>& entries
                 static_cast<double>(stats_.bytes_compressed);
         }
     }
-    return true;
+    return compressed;
 }
 
 CompressedReplicationStream::CompressionStats CompressedReplicationStream::getStats() const {

@@ -66,6 +66,15 @@ struct RaftConfig {
     std::string persistence_path;                ///< Optional journal file path; empty selects volatile mode.
                                                     ///< A configured corrupt or unavailable journal rejects initialization.
     /**
+     * @brief Sole physical owner for a registered Raft journal stream.
+     * @note Mutually exclusive with `persistence_path`. Null preserves the
+     *       existing dedicated or volatile constructor path.
+     */
+    std::shared_ptr<themis::sharding::WALManagerSharedOwner>
+        shared_wal_owner;
+    std::string shared_wal_stream_id; ///< Exact `themis.raft/v1` stream.
+    std::string shared_wal_shard_id;  ///< Exact persisted Raft group/shard.
+    /**
      * @brief Expected SHA-256 identity of a prevalidated genesis statement.
      * @note This pins journal configuration; it does not authenticate journal
      *       contents or establish committed membership. Direct callers are

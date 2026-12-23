@@ -230,7 +230,12 @@ composeCrossShardWAL(
             "CrossShard WAL composition requires coordinator and transaction stream IDs");
     }
     if (config.shared_wal_stream_id ==
-        config.shared_transaction_wal_stream_id) {
+        config.shared_transaction_wal_stream_id ||
+        (!config.shared_raft_wal_stream_id.empty() &&
+         (config.shared_raft_wal_stream_id ==
+              config.shared_wal_stream_id ||
+          config.shared_raft_wal_stream_id ==
+              config.shared_transaction_wal_stream_id))) {
         return themis::Err<CrossShardWALComposition>(
             themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
             "CrossShard coordinator and transaction stream IDs must differ");
@@ -275,6 +280,8 @@ composeCrossShardWAL(
 
     bool coordinator_registered = false;
     bool transaction_registered = false;
+    bool raft_registered =
+        config.shared_raft_wal_stream_id.empty();
     for (const auto& stream : owner_config.streams) {
         if (stream.stream_id == config.shared_wal_stream_id) {
             coordinator_registered =
@@ -288,8 +295,16 @@ composeCrossShardWAL(
                     std::string(themis::sharding::kTransactionSharedWALCodec) &&
                 stream.shard_id == config.coordinator_id;
         }
+        if (!config.shared_raft_wal_stream_id.empty() &&
+            stream.stream_id == config.shared_raft_wal_stream_id) {
+            raft_registered =
+                stream.codec_id ==
+                    std::string(themis::sharding::kRaftSharedWALCodec) &&
+                stream.shard_id == config.coordinator_id;
+        }
     }
-    if (!coordinator_registered || !transaction_registered) {
+    if (!coordinator_registered || !transaction_registered ||
+        !raft_registered) {
         return themis::Err<CrossShardWALComposition>(
             themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
             "CrossShard owner manifest lacks exact coordinator/transaction codec and shard bindings");
@@ -323,6 +338,12 @@ composeCrossShardWAL(
         return themis::Err<CrossShardWALComposition>(
             themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
             "CrossShard WAL composition requires a Raft shard ID");
+    }
+    if (!config.shared_raft_wal_stream_id.empty()) {
+        return themis::Err<CrossShardWALComposition>(
+            themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "CrossShard composition cannot bind Raft storage to an already "
+            "constructed RaftShardManager; configure its shared owner before initialization");
     }
 
     try {

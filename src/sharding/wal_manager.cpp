@@ -12,10 +12,15 @@
 #include "sharding/detail/two_phase_commit_coordinator_wal_codec.h"
 #include "sharding/metadata_wal.h"
 #include "sharding/participant_wal_codec.h"
+#include "sharding/raft_log.h"
+#include "sharding/wal_replica_apply.h"
+#include "storage/entity_wal_outbox_schema.h"
 #include "storage/wal_storage.h"
 #include "utils/logger.h"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -25,6 +30,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <unordered_set>
+#include <openssl/evp.h>
 #if !defined(_WIN32)
 #include <unistd.h>
 #endif
@@ -52,6 +58,13 @@ struct CoordinatorWALSharedRecoveryState {
         streams;
 };
 
+struct WALCapacityReservationState {
+    size_t record_count = 0;
+    size_t payload_bytes = 0;
+    std::unordered_set<uint64_t> operation_ids;
+    bool operation_ids_bound = false;
+    bool active = true;
+};
 } // namespace detail
 
 namespace {
@@ -64,6 +77,50 @@ constexpr uint16_t kSharedManifestVersion = 1;
 constexpr std::string_view kSharedManifestKey =
     "themis.shared_wal.manifest.v1";
 constexpr uint32_t kMaximumIdentityBytes = 4096;
+
+[[nodiscard]] std::array<uint8_t, 32> entityWALPublicationFingerprint(
+    const WALEntry& entry) {
+    const nlohmann::json identity = {
+        {"type", static_cast<uint8_t>(entry.type)},
+        {"transaction_id", entry.transaction_id},
+        {"data", entry.data},
+    };
+    const auto encoded = identity.dump();
+    std::array<uint8_t, 32> digest{};
+    unsigned int digest_bytes = 0;
+    if (EVP_Digest(encoded.data(), encoded.size(), digest.data(),
+                   &digest_bytes, EVP_sha256(), nullptr) != 1 ||
+        digest_bytes != digest.size()) {
+        throw std::runtime_error(
+            "failed to fingerprint entity WAL outbox publication");
+    }
+    return digest;
+}
+
+[[nodiscard]] bool isEntityWALOutboxTransactionId(std::string_view id) {
+    return id.starts_with(
+        storage::kEntityWALOutboxTransactionIdPrefix);
+}
+
+[[nodiscard]] std::optional<uint64_t>
+entityWALOutboxOperationId(std::string_view id) {
+    if (!isEntityWALOutboxTransactionId(id)) {
+        return std::nullopt;
+    }
+    const auto prefix =
+        std::string_view(storage::kEntityWALOutboxTransactionIdPrefix);
+    const auto suffix = id.substr(prefix.size());
+    uint64_t operation_id = 0;
+    const auto parsed =
+        std::from_chars(
+            suffix.data(), suffix.data() + suffix.size(), operation_id);
+    if (suffix.empty() || parsed.ec != std::errc{} ||
+        parsed.ptr != suffix.data() + suffix.size() ||
+        operation_id == 0) {
+        return std::nullopt;
+    }
+    return operation_id;
+}
 
 void appendLittleEndian16(std::string& out, uint16_t value) {
     for (int shift = 0; shift < 16; shift += 8) {
@@ -283,7 +340,10 @@ void appendLittleEndian64(std::string& out, uint64_t value) {
         if (stream.codec_id != kParticipant2PCSharedWALCodec &&
             stream.codec_id != kMetadataSharedWALCodec &&
             stream.codec_id != kCoordinator2PCSharedWALCodec &&
-            stream.codec_id != kTransactionSharedWALCodec) {
+            stream.codec_id != kTransactionSharedWALCodec &&
+            stream.codec_id != kCanonicalEntitySharedWALCodec &&
+            stream.codec_id != kDistributedCoordinatorSharedWALCodec &&
+            stream.codec_id != kRaftSharedWALCodec) {
             error = "shared WAL manifest codec identity is unsupported";
             return false;
         }
@@ -358,6 +418,15 @@ void appendLittleEndian64(std::string& out, uint64_t value) {
                value == static_cast<uint8_t>(WALEntryType::COMMIT_TX) ||
                value == static_cast<uint8_t>(WALEntryType::ABORT_TX) ||
                value == static_cast<uint8_t>(WALEntryType::CHECKPOINT);
+    case WALTypeDomain::RAFT:
+        return value == static_cast<uint8_t>(WALEntryType::INSERT);
+    case WALTypeDomain::DISTRIBUTED_COORDINATOR:
+        return value == static_cast<uint8_t>(WALEntryType::BEGIN_TX) ||
+               value == static_cast<uint8_t>(WALEntryType::UPDATE) ||
+               value == static_cast<uint8_t>(WALEntryType::PREPARE_TX) ||
+               value == static_cast<uint8_t>(WALEntryType::COMMIT_TX) ||
+               value == static_cast<uint8_t>(WALEntryType::ABORT_TX) ||
+               value == static_cast<uint8_t>(WALEntryType::CHECKPOINT);
     }
     throw std::invalid_argument("Unknown WAL type domain");
 }
@@ -376,6 +445,10 @@ void appendLittleEndian64(std::string& out, uint64_t value) {
         return "participant_2pc";
     case WALTypeDomain::COORDINATOR_2PC:
         return "coordinator_2pc";
+    case WALTypeDomain::RAFT:
+        return "raft";
+    case WALTypeDomain::DISTRIBUTED_COORDINATOR:
+        return "distributed_coordinator";
     }
     throw std::invalid_argument("Unknown WAL type domain");
 }
@@ -485,6 +558,15 @@ void validateTransactionSharedWALEntry(const WALEntry& entry) {
     if (codec_id == kTransactionSharedWALCodec) {
         return WALTypeDomain::TRANSACTION;
     }
+    if (codec_id == kCanonicalEntitySharedWALCodec) {
+        return WALTypeDomain::CANONICAL;
+    }
+    if (codec_id == kDistributedCoordinatorSharedWALCodec) {
+        return WALTypeDomain::DISTRIBUTED_COORDINATOR;
+    }
+    if (codec_id == kRaftSharedWALCodec) {
+        return WALTypeDomain::RAFT;
+    }
     throw std::invalid_argument(
         "shared WAL codec identity is unsupported: " + std::string(codec_id));
 }
@@ -496,7 +578,122 @@ void validateSharedCodecPayload(
         (void)themisdb::sharding::MetadataWALEntry::fromWALEntry(entry);
     } else if (codec_id == kTransactionSharedWALCodec) {
         validateTransactionSharedWALEntry(entry);
+    } else if (codec_id == kCanonicalEntitySharedWALCodec) {
+        validateWALType(entry.type, WALTypeDomain::CANONICAL);
+    } else if (
+        codec_id == kDistributedCoordinatorSharedWALCodec) {
+        validateWALType(
+            entry.type, WALTypeDomain::DISTRIBUTED_COORDINATOR);
+        if (entry.transaction_id.empty() ||
+            !entry.data.is_object() ||
+            !entry.data.contains("transaction_id") ||
+            entry.data.at("transaction_id") !=
+                entry.transaction_id ||
+            !entry.data.contains("phase") ||
+            !entry.data.at("phase").is_string()) {
+            throw std::runtime_error(
+                "distributed coordinator shared WAL record identity is invalid");
+        }
+        const auto phase =
+            entry.data.at("phase").get<std::string>();
+        const bool valid_phase =
+            (entry.type == WALEntryType::BEGIN_TX &&
+             phase == "begin") ||
+            (entry.type == WALEntryType::UPDATE &&
+             phase == "operation_append") ||
+            (entry.type == WALEntryType::PREPARE_TX &&
+             phase == "prepared") ||
+            ((entry.type == WALEntryType::COMMIT_TX ||
+              entry.type == WALEntryType::ABORT_TX) &&
+             (phase == "decision" || phase == "complete")) ||
+            (entry.type == WALEntryType::CHECKPOINT &&
+             phase == "checkpoint");
+        if (!valid_phase) {
+            throw std::runtime_error(
+                "distributed coordinator shared WAL phase conflicts with type");
+        }
+    } else if (codec_id == kRaftSharedWALCodec) {
+        validateWALType(entry.type, WALTypeDomain::RAFT);
+        if (!entry.transaction_id.empty() ||
+            !entry.data.is_object() ||
+            entry.data.size() != 2 ||
+            entry.data.value(
+                "representation", std::string{}) != "raft-journal-v1" ||
+            !entry.data.contains("record") ||
+            !entry.data.at("record").is_string() ||
+            entry.data.at("record").get_ref<const std::string&>().empty()) {
+            throw std::runtime_error(
+                "Raft shared WAL record must contain exact "
+                "raft-journal-v1 representation and record string");
+        }
     }
+}
+
+void applyDistributedSharedTransition(
+    std::unordered_map<std::string, std::string>& state,
+    const WALEntry& entry) {
+    const auto phase =
+        entry.data.at("phase").get<std::string>();
+    const auto current = state.find(entry.transaction_id);
+    if (phase == "begin") {
+        if (current != state.end()) {
+            throw std::runtime_error(
+                "distributed shared WAL BEGIN duplicates a transaction");
+        }
+        state.emplace(entry.transaction_id, "active");
+        return;
+    }
+    if (current == state.end()) {
+        throw std::runtime_error(
+            "distributed shared WAL transition has no BEGIN");
+    }
+    if (phase == "operation_append") {
+        if (current->second != "active" &&
+            current->second != "prepared") {
+            throw std::runtime_error(
+                "distributed shared WAL operation follows a terminal state");
+        }
+        return;
+    }
+    if (phase == "prepared") {
+        if (current->second != "active") {
+            throw std::runtime_error(
+                "distributed shared WAL PREPARE is not active");
+        }
+        current->second = "prepared";
+        return;
+    }
+    if (phase == "decision") {
+        if (current->second != "active" &&
+            current->second != "prepared") {
+            throw std::runtime_error(
+                "distributed shared WAL decision conflicts with state");
+        }
+        if (!entry.data.contains("decision") ||
+            !entry.data.at("decision").is_string() ||
+            (entry.data.at("decision") != "commit" &&
+             entry.data.at("decision") != "abort")) {
+            throw std::runtime_error(
+                "distributed shared WAL decision identity is invalid");
+        }
+        current->second =
+            entry.data.at("decision").get<std::string>() + "_decided";
+        return;
+    }
+    if (phase == "complete") {
+        const bool commit =
+            entry.type == WALEntryType::COMMIT_TX;
+        const std::string expected =
+            commit ? "commit_decided" : "abort_decided";
+        if (current->second != expected) {
+            throw std::runtime_error(
+                "distributed shared WAL completion conflicts with decision");
+        }
+        current->second = "complete";
+        return;
+    }
+    throw std::runtime_error(
+        "distributed shared WAL transition phase is unsupported");
 }
 
 } // namespace
@@ -557,7 +754,10 @@ WALManagerSharedOwner::WALManagerSharedOwner(
         if (stream.codec_id != kParticipant2PCSharedWALCodec &&
             stream.codec_id != kMetadataSharedWALCodec &&
             stream.codec_id != kCoordinator2PCSharedWALCodec &&
-            stream.codec_id != kTransactionSharedWALCodec) {
+            stream.codec_id != kTransactionSharedWALCodec &&
+            stream.codec_id != kCanonicalEntitySharedWALCodec &&
+            stream.codec_id != kDistributedCoordinatorSharedWALCodec &&
+            stream.codec_id != kRaftSharedWALCodec) {
             throw std::invalid_argument(
                 "shared WAL owner codec identity is unsupported: " +
                     stream.codec_id);
@@ -601,6 +801,7 @@ Result<std::shared_ptr<WALManagerSharedOwner>> WALManagerSharedOwner::open(
             owner->stream_indices_.emplace(
                 sorted_streams[index].stream_id, stream_index);
         }
+        owner->distributed_recovery_.resize(sorted_streams.size());
         owner->manifest_payload_ = encodeSharedManifest(sorted_streams);
         if (owner->manifest_payload_.size() > config.max_manifest_bytes) {
             throw std::invalid_argument(
@@ -761,6 +962,13 @@ Result<std::shared_ptr<WALManagerSharedOwner>> WALManagerSharedOwner::open(
                     } else {
                         validateSharedCodecPayload(
                             decoded, envelope.codec_id);
+                        if (envelope.codec_id ==
+                            kDistributedCoordinatorSharedWALCodec) {
+                            applyDistributedSharedTransition(
+                                owner->distributed_recovery_.at(
+                                    stream_index->second),
+                                decoded);
+                        }
                     }
                     if (decoded.lsn.segment != 1 ||
                         decoded.lsn.offset != entry.sequence) {
@@ -840,6 +1048,36 @@ Result<std::shared_ptr<WALManagerSharedOwner>> WALManagerSharedOwner::open(
                 flush_result.error().code(),
                 "cannot durably publish shared WAL manifest: " +
                     flush_result.error().context());
+        }
+        for (const auto& stream : sorted_streams) {
+            if (stream.codec_id != kRaftSharedWALCodec) {
+                continue;
+            }
+            std::vector<std::string> records;
+            const auto stream_index =
+                owner->stream_indices_.at(stream.stream_id);
+            for (const auto& [record_stream, sequence, payload] :
+                 owner->records_) {
+                (void)sequence;
+                if (record_stream != stream_index) {
+                    continue;
+                }
+                std::vector<uint8_t> bytes(
+                    payload.begin(), payload.end());
+                const auto entry = WALEntry::deserialize(
+                    bytes, WALTypeDomain::RAFT);
+                records.push_back(
+                    entry.data.at("record").get<std::string>());
+            }
+            std::string raft_error;
+            if (!themisdb::sharding::RaftLog::
+                    validateSharedJournalRecords(
+                        records, raft_error)) {
+                return Err<std::shared_ptr<WALManagerSharedOwner>>(
+                    errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                    "shared Raft WAL semantic recovery failed: " +
+                        raft_error);
+            }
         }
         return Ok(owner);
     } catch (const std::invalid_argument&) {
@@ -948,12 +1186,284 @@ WALManagerSharedOwner::recordsForStream(
     return result;
 }
 
+bool WALManagerSharedOwner::preflightAppend(
+    size_t record_count, size_t payload_bytes, std::string& error) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    error.clear();
+    if (!storage_ || append_blocked_) {
+        error = "shared WAL owner is unavailable or fail-closed";
+        return false;
+    }
+    if (record_count == 0 || payload_bytes == 0) {
+        error =
+            "shared WAL capacity preflight must contain positive records and bytes";
+        return false;
+    }
+    if (physical_record_count_ >
+            config_.max_recovery_records ||
+        reserved_record_count_ >
+            config_.max_recovery_records ||
+        static_cast<uint64_t>(record_count) >
+            config_.max_recovery_records -
+                physical_record_count_ -
+                reserved_record_count_) {
+        error = "shared WAL live record capacity exhausted";
+        return false;
+    }
+    if (retained_payload_bytes_ >
+            config_.max_recovery_bytes ||
+        reserved_payload_bytes_ >
+            config_.max_recovery_bytes ||
+        payload_bytes >
+            config_.max_recovery_bytes -
+                retained_payload_bytes_ -
+                reserved_payload_bytes_) {
+        error = "shared WAL live byte capacity exhausted";
+        return false;
+    }
+    return true;
+}
+
+bool WALManagerSharedOwner::reserveCapacity(
+    const std::string& stream_id,
+    size_t record_count,
+    size_t payload_bytes,
+    std::shared_ptr<detail::WALCapacityReservationState> state,
+    std::string& error) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!state ||
+        stream_indices_.find(stream_id) == stream_indices_.end()) {
+        error = "shared WAL capacity reservation has invalid identity";
+        return false;
+    }
+    if (!storage_ || append_blocked_) {
+        error = "shared WAL owner is unavailable or fail-closed";
+        return false;
+    }
+    if (record_count == 0 || payload_bytes == 0 ||
+        physical_record_count_ >
+            config_.max_recovery_records ||
+        reserved_record_count_ >
+            config_.max_recovery_records ||
+        static_cast<uint64_t>(record_count) >
+            config_.max_recovery_records -
+                physical_record_count_ -
+                reserved_record_count_ ||
+        retained_payload_bytes_ >
+            config_.max_recovery_bytes ||
+        reserved_payload_bytes_ >
+            config_.max_recovery_bytes ||
+        payload_bytes >
+            config_.max_recovery_bytes -
+                retained_payload_bytes_ -
+                reserved_payload_bytes_) {
+        error = "shared WAL live capacity exhausted";
+        return false;
+    }
+    state->record_count = record_count;
+    state->payload_bytes = payload_bytes;
+    state->active = true;
+    reserved_record_count_ += record_count;
+    reserved_payload_bytes_ += payload_bytes;
+    capacity_reservations_[stream_id].push_back(state);
+    error.clear();
+    return true;
+}
+
+void WALManagerSharedOwner::releaseCapacity(
+    const std::string& stream_id,
+    const std::shared_ptr<detail::WALCapacityReservationState>& state)
+    noexcept {
+    if (!state) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!state->active) {
+        return;
+    }
+    reserved_record_count_ -=
+        std::min<uint64_t>(
+            reserved_record_count_,
+            static_cast<uint64_t>(state->record_count));
+    reserved_payload_bytes_ -=
+        std::min<uint64_t>(
+            reserved_payload_bytes_,
+            static_cast<uint64_t>(state->payload_bytes));
+    state->active = false;
+    auto found = capacity_reservations_.find(stream_id);
+    if (found != capacity_reservations_.end()) {
+        std::erase(found->second, state);
+        if (found->second.empty()) {
+            capacity_reservations_.erase(found);
+        }
+    }
+}
+
+bool WALManagerSharedOwner::bindCapacityReservation(
+    const std::string& stream_id,
+    const std::shared_ptr<detail::WALCapacityReservationState>& state,
+    std::span<const uint64_t> operation_ids,
+    std::string& error) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = capacity_reservations_.find(stream_id);
+    if (!state || !state->active ||
+        found == capacity_reservations_.end() ||
+        std::find(found->second.begin(), found->second.end(), state) ==
+            found->second.end()) {
+        error =
+            "shared WAL capacity reservation is inactive or not registered for the stream";
+        return false;
+    }
+    if (state->operation_ids_bound) {
+        error = "shared WAL capacity reservation is already bound";
+        return false;
+    }
+    if (operation_ids.empty() ||
+        operation_ids.size() != state->record_count) {
+        error =
+            "shared WAL capacity reservation operation count does not match record capacity";
+        return false;
+    }
+    std::unordered_set<uint64_t> unique_ids;
+    unique_ids.reserve(operation_ids.size());
+    for (const auto operation_id : operation_ids) {
+        if (operation_id == 0 ||
+            !unique_ids.emplace(operation_id).second) {
+            error =
+                "shared WAL capacity reservation operation IDs must be positive and unique";
+            return false;
+        }
+    }
+    state->operation_ids = std::move(unique_ids);
+    state->operation_ids_bound = true;
+    error.clear();
+    return true;
+}
+
+bool WALManagerSharedOwner::consumeCapacity(
+    const std::string& stream_id,
+    const std::shared_ptr<detail::WALCapacityReservationState>& state,
+    uint64_t operation_id,
+    size_t payload_bytes) {
+    if (!state || !state->active) {
+        return false;
+    }
+    auto found = capacity_reservations_.find(stream_id);
+    if (found == capacity_reservations_.end()) {
+        return false;
+    }
+    if (std::find(found->second.begin(), found->second.end(), state) ==
+            found->second.end() ||
+        state->record_count == 0 ||
+        state->payload_bytes < payload_bytes) {
+        return false;
+    }
+    if (!state->operation_ids_bound ||
+        !state->operation_ids.contains(operation_id)) {
+        return false;
+    }
+    --state->record_count;
+    state->payload_bytes -= payload_bytes;
+    --reserved_record_count_;
+    reserved_payload_bytes_ -= payload_bytes;
+    return true;
+}
+
+WALCapacityReservation::WALCapacityReservation(
+    std::shared_ptr<WALManagerSharedOwner> owner,
+    std::string stream_id,
+    std::shared_ptr<detail::WALCapacityReservationState> state)
+    : owner_(std::move(owner)),
+      stream_id_(std::move(stream_id)),
+      state_(std::move(state)) {}
+
+WALCapacityReservation::WALCapacityReservation(
+    WALCapacityReservation&& other) noexcept {
+    *this = std::move(other);
+}
+
+WALCapacityReservation& WALCapacityReservation::operator=(
+    WALCapacityReservation&& other) noexcept {
+    if (this != &other) {
+        reset();
+        owner_ = std::move(other.owner_);
+        stream_id_ = std::move(other.stream_id_);
+        state_ = std::move(other.state_);
+    }
+    return *this;
+}
+
+WALCapacityReservation::~WALCapacityReservation() {
+    reset();
+}
+
+bool WALCapacityReservation::valid() const noexcept {
+    return owner_ && state_ && state_->active;
+}
+
+bool WALCapacityReservation::bindOperationIds(
+    std::span<const uint64_t> operation_ids,
+    std::string& error) {
+    if (!owner_ || !state_) {
+        error = "shared WAL capacity reservation is inactive";
+        return false;
+    }
+    return owner_->bindCapacityReservation(
+        stream_id_, state_, operation_ids, error);
+}
+
+bool WALCapacityReservation::hasOperationBindings() const noexcept {
+    return state_ && state_->operation_ids_bound;
+}
+
+bool WALCapacityReservation::containsOperationId(
+    uint64_t operation_id) const noexcept {
+    return state_ && state_->operation_ids.contains(operation_id);
+}
+
+void WALCapacityReservation::reset() noexcept {
+    if (owner_ && state_) {
+        owner_->releaseCapacity(stream_id_, state_);
+    }
+    owner_.reset();
+    stream_id_.clear();
+    state_.reset();
+}
+
+bool WALManagerSharedOwner::shippingStateForStream(
+    const std::string& stream_id,
+    std::vector<uint64_t>& sequences,
+    uint64_t& tail) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    sequences.clear();
+    tail = 0;
+    if (!storage_ || append_blocked_) {
+        return false;
+    }
+    const auto registration = stream_indices_.find(stream_id);
+    if (registration == stream_indices_.end()) {
+        return false;
+    }
+
+    for (const auto& [stream_index, sequence, payload] : records_) {
+        (void)payload;
+        if (stream_index == registration->second) {
+            sequences.push_back(sequence);
+        }
+    }
+    tail = storage_->lastSequence() + 1;
+    return true;
+}
+
 Result<uint64_t>
 WALManagerSharedOwner::append(const std::string& stream_id,
                               const std::string& shard_id,
                               WALEntry& entry,
                               uint64_t timestamp,
-                              size_t max_entry_bytes) {
+                              size_t max_entry_bytes,
+                              const std::shared_ptr<
+                                  detail::WALCapacityReservationState>&
+                                  capacity_reservation) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (append_blocked_) {
         return Err<uint64_t>(
@@ -1005,6 +1515,9 @@ WALManagerSharedOwner::append(const std::string& stream_id,
         themis::transaction::TwoPhaseCommitWALRecovery::
             RecoveredTransactions>
         coordinator_candidate;
+    std::optional<
+        std::unordered_map<std::string, std::string>>
+        distributed_candidate;
     try {
         if (registered.codec_id ==
             kParticipant2PCSharedWALCodec) {
@@ -1036,6 +1549,44 @@ WALManagerSharedOwner::append(const std::string& stream_id,
                 *coordinator_candidate, entry_copy);
         } else {
             validateSharedCodecPayload(entry_copy, registered.codec_id);
+            if (registered.codec_id == kRaftSharedWALCodec) {
+                std::vector<std::string> raft_records;
+                const auto stream_index = registered_index->second;
+                for (const auto& [record_stream, sequence, payload] :
+                     records_) {
+                    (void)sequence;
+                    if (record_stream != stream_index) {
+                        continue;
+                    }
+                    std::vector<uint8_t> bytes(
+                        payload.begin(), payload.end());
+                    const auto persisted =
+                        WALEntry::deserialize(bytes, WALTypeDomain::RAFT);
+                    raft_records.push_back(
+                        persisted.data.at("record").get<std::string>());
+                }
+                raft_records.push_back(
+                    entry_copy.data.at("record").get<std::string>());
+                std::string raft_error;
+                if (!themisdb::sharding::RaftLog::
+                        validateSharedJournalRecords(
+                            raft_records, raft_error)) {
+                    return Err<uint64_t>(
+                        errors::ErrorCode::
+                            ERR_STORAGE_TRANSACTION_FAILED,
+                        "shared Raft WAL journal rejected record before I/O: " +
+                            raft_error);
+                }
+            }
+            if (registered.codec_id ==
+                kDistributedCoordinatorSharedWALCodec) {
+                distributed_candidate.emplace(
+                    distributed_recovery_.at(
+                        registered_index->second));
+                applyDistributedSharedTransition(
+                    *distributed_candidate,
+                    entry_copy);
+            }
         }
     } catch (const std::exception& error) {
         return Err<uint64_t>(
@@ -1057,24 +1608,46 @@ WALManagerSharedOwner::append(const std::string& stream_id,
             errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
             "shared WAL payload shard identity conflicts with stream assignment");
     }
-    if (physical_record_count_ >= config_.max_recovery_records) {
-        return Err<uint64_t>(
-            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
-            "shared WAL live record capacity exhausted; reopen would fail recovery limits");
-    }
-    if (retained_payload_bytes_ > config_.max_recovery_bytes ||
-        payload.size() >
-            config_.max_recovery_bytes - retained_payload_bytes_) {
-        return Err<uint64_t>(
-            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
-            "shared WAL live byte capacity exhausted; reopen would fail recovery limits");
-    }
     const auto envelope =
         encodeSharedEnvelope(stream_id, registered.codec_id,
                              registered.shard_id,
                              std::string_view(
                                  reinterpret_cast<const char*>(payload.data()),
                                  payload.size()));
+    const auto operation_id =
+        capacity_reservation
+            ? entityWALOutboxOperationId(entry_copy.transaction_id)
+            : std::nullopt;
+    if (capacity_reservation && !operation_id) {
+        return Err<uint64_t>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "shared WAL capacity reservation requires an entity outbox operation identity");
+    }
+    const bool consumed_capacity =
+        consumeCapacity(
+            stream_id, capacity_reservation,
+            operation_id.value_or(0), payload.size());
+    if (capacity_reservation && !consumed_capacity) {
+        return Err<uint64_t>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "shared WAL capacity reservation is invalid, exhausted, or bound to another stream");
+    }
+    if (!consumed_capacity &&
+        (physical_record_count_ +
+             reserved_record_count_ >=
+         config_.max_recovery_records ||
+         retained_payload_bytes_ >
+             config_.max_recovery_bytes ||
+         reserved_payload_bytes_ >
+             config_.max_recovery_bytes ||
+         payload.size() >
+             config_.max_recovery_bytes -
+                 retained_payload_bytes_ -
+                 reserved_payload_bytes_)) {
+        return Err<uint64_t>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "shared WAL live capacity exhausted; reopen would fail recovery limits");
+    }
 
     try {
         auto result =
@@ -1126,6 +1699,12 @@ WALManagerSharedOwner::append(const std::string& stream_id,
             stream_state.insert_or_assign(
                 entry_copy.transaction_id,
                 coordinator_candidate->at(entry_copy.transaction_id));
+        } else if (registered.codec_id ==
+                       kDistributedCoordinatorSharedWALCodec &&
+                   distributed_candidate.has_value()) {
+            distributed_recovery_.at(
+                registered_index->second) =
+                std::move(*distributed_candidate);
         }
         ++physical_record_count_;
         retained_payload_bytes_ += payload.size();
@@ -1363,6 +1942,10 @@ WALManager::WALManager(const WALManagerConfig& config, WALTypeDomain domain)
                 WALEntry entry =
                     WALEntry::deserialize(payload, type_domain_);
                 entry.lsn = sequenceToLsn(recovered.physical_sequence);
+                if (std::string error;
+                    !rememberEntityWALPublication(entry, error)) {
+                    throw std::runtime_error(error);
+                }
                 if (config_.recovery_callback &&
                     !config_.recovery_callback(entry)) {
                     throw std::runtime_error(
@@ -1465,6 +2048,12 @@ WALManager::WALManager(const WALManagerConfig& config, WALTypeDomain domain)
                 return false;
             }
             entry.lsn = sequenceToLsn(recovered.sequence);
+            if (std::string error;
+                !rememberEntityWALPublication(entry, error)) {
+                recovery_replay_complete_ = false;
+                complete_history_ = false;
+                return false;
+            }
             if (config_.recovery_callback && !config_.recovery_callback(entry)) {
                 return false;
             }
@@ -1489,6 +2078,10 @@ WALManager::WALManager(const WALManagerConfig& config, WALTypeDomain domain)
         recovery_replay_complete_ = false;
         complete_history_ = false;
     }
+    // The public cursor is the position of the next append.  Dedicated empty
+    // WALs have physical lastSequence()==0, but their first append is 1/1.
+    current_lsn_ =
+        sequenceToLsn(durability_wal_->lastSequence() + 1);
     if (!entries_.empty()) {
         oldest_lsn_ = entries_.front().lsn;
     }
@@ -1503,8 +2096,114 @@ WALManager::~WALManager() {
     }
 }
 
-LSN WALManager::append(const WALEntry& entry) {
+LSN WALManager::append(
+    const WALEntry& entry,
+    const WALCapacityReservation* capacity_reservation) {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (isEntityWALOutboxTransactionId(entry.transaction_id)) {
+        return appendIdempotentUnlocked(entry, capacity_reservation);
+    }
+    return appendUnlocked(entry, capacity_reservation);
+}
+
+LSN WALManager::appendIdempotent(
+    const WALEntry& entry,
+    const WALCapacityReservation* capacity_reservation) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return appendIdempotentUnlocked(entry, capacity_reservation);
+}
+
+bool WALManager::verifyIdempotentPublication(
+    const WALEntry& entry, const LSN& expected_lsn) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!isEntityWALOutboxTransactionId(entry.transaction_id) ||
+        !recovery_replay_complete_) {
+        return false;
+    }
+    const auto publication = idempotent_publications_.find(
+        entry.transaction_id);
+    if (publication == idempotent_publications_.end() ||
+        publication->second.lsn != expected_lsn) {
+        return false;
+    }
+    try {
+        return publication->second.fingerprint ==
+            entityWALPublicationFingerprint(entry);
+    } catch (const std::exception&) {
+        return false;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool WALManager::rememberEntityWALPublication(
+    const WALEntry& entry, std::string& error) {
+    if (!isEntityWALOutboxTransactionId(entry.transaction_id)) {
+        return true;
+    }
+
+    const auto fingerprint = entityWALPublicationFingerprint(entry);
+    const auto [it, inserted] = idempotent_publications_.try_emplace(
+        entry.transaction_id,
+        IdempotentPublication{entry.lsn, fingerprint});
+    if (inserted) {
+        return true;
+    }
+    if (it->second.lsn == entry.lsn &&
+        it->second.fingerprint == fingerprint) {
+        return true;
+    }
+    error =
+        "WAL contains a duplicate or conflicting entity outbox transaction ID: " +
+        entry.transaction_id;
+    return false;
+}
+
+LSN WALManager::appendIdempotentUnlocked(
+    const WALEntry& entry,
+    const WALCapacityReservation* capacity_reservation) {
+    if (!isEntityWALOutboxTransactionId(entry.transaction_id)) {
+        throw std::invalid_argument(
+            "idempotent WAL append requires an entity-wal-outbox/v1 transaction ID");
+    }
+    const auto fingerprint = entityWALPublicationFingerprint(entry);
+    if (const auto existing = idempotent_publications_.find(
+            entry.transaction_id);
+        existing != idempotent_publications_.end()) {
+        if (existing->second.fingerprint != fingerprint) {
+            throw std::runtime_error(
+                "entity WAL outbox transaction ID has conflicting payload identity");
+        }
+        return existing->second.lsn;
+    }
+    if (!recovery_replay_complete_ ||
+        (config_.shared_owner && !config_.shared_owner->healthy())) {
+        throw std::runtime_error(
+            "entity WAL outbox append requires strict WAL reopen after an "
+            "ambiguous I/O or recovery outcome");
+    }
+    if (idempotent_publications_.size() >=
+        config_.max_recovery_records) {
+        throw std::runtime_error(
+            "entity WAL outbox idempotency registry capacity exhausted");
+    }
+
+    const auto lsn = appendUnlocked(entry, capacity_reservation);
+    try {
+        idempotent_publications_.emplace(
+            entry.transaction_id,
+            IdempotentPublication{lsn, fingerprint});
+    } catch (...) {
+        recovery_replay_complete_ = false;
+        complete_history_ = false;
+        throw;
+    }
+    return lsn;
+}
+
+LSN WALManager::appendUnlocked(
+    const WALEntry& entry,
+    const WALCapacityReservation* capacity_reservation) {
     if (!durability_wal_ && !config_.shared_owner) {
         throw std::runtime_error("WALManager append called before durability WAL initialization");
     }
@@ -1514,22 +2213,53 @@ LSN WALManager::append(const WALEntry& entry) {
     entry_copy.timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()
     ).count();
-    // Any append advances the tail and invalidates our durable-flush marker.
-    // Set this before the storage operation so even a partial/failed append
-    // cannot leave a stale "durable" result visible to a later flushDurable().
+    std::vector<uint8_t> payload;
+    if (!config_.shared_owner) {
+        entry_copy.lsn =
+            sequenceToLsn(durability_wal_->lastSequence() + 1);
+        payload = entry_copy.serialize();
+        if (payload.size() > config_.max_entry_bytes) {
+            throw std::runtime_error(
+                "WAL entry exceeds configured max_entry_bytes");
+        }
+        if (total_entries_ >= config_.max_recovery_records) {
+            throw std::runtime_error(
+                "dedicated WAL recovery record capacity exhausted");
+        }
+        if (total_bytes_ > config_.max_recovery_bytes ||
+            payload.size() >
+                config_.max_recovery_bytes - total_bytes_) {
+            throw std::runtime_error(
+                "dedicated WAL recovery byte capacity exhausted");
+        }
+    }
+    // Any admitted append advances the tail and invalidates our durable-flush
+    // marker. Capacity/codec rejection above occurs before this state change.
     durability_confirmed_ = false;
     const bool history_was_complete = complete_history_;
     complete_history_ = false;
-    std::vector<uint8_t> payload;
     uint64_t appended_sequence = 0;
     bool shared_append_committed = false;
     try {
         if (config_.shared_owner) {
+            std::shared_ptr<detail::WALCapacityReservationState>
+                reservation_state;
+            if (capacity_reservation) {
+                if (capacity_reservation->owner_ != config_.shared_owner ||
+                    capacity_reservation->stream_id_ !=
+                        config_.shared_stream_id ||
+                    !capacity_reservation->state_->active) {
+                    throw std::runtime_error(
+                        "shared WAL capacity reservation identity mismatch");
+                }
+                reservation_state = capacity_reservation->state_;
+            }
             auto append_res = [&] {
                 return config_.shared_owner->append(
                     config_.shared_stream_id, config_.shared_shard_id,
                     entry_copy,
-                    entry_copy.timestamp, config_.max_entry_bytes);
+                    entry_copy.timestamp, config_.max_entry_bytes,
+                    reservation_state);
             }();
             if (!append_res) {
                 throw std::runtime_error(
@@ -1540,13 +2270,6 @@ LSN WALManager::append(const WALEntry& entry) {
             appended_sequence = *append_res;
             payload = entry_copy.serialize();
         } else {
-            entry_copy.lsn =
-                sequenceToLsn(durability_wal_->lastSequence() + 1);
-            payload = entry_copy.serialize();
-            if (payload.size() > config_.max_entry_bytes) {
-                throw std::runtime_error(
-                    "WAL entry exceeds configured max_entry_bytes");
-            }
             std::string value(payload.begin(), payload.end());
             auto append_res = [&] {
                 return durability_wal_->appendPut("wal_entry", value);
@@ -1649,6 +2372,263 @@ std::vector<WALEntry> WALManager::readRange(const LSN& start_lsn,
     return result;
 }
 
+bool WALManager::readShippingWindow(
+    const LSN& start_lsn, WALShippingWindow& out) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    WALShippingWindow snapshot;
+
+    if (!recovery_replay_complete_) {
+        snapshot.tail_lsn = config_.shared_owner
+            ? sequenceToLsn(config_.shared_owner->lastSequence() + 1)
+            : current_lsn_;
+        out = std::move(snapshot);
+        return false;
+    }
+    const bool needs_disk_suffix =
+        !complete_history_ && start_lsn <= evicted_through_lsn_;
+    if (needs_disk_suffix &&
+        (config_.shared_owner ||
+         !durability_wal_ ||
+         config_.max_in_memory_entries == 0 ||
+         config_.max_in_memory_bytes == 0)) {
+        snapshot.tail_lsn = config_.shared_owner
+            ? sequenceToLsn(config_.shared_owner->lastSequence() + 1)
+            : current_lsn_;
+        out = std::move(snapshot);
+        return false;
+    }
+
+    if (config_.shared_owner) {
+        std::vector<uint64_t> owner_sequences;
+        uint64_t owner_tail = 0;
+        if (!config_.shared_owner->shippingStateForStream(
+                config_.shared_stream_id, owner_sequences, owner_tail)) {
+            out = std::move(snapshot);
+            return false;
+        }
+        snapshot.tail_lsn = sequenceToLsn(owner_tail);
+        std::vector<LSN> cached_suffix;
+        cached_suffix.reserve(entries_.size());
+        for (const auto& entry : entries_) {
+            if (entry.lsn >= start_lsn) {
+                cached_suffix.push_back(entry.lsn);
+            }
+        }
+        std::vector<uint64_t> owner_suffix;
+        owner_suffix.reserve(owner_sequences.size());
+        for (const auto sequence : owner_sequences) {
+            const auto lsn = sequenceToLsn(sequence);
+            if (lsn >= start_lsn && lsn < snapshot.tail_lsn) {
+                owner_suffix.push_back(sequence);
+            }
+        }
+        if (owner_suffix.size() != cached_suffix.size()) {
+            out = std::move(snapshot);
+            return false;
+        }
+        for (size_t index = 0; index < cached_suffix.size(); ++index) {
+            if (cached_suffix[index] !=
+                sequenceToLsn(owner_suffix[index])) {
+                out = std::move(snapshot);
+                return false;
+            }
+        }
+    } else {
+        snapshot.tail_lsn = current_lsn_;
+    }
+
+    const LSN tail = snapshot.tail_lsn;
+    if (start_lsn >= tail) {
+        out = std::move(snapshot);
+        return true;
+    }
+
+    if (needs_disk_suffix) {
+        if (start_lsn.segment > 1 ||
+            (start_lsn.segment == 0 && start_lsn.offset == 0)) {
+            out = std::move(snapshot);
+            return false;
+        }
+        const uint64_t start_sequence =
+            start_lsn.segment == 0
+                ? 1
+                : start_lsn.offset;
+        const auto read_physical = [this, start_sequence, start_lsn](
+                                       size_t max_records,
+                                       size_t max_bytes,
+                                       std::vector<WALEntry>& decoded) {
+            auto physical = durability_wal_->readRange(
+                start_sequence, max_records, max_bytes);
+            if (!physical) {
+                THEMIS_WARN(
+                    "WALManager disk-backed serving range failed: {}",
+                    physical.error().context());
+                return false;
+            }
+            decoded.reserve(physical->size());
+            for (const auto& recovered : *physical) {
+                if (recovered.type != themis::WALStorage::EntryType::PUT ||
+                    recovered.key != "wal_entry") {
+                    return false;
+                }
+                std::vector<uint8_t> payload(
+                    recovered.value.begin(), recovered.value.end());
+                auto entry = WALEntry::deserialize(payload, type_domain_);
+                entry.lsn = sequenceToLsn(recovered.sequence);
+                if (entry.lsn < start_lsn) {
+                    continue;
+                }
+                decoded.push_back(std::move(entry));
+            }
+            return true;
+        };
+
+        const size_t initial_record_bound =
+            std::max<size_t>(config_.max_in_memory_entries, 1);
+        const size_t initial_byte_bound =
+            std::max(config_.max_in_memory_bytes, config_.max_entry_bytes);
+        std::vector<WALEntry> decoded;
+        try {
+            if (!read_physical(
+                    initial_record_bound, initial_byte_bound, decoded)) {
+                out = std::move(snapshot);
+                return false;
+            }
+        } catch (const std::exception& error) {
+            THEMIS_WARN(
+                "WALManager disk-backed entry decode failed: {}",
+                error.what());
+            out = std::move(snapshot);
+            return false;
+        }
+
+        if (!decoded.empty()) {
+            GraphWALBatchIdentity first_graph_identity;
+            std::string graph_identity_error;
+            EntityWALBatchIdentity first_identity;
+            std::string identity_error;
+            if (!parseGraphWALBatchIdentity(
+                    decoded.front(),
+                    first_graph_identity,
+                    graph_identity_error)) {
+                THEMIS_WARN(
+                    "WALManager disk-backed graph batch identity is invalid: {}",
+                    graph_identity_error);
+                out = std::move(snapshot);
+                return false;
+            }
+            if (!parseEntityWALBatchIdentity(
+                    decoded.front(), first_identity, identity_error)) {
+                THEMIS_WARN(
+                    "WALManager disk-backed entity batch identity is invalid: {}",
+                    identity_error);
+                out = std::move(snapshot);
+                return false;
+            }
+            const bool graph_batch = first_graph_identity.present;
+            const bool entity_batch = first_identity.present;
+            if (graph_batch || entity_batch) {
+                const uint64_t batch_index =
+                    graph_batch
+                        ? first_graph_identity.batch_index
+                        : first_identity.batch_index;
+                const uint64_t batch_size =
+                    graph_batch
+                        ? first_graph_identity.batch_size
+                        : first_identity.batch_size;
+                const char* batch_name =
+                    graph_batch ? "graph" : "entity";
+                if (batch_index != 0 ||
+                    batch_size == 0 ||
+                    batch_size >
+                        std::numeric_limits<size_t>::max()) {
+                    THEMIS_WARN(
+                        "WALManager disk-backed serving started inside "
+                        "a {} WAL batch",
+                        batch_name);
+                    out = std::move(snapshot);
+                    return false;
+                }
+                const size_t group_records =
+                    static_cast<size_t>(batch_size);
+                const size_t max_group_bytes =
+                    group_records > std::numeric_limits<size_t>::max() /
+                                        config_.max_entry_bytes
+                        ? std::numeric_limits<size_t>::max()
+                        : group_records * config_.max_entry_bytes;
+                if (decoded.size() < group_records ||
+                    initial_byte_bound < max_group_bytes) {
+                    decoded.clear();
+                    try {
+                        if (!read_physical(
+                                group_records, max_group_bytes, decoded)) {
+                            out = std::move(snapshot);
+                            return false;
+                        }
+                    } catch (const std::exception& error) {
+                        THEMIS_WARN(
+                            "WALManager disk-backed batch decode failed: {}",
+                            error.what());
+                        out = std::move(snapshot);
+                        return false;
+                    }
+                }
+                std::string batch_error;
+                std::vector<WALEntry> group;
+                group.assign(
+                    decoded.begin(),
+                    decoded.begin() +
+                        std::min(decoded.size(), group_records));
+                bool batch_valid = false;
+                if (graph_batch) {
+                    GraphWALBatchIdentity validated;
+                    batch_valid = validateGraphWALBatch(
+                        group, validated, batch_error);
+                } else {
+                    EntityWALBatchIdentity validated;
+                    batch_valid = validateEntityWALBatch(
+                        group, validated, batch_error);
+                }
+                if (!batch_valid) {
+                    THEMIS_WARN(
+                        "WALManager disk-backed {} batch is incomplete: {}",
+                        batch_name,
+                        batch_error);
+                    out = std::move(snapshot);
+                    return false;
+                }
+            }
+        }
+
+        snapshot.entries.reserve(decoded.size());
+        for (auto& entry : decoded) {
+            if (entry.lsn >= snapshot.tail_lsn) {
+                break;
+            }
+            snapshot.entries.push_back(std::move(entry));
+        }
+        if (start_lsn < tail && snapshot.entries.empty()) {
+            out = std::move(snapshot);
+            return false;
+        }
+        out = std::move(snapshot);
+        return true;
+    }
+
+    snapshot.entries.reserve(entries_.size());
+    for (const auto& entry : entries_) {
+        if (entry.lsn < start_lsn) {
+            continue;
+        }
+        if (entry.lsn >= tail) {
+            break;
+        }
+        snapshot.entries.push_back(entry);
+    }
+    out = std::move(snapshot);
+    return true;
+}
+
 std::vector<WALEntry> WALManager::readCompleteHistory() const {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!complete_history_ ||
@@ -1656,7 +2636,65 @@ std::vector<WALEntry> WALManager::readCompleteHistory() const {
         throw std::runtime_error(
             "WAL history is not provably complete; reconciliation required");
     }
+
     return entries_;
+}
+
+bool WALManager::preflightAppendCapacity(
+    size_t record_count, size_t payload_bytes, std::string& error) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!recovery_replay_complete_) {
+        error = "WAL manager recovery state is unavailable";
+        return false;
+    }
+    if (config_.shared_owner) {
+        return config_.shared_owner->preflightAppend(
+            record_count, payload_bytes, error);
+    }
+    if (total_entries_ >
+            config_.max_recovery_records ||
+        static_cast<uint64_t>(record_count) >
+            config_.max_recovery_records - total_entries_) {
+        error = "dedicated WAL live record capacity exhausted";
+        return false;
+    }
+    if (total_bytes_ >
+            config_.max_recovery_bytes ||
+        payload_bytes >
+            config_.max_recovery_bytes - total_bytes_) {
+        error = "dedicated WAL live byte capacity exhausted";
+        return false;
+    }
+    error.clear();
+    return true;
+}
+
+bool WALManager::reserveAppendCapacity(
+    size_t record_count,
+    size_t payload_bytes,
+    WALCapacityReservation& reservation,
+    std::string& error) const {
+    reservation = WALCapacityReservation{};
+    if (config_.shared_owner) {
+        auto owner = config_.shared_owner;
+        auto state =
+            std::make_shared<detail::WALCapacityReservationState>();
+        if (!owner->reserveCapacity(
+                config_.shared_stream_id,
+                record_count,
+                payload_bytes,
+                state,
+                error)) {
+            return false;
+        }
+        reservation = WALCapacityReservation(
+            std::move(owner),
+            config_.shared_stream_id,
+            std::move(state));
+        return true;
+    }
+    return preflightAppendCapacity(
+        record_count, payload_bytes, error);
 }
 
 bool WALManager::hasCompleteRecoveryReplay() const {
@@ -1676,6 +2714,14 @@ LSN WALManager::getCurrentLSN() const {
 LSN WALManager::getOldestLSN() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return oldest_lsn_;
+}
+
+const std::string& WALManager::getWalDirectory() const noexcept {
+    return config_.wal_directory;
+}
+
+bool WALManager::usesSharedWAL() const noexcept {
+    return config_.shared_owner != nullptr;
 }
 
 void WALManager::flush() {
@@ -1801,6 +2847,8 @@ void WALManager::trimInMemoryEntries() {
     if (config_.max_in_memory_entries == 0) {
         if (!entries_.empty()) {
             complete_history_ = false;
+            evicted_through_lsn_ = std::max(
+                evicted_through_lsn_, entries_.back().lsn);
         }
         cached_bytes_ = 0;
         entries_.clear();
@@ -1823,6 +2871,9 @@ void WALManager::trimInMemoryEntries() {
     }
 
     complete_history_ = false;
+    evicted_through_lsn_ = std::max(
+        evicted_through_lsn_,
+        entries_[drop_count - 1].lsn);
     entries_.erase(entries_.begin(), entries_.begin() + static_cast<std::ptrdiff_t>(drop_count));
     if (!entries_.empty()) {
         oldest_lsn_ = entries_.front().lsn;

@@ -202,9 +202,12 @@ protected:
         const auto entity_key = themis::KeySchema::makeRelationalKey(table, pk);
         auto blob = db_->get(entity_key);
         if (!blob) {
+            throw themis::StorageReadException(blob.error());
+        }
+        if (!*blob) {
             return std::nullopt;
         }
-        return themis::BaseEntity::deserialize(pk, *blob);
+        return themis::BaseEntity::deserialize(pk, **blob);
     }
     
     void doRead(const std::string& key) {

@@ -2453,8 +2453,6 @@ set(THEMIS_CORE_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/snapshot_api_handler.cpp>
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/pitr_api_handler.cpp>
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/cdn_cache_middleware.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/import_api_handler.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/import_wizard_builder.cpp>
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/profiling_api_handler.cpp>
     $<$<AND:$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>,$<BOOL:${THEMIS_ENABLE_LLM}>>:../src/server/ethics_api_handler.cpp>
     $<$<AND:$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>,$<BOOL:${THEMIS_ENABLE_VOICE_ASSISTANT}>>:../src/server/voice_api_handler.cpp>
@@ -2519,8 +2517,6 @@ set(THEMIS_CORE_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_LLM}>:../src/voice/wake_word_detector.cpp>
     ../src/server/cdn_cache_middleware.cpp
     ../src/server/ethics_api_handler.cpp
-    ../src/server/import_api_handler.cpp
-    ../src/server/import_wizard_builder.cpp
     ../src/server/profiling_api_handler.cpp
     
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/content_type.cpp>
@@ -2987,7 +2983,6 @@ set(THEMIS_CORE_SOURCES
     ../src/sharding/raft_configuration.cpp
     ../src/sharding/raft_log.cpp
     ../src/sharding/raft_state.cpp
-    ../src/sharding/raft_wal_integration.cpp
     ../src/sharding/raft_consensus.cpp
     ../src/sharding/raft_db_state_machine.cpp
     ../src/sharding/recovery_set_activation_journal.cpp
@@ -2999,6 +2994,8 @@ set(THEMIS_CORE_SOURCES
     ../src/sharding/replica_consistency.cpp
     ../src/sharding/stream_protocol.cpp
     ../src/sharding/wal_applier.cpp
+    ../src/sharding/entity_wal_outbox.cpp
+    ../src/sharding/wal_replica_apply.cpp
     ../src/sharding/wal_manager.cpp
     ../src/sharding/wal_shipper.cpp
     ../src/sharding/replication_coordinator.cpp
@@ -3803,6 +3800,14 @@ if(Protobuf_FOUND)
         DEPENDS ${WIRE_V1_PROTO} protobuf::protoc
         COMMENT "Generating protobuf C++ sources for themis_wire_v1.proto"
         VERBATIM
+    )
+    add_custom_target(themis_wire_v1_proto
+        DEPENDS ${WIRE_V1_PROTO_SRC} ${WIRE_V1_PROTO_HDR}
+    )
+    set_source_files_properties(
+        ${WIRE_V1_PROTO_SRC}
+        ${WIRE_V1_PROTO_HDR}
+        PROPERTIES GENERATED TRUE
     )
 
     # Generated protobuf code may legitimately use size_t->int paths from protoc output.

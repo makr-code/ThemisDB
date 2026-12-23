@@ -34,12 +34,7 @@ def eligible(condition, event, conclusion="", upstream_event=""):
 class ReleaseMainlineTriggerTests(unittest.TestCase):
     def test_only_existing_controlled_entry_points_are_registered(self):
         triggers = load_workflow()["on"]
-        self.assertEqual(set(triggers), {"workflow_run", "workflow_dispatch", "workflow_call"})
-        self.assertEqual(triggers["workflow_run"], {
-            "workflows": ["Build: Mainline"],
-            "types": ["completed"],
-            "branches": ["develop"],
-        })
+        self.assertEqual(set(triggers), {"workflow_dispatch", "workflow_call"})
         self.assertEqual(triggers["workflow_dispatch"]["inputs"]["dry_run"]["default"], "true")
         self.assertEqual(triggers["workflow_call"]["inputs"]["dry_run"]["default"], "true")
 
@@ -57,7 +52,7 @@ class ReleaseMainlineTriggerTests(unittest.TestCase):
                 ("workflow_call", "", "", True),
                 ("push", "", "", True),  # reusable workflow inherits caller event
                 ("workflow_run", "success", "schedule", True),
-                ("workflow_run", "failure", "schedule", True),
+                ("workflow_run", "failure", "schedule", False),
                 ("workflow_run", "cancelled", "schedule", False),
                 ("workflow_run", "success", "workflow_dispatch", False),
             ):

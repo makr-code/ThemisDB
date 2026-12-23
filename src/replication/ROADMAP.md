@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-05-31
-Last Updated: 2026-12-15
+Last Updated: 2026-12-19
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -20,9 +20,22 @@ Canonical_References:
   - ../../include/replication/async_wal_shipper.h
   - ../../src/sharding/ARCHITECTURE.md
   - ../../docs/en/sharding/RAID_SHARD_REFERENCING_ARCHITECTURE.md
+  - ../../src/main_server.cpp
+  - ../../src/sharding/entity_wal_outbox.cpp
+  - ../../src/sharding/mtls_client.cpp
+  - ../../src/sharding/wal_applier.cpp
+  - ../../src/sharding/wal_manager.cpp
+  - ../../src/sharding/wal_shipper.cpp
+  - ../../src/server/wal_api_handler.cpp
+  - ../../src/server/wal_grpc_service.cpp
   - ../../src/replication/
   - ../../tests/replication/
+  - ../../tests/wal/test_entity_wal_outbox.cpp
+  - ../../tests/wal/test_wal_http_transport.cpp
+  - ../../tests/wal/test_wal_manager.cpp
+  - ../../tests/wal/test_wal_replica_apply.cpp
   - ../../tests/CMakeLists.txt
+
   - ../../tests/test_replication_ha.cpp
   - ../../benchmarks/replication/
   - ../../research/stand_der_technik/2026_q1_landscape.md
@@ -42,9 +55,10 @@ Exact model backend not verifiable from final document text alone.
 The repository contains replication APIs and implementation components, but the reviewed
 inventory does not establish a fully integrated, end-to-end production replication
 topology. The audit counts 18 public headers and 13 implementation `.cpp` files and
-records unresolved wiring/configuration questions. The `AsyncWalShipper` default handler
-is a no-op; lag evaluation requires caller action and does not establish automatic
-failover. Current tests and benchmarks include mocks, in-process stubs, or simulated
+records unresolved wiring/configuration questions. `AsyncWalShipper` has no
+default transport handler and never counts an unhandled dequeue as shipped; lag
+evaluation requires caller action and does not establish automatic failover.
+Current tests and benchmarks include mocks, in-process stubs, or simulated
 paths, so they are not by themselves evidence of durable network transport, production
 multi-writer correctness, or release performance.
 
@@ -112,9 +126,40 @@ coordination flow as an architecture target and consult the
     identity; stale epochs, generic acceptance and malformed responses do not
     count. Duplicate identities are rejected and Zstd/LZ4 wire responses are
     decoded through the selected codec. Focused duplicate/concurrent/stale
-    evidence tests are registered. Multi-process mTLS identity and restart
-    coverage remains open before this item can be closed.
-- [ ] **RPL-02 — Preserve entity representation through follower apply**
+    evidence tests are registered. Freshly registered replicas remain
+    unhealthy until a positive mTLS health response is observed. When
+    `replication.shipper_enabled=true`, startup fails if no valid replica is
+    ready or the shipper cannot enter its running state. Multi-process mTLS
+    identity and restart coverage remains open before this item can be closed.
+  - Readiness hardening (2026-12-19): the mTLS client is ready only after SSL
+    context initialization succeeds and certificate, key and CA paths are
+    present. A configured production replica then becomes healthy only after
+    the protected `/api/v1/wal/capabilities` request succeeds with the exact
+    replica ID, expected primary/source ID, the configured positive source
+    epoch and advertised `entity-v1` plus `graph-v1` support. The sender requires and sends the
+    configured `Authorization` header on both capabilities and apply requests.
+  - Partial implementation (2026-12-14): the separate sharding
+    `ReplicationCoordinator` now consumes the sender's post-persistence
+    replica ID and exact ACK LSN. It deduplicates replica identities, lets a
+    durable batch tail satisfy all covered pending LSNs, seeds persisted
+    eligible cursors to close registration races, and never downgrades a
+    disabled/missing or capacity-insufficient stronger concern. The entity
+    HTTP path returns 503 for an unavailable stronger concern. Observer
+    invocation is outside `replicas_mutex_` and the coordinator clears it
+    during destruction.
+  - Local integration evidence (2026-12-14, Windows Debug): the real
+    `WALShipper`/`MTLSClient` completed a peer-certificate-authenticated loopback
+    HTTPS exchange with a Boost.Asio TLS server and routed both requests through
+    the production WAL HTTP handler, applier and RocksDB. A one-time second-entry
+    failure produced a 500 after the prefix; the automatic shipping-loop retry
+    received the exact 200 ACK, persisted the tail cursor, and produced one
+    confirmed batch with no duplicate user mutation. The focused write-concern
+    extension additionally requires the coordinator to complete two pending
+    LSN waits from that one exact durable batch-tail ACK. This closes only the
+    local callback/mTLS retry proof; multi-process transport/recovery,
+    topology transitions, unknown/removed identity reconciliation, and
+    distinct-replica quorum acceptance remain open.
+- [~] **RPL-02 — Preserve entity representation through follower apply**
   (P0, Target: v2.5.0). Owners: server, index and replication maintainers;
   [`main_server.cpp`](../main_server.cpp),
   [`entity_api_handler.cpp`](../server/entity_api_handler.cpp),
@@ -124,6 +169,56 @@ coordination flow as an architecture target and consult the
   and JSON-dumped original blob as the primary storage representation. Bind
   source identity and apply progress atomically to the data or provide an
   equivalent crash-safe protocol; never mark failed data application successful.
+  - Partial implementation: the current HTTP and gRPC receivers require and bind a
+    non-empty `primary_id`; its raw data mutation, versioned exact-identity
+    marker and versioned source cursor commit in one synchronous-WAL RocksDB
+    transaction. Startup recovers this singleton source/cursor and fails on
+    corrupt, ambiguous, multi-source, incomplete or old marker state. This does
+    establish versioned `entity-v1` equivalence: the receiver runs
+    `SecondaryIndexManager::put` in the same durable RocksDB transaction as
+    data, exact marker and cursor, and a unique-index failure rolls all three
+    back. The keyed HTTP DELETE path emits the same representation without an
+    entity body. Every executable entity PUT, DELETE and canonical batch
+    operation stages a versioned pending record in the same RocksDB transaction
+    as the local entity/index/OCC write when the production relay is active,
+    including `ONE`. The exact mutation/outbox match binds operation type,
+    collection, primary key, OCC version and body; savepoint rollback restores
+    the coverage state. A serialized relay publishes in operation order,
+    transitions pending state to published in one synchronous-WAL RocksDB
+    transaction and exposes only the final tail to the concern coordinator.
+    `ONE` is local durable external-WAL publish; it requires no remote
+    coordinator. Stronger concerns require ready replicas and exact applied
+    ACKs. Stable operation IDs let startup reuse the exact external WAL LSN after a
+    crash between append and published-state transition. A successful receiver
+    tail ACK therefore confirms
+    the sequential prefix, while a prefix append leaves an explicit 503
+    indeterminate outcome. Validation-only batches do not append or wait. A stronger-concern unavailability,
+    append failure or wait failure returns 503 with the primary batch already
+    committed. The receiver stages its local CDC outbox record in the same
+    durable transaction as entity/index/OCC/marker/cursor state; exact replay
+    is recognized before that transaction, so it does not duplicate the CDC
+    record. A bounded GraphIndex profile now uses the same source-aware
+    authority: exact `graph-v1` node/edge data, adjacency, local CDC outbox,
+    marker and cursor commit in one RocksDB transaction; optional complete
+    graph batches are all-or-none. Primary graph edge POST/DELETE uses one
+    transaction-owned graph capability and the shared logical-WAL outbox.
+    Exact replay and source epoch are checked before mutation. This is bounded
+    sender/receiver evidence for canonical entity+configured-secondary-index
+    and GraphIndex+adjacency+CDC profiles; it is not PropertyGraph,
+    vector/geo, graph-process-crash or multi-process network E2E equivalence. Receiver
+    ingress no longer appends to a separate replica `WALManager`: the
+    entity/index/OCC/CDC-outbox/marker/cursor RocksDB transaction is the sole
+    authority, while RocksDB's own WAL remains enabled. The process-local `WALManager` stays
+    available to the endpoint and leader-side sender; receiver replay from it
+    is explicitly unsupported.
+  - Ingress hardening (2026-12-15): HTTP and gRPC generic Apply require a
+    non-empty source, canonical `segment/offset` LSN text at or after `1/1`,
+    known WAL type values and an exact versioned representation. Only
+    INSERT/UPDATE/DELETE with `entity-v1`, `graph-v1` or `raw-kv-v1` continue to semantic
+    apply; controls, unknown values, malformed graph payloads, malformed
+    fields and empty collection/key/source identities fail before callback
+    invocation. The previous unrepresented raw `key,value` transport is
+    intentionally rejected without a legacy fallback.
   - Acceptance: compare primary and follower entity/index reads for inserts,
     updates, deletes, encrypted fields and multiple source identities. Inject
     WAL, data and marker failures, duplicate delivery, partial batches and
@@ -183,6 +278,107 @@ coordination flow as an architecture target and consult the
     and rejected/dropped work are configurable or observable as appropriate.
     Run real process/transport fault tests with captured artifacts; no
     benchmark or current runtime pass is claimed.
+  - Partial implementation (2026-12-14): the sharding `WALShipper` now
+    persists and recovers its exact confirmed ACK cursor per
+    `(primary_id, replica_id)` and halts on corrupt or mismatched state. It
+    publishes each exact batch tail atomically before updating the RAM cursor
+    or success statistics; persistence failure leaves the prior cursor so the
+    idempotent receiver redelivers the batch. This is sender-state recovery,
+    not a transport, topology, retention, mTLS, quorum, or process-crash
+    completion claim. A direct HTTP/RocksDB test also proves partial-batch
+    retry: after the first entry and its marker commit, a one-shot failure of
+    the second entry returns 500; redelivery of the same full batch rechecks
+    the exact first marker, commits only the missing suffix, advances the
+    receiver cursor to the batch tail and returns the exact ACK. This does not
+    prove network retry scheduling or multi-process crash points.
+  - Entity-batch update (2026-12-15): identified `entity-v1` operations from
+    one primary transaction are transported as a complete group. If the
+    group exceeds the configured entry or byte limit, the shipper stalls
+    without acknowledging a prefix. Complete groups use an atomic
+    source-aware receiver transaction, so a failure in a later operation
+    leaves no entity/index/OCC/CDC-outbox/marker/cursor prefix. Raw and mixed legacy batches
+    remain sequential; the direct raw partial-retry evidence above is retained
+    as compatibility coverage.
+  - Recovery update (2026-12-16): real Windows child termination now covers the
+    entity outbox before external WAL append and after durable idempotent
+    append but before published-state marking. Reopen preserves the primary
+    entity/index/OCC state, recovers pending work, reuses the exact operation
+    ID/LSN, and produces exactly one external WAL entry. At relay startup,
+    published RocksDB outbox records are reconciled against the exact recovered
+    WAL transaction ID, semantic fingerprint and LSN; absent or mismatched WAL
+    state throws and blocks serving. The ordered local
+    outbox and process-crash CTests passed 2/2. The real local mTLS reopen
+    test also passed while proving receiver entity/index/OCC/marker/cursor and
+    durable sender ACK recovery. A real child mTLS receiver test additionally
+    terminates the process after durable entity/index/OCC/marker/cursor commit
+    but before ACK response transmission. The replacement receiver proves
+    source/cursor recovery, unchanged idempotent state after exact retry, and
+    one confirmed durable sender ACK/MAJORITY concern result. This still does
+    not establish power-loss durability, snapshot catch-up, source epochs or
+    topology failover. On 2026-12-17 the sender-side window was covered as
+    well: a child process is terminated after exact receiver ACK validation
+    but before shipping-state persistence. On restart the binding cursor
+    remains `0/0`, the same record is redelivered as an idempotent receiver
+    duplicate, and the durable tail ACK/MAJORITY result is published only
+    after that retry. On 2026-12-17, Windows `WALStorage` segment activation
+    gained `FlushFileBuffers()` ancestry sync for newly created directory
+    entries, fail-closed open/rotation behavior and retry evidence matching
+    the existing POSIX `fsync()` contract. This is an operating-system flush
+    guarantee, not proof of controller-cache or physical-media behavior.
+  - Retention update (2026-12-17): dedicated `WALManager` shipping can now
+    serve an evicted prefix from checksum-verified physical WAL segments
+    through a record/byte-bounded contiguous range. Lagging replicas therefore
+    no longer depend on the RAM serving cache, while shared WAL, missing
+    physical history and ambiguous gaps still halt. Snapshot transfer remains
+    unsupported because no matching receiver snapshot/cursor protocol exists.
+  - Source-membership update (2026-12-17): canonical entity WAL transport
+    requires `source_epoch` for HTTP/gRPC and binds it with `primary_id` in
+    production receiver state, idempotency markers, persisted sender ACK state
+    and local configured receiver membership. Stale/future/foreign epoch
+    requests and old state formats fail closed. This does not implement
+    replicated membership, election, dynamic source handoff or external STONITH;
+    those boundaries remain ownership/topology work.
+  - Fail-closed transport/member update (2026-12-16): shared-WAL managers are
+    rejected by `WALShipper` before replica registration because the network
+    envelope lacks logical stream identity and stream-local sequence.
+    `sendSnapshot()` returns unsupported without sending bytes. Replication
+    membership remains metadata-only: duplicate identities and endpoint
+    replacement are rejected, writes with registered replicas fail instead of
+    claiming follower delivery, and remote promotion, failover, demotion and
+    cascading topology transitions return failure. These gates close false
+    success paths; they do not implement catch-up or source handoff.
+  - Host admission/decision update (2026-12-19): production startup now treats
+    `replication.shipper_enabled=true` as a hard requested capability. It
+    requires at least one valid replica, rejects an unhealthy persisted sender
+    binding, obtains positive mTLS health and requires a running shipper. The
+    production entity relay composes the MVCC exact-identity fence even for a
+    local single-node host without a remote coordinator. The receiver commits
+    entity data, configured secondary indexes, OCC state, marker/cursor and a
+    local CDC outbox record together; exact replay does not duplicate any of
+    them. The admitted GraphIndex primary path and graph receiver use the same
+    local relay/source authority for node/edge data, adjacency and CDC. `ONE`
+    is local durable relay publication, while stronger concerns
+    require ready replicas. The server no longer reports local-only ONE
+    semantics after a requested shipper failed to compose. Direct RocksDB
+    writes/batches and PropertyGraph/vector/geo producers fail closed in
+    canonical mode. This closes false-start and alternate-producer success
+    paths for bounded entity+CDC+secondary-index and GraphIndex profiles; 2PC,
+    Raft, Paxos, metadata, snapshots, dynamic membership, PropertyGraph and
+    vector/geo WAL protocols remain separate/open.
+  - Final local admission fixes (2026-12-19): a dedicated WAL append preflights
+    the next serialized record against `max_recovery_records` and
+    `max_recovery_bytes` before I/O and before invalidating its tail/flush
+    state. Rejected over-capacity appends therefore leave the instance
+    reopenable with the prior complete tail. The outbox relay's
+    `publishThrough()` iterates bounded scans until the requested operation is
+    reached, so the default 10,000-record scan budget is not a cumulative
+    failure after 10,000 records. Transport-configured PUT and batch paths
+    preflight exact logical entry and byte totals before primary commit; after
+    commit, publication or acknowledgement failure returns an indeterminate
+    locally-committed HTTP result rather than a rollback claim. The generated
+    WAL gRPC service is registered only with a non-empty receiver identity and
+    non-empty authorization value; `ApplyWalBatch` requires the exact request
+    `replica_id` match.
 - [ ] **P1: Establish transport-backed baselines** (Target: v3.0.0). Measure
   replication lag, throughput, p50/p95/p99 acknowledgement and recovery time
   using the selected real transport and durable follower, on documented
@@ -231,9 +427,10 @@ owner. Each wave is a gate proposal, not a claim that its tasks are complete.
 - **Goal:** Demonstrate end-to-end delivery and recovery behavior at real storage and
   transport boundaries, including bounded queues and CDC/slot progress.
 - **Tasks:**
-  - [ ] Replace or explicitly gate the default no-op WAL handler for supported runtime
-    usage; define durable acknowledgement, retry/replay, ordering, and duplicate handling
-    contracts (Target: documented contract and integrated transport path).
+  - [ ] Connect a production handler explicitly; the shipper has no default
+    handler and must not report unhandled dequeues as shipped. Define durable
+    acknowledgement, retry/replay, ordering, and duplicate handling contracts
+    (Target: documented contract and integrated transport path).
   - [ ] Exercise queue saturation, ship failure/restart, WAL replay, and CDC/slot
     checkpoint recovery with production-path collaborators rather than only mocks
     (Target: repeatable fault/recovery evidence).
@@ -433,9 +630,14 @@ WAL target remains provisional pending a real transport benchmark and owner appr
   wiring/integration of `kafka_change_stream.h` and `multi_master_replication.h`
   unresolved.
 - Mapping of the replication C++ configuration types to YAML is not established.
-- `AsyncWalShipper` has a bounded queue and injected ship handler, but its default
-  handler is a no-op. `LagAlertManager` requires caller update/check; automatic failover
-  is not established.
+- `AsyncWalShipper` has a bounded queue and injected ship handler, but no
+  default transport. An unhandled dequeue is dropped and counted as such;
+  `LagAlertManager` requires caller update/check; automatic failover is not
+  established.
+- `ReplicationManager` replica membership is not a data stream. Any registered
+  replica makes `replicate()` fail closed because this manager has no verified
+  receiver-acknowledged transport. Remote leader/source handoff and cascading
+  transport are unsupported.
 - `test_replication_contract_hardening_focused.cpp` (RCH) uses mock CRDT/WAL/change
   stream helpers; `test_replication_highcardinality_stress.cpp` uses in-process stubs.
 - `bench_replication_multi_dc_multi_writer.cpp` exercises in-memory/no-op or simulated

@@ -46,7 +46,18 @@ Security in the server module focuses on authentication and request-control midd
 - broaden protocol-specific hardening coverage for server-owned session surfaces.
 - `ApiAuthConfig::createSecureDefaults()` enables authentication and assigns scopes to protected routes. `createDevDefaults()` disables authentication and removes endpoint-specific restrictions; never use the development profile on an untrusted interface.
 - Health/version and several status endpoints are public in the secure defaults and remain rate-limited; restrict their exposure if their metadata is sensitive.
-- Kerberos configuration exposes a `fallback_to_basic` option. Review it explicitly; a weaker fallback must not silently broaden accepted identities.
+- `Authorization: Negotiate` is provider-terminal at HTTP ingress. After a
+  Kerberos/GSSAPI ticket succeeds, a scope or tenant rejection cannot fall
+  through to bearer, API-key, JWT, or Basic authentication. Basic is not an
+  HTTP ingress fallback.
+- Kerberos principals do not establish a ThemisDB tenant. Protected requests
+  require one `X-Tenant-ID` matching the server-owned `entity_tenant_id`; the
+  server then supplies that verified tenant to downstream handlers. Missing,
+  duplicate, mismatched, or unconfigured tenant bindings fail closed.
+- Kerberos role authorization requires an exact direct scope or an exact
+  held-role entry in the role-to-scope map for nonempty scopes. Unmapped
+  principals receive no implicit `readonly` role, and an absent map grants
+  no nonempty scope.
 - Bearer/API tokens, JWTs, provider secrets, and TLS private keys are sensitive runtime inputs. Keep them out of source, logs, command arguments, and public diagnostics.
 
 ## Incident Handling

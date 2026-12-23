@@ -14,6 +14,8 @@
 #include "utils/logger.h"
 
 #include <algorithm>
+#include <limits>
+#include <map>
 #include <stdexcept>
 
 namespace themis {
@@ -124,13 +126,41 @@ bool aggregatedEventLess(const AggregatedEvent& a, const AggregatedEvent& b) {
     return a.event.sequence < b.event.sequence;
 }
 
+void addFailure(
+    std::map<std::string, std::string>& failures,
+    const std::string& collection,
+    const std::string& message) {
+    failures[collection] = message;
+}
+
+std::vector<CollectionFailure> sortedFailures(
+    const std::map<std::string, std::string>& failures) {
+    std::vector<CollectionFailure> result;
+    result.reserve(failures.size());
+    for (const auto& [collection, message] : failures) {
+        result.push_back({collection, message});
+    }
+    return result;
+}
+
+AggregationCompletion completionFor(
+    const std::map<std::string, std::string>& failures,
+    size_t successful_collections) {
+    if (failures.empty()) {
+        return AggregationCompletion::COMPLETE;
+    }
+    return successful_collections == 0
+        ? AggregationCompletion::FAILED
+        : AggregationCompletion::PARTIAL;
+}
+
 } // anonymous namespace
 
 // ============================================================
 // listEvents
 // ============================================================
 
-std::vector<AggregatedEvent> CrossCollectionStream::listEvents(
+AggregatedEventsResult CrossCollectionStream::listEvents(
     const StreamOptions& options) const {
 
     // Take a snapshot of the feed map under the lock so we don't hold it
@@ -146,10 +176,29 @@ std::vector<AggregatedEvent> CrossCollectionStream::listEvents(
         feeds_snapshot = feeds_;
     }
 
-    const size_t effective_limit =
-        (options.limit == 0) ? 100 : options.limit;
+    const size_t effective_limit = options.limit;
+    const size_t per_collection_limit =
+        effective_limit == std::numeric_limits<size_t>::max()
+            ? effective_limit
+            : effective_limit + 1;
 
-    std::vector<AggregatedEvent> all_events;
+    AggregatedEventsResult result;
+    std::map<std::string, std::string> failures;
+    size_t successful_collections = 0;
+
+    if (!options.collections.empty()) {
+        for (const auto& collection : options.collections) {
+            if (feeds_snapshot.find(collection) == feeds_snapshot.end()) {
+                addFailure(failures, collection, "collection is not registered");
+            }
+        }
+    }
+    for (const auto& [collection, cursor] : options.from_sequence) {
+        (void)cursor;
+        if (feeds_snapshot.find(collection) == feeds_snapshot.end()) {
+            addFailure(failures, collection, "cursor collection is not registered");
+        }
+    }
 
     for (const auto& [name, feed] : feeds_snapshot) {
         // Apply collection filter when specified
@@ -165,13 +214,11 @@ std::vector<AggregatedEvent> CrossCollectionStream::listEvents(
             from_seq = cursor_it->second;
         }
 
-        // Fetch events from this feed.  We request up to `effective_limit`
-        // events per collection; the final truncation to `effective_limit`
-        // happens after merging all collections, so the merged vector may
-        // temporarily be larger than the final result.
+        // Request one lookahead event per collection so `has_more` can be
+        // exact without exceeding the merged result bound.
         Changefeed::ListOptions lo;
         lo.from_sequence = from_seq;
-        lo.limit         = effective_limit; // Each feed contributes at most limit events
+        lo.limit         = per_collection_limit;
         if (options.key_prefix.has_value()) {
             lo.key_prefix = options.key_prefix;
         }
@@ -180,31 +227,36 @@ std::vector<AggregatedEvent> CrossCollectionStream::listEvents(
         try {
             auto events = feed->listEvents(lo);
             for (auto& ev : events) {
-                all_events.push_back({name, std::move(ev)});
+                result.events.push_back({name, std::move(ev)});
             }
+            ++successful_collections;
         } catch (const std::exception& ex) {
             THEMIS_WARN("CrossCollectionStream::listEvents: error fetching "
                         "events from collection '{}': {}", name, ex.what());
-            // Continue with other collections; partial results are better than none.
+            addFailure(failures, name, ex.what());
         }
     }
 
     // Sort the merged event list
-    std::sort(all_events.begin(), all_events.end(), aggregatedEventLess);
+    std::sort(result.events.begin(), result.events.end(), aggregatedEventLess);
 
-    // Truncate to the requested limit
-    if (all_events.size() > effective_limit) {
-        all_events.resize(effective_limit);
+    // The per-collection lookahead allows an exact has_more decision. The
+    // externally visible merged result never exceeds the requested limit.
+    if (result.events.size() > effective_limit) {
+        result.has_more = true;
+        result.events.resize(effective_limit);
     }
 
-    return all_events;
+    result.failed_collections = sortedFailures(failures);
+    result.completion = completionFor(failures, successful_collections);
+    return result;
 }
 
 // ============================================================
 // listEventsFor
 // ============================================================
 
-std::vector<AggregatedEvent> CrossCollectionStream::listEventsFor(
+AggregatedEventsResult CrossCollectionStream::listEventsFor(
     const std::set<std::string>& collection_names,
     size_t limit) const {
     StreamOptions opts;
@@ -217,7 +269,7 @@ std::vector<AggregatedEvent> CrossCollectionStream::listEventsFor(
 // getHighWatermark
 // ============================================================
 
-uint64_t CrossCollectionStream::getHighWatermark(
+AggregatedWatermarkResult CrossCollectionStream::getHighWatermark(
     const std::set<std::string>& collection_names) const {
 
     std::unordered_map<std::string, Changefeed*> feeds_snapshot;
@@ -231,7 +283,18 @@ uint64_t CrossCollectionStream::getHighWatermark(
         feeds_snapshot = feeds_;
     }
 
+    AggregatedWatermarkResult result;
+    std::map<std::string, std::string> failures;
+    size_t successful_collections = 0;
     uint64_t watermark = 0;
+    if (!collection_names.empty()) {
+        for (const auto& collection : collection_names) {
+            if (feeds_snapshot.find(collection) == feeds_snapshot.end()) {
+                addFailure(failures, collection, "collection is not registered");
+            }
+        }
+    }
+
     for (const auto& [name, feed] : feeds_snapshot) {
         if (!collection_names.empty() && collection_names.count(name) == 0) {
             continue;
@@ -241,12 +304,20 @@ uint64_t CrossCollectionStream::getHighWatermark(
             if (seq > watermark) {
                 watermark = seq;
             }
+            ++successful_collections;
         } catch (const std::exception& ex) {
             THEMIS_WARN("CrossCollectionStream::getHighWatermark: error "
                         "querying collection '{}': {}", name, ex.what());
+            addFailure(failures, name, ex.what());
         }
     }
-    return watermark;
+
+    result.failed_collections = sortedFailures(failures);
+    result.completion = completionFor(failures, successful_collections);
+    if (result.isComplete()) {
+        result.watermark = watermark;
+    }
+    return result;
 }
 
 } // namespace cdc

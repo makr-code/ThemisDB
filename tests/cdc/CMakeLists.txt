@@ -21,13 +21,36 @@ foreach(_src IN LISTS CDC_MODULE_TEST_SOURCES)
     set(_cdc_test_libs ${TEST_LIBS})
     if(_stem STREQUAL "test_cdc_outbox")
         list(REMOVE_ITEM _cdc_test_libs ${TEST_GMOCK_LIB})
+    elseif(_stem STREQUAL "test_cdc_changefeed_replay_gates" OR
+           _stem STREQUAL "test_cdc_cross_collection_stream")
+        set(_cdc_test_libs GTest::gtest GTest::gtest_main)
     endif()
     target_link_libraries(${_target} PRIVATE
         ${_cdc_test_libs}
-        themis_core
         spdlog::spdlog
         Threads::Threads
     )
+    if(_stem STREQUAL "test_cdc_changefeed_replay_gates")
+        target_sources(${_target} PRIVATE
+            ${THEMIS_ROOT_DIR}/src/cdc/changefeed.cpp
+        )
+        target_link_libraries(${_target} PRIVATE
+            nlohmann_json::nlohmann_json
+            RocksDB::rocksdb
+        )
+        if(MSVC)
+            # Keep the private test TU's GoogleTest static registrations alive
+            # while this target compiles Changefeed itself for fault injection.
+            target_compile_options(${_target} PRIVATE /Gy-)
+            target_link_options(${_target} PRIVATE /OPT:NOREF)
+        endif()
+    else()
+        target_link_libraries(${_target} PRIVATE themis_core)
+    endif()
+    if(MSVC AND _stem STREQUAL "test_cdc_cross_collection_stream")
+        target_compile_options(${_target} PRIVATE /Gy-)
+        target_link_options(${_target} PRIVATE /OPT:NOREF)
+    endif()
     if(_stem STREQUAL "test_cdc_changefeed_core" OR
        _stem STREQUAL "test_cdc_admin" OR
        _stem STREQUAL "test_cdc_retention" OR

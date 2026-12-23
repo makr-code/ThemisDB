@@ -74,6 +74,27 @@
 
 namespace themis {
 
+namespace {
+
+std::optional<Error> requestStopError(const TSStore::QueryOptions& options) {
+    if (!options.request_context) {
+        return std::nullopt;
+    }
+    switch (options.request_context->stopReason()) {
+        case query::StopReason::Cancelled:
+            return Error(errors::ErrorCode::ERR_QUERY_CANCELLED,
+                         "Time-series query cancelled");
+        case query::StopReason::DeadlineExceeded:
+            return Error(errors::ErrorCode::ERR_QUERY_TIMEOUT,
+                         "Time-series query deadline exceeded");
+        case query::StopReason::None:
+            break;
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
 // ===== DataPoint JSON Serialization =====
 
 nlohmann::json TSStore::DataPoint::toJson() const {
@@ -941,6 +962,9 @@ TSStore::queryInternal(const QueryOptions& options, bool fail_on_decode_error) c
         return Err<std::vector<DataPoint>>(errors::ErrorCode::ERR_API_INVALID_REQUEST,
                                              "Metric name is required");
     }
+    if (const auto stopped = requestStopError(options)) {
+        return Err<std::vector<DataPoint>>(stopped->code(), stopped->message());
+    }
     if (options.limit == 0 ||
         options.from_timestamp_ms > options.to_timestamp_ms) {
         return Ok(std::vector<DataPoint>{});
@@ -976,6 +1000,9 @@ TSStore::queryInternal(const QueryOptions& options, bool fail_on_decode_error) c
         it->Seek(start_key);
         
         while (it->Valid()) {
+            if (const auto stopped = requestStopError(options)) {
+                return Err<std::vector<DataPoint>>(stopped->code(), stopped->message());
+            }
             std::string key = it->key().ToString();
             
             if (key > end_key) {
@@ -1034,6 +1061,9 @@ TSStore::queryInternal(const QueryOptions& options, bool fail_on_decode_error) c
         it->Seek(start_key);
         
         while (it->Valid()) {
+            if (const auto stopped = requestStopError(options)) {
+                return Err<std::vector<DataPoint>>(stopped->code(), stopped->message());
+            }
             std::string key = it->key().ToString();
             
             if (key > end_key) {
@@ -1149,23 +1179,32 @@ TSStore::queryInternal(const QueryOptions& options, bool fail_on_decode_error) c
                 }
                 GorillaSIMDDecoder decoder(raw_data);
                 std::vector<std::pair<int64_t, double>> chunk_points;
-                if (options.work_meter) {
-                    chunk_points.reserve(128);
-                    bool work_budget_exhausted = false;
-                    decoder.decodeAtMost(
-                        chunk_points, std::numeric_limits<std::size_t>::max(), [&] {
-                            if (!meterWork(1, 0)) {
-                                work_budget_exhausted = true;
-                                return false;
-                            }
-                            return true;
-                        });
-                    if (work_budget_exhausted) {
-                        return budgetExceeded();
-                    }
-                } else {
-                    chunk_points.reserve(128); // typical gorilla_batch_size
-                    decoder.decodeAll(chunk_points);
+                chunk_points.reserve(128);
+                bool work_budget_exhausted = false;
+                bool request_stopped = false;
+                decoder.decodeAtMost(
+                    chunk_points, std::numeric_limits<std::size_t>::max(), [&] {
+                        if (options.request_context &&
+                            options.request_context->shouldStop()) {
+                            request_stopped = true;
+                            return false;
+                        }
+                        if (!meterWork(1, 0)) {
+                            work_budget_exhausted = true;
+                            return false;
+                        }
+                        return true;
+                    });
+                if (request_stopped) {
+                    const auto stopped = requestStopError(options);
+                    return Err<std::vector<DataPoint>>(
+                        stopped ? stopped->code()
+                                : errors::ErrorCode::ERR_QUERY_CANCELLED,
+                        stopped ? stopped->message()
+                                : "Time-series query cancelled");
+                }
+                if (work_budget_exhausted) {
+                    return budgetExceeded();
                 }
                 if (fail_on_decode_error && decoder.hasError()) {
                     return Err<std::vector<DataPoint>>(
@@ -1179,6 +1218,10 @@ TSStore::queryInternal(const QueryOptions& options, bool fail_on_decode_error) c
                 
                 // Apply time-range filter and tag filter to decoded points
                 for (const auto& [timestamp_ms, value] : chunk_points) {
+                    if (const auto stopped = requestStopError(options)) {
+                        return Err<std::vector<DataPoint>>(
+                            stopped->code(), stopped->message());
+                    }
                     if (timestamp_ms < options.from_timestamp_ms || timestamp_ms > options.to_timestamp_ms) {
                         continue;
                     }
@@ -1209,6 +1252,9 @@ TSStore::queryInternal(const QueryOptions& options, bool fail_on_decode_error) c
         }
     }
     
+    if (const auto stopped = requestStopError(options)) {
+        return Err<std::vector<DataPoint>>(stopped->code(), stopped->message());
+    }
     // Sort results by timestamp (mixed raw + compressed may be out of order)
     std::sort(results.begin(), results.end(),
         [](const DataPoint& a, const DataPoint& b) {
@@ -1216,6 +1262,9 @@ TSStore::queryInternal(const QueryOptions& options, bool fail_on_decode_error) c
         });
     if (results.size() > options.limit) {
         results.resize(options.limit);
+    }
+    if (const auto stopped = requestStopError(options)) {
+        return Err<std::vector<DataPoint>>(stopped->code(), stopped->message());
     }
     
     if (!it->status().ok()) {
@@ -1237,7 +1286,20 @@ TSStore::aggregate(const QueryOptions& options) const {
 }
 
 Result<TSStore::AggregationResult>
+TSStore::aggregateStrict(const QueryOptions& options) const {
+    return aggregateOptimizedInternal(options, false, true);
+}
+
+Result<TSStore::AggregationResult>
 TSStore::aggregateOptimized(const QueryOptions& options, bool use_optimizer) const {
+    return aggregateOptimizedInternal(options, use_optimizer, false);
+}
+
+Result<TSStore::AggregationResult>
+TSStore::aggregateOptimizedInternal(
+    const QueryOptions& options,
+    bool use_optimizer,
+    bool strict) const {
     [[maybe_unused]] auto start_time = std::chrono::steady_clock::now();
     auto span = Tracer::startSpan("TSStore.aggregate");
     span.setAttribute("metric", options.metric);
@@ -1250,6 +1312,16 @@ TSStore::aggregateOptimized(const QueryOptions& options, bool use_optimizer) con
     
     AggregationResult result;
     [[maybe_unused]] bool optimizer_used = false;
+
+    if (const auto stopped = requestStopError(options)) {
+        return Err<AggregationResult>(stopped->code(), stopped->message());
+    }
+    if (use_optimizer && options.request_context) {
+        return Err<AggregationResult>(
+            errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+            "Request-aware time-series aggregation cannot use the legacy "
+            "optimizer aggregate-existence scan");
+    }
     
     // Try optimizer first if enabled
     if (use_optimizer) {
@@ -1279,8 +1351,12 @@ TSStore::aggregateOptimized(const QueryOptions& options, bool use_optimizer) con
             QueryOptions agg_options = options;
             agg_options.metric = plan.source_metric;
             
-            auto result_or_error = query(agg_options);
+            auto result_or_error =
+                strict ? queryStrict(agg_options) : query(agg_options);
             if (!result_or_error) {
+                if (strict) {
+                    return tl::unexpected(result_or_error.error());
+                }
                 // Fallback to raw data
                 THEMIS_WARN("Aggregate query failed, falling back to raw data: {}", result_or_error.error().message());
             } else {
@@ -1299,6 +1375,10 @@ TSStore::aggregateOptimized(const QueryOptions& options, bool use_optimizer) con
                 result.last_timestamp_ms = data_points[data_points.size() - 1].timestamp_ms;
                 
                 for (const auto& point : data_points) {
+                    if (const auto stopped = requestStopError(options)) {
+                        return Err<AggregationResult>(
+                            stopped->code(), stopped->message());
+                    }
                     result.min = std::min(result.min, point.value);
                     result.max = std::max(result.max, point.value);
                     result.sum += point.value;
@@ -1318,7 +1398,7 @@ TSStore::aggregateOptimized(const QueryOptions& options, bool use_optimizer) con
     }
     
     // Original implementation (raw data)
-    auto result_or_error = query(options);
+    auto result_or_error = strict ? queryStrict(options) : query(options);
     if (!result_or_error) {
         span.recordError("Query failed: " + result_or_error.error().message());
         return tl::unexpected(result_or_error.error());
@@ -1339,6 +1419,10 @@ TSStore::aggregateOptimized(const QueryOptions& options, bool use_optimizer) con
     result.last_timestamp_ms = data_points[data_points.size() - 1].timestamp_ms;
     
     for (const auto& point : data_points) {
+        if (const auto stopped = requestStopError(options)) {
+            return Err<AggregationResult>(
+                stopped->code(), stopped->message());
+        }
         result.min = std::min(result.min, point.value);
         result.max = std::max(result.max, point.value);
         result.sum += point.value;

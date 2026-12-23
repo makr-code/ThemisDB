@@ -17,6 +17,7 @@
 #include "index/secondary_index.h"
 #include "index/vector_index.h"
 #include "server/auth_middleware.h"
+#include "server/policy_engine.h"
 #include "utils/logger.h"
 #include "utils/tracing.h"
 #include "utils/input_validator.h"
@@ -39,7 +40,9 @@ ContentApiHandler::ContentApiHandler(
     std::shared_ptr<ContentProcessor> content_processor,
     std::shared_ptr<AuthMiddleware> auth,
     std::shared_ptr<SecondaryIndexManager> secondary_index,
-    std::shared_ptr<VectorIndexManager> vector_index
+    std::shared_ptr<VectorIndexManager> vector_index,
+    ContentApiConfig config,
+    PolicyEngine* policy_engine
 )
     : storage_(std::move(storage))
     , content_manager_(std::move(content_manager))
@@ -47,6 +50,8 @@ ContentApiHandler::ContentApiHandler(
     , auth_(std::move(auth))
     , secondary_index_(std::move(secondary_index))
     , vector_index_(std::move(vector_index))
+    , config_(std::move(config))
+    , policy_engine_(policy_engine)
 {
 }
 
@@ -100,6 +105,77 @@ static std::string extractUserId(const http::request<http::string_body>& req, st
     }
 
     return result.user_id;
+}
+
+std::optional<http::response<http::string_body>>
+ContentApiHandler::requireFulltextReadAccess(
+    const http::request<http::string_body>& req,
+    const std::string& collection
+) {
+    if (!auth_ || !auth_->isEnabled()) {
+        if (config_.trusted_single_tenant_mode) {
+            return std::nullopt;
+        }
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Fulltext access requires authentication or explicit trusted single-tenant mode",
+            req);
+    }
+
+    const auto auth_header = req[http::field::authorization];
+    if (auth_header.empty()) {
+        return makeErrorResponse(
+            http::status::unauthorized,
+            "Missing Authorization header",
+            req);
+    }
+
+    const auto token = themis::AuthMiddleware::extractBearerToken(
+        std::string_view(auth_header.data(), auth_header.size()));
+    if (!token) {
+        return makeErrorResponse(
+            http::status::unauthorized,
+            "Invalid Authorization header format",
+            req);
+    }
+
+    const auto authorization = auth_->authorize(*token, "data:read");
+    if (!authorization.authorized) {
+        return makeErrorResponse(
+            static_cast<http::status>(authorization.httpStatus()),
+            "Fulltext data scope authorization denied",
+            req);
+    }
+    if (authorization.user_id.empty() || authorization.tenant_id.empty() ||
+        config_.tenant_id.empty() ||
+        authorization.tenant_id != config_.tenant_id) {
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Verified tenant does not match the database tenant",
+            req);
+    }
+    if (!policy_engine_) {
+        return makeErrorResponse(
+            http::status::forbidden,
+            "An explicit collection policy is required",
+            req);
+    }
+
+    const auto decision = policy_engine_->authorizeWithEmptyPolicyDefault(
+        authorization.user_id,
+        "read",
+        "collection:" + collection,
+        std::nullopt,
+        std::nullopt,
+        false,
+        true);
+    if (!decision.allowed) {
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Collection policy denied the fulltext operation",
+            req);
+    }
+    return std::nullopt;
 }
 
 /**
@@ -678,22 +754,11 @@ http::response<http::string_body> ContentApiHandler::handleFulltextSearch(
     const ::themis::query::RequestContext& request
 ) {
     try {
-        if (!secondary_index_) {
-          return makeErrorResponse(http::status::service_unavailable, "IndexManager not initialized", req);
-        }
-        auto& secondary_index = *secondary_index_;
-        
         nlohmann::json body = nlohmann::json::parse(req.body());
         
         // Required fields
         if (!body.contains("table") || !body["table"].is_string()) {
             return makeErrorResponse(http::status::bad_request, "Missing or invalid 'table' field", req);
-        }
-        if (!body.contains("column") || !body["column"].is_string()) {
-            return makeErrorResponse(http::status::bad_request, "Missing or invalid 'column' field", req);
-        }
-        if (!body.contains("query") || !body["query"].is_string()) {
-            return makeErrorResponse(http::status::bad_request, "Missing or invalid 'query' field", req);
         }
         
         std::string table = body["table"];
@@ -707,7 +772,22 @@ http::response<http::string_body> ContentApiHandler::handleFulltextSearch(
                     "Invalid table name: only alphanumeric, underscore, and hyphen allowed; max 256 characters", req);
             }
         }
-        
+
+        if (auto denied = requireFulltextReadAccess(req, table)) {
+            return *denied;
+        }
+
+        if (!body.contains("column") || !body["column"].is_string()) {
+            return makeErrorResponse(http::status::bad_request, "Missing or invalid 'column' field", req);
+        }
+        if (!body.contains("query") || !body["query"].is_string()) {
+            return makeErrorResponse(http::status::bad_request, "Missing or invalid 'query' field", req);
+        }
+        if (!secondary_index_) {
+          return makeErrorResponse(http::status::service_unavailable, "IndexManager not initialized", req);
+        }
+        auto& secondary_index = *secondary_index_;
+
         std::string column = body["column"];
         std::string query = body["query"];
         size_t limit = body.value("limit", 1000);

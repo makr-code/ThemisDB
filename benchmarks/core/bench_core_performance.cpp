@@ -398,12 +398,18 @@ BENCHMARK_F(QueryEngineBench, PointLookupWithDeserialize)(benchmark::State& stat
     for (auto _ : state) {
         const std::string& key = keys_[idx % kNumEntities];
         auto blob = db_->get(key);
-        if (blob.has_value()) {
-            // Extract pk from storage key "rel:bench_qe:<pk>"
-            std::string pk = key.substr(key.rfind(':') + 1);
-            auto entity = BaseEntity::deserialize(pk, *blob);
-            benchmark::DoNotOptimize(entity);
+        if (!blob) {
+            state.SkipWithError(blob.error().message().c_str());
+            break;
         }
+        if (!*blob) {
+            state.SkipWithError("Point lookup returned no entity");
+            break;
+        }
+        // Extract pk from storage key "rel:bench_qe:<pk>"
+        std::string pk = key.substr(key.rfind(':') + 1);
+        auto entity = BaseEntity::deserialize(pk, **blob);
+        benchmark::DoNotOptimize(entity);
         ++idx;
     }
     state.SetItemsProcessed(static_cast<int64_t>(state.iterations()));

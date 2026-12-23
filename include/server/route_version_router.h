@@ -169,6 +169,9 @@ inline bool RouteVersionRouter::isExemptFromRedirect(
         path == "/api/updates/config") {
       return true;
     }
+    if (path == "/api/feedback" || path.rfind("/api/feedback/", 0) == 0) {
+      return true;
+    }
     // Well-known paths that must NOT be redirected
     static constexpr std::string_view exempt[] = {
         "/health",

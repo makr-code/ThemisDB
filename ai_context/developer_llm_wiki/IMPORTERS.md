@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-22"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,9 +27,10 @@ evidence. Do not infer that every connector implements every shared option.
 Importers adapt relational, document, streaming, file, and object sources into
 ThemisDB ingestion paths. Shared interfaces and import options live under
 [`include/importers/`](../../include/importers/); connector implementations and
-pipelines live under [`src/importers/`](../../src/importers/). The server
-handler dispatches API jobs to injected importers or a registry plugin; this
-does not establish that each host has configured them. The current `llm_wiki`
+pipelines live under [`src/importers/`](../../src/importers/). There is no production server import handler or `/api/v1/import/*` route.
+SVR-IMP-01 retired the ownerless handler and wizard rather than preserving an
+unwired wrapper. A future entry point must own destination publication,
+authorization and async lifetime. The current `llm_wiki`
 dump method returns fixed counts without invoking the Wikipedia importer
 pipeline. See the [module boundary](../../src/importers/ARCHITECTURE.md) and
 [roadmap](../../src/importers/ROADMAP.md).

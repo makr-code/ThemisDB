@@ -35,8 +35,9 @@ protected:
     void SetUp() override {
         // Use a unique temp directory for each test
         auto ts = std::chrono::high_resolution_clock::now().time_since_epoch().count();
-        wal_dir_  = "/tmp/themis_txn_wal_"  + std::to_string(ts);
-        snap_dir_ = "/tmp/themis_txn_snap_" + std::to_string(ts);
+        const auto temp_dir = std::filesystem::temp_directory_path();
+        wal_dir_ = (temp_dir / ("themis_txn_wal_" + std::to_string(ts))).string();
+        snap_dir_ = (temp_dir / ("themis_txn_snap_" + std::to_string(ts))).string();
 
         TransactionWALConfig cfg;
         cfg.wal_directory      = wal_dir_;
@@ -84,9 +85,9 @@ TEST_F(TransactionWALTest, Initialize_DoubleInit_Succeeds) {
 
 TEST_F(TransactionWALTest, GetCurrentLSN_InitialState) {
     auto lsn = wal_->getCurrentLSN();
-    // LSN starts at 0,0 before any writes
-    EXPECT_EQ(lsn.segment, 0u);
-    EXPECT_EQ(lsn.offset, 0u);
+    // An empty dedicated WAL reports the manager's initial position.
+    EXPECT_EQ(lsn.segment, 1u);
+    EXPECT_EQ(lsn.offset, 1u);
 }
 
 // ============================================================================
@@ -100,10 +101,12 @@ TEST_F(TransactionWALTest, LogBegin_ReturnsValidLSN) {
                                {"shard-1", "shard-2"});
     auto after = wal_->getCurrentLSN();
 
-    // The first WAL entry is written at 0/0 and advances current LSN after write.
-    EXPECT_EQ(lsn.segment, before.segment);
-    EXPECT_EQ(lsn.offset, before.offset);
-    EXPECT_TRUE(after.segment > before.segment || after.offset > before.offset);
+    EXPECT_EQ(before, lsn);
+    EXPECT_TRUE(lsn < after);
+    const auto entries = wal_->readEntries();
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_EQ(entries.front().lsn, lsn);
+    EXPECT_EQ(entries.front().transaction_id, "txn-001");
 }
 
 TEST_F(TransactionWALTest, LogBegin_IncrementsCurrentLSN) {

@@ -37,6 +37,22 @@ RaftConfig validateInitialConfig(const RaftConfig& config) {
         throw std::invalid_argument(
             "Raft initial membership must contain the non-empty local node ID");
     }
+    if (config.shared_wal_owner && !config.persistence_path.empty()) {
+        throw std::invalid_argument(
+            "Raft journal cannot configure both a dedicated file and a shared WAL owner");
+    }
+    if (config.shared_wal_owner &&
+        (config.shared_wal_stream_id.empty() ||
+         config.shared_wal_shard_id.empty())) {
+        throw std::invalid_argument(
+            "Raft shared WAL mode requires explicit stream and shard identities");
+    }
+    if (!config.shared_wal_owner &&
+        (!config.shared_wal_stream_id.empty() ||
+         !config.shared_wal_shard_id.empty())) {
+        throw std::invalid_argument(
+            "Raft shared WAL identities require a shared owner");
+    }
     return config;
 }
 
@@ -45,6 +61,9 @@ RaftConfig validateInitialConfig(const RaftConfig& config) {
 RaftState::RaftState(const RaftConfig& config)
     : config_(validateInitialConfig(config)),
       log_(config_.persistence_path,
+           config_.shared_wal_owner,
+           config_.shared_wal_stream_id,
+           config_.shared_wal_shard_id,
            config_.journal_genesis_binding,
            config_.allow_journal_genesis_bootstrap) {
     const auto [term, vote] = log_.getHardState();

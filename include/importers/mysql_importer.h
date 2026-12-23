@@ -165,8 +165,8 @@ private:
  * IImporterPluginRegistry::instance() can resolve MySQL/MariaDB sources
  * without any manual wiring.
  *
- * The admin import API route POST /api/v1/import/mysql uses this plugin to
- * create a fresh MySQLImporter for each request.
+ * Hosts that provide a MySQL import entry point can use this plugin to create
+ * a fresh MySQLImporter for each job.
  */
 namespace themis {
 namespace importers {

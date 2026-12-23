@@ -44,6 +44,7 @@ test("VSIX file list contains only the preview runtime and required metadata", (
     "dist/mcpServer.js",
     "dist/modelDownload.js",
     "dist/ollamaPull.js",
+    "dist/repositoryRegistry.js",
     "dist/security.js",
     "dist/securityDashboard.js",
     "dist/setupState.js",
@@ -51,6 +52,11 @@ test("VSIX file list contains only the preview runtime and required metadata", (
     "instructions/themisdb-evidence.instructions.md",
     "prompts/themisdb-review-pr.prompt.md",
     "skills/themisdb-codeql-snapshot/SKILL.md",
+    "skills/themisdb-change-impact/SKILL.md",
+    "skills/themisdb-consistency-audit/SKILL.md",
+    "skills/themisdb-default-routing/SKILL.md",
+    "skills/themisdb-devdb-readiness/SKILL.md",
+    "skills/themisdb-sync-operator/SKILL.md",
     "skills/themisdb-traceability/SKILL.md",
     "skills/themisdb-vsix-skill-authoring/SKILL.md",
     "package.json"
@@ -66,7 +72,7 @@ test("contributed chat customizations resolve to packaged files and valid skill 
   const root = resolve(__dirname, "../..");
   const manifest = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const contributions = manifest.contributes;
-  assert.equal(contributions.chatSkills.length, 3);
+  assert.equal(contributions.chatSkills.length, 8);
   assert.equal(contributions.chatInstructions.length, 1);
   assert.equal(contributions.chatPromptFiles.length, 1);
   for (const entry of [
@@ -83,6 +89,11 @@ test("contributed chat customizations resolve to packaged files and valid skill 
   }
   const traceability = readFileSync(resolve(root, "skills/themisdb-traceability/SKILL.md"), "utf8");
   const authoring = readFileSync(resolve(root, "skills/themisdb-vsix-skill-authoring/SKILL.md"), "utf8");
+  const routing = readFileSync(resolve(root, "skills/themisdb-default-routing/SKILL.md"), "utf8");
+  const readiness = readFileSync(resolve(root, "skills/themisdb-devdb-readiness/SKILL.md"), "utf8");
+  const impact = readFileSync(resolve(root, "skills/themisdb-change-impact/SKILL.md"), "utf8");
+  const audit = readFileSync(resolve(root, "skills/themisdb-consistency-audit/SKILL.md"), "utf8");
+  const sync = readFileSync(resolve(root, "skills/themisdb-sync-operator/SKILL.md"), "utf8");
   const evidence = readFileSync(resolve(root, "instructions/themisdb-evidence.instructions.md"), "utf8");
   const review = readFileSync(resolve(root, "prompts/themisdb-review-pr.prompt.md"), "utf8");
   for (const text of [traceability, evidence, review]) {
@@ -98,6 +109,15 @@ test("contributed chat customizations resolve to packaged files and valid skill 
   assert.match(authoring, /package\.json/);
   assert.match(authoring, /npm test/);
   assert.match(authoring, /cannot grant tools, permissions, or consent/);
+  assert.match(routing, /themis_health/);
+  assert.match(routing, /never enable MCP|Never enable MCP/);
+  for (const text of [readiness, impact, audit, sync]) {
+    assert.match(text, /Exact model backend not verifiable/);
+    assert.match(text, /not grant|does not grant|Never grant|never grant/);
+  }
+  assert.match(impact, /themis_trace_pr/);
+  assert.match(audit, /source, tests, and documentation/i);
+  assert.match(sync, /Sync GitHub Issue and PR Metadata/);
 });
 
 test("Marketplace icon is a square PNG included in the manifest", () => {

@@ -209,43 +209,6 @@ TEST(Wave4AHardening2, T07_LoraAudit_Deny_LogPresent)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// T08 — Import audit log fires on ALLOW
-// ─────────────────────────────────────────────────────────────────────────────
-TEST(Wave4AHardening2, T08_ImportAudit_Allow_LogPresent)
-{
-    const std::string content =
-        readSourceFile("src/server/import_api_handler.cpp");
-    ASSERT_FALSE(content.empty()) << "cannot open import_api_handler.cpp";
-
-    EXPECT_NE(content.find("[AUDIT]"), std::string::npos)
-        << "import_api_handler.cpp must contain [AUDIT] log";
-    EXPECT_NE(content.find("result=ALLOW"), std::string::npos)
-        << "import_api_handler.cpp must log result=ALLOW";
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// T09 — Import audit: handler must also log DENY path
-// ─────────────────────────────────────────────────────────────────────────────
-TEST(Wave4AHardening2, T09_ImportAudit_Deny_RejectPathCovered)
-{
-    // import_api_handler uses HTTP 401/403 on missing auth — verify the
-    // handler source contains at least one unauthorized/forbidden rejection
-    // that a caller would observe as DENY behaviour.
-    const std::string content =
-        readSourceFile("src/server/import_api_handler.cpp");
-    ASSERT_FALSE(content.empty()) << "cannot open import_api_handler.cpp";
-
-    bool has_deny =
-        content.find("unauthorized") != std::string::npos ||
-        content.find("Unauthorized") != std::string::npos ||
-        content.find("forbidden")    != std::string::npos ||
-        content.find("DENY")         != std::string::npos;
-
-    EXPECT_TRUE(has_deny)
-        << "import_api_handler.cpp must reject unauthorized requests";
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
 // T10 — MCP STUB NOTE present in mcp_server.cpp (exact 4-field format)
 // ─────────────────────────────────────────────────────────────────────────────
 TEST(Wave4AHardening2, T10_McpStubNote_FourFieldFormat_Present)

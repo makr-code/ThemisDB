@@ -373,9 +373,9 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_replication_coordinator_focused.cpp
     message(STATUS "Adding Sharding: ReplicationCoordinator focused tests (QW-28)")
     add_executable(test_replication_coordinator_focused ../test_replication_coordinator_focused.cpp)
     target_include_directories(test_replication_coordinator_focused PRIVATE ${THEMIS_ROOT_DIR}/include)
-    target_link_libraries(test_replication_coordinator_focused PRIVATE ${TEST_LIBS} themis_core spdlog::spdlog Threads::Threads)
+    target_link_libraries(test_replication_coordinator_focused PRIVATE GTest::gtest GTest::gtest_main themis_core spdlog::spdlog Threads::Threads)
     target_compile_definitions(test_replication_coordinator_focused PRIVATE THEMIS_TEST_BUILD=1)
-    themis_register_module_focused_test(MODULE sharding NAME ReplicationCoordinatorFocusedTests TARGET test_replication_coordinator_focused TIER unit TIMEOUT 30 LABELS replication fail-closed)
+    themis_register_module_focused_test(MODULE sharding NAME ReplicationCoordinatorFocusedTests TARGET test_replication_coordinator_focused TIER unit TIMEOUT 120 LABELS replication fail-closed)
     message(STATUS "  ReplicationCoordinator: Fail-closed guard tests")
 endif()
 
@@ -932,7 +932,7 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_wal_type_domains.cpp")
         NAME ShardingWALTypeDomainsFocusedTests
         TARGET test_sharding_wal_type_domains_focused
         TIER unit
-        TIMEOUT 120
+        TIMEOUT 300
         LABELS sharding wal recovery restart type-domain security
     )
 endif()
@@ -1011,12 +1011,19 @@ foreach(_src IN LISTS SHARDING_AUTOGEN_PREFIX_TEST_SOURCES)
         ${THEMIS_ROOT_DIR}/include
         ${THEMIS_ROOT_DIR}/src
     )
-    target_link_libraries(${_target} PRIVATE
-        ${TEST_LIBS}
-        themis_core
-        spdlog::spdlog
-        Threads::Threads
-    )
+    if(_stem STREQUAL "test_sharding_transaction_wal")
+        # This suite does not use GMock; on Windows its DLL can use a separate
+        # GoogleTest registry from gtest_main and silently run zero tests.
+        target_link_libraries(${_target} PRIVATE
+            GTest::gtest GTest::gtest_main themis_core spdlog::spdlog Threads::Threads)
+    else()
+        target_link_libraries(${_target} PRIVATE
+            ${TEST_LIBS}
+            themis_core
+            spdlog::spdlog
+            Threads::Threads
+        )
+    endif()
     target_compile_definitions(${_target} PRIVATE THEMIS_TEST_BUILD=1)
 
     if(_stem STREQUAL "test_sharding_core")

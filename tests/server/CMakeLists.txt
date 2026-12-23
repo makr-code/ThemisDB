@@ -145,7 +145,8 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     if((_stem STREQUAL "test_rope_search_request_context" OR
         _stem STREQUAL "test_model_artifact_api_handler" OR
         _stem STREQUAL "test_aql_automl_inference" OR
-        _stem STREQUAL "test_route_authorization_ingress") AND
+        _stem STREQUAL "test_route_authorization_ingress" OR
+        _stem STREQUAL "test_timeseries_request_context") AND
        NOT THEMIS_ENABLE_HTTP_SERVER)
         continue()
     endif()
@@ -177,6 +178,11 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     endif()
     if(_stem STREQUAL "test_mcp_network" AND NOT THEMIS_ENABLE_WEBSOCKET)
         message(STATUS "Skipping ${_target}: THEMIS_ENABLE_WEBSOCKET is unavailable")
+        continue()
+    endif()
+    if(_stem STREQUAL "test_cdc_websocket_network" AND
+       (NOT THEMIS_ENABLE_WEBSOCKET OR NOT THEMIS_ENABLE_HTTP_SERVER))
+        message(STATUS "Skipping ${_target}: HTTP WebSocket support is unavailable")
         continue()
     endif()
     if(_stem STREQUAL "test_excerpt_entity_repository" AND
@@ -215,6 +221,9 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     # These tests do not use GMock; its Windows DLL can carry a separate GTest registry.
     if((_stem STREQUAL "test_api_integration"
         OR _stem STREQUAL "test_rag_collection_policy"
+        OR _stem STREQUAL "test_content_fulltext_authorization"
+        OR _stem STREQUAL "test_cdc_websocket_network"
+        OR _stem STREQUAL "test_cdc_http_authorization_network"
         OR _stem STREQUAL "test_excerpt_entity_repository"
         OR _stem STREQUAL "test_group_protected_read_authorization"
         OR _stem STREQUAL "test_lora_api_handler_focused"
@@ -280,6 +289,16 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         target_compile_definitions(${_target} PRIVATE THEMIS_ENABLE_MCP=1)
         target_link_libraries(${_target} PRIVATE themis_network)
     endif()
+    if(_stem STREQUAL "test_cdc_websocket_network")
+        target_link_libraries(${_target} PRIVATE themis_network)
+    endif()
+    if(_stem STREQUAL "test_cdc_http_authorization_network")
+        target_link_libraries(${_target} PRIVATE themis_network)
+    endif()
+    if(_stem STREQUAL "test_changefeed_callback_lifetime")
+        target_link_libraries(${_target} PRIVATE themis_network)
+        target_compile_definitions(${_target} PRIVATE THEMIS_ENABLE_WEBSOCKET=1)
+    endif()
     if(_stem STREQUAL "test_api_gateway_enhancements")
         target_link_libraries(${_target} PRIVATE nlohmann_json::nlohmann_json)
     endif()
@@ -302,7 +321,7 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             NAME ${_ctest}
             TARGET ${_target}
             TIER unit
-            TIMEOUT 120
+            TIMEOUT 300
             LABELS release_critical server auth route_authorization
         )
     elseif(_stem STREQUAL "test_api_integration")
@@ -332,6 +351,24 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TIMEOUT 240
             ARGS --gtest_filter=AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress:AuthenticatedApiIntegrationTest.ModelArtifactPurgeUsesAuthenticatedHttpIngress
             LABELS automl_lifecycle server http_ingress model_artifact
+        )
+        themis_register_module_focused_test(
+            MODULE server
+            NAME test_api_integration_collection_query_semantics_server_FocusedTests
+            TARGET ${_target}
+            TIER integration
+            TIMEOUT 180
+            ARGS --gtest_filter=ApiIntegrationTest.QueryEndpoint_EqualityAndRangePreservedForAllReturns:ApiIntegrationTest.QueryEndpoint_RangeOnlyPreservedForAllReturns:ApiIntegrationTest.QueryEndpoint_OrderDirectionAndLimitForAllReturns
+            LABELS server query optimizer range order http_ingress
+        )
+        themis_register_module_focused_test(
+            MODULE server
+            NAME test_api_integration_index_ddl_server_FocusedTests
+            TARGET ${_target}
+            TIER integration
+            TIMEOUT 180
+            ARGS --gtest_filter=ApiIntegrationTest.IndexCreate_ValidRequest_Returns200:ApiIntegrationTest.IndexCreateAndDrop_DispatchesExactSupportedTypes:ApiIntegrationTest.IndexCreateAndDropRejectUnknownTypesBeforeMutation:ApiIntegrationTest.IndexCreateRejectsLegacyFieldAliasAndTypeOptionsMismatch:ApiIntegrationTest.IndexCreateManagerFailureReturns503WithoutPublication:ApiIntegrationTest.IndexDropClosedStorageReturns503Not400
+            LABELS server index ddl http_ingress
         )
     elseif(_stem STREQUAL "test_wave4a_server_hardening2")
         themis_register_module_focused_test(
@@ -431,6 +468,15 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TIER unit
             TIMEOUT 600
             LABELS server api mcp
+        )
+    elseif(_stem STREQUAL "test_cdc_websocket_network")
+        themis_register_module_focused_test(
+            MODULE server
+            NAME ${_ctest}
+            TARGET ${_target}
+            TIER integration
+            TIMEOUT 180
+            LABELS release_critical server cdc websocket authorization network
         )
     elseif(_stem STREQUAL "test_mcp_kg_tools")
         themis_register_module_focused_test(

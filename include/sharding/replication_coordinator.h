@@ -71,7 +71,7 @@ public:
     );
 
     /**
-     * Validate that a write concern can be attempted before a primary mutation.
+     * @brief Validate that a write concern can be attempted before a primary mutation.
      * @param concern Requested write concern.
      * @return A successful result only for ONE or a currently configured,
      *         enabled replication path for stronger concerns.
@@ -90,6 +90,24 @@ public:
      */
     void recordAcknowledgment(
         const ReplicationAcknowledgment& acknowledgment);
+
+    /**
+     * @brief Validate whether the current coordinator topology can serve a concern.
+     * @param concern Exact requested write concern.
+     * @param[out] error Failure detail when the current topology is unavailable.
+     * @return true for ONE or when enough enabled, healthy, non-blocked
+     *         replicas are registered for a stronger concern.
+     * @note This is a preflight admission check. It does not predict whether a
+     *       later transport attempt or receiver apply will succeed.
+     */
+    [[nodiscard]] bool preflightWriteConcern(
+        WriteConcern concern, std::string& error) const;
+
+    /** @brief Reject an indivisible entity batch that no configured sender can carry. */
+    [[nodiscard]] bool preflightLogicalBatch(
+        size_t entry_count,
+        size_t serialized_bytes,
+        std::string& error) const;
 
     /**
      * @brief Return current replica count excluding primary.
@@ -137,64 +155,20 @@ private:
     struct PendingWrite {
         LSN lsn;
         WriteConcernConfig concern;
-        std::atomic<size_t> ack_count{0};
+        std::unordered_set<std::string> acknowledged_replicas;
         std::chrono::steady_clock::time_point start_time;
-        std::atomic<bool> completed{false};
+        bool completed = false;
         std::shared_ptr<void> db_connection;  // RAII: automatic cleanup on destruction
         std::unordered_set<std::string> expected_replica_ids;
-        std::unordered_set<std::string> acknowledged_replica_ids;
-
         PendingWrite() = default;
         
         // Parametrisierter Konstruktor für direkte Initialisierung
-        PendingWrite(const LSN& l, const WriteConcernConfig& c, size_t ack = 1,
+        PendingWrite(const LSN& l, const WriteConcernConfig& c,
                      std::unordered_set<std::string> expected_replicas = {})
-            : lsn(l), concern(c), ack_count(ack), 
-              start_time(std::chrono::steady_clock::now()), completed(false), db_connection(nullptr),
+            : lsn(l), concern(c),
+              start_time(std::chrono::steady_clock::now()), completed(false),
+              db_connection(nullptr),
               expected_replica_ids(std::move(expected_replicas)) {}
-        
-        // Custom copy/move to support storage inside associative containers despite atomic member
-        PendingWrite(const PendingWrite& other)
-            : lsn(other.lsn), concern(other.concern),
-              ack_count(other.ack_count.load()),
-              start_time(other.start_time), completed(other.completed.load()),
-              expected_replica_ids(other.expected_replica_ids),
-              acknowledged_replica_ids(other.acknowledged_replica_ids) {}
-
-        PendingWrite& operator=(const PendingWrite& other) {
-            if (this == &other) {
-              return *this;
-            }
-            lsn = other.lsn;
-            concern = other.concern;
-            ack_count.store(other.ack_count.load());
-            start_time = other.start_time;
-            completed.store(other.completed.load());
-            expected_replica_ids = other.expected_replica_ids;
-            acknowledged_replica_ids = other.acknowledged_replica_ids;
-            return *this;
-        }
-
-        PendingWrite(PendingWrite&& other) noexcept
-            : lsn(std::move(other.lsn)), concern(std::move(other.concern)),
-              ack_count(other.ack_count.load()),
-              start_time(other.start_time), completed(other.completed.load()),
-              expected_replica_ids(std::move(other.expected_replica_ids)),
-              acknowledged_replica_ids(std::move(other.acknowledged_replica_ids)) {}
-
-        PendingWrite& operator=(PendingWrite&& other) noexcept {
-            if (this == &other) {
-              return *this;
-            }
-            lsn = std::move(other.lsn);
-            concern = std::move(other.concern);
-            ack_count.store(other.ack_count.load());
-            start_time = other.start_time;
-            completed.store(other.completed.load());
-            expected_replica_ids = std::move(other.expected_replica_ids);
-            acknowledged_replica_ids = std::move(other.acknowledged_replica_ids);
-            return *this;
-        }
     };
 
     mutable std::mutex pending_mutex_;

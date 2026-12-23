@@ -16,6 +16,8 @@
 #include "storage/rocksdb_wrapper.h"
 #include "storage/history_manager.h"
 #include "storage/base_entity.h"
+#include "storage/entity_occ.h"
+#include "storage/entity_wal_outbox_schema.h"
 #include "storage/key_schema.h"
 #include "storage/detail/entity_table_namespace.h"
 #include "cdc/outbox.h"
@@ -26,6 +28,7 @@
 #include "utils/logger.h"
 #include <rocksdb/options.h>
 #include <algorithm>
+#include <charconv>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -34,10 +37,6 @@
 #include <unordered_map>
 
 namespace themis {
-
-static std::vector<uint8_t> encodeVersion(uint64_t version);
-static std::optional<uint64_t> decodeVersion(const std::vector<uint8_t>& bytes);
-static std::string versionKey(std::string_view table, std::string_view pk);
 
 static bool validEntityKeyComponents(std::string_view tenant,
                                      std::string_view table,
@@ -637,7 +636,8 @@ TransactionManager::TransactionId TransactionManager::beginTransaction(Isolation
     std::shared_ptr<Transaction> txn(new Transaction(
         txn_id, db_, secIdx_, graphIdx_, vecIdx_, isolation,
         &lock_manager_, std::string_view{}, owner_lifetime_,
-        outbox_sequence_allocator_));
+        outbox_sequence_allocator_,
+        entity_wal_outbox_required_.load(std::memory_order_acquire)));
     // Inject history/conflict managers so the transaction can record history entries
     // and build conflict artifacts.
     txn->history_mgr_  = history_mgr_;
@@ -692,7 +692,9 @@ TransactionManager::TransactionId TransactionManager::beginTransaction(
                                               txn_id, db_, secIdx_, graphIdx_, vecIdx_,
                                               isolation, &lock_manager_,
                                               std::string(tenant_id), owner_lifetime_,
-                                              outbox_sequence_allocator_));
+                                              outbox_sequence_allocator_,
+                                              entity_wal_outbox_required_.load(
+                                                  std::memory_order_acquire)));
     txn->history_mgr_  = history_mgr_;
     txn->conflict_mgr_ = conflict_mgr_;
     applyDefaultTimeout(*txn);
@@ -741,6 +743,16 @@ std::shared_ptr<TransactionManager::Transaction> TransactionManager::getTransact
         return it->second;
     }
     return nullptr;
+}
+
+void TransactionManager::setEntityWALOutboxRequired(bool required) {
+    std::lock_guard<std::mutex> lock(sessions_mutex_);
+    if (!active_transactions_.empty()) {
+        throw std::runtime_error(
+            "TransactionManager canonical entity-WAL policy cannot change "
+            "while transactions are active");
+    }
+    entity_wal_outbox_required_.store(required, std::memory_order_release);
 }
 
 /**
@@ -1459,7 +1471,8 @@ TransactionManager::Transaction TransactionManager::begin(IsolationLevel isolati
     Transaction txn(
         txn_id, db_, secIdx_, graphIdx_, vecIdx_, isolation,
         &lock_manager_, std::string_view{}, nullptr,
-        outbox_sequence_allocator_);
+        outbox_sequence_allocator_,
+        entity_wal_outbox_required_.load(std::memory_order_acquire));
     txn.history_mgr_  = history_mgr_;
     txn.conflict_mgr_ = conflict_mgr_;
     applyDefaultTimeout(txn);
@@ -1477,7 +1490,7 @@ TransactionManager::Transaction::Transaction(TransactionId id,
                                              LockManager* lock_manager,
                                              std::string_view tenant_id)
     : Transaction(id, db, secIdx, graphIdx, vecIdx, isolation,
-                  lock_manager, tenant_id, nullptr, nullptr) {}
+                  lock_manager, tenant_id, nullptr, nullptr, false) {}
 
 TransactionManager::Transaction::Transaction(
     TransactionId id,
@@ -1489,15 +1502,23 @@ TransactionManager::Transaction::Transaction(
     LockManager* lock_manager,
     std::string_view tenant_id,
     std::shared_ptr<OwnerLifetime> owner_lifetime,
-    std::shared_ptr<OutboxSequenceAllocator> outbox_sequence_allocator)
+    std::shared_ptr<OutboxSequenceAllocator> outbox_sequence_allocator,
+    bool entity_wal_outbox_required)
     : id_(id), owner_lifetime_(std::move(owner_lifetime)),
       db_(db), secIdx_(secIdx), graphIdx_(graphIdx),
       vecIdx_(vecIdx), isolation_(isolation),
       start_time_(std::chrono::system_clock::now()),
+      entity_wal_outbox_required_(entity_wal_outbox_required),
       lock_manager_(lock_manager),
-      tenant_id_(tenant_id),
       outbox_sequence_allocator_(
-          std::move(outbox_sequence_allocator)) {
+          std::move(outbox_sequence_allocator)),
+      tenant_id_(tenant_id) {
+    if (db_.canonicalEntityWALRequired() &&
+        !entity_wal_outbox_required_) {
+        throw std::invalid_argument(
+            "Transaction: direct construction is forbidden while canonical "
+            "entity WAL coverage is required");
+    }
     if (!validEntityTenant(tenant_id)) {
         throw std::invalid_argument(
             "Transaction: invalid tenant namespace component");
@@ -1603,6 +1624,13 @@ TransactionManager::Transaction::Transaction(Transaction&& other)
       terminal_decision_(other.terminal_decision_),
       confirmed_storage_outcome_(other.confirmed_storage_outcome_),
       record_publication_state_(other.record_publication_state_),
+      entity_wal_outbox_required_(other.entity_wal_outbox_required_),
+      entity_mutation_count_(other.entity_mutation_count_),
+      entity_wal_outbox_count_(other.entity_wal_outbox_count_),
+      entity_wal_mutations_(std::move(other.entity_wal_mutations_)),
+      graph_mutation_count_(other.graph_mutation_count_),
+      graph_wal_outbox_count_(other.graph_wal_outbox_count_),
+      graph_wal_mutations_(std::move(other.graph_wal_mutations_)),
       lock_manager_(other.lock_manager_),
       history_mgr_(other.history_mgr_),
       conflict_mgr_(other.conflict_mgr_),
@@ -1686,6 +1714,13 @@ TransactionManager::Transaction& TransactionManager::Transaction::operator=(Tran
         terminal_decision_ = other.terminal_decision_;
         confirmed_storage_outcome_ = other.confirmed_storage_outcome_;
         record_publication_state_ = other.record_publication_state_;
+        entity_wal_outbox_required_ = other.entity_wal_outbox_required_;
+        entity_mutation_count_ = other.entity_mutation_count_;
+        entity_wal_outbox_count_ = other.entity_wal_outbox_count_;
+        entity_wal_mutations_ = std::move(other.entity_wal_mutations_);
+        graph_mutation_count_ = other.graph_mutation_count_;
+        graph_wal_outbox_count_ = other.graph_wal_outbox_count_;
+        graph_wal_mutations_ = std::move(other.graph_wal_mutations_);
         other.rollback_cleanup_pending_ = false;
         other.commit_outcome_unknown_ = false;
         other.terminal_decision_ = TerminalDecision::None;
@@ -1764,7 +1799,8 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(std::strin
       return Status::Error(conflict_msg);
     }
 
-    const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
+    const std::string ver_key =
+        makeNamespacedKey(storage::makeEntityOCCVersionKey(table, pk));
     auto version_result = mvcc_txn_->getForUpdateChecked(ver_key);
     if (!version_result) {
         return Status::Error(
@@ -1774,7 +1810,8 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(std::strin
     const auto& raw_version = version_result.value();
     uint64_t current_version = 0;
     if (raw_version) {
-        const auto decoded = decodeVersion(*raw_version);
+        const auto decoded =
+            storage::decodeEntityOCCVersion(*raw_version);
         if (!decoded) {
             return Status::Error("putEntity: malformed version marker");
         }
@@ -1823,6 +1860,31 @@ TransactionManager::Status TransactionManager::Transaction::eraseEntity(std::str
     if (!validEntityKeyComponents(tenant_id_, table, pk)) {
         return Status::Error("eraseEntity: invalid tenant, table, or primary key");
     }
+    const auto ddl_generation = db_.get("idxddl:generation");
+    if (!ddl_generation) {
+        return Status::Error(
+            "eraseEntity: DDL fence read failed: " +
+            ddl_generation.error().message());
+    }
+    if (ddl_generation.value()) {
+        try {
+            const std::string raw(
+                ddl_generation.value()->begin(),
+                ddl_generation.value()->end());
+            const auto current = std::stoull(raw);
+            if (current != ddl_generation_snapshot_) {
+                return Status::Error(
+                    "eraseEntity: DDL fence blocks stale snapshot (snapshot=" +
+                    std::to_string(ddl_generation_snapshot_) +
+                    ", current=" + std::to_string(current) + ")");
+            }
+        } catch (...) {
+            return Status::Error(
+                "eraseEntity: malformed DDL generation fence");
+        }
+    } else if (ddl_generation_snapshot_ != 0) {
+        return Status::Error("eraseEntity: DDL fence blocks stale snapshot");
+    }
 
     const std::string key = KeySchema::makeRelationalKey(
         makeNamespacedTable(table), pk);
@@ -1833,7 +1895,8 @@ TransactionManager::Status TransactionManager::Transaction::eraseEntity(std::str
       return Status::Error(conflict_msg);
     }
 
-    const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
+    const std::string ver_key =
+        makeNamespacedKey(storage::makeEntityOCCVersionKey(table, pk));
     if (!mvcc_txn_->getForUpdate(ver_key)) {
         return Status::Error("eraseEntity: failed to lock version marker");
     }
@@ -1847,7 +1910,8 @@ TransactionManager::Status TransactionManager::Transaction::eraseEntity(std::str
     const auto& raw_version = version_result.value();
     uint64_t current_version = 0;
     if (raw_version) {
-        const auto decoded = decodeVersion(*raw_version);
+        const auto decoded =
+            storage::decodeEntityOCCVersion(*raw_version);
         if (!decoded) {
             return Status::Error("eraseEntity: malformed version marker");
         }
@@ -1867,6 +1931,410 @@ TransactionManager::Status TransactionManager::Transaction::eraseEntity(std::str
     const uint64_t next_version = entity_exists ? current_version + 1 : current_version;
 
     return stageEntityErase(table, pk, next_version);
+}
+
+TransactionManager::Status
+TransactionManager::Transaction::stageEntityWALOutbox(
+    std::string_view operation_type,
+    std::string_view payload_json,
+    TransactionId& operation_id) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
+        return Status::Error("stageEntityWALOutbox: transaction is not active");
+    }
+    if (isTimedOut()) {
+        return Status::Error("stageEntityWALOutbox: transaction timed out");
+    }
+    if (read_only_) {
+        return Status::Error("stageEntityWALOutbox: transaction is read-only");
+    }
+    if (operation_type != "INSERT" && operation_type != "DELETE") {
+        return Status::Error(
+            "stageEntityWALOutbox: operation type must be INSERT or DELETE");
+    }
+
+    nlohmann::json payload;
+    try {
+        payload = nlohmann::json::parse(payload_json.begin(), payload_json.end());
+    } catch (const std::exception& error) {
+        return Status::Error(
+            "stageEntityWALOutbox: invalid payload JSON: " +
+            std::string(error.what()));
+    }
+    if (!payload.is_object() ||
+        payload.value("representation", std::string{}) != "entity-v1" ||
+        payload.value("collection", std::string{}).empty() ||
+        payload.value("primary_key", std::string{}).empty()) {
+        return Status::Error(
+            "stageEntityWALOutbox: invalid entity-v1 payload identity");
+    }
+    const bool has_any_batch_identity =
+        payload.contains("batch_id") ||
+        payload.contains("batch_index") ||
+        payload.contains("batch_size");
+    if (has_any_batch_identity &&
+        (!payload.contains("batch_id") ||
+         !payload.at("batch_id").is_string() ||
+         payload.at("batch_id").get<std::string>().empty() ||
+         !payload.contains("batch_index") ||
+         !payload.at("batch_index").is_number_unsigned() ||
+         !payload.contains("batch_size") ||
+         !payload.at("batch_size").is_number_unsigned() ||
+         payload.at("batch_size").get<uint64_t>() == 0 ||
+         payload.at("batch_index").get<uint64_t>() >=
+             payload.at("batch_size").get<uint64_t>())) {
+        return Status::Error(
+            "stageEntityWALOutbox: invalid entity-v1 batch identity");
+    }
+    if (operation_type == "INSERT" &&
+        (!payload.contains("entity") || !payload.at("entity").is_object())) {
+        return Status::Error(
+            "stageEntityWALOutbox: INSERT payload is missing its entity");
+    }
+    if (operation_type == "DELETE" && payload.contains("entity")) {
+        return Status::Error(
+            "stageEntityWALOutbox: DELETE payload must not contain an entity");
+    }
+
+    const auto entity_version = getEntityVersion(
+        payload.at("collection").get_ref<const std::string&>(),
+        payload.at("primary_key").get_ref<const std::string&>());
+    if (!entity_version) {
+        return Status::Error(
+            "stageEntityWALOutbox: failed to read canonical entity version");
+    }
+    if (operation_type == "INSERT" &&
+        (!entity_version.value() ||
+         *entity_version.value() == 0)) {
+        return Status::Error(
+            "stageEntityWALOutbox: INSERT entity version must be positive");
+    }
+    payload["entity_version"] =
+        entity_version.value().value_or(uint64_t{0});
+
+    const std::string collection =
+        payload.at("collection").get<std::string>();
+    const std::string primary_key =
+        payload.at("primary_key").get<std::string>();
+    const uint64_t version = payload.at("entity_version").get<uint64_t>();
+    std::optional<size_t> matching_mutation_index;
+    for (size_t index = 0; index < entity_wal_mutations_.size(); ++index) {
+        const auto& mutation = entity_wal_mutations_[index];
+        if (mutation.covered ||
+            mutation.operation_type != operation_type ||
+            mutation.collection != collection ||
+            mutation.primary_key != primary_key ||
+            mutation.entity_version != version) {
+            continue;
+        }
+        if (operation_type == "DELETE") {
+            if (!mutation.entity_json.has_value()) {
+                matching_mutation_index = index;
+                break;
+            }
+            continue;
+        }
+        if (!mutation.entity_json.has_value()) {
+            continue;
+        }
+        try {
+            if (nlohmann::json::parse(*mutation.entity_json) ==
+                payload.at("entity")) {
+                matching_mutation_index = index;
+                break;
+            }
+        } catch (const std::exception&) {
+            return Status::Error(
+                "stageEntityWALOutbox: staged entity mutation has invalid JSON");
+        }
+    }
+    if (entity_wal_outbox_required_ && !matching_mutation_index) {
+        return Status::Error(
+            "stageEntityWALOutbox: payload does not exactly match one staged "
+            "entity mutation");
+    }
+
+    const std::string sequence_key(
+        storage::kEntityWALOutboxSequenceKey);
+    if (!mvcc_txn_->getForUpdate(sequence_key)) {
+        return Status::Error(
+            "stageEntityWALOutbox: failed to lock operation sequence");
+    }
+    constexpr size_t kMaximumOperationSequenceBytes = 32;
+    const auto sequence =
+        mvcc_txn_->getChecked(
+            sequence_key, kMaximumOperationSequenceBytes);
+    if (!sequence) {
+        return Status::Error(
+            "stageEntityWALOutbox: failed to read operation sequence: " +
+            sequence.error().message());
+    }
+
+    uint64_t previous = 0;
+    if (sequence.value()) {
+        const std::string_view encoded(
+            reinterpret_cast<const char*>(sequence.value()->data()),
+            sequence.value()->size());
+        const auto parsed = std::from_chars(
+            encoded.data(), encoded.data() + encoded.size(), previous);
+        if (encoded.empty() ||
+            parsed.ec != std::errc{} ||
+            parsed.ptr != encoded.data() + encoded.size() ||
+            previous == 0) {
+            return Status::Error(
+                "stageEntityWALOutbox: malformed operation sequence");
+        }
+    }
+    if (previous == std::numeric_limits<uint64_t>::max()) {
+        return Status::Error(
+            "stageEntityWALOutbox: operation sequence exhausted");
+    }
+    const uint64_t next = previous + 1;
+
+    const auto now_ms = static_cast<int64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch())
+            .count());
+    const nlohmann::json record = {
+        {"codec", storage::kEntityWALOutboxCodec},
+        {"operation_id", next},
+        {"state", "pending"},
+        {"created_at_ms", now_ms},
+        {"wal_entry", {
+            {"type", operation_type},
+            {"transaction_id",
+             storage::entityWALOutboxTransactionId(next)},
+            {"data", std::move(payload)},
+        }},
+    };
+    const std::string sequence_text = std::to_string(next);
+    const std::vector<uint8_t> sequence_bytes(
+        sequence_text.begin(), sequence_text.end());
+    if (!mvcc_txn_->put(sequence_key, sequence_bytes)) {
+        return Status::Error(
+            "stageEntityWALOutbox: failed to stage operation sequence");
+    }
+    const auto record_text = record.dump();
+    const std::vector<uint8_t> record_bytes(
+        record_text.begin(), record_text.end());
+    const auto pending_key = storage::entityWALOutboxPendingKey(next);
+    if (!mvcc_txn_->put(pending_key, record_bytes)) {
+        return Status::Error(
+            "stageEntityWALOutbox: failed to stage pending record");
+    }
+
+    trackWrite(sequence_key, "put");
+    trackWrite(pending_key, "put");
+    if (matching_mutation_index) {
+        entity_wal_mutations_[*matching_mutation_index].covered = true;
+    }
+    ++entity_wal_outbox_count_;
+    operation_id = next;
+    return Status::OK();
+}
+
+TransactionManager::Status
+TransactionManager::Transaction::stageGraphWALOutbox(
+    std::string_view operation_type,
+    std::string_view payload_json,
+    TransactionId& operation_id) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
+        return Status::Error("stageGraphWALOutbox: transaction is not active");
+    }
+    if (isTimedOut()) {
+        return Status::Error("stageGraphWALOutbox: transaction timed out");
+    }
+    if (read_only_) {
+        return Status::Error("stageGraphWALOutbox: transaction is read-only");
+    }
+    if (operation_type != "INSERT" &&
+        operation_type != "UPDATE" &&
+        operation_type != "DELETE") {
+        return Status::Error(
+            "stageGraphWALOutbox: operation type is unsupported");
+    }
+
+    nlohmann::json payload;
+    try {
+        payload =
+            nlohmann::json::parse(payload_json.begin(), payload_json.end());
+    } catch (const std::exception& error) {
+        return Status::Error(
+            "stageGraphWALOutbox: invalid payload JSON: " +
+            std::string(error.what()));
+    }
+    if (!payload.is_object() ||
+        payload.value("representation", std::string{}) != "graph-v1" ||
+        (payload.contains("graph_id") &&
+         !payload.at("graph_id").is_string()) ||
+        (operation_type != "DELETE" &&
+         !payload.contains("graph_id")) ||
+        !payload.contains("object_type") ||
+        !payload.at("object_type").is_string() ||
+        !payload.contains("object_id") ||
+        !payload.at("object_id").is_string() ||
+        payload.at("object_id").get_ref<const std::string&>().empty()) {
+        return Status::Error(
+            "stageGraphWALOutbox: invalid graph-v1 payload identity");
+    }
+    const bool has_batch_identity =
+        payload.contains("batch_id") ||
+        payload.contains("batch_index") ||
+        payload.contains("batch_size");
+    if (has_batch_identity &&
+        (!payload.contains("batch_id") ||
+         !payload.at("batch_id").is_string() ||
+         payload.at("batch_id").get_ref<const std::string&>().empty() ||
+         !payload.contains("batch_index") ||
+         !payload.at("batch_index").is_number_unsigned() ||
+         !payload.contains("batch_size") ||
+         !payload.at("batch_size").is_number_unsigned() ||
+         payload.at("batch_size").get<uint64_t>() == 0 ||
+         payload.at("batch_index").get<uint64_t>() >=
+             payload.at("batch_size").get<uint64_t>())) {
+        return Status::Error(
+            "stageGraphWALOutbox: invalid graph-v1 batch identity");
+    }
+    const auto object_type =
+        payload.at("object_type").get<std::string>();
+    if (object_type != "node" && object_type != "edge") {
+        return Status::Error(
+            "stageGraphWALOutbox: graph object type is unsupported");
+    }
+    if (operation_type == "DELETE") {
+        if (payload.contains("entity")) {
+            return Status::Error(
+                "stageGraphWALOutbox: DELETE must not contain an entity");
+        }
+    } else if (!payload.contains("entity") ||
+               !payload.at("entity").is_object()) {
+        return Status::Error(
+            "stageGraphWALOutbox: PUT operation is missing its entity");
+    }
+    const size_t expected_fields =
+        3 + (payload.contains("graph_id") ? 1 : 0) +
+        (operation_type != "DELETE" ? 1 : 0) +
+        (has_batch_identity ? 3 : 0);
+    if (payload.size() != expected_fields) {
+        return Status::Error(
+            "stageGraphWALOutbox: graph-v1 payload fields are not exact");
+    }
+
+    const std::string graph_id =
+        payload.value("graph_id", std::string{});
+    const std::string object_id =
+        payload.at("object_id").get<std::string>();
+    std::optional<size_t> matching_mutation_index;
+    for (size_t index = 0; index < graph_wal_mutations_.size(); ++index) {
+        const auto& mutation = graph_wal_mutations_[index];
+        if (mutation.covered ||
+            mutation.operation_type != operation_type ||
+            mutation.object_type != object_type ||
+            mutation.object_id != object_id ||
+        (operation_type != "DELETE" &&
+         mutation.graph_id != graph_id)) {
+            continue;
+        }
+        if (operation_type == "DELETE") {
+            if (!mutation.entity_json) {
+                matching_mutation_index = index;
+                payload["graph_id"] = mutation.graph_id;
+                break;
+            }
+            continue;
+        }
+        if (!mutation.entity_json) {
+            continue;
+        }
+        try {
+            (void)nlohmann::json::parse(*mutation.entity_json);
+            matching_mutation_index = index;
+            payload["entity"] =
+                nlohmann::json::parse(*mutation.entity_json);
+            break;
+        } catch (const std::exception&) {
+            return Status::Error(
+                "stageGraphWALOutbox: staged graph mutation has invalid JSON");
+        }
+    }
+    if (entity_wal_outbox_required_ && !matching_mutation_index) {
+        return Status::Error(
+            "stageGraphWALOutbox: payload does not exactly match one staged "
+            "graph mutation");
+    }
+
+    const std::string sequence_key(
+        storage::kEntityWALOutboxSequenceKey);
+    if (!mvcc_txn_->getForUpdate(sequence_key)) {
+        return Status::Error(
+            "stageGraphWALOutbox: failed to lock operation sequence");
+    }
+    constexpr size_t kMaximumOperationSequenceBytes = 32;
+    const auto sequence =
+        mvcc_txn_->getChecked(
+            sequence_key, kMaximumOperationSequenceBytes);
+    if (!sequence) {
+        return Status::Error(
+            "stageGraphWALOutbox: failed to read operation sequence: " +
+            sequence.error().message());
+    }
+    uint64_t previous = 0;
+    if (sequence.value()) {
+        const std::string_view encoded(
+            reinterpret_cast<const char*>(sequence.value()->data()),
+            sequence.value()->size());
+        const auto parsed = std::from_chars(
+            encoded.data(), encoded.data() + encoded.size(), previous);
+        if (encoded.empty() ||
+            parsed.ec != std::errc{} ||
+            parsed.ptr != encoded.data() + encoded.size() ||
+            previous == 0) {
+            return Status::Error(
+                "stageGraphWALOutbox: malformed operation sequence");
+        }
+    }
+    if (previous == std::numeric_limits<uint64_t>::max()) {
+        return Status::Error(
+            "stageGraphWALOutbox: operation sequence exhausted");
+    }
+    const uint64_t next = previous + 1;
+    const auto now_ms = static_cast<int64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+    const nlohmann::json record = {
+        {"codec", storage::kEntityWALOutboxCodec},
+        {"operation_id", next},
+        {"state", "pending"},
+        {"created_at_ms", now_ms},
+        {"wal_entry", {
+            {"type", operation_type},
+            {"transaction_id",
+             storage::entityWALOutboxTransactionId(next)},
+            {"data", std::move(payload)},
+        }},
+    };
+    const std::string sequence_text = std::to_string(next);
+    const std::vector<uint8_t> sequence_bytes(
+        sequence_text.begin(), sequence_text.end());
+    const std::string record_text = record.dump();
+    const std::vector<uint8_t> record_bytes(
+        record_text.begin(), record_text.end());
+    if (!mvcc_txn_->put(sequence_key, sequence_bytes) ||
+        !mvcc_txn_->put(
+            storage::entityWALOutboxPendingKey(next),
+            record_bytes)) {
+        return Status::Error(
+            "stageGraphWALOutbox: failed to stage operation record");
+    }
+    trackWrite(sequence_key, "put");
+    trackWrite(storage::entityWALOutboxPendingKey(next), "put");
+    if (matching_mutation_index) {
+        graph_wal_mutations_[*matching_mutation_index].covered = true;
+    }
+    ++graph_wal_outbox_count_;
+    operation_id = next;
+    return Status::OK();
 }
 
 Result<void> TransactionManager::Transaction::scanPrefix(
@@ -2063,12 +2531,15 @@ TransactionManager::Transaction::readEntityJsonChecked(
     }
 }
 
-/**
- * @brief Rejects graph writes without a graph-manager-owned transaction.
- * @param[in] edgeEntity Edge that cannot be staged in this transaction.
- * @return Error without modifying the transaction's staged writes.
- */
 TransactionManager::Status TransactionManager::Transaction::addEdge(const BaseEntity& edgeEntity) {
+    GraphMutationOutcome outcome;
+    return addEdge(edgeEntity, outcome);
+}
+
+TransactionManager::Status TransactionManager::Transaction::addEdge(
+    const BaseEntity& edgeEntity,
+    GraphMutationOutcome& outcome) {
+    outcome = {};
     std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
       return Status::Error("addEdge: keine aktive Transaktion");
@@ -2079,17 +2550,137 @@ TransactionManager::Status TransactionManager::Transaction::addEdge(const BaseEn
     if (read_only_) {
       return Status::Error("addEdge: transaction is read-only");
     }
-    
-    (void)edgeEntity;
-    return Status::Error("addEdge: graph writes require a graph-manager-owned transaction");
+    GraphIndexManager::EdgeMutationResult graph_outcome;
+    const auto status =
+        graphIdx_.addEdge(edgeEntity, *mvcc_txn_, graph_outcome);
+    if (!status.ok) {
+        return Status::Error("addEdge: " + status.message);
+    }
+    outcome.edge_id = std::move(graph_outcome.edgeId);
+    outcome.previous_from = std::move(graph_outcome.previousFrom);
+    outcome.previous_to = std::move(graph_outcome.previousTo);
+    outcome.previous_graph_id = std::move(graph_outcome.previousGraphId);
+    const auto edge_id = edgeEntity.getFieldAsString("id");
+    if (!edge_id || edge_id->empty()) {
+        return Status::Error("addEdge: graph manager accepted an invalid edge ID");
+    }
+    const auto stored = graphIdx_.readEdgeDocument(*edge_id, *mvcc_txn_);
+    if (!stored.first.ok || !stored.second) {
+        const auto cleanup = rollbackOutcome();
+        return rollbackOperationError(
+            "addEdge: canonical graph preimage read failed" +
+            (rollbackStorageConfirmed(cleanup)
+                 ? std::string{"; rollback confirmed"}
+                 : std::string{"; rollback failed or is unknown"}),
+            cleanup);
+    }
+    try {
+        BaseEntity canonical =
+            BaseEntity::deserialize(*edge_id, *stored.second);
+        if (!canonical.isParseSuccessful()) {
+            throw std::runtime_error("stored edge cannot be decoded");
+        }
+        const auto raw_graph_id =
+            edgeEntity.getFieldAsString("_graph").value_or("default");
+        const auto graph_id =
+            raw_graph_id.empty() ? std::string{"default"} : raw_graph_id;
+        cdc::OutboxWriter outbox_writer(db_.getRawDB());
+        cdc::OutboxRecord outbox;
+        outbox.collection =
+            "graph-v1/" + graph_id + "/edges";
+        outbox.key = *edge_id;
+        outbox.event_type = Changefeed::ChangeEventType::EVENT_PUT;
+        outbox.value = canonical.toJson();
+        outbox.metadata["tx_id"] = id_;
+        outbox_writer.writeToOutbox(*mvcc_txn_, outbox);
+        graph_wal_mutations_.push_back(GraphWALMutation{
+            "INSERT",
+            "edge",
+            *edge_id,
+            graph_id,
+            canonical.toJson(),
+            false,
+        });
+    } catch (const std::exception& exception) {
+        const auto cleanup = rollbackOutcome();
+        return rollbackOperationError(
+            "addEdge: transactional CDC write failed: " +
+            std::string(exception.what()),
+            cleanup);
+    }
+    ++graph_mutation_count_;
+    return Status::OK();
 }
 
-/**
- * @brief Rejects graph deletes without a graph-manager-owned transaction.
- * @param[in] edgeId Edge identifier that cannot be staged in this transaction.
- * @return Error without modifying the transaction's staged writes.
- */
+TransactionManager::Status
+TransactionManager::Transaction::putNode(const BaseEntity& node) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
+        return Status::Error("putNode: transaction is not active");
+    }
+    if (isTimedOut()) {
+        return Status::Error("putNode: transaction timed out");
+    }
+    if (read_only_) {
+        return Status::Error("putNode: transaction is read-only");
+    }
+    const auto vertex_id = node.getPrimaryKey();
+    if (vertex_id.empty()) {
+        return Status::Error("putNode: node primary key is required");
+    }
+    const auto status = graphIdx_.putNode(node, *mvcc_txn_);
+    if (!status.ok) {
+        return Status::Error("putNode: " + status.message);
+    }
+    const auto stored = graphIdx_.readNodeDocument(vertex_id, *mvcc_txn_);
+    if (!stored.first.ok || !stored.second) {
+        const auto cleanup = rollbackOutcome();
+        return rollbackOperationError(
+            "putNode: canonical node preimage read failed",
+            cleanup);
+    }
+    try {
+        const auto canonical =
+            BaseEntity::deserialize(vertex_id, *stored.second);
+        if (!canonical.isParseSuccessful()) {
+            throw std::runtime_error("stored node cannot be decoded");
+        }
+        cdc::OutboxWriter outbox_writer(db_.getRawDB());
+        cdc::OutboxRecord outbox;
+        outbox.collection = "graph-v1/default/nodes";
+        outbox.key = vertex_id;
+        outbox.event_type = Changefeed::ChangeEventType::EVENT_PUT;
+        outbox.value = canonical.toJson();
+        outbox.metadata["tx_id"] = id_;
+        outbox_writer.writeToOutbox(*mvcc_txn_, outbox);
+        graph_wal_mutations_.push_back(GraphWALMutation{
+            "INSERT",
+            "node",
+            vertex_id,
+            "default",
+            canonical.toJson(),
+            false,
+        });
+    } catch (const std::exception& exception) {
+        const auto cleanup = rollbackOutcome();
+        return rollbackOperationError(
+            "putNode: transactional CDC write failed: " +
+            std::string(exception.what()),
+            cleanup);
+    }
+    ++graph_mutation_count_;
+    return Status::OK();
+}
+
 TransactionManager::Status TransactionManager::Transaction::deleteEdge(std::string_view edgeId) {
+    GraphMutationOutcome outcome;
+    return deleteEdge(edgeId, outcome);
+}
+
+TransactionManager::Status TransactionManager::Transaction::deleteEdge(
+    std::string_view edgeId,
+    GraphMutationOutcome& outcome) {
+    outcome = {};
     std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
       return Status::Error("deleteEdge: keine aktive Transaktion");
@@ -2100,9 +2691,79 @@ TransactionManager::Status TransactionManager::Transaction::deleteEdge(std::stri
     if (read_only_) {
       return Status::Error("deleteEdge: transaction is read-only");
     }
-    
-    (void)edgeId;
-    return Status::Error("deleteEdge: graph writes require a graph-manager-owned transaction");
+    GraphIndexManager::EdgeMutationResult graph_outcome;
+    const auto status =
+        graphIdx_.deleteEdge(edgeId, *mvcc_txn_, graph_outcome);
+    if (!status.ok) {
+        return Status::Error("deleteEdge: " + status.message);
+    }
+    outcome.edge_id = std::move(graph_outcome.edgeId);
+    outcome.previous_from = std::move(graph_outcome.previousFrom);
+    outcome.previous_to = std::move(graph_outcome.previousTo);
+    outcome.previous_graph_id = std::move(graph_outcome.previousGraphId);
+    const auto graph_id =
+        outcome.previous_graph_id.value_or(std::string{"default"});
+    try {
+        cdc::OutboxWriter outbox_writer(db_.getRawDB());
+        cdc::OutboxRecord outbox;
+        outbox.collection = "graph-v1/" + graph_id + "/edges";
+        outbox.key = std::string(edgeId);
+        outbox.event_type = Changefeed::ChangeEventType::EVENT_DELETE;
+        outbox.value = std::nullopt;
+        outbox.metadata["tx_id"] = id_;
+        outbox_writer.writeToOutbox(*mvcc_txn_, outbox);
+    } catch (const std::exception& exception) {
+        const auto cleanup = rollbackOutcome();
+        return rollbackOperationError(
+            "deleteEdge: transactional CDC write failed: " +
+            std::string(exception.what()),
+            cleanup);
+    }
+    graph_wal_mutations_.push_back(GraphWALMutation{
+        "DELETE", "edge", std::string(edgeId), graph_id,
+        std::nullopt, false});
+    ++graph_mutation_count_;
+    return Status::OK();
+}
+
+TransactionManager::Status
+TransactionManager::Transaction::deleteNode(std::string_view vertexId) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
+        return Status::Error("deleteNode: transaction is not active");
+    }
+    if (isTimedOut()) {
+        return Status::Error("deleteNode: transaction timed out");
+    }
+    if (read_only_) {
+        return Status::Error("deleteNode: transaction is read-only");
+    }
+    const auto status =
+        graphIdx_.deleteNode(vertexId, *mvcc_txn_);
+    if (!status.ok) {
+        return Status::Error("deleteNode: " + status.message);
+    }
+    try {
+        cdc::OutboxWriter outbox_writer(db_.getRawDB());
+        cdc::OutboxRecord outbox;
+        outbox.collection = "graph-v1/default/nodes";
+        outbox.key = std::string(vertexId);
+        outbox.event_type = Changefeed::ChangeEventType::EVENT_DELETE;
+        outbox.value = std::nullopt;
+        outbox.metadata["tx_id"] = id_;
+        outbox_writer.writeToOutbox(*mvcc_txn_, outbox);
+    } catch (const std::exception& exception) {
+        const auto cleanup = rollbackOutcome();
+        return rollbackOperationError(
+            "deleteNode: transactional CDC write failed: " +
+            std::string(exception.what()),
+            cleanup);
+    }
+    graph_wal_mutations_.push_back(GraphWALMutation{
+        "DELETE", "node", std::string(vertexId), "default",
+        std::nullopt, false});
+    ++graph_mutation_count_;
+    return Status::OK();
 }
 
 /**
@@ -2175,55 +2836,6 @@ TransactionManager::Status TransactionManager::Transaction::removeVector(std::st
     return Status::Error("removeVector: external vector writes require commit-aware publication");
 }
 
-// ---------------------------------------------------------------------------
-// OCC helpers
-// ---------------------------------------------------------------------------
-
-static std::vector<uint8_t> encodeVersion(uint64_t v) {
-    std::vector<uint8_t> buf(8);
-    for (int i = 0; i < 8; ++i) {
-        buf[i] = static_cast<uint8_t>(v >> (8 * i));
-    }
-    return buf;
-}
-
-/**
- * @brief Decodes a nonzero 64-bit OCC version marker.
- * @param[in] buf Encoded marker bytes.
- * @return The version when the marker has the expected encoding; nullopt when
- *         the marker is malformed or encodes the reserved zero value.
- */
-static std::optional<uint64_t> decodeVersion(const std::vector<uint8_t>& buf) {
-    if (buf.size() != 8) {
-      return std::nullopt;
-    }
-    uint64_t v = 0;
-    for (int i = 0; i < 8; ++i) {
-        v |= static_cast<uint64_t>(buf[i]) << (8 * i);
-    }
-    if (v == 0) {
-        return std::nullopt;
-    }
-    return v;
-}
-
-/**
- * @brief Version Key.
- * @param[in] table Input parameter.
- * @param[in] pk Input parameter.
- * @return Return value.
- * @details Calls: reserve(), size().
- */
-static std::string versionKey(std::string_view table, std::string_view pk) {
-    std::string k = {};
-    k.reserve(9 + table.size() + 1 + pk.size() ); // "occ:ver:" + table + ":" + pk
-    k += "occ:ver:";
-    k += table;
-    k += ':';
-    k += pk;
-    return k;
-}
-
 TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
     std::string_view table,
     const BaseEntity& entity,
@@ -2234,10 +2846,10 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
     if (!validEntityKeyComponents(tenant_id_, table, pk)) {
         return Status::Error("putEntity: invalid tenant, table, or primary key");
     }
-    const auto relational_key = tenant_id_.empty()
-        ? KeySchema::makeRelationalKey(table, pk)
-        : KeySchema::makeRelationalKey(makeNamespacedTable(table), pk);
-    const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
+    const auto relational_key = KeySchema::makeRelationalKey(
+        makeNamespacedTable(table), pk);
+    const std::string ver_key =
+        makeNamespacedKey(storage::makeEntityOCCVersionKey(table, pk));
     const auto serialized = entity.serialize();
 
     if (preimage && *preimage &&
@@ -2288,7 +2900,9 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
     }
     our_values_[relational_key] = serialized;
 
-    if (!mvcc_txn_->put(ver_key, encodeVersion(new_version))) {
+    if (!mvcc_txn_->put(
+            ver_key,
+            storage::encodeEntityOCCVersion(new_version))) {
         const auto cleanup = rollbackOutcome();
         return rollbackOperationError(rollbackStorageConfirmed(cleanup)
             ? "putEntity: MVCC conflict on version marker; rollback confirmed"
@@ -2336,6 +2950,15 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
     }
 
     trackWrite(relational_key, "put");
+    ++entity_mutation_count_;
+    entity_wal_mutations_.push_back(EntityWALMutation{
+        "INSERT",
+        std::string(table),
+        entity.getPrimaryKey(),
+        new_version,
+        entity.toJson(),
+        false,
+    });
     return Status::OK();
 }
 
@@ -2357,9 +2980,8 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
         return Status::Error("eraseEntity: malformed entity preimage");
     }
 
-    const std::string legacy_key = makeNamespacedKey(
-        std::string("entity:") + std::string(table) + ":" + std::string(pk));
-    const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
+    const std::string ver_key =
+        makeNamespacedKey(storage::makeEntityOCCVersionKey(table, pk));
 
     if (history_mgr_ || conflict_mgr_) {
         captureSavepointEntityState(relational_key);
@@ -2377,18 +2999,13 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
     our_values_[relational_key] = {};
 
     if (new_version != 0 &&
-        !mvcc_txn_->put(ver_key, encodeVersion(new_version))) {
+        !mvcc_txn_->put(
+            ver_key,
+            storage::encodeEntityOCCVersion(new_version))) {
         const auto cleanup = rollbackOutcome();
         return rollbackOperationError(rollbackStorageConfirmed(cleanup)
             ? "eraseEntity: MVCC conflict on version marker; rollback confirmed"
             : "eraseEntity: MVCC conflict on version marker; rollback failed, unknown, or superseded",
-            cleanup);
-    }
-    if (!mvcc_txn_->del(legacy_key)) {
-        const auto cleanup = rollbackOutcome();
-        return rollbackOperationError(rollbackStorageConfirmed(cleanup)
-            ? "eraseEntity: MVCC conflict detected; rollback confirmed"
-            : "eraseEntity: MVCC conflict detected; rollback failed, unknown, or superseded",
             cleanup);
     }
     if (history_mgr_ &&
@@ -2431,6 +3048,15 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
     }
 
     trackWrite(relational_key, "delete");
+    ++entity_mutation_count_;
+    entity_wal_mutations_.push_back(EntityWALMutation{
+        "DELETE",
+        std::string(table),
+        std::string(pk),
+        new_version,
+        std::nullopt,
+        false,
+    });
     return Status::OK();
 }
 
@@ -2463,19 +3089,17 @@ TransactionManager::Transaction::getEntityVersion(
             "getEntityVersion: invalid tenant, table, or primary key");
     }
 
-    const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
-    auto version_result = mvcc_txn_->get(ver_key);
+    const std::string ver_key =
+        makeNamespacedKey(storage::makeEntityOCCVersionKey(table, pk));
+    constexpr size_t kEntityOCCVersionBytes = 8;
+    auto version_result =
+        mvcc_txn_->getChecked(ver_key, kEntityOCCVersionBytes);
     if (!version_result) {
         return tl::unexpected(version_result.error());
     }
     if (version_result.value()) {
-        const auto decoded = decodeVersion(*version_result.value());
-        if (!decoded) {
-            return Err<std::optional<uint64_t>>(
-                errors::ErrorCode::ERR_STORAGE_CORRUPTION,
-                "getEntityVersion: malformed version marker");
-        }
-        return std::optional<uint64_t>{*decoded};
+        return storage::decodeEntityOCCVersion(
+            *version_result.value());
     }
 
     const auto relational_key = KeySchema::makeRelationalKey(
@@ -2522,7 +3146,8 @@ TransactionManager::Status TransactionManager::Transaction::optimisticPut(
     if (!validEntityKeyComponents(tenant_id_, table, pk)) {
         return Status::Error("optimisticPut: invalid tenant, table, or primary key");
     }
-    const std::string verKey = makeNamespacedKey(versionKey(table, pk));
+    const std::string verKey =
+        makeNamespacedKey(storage::makeEntityOCCVersionKey(table, pk));
     const std::string entKey = KeySchema::makeRelationalKey(
         makeNamespacedTable(table), pk);
 
@@ -2540,7 +3165,8 @@ TransactionManager::Status TransactionManager::Transaction::optimisticPut(
     const auto& raw = raw_result.value();
     uint64_t current_version = 0;
     if (raw) {
-        const auto decoded = decodeVersion(*raw);
+        const auto decoded =
+            storage::decodeEntityOCCVersion(*raw);
         if (!decoded) {
             return Status::Error("optimisticPut: malformed version marker");
         }
@@ -2623,7 +3249,8 @@ TransactionManager::Status TransactionManager::Transaction::optimisticErase(
     if (!validEntityKeyComponents(tenant_id_, table, pk)) {
         return Status::Error("optimisticErase: invalid tenant, table, or primary key");
     }
-    const std::string verKey = makeNamespacedKey(versionKey(table, pk));
+    const std::string verKey =
+        makeNamespacedKey(storage::makeEntityOCCVersionKey(table, pk));
     const std::string entKey = KeySchema::makeRelationalKey(
         makeNamespacedTable(table), pk);
 
@@ -2640,7 +3267,8 @@ TransactionManager::Status TransactionManager::Transaction::optimisticErase(
     const auto& raw = raw_result.value();
     uint64_t current_version = 0;
     if (raw) {
-        const auto decoded = decodeVersion(*raw);
+        const auto decoded =
+            storage::decodeEntityOCCVersion(*raw);
         if (!decoded) {
             return Status::Error("optimisticErase: malformed version marker");
         }
@@ -2772,7 +3400,8 @@ TransactionManager::Status TransactionManager::Transaction::bulkPutEntities(
             return Status::Error("bulkPutEntities: entity[" + std::to_string(i) +
                                  "] has invalid tenant, table, or primary key");
         }
-        version_keys.push_back(makeNamespacedKey(versionKey(table, pk)));
+        version_keys.push_back(makeNamespacedKey(
+            storage::makeEntityOCCVersionKey(table, pk)));
         relational_keys.push_back(tenant_id_.empty()
             ? KeySchema::makeRelationalKey(table, pk)
             : KeySchema::makeRelationalKey(makeNamespacedTable(table), pk));
@@ -2789,7 +3418,8 @@ TransactionManager::Status TransactionManager::Transaction::bulkPutEntities(
         }
         uint64_t current_version = 0;
         if (result.value()) {
-            const auto decoded = decodeVersion(*result.value());
+            const auto decoded =
+                storage::decodeEntityOCCVersion(*result.value());
             if (!decoded) {
                 return Status::Error(
                     "bulkPutEntities: malformed version marker");
@@ -2830,7 +3460,8 @@ TransactionManager::Status TransactionManager::Transaction::bulkPutEntities(
                     "bulkPutEntities[" + std::to_string(i) + "]: " + conflict);
             }
         }
-        const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
+        const std::string ver_key = makeNamespacedKey(
+            storage::makeEntityOCCVersionKey(table, pk));
         auto version = versions.find(ver_key);
         if (version == versions.end() ||
             version->second == std::numeric_limits<uint64_t>::max()) {
@@ -2892,7 +3523,8 @@ TransactionManager::Status TransactionManager::Transaction::bulkEraseEntities(
             return Status::Error("bulkEraseEntities: pk[" + std::to_string(i) +
                                  "] has invalid tenant, table, or primary key");
         }
-        version_keys.push_back(makeNamespacedKey(versionKey(table, pk)));
+        version_keys.push_back(makeNamespacedKey(
+            storage::makeEntityOCCVersionKey(table, pk)));
     }
 
     std::sort(version_keys.begin(), version_keys.end());
@@ -3065,6 +3697,126 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
         if (cleanup_ok) {
             confirmed_storage_outcome_ = FinalizationOutcome::RolledBack;
             record_publication_state_ = RecordPublicationState::AwaitingAttempt;
+        }
+        return status;
+    }
+
+    const auto ddl_generation = db_.get("idxddl:generation");
+    if (!ddl_generation) {
+        const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+        auto status = Status::Error(
+            cleanup_ok
+                ? "commit: DDL fence read failed; rollback confirmed: " +
+                      ddl_generation.error().message()
+                : "commit: DDL fence read failed and rollback outcome is unknown: " +
+                      ddl_generation.error().message());
+        status.finalization_outcome =
+            cleanup_ok
+                ? FinalizationOutcome::RolledBack
+                : FinalizationOutcome::CleanupFailedOrUnknown;
+        return status;
+    }
+    bool ddl_matches = true;
+    if (ddl_generation.value()) {
+        try {
+            const std::string raw(
+                ddl_generation.value()->begin(),
+                ddl_generation.value()->end());
+            ddl_matches =
+                std::stoull(raw) == ddl_generation_snapshot_;
+        } catch (...) {
+            ddl_matches = false;
+        }
+    } else {
+        ddl_matches = ddl_generation_snapshot_ == 0;
+    }
+    if (!ddl_matches) {
+        const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+        const auto compensation = saga_->compensate();
+        auto status = Status::Error(
+            cleanup_ok
+                ? "commit: DDL generation changed; rollback confirmed"
+                : "commit: DDL generation changed; rollback outcome is unknown");
+        status.finalization_outcome =
+            cleanup_ok
+                ? compensation == Saga::CompensationOutcome::Complete
+                    ? FinalizationOutcome::RolledBack
+                    : FinalizationOutcome::RolledBackCompensationPending
+                : FinalizationOutcome::CleanupFailedOrUnknown;
+        if (cleanup_ok) {
+            mvcc_txn_.reset();
+            if (lock_manager_) {
+                lock_manager_->releasePredicateLocks(id_);
+            }
+            confirmed_storage_outcome_ =
+                FinalizationOutcome::RolledBack;
+            record_publication_state_ =
+                RecordPublicationState::AwaitingAttempt;
+        }
+        return status;
+    }
+
+    if (entity_wal_outbox_required_ &&
+        entity_mutation_count_ != entity_wal_outbox_count_) {
+        const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+        const auto compensation = saga_->compensate();
+        if (cleanup_ok) {
+            mvcc_txn_.reset();
+            if (lock_manager_) {
+                lock_manager_->releasePredicateLocks(id_);
+            }
+        }
+        auto status = Status::Error(
+            cleanup_ok
+                ? "commit: canonical entity WAL outbox coverage mismatch; "
+                  "rollback confirmed"
+                : "commit: canonical entity WAL outbox coverage mismatch; "
+                  "rollback cleanup failed or is unknown");
+        status.message += " (entity mutations=" +
+            std::to_string(entity_mutation_count_) +
+            ", staged outbox records=" +
+            std::to_string(entity_wal_outbox_count_) + ")";
+        status.finalization_outcome = cleanup_ok
+            ? compensation == Saga::CompensationOutcome::Complete
+                ? FinalizationOutcome::RolledBack
+                : FinalizationOutcome::RolledBackCompensationPending
+            : FinalizationOutcome::CleanupFailedOrUnknown;
+        if (cleanup_ok) {
+            confirmed_storage_outcome_ = FinalizationOutcome::RolledBack;
+            record_publication_state_ =
+                RecordPublicationState::AwaitingAttempt;
+        }
+        return status;
+    }
+    if (entity_wal_outbox_required_ &&
+        graph_mutation_count_ != graph_wal_outbox_count_) {
+        const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+        const auto compensation = saga_->compensate();
+        if (cleanup_ok) {
+            mvcc_txn_.reset();
+            if (lock_manager_) {
+                lock_manager_->releasePredicateLocks(id_);
+            }
+        }
+        auto status = Status::Error(
+            cleanup_ok
+                ? "commit: canonical graph WAL outbox coverage mismatch; "
+                  "rollback confirmed"
+                : "commit: canonical graph WAL outbox coverage mismatch; "
+                  "rollback cleanup failed or is unknown");
+        status.message += " (graph mutations=" +
+            std::to_string(graph_mutation_count_) +
+            ", staged outbox records=" +
+            std::to_string(graph_wal_outbox_count_) + ")";
+        status.finalization_outcome = cleanup_ok
+            ? compensation == Saga::CompensationOutcome::Complete
+                ? FinalizationOutcome::RolledBack
+                : FinalizationOutcome::RolledBackCompensationPending
+            : FinalizationOutcome::CleanupFailedOrUnknown;
+        if (cleanup_ok) {
+            confirmed_storage_outcome_ = FinalizationOutcome::RolledBack;
+            record_publication_state_ =
+                RecordPublicationState::AwaitingAttempt;
         }
         return status;
     }
@@ -3438,6 +4190,12 @@ TransactionManager::Status TransactionManager::Transaction::setSavePoint() {
     SavepointEntry savepoint;
     savepoint.write_set_size = write_set_.size();
     savepoint.pending_outbox_size = pending_outbox_records_.size();
+    savepoint.entity_mutation_count = entity_mutation_count_;
+    savepoint.entity_wal_outbox_count = entity_wal_outbox_count_;
+    savepoint.entity_wal_mutations = entity_wal_mutations_;
+    savepoint.graph_mutation_count = graph_mutation_count_;
+    savepoint.graph_wal_outbox_count = graph_wal_outbox_count_;
+    savepoint.graph_wal_mutations = graph_wal_mutations_;
     savepoints_.reserve(savepoints_.size() + 1);
     mvcc_txn_->setSavePoint();
     savepoints_.push_back(std::move(savepoint));
@@ -3467,6 +4225,15 @@ bool TransactionManager::Transaction::restoreSavepointBookkeeping(
     if (write_set_.size() < savepoint.write_set_size) {
         return false;
     }
+    if (pending_outbox_records_.size() < savepoint.pending_outbox_size) {
+        return false;
+    }
+    if (entity_mutation_count_ < savepoint.entity_mutation_count ||
+        entity_wal_outbox_count_ < savepoint.entity_wal_outbox_count ||
+        graph_mutation_count_ < savepoint.graph_mutation_count ||
+        graph_wal_outbox_count_ < savepoint.graph_wal_outbox_count) {
+        return false;
+    }
     for (const auto& [key, state] : savepoint.entity_values) {
         if ((state.base_value && base_values_.find(key) == base_values_.end()) ||
             (state.our_value && our_values_.find(key) == our_values_.end())) {
@@ -3487,10 +4254,13 @@ bool TransactionManager::Transaction::restoreSavepointBookkeeping(
         }
     }
     write_set_.resize(savepoint.write_set_size);
-    if (pending_outbox_records_.size() < savepoint.pending_outbox_size) {
-        return false;
-    }
     pending_outbox_records_.resize(savepoint.pending_outbox_size);
+    entity_mutation_count_ = savepoint.entity_mutation_count;
+    entity_wal_outbox_count_ = savepoint.entity_wal_outbox_count;
+    entity_wal_mutations_ = std::move(savepoint.entity_wal_mutations);
+    graph_mutation_count_ = savepoint.graph_mutation_count;
+    graph_wal_outbox_count_ = savepoint.graph_wal_outbox_count;
+    graph_wal_mutations_ = std::move(savepoint.graph_wal_mutations);
     return true;
 }
 
@@ -3573,6 +4343,12 @@ TransactionManager::Status TransactionManager::Transaction::createSavepoint(std:
     savepoint.name = std::move(sname);
     savepoint.write_set_size = write_set_.size();
     savepoint.pending_outbox_size = pending_outbox_records_.size();
+    savepoint.entity_mutation_count = entity_mutation_count_;
+    savepoint.entity_wal_outbox_count = entity_wal_outbox_count_;
+    savepoint.entity_wal_mutations = entity_wal_mutations_;
+    savepoint.graph_mutation_count = graph_mutation_count_;
+    savepoint.graph_wal_outbox_count = graph_wal_outbox_count_;
+    savepoint.graph_wal_mutations = graph_wal_mutations_;
     savepoints_.reserve(savepoints_.size() + 1);
     mvcc_txn_->setSavePoint();
     savepoints_.push_back(std::move(savepoint));

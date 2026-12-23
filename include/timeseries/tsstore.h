@@ -82,6 +82,7 @@
 #include <functional>
 #include <unordered_map>
 #include <nlohmann/json.hpp>
+#include "query/request_context.h"
 #include "utils/expected.h"
 
 // Forward declarations for RocksDB types
@@ -194,6 +195,9 @@ public:
         nlohmann::json tag_filter;    // Optional: filter by tags (exact match)
         /// Optional meter for storage records, decoded samples, and serialized/decrypted bytes.
         QueryWorkMeter work_meter;
+        /// Optional cooperative cancellation and absolute-deadline context.
+        /// Query scans poll this context; optimizer planning does not.
+        std::optional<query::RequestContext> request_context;
     };
     
     struct AggregationResult {
@@ -388,6 +392,14 @@ public:
      * Automatically uses pre-computed aggregates when available for better performance.
      */
     Result<AggregationResult> aggregate(const QueryOptions& options) const;
+
+    /**
+     * @brief Aggregate raw matching data without silently skipping corrupt
+     *        records, while propagating request cancellation and deadlines.
+     * @note This deliberately bypasses the query optimizer because its
+     *       aggregate-existence probing does not accept RequestContext.
+     */
+    Result<AggregationResult> aggregateStrict(const QueryOptions& options) const;
     
     /**
      * @brief Compute aggregations with optimizer hints
@@ -529,6 +541,11 @@ private:
     Result<std::vector<DataPoint>> queryInternal(
         const QueryOptions& options,
         bool fail_on_decode_error) const;
+
+    Result<AggregationResult> aggregateOptimizedInternal(
+        const QueryOptions& options,
+        bool use_optimizer,
+        bool strict) const;
 
     Result<void> putDataPointsInternal(
         const std::vector<DataPoint>& points,

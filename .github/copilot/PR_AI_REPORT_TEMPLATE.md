@@ -1,6 +1,28 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-12-22"
+Last Updated: "2026-12-22"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # PR AI Report Template
 
 Use this block in PR descriptions for AI-assisted changes.
+
+## Research, Plan, and TODO
+
+- Research evidence:
+- Repository-consistent plan:
+- Generated TODOs:
+- Executed TODOs:
+- External blocker requiring human input:
 
 ## AI Findings Summary
 

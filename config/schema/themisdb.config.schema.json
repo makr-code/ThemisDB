@@ -75,6 +75,37 @@
         }
       }
     },
+    "entity_wal_outbox": {
+      "type": "object",
+      "description": "Durable primary entity outbox relay limits and retry policy",
+      "properties": {
+        "max_scan_records": {
+          "type": "integer",
+          "description": "Maximum pending records materialized in one bounded scan",
+          "minimum": 1
+        },
+        "max_scan_bytes": {
+          "type": "integer",
+          "description": "Maximum serialized pending bytes materialized in one bounded scan",
+          "minimum": 1
+        },
+        "poll_interval_ms": {
+          "type": "integer",
+          "description": "Maximum idle interval between relay scans",
+          "minimum": 1
+        },
+        "retry_backoff_initial_ms": {
+          "type": "integer",
+          "description": "Initial exponential backoff after a relay publication failure",
+          "minimum": 1
+        },
+        "retry_backoff_max_ms": {
+          "type": "integer",
+          "description": "Maximum exponential backoff after repeated relay publication failures",
+          "minimum": 1
+        }
+      }
+    },
     "vector_index": {
       "type": "object",
       "description": "Vector index configuration",

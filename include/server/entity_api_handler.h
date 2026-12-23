@@ -44,13 +44,13 @@ class PolicyEngine;
 
 namespace sharding {
 class WALManager;
+class EntityWALOutboxRelay;
 class ReplicationCoordinator;
 class MultiPrimaryCoordinator;
 struct WriteConcernConfig;
 class CollectionRedundancyManager;
 class ConsistentHashRing;
 class ShardTopology;
-class ShardRPCClient;
 }
 
 namespace utils {
@@ -118,13 +118,18 @@ public:
         std::shared_ptr<sharding::MultiPrimaryCoordinator> multi_primary_coordinator = nullptr,
         std::shared_ptr<sharding::CollectionRedundancyManager> redundancy_manager = nullptr,
         std::shared_ptr<sharding::ConsistentHashRing> hash_ring = nullptr,
-        std::shared_ptr<sharding::ShardTopology> shard_topology = nullptr
+        std::shared_ptr<sharding::ShardTopology> shard_topology = nullptr,
+        std::shared_ptr<sharding::EntityWALOutboxRelay> entity_wal_outbox_relay = nullptr
     );
 
     /**
-     * @brief Handle Get.
-     * @param[in] req Input parameter.
-     * @return Return value.
+     * @brief Read an entity while preserving checked storage failure semantics.
+     * @param[in] req Input request.
+     * @return HTTP 200 for a confirmed value, 404 only for a confirmed absent
+     *         key, 503 for unavailable storage, 504 for a typed storage
+     *         timeout, or 500 for another checked storage failure.
+     * @note Backend status text is logged server-side and is not returned to
+     *       the client.
      */
     http::response<http::string_body> handleGet(const http::request<http::string_body>& req);
 
@@ -151,14 +156,26 @@ public:
      * @note CDC after-images, geo-hook input, logical WAL values and replica
      *       writes use the post-encryption BaseEntity representation. A field
      *       protected by the collection schema is unavailable to derived
-     *       indexes such as spatial indexing.
+     *       indexes such as spatial indexing. Replication-enabled writes,
+     *       including ONE, stage an internal outbox record in the same RocksDB
+     *       transaction and synchronously publish and mark it before returning.
+     *       Only stronger-than-ONE concerns additionally wait for remote
+     *       acknowledgements. With replication disabled, ONE remains local-only.
      */
     http::response<http::string_body> handlePut(const http::request<http::string_body>& req);
 
     /**
-     * @brief Handle Delete.
-     * @param[in] req Input parameter.
-     * @return Return value.
+     * @brief Deletes an entity locally, then enforces a requested stronger concern.
+     * @param req DELETE request whose URL contains the `table:primary-key`
+     *        entity key. The optional `write_concern` query parameter matches PUT.
+     * @return HTTP 200 after local commit and, when replication is enabled,
+     *         synchronous WAL outbox publication. HTTP 503 reports unavailable
+     *         publication or a requested remote acknowledgement failure.
+     * @note Replication-enabled deletes stage an identity-only `entity-v1`
+     *       DELETE outbox record with collection and primary key in the entity
+     *       transaction. The committed outbox is synchronously relayed and
+     *       marked before concern acknowledgement; ONE skips only the remote
+     *       wait. With replication disabled, ONE remains local-only.
      */
     http::response<http::string_body> handleDelete(const http::request<http::string_body>& req);
 
@@ -169,21 +186,36 @@ public:
      * @return HTTP 200 when preparation succeeds, with per-operation validation
      *         failures reported in the response. A transaction failure aborts
      *         all executable operations and returns 409 or 500; HTTP 503 means
-     *         transaction cleanup or outcome could not be confirmed.
+     *         transaction cleanup/outcome could not be confirmed or a requested
+     *         stronger write concern could not be fulfilled after commit.
      * @note Malformed or unencryptable operations are excluded before the
      *       transaction; valid operations may still commit. Executable writes
      *       update entity records, secondary indexes and OCC markers together.
      *       CDC and geo hooks are best-effort post-commit effects; geo hooks
      *       receive the post-encryption entity representation. Protected
-     *       geometry fields are therefore not spatially indexed. This endpoint
-     *       does not establish RAID replication or a particular durability mode.
+     *       geometry fields are therefore not spatially indexed.
+     *       Replication-enabled batches, including ONE, stage one ordered
+     *       `entity-v1` INSERT/DELETE outbox record per executable operation in
+     *       the same RocksDB transaction and relay and mark those records in
+     *       operation order after commit. Stronger concerns then wait only at
+     *       the final tail LSN; ONE returns after synchronous local publication.
+     *       A 503 does not roll back the locally committed batch; pending records
+     *       are drained at the next handler publication or server startup.
+     *       Validation-only batches neither stage, append nor wait.
      */
     http::response<http::string_body> handleBatch(const http::request<http::string_body>& req);
 
     /**
-     * @brief Handle Bulk Ndjson.
-     * @param[in] req Input parameter.
-     * @return Return value.
+     * @brief Imports NDJSON documents through the canonical entity batch path.
+     * @param req NDJSON POST request. `_key` or `key` selects the primary key;
+     *        absent keys receive `doc_<position>`.
+     * @return HTTP 200 for a complete import, HTTP 207 for line or per-item
+     *         validation failures, or the canonical batch authorization,
+     *         availability, transaction or replication failure status.
+     * @note Documents are stored in collection `documents` under the selected
+     *       primary key and therefore receive the same tenant policy,
+     *       transaction, index, encryption, OCC and replication-outbox behavior
+     *       as canonical entity batches.
      */
     http::response<http::string_body> handleBulkNdjson(const http::request<http::string_body>& req);
 
@@ -216,14 +248,10 @@ private:
     std::shared_ptr<sharding::CollectionRedundancyManager> redundancy_manager_;
     std::shared_ptr<sharding::ConsistentHashRing> hash_ring_;
     std::shared_ptr<sharding::ShardTopology> shard_topology_;
-    mutable std::mutex raid_rpc_clients_mutex_;
-    std::unordered_map<std::string, std::shared_ptr<sharding::ShardRPCClient>>
-        raid_rpc_clients_;
+    /** @brief Durable primary-DB-to-logical-WAL publication authority. */
+    std::shared_ptr<sharding::EntityWALOutboxRelay> entity_wal_outbox_relay_;
 
     // Helper methods
-    [[nodiscard]] std::shared_ptr<sharding::ShardRPCClient> getRaidRpcClient(
-        const std::string& shard_id,
-        const std::string& endpoint);
     /**
      * @brief Extract Path Param.
      * @param[in] target Input parameter.

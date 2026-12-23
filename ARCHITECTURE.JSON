@@ -1153,10 +1153,76 @@
       "type": "report"
     },
     {
+      "name": "WAL_U1_ATOMIC_REPLICA_APPLY_PLAN.md",
+      "sha256_prefix": "0f61eaddd2e4d6be",
+      "size_bytes": "2038",
+      "type": "design"
+    },
+    {
+      "name": "WAL_U1_CANONICAL_ENTITY_E2E_REOPEN_TEST_PLAN.md",
+      "sha256_prefix": "e62edc09371456db",
+      "size_bytes": "1336",
+      "type": "design"
+    },
+    {
       "name": "WAL_U1_CROSSSHARD_TRANSACTION_BLOCK.md",
       "sha256_prefix": "df21b34b941db782",
       "size_bytes": "4792",
       "type": "report"
+    },
+    {
+      "name": "WAL_U1_ENTITY_PRIMARY_OUTBOX_PLAN.md",
+      "sha256_prefix": "439eabfd83c31cb6",
+      "size_bytes": "2587",
+      "type": "design"
+    },
+    {
+      "name": "WAL_U1_FAIL_CLOSED_GATE_PLAN.md",
+      "sha256_prefix": "677d02eb444750b9",
+      "size_bytes": "1565",
+      "type": "design"
+    },
+    {
+      "name": "WAL_U1_GRAPH_V1_BLOCK_PLAN.md",
+      "sha256_prefix": "b1b0692bd25f1b3d",
+      "size_bytes": "3502",
+      "type": "design"
+    },
+    {
+      "name": "WAL_U1_LOCAL_MTLS_RETRY_TEST_PLAN.md",
+      "sha256_prefix": "29d77622112136f2",
+      "size_bytes": "1399",
+      "type": "design"
+    },
+    {
+      "name": "WAL_U1_MVCC_BYPASS_FENCE_PLAN.md",
+      "sha256_prefix": "8c9c2a192ec0a8b7",
+      "size_bytes": "1682",
+      "type": "design"
+    },
+    {
+      "name": "WAL_U1_PERSISTED_SENDER_ACK_PLAN.md",
+      "sha256_prefix": "f08ce422410aa887",
+      "size_bytes": "1452",
+      "type": "design"
+    },
+    {
+      "name": "WAL_U1_RAFT_SHARED_OWNER_PLAN.md",
+      "sha256_prefix": "ed0ca41c63787f16",
+      "size_bytes": "1447",
+      "type": "design"
+    },
+    {
+      "name": "WAL_U1_RECEIVER_BATCH_ATOMICITY_PLAN.md",
+      "sha256_prefix": "36575150fc38ad78",
+      "size_bytes": "1658",
+      "type": "wave_report"
+    },
+    {
+      "name": "WAL_U1_REMOVE_REPLICATEDATA_PLAN.md",
+      "sha256_prefix": "3598f59b639d1f14",
+      "size_bytes": "1433",
+      "type": "design"
     },
     {
       "name": "WAVE10_PHASE1_EXECUTIVE_SUMMARY.md",
@@ -1327,10 +1393,34 @@
       "type": "json"
     },
     {
+      "name": "cdc_websocket_authorization_plan.md",
+      "sha256_prefix": "4d405482feac32f4",
+      "size_bytes": "1482",
+      "type": "design"
+    },
+    {
       "name": "check_filters.py",
       "sha256_prefix": "c91b8a242db510e6",
       "size_bytes": "570",
       "type": "unknown"
+    },
+    {
+      "name": "copilot_queue_ready_trigger_plan.md",
+      "sha256_prefix": "cfef66337506608e",
+      "size_bytes": "757",
+      "type": "design"
+    },
+    {
+      "name": "copilot_queue_token_split_plan.md",
+      "sha256_prefix": "a1feafd7d066ec9e",
+      "size_bytes": "701",
+      "type": "design"
+    },
+    {
+      "name": "copilot_work_order_derivation_plan.md",
+      "sha256_prefix": "523e80ed93108bfb",
+      "size_bytes": "792",
+      "type": "design"
     },
     {
       "name": "create_all_issues.py",
@@ -1631,6 +1721,12 @@
       "sha256_prefix": "3fd673e250803815",
       "size_bytes": "1309",
       "type": "json"
+    },
+    {
+      "name": "legacy-roadmap-issue-removal-plan.md",
+      "sha256_prefix": "103fd7b97e5da8d6",
+      "size_bytes": "1174",
+      "type": "design"
     },
     {
       "name": "legacy_sustainable_migration_issue.md",
@@ -2299,9 +2395,21 @@
       "type": "design"
     },
     {
+      "name": "server_collection_query_semantics_plan.md",
+      "sha256_prefix": "2bd53bc20d082f89",
+      "size_bytes": "1448",
+      "type": "design"
+    },
+    {
       "name": "server_group_read_authorization_plan.md",
       "sha256_prefix": "2d2d944dab84a8cc",
       "size_bytes": "1070",
+      "type": "design"
+    },
+    {
+      "name": "server_index_ddl_http_plan.md",
+      "sha256_prefix": "eb5cb5e754fca092",
+      "size_bytes": "1269",
       "type": "design"
     },
     {
@@ -3121,22 +3229,22 @@
     ]
   },
   "developer_wiki": {
-    "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-12-20\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `e73a3ba4977fe9fc`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
+    "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-12-21\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `e73a3ba4977fe9fc`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
     "module_api_count": 80,
     "source_count": 9728,
-    "wiki_generated_at": "2026-12-20T10:18:02+00:00",
-    "wiki_source_hash": "d1b9260f6a0754c8f01d2c7c3a22729082033357ad1628e8ba44a1b61c3cd538"
+    "wiki_generated_at": "2026-12-21T10:40:56+00:00",
+    "wiki_source_hash": "6d81a92b6721b0b2d8a27dd8f2bba19ff9a54a24927f748fde8d060dea12b85f"
   },
   "documentation_sources": [
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "4e7523235e3072a2"
+      "sha256_prefix": "a3fb125f6a659ba4"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "1fe2069a1607a3d3"
+      "sha256_prefix": "b1d187f8d8bc52ea"
     },
     {
       "category": "governance",
@@ -3151,7 +3259,7 @@
     {
       "category": "governance",
       "path": "RELEASE_STRATEGY.md",
-      "sha256_prefix": "108b1d3f76bfe087"
+      "sha256_prefix": "7b1c96a6ba6c4828"
     },
     {
       "category": "governance",
@@ -3251,7 +3359,7 @@
     {
       "category": "docs",
       "path": "docs/CI_CD_WORKFLOWS.md",
-      "sha256_prefix": "2a43135c93a1c1e3"
+      "sha256_prefix": "7da2dbc932ae1467"
     },
     {
       "category": "docs",
@@ -5096,12 +5204,12 @@
     {
       "category": "docs",
       "path": "docs/ci-cd/workflows-inventory.md",
-      "sha256_prefix": "59dd2dffb2bc7776"
+      "sha256_prefix": "8ac35247d53ef237"
     },
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "fd7ddcc4d0e6c933"
+      "sha256_prefix": "93354c6fe7d1fc6d"
     },
     {
       "category": "docs",
@@ -7076,7 +7184,7 @@
     {
       "category": "docs",
       "path": "docs/importers/POSTGRES_IMPORTER_V2.md",
-      "sha256_prefix": "22b4c36acc0d7b3a"
+      "sha256_prefix": "6481590356250142"
     },
     {
       "category": "docs",
@@ -7861,7 +7969,7 @@
     {
       "category": "docs",
       "path": "docs/operations/DEVELOPER_DIARY_SYNC.md",
-      "sha256_prefix": "5bf0acae5b7bd637"
+      "sha256_prefix": "f85460d83a92da81"
     },
     {
       "category": "docs",
@@ -9644,7 +9752,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-21T10:04:18.599638+00:00",
+  "generated_at": "2026-12-23T15:05:49.126760+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -11544,18 +11652,18 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "4e7523235e3072a2",
+    "ARCHITECTURE.md": "a3fb125f6a659ba4",
     "FUTURE_ENHANCEMENTS.md": "8490a071159a1e89",
-    "ROADMAP.md": "1fe2069a1607a3d3",
+    "ROADMAP.md": "b1d187f8d8bc52ea",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
-    "ai_context/api_contracts/": "61bb6c256f654a6c",
-    "ai_context/developer_llm_wiki/": "87fdeb9b905b4fc6",
-    "ai_working/": "cfb23a3988f8b272",
-    "docs/": "68c6135115e794a3"
+    "ai_context/api_contracts/": "df5b558bdf67b67c",
+    "ai_context/developer_llm_wiki/": "5c46eba99e3d4a93",
+    "ai_working/": "1627ee9ed99bf556",
+    "docs/": "5dd6da9c6eac3e84"
   },
   "statistics": {
-    "ai_working_artifact_count": 429,
+    "ai_working_artifact_count": 447,
     "documentation_source_count": 1303,
     "isolated_module_count": 31,
     "modules_with_api_contracts": 6,

@@ -678,6 +678,34 @@ roadmap until executed host evidence exists.
   Verify process-crash recovery separately from power-loss durability,
   and make the diagnostics distinguish configured intent from effective
   behavior.
+  Windows WAL directory-entry durability is now explicit on 2026-12-17:
+  `WALStorage` records the first pre-existing directory ancestor, flushes each
+  newly created WAL namespace directory through that anchor with
+  `FlushFileBuffers()`, and fails open/rotation before append if any flush,
+  close or path operation fails. POSIX retains the equivalent `fsync()`
+  ancestry barrier. The two directory-failure/retry cases passed on Windows,
+  as did the focused WAL storage matrix including both 10,000-case corruption
+  campaigns. This closes the operating-system namespace-flush gap. It is not
+  evidence of physical media, controller-cache or filesystem vendor behavior
+  during host power loss; deployments must still provide the corresponding
+  storage-system durability assurance.
+  Dedicated `WALStorage` readers can now serve a bounded, checksum-verified
+  contiguous disk suffix after the in-memory shipping cache evicts old
+  entries. Record and byte bounds are enforced, physical replay validates
+  every requested frame, gaps/corruption return errors, and `WALManager`
+  keeps shared-WAL or zero-bound serving fail-closed. This closes bounded
+  retention catch-up for the dedicated canonical entity WAL; no snapshot
+  installation, segment deletion or retention policy authority is implied.
+  Windows process-termination evidence was added for the canonical entity WAL
+  outbox on 2026-12-16. One child is terminated after the RocksDB transaction
+  containing entity, secondary index, OCC marker and pending outbox commits;
+  recovery publishes the pending operation without reconstructing it from
+  entity state. A second child is terminated after `appendIdempotent()` and
+  confirmed durable flush but before RocksDB publication; reopen reuses the
+  same operation ID/LSN, contains exactly one WAL record and atomically marks
+  the operation published. The registered ordinary outbox and process-crash
+  CTests passed 2/2. This evidence covers process death, not machine power loss
+  or filesystem durability after an unacknowledged write.
   Include HTTP single-entity PUT and DELETE, which use
   `TransactionManager::beginTransaction()` and `TransactionWrapper`, and the
   separate multi-operation entity batch, which uses

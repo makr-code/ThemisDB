@@ -114,8 +114,65 @@ const tools = [
       additionalProperties: false
     },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+  },
+  {
+    name: "themis_graph_traverse",
+    description: "Bounded read-only BFS traversal in the active default graph. Maximum depth is 4; no graph or edge writes are available.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        start_vertex: { type: "string", minLength: 1, maxLength: 1024 },
+        max_depth: { type: "integer", minimum: 0, maximum: 4, default: 1 }
+      },
+      required: ["start_vertex"],
+      additionalProperties: false
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+  },
+  {
+    name: "themis_get_repo_file",
+    description: "Read one exact path from the stored repository snapshot by SHA-256 path hash. Content is hash-verified and subject to the 60,000-byte MCP output limit; repo_files are not live repository reads.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", minLength: 1, maxLength: 4096 }
+      },
+      required: ["path"],
+      additionalProperties: false
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+  },
+  {
+    name: "themis_read_query",
+    description: "Run one fixed, allowlisted AQL read operation: count a collection or return an unordered bounded page of its positive numeric IDs. The server may scan the selected allowlisted collection, but output and paging are bounded; arbitrary AQL, writes, and bind variables are rejected.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        operation: { type: "string", enum: ["count", "page_numbers"] },
+        collection: {
+          type: "string",
+          enum: ["issues", "prs", "pr_file_sets", "pr_commit_sets", "repo_files"]
+        },
+        offset: { type: "integer", minimum: 0, maximum: 10000, default: 0 },
+        limit: { type: "integer", minimum: 1, maximum: 100, default: 100 }
+      },
+      required: ["operation", "collection"],
+      additionalProperties: false
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+  },
+  {
+    name: "themis_hybrid_readiness",
+    description: "Inspect bounded server capability and vector-index configuration for hybrid-search readiness. This tool never executes vector or hybrid search and does not claim semantic retrieval is available.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
   }
 ];
+
+const compatibilityByClient = new WeakMap<
+  DevDbClient,
+  Awaited<ReturnType<DevDbClient["checkMcpCompatibility"]>>
+>();
 
 const protocols = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_MESSAGE_BYTES = 128_000;
@@ -173,6 +230,32 @@ async function callTool(client: DevDbClient, params: unknown): Promise<object> {
         Object.keys(args).length === 2 && typeof args.table === "string" &&
         numberArray(args.numbers)) {
       result = await client.readEntities(args.table, args.numbers);
+    } else if (params.name === "themis_graph_traverse" &&
+        Object.keys(args).every((key) => ["start_vertex", "max_depth"].includes(key)) &&
+        typeof args.start_vertex === "string" &&
+        (args.max_depth === undefined || typeof args.max_depth === "number")) {
+      result = await client.graphTraverse(
+        args.start_vertex, args.max_depth === undefined ? 1 : args.max_depth as number
+      );
+    } else if (params.name === "themis_get_repo_file" &&
+        Object.keys(args).length === 1 && typeof args.path === "string") {
+      result = await client.readRepositoryFile(args.path);
+    } else if (params.name === "themis_read_query" &&
+        Object.hasOwn(args, "operation") && Object.hasOwn(args, "collection") &&
+        Object.keys(args).every((key) =>
+          ["operation", "collection", "offset", "limit"].includes(key)) &&
+        typeof args.operation === "string" && typeof args.collection === "string" &&
+        (args.offset === undefined || typeof args.offset === "number") &&
+        (args.limit === undefined || typeof args.limit === "number")) {
+      result = await client.readBoundedQuery(
+        args.operation as "count" | "page_numbers",
+        args.collection,
+        args.offset === undefined ? 0 : args.offset as number,
+        args.limit === undefined ? 100 : args.limit as number
+      );
+    } else if (params.name === "themis_hybrid_readiness" &&
+        Object.keys(args).length === 0) {
+      result = await client.hybridReadiness();
     } else {
       return toolError("Tool or arguments are not allowed.");
     }
@@ -219,7 +302,10 @@ export async function handleMessage(
       const requested = record(message.params) ? message.params.protocolVersion : undefined;
       if (expectedContractVersion !== undefined) {
         try {
-          await client.checkMcpCompatibility(expectedContractVersion);
+          compatibilityByClient.set(
+            client,
+            await client.checkMcpCompatibility(expectedContractVersion)
+          );
         } catch (error) {
           return {
             jsonrpc: "2.0",
@@ -248,7 +334,20 @@ export async function handleMessage(
       result = {};
       break;
     case "tools/list":
-      result = { tools };
+      {
+        const compatibility = compatibilityByClient.get(client);
+        const devdbCapabilities = compatibility &&
+          record(compatibility.capabilities.devdb_mcp)
+          ? compatibility.capabilities.devdb_mcp
+          : undefined;
+        const graphSupported =
+          devdbCapabilities?.graph_traversal_contract_version === 1;
+        result = {
+          tools: graphSupported
+            ? tools
+            : tools.filter(tool => tool.name !== "themis_graph_traverse")
+        };
+      }
       break;
     case "tools/call":
       result = await callTool(client, message.params);

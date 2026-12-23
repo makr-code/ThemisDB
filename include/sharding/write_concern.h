@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <string>
 #include <chrono>
+#include <optional>
 
 namespace themis::sharding {
 
@@ -52,6 +53,28 @@ inline WriteConcern parseWriteConcern(const std::string& str) {
         return WriteConcern::QUORUM;
     }
     return WriteConcern::INVALID;
+}
+
+/**
+ * @brief Strictly parse a write-concern token without defaulting to ONE.
+ * @param str Exact supported token (`ONE`, `MAJORITY`, `ALL`, `QUORUM` and
+ *            existing case/numeric aliases).
+ * @return Parsed concern, or nullopt for an unknown token.
+ */
+inline std::optional<WriteConcern> tryParseWriteConcern(const std::string& str) {
+    if (str == "ONE" || str == "one" || str == "1") {
+        return WriteConcern::ONE;
+    }
+    if (str == "MAJORITY" || str == "majority") {
+        return WriteConcern::MAJORITY;
+    }
+    if (str == "ALL" || str == "all") {
+        return WriteConcern::ALL;
+    }
+    if (str == "QUORUM" || str == "quorum" || str == "Q") {
+        return WriteConcern::QUORUM;
+    }
+    return std::nullopt;
 }
 
 /**

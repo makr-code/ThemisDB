@@ -3,10 +3,13 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -45,6 +48,19 @@ public:
         return delegate_->Prefetch(offset, length);
     }
 
+    rocksdb::Status MultiRead(
+        rocksdb::ReadRequest* requests,
+        size_t count) override {
+        if (!fail_reads_->load(std::memory_order_acquire)) {
+            return delegate_->MultiRead(requests, count);
+        }
+        for (size_t index = 0; index < count; ++index) {
+            requests[index].status = rocksdb::Status::IOError(
+                "injected secondary-index read failure");
+        }
+        return rocksdb::Status::OK();
+    }
+
 private:
     std::unique_ptr<rocksdb::RandomAccessFile> delegate_;
     std::shared_ptr<std::atomic<bool>> fail_reads_;
@@ -76,6 +92,89 @@ private:
     std::shared_ptr<std::atomic<bool>> fail_reads_;
 };
 
+class BlockingIndexReadFile final : public rocksdb::RandomAccessFile {
+public:
+    using BlockRead = std::function<void()>;
+
+    BlockingIndexReadFile(std::unique_ptr<rocksdb::RandomAccessFile> delegate,
+                          BlockRead block_read)
+        : delegate_(std::move(delegate)),
+          block_read_(std::move(block_read)) {}
+
+    rocksdb::Status Read(
+        uint64_t offset, size_t bytes, rocksdb::Slice* result,
+        char* scratch) const override {
+        block_read_();
+        return delegate_->Read(offset, bytes, result, scratch);
+    }
+
+    rocksdb::Status Prefetch(
+        uint64_t offset, size_t length) override {
+        return delegate_->Prefetch(offset, length);
+    }
+
+private:
+    std::unique_ptr<rocksdb::RandomAccessFile> delegate_;
+    BlockRead block_read_;
+};
+
+class BlockingIndexReadEnv final : public rocksdb::EnvWrapper {
+public:
+    BlockingIndexReadEnv()
+        : rocksdb::EnvWrapper(rocksdb::Env::Default()) {}
+
+    rocksdb::Status NewRandomAccessFile(
+        const std::string& file_name,
+        std::unique_ptr<rocksdb::RandomAccessFile>* result,
+        const rocksdb::EnvOptions& options) override {
+        auto status = target()->NewRandomAccessFile(
+            file_name, result, options);
+        if (!status.ok() ||
+            std::filesystem::path(file_name).extension() != ".sst") {
+            return status;
+        }
+        *result = std::make_unique<BlockingIndexReadFile>(
+            std::move(*result), [this] { blockIfArmed(); });
+        return status;
+    }
+
+    void arm() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        blocked_ = false;
+        armed_ = true;
+    }
+
+    bool waitUntilBlocked(
+        std::chrono::seconds timeout = std::chrono::seconds(5)) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        return cv_.wait_for(lock, timeout, [this] { return blocked_; });
+    }
+
+    void release() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            armed_ = false;
+        }
+        cv_.notify_all();
+    }
+
+private:
+    void blockIfArmed() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (!armed_) {
+            return;
+        }
+        blocked_ = true;
+        cv_.notify_all();
+        cv_.wait(lock, [this] { return !armed_; });
+    }
+
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    bool armed_ = false;
+    bool blocked_ = false;
+};
+
 class SecondaryIndexStagedWritesTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -99,6 +198,7 @@ protected:
         }
         db_.reset();
         read_failure_env_.reset();
+        blocking_read_env_.reset();
         std::error_code error;
         fs::remove_all(db_path_, error);
     }
@@ -162,12 +262,206 @@ protected:
         return count;
     }
 
+    SecondaryIndexManager::Status createKind(std::string_view kind,
+                                            std::string_view table) {
+        if (kind == "regular") {
+            return index_->createIndex(table, "value");
+        }
+        if (kind == "composite") {
+            return index_->createCompositeIndex(
+                table, {"first", "second"});
+        }
+        if (kind == "sparse") {
+            return index_->createSparseIndex(table, "value");
+        }
+        return index_->createRangeIndex(table, "value");
+    }
+
+    bool hasKind(std::string_view kind, std::string_view table) {
+        if (kind == "regular") {
+            return index_->hasIndex(table, "value");
+        }
+        if (kind == "composite") {
+            return index_->hasCompositeIndex(table, {"first", "second"});
+        }
+        if (kind == "sparse") {
+            return index_->hasSparseIndex(table, "value");
+        }
+        return index_->hasRangeIndex(table, "value");
+    }
+
+    std::string entryPrefix(std::string_view kind, std::string_view table) {
+        if (kind == "regular" || kind == "composite") {
+            const std::string columns =
+                kind == "regular" ? "value" : "first+second";
+            return "idx:" + std::string(table) + ":" + columns + ":";
+        }
+        if (kind == "sparse") {
+            return "sidx:" + std::string(table) + ":value:";
+        }
+        return "ridx:v1:" + std::string(table) + ":value:";
+    }
+
+    void reopen(rocksdb::Env* env = nullptr) {
+        index_.reset();
+        ASSERT_NE(db_, nullptr);
+        db_->close();
+        db_.reset();
+        RocksDBWrapper::Config config;
+        config.db_path = db_path_.string();
+        config.enable_blobdb = false;
+        config.enable_statistics = false;
+        config.env = env;
+        db_ = std::make_unique<RocksDBWrapper>(config);
+        ASSERT_TRUE(db_->open());
+        index_ = std::make_unique<SecondaryIndexManager>(*db_);
+    }
+
     fs::path db_path_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<SecondaryIndexManager> index_;
     std::shared_ptr<std::atomic<bool>> read_failure_;
     std::unique_ptr<IndexReadFailureEnv> read_failure_env_;
+    std::unique_ptr<BlockingIndexReadEnv> blocking_read_env_;
 };
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       CreationFencesConcurrentPutAndDeleteForEveryBackfilledType) {
+    const std::vector<std::string> kinds = {
+        "regular", "composite", "sparse", "range"};
+    for (const auto& kind : kinds) {
+        const std::string table = "create_fence_" + kind;
+        ASSERT_TRUE(db_->put(
+            KeySchema::makeRelationalKey(table, "keep"),
+            entity("keep", "old").serialize()));
+        ASSERT_TRUE(db_->put(
+            KeySchema::makeRelationalKey(table, "delete"),
+            entity("delete", "deleted").serialize()));
+    }
+    db_->flush();
+
+    blocking_read_env_ = std::make_unique<BlockingIndexReadEnv>();
+    reopen(blocking_read_env_.get());
+
+    for (const auto& kind : kinds) {
+        const std::string table = "create_fence_" + kind;
+        blocking_read_env_->arm();
+        auto create = std::async(std::launch::async, [&] {
+            return createKind(kind, table);
+        });
+        EXPECT_TRUE(blocking_read_env_->waitUntilBlocked());
+
+        auto put = std::async(std::launch::async, [&] {
+            return index_->put(table, entity("put", "new"));
+        });
+        auto erase = std::async(std::launch::async, [&] {
+            return index_->erase(table, "delete");
+        });
+        EXPECT_EQ(put.wait_for(50ms), std::future_status::timeout);
+        EXPECT_EQ(erase.wait_for(50ms), std::future_status::timeout);
+
+        blocking_read_env_->release();
+        const auto create_status = create.get();
+        ASSERT_TRUE(create_status.ok) << create_status.message;
+        ASSERT_TRUE(put.get().ok);
+        ASSERT_TRUE(erase.get().ok);
+
+        EXPECT_TRUE(hasKind(kind, table));
+        if (kind == "composite") {
+            auto [lookup_status, lookup] =
+                index_->scanKeysEqualComposite(
+                    table, {"first", "second"}, {"a", "b"});
+            ASSERT_TRUE(lookup_status.ok);
+            EXPECT_EQ(lookup, (std::vector<std::string>{"keep", "put"}));
+        } else if (kind == "range") {
+            auto [old_status, old_lookup] =
+                index_->scanKeysRange(
+                    table, "value", "old", "old", true, true);
+            ASSERT_TRUE(old_status.ok);
+            EXPECT_EQ(old_lookup, std::vector<std::string>{"keep"});
+            auto [new_status, new_lookup] =
+                index_->scanKeysRange(
+                    table, "value", "new", "new", true, true);
+            ASSERT_TRUE(new_status.ok);
+            EXPECT_EQ(new_lookup, std::vector<std::string>{"put"});
+            auto [deleted_status, deleted_lookup] =
+                index_->scanKeysRange(
+                    table, "value", "deleted", "deleted", true, true);
+            ASSERT_TRUE(deleted_status.ok);
+            EXPECT_TRUE(deleted_lookup.empty());
+        } else {
+            auto [old_status, old_lookup] =
+                index_->scanKeysEqual(table, "value", "old");
+            ASSERT_TRUE(old_status.ok);
+            EXPECT_EQ(old_lookup, std::vector<std::string>{"keep"});
+            auto [new_status, new_lookup] =
+                index_->scanKeysEqual(table, "value", "new");
+            ASSERT_TRUE(new_status.ok);
+            EXPECT_EQ(new_lookup, std::vector<std::string>{"put"});
+            auto [deleted_status, deleted_lookup] =
+                index_->scanKeysEqual(table, "value", "deleted");
+            ASSERT_TRUE(deleted_status.ok);
+            EXPECT_TRUE(deleted_lookup.empty());
+        }
+    }
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       CreationReturnsInProgressWithoutFallbackOnWriterContention) {
+    auto writer = db_->createWriteBatch();
+    ASSERT_TRUE(writer);
+    ASSERT_TRUE(index_->put(
+        "writer_fence", entity("held", "held"), *writer).ok);
+
+    const std::vector<std::string> kinds = {
+        "regular", "composite", "sparse", "range"};
+    for (const auto& kind : kinds) {
+        const auto status =
+            createKind(kind, "contended_create_" + kind);
+        EXPECT_FALSE(status.ok);
+        EXPECT_EQ(status.outcome,
+                  SecondaryIndexManager::Status::Outcome::InProgress)
+            << status.message;
+        EXPECT_TRUE(
+            status.message.find("another secondary-index") !=
+            std::string::npos);
+    }
+    writer->rollback();
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       FailedCreationRollsBackRetriesAndSurvivesReopenForEveryType) {
+    const std::vector<std::string> kinds = {
+        "regular", "composite", "sparse", "range"};
+    for (const auto& kind : kinds) {
+        const std::string table = "create_rollback_" + kind;
+        ASSERT_TRUE(db_->put(
+            KeySchema::makeRelationalKey(table, "valid"),
+            entity("valid", "value-valid").serialize()));
+        ASSERT_TRUE(db_->put(
+            KeySchema::makeRelationalKey(table, "corrupt"),
+            std::vector<uint8_t>{'{'}));
+
+        const auto failed = createKind(kind, table);
+        ASSERT_FALSE(failed.ok);
+        EXPECT_FALSE(hasKind(kind, table));
+        EXPECT_EQ(countPrefix(entryPrefix(kind, table)), 0u);
+
+        ASSERT_TRUE(db_->del(
+            KeySchema::makeRelationalKey(table, "corrupt")));
+        const auto retried = createKind(kind, table);
+        ASSERT_TRUE(retried.ok) << retried.message;
+        EXPECT_TRUE(hasKind(kind, table));
+        EXPECT_EQ(countPrefix(entryPrefix(kind, table)), 1u);
+    }
+
+    reopen();
+    for (const auto& kind : kinds) {
+        const std::string table = "create_rollback_" + kind;
+        EXPECT_TRUE(hasKind(kind, table));
+        EXPECT_EQ(countPrefix(entryPrefix(kind, table)), 1u);
+    }
+}
 
 TEST_F(SecondaryIndexStagedWritesTest, SameKeyMutationsObserveTheBatchOverlay) {
     ASSERT_TRUE(index_->createIndex("users", "value").ok);
@@ -815,6 +1109,108 @@ TEST_F(SecondaryIndexStagedWritesTest,
     EXPECT_EQ(live_keys, std::vector<std::string>{"preserved"});
     ASSERT_TRUE(index_->rebuildIndex("read_failure", "value").ok);
     EXPECT_EQ(countPrefix("__rb__:idx:read_failure:value:"), 0u);
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       DropScanFailurePreservesEverySecondaryIndexCategory) {
+    index_.reset();
+    db_->close();
+    db_.reset();
+
+    read_failure_ = std::make_shared<std::atomic<bool>>(false);
+    read_failure_env_ =
+        std::make_unique<IndexReadFailureEnv>(read_failure_);
+    RocksDBWrapper::Config config;
+    config.db_path = db_path_.string();
+    config.env = read_failure_env_.get();
+    config.enable_high_parallel_tuning = false;
+    config.block_cache_size_mb = 0;
+    config.bloom_bits_per_key = 0;
+    config.cache_index_and_filter_blocks = false;
+    config.pin_l0_filter_and_index_blocks_in_cache = false;
+    config.enable_blobdb = false;
+    config.enable_statistics = false;
+    db_ = std::make_unique<RocksDBWrapper>(config);
+    ASSERT_TRUE(db_->open());
+    index_ = std::make_unique<SecondaryIndexManager>(*db_);
+
+    ASSERT_TRUE(index_->createIndex("regular", "value").ok);
+    ASSERT_TRUE(index_->createCompositeIndex(
+                    "composite", {"first", "second"}).ok);
+    ASSERT_TRUE(index_->createSparseIndex("sparse", "value").ok);
+    ASSERT_TRUE(index_->createPartialIndex(
+                    "partial", "value", "active = 'yes'").ok);
+    ASSERT_TRUE(index_->put("regular", entity("regular-one")).ok);
+    ASSERT_TRUE(index_->put("composite", entity("composite-one")).ok);
+    ASSERT_TRUE(index_->put("sparse", entity("sparse-one")).ok);
+    ASSERT_TRUE(index_->put("partial", entity("partial-one")).ok);
+    ASSERT_TRUE(index_->put("range", entity("range-one")).ok);
+    ASSERT_TRUE(index_->createRangeIndex("range", "value").ok);
+    ASSERT_TRUE(index_->createFulltextIndex("fulltext", "value").ok);
+    ASSERT_TRUE(index_->put("fulltext", entity("fulltext-one")).ok);
+    db_->flush();
+    ASSERT_TRUE(db_->close());
+    ASSERT_TRUE(db_->open());
+
+    const auto expectScanFailure = [this](
+                                       const std::string& kind,
+                                       const auto& drop) {
+        SCOPED_TRACE(kind);
+        ASSERT_TRUE(db_->close());
+        ASSERT_TRUE(db_->open());
+        read_failure_->store(true, std::memory_order_release);
+        const auto failed = drop();
+        read_failure_->store(false, std::memory_order_release);
+        EXPECT_FALSE(failed.ok);
+        EXPECT_TRUE(
+            failed.message.find("scan failed") != std::string::npos ||
+            failed.message.find("injected secondary-index read failure") !=
+                std::string::npos)
+            << failed.message;
+    };
+
+    expectScanFailure("regular",
+                      [this] { return index_->dropIndex("regular", "value"); });
+    EXPECT_TRUE(index_->hasIndex("regular", "value"));
+    EXPECT_EQ(countPrefix("idx:regular:value:"), 1u);
+
+    expectScanFailure(
+        "composite",
+        [this] {
+            return index_->dropCompositeIndex(
+                "composite", {"first", "second"});
+        });
+    EXPECT_TRUE(index_->hasCompositeIndex(
+        "composite", {"first", "second"}));
+    EXPECT_EQ(countPrefix("idx:composite:first+second:"), 1u);
+
+    expectScanFailure(
+        "sparse",
+        [this] { return index_->dropSparseIndex("sparse", "value"); });
+    EXPECT_TRUE(index_->hasSparseIndex("sparse", "value"));
+    EXPECT_EQ(countPrefix("sidx:sparse:value:"), 1u);
+
+    expectScanFailure(
+        "range",
+        [this] { return index_->dropRangeIndex("range", "value"); });
+    EXPECT_TRUE(index_->hasRangeIndex("range", "value"));
+    EXPECT_EQ(countPrefix("ridx:v1:range:value:"), 1u);
+
+    expectScanFailure(
+        "partial",
+        [this] { return index_->dropPartialIndex("partial", "value"); });
+    EXPECT_TRUE(index_->hasPartialIndex("partial", "value"));
+    EXPECT_EQ(countPrefix("pidx:partial:value:"), 1u);
+
+    expectScanFailure(
+        "fulltext",
+        [this] {
+            return index_->dropFulltextIndex("fulltext", "value");
+        });
+    EXPECT_TRUE(index_->hasFulltextIndex("fulltext", "value"));
+    EXPECT_EQ(countPrefix("ftidx:fulltext:value:"), 1u);
+    EXPECT_GT(countPrefix("fttf:fulltext:value:"), 0u);
+    EXPECT_GT(countPrefix("ftdlen:fulltext:value:"), 0u);
 }
 
 TEST_F(SecondaryIndexStagedWritesTest,

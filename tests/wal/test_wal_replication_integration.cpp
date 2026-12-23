@@ -9,6 +9,9 @@
 #include <gtest/gtest.h>
 #include <memory>
 #include <chrono>
+#include <atomic>
+#include <filesystem>
+#include <string>
 #include <thread>
 #include <nlohmann/json.hpp>
 
@@ -39,16 +42,24 @@ namespace themis::sharding::tests {
 class WALReplicationIntegrationTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        // Create WAL managers for primary and replicas
+        static std::atomic<uint64_t> sequence{0};
+        test_wal_directory_ =
+            std::filesystem::temp_directory_path() /
+            ("themis-wal-replication-integration-" +
+             std::to_string(
+                 std::chrono::steady_clock::now()
+                     .time_since_epoch().count()) +
+             "-" + std::to_string(sequence.fetch_add(1)));
+
+        // One primary owns the logical WAL. Replicas are apply-only and never
+        // instantiate a second local WAL.
         WALManagerConfig wal_cfg;
-        wal_cfg.wal_directory = "./test_wal_replication";
+        wal_cfg.wal_directory = test_wal_directory_.string();
         wal_cfg.segment_size = 1024 * 1024;  // 1 MB for testing
         wal_cfg.max_segments = 10;
         wal_cfg.sync_on_write = false;  // Faster for tests
         
         primary_wal_ = std::make_shared<WALManager>(wal_cfg);
-        replica1_wal_ = std::make_shared<WALManager>(wal_cfg);
-        replica2_wal_ = std::make_shared<WALManager>(wal_cfg);
         
         // Setup appliers (one per replica)
         WALApplierConfig applier_cfg;
@@ -94,14 +105,21 @@ protected:
     }
     
     void TearDown() override {
+        coordinator_.reset();
+        topology_.reset();
         if (primary_shipper_) {
-            // primary_shipper_->stop();
+            primary_shipper_->stop();
         }
+        primary_shipper_.reset();
+        replica2_applier_.reset();
+        replica1_applier_.reset();
+        primary_wal_.reset();
+        std::error_code ignored;
+        std::filesystem::remove_all(test_wal_directory_, ignored);
     }
     
+    std::filesystem::path test_wal_directory_;
     std::shared_ptr<WALManager> primary_wal_;
-    std::shared_ptr<WALManager> replica1_wal_;
-    std::shared_ptr<WALManager> replica2_wal_;
     
     std::shared_ptr<WALApplier> replica1_applier_;
     std::shared_ptr<WALApplier> replica2_applier_;
