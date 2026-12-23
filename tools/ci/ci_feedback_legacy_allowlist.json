@@ -29,7 +29,6 @@
     {"file": ".github/workflows/maintenance-build-issues.yml", "kind": "comment-update", "owner": "CI Team", "removal_target": "P1 feedback-router migration"},
     {"file": ".github/workflows/maintenance-housekeeping.yml", "kind": "issue-comment", "owner": "Maintainers", "removal_target": "P1 feedback-router migration"},
     {"file": ".github/workflows/maintenance-housekeeping.yml", "kind": "comment-update", "owner": "Maintainers", "removal_target": "P1 feedback-router migration"},
-    {"file": ".github/workflows/maintenance-housekeeping.yml", "kind": "issue-update", "owner": "Maintainers", "removal_target": "P1 feedback-router migration"},
     {"file": ".github/workflows/maintenance-pr-failure-diagnosis.yml", "kind": "issue-comment", "owner": "CI Team", "removal_target": "P1 feedback-router migration"},
     {"file": ".github/workflows/maintenance-pr-failure-diagnosis.yml", "kind": "comment-update", "owner": "CI Team", "removal_target": "P1 feedback-router migration"},
     {"file": ".github/workflows/maintenance-source-audit.yml", "kind": "gh-issue-create", "owner": "Audit Team", "removal_target": "P1 feedback-router migration"},
