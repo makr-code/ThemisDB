@@ -15,6 +15,7 @@
 #include <string>
 #include <memory>
 #include <functional>
+#include <mutex>
 #include <vector>
 
 namespace themis {
@@ -89,38 +90,61 @@ public:
     /**
      * @brief Load Plugin.
      * @param[in] libraryPath Input parameter.
-     * @return True when the operation succeeds.
+     * @return True when the plugin was admitted or was already admitted
+     *         with identical signed content; conflicting definitions and
+     *         verification failures return false.
+     * @note Thread safety: Concurrent load, scan, and unload operations are
+     *        serialized through plugin destruction and library closure.
+     *        Returned plugin pointers are borrowed and remain valid only while
+     *        the plugin is not unloaded.
      */
     bool loadPlugin(const std::string& libraryPath);
     
     /**
      * @brief Load Plugins From Directory.
      * @param[in] directoryPath Input parameter.
-     * @return Return value.
+     * @return Number of newly admitted plugins; identical admitted providers
+     *         do not contribute to the count.
+     * @note Thread safety: Mutating load, scan, and unload operations are
+     *        serialized. Reentrant mutation from plugin code is rejected;
+     *        read-only snapshots may continue during teardown.
+     *        Pointers returned by getLoadedPlugins() remain borrowed and are
+     *        not protected after that call returns.
      */
     size_t loadPluginsFromDirectory(const std::string& directoryPath);
     
     /**
      * @brief Unload Plugin.
      * @param[in] pluginName Input parameter.
+     * @note Thread safety: Mutating load, scan, and unload operations are serialized
+     *        through destruction and library closure. State snapshots remain
+     *        available during teardown but do not extend plugin lifetimes.
      */
     void unloadPlugin(const std::string& pluginName);
     
     /**
      * @brief Unload All Plugins.
+     * @note Thread safety: The loader operation and mutation guard remain active until
+     *        every plugin destructor and library close complete, so another
+     *        load/scan cannot overlap teardown. Reentrant mutation is rejected.
+     *        Snapshot operations may continue during teardown but do not extend
+     *        plugin lifetimes.
      */
     void unloadAllPlugins();
     
     /**
      * @brief Get Plugin.
      * @param[in] pluginName Input parameter.
-     * @return Pointer to the result.
+     * @return Borrowed pointer, or nullptr if not loaded. Its lifetime is not
+     *         extended or protected after this call returns.
      */
     BackendPlugin* getPlugin(const std::string& pluginName) const;
     
     /**
      * @brief Get Loaded Plugins.
-     * @return Return value.
+     * @return Borrowed plugin pointers. Each remains valid only while its
+     *         plugin is loaded; this snapshot does not extend plugin lifetime
+     *         or synchronize later pointer use with unload operations.
      */
     std::vector<BackendPlugin*> getLoadedPlugins() const;
 
@@ -135,6 +159,24 @@ private:
     
     std::vector<PluginHandle> plugins_;
     std::vector<std::string> trusted_signer_fingerprints_;
+    mutable std::mutex operationMutex_;
+    mutable std::recursive_mutex mutex_;
+
+    class CallbackGuard {
+    public:
+        CallbackGuard();
+        ~CallbackGuard();
+        CallbackGuard(const CallbackGuard&) = delete;
+        CallbackGuard& operator=(const CallbackGuard&) = delete;
+    };
+    static thread_local size_t callbackDepth_;
+
+    bool loadPluginLocked(const std::string& libraryPath);
+    std::vector<std::string> getLoadedPluginNames() const;
+    std::vector<PluginHandle> detachAllPlugins();
+    void destroyPluginHandles(std::vector<PluginHandle> plugins);
+
+    friend class BackendRegistry;
     
     /**
      * @brief Load Library.

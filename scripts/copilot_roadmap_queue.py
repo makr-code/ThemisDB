@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -18,8 +19,29 @@ WORKING_LABEL = "copilot/status-working"
 NEEDS_REVIEW_LABEL = "status:needs-review"
 NEEDS_HUMAN_LABEL = "status:needs-info"
 COPILOT_ASSIGNEE = "Copilot"
+COPILOT_COMMENT_AUTHORS = {"copilot", "copilot-swe-agent"}
 MAX_QUEUE_ISSUES = 100
 ROADMAP_SOURCE_MARKER = "Developer diary source key:"
+TRUSTED_ISSUE_BOTS = {"github-actions[bot]", "app/github-actions"}
+REQUIRED_REVIEW_WORKFLOWS = {
+    "Gate: PR Core",
+    "Gate: PR File Size",
+    "Gate: PR Doc Metadata",
+    "Gate: Workflow Guidelines Compliance",
+    "CodeQL",
+}
+PR_CONTRACT_HEADING = "## Copilot Task Summary"
+PR_CONTRACT_FIELDS = {
+    "Objective",
+    "Research",
+    "Plan",
+    "TODOs",
+    "Execution",
+    "Scope",
+    "Acceptance",
+    "Validation",
+    "Risks",
+}
 PRIORITY_ORDER = {
     "priority:critical": 0,
     "priority:high": 1,
@@ -28,13 +50,22 @@ PRIORITY_ORDER = {
 }
 
 
-def _run(repo_root: Path, args: list[str], *, stdin: str | None = None) -> str:
+def _run(
+    repo_root: Path,
+    args: list[str],
+    *,
+    stdin: str | None = None,
+    env: dict[str, str] | None = None,
+) -> str:
     result = subprocess.run(
         ["gh", *args],
         cwd=repo_root,
         input=stdin,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
         timeout=120,
         check=False,
     )
@@ -109,7 +140,7 @@ def _list_queue(repo_root: Path, repo: str) -> list[dict[str, Any]]:
             "--limit",
             str(MAX_QUEUE_ISSUES + 1),
             "--json",
-            "number,title,body,labels,assignees,createdAt,url",
+            "number,title,body,labels,assignees,author,createdAt,url",
         ],
     )
     if not isinstance(issues, list):
@@ -118,11 +149,28 @@ def _list_queue(repo_root: Path, repo: str) -> list[dict[str, Any]]:
         raise RuntimeError(
             f"Copilot queue inventory exceeds the bounded {MAX_QUEUE_ISSUES} issue limit"
         )
-    return [
+    candidates = [
         issue
         for issue in issues
         if ROADMAP_SOURCE_MARKER in str(issue.get("body") or "")
     ]
+    owner = repo.partition("/")[0].casefold()
+    untrusted = [
+        issue
+        for issue in candidates
+        if str((issue.get("author") or {}).get("login") or "").casefold()
+        not in {owner, *TRUSTED_ISSUE_BOTS}
+    ]
+    if untrusted:
+        raise RuntimeError(
+            "Untrusted issues carry queue/roadmap-copilot: "
+            + ", ".join(
+                f"#{issue['number']} by "
+                f"{(issue.get('author') or {}).get('login') or 'unknown'}"
+                for issue in untrusted
+            )
+        )
+    return candidates
 
 
 def _linked_pull_requests(repo_root: Path, repo: str, issue_number: int) -> list[int]:
@@ -161,6 +209,32 @@ def _pull_request(repo_root: Path, repo: str, number: int) -> dict[str, Any]:
     return result
 
 
+def _closes_issue(pull: dict[str, Any], repo: str, issue_number: int) -> bool:
+    body = str(pull.get("body") or "")
+    repository_ref = rf"(?:{re.escape(repo)}\s*)?"
+    return bool(
+        re.search(
+            rf"(?im)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+"
+            rf"{repository_ref}#{issue_number}\b",
+            body,
+        )
+    )
+
+
+def _is_copilot_pr_for_issue(pull: dict[str, Any], issue_number: int) -> bool:
+    head = pull.get("head") or {}
+    ref = str(head.get("ref") or "")
+    body = str(pull.get("body") or "")
+    if not ref.casefold().startswith("copilot/"):
+        return False
+    return bool(
+        re.search(
+            rf"(?im)\bComplete Roadmap issue\s+#{issue_number}\b",
+            body,
+        )
+    )
+
+
 def _checks(repo_root: Path, repo: str, number: int) -> list[dict[str, Any]]:
     checks = _json(
         repo_root,
@@ -170,14 +244,195 @@ def _checks(repo_root: Path, repo: str, number: int) -> list[dict[str, Any]]:
             str(number),
             "--repo",
             repo,
-            "--required",
             "--json",
             "bucket,name,state,workflow",
         ],
     )
-    if not isinstance(checks, list) or not checks:
-        raise RuntimeError(f"pull request #{number} has no required checks; refusing to mark it ready")
+    if not isinstance(checks, list):
+        raise RuntimeError(f"pull request #{number} returned invalid required-check data")
     return checks
+
+
+def _pull_request_comments(
+    repo_root: Path,
+    repo: str,
+    number: int,
+) -> list[dict[str, Any]]:
+    pages = _json(
+        repo_root,
+        [
+            "api",
+            "--paginate",
+            "--slurp",
+            f"repos/{repo}/issues/{number}/comments?per_page=100",
+        ],
+    )
+    return [
+        comment
+        for page in (pages if isinstance(pages, list) else [pages])
+        for comment in (page if isinstance(page, list) else [page])
+        if isinstance(comment, dict)
+    ]
+
+
+def _summary_from_text(text: str) -> str | None:
+    heading_matches = list(
+        re.finditer(
+            r"(?im)^#{1,3}\s+(Research|Plan|TODOs?|Execution)\s*$",
+            text,
+        )
+    )
+    sections = {}
+    for match in heading_matches:
+        tail = text[match.end():]
+        next_heading = re.search(r"(?im)^#{1,3}\s+.+$", tail)
+        value = tail[: next_heading.start()] if next_heading else tail
+        sections[match.group(1).casefold()] = re.sub(r"\s+", " ", value).strip()
+    markers = list(
+        re.finditer(
+            r"(?i)(?:\*\*)?(Objective|Research|Plan|TODOs?|Execution|Scope|Acceptance/Validation|Acceptance|Validation|Risks?)(?:\*\*)?\s*:",
+            text,
+        )
+    )
+    values: dict[str, str] = {}
+    for index, marker in enumerate(markers):
+        end = markers[index + 1].start() if index + 1 < len(markers) else len(text)
+        raw_field = marker.group(1).casefold()
+        fields = (
+            ("Acceptance", "Validation")
+            if raw_field == "acceptance/validation"
+            else ("TODOs",)
+            if raw_field in {"todo", "todos"}
+            else ("Risks",)
+            if raw_field == "risk"
+            else (marker.group(1).title(),)
+        )
+        value = text[marker.end():end].strip(" \t\r\n-*")
+        value = re.sub(r"\s+", " ", value)
+        if value:
+            for field in fields:
+                values[field] = value
+    phase_fields = {
+        "research": "Research",
+        "plan": "Plan",
+        "todo": "TODOs",
+        "todos": "TODOs",
+        "execution": "Execution",
+    }
+    for key, field in phase_fields.items():
+        if sections.get(key) and field not in values:
+            values[field] = sections[key]
+    if set(values) != PR_CONTRACT_FIELDS:
+        return None
+    return "\n".join(
+        [
+            PR_CONTRACT_HEADING,
+            "",
+            *[
+                f"- {field}: {values[field]}"
+                for field in (
+                    "Objective",
+                    "Research",
+                    "Plan",
+                    "TODOs",
+                    "Execution",
+                    "Scope",
+                    "Acceptance",
+                    "Validation",
+                    "Risks",
+                )
+            ],
+        ]
+    )
+
+
+def _pr_contract_issues(summary: str) -> list[str]:
+    issues: list[str] = []
+    todo_match = re.search(
+        r"(?im)^-\s+TODOs:\s*(.+?)\s*$",
+        summary,
+    )
+    if not todo_match:
+        issues.append("TODOs field is missing")
+    else:
+        todo_text = todo_match.group(1)
+        completed = len(re.findall(r"\[x\]", todo_text, re.I))
+        open_items = len(re.findall(r"\[\s\]", todo_text))
+        if completed == 0:
+            issues.append("TODOs contain no completed checkbox")
+        if open_items:
+            issues.append("TODOs contain open checkboxes")
+    for field in ("Research", "Plan", "Execution"):
+        match = re.search(
+            rf"(?im)^-\s+{field}:\s*(.+?)\s*$",
+            summary,
+        )
+        if not match:
+            issues.append(f"{field} field is missing")
+        else:
+            value = match.group(1).strip().casefold()
+            if not value or "<" in value or value in {"todo", "tbd", "n/a", "pending"}:
+                issues.append(f"{field} field is not actionable")
+    return issues
+
+
+def _visible_pr_body(body: str) -> str:
+    return re.sub(
+        r"(?is)<details>\s*.*?</details>",
+        "",
+        body,
+    ).strip()
+
+
+def _copilot_comment_contract(
+    repo_root: Path,
+    repo: str,
+    number: int,
+) -> str | None:
+    comments = _pull_request_comments(repo_root, repo, number)
+    for comment in reversed(comments):
+        user = comment.get("user") or {}
+        login = str(user.get("login") or "").casefold()
+        if login not in COPILOT_COMMENT_AUTHORS:
+            continue
+        summary = _summary_from_text(str(comment.get("body") or ""))
+        if summary:
+            return summary
+    return None
+
+
+def _request_pr_work_order(
+    repo_root: Path,
+    repo: str,
+    issue: dict[str, Any],
+    number: int,
+    pull: dict[str, Any],
+    *,
+    apply: bool,
+) -> bool:
+    head_sha = str((pull.get("head") or {}).get("sha") or "unknown")
+    marker = (
+        f"<!-- copilot-roadmap-work-order:"
+        f"{issue['number']}:{head_sha} -->"
+    )
+    comments = _pull_request_comments(repo_root, repo, number)
+    if any(marker in str(comment.get("body") or "") for comment in comments):
+        return False
+    if apply:
+        body = "\n\n".join(
+            [
+                marker,
+                "@copilot Continue this existing pull request. Do not create a new PR or ask for a technical approval.",
+                _work_order(issue),
+            ]
+        )
+        _api(
+            repo_root,
+            f"{repo}/issues/{number}/comments",
+            method="POST",
+            fields={"body": body},
+        )
+    return True
 
 
 def _replace_labels(repo_root: Path, repo: str, issue: dict[str, Any], add: set[str], remove: set[str]) -> None:
@@ -190,6 +445,143 @@ def _replace_labels(repo_root: Path, repo: str, issue: dict[str, Any], add: set[
     )
 
 
+def _work_order(issue: dict[str, Any]) -> str:
+    body = str(issue.get("body") or "")
+    sections = {
+        "Objective": re.search(
+            r"(?im)^-\s+Objective:\s*(.+?)\s*$",
+            body,
+        ),
+        "Scope": re.search(
+            r"(?im)^-\s+Scope:\s*(.+?)\s*$",
+            body,
+        ),
+        "Acceptance": re.findall(
+            r"(?im)^-\s+\[\s\]\s+Resolve:\s*(.+?)\s*$",
+            body,
+        ),
+        "Validation": re.findall(
+            r"(?im)^-\s+(Keep the implementation|Run the smallest|Add or update|Record exact)\s+(.+?)\s*$",
+            body,
+        ),
+    }
+    objective = sections["Objective"].group(1) if sections["Objective"] else issue["title"]
+    scope = sections["Scope"].group(1) if sections["Scope"] else "Only files required by the acceptance criterion"
+    acceptance = sections["Acceptance"] or [issue["title"]]
+    validation = [
+        f"{prefix} {detail}".strip()
+        for prefix, detail in sections["Validation"]
+    ] or ["Run the smallest build and test target covering the changed files."]
+    acceptance_lines = "\n".join(
+        f"{index}. {criterion}"
+        for index, criterion in enumerate(acceptance, start=1)
+    )
+    validation_lines = "\n".join(
+        f"{index}. {criterion}"
+        for index, criterion in enumerate(validation, start=1)
+    )
+    return "\n".join(
+        [
+            "DERIVED WORK ORDER",
+            f"Objective: {objective}",
+            f"Scope: {scope}",
+            "Acceptance:",
+            acceptance_lines,
+            "Validation:",
+            validation_lines,
+            "Research → Plan → TODO → Execute → Verify:",
+            "1. Research the exact source, existing implementation, tests, architecture/API evidence, and prior PRs.",
+            "2. Plan the smallest repository-consistent solution and record non-goals.",
+            "3. Convert the plan into a concrete TODO checklist with one item per verifiable change.",
+            "4. Execute the TODOs without pausing for approval on ordinary technical choices; reuse existing PR work.",
+            "5. Verify each TODO with the smallest focused build, test, lint, or CI contract.",
+            "6. Update the PR Research, Plan, TODO, Execution, and Copilot Task Summary sections.",
+            "7. Stop only for an external blocker; choose repository-consistent best practice otherwise.",
+        ]
+    )
+
+
+def _create_copilot_task(
+    repo_root: Path,
+    repo: str,
+    issue: dict[str, Any],
+) -> str:
+    pr_contract = """\
+EXECUTION POLICY ONLY — NOT A DELIVERABLE
+
+For a Copilot-ready issue, choose the smallest repository-consistent
+best-practice solution without asking for approval on ordinary technical
+decisions. Resolve ambiguity from repository code, tests, architecture docs,
+and existing conventions. Document the selected approach and rationale.
+
+Pause for human input only when the acceptance criterion genuinely depends on
+external authorization, unavailable hardware or credentials, or contradictory
+repository requirements that cannot be resolved safely. Do not ask for approval
+merely to choose APIs, test structure, formatting, or a compatible
+implementation detail.
+
+MANDATORY COMPLETION CONTRACT
+
+Before the agent task completes, update the pull request body itself with this exact section:
+
+## Copilot Task Summary
+
+- Objective: <one sentence for the acceptance criterion>
+- Research: <evidence reviewed and constraints found>
+- Plan: <ordered repository-consistent approach and non-goals>
+- TODOs: <completed checklist derived from the plan>
+- Execution: <what was implemented and which TODOs were completed>
+- Scope: <changed files and explicit non-goals>
+- Acceptance: <result for the single source checkbox>
+- Validation: <exact build/test commands and outcomes>
+- Risks: <remaining risks or "none">
+
+Do not report the task as complete while Research, Plan, TODO, or the final
+section is missing, or while the single acceptance criterion is unresolved.
+Keep the pull request as a Draft until all required checks report pass or skip.
+"""
+    prompt = "\n\n".join(
+        [
+            f"PRIMARY TASK — COMPLETE ISSUE #{issue['number']}: {issue['title']}",
+            _work_order(issue),
+            pr_contract,
+            f"Source issue: {issue.get('url') or f'https://github.com/{repo}/issues/{issue['number']}'}",
+            str(issue.get("body") or ""),
+            "Preserve the repository PR template outside the required task summary.",
+            f"Fixes #{issue['number']}",
+        ]
+    )
+    agent_token = os.environ.get("COPILOT_OAUTH_TOKEN")
+    agent_env = None
+    if agent_token:
+        agent_env = os.environ.copy()
+        agent_env["GH_TOKEN"] = agent_token
+    elif os.environ.get("GITHUB_ACTIONS") == "true":
+        raise RuntimeError(
+            "COPILOT_OAUTH_TOKEN is required to create a Copilot coding-agent task"
+        )
+    output = _run(
+        repo_root,
+        [
+            "agent-task",
+            "create",
+            "-F",
+            "-",
+            "--repo",
+            repo,
+            "--base",
+            "develop",
+        ],
+        stdin=prompt,
+        env=agent_env,
+    ).strip()
+    if not output:
+        raise RuntimeError(
+            f"GitHub accepted issue #{issue['number']} without returning agent task evidence"
+        )
+    return output
+
+
 def _dispatch(repo_root: Path, repo: str, issue: dict[str, Any], *, apply: bool) -> dict[str, Any]:
     result = {
         "action": "assign" if apply else "would_assign",
@@ -197,12 +589,7 @@ def _dispatch(repo_root: Path, repo: str, issue: dict[str, Any], *, apply: bool)
         "url": issue.get("url"),
     }
     if apply:
-        _api(
-            repo_root,
-            f"{repo}/issues/{issue['number']}/assignees",
-            method="POST",
-            fields={"assignees": [COPILOT_ASSIGNEE]},
-        )
+        result["agent_task"] = _create_copilot_task(repo_root, repo, issue)
         _replace_labels(
             repo_root,
             repo,
@@ -210,6 +597,29 @@ def _dispatch(repo_root: Path, repo: str, issue: dict[str, Any], *, apply: bool)
             {DELEGATED_LABEL, WORKING_LABEL},
             {NEEDS_REVIEW_LABEL, NEEDS_HUMAN_LABEL},
         )
+    return result
+
+
+def _dispatch_next(
+    repo_root: Path,
+    repo: str,
+    queue: list[dict[str, Any]],
+    excluded_issue: int,
+    *,
+    apply: bool,
+) -> dict[str, Any]:
+    candidates = sorted(
+        (issue for issue in queue if issue["number"] != excluded_issue),
+        key=lambda issue: (
+            _priority_rank(issue),
+            issue.get("createdAt") or "",
+            issue["number"],
+        ),
+    )
+    if not candidates:
+        return {"action": "idle", "queue_count": max(0, len(queue) - 1)}
+    result = _dispatch(repo_root, repo, candidates[0], apply=apply)
+    result["queue_count"] = max(0, len(queue) - 1)
     return result
 
 
@@ -237,10 +647,14 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
         return result
 
     issue = active[0]
-    linked = [
-        (number, _pull_request(repo_root, repo, number))
-        for number in _linked_pull_requests(repo_root, repo, issue["number"])
-    ]
+    linked = []
+    for number in _linked_pull_requests(repo_root, repo, issue["number"]):
+        pull = _pull_request(repo_root, repo, number)
+        if (
+            _closes_issue(pull, repo, issue["number"])
+            or _is_copilot_pr_for_issue(pull, issue["number"])
+        ):
+            linked.append((number, pull))
     linked_open = [(number, pull) for number, pull in linked if pull.get("state") == "open"]
     if len(linked_open) > 1:
         raise RuntimeError(
@@ -263,6 +677,13 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
                         {"status:ready"},
                         {QUEUE_LABEL, DELEGATED_LABEL, WORKING_LABEL},
                     )
+                    result["next"] = _dispatch_next(
+                        repo_root,
+                        repo,
+                        queue,
+                        issue["number"],
+                        apply=True,
+                    )
                 return result
             else:
                 result = {"action": "needs_human" if apply else "would_mark_needs_human", "issue": issue["number"]}
@@ -278,16 +699,106 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
         return {"action": "waiting_for_copilot_pr", "issue": issue["number"]}
 
     number, pull = linked_open[0]
-    if not pull.get("draft"):
-        if NEEDS_REVIEW_LABEL not in _label_names(issue) and apply:
-            _replace_labels(repo_root, repo, issue, {NEEDS_REVIEW_LABEL}, {WORKING_LABEL})
+    body = str(pull.get("body") or "")
+    visible_body = _visible_pr_body(body)
+    missing_contract = []
+    if PR_CONTRACT_HEADING.casefold() not in visible_body.casefold():
+        missing_contract.append(PR_CONTRACT_HEADING)
+    summary_start = visible_body.casefold().find(
+        PR_CONTRACT_HEADING.casefold()
+    )
+    summary = visible_body[summary_start:] if summary_start >= 0 else ""
+    missing_contract.extend(
+        field
+        for field in sorted(PR_CONTRACT_FIELDS)
+        if not re.search(
+            rf"(?im)^(?:[-*]\s*)?(?:\*\*)?{re.escape(field)}(?:\*\*)?\s*:",
+            summary,
+        )
+    )
+    if missing_contract:
+        comment_contract = _copilot_comment_contract(repo_root, repo, number)
+        if comment_contract:
+            if not apply:
+                return {
+                    "action": "would_materialize_pr_contract",
+                    "issue": issue["number"],
+                    "pull_request": number,
+                    "source": "copilot_comment",
+                }
+            existing_summary = body.casefold().find(
+                PR_CONTRACT_HEADING.casefold()
+            )
+            if existing_summary >= 0:
+                body = f"{body[:existing_summary].rstrip()}\n\n{comment_contract}\n"
+            else:
+                body = f"{body.rstrip()}\n\n{comment_contract}\n"
+            _api(
+                repo_root,
+                f"{repo}/pulls/{number}",
+                method="PATCH",
+                fields={"body": body},
+            )
+            pull["body"] = body
+            missing_contract = []
+    if missing_contract:
+        if _request_pr_work_order(
+            repo_root,
+            repo,
+            issue,
+            number,
+            pull,
+            apply=apply,
+        ):
+            return {
+                "action": "requested_pr_work_order" if apply else "would_request_pr_work_order",
+                "issue": issue["number"],
+                "pull_request": number,
+                "missing": missing_contract,
+            }
         return {
-            "action": "ready_for_human_review",
+            "action": "waiting_for_pr_contract",
             "issue": issue["number"],
             "pull_request": number,
+            "missing": missing_contract,
         }
-
+    summary_start = body.casefold().rfind(PR_CONTRACT_HEADING.casefold())
+    summary = body[summary_start:] if summary_start >= 0 else body
+    completion_issues = _pr_contract_issues(summary)
+    if completion_issues:
+        return {
+            "action": "waiting_for_completion",
+            "issue": issue["number"],
+            "pull_request": number,
+            "missing": completion_issues,
+        }
+    if "changed_files" in pull and int(pull["changed_files"]) <= 0:
+        return {
+            "action": "waiting_for_implementation",
+            "issue": issue["number"],
+            "pull_request": number,
+            "reason": "pull_request_has_no_changed_files",
+        }
     checks = _checks(repo_root, repo, number)
+    if not checks:
+        return {
+            "action": "waiting_for_checks",
+            "issue": issue["number"],
+            "pull_request": number,
+            "reason": "required_checks_not_reported",
+        }
+    workflow_names = {
+        str(check.get("workflow") or "")
+        for check in checks
+    }
+    missing_workflows = sorted(REQUIRED_REVIEW_WORKFLOWS - workflow_names)
+    if missing_workflows:
+        return {
+            "action": "waiting_for_checks",
+            "issue": issue["number"],
+            "pull_request": number,
+            "missing_workflows": missing_workflows,
+        }
     blocking = [
         check.get("name")
         for check in checks
@@ -307,14 +818,60 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
             "pull_request": number,
             "reason": "merge_conflict",
         }
+    if not pull.get("draft"):
+        _release_to_review(issue, repo_root, repo, apply=apply)
+        result = {
+            "action": "ready_for_human_review",
+            "issue": issue["number"],
+            "pull_request": number,
+        }
+        if apply:
+            result["next"] = _dispatch_next(
+                repo_root,
+                repo,
+                queue,
+                issue["number"],
+                apply=True,
+            )
+        return result
     if apply:
         _run(repo_root, ["pr", "ready", str(number), "--repo", repo])
-        _replace_labels(repo_root, repo, issue, {NEEDS_REVIEW_LABEL}, {WORKING_LABEL})
+        _release_to_review(issue, repo_root, repo, apply=True)
+        result = {
+            "action": "marked_ready",
+            "issue": issue["number"],
+            "pull_request": number,
+            "next": _dispatch_next(
+                repo_root,
+                repo,
+                queue,
+                issue["number"],
+                apply=True,
+            ),
+        }
+        return result
     return {
-        "action": "marked_ready" if apply else "would_mark_ready",
+        "action": "would_mark_ready",
         "issue": issue["number"],
         "pull_request": number,
     }
+
+
+def _release_to_review(
+    issue: dict[str, Any],
+    repo_root: Path,
+    repo: str,
+    *,
+    apply: bool,
+) -> None:
+    if apply:
+        _replace_labels(
+            repo_root,
+            repo,
+            issue,
+            {NEEDS_REVIEW_LABEL},
+            {QUEUE_LABEL, DELEGATED_LABEL, WORKING_LABEL},
+        )
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

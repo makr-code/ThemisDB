@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-09"
-Last Updated: "2026-11-19"
+Last Updated: "2026-12-22"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -42,6 +42,35 @@ Human_Author: "ThemisDB Team"
 
 <!-- Describe the changes in this PR -->
 <!-- For AI-assisted PRs, use `.github/prompts/compose-ai-pr-report.prompt.md` and paste into `.github/copilot/PR_AI_REPORT_TEMPLATE.md` structure. -->
+
+## Copilot Research, Plan, and TODO
+
+<!-- Required for Coding Copilot tasks. This is an execution aid, not a separate
+     approval gate: choose repository-consistent best practices autonomously. -->
+
+### Research
+
+- Repository evidence reviewed:
+- Relevant architecture/API/roadmap sources:
+- Prior tests or implementations found:
+- Constraints and externally blocked decisions:
+
+### Plan
+
+1. <!-- smallest safe implementation step -->
+2. <!-- follow-up step -->
+
+### TODO
+
+- [ ] <!-- concrete acceptance task with expected behavior -->
+- [ ] <!-- focused validation task -->
+
+### Execution and Validation
+
+- Executed TODOs:
+- Exact build/test commands and outcomes:
+- Deviations from plan and rationale:
+- Remaining external blockers:
 
 ## Linked Issues
 

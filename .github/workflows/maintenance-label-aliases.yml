@@ -1,0 +1,88 @@
+name: "Maintenance: Migrate Label Aliases"
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview alias migration without applying label changes"
+        type: boolean
+        default: true
+      apply:
+        description: "Apply canonical alias migration when dry_run is false"
+        type: boolean
+        default: false
+      limit:
+        description: "Maximum number of issues and pull requests to inspect"
+        type: number
+        default: 1000
+  schedule:
+    - cron: "35 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: label-alias-migration
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: "Canonical: Migrate duplicate labels"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || 'develop' }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --disable-pip-version-check pyyaml
+      - name: Migrate canonical aliases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          APPLY_INPUT: ${{ inputs.apply }}
+          DRY_RUN_INPUT: ${{ inputs.dry_run }}
+        run: |
+          args=()
+          apply=false
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            apply=true
+          elif [ "$(printf '%s' "$APPLY_INPUT" | tr '[:upper:]' '[:lower:]')" = "true" ] &&
+               [ "$(printf '%s' "$DRY_RUN_INPUT" | tr '[:upper:]' '[:lower:]')" != "true" ]; then
+            apply=true
+          fi
+          [ "$apply" = "true" ] && args+=(--apply)
+          python scripts/ci/sync_canonical_metadata.py \
+            --repo-root . \
+            --repo "$GITHUB_REPOSITORY" \
+            migrate-label-aliases \
+            --limit "${{ inputs.limit || 1000 }}" \
+            "${args[@]}"
+      - name: Prune aliases only after zero-usage verification
+        if: success() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.apply == true && inputs.dry_run != true))
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/ci/sync_canonical_metadata.py \
+            --repo-root . \
+            --repo "$GITHUB_REPOSITORY" \
+            prune-label-aliases \
+            --apply
+      - name: Write canonical label-alias summary
+        if: always()
+        env:
+          APPLY: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.apply == true && inputs.dry_run != true)) && 'true' || 'false' }}
+        run: |
+          {
+            echo "## Canonical label aliases"
+            echo "- Event: \`${{ github.event_name }}\`"
+            echo "- Mutation mode: \`$APPLY\`"
+            echo "- Result: \`${{ job.status }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

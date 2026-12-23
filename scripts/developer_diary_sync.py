@@ -60,6 +60,22 @@ ISSUE_INDEX_TIMEOUT_SECONDS = 600
 MAX_TASK_TEXT_LENGTH = 1000
 MAX_TASKS_PER_ISSUE = 20
 DEFAULT_ISSUE_MILESTONE = "Backlog"
+MANAGED_QUEUE_LABEL = "queue/roadmap-copilot"
+HUMAN_INPUT_LABEL = "status:needs-info"
+COPILOT_BLOCKER_RE = re.compile(
+    r"\b(?:historical|research|gap analysis|wave [a-z0-9_. -]+ analysis|"
+    r"investigat(?:e|ion)|decid(?:e|ing|sion)|owner approval|approver|"
+    r"representative hardware|owner disposition|hardware|named-topology|"
+    r"multi-device|support tiers|release thresholds|human review required|"
+    r"publish|record|establish|specif(?:y|ication)|define|unverified)\b",
+    re.I,
+)
+COPILOT_ACTION_RE = re.compile(
+    r"\b(?:add|extend|implement|fix|remove|replace|migrate|update|support|"
+    r"verify|validate|test|harden|deduplicate|serialize|enforce|ensure|"
+    r"introduce|refactor|wire|reject|limit|guard|route|integrate)\b",
+    re.I,
+)
 
 
 class ScanError(RuntimeError):
@@ -284,12 +300,37 @@ def _issue_context(task: dict[str, Any]) -> str:
     return " > ".join(section for section in sections[:2] if section) or "Open backlog"
 
 
+def copilot_ready(task: dict[str, Any]) -> bool:
+    members = task.get("package_tasks") or [task]
+    action_text = "\n".join(str(item.get("text") or "") for item in members)
+    evidence = "\n".join(
+        " ".join(
+            str(item.get(field) or "")
+            for field in ("text", "context", "source")
+        )
+        for item in members
+    )
+    return (
+        COPILOT_ACTION_RE.search(action_text) is not None
+        and COPILOT_BLOCKER_RE.search(evidence) is None
+    )
+
+
 def build_work_packages(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     linked: list[dict[str, Any]] = []
     grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
     for task in tasks:
         if task["issue_refs"]:
             linked.append(task)
+            continue
+        if copilot_ready(task):
+            linked.append(
+                {
+                    **task,
+                    "package_tasks": [task],
+                    "copilot_ready": True,
+                }
+            )
             continue
         grouped[(task["module"], task["source"], _issue_context(task))].append(task)
 
@@ -329,6 +370,7 @@ def build_work_packages(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         }
                     ),
                     "package_tasks": part,
+                    "copilot_ready": False,
                     "text_truncated": False,
                 }
             )
@@ -881,8 +923,13 @@ def _gh_api(
     if method == "GET":
         command.extend(["--paginate", "--slurp"])
     command.append(path)
-    for name, value in (fields or {}).items():
-        command.extend(["-f", f"{name}={value}"])
+    request_input: str | None = None
+    if method == "GET":
+        for name, value in (fields or {}).items():
+            command.extend(["-f", f"{name}={value}"])
+    elif fields:
+        command.extend(["--input", "-"])
+        request_input = json.dumps(fields)
     try:
         result = subprocess.run(
             command,
@@ -894,6 +941,7 @@ def _gh_api(
             check=False,
             env=os.environ.copy(),
             timeout=timeout,
+            input=request_input,
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(f"GitHub API request timed out: {path}") from exc
@@ -920,22 +968,26 @@ def _flatten_pages(data: Any) -> list[Any]:
 
 
 def _issue_index(repo_root: Path, repo: str) -> list[dict[str, Any]]:
-    response = _gh_api(
-        repo_root,
-        f"repos/{repo}/issues",
-        fields={
-            "state": "all",
-            "labels": "queue/roadmap-copilot",
-            "per_page": 100,
-        },
-        timeout=ISSUE_INDEX_TIMEOUT_SECONDS,
-    )
-    issues = [
-        item
-        for item in _flatten_pages(response)
-        if isinstance(item, dict)
-        and "Developer diary source key:" in (item.get("body") or "")
-    ]
+    by_number: dict[int, dict[str, Any]] = {}
+    for label in (MANAGED_QUEUE_LABEL, HUMAN_INPUT_LABEL):
+        response = _gh_api(
+            repo_root,
+            f"repos/{repo}/issues",
+            fields={
+                "state": "all",
+                "labels": label,
+                "per_page": 100,
+            },
+            timeout=ISSUE_INDEX_TIMEOUT_SECONDS,
+        )
+        for item in _flatten_pages(response):
+            if (
+                isinstance(item, dict)
+                and isinstance(item.get("number"), int)
+                and "Developer diary source key:" in (item.get("body") or "")
+            ):
+                by_number[item["number"]] = item
+    issues = list(by_number.values())
     if len(issues) > MAX_ISSUE_INDEX_ITEMS:
         raise RuntimeError(
             f"managed issue inventory exceeds the safe limit of {MAX_ISSUE_INDEX_ITEMS} entries"
@@ -997,10 +1049,21 @@ def _managed_matches(issues: list[dict[str, Any]], key: str) -> list[dict[str, A
 def _work_package_matches(issues: list[dict[str, Any]], task: dict[str, Any]) -> list[dict[str, Any]]:
     keys = [task["source_key"]]
     keys.extend(item["source_key"] for item in task.get("package_tasks") or [])
+    eligible = issues
+    if copilot_ready(task):
+        eligible = [
+            issue
+            for issue in issues
+            if any(
+                isinstance(label, dict)
+                and label.get("name") == MANAGED_QUEUE_LABEL
+                for label in issue.get("labels", [])
+            )
+        ]
     matches = {
         issue.get("number"): issue
         for key in keys
-        for issue in _managed_matches(issues, key)
+        for issue in _managed_matches(eligible, key)
         if issue.get("number")
     }
     return list(matches.values())
@@ -1027,7 +1090,7 @@ def _issue_metadata(task: dict[str, Any], metadata_index: dict[str, Any]) -> dic
     desired_labels = [
         "type:enhancement",
         "status:open",
-        "queue/roadmap-copilot",
+        MANAGED_QUEUE_LABEL if copilot_ready(task) else HUMAN_INPUT_LABEL,
         "automation",
     ]
     missing_required_labels = [
@@ -1078,7 +1141,7 @@ def _metadata_patch(task: dict[str, Any], issue: dict[str, Any] | None, metadata
             label["name"] for label in issue.get("labels", [])
             if isinstance(label, dict) and label.get("name")
         }
-        desired_labels.update(current_labels)
+        desired_labels.update(current_labels - {MANAGED_QUEUE_LABEL, HUMAN_INPUT_LABEL})
     patch["labels"] = sorted(desired_labels)
     if issue is None or issue.get("milestone") is None:
         patch["milestone"] = desired["milestone"]
@@ -1092,16 +1155,19 @@ def _managed_block(task: dict[str, Any]) -> str:
     lines = [
         MANAGED_START,
         "",
-        "## Scope",
+        "## Task Packet",
+        f"- Objective: {_safe_markdown(task['text'])}",
         f"- Module: {_safe_markdown(task['module'])}",
-        f"- Files: {_safe_markdown(task['source'])}",
+        f"- Scope: {_safe_markdown(task['source'])}",
+        f"- Context: {context}",
+        f"- Priority: {_safe_markdown(task['priority'])}",
+        f"- Autonomous delivery: {'ready for Copilot queue' if copilot_ready(task) else 'requires human scoping'}",
         "- Status: open in the source checkbox; implementation status has not been independently verified.",
         "",
         "## Source Evidence",
         f"- Source checkbox: {_safe_markdown(source)}",
         f"- {SOURCE_MARKER.format(key=task['source_key'])}",
-        f"- Context: {context}",
-        f"- Explicit priority: {_safe_markdown(task['priority'])}",
+        f"- Stable packet key: {task['source_key']}",
         "",
         "## What needs to be done",
     ]
@@ -1125,6 +1191,38 @@ def _managed_block(task: dict[str, Any]) -> str:
     )
     for item in package_tasks:
         lines.append(f"- [ ] Resolve: {_safe_markdown(item['text'])}")
+    if copilot_ready(task):
+        lines.extend(
+            [
+                "",
+                "## Coding Copilot Workflow",
+                "1. Research the source, implementation, tests, module docs, and prior related work.",
+                "2. Plan the smallest repository-consistent production solution and explicit non-goals.",
+                "3. Convert the plan into concrete TODOs with one verifiable outcome per item.",
+                "4. Execute the TODOs without pausing for ordinary technical approval.",
+                "5. Verify the focused build, tests, lint, policy, and documentation evidence.",
+                "6. Record Research, Plan, TODOs, Execution, and Verification in the PR.",
+                "",
+                "## PR Contract",
+                "- Open a Draft PR against `develop` and link this issue with `Fixes #<issue-number>`.",
+                "- Implement the single acceptance criterion; do not expand this issue into a module or roadmap audit.",
+                "- Preserve the repository PR template, including Research, Plan, TODO, and Execution evidence.",
+                "- Add one compact `## Copilot Task Summary` section.",
+                "- The summary must contain: `Objective`, `Research`, `Plan`, `TODOs`, `Execution`, `Scope`, `Acceptance`, `Validation`, and `Risks`.",
+                "- Do not mark the PR ready until the acceptance checkbox and required validation are addressed.",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "",
+                "## Human Scoping Gate",
+                "- Do not assign Copilot or open a coding PR for this aggregate.",
+                "- Resolve the historical, research, ownership, specification, hardware, or release-policy blocker first.",
+                "- Split concrete implementation work into one source checkbox per new Copilot issue.",
+                "- Re-add `queue/roadmap-copilot` only after one implementation-ready acceptance criterion is recorded.",
+            ]
+        )
     if task["duplicate_sources"]:
         lines.extend(["", "Duplicate source entries: " + ", ".join(_safe_markdown(item) for item in task["duplicate_sources"])])
     lines.extend(["", "This section is maintained by the developer diary synchronizer. Human-authored text outside these markers is preserved.", "", MANAGED_END])
@@ -1310,21 +1408,13 @@ def sync_issues(
         creates += 1
         results.append(record)
 
-    for task in candidates[max_candidates:]:
-        results.append(
-            {
-                "source_key": task["source_key"],
-                "source": f"{task['source']}:{task['line']}",
-                "title": _issue_title(task),
-                "status": "skipped_candidate_limit",
-            }
-        )
     return {
         "scan_complete": True,
         "apply": apply,
         "max_new_issues": max_new_issues,
         "candidate_count": len(candidates),
         "processed_count": min(len(candidates), max_candidates),
+        "omitted_candidate_count": max(0, len(candidates) - max_candidates),
         "created_count": creates if apply else 0,
         "would_create_count": (
             0 if apply else sum(record.get("status") == "preview_create" for record in results)

@@ -14,9 +14,9 @@ Exact model backend not verifiable from final document text alone.
 
 # GitHub Actions Workflows Inventory
 
-**Generated:** 2026-12-22 12:55:49
+**Generated:** 2026-12-22 15:45:30
 
-**Total Workflows:** 113
+**Total Workflows:** 116
 
 ## Table of Contents
 
@@ -28,13 +28,13 @@ Exact model backend not verifiable from final document text alone.
 
 ## Summary Statistics
 
-- **Total Workflows:** 113
-- **Total Jobs:** 427
+- **Total Workflows:** 116
+- **Total Jobs:** 428
 - **Unique Actions Used:** 66
 
 ### Workflows by Category
 
-- **Branch CI:** 17 workflows
+- **Branch CI:** 20 workflows
 - **Container & Deployment:** 2 workflows
 - **Cross-Compilation:** 1 workflows
 - **Documentation:** 6 workflows
@@ -62,6 +62,9 @@ Exact model backend not verifiable from final document text alone.
 - **maintenance-developer-diaries.yml** - Maintenance: Source Backlogs, Diaries and Issue Preview
 - **maintenance-housekeeping.yml** - Maintenance: Housekeeping
 - **maintenance-issues.yml** - Maintenance: Issues [GS3 + Security Alerts]
+- **maintenance-label-aliases.yml** - Maintenance: Migrate Label Aliases
+- **maintenance-labels-canonical.yml** - Maintenance: Canonical Labels
+- **maintenance-milestones-canonical.yml** - Maintenance: Canonical Milestones
 - **maintenance-pr-failure-diagnosis.yml** - Maintenance: PR Failure Diagnosis [Recommend-Only]
 - **maintenance-soll-ist-gap-issues.yml** - Maintenance: Soll-Ist Gap Issues
 - **maintenance-workflow-guardrails-observe.yml** - Maintenance: Workflow Guardrails [Observe]
@@ -350,8 +353,8 @@ Exact model backend not verifiable from final document text alone.
   - Timeout: `120` minutes
 - `sharding-release-gates`: Gate: Sharding Release-Gate Benchmarks (SRG-01..06) (runs-on: ubuntu-latest)
   - Timeout: `30` minutes
-- `wave-d-soak-tests`: Benchmark: Wave D Soak Tests (48-hour Endurance) (runs-on: ubuntu-latest)
-  - Timeout: `2880` minutes
+- `wave-d-soak-tests`: Benchmark: Wave D Soak Tests (12-hour Endurance) (runs-on: ubuntu-latest)
+  - Timeout: `720` minutes
 
 **Technologies:** CMake, LoRA/LLM, Python, vcpkg
 
@@ -548,8 +551,9 @@ Exact model backend not verifiable from final document text alone.
 - actions: read
 
 **Concurrency:**
-- group: ci-build-mainline-${{ github.ref }}-matrix.mainline
-- cancel-in-progress: False
+- group: ci-build-mainline-${{ github.event_name == 'push' && 'push' || 'protected' }}-${{ github.ref }}-matrix.mainline
+- cancel-in-progress: ${{ github.event_name == 'push' }}
+- queue: max
 
 **Actions Used (4):**
 - `./.github/actions/status-flags-and-issues`
@@ -599,9 +603,7 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\build-sanitizer-nightly.yml`
 
 **Triggers:**
-- Events: schedule, pull_request, workflow_dispatch
-- Branches: develop, community
-- Paths: 24 path filters
+- Events: schedule, workflow_dispatch
 - Schedule: 20 2 * * *
 
 **Jobs (3):**
@@ -981,9 +983,11 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\crda.yml`
 
 **Triggers:**
-- Events: workflow_call, workflow_dispatch, pull_request
+- Events: workflow_call, workflow_dispatch, pull_request, schedule
 - Branches: develop
-- Types: assigned, opened, synchronize, reopened, labeled, edited
+- Paths: 15 path filters
+- Schedule: 35 6 * * 1
+- Types: opened, synchronize, reopened, ready_for_review
 
 **Jobs (2):**
 - `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
@@ -991,14 +995,14 @@ Exact model backend not verifiable from final document text alone.
 - `crda-scan`: Scan project vulnerabilities with CRDA (runs-on: ubuntu-latest)
   - Timeout: `60` minutes
 
-**Technologies:** CodeQL, Docker, Go
+**Technologies:** CodeQL, Docker, Go, Rust, vcpkg
 
 **Permissions:**
 - contents: read
 
 **Concurrency:**
 - group: crda-${{ github.ref }}
-- cancel-in-progress: False
+- cancel-in-progress: True
 
 **Actions Used (4):**
 - `./.github/actions/write-run-summary`
@@ -1236,7 +1240,7 @@ Exact model backend not verifiable from final document text alone.
 **Triggers:**
 - Events: pull_request, workflow_dispatch
 - Branches: develop, community, enterprise, hyperscaler, military, minimal
-- Paths: 57 path filters
+- Paths: 56 path filters
 - Types: opened, edited, synchronize, reopened
 
 **Jobs (14):**
@@ -1269,7 +1273,7 @@ Exact model backend not verifiable from final document text alone.
 - `gates-summary`: Validate: PR Gates Summary (runs-on: ubuntu-latest)
   - Timeout: `15` minutes
 
-**Technologies:** CMake, Docker, Go, LoRA/LLM, Python
+**Technologies:** CMake, Docker, Go, LoRA/LLM, Python, vcpkg
 
 **Permissions:**
 - contents: read
@@ -2416,21 +2420,12 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\maintenance-housekeeping.yml`
 
 **Triggers:**
-- Events: schedule, push, workflow_dispatch, pull_request_target, issues
-- Branches: develop, develop, community
-- Paths: 6 path filters
+- Events: schedule, workflow_dispatch
 - Schedule: 5 5 * * 1
-- Types: opened, reopened, edited, synchronize, ready_for_review, labeled, unlabeled, opened, reopened, edited, labeled, unlabeled
 
-**Jobs (5):**
+**Jobs (2):**
 - `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
   - Timeout: `15` minutes
-- `sync-labels`: Maintenance: Sync labels from .github/labels.yml (runs-on: ubuntu-latest)
-  - Timeout: `10` minutes
-- `sync-milestones`: Maintenance: Sync milestones from .github/milestones.yml (runs-on: ubuntu-latest)
-  - Timeout: `10` minutes
-- `assign-milestone`: Maintenance: Assign milestone by labels / Target Version (runs-on: ubuntu-latest)
-  - Timeout: `10` minutes
 - `recommend-closures`: Maintenance: Recommend Issue Closures (runs-on: ubuntu-latest)
   - Timeout: `15` minutes
 
@@ -2482,6 +2477,97 @@ Exact model backend not verifiable from final document text alone.
 - `actions/github-script`
 - `actions/setup-python`
 - `actions/upload-artifact`
+
+---
+
+### maintenance-label-aliases.yml
+
+**Name:** Maintenance: Migrate Label Aliases
+
+**Path:** `.github\workflows\maintenance-label-aliases.yml`
+
+**Triggers:**
+- Events: workflow_dispatch, schedule
+- Schedule: 35 5 * * 1
+
+**Jobs (1):**
+- `migrate`: Canonical: Migrate duplicate labels (runs-on: ubuntu-24.04)
+  - Timeout: `20` minutes
+
+**Technologies:** Python
+
+**Permissions:**
+- contents: read
+
+**Concurrency:**
+- group: label-alias-migration
+- cancel-in-progress: False
+
+**Actions Used (2):**
+- `actions/checkout`
+- `actions/setup-python`
+
+---
+
+### maintenance-labels-canonical.yml
+
+**Name:** Maintenance: Canonical Labels
+
+**Path:** `.github\workflows\maintenance-labels-canonical.yml`
+
+**Triggers:**
+- Events: schedule, push, workflow_dispatch
+- Branches: develop
+- Paths: 3 path filters
+- Schedule: 5 5 * * 1
+
+**Jobs (1):**
+- `sync`: Canonical: Sync and report labels (runs-on: ubuntu-24.04)
+  - Timeout: `10` minutes
+
+**Technologies:** Python
+
+**Permissions:**
+- contents: read
+
+**Concurrency:**
+- group: canonical-labels
+- cancel-in-progress: False
+
+**Actions Used (2):**
+- `actions/checkout`
+- `actions/setup-python`
+
+---
+
+### maintenance-milestones-canonical.yml
+
+**Name:** Maintenance: Canonical Milestones
+
+**Path:** `.github\workflows\maintenance-milestones-canonical.yml`
+
+**Triggers:**
+- Events: schedule, push, workflow_dispatch
+- Branches: develop
+- Paths: 3 path filters
+- Schedule: 20 5 * * 1
+
+**Jobs (1):**
+- `sync`: Canonical: Sync milestones (runs-on: ubuntu-24.04)
+  - Timeout: `15` minutes
+
+**Technologies:** Python, Rust
+
+**Permissions:**
+- contents: read
+
+**Concurrency:**
+- group: canonical-milestones
+- cancel-in-progress: False
+
+**Actions Used (2):**
+- `actions/checkout`
+- `actions/setup-python`
 
 ---
 
@@ -2631,8 +2717,7 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\msvc.yml`
 
 **Triggers:**
-- Events: push, schedule
-- Branches: develop
+- Events: schedule, workflow_dispatch
 - Schedule: 24 20 * * 5
 
 **Jobs (2):**
@@ -2729,9 +2814,8 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\publish-wiki.yml`
 
 **Triggers:**
-- Events: workflow_run, schedule, workflow_dispatch
+- Events: schedule, workflow_dispatch
 - Schedule: 5 1 * * *
-- Types: completed
 
 **Jobs (1):**
 - `publish-wiki`: Publish: Validate and publish wiki (runs-on: ubuntu-24.04)
@@ -3032,9 +3116,7 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\release-mainline.yml`
 
 **Triggers:**
-- Events: workflow_run, workflow_dispatch, workflow_call
-- Branches: develop
-- Types: completed
+- Events: workflow_dispatch, workflow_call
 
 **Jobs (12):**
 - `mark-release-pending`: Release: Mark Pending State (runs-on: ubuntu-24.04)
@@ -3099,7 +3181,7 @@ Exact model backend not verifiable from final document text alone.
 - Branches: develop
 - Types: completed
 
-**Jobs (12):**
+**Jobs (13):**
 - `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
   - Timeout: `15` minutes
 - `mark-release-pending`: Release: Mark Nightly Status (runs-on: ubuntu-latest)
@@ -3110,6 +3192,8 @@ Exact model backend not verifiable from final document text alone.
   - Timeout: `180` minutes
 - `build-matrix`: Build: Nightly (Matrix) (runs-on: N/A)
   - Reusable workflow: `./.github/workflows/release-build-matrix.yml`
+- `reuse-mainline-packages`: Reuse: Validated Mainline Packages (runs-on: ubuntu-24.04)
+  - Timeout: `20` minutes
 - `generate-metadata`: Release: Generate Build Metadata (runs-on: ubuntu-latest)
   - Timeout: `180` minutes
 - `publish-release`: Publish: GitHub Release (runs-on: ubuntu-latest)
@@ -3870,9 +3954,7 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\security-codeql.yml`
 
 **Triggers:**
-- Events: push, schedule, workflow_dispatch
-- Branches: develop, minimal, community, enterprise, hyperscaler, military
-- Paths: 18 path filters
+- Events: schedule, workflow_dispatch
 - Schedule: 5 12 * * 0
 
 **Jobs (6):**
@@ -3889,7 +3971,7 @@ Exact model backend not verifiable from final document text alone.
 - `codeql-gate`: Security: CodeQL Gate (runs-on: ubuntu-latest)
   - Timeout: `360` minutes
 
-**Technologies:** .NET, CMake, CodeQL, Go, LoRA/LLM, Python, Rust, vcpkg
+**Technologies:** .NET, CMake, CodeQL, Go, LoRA/LLM, Python, Rust
 
 **Permissions:**
 - contents: read
@@ -4282,9 +4364,7 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\wave-a-gpu-ci-execution.yml`
 
 **Triggers:**
-- Events: push, schedule, workflow_dispatch
-- Branches: develop, wave-a-*
-- Paths: 7 path filters
+- Events: schedule, workflow_dispatch
 - Schedule: 15 8 * * *
 
 **Jobs (6):**
@@ -4406,7 +4486,7 @@ Exact model backend not verifiable from final document text alone.
 - `wiki_publish_from_issue`: Publish: Wiki on approval comment (runs-on: ubuntu-24.04)
   - Timeout: `15` minutes
 
-**Technologies:** Python
+**Technologies:** Python, Rust
 
 **Permissions:**
 - contents: read
@@ -4427,11 +4507,11 @@ Exact model backend not verifiable from final document text alone.
 
 ### Most Used Actions
 
-- `actions/checkout`: used in 101 workflows
+- `actions/checkout`: used in 104 workflows
 - `actions/upload-artifact`: used in 65 workflows
 - `./.github/actions/write-run-summary`: used in 60 workflows
+- `actions/setup-python`: used in 34 workflows
 - `actions/github-script`: used in 32 workflows
-- `actions/setup-python`: used in 31 workflows
 - `./.github/actions/status-flags-and-issues`: used in 28 workflows
 - `actions/download-artifact`: used in 22 workflows
 - `./.github/actions/build-telemetry`: used in 21 workflows
@@ -4445,16 +4525,16 @@ Exact model backend not verifiable from final document text alone.
 
 ### Technology Distribution
 
-- Python: 71 workflows
+- Python: 74 workflows
 - CMake: 43 workflows
 - Go: 37 workflows
 - LoRA/LLM: 35 workflows
-- vcpkg: 25 workflows
+- vcpkg: 26 workflows
 - Docker: 19 workflows
+- Rust: 10 workflows
 - Node.js: 8 workflows
 - SBOM/Anchore: 7 workflows
 - CodeQL: 7 workflows
-- Rust: 7 workflows
 - Sanitizers: 3 workflows
 - .NET: 2 workflows
 - Java: 2 workflows
@@ -4465,8 +4545,8 @@ Exact model backend not verifiable from final document text alone.
 
 ### Runner Distribution
 
-- ubuntu-latest: 278 jobs
-- ubuntu-24.04: 48 jobs
+- ubuntu-latest: 275 jobs
+- ubuntu-24.04: 52 jobs
 - ubuntu-22.04: 13 jobs
 - windows-latest: 6 jobs
 - self-hosted: 4 jobs

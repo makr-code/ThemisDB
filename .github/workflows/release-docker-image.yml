@@ -963,7 +963,7 @@ jobs:
 
       - name: Generate SLSA provenance attestation
         if: steps.manifest.outputs.digest != ''
-        uses: actions/attest-build-provenance@v1  # v1.4.3
+        uses: actions/attest-build-provenance@1c608d11d69870c2092266b3f9a6f3abbf17002c  # v1.4.3
         with:
           subject-name: ${{ steps.manifest.outputs.subject_name }}
           subject-digest: ${{ steps.manifest.outputs.digest }}

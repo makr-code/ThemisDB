@@ -26,6 +26,10 @@ class ReleaseDockerAttestationTests(unittest.TestCase):
         )
 
     def test_attestation_subject_is_qualified_and_tagless_for_supported_registries(self) -> None:
+        self.assertRegex(
+            self.attestation_step["uses"].split("@", 1)[1],
+            r"^[0-9a-f]{40}$",
+        )
         subject_script = self.manifest_script[
             self.manifest_script.index('PRIMARY_IMAGE="${PRIMARY_TAG%:*}"') :
             self.manifest_script.index('echo "subject_name=${ATTESTATION_SUBJECT}"')

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-21"
+Last Updated: "2026-12-22"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -123,6 +123,51 @@ Status: Active
   task documents with `scripts/developer_diary_sync.py` and proposes one
   review-only Draft PR for the managed regions of `src/ROADMAP.md`,
   `src/FUTURE_ENHANCEMENTS.md`, and `src/DEVELOPER_DIARIES.md`.
+- Issue synchronization now separates concrete autonomous work from historical,
+  research, analysis, decision, approval, and representative-hardware packets.
+  The latter receive `status:needs-info` and never enter the Copilot coding queue
+  until a human supplies implementation-ready acceptance criteria. Copilot-ready
+  checkboxes are emitted as one issue with one acceptance criterion; title-only,
+  specification/evidence, and multi-wave packets remain human-scoped. Preview
+  output is bounded to the first 50 processed candidates and records omitted
+  candidates as a count instead of serializing every skipped task. Human-scoped
+  bodies carry an explicit scoping gate instead
+  of a coding-PR contract and cannot retain a Copilot coding assignment.
+- The serialized Copilot Roadmap queue reconciles hourly and advances
+  immediately on a coding-agent PR's `ready_for_review` or `closed` event.
+  A trusted push to `develop` repeats the reconciliation because Copilot-branch
+  pull-request runs can remain `action_required` before any job starts.
+  Production checkout is pinned to `develop`; the event is ignored unless the
+  PR contains the coding-agent suffix and a `Fixes #` reference. Releasing a
+  ready PR's slot and assigning the next priority issue happen in one run.
+  Initial dispatch uses `gh agent-task create` with the full issue context;
+  active labels are written only after the native task command returns
+  evidence, so an assignment failure cannot produce a false delegated state.
+  Admission is author-bound: only the repository owner or
+  `github-actions[bot]` (the `gh` CLI form `app/github-actions`) may own a queued
+  Developer Diary issue; a copied source
+  marker plus queue label from another author is fail-closed.
+  Queue reads and updates use the scoped Actions token; only the agent-task
+  command receives repository secret `THEMIS_TOKEN` as `COPILOT_OAUTH_TOKEN`
+  because the default token cannot create OAuth-backed Copilot sessions. This
+  split keeps hourly monitoring healthy when OAuth dispatch credentials fail.
+  Its prompt starts with an exact mandatory PR-body template
+  so the five summary fields and exact validation outcomes must be present
+  before completion; queue validation remains independent and fail-closed.
+  The prompt also grants explicit decision authority to choose the smallest
+  repository-consistent best practice without pausing for approval on ordinary
+  technical choices; only genuinely external or contradictory blockers require
+  human input.
+- Roadmap queue dispatch converts issue metadata into a deterministic `DERIVED
+  WORK ORDER` before the agent sees the raw issue body. For an existing Draft PR
+  without the summary contract, one SHA-keyed continuation comment directs the
+  agent to reuse the branch; a complete Copilot comment is materialized into the
+  PR body instead of generating another task or leaving the loop waiting. The
+  work order and PR contract use the same Research, Plan, TODOs, Execute/Verify,
+  and Task Summary phases. Coding Agent status alone cannot release a slot:
+  completion additionally requires changed files, no open TODO checkbox,
+  actionable Research/Plan/Execution text, and all configured check families,
+  including for PRs already marked Ready for review.
 - Module-local documents remain authoritative. The generated files distinguish
   checkbox posture from implementation, execution, acceptance, release and
   security evidence.

@@ -277,12 +277,8 @@ jobs:
   issue-sync:
     name: "Sync: Explicitly Enabled Issues"
     if: >-
-      (github.event_name == 'schedule' &&
-       vars.DEVELOPER_DIARY_ISSUE_SYNC_ENABLED == 'true') ||
-      (github.event_name == 'workflow_dispatch' &&
-       inputs.sync_issues == true &&
-       inputs.dry_run != true &&
-       vars.DEVELOPER_DIARY_ISSUE_SYNC_ENABLED == 'true')
+      always() && needs.issue-preview.result == 'success' &&
+      (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
     needs: [issue-preview]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -291,21 +287,45 @@ jobs:
       contents: read
       issues: write
     steps:
+      - name: Resolve issue sync activation
+        id: activation
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SYNC_INPUT: ${{ inputs.sync_issues }}
+          DRY_RUN_INPUT: ${{ inputs.dry_run }}
+          SYNC_ENABLED: ${{ vars.DEVELOPER_DIARY_ISSUE_SYNC_ENABLED }}
+        run: |
+          sync="$(printf '%s' "$SYNC_INPUT" | tr '[:upper:]' '[:lower:]')"
+          dry_run="$(printf '%s' "$DRY_RUN_INPUT" | tr '[:upper:]' '[:lower:]')"
+          enabled=false
+          if [ "$SYNC_ENABLED" = "true" ]; then
+            if [ "$EVENT_NAME" = "schedule" ]; then
+              enabled=true
+            elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$sync" = "true" ] && [ "$dry_run" != "true" ]; then
+              enabled=true
+            fi
+          fi
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+          echo "Issue sync activation: $enabled" >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout develop source
+        if: steps.activation.outputs.enabled == 'true'
         uses: actions/checkout@v5
         with:
-          ref: develop
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || 'develop' }}
           persist-credentials: false
       - name: Download complete source report
+        if: steps.activation.outputs.enabled == 'true'
         uses: actions/download-artifact@v5
         with:
           name: developer-diary-issue-preview
           path: ${{ runner.temp }}/diary-rendered
       - name: Set up Python
+        if: steps.activation.outputs.enabled == 'true'
         uses: actions/setup-python@v6
         with:
           python-version: "3.13"
       - name: Apply bounded issue synchronization
+        if: steps.activation.outputs.enabled == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -327,7 +347,7 @@ jobs:
                   print(f"- {item['status']}: {item['source']} — {item['title']}")
           PY
       - name: Upload issue synchronization results
-        if: always()
+        if: steps.activation.outputs.enabled == 'true'
         uses: actions/upload-artifact@v5
         with:
           name: developer-diary-issue-sync

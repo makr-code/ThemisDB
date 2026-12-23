@@ -2,8 +2,14 @@ name: "Maintenance: Copilot Roadmap Queue"
 
 on:
   schedule:
-    - cron: "45 3 * * *"
-    - cron: "45 15 * * *"
+    - cron: "15 * * * *"
+  push:
+    branches: [develop]
+  pull_request:
+    types: [ready_for_review, closed]
+    branches: [develop]
+  issue_comment:
+    types: [created]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -24,8 +30,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: >-
-      vars.COPILOT_ROADMAP_QUEUE_ENABLED == 'true' ||
-      github.event_name == 'workflow_dispatch'
+      github.event_name == 'workflow_dispatch' ||
+      (
+        vars.COPILOT_ROADMAP_QUEUE_ENABLED == 'true' &&
+        (
+          github.event_name == 'schedule' ||
+          github.event_name == 'push' ||
+          (
+            github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            contains(github.event.pull_request.body, '<!-- START COPILOT CODING AGENT SUFFIX -->') &&
+            contains(github.event.pull_request.body, 'Fixes #')
+          ) ||
+          (
+            github.event_name == 'issue_comment' &&
+            github.event.issue.pull_request &&
+            contains(fromJSON('["Copilot","copilot-swe-agent"]'), github.event.comment.user.login) &&
+            contains(github.event.comment.body, 'Objective:') &&
+            contains(github.event.comment.body, 'Validation:')
+          )
+        )
+      )
     permissions:
       contents: read
       issues: write
@@ -39,10 +64,11 @@ jobs:
       - name: Inspect or advance serialized queue
         env:
           GH_TOKEN: ${{ github.token }}
+          COPILOT_OAUTH_TOKEN: ${{ secrets.THEMIS_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           args=()
-          if [ "${{ github.event_name == 'schedule' || inputs.dry_run != true }}" = "true" ]; then
+          if [ "${{ github.event_name == 'schedule' || github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'issue_comment' || inputs.dry_run == false }}" = "true" ]; then
             args+=(--apply)
           fi
           python3 scripts/copilot_roadmap_queue.py \
@@ -62,7 +88,9 @@ jobs:
         if: always()
         run: |
           {
-            echo "- The queue permits one delegated Copilot issue."
+            echo "- The queue permits one active Copilot coding issue; the slot is released when its PR becomes ready for review."
+            echo "- Hourly schedule reconciliation is the fail-safe path when PR/comment/push events are skipped or require approval."
+            echo "- Trusted pushes to develop reconcile merged Copilot PRs without requiring Copilot-branch workflow approval."
             echo "- Draft PRs become ready only after all required checks report pass/skip and no merge conflict is present."
             echo "- Approval, merge, and protected branch policy remain human-controlled."
           } >> "$GITHUB_STEP_SUMMARY"

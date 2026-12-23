@@ -270,7 +270,7 @@ jobs:
           steps.task.outputs.issue != '' &&
           (github.event_name == 'schedule' || inputs.copilot_dispatch_enabled != false)
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.THEMIS_TOKEN }}
           ISSUE_NUMBER: ${{ steps.task.outputs.issue }}
         run: |
           set -euo pipefail
@@ -288,11 +288,21 @@ jobs:
               --jq '[.assignees[].login] | index("Copilot") != null'
           )"
           if [ "$ASSIGNED" != "true" ]; then
-            gh api \
-              --method POST \
-              -H "Accept: application/vnd.github+json" \
-              "/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/assignees" \
-              -f "assignees[]=Copilot"
+            TASK_OUTPUT="$(
+              gh issue view "$ISSUE_NUMBER" \
+                --repo "$GITHUB_REPOSITORY" \
+                --json title,body,url \
+                --jq "\"PRIMARY TASK — COMPLETE SOURCE AUDIT ISSUE #$ISSUE_NUMBER: \\(.title)\\n\\nDERIVED WORK ORDER: 1. Research source, implementation, tests, docs, and prior work. 2. Produce the smallest repository-consistent plan and non-goals. 3. Convert the plan into concrete TODOs. 4. Execute TODOs without requesting approval for ordinary technical choices. 5. Verify focused evidence. 6. Record Research, Plan, TODOs, Execution, and Verification in the PR.\\n\\nEXECUTION POLICY ONLY — NOT A DELIVERABLE: Pause only for unavailable external authorization, hardware, credentials, or contradictory repository requirements. Document the selected approach and rationale.\\n\\nSource issue: \\(.url)\\n\\n\\(.body)\\n\\nKeep the pull request as a Draft until the required checks pass. Preserve the repository PR template and compact Copilot Task Summary contract.\\n\\nFixes #$ISSUE_NUMBER\"" |
+              gh agent-task create \
+                -F - \
+                --repo "$GITHUB_REPOSITORY" \
+                --base develop
+            )"
+            if [ -z "$TASK_OUTPUT" ]; then
+              echo "::error::GitHub accepted source audit issue #$ISSUE_NUMBER without returning agent task evidence."
+              exit 1
+            fi
+            echo "Created Copilot task for issue #$ISSUE_NUMBER: $TASK_OUTPUT"
           else
             echo "Copilot is already assigned to issue #$ISSUE_NUMBER."
           fi

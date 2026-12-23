@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-22"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -46,9 +46,12 @@ triage workflows. Historical reports and specialized cross-module analyses
 outside these three managed outputs are not overwritten.
 
 Open source tasks are converted into compact work packages before issue
-synchronization. Tasks are grouped deterministically by module, source document,
-and the first two section headings. A package contains at most 20 checkbox tasks;
-larger sections are split into stable numbered parts. Existing issues referenced
+synchronization. A Copilot-ready source checkbox becomes its own issue with one
+acceptance criterion, so the coding agent never receives a multi-wave bundle.
+Tasks requiring human scoping are grouped deterministically by module, source
+document, and the first two section headings; a human-scoped package contains at
+most 20 checkbox tasks and is never admitted to the Copilot queue. Larger human
+sections are split into stable numbered parts. Existing issues referenced
 directly by a source remain individual links and are not merged into packages.
 The issue body lists every source path/line and turns each task into a reviewable
 acceptance item, while omitting unrelated tasks from the same module.
@@ -121,8 +124,9 @@ CLI’s no-tools invocation and output contract again.
 ## Issue preview and synchronization
 
 Manual dispatch defaults to no issue writes and no documentation PR. Issue
-preview reads only issues bearing the exclusive `queue/roadmap-copilot` label,
-then reports the first 50 candidates in explicit priority/source order. It
+preview reads managed issues bearing either `queue/roadmap-copilot` or
+`status:needs-info`, then reports only the first 50 candidates in explicit
+priority/source order plus the omitted-candidate count. It
 checks explicit source issue references first, then matches the stable
 synchronizer marker locally, and performs a targeted exact-title search only
 before creating a new issue. Ambiguous or
@@ -151,7 +155,16 @@ are checked per source point, and unrelated issues are never rewritten.
 
 New issues include a stable source-key marker and generated managed block.
 Every new issue receives the repository labels `type:enhancement`,
-`status:open`, `queue/roadmap-copilot`, and `automation`. The synchronizer adds the matching `area:<module>` and explicit
+`status:open`, and `automation`. Packets with explicit historical, research,
+gap-analysis, investigation, decision, approval, or representative-hardware
+and named-topology/release-policy blockers receive `status:needs-info` and are
+not admitted to the coding queue. Specification and evidence verbs such as
+`publish`, `record`, `establish`, `specify`, and `define` are also treated as
+human-scoping work; a Copilot coding issue must request a concrete production
+change with a code/test deliverable. The checkbox text itself must contain an
+implementation verb such as `add`, `implement`, `fix`, `verify`, `test`, or
+`harden`; section titles and noun-only roadmap labels are not executable tasks.
+Other packets receive `queue/roadmap-copilot`. The synchronizer adds the matching `area:<module>` and explicit
 `priority:<level>` labels when those labels exist in the repository. A task
 with exactly one active milestone named in its text is assigned to that
 milestone; all other tasks use the `Backlog` milestone. Missing required labels
@@ -172,26 +185,93 @@ before synchronization.
 ## Serialized Copilot delivery queue
 
 `.github/workflows/maintenance-copilot-roadmap-queue.yml` consumes issues marked
-with `queue/roadmap-copilot`. It runs twice daily and can have at most one active issue:
-the highest-priority waiting issue is assigned to `Copilot`
+with `queue/roadmap-copilot`. It reconciles twice daily and reacts immediately
+when a Copilot coding PR reaches ready-for-review or closes. PR-event runs are
+restricted to the coding-agent suffix and a `Fixes #` issue reference. The
+queue can have at most one active issue:
+the highest-priority waiting issue is submitted to the native Copilot coding
+task endpoint
 (`critical`, `high`, `medium`, `low`, then unprioritized; oldest first on ties),
 and the workflow waits for its Draft PR.
-Before another issue is dispatched, the previous PR must be merged or explicitly
-released into the `needs-info` human intervention state.
+Before delegation, every candidate must be authored by the repository owner or
+by `github-actions[bot]` (reported by current `gh` as `app/github-actions`). A
+foreign author carrying the queue label and a copied
+source marker is treated as an untrusted queue issue and fails the
+reconciliation visibly; it is never assigned to Copilot.
+Dispatch passes the full source issue, base branch `develop`, and an explicit
+`Fixes #<issue>` link to `gh agent-task create`. The queue adds active-state
+labels only after the agent command succeeds and returns task evidence. The
+previous slot is released when its PR becomes ready for review; a closed,
+unmerged PR instead enters the `needs-info` human intervention state.
 
 Issue creation and PR concurrency are intentionally independent: a scheduled
 scan may create several backlog items, while this queue still admits exactly one
-active Copilot issue/PR at a time. Additional `queue/roadmap-copilot` issues
-remain waiting until the active slot is released.
+active Copilot coding task at a time. Additional `queue/roadmap-copilot` issues
+remain waiting until the active Draft PR reaches ready-for-review. At that
+point the agent slot is released, the issue leaves the active queue label, and
+the next priority candidate is assigned in the same queue run. The PR remains
+human-gated through review and merge.
+
+Every Copilot-ready issue and Copilot PR uses the same compact task packet contract:
+`Objective`, `Research`, `Plan`, `TODOs`, `Execution`, `Scope`, `Acceptance`,
+`Validation`, and `Risks`. The issue keeps the detailed source/checklist
+evidence; the PR preserves the repository PR template and adds a
+`## Copilot Task Summary` block with those fields. The
+queue does not mark a Draft PR ready until that block is present. If the agent
+records the same required fields in a Copilot-authored PR comment because its
+editing interface is unavailable, the queue materializes that comment into the
+PR body. If neither location contains the contract, the queue posts one
+SHA-keyed `DERIVED WORK ORDER` to the existing PR; it reuses the branch and
+never creates a second PR or asks the agent to re-plan completed work.
+Completion is derived from the PR, never from the Coding Agent task status.
+The queue additionally requires a non-empty changed-file set, completed TODO
+checkboxes, actionable Research/Plan/Execution fields, and every configured
+workflow family before a non-Draft PR can release the slot. This prevents an
+agent from reporting a completed task while the implementation or checks remain
+incomplete.
+Human-scoped issues instead carry a `## Human Scoping Gate`: they must not be
+assigned to Copilot and must be split into single-checkbox implementation
+issues before entering `queue/roadmap-copilot`.
 
 The queue promotes a Draft PR to ready-for-review only when every required
-check reports `pass` or an explicitly expected `skip`, and no merge conflict is
-present. It never approves or merges a PR. Multiple delegated queue issues,
+check reports `pass` or an explicitly expected `skip`, the PR exposes evidence
+from the Core, File-Size, Docs-Metadata, Workflow-Guidelines, and CodeQL
+workflow families, and no merge conflict is present. This explicit workflow
+contract is used because GitHub reports no classic required checks for
+`develop`. It never approves or merges a PR. Multiple delegated queue issues,
 missing required checks, ambiguous linked PRs, or closed-unmerged PRs fail
-closed or route to human intervention.
+closed or route to human intervention. Timeline cross-references alone are
+not PR linkage: only closing keywords (`Fixes`, `Closes`, or `Resolves`)
+referencing the queue issue can advance or release the active slot.
 
-Scheduled queue mutation requires
+Scheduled and PR-event queue mutation requires
 `COPILOT_ROADMAP_QUEUE_ENABLED=true`. Manual runs remain dry-run by default.
+An hourly scheduled reconciliation is the fail-safe path; PR, comment, and
+push lifecycle events accelerate the same transition when available. The
+monitor must not depend on Copilot-branch workflow approval to advance the
+queue.
+Because GitHub may require explicit approval for workflows started from a
+Copilot PR branch, a trusted `push` to `develop` is also an apply reconciliation
+point. A merged Copilot PR therefore releases its slot and admits the next queue
+task from the trusted default-branch workflow, without depending on approval of
+the Copilot branch event.
+Copilot task creation requires the repository secret `THEMIS_TOKEN` to provide
+OAuth-backed `gh agent-task create` access. The Actions `github.token` can read
+and update issues but cannot create Copilot coding-agent sessions. Queue
+monitoring therefore uses `github.token` for all state reads and PR/issue
+updates, while only the `agent-task create` subprocess receives
+`COPILOT_OAUTH_TOKEN`. If that OAuth token is unavailable, monitoring still
+reports the exact state and the dispatch fails visibly without poisoning later
+reconciliation runs.
+The dispatch prompt places an exact mandatory PR-body template before the issue
+content and requires the agent to record the five task-summary fields and exact
+validation outcomes before completion. The queue still verifies that text; it
+does not fabricate a completion contract for the agent.
+For Copilot-ready issues, the same prompt grants explicit decision authority:
+the agent selects the smallest repository-consistent best-practice approach
+without requesting approval for ordinary technical choices. Human input is
+reserved for genuinely external authorization, hardware, credential, or
+contradictory-requirement blockers.
 This is separate from issue creation: `DEVELOPER_DIARY_ISSUE_SYNC_ENABLED`
 controls source backlog issue writes, while the Copilot queue variable controls
 assignment and PR readiness.
