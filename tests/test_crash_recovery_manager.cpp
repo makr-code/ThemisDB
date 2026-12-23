@@ -203,7 +203,9 @@ TEST_F(CrashRecoveryManagerTest, RecoverUndoesPutWhenKeyWasNew) {
     // Write a key directly to DB (simulates what the txn would have done)
     std::vector<uint8_t> val{'v','a','l'};
     db_->put("undo_key", val);
-    ASSERT_TRUE(db_->get("undo_key").has_value());
+    auto before_recovery = db_->get("undo_key");
+    ASSERT_TRUE(before_recovery.has_value());
+    ASSERT_TRUE(before_recovery->has_value());
 
     // Log the BEGIN + PUT (key had no prior value)
     crm_->logBegin(30, IsolationLevel::READ_COMMITTED);
@@ -220,7 +222,9 @@ TEST_F(CrashRecoveryManagerTest, RecoverUndoesPutWhenKeyWasNew) {
     EXPECT_EQ(result.operations_undone, 1u);
 
     // The key should have been deleted (undo of "put without old value")
-    EXPECT_FALSE(db_->get("undo_key").has_value());
+    auto after_recovery = db_->get("undo_key");
+    ASSERT_TRUE(after_recovery.has_value());
+    EXPECT_FALSE(after_recovery->has_value());
 }
 
 TEST_F(CrashRecoveryManagerTest, RecoverRestoresOldValueOnPut) {
@@ -245,7 +249,8 @@ TEST_F(CrashRecoveryManagerTest, RecoverRestoresOldValueOnPut) {
     // DB should now have "old_data" back
     auto recovered = db_->get("restore_key");
     ASSERT_TRUE(recovered.has_value());
-    std::string got(recovered->begin(), recovered->end());
+    ASSERT_TRUE(recovered->has_value());
+    std::string got(recovered->value().begin(), recovered->value().end());
     EXPECT_EQ(got, old_data);
 }
 
@@ -282,8 +287,12 @@ TEST_F(CrashRecoveryManagerTest, RecoverMultipleInFlightTransactions) {
     EXPECT_EQ(result.rolled_back, 2u);
     EXPECT_EQ(result.operations_undone, 2u);
 
-    EXPECT_FALSE(db_->get("multi_k1").has_value());
-    EXPECT_FALSE(db_->get("multi_k2").has_value());
+    auto recovered_k1 = db_->get("multi_k1");
+    auto recovered_k2 = db_->get("multi_k2");
+    ASSERT_TRUE(recovered_k1.has_value());
+    ASSERT_TRUE(recovered_k2.has_value());
+    EXPECT_FALSE(recovered_k1->has_value());
+    EXPECT_FALSE(recovered_k2->has_value());
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
