@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 
 #include <atomic>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -24,8 +25,13 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#else
 #include <dlfcn.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#endif
 #endif
 
 namespace {
@@ -373,11 +379,38 @@ public:
 
 std::atomic<size_t> ReentryMarkerBackend::availabilityCalls_{0};
 
+class RejectedBackendWithReentrantDestructor final : public IVectorBackend {
+public:
+    ~RejectedBackendWithReentrantDestructor() override {
+        BackendRegistry::instance().registerBackend(
+            std::make_unique<ReentryMarkerBackend>());
+    }
+
+    const char* name() const noexcept override { return "RejectedReentrantDestructor"; }
+    BackendType type() const noexcept override { return BackendType::CPU; }
+    bool isAvailable() const noexcept override { return false; }
+    bool initialize() override { return false; }
+    void shutdown() override {}
+    BackendCapabilities getCapabilities() const override { return {}; }
+    std::vector<float> computeDistances(
+        const float*, size_t, size_t, const float*, size_t, bool) override {
+        return {};
+    }
+    std::vector<std::vector<std::pair<uint32_t, float>>> batchKnnSearch(
+        const float*, size_t, size_t, const float*, size_t, size_t, bool) override {
+        return {};
+    }
+};
+
 std::atomic<size_t> reentryScanCount{0};
 std::atomic<bool> reentryLoadResult{true};
 std::atomic<bool> reentryReadCompleted{false};
+std::atomic<bool> standaloneRegistryBootstrapped{false};
 std::string reentryDirectory;
 std::string reentryPluginPath;
+PluginLoader* loaderReentryTarget = nullptr;
+std::string loaderReentryPath;
+std::atomic<bool> loaderReentryResult{false};
 
 void ExerciseRegistryMutationReentry() {
     auto& registry = BackendRegistry::instance();
@@ -393,7 +426,92 @@ void ExerciseRegistryMutationReentry() {
     registry.shutdownAll();
 }
 
+void ExerciseStandaloneRegistryBootstrap() {
+    standaloneRegistryBootstrapped.store(
+        BackendRegistry::instance().getBestVectorBackend() != nullptr,
+        std::memory_order_release);
+}
+
+void ExerciseLoaderMutationReentry() {
+    const bool result =
+        loaderReentryTarget &&
+        loaderReentryTarget->loadPlugin(loaderReentryPath);
+    loaderReentryResult.store(result, std::memory_order_release);
+}
+
+fs::path currentExecutablePath() {
+#ifdef _WIN32
+    std::array<char, 32768> buffer{};
+    const DWORD size = GetModuleFileNameA(
+        nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+    if (size == 0 || size >= buffer.size()) {
+        return {};
+    }
+    return fs::path(std::string(buffer.data(), size));
+#elif defined(__APPLE__)
+    uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::string buffer(size, '\0');
+    if (_NSGetExecutablePath(buffer.data(), &size) != 0) {
+        return {};
+    }
+    return fs::canonical(fs::path(buffer.c_str()));
+#else
+    std::array<char, 32768> buffer{};
+    const auto size =
+        ::readlink("/proc/self/exe", buffer.data(), buffer.size() - 1);
+    if (size <= 0) {
+        return {};
+    }
+    return fs::path(std::string(buffer.data(), static_cast<size_t>(size)));
+#endif
+}
+
 } // namespace
+
+TEST(AccelerationPluginAdmission, StandaloneLoaderFactoryBootstrapsRegistryBuiltins) {
+    if (!std::getenv("THEMIS_ADMISSION_BOOTSTRAP_CHILD")) {
+        const fs::path executable = currentExecutablePath();
+        ASSERT_FALSE(executable.empty());
+#ifdef _WIN32
+        const std::string command =
+            "set THEMIS_ADMISSION_BOOTSTRAP_CHILD=1&&\"" +
+            executable.string() +
+            "\" --gtest_filter=AccelerationPluginAdmission."
+            "StandaloneLoaderFactoryBootstrapsRegistryBuiltins "
+            "--gtest_brief=1";
+#else
+        const std::string command =
+            "THEMIS_ADMISSION_BOOTSTRAP_CHILD=1 \"" +
+            executable.string() +
+            "\" --gtest_filter=AccelerationPluginAdmission."
+            "StandaloneLoaderFactoryBootstrapsRegistryBuiltins "
+            "--gtest_brief=1";
+#endif
+        EXPECT_EQ(std::system(command.c_str()), 0);
+        return;
+    }
+
+    ScopedSignerPins trustedSigner(signer().fingerprint);
+    TemporaryPluginDirectory directory;
+    const fs::path pluginPath = directory.copyAndSign(
+        THEMIS_ADMISSION_FIXTURE_REENTRANT,
+        "themis_accel_admission_bootstrap");
+    FixtureControlLibrary fixture(pluginPath);
+    fixture.setReentryCallback(&ExerciseStandaloneRegistryBootstrap);
+    standaloneRegistryBootstrapped.store(false, std::memory_order_release);
+
+    PluginLoader loader({signer().fingerprint});
+    {
+        ScopedReentryPoint configured("factory");
+        ASSERT_TRUE(loader.loadPlugin(pluginPath.string()));
+    }
+
+    EXPECT_TRUE(fixture.reentryCalled());
+    EXPECT_TRUE(standaloneRegistryBootstrapped.load(std::memory_order_acquire))
+        << "Registry built-ins must remain registered if a standalone loader "
+           "factory is the first access to BackendRegistry";
+}
 
 TEST(AccelerationPluginAdmission, RepeatedDirectoryScanAdmitsOneBackend) {
     ScopedSignerPins trustedSigner(signer().fingerprint);
@@ -487,6 +605,31 @@ TEST(AccelerationPluginAdmission, ConflictingSameNameDefinitionIsRejected) {
     EXPECT_EQ(loader.getLoadedPlugins().size(), 1u);
 }
 
+TEST(AccelerationPluginAdmission, CanonicalPathConflictWinsOverHashDeduplication) {
+#ifdef _WIN32
+    GTEST_SKIP()
+        << "Windows keeps a loaded DLL mapped and cannot replace the file in-place";
+#endif
+    TemporaryPluginDirectory directory;
+    const fs::path first = directory.copyAndSign(
+        THEMIS_ADMISSION_FIXTURE_IDEMPOTENT,
+        "themis_accel_admission_first_path");
+    const fs::path changing = directory.copyAndSign(
+        THEMIS_ADMISSION_FIXTURE_VALID,
+        "themis_accel_admission_changing_path");
+
+    PluginLoader loader({signer().fingerprint});
+    ASSERT_TRUE(loader.loadPlugin(first.string()));
+    ASSERT_TRUE(loader.loadPlugin(changing.string()));
+
+    directory.copyAndSign(
+        THEMIS_ADMISSION_FIXTURE_IDEMPOTENT,
+        "themis_accel_admission_changing_path");
+    EXPECT_FALSE(loader.loadPlugin(changing.string()))
+        << "A changed canonical path must be rejected even when its new bytes "
+           "match an earlier admitted path";
+}
+
 TEST(AccelerationPluginAdmission, ReentrantMutationIsRejectedDuringFactoryAndBackendCallbacks) {
     ScopedSignerPins trustedSigner(signer().fingerprint);
     for (const char* point : {
@@ -517,6 +660,17 @@ TEST(AccelerationPluginAdmission, ReentrantMutationIsRejectedDuringFactoryAndBac
                       std::memory_order_relaxed), 0u) << point;
         BackendRegistry::instance().shutdownAll();
     }
+}
+
+TEST(AccelerationPluginAdmission, RejectedBackendDestructionRemainsInsideCallbackGuard) {
+    ScopedSignerPins trustedSigner(signer().fingerprint);
+    ReentryMarkerBackend::availabilityCalls_.store(0, std::memory_order_relaxed);
+    BackendRegistry::instance().registerBackend(
+        std::make_unique<RejectedBackendWithReentrantDestructor>());
+    EXPECT_EQ(
+        ReentryMarkerBackend::availabilityCalls_.load(
+            std::memory_order_relaxed),
+        0u);
 }
 
 TEST(AccelerationPluginAdmission, ReentrantMutationIsRejectedDuringTeardownCallbacks) {
@@ -581,6 +735,30 @@ TEST(AccelerationPluginAdmission, DirectoryScanContinuesAfterAdmissionRollback) 
     EXPECT_EQ(BackendRegistry::instance().loadPlugins(directory.path().string()), 0u);
 }
 
+TEST(AccelerationPluginAdmission, LoaderRejectsMutationFromPluginDestructor) {
+    TemporaryPluginDirectory directory;
+    const fs::path pluginPath = directory.copyAndSign(
+        THEMIS_ADMISSION_FIXTURE_REENTRANT,
+        "themis_accel_admission_loader_reentry");
+    FixtureControlLibrary fixture(pluginPath);
+    PluginLoader loader({signer().fingerprint});
+    ASSERT_TRUE(loader.loadPlugin(pluginPath.string()));
+
+    loaderReentryTarget = &loader;
+    loaderReentryPath = pluginPath.string();
+    loaderReentryResult.store(true, std::memory_order_release);
+    fixture.setReentryCallback(&ExerciseLoaderMutationReentry);
+    {
+        ScopedReentryPoint configured("plugin-destructor");
+        loader.unloadPlugin("AdmissionReentrantFixture");
+    }
+    loaderReentryTarget = nullptr;
+
+    EXPECT_TRUE(fixture.reentryCalled());
+    EXPECT_FALSE(loaderReentryResult.load(std::memory_order_acquire));
+    EXPECT_TRUE(loader.getLoadedPlugins().empty());
+}
+
 namespace {
 
 class RegistryReentrantDestructorBackend final : public IVectorBackend {
@@ -619,6 +797,7 @@ private:
 } // namespace
 
 TEST(AccelerationPluginAdmission, ShutdownDestroysDetachedBackendsOutsideRegistryLock) {
+    ScopedSignerPins trustedSigner(signer().fingerprint);
     auto& registry = BackendRegistry::instance();
     std::atomic<bool> observedNull{false};
     registry.registerBackend(std::make_unique<RegistryReentrantDestructorBackend>(observedNull));

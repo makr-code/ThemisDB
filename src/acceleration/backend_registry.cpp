@@ -90,6 +90,7 @@ static bool hasAcceleratorDevice(const std::vector<DeviceCapabilityInfo> &device
 
 // Singleton instance
 BackendRegistry::BackendRegistry() : pluginLoader_(std::make_unique<PluginLoader>()) {
+    ConstructionGuard constructionGuard;
     // Always register CPU backends (fallback)
     registerBackend(std::make_unique<CPUVectorBackend>());
     registerBackend(std::make_unique<CPUGraphBackend>());
@@ -148,6 +149,7 @@ BackendRegistry &BackendRegistry::instance() {
 }
 
 thread_local size_t BackendRegistry::callbackDepth_ = 0;
+thread_local size_t BackendRegistry::constructionDepth_ = 0;
 
 BackendRegistry::CallbackGuard::CallbackGuard() {
     ++callbackDepth_;
@@ -157,13 +159,21 @@ BackendRegistry::CallbackGuard::~CallbackGuard() {
     --callbackDepth_;
 }
 
+BackendRegistry::ConstructionGuard::ConstructionGuard() {
+    ++constructionDepth_;
+}
+
+BackendRegistry::ConstructionGuard::~ConstructionGuard() {
+    --constructionDepth_;
+}
+
 /**
  * @brief Register Backend.
  * @param[in] backend Input parameter.
  * @details Calls: isAvailable(), lock(), THEMIS_INFO(), name(), type(), get(), push_back(), std::move().
  */
 void BackendRegistry::registerBackend(std::unique_ptr<IComputeBackend> backend) {
-    if (callbackDepth_ != 0) {
+    if (callbackDepth_ != 0 && constructionDepth_ == 0) {
         THEMIS_WARN("Rejected reentrant registry backend registration during plugin/backend callback");
         return;
     }
@@ -174,6 +184,7 @@ void BackendRegistry::registerBackend(std::unique_ptr<IComputeBackend> backend) 
     CallbackGuard callbackGuard;
     try {
         if (!backend->isAvailable()) {
+            backend.reset();
             return;
         }
         const std::string backendName = backend->name();
@@ -196,8 +207,10 @@ void BackendRegistry::registerBackend(std::unique_ptr<IComputeBackend> backend) 
         backends_.push_back(std::move(backend));
     } catch (const std::exception &ex) {
         THEMIS_ERROR("Backend registration callback threw: {}", ex.what());
+        backend.reset();
     } catch (...) {
         THEMIS_ERROR("Backend registration callback threw an unknown exception");
+        backend.reset();
     }
 }
 

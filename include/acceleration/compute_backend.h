@@ -898,7 +898,15 @@ private:
         CallbackGuard(const CallbackGuard&) = delete;
         CallbackGuard& operator=(const CallbackGuard&) = delete;
     };
+    class ConstructionGuard {
+    public:
+        ConstructionGuard();
+        ~ConstructionGuard();
+        ConstructionGuard(const ConstructionGuard&) = delete;
+        ConstructionGuard& operator=(const ConstructionGuard&) = delete;
+    };
     static thread_local size_t callbackDepth_;
+    static thread_local size_t constructionDepth_;
 
     BackendRegistry();
     ~BackendRegistry();

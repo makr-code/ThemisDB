@@ -86,6 +86,15 @@ PluginLoader::~PluginLoader() {
     unloadAllPlugins();
 }
 
+PluginLoader::CallbackGuard::CallbackGuard(PluginLoader& loader)
+    : loader_(loader) {
+    loader_.callbackDepth_.fetch_add(1, std::memory_order_acq_rel);
+}
+
+PluginLoader::CallbackGuard::~CallbackGuard() {
+    loader_.callbackDepth_.fetch_sub(1, std::memory_order_acq_rel);
+}
+
 void *PluginLoader::loadLibrary(const std::string &path) {
 #ifdef _WIN32
     return LoadLibraryA(path.c_str());
@@ -126,11 +135,15 @@ void PluginLoader::unloadLibrary(void *handle) {
  * @details Calls: PluginSecurityVerifier::validatePluginPath(), PluginSecurityAuditor::instance(), logEvent(), std::time(), stat(), c_str(), verifier(), verifyPlugin().
  */
 bool PluginLoader::loadPlugin(const std::string &libraryPath) {
+    if (callbackDepth_.load(std::memory_order_acquire) != 0) {
+        return false;
+    }
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     return loadPluginLocked(libraryPath);
 }
 
 bool PluginLoader::loadPluginLocked(const std::string &libraryPath) {
+    CallbackGuard pluginCallbackGuard(*this);
     BackendRegistry::CallbackGuard callbackGuard;
     namespace fs = std::filesystem;
 
@@ -215,6 +228,8 @@ bool PluginLoader::loadPluginLocked(const std::string &libraryPath) {
             std::cerr << "Conflicting plugin contents for canonical path: " << resolvedPath << std::endl;
             return false;
         }
+    }
+    for (const auto &loaded : plugins_) {
         if (loaded.fileHash == fileHash) {
             // The hash identifies the exact signed library bytes. Treat a
             // second path to those bytes as the same admitted definition
@@ -320,6 +335,9 @@ bool PluginLoader::loadPluginLocked(const std::string &libraryPath) {
  * @details Calls: fs::exists(), fs::is_directory(), fs::canonical(), defined(), fs::directory_iterator(), is_symlink(), path(), value().
  */
 size_t PluginLoader::loadPluginsFromDirectory(const std::string &directoryPath) {
+    if (callbackDepth_.load(std::memory_order_acquire) != 0) {
+        return 0;
+    }
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     namespace fs = std::filesystem;
 
@@ -398,23 +416,22 @@ size_t PluginLoader::loadPluginsFromDirectory(const std::string &directoryPath) 
  * @details Calls: begin(), end(), unloadLibrary(), erase().
  */
 void PluginLoader::unloadPlugin(const std::string &pluginName) {
-    PluginHandle removed;
-    {
-        std::lock_guard<std::recursive_mutex> lock(mutex_);
-        for (auto it = plugins_.begin(); it != plugins_.end(); ++it) {
-            if (it->name == pluginName) {
-                removed = std::move(*it);
-                plugins_.erase(it);
-                break;
-            }
-        }
+    if (callbackDepth_.load(std::memory_order_acquire) != 0) {
+        return;
     }
-    if (removed.libraryHandle) {
-        BackendRegistry::CallbackGuard callbackGuard;
-        std::cout << "Unloading plugin: " << pluginName << std::endl;
-        removed.plugin.reset();
-        unloadLibrary(removed.libraryHandle);
-        removed.libraryHandle = nullptr;
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    for (auto it = plugins_.begin(); it != plugins_.end(); ++it) {
+        if (it->name == pluginName) {
+            PluginHandle removed = std::move(*it);
+            plugins_.erase(it);
+            CallbackGuard pluginCallbackGuard(*this);
+            BackendRegistry::CallbackGuard callbackGuard;
+            std::cout << "Unloading plugin: " << pluginName << std::endl;
+            removed.plugin.reset();
+            unloadLibrary(removed.libraryHandle);
+            removed.libraryHandle = nullptr;
+            return;
+        }
     }
 }
 
@@ -423,7 +440,13 @@ void PluginLoader::unloadPlugin(const std::string &pluginName) {
  * @details Calls: unloadLibrary(), clear().
  */
 void PluginLoader::unloadAllPlugins() {
-    destroyPluginHandles(detachAllPlugins());
+    if (callbackDepth_.load(std::memory_order_acquire) != 0) {
+        return;
+    }
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    std::vector<PluginHandle> detached;
+    detached.swap(plugins_);
+    destroyPluginHandles(std::move(detached));
 }
 
 std::vector<PluginLoader::PluginHandle> PluginLoader::detachAllPlugins() {
@@ -434,6 +457,7 @@ std::vector<PluginLoader::PluginHandle> PluginLoader::detachAllPlugins() {
 }
 
 void PluginLoader::destroyPluginHandles(std::vector<PluginHandle> plugins) {
+    CallbackGuard pluginCallbackGuard(*this);
     BackendRegistry::CallbackGuard callbackGuard;
     for (auto &plugin : plugins) {
         std::cout << "Unloading plugin: " << plugin.name << std::endl;

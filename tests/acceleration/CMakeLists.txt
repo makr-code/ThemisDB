@@ -202,6 +202,13 @@ if(TARGET OpenSSL::Crypto)
         target_include_directories(themis_accel_admission_${_plugin_fixture} PRIVATE
             ${THEMIS_ROOT_DIR}/include
         )
+        set(_acceleration_fixture_core_target themis_core)
+        if(THEMIS_BUILD_MODULAR AND TARGET themis_base)
+            set(_acceleration_fixture_core_target themis_base)
+        endif()
+        target_link_libraries(themis_accel_admission_${_plugin_fixture} PRIVATE
+            ${_acceleration_fixture_core_target}
+        )
         target_compile_definitions(themis_accel_admission_${_plugin_fixture} PRIVATE
             THEMIS_TEST_PLUGIN_NAME="${_plugin_fixture_name}"
             THEMIS_TEST_PLUGIN_VERSION="${_plugin_fixture_version}"
@@ -228,8 +235,19 @@ if(TARGET OpenSSL::Crypto)
     if(THEMIS_BUILD_MODULAR AND TARGET themis_base)
         set(_acceleration_admission_core_target themis_base)
     endif()
+    set(_acceleration_admission_test_libs ${TEST_LIBS})
+    if(WIN32)
+        target_sources(test_acceleration_plugin_admission_focused PRIVATE
+            ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
+        )
+        list(REMOVE_ITEM _acceleration_admission_test_libs
+            GTest::gtest_main ${TEST_GMOCK_LIB})
+        if(TARGET GTest::gtest)
+            list(APPEND _acceleration_admission_test_libs GTest::gtest)
+        endif()
+    endif()
     target_link_libraries(test_acceleration_plugin_admission_focused PRIVATE
-        ${TEST_LIBS}
+        ${_acceleration_admission_test_libs}
         ${_acceleration_admission_core_target}
         OpenSSL::Crypto
         Threads::Threads
@@ -245,6 +263,10 @@ if(TARGET OpenSSL::Crypto)
         THEMIS_ADMISSION_FIXTURE_CREATE_THROW="$<TARGET_FILE:themis_accel_admission_create_throw>"
         THEMIS_TEST_BUILD=1
     )
+    if(MSVC)
+        target_compile_options(test_acceleration_plugin_admission_focused PRIVATE /Gy-)
+        target_link_options(test_acceleration_plugin_admission_focused PRIVATE /OPT:NOREF)
+    endif()
     add_dependencies(test_acceleration_plugin_admission_focused
         themis_accel_admission_idempotent
         themis_accel_admission_concurrent
@@ -261,5 +283,6 @@ if(TARGET OpenSSL::Crypto)
         TIER unit
         TIMEOUT 120
         LABELS plugin admission signed-loader thread-safety
+        ARGS --gtest_fail_if_no_test_linked
     )
 endif()

@@ -16,6 +16,7 @@
 #include <memory>
 #include <functional>
 #include <mutex>
+#include <atomic>
 #include <vector>
 
 namespace themis {
@@ -105,8 +106,9 @@ public:
      * @return Number of newly admitted plugins; identical admitted providers
      *         do not contribute to the count.
      * @thread_safety Concurrent load, scan, unload, and snapshot operations
-     *        are serialized. Pointers returned by getLoadedPlugins() remain
-     *        borrowed and are not protected after that call returns.
+     *        are serialized. Reentrant mutation from plugin code is rejected.
+     *        Pointers returned by getLoadedPlugins() remain borrowed and are
+     *        not protected after that call returns.
      */
     size_t loadPluginsFromDirectory(const std::string& directoryPath);
     
@@ -120,8 +122,9 @@ public:
     
     /**
      * @brief Unload All Plugins.
-     * @thread_safety Plugin state is detached under the loader lock; plugin
-     *        destructors and library unloading run after releasing that lock.
+     * @thread_safety The loader lock and mutation guard remain active until
+     *        every plugin destructor and library close complete, so another
+     *        load/scan cannot overlap teardown. Reentrant mutation is rejected.
      */
     void unloadAllPlugins();
     
@@ -153,6 +156,17 @@ private:
     std::vector<PluginHandle> plugins_;
     std::vector<std::string> trusted_signer_fingerprints_;
     mutable std::recursive_mutex mutex_;
+
+    class CallbackGuard {
+    public:
+        explicit CallbackGuard(PluginLoader& loader);
+        ~CallbackGuard();
+        CallbackGuard(const CallbackGuard&) = delete;
+        CallbackGuard& operator=(const CallbackGuard&) = delete;
+    private:
+        PluginLoader& loader_;
+    };
+    std::atomic<size_t> callbackDepth_{0};
 
     bool loadPluginLocked(const std::string& libraryPath);
     std::vector<std::string> getLoadedPluginNames() const;
