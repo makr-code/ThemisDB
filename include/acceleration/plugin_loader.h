@@ -16,7 +16,6 @@
 #include <memory>
 #include <functional>
 #include <mutex>
-#include <atomic>
 #include <vector>
 
 namespace themis {
@@ -94,9 +93,10 @@ public:
      * @return True when the plugin was admitted or was already admitted
      *         with identical signed content; conflicting definitions and
      *         verification failures return false.
-     * @thread_safety Concurrent load, scan, unload, and snapshot operations
-     *        are serialized. Returned plugin pointers are borrowed and remain
-     *        valid only while the plugin is not unloaded.
+     * @thread_safety Concurrent load, scan, and unload operations are
+     *        serialized through plugin destruction and library closure.
+     *        Returned plugin pointers are borrowed and remain valid only while
+     *        the plugin is not unloaded.
      */
     bool loadPlugin(const std::string& libraryPath);
     
@@ -115,8 +115,9 @@ public:
     /**
      * @brief Unload Plugin.
      * @param[in] pluginName Input parameter.
-     * @thread_safety Removal is serialized with load, scan, and snapshot
-     *        operations. The plugin is destroyed before its library is closed.
+     * @thread_safety Mutating load, scan, and unload operations are serialized
+     *        through destruction and library closure. State snapshots remain
+     *        available during teardown but do not extend plugin lifetimes.
      */
     void unloadPlugin(const std::string& pluginName);
     
@@ -125,6 +126,8 @@ public:
      * @thread_safety The loader lock and mutation guard remain active until
      *        every plugin destructor and library close complete, so another
      *        load/scan cannot overlap teardown. Reentrant mutation is rejected.
+     *        Snapshot operations may continue during teardown but do not extend
+     *        plugin lifetimes.
      */
     void unloadAllPlugins();
     
@@ -155,18 +158,17 @@ private:
     
     std::vector<PluginHandle> plugins_;
     std::vector<std::string> trusted_signer_fingerprints_;
+    mutable std::mutex operationMutex_;
     mutable std::recursive_mutex mutex_;
 
     class CallbackGuard {
     public:
-        explicit CallbackGuard(PluginLoader& loader);
+        CallbackGuard();
         ~CallbackGuard();
         CallbackGuard(const CallbackGuard&) = delete;
         CallbackGuard& operator=(const CallbackGuard&) = delete;
-    private:
-        PluginLoader& loader_;
     };
-    std::atomic<size_t> callbackDepth_{0};
+    static thread_local size_t callbackDepth_;
 
     bool loadPluginLocked(const std::string& libraryPath);
     std::vector<std::string> getLoadedPluginNames() const;

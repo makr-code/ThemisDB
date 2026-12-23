@@ -38,6 +38,21 @@ void runReentryCallback(const char* point) {
     }
 }
 
+void pauseAtConfiguredPoint() {
+    const char* enteredPath = std::getenv("THEMIS_PLUGIN_ADMISSION_FACTORY_ENTERED");
+    const char* releasePath = std::getenv("THEMIS_PLUGIN_ADMISSION_FACTORY_RELEASE");
+    if (!enteredPath || !releasePath) {
+        return;
+    }
+    {
+        std::ofstream entered(enteredPath);
+        entered << "entered";
+    }
+    while (!std::filesystem::exists(releasePath)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
 class AdmissionFixtureBackend final : public themis::acceleration::IVectorBackend {
 public:
     ~AdmissionFixtureBackend() override {
@@ -98,6 +113,7 @@ public:
     }
     ~AdmissionFixturePlugin() override {
         runReentryCallback("plugin-destructor");
+        pauseAtConfiguredPoint();
     }
 };
 
@@ -127,16 +143,9 @@ extern "C" THEMIS_PLUGIN_EXPORT themis::acceleration::BackendPlugin* CreateBacke
     throw std::runtime_error("fixture factory failure");
 #endif
     runReentryCallback("factory");
-    const char* enteredPath = std::getenv("THEMIS_PLUGIN_ADMISSION_FACTORY_ENTERED");
-    const char* releasePath = std::getenv("THEMIS_PLUGIN_ADMISSION_FACTORY_RELEASE");
-    if (enteredPath && releasePath) {
-        {
-            std::ofstream entered(enteredPath);
-            entered << "entered";
-        }
-        while (!std::filesystem::exists(releasePath)) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-    }
+    pauseAtConfiguredPoint();
+#ifdef THEMIS_TEST_FACTORY_REGISTRY_LOOKUP
+    (void)themis::acceleration::BackendRegistry::instance().getBestVectorBackend();
+#endif
     return new AdmissionFixturePlugin();
 }

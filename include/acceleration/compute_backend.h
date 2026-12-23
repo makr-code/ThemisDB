@@ -883,6 +883,7 @@ struct CapabilityRequirements {
     
 private:
     std::vector<std::string> admitPluginBackends(const std::vector<BackendPlugin*>& plugins);
+    void registerBackendInternal(std::unique_ptr<IComputeBackend> backend);
 
     /**
      * @brief Reject same-thread registry mutation while plugin/backend code runs.
@@ -898,15 +899,7 @@ private:
         CallbackGuard(const CallbackGuard&) = delete;
         CallbackGuard& operator=(const CallbackGuard&) = delete;
     };
-    class ConstructionGuard {
-    public:
-        ConstructionGuard();
-        ~ConstructionGuard();
-        ConstructionGuard(const ConstructionGuard&) = delete;
-        ConstructionGuard& operator=(const ConstructionGuard&) = delete;
-    };
     static thread_local size_t callbackDepth_;
-    static thread_local size_t constructionDepth_;
 
     BackendRegistry();
     ~BackendRegistry();

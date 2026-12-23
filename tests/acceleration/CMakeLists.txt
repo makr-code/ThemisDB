@@ -168,7 +168,7 @@ endif()
 # Signed end-to-end plugin admission regressions. Keep the fixture libraries
 # test-only; they exercise the production loader and unchanged factory ABI.
 if(TARGET OpenSSL::Crypto)
-    foreach(_plugin_fixture IN ITEMS idempotent concurrent conflict valid reentrant factory_throw create_throw)
+    foreach(_plugin_fixture IN ITEMS idempotent concurrent conflict valid reentrant factory_throw create_throw bootstrap)
         if(_plugin_fixture STREQUAL "conflict")
             set(_plugin_fixture_name "AdmissionIdempotentFixture")
             set(_plugin_fixture_version "2")
@@ -186,6 +186,9 @@ if(TARGET OpenSSL::Crypto)
             set(_plugin_fixture_version "1")
         elseif(_plugin_fixture STREQUAL "reentrant")
             set(_plugin_fixture_name "AdmissionReentrantFixture")
+            set(_plugin_fixture_version "1")
+        elseif(_plugin_fixture STREQUAL "bootstrap")
+            set(_plugin_fixture_name "AdmissionBootstrapFixture")
             set(_plugin_fixture_version "1")
         else()
             set(_plugin_fixture_name "AdmissionConcurrentFixture")
@@ -213,6 +216,11 @@ if(TARGET OpenSSL::Crypto)
             THEMIS_TEST_PLUGIN_NAME="${_plugin_fixture_name}"
             THEMIS_TEST_PLUGIN_VERSION="${_plugin_fixture_version}"
         )
+        if(_plugin_fixture STREQUAL "bootstrap")
+            target_compile_definitions(themis_accel_admission_${_plugin_fixture} PRIVATE
+                THEMIS_TEST_FACTORY_REGISTRY_LOOKUP=1
+            )
+        endif()
         if(_plugin_fixture STREQUAL "factory_throw")
             target_compile_definitions(themis_accel_admission_${_plugin_fixture} PRIVATE
                 THEMIS_TEST_FACTORY_THROWS=1
@@ -261,6 +269,7 @@ if(TARGET OpenSSL::Crypto)
         THEMIS_ADMISSION_FIXTURE_REENTRANT="$<TARGET_FILE:themis_accel_admission_reentrant>"
         THEMIS_ADMISSION_FIXTURE_FACTORY_THROW="$<TARGET_FILE:themis_accel_admission_factory_throw>"
         THEMIS_ADMISSION_FIXTURE_CREATE_THROW="$<TARGET_FILE:themis_accel_admission_create_throw>"
+        THEMIS_ADMISSION_FIXTURE_BOOTSTRAP="$<TARGET_FILE:themis_accel_admission_bootstrap>"
         THEMIS_TEST_BUILD=1
     )
     if(MSVC)
@@ -275,6 +284,7 @@ if(TARGET OpenSSL::Crypto)
         themis_accel_admission_reentrant
         themis_accel_admission_factory_throw
         themis_accel_admission_create_throw
+        themis_accel_admission_bootstrap
     )
     themis_register_module_focused_test(
         MODULE acceleration
@@ -284,5 +294,14 @@ if(TARGET OpenSSL::Crypto)
         TIMEOUT 120
         LABELS plugin admission signed-loader thread-safety
         ARGS --gtest_fail_if_no_test_linked
+    )
+    themis_register_module_focused_test(
+        MODULE acceleration
+        NAME AccelerationPluginLoaderBootstrapFocusedTests
+        TARGET test_acceleration_plugin_admission_focused
+        TIER unit
+        TIMEOUT 60
+        LABELS plugin admission signed-loader
+        ARGS --gtest_filter=AccelerationPluginAdmission.StandaloneLoaderFactoryPreservesCpuBackends
     )
 endif()
