@@ -670,6 +670,7 @@ TEST(AccelerationPluginAdmission, ShutdownDestroysDetachedBackendsOutsideRegistr
 }
 
 TEST(AccelerationPluginAdmission, FailedBackendDestructionKeepsCallbackGuardActive) {
+    ScopedSignerPins trustedSigner(signer().fingerprint);
     class ReentrantFailedBackend final : public IVectorBackend {
     public:
         ~ReentrantFailedBackend() override {
