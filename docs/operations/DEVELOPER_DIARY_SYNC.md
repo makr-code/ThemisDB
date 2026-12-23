@@ -194,7 +194,8 @@ task endpoint
 (`critical`, `high`, `medium`, `low`, then unprioritized; oldest first on ties),
 and the workflow waits for its Draft PR.
 Before delegation, every candidate must be authored by the repository owner or
-by `github-actions[bot]`. A foreign author carrying the queue label and a copied
+by `github-actions[bot]` (reported by current `gh` as `app/github-actions`). A
+foreign author carrying the queue label and a copied
 source marker is treated as an untrusted queue issue and fails the
 reconciliation visibly; it is never assigned to Copilot.
 Dispatch passes the full source issue, base branch `develop`, and an explicit

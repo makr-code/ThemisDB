@@ -22,7 +22,7 @@ COPILOT_ASSIGNEE = "Copilot"
 COPILOT_COMMENT_AUTHORS = {"copilot", "copilot-swe-agent"}
 MAX_QUEUE_ISSUES = 100
 ROADMAP_SOURCE_MARKER = "Developer diary source key:"
-TRUSTED_ISSUE_BOTS = {"github-actions[bot]"}
+TRUSTED_ISSUE_BOTS = {"github-actions[bot]", "app/github-actions"}
 REQUIRED_REVIEW_WORKFLOWS = {
     "Gate: PR Core",
     "Gate: PR File Size",
@@ -140,7 +140,7 @@ def _list_queue(repo_root: Path, repo: str) -> list[dict[str, Any]]:
             "--limit",
             str(MAX_QUEUE_ISSUES + 1),
             "--json",
-            "number,title,body,labels,assignees,author,authorAssociation,createdAt,url",
+            "number,title,body,labels,assignees,author,createdAt,url",
         ],
     )
     if not isinstance(issues, list):

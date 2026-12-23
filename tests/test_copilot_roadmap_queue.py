@@ -408,6 +408,14 @@ Reuse the existing dispatcher.
             ):
                 queue._list_queue(self.root, "owner/repo")
 
+    def test_queue_inventory_requests_only_supported_author_fields(self):
+        with patch.object(queue, "_json", return_value=[]) as json_call:
+            self.assertEqual(queue._list_queue(self.root, "owner/repo"), [])
+
+        fields = json_call.call_args.args[1][-1].split(",")
+        self.assertIn("author", fields)
+        self.assertNotIn("authorAssociation", fields)
+
     def test_repository_owner_can_enter_queue(self):
         owner = issue(
             8,
@@ -418,6 +426,17 @@ Reuse the existing dispatcher.
             self.assertEqual(
                 queue._list_queue(self.root, "owner/repo"),
                 [owner],
+            )
+
+    def test_github_actions_cli_author_can_enter_queue(self):
+        workflow_issue = issue(
+            8,
+            author={"login": "app/github-actions", "is_bot": True},
+        )
+        with patch.object(queue, "_json", return_value=[workflow_issue]):
+            self.assertEqual(
+                queue._list_queue(self.root, "owner/repo"),
+                [workflow_issue],
             )
 
     def test_queue_inventory_limit_fails_closed(self):

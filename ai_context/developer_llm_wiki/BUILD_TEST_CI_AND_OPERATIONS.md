@@ -144,7 +144,8 @@ Status: Active
   active labels are written only after the native task command returns
   evidence, so an assignment failure cannot produce a false delegated state.
   Admission is author-bound: only the repository owner or
-  `github-actions[bot]` may own a queued Developer Diary issue; a copied source
+  `github-actions[bot]` (the `gh` CLI form `app/github-actions`) may own a queued
+  Developer Diary issue; a copied source
   marker plus queue label from another author is fail-closed.
   Queue reads and updates use the scoped Actions token; only the agent-task
   command receives repository secret `THEMIS_TOKEN` as `COPILOT_OAUTH_TOKEN`
