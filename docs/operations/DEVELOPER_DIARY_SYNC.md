@@ -193,6 +193,11 @@ the highest-priority waiting issue is submitted to the native Copilot coding
 task endpoint
 (`critical`, `high`, `medium`, `low`, then unprioritized; oldest first on ties),
 and the workflow waits for its Draft PR.
+Before delegation, every candidate must be authored by the repository owner or
+by `github-actions[bot]` (reported by current `gh` as `app/github-actions`). A
+foreign author carrying the queue label and a copied
+source marker is treated as an untrusted queue issue and fails the
+reconciliation visibly; it is never assigned to Copilot.
 Dispatch passes the full source issue, base branch `develop`, and an explicit
 `Fixes #<issue>` link to `gh agent-task create`. The queue adds active-state
 labels only after the agent command succeeds and returns task evidence. The
@@ -241,8 +246,10 @@ referencing the queue issue can advance or release the active slot.
 
 Scheduled and PR-event queue mutation requires
 `COPILOT_ROADMAP_QUEUE_ENABLED=true`. Manual runs remain dry-run by default.
-The two scheduled runs are reconciliation points; the PR lifecycle event is
-the normal path to advance without waiting for the next cron.
+An hourly scheduled reconciliation is the fail-safe path; PR, comment, and
+push lifecycle events accelerate the same transition when available. The
+monitor must not depend on Copilot-branch workflow approval to advance the
+queue.
 Because GitHub may require explicit approval for workflows started from a
 Copilot PR branch, a trusted `push` to `develop` is also an apply reconciliation
 point. A merged Copilot PR therefore releases its slot and admits the next queue
@@ -250,9 +257,12 @@ task from the trusted default-branch workflow, without depending on approval of
 the Copilot branch event.
 Copilot task creation requires the repository secret `THEMIS_TOKEN` to provide
 OAuth-backed `gh agent-task create` access. The Actions `github.token` can read
-and update issues but cannot create Copilot coding-agent sessions; dispatch
-therefore fails visibly when the OAuth secret is unavailable rather than
-claiming delegation through labels alone.
+and update issues but cannot create Copilot coding-agent sessions. Queue
+monitoring therefore uses `github.token` for all state reads and PR/issue
+updates, while only the `agent-task create` subprocess receives
+`COPILOT_OAUTH_TOKEN`. If that OAuth token is unavailable, monitoring still
+reports the exact state and the dispatch fails visibly without poisoning later
+reconciliation runs.
 The dispatch prompt places an exact mandatory PR-body template before the issue
 content and requires the agent to record the five task-summary fields and exact
 validation outcomes before completion. The queue still verifies that text; it
