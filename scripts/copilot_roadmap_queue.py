@@ -203,6 +203,20 @@ def _closes_issue(pull: dict[str, Any], repo: str, issue_number: int) -> bool:
     )
 
 
+def _is_copilot_pr_for_issue(pull: dict[str, Any], issue_number: int) -> bool:
+    head = pull.get("head") or {}
+    ref = str(head.get("ref") or "")
+    body = str(pull.get("body") or "")
+    if not ref.casefold().startswith("copilot/"):
+        return False
+    return bool(
+        re.search(
+            rf"(?im)\bComplete Roadmap issue\s+#{issue_number}\b",
+            body,
+        )
+    )
+
+
 def _checks(repo_root: Path, repo: str, number: int) -> list[dict[str, Any]]:
     checks = _json(
         repo_root,
@@ -610,7 +624,10 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
     linked = []
     for number in _linked_pull_requests(repo_root, repo, issue["number"]):
         pull = _pull_request(repo_root, repo, number)
-        if _closes_issue(pull, repo, issue["number"]):
+        if (
+            _closes_issue(pull, repo, issue["number"])
+            or _is_copilot_pr_for_issue(pull, issue["number"])
+        ):
             linked.append((number, pull))
     linked_open = [(number, pull) for number, pull in linked if pull.get("state") == "open"]
     if len(linked_open) > 1:

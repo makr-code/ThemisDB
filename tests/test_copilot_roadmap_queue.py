@@ -344,6 +344,45 @@ Reuse the existing dispatcher.
         self.assertEqual(result["action"], "waiting_for_copilot_pr")
         self.assertEqual(result["issue"], 1)
 
+    def test_canonical_copilot_pr_is_linked_when_prompt_is_truncated(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9, 10]),
+            patch.object(
+                queue,
+                "_pull_request",
+                side_effect=[
+                    {
+                        "state": "open",
+                        "draft": True,
+                        "head": {"ref": "copilot/primary-task"},
+                        "body": "Complete Roadmap issue #1: focused task\n<!-- truncated -->",
+                        "mergeable_state": "clean",
+                    },
+                    {
+                        "state": "open",
+                        "draft": True,
+                        "head": {"ref": "ci/unrelated"},
+                        "body": "Related active issue #1 while fixing CI.",
+                        "mergeable_state": "clean",
+                    },
+                ],
+            ),
+            patch.object(queue, "_copilot_comment_contract", return_value=None),
+            patch.object(queue, "_request_pr_work_order", return_value=False),
+        ):
+            result = queue.process_queue(self.root, "owner/repo")
+
+        self.assertEqual(result["action"], "waiting_for_pr_contract")
+        self.assertEqual(result["pull_request"], 9)
+
     def test_unrelated_copilot_queue_items_are_ignored(self):
         unrelated = issue(
             8,
