@@ -647,7 +647,7 @@ public:
     /**
      * @brief Register Backend.
      * @param[in] backend Input parameter.
-     * @thread_safety Mutating reentry from plugin/backend callbacks is
+     * @note Thread safety: Mutating reentry from plugin/backend callbacks is
      *        rejected. Backend callbacks execute outside registry locks.
      */
     void registerBackend(std::unique_ptr<IComputeBackend> backend);
@@ -667,7 +667,7 @@ public:
      * @return True when the plugin is newly admitted or is already admitted
      *         with identical identity and content; false for invalid or
      *         conflicting definitions and newly rolled-back admissions.
-     * @thread_safety Mutating reentry from plugin/backend callbacks is
+     * @note Thread safety: Mutating reentry from plugin/backend callbacks is
      *        rejected rather than recursively entering admission/shutdown.
      */
     bool loadPlugin(const std::string& pluginPath);
@@ -875,7 +875,7 @@ struct CapabilityRequirements {
     // Shutdown all backends
     /**
      * @brief Shutdown All.
-     * @thread_safety Same-thread reentry from backend/plugin shutdown or
+     * @note Thread safety: Same-thread reentry from backend/plugin shutdown or
      *        destruction callbacks is ignored. Other callers remain
      *        serialized by the admission gate.
      */

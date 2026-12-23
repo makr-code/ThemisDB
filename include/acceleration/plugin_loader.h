@@ -93,7 +93,7 @@ public:
      * @return True when the plugin was admitted or was already admitted
      *         with identical signed content; conflicting definitions and
      *         verification failures return false.
-     * @thread_safety Concurrent load, scan, and unload operations are
+     * @note Thread safety: Concurrent load, scan, and unload operations are
      *        serialized through plugin destruction and library closure.
      *        Returned plugin pointers are borrowed and remain valid only while
      *        the plugin is not unloaded.
@@ -105,8 +105,9 @@ public:
      * @param[in] directoryPath Input parameter.
      * @return Number of newly admitted plugins; identical admitted providers
      *         do not contribute to the count.
-     * @thread_safety Concurrent load, scan, unload, and snapshot operations
-     *        are serialized. Reentrant mutation from plugin code is rejected.
+     * @note Thread safety: Mutating load, scan, and unload operations are
+     *        serialized. Reentrant mutation from plugin code is rejected;
+     *        read-only snapshots may continue during teardown.
      *        Pointers returned by getLoadedPlugins() remain borrowed and are
      *        not protected after that call returns.
      */
@@ -115,7 +116,7 @@ public:
     /**
      * @brief Unload Plugin.
      * @param[in] pluginName Input parameter.
-     * @thread_safety Mutating load, scan, and unload operations are serialized
+     * @note Thread safety: Mutating load, scan, and unload operations are serialized
      *        through destruction and library closure. State snapshots remain
      *        available during teardown but do not extend plugin lifetimes.
      */
@@ -123,7 +124,7 @@ public:
     
     /**
      * @brief Unload All Plugins.
-     * @thread_safety The loader lock and mutation guard remain active until
+     * @note Thread safety: The loader operation and mutation guard remain active until
      *        every plugin destructor and library close complete, so another
      *        load/scan cannot overlap teardown. Reentrant mutation is rejected.
      *        Snapshot operations may continue during teardown but do not extend
