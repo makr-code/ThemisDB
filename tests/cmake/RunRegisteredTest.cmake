@@ -1,13 +1,25 @@
 # Runs a registered CTest target and auto-builds it on demand when missing.
 # Inputs:
 # - TARGET_NAME: CMake target name to build when executable is missing
-# - TARGET_FILE: expected executable path
+# - TARGET_FILE: expected executable path for direct invocations
+# - TARGET_FILE_MANIFEST: generated file containing TARGET_FILE; use for CTest
+#   registrations so CTest does not preflight the executable before this script
 # - BUILD_DIR: CMake build directory
 # - BUILD_CONFIG: optional multi-config name (Debug/Release/...)
 # - TEST_ARGS: '|' separated list of command-line args
 
 if(NOT DEFINED TARGET_NAME OR "${TARGET_NAME}" STREQUAL "")
     message(FATAL_ERROR "RunRegisteredTest.cmake: TARGET_NAME is required")
+endif()
+
+if(DEFINED TARGET_FILE_MANIFEST AND NOT "${TARGET_FILE_MANIFEST}" STREQUAL "")
+    if(NOT EXISTS "${TARGET_FILE_MANIFEST}")
+        message(FATAL_ERROR
+            "RunRegisteredTest.cmake: TARGET_FILE_MANIFEST does not exist at "
+            "'${TARGET_FILE_MANIFEST}'")
+    endif()
+    file(READ "${TARGET_FILE_MANIFEST}" TARGET_FILE)
+    string(STRIP "${TARGET_FILE}" TARGET_FILE)
 endif()
 
 if(NOT DEFINED TARGET_FILE OR "${TARGET_FILE}" STREQUAL "")

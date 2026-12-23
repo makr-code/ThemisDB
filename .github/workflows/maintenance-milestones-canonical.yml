@@ -12,12 +12,15 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
+        description: "Preview milestone synchronization and assignment without writes"
         type: boolean
         default: true
       apply:
+        description: "Apply milestone changes when dry_run is false"
         type: boolean
         default: false
       assign_open_issues:
+        description: "Assign missing milestones to open issues with trusted labels"
         type: boolean
         default: true
 
