@@ -19,6 +19,8 @@
 #include <atomic>
 #include <algorithm>
 #include <shared_mutex>
+#include <mutex>
+#include <unordered_set>
 #include "acceleration/error_context.h"
 #include "acceleration/kernel_invocation.h"
 #include "acceleration/compute_future.h"
@@ -631,6 +633,7 @@ private:
 
 // Forward declaration
 class PluginLoader;
+class BackendPlugin;
 
 // Backend registry for managing different acceleration backends
 class BackendRegistry {
@@ -644,20 +647,28 @@ public:
     /**
      * @brief Register Backend.
      * @param[in] backend Input parameter.
+     * @note Thread safety: Mutating reentry from plugin/backend callbacks is
+     *        rejected. Backend callbacks execute outside registry locks.
      */
     void registerBackend(std::unique_ptr<IComputeBackend> backend);
     
     /**
      * @brief Load Plugins.
      * @param[in] pluginDirectory Input parameter.
-     * @return Return value.
+     * @return Number of newly admitted plugins; an identical repeated scan
+     *         returns zero. Conflicting plugin definitions are not admitted.
+     *         Callback-failure admissions are rolled back and not counted.
      */
     size_t loadPlugins(const std::string& pluginDirectory);
     
     /**
      * @brief Load Plugin.
      * @param[in] pluginPath Input parameter.
-     * @return True when the operation succeeds.
+     * @return True when the plugin is newly admitted or is already admitted
+     *         with identical identity and content; false for invalid or
+     *         conflicting definitions and newly rolled-back admissions.
+     * @note Thread safety: Mutating reentry from plugin/backend callbacks is
+     *        rejected rather than recursively entering admission/shutdown.
      */
     bool loadPlugin(const std::string& pluginPath);
     
@@ -864,10 +875,32 @@ struct CapabilityRequirements {
     // Shutdown all backends
     /**
      * @brief Shutdown All.
+     * @note Thread safety: Same-thread reentry from backend/plugin shutdown or
+     *        destruction callbacks is ignored. Other callers remain
+     *        serialized by the admission gate.
      */
     void shutdownAll();
     
 private:
+    std::vector<std::string> admitPluginBackends(const std::vector<BackendPlugin*>& plugins);
+    void registerBackendInternal(std::unique_ptr<IComputeBackend> backend);
+
+    /**
+     * @brief Reject same-thread registry mutation while plugin/backend code runs.
+     *
+     * Read-only registry operations remain available. The guard is intentionally
+     * thread-local: concurrent caller work may proceed until it needs the
+     * existing registry/admission locks.
+     */
+    class CallbackGuard {
+    public:
+        CallbackGuard();
+        ~CallbackGuard();
+        CallbackGuard(const CallbackGuard&) = delete;
+        CallbackGuard& operator=(const CallbackGuard&) = delete;
+    };
+    static thread_local size_t callbackDepth_;
+
     BackendRegistry();
     ~BackendRegistry();
     BackendRegistry(const BackendRegistry&) = delete;
@@ -879,9 +912,13 @@ private:
     // Write operations (registerBackend, shutdownAll, initializeRuntime,
     // autoDetect, loadPlugins, loadPlugin) acquire an exclusive lock.
     mutable std::shared_mutex registryMutex_;
+    // Serializes plugin scan/load against other admission and shutdown work.
+    // Plugin callbacks are invoked without registryMutex_ held.
+    mutable std::recursive_mutex pluginAdmissionMutex_;
 
     std::vector<std::unique_ptr<IComputeBackend>> backends_;
     std::unordered_map<BackendType, RegisteredBackend> typeIndex_;
+    std::unordered_set<std::string> registeredPluginNames_;
     std::unique_ptr<PluginLoader> pluginLoader_;
     KernelRegistry kernelRegistry_;
 
@@ -895,6 +932,7 @@ private:
     // Device info snapshot captured at the last initializeRuntime() call.
     std::vector<DeviceCapabilityInfo> cachedDeviceInfo_;
 
+    friend class PluginLoader;
 };
 
 // =============================================================================

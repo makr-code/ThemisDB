@@ -164,3 +164,144 @@ if(NOT TARGET test_zluda_backend_bridge)
 
     message(STATUS "ZLUDA backend bridge tests registered (THEMIS_ENABLE_ZLUDA=1, no GPU required)")
 endif()
+
+# Signed end-to-end plugin admission regressions. Keep the fixture libraries
+# test-only; they exercise the production loader and unchanged factory ABI.
+if(TARGET OpenSSL::Crypto)
+    foreach(_plugin_fixture IN ITEMS idempotent concurrent conflict valid reentrant factory_throw create_throw bootstrap)
+        if(_plugin_fixture STREQUAL "conflict")
+            set(_plugin_fixture_name "AdmissionIdempotentFixture")
+            set(_plugin_fixture_version "2")
+        elseif(_plugin_fixture STREQUAL "idempotent")
+            set(_plugin_fixture_name "AdmissionIdempotentFixture")
+            set(_plugin_fixture_version "1")
+        elseif(_plugin_fixture STREQUAL "factory_throw")
+            set(_plugin_fixture_name "AdmissionFactoryThrowFixture")
+            set(_plugin_fixture_version "1")
+        elseif(_plugin_fixture STREQUAL "create_throw")
+            set(_plugin_fixture_name "AdmissionCreateThrowFixture")
+            set(_plugin_fixture_version "1")
+        elseif(_plugin_fixture STREQUAL "valid")
+            set(_plugin_fixture_name "AdmissionValidFollowupFixture")
+            set(_plugin_fixture_version "1")
+        elseif(_plugin_fixture STREQUAL "reentrant")
+            set(_plugin_fixture_name "AdmissionReentrantFixture")
+            set(_plugin_fixture_version "1")
+        elseif(_plugin_fixture STREQUAL "bootstrap")
+            set(_plugin_fixture_name "AdmissionBootstrapFixture")
+            set(_plugin_fixture_version "1")
+        else()
+            set(_plugin_fixture_name "AdmissionConcurrentFixture")
+            set(_plugin_fixture_version "1")
+        endif()
+
+        add_library(themis_accel_admission_${_plugin_fixture} SHARED
+            plugin_admission_fixture.cpp
+        )
+        set_target_properties(themis_accel_admission_${_plugin_fixture} PROPERTIES
+            PREFIX ""
+            OUTPUT_NAME "themis_accel_admission_${_plugin_fixture}"
+        )
+        target_include_directories(themis_accel_admission_${_plugin_fixture} PRIVATE
+            ${THEMIS_ROOT_DIR}/include
+        )
+        set(_acceleration_fixture_core_target themis_core)
+        if(THEMIS_BUILD_MODULAR AND TARGET themis_base)
+            set(_acceleration_fixture_core_target themis_base)
+        endif()
+        target_link_libraries(themis_accel_admission_${_plugin_fixture} PRIVATE
+            ${_acceleration_fixture_core_target}
+        )
+        target_compile_definitions(themis_accel_admission_${_plugin_fixture} PRIVATE
+            THEMIS_TEST_PLUGIN_NAME="${_plugin_fixture_name}"
+            THEMIS_TEST_PLUGIN_VERSION="${_plugin_fixture_version}"
+        )
+        if(_plugin_fixture STREQUAL "bootstrap")
+            target_compile_definitions(themis_accel_admission_${_plugin_fixture} PRIVATE
+                THEMIS_TEST_FACTORY_REGISTRY_LOOKUP=1
+            )
+        endif()
+        if(_plugin_fixture STREQUAL "factory_throw")
+            target_compile_definitions(themis_accel_admission_${_plugin_fixture} PRIVATE
+                THEMIS_TEST_FACTORY_THROWS=1
+            )
+        elseif(_plugin_fixture STREQUAL "create_throw")
+            target_compile_definitions(themis_accel_admission_${_plugin_fixture} PRIVATE
+                THEMIS_TEST_CREATE_THROWS=1
+            )
+        endif()
+    endforeach()
+
+    add_executable(test_acceleration_plugin_admission_focused
+        test_plugin_admission.cpp
+    )
+    target_include_directories(test_acceleration_plugin_admission_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+        ${THEMIS_ROOT_DIR}/src
+    )
+    set(_acceleration_admission_core_target themis_core)
+    if(THEMIS_BUILD_MODULAR AND TARGET themis_base)
+        set(_acceleration_admission_core_target themis_base)
+    endif()
+    set(_acceleration_admission_test_libs ${TEST_LIBS})
+    if(WIN32)
+        target_sources(test_acceleration_plugin_admission_focused PRIVATE
+            ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
+        )
+        list(REMOVE_ITEM _acceleration_admission_test_libs
+            GTest::gtest_main ${TEST_GMOCK_LIB})
+        if(TARGET GTest::gtest)
+            list(APPEND _acceleration_admission_test_libs GTest::gtest)
+        endif()
+    endif()
+    target_link_libraries(test_acceleration_plugin_admission_focused PRIVATE
+        ${_acceleration_admission_test_libs}
+        ${_acceleration_admission_core_target}
+        OpenSSL::Crypto
+        Threads::Threads
+        ${CMAKE_DL_LIBS}
+    )
+    target_compile_definitions(test_acceleration_plugin_admission_focused PRIVATE
+        THEMIS_ADMISSION_FIXTURE_IDEMPOTENT="$<TARGET_FILE:themis_accel_admission_idempotent>"
+        THEMIS_ADMISSION_FIXTURE_CONCURRENT="$<TARGET_FILE:themis_accel_admission_concurrent>"
+        THEMIS_ADMISSION_FIXTURE_CONFLICT="$<TARGET_FILE:themis_accel_admission_conflict>"
+        THEMIS_ADMISSION_FIXTURE_VALID="$<TARGET_FILE:themis_accel_admission_valid>"
+        THEMIS_ADMISSION_FIXTURE_REENTRANT="$<TARGET_FILE:themis_accel_admission_reentrant>"
+        THEMIS_ADMISSION_FIXTURE_FACTORY_THROW="$<TARGET_FILE:themis_accel_admission_factory_throw>"
+        THEMIS_ADMISSION_FIXTURE_CREATE_THROW="$<TARGET_FILE:themis_accel_admission_create_throw>"
+        THEMIS_ADMISSION_FIXTURE_BOOTSTRAP="$<TARGET_FILE:themis_accel_admission_bootstrap>"
+        THEMIS_TEST_BUILD=1
+    )
+    if(MSVC)
+        target_compile_options(test_acceleration_plugin_admission_focused PRIVATE /Gy-)
+        target_link_options(test_acceleration_plugin_admission_focused PRIVATE /OPT:NOREF)
+    endif()
+    add_dependencies(test_acceleration_plugin_admission_focused
+        themis_accel_admission_idempotent
+        themis_accel_admission_concurrent
+        themis_accel_admission_conflict
+        themis_accel_admission_valid
+        themis_accel_admission_reentrant
+        themis_accel_admission_factory_throw
+        themis_accel_admission_create_throw
+        themis_accel_admission_bootstrap
+    )
+    themis_register_module_focused_test(
+        MODULE acceleration
+        NAME AccelerationPluginAdmissionFocusedTests
+        TARGET test_acceleration_plugin_admission_focused
+        TIER unit
+        TIMEOUT 120
+        LABELS plugin admission signed-loader thread-safety
+        ARGS --gtest_fail_if_no_test_linked
+    )
+    themis_register_module_focused_test(
+        MODULE acceleration
+        NAME AccelerationPluginLoaderBootstrapFocusedTests
+        TARGET test_acceleration_plugin_admission_focused
+        TIER unit
+        TIMEOUT 60
+        LABELS plugin admission signed-loader
+        ARGS --gtest_filter=AccelerationPluginAdmission.StandaloneLoaderFactoryPreservesCpuBackends
+    )
+endif()
