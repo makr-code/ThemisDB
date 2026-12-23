@@ -960,7 +960,7 @@
     "maintenance-copilot-roadmap-queue.yml": {
       "queue": {
         "class": "error-summary",
-        "signature": "a35ca4a5aab9241a"
+        "signature": "b5a39624723eeb22"
       }
     },
     "maintenance-ctest-evidence-monitor.yml": {
@@ -1086,19 +1086,19 @@
     "maintenance-label-aliases.yml": {
       "migrate": {
         "class": "error-summary",
-        "signature": "9116792338849437"
+        "signature": "0c9ed8ac80759a84"
       }
     },
     "maintenance-labels-canonical.yml": {
       "sync": {
         "class": "error-summary",
-        "signature": "e198b02f06041b0d"
+        "signature": "33da2818c67e2529"
       }
     },
     "maintenance-milestones-canonical.yml": {
       "sync": {
         "class": "error-summary",
-        "signature": "d50d8b4bfa8dc026"
+        "signature": "e7ee84a4324821e3"
       }
     },
     "maintenance-pr-failure-diagnosis.yml": {
@@ -1124,7 +1124,7 @@
     "maintenance-source-audit.yml": {
       "dispatch": {
         "class": "error-summary",
-        "signature": "10ea72acfd11a1ef"
+        "signature": "13300cf5171ff597"
       },
       "run-summary": {
         "class": "info-summary",

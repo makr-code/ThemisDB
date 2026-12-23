@@ -38,6 +38,8 @@ def issue(number: int, **kwargs):
         "number": number,
         "title": f"Issue {number}",
         "body": "Developer diary source key: diary:test",
+        "author": {"login": "github-actions[bot]"},
+        "authorAssociation": "CONTRIBUTOR",
         "labels": [{"name": queue.QUEUE_LABEL}],
         "assignees": [],
         "createdAt": f"2026-01-{number:02d}T00:00:00Z",
@@ -103,7 +105,10 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
 
     def test_copilot_task_prompt_carries_issue_contract_and_link(self):
         queued = issue(7, title="Fix queue dispatch")
-        with patch.object(queue, "_run", return_value="https://example.test/task/7") as run:
+        with (
+            patch.dict(queue.os.environ, {"COPILOT_OAUTH_TOKEN": "oauth-token"}),
+            patch.object(queue, "_run", return_value="https://example.test/task/7") as run,
+        ):
             output = queue._create_copilot_task(
                 self.root,
                 "owner/repo",
@@ -127,7 +132,7 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         self.assertIn("Fixes #7", run.call_args.kwargs["stdin"])
         self.assertIn(queued["url"], run.call_args.kwargs["stdin"])
         self.assertIn("Copilot Task Summary", run.call_args.kwargs["stdin"])
-        self.assertIn("AUTONOMOUS DECISION POLICY", run.call_args.kwargs["stdin"])
+        self.assertIn("EXECUTION POLICY ONLY — NOT A DELIVERABLE", run.call_args.kwargs["stdin"])
         self.assertIn(
             "choose the smallest repository-consistent",
             run.call_args.kwargs["stdin"],
@@ -140,13 +145,37 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
             run.call_args.kwargs["stdin"],
         )
         self.assertLess(
-            run.call_args.kwargs["stdin"].index("AUTONOMOUS DECISION POLICY"),
-            run.call_args.kwargs["stdin"].index("Complete Roadmap issue"),
+            run.call_args.kwargs["stdin"].index("PRIMARY TASK — COMPLETE ISSUE"),
+            run.call_args.kwargs["stdin"].index("EXECUTION POLICY ONLY"),
+        )
+        self.assertNotIn(
+            "PRIMARY TASK — COMPLETE ISSUE #7: Fix queue dispatch\n\nEXECUTION POLICY",
+            run.call_args.kwargs["stdin"],
         )
         self.assertIn("DERIVED WORK ORDER", run.call_args.kwargs["stdin"])
         self.assertIn("Research → Plan → TODO → Execute → Verify:", run.call_args.kwargs["stdin"])
         self.assertIn("Research the exact source", run.call_args.kwargs["stdin"])
         self.assertIn("Execute the TODOs without pausing", run.call_args.kwargs["stdin"])
+        self.assertEqual(run.call_args.kwargs["env"]["GH_TOKEN"], "oauth-token")
+
+    def test_actions_dispatch_fails_explicitly_without_oauth_token(self):
+        with (
+            patch.dict(
+                queue.os.environ,
+                {"GITHUB_ACTIONS": "true", "GH_TOKEN": "actions-token"},
+            ),
+            patch.object(queue, "_run") as run,
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "COPILOT_OAUTH_TOKEN is required",
+            ):
+                queue._create_copilot_task(
+                    self.root,
+                    "owner/repo",
+                    issue(7),
+                )
+        run.assert_not_called()
 
     def test_work_order_extracts_issue_acceptance_and_validation(self):
         queued = issue(
@@ -317,6 +346,45 @@ Reuse the existing dispatcher.
         self.assertEqual(result["action"], "waiting_for_copilot_pr")
         self.assertEqual(result["issue"], 1)
 
+    def test_canonical_copilot_pr_is_linked_when_prompt_is_truncated(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9, 10]),
+            patch.object(
+                queue,
+                "_pull_request",
+                side_effect=[
+                    {
+                        "state": "open",
+                        "draft": True,
+                        "head": {"ref": "copilot/primary-task"},
+                        "body": "Complete Roadmap issue #1: focused task\n<!-- truncated -->",
+                        "mergeable_state": "clean",
+                    },
+                    {
+                        "state": "open",
+                        "draft": True,
+                        "head": {"ref": "ci/unrelated"},
+                        "body": "Related active issue #1 while fixing CI.",
+                        "mergeable_state": "clean",
+                    },
+                ],
+            ),
+            patch.object(queue, "_copilot_comment_contract", return_value=None),
+            patch.object(queue, "_request_pr_work_order", return_value=False),
+        ):
+            result = queue.process_queue(self.root, "owner/repo")
+
+        self.assertEqual(result["action"], "waiting_for_pr_contract")
+        self.assertEqual(result["pull_request"], 9)
+
     def test_unrelated_copilot_queue_items_are_ignored(self):
         unrelated = issue(
             8,
@@ -326,6 +394,50 @@ Reuse the existing dispatcher.
             queued = queue._list_queue(self.root, "owner/repo")
 
         self.assertEqual(queued, [])
+
+    def test_untrusted_author_cannot_enter_queue(self):
+        untrusted = issue(
+            8,
+            author={"login": "external-user"},
+            authorAssociation="CONTRIBUTOR",
+        )
+        with patch.object(queue, "_json", return_value=[untrusted]):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                r"Untrusted issues carry queue/roadmap-copilot: #8 by external-user",
+            ):
+                queue._list_queue(self.root, "owner/repo")
+
+    def test_queue_inventory_requests_only_supported_author_fields(self):
+        with patch.object(queue, "_json", return_value=[]) as json_call:
+            self.assertEqual(queue._list_queue(self.root, "owner/repo"), [])
+
+        fields = json_call.call_args.args[1][-1].split(",")
+        self.assertIn("author", fields)
+        self.assertNotIn("authorAssociation", fields)
+
+    def test_repository_owner_can_enter_queue(self):
+        owner = issue(
+            8,
+            author={"login": "owner"},
+            authorAssociation="OWNER",
+        )
+        with patch.object(queue, "_json", return_value=[owner]):
+            self.assertEqual(
+                queue._list_queue(self.root, "owner/repo"),
+                [owner],
+            )
+
+    def test_github_actions_cli_author_can_enter_queue(self):
+        workflow_issue = issue(
+            8,
+            author={"login": "app/github-actions", "is_bot": True},
+        )
+        with patch.object(queue, "_json", return_value=[workflow_issue]):
+            self.assertEqual(
+                queue._list_queue(self.root, "owner/repo"),
+                [workflow_issue],
+            )
 
     def test_queue_inventory_limit_fails_closed(self):
         with patch.object(
@@ -648,6 +760,39 @@ Reuse the existing dispatcher.
             "state": "open",
             "draft": True,
             "body": "## Pull Request\n\nFixes #1",
+            "mergeable_state": "clean",
+        }
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(queue, "_checks") as checks,
+        ):
+            result = queue.process_queue(self.root, "owner/repo")
+
+        self.assertEqual(result["action"], "would_request_pr_work_order")
+        self.assertIn(queue.PR_CONTRACT_HEADING, result["missing"])
+        checks.assert_not_called()
+
+    def test_original_prompt_summary_inside_details_is_not_completion_evidence(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        body = (
+            "## Pull Request\n\n"
+            "<details>\n"
+            "<summary>Original prompt</summary>\n"
+            + CONTRACT_BODY
+            + "\n</details>\n\nFixes #1"
+        )
+        pull = {
+            "state": "open",
+            "draft": True,
+            "body": body,
             "mergeable_state": "clean",
         }
         with (

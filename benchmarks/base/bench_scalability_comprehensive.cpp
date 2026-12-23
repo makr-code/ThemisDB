@@ -122,6 +122,10 @@ BENCHMARK_DEFINE_F(ScalabilityBenchFixture, RandomRead_ScalingDataSize)(benchmar
         size_t id = rng.generateInt(0, dataset_size_ - 1);
         std::string key = "entity:entity_" + std::to_string(id);
         auto value = db_->get(key);
+        if (!value || !value.value()) {
+            state.SkipWithError("Failed to read populated record");
+            return;
+        }
         benchmark::DoNotOptimize(value);
     }
 
@@ -140,6 +144,10 @@ BENCHMARK_DEFINE_F(ScalabilityBenchFixture, SequentialRead_ScalingDataSize)(benc
         size_t id = counter++ % dataset_size_;
         std::string key = "entity:entity_" + std::to_string(id);
         auto value = db_->get(key);
+        if (!value || !value.value()) {
+            state.SkipWithError("Failed to read populated record");
+            return;
+        }
         benchmark::DoNotOptimize(value);
     }
 
@@ -163,9 +171,11 @@ BENCHMARK_DEFINE_F(ScalabilityBenchFixture, RangeScan_ScalingDataSize)(benchmark
         for (size_t i = 0; i < scan_size; ++i) {
             std::string key = "entity:entity_" + std::to_string(start_id + i);
             auto value = db_->get(key);
-            if (value.has_value()) {
-                results.push_back(value.value());
+            if (!value || !value.value()) {
+                state.SkipWithError("Failed to read populated record");
+                return;
             }
+            results.push_back(*value.value());
         }
 
         benchmark::DoNotOptimize(results);
@@ -354,9 +364,11 @@ static void BM_FullScanScaling(benchmark::State& state) try {
             // Simulate full scan by reading all keys
             for (size_t i = 0; i < dataset_size; ++i) {
                 auto value = db.get("entity:scan_" + std::to_string(i));
-                if (value.has_value()) {
-                    count++;
+                if (!value || !value.value()) {
+                    state.SkipWithError("Failed to read populated record");
+                    return;
                 }
+                count++;
             }
             benchmark::DoNotOptimize(count);
         }

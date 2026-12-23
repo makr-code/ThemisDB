@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -21,6 +22,7 @@ COPILOT_ASSIGNEE = "Copilot"
 COPILOT_COMMENT_AUTHORS = {"copilot", "copilot-swe-agent"}
 MAX_QUEUE_ISSUES = 100
 ROADMAP_SOURCE_MARKER = "Developer diary source key:"
+TRUSTED_ISSUE_BOTS = {"github-actions[bot]", "app/github-actions"}
 REQUIRED_REVIEW_WORKFLOWS = {
     "Gate: PR Core",
     "Gate: PR File Size",
@@ -48,7 +50,13 @@ PRIORITY_ORDER = {
 }
 
 
-def _run(repo_root: Path, args: list[str], *, stdin: str | None = None) -> str:
+def _run(
+    repo_root: Path,
+    args: list[str],
+    *,
+    stdin: str | None = None,
+    env: dict[str, str] | None = None,
+) -> str:
     result = subprocess.run(
         ["gh", *args],
         cwd=repo_root,
@@ -57,6 +65,7 @@ def _run(repo_root: Path, args: list[str], *, stdin: str | None = None) -> str:
         text=True,
         encoding="utf-8",
         errors="replace",
+        env=env,
         timeout=120,
         check=False,
     )
@@ -131,7 +140,7 @@ def _list_queue(repo_root: Path, repo: str) -> list[dict[str, Any]]:
             "--limit",
             str(MAX_QUEUE_ISSUES + 1),
             "--json",
-            "number,title,body,labels,assignees,createdAt,url",
+            "number,title,body,labels,assignees,author,createdAt,url",
         ],
     )
     if not isinstance(issues, list):
@@ -140,11 +149,28 @@ def _list_queue(repo_root: Path, repo: str) -> list[dict[str, Any]]:
         raise RuntimeError(
             f"Copilot queue inventory exceeds the bounded {MAX_QUEUE_ISSUES} issue limit"
         )
-    return [
+    candidates = [
         issue
         for issue in issues
         if ROADMAP_SOURCE_MARKER in str(issue.get("body") or "")
     ]
+    owner = repo.partition("/")[0].casefold()
+    untrusted = [
+        issue
+        for issue in candidates
+        if str((issue.get("author") or {}).get("login") or "").casefold()
+        not in {owner, *TRUSTED_ISSUE_BOTS}
+    ]
+    if untrusted:
+        raise RuntimeError(
+            "Untrusted issues carry queue/roadmap-copilot: "
+            + ", ".join(
+                f"#{issue['number']} by "
+                f"{(issue.get('author') or {}).get('login') or 'unknown'}"
+                for issue in untrusted
+            )
+        )
+    return candidates
 
 
 def _linked_pull_requests(repo_root: Path, repo: str, issue_number: int) -> list[int]:
@@ -190,6 +216,20 @@ def _closes_issue(pull: dict[str, Any], repo: str, issue_number: int) -> bool:
         re.search(
             rf"(?im)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+"
             rf"{repository_ref}#{issue_number}\b",
+            body,
+        )
+    )
+
+
+def _is_copilot_pr_for_issue(pull: dict[str, Any], issue_number: int) -> bool:
+    head = pull.get("head") or {}
+    ref = str(head.get("ref") or "")
+    body = str(pull.get("body") or "")
+    if not ref.casefold().startswith("copilot/"):
+        return False
+    return bool(
+        re.search(
+            rf"(?im)\bComplete Roadmap issue\s+#{issue_number}\b",
             body,
         )
     )
@@ -336,6 +376,14 @@ def _pr_contract_issues(summary: str) -> list[str]:
     return issues
 
 
+def _visible_pr_body(body: str) -> str:
+    return re.sub(
+        r"(?is)<details>\s*.*?</details>",
+        "",
+        body,
+    ).strip()
+
+
 def _copilot_comment_contract(
     repo_root: Path,
     repo: str,
@@ -459,7 +507,7 @@ def _create_copilot_task(
     issue: dict[str, Any],
 ) -> str:
     pr_contract = """\
-AUTONOMOUS DECISION POLICY
+EXECUTION POLICY ONLY — NOT A DELIVERABLE
 
 For a Copilot-ready issue, choose the smallest repository-consistent
 best-practice solution without asking for approval on ordinary technical
@@ -494,15 +542,24 @@ Keep the pull request as a Draft until all required checks report pass or skip.
 """
     prompt = "\n\n".join(
         [
-            pr_contract,
+            f"PRIMARY TASK — COMPLETE ISSUE #{issue['number']}: {issue['title']}",
             _work_order(issue),
-            f"Complete Roadmap issue #{issue['number']}: {issue['title']}",
+            pr_contract,
             f"Source issue: {issue.get('url') or f'https://github.com/{repo}/issues/{issue['number']}'}",
             str(issue.get("body") or ""),
             "Preserve the repository PR template outside the required task summary.",
             f"Fixes #{issue['number']}",
         ]
     )
+    agent_token = os.environ.get("COPILOT_OAUTH_TOKEN")
+    agent_env = None
+    if agent_token:
+        agent_env = os.environ.copy()
+        agent_env["GH_TOKEN"] = agent_token
+    elif os.environ.get("GITHUB_ACTIONS") == "true":
+        raise RuntimeError(
+            "COPILOT_OAUTH_TOKEN is required to create a Copilot coding-agent task"
+        )
     output = _run(
         repo_root,
         [
@@ -516,6 +573,7 @@ Keep the pull request as a Draft until all required checks report pass or skip.
             "develop",
         ],
         stdin=prompt,
+        env=agent_env,
     ).strip()
     if not output:
         raise RuntimeError(
@@ -592,7 +650,10 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
     linked = []
     for number in _linked_pull_requests(repo_root, repo, issue["number"]):
         pull = _pull_request(repo_root, repo, number)
-        if _closes_issue(pull, repo, issue["number"]):
+        if (
+            _closes_issue(pull, repo, issue["number"])
+            or _is_copilot_pr_for_issue(pull, issue["number"])
+        ):
             linked.append((number, pull))
     linked_open = [(number, pull) for number, pull in linked if pull.get("state") == "open"]
     if len(linked_open) > 1:
@@ -639,11 +700,14 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
 
     number, pull = linked_open[0]
     body = str(pull.get("body") or "")
+    visible_body = _visible_pr_body(body)
     missing_contract = []
-    if PR_CONTRACT_HEADING.casefold() not in body.casefold():
+    if PR_CONTRACT_HEADING.casefold() not in visible_body.casefold():
         missing_contract.append(PR_CONTRACT_HEADING)
-    summary_start = body.casefold().find(PR_CONTRACT_HEADING.casefold())
-    summary = body[summary_start:] if summary_start >= 0 else ""
+    summary_start = visible_body.casefold().find(
+        PR_CONTRACT_HEADING.casefold()
+    )
+    summary = visible_body[summary_start:] if summary_start >= 0 else ""
     missing_contract.extend(
         field
         for field in sorted(PR_CONTRACT_FIELDS)

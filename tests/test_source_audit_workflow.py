@@ -100,9 +100,9 @@ class SourceAuditWorkflowTests(unittest.TestCase):
 
     def test_copilot_assignment_requires_draft_pr_contract(self) -> None:
         self.assertIn("gh agent-task create", self.text)
-        self.assertIn("CODING WORKFLOW", self.text)
+        self.assertIn("DERIVED WORK ORDER", self.text)
         self.assertIn("Convert the plan into concrete TODOs", self.text)
-        self.assertIn("AUTONOMOUS DECISION POLICY", self.text)
+        self.assertIn("PRIMARY TASK", self.text)
         self.assertIn("GH_TOKEN: ${{ secrets.THEMIS_TOKEN }}", self.text)
         self.assertIn("Fixes #$ISSUE_NUMBER", self.text)
         dispatch = self.text.split("- name: Assign Copilot to source audit task", 1)[1]

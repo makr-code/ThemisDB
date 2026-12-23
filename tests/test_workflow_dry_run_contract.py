@@ -703,7 +703,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         triggers = workflow.get(True, workflow.get("on", {}))
         self.assertEqual(
             triggers["schedule"],
-            [{"cron": "45 3 * * *"}, {"cron": "45 15 * * *"}],
+            [{"cron": "15 * * * *"}],
         )
         self.assertIs(
             triggers["workflow_dispatch"]["inputs"]["dry_run"]["default"],
@@ -717,6 +717,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             },
         )
         self.assertEqual(triggers["issue_comment"], {"types": ["created"]})
+        self.assertEqual(triggers["push"], {"branches": ["develop"]})
         self.assertEqual(workflow["concurrency"]["group"], "copilot-roadmap-queue")
         self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
 
@@ -735,11 +736,17 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             if step.get("name") == "Inspect or advance serialized queue"
         )
         self.assertIn("github.event_name == 'pull_request'", advance["run"])
+        self.assertIn("github.event_name == 'push'", advance["run"])
         self.assertIn("inputs.dry_run == false", advance["run"])
         self.assertIn("--apply", advance["run"])
-        self.assertEqual(advance["env"]["GH_TOKEN"], "${{ secrets.THEMIS_TOKEN }}")
+        self.assertEqual(advance["env"]["GH_TOKEN"], "${{ github.token }}")
+        self.assertEqual(
+            advance["env"]["COPILOT_OAUTH_TOKEN"],
+            "${{ secrets.THEMIS_TOKEN }}",
+        )
         self.assertIn("COPILOT_ROADMAP_QUEUE_ENABLED", job["if"])
         self.assertIn("github.event_name == 'issue_comment'", job["if"])
+        self.assertIn("github.event_name == 'push'", job["if"])
         self.assertIn("github.event.comment.user.login", job["if"])
         self.assertIn("github.event_name == 'issue_comment'", advance["run"])
         self.assertIn(
