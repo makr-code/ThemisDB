@@ -92,7 +92,7 @@ TEST(DeliveryTrackerTest, AcknowledgeUpTo) {
 TEST(DeliveryTrackerTest, AcknowledgeUpToCoversAll) {
     DeliveryTracker tracker;
     tracker.trackDelivery("c1", makeEventRange(10, 15));
-    size_t removed = tracker.acknowledgeUpTo("c1", 100);
+    size_t removed = tracker.acknowledgeUpTo("c1", 15);
     EXPECT_EQ(removed, 6u);
 
     auto stats = tracker.getStats("c1");
@@ -102,7 +102,8 @@ TEST(DeliveryTrackerTest, AcknowledgeUpToCoversAll) {
 
 TEST(DeliveryTrackerTest, AcknowledgeUpToUnknownConsumer) {
     DeliveryTracker tracker;
-    EXPECT_EQ(tracker.acknowledgeUpTo("ghost", 10), 0u);
+    EXPECT_THROW(
+        tracker.acknowledgeUpTo("ghost", 10), std::invalid_argument);
 }
 
 // ============================================================================

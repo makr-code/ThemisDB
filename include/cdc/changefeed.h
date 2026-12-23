@@ -119,6 +119,15 @@ public:
         Watermarks watermarks;  // Watermark information
     };
 
+#ifdef THEMIS_TEST_BUILD
+    /// Test-only controls for deterministic list-iterator failure coverage.
+    /// Not present in production builds.
+    struct TestHooks {
+        static void failListIteratorStatusAfter(size_t matched_events);
+        static void clearListIteratorStatusFailure() noexcept;
+    };
+#endif
+
     /**
      * @brief Make Sequence Merge Operator.
      * @return Return value.
@@ -147,6 +156,8 @@ public:
      * @brief List Events.
      * @param[in] options Input parameter.
      * @return Return value.
+     * @throws std::runtime_error if the RocksDB iterator cannot complete the
+     *         scan or a stored event is malformed. No partial result is returned.
      */
     std::vector<ChangeEvent> listEvents(const ListOptions& options) const;
 

@@ -135,6 +135,10 @@ struct McpServerTestAccess {
         server.policy_engine_ = nullptr;
         server.database_tenant_id_.clear();
     }
+
+    static void clearCredentialProvider(McpServer& server) {
+        server.auth_middleware_.reset();
+    }
 };
 
 } // namespace themis::server

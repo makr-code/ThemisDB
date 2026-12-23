@@ -28,6 +28,9 @@
 #include <algorithm>
 #include <charconv>
 #include <limits>
+#ifdef THEMIS_TEST_BUILD
+#include <optional>
+#endif
 
 #include "cdc/cdc_error.h"
 #include "utils/logger.h"
@@ -44,6 +47,32 @@ using namespace themis::cdc;
 // compatibility with existing deployments.
 // ---------------------------------------------------------------------------
 namespace {
+
+#ifdef THEMIS_TEST_BUILD
+std::mutex changefeed_test_hook_mutex;
+std::optional<size_t> list_iterator_failure_after;
+std::optional<rocksdb::Status> list_iterator_injected_status;
+
+bool injectListIteratorStatusIfReady(size_t matched_events) {
+    std::lock_guard<std::mutex> lock(changefeed_test_hook_mutex);
+    if (list_iterator_failure_after.has_value() &&
+        matched_events >= *list_iterator_failure_after &&
+        !list_iterator_injected_status.has_value()) {
+        list_iterator_injected_status =
+            rocksdb::Status::IOError("injected CDC list iterator failure");
+    }
+    return list_iterator_injected_status.has_value();
+}
+
+rocksdb::Status takeInjectedListIteratorStatus() {
+    std::lock_guard<std::mutex> lock(changefeed_test_hook_mutex);
+    rocksdb::Status status = list_iterator_injected_status.value_or(
+        rocksdb::Status::OK());
+    list_iterator_failure_after.reset();
+    list_iterator_injected_status.reset();
+    return status;
+}
+#endif
 
 std::string sequenceValueForLog(const std::string& value) {
     constexpr char kHex[] = "0123456789abcdef";
@@ -216,6 +245,20 @@ Changefeed::ChangeEvent Changefeed::ChangeEvent::fromJson(const nlohmann::json &
 std::shared_ptr<rocksdb::MergeOperator> Changefeed::makeSequenceMergeOperator() {
     return std::make_shared<SequenceIncrementOperator>();
 }
+
+#ifdef THEMIS_TEST_BUILD
+void Changefeed::TestHooks::failListIteratorStatusAfter(size_t matched_events) {
+    std::lock_guard<std::mutex> lock(changefeed_test_hook_mutex);
+    list_iterator_failure_after = matched_events;
+    list_iterator_injected_status.reset();
+}
+
+void Changefeed::TestHooks::clearListIteratorStatusFailure() noexcept {
+    std::lock_guard<std::mutex> lock(changefeed_test_hook_mutex);
+    list_iterator_failure_after.reset();
+    list_iterator_injected_status.reset();
+}
+#endif
 
 uint64_t Changefeed::loadInitialSequence() const {
     std::string seq_value = {};
@@ -494,6 +537,9 @@ Changefeed::ChangeEvent Changefeed::recordEvent(ChangeEvent event) {
 
 std::vector<Changefeed::ChangeEvent> Changefeed::listEvents(const ListOptions &options) const {
     std::vector<ChangeEvent> results;
+    if (options.from_sequence == std::numeric_limits<uint64_t>::max()) {
+        return results;
+    }
 
     // Long-poll support: wait for events if none available
     if (options.long_poll_ms > 0) {
@@ -511,6 +557,9 @@ std::vector<Changefeed::ChangeEvent> Changefeed::listEvents(const ListOptions &o
         it.reset(db_->NewIterator(read_opts, cf_));
     } else {
         it.reset(db_->NewIterator(read_opts));
+    }
+    if (!it) {
+        throw std::runtime_error("Changefeed iterator creation failed");
     }
 
     // Start from requested sequence
@@ -543,37 +592,54 @@ std::vector<Changefeed::ChangeEvent> Changefeed::listEvents(const ListOptions &o
             }
         }
 
+        nlohmann::json j;
+        ChangeEvent event;
         try {
-            nlohmann::json j  = nlohmann::json::parse(it->value().ToString());
-            ChangeEvent event = ChangeEvent::fromJson(j);
+            j = nlohmann::json::parse(it->value().ToString());
+            event = ChangeEvent::fromJson(j);
+        } catch (const std::exception& e) {
+            throw std::runtime_error(
+                "changefeed event parse failed at " + key + ": " + e.what());
+        }
 
-            // Apply filters
-            bool matches = true;
+        // Apply filters
+        bool matches = true;
 
-            if (options.key_prefix.has_value() && event.key.find(*options.key_prefix) != 0) {
+        if (options.key_prefix.has_value() && event.key.find(*options.key_prefix) != 0) {
+            matches = false;
+        }
+
+        // Multi-type filter takes precedence; fall back to legacy single-type filter
+        if (!options.event_types.empty()) {
+            if (options.event_types.find(event.type) == options.event_types.end()) {
                 matches = false;
             }
+        } else if (options.event_type.has_value() && event.type != *options.event_type) {
+            matches = false;
+        }
 
-            // Multi-type filter takes precedence; fall back to legacy single-type filter
-            if (!options.event_types.empty()) {
-                if (options.event_types.find(event.type) == options.event_types.end()) {
-                    matches = false;
-                }
-            } else if (options.event_type.has_value() && event.type != *options.event_type) {
-                matches = false;
+        if (matches) {
+            results.push_back(event);
+            count++;
+#ifdef THEMIS_TEST_BUILD
+            if (injectListIteratorStatusIfReady(count)) {
+                break;
             }
-
-            if (matches) {
-                results.push_back(event);
-                count++;
-            }
-        } catch (const std::exception &e) {
-            THEMIS_WARN("Failed to parse change event at key {}: {}", key, e.what());
-        } catch (...) {
-            THEMIS_WARN("Failed to parse change event at key {} due to unknown exception", key);
+#endif
         }
     }
 
+    rocksdb::Status status = it->status();
+#ifdef THEMIS_TEST_BUILD
+    const rocksdb::Status injected_status = takeInjectedListIteratorStatus();
+    if (!injected_status.ok()) {
+        status = injected_status;
+    }
+#endif
+    if (!status.ok()) {
+        throw std::runtime_error(
+            "changefeed iterator failed: " + status.ToString());
+    }
     return results;
 }
 

@@ -238,7 +238,8 @@ protected:
             config, storage_, secondary_, graph_, vector_, transactions_);
         auto& auth = Access::auth(*server_);
         auth.clearTokens();
-        auth.addToken({"reader", "reader", "", {"data:read", "cdc:read", "maintenance:read"}});
+        auth.addToken({"reader", "reader", "", {"data:read", "cdc:read",
+                                                "cdc:subscribe", "maintenance:read"}});
         auth.addToken({"admin", "admin", "", {"admin", "maintenance:read"}});
         auth.addToken({"wrong", "operator", "", {"unrelated:scope"}});
         auth.addToken({"skills", "skills-user", "tenant-a", {"llm"}});
@@ -710,7 +711,8 @@ TEST_F(RouteAuthorizationIngress, AuthDisabledTrustedModePreservesTenantRouting)
 
 TEST_F(RouteAuthorizationIngress, ForeignTenantIsDeniedAcrossIngressTransports) {
     Access::auth(*server_).addToken(
-        {"tenant-reader", "reader", "tenant-a", {"data:read", "cdc:read", "schema:read"}});
+        {"tenant-reader", "reader", "tenant-a",
+         {"data:read", "cdc:read", "cdc:subscribe", "schema:read"}});
     for (const auto* path : {"/v2/query/stream", "/graphql", "/graphql/schema",
                              "/v2/changes", "/cdc/subscribe", "/api/v1/cdc/subscribe"}) {
         SCOPED_TRACE(path);

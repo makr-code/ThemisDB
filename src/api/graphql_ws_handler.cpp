@@ -33,6 +33,7 @@ GraphQLWsHandler::GraphQLWsHandler(graphql::Schema schema,
     , limits_(limits)
     , changefeed_(changefeed)
     , alive_(std::make_shared<std::atomic<bool>>(true))
+    , delivery_state_(std::make_shared<DeliveryState>())
 {}
 
 GraphQLWsHandler::~GraphQLWsHandler() {
@@ -53,6 +54,10 @@ void GraphQLWsHandler::reset() {
     // prevents a use-after-free should the CDC implementation fire the
     // callback concurrently with the SubscriptionHandle destructor.
     alive_->store(false, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(delivery_state_->mutex);
+        delivery_state_->pending_frames.clear();
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     subscriptions_.clear();
     connected_.store(false, std::memory_order_relaxed);
@@ -135,12 +140,12 @@ GraphQLWsHandler::handleFrame(std::string_view frame_text)
          * @param[in] mutex_ Input parameter.
          * @return Return value.
          */
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (!pending_frames_.empty()) {
+        std::lock_guard<std::mutex> lock(delivery_state_->mutex);
+        if (!delivery_state_->pending_frames.empty()) {
             frames.insert(frames.end(),
-                          std::make_move_iterator(pending_frames_.begin()),
-                          std::make_move_iterator(pending_frames_.end()));
-            pending_frames_.clear();
+                          std::make_move_iterator(delivery_state_->pending_frames.begin()),
+                          std::make_move_iterator(delivery_state_->pending_frames.end()));
+            delivery_state_->pending_frames.clear();
         }
     }
     return frames;
@@ -257,23 +262,12 @@ GraphQLWsHandler::handleSubscribe(const std::string& id,
             themis::Changefeed::SubscriptionFilter f;
             f.key_prefix = collection + ":";  // keys are "collection:pk"
 
-            // Capture shared state by value: the subscription ID, a raw
-            // pointer to this handler so the callback can queue next frames,
-            // and a shared copy of the lifetime flag.
-            // The alive flag is checked at entry so that if the CDC system
-            // fires this callback after reset() has set the flag to false,
-            // the callback exits without touching 'self' (preventing
-            // use-after-free).
             const std::string sub_id = id;
-            GraphQLWsHandler* self = this;
-            auto alive = alive_;  // shared ownership; survives handler destruction
+            auto alive = alive_;
+            auto delivery_state = delivery_state_;
 
             cdc_handle = changefeed_->subscribe(std::move(f),
-                [self, sub_id, alive](const themis::Changefeed::ChangeEvent& ev) {
-                    // Guard against use-after-free: reset() sets this flag to
-                    // false (with release ordering) before destroying the
-                    // subscription handles; we load it with acquire ordering so
-                    // the check is sequenced after reset()'s store.
+                [sub_id, alive, delivery_state](const themis::Changefeed::ChangeEvent& ev) {
                     if (!alive->load(std::memory_order_acquire)) {
                         return;
                     }
@@ -291,8 +285,10 @@ GraphQLWsHandler::handleSubscribe(const std::string& id,
                         }}
                     };
                     const std::string frame = buildNext(sub_id, data.dump());
-                    std::lock_guard<std::mutex> lk(self->mutex_);
-                    self->pending_frames_.push_back(frame);
+                    std::lock_guard<std::mutex> lk(delivery_state->mutex);
+                    if (alive->load(std::memory_order_acquire)) {
+                        delivery_state->pending_frames.push_back(frame);
+                    }
                 });
 
             THEMIS_INFO("GraphQLWsHandler: subscription '{}' wired to CDC collection '{}'",
@@ -324,8 +320,8 @@ GraphQLWsHandler::handleSubscribe(const std::string& id,
          * @param[in] mutex_ Input parameter.
          * @return Return value.
          */
-        std::lock_guard<std::mutex> lock(mutex_);
-        frames.swap(pending_frames_);
+        std::lock_guard<std::mutex> lock(delivery_state_->mutex);
+        frames.swap(delivery_state_->pending_frames);
     }
     return frames;
 }

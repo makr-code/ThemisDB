@@ -21,6 +21,36 @@ using namespace themis::cdc;
 
 // ===== ChangefeedBuffer Implementation =====
 
+ChangefeedBufferStats::ChangefeedBufferStats(const ChangefeedBufferStats& other) {
+    *this = other;
+}
+
+ChangefeedBufferStats& ChangefeedBufferStats::operator=(const ChangefeedBufferStats& other) {
+    if (this == &other) {
+        return *this;
+    }
+
+    events_buffered.store(other.events_buffered.load());
+    events_flushed.store(other.events_flushed.load());
+    flush_count.store(other.flush_count.load());
+    auto_flush_count.store(other.auto_flush_count.load());
+    manual_flush_count.store(other.manual_flush_count.load());
+    size_triggered_flush.store(other.size_triggered_flush.load());
+    time_triggered_flush.store(other.time_triggered_flush.load());
+    buffer_overflow_count.store(other.buffer_overflow_count.load());
+    compressed_payloads.store(other.compressed_payloads.load());
+    retry_attempts.store(other.retry_attempts.load());
+    retry_successes.store(other.retry_successes.load());
+    retry_failures.store(other.retry_failures.load());
+    flush_errors.store(other.flush_errors.load());
+    rate_limited_events.store(other.rate_limited_events.load());
+    current_buffer_size = other.current_buffer_size;
+    current_buffer_memory = other.current_buffer_memory;
+    avg_compression_ratio = other.avg_compression_ratio;
+    last_flush_time = other.last_flush_time;
+    return *this;
+}
+
 ChangefeedBuffer::ChangefeedBuffer(Changefeed* changefeed, 
                                    ChangefeedBufferConfig config)
     : changefeed_(changefeed), config_(std::move(config)) {
@@ -51,11 +81,12 @@ void ChangefeedBuffer::start() {
         return;
     }
     
+    const auto config = getConfig();
     THEMIS_INFO("Starting ChangefeedBuffer with max_events={}, flush_interval={}ms",
-                config_.max_events_per_buffer,
-                config_.flush_interval.count());
-    
-    if (config_.async_flush) {
+                config.max_events_per_buffer,
+                config.flush_interval.count());
+
+    if (config.async_flush) {
         flush_thread_ = std::thread(&ChangefeedBuffer::flushThread, this);
     }
 }
@@ -108,6 +139,11 @@ Changefeed::ChangeEvent ChangefeedBuffer::recordEvent(Changefeed::ChangeEvent ev
     auto span = Tracer::startSpan("ChangefeedBuffer.recordEvent");
     span.setAttribute("key", event.key);
     span.setAttribute("type", makeBufferKey(event));
+
+    if (!running_.load()) {
+        throw CDCException(ErrorCode::BUFFER_NOT_RUNNING, ErrorSeverity::FAILURE,
+                           "ChangefeedBuffer not running");
+    }
     
     if (event.key.empty()) {
         THEMIS_WARN("ChangefeedBuffer: Event key cannot be empty");
@@ -115,87 +151,120 @@ Changefeed::ChangeEvent ChangefeedBuffer::recordEvent(Changefeed::ChangeEvent ev
         return event;  // Return as-is
     }
     
+    ChangefeedBufferConfig config;
+    {
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        config = config_;
+    }
+
     // Apply rate limiting if enabled
-    if (config_.enable_rate_limiting) {
+    if (config.enable_rate_limiting) {
         checkRateLimit();
     }
     
     // Compress large payloads if enabled
-    if (config_.compress_payloads && event.value.has_value()) {
+    bool compressed_payload = false;
+    size_t original_payload_size = 0;
+    size_t compressed_payload_size = 0;
+    if (config.compress_payloads && event.value.has_value()) {
         size_t payload_size = event.value->size();
-        if (payload_size > config_.compression_threshold_bytes) {
+        if (payload_size > config.compression_threshold_bytes) {
             CDC_MEASURE_LATENCY(metrics_.compression_latency);
             try {
-                auto compressed = utils::zstd_compress(*event.value, 3);
-                if (!compressed.empty() && compressed.size() < payload_size) {
-                    event.value = std::string(compressed.begin(), compressed.end());
+                auto compressed_data = utils::zstd_compress(*event.value, 3);
+                if (!compressed_data.empty() && compressed_data.size() < payload_size) {
+                    event.value = std::string(compressed_data.begin(), compressed_data.end());
                     event.metadata["_compressed"] = true;
-                    stats_.compressed_payloads++;
-                    metrics_.compression_count++;
-                    
-                    // Update compression ratio stats
-                    double ratio = static_cast<double>(payload_size) / compressed.size();
-                    stats_.avg_compression_ratio = 
-                        (stats_.avg_compression_ratio * (stats_.compressed_payloads - 1) + ratio) / 
-                        stats_.compressed_payloads;
+                    compressed_payload_size = compressed_data.size();
+                    original_payload_size = payload_size;
+                    compressed_payload = true;
                 }
             } catch (const std::exception& e) {
-                THEMIS_WARN("Compression failed for event (key={}): {}. Storing uncompressed.", 
+                THEMIS_WARN("Compression failed for event (key={}): {}. Storing uncompressed.",
                            event.key, e.what());
                 metrics_.errors++;
                 // Continue with uncompressed payload
             }
         }
     }
-    
-    // Track throughput
-    size_t event_size = event.value.has_value() ? event.value->size() : 0;
-    metrics_.throughput.recordEvent(event_size);
-    metrics_.events_recorded++;
-    
+
+    BufferedEvent buffered_event(event);
+    const size_t buffered_size = buffered_event.memory_bytes;
     {
-        std::unique_lock<std::mutex> lock(buffers_mutex_);
-        
-        // Check global memory limit
-        if (stats_.current_buffer_memory >= config_.max_memory_bytes) {
-            THEMIS_WARN("Buffer overflow: memory limit reached ({}MB), forcing flush",
-                       config_.max_memory_bytes / 1024 / 1024);
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        config = config_;
+
+        const bool count_limit_exceeded =
+            config.max_total_events > 0 &&
+            stats_.current_buffer_size >= config.max_total_events;
+        const bool memory_limit_exceeded =
+            config.max_memory_bytes > 0 &&
+            (buffered_size > config.max_memory_bytes ||
+             stats_.current_buffer_memory > config.max_memory_bytes - buffered_size);
+
+        if (count_limit_exceeded) {
             stats_.buffer_overflow_count++;
-            
-            // Unlock before flush to avoid deadlock, flush will re-acquire lock
-            lock.unlock();
-            flushInternal(false);
-            lock.lock();
+            metrics_.errors++;
+            throw error::bufferOverflow(stats_.current_buffer_size + 1,
+                                        config.max_total_events);
         }
-        
-        // Add to buffer
+        if (memory_limit_exceeded) {
+            stats_.buffer_overflow_count++;
+            metrics_.errors++;
+            throw error::bufferOverflow(stats_.current_buffer_memory,
+                                        config.max_memory_bytes);
+        }
+
+        if (compressed_payload) {
+            stats_.compressed_payloads++;
+            metrics_.compression_count++;
+            const double ratio =
+                static_cast<double>(original_payload_size) / compressed_payload_size;
+            const auto compressed_count = stats_.compressed_payloads.load();
+            stats_.avg_compression_ratio =
+                (stats_.avg_compression_ratio * (compressed_count - 1) + ratio) /
+                compressed_count;
+        }
+
         auto& buffer = buffers_[event.type];
-        BufferedEvent buffered_event(event);
-        size_t buffered_size = buffered_event.memory_bytes;
         buffer.add(std::move(buffered_event));
-        
+
         stats_.events_buffered++;
         stats_.current_buffer_size++;
         stats_.current_buffer_memory += buffered_size;
-        
-        // Check if this buffer needs immediate flush
-        if (buffer.events.size() >= static_cast<size_t>(config_.max_events_per_buffer)) {
-            THEMIS_DEBUG("Buffer size threshold reached for {}, flushing {} events",
-                        makeBufferKey(event), buffer.events.size());
-            
-            size_t flushed = flushBuffer(event.type, buffer);
+
+        // Track throughput only for admitted events.
+        size_t event_size = event.value.has_value() ? event.value->size() : 0;
+        metrics_.throughput.recordEvent(event_size);
+        metrics_.events_recorded++;
+
+        if (config.max_events_per_buffer > 0 &&
+            buffer.events.size() >= config.max_events_per_buffer) {
             stats_.size_triggered_flush++;
-            
-            THEMIS_DEBUG("Flushed {} events from {}", flushed, makeBufferKey(event));
         }
     }
-    
-    // Wake up flush thread if async
-    if (config_.async_flush && running_.load()) {
+
+    if (config.async_flush && running_.load()) {
         flush_cv_.notify_one();
     }
-    
-    // Return event with sequence=0 to indicate it's buffered
+
+    // Preserve synchronous per-event-buffer thresholds without making
+    // max_total_events/max_memory_bytes a post-check best-effort limit.
+    {
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        const auto it = buffers_.find(event.type);
+        if (it != buffers_.end() &&
+            config.max_events_per_buffer > 0 &&
+            it->second.events.size() >= config.max_events_per_buffer) {
+            // Capacity has already been reserved by this admission. Flush
+            // outside the buffer lock through the public serialization path.
+        } else {
+            event.sequence = 0;
+            return event;
+        }
+    }
+    flush();
+
     event.sequence = 0;
     return event;
 }
@@ -206,7 +275,12 @@ Changefeed::ChangeEvent ChangefeedBuffer::recordEvent(Changefeed::ChangeEvent ev
  * @details Calls: flushInternal().
  */
 size_t ChangefeedBuffer::flush() {
-    return flushInternal(false);
+    auto flushed = flushInternal();
+    if (flushed > 0) {
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        stats_.manual_flush_count++;
+    }
+    return flushed;
 }
 
 /**
@@ -216,14 +290,45 @@ size_t ChangefeedBuffer::flush() {
  * @details Calls: lock(), find(), end(), empty(), flushBuffer().
  */
 size_t ChangefeedBuffer::flushFor(Changefeed::ChangeEventType event_type) {
-    std::lock_guard<std::mutex> lock(buffers_mutex_);
-    
-    auto it = buffers_.find(event_type);
-    if (it == buffers_.end() || it->second.events.empty()) {
-        return 0;
+    std::lock_guard<std::mutex> flush_lock(flush_mutex_);
+
+    ChangefeedBufferConfig config;
+    EventTypeBuffer pending;
+    {
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        config = config_;
+        auto it = buffers_.find(event_type);
+        if (it == buffers_.end() || it->second.events.empty()) {
+            return 0;
+        }
+        pending.events.swap(it->second.events);
+        pending.memory_bytes = it->second.memory_bytes;
+        pending.first_event_time = it->second.first_event_time;
+        it->second.memory_bytes = 0;
     }
-    
-    return flushBuffer(event_type, it->second);
+
+    auto result = flushBuffer(event_type, pending, config);
+    {
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        stats_.events_flushed += result.flushed;
+        stats_.current_buffer_size -= result.flushed;
+        stats_.current_buffer_memory -= result.memory_flushed;
+        auto& live_buffer = buffers_[event_type];
+        for (auto it = pending.events.rbegin(); it != pending.events.rend(); ++it) {
+            live_buffer.events.push_front(std::move(*it));
+        }
+        live_buffer.memory_bytes += pending.memory_bytes;
+        stats_.flush_count++;
+        stats_.manual_flush_count++;
+        stats_.last_flush_time = std::chrono::steady_clock::now();
+    }
+
+    if (result.failed > 0) {
+        throw CDCException(ErrorCode::BUFFER_FLUSH_FAILED, ErrorSeverity::FAILURE,
+                           "Failed to flush buffered CDC events",
+                           "failed=" + std::to_string(result.failed));
+    }
+    return result.flushed;
 }
 
 /**
@@ -232,36 +337,74 @@ size_t ChangefeedBuffer::flushFor(Changefeed::ChangeEventType event_type) {
  * @return Return value.
  * @details Calls: Tracer::startSpan(), lock(), empty(), flushBuffer(), std::chrono::steady_clock::now(), THEMIS_DEBUG(), size().
  */
-size_t ChangefeedBuffer::flushInternal(bool lock_held) {
+size_t ChangefeedBuffer::flushInternal() {
     auto span = Tracer::startSpan("ChangefeedBuffer.flush");
-    
-    std::unique_lock<std::mutex> lock(buffers_mutex_, std::defer_lock);
-    if (!lock_held) {
-        lock.lock();
+
+    std::lock_guard<std::mutex> flush_lock(flush_mutex_);
+    ChangefeedBufferConfig config;
+    std::map<Changefeed::ChangeEventType, EventTypeBuffer> pending;
+    {
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        config = config_;
+        for (auto& [event_type, buffer] : buffers_) {
+            if (buffer.events.empty()) {
+                continue;
+            }
+            auto& detached = pending[event_type];
+            detached.events.swap(buffer.events);
+            detached.memory_bytes = buffer.memory_bytes;
+            detached.first_event_time = buffer.first_event_time;
+            buffer.memory_bytes = 0;
+        }
     }
-    
-    if (buffers_.empty()) {
+
+    if (pending.empty()) {
         return 0;
     }
-    
+
     size_t total_flushed = 0;
-    
-    // Flush all buffers
-    for (auto& [event_type, buffer] : buffers_) {
-        if (buffer.events.empty()) {
-            continue;
-        }
-        
-        size_t flushed = flushBuffer(event_type, buffer);
-        total_flushed += flushed;
+    size_t total_failed = 0;
+    size_t total_memory_flushed = 0;
+    for (auto& [event_type, buffer] : pending) {
+        auto result = flushBuffer(event_type, buffer, config);
+        total_flushed += result.flushed;
+        total_failed += result.failed;
+        total_memory_flushed += result.memory_flushed;
     }
-    
-    stats_.flush_count++;
-    stats_.last_flush_time = std::chrono::steady_clock::now();
-    
-    THEMIS_DEBUG("Flushed {} total events from {} buffers", 
-                 total_flushed,buffers_.size());
-    
+
+    {
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        for (auto& [event_type, failed_buffer] : pending) {
+            if (failed_buffer.events.empty()) {
+                continue;
+            }
+
+            auto& live_buffer = buffers_[event_type];
+            for (auto it = failed_buffer.events.rbegin();
+                 it != failed_buffer.events.rend(); ++it) {
+                live_buffer.events.push_front(*it);
+            }
+            live_buffer.memory_bytes += failed_buffer.memory_bytes;
+            if (live_buffer.first_event_time == std::chrono::steady_clock::time_point{}) {
+                live_buffer.first_event_time = failed_buffer.first_event_time;
+            }
+        }
+
+        stats_.events_flushed += total_flushed;
+        stats_.current_buffer_size -= total_flushed;
+        stats_.current_buffer_memory -= total_memory_flushed;
+        stats_.flush_count++;
+        stats_.last_flush_time = std::chrono::steady_clock::now();
+    }
+
+    THEMIS_DEBUG("Flushed {} total events from {} buffers ({} failed)",
+                 total_flushed, pending.size(), total_failed);
+
+    if (total_failed > 0) {
+        throw CDCException(ErrorCode::BUFFER_FLUSH_FAILED, ErrorSeverity::FAILURE,
+                           "Failed to flush buffered CDC events",
+                           "failed=" + std::to_string(total_failed));
+    }
     return total_flushed;
 }
 
@@ -272,27 +415,33 @@ size_t ChangefeedBuffer::flushInternal(bool lock_held) {
  * @return Return value.
  * @details Calls: CDC_MEASURE_LATENCY(), empty(), Tracer::startSpan(), setAttribute(), size(), contains(), has_value(), compressed_data().
  */
-size_t ChangefeedBuffer::flushBuffer(Changefeed::ChangeEventType event_type, EventTypeBuffer& buffer) {
+ChangefeedBuffer::FlushResult ChangefeedBuffer::flushBuffer(
+    Changefeed::ChangeEventType event_type,
+    EventTypeBuffer& buffer,
+    const ChangefeedBufferConfig& config) {
     CDC_MEASURE_LATENCY(metrics_.flush_latency);
     
     if (buffer.events.empty()) {
-        return 0;
+        return {};
     }
     
     auto span = Tracer::startSpan("ChangefeedBuffer.flushBuffer");
     span.setAttribute("event_type", static_cast<int64_t>(event_type));
     span.setAttribute("events", static_cast<int64_t>(buffer.events.size()));
     
-    // Record all events to changefeed with retry logic
-    size_t count = 0;
-    size_t failed = 0;
-    
-    for (auto& buffered_event : buffer.events) {
+    // The detached queue remains the capacity reservation while I/O runs.
+    // Successful entries are removed permanently; failed entries are rebuilt
+    // in their original order and returned to the live queue by the caller.
+    FlushResult result;
+    EventTypeBuffer failed_events;
+    while (!buffer.events.empty()) {
+        BufferedEvent buffered_event = std::move(buffer.events.front());
+        buffer.events.pop_front();
         bool recorded = false;
         int retry_count = 0;
         std::string last_error = {};
         
-        while (!recorded && retry_count <= config_.max_retry_attempts) {
+        while (!recorded && retry_count <= config.max_retry_attempts) {
             try {
                 // Decompress if needed
                 Changefeed::ChangeEvent event = buffered_event.event;
@@ -327,7 +476,8 @@ size_t ChangefeedBuffer::flushBuffer(Changefeed::ChangeEventType event_type, Eve
                 
                 // Try to record the event
                 changefeed_->recordEvent(event);
-                count++;
+                result.flushed++;
+                result.memory_flushed += buffered_event.memory_bytes;
                 recorded = true;
                 metrics_.events_flushed++;
                 
@@ -342,20 +492,20 @@ size_t ChangefeedBuffer::flushBuffer(Changefeed::ChangeEventType event_type, Eve
                 metrics_.retries++;
                 last_error = e.what();
                 
-                if (retry_count <= config_.max_retry_attempts) {
+                if (retry_count <= config.max_retry_attempts) {
                     // Calculate backoff duration with maximum cap
-                    auto backoff = config_.retry_backoff_ms;
-                    if (config_.exponential_backoff && retry_count > 1) {
+                    auto backoff = config.retry_backoff_ms;
+                    if (config.exponential_backoff && retry_count > 1) {
                         // Cap exponential backoff to prevent overflow (max 30 seconds)
                         int exponent = std::min(retry_count - 1, 8);  // 2^8 = 256
-                        long long exponential_backoff_ms = static_cast<long long>(config_.retry_backoff_ms.count()) * (1LL << exponent);
+                        long long exponential_backoff_ms = static_cast<long long>(config.retry_backoff_ms.count()) * (1LL << exponent);
                         backoff = std::chrono::milliseconds(
                             std::min(exponential_backoff_ms, 30000LL)
                         );
                     }
                     
                     THEMIS_WARN("Failed to record event (attempt {}/{}): {}. Retrying after {}ms",
-                               retry_count, config_.max_retry_attempts + 1, e.what(), backoff.count());
+                               retry_count, config.max_retry_attempts + 1, e.what(), backoff.count());
                     
                     std::this_thread::sleep_for(backoff);
                 } else {
@@ -368,8 +518,8 @@ size_t ChangefeedBuffer::flushBuffer(Changefeed::ChangeEventType event_type, Eve
             }
         }
         
-        if (!recorded && retry_count > config_.max_retry_attempts) {
-            failed++;
+        if (!recorded) {
+            result.failed++;
             // Route to dead-letter queue if configured
             if (dlq_) {
                 try {
@@ -379,24 +529,25 @@ size_t ChangefeedBuffer::flushBuffer(Changefeed::ChangeEventType event_type, Eve
                                  buffered_event.event.key, dlq_ex.what());
                 }
             }
+            failed_events.add(std::move(buffered_event));
         }
     }
-    
-    if (failed > 0) {
-        THEMIS_WARN("Failed to flush {} out of {} events (exhausted retries)", failed, buffer.events.size());
+
+    buffer.events.swap(failed_events.events);
+    buffer.memory_bytes = failed_events.memory_bytes;
+    buffer.first_event_time = failed_events.first_event_time;
+
+    if (result.failed > 0) {
+        THEMIS_WARN("Failed to flush {} event(s); retained them for retry",
+                    result.failed);
     }
-    
-    stats_.events_flushed += count;
-    stats_.current_buffer_size -= count;
-    stats_.current_buffer_memory -= buffer.memory_bytes;
-    
-    // Clear buffer
-    buffer.clear();
-    
-    return count;
+
+    return result;
 }
 
 bool ChangefeedBuffer::shouldFlushBuffer(const EventTypeBuffer& buffer) const {
+    std::lock_guard<std::mutex> lock(buffers_mutex_);
+
     // Size threshold
     if (buffer.events.size() >= static_cast<size_t>(config_.max_events_per_buffer)) {
         return true;
@@ -412,13 +563,17 @@ bool ChangefeedBuffer::shouldFlushBuffer(const EventTypeBuffer& buffer) const {
 }
 
 bool ChangefeedBuffer::shouldFlushGlobal() const {
+    std::lock_guard<std::mutex> lock(buffers_mutex_);
+
     // Total events threshold
-    if (stats_.current_buffer_size >= config_.max_total_events) {
+    if (config_.max_total_events > 0 &&
+        stats_.current_buffer_size >= config_.max_total_events) {
         return true;
     }
     
     // Memory threshold
-    if (stats_.current_buffer_memory >= config_.max_memory_bytes) {
+    if (config_.max_memory_bytes > 0 &&
+        stats_.current_buffer_memory >= config_.max_memory_bytes) {
         return true;
     }
     
@@ -441,9 +596,10 @@ void ChangefeedBuffer::flushThread() {
     
     while (running_.load()) {
         std::unique_lock<std::mutex> lock(flush_mutex_);
-        
+        const auto config = getConfig();
+
         // Wait for flush interval or notification
-        flush_cv_.wait_for(lock, config_.flush_interval, [this] {
+        flush_cv_.wait_for(lock, config.flush_interval, [this] {
             return !running_.load() || shouldFlushGlobal();
         });
         
@@ -455,11 +611,15 @@ void ChangefeedBuffer::flushThread() {
         if (shouldFlushGlobal()) {
             lock.unlock();  // Release before flushing
             
-            size_t flushed = flushInternal(false);
-            if (flushed > 0) {
-                stats_.auto_flush_count++;
-                stats_.time_triggered_flush++;
-                THEMIS_DEBUG("Auto-flushed {} events", flushed);
+            try {
+                size_t flushed = flushInternal();
+                if (flushed > 0) {
+                    stats_.auto_flush_count++;
+                    stats_.time_triggered_flush++;
+                    THEMIS_DEBUG("Auto-flushed {} events", flushed);
+                }
+            } catch (const std::exception& e) {
+                THEMIS_ERROR("Background ChangefeedBuffer flush failed: {}", e.what());
             }
         }
     }
@@ -467,14 +627,14 @@ void ChangefeedBuffer::flushThread() {
     THEMIS_INFO("ChangefeedBuffer flush thread stopped");
 }
 
-const ChangefeedBufferStats& ChangefeedBuffer::getStats() const {
-    /**
-     * @brief Lock.
-     * @param[in] buffers_mutex_ Input parameter.
-     * @return Return value.
-     */
+ChangefeedBufferStats ChangefeedBuffer::getStats() const {
     std::lock_guard<std::mutex> lock(buffers_mutex_);
-    return stats_;
+    return ChangefeedBufferStats(stats_);
+}
+
+ChangefeedBufferConfig ChangefeedBuffer::getConfig() const {
+    std::lock_guard<std::mutex> lock(buffers_mutex_);
+    return config_;
 }
 
 /**
@@ -526,7 +686,8 @@ std::string ChangefeedBuffer::decompressPayload(const std::string& compressed) {
  * @details Calls: lock(), std::chrono::steady_clock::now(), store(), load(), count(), THEMIS_DEBUG(), std::this_thread::sleep_for().
  */
 bool ChangefeedBuffer::checkRateLimit() {
-    if (!config_.enable_rate_limiting || config_.max_events_per_second == 0) {
+    const auto config = getConfig();
+    if (!config.enable_rate_limiting || config.max_events_per_second == 0) {
         return true;  // Rate limiting disabled
     }
     
@@ -538,18 +699,18 @@ bool ChangefeedBuffer::checkRateLimit() {
     );
     
     // Reset window if it has expired
-    if (elapsed >= config_.rate_limit_window) {
+    if (elapsed >= config.rate_limit_window) {
         rate_limit_window_start_ = now;
         events_in_current_window_.store(0);
     }
     
     // Check if we're within the limit
     size_t current_count = events_in_current_window_.load();
-    if (current_count >= config_.max_events_per_second) {
+    if (current_count >= config.max_events_per_second) {
         stats_.rate_limited_events++;
         
         // Calculate how long to wait
-        auto wait_time = config_.rate_limit_window - elapsed;
+        auto wait_time = config.rate_limit_window - elapsed;
         if (wait_time.count() > 0) {
             THEMIS_DEBUG("Rate limit reached, waiting {}ms", wait_time.count());
             std::this_thread::sleep_for(wait_time);

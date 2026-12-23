@@ -26,6 +26,8 @@
 #include <sstream>
 #include <thread>
 #include <chrono>
+#include <charconv>
+#include <limits>
 
 namespace themis {
 namespace server {
@@ -37,6 +39,8 @@ using json = nlohmann::json;
 namespace {
 
 constexpr size_t kMaxChangefeedIdentifierLength = 256;
+constexpr size_t kMaxCdcResponseBytes = 8 * 1024 * 1024;
+std::atomic<uint64_t> g_sse_dropped_events{0};
 
 /**
  * @brief Is Valid Changefeed Identifier.
@@ -50,6 +54,33 @@ bool isValidChangefeedIdentifier(const std::string& value) {
            validator.validateStringLength(value, kMaxChangefeedIdentifierLength) &&
            validator.validatePathSegment(value) &&
            validator.validateHeaderValue(value);
+}
+
+std::optional<std::string> queryParameter(
+    std::string_view target, std::string_view name) {
+    const auto query_pos = target.find('?');
+    if (query_pos == std::string_view::npos) {
+        return std::nullopt;
+    }
+
+    auto query = target.substr(query_pos + 1);
+    while (!query.empty()) {
+        const auto ampersand = query.find('&');
+        const auto pair = query.substr(0, ampersand);
+        const auto equals = pair.find('=');
+        const auto key = pair.substr(0, equals);
+        if (key == name) {
+            return std::string(
+                equals == std::string_view::npos
+                    ? std::string_view{}
+                    : pair.substr(equals + 1));
+        }
+        if (ampersand == std::string_view::npos) {
+            break;
+        }
+        query.remove_prefix(ampersand + 1);
+    }
+    return std::nullopt;
 }
 
 } // namespace
@@ -67,13 +98,19 @@ static constexpr size_t EVENT_TYPES_PARAM_LEN = sizeof("event_types=") - 1;
  * @return Return value.
  * @details Calls: size(), THEMIS_WARN(), ss(), std::getline(), find_first_not_of(), find_last_not_of(), substr(), insert().
  */
-static std::set<Changefeed::ChangeEventType> parseEventTypes(const std::string& types_str) {
-    std::set<Changefeed::ChangeEventType> result = {};
+static bool parseEventTypes(
+    const std::string& types_str,
+    std::set<Changefeed::ChangeEventType>& result,
+    std::string& error) {
+    result.clear();
 
     if (types_str.size() > EVENT_TYPES_MAX_LEN) {
-        THEMIS_WARN("parseEventTypes: input too long ({} bytes, max {} allowed), ignoring",
-                    types_str.size(), EVENT_TYPES_MAX_LEN);
-        return result;
+        error = "event_types exceeds the maximum length";
+        return false;
+    }
+    if (types_str.empty()) {
+        error = "event_types must not be empty";
+        return false;
     }
     std::istringstream ss(types_str);
     std::string token = {};
@@ -82,7 +119,8 @@ static std::set<Changefeed::ChangeEventType> parseEventTypes(const std::string& 
         auto start = token.find_first_not_of(" \t");
         auto end = token.find_last_not_of(" \t");
         if (start == std::string::npos) {
-            continue;
+            error = "event_types contains an empty value";
+            return false;
         }
         token = token.substr(start, end - start + 1);
 
@@ -95,18 +133,40 @@ static std::set<Changefeed::ChangeEventType> parseEventTypes(const std::string& 
         } else if (token == "TRANSACTION_ROLLBACK") {
             result.insert(Changefeed::ChangeEventType::EVENT_TRANSACTION_ROLLBACK);
         } else {
-            THEMIS_WARN("parseEventTypes: unrecognized event type '{}'; ignoring", token);
+            error = "event_types contains an unsupported value";
+            return false;
         }
     }
-    return result;
+    if (result.empty()) {
+        error = "event_types must contain at least one supported value";
+        return false;
+    }
+    return true;
+}
+
+static bool parseUnsignedInteger(
+    std::string_view text,
+    uint64_t minimum,
+    uint64_t maximum,
+    uint64_t& value) {
+    if (text.empty() || text.front() < '0' || text.front() > '9') {
+        return false;
+    }
+    uint64_t parsed = 0;
+    const auto result = std::from_chars(
+        text.data(), text.data() + text.size(), parsed);
+    if (result.ec != std::errc{} ||
+        result.ptr != text.data() + text.size() ||
+        parsed < minimum || parsed > maximum) {
+        return false;
+    }
+    value = parsed;
+    return true;
 }
 
 // ============================================================================
 // Static members — SSE stream writer bridge (stub #305 resolution)
 // ============================================================================
-
-ChangefeedApiHandler::SseStreamWriterFn ChangefeedApiHandler::sse_stream_writer_fn_;
-std::mutex                              ChangefeedApiHandler::sse_writer_mutex_;
 
 // ============================================================================
 // AsyncSSEStream implementation — Event-driven async SSE stream lifecycle
@@ -122,9 +182,12 @@ AsyncSSEStream::AsyncSSEStream(
     , output_(output)
     , consumer_id_(consumer_id)
     , config_(config)
+    , callback_state_(std::make_shared<CallbackState>(config))
     , last_heartbeat_time_(std::chrono::steady_clock::now())
     , stream_start_time_(std::chrono::steady_clock::now())
 {
+    callback_state_->output_bytes.store(
+        config.initial_output_bytes, std::memory_order_relaxed);
     // Initialize heartbeat timer
     last_heartbeat_time_ = std::chrono::steady_clock::now();
 }
@@ -133,26 +196,41 @@ AsyncSSEStream::~AsyncSSEStream() noexcept {
     close();
 }
 
-void AsyncSSEStream::onChangeEvent(const Changefeed::ChangeEvent& evt) noexcept {
-    if (!active_.load(std::memory_order_acquire)) {
+size_t AsyncSSEStream::getDroppedEventCount() const noexcept {
+    return callback_state_->dropped_events.load(std::memory_order_relaxed);
+}
+
+uint64_t AsyncSSEStream::getTotalDroppedEventCount() noexcept {
+    return g_sse_dropped_events.load(std::memory_order_relaxed);
+}
+
+bool AsyncSSEStream::outputLimitExceeded() const noexcept {
+    return callback_state_->output_limit_exceeded.load(
+        std::memory_order_acquire);
+}
+
+void AsyncSSEStream::onChangeEvent(
+    const std::shared_ptr<CallbackState>& state,
+    const Changefeed::ChangeEvent& evt) noexcept {
+    if (!state || !state->active.load(std::memory_order_acquire)) {
         return;  // Stream is closed, ignore events
     }
 
     try {
-        /**
-         * @brief Lock.
-         * @param[in] queue_mutex_ Input parameter.
-         * @return Return value.
-         */
-        std::lock_guard<std::mutex> lock(queue_mutex_);
+        std::lock_guard<std::mutex> lock(state->queue_mutex);
+        if (!state->active.load(std::memory_order_acquire)) {
+            return;
+        }
 
         // Check for backpressure
-        if (event_queue_.size() >= config_.max_buffered_events) {
-            dropped_events_.fetch_add(1, std::memory_order_relaxed);
+        if (state->event_queue.size() >= state->config.max_buffered_events) {
+            state->dropped_events.fetch_add(1, std::memory_order_relaxed);
+            g_sse_dropped_events.fetch_add(1, std::memory_order_relaxed);
 
-            if (config_.drop_oldest_on_overflow && !event_queue_.empty()) {
-                event_queue_.erase(event_queue_.begin());
-            } else if (!config_.drop_oldest_on_overflow) {
+            if (state->config.drop_oldest_on_overflow &&
+                !state->event_queue.empty()) {
+                state->event_queue.erase(state->event_queue.begin());
+            } else if (!state->config.drop_oldest_on_overflow) {
                 // Drop newest: don't enqueue this event
                 return;
             }
@@ -162,7 +240,7 @@ void AsyncSSEStream::onChangeEvent(const Changefeed::ChangeEvent& evt) noexcept 
         QueuedEvent queued;
         queued.event = evt;
         queued.enqueued_at_ms = std::chrono::system_clock::now().time_since_epoch().count() / 1'000'000;
-        event_queue_.push_back(queued);
+        state->event_queue.push_back(queued);
     } catch (const std::exception& ex) {
         THEMIS_WARN("AsyncSSEStream::onChangeEvent caught exception: {}", ex.what());
     }
@@ -172,20 +250,52 @@ void AsyncSSEStream::drainEventQueue() noexcept {
     try {
         std::vector<QueuedEvent> to_send;
         {
-            /**
-             * @brief Lock.
-             * @param[in] queue_mutex_ Input parameter.
-             * @return Return value.
-             */
-            std::lock_guard<std::mutex> lock(queue_mutex_);
-            std::swap(to_send, event_queue_);
+            std::lock_guard<std::mutex> lock(callback_state_->queue_mutex);
+            const auto count = std::min(
+                config_.max_events_per_drain,
+                callback_state_->event_queue.size());
+            to_send.assign(
+                std::make_move_iterator(callback_state_->event_queue.begin()),
+                std::make_move_iterator(
+                    callback_state_->event_queue.begin() +
+                    static_cast<std::ptrdiff_t>(count)));
+            callback_state_->event_queue.erase(
+                callback_state_->event_queue.begin(),
+                callback_state_->event_queue.begin() +
+                    static_cast<std::ptrdiff_t>(count));
         }
 
         for (const auto& queued : to_send) {
             try {
-                output_ << "id: " << queued.event.sequence << "\n";
-                output_ << "data: " << queued.event.toJson().dump() << "\n\n";
-                output_.flush();
+                const std::string event_json = queued.event.toJson().dump();
+                const size_t frame_bytes =
+                    std::string("id: ").size() +
+                    std::to_string(queued.event.sequence).size() + 1 +
+                    std::string("data: ").size() + event_json.size() + 2;
+                const size_t current_bytes =
+                    callback_state_->output_bytes.load(
+                        std::memory_order_relaxed);
+                if (frame_bytes > config_.max_output_bytes ||
+                    current_bytes > config_.max_output_bytes - frame_bytes) {
+                    callback_state_->output_limit_exceeded.store(
+                        true, std::memory_order_release);
+                    should_close_.store(true, std::memory_order_release);
+                    break;
+                }
+                const auto deliver = [&] {
+                    output_ << "id: " << queued.event.sequence << "\n";
+                    output_ << "data: " << event_json << "\n\n";
+                    output_.flush();
+                    callback_state_->output_bytes.fetch_add(
+                        frame_bytes, std::memory_order_relaxed);
+                };
+                if (delivery_authorizer_ && !delivery_authorizer_(deliver)) {
+                    should_close_.store(true, std::memory_order_release);
+                    break;
+                }
+                if (!delivery_authorizer_) {
+                    deliver();
+                }
                 event_count_.fetch_add(1, std::memory_order_relaxed);
                 
                 // Track delivered event for at-least-once guarantees
@@ -211,8 +321,20 @@ void AsyncSSEStream::drainEventQueue() noexcept {
 
 void AsyncSSEStream::sendHeartbeat() noexcept {
     try {
+        constexpr std::string_view heartbeat = ": heartbeat\n\n";
+        const size_t current_bytes =
+            callback_state_->output_bytes.load(std::memory_order_relaxed);
+        if (heartbeat.size() > config_.max_output_bytes ||
+            current_bytes > config_.max_output_bytes - heartbeat.size()) {
+            callback_state_->output_limit_exceeded.store(
+                true, std::memory_order_release);
+            should_close_.store(true, std::memory_order_release);
+            return;
+        }
         output_ << ": heartbeat\n\n";
         output_.flush();
+        callback_state_->output_bytes.fetch_add(
+            heartbeat.size(), std::memory_order_relaxed);
         heartbeat_count_.fetch_add(1, std::memory_order_relaxed);
     } catch (const std::exception& ex) {
         THEMIS_WARN("AsyncSSEStream::sendHeartbeat write failed: {}", ex.what());
@@ -229,7 +351,8 @@ void AsyncSSEStream::sendHeartbeat() noexcept {
  */
 size_t AsyncSSEStream::run(
     const std::string& key_prefix,
-    const std::set<Changefeed::ChangeEventType>& event_types
+    const std::set<Changefeed::ChangeEventType>& event_types,
+    DeliveryAuthorizer delivery_authorizer
 ) {
     if (!changefeed_) {
         THEMIS_WARN("AsyncSSEStream::run: changefeed is null");
@@ -237,14 +360,19 @@ size_t AsyncSSEStream::run(
     }
 
     try {
+        delivery_authorizer_ = std::move(delivery_authorizer);
         // Create subscription filter
         Changefeed::SubscriptionFilter filter;
         filter.key_prefix = key_prefix;
         filter.event_types = event_types;
 
         // Subscribe to events
-        subscription_handle_ = changefeed_->subscribe(filter, [this](const Changefeed::ChangeEvent& evt) {
-            this->onChangeEvent(evt);
+        std::weak_ptr<CallbackState> callback_state = callback_state_;
+        subscription_handle_ = changefeed_->subscribe(filter, [callback_state](
+                const Changefeed::ChangeEvent& evt) {
+            if (auto state = callback_state.lock()) {
+                onChangeEvent(state, evt);
+            }
         });
 
         if (!subscription_handle_.active()) {
@@ -258,10 +386,14 @@ size_t AsyncSSEStream::run(
         const auto max_duration = std::chrono::seconds(config_.max_duration_seconds);
         const auto heartbeat_interval = std::chrono::milliseconds(config_.heartbeat_interval_ms);
 
-        while (active_.load(std::memory_order_acquire) &&
+        while (callback_state_->active.load(std::memory_order_acquire) &&
                !should_close_.load(std::memory_order_acquire) &&
                std::chrono::steady_clock::now() - stream_start_time_ < max_duration) {
             // Drain any queued events
+            if (delivery_authorizer_ && !delivery_authorizer_([] {})) {
+                should_close_.store(true, std::memory_order_release);
+                break;
+            }
             drainEventQueue();
 
             // Check if heartbeat is needed
@@ -282,15 +414,15 @@ size_t AsyncSSEStream::run(
         return event_count_.load(std::memory_order_acquire);
     } catch (const std::exception& ex) {
         THEMIS_ERROR("AsyncSSEStream::run caught exception: {}", ex.what());
-        active_.store(false, std::memory_order_release);
+        callback_state_->active.store(false, std::memory_order_release);
         return event_count_.load(std::memory_order_acquire);
     }
 }
 
 void AsyncSSEStream::close() noexcept {
-    active_.store(false, std::memory_order_release);
+    callback_state_->active.store(false, std::memory_order_release);
     should_close_.store(true, std::memory_order_release);
-    // SubscriptionHandle destructor will auto-unsubscribe
+    subscription_handle_.cancel();
 }
 
 std::vector<Changefeed::ChangeEvent> AsyncSSEStream::getDeliveredEvents() const noexcept {
@@ -308,40 +440,22 @@ std::vector<Changefeed::ChangeEvent> AsyncSSEStream::getDeliveredEvents() const 
     }
 }
 
-// ============================================================================
-// ChangefeedApiHandler static members
-// ============================================================================
-/**
- * @brief Set Sse Stream Writer Fn.
- * @param[in] fn Input parameter.
- * @details Calls: lock(), std::move().
- */
-void ChangefeedApiHandler::setSseStreamWriterFn(SseStreamWriterFn fn) {
-    std::lock_guard<std::mutex> lock(sse_writer_mutex_);
-    sse_stream_writer_fn_ = std::move(fn);
-}
-
-/**
- * @brief Clear Sse Stream Writer Fn.
- * @details Calls: lock().
- */
-void ChangefeedApiHandler::clearSseStreamWriterFn() {
-    std::lock_guard<std::mutex> lock(sse_writer_mutex_);
-    sse_stream_writer_fn_ = nullptr;
-}
-
 ChangefeedApiHandler::ChangefeedApiHandler(
     std::shared_ptr<RocksDBWrapper> storage,
     std::shared_ptr<Changefeed> changefeed,
-    std::shared_ptr<SseConnectionManager> sse_manager,
     std::shared_ptr<AuthMiddleware> auth,
-    bool feature_cdc
+    bool feature_cdc,
+    std::string tenant_id,
+    bool trusted_single_tenant_mode,
+    themis::PolicyEngine* policy_engine
 )
     : storage_(std::move(storage))
     , changefeed_(std::move(changefeed))
-    , sse_manager_(std::move(sse_manager))
     , auth_(std::move(auth))
     , feature_cdc_(feature_cdc)
+    , tenant_id_(std::move(tenant_id))
+    , trusted_single_tenant_mode_(trusted_single_tenant_mode)
+    , policy_engine_(policy_engine)
     , delivery_tracker_(cdc::DeliveryTrackerConfig{}, nullptr,
                        storage_ ? storage_->getRawDB() : nullptr)
 {
@@ -398,6 +512,18 @@ http::response<http::string_body> ChangefeedApiHandler::handleGet(
         
         // Parse query parameters
         Changefeed::ListOptions options;
+        const auto collection = queryParameter(req.target(), "collection");
+        if (queryParameter(req.target(), "key_prefix")) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "key_prefix is not accepted; use collection", req);
+        }
+        if (!collection || !isValidChangefeedIdentifier(*collection)) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "A valid collection is required", req);
+        }
+        options.key_prefix = *collection + ":";
         
         std::string target = std::string(req.target());
         size_t query_pos = target.find('?');
@@ -410,7 +536,15 @@ http::response<http::string_body> ChangefeedApiHandler::handleGet(
                 size_t from_end = query_str.find('&', from_pos);
                 std::string from_str = query_str.substr(from_pos + 9,
                     from_end == std::string::npos ? std::string::npos : from_end - from_pos - 9);
-                options.from_sequence = std::stoull(from_str);
+                uint64_t from_sequence = 0;
+                if (!parseUnsignedInteger(
+                        from_str, 0, std::numeric_limits<uint64_t>::max(),
+                        from_sequence)) {
+                    return makeErrorResponse(
+                        http::status::bad_request,
+                        "from_seq must be an unsigned 64-bit integer", req);
+                }
+                options.from_sequence = from_sequence;
             }
             
             // Parse limit
@@ -419,7 +553,13 @@ http::response<http::string_body> ChangefeedApiHandler::handleGet(
                 size_t limit_end = query_str.find('&', limit_pos);
                 std::string limit_str = query_str.substr(limit_pos + 6,
                     limit_end == std::string::npos ? std::string::npos : limit_end - limit_pos - 6);
-                options.limit = std::stoull(limit_str);
+                uint64_t limit = 0;
+                if (!parseUnsignedInteger(limit_str, 1, 1000, limit)) {
+                    return makeErrorResponse(
+                        http::status::bad_request,
+                        "limit must be between 1 and 1000", req);
+                }
+                options.limit = static_cast<size_t>(limit);
             }
             
             // Parse long_poll_ms
@@ -428,20 +568,15 @@ http::response<http::string_body> ChangefeedApiHandler::handleGet(
                 size_t poll_end = query_str.find('&', poll_pos);
                 std::string poll_str = query_str.substr(poll_pos + 13,
                     poll_end == std::string::npos ? std::string::npos : poll_end - poll_pos - 13);
-                options.long_poll_ms = std::stoul(poll_str);
-            }
-            
-            // Parse key_prefix
-            size_t key_pos = query_str.find("key_prefix=");
-            if (key_pos != std::string::npos) {
-                size_t key_end = query_str.find('&', key_pos);
-                std::string key_prefix = query_str.substr(key_pos + 11,
-                    key_end == std::string::npos ? std::string::npos : key_end - key_pos - 11);
-                if (!key_prefix.empty() && !isValidChangefeedIdentifier(key_prefix)) {
-                    return makeErrorResponse(http::status::bad_request,
-                                             "Invalid key_prefix", req);
+                uint64_t long_poll_ms = 0;
+                if (!parseUnsignedInteger(
+                        poll_str, 0, 5000, long_poll_ms)) {
+                    return makeErrorResponse(
+                        http::status::bad_request,
+                        "long_poll_ms must be between 0 and 5000", req);
                 }
-                options.key_prefix = key_prefix;
+                options.long_poll_ms =
+                    static_cast<uint32_t>(long_poll_ms);
             }
             
             // Parse event_types (comma-separated: PUT,DELETE,TRANSACTION_COMMIT,TRANSACTION_ROLLBACK)
@@ -450,8 +585,20 @@ http::response<http::string_body> ChangefeedApiHandler::handleGet(
                 size_t et_end = query_str.find('&', et_pos);
                 std::string et_str = query_str.substr(et_pos + EVENT_TYPES_PARAM_LEN,
                     et_end == std::string::npos ? std::string::npos : et_end - et_pos - EVENT_TYPES_PARAM_LEN);
-                options.event_types = parseEventTypes(et_str);
+                std::string event_type_error;
+                if (!parseEventTypes(
+                        et_str, options.event_types, event_type_error)) {
+                    return makeErrorResponse(
+                        http::status::bad_request,
+                        event_type_error, req);
+                }
             }
+        }
+
+        CollectionReadAuthorization authorization;
+        if (auto denied = authorizeCollectionRead(
+                req, *collection, authorization)) {
+            return *denied;
         }
         
         // OP-LATENCY-001: Measure changefeed query latency
@@ -468,6 +615,13 @@ http::response<http::string_body> ChangefeedApiHandler::handleGet(
         }
         response["count"] = events.size();
         response["latest_sequence"] = changefeed_->getLatestSequence();
+        response["completion"] = "complete";
+        const std::string response_body = response.dump();
+        if (response_body.size() > kMaxCdcResponseBytes) {
+            return makeErrorResponse(
+                http::status::payload_too_large,
+                "CDC response exceeds the serialized byte limit", req);
+        }
         
         span.setAttribute("events.count", static_cast<int64_t>(events.size()));
         span.setAttribute("events.from_seq", static_cast<int64_t>(options.from_sequence));
@@ -477,14 +631,17 @@ http::response<http::string_body> ChangefeedApiHandler::handleGet(
         THEMIS_DEBUG("Changefeed GET success (correlation_id={}, events={}, latency_ms={})",
                     correlation_id,events.size(), query_latency.count());
         
-        return makeResponse(http::status::ok, response.dump(), req);
+        return makeResponse(http::status::ok, response_body, req);
         
     } catch (const std::exception& e) {
         // OP-AUDIT-003: Log errors with correlation ID
         THEMIS_WARN("Changefeed GET failed (correlation_id={}): {}", correlation_id, e.what());
         span.recordError(e.what());
-        span.setStatus(false, "internal_error");
-        return makeErrorResponse(http::status::internal_server_error, std::string("Error: ") + e.what(), req);
+        span.setStatus(false, "storage_unavailable");
+        return makeErrorResponse(
+            http::status::service_unavailable,
+            "CDC replay provider failed before a complete result was available",
+            req);
     }
 }
 
@@ -511,15 +668,28 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
     span.setAttribute("http.path", "/changefeed/stream");
     
     try {
+        const auto collection = queryParameter(req.target(), "collection");
+        if (queryParameter(req.target(), "key_prefix")) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "key_prefix is not accepted; use collection", req);
+        }
+        if (!collection || !isValidChangefeedIdentifier(*collection)) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "A valid collection is required", req);
+        }
+
         // Parse query parameters
         uint64_t from_seq = 0;
-        std::string key_prefix;
+        size_t batch_limit = 1000;
+        const std::string key_prefix = *collection + ":";
         std::set<Changefeed::ChangeEventType> event_types;
         bool keep_alive = true; // New parameter for production streaming
         int max_seconds = 30;   // Optional limit for testability
         int heartbeat_ms_override = -1; // Optional per-request heartbeat interval
         int retry_ms = 3000;
-        size_t max_events_per_poll = 100; // Backpressure: limit events consumed per poll
+        size_t max_events_per_drain = 100;
         // At-least-once delivery: optional consumer identifier and ack timeout override.
         // When consumer_id is set, unacknowledged events from previous requests are
         // redelivered before new events; clients ACK via POST /changefeed/stream/ack.
@@ -537,19 +707,15 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
                 size_t from_end = query_str.find('&', from_pos);
                 std::string from_str = query_str.substr(from_pos + 9,
                     from_end == std::string::npos ? std::string::npos : from_end - from_pos - 9);
-                from_seq = std::stoull(from_str);
-            }
-            
-            // Parse key_prefix
-            size_t key_pos = query_str.find("key_prefix=");
-            if (key_pos != std::string::npos) {
-                size_t key_end = query_str.find('&', key_pos);
-                key_prefix = query_str.substr(key_pos + 11,
-                    key_end == std::string::npos ? std::string::npos : key_end - key_pos - 11);
-                if (!key_prefix.empty() && !isValidChangefeedIdentifier(key_prefix)) {
-                    return makeErrorResponse(http::status::bad_request,
-                                             "Invalid key_prefix", req);
+                uint64_t from_sequence = 0;
+                if (!parseUnsignedInteger(
+                        from_str, 0, std::numeric_limits<uint64_t>::max(),
+                        from_sequence)) {
+                    return makeErrorResponse(
+                        http::status::bad_request,
+                        "from_seq must be an unsigned 64-bit integer", req);
                 }
+                from_seq = from_sequence;
             }
             
             // Parse event_types (comma-separated: PUT,DELETE,TRANSACTION_COMMIT,TRANSACTION_ROLLBACK)
@@ -558,7 +724,26 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
                 size_t et_end = query_str.find('&', et_pos);
                 std::string et_str = query_str.substr(et_pos + EVENT_TYPES_PARAM_LEN,
                     et_end == std::string::npos ? std::string::npos : et_end - et_pos - EVENT_TYPES_PARAM_LEN);
-                event_types = parseEventTypes(et_str);
+                std::string event_type_error;
+                if (!parseEventTypes(
+                        et_str, event_types, event_type_error)) {
+                    return makeErrorResponse(
+                        http::status::bad_request,
+                        event_type_error, req);
+                }
+
+            }
+
+            const auto limit_parameter = queryParameter(req.target(), "limit");
+            if (limit_parameter) {
+                uint64_t limit = 0;
+                if (!parseUnsignedInteger(
+                        *limit_parameter, 1, 1000, limit)) {
+                    return makeErrorResponse(
+                        http::status::bad_request,
+                        "limit must be between 1 and 1000", req);
+                }
+                batch_limit = static_cast<size_t>(limit);
             }
             
             // Parse keep_alive (default true for production)
@@ -628,23 +813,27 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
                 }
             }
 
-            // Parse max_events_per_poll
             size_t me_pos = query_str.find("max_events=");
             if (me_pos != std::string::npos) {
                 size_t me_end = query_str.find('&', me_pos);
-                std::string me_str = query_str.substr(me_pos + 11,
-                    me_end == std::string::npos ? std::string::npos : me_end - me_pos - 11);
+                const std::string value = query_str.substr(
+                    me_pos + 11,
+                    me_end == std::string::npos
+                        ? std::string::npos
+                        : me_end - me_pos - 11);
                 try {
-                    int v = std::stoi(me_str);
-                    if (v < 1) {
-                        v = 1;
+                    const auto parsed = std::stoull(value);
+                    if (parsed == 0 || parsed > 1000) {
+                        return makeErrorResponse(
+                            http::status::bad_request,
+                            "max_events must be between 1 and 1000", req);
                     }
-                    if (v > 1000) {
-                        v = 1000;
-                    }
-                    max_events_per_poll = static_cast<size_t>(v);
+                    max_events_per_drain =
+                        static_cast<size_t>(parsed);
                 } catch (...) {
-                    THEMIS_DEBUG("changefeed: ignoring invalid max_events query param");
+                    return makeErrorResponse(
+                        http::status::bad_request,
+                        "max_events must be an integer", req);
                 }
             }
 
@@ -685,19 +874,43 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
             }
         }
 
+        std::string scoped_consumer_id;
+        {
+            CollectionReadAuthorization initial_authorization;
+            if (auto denied = authorizeCollectionRead(
+                    req, *collection, initial_authorization)) {
+                return *denied;
+            }
+            scoped_consumer_id =
+                scopedConsumerId(initial_authorization, consumer_id);
+        }
+        const auto delivery_authorizer =
+            [this, &req, collection](const std::function<void()>& deliver) {
+                CollectionReadAuthorization authorization;
+                if (authorizeCollectionRead(
+                        req, *collection, authorization)) {
+                    return false;
+                }
+                deliver();
+                return true;
+            };
+
         // Support Last-Event-ID header for resume
         // Search case-insensitively
         for (const auto& h : req) {
             auto name = h.name_string();
             if (beast::iequals(name, "Last-Event-ID")) {
-                try {
-                    uint64_t last_id = std::stoull(std::string(h.value()));
-                    if (from_seq == 0) {
-                      from_seq = last_id;
-                    }
-                } catch (...) {
-                    THEMIS_DEBUG("changefeed: ignoring invalid Last-Event-ID header value");
-                    break;
+                uint64_t last_id = 0;
+                if (!parseUnsignedInteger(
+                        std::string_view(h.value().data(), h.value().size()),
+                        0, std::numeric_limits<uint64_t>::max(), last_id)) {
+                    return makeErrorResponse(
+                        http::status::bad_request,
+                        "Last-Event-ID must be an unsigned 64-bit integer",
+                        req);
+                }
+                if (from_seq == 0) {
+                    from_seq = last_id;
                 }
             }
         }
@@ -708,6 +921,7 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
         res.set(http::field::content_type, "text/event-stream");
         res.set(http::field::cache_control, "no-cache, no-transform");
         res.set(http::field::connection, "keep-alive");
+        res.set("X-CDC-Completion", "window-complete");
         // GAP-012 fixed: CORS header is omitted here; the central CORS policy in
         // HttpServer::applyCORSHeaders() (and the THEMIS_CORS_* env vars) governs
         // which origins are allowed.  SSE responses go through the main dispatch
@@ -718,112 +932,97 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
         // Advise client reconnect delay
         body << "retry: " << retry_ms << "\n\n";
         
-        // Production streaming path via SSE manager (only when enabled)
+        // Live delivery owns one Changefeed subscription; no injected writer or
+        // parallel manager poller can bypass per-frame authorization.
 #ifdef THEMIS_ENABLE_SSE
-        if (keep_alive && sse_manager_) {
-            // PERMANENT FALLBACK NOTE (changefeed SSE sync poll — stub #305 RESOLVED):
-            //   The SseStreamWriterFn bridge and pollRawEvents() for at-least-once
-            //   delivery tracking are the production paths.
-            // Purpose: Keep changefeed SSE endpoints usable with a bounded, sync-style
-            //          response body while the fully asynchronous stream writer lifecycle
-            //          is not yet integrated into this handler.
-            // Activation (fallback): `THEMIS_ENABLE_SSE` + `keep_alive=true` + `sse_manager_ != nullptr`
-            //          AND no SseStreamWriterFn registered.
-            // Production Delta: When SseStreamWriterFn is set, a true async write loop
-            //          is driven externally; the sync poll path is the documented fallback.
-            //          At-least-once tracking now uses pollRawEvents() so raw ChangeEvent
-            //          objects are available for delivery_tracker_ without parsing formatted lines.
-            // Note: Sync fallback loop retained until all deployments supply async SseStreamWriterFn.
-
-            uint64_t conn_id = sse_manager_->registerConnection(from_seq, key_prefix, event_types);
-            span.setAttribute("sse.connection_id", static_cast<int64_t>(conn_id));
+        if (keep_alive) {
             span.setAttribute("sse.consumer_id", consumer_id);
 
-            // ── Path A: injected async stream writer ─────────────────────────
-            SseStreamWriterFn writer_snap;
-            {
-                std::lock_guard<std::mutex> lock(sse_writer_mutex_);
-                writer_snap = sse_stream_writer_fn_;
-            }
-            if (writer_snap) {
-                try {
-                    writer_snap(*sse_manager_, conn_id, body,
-                                std::chrono::seconds(max_seconds),
-                                heartbeat_ms_override,
-                                max_events_per_poll);
-                } catch (const std::exception& ex) {
-                    THEMIS_WARN("SseStreamWriterFn threw: {}; falling back to sync loop", ex.what());
-                    writer_snap = nullptr; // fall through to sync path
-                }
-            }
+            try {
+                AsyncSSEStream::Config stream_config;
+                stream_config.max_buffered_events = 1000;
+                stream_config.max_events_per_drain = max_events_per_drain;
+                stream_config.heartbeat_interval_ms = heartbeat_ms_override > 0
+                    ? heartbeat_ms_override : 15000;
+                stream_config.max_duration_seconds = max_seconds;
+                stream_config.drop_oldest_on_overflow = true;
+                stream_config.max_output_bytes = kMaxCdcResponseBytes;
 
-            if (!writer_snap) {
-                // ── Path B: async event-driven stream (new implementation) ───────────────
-                // Uses AsyncSSEStream with event-driven subscription model for better
-                // scalability and resource efficiency compared to polling.
-                //
-                // Features:
-                // - Event-driven delivery via Changefeed subscription callbacks
-                // - Bounded queue with configurable backpressure (drop oldest/newest)
-                // - Automatic heartbeat management
-                // - Graceful client disconnect handling
-                // - At-least-once delivery tracking integration
-
-                try {
-                    AsyncSSEStream::Config stream_config;
-                    stream_config.max_buffered_events = 1000;
-                    stream_config.heartbeat_interval_ms = heartbeat_ms_override > 0 ? 
-                        heartbeat_ms_override : 15000;
-                    stream_config.max_duration_seconds = max_seconds;
-                    stream_config.drop_oldest_on_overflow = true;
-
-                    AsyncSSEStream stream(
-                        changefeed_,
-                        body,
-                        consumer_id,
-                        stream_config
-                    );
-
-                    // Re-deliver any unacknowledged events first.
-                    if (!consumer_id.empty()) {
-                        auto pending = delivery_tracker_.getPendingRedelivery(consumer_id, ack_timeout_override);
-                        for (const auto& ev : pending) {
-                            body << "id: " << ev.sequence << "\n";
-                            body << "data: " << ev.toJson().dump() << "\n\n";
-                        }
+                if (!consumer_id.empty()) {
+                    const auto pending = delivery_tracker_.getPendingRedelivery(
+                        scoped_consumer_id, ack_timeout_override);
+                    const bool authorized =
+                        delivery_authorizer([&] {
+                            for (const auto& ev : pending) {
+                                const std::string frame =
+                                    "id: " + std::to_string(ev.sequence) +
+                                    "\ndata: " + ev.toJson().dump() + "\n\n";
+                                if (frame.size() > kMaxCdcResponseBytes ||
+                                    body.str().size() >
+                                        kMaxCdcResponseBytes - frame.size()) {
+                                    throw std::overflow_error(
+                                        "CDC SSE response byte limit exceeded");
+                                }
+                                body << frame;
+                            }
+                        });
+                    if (!authorized) {
+                        return makeErrorResponse(
+                            http::status::unauthorized,
+                            "CDC credential or policy is no longer current", req);
                     }
-
-                    // Run the async event-driven stream
-                    size_t events_delivered = stream.run(key_prefix, event_types);
-
-                    // Track newly delivered events for at-least-once guarantees
-                    if (!consumer_id.empty()) {
-                        auto delivered = stream.getDeliveredEvents();
-                        if (!delivered.empty()) {
-                            delivery_tracker_.trackDelivery(consumer_id, delivered);
-                            THEMIS_DEBUG("Async SSE stream tracked {} events for consumer '{}'",
-                                        delivered.size(), consumer_id);
-                        }
-                    }
-
-                    span.setAttribute("sse.delivery_mode", "async_event_driven");
-                    span.setAttribute("sse.events_delivered", static_cast<int64_t>(events_delivered));
-                    span.setAttribute("sse.heartbeats", static_cast<int64_t>(stream.getHeartbeatCount()));
-                    span.setAttribute("sse.dropped_events", static_cast<int64_t>(stream.getDroppedEventCount()));
-                    
-                    THEMIS_INFO("Async SSE stream completed: consumer_id='{}', events={}, heartbeats={}, dropped={}",
-                               consumer_id, events_delivered, stream.getHeartbeatCount(),
-                               stream.getDroppedEventCount());
-
-                } catch (const std::exception& ex) {
-                    THEMIS_ERROR("AsyncSSEStream failed: {}; falling back to buffered data", ex.what());
-                    span.recordError(ex.what());
                 }
+
+                stream_config.initial_output_bytes = body.str().size();
+                AsyncSSEStream stream(
+                    changefeed_,
+                    body,
+                    consumer_id,
+                    stream_config
+                );
+                const size_t events_delivered =
+                    stream.run(key_prefix, event_types, delivery_authorizer);
+                if (stream.outputLimitExceeded()) {
+                    return makeErrorResponse(
+                        http::status::payload_too_large,
+                        "CDC SSE response exceeds the serialized byte limit",
+                        req);
+                }
+
+                if (!consumer_id.empty()) {
+                    auto delivered = stream.getDeliveredEvents();
+                    if (!delivered.empty()) {
+                        delivery_tracker_.trackDelivery(
+                            scoped_consumer_id, delivered);
+                        THEMIS_DEBUG("Async SSE stream tracked {} events for consumer '{}'",
+                                    delivered.size(), consumer_id);
+                    }
+                }
+
+                span.setAttribute("sse.delivery_mode", "async_event_driven");
+                span.setAttribute("sse.events_delivered", static_cast<int64_t>(events_delivered));
+                span.setAttribute("sse.heartbeats", static_cast<int64_t>(stream.getHeartbeatCount()));
+                span.setAttribute("sse.dropped_events", static_cast<int64_t>(stream.getDroppedEventCount()));
+
+                THEMIS_INFO("Async SSE stream completed: consumer_id='{}', events={}, heartbeats={}, dropped={}",
+                            consumer_id, events_delivered, stream.getHeartbeatCount(),
+                            stream.getDroppedEventCount());
+            } catch (const std::overflow_error&) {
+                span.setStatus(false, "response_too_large");
+                return makeErrorResponse(
+                    http::status::payload_too_large,
+                    "CDC SSE response exceeds the serialized byte limit",
+                    req);
+            } catch (const std::exception& ex) {
+                THEMIS_ERROR("AsyncSSEStream failed: {}", ex.what());
+                span.recordError(ex.what());
+                return makeErrorResponse(
+                    http::status::internal_server_error,
+                    "CDC stream delivery failed", req);
             }
 
-            sse_manager_->unregisterConnection(conn_id);
             span.setAttribute("sse.duration_s", static_cast<int64_t>(max_seconds));
-            THEMIS_INFO("SSE stream completed: conn={}, consumer_id='{}'", conn_id, consumer_id);
+            THEMIS_INFO("SSE stream completed: consumer_id='{}'", consumer_id);
 
         } else
 #endif
@@ -834,7 +1033,7 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
             // new events are fetched and tracked as in-flight.
             Changefeed::ListOptions options;
             options.from_sequence = from_seq;
-            options.limit = 1000;
+            options.limit = batch_limit;
             
             if (!key_prefix.empty()) {
                 options.key_prefix = key_prefix;
@@ -848,7 +1047,8 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
             std::vector<Changefeed::ChangeEvent> redelivery_events = {};
 
             if (!consumer_id.empty()) {
-                redelivery_events = delivery_tracker_.getPendingRedelivery(consumer_id, ack_timeout_override);
+                redelivery_events = delivery_tracker_.getPendingRedelivery(
+                    scoped_consumer_id, ack_timeout_override);
                 for (const auto& ev : redelivery_events) {
                     body << "id: " << ev.sequence << "\n";
                     body << "data: " << ev.toJson().dump() << "\n\n";
@@ -858,8 +1058,17 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
             auto events = changefeed_->listEvents(options);
             
             for (const auto& ev : events) {
-                body << "id: " << ev.sequence << "\n";
-                body << "data: " << ev.toJson().dump() << "\n\n";
+                const std::string frame =
+                    "id: " + std::to_string(ev.sequence) +
+                    "\ndata: " + ev.toJson().dump() + "\n\n";
+                if (frame.size() > kMaxCdcResponseBytes ||
+                    body.str().size() > kMaxCdcResponseBytes - frame.size()) {
+                    return makeErrorResponse(
+                        http::status::payload_too_large,
+                        "CDC SSE response exceeds the serialized byte limit",
+                        req);
+                }
+                body << frame;
             }
             
             if (events.empty() && redelivery_events.empty()) {
@@ -868,7 +1077,7 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
 
             // --- At-least-once: track newly delivered events ---
             if (!consumer_id.empty() && !events.empty()) {
-                delivery_tracker_.trackDelivery(consumer_id, events);
+                delivery_tracker_.trackDelivery(scoped_consumer_id, events);
             }
 
             span.setAttribute("sse.mode", "mvp_batch");
@@ -877,7 +1086,13 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
             span.setAttribute("events.redelivered", static_cast<int64_t>(redelivery_events.size()));
         }
         
-        res.body() = body.str();
+        const std::string response_body = body.str();
+        if (response_body.size() > kMaxCdcResponseBytes) {
+            return makeErrorResponse(
+                http::status::payload_too_large,
+                "CDC SSE response exceeds the serialized byte limit", req);
+        }
+        res.body() = response_body;
         applyGovernanceHeaders(req, res);
         res.prepare_payload();
         
@@ -886,8 +1101,10 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
         
     } catch (const std::exception& e) {
         span.recordError(e.what());
-        span.setStatus(false, "internal_error");
-        return makeErrorResponse(http::status::internal_server_error, std::string("Error: ") + e.what(), req);
+        span.setStatus(false, "storage_unavailable");
+        return makeErrorResponse(
+            http::status::service_unavailable,
+            "CDC stream failed before a complete window was available", req);
     }
 }
 
@@ -916,11 +1133,19 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamAck(
     try {
         auto body_json = nlohmann::json::parse(req.body());
 
-        if (!body_json.contains("consumer_id") || !body_json.contains("up_to_sequence")) {
+        if (!body_json.contains("collection") ||
+            !body_json.contains("consumer_id") ||
+            !body_json.contains("up_to_sequence")) {
             return makeErrorResponse(http::status::bad_request,
-                "Required fields: 'consumer_id' (string) and 'up_to_sequence' (uint64)", req);
+                "Required fields: 'collection' (string), 'consumer_id' (string), "
+                "and 'up_to_sequence' (uint64)", req);
         }
 
+        const std::string collection = body_json["collection"].get<std::string>();
+        if (!isValidChangefeedIdentifier(collection)) {
+            return makeErrorResponse(
+                http::status::bad_request, "Invalid 'collection'", req);
+        }
         std::string consumer_id = body_json["consumer_id"].get<std::string>();
         if (consumer_id.empty()) {
             return makeErrorResponse(http::status::bad_request, "'consumer_id' must not be empty", req);
@@ -930,11 +1155,19 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamAck(
         }
 
         uint64_t up_to_sequence = body_json["up_to_sequence"].get<uint64_t>();
+        CollectionReadAuthorization authorization;
+        if (auto denied = authorizeCollectionRead(
+                req, collection, authorization)) {
+            return *denied;
+        }
+        const auto scoped_consumer_id =
+            scopedConsumerId(authorization, consumer_id);
 
         span.setAttribute("sse.consumer_id", consumer_id);
         span.setAttribute("sse.up_to_sequence", static_cast<int64_t>(up_to_sequence));
 
-        size_t removed = delivery_tracker_.acknowledgeUpTo(consumer_id, up_to_sequence);
+        size_t removed =
+            delivery_tracker_.acknowledgeUpTo(scoped_consumer_id, up_to_sequence);
 
         nlohmann::json response = {
             {"consumer_id",     consumer_id},
@@ -950,6 +1183,12 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamAck(
 
         return makeResponse(http::status::ok, response.dump(), req);
 
+    } catch (const std::invalid_argument& e) {
+        span.recordError(e.what());
+        span.setStatus(false, "ack_not_delivered");
+        return makeErrorResponse(
+            http::status::conflict,
+            "ACK sequence exceeds the highest delivered sequence", req);
     } catch (const nlohmann::json::exception& e) {
         span.recordError(e.what());
         span.setStatus(false, "json_parse_error");
@@ -1384,6 +1623,124 @@ std::optional<http::response<http::string_body>> ChangefeedApiHandler::checkAuth
     
     // Authorization successful
     return std::nullopt;
+}
+
+std::optional<http::response<http::string_body>>
+ChangefeedApiHandler::authorizeCollectionRead(
+    const http::request<http::string_body>& req,
+    const std::string& collection,
+    CollectionReadAuthorization& authorization) {
+    authorization = {};
+    if (!isValidChangefeedIdentifier(collection)) {
+        return makeErrorResponse(
+            http::status::bad_request, "Invalid CDC collection", req);
+    }
+
+    if (!auth_ || !auth_->isEnabled()) {
+        if (!trusted_single_tenant_mode_) {
+            return makeErrorResponse(
+                http::status::forbidden,
+                "CDC collection access requires authentication", req);
+        }
+        authorization.principal = "trusted-single-tenant";
+        authorization.tenant_id =
+            tenant_id_.empty() ? "trusted-single-tenant" : tenant_id_;
+        authorization.collection = collection;
+        return std::nullopt;
+    }
+
+    const auto auth_header = req[http::field::authorization];
+    if (auth_header.empty()) {
+        auto response = makeErrorResponse(
+            http::status::unauthorized, "Missing Authorization header", req);
+        response.set(
+            http::field::www_authenticate, "Bearer realm=\"themis\"");
+        return response;
+    }
+    const auto token = AuthMiddleware::extractBearerToken(
+        std::string_view(auth_header.data(), auth_header.size()));
+    if (!token) {
+        return makeErrorResponse(
+            http::status::unauthorized,
+            "Invalid Authorization header format", req);
+    }
+
+    const auto identity = auth_->authorize(*token, "cdc:read");
+    if (!identity.authorized) {
+        const auto status =
+            identity.failure == AuthMiddleware::AuthResult::Failure::InvalidCredentials ||
+            identity.failure == AuthMiddleware::AuthResult::Failure::ValidatorUnavailable
+                ? http::status::unauthorized
+                : http::status::forbidden;
+        return makeErrorResponse(
+            status,
+            status == http::status::unauthorized
+                ? "Invalid CDC credential"
+                : "Required CDC scope is missing", req);
+    }
+    if (identity.user_id.empty() || identity.tenant_id.empty() ||
+        tenant_id_.empty() || identity.tenant_id != tenant_id_) {
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Verified tenant does not match the database tenant", req);
+    }
+    if (!policy_engine_) {
+        return makeErrorResponse(
+            http::status::service_unavailable,
+            "CDC collection policy provider is unavailable", req);
+    }
+
+    const auto grant = policy_engine_->authorizeTenantCollection(
+        identity.user_id, tenant_id_, collection, "read");
+    if (!grant.allowed || !grant.grant) {
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Exact CDC collection read policy is required", req);
+    }
+    auto policy_fence =
+        policy_engine_->acquireTenantCollectionCommitFence(*grant.grant);
+    if (!policy_fence) {
+        return makeErrorResponse(
+            http::status::conflict,
+            "CDC collection policy changed during authorization", req);
+    }
+    auto credential_fence = auth_->acquireCredentialCommitFence({{
+        identity.credential_revision_handle,
+        identity.user_id,
+        identity.tenant_id,
+        "cdc:read"
+    }});
+    if (!credential_fence) {
+        return makeErrorResponse(
+            http::status::unauthorized,
+            "CDC credential is no longer current", req);
+    }
+
+    authorization.principal = identity.user_id;
+    authorization.tenant_id = identity.tenant_id;
+    authorization.collection = collection;
+    authorization.policy_fence = std::move(policy_fence);
+    authorization.credential_fence = std::move(credential_fence);
+    return std::nullopt;
+}
+
+std::string ChangefeedApiHandler::scopedConsumerId(
+    const CollectionReadAuthorization& authorization,
+    const std::string& consumer_id) {
+    if (consumer_id.empty()) {
+        return {};
+    }
+    const auto append = [](std::string& result, const std::string& value) {
+        result += std::to_string(value.size());
+        result.push_back(':');
+        result += value;
+    };
+    std::string result = "cdc-consumer:v1:";
+    append(result, authorization.tenant_id);
+    append(result, authorization.principal);
+    append(result, authorization.collection);
+    append(result, consumer_id);
+    return result;
 }
 
 /**

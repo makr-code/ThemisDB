@@ -23,6 +23,7 @@
 namespace themis {
 class AuthMiddleware;
 class Changefeed;
+class PolicyEngine;
 } // namespace themis
 
 namespace themis {
@@ -40,13 +41,21 @@ public:
 
         // CDC subscription parameters – valid only when should_upgrade == true
         uint64_t    from_sequence = 0;
-        std::string key_prefix;
+        std::string collection;
         std::string user_id;
         std::string tenant_id;
+        std::string authorization_header;
     };
 
+    /**
+     * @brief Construct the exact CDC WebSocket upgrade validator.
+     * @param auth Authentication middleware; null/disabled rejects.
+     * @param changefeed Borrowed changefeed dependency retained for host wiring.
+     * @param policy_engine Exact tenant/collection policy provider; required for collections.
+     */
     explicit WsChangeHandler(std::shared_ptr<AuthMiddleware> auth,
-                             Changefeed* changefeed = nullptr);
+                             Changefeed* changefeed = nullptr,
+                             PolicyEngine* policy_engine = nullptr);
 
     /**
      * @brief Validate.
@@ -65,6 +74,7 @@ public:
 private:
     std::shared_ptr<AuthMiddleware> auth_;
     Changefeed*                     changefeed_;
+    PolicyEngine*                   policy_engine_;
 };
 
 } // namespace api

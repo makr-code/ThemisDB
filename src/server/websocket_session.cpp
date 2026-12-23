@@ -155,6 +155,7 @@ void WebSocketSession::run(http::request<http::string_body> req) {
 void WebSocketSession::onAccept(beast::error_code ec) {
     if (ec) {
         THEMIS_ERROR("WebSocket accept error ({}): {}", session_id_, ec.message());
+        detachFromManager();
         return;
     }
     
@@ -206,12 +207,16 @@ void WebSocketSession::onRead(beast::error_code ec, std::size_t bytes_transferre
     if (ec == websocket::error::closed) {
         THEMIS_INFO("WebSocket connection closed by client: {}", session_id_);
         active_.store(false, std::memory_order_release);
+        unsubscribeFromCDC();
+        detachFromManager();
         return;
     }
     
     if (ec) {
         THEMIS_ERROR("WebSocket read error ({}): {}", session_id_, ec.message());
         active_.store(false, std::memory_order_release);
+        unsubscribeFromCDC();
+        detachFromManager();
         return;
     }
     
@@ -285,6 +290,11 @@ void WebSocketSession::processMessage(const std::string& message) {
         // "/v2/cdc/stream" endpoint: delegate entirely to CdcWebSocketHandler
         // which handles the named-subscription protocol (subscribe/unsubscribe/ack).
         if (request_path_ == "/v2/cdc/stream" && cdc_stream_handler_) {
+            const auto collection = cdc_stream_handler_->subscriptionCollection(msg);
+            if (collection && !authorizeCDCCollection(*collection)) {
+                rejectCDCSession();
+                return;
+            }
             auto responses = cdc_stream_handler_->handleFrame(msg);
             for (const auto& resp : responses) {
                 send(resp.dump());
@@ -300,9 +310,7 @@ void WebSocketSession::processMessage(const std::string& message) {
                 msg["type"] = msg["action"];
             }
             if (msg.contains("collection") && !msg.contains("channel")) {
-                // Map "collection" to the "changefeed" channel; also preserve as key_prefix
-                msg["channel"]    = "changefeed";
-                msg["key_prefix"] = msg["collection"].get<std::string>() + ":";
+                msg["channel"] = "changefeed";
             }
         }
 
@@ -324,7 +332,16 @@ void WebSocketSession::processMessage(const std::string& message) {
             if (channel == "cdc" || channel == "changefeed") {
                 // Subscribe to CDC changefeed
                 uint64_t from_seq = msg.value("from_sequence", 0);
-                std::string key_prefix = msg.value("key_prefix", "");
+                const auto collection = msg.value("collection", "");
+                if (collection.empty() || msg.contains("key_prefix")) {
+                    send(json{{"type", "error"},
+                              {"message", "CDC subscribe requires one exact collection"}}.dump());
+                    return;
+                }
+                if (!authorizeCDCCollection(collection)) {
+                    rejectCDCSession();
+                    return;
+                }
 
                 // Parse optional filter.type field (e.g. {"filter":{"type":"PUT"}})
                 std::set<Changefeed::ChangeEventType> event_types = {};
@@ -345,14 +362,14 @@ void WebSocketSession::processMessage(const std::string& message) {
                     }
                 }
 
-                subscribeToCDC(from_seq, key_prefix, event_types);
+                subscribeToCDC(from_seq, collection, event_types);
                 
                 json response = {
                     {"type", "subscribed"},
                     {"channel", channel},
                     {"status", "ok"},
                     {"from_sequence", from_seq},
-                    {"key_prefix", key_prefix}
+                    {"collection", collection}
                 };
                 send(response.dump());
             } else {
@@ -370,6 +387,11 @@ void WebSocketSession::processMessage(const std::string& message) {
             THEMIS_INFO("WebSocket unsubscribe request ({}) from channel: {}", session_id_, channel);
             
             if (channel == "cdc" || channel == "changefeed") {
+                const auto subscription = getCDCSubscription();
+                if (!authorizeCDCCollection(subscription.collection)) {
+                    rejectCDCSession();
+                    return;
+                }
                 unsubscribeFromCDC();
             }
             
@@ -527,6 +549,10 @@ void WebSocketSession::processBinaryMessage(const std::vector<uint8_t>& data) {
  * @details Calls: shared_from_this(), net::dispatch(), get_executor(), sendOnExecutor(), std::move().
  */
 void WebSocketSession::send(const std::string& message) {
+    if (!active_.load(std::memory_order_acquire)) {
+        return;
+    }
+
     auto self = shared_from_this();
     if (is_tls_) {
         net::dispatch(ws_tls_->get_executor(), [self, message]() mutable {
@@ -539,12 +565,36 @@ void WebSocketSession::send(const std::string& message) {
     }
 }
 
+void WebSocketSession::sendCDC(const std::string& message,
+                               const std::string& collection) {
+    if (!active_.load(std::memory_order_acquire) ||
+        !authorizeCDCCollection(collection)) {
+        if (active_.load(std::memory_order_acquire)) {
+            rejectCDCSession();
+        }
+        return;
+    }
+    auto self = shared_from_this();
+    if (is_tls_) {
+        net::dispatch(ws_tls_->get_executor(), [self, message, collection]() mutable {
+            self->sendOnExecutor(std::move(message), std::move(collection));
+        });
+    } else {
+        net::dispatch(ws_plain_->get_executor(), [self, message, collection]() mutable {
+            self->sendOnExecutor(std::move(message), std::move(collection));
+        });
+    }
+}
+
 /**
  * @brief Send Binary.
  * @param[in] data Input parameter.
  * @details Calls: shared_from_this(), net::dispatch(), get_executor(), sendBinaryOnExecutor(), std::move().
  */
 void WebSocketSession::sendBinary(const std::vector<uint8_t>& data) {
+    if (!active_.load(std::memory_order_acquire)) {
+        return;
+    }
     auto self = shared_from_this();
     if (is_tls_) {
         net::dispatch(ws_tls_->get_executor(), [self, data]() mutable {
@@ -560,10 +610,16 @@ void WebSocketSession::sendBinary(const std::vector<uint8_t>& data) {
 /**
  * @brief Send On Executor.
  * @param[in] message Input parameter.
+ * @param[in] cdc_collection Exact collection for delayed CDC authorization; empty for control frames.
  * @details Calls: lock(), size(), THEMIS_WARN(), store(), push(), std::move(), startWriteLocked(), closeInternalErrorOnExecutor().
  */
-void WebSocketSession::sendOnExecutor(std::string message) {
+void WebSocketSession::sendOnExecutor(std::string message,
+                                      std::string cdc_collection) {
+    if (!active_.load(std::memory_order_acquire)) {
+        return;
+    }
     bool close_now = false;
+    bool authorization_failed = false;
     {
         std::lock_guard<std::mutex> lock(write_mutex_);
 
@@ -580,16 +636,19 @@ void WebSocketSession::sendOnExecutor(std::string message) {
             // If there is no in-flight write, onWrite will never run; close now.
             close_now = !writing_;
         } else {
-            write_queue_.push({std::move(message), /*is_binary=*/false});
+            write_queue_.push({std::move(message), /*is_binary=*/false,
+                               std::move(cdc_collection)});
             
             if (!writing_) {
                 writing_ = true;
-                startWriteLocked();
+                authorization_failed = !startWriteLocked();
             }
         }
     }
 
-    if (close_now) {
+    if (authorization_failed) {
+        rejectCDCSession();
+    } else if (close_now) {
         closeInternalErrorOnExecutor();
     }
 }
@@ -600,6 +659,9 @@ void WebSocketSession::sendOnExecutor(std::string message) {
  * @details Calls: lock(), size(), THEMIS_WARN(), store(), push(), std::string(), begin(), end().
  */
 void WebSocketSession::sendBinaryOnExecutor(std::vector<uint8_t> data) {
+    if (!active_.load(std::memory_order_acquire)) {
+        return;
+    }
     bool close_now = false;
     {
         std::lock_guard<std::mutex> lock(write_mutex_);
@@ -632,12 +694,17 @@ void WebSocketSession::sendBinaryOnExecutor(std::vector<uint8_t> data) {
  * @brief Start Write Locked.
  * @details Calls: empty(), front(), text(), async_write(), net::buffer(), beast::bind_front_handler(), shared_from_this().
  */
-void WebSocketSession::startWriteLocked() {
+bool WebSocketSession::startWriteLocked() {
     if (write_queue_.empty()) {
-        return;
+        return true;
     }
 
     auto& front = write_queue_.front();
+    if (!front.cdc_collection.empty() &&
+        !authorizeCDCCollection(front.cdc_collection)) {
+        writing_ = false;
+        return false;
+    }
     if (is_tls_) {
         ws_tls_->text(!front.is_binary);
         ws_tls_->async_write(
@@ -651,6 +718,7 @@ void WebSocketSession::startWriteLocked() {
             beast::bind_front_handler(&WebSocketSession::onWrite, shared_from_this())
         );
     }
+    return true;
 }
 
 /**
@@ -678,37 +746,41 @@ void WebSocketSession::closeInternalErrorOnExecutor() {
 void WebSocketSession::onWrite(beast::error_code ec, std::size_t bytes_transferred) {
     boost::ignore_unused(bytes_transferred);
     
-    std::lock_guard<std::mutex> lock(write_mutex_);
-    
-    if (ec) {
-        THEMIS_ERROR("WebSocket write error ({}): {}", session_id_, ec.message());
-        active_.store(false, std::memory_order_release);
-        writing_ = false;
-        return;
-    }
-    
-    // Remove sent message from queue
-    write_queue_.pop();
-    
-    // Check if there are more messages to send
-    if (!write_queue_.empty()) {
-        startWriteLocked();
-    } else {
-        writing_ = false;
+    bool authorization_failed = false;
+    {
+        std::lock_guard<std::mutex> lock(write_mutex_);
 
-        // If the queue was closed due to back-pressure, send the 1011 close
-        // frame now that all pending writes have drained.
-        if (close_due_to_backpressure_) {
-            close_due_to_backpressure_ = false;
-            beast::error_code close_ec;
-            if (is_tls_) {
-                ws_tls_->close(websocket::close_code::internal_error, close_ec);
-            } else {
-                ws_plain_->close(websocket::close_code::internal_error, close_ec);
-            }
-            THEMIS_INFO("WebSocket session {} closed with 1011 after back-pressure",
-                        session_id_);
+        if (ec) {
+            THEMIS_ERROR("WebSocket write error ({}): {}", session_id_, ec.message());
+            active_.store(false, std::memory_order_release);
+            writing_ = false;
+            unsubscribeFromCDC();
+            detachFromManager();
+            return;
         }
+
+        write_queue_.pop();
+
+        if (!write_queue_.empty()) {
+            authorization_failed = !startWriteLocked();
+        } else {
+            writing_ = false;
+
+            if (close_due_to_backpressure_) {
+                close_due_to_backpressure_ = false;
+                beast::error_code close_ec;
+                if (is_tls_) {
+                    ws_tls_->close(websocket::close_code::internal_error, close_ec);
+                } else {
+                    ws_plain_->close(websocket::close_code::internal_error, close_ec);
+                }
+                THEMIS_INFO("WebSocket session {} closed with 1011 after back-pressure",
+                            session_id_);
+            }
+        }
+    }
+    if (authorization_failed) {
+        rejectCDCSession();
     }
 }
 
@@ -758,6 +830,7 @@ void WebSocketSession::doClose() {
     } else {
         THEMIS_INFO("WebSocket connection closed: {}", session_id_);
     }
+    detachFromManager();
 }
 
 /**
@@ -767,18 +840,19 @@ void WebSocketSession::doClose() {
  * @param[in] event_types Input parameter.
  * @details Calls: lock(), THEMIS_INFO(), size().
  */
-void WebSocketSession::subscribeToCDC(uint64_t from_sequence, const std::string& key_prefix,
+void WebSocketSession::subscribeToCDC(uint64_t from_sequence, const std::string& collection,
                                       const std::set<Changefeed::ChangeEventType>& event_types) {
     std::lock_guard<std::mutex> lock(cdc_mutex_);
     cdc_subscribed_ = true;
     cdc_from_sequence_ = from_sequence;
     // Set last_sent to from_sequence - 1 so first poll gets events > from_sequence
     cdc_last_sent_sequence_ = (from_sequence > 0) ? (from_sequence - 1) : 0;
-    cdc_key_prefix_ = key_prefix;
+    cdc_collection_ = collection;
     cdc_event_types_ = event_types;
     
-    THEMIS_INFO("WebSocket session {} subscribed to CDC (from_seq={}, last_sent={}, prefix='{}', event_types={})", 
-                session_id_, from_sequence, cdc_last_sent_sequence_, key_prefix,event_types.size());
+    THEMIS_INFO("WebSocket session {} subscribed to CDC (from_seq={}, last_sent={}, collection='{}', event_types={})",
+                session_id_, from_sequence, cdc_last_sent_sequence_, collection,
+                event_types.size());
 }
 
 /**
@@ -790,6 +864,9 @@ void WebSocketSession::unsubscribeFromCDC() {
     if (cdc_subscribed_) {
         cdc_subscribed_ = false;
         THEMIS_INFO("WebSocket session {} unsubscribed from CDC", session_id_);
+    }
+    if (cdc_stream_handler_) {
+        cdc_stream_handler_->clearSubscriptions();
     }
 }
 
@@ -812,10 +889,129 @@ WebSocketSession::CDCSubscription WebSocketSession::getCDCSubscription() const {
     std::lock_guard<std::mutex> lock(cdc_mutex_);
     return CDCSubscription{
         cdc_from_sequence_,
-        cdc_key_prefix_,
+        cdc_collection_,
         cdc_last_sent_sequence_,
         cdc_event_types_
     };
+}
+
+void WebSocketSession::setAuthenticatedIdentity(
+    const std::string& authorization_header,
+    const std::string& user_id,
+    const std::string& tenant_id) {
+    authorization_header_ = authorization_header;
+    authenticated_user_id_ = user_id;
+    authenticated_tenant_id_ = tenant_id;
+}
+
+bool WebSocketSession::authorizeCDCCollection(const std::string& collection) const {
+    if (!server_ || !server_->auth_ || !server_->auth_->isEnabled() ||
+        !server_->policy_engine_ || authorization_header_.empty() ||
+        authenticated_user_id_.empty() || authenticated_tenant_id_.empty() ||
+        collection.empty()) {
+        return false;
+    }
+
+    const auto credential =
+        AuthMiddleware::extractAuthorizationCredential(authorization_header_);
+    if (!credential) {
+        return false;
+    }
+    const auto authorization = server_->auth_->authorizeCredential(
+        credential->scheme, credential->value, "cdc:subscribe");
+    if (!authorization.authorized ||
+        authorization.user_id != authenticated_user_id_ ||
+        authorization.tenant_id != authenticated_tenant_id_) {
+        return false;
+    }
+
+    const auto grant = server_->policy_engine_->authorizeTenantCollection(
+        authenticated_user_id_, authenticated_tenant_id_, collection, "read");
+    if (!grant.allowed || !grant.grant) {
+        return false;
+    }
+    const auto canonical = PolicyEngine::canonicalTenantCollectionResource(
+        authenticated_tenant_id_, collection);
+    return canonical && grant.grant->resource == *canonical;
+}
+
+bool WebSocketSession::authorizeCDCDataDelivery() const {
+    if (!isActive()) {
+        return false;
+    }
+    if (cdc_stream_handler_) {
+        const auto collections = cdc_stream_handler_->subscriptionCollections();
+        if (collections.empty()) {
+            return false;
+        }
+        for (const auto& collection : collections) {
+            if (!authorizeCDCCollection(collection)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    std::lock_guard<std::mutex> lock(cdc_mutex_);
+    return cdc_subscribed_ && authorizeCDCCollection(cdc_collection_);
+}
+
+void WebSocketSession::rejectCDCSession() {
+    THEMIS_WARN("CDC WebSocket authorization revoked for session {}", session_id_);
+    {
+        std::lock_guard<std::mutex> lock(write_mutex_);
+        if (writing_ && !write_queue_.empty()) {
+            WriteEntry in_flight = std::move(write_queue_.front());
+            write_queue_ = {};
+            write_queue_.push(std::move(in_flight));
+        } else {
+            write_queue_ = {};
+        }
+        close_due_to_backpressure_ = false;
+    }
+    unsubscribeFromCDC();
+    detachFromManager();
+    if (!active_.exchange(false, std::memory_order_acq_rel)) {
+        return;
+    }
+    auto self = shared_from_this();
+    if (is_tls_) {
+        net::dispatch(ws_tls_->get_executor(),
+                      [self]() { self->abortTransportOnExecutor(); });
+    } else {
+        net::dispatch(ws_plain_->get_executor(),
+                      [self]() { self->abortTransportOnExecutor(); });
+    }
+}
+
+void WebSocketSession::abortTransportOnExecutor() {
+    beast::error_code ignored;
+    if (is_tls_) {
+        auto& socket = beast::get_lowest_layer(*ws_tls_);
+        socket.cancel(ignored);
+        socket.close(ignored);
+    } else {
+        auto& stream = beast::get_lowest_layer(*ws_plain_);
+        stream.cancel();
+        stream.close();
+    }
+    detachFromManager();
+}
+
+bool WebSocketSession::isSubscribedToCDC() const {
+    {
+        std::lock_guard<std::mutex> lock(cdc_mutex_);
+        if (cdc_subscribed_) {
+            return true;
+        }
+    }
+    return cdc_stream_handler_ && cdc_stream_handler_->hasSubscriptions();
+}
+
+void WebSocketSession::detachFromManager() {
+    if (server_ && server_->websocket_manager_) {
+        server_->websocket_manager_->removeSession(session_id_);
+    }
 }
 
 // WebSocketManager implementation
@@ -899,16 +1095,38 @@ void WebSocketManager::pollCDCEvents() {
                 if (!handler->hasSubscriptions()) {
                   continue;
                 }
+                if (!session->authorizeCDCDataDelivery()) {
+                    session->rejectCDCSession();
+                    continue;
+                }
                 try {
                     auto frames = handler->pollEvents(*changefeed_);
+                    bool authorized = session->isActive();
                     for (const auto& frame : frames) {
-                        session->send(frame.dump());
+                        const std::string collection = frame.value("collection", "");
+                        if (!session->authorizeCDCCollection(collection)) {
+                            session->rejectCDCSession();
+                            authorized = false;
+                            break;
+                        }
+                        session->sendCDC(frame.dump(),
+                                          frame.value("collection", ""));
                     }
-                    auto redeliveries = handler->checkRedelivery();
-                    for (const auto& frame : redeliveries) {
-                        session->send(frame.dump());
+                    std::vector<json> redeliveries;
+                    if (authorized) {
+                        redeliveries = handler->checkRedelivery();
+                        for (const auto& frame : redeliveries) {
+                            if (!session->authorizeCDCCollection(
+                                    frame.value("collection", ""))) {
+                                session->rejectCDCSession();
+                                authorized = false;
+                                break;
+                            }
+                            session->sendCDC(frame.dump(),
+                                              frame.value("collection", ""));
+                        }
                     }
-                    if (!frames.empty() || !redeliveries.empty()) {
+                    if (authorized && (!frames.empty() || !redeliveries.empty())) {
                         THEMIS_DEBUG("Sent {} new + {} redelivered CDC events via "
                                      "CdcWebSocketHandler to session {}",
                                      frames.size(),redeliveries.size(),
@@ -923,15 +1141,17 @@ void WebSocketManager::pollCDCEvents() {
 
             // Legacy /v2/changes polling path.
             auto sub = session->getCDCSubscription();
+            if (!session->authorizeCDCDataDelivery()) {
+                session->rejectCDCSession();
+                continue;
+            }
             
             // Get new events since last sent sequence (use last_sent + 1 to avoid re-sending)
             Changefeed::ListOptions options;
             options.from_sequence = sub.last_sent_sequence;  // ListOptions already excludes from_sequence
             options.limit = 100;
             options.long_poll_ms = 0; // No blocking
-            if (!sub.key_prefix.empty()) {
-                options.key_prefix = sub.key_prefix;
-            }
+            options.key_prefix = sub.collection + ":";
             // Apply per-subscription event-type filter if set
             if (!sub.event_types.empty()) {
                 options.event_types = sub.event_types;
@@ -945,6 +1165,10 @@ void WebSocketManager::pollCDCEvents() {
                 cdc_message["type"] = "cdc_event";
                 
                 for (const auto& event : events) {
+                    if (!session->authorizeCDCCollection(sub.collection)) {
+                        session->rejectCDCSession();
+                        break;
+                    }
                     cdc_message["sequence"] = event.sequence;
                     cdc_message["event_type"] = static_cast<int>(event.type);
                     cdc_message["key"] = event.key;
@@ -962,7 +1186,7 @@ void WebSocketManager::pollCDCEvents() {
                         cdc_message.erase("metadata");
                     }
                     
-                    session->send(cdc_message.dump());
+                    session->sendCDC(cdc_message.dump(), sub.collection);
                 }
                 
                 // Always update last sent sequence after polling (even if empty)

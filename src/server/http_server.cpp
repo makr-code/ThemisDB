@@ -2170,21 +2170,10 @@ HttpServer::HttpServer(
     
     // Initialize Changefeed API Handler if changefeed is available
     if (changefeed_) {
-#ifdef THEMIS_ENABLE_SSE
-        auto sse_manager_view = sse_manager_
-            ? std::shared_ptr<themis::server::SseConnectionManager>(
-                  sse_manager_.get(),
-                  [](themis::server::SseConnectionManager*) {})
-            : std::shared_ptr<themis::server::SseConnectionManager>();
-#endif
         changefeed_api_ = std::make_unique<themis::server::ChangefeedApiHandler>(
             storage_, changefeed_,
-#ifdef THEMIS_ENABLE_SSE
-            sse_manager_view,
-#else
-            nullptr,
-#endif
-            auth_, config_.feature_cdc
+            auth_, config_.feature_cdc, config_.entity_tenant_id,
+            config_.trusted_single_tenant_entity_crud, policy_engine_.get()
         );
         THEMIS_INFO("Changefeed API Handler initialized");
     }
@@ -3613,6 +3602,7 @@ void HttpServer::start() {
                         GraphIndexManager::StorageMode::FreshV2);
         }
         mcp_server_->setAuthorizationProviders(
+            auth_,
             config_.metadata_security_provider,
             policy_engine_.get(),
             config_.entity_tenant_id);
@@ -6688,7 +6678,13 @@ http::response<http::string_body> HttpServer::handleMcpRequest(
     auto status = http::status::ok;
     if (response_body.contains("error") && response_body["error"].is_object()) {
         const int error_code = response_body["error"].value("code", 0);
-        if (error_code == -32601) {
+        const auto data = response_body["error"].value("data", json::object());
+        const auto authorization_status = data.value("http_status", 0);
+        if (authorization_status == 401) {
+            status = http::status::unauthorized;
+        } else if (authorization_status == 503) {
+            status = http::status::service_unavailable;
+        } else if (error_code == -32601) {
             status = http::status::not_found;
         } else if (error_code == -32022) {
             status = http::status::bad_request;
@@ -9166,7 +9162,57 @@ http::response<http::string_body> HttpServer::routeRequest(
         return !peer_error && address.is_loopback();
     };
     try {
-        switch (classifyRoute(req)) {
+        const auto route = classifyRoute(req);
+        auto metadataRouteScope = [](Route candidate) -> std::string_view {
+            switch (candidate) {
+                case Route::SchemaPut:
+                case Route::SchemaPatch:
+                case Route::SchemaVersionsPost:
+                case Route::MetadataStatsPost:
+                case Route::MetadataLineagePost:
+                case Route::MetadataSchemaImportPut:
+                    return "schema:write";
+                case Route::SchemaGetFull:
+                case Route::SchemaGetTables:
+                case Route::SchemaGetTable:
+                case Route::SchemaVersionsGet:
+                case Route::SchemaDiffGet:
+                case Route::InformationSchemaGet:
+                case Route::MetadataStatsGet:
+                case Route::MetadataConstraintsGet:
+                case Route::MetadataIndexRecsGet:
+                case Route::MetadataAuditGet:
+                case Route::MetadataLineageGet:
+                case Route::MetadataBatchValidatePost:
+                    return "schema:read";
+                default:
+                    return {};
+            }
+        };
+        const auto schema_scope = metadataRouteScope(route);
+        if (!schema_scope.empty()) {
+            if (!auth_ || authenticated_identity.user_id.empty() ||
+                authenticated_identity.tenant_id.empty() ||
+                authenticated_identity.credential_revision_handle.empty()) {
+                return makeErrorResponse(
+                    http::status::unauthorized,
+                    "Schema metadata credential is no longer current", req);
+            }
+            const auto schema_credential_fence =
+                auth_->acquireCredentialCommitFence({{
+                    authenticated_identity.credential_revision_handle,
+                    authenticated_identity.user_id,
+                    authenticated_identity.tenant_id,
+                    std::string(schema_scope)
+                }});
+            if (!schema_credential_fence) {
+                return makeErrorResponse(
+                    http::status::unauthorized,
+                    "Schema metadata credential is no longer current", req);
+            }
+        }
+
+        switch (route) {
             case Route::McpEndpoint:
                 response = handleMcpRequest(req, verified_peer);
                 break;
@@ -9268,6 +9314,16 @@ http::response<http::string_body> HttpServer::routeRequest(
             // Delegate to MonitoringApiHandler for Prometheus metrics export
             if (monitoring_api_snap) {
                 response = monitoring_api_snap->handleMetrics(req);
+                response.body() +=
+                    "# HELP vccdb_sse_dropped_events_total Total CDC SSE events "
+                    "dropped at the bounded live-delivery queue\n"
+                    "# TYPE vccdb_sse_dropped_events_total counter\n"
+                    "vccdb_sse_dropped_events_total " +
+                    std::to_string(
+                        themis::server::AsyncSSEStream::
+                            getTotalDroppedEventCount()) +
+                    "\n";
+                response.prepare_payload();
             } else {
                 response = makeErrorResponse(http::status::service_unavailable,
                     "Monitoring API handler not initialized", req);
@@ -18294,7 +18350,9 @@ void HttpServer::Session::processRequest() {
                                             ? ws_target
                                             : ws_target.substr(0, ws_qpos);
 
-            if (auto denied = server_->requireRegisteredAccess(request_, true)) {
+            HttpServer::AuthContext upgrade_auth;
+            if (auto denied = server_->requireRegisteredAccess(
+                    request_, true, &upgrade_auth)) {
                 response_ = std::move(*denied);
                 response_.keep_alive(false);
                 doWrite();
@@ -18335,15 +18393,24 @@ void HttpServer::Session::processRequest() {
                 // Dedicated /v2/changes endpoint: validate auth and CDC params
                 // before accepting the WebSocket handshake.
                 api::WsChangeHandler ws_handler(server_->auth_,
-                                                server_->changefeed_.get());
+                                                server_->changefeed_.get(),
+                                                server_->policy_engine_.get());
                 const auto decision = ws_handler.validate(request_);
-                if (!decision.should_upgrade) {
+                if (!decision.should_upgrade ||
+                    decision.user_id != upgrade_auth.user_id ||
+                    decision.tenant_id != upgrade_auth.tenant_id) {
                     THEMIS_WARN("WebSocket /v2/changes rejected ({}): {}",
                                 static_cast<int>(decision.reject_status),
                                 decision.reject_reason);
-                    response_.result(decision.reject_status);
+                    response_.result(decision.should_upgrade
+                        ? http::status::forbidden
+                        : decision.reject_status);
                     response_.set(http::field::content_type, "application/json");
-                    nlohmann::json err = {{"error", decision.reject_reason}};
+                    response_.keep_alive(false);
+                    nlohmann::json err = {
+                        {"error", decision.should_upgrade
+                            ? "Upgrade authorization identity changed"
+                            : decision.reject_reason}};
                     response_.body() = err.dump();
                     response_.prepare_payload();
                     doWrite();
@@ -18352,17 +18419,20 @@ void HttpServer::Session::processRequest() {
                 THEMIS_INFO("WebSocket /v2/changes upgrade accepted "
                             "(user={}, from_seq={}, prefix='{}')",
                             decision.user_id, decision.from_sequence,
-                            decision.key_prefix);
+                            decision.collection);
 
                 auto ws_session = std::make_shared<WebSocketSession>(
                     std::move(socket_), server_);
                 ws_session->setRequestPath(ws_path);
+                ws_session->setAuthenticatedIdentity(
+                    decision.authorization_header, decision.user_id,
+                    decision.tenant_id);
                 // Pre-configure CDC subscription from URL parameters for the
                 // legacy /v2/changes protocol only.  The new /v2/cdc/stream
                 // endpoint receives subscriptions via JSON frames after connect.
                 if (ws_path == "/v2/changes") {
                     ws_session->subscribeToCDC(decision.from_sequence,
-                                               decision.key_prefix);
+                                               decision.collection);
                 }
                 if (server_->websocket_manager_) {
                     server_->websocket_manager_->addSession(ws_session);
@@ -18374,54 +18444,17 @@ void HttpServer::Session::processRequest() {
             // Generic WebSocket upgrade (any path other than /v2/changes)
             THEMIS_INFO("WebSocket upgrade requested from plain HTTP");
 
-            // Validate JWT from the HTTP upgrade Authorization header before
-            // accepting the WebSocket handshake so that auth cannot be bypassed
-            // via the WebSocket upgrade path.
-            std::string ws_auth_token = {};
-            if (server_->auth_ && server_->auth_->isEnabled()) {
-                const auto auth_header = request_[http::field::authorization];
-                if (auth_header.empty()) {
-                    response_.result(http::status::unauthorized);
-                    response_.set(http::field::www_authenticate, "Bearer realm=\"themis\"");
-                    response_.set(http::field::content_type, "application/json");
-                    response_.keep_alive(false);
-                    response_.body() = R"({"error":"missing_authorization","message":"Missing Authorization header"})";
-                    response_.prepare_payload();
-                    doWrite();
-                    return;
-                }
-                auto token = themis::AuthMiddleware::extractBearerToken(
-                    std::string_view(auth_header.data(),auth_header.size()));
-                if (!token) {
-                    response_.result(http::status::unauthorized);
-                    response_.set(http::field::content_type, "application/json");
-                    response_.keep_alive(false);
-                    response_.body() = R"({"error":"invalid_authorization","message":"Invalid Authorization header"})";
-                    response_.prepare_payload();
-                    doWrite();
-                    return;
-                }
-                auto ar = server_->auth_->validateToken(*token);
-                if (!ar.authorized) {
-                    response_.result(static_cast<http::status>(ar.httpStatus()));
-                    response_.set(http::field::content_type, "application/json");
-                    response_.keep_alive(false);
-                    response_.body() = R"({"error":"forbidden","message":"Access denied"})";
-                    response_.prepare_payload();
-                    doWrite();
-                    return;
-                }
-                ws_auth_token = *token;
-            }
-            
             // Create WebSocket session and transfer socket ownership
             auto ws_session = std::make_shared<WebSocketSession>(
                 std::move(socket_),
                 server_
             );
             ws_session->setRequestPath(ws_path);
-            if (!ws_auth_token.empty()) {
-                ws_session->setAuthToken(ws_auth_token);
+            const auto auth_header = request_[http::field::authorization];
+            if (!auth_header.empty()) {
+                ws_session->setAuthenticatedIdentity(
+                    std::string(auth_header.data(), auth_header.size()),
+                    upgrade_auth.user_id, upgrade_auth.tenant_id);
             }
             
             // Add to manager
@@ -18773,7 +18806,9 @@ void HttpServer::SslSession::processRequest() {
                                             ? ws_target
                                             : ws_target.substr(0, ws_qpos);
 
-            if (auto denied = server_->requireRegisteredAccess(request_, true)) {
+            HttpServer::AuthContext upgrade_auth;
+            if (auto denied = server_->requireRegisteredAccess(
+                    request_, true, &upgrade_auth)) {
                 response_ = std::move(*denied);
                 response_.keep_alive(false);
                 doWrite();
@@ -18814,15 +18849,24 @@ void HttpServer::SslSession::processRequest() {
                 // Dedicated /v2/changes endpoint: validate auth and CDC params
                 // before accepting the WebSocket handshake.
                 api::WsChangeHandler ws_handler(server_->auth_,
-                                                server_->changefeed_.get());
+                                                server_->changefeed_.get(),
+                                                server_->policy_engine_.get());
                 const auto decision = ws_handler.validate(request_);
-                if (!decision.should_upgrade) {
+                if (!decision.should_upgrade ||
+                    decision.user_id != upgrade_auth.user_id ||
+                    decision.tenant_id != upgrade_auth.tenant_id) {
                     THEMIS_WARN("WebSocket /v2/changes (TLS) rejected ({}): {}",
                                 static_cast<int>(decision.reject_status),
                                 decision.reject_reason);
-                    response_.result(decision.reject_status);
+                    response_.result(decision.should_upgrade
+                        ? http::status::forbidden
+                        : decision.reject_status);
                     response_.set(http::field::content_type, "application/json");
-                    nlohmann::json err = {{"error", decision.reject_reason}};
+                    response_.keep_alive(false);
+                    nlohmann::json err = {
+                        {"error", decision.should_upgrade
+                            ? "Upgrade authorization identity changed"
+                            : decision.reject_reason}};
                     response_.body() = err.dump();
                     response_.prepare_payload();
                     doWrite();
@@ -18831,17 +18875,20 @@ void HttpServer::SslSession::processRequest() {
                 THEMIS_INFO("WebSocket /v2/changes (TLS) upgrade accepted "
                             "(user={}, from_seq={}, prefix='{}')",
                             decision.user_id, decision.from_sequence,
-                            decision.key_prefix);
+                            decision.collection);
 
                 auto ws_session = std::make_shared<WebSocketSession>(
                     std::move(stream_), server_);
                 ws_session->setRequestPath(ws_path);
+                ws_session->setAuthenticatedIdentity(
+                    decision.authorization_header, decision.user_id,
+                    decision.tenant_id);
                 // Pre-configure CDC subscription from URL parameters for the
                 // legacy /v2/changes protocol only.  The new /v2/cdc/stream
                 // endpoint receives subscriptions via JSON frames after connect.
                 if (ws_path == "/v2/changes") {
                     ws_session->subscribeToCDC(decision.from_sequence,
-                                               decision.key_prefix);
+                                               decision.collection);
                 }
                 if (server_->websocket_manager_) {
                     server_->websocket_manager_->addSession(ws_session);
@@ -18853,53 +18900,17 @@ void HttpServer::SslSession::processRequest() {
             // Generic WebSocket upgrade (any path other than /v2/changes)
             THEMIS_INFO("WebSocket upgrade requested from HTTPS");
 
-            // Validate JWT from the HTTP upgrade Authorization header before
-            // accepting the WebSocket handshake.
-            std::string ws_auth_token = {};
-            if (server_->auth_ && server_->auth_->isEnabled()) {
-                const auto auth_header = request_[http::field::authorization];
-                if (auth_header.empty()) {
-                    response_.result(http::status::unauthorized);
-                    response_.set(http::field::www_authenticate, "Bearer realm=\"themis\"");
-                    response_.set(http::field::content_type, "application/json");
-                    response_.keep_alive(false);
-                    response_.body() = R"({"error":"missing_authorization","message":"Missing Authorization header"})";
-                    response_.prepare_payload();
-                    doWrite();
-                    return;
-                }
-                auto token = themis::AuthMiddleware::extractBearerToken(
-                    std::string_view(auth_header.data(),auth_header.size()));
-                if (!token) {
-                    response_.result(http::status::unauthorized);
-                    response_.set(http::field::content_type, "application/json");
-                    response_.keep_alive(false);
-                    response_.body() = R"({"error":"invalid_authorization","message":"Invalid Authorization header"})";
-                    response_.prepare_payload();
-                    doWrite();
-                    return;
-                }
-                auto ar = server_->auth_->validateToken(*token);
-                if (!ar.authorized) {
-                    response_.result(static_cast<http::status>(ar.httpStatus()));
-                    response_.set(http::field::content_type, "application/json");
-                    response_.keep_alive(false);
-                    response_.body() = R"({"error":"forbidden","message":"Access denied"})";
-                    response_.prepare_payload();
-                    doWrite();
-                    return;
-                }
-                ws_auth_token = *token;
-            }
-
             // Create WebSocket session and transfer SSL stream ownership
             auto ws_session = std::make_shared<WebSocketSession>(
                 std::move(stream_),
                 server_
             );
             ws_session->setRequestPath(ws_path);
-            if (!ws_auth_token.empty()) {
-                ws_session->setAuthToken(ws_auth_token);
+            const auto auth_header = request_[http::field::authorization];
+            if (!auth_header.empty()) {
+                ws_session->setAuthenticatedIdentity(
+                    std::string(auth_header.data(), auth_header.size()),
+                    upgrade_auth.user_id, upgrade_auth.tenant_id);
             }
             
             // Add to manager

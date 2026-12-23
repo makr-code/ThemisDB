@@ -15,12 +15,21 @@
 #include "index/graph_index.h"
 #include "index/vector_index.h"
 #include "transaction/transaction_manager.h"
+#include "cdc/changefeed.h"
 
 using json = nlohmann::json;
 namespace beast = boost::beast;
 namespace http = beast::http;
 namespace net = boost::asio;
 using tcp = net::ip::tcp;
+
+namespace themis::server {
+struct ServerAuthorizationTestAccess {
+    static std::shared_ptr<Changefeed> changefeed(HttpServer& server) {
+        return server.changefeed_;
+    }
+};
+}
 
 class HttpChangefeedSseExtendedTest : public ::testing::Test {
 protected:
@@ -129,16 +138,33 @@ protected:
 
 TEST_F(HttpChangefeedSseExtendedTest, LastEventId_Resume) {
     for (int i = 0; i < 5; ++i) postEntity("resume:" + std::to_string(i), json{{"v", i}});
-    auto b1 = getRaw("/changefeed/stream?keep_alive=false");
+    auto b1 = getRaw("/changefeed/stream?keep_alive=false&collection=resume");
     auto ids1 = parseIds(b1); ASSERT_GE(ids1.size(), 5u); auto last = ids1.back();
     for (int i = 5; i < 8; ++i) postEntity("resume:" + std::to_string(i), json{{"v", i}});
-    auto b2 = getRawWithHeader("/changefeed/stream?keep_alive=false", "Last-Event-ID", std::to_string(last));
+    auto b2 = getRawWithHeader("/changefeed/stream?keep_alive=false&collection=resume", "Last-Event-ID", std::to_string(last));
     auto ids2 = parseIds(b2); ASSERT_FALSE(ids2.empty()); EXPECT_GT(ids2.front(), last);
 }
 
 TEST_F(HttpChangefeedSseExtendedTest, Backpressure_DropsVisibleInMetrics) {
-    std::thread producer([&]{ for (int i = 0; i < 2000; ++i) postEntity("bp:" + std::to_string(i), json{{"v", i}}); });
-    (void)getRaw("/changefeed/stream?keep_alive=true&max_seconds=2&max_events=5&retry_ms=100");
+    auto stream = std::async(std::launch::async, [&] {
+        return getRaw(
+            "/changefeed/stream?keep_alive=true&max_seconds=2"
+            "&max_events=5&retry_ms=100&collection=bp");
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const auto feed =
+        themis::server::ServerAuthorizationTestAccess::changefeed(*server_);
+    ASSERT_NE(feed, nullptr);
+    std::thread producer([&] {
+        for (int i = 0; i < 2000; ++i) {
+            themis::Changefeed::ChangeEvent event;
+            event.key = "bp:" + std::to_string(i);
+            event.value = json{{"v", i}}.dump();
+            event.type = themis::Changefeed::ChangeEventType::EVENT_PUT;
+            feed->recordEvent(std::move(event));
+        }
+    });
+    (void)stream.get();
     if (producer.joinable()) {
       producer.join();
     }
@@ -152,7 +178,22 @@ TEST_F(HttpChangefeedSseExtendedTest, Backpressure_DropsVisibleInMetrics) {
 }
 
 TEST_F(HttpChangefeedSseExtendedTest, PerPoll_MaxEvents_CapsTotalWithinWindow) {
-    for (int i = 0; i < 200; ++i) postEntity("cap:" + std::to_string(i), json{{"v", i}});
-    auto body = getRaw("/changefeed/stream?keep_alive=true&max_seconds=1&max_events=3&retry_ms=100");
+    const auto feed =
+        themis::server::ServerAuthorizationTestAccess::changefeed(*server_);
+    ASSERT_NE(feed, nullptr);
+    auto stream = std::async(std::launch::async, [&] {
+        return getRaw(
+            "/changefeed/stream?keep_alive=true&max_seconds=1"
+            "&max_events=3&retry_ms=100&collection=cap");
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    for (int i = 0; i < 200; ++i) {
+        themis::Changefeed::ChangeEvent event;
+        event.key = "cap:" + std::to_string(i);
+        event.value = json{{"v", i}}.dump();
+        event.type = themis::Changefeed::ChangeEventType::EVENT_PUT;
+        feed->recordEvent(std::move(event));
+    }
+    auto body = stream.get();
     auto ids = parseIds(body); ASSERT_GE(ids.size(), 1u); EXPECT_LE(ids.size(), 50u);
 }

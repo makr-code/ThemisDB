@@ -12,6 +12,8 @@
 #include "cdc/cdc_ws_handler.h"
 
 #include <chrono>
+#include <optional>
+#include <unordered_set>
 
 #include "utils/logger.h"
 
@@ -39,6 +41,23 @@ std::vector<json> CdcWebSocketHandler::handleFrame(const json &frame) {
     const std::string consumer_id = frame.value("consumer_id", "");
 
     if (action == "subscribe") {
+        if (!frame.contains("collection") ||
+            !frame["collection"].is_string() ||
+            frame["collection"].get_ref<const std::string&>().empty()) {
+            responses.push_back({{"action", "error"},
+                                 {"message", "subscribe requires one exact 'collection'"}});
+            return responses;
+        }
+        if (frame.contains("key_prefix")) {
+            responses.push_back({{"action", "error"},
+                                 {"message", "key_prefix is not accepted; use 'collection'"}});
+            return responses;
+        }
+        if (!group_id.empty() && !group_manager_) {
+            responses.push_back({{"action", "error"},
+                                 {"message", "consumer group manager is unavailable"}});
+            return responses;
+        }
         // Derive the subscription key.  Consumer-group subscriptions use
         // "{group_id}:{consumer_id}" when no explicit "id" is supplied.
         std::string sub_key = id;
@@ -55,16 +74,11 @@ std::vector<json> CdcWebSocketHandler::handleFrame(const json &frame) {
         sub.id          = sub_key;
         sub.group_id    = group_id;
         sub.consumer_id = consumer_id;
+        sub.collection  = frame["collection"].get<std::string>();
 
         // "collection" maps to key_prefix as "collection:" (convention used
         // across all CDC endpoints to scope events to a document collection).
-        if (frame.contains("collection") && frame["collection"].is_string()) {
-            sub.key_prefix = frame["collection"].get<std::string>() + ":";
-        }
-        // An explicit key_prefix overrides the collection-derived one.
-        if (frame.contains("key_prefix") && frame["key_prefix"].is_string()) {
-            sub.key_prefix = frame["key_prefix"].get<std::string>();
-        }
+        sub.key_prefix = sub.collection + ":";
 
         // Parse optional event_types filter.
         if (frame.contains("event_types") && frame["event_types"].is_array()) {
@@ -97,10 +111,11 @@ std::vector<json> CdcWebSocketHandler::handleFrame(const json &frame) {
                             "committed_sequence+1={}",
                             sub_key, committed + 1);
             } catch (const std::exception &e) {
-                // Group may not exist yet; deliver from the start of the log.
-                THEMIS_WARN("CdcWebSocketHandler: could not read committed offset for "
-                            "group '{}': {} — delivering from sequence 0",
+                THEMIS_WARN("CdcWebSocketHandler: rejected group subscription '{}': {}",
                             group_id, e.what());
+                responses.push_back({{"action", "error"},
+                                     {"message", "consumer group is unavailable"}});
+                return responses;
             }
         }
         // Explicit from_sequence overrides the group committed offset.
@@ -138,7 +153,9 @@ std::vector<json> CdcWebSocketHandler::handleFrame(const json &frame) {
 
         THEMIS_INFO("CdcWebSocketHandler: subscription '{}' {}", unsub_key, removed ? "removed" : "not found");
 
-        responses.push_back({{"action", "unsubscribed"}, {"id", unsub_key}});
+        responses.push_back(removed
+            ? json{{"action", "unsubscribed"}, {"id", unsub_key}}
+            : json{{"action", "error"}, {"message", "subscription not found"}});
     } else if (action == "ack") {
         // Accept ack by explicit "id" or by "group_id" (v1.8.0 group protocol).
         // When acking by group_id, advance the durable committed offset in
@@ -158,20 +175,14 @@ std::vector<json> CdcWebSocketHandler::handleFrame(const json &frame) {
                 // Fast path: exact key match (typical case: one subscription per group).
                 if (subscriptions_.count(ack_key)) {
                     matched_key = ack_key;
-                } else {
-                    // Fallback scan: handles the case where the client acked by
-                    // group_id only (no consumer_id in the ack frame).  A single
-                    // WebSocket connection typically holds only a handful of
-                    // subscriptions so O(n) is acceptable here.
-                    for (auto &[k, s] : subscriptions_) {
-                        if (s.group_id == group_id) {
-                            matched_key = k;
-                            break;
-                        }
-                    }
                 }
                 if (!matched_key.empty()) {
                     auto &sub = subscriptions_.at(matched_key);
+                    if (acked_seq > sub.last_sent_sequence) {
+                        responses.push_back({{"action", "error"},
+                                             {"message", "ack exceeds delivered sequence"}});
+                        return responses;
+                    }
                     if (acked_seq > sub.last_acked_sequence) {
                         while (!sub.pending_ack.empty()) {
                             const uint64_t seq = sub.pending_ack.front().frame.value("sequence", uint64_t(0));
@@ -186,8 +197,13 @@ std::vector<json> CdcWebSocketHandler::handleFrame(const json &frame) {
                     }
                 }
             }
+            if (matched_key.empty()) {
+                responses.push_back({{"action", "error"},
+                                     {"message", "subscription not found"}});
+                return responses;
+            }
             // Persist the committed offset durably after releasing the lock.
-            if (!matched_key.empty() && group_manager_ != nullptr) {
+            if (group_manager_ != nullptr) {
                 try {
                     group_manager_->commitOffset(group_id, acked_seq);
                 } catch (const std::exception &e) {
@@ -205,8 +221,16 @@ std::vector<json> CdcWebSocketHandler::handleFrame(const json &frame) {
             {
                 std::lock_guard<std::mutex> lock(mu_);
                 auto it = subscriptions_.find(id);
-                if (it != subscriptions_.end()) {
+                if (it == subscriptions_.end()) {
+                    responses.push_back({{"action", "error"},
+                                         {"message", "subscription not found"}});
+                } else {
                     auto &sub = it->second;
+                    if (acked_seq > sub.last_sent_sequence) {
+                        responses.push_back({{"action", "error"},
+                                             {"message", "ack exceeds delivered sequence"}});
+                        return responses;
+                    }
                     if (acked_seq > sub.last_acked_sequence) {
                         // Drain the pending-ack queue up to acked_seq.
                         while (!sub.pending_ack.empty()) {
@@ -301,21 +325,22 @@ std::vector<json> CdcWebSocketHandler::pollEvents(Changefeed &feed) {
                         THEMIS_WARN("CdcWebSocketHandler: consumer partition check failed for "
                                     "subscription '{}' (group='{}', consumer='{}'): {}",
                                     id, sub.group_id, sub.consumer_id, e.what());
-                        // Group may have been deleted; fall through to deliver anyway
+                        continue;
                     } catch (const std::string &e) {
                         THEMIS_WARN("CdcWebSocketHandler: consumer partition check failed for "
                                     "subscription '{}' (group='{}', consumer='{}'): {}",
                                     id, sub.group_id, sub.consumer_id, e);
-                        // Group may have been deleted; fall through to deliver anyway
+                        continue;
                     } catch (const char *e) {
                         THEMIS_WARN("CdcWebSocketHandler: consumer partition check failed for "
                                     "subscription '{}' (group='{}', consumer='{}'): {}",
                                     id, sub.group_id, sub.consumer_id, (e ? e : "<null>"));
-                        // Group may have been deleted; fall through to deliver anyway
+                        continue;
                     }
                 }
 
                 auto event_frame = buildEventFrame(ev, id);
+                event_frame["collection"] = sub.collection;
                 sub.pending_ack.push_back({event_frame, now});
                 sub.last_sent_sequence = ev.sequence;
                 frames.push_back(std::move(event_frame));
@@ -381,6 +406,50 @@ bool CdcWebSocketHandler::hasSubscriptions() const {
      */
     std::lock_guard<std::mutex> lock(mu_);
     return !subscriptions_.empty();
+}
+
+std::optional<std::string> CdcWebSocketHandler::subscriptionCollection(
+    const json& frame) const {
+    const std::string action = frame.value("action", "");
+    if (action == "subscribe") {
+        if (!frame.contains("collection") || !frame["collection"].is_string()) {
+            return std::nullopt;
+        }
+        return frame["collection"].get<std::string>();
+    }
+
+    const std::string id = frame.value("id", "");
+    const std::string group_id = frame.value("group_id", "");
+    const std::string consumer_id = frame.value("consumer_id", "");
+    const std::string key = !id.empty()
+        ? id
+        : (!group_id.empty() ? group_id + ":" + consumer_id : std::string{});
+    if (key.empty()) {
+        return std::nullopt;
+    }
+
+    std::lock_guard<std::mutex> lock(mu_);
+    const auto it = subscriptions_.find(key);
+    if (it == subscriptions_.end()) {
+        return std::nullopt;
+    }
+    return it->second.collection;
+}
+
+std::vector<std::string> CdcWebSocketHandler::subscriptionCollections() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::unordered_set<std::string> collections;
+    collections.reserve(subscriptions_.size());
+    for (const auto& [id, subscription] : subscriptions_) {
+        (void)id;
+        collections.insert(subscription.collection);
+    }
+    return {collections.begin(), collections.end()};
+}
+
+void CdcWebSocketHandler::clearSubscriptions() {
+    std::lock_guard<std::mutex> lock(mu_);
+    subscriptions_.clear();
 }
 
 // ---------------------------------------------------------------------------

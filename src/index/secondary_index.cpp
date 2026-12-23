@@ -100,6 +100,153 @@ std::string makeSecondaryIndexStateKey(std::string_view type, std::string_view t
 		   std::string(column);
 }
 
+struct SecondaryDefinitionCheck {
+	SecondaryIndexManager::Status status = SecondaryIndexManager::Status::OK();
+	bool exact = false;
+};
+
+std::vector<std::string> splitSecondaryDefinitionColumns(std::string_view encoded) {
+	std::vector<std::string> columns;
+	std::size_t begin = 0;
+	while (begin <= encoded.size()) {
+		const std::size_t separator = encoded.find('+', begin);
+		columns.emplace_back(encoded.substr(
+			begin, separator == std::string_view::npos ? encoded.size() - begin
+													   : separator - begin));
+		if (separator == std::string_view::npos) break;
+		begin = separator + 1;
+	}
+	return columns;
+}
+
+bool secondaryDefinitionSharesSlot(const std::vector<std::string>& active,
+								   const std::vector<std::string>& expected) {
+	if (active.empty() || expected.empty()) return false;
+	if (active == expected) return true;
+	if (active.front() == expected.front()) return true;
+	if (active.size() == expected.size()) {
+		auto sorted_active = active;
+		auto sorted_expected = expected;
+		std::sort(sorted_active.begin(), sorted_active.end());
+		std::sort(sorted_expected.begin(), sorted_expected.end());
+		if (sorted_active == sorted_expected) return true;
+	}
+	return false;
+}
+
+std::string secondaryDefinitionMetadataKey(
+	std::string_view type, std::string_view table, std::string_view encoded_columns) {
+	if (type == "regular") {
+		return "idxmeta:" + std::string(table) + ":" + std::string(encoded_columns);
+	}
+	if (type == "range") {
+		return "ridxmeta:" + std::string(table) + ":" + std::string(encoded_columns);
+	}
+	if (type == "sparse") {
+		return "sidxmeta:" + std::string(table) + ":" + std::string(encoded_columns);
+	}
+	if (type == "geo") {
+		return "gidxmeta:" + std::string(table) + ":" + std::string(encoded_columns);
+	}
+	if (type == "ttl") {
+		return "ttlidxmeta:" + std::string(table) + ":" + std::string(encoded_columns);
+	}
+	if (type == "fulltext") {
+		return "ftidxmeta:" + std::string(table) + ":" + std::string(encoded_columns);
+	}
+	return "pidxmeta:" + std::string(table) + ":" + std::string(encoded_columns);
+}
+
+SecondaryDefinitionCheck checkSecondaryIndexDefinition(
+	RocksDBWrapper& db, std::string_view operation, std::string_view table,
+	std::string_view expected_type,
+	const std::vector<std::string>& expected_columns,
+	const std::vector<uint8_t>& expected_metadata) {
+	bool exact = false;
+	bool mismatch = false;
+	std::string read_error;
+	const auto inspect = [&](std::string_view active_type,
+							 std::string_view encoded_columns,
+							 std::string_view state) {
+		if (state != "active") return true;
+		const auto active_columns =
+			splitSecondaryDefinitionColumns(encoded_columns);
+		if (!secondaryDefinitionSharesSlot(active_columns, expected_columns)) {
+			return true;
+		}
+		const auto metadata_read = db.get(secondaryDefinitionMetadataKey(
+			active_type, table, encoded_columns));
+		if (!metadata_read) {
+			read_error = metadata_read.error().message();
+			return false;
+		}
+		if (!metadata_read.value()) {
+			read_error = "active state is missing its index definition";
+			return false;
+		}
+		if (active_type == expected_type &&
+			active_columns == expected_columns &&
+			metadata_read.value().value() == expected_metadata) {
+			exact = true;
+		} else {
+			mismatch = true;
+		}
+		return true;
+	};
+
+	const auto scanStateFamily = [&](std::string_view type) {
+		const std::string prefix =
+			"idxstate:" + std::string(type) + ":" + std::string(table) + ":";
+		return db.scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
+			if (read_error.empty()) {
+				inspect(type, key.substr(prefix.size()), value);
+			}
+			return read_error.empty();
+		});
+	};
+
+	for (const std::string_view type :
+		 {"regular", "sparse", "geo", "ttl", "fulltext", "partial"}) {
+		const auto scan = scanStateFamily(type);
+		if (!scan || !read_error.empty()) {
+			return {
+				SecondaryIndexManager::Status::Error(
+					std::string(operation) +
+					": active definition check failed: " +
+					(read_error.empty() ? scan.error().context() : read_error)),
+				false
+			};
+		}
+	}
+	const std::string range_prefix = "ridxstate:" + std::string(table) + ":";
+	const auto range_scan = db.scanPrefix(
+		range_prefix, [&](std::string_view key, std::string_view value) {
+			if (read_error.empty()) {
+				inspect("range", key.substr(range_prefix.size()), value);
+			}
+			return read_error.empty();
+		});
+	if (!range_scan || !read_error.empty()) {
+		return {
+			SecondaryIndexManager::Status::Error(
+				std::string(operation) +
+				": active definition check failed: " +
+				(read_error.empty() ? range_scan.error().context() : read_error)),
+			false
+		};
+	}
+
+	if (mismatch) {
+		return {
+			SecondaryIndexManager::Status::Error(
+				std::string(operation) +
+				": active index definition differs from the requested definition"),
+			false
+		};
+	}
+	return {SecondaryIndexManager::Status::OK(), exact};
+}
+
 bool hasActiveSecondaryIndexState(RocksDBWrapper& db, std::string_view type,
 								  std::string_view table, std::string_view column) {
 	const auto state = checkedSecondaryRead(
@@ -1080,6 +1227,15 @@ SecondaryIndexManager::Status SecondaryIndexManager::createIndex(std::string_vie
 		return Status::InProgress(
 			"createIndex: another secondary-index create, rebuild or writer is in progress");
 	}
+	const auto definition = checkSecondaryIndexDefinition(
+		db_, "createIndex", table, "regular", {std::string(column)}, marker);
+	if (!definition.status.ok) {
+		return definition.status;
+	}
+	if (definition.exact) {
+		batch->releaseSecondaryIndexWriteLock();
+		return Status::OK();
+	}
 	const std::string oldIndexPrefix =
 		"idx:" + std::string(table) + ":" + std::string(column) + ":";
 	auto oldIndexScan = db_.scanPrefix(
@@ -1187,6 +1343,15 @@ SecondaryIndexManager::Status SecondaryIndexManager::createCompositeIndex(std::s
 	if (!batch->acquireSecondaryIndexWriteLock()) {
 		return Status::InProgress(
 			"createCompositeIndex: another secondary-index create, rebuild or writer is in progress");
+	}
+	const auto definition = checkSecondaryIndexDefinition(
+		db_, "createCompositeIndex", table, "regular", columns, marker);
+	if (!definition.status.ok) {
+		return definition.status;
+	}
+	if (definition.exact) {
+		batch->releaseSecondaryIndexWriteLock();
+		return Status::OK();
 	}
 	const std::string joined_columns = [&columns]() {
 		std::string result;
@@ -1414,6 +1579,16 @@ SecondaryIndexManager::Status SecondaryIndexManager::createRangeIndex(std::strin
 		return Status::InProgress(
 			"createRangeIndex: another secondary-index create, rebuild or writer is in progress");
 	}
+	const std::vector<uint8_t> marker = {'r', '1'};
+	const auto definition = checkSecondaryIndexDefinition(
+		db_, "createRangeIndex", table, "range", {std::string(column)}, marker);
+	if (!definition.status.ok) {
+		return definition.status;
+	}
+	if (definition.exact) {
+		batch->releaseSecondaryIndexWriteLock();
+		return Status::OK();
+	}
 
 	auto staleLegacyScan = db_.scanPrefix(
 		legacyPrefix, [&batch](std::string_view key, [[maybe_unused]] std::string_view value) {
@@ -1467,7 +1642,6 @@ SecondaryIndexManager::Status SecondaryIndexManager::createRangeIndex(std::strin
 			"createRangeIndex: Entity-Scan unvollständig" +
 			(entityScan ? std::string() : std::string(": ") + entityScan.error().context()));
 	}
-	const std::vector<uint8_t> marker = {'r', '1'};
 	batch->put(metaKey, marker);
 	const std::vector<uint8_t> state = {'a','c','t','i','v','e'};
 	batch->put(makeRangeIndexStateKey(table, column), state);
@@ -1559,6 +1733,15 @@ SecondaryIndexManager::Status SecondaryIndexManager::createSparseIndex(std::stri
 	if (!batch->acquireSecondaryIndexWriteLock()) {
 		return Status::InProgress(
 			"createSparseIndex: another secondary-index create, rebuild or writer is in progress");
+	}
+	const auto definition = checkSecondaryIndexDefinition(
+		db_, "createSparseIndex", table, "sparse", {std::string(column)}, markerBytes);
+	if (!definition.status.ok) {
+		return definition.status;
+	}
+	if (definition.exact) {
+		batch->releaseSecondaryIndexWriteLock();
+		return Status::OK();
 	}
 	const std::string oldIndexPrefix =
 		"sidx:" + std::string(table) + ":" + std::string(column) + ":";
@@ -1688,6 +1871,21 @@ SecondaryIndexManager::Status SecondaryIndexManager::createGeoIndex(std::string_
 	std::string metaKey = makeGeoIndexMetaKey(table, column);
 	std::string marker = "geo";
 	std::vector<uint8_t> markerBytes(marker.begin(), marker.end());
+	auto batch = db_.createWriteBatch();
+	if (!batch) return Status::Error("createGeoIndex: Write-Batch konnte nicht erzeugt werden");
+	if (!batch->acquireSecondaryIndexWriteLock()) {
+		return Status::InProgress(
+			"createGeoIndex: another secondary-index create, rebuild or writer is in progress");
+	}
+	const auto definition = checkSecondaryIndexDefinition(
+		db_, "createGeoIndex", table, "geo", {std::string(column)}, markerBytes);
+	if (!definition.status.ok) {
+		return definition.status;
+	}
+	if (definition.exact) {
+		batch->releaseSecondaryIndexWriteLock();
+		return Status::OK();
+	}
 	bool hasEntities = false;
 	auto probe = db_.scanPrefix(
 		KeySchema::makeRelationalKey(table, ""),
@@ -1699,8 +1897,6 @@ SecondaryIndexManager::Status SecondaryIndexManager::createGeoIndex(std::string_
 									  probe.error().context());
 	if (hasEntities) return Status::Error(
 		"createGeoIndex: Vorhandene Entities erfordern einen vollständigen Rebuild");
-	auto batch = db_.createWriteBatch();
-	if (!batch) return Status::Error("createGeoIndex: Write-Batch konnte nicht erzeugt werden");
 	auto oldIndexScan = db_.scanPrefix(
 		"gidx:" + std::string(table) + ":" + std::string(column) + ":",
 		[&batch](std::string_view key, std::string_view) {
@@ -1712,10 +1908,11 @@ SecondaryIndexManager::Status SecondaryIndexManager::createGeoIndex(std::string_
 		oldIndexScan.error().context());
 	batch->put(metaKey, markerBytes);
 	batch->put(makeSecondaryIndexStateKey("geo", table, column), toBytes("active"));
-	if (!batch->commit()) {
+	if (!batch->commitSecondaryIndexPublication()) {
 	  return Status::Error("createGeoIndex: Schreiben des Metaschlüssels fehlgeschlagen: " + metaKey);
 	}
 	db_.secondaryIndexMetadataCache().invalidate(table);
+	batch->releaseSecondaryIndexWriteLock();
 	THEMIS_INFO("Geo Index erstellt: {}.{}", table, column);
 	return Status::OK();
 }
@@ -1775,6 +1972,21 @@ SecondaryIndexManager::Status SecondaryIndexManager::createTTLIndex(std::string_
 	std::string metaKey = makeTTLIndexMetaKey(table, column);
 	std::string ttlValue = std::to_string(ttl_seconds);
 	std::vector<uint8_t> ttlBytes(ttlValue.begin(), ttlValue.end());
+	auto batch = db_.createWriteBatch();
+	if (!batch) return Status::Error("createTTLIndex: Write-Batch konnte nicht erzeugt werden");
+	if (!batch->acquireSecondaryIndexWriteLock()) {
+		return Status::InProgress(
+			"createTTLIndex: another secondary-index create, rebuild or writer is in progress");
+	}
+	const auto definition = checkSecondaryIndexDefinition(
+		db_, "createTTLIndex", table, "ttl", {std::string(column)}, ttlBytes);
+	if (!definition.status.ok) {
+		return definition.status;
+	}
+	if (definition.exact) {
+		batch->releaseSecondaryIndexWriteLock();
+		return Status::OK();
+	}
 	bool hasEntities = false;
 	auto probe = db_.scanPrefix(
 		KeySchema::makeRelationalKey(table, ""),
@@ -1786,8 +1998,6 @@ SecondaryIndexManager::Status SecondaryIndexManager::createTTLIndex(std::string_
 									  probe.error().context());
 	if (hasEntities) return Status::Error(
 		"createTTLIndex: Vorhandene Entities erfordern einen vollständigen Rebuild");
-	auto batch = db_.createWriteBatch();
-	if (!batch) return Status::Error("createTTLIndex: Write-Batch konnte nicht erzeugt werden");
 	auto oldIndexScan = db_.scanPrefix(
 		makeTTLIndexPrefix(table, column),
 		[&batch](std::string_view key, std::string_view) {
@@ -1799,10 +2009,11 @@ SecondaryIndexManager::Status SecondaryIndexManager::createTTLIndex(std::string_
 		oldIndexScan.error().context());
 	batch->put(metaKey, ttlBytes);
 	batch->put(makeSecondaryIndexStateKey("ttl", table, column), toBytes("active"));
-	if (!batch->commit()) {
+	if (!batch->commitSecondaryIndexPublication()) {
 	  return Status::Error("createTTLIndex: Schreiben des Metaschlüssels fehlgeschlagen: " + metaKey);
 	}
 	db_.secondaryIndexMetadataCache().invalidate(table);
+	batch->releaseSecondaryIndexWriteLock();
 	THEMIS_INFO("TTL Index erstellt: {}.{} (TTL={}s)", table, column, ttl_seconds);
 	return Status::OK();
 }
@@ -1874,6 +2085,24 @@ SecondaryIndexManager::Status SecondaryIndexManager::createFulltextIndex(
 	std::vector<uint8_t> configBytes(configStr.begin(), configStr.end());
 	
 	std::string metaKey = makeFulltextIndexMetaKey(table, column);
+	auto batch = db_.createWriteBatch();
+	if (!batch) {
+		return Status::Error("createFulltextIndex: Write-Batch konnte nicht erzeugt werden");
+	}
+	if (!batch->acquireSecondaryIndexWriteLock()) {
+		return Status::InProgress(
+			"createFulltextIndex: another secondary-index create, rebuild or writer is in progress");
+	}
+	const auto definition = checkSecondaryIndexDefinition(
+		db_, "createFulltextIndex", table, "fulltext",
+		{std::string(column)}, configBytes);
+	if (!definition.status.ok) {
+		return definition.status;
+	}
+	if (definition.exact) {
+		batch->releaseSecondaryIndexWriteLock();
+		return Status::OK();
+	}
 	bool hasEntities = false;
 	auto probe = db_.scanPrefix(
 		KeySchema::makeRelationalKey(table, ""),
@@ -1885,10 +2114,6 @@ SecondaryIndexManager::Status SecondaryIndexManager::createFulltextIndex(
 									  probe.error().context());
 	if (hasEntities) return Status::Error(
 		"createFulltextIndex: Vorhandene Entities erfordern einen vollständigen Rebuild");
-	auto batch = db_.createWriteBatch();
-	if (!batch) {
-		return Status::Error("createFulltextIndex: Write-Batch konnte nicht erzeugt werden");
-	}
 	auto oldIndexScan = db_.scanPrefix(
 		"ftidx:" + std::string(table) + ":" + std::string(column) + ":",
 		[&batch](std::string_view key, std::string_view) {
@@ -1900,11 +2125,12 @@ SecondaryIndexManager::Status SecondaryIndexManager::createFulltextIndex(
 		oldIndexScan.error().context());
 	batch->put(metaKey, configBytes);
 	batch->put(makeSecondaryIndexStateKey("fulltext", table, column), toBytes("active"));
-	if (!batch->commit()) {
+	if (!batch->commitSecondaryIndexPublication()) {
 		return Status::Error("createFulltextIndex: Schreiben des Metaschlüssels fehlgeschlagen: " + metaKey);
 	}
 	
 	db_.secondaryIndexMetadataCache().invalidate(table);
+	batch->releaseSecondaryIndexWriteLock();
 	
 		THEMIS_INFO("Fulltext Index erstellt: {}.{} (stemming={}, lang={}, stopwords_enabled={}, stopwords={}, normalize_umlauts={})", 
 			table, column, config.stemming_enabled, config.language, config.stopwords_enabled,config.stopwords.size(), config.normalize_umlauts);
@@ -2773,6 +2999,24 @@ SecondaryIndexManager::Status SecondaryIndexManager::createPartialIndex(
 	}
 	std::string metaKey = makePartialIndexMetaKey(table, column);
 	std::vector<uint8_t> marker(metaValue.begin(), metaValue.end());
+	auto batch = db_.createWriteBatch();
+	if (!batch) {
+		return Status::Error("createPartialIndex: Write-Batch konnte nicht erzeugt werden");
+	}
+	if (!batch->acquireSecondaryIndexWriteLock()) {
+		return Status::InProgress(
+			"createPartialIndex: another secondary-index create, rebuild or writer is in progress");
+	}
+	const auto definition = checkSecondaryIndexDefinition(
+		db_, "createPartialIndex", table, "partial",
+		{std::string(column)}, marker);
+	if (!definition.status.ok) {
+		return definition.status;
+	}
+	if (definition.exact) {
+		batch->releaseSecondaryIndexWriteLock();
+		return Status::OK();
+	}
 	bool hasEntities = false;
 	auto probe = db_.scanPrefix(
 		KeySchema::makeRelationalKey(table, ""),
@@ -2784,10 +3028,6 @@ SecondaryIndexManager::Status SecondaryIndexManager::createPartialIndex(
 									  probe.error().context());
 	if (hasEntities) return Status::Error(
 		"createPartialIndex: Vorhandene Entities erfordern einen vollständigen Rebuild");
-	auto batch = db_.createWriteBatch();
-	if (!batch) {
-		return Status::Error("createPartialIndex: Write-Batch konnte nicht erzeugt werden");
-	}
 	auto oldIndexScan = db_.scanPrefix(
 		"pidx:" + std::string(table) + ":" + std::string(column) + ":",
 		[&batch](std::string_view key, std::string_view) {
@@ -2799,10 +3039,11 @@ SecondaryIndexManager::Status SecondaryIndexManager::createPartialIndex(
 		oldIndexScan.error().context());
 	batch->put(metaKey, marker);
 	batch->put(makeSecondaryIndexStateKey("partial", table, column), toBytes("active"));
-	if (!batch->commit())
+	if (!batch->commitSecondaryIndexPublication())
 		return Status::Error("createPartialIndex: Schreiben des Metaschlüssels fehlgeschlagen: " + metaKey);
 
 	db_.secondaryIndexMetadataCache().invalidate(table);
+	batch->releaseSecondaryIndexWriteLock();
 	THEMIS_INFO("Partial Index erstellt: {}.{} predicate='{}' (unique={})", table, column, predicate, unique);
 	return Status::OK();
 }

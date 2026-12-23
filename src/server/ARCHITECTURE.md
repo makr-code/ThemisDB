@@ -752,16 +752,14 @@ See the [CDC architecture](../cdc/ARCHITECTURE.md) and
 [`changefeed_api_handler.cpp`](changefeed_api_handler.cpp).
 
 HTTP/1 plain and TLS WebSocket upgrades are intercepted before the ordinary
-route pipeline and invoke the exact-path registered access check. The upgrade
-path does not inherit normal HTTP rate limiting or body checks. Dedicated
-`/v2/changes` and `/v2/cdc/stream` validation requires `cdc:subscribe` after
-the outer registered policy checks only `cdc:read`; current TCP and TLS denial
-branches do schedule the HTTP error with `doWrite()`. Generic `/v1/ws` and
-`/v2/ws` upgrades validate a token when auth is enabled, but the message-level
-CDC subscription dispatch does not enforce `cdc:subscribe`, collection
-visibility, or tenant isolation. The dedicated decision carries user/tenant
-values, but the inspected handoff does not propagate those values into
-`/v2/cdc/stream` frame dispatch. Generic query messages call `QueryApiHandler`
+route pipeline and invoke the exact-path registered access check. The dedicated
+CDC routes require `cdc:subscribe` at that boundary and retain the
+provider-verified principal/tenant in the session. CDC subscription frames and
+delivery bind one exact collection to the tenant and current credential; raw
+`key_prefix`, identity drift, missing policy providers and unavailable
+group/partition decisions fail closed. Manager polling rechecks authorization
+and revocation closes/removes the session before another delivery. Generic
+query messages call `QueryApiHandler`
 directly rather than re-entering the HTTP route pipeline; the validated upgrade
 token is not automatically forwarded. `/mcp/ws` has separate Origin checks and
 per-message authorization against the original request identity. See the
@@ -775,18 +773,17 @@ tenant/collection isolation or revocation handling.
 
 The HTTP session queue is count-bounded, not byte-bounded; the separate wire
 WebSocket queue has no observed bound. HTTP CDC progress after enqueue is not a
-network acknowledgement or proof of peer delivery. A disconnected HTTP
-WebSocket becomes inactive but remains owned in the manager map until
-`closeAll()`; no production `removeSession()` caller was found. The HTTP
+network acknowledgement or proof of peer delivery. Handshake/read/write
+failure, normal close and delayed CDC authorization denial now remove the
+session from the manager. This addresses stale ownership, not byte limits. The HTTP
 connection counter is released with the original session after socket
 transfer, not by an independent upgraded-WebSocket admission cap. Shutdown
 dispatches Beast close on the session executor, but latency has not been
 measured. The existing [session lifecycle task](ROADMAP.md#in-progress) owns
 byte bounds, admission, removal/reaping, delivery semantics and asynchronous
 close tests. These are source observations, not measured resource or delivery
-guarantees. The CDC poll scans the retained map, and
-`isSubscribedToCDC()` reads `cdc_subscribed_` without the mutex used by its
-writers; multi-worker subscription-state synchronization remains open.
+guarantees. The CDC poll still scans the active manager map, and queued writes
+remain an entry-count rather than a byte-bound contract.
 
 The wire-protocol WebSocket server is a separate network ingress and does not
 inherit HTTP auth or route scopes. Its explicit identity/resource

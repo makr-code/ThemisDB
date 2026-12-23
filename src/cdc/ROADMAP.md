@@ -97,7 +97,7 @@ The maturity gap is primarily consistency across process failure, source integra
   heartbeat and teardown, and retain logs or artifacts for the exact test
   profile.
 
-- [ ] **P0: Bind CDC HTTP/SSE/WebSocket identity to tenant and consumer**
+- [~] **P0: Bind CDC HTTP/SSE/WebSocket identity to tenant and consumer**
   (Target: v2.5.0). Inspect `ChangefeedApiHandler`, `CdcWebSocketHandler`,
   `SseConnectionManager` and auth middleware wiring. A caller-supplied
   `consumer_id` must not grant access to another tenant's events or ACK state;
@@ -106,9 +106,26 @@ The maturity gap is primarily consistency across process failure, source integra
   `consumer_id`, an ACK sequence beyond the highest sequence delivered to that
   subscription, invalid tenant context and redacted event fields fail closed
   or return an explicitly incomplete scope. Add tenant/identity permutations
-  to route authorization and CDC delivery tests.
+  to   route authorization and CDC delivery tests. Progress (2026-12-22): the
+  WebSocket path retains the upgrade principal/tenant, rejects raw
+  `key_prefix` and missing collections, reauthorizes `cdc:subscribe` plus the
+  exact tenant/collection `read` grant for every frame and delivery batch, and
+  rejects ACKs beyond the sequence sent. Real TCP tests were added in
+  `tests/server/test_cdc_websocket_network.cpp`. On 2026-12-22, all six
+  focused cases passed, including token and policy revocation, rejection
+  without further delivery and manager/session cleanup. HTTP changefeed reads,
+  SSE delivery and ACKs now also require an exact collection, verified tenant,
+  exact read policy and current credential; consumer state is scoped by tenant,
+  principal and collection, and ACK beyond delivered state is rejected.
+  `test_cdc_http_authorization_network_server_FocusedTests`, the delivery
+  tracker/direct subscription authorization CTests, and the basic real-HTTP
+  and extended SSE CTests passed on 2026-12-22. Extended evidence covers
+  Last-Event-ID resume, bounded `max_events` live drains and the exported
+  `vccdb_sse_dropped_events_total` counter after queue overflow. TLS,
+  reconnect races, sanitizer evidence and durable consumer/group ownership
+  remain open.
 
-- [ ] **P1: Bound CDC HTTP replay and event polling**
+- [x] **P1: Bound CDC HTTP replay and event polling**
   (Target: v2.5.0). Apply shared, documented bounds to `limit`,
   `long_poll_ms`, key/event filters and response size; reject overflow instead
   of converting it to an implementation-specific `stoull/stoul` or large
@@ -117,6 +134,32 @@ The maturity gap is primarily consistency across process failure, source integra
   Acceptance: negative, overflow, missing, oversized and invalid filter values
   have stable 4xx or explicit 503/partial outcomes; bounded polling and list
   latency remain within the measured baseline without silent iterator gaps.
+  Progress (2026-12-22): numeric HTTP/SSE replay parameters now use strict
+  unsigned parsing with full-consumption checks; `limit` is bounded to
+  1..1000, `long_poll_ms` to 0..5000, invalid/empty/unknown `event_types` and
+  malformed `Last-Event-ID` return 400, and SSE batch `limit` now applies.
+  `test_cdc_http_authorization_network_server_FocusedTests` passed real HTTP
+  negative, overflow, empty-filter, unsupported-filter, boundary and resume
+  cases plus 8 MiB GET and SSE serialized-response overflow, which now return
+  413 without publishing a partial success. Live SSE tracks event, heartbeat
+  and initial replay bytes against the same aggregate cap. Corrupt persisted
+  event JSON and RocksDB iterator failure now throw instead of returning
+  accumulated events; HTTP GET/SSE map that to 503 without partial output.
+  Successful GET responses declare `completion=complete`, while bounded SSE
+  responses declare `X-CDC-Completion: window-complete`.
+  `test_cdc_http_authorization_network_server_FocusedTests` verifies corrupt
+  replay returns 503 and excludes the previously valid event.
+  On 2026-12-23, the focused real-RocksDB gate
+  `module_cdc_test_cdc_changefeed_replay_gates_focused` passed 2/2 cases:
+  a test-only iterator-status injection after three accepted records proved
+  `listEvents` throws and leaves the caller's optional result unset; a fixed
+  1,024-record profile replayed exactly 128 events in 21 measured runs and
+  recorded median 9,640 us and p95 10,635 us. The profile asserts exact
+  first/last sequences and uses a 10,000 ms per-replay safety ceiling, not a
+  hardware-specific throughput claim. Execution:
+  `ctest --test-dir F:\CopilotSessionBuilds\ThemisDB --output-on-failure -R
+  '^test_cdc_changefeed_replay_gates_cdc_FocusedTests$'` passed 1/1 CTest;
+  the registered binary ran both GTests in 871 ms.
 
 - [ ] **P0: Complete source capture coverage matrix**
   (Target: v3.0.0). HTTP entity and batch capture, direct entity APIs, RPC,
@@ -273,7 +316,7 @@ The maturity gap is primarily consistency across process failure, source integra
   error, exhausted retry, absent/full/failing DLQ, compressed payload replay,
   failed DLQ removal and restart. Assert event order, bytes, remaining queue,
   accounting and actual persisted state with isolated real RocksDB.
-- [ ] **P0: Enforce CDC buffer bounds and synchronization**
+- [~] **P0: Enforce CDC buffer bounds and synchronization**
   (Target: v2.5.0). The global memory check tests the current estimated usage
   before adding the next event and flushes rather than rejecting if over
   limit; one large event can exceed it. The estimate omits snapshots and
@@ -296,6 +339,21 @@ The maturity gap is primarily consistency across process failure, source integra
   `tests/cdc/test_cdc_changefeed_buffer.cpp` has happy-path cases and checks
   only DLQ attachment, not the failure handoff matrix; its fixture uses a
   `/tmp`-style path. Verify safe isolated fixture paths before execution.
+  Progress (2026-12-23): `ChangefeedBuffer` now treats `max_total_events` and
+  `max_memory_bytes` as synchronous admission limits, rejects one-event
+  oversize cases and retains the outstanding reservation while a flush is
+  detached. Admissions return `CDCException(BUFFER_OVERFLOW)` without changing
+  accepted-event accounting, and failed flushes return
+  `CDCException(BUFFER_FLUSH_FAILED)` while retaining failed events and their
+  exact count/byte reservations. Feed writes and retry sleeps now run outside
+  the buffer lock, and `getStats()` plus `getConfig()` return synchronized
+  value snapshots. The isolated fixture and focused cases cover exact count
+  limit, limit+1, one oversized event, 8-thread concurrent saturation, snapshot
+  stability and decompression-failure rollback. The focused Windows Debug CTest
+  `test_cdc_changefeed_buffer_cdc_FocusedTests` passed on 2026-12-23 with 28
+  GoogleTest cases on `F:\CopilotSessionBuilds\ThemisDB`. Tenant-wide lock
+  scope, sanitizer evidence, stop/remove lifetime races and the remaining
+  failure/DLQ matrix remain open before closing this P0.
 - [ ] **P0: Define CDC-to-incremental-view input and replay contract**
   (Target: v2.5.0). `CDCMaterializedViewMaintainer` accepts events explicitly;
   no production `src` caller or feed subscription was found. It owns an
@@ -354,25 +412,26 @@ The maturity gap is primarily consistency across process failure, source integra
   failure, non-owned partition, out-of-range ACK, backpressure, reconnect and
   restart using `tests/cdc/test_cdc_ws_handler.cpp` plus actual enabled
   HTTP/TLS transport dispatch.
-- [ ] **P1: Return explicit completion for cross-collection aggregation**
-  (Target: v2.5.0). `CrossCollectionStream::listEvents` skips per-collection
-  exceptions and returns remaining events without a partial-result status;
-  `getHighWatermark` ignores failed collection reads and can return a value
-  from only a subset of requested collections. The merged limit is applied
-  after collection-level reads, and the class has no status-bearing cursor or
-  acknowledged cross-collection checkpoint. Existing unit tests cover merge,
-  filtering, independent cursors and limits, but not injected read failures,
-  mixed-success/high-watermark behavior or host wiring.
-  Acceptance: add a typed completion result or explicit status/failed-collection
-  metadata while retaining direct collection APIs. Callers must not present
-  partial events or a partial watermark as complete; define an exact default
-  for non-readable collections (fail closed for replay, or explicitly
-  incomplete). Bound per-collection fetches and the merged result, and test
-  injected collection failure, removal during merge, limit-plus-one,
-  timestamp ties, cursor jumps and repeated/failed read recovery. Add a
-  production caller or document the helper as embedding-only
-  (`src/cdc/cross_collection_stream.cpp:133-245`;
-  `tests/cdc/test_cdc_cross_collection_stream.cpp:174-393`).
+- [x] **P1: Return explicit completion for cross-collection aggregation**
+  (Target: v2.5.0). `CrossCollectionStream` now returns typed
+  `COMPLETE`/`PARTIAL`/`FAILED` outcomes and deterministic failed-collection
+  metadata. Collection lists remain inspectable on partial outcomes, while
+  unknown/unreadable aggregation scope is explicitly incomplete and partial
+  high-watermarks expose no value. Per-collection reads are bounded by
+  `limit+1` for exact `has_more` detection, and the merged result never exceeds
+  the requested limit. Timestamp ties remain ordered by collection then
+  sequence. Focused coverage includes injected malformed collection data,
+  mixed success, wholly unreadable scope, limit lookahead, timestamp ties and
+  failed-read recovery
+  (`include/cdc/cross_collection_stream.h`,
+  `src/cdc/cross_collection_stream.cpp`,
+  `tests/cdc/test_cdc_cross_collection_stream.cpp`). No production caller
+  exists under `src/`; the helper remains embedding-only and no server path
+  claims success from its outcome. Build evidence: the exact target
+  `module_cdc_test_cdc_cross_collection_stream_focused` compiled on
+  `F:\CopilotSessionBuilds\ThemisDB` on 2026-12-23. The registered CTest
+  passed 23/23 GoogleTests after isolating each RocksDB fixture under a unique
+  temporary directory and retaining static GoogleTest registration on Windows.
 - [ ] **P1: Wire Kafka transport and define delivery/restart checkpoint**
   (Target: v2.5.0). No production construction/start/stop caller for
   `KafkaCDCProducer` was found under `src/`; build-flag and class presence do

@@ -25,6 +25,7 @@ std::shared_ptr<AuthMiddleware> makeAuthenticatedUser() {
     token.token = std::string{kTestToken};
     token.user_id = "metadata-test-user";
     token.tenant_id = "tenant-a";
+    token.scopes = {"schema:read", "schema:write"};
     auth->addToken(token);
     return auth;
 }
@@ -74,6 +75,7 @@ TEST_F(MetadataSecurityHandlerFixture, MissingAuthenticatedTenantIsRejected) {
     AuthMiddleware::TokenConfig token;
     token.token = "tenantless-token";
     token.user_id = "tenantless-user";
+    token.scopes = {"schema:read"};
     auth->addToken(std::move(token));
     auto request = makeRequest(http::verb::get, "/api/v1/schema", false);
     request.set(http::field::authorization, "Bearer tenantless-token");
@@ -88,6 +90,7 @@ TEST_F(MetadataSecurityHandlerFixture, CrossTenantPrincipalIsRejected) {
     token.token = "cross-tenant-token";
     token.user_id = "cross-tenant-user";
     token.tenant_id = "tenant-b";
+    token.scopes = {"schema:read"};
     auth->addToken(std::move(token));
     auto request = makeRequest(http::verb::get, "/api/v1/schema", false);
     request.set(http::field::authorization, "Bearer cross-tenant-token");
@@ -144,8 +147,10 @@ TEST_F(MetadataSecurityHandlerFixture, StatisticsCollectionRequiresWriteGrant) {
 
 TEST(SchemaApiMetadataSecurityTest, MissingProviderFailsClosedBeforeSchemaManager) {
     SchemaApiHandler handler{nullptr, nullptr, nullptr};
+    handler.setAuthMiddleware(makeAuthenticatedUser());
+    handler.setDatabaseTenantId("tenant-a");
     const auto response = handler.handleGetSchema(
-        makeRequest(http::verb::get, "/api/v1/schema", false));
+        makeRequest(http::verb::get, "/api/v1/schema"));
 
     EXPECT_EQ(response.result(), http::status::service_unavailable);
     EXPECT_NE(response.body().find("Metadata authorization provider is not configured"),

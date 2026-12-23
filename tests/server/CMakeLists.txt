@@ -180,6 +180,11 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         message(STATUS "Skipping ${_target}: THEMIS_ENABLE_WEBSOCKET is unavailable")
         continue()
     endif()
+    if(_stem STREQUAL "test_cdc_websocket_network" AND
+       (NOT THEMIS_ENABLE_WEBSOCKET OR NOT THEMIS_ENABLE_HTTP_SERVER))
+        message(STATUS "Skipping ${_target}: HTTP WebSocket support is unavailable")
+        continue()
+    endif()
     if(_stem STREQUAL "test_excerpt_entity_repository" AND
        NOT TARGET themis_network AND NOT TARGET themis_server AND
        (THEMIS_BUILD_MODULAR OR NOT TARGET themis_core))
@@ -217,6 +222,8 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     if((_stem STREQUAL "test_api_integration"
         OR _stem STREQUAL "test_rag_collection_policy"
         OR _stem STREQUAL "test_content_fulltext_authorization"
+        OR _stem STREQUAL "test_cdc_websocket_network"
+        OR _stem STREQUAL "test_cdc_http_authorization_network"
         OR _stem STREQUAL "test_excerpt_entity_repository"
         OR _stem STREQUAL "test_group_protected_read_authorization"
         OR _stem STREQUAL "test_lora_api_handler_focused"
@@ -281,6 +288,16 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
        _stem STREQUAL "test_mcp_http_approval" OR _stem STREQUAL "test_mcp_network")
         target_compile_definitions(${_target} PRIVATE THEMIS_ENABLE_MCP=1)
         target_link_libraries(${_target} PRIVATE themis_network)
+    endif()
+    if(_stem STREQUAL "test_cdc_websocket_network")
+        target_link_libraries(${_target} PRIVATE themis_network)
+    endif()
+    if(_stem STREQUAL "test_cdc_http_authorization_network")
+        target_link_libraries(${_target} PRIVATE themis_network)
+    endif()
+    if(_stem STREQUAL "test_changefeed_callback_lifetime")
+        target_link_libraries(${_target} PRIVATE themis_network)
+        target_compile_definitions(${_target} PRIVATE THEMIS_ENABLE_WEBSOCKET=1)
     endif()
     if(_stem STREQUAL "test_api_gateway_enhancements")
         target_link_libraries(${_target} PRIVATE nlohmann_json::nlohmann_json)
@@ -451,6 +468,15 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TIER unit
             TIMEOUT 600
             LABELS server api mcp
+        )
+    elseif(_stem STREQUAL "test_cdc_websocket_network")
+        themis_register_module_focused_test(
+            MODULE server
+            NAME ${_ctest}
+            TARGET ${_target}
+            TIER integration
+            TIMEOUT 180
+            LABELS release_critical server cdc websocket authorization network
         )
     elseif(_stem STREQUAL "test_mcp_kg_tools")
         themis_register_module_focused_test(

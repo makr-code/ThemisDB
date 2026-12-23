@@ -12,6 +12,7 @@
 #ifdef THEMIS_ENABLE_MCP
 
 #include "server/mcp_server.h"
+#include "server/auth_middleware.h"
 #include "server/tenant_entity_operation_service.h"
 #include "server/policy_engine.h"
 #include "metadata/imetadata_security_provider.h"
@@ -363,16 +364,21 @@ bool networkHandlerDispatch(const McpServer* server, const RequestIdentity* iden
     return identity && identity->network_server == server;
 }
 
-json authorizationError(std::string_view error_code, std::string_view message) {
+json authorizationError(std::string_view error_code, std::string_view message,
+                        unsigned http_status = 403) {
+    json data = {
+        {"error_code", std::string(error_code)},
+        {"message", std::string(message)}
+    };
+    if (http_status != 403) {
+        data["http_status"] = http_status;
+    }
     return {
         {"jsonrpc", "2.0"},
         {"error", {
             {"code", -32001},
             {"message", "Authorization denied"},
-            {"data", {
-                {"error_code", std::string(error_code)},
-                {"message", std::string(message)}
-            }}
+            {"data", std::move(data)}
         }}
     };
 }
@@ -997,6 +1003,7 @@ void McpServer::attachTenantEntityOperationService(
 }
 
 void McpServer::setAuthorizationProviders(
+    std::shared_ptr<AuthMiddleware> auth_middleware,
     std::shared_ptr<const metadata::IMetadataSecurityProvider> metadata_provider,
     PolicyEngine* policy_engine,
     std::string database_tenant_id) {
@@ -1004,6 +1011,7 @@ void McpServer::setAuthorizationProviders(
         throw std::logic_error(
             "MCP authorization providers must be attached before transports start");
     }
+    auth_middleware_ = std::move(auth_middleware);
     metadata_security_provider_ = std::move(metadata_provider);
     policy_engine_ = policy_engine;
     database_tenant_id_ = std::move(database_tenant_id);
@@ -1485,12 +1493,6 @@ std::optional<json> McpServer::authorizeMetadataRead() const {
         return std::nullopt;
     }
 
-    if (!metadata_security_provider_) {
-        return authorizationError(
-            "MCP_METADATA_PROVIDER_UNAVAILABLE",
-            "Metadata authorization provider is not configured");
-    }
-
     const auto& identity = *current_request_identity;
     if (identity.principal_id.empty() || identity.tenant_id.empty()) {
         return authorizationError(
@@ -1502,6 +1504,14 @@ std::optional<json> McpServer::authorizeMetadataRead() const {
         return authorizationError(
             "MCP_TENANT_MISMATCH",
             "Verified tenant does not own this database");
+    }
+    if (const auto stale = revalidateNetworkCredential()) {
+        return stale;
+    }
+    if (!metadata_security_provider_) {
+        return authorizationError(
+            "MCP_METADATA_PROVIDER_UNAVAILABLE",
+            "Metadata authorization provider is not configured");
     }
     try {
         metadata_security_provider_->assertPermission(
@@ -1545,6 +1555,9 @@ std::optional<json> McpServer::authorizeQueryExecution(
         return authorizationError(
             "MCP_TENANT_MISMATCH",
             "Verified tenant does not own this database");
+    }
+    if (const auto stale = revalidateNetworkCredential()) {
+        return stale;
     }
     if (!policy_engine_) {
         return authorizationError(
@@ -1662,6 +1675,31 @@ std::optional<json> McpServer::authorizeQueryExecution(
     return std::nullopt;
 }
 
+std::optional<json> McpServer::revalidateNetworkCredential() const {
+    if (!current_request_identity) {
+        return std::nullopt;
+    }
+    if (!auth_middleware_) {
+        return authorizationError(
+            "MCP_CREDENTIAL_PROVIDER_UNAVAILABLE",
+            "Credential currentness provider is not configured", 503);
+    }
+
+    const auto& identity = *current_request_identity;
+    AuthMiddleware::CredentialFenceRequirement requirement{
+        identity.credential_revision_handle,
+        identity.principal_id,
+        identity.tenant_id,
+        "admin"
+    };
+    if (!auth_middleware_->acquireCredentialCommitFence({requirement})) {
+        return authorizationError(
+            "MCP_CREDENTIAL_STALE",
+            "Credential is no longer current", 401);
+    }
+    return std::nullopt;
+}
+
 /**
  * @brief Handle Tools List.
  * @param[in] params Input parameter.
@@ -1752,6 +1790,11 @@ json McpServer::handleToolsCall(const json& params) {
         return createError(-32601, "Tool handler not available: " + name);
     }
     try {
+        if (network_authorized) {
+            if (const auto stale = revalidateNetworkCredential()) {
+                return *stale;
+            }
+        }
         const RequestIdentity request_identity = current_request_identity
             ? *current_request_identity
             : RequestIdentity{};
@@ -1851,6 +1894,11 @@ json McpServer::handleResourcesRead(const json& params) {
         }
     }
     try {
+        if (resource.network_authorized) {
+            if (const auto stale = revalidateNetworkCredential()) {
+                return *stale;
+            }
+        }
         json content = resource.handler(uri);
         return createSuccessResponse({
             {"contents", {{

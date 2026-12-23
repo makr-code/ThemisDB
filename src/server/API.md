@@ -493,25 +493,26 @@ The HTTP/1 plain and TLS sessions intercept WebSocket upgrades before the
 ordinary route pipeline. They invoke `requireRegisteredAccess(request, true)`
 for exact registered paths, but do not run the normal HTTP rate-limit or
 request-body checks. The current handshake policy table is `/v1/ws` and
-`/v2/ws` (`data:read`), `/v2/changes` and `/v2/cdc/stream` (`cdc:read`), and
+`/v2/ws` (`data:read`), `/v2/changes` and `/v2/cdc/stream` (`cdc:subscribe`), and
 `/mcp/ws` (`admin`). Generic upgrades additionally validate a bearer token when
 auth is enabled. These are source-level path boundaries, not claims about
 deployed exposure (`http_server.cpp:15704-15855,16176-16326`;
 `route_auth_policy.h:24-34,71-79`).
 
-The CDC paths have separate checks beyond that outer route scope:
-`WsChangeHandler::validate` requires `cdc:subscribe` for its dedicated
-`/v2/changes` and `/v2/cdc/stream` upgrade decisions, even though their outer
-registered scope is `cdc:read`. The current TCP and TLS rejection branches
-schedule their HTTP response through `doWrite()`. On the generic `/v1/ws` and
-`/v2/ws` paths, upgrade-token validation is not a subscription-time
-`cdc:subscribe` check. The generic message dispatcher accepts CDC subscriptions
-without that action check, and does not enforce collection visibility or
-tenant isolation for the supplied filtering context. The dedicated decision
-contains user and tenant identifiers, but the inspected handoff does not carry
-that identity into `/v2/cdc/stream` frame dispatch or CDC filtering. Do not
-infer authorization or isolation from an accepted upgrade or a prefix
-(`ws_handler.cpp:82-151`; `websocket_session.cpp:304-356`).
+The dedicated CDC paths now use the exact registered scope `cdc:subscribe`.
+`WsChangeHandler::validate` requires an enabled provider, a verified nonempty
+principal and tenant, and an exact tenant/collection `read` grant. The
+`/v2/changes` upgrade requires `collection=<name>`; caller-selected
+`key_prefix` values are rejected. Generic `/v1/ws` and `/v2/ws` upgrades retain
+their `data:read` boundary, but any CDC subscription frame must independently
+pass the current `cdc:subscribe` and exact collection checks. The session keeps
+the verified upgrade principal/tenant and authorization header, and
+re-authorizes each subscribe/ACK/unsubscribe frame and each queued CDC poll
+result. Revocation, credential replacement, tenant/principal drift, or policy
+removal closes the session before further event publication. `/v2/cdc/stream`
+does not accept a global prefix or fall back from an unavailable consumer group
+or partition decision (`ws_handler.cpp`, `websocket_session.cpp`,
+`cdc_ws_handler.cpp`).
 
 Generic WebSocket query dispatch constructs a synthetic request and calls
 `QueryApiHandler` directly rather than re-entering the HTTP route pipeline.
@@ -801,10 +802,10 @@ acceptance.
   Any non-security/test-only exception requires source evidence and explicit
   separation. The implementation and test evidence remain open in the
   [security roadmap](../security/ROADMAP.md).
-- Dedicated CDC WebSocket upgrades apply the outer `cdc:read` scope and a
-  separate `cdc:subscribe` validation; generic `/v1/ws` and `/v2/ws` CDC
-  subscriptions still lack a subscription-time `cdc:subscribe` check and
-  tenant/collection authorization. See the source-backed WebSocket contract
+- Dedicated CDC WebSocket upgrades, frames and deliveries now apply current
+  `cdc:subscribe` plus exact tenant/collection authorization. Generic
+  `/v1/ws` and `/v2/ws` CDC frames use the same delayed checks and cannot
+  inherit generic upgrade access. See the source-backed WebSocket contract
   above and the existing [CDC authorization task](ROADMAP.md#in-progress).
   Changefeed GET/SSE/ACK
   also do not establish tenant-scoped delivery or consumer ownership.
@@ -915,11 +916,20 @@ acceptance.
   permission. A missing provider makes HTTP unavailable with 503 and produces
   `MCP_METADATA_PROVIDER_UNAVAILABLE` for MCP. Missing/invalid HTTP
   credentials are 401; tenant mismatch or a denied metadata grant is 403.
-  These decisions occur before `SchemaManager`, metadata statistics/lineage or
-  other scan providers; no empty-schema or availability fallback is
-  substituted. Direct non-network MCP dispatch retains its existing explicit
-  local transport contract and must not be treated as an HTTP auth-disabled
-  mode.
+  The HTTP schema dispatcher also binds the original middleware-issued
+  principal, tenant, scope and credential revision. Immediately before schema
+  or metadata authorization and again before provider execution, the credential
+  must still be current. MCP schema and `query` dispatch performs the same
+  currentness check with the original network identity before exact policy and
+  immediately before the reviewed handler. Removed, replaced, unsupported or
+  otherwise stale revisions are typed 401 failures; a missing MCP credential-
+  currentness provider is 503. There is no fallback to a cached authorized
+  identity, principal, tenant or policy result.
+  These decisions occur before `SchemaManager`, `QueryEngine`, policy providers,
+  metadata statistics/lineage, or storage; no empty-schema or availability
+  fallback is substituted. Direct non-network MCP dispatch retains its
+  existing explicit local transport contract and must not be treated as an
+  HTTP auth-disabled mode.
 
   The network `query` tool parses or transpiles the complete request before
   execution, derives every explicit AQL `FOR` collection (including nested

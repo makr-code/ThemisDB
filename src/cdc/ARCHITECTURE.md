@@ -205,19 +205,18 @@ publishing; the feed append and outbox status update remain separate, and
 status-update failures are logged. This mechanism does not establish
 concurrent-relay uniqueness or deduplication after feed retention.
 
-The HTTP/TLS upgrade path for `/v2/cdc/stream` checks the registered
-`cdc:read` scope and the dedicated handler checks `cdc:subscribe`, but the
-validated user/tenant values are not passed to `CdcWebSocketHandler`. The
-handler accepts an ACK whenever its client-supplied sequence is greater than
-the current in-memory ACK; it does not bound the value by the last sequence
-sent. It advances the in-memory cursor and removes pending frames before
-`ConsumerGroupManager::commitOffset`, which only enforces monotonicity before
-writing the supplied sequence to RocksDB. A failed write is logged, and the
-write uses default `rocksdb::WriteOptions` without an explicit sync request;
-neither an ACK nor a successful `Put` establishes tenant isolation or an
-fsync-level power-loss guarantee. The path validator and handler/manager tests
-do not exercise authenticated HTTP/TLS dispatch with tenant-bound ACKs.
-See the [CDC WebSocket roadmap items](ROADMAP.md#http-sse-and-tenant-bound-delivery-contract).
+The HTTP/TLS upgrade path for `/v2/changes` and `/v2/cdc/stream` now registers
+the exact `cdc:subscribe` scope and retains the verified principal/tenant in
+the session. Named subscriptions bind one exact `collection`, reject caller
+`key_prefix`, and recheck the current credential plus exact tenant/collection
+policy for frames and manager delivery. ACKs above the last sent sequence are
+rejected, as are unknown subscriptions and unavailable group/partition
+decisions. Revocation closes/removes the session and clears CDC state. This
+establishes the WebSocket identity/delivery boundary, not durable
+consumer-group ownership, redelivery fsync semantics, HTTP/SSE isolation, or
+universal CDC capture. Real TCP evidence is registered in
+`tests/server/test_cdc_websocket_network.cpp` but was not executed by this
+work item; see the [CDC WebSocket roadmap item](ROADMAP.md#http-sse-and-tenant-bound-delivery-contract).
 
 `ChangefeedBuffer` is an optional in-memory producer for the feed; the tenant
 manager also constructs it. Its type-separated queues can reorder accepted
@@ -281,22 +280,21 @@ tenant or consumer ownership. A SSE/WebSocket session must therefore not be
 described as tenant-isolated or gap-free replay until identity propagation,
 cursor ownership and overflow outcomes are specified and tested.
 
-The dedicated `/v2/cdc/stream` upgrade is gated by the registered `cdc:read`
-policy and `WsChangeHandler::validate`'s `cdc:subscribe` authorization. The
-decision contains `user_id` and `tenant_id`, but the plain and TLS upgrade
-paths only log the user and construct `WebSocketSession` with the socket and
-server; they do not pass the decision into the session. `WebSocketSession::run`
-then constructs `CdcWebSocketHandler` with only the pending-ACK limit and
-optional `ConsumerGroupManager`, and frame dispatch passes the frame without
-principal context. Thus the upgrade is authenticated, but the inspected
-handler path does not bind subscriptions, partitions or ACK state to the
-authorized tenant or user. This is a host-to-module identity wiring gap, not
-evidence of an unauthenticated upgrade
-(`include/server/route_auth_policy.h:24-34`;
-`src/api/ws_handler.cpp:48-49,82-149`;
-`src/server/http_server.cpp:15807,15844-15878,16279,16316-16349`;
-`src/server/websocket_session.cpp:97-105,283-289`;
-`include/cdc/cdc_ws_handler.h:28-36`).
+The dedicated `/v2/cdc/stream` upgrade is gated by the registered
+`cdc:subscribe` policy. Plain and TLS paths pass its verified principal/tenant
+and authorization credential into `WebSocketSession`; each named
+subscription, ACK, unsubscribe, poll and event enqueue is rechecked against the
+current credential and exact collection grant. Unknown subscriptions,
+unavailable groups, failed partition decisions and ACKs beyond delivered
+sequence return errors. A denial clears CDC state and removes/closes the
+session. This closes the host-to-module WebSocket identity gap while leaving
+durable cross-process consumer ownership and generic HTTP/SSE isolation as
+separate roadmap work
+(`include/server/route_auth_policy.h`;
+`src/api/ws_handler.cpp`;
+`src/server/http_server.cpp`;
+`src/server/websocket_session.cpp`;
+`include/cdc/cdc_ws_handler.h`).
 
 With `THEMIS_ENABLE_SSE`, `keep_alive=true`, and an available manager,
 `handleStreamSse` registers a connection with `SseConnectionManager` before
@@ -354,8 +352,11 @@ E2E path. See the [Kafka roadmap item](ROADMAP.md#in-progress).
 removes the registered callback but does not wait for copies already in flight.
 Subscribers therefore need their own lifetime synchronization. An atomic
 closed flag alone does not prevent an already-started callback from touching
-destroyed state; the GraphQL and fallback SSE callback owners need explicit
-teardown coverage.
+destroyed state. The GraphQL and fallback SSE owners now give copied callbacks
+only independently owned queue state plus a shared lifetime flag, so teardown
+does not dereference handler or stream state. The focused real-Changefeed
+lifetime test covers concurrent publication, close, reset and destruction;
+sanitizer and transport-level teardown evidence remain separate gates.
 
 The target is a committed, replay-safe cursor and explicit scoped delivery
 semantics across source writes, group partitions and transport checkpoints.

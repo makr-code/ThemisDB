@@ -129,6 +129,8 @@ public:
      * @param[in] consumer_id Identifier of the consumer.
      * @param[in] up_to_sequence Input parameter.
      * @return Return value.
+     * @throws std::invalid_argument if the sequence exceeds events delivered to
+     *         this scoped consumer or its durable acknowledged sequence.
      */
     size_t acknowledgeUpTo(const std::string& consumer_id, uint64_t up_to_sequence);
 
@@ -171,6 +173,7 @@ private:
     struct ConsumerState {
         std::map<uint64_t, PendingEvent> pending;
         uint64_t acknowledged_up_to{0};
+        uint64_t highest_delivered_sequence{0};
         uint64_t total_delivered{0};
         uint64_t total_acknowledged{0};
         uint64_t total_redeliveries{0};

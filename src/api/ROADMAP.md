@@ -160,14 +160,17 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
       runner and persisted outcome are verified.
     - [ ] Tests cover host-owned engine lifetime through request completion;
       no result is described as committed unless storage evidence establishes it.
-- [ ] **P0: Make GraphQL subscription callbacks lifetime-safe**
+- [~] **P0: Make GraphQL subscription callbacks lifetime-safe**
   (Target: v2.5.0). `GraphQLWsHandler` captures a raw `this`; a callback may
   pass `alive_` before `reset()` destroys the handler. `Changefeed` snapshots
   callbacks and unsubscribe does not join them. Use shared callback-owned
   state or a proven teardown barrier without blocking under a lock needed by
-  the callback. Verify controlled callback/reset/destruction interleavings
-  against real Changefeed/RocksDB with sanitizer-enabled tests; the existing
-  flag-only tests are not lifetime evidence.
+  the callback. Progress (2026-12-22): CDC callbacks now retain only the
+  shared lifetime flag and delivery queue state, never the handler. The focused
+  `test_changefeed_callback_lifetime_server_FocusedTests` passed concurrent
+  publication versus `reset()` and destruction with real Changefeed/RocksDB.
+  Keep in progress for sanitizer-enabled interleavings and full transport
+  teardown evidence.
 - [ ] **P0: Make GraphQL subscription binding and output explicit**
   (Target: v2.5.0). `extractOnChangeCollection` accepts a literal string only:
   a valid `$collection` variable or a null feed can register without a CDC
@@ -186,15 +189,15 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   authentication/tenant authorization, outbound wakeup, bounded teardown and
   protocol negotiation. Prove with actual HTTP/TLS WebSocket clients and
   enabled/disabled build profiles; otherwise report unavailable explicitly.
-- [ ] **P0: Enforce CDC authorization for every WebSocket route**
-  (Target: v2.5.0). `WsChangeHandler` checks `cdc:subscribe` for dedicated
-  change-stream upgrades, but the generic server WebSocket upgrade checks
-  token validity only and its session also accepts `cdc`/`changefeed`
-  subscribe frames. Coordinate with [server ROADMAP](../server/ROADMAP.md)
-  to enforce the same action and tenant/collection authorization at every
-  subscription boundary, including revocation and auth-disabled policy.
-  Verify dedicated and generic TCP/TLS routes with valid tokens lacking or
-  possessing the scope, cross-tenant filters and reconnect.
+- [~] **P0: Enforce CDC authorization for every WebSocket route**
+  (Target: v2.5.0). Source now enforces `cdc:subscribe`, verified
+  principal/tenant and exact collection permission for dedicated upgrades,
+  generic CDC frames and manager delivery. Revocation and policy change close
+  the session; missing identity or global prefixes fail closed. Real TCP
+  coverage is registered, but build/test execution was explicitly not
+  performed in this work item. Coordinate with [server ROADMAP](../server/ROADMAP.md)
+  to complete TLS/reconnect, credential replacement and queued-write race
+  execution evidence.
 - [ ] **P0: Propagate transactional document outcomes over gRPC**
   (Target: v2.5.0). `src/api/themisdb_grpc_service.cpp` maps an empty
   `readEntityJson` result to 404 and returns mutation errors without deciding

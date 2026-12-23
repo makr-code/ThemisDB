@@ -121,6 +121,8 @@ public:
      * @return InProgress on writer-gate contention; Error on invalid input,
      *         malformed entity, duplicate value, scan or write failure.
      *         Pre-commit errors discard the staged batch.
+     *         An exact active recreation succeeds without mutation; a changed
+     *         active definition is rejected before staging.
      * @note Concurrent secondary-index entity writes are excluded from the
      *       scan-to-atomic-publication interval by the RocksDB writer gate.
      */
@@ -133,6 +135,8 @@ public:
      * @return InProgress on writer-gate contention; Error on invalid input,
      *         malformed entity, duplicate tuple, scan or write failure.
      *         Pre-commit errors discard the staged batch.
+     *         An exact active recreation succeeds without mutation; changed
+     *         columns, order or uniqueness are rejected.
      * @note Concurrent secondary-index entity writes are excluded from the
      *       scan-to-atomic-publication interval by the RocksDB writer gate.
      */
@@ -153,6 +157,7 @@ public:
     // Partial (filtered) index: only indexes rows satisfying the given predicate.
     // Predicate syntax: "field = 'value'", "field > 123", "field IS NOT NULL", etc.
     // Key schema: pidx:<table>:<column>:<encoded_value>:<PK>
+    /// Exact active recreations are idempotent; changed predicates or uniqueness are rejected.
     Status createPartialIndex(std::string_view table, std::string_view column,
                               std::string_view predicate, bool unique = false);
     /// @brief Atomically removes partial entries, shadow entries, metadata, and state.
@@ -173,6 +178,8 @@ public:
      * @return InProgress on writer-gate contention; Error on invalid input,
      *         malformed entity, scan or write failure. Pre-commit errors
      *         discard the staged batch.
+     *         An exact active recreation succeeds without mutation; a changed
+     *         active type or definition is rejected.
      * @note Concurrent secondary-index entity writes are excluded from the
      *       scan-to-atomic-publication interval by the RocksDB writer gate.
      */
@@ -190,6 +197,8 @@ public:
      * @return InProgress on writer-gate contention; Error on invalid input,
      *         malformed entity, duplicate value, scan or write failure.
      *         Pre-commit errors discard the staged batch.
+     *         An exact active recreation succeeds without mutation; changed
+     *         type or uniqueness is rejected.
      * @note Concurrent secondary-index entity writes are excluded from the
      *       scan-to-atomic-publication interval by the RocksDB writer gate.
      */
@@ -199,12 +208,16 @@ public:
     Status dropSparseIndex(std::string_view table, std::string_view column);
     bool hasSparseIndex(std::string_view table, std::string_view column) const;
 
+    /// Exact active recreations are idempotent; changed definitions are rejected.
+    /// The writer gate is held through check and publication.
     // Geo-Index: GeoJSON-Punkt-Speicherung mit Bounding-Box und Radius-Queries
     // Erwartet Felder: "lat" (double) und "lon" (double) oder GeoJSON "geometry"
     Status createGeoIndex(std::string_view table, std::string_view column);
     Status dropGeoIndex(std::string_view table, std::string_view column);
     bool hasGeoIndex(std::string_view table, std::string_view column) const;
 
+    /// Exact active recreations are idempotent; changed TTL values are rejected.
+    /// The writer gate is held through check and publication.
     // TTL-Index: Time-To-Live für automatisches Löschen nach Ablauf
     // ttl_seconds: Lebensdauer in Sekunden
     Status createTTLIndex(std::string_view table, std::string_view column, int64_t ttl_seconds);
@@ -223,6 +236,7 @@ public:
         bool normalize_umlauts = false; // de: ä->a, ö->o, ü->u, ß->ss
     };
     
+    /// Exact active recreations are idempotent; changed full-text configuration is rejected.
     // Overload: use default FulltextConfig
     Status createFulltextIndex(std::string_view table, std::string_view column);
     Status createFulltextIndex(std::string_view table, std::string_view column, const FulltextConfig& config);

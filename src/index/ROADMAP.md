@@ -412,9 +412,7 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   writers cannot publish inside that interval, and gate contention returns
   `InProgress` without a fallback. Focused concurrent put/delete, contention,
   rollback/retry and reopen cases pass in
-  `test_secondary_index_staged_writes_IndexFocusedTests`. This does not define
-  complete replacement/generation semantics or fence the unsupported index
-  categories. Geo, partial and full-text
+  `test_secondary_index_staged_writes_IndexFocusedTests`. Geo, partial and full-text
   creation reject populated tables instead of backfilling. The bounded drop
   slice is now implemented for regular, composite, sparse, range, partial and
   SecondaryIndexManager full-text categories: cleanup scans are checked,
@@ -427,8 +425,21 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   P0 item remains open for complete create/replace and generation semantics.
   The full-text namespace layout is unchanged; the standalone `InvertedIndex`
   retains its separate direct-write, reverse-key and metadata-state lifecycle.
-  Repeated creation can still replace definitions or encounter stale entries
-  outside this bounded cleanup behavior.
+  Standalone and populated-table unsupported-category publication semantics
+  remain outside this bounded lifecycle.
+  Progress (2026-12-22): every `SecondaryIndexManager::create*Index` path now
+  acquires the shared writer gate before definition comparison and retains it
+  through scan and publication. An active exact definition is an idempotent
+  success that performs no write, generation change, rescan or cache
+  invalidation. A changed type, uniqueness, composite slot/column order, TTL,
+  partial predicate or full-text configuration is rejected before staging
+  replacement state, so the active definition, generation and entries remain
+  unchanged. Geo, TTL, full-text and partial creation now use the same check
+  and gate even though their populated-table backfill remains unsupported.
+  Real-RocksDB focused source coverage records the complete keyspace for exact
+  recreation and rejection across regular, composite, sparse, range, geo, TTL,
+  full-text and partial categories. No replacement/migration fallback was
+  added, and execution remains unclaimed.
 
   Define create, replace and drop semantics with explicit build/active/failed
   state, duplicate detection, safe type-specific cleanup, and a writer fence
@@ -448,9 +459,10 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   assuming their metadata or mutation operations are interchangeable. Verify
   cancellation and peak memory for large builds; the current synchronous
   implementation is O(N), and unique builds retain an additional O(N) value
-  set. Completion of the full P0 still requires implemented and executed
-  creation/replacement, writer-fence, standalone `InvertedIndex`, cancellation,
-  memory and failure evidence; the drop cleanup slice alone must not close it.
+  set.   Completion of the full P0 still requires implemented and executed replacement
+  decisions, populated-table support for the remaining categories, standalone
+  `InvertedIndex`, cancellation, memory and failure evidence; the exact-create
+  and bounded drop slices alone must not close it.
 - [~] **P0: Make secondary-index rebuilds complete and recoverable**
   (Target: v2.5.0). The direct `rebuildIndex` contract returns `Status` and
   uses the same checked shadow build/publication protocol as online rebuild.

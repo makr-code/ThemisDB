@@ -73,11 +73,6 @@ void SchemaApiHandler::setDatabaseTenantId(std::string tenant_id) {
 std::optional<http::response<http::string_body>>
 SchemaApiHandler::authorizeMetadataRequest(
     const http::request<http::string_body>& req) const {
-    if (!metadata_security_provider_) {
-        return makeError(req, http::status::service_unavailable,
-                         "Metadata authorization provider is not configured");
-    }
-
     if (!auth_middleware_ || !auth_middleware_->isEnabled()) {
         return makeError(req, http::status::unauthorized,
                          "Metadata authorization requires enabled authentication");
@@ -190,6 +185,27 @@ SchemaApiHandler::authorizeMetadataRequest(
         }
     }
 
+    const bool write_operation =
+        operation == metadata::MetadataOperation::WRITE_SCHEMA ||
+        operation == metadata::MetadataOperation::WRITE_STATISTICS ||
+        operation == metadata::MetadataOperation::WRITE_LINEAGE ||
+        operation == metadata::MetadataOperation::ADMIN;
+    const AuthMiddleware::CredentialFenceRequirement credential{
+        identity.credential_revision_handle,
+        identity.user_id,
+        identity.tenant_id,
+        write_operation ? "schema:write" : "schema:read"
+    };
+    if (!auth_middleware_->acquireCredentialCommitFence({credential})) {
+        return makeError(req, http::status::unauthorized,
+                         "Credential is no longer current");
+    }
+
+    if (!metadata_security_provider_) {
+        return makeError(req, http::status::service_unavailable,
+                         "Metadata authorization provider is not configured");
+    }
+
     try {
         metadata_security_provider_->assertPermission(
             identity.user_id, operation, resource);
@@ -199,6 +215,11 @@ SchemaApiHandler::authorizeMetadataRequest(
     } catch (const std::exception&) {
         return makeError(req, http::status::internal_server_error,
                          "Metadata authorization provider failed");
+    }
+
+    if (!auth_middleware_->acquireCredentialCommitFence({credential})) {
+        return makeError(req, http::status::unauthorized,
+                         "Credential is no longer current");
     }
 
     return std::nullopt;

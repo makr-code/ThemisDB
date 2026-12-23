@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 #include "cdc/changefeed_buffer.h"
 #include "cdc/changefeed.h"
+#include "cdc/cdc_error.h"
 #include "cdc/dead_letter_queue.h"
 #include <rocksdb/utilities/transaction_db.h>
 #include <filesystem>
@@ -23,10 +24,12 @@ using namespace themis::cdc;
 class ChangefeedBufferTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        test_db_path_ = "/tmp/test_cfbuf_" +
-                        std::to_string(std::chrono::steady_clock::now()
-                                           .time_since_epoch()
-                                           .count());
+        test_db_path_ = (std::filesystem::temp_directory_path() /
+                         ("themis_test_cfbuf_" +
+                          std::to_string(std::chrono::steady_clock::now()
+                                             .time_since_epoch()
+                                             .count())))
+                            .string();
         fs::create_directories(test_db_path_);
 
         rocksdb::Options opts;
@@ -174,6 +177,160 @@ TEST_F(ChangefeedBufferTest, RecordMultipleEventsBeforeFlush) {
     EXPECT_GE(stats.events_buffered.load(), 10u);
 
     buf.stop(); // stop performs final flush
+}
+
+TEST_F(ChangefeedBufferTest, AcceptsExactEventLimitAndRejectsLimitPlusOne) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 100;
+    cfg.max_total_events = 2;
+    cfg.max_memory_bytes = 1024 * 1024;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    buf.start();
+
+    EXPECT_EQ(buf.recordEvent(makePut("limit_0")).sequence, 0u);
+    EXPECT_EQ(buf.recordEvent(makePut("limit_1")).sequence, 0u);
+
+    auto before = buf.getStats();
+    EXPECT_EQ(before.current_buffer_size, 2u);
+
+    try {
+        buf.recordEvent(makePut("limit_2"));
+        FAIL() << "limit+1 admission unexpectedly succeeded";
+    } catch (const CDCException& ex) {
+        EXPECT_EQ(ex.code(), ErrorCode::BUFFER_OVERFLOW);
+    }
+
+    auto after = buf.getStats();
+    EXPECT_EQ(after.current_buffer_size, 2u);
+    EXPECT_EQ(after.events_buffered.load(), 2u);
+    EXPECT_EQ(after.buffer_overflow_count.load(), 1u);
+}
+
+TEST_F(ChangefeedBufferTest, RejectsSingleEventLargerThanMemoryLimit) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 100;
+    cfg.max_total_events = 100;
+    cfg.max_memory_bytes = 64;
+    cfg.compress_payloads = false;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    buf.start();
+
+    EXPECT_THROW(
+        {
+            try {
+                buf.recordEvent(makePut("oversized", std::string(256, 'x')));
+            } catch (const CDCException& ex) {
+                EXPECT_EQ(ex.code(), ErrorCode::BUFFER_OVERFLOW);
+                throw;
+            }
+        },
+        CDCException);
+
+    auto stats = buf.getStats();
+    EXPECT_EQ(stats.current_buffer_size, 0u);
+    EXPECT_EQ(stats.current_buffer_memory, 0u);
+    EXPECT_EQ(stats.events_buffered.load(), 0u);
+}
+
+TEST_F(ChangefeedBufferTest, ConcurrentAdmissionNeverExceedsSynchronousCap) {
+    constexpr size_t kLimit = 32;
+    constexpr size_t kThreads = 8;
+    constexpr size_t kEventsPerThread = 64;
+
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 1000;
+    cfg.max_total_events = kLimit;
+    cfg.max_memory_bytes = 4 * 1024 * 1024;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    buf.start();
+
+    std::atomic<size_t> admitted{0};
+    std::atomic<size_t> rejected{0};
+    std::vector<std::thread> threads;
+    threads.reserve(kThreads);
+    for (size_t thread = 0; thread < kThreads; ++thread) {
+        threads.emplace_back([&, thread] {
+            for (size_t i = 0; i < kEventsPerThread; ++i) {
+                try {
+                    buf.recordEvent(makePut(
+                        "concurrent_" + std::to_string(thread) + "_" +
+                        std::to_string(i)));
+                    ++admitted;
+                } catch (const CDCException& ex) {
+                    if (ex.code() == ErrorCode::BUFFER_OVERFLOW) {
+                        ++rejected;
+                    } else {
+                        throw;
+                    }
+                }
+            }
+        });
+    }
+    for (auto& thread : threads) {
+        thread.join();
+    }
+
+    EXPECT_EQ(admitted.load(), kLimit);
+    EXPECT_EQ(rejected.load(), kThreads * kEventsPerThread - kLimit);
+    auto stats = buf.getStats();
+    EXPECT_EQ(stats.current_buffer_size, kLimit);
+    EXPECT_LE(stats.current_buffer_memory, cfg.max_memory_bytes);
+}
+
+TEST_F(ChangefeedBufferTest, FlushFailureReturnsExplicitErrorAndRollsBackAdmissionState) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 100;
+    cfg.max_total_events = 1;
+    cfg.max_memory_bytes = 1024;
+    cfg.compress_payloads = false;
+    cfg.max_retry_attempts = 0;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    buf.start();
+
+    auto corrupt = makePut("flush_failure", "not-zstd");
+    corrupt.metadata["_compressed"] = true;
+    EXPECT_EQ(buf.recordEvent(corrupt).sequence, 0u);
+
+    try {
+        buf.flush();
+        FAIL() << "failed flush unexpectedly returned success";
+    } catch (const CDCException& ex) {
+        EXPECT_EQ(ex.code(), ErrorCode::BUFFER_FLUSH_FAILED);
+    }
+
+    auto stats = buf.getStats();
+    EXPECT_EQ(stats.current_buffer_size, 1u);
+    EXPECT_GT(stats.current_buffer_memory, 0u);
+    EXPECT_EQ(stats.events_flushed.load(), 0u);
+    EXPECT_GE(stats.flush_errors.load(), 1u);
+
+    EXPECT_THROW(
+        buf.recordEvent(makePut("still_full")),
+        CDCException);
+    EXPECT_EQ(buf.getStats().current_buffer_size, 1u);
+}
+
+TEST_F(ChangefeedBufferTest, StatsSnapshotsRemainStableAfterMutation) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 100;
+    cfg.max_total_events = 10;
+    cfg.max_memory_bytes = 1024 * 1024;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    buf.start();
+
+    EXPECT_EQ(buf.recordEvent(makePut("snapshot_0")).sequence, 0u);
+    auto snapshot = buf.getStats();
+    EXPECT_EQ(snapshot.current_buffer_size, 1u);
+
+    EXPECT_EQ(buf.recordEvent(makePut("snapshot_1")).sequence, 0u);
+    EXPECT_EQ(snapshot.current_buffer_size, 1u);
+    EXPECT_EQ(snapshot.events_buffered.load(), 1u);
+    EXPECT_EQ(buf.getStats().current_buffer_size, 2u);
 }
 
 // ---------------------------------------------------------------------------
@@ -473,4 +630,9 @@ TEST_F(ChangefeedBufferTest, PutAndDeleteEventsBufferedSeparately) {
     EXPECT_EQ(events.size(), 3u);
 
     buf.stop();
+}
+
+int main(int argc, char** argv) {
+    testing::InitGoogleTest(&argc, argv);
+    return RUN_ALL_TESTS();
 }

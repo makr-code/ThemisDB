@@ -827,8 +827,16 @@ and storage closes exactly once.
   wiring cases and exact discovery inventory passed. HTTP schema/metadata
   routes also fail closed with 503 when the production metadata provider is
   absent; the real socket-path HTTP and MCP missing-provider case passed along
-  with `SchemaApiMetadataSecurityFocusedTests`. Broader revocation, sustained-load, and credential
-  mutation evidence remains part of the transport qualification gates.
+  with `SchemaApiMetadataSecurityFocusedTests`. Source now revalidates the
+  ingress credential revision, principal and tenant immediately before exact
+  metadata/collection policy and again before reviewed schema/query provider
+  dispatch. Removed, replaced or otherwise stale revisions are typed 401
+  outcomes, missing currentness providers are 503, and no cached-authorization
+  fallback is permitted. Focused source regressions cover real HTTP schema
+  dispatch plus MCP schema/query dispatch, missing providers and zero metadata-
+  provider access after revocation; execution evidence is not claimed in this
+  worktree. Broader sustained-load and credential-provider qualification remain
+  part of the transport qualification gates.
 - [ ] **P1: Reconcile the published HTTP stats schema**
   (Target: v2.5.0). The static
   [OpenAPI document](../../docs/openapi.yaml) describes top-level
@@ -941,43 +949,64 @@ and storage closes exactly once.
   and cross-tenant credentials, denied collections and unavailable
   dependencies. Direct dispatch tests and source presence do not prove a live
   RPC endpoint.
-- [ ] **P0: Close CDC WebSocket authorization and rejection gaps**
-  (Target: v2.5.0). Dedicated `/v2/changes` and `/v2/cdc/stream` upgrades
-  validate `cdc:subscribe` after the outer registered policy checks only
-  `cdc:read`; current TCP/TLS denial branches do schedule their HTTP response.
-  Generic `/v1/ws` and `/v2/ws` upgrades validate a token when auth is enabled,
-  but generic CDC subscriptions have no subscription-time `cdc:subscribe`
-  check. Preserve the authenticated principal/tenant from the dedicated
-  decision through frame dispatch, authorize each requested collection, and
-  define revocation, disabled-auth and reconnect behavior. Add per-message
-  authorization tests across generic and dedicated paths, both TCP and TLS,
-  including no token, valid token without scope, scoped/revoked tokens and
-  cross-tenant requests; assert an actual denial response and zero unauthorized
-  event delivery. Existing fixtures are not live-ingress proof.
-- [ ] **P0: Bind changefeed reads and ACKs to trusted identity**
+- [~] **P0: Close CDC WebSocket authorization and rejection gaps**
+  (Target: v2.5.0). The dedicated registered routes now require
+  `cdc:subscribe` directly. `WsChangeHandler`, `WebSocketSession` and
+  `CdcWebSocketHandler` bind the verified principal/tenant and exact
+  tenant/collection grant to upgrade, frame processing and event polling;
+  global `key_prefix`, identity drift and group/partition fallbacks fail
+  closed. Manager delivery rechecks current authorization and revocation
+  closes/removes the session. Source evidence is in `route_auth_policy.h`,
+  `api/ws_handler.cpp`, `server/websocket_session.cpp` and
+  `cdc/cdc_ws_handler.cpp`. `test_cdc_websocket_network.cpp` adds real TCP
+  HTTP-upgrade coverage for missing/insufficient scope, cross-tenant
+  collection denial, generic-frame rejection, revocation, zero subsequent
+  delivery and manager/session cleanup. The revocation path performs an
+  executor-owned transport abort instead of waiting for a synchronous
+  WebSocket close handshake, so an outstanding async read cannot retain the
+  session. Exact target:
+  `module_server_test_cdc_websocket_network_focused`; CTest:
+  `test_cdc_websocket_network_server_FocusedTests`. On 2026-12-22 the focused
+  target built and all six real TCP cases passed, including credential and
+  policy revocation, zero subsequent delivery and manager cleanup. Keep in
+  progress until TLS/reconnect, credential replacement and retained-queue
+  race coverage are executed.
+- [~] **P0: Bind changefeed reads and ACKs to trusted identity**
   (Target: v2.5.0). `handleGet`, `handleStreamSse` and `handleStreamAck`
-  perform `cdc:read` scope checks but do not call
-  `checkAuthAndResolveTenant`; prefixes and `consumer_id` are caller-supplied,
-  and the delivery tracker is keyed by the latter. Define tenant/collection
-  visibility and principal-scoped consumer ownership before wiring shared
-  authorization into these paths; do not infer isolation from a prefix.
-  Verify two principals/tenants, conflicting IDs, no prefix, replay, ACK,
-  revocation and disabled-auth policy through real HTTP dispatch and real
-  persisted events. Unauthorized reads/ACKs must not reveal or mutate another
-  principal's state.
-- [ ] **P0: Synchronize fallback SSE callback teardown**
+  now require an exact `collection`, verified `cdc:read`, matching configured
+  tenant, and an exact tenant/collection `read` grant. Raw `key_prefix` is
+  rejected; credential revision and policy fences are rechecked before batch
+  delivery and ACK mutation. Delivery tracker keys are namespaced by verified
+  tenant, principal and collection, and ACKs above the highest delivered
+  sequence are rejected. `THEMIS_ENABLE_SSE` is now propagated to the production
+  `themis_network` target, so the live subscription path is actually compiled.
+  Progress (2026-12-22): `test_cdc_http_authorization_network_server_FocusedTests`
+  passed real HTTP missing/cross-tenant/policy/revocation cases, principal-
+  scoped ACKs, future-ACK rejection, positive live delivery and termination
+  after revocation. The delivery-tracker and direct subscription-auth focused
+  CTests, plus basic and extended real-HTTP SSE CTests, passed. Extended
+  coverage verifies Last-Event-ID resume, bounded `max_events` live drains and
+  exported queue-drop metrics. Keep in progress for disabled-auth deployment
+  coverage, TLS, sustained sanitizer/race testing and durable consumer/group
+  ownership.
+- [~] **P0: Synchronize fallback SSE callback teardown**
   (Target: v2.5.0). `AsyncSSEStream` registers a callback capturing `this`;
   Changefeed may have already copied it when stream destruction unsubscribes.
-  Prevent callbacks from accessing destroyed stream/output state and drain or
-  cancel in-flight callbacks without deadlock. Test deterministic callback
-  versus disconnect, timeout, exception and shutdown interleavings with real
-  Changefeed and sanitizers; keep bounded backpressure and replay semantics
-  aligned with the SSE task below.
-- [ ] **P0: Bound WebSocket session lifecycle and synchronize subscription state**
+  The callback now captures only independently owned queue state and closes the
+  delivery flag before cancelling the subscription; copied in-flight callbacks
+  cannot dereference the stream or its output. Progress (2026-12-22):
+  `test_changefeed_callback_lifetime_server_FocusedTests` passed concurrent
+  publication versus close using real Changefeed/RocksDB. Keep in progress for
+  sanitizer-enabled callback/disconnect/timeout/exception interleavings and
+  alignment of bounded replay semantics with the SSE task below.
+- [~] **P0: Bound WebSocket session lifecycle and synchronize subscription state**
   (Target: v2.5.0). `WebSocketManager` stores owning session pointers;
-  inspected `src/` has no caller of `removeSession` on close/error, and
-  `getCDCSubscribedSessions` scans retained sessions. `isSubscribedToCDC`
-  reads `cdc_subscribed_` without the writer's mutex in a multi-worker server.
+  Handshake/read/write failure, normal close and CDC authorization rejection
+  now call `removeSession`; `isSubscribedToCDC` synchronizes legacy state.
+  Authorization rejection now aborts the transport on its owning executor
+  after atomically retiring the session, and the real-TCP cleanup/revocation
+  cases pass. This closes the stale-manager and inspected data-race portion
+  only.
   The HTTP outbound queue is bounded by entry count, not bytes, and slow
   readers can retain queued entries; the separate wire-WebSocket queue has no
   observed bound. HTTP CDC progress after enqueue is not a network ACK or

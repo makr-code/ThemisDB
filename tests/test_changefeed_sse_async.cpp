@@ -297,24 +297,26 @@ TEST_F(AsyncSSEStreamTest, SubscriptionCleanedUpOnDestruction) {
     std::ostringstream output = {};
 
     AsyncSSEStream::Config config;
-    config.max_duration_seconds = 10;  // Long timeout
+    config.max_duration_seconds = 10;
     config.heartbeat_interval_ms = 0;
 
     {
         AsyncSSEStream stream(changefeed_, output, "", config);
-        // Destructor should clean up subscription
+        std::thread stream_thread([&stream] { stream.run(); });
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        stream.close();
+        stream_thread.join();
     }
 
-    // If subscription wasn't cleaned up properly, this event might be delivered
-    // to a non-existent subscriber, which should cause no issues
     themis::Changefeed::ChangeEvent event;
     event.key = "test_after_destruction";
     event.value = "test";
     event.type = themis::Changefeed::ChangeEventType::EVENT_PUT;
     event.timestamp_ms = std::chrono::system_clock::now().time_since_epoch().count() / 1'000'000;
 
-    // This should not crash or cause issues even though stream is destroyed
     EXPECT_NO_THROW(changefeed_->recordEvent(event));
+    EXPECT_TRUE(output.str().empty());
 }
 
 } // namespace

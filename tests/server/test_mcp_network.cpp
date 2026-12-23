@@ -47,7 +47,10 @@
 namespace themis::server {
 struct McpHttpTestAccess {
     static void setAuth(HttpServer& server) {
-        server.auth_ = std::make_shared<themis::AuthMiddleware>();
+        if (!server.auth_) {
+            server.auth_ = std::make_shared<themis::AuthMiddleware>();
+        }
+        server.auth_->clearTokens();
         themis::AuthMiddleware::TokenConfig token;
         token.token = "mcp-network-admin-token";
         token.user_id = "mcp-admin";
@@ -69,6 +72,12 @@ struct McpHttpTestAccess {
         denied.user_id = "mcp-denied";
         denied.scopes = {"admin"};
         server.auth_->addToken(std::move(denied));
+        themis::AuthMiddleware::TokenConfig metadata_denied;
+        metadata_denied.token = "mcp-network-metadata-denied-token";
+        metadata_denied.user_id = "metadata-denied";
+        metadata_denied.tenant_id = "tenant-a";
+        metadata_denied.scopes = {"admin", "schema:read"};
+        server.auth_->addToken(std::move(metadata_denied));
         if (!server.policy_engine_) {
             server.policy_engine_ = std::make_unique<themis::PolicyEngine>();
         }
@@ -147,6 +156,11 @@ struct McpHttpTestAccess {
             *server.mcp_server_);
     }
 
+    static void clearCredentialProvider(HttpServer& server) {
+        themis::server::McpServerTestAccess::clearCredentialProvider(
+            *server.mcp_server_);
+    }
+
     static auto routeWithoutPeerContext(
         HttpServer& server, const boost::beast::http::request<boost::beast::http::string_body>& request) {
         return server.routeRequest(request, {});
@@ -165,6 +179,26 @@ struct McpHttpTestAccess {
 
     static void revokeAdmin(HttpServer& server) {
         server.auth_->removeToken("mcp-network-admin-token");
+    }
+
+    static std::string credentialRevision(
+        HttpServer& server, const std::string& token, const std::string& scope) {
+        const auto result = server.auth_->authorize(token, scope);
+        EXPECT_TRUE(result.authorized) << result.reason;
+        return result.credential_revision_handle;
+    }
+
+    static void revokeTenant(HttpServer& server) {
+        server.auth_->removeToken("mcp-network-tenant-token");
+    }
+
+    static void replaceTenant(HttpServer& server) {
+        themis::AuthMiddleware::TokenConfig token;
+        token.token = "mcp-network-tenant-token";
+        token.user_id = "mcp-tenant-replacement";
+        token.tenant_id = "tenant-a";
+        token.scopes = {"admin", "schema:read"};
+        server.auth_->addToken(std::move(token));
     }
 
     static void addApprover(HttpServer& server) {
@@ -356,9 +390,11 @@ struct McpHttpTestAccess {
     static nlohmann::json dispatchAuthenticated(
         HttpServer& server, const nlohmann::json& request,
         const std::string& principal_id, const std::string& tenant_id,
-        const std::vector<std::string>& groups) {
+        const std::vector<std::string>& groups,
+        const std::string& credential_revision_handle = {}) {
         return McpServerTestAccess::dispatchAuthenticated(
-            *server.mcp_server_, request, principal_id, tenant_id, groups);
+            *server.mcp_server_, request, principal_id, tenant_id, groups,
+            credential_revision_handle);
     }
 
     static nlohmann::json dispatch(HttpServer& server, const nlohmann::json& request) {
@@ -384,6 +420,28 @@ public:
 
     std::mutex mutex;
     std::vector<json> events;
+};
+
+class CountingMetadataSecurityProvider final
+    : public themis::metadata::InMemoryRbacMetadataSecurityProvider {
+public:
+    bool hasPermission(std::string_view principal,
+                       themis::metadata::MetadataOperation operation,
+                       std::string_view resource) const override {
+        access_count.fetch_add(1, std::memory_order_relaxed);
+        return themis::metadata::InMemoryRbacMetadataSecurityProvider::hasPermission(
+            principal, operation, resource);
+    }
+
+    void assertPermission(std::string_view principal,
+                          themis::metadata::MetadataOperation operation,
+                          std::string_view resource) const override {
+        access_count.fetch_add(1, std::memory_order_relaxed);
+        themis::metadata::InMemoryRbacMetadataSecurityProvider::assertPermission(
+            principal, operation, resource);
+    }
+
+    mutable std::atomic<int> access_count{0};
 };
 
 class ScopedEnvironmentVariable final {
@@ -659,7 +717,7 @@ protected:
         config.enable_websocket = true;
         config.entity_tenant_id = "tenant-a";
         metadata_provider_ =
-            std::make_shared<themis::metadata::InMemoryRbacMetadataSecurityProvider>();
+            std::make_shared<CountingMetadataSecurityProvider>();
         metadata_provider_->grant(
             "mcp-tenant-admin",
             themis::metadata::MetadataOperation::READ_SCHEMA,
@@ -959,8 +1017,7 @@ protected:
     std::shared_ptr<themis::GraphIndexManager> graph_;
     std::shared_ptr<themis::VectorIndexManager> vector_;
     std::shared_ptr<themis::TransactionManager> tx_;
-    std::shared_ptr<themis::metadata::InMemoryRbacMetadataSecurityProvider>
-        metadata_provider_;
+    std::shared_ptr<CountingMetadataSecurityProvider> metadata_provider_;
     std::unique_ptr<themis::server::HttpServer> server_;
     uint16_t port_ = 0;
 };
@@ -2299,7 +2356,9 @@ TEST_F(McpNetworkTest, SchemaAndQueryAuthorizationFailBeforeProvidersExecute) {
             {"params", {{"_meta", metadata}, {"name", "get_schema"},
                         {"arguments", json::object()}}}
         },
-        "metadata-denied", "tenant-a", {});
+        "metadata-denied", "tenant-a", {},
+        themis::server::McpHttpTestAccess::credentialRevision(
+            *server_, "mcp-network-metadata-denied-token", "admin"));
     ASSERT_TRUE(schema.contains("error")) << schema.dump();
     EXPECT_EQ(schema["error"]["code"], -32001);
     EXPECT_EQ(schema["error"]["data"]["error_code"], "MCP_METADATA_ACCESS_DENIED");
@@ -2312,7 +2371,9 @@ TEST_F(McpNetworkTest, SchemaAndQueryAuthorizationFailBeforeProvidersExecute) {
             {"method", "resources/read"},
             {"params", {{"_meta", metadata}, {"uri", "schema://database"}}}
         },
-        "metadata-denied", "tenant-a", {});
+        "metadata-denied", "tenant-a", {},
+        themis::server::McpHttpTestAccess::credentialRevision(
+            *server_, "mcp-network-metadata-denied-token", "admin"));
     ASSERT_TRUE(resource.contains("error")) << resource.dump();
     EXPECT_EQ(resource["error"]["data"]["error_code"], "MCP_METADATA_ACCESS_DENIED");
     EXPECT_EQ(resource.dump().find("\"nodes\""), std::string::npos);
@@ -2327,7 +2388,9 @@ TEST_F(McpNetworkTest, SchemaAndQueryAuthorizationFailBeforeProvidersExecute) {
                             {"language", "aql"}
                         }}}}
         },
-        "mcp-tenant-admin", "tenant-a", {});
+        "mcp-tenant-admin", "tenant-a", {},
+        themis::server::McpHttpTestAccess::credentialRevision(
+            *server_, "mcp-network-tenant-token", "admin"));
     ASSERT_TRUE(query.contains("error")) << query.dump();
     EXPECT_EQ(query["error"]["data"]["error_code"], "MCP_QUERY_ACCESS_DENIED");
     EXPECT_EQ(query.dump().find("protected-value"), std::string::npos);
@@ -2344,7 +2407,9 @@ TEST_F(McpNetworkTest, SchemaAndQueryAuthorizationFailBeforeProvidersExecute) {
                             {"principal", "mcp-tenant-admin"}
                         }}}}
         },
-        "mcp-tenant-admin", "tenant-a", {});
+        "mcp-tenant-admin", "tenant-a", {},
+        themis::server::McpHttpTestAccess::credentialRevision(
+            *server_, "mcp-network-tenant-token", "admin"));
     ASSERT_TRUE(spoofed.contains("error")) << spoofed.dump();
     EXPECT_EQ(spoofed["error"]["data"]["error_code"],
               "MCP_CALLER_IDENTITY_IN_ARGUMENTS");
@@ -2397,6 +2462,140 @@ TEST_F(McpNetworkTest, HttpAndMcpSchemaReadsRejectMissingProvider) {
     EXPECT_EQ(
         event["error"]["data"]["error_code"],
         "MCP_METADATA_PROVIDER_UNAVAILABLE");
+
+    const auto missing_query = postMcp({
+        {"jsonrpc", "2.0"}, {"id", "query-provider-missing"},
+        {"method", "tools/call"},
+        {"params", {{"_meta", metadata}, {"name", "query"},
+                    {"arguments", {
+                        {"query", "FOR x IN orders RETURN x"},
+                        {"language", "aql"}}}}}
+    }, std::string(kProtocolVersion), std::string(kOrigin),
+        "Bearer mcp-network-tenant-token");
+    ASSERT_EQ(missing_query.result(), http::status::ok) << missing_query.body();
+    ASSERT_EQ(missing_query.body().rfind(prefix, 0), 0);
+    const auto query_event_end = missing_query.body().find("\r\n\r\n");
+    ASSERT_NE(query_event_end, std::string::npos);
+    const auto query_event = json::parse(missing_query.body().substr(
+        prefix.size(), query_event_end - prefix.size()));
+    ASSERT_TRUE(query_event.contains("error")) << query_event.dump();
+    EXPECT_EQ(query_event["error"]["data"]["error_code"],
+              "MCP_QUERY_POLICY_UNAVAILABLE");
+}
+
+TEST_F(McpNetworkTest, HttpSchemaRevocationIs401BeforeMetadataProvider) {
+    const auto get_schema = [this] {
+        asio::io_context io;
+        beast::tcp_stream stream(io);
+        stream.expires_after(std::chrono::seconds(10));
+        stream.connect(tcp::resolver(io).resolve(
+            "127.0.0.1", std::to_string(port_)));
+        http::request<http::string_body> request{
+            http::verb::get, "/api/v1/schema", 11};
+        request.set(http::field::host, "127.0.0.1");
+        request.set(
+            http::field::authorization, "Bearer mcp-network-tenant-token");
+        request.set(http::field::connection, "close");
+        http::write(stream, request);
+        beast::flat_buffer buffer;
+        http::response<http::string_body> response;
+        http::read(stream, buffer, response);
+        return response;
+    };
+
+    const auto first = get_schema();
+    ASSERT_EQ(first.result(), http::status::ok) << first.body();
+    EXPECT_GT(metadata_provider_->access_count.load(), 0);
+
+    metadata_provider_->access_count.store(0);
+    themis::server::McpHttpTestAccess::revokeTenant(*server_);
+    const auto revoked = get_schema();
+    EXPECT_EQ(revoked.result(), http::status::unauthorized) << revoked.body();
+    EXPECT_EQ(metadata_provider_->access_count.load(), 0);
+}
+
+TEST_F(McpNetworkTest, McpSchemaAndQueryRejectRemovedAndReplacedRevision) {
+    ASSERT_TRUE(db_->put("orders:revocation", R"({"_key":"revocation","secret":1})"));
+    const auto revision =
+        themis::server::McpHttpTestAccess::credentialRevision(
+            *server_, "mcp-network-tenant-token", "admin");
+    ASSERT_FALSE(revision.empty());
+    const json metadata = {
+        {"io.modelcontextprotocol/protocolVersion", kProtocolVersion},
+        {"io.modelcontextprotocol/clientCapabilities", json::object()}
+    };
+    const json schema_request = {
+        {"jsonrpc", "2.0"}, {"id", "schema-revision"},
+        {"method", "tools/call"},
+        {"params", {{"_meta", metadata}, {"name", "get_schema"},
+                    {"arguments", json::object()}}}
+    };
+    const json query_request = {
+        {"jsonrpc", "2.0"}, {"id", "query-revision"},
+        {"method", "tools/call"},
+        {"params", {{"_meta", metadata}, {"name", "query"},
+                    {"arguments", {
+                        {"query", "FOR x IN orders RETURN x"},
+                        {"language", "aql"}}}}}
+    };
+    const auto dispatch = [&](const json& request) {
+        return themis::server::McpHttpTestAccess::dispatchAuthenticated(
+            *server_, request, "mcp-tenant-admin", "tenant-a", {}, revision);
+    };
+
+    EXPECT_TRUE(dispatch(schema_request).contains("result"));
+    EXPECT_TRUE(dispatch(query_request).contains("result"));
+
+    metadata_provider_->access_count.store(0);
+    themis::server::McpHttpTestAccess::revokeTenant(*server_);
+    for (const auto* request : {&schema_request, &query_request}) {
+        const auto denied = dispatch(*request);
+        ASSERT_TRUE(denied.contains("error")) << denied.dump();
+        EXPECT_EQ(denied["error"]["data"]["error_code"],
+                  "MCP_CREDENTIAL_STALE");
+        EXPECT_EQ(denied["error"]["data"]["http_status"], 401);
+        EXPECT_EQ(denied.dump().find("secret"), std::string::npos);
+    }
+    EXPECT_EQ(metadata_provider_->access_count.load(), 0);
+
+    themis::server::McpHttpTestAccess::replaceTenant(*server_);
+    for (const auto* request : {&schema_request, &query_request}) {
+        const auto denied = dispatch(*request);
+        ASSERT_TRUE(denied.contains("error")) << denied.dump();
+        EXPECT_EQ(denied["error"]["data"]["error_code"],
+                  "MCP_CREDENTIAL_STALE");
+        EXPECT_EQ(denied["error"]["data"]["http_status"], 401);
+    }
+    EXPECT_EQ(metadata_provider_->access_count.load(), 0);
+}
+
+TEST_F(McpNetworkTest, McpRevocationFailsBeforeMissingOrLiveProviders) {
+    const auto revision =
+        themis::server::McpHttpTestAccess::credentialRevision(
+            *server_, "mcp-network-tenant-token", "admin");
+    const json request = {
+        {"jsonrpc", "2.0"}, {"id", "missing-credential-provider"},
+        {"method", "tools/call"},
+        {"params", {
+            {"_meta", {
+                {"io.modelcontextprotocol/protocolVersion", kProtocolVersion},
+                {"io.modelcontextprotocol/clientCapabilities", json::object()}
+            }},
+            {"name", "get_schema"},
+            {"arguments", json::object()}
+        }}
+    };
+
+    metadata_provider_->access_count.store(0);
+    themis::server::McpHttpTestAccess::clearCredentialProvider(*server_);
+    const auto unavailable =
+        themis::server::McpHttpTestAccess::dispatchAuthenticated(
+            *server_, request, "mcp-tenant-admin", "tenant-a", {}, revision);
+    ASSERT_TRUE(unavailable.contains("error")) << unavailable.dump();
+    EXPECT_EQ(unavailable["error"]["data"]["error_code"],
+              "MCP_CREDENTIAL_PROVIDER_UNAVAILABLE");
+    EXPECT_EQ(unavailable["error"]["data"]["http_status"], 503);
+    EXPECT_EQ(metadata_provider_->access_count.load(), 0);
 }
 
 TEST_F(McpNetworkTest, ProductionWiringAllowsExactSchemaAndQueryGrants) {
@@ -2863,7 +3062,6 @@ TEST_F(McpNetworkTest, HttpApprovalCannotBypassNetworkGate) {
     request.set("Mcp-Method", "tools/call");
     request.set("Mcp-Name", "query");
     request.set("X-Themis-Peer-Addr", "127.0.0.1");
-    request.set("X-Tenant-ID", "tenant-spoof");
     request.body() = body.dump();
     request.prepare_payload();
 
@@ -3097,7 +3295,27 @@ TEST_F(McpNetworkTest, CustomWebSocketTransportsJsonRpcWithoutLegacyWelcomeFrame
             {"method", std::string(method)}, {"params", {{"_meta", metadata}}}
         });
         ASSERT_TRUE(listed.contains("result")) << listed.dump();
-        EXPECT_TRUE(listed["result"][std::string(key)].empty()) << listed.dump();
+        EXPECT_EQ(listed["result"]["resultType"], "complete");
+        EXPECT_EQ(listed["result"]["ttlMs"], 0);
+        EXPECT_EQ(listed["result"]["cacheScope"], "private");
+        ASSERT_TRUE(listed["result"][std::string(key)].is_array()) << listed.dump();
+        if (method == "tools/list") {
+            std::set<std::string> names;
+            for (const auto& entry : listed["result"]["tools"]) {
+                names.insert(entry.at("name").get<std::string>());
+            }
+            EXPECT_EQ(names, (std::set<std::string>{"get_schema", "query"}))
+                << listed.dump();
+        } else if (method == "resources/list") {
+            std::set<std::string> uris;
+            for (const auto& entry : listed["result"]["resources"]) {
+                uris.insert(entry.at("uri").get<std::string>());
+            }
+            EXPECT_EQ(uris, (std::set<std::string>{"schema://database"}))
+                << listed.dump();
+        } else {
+            EXPECT_TRUE(listed["result"]["prompts"].empty()) << listed.dump();
+        }
     }
 
     beast::error_code error;
