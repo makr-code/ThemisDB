@@ -24,13 +24,19 @@ function(themis_register_test_target)
     endif()
 
     string(REPLACE ";" "|" _trt_joined_args "${TRT_ARGS}")
+    set(_trt_target_file_manifest
+        "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/${TRT_NAME}.target-file.txt")
+    file(GENERATE
+        OUTPUT "${_trt_target_file_manifest}"
+        CONTENT "$<TARGET_FILE:${TRT_TARGET}>"
+    )
 
     add_test(
         NAME ${TRT_NAME}
         COMMAND ${CMAKE_COMMAND}
             -DTEST_NAME=${TRT_NAME}
             -DTARGET_NAME=${TRT_TARGET}
-            -DTARGET_FILE=$<TARGET_FILE:${TRT_TARGET}>
+            -DTARGET_FILE_MANIFEST=${_trt_target_file_manifest}
             -DBUILD_DIR=${CMAKE_BINARY_DIR}
             -DBUILD_CONFIG=$<CONFIG>
                 -DHOST_CXX_COMPILER=${CMAKE_CXX_COMPILER}

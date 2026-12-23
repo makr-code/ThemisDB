@@ -4,12 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
+        description: "Preview alias migration without applying label changes"
         type: boolean
         default: true
       apply:
+        description: "Apply canonical alias migration when dry_run is false"
         type: boolean
         default: false
       limit:
+        description: "Maximum number of issues and pull requests to inspect"
         type: number
         default: 1000
   schedule:

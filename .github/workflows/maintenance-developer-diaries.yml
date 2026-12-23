@@ -276,7 +276,9 @@ jobs:
 
   issue-sync:
     name: "Sync: Explicitly Enabled Issues"
-    if: always() && needs.issue-preview.result == 'success'
+    if: >-
+      always() && needs.issue-preview.result == 'success' &&
+      (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
     needs: [issue-preview]
     runs-on: ubuntu-latest
     timeout-minutes: 15
