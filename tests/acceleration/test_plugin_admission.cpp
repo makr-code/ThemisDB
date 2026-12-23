@@ -233,6 +233,9 @@ class FixtureControlLibrary {
 public:
     using FactoryCounter = std::size_t (*)();
     using BackendCreationCounter = std::size_t (*)();
+    using ReentryCallback = void (*)();
+    using SetReentryCallback = void (*)(ReentryCallback);
+    using ReentryCalled = bool (*)();
 
     explicit FixtureControlLibrary(const fs::path& path) {
 #ifdef _WIN32
@@ -244,6 +247,10 @@ public:
             GetProcAddress(static_cast<HMODULE>(handle_), "GetAdmissionFixtureFactoryCalls"));
         backendCreationCounter_ = reinterpret_cast<BackendCreationCounter>(
             GetProcAddress(static_cast<HMODULE>(handle_), "GetAdmissionFixtureBackendCreations"));
+        setReentryCallback_ = reinterpret_cast<SetReentryCallback>(
+            GetProcAddress(static_cast<HMODULE>(handle_), "SetAdmissionFixtureReentryCallback"));
+        reentryCalled_ = reinterpret_cast<ReentryCalled>(
+            GetProcAddress(static_cast<HMODULE>(handle_), "GetAdmissionFixtureReentryCalled"));
 #else
         handle_ = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
         if (!handle_) {
@@ -253,8 +260,13 @@ public:
         counter_ = reinterpret_cast<FactoryCounter>(dlsym(handle_, "GetAdmissionFixtureFactoryCalls"));
         backendCreationCounter_ = reinterpret_cast<BackendCreationCounter>(
             dlsym(handle_, "GetAdmissionFixtureBackendCreations"));
+        setReentryCallback_ = reinterpret_cast<SetReentryCallback>(
+            dlsym(handle_, "SetAdmissionFixtureReentryCallback"));
+        reentryCalled_ = reinterpret_cast<ReentryCalled>(
+            dlsym(handle_, "GetAdmissionFixtureReentryCalled"));
 #endif
-        if (!counter_ || !backendCreationCounter_) {
+        if (!counter_ || !backendCreationCounter_ ||
+            !setReentryCallback_ || !reentryCalled_) {
             throw std::runtime_error("Admission fixture counter export is missing");
         }
     }
@@ -267,11 +279,15 @@ public:
     }
     std::size_t factoryCalls() const { return counter_(); }
     std::size_t backendCreations() const { return backendCreationCounter_(); }
+    void setReentryCallback(ReentryCallback callback) const { setReentryCallback_(callback); }
+    bool reentryCalled() const { return reentryCalled_(); }
 
 private:
     void* handle_ = nullptr;
     FactoryCounter counter_ = nullptr;
     BackendCreationCounter backendCreationCounter_ = nullptr;
+    SetReentryCallback setReentryCallback_ = nullptr;
+    ReentryCalled reentryCalled_ = nullptr;
 };
 
 class ScopedFactoryPause {
@@ -301,6 +317,82 @@ private:
     std::string release_;
 };
 
+class ScopedReentryPoint {
+public:
+    explicit ScopedReentryPoint(const std::string& point) {
+        const char* previous = std::getenv("THEMIS_PLUGIN_ADMISSION_REENTRY_POINT");
+        if (previous) {
+            hadPrevious_ = true;
+            previous_ = previous;
+        }
+#ifdef _WIN32
+        _putenv_s("THEMIS_PLUGIN_ADMISSION_REENTRY_POINT", point.c_str());
+#else
+        setenv("THEMIS_PLUGIN_ADMISSION_REENTRY_POINT", point.c_str(), 1);
+#endif
+    }
+    ~ScopedReentryPoint() {
+#ifdef _WIN32
+        _putenv_s("THEMIS_PLUGIN_ADMISSION_REENTRY_POINT",
+                  hadPrevious_ ? previous_.c_str() : "");
+#else
+        if (hadPrevious_) {
+            setenv("THEMIS_PLUGIN_ADMISSION_REENTRY_POINT", previous_.c_str(), 1);
+        } else {
+            unsetenv("THEMIS_PLUGIN_ADMISSION_REENTRY_POINT");
+        }
+#endif
+    }
+
+private:
+    std::string previous_;
+    bool hadPrevious_ = false;
+};
+
+class ReentryMarkerBackend final : public IVectorBackend {
+public:
+    bool isAvailable() const noexcept override {
+        availabilityCalls_.fetch_add(1, std::memory_order_relaxed);
+        return true;
+    }
+    const char* name() const noexcept override { return "ReentryMarkerBackend"; }
+    BackendType type() const noexcept override { return BackendType::CPU; }
+    bool initialize() override { return true; }
+    void shutdown() override {}
+    BackendCapabilities getCapabilities() const override { return {}; }
+    std::vector<float> computeDistances(
+        const float*, size_t, size_t, const float*, size_t, bool) override {
+        return {};
+    }
+    std::vector<std::vector<std::pair<uint32_t, float>>> batchKnnSearch(
+        const float*, size_t, size_t, const float*, size_t, size_t, bool) override {
+        return {};
+    }
+    static std::atomic<size_t> availabilityCalls_;
+};
+
+std::atomic<size_t> ReentryMarkerBackend::availabilityCalls_{0};
+
+std::atomic<size_t> reentryScanCount{0};
+std::atomic<bool> reentryLoadResult{true};
+std::atomic<bool> reentryReadCompleted{false};
+std::string reentryDirectory;
+std::string reentryPluginPath;
+
+void ExerciseRegistryMutationReentry() {
+    auto& registry = BackendRegistry::instance();
+    (void)registry.getBestVectorBackend();
+    reentryReadCompleted.store(true, std::memory_order_release);
+    reentryScanCount.store(registry.loadPlugins(reentryDirectory),
+                           std::memory_order_release);
+    reentryLoadResult.store(registry.loadPlugin(reentryPluginPath),
+                            std::memory_order_release);
+    registry.registerBackend(std::make_unique<ReentryMarkerBackend>());
+    registry.autoDetect();
+    registry.initializeRuntime();
+    registry.shutdownAll();
+}
+
 } // namespace
 
 TEST(AccelerationPluginAdmission, RepeatedDirectoryScanAdmitsOneBackend) {
@@ -318,6 +410,7 @@ TEST(AccelerationPluginAdmission, RepeatedDirectoryScanAdmitsOneBackend) {
     EXPECT_EQ(fixture.backendCreations(), 1u);
 
     EXPECT_EQ(registry.loadPlugins(directory.path().string()), 0u);
+    EXPECT_TRUE(registry.loadPlugin(pluginPath.string()));
     EXPECT_EQ(fixture.factoryCalls(), 1u);
     EXPECT_EQ(fixture.backendCreations(), 1u);
 }
@@ -392,6 +485,100 @@ TEST(AccelerationPluginAdmission, ConflictingSameNameDefinitionIsRejected) {
     ASSERT_TRUE(loader.loadPlugin(original.string()));
     EXPECT_FALSE(loader.loadPlugin(conflict.string()));
     EXPECT_EQ(loader.getLoadedPlugins().size(), 1u);
+}
+
+TEST(AccelerationPluginAdmission, ReentrantMutationIsRejectedDuringFactoryAndBackendCallbacks) {
+    ScopedSignerPins trustedSigner(signer().fingerprint);
+    for (const char* point : {
+             "factory", "backend-creation", "backend-availability", "backend-name"}) {
+        TemporaryPluginDirectory directory;
+        const fs::path pluginPath = directory.copyAndSign(
+            THEMIS_ADMISSION_FIXTURE_REENTRANT,
+            std::string("themis_accel_admission_reentrant_") + point);
+        FixtureControlLibrary fixture(pluginPath);
+        reentryDirectory = directory.path().string();
+        reentryPluginPath = pluginPath.string();
+        reentryScanCount.store(99, std::memory_order_release);
+        reentryLoadResult.store(true, std::memory_order_release);
+        reentryReadCompleted.store(false, std::memory_order_release);
+        ReentryMarkerBackend::availabilityCalls_.store(0, std::memory_order_relaxed);
+        fixture.setReentryCallback(&ExerciseRegistryMutationReentry);
+
+        {
+            ScopedReentryPoint configured(point);
+            EXPECT_TRUE(BackendRegistry::instance().loadPlugin(pluginPath.string()));
+        }
+
+        EXPECT_TRUE(fixture.reentryCalled()) << point;
+        EXPECT_TRUE(reentryReadCompleted.load(std::memory_order_acquire)) << point;
+        EXPECT_EQ(reentryScanCount.load(std::memory_order_acquire), 0u) << point;
+        EXPECT_FALSE(reentryLoadResult.load(std::memory_order_acquire)) << point;
+        EXPECT_EQ(ReentryMarkerBackend::availabilityCalls_.load(
+                      std::memory_order_relaxed), 0u) << point;
+        BackendRegistry::instance().shutdownAll();
+    }
+}
+
+TEST(AccelerationPluginAdmission, ReentrantMutationIsRejectedDuringTeardownCallbacks) {
+    ScopedSignerPins trustedSigner(signer().fingerprint);
+    for (const char* point : {
+             "backend-shutdown", "backend-destructor", "plugin-destructor"}) {
+        TemporaryPluginDirectory directory;
+        const fs::path pluginPath = directory.copyAndSign(
+            THEMIS_ADMISSION_FIXTURE_REENTRANT,
+            std::string("themis_accel_admission_teardown_") + point);
+        FixtureControlLibrary fixture(pluginPath);
+        reentryDirectory = directory.path().string();
+        reentryPluginPath = pluginPath.string();
+        ASSERT_TRUE(BackendRegistry::instance().loadPlugin(pluginPath.string()));
+        reentryScanCount.store(99, std::memory_order_release);
+        reentryLoadResult.store(true, std::memory_order_release);
+        reentryReadCompleted.store(false, std::memory_order_release);
+        ReentryMarkerBackend::availabilityCalls_.store(0, std::memory_order_relaxed);
+        {
+            ScopedReentryPoint configured(point);
+            fixture.setReentryCallback(&ExerciseRegistryMutationReentry);
+            BackendRegistry::instance().shutdownAll();
+        }
+        EXPECT_TRUE(fixture.reentryCalled()) << point;
+        EXPECT_TRUE(reentryReadCompleted.load(std::memory_order_acquire)) << point;
+        EXPECT_EQ(reentryScanCount.load(std::memory_order_acquire), 0u) << point;
+        EXPECT_FALSE(reentryLoadResult.load(std::memory_order_acquire)) << point;
+        EXPECT_EQ(ReentryMarkerBackend::availabilityCalls_.load(
+                      std::memory_order_relaxed), 0u) << point;
+    }
+}
+
+TEST(AccelerationPluginAdmission, CallbackExceptionsRollbackNewAdmission) {
+    ScopedSignerPins trustedSigner(signer().fingerprint);
+    TemporaryPluginDirectory directory;
+    const fs::path factoryThrow = directory.copyAndSign(
+        THEMIS_ADMISSION_FIXTURE_FACTORY_THROW, "themis_accel_admission_factory_throw");
+    const fs::path createThrow = directory.copyAndSign(
+        THEMIS_ADMISSION_FIXTURE_CREATE_THROW, "themis_accel_admission_create_throw");
+    FixtureControlLibrary factoryFixture(factoryThrow);
+    FixtureControlLibrary createFixture(createThrow);
+
+    EXPECT_FALSE(BackendRegistry::instance().loadPlugin(factoryThrow.string()));
+    EXPECT_FALSE(BackendRegistry::instance().loadPlugin(factoryThrow.string()));
+    EXPECT_EQ(factoryFixture.factoryCalls(), 2u);
+
+    EXPECT_FALSE(BackendRegistry::instance().loadPlugin(createThrow.string()));
+    EXPECT_FALSE(BackendRegistry::instance().loadPlugin(createThrow.string()));
+    EXPECT_EQ(createFixture.factoryCalls(), 2u);
+    EXPECT_EQ(createFixture.backendCreations(), 2u);
+}
+
+TEST(AccelerationPluginAdmission, DirectoryScanContinuesAfterAdmissionRollback) {
+    ScopedSignerPins trustedSigner(signer().fingerprint);
+    TemporaryPluginDirectory directory;
+    directory.copyAndSign(
+        THEMIS_ADMISSION_FIXTURE_VALID, "themis_accel_admission_valid");
+    directory.copyAndSign(
+        THEMIS_ADMISSION_FIXTURE_CREATE_THROW, "themis_accel_admission_create_throw");
+
+    EXPECT_EQ(BackendRegistry::instance().loadPlugins(directory.path().string()), 1u);
+    EXPECT_EQ(BackendRegistry::instance().loadPlugins(directory.path().string()), 0u);
 }
 
 namespace {

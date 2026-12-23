@@ -147,13 +147,35 @@ BackendRegistry &BackendRegistry::instance() {
     return instance;
 }
 
+thread_local size_t BackendRegistry::callbackDepth_ = 0;
+
+BackendRegistry::CallbackGuard::CallbackGuard() {
+    ++callbackDepth_;
+}
+
+BackendRegistry::CallbackGuard::~CallbackGuard() {
+    --callbackDepth_;
+}
+
 /**
  * @brief Register Backend.
  * @param[in] backend Input parameter.
  * @details Calls: isAvailable(), lock(), THEMIS_INFO(), name(), type(), get(), push_back(), std::move().
  */
 void BackendRegistry::registerBackend(std::unique_ptr<IComputeBackend> backend) {
-    if (backend && backend->isAvailable()) {
+    if (callbackDepth_ != 0) {
+        THEMIS_WARN("Rejected reentrant registry backend registration during plugin/backend callback");
+        return;
+    }
+    if (!backend) {
+        return;
+    }
+
+    CallbackGuard callbackGuard;
+    try {
+        if (!backend->isAvailable()) {
+            return;
+        }
         const std::string backendName = backend->name();
         const BackendType backendType = backend->type();
         RegisteredBackend registration;
@@ -172,6 +194,10 @@ void BackendRegistry::registerBackend(std::unique_ptr<IComputeBackend> backend) 
         if (!registered.geoPtr) registered.geoPtr = registration.geoPtr;
         if (!registered.matrixPtr) registered.matrixPtr = registration.matrixPtr;
         backends_.push_back(std::move(backend));
+    } catch (const std::exception &ex) {
+        THEMIS_ERROR("Backend registration callback threw: {}", ex.what());
+    } catch (...) {
+        THEMIS_ERROR("Backend registration callback threw an unknown exception");
     }
 }
 
@@ -182,11 +208,15 @@ void BackendRegistry::registerBackend(std::unique_ptr<IComputeBackend> backend) 
  * @details Calls: THEMIS_INFO(), loadPluginsFromDirectory(), getLoadedPlugins(), createVectorBackend(), registerBackend(), std::move(), createGraphBackend(), createGeoBackend().
  */
 size_t BackendRegistry::loadPlugins(const std::string &pluginDirectory) {
+    if (callbackDepth_ != 0) {
+        return 0;
+    }
     std::lock_guard<std::recursive_mutex> admissionLock(pluginAdmissionMutex_);
     THEMIS_INFO("Loading acceleration plugins from: {}", pluginDirectory);
 
     size_t count = pluginLoader_->loadPluginsFromDirectory(pluginDirectory);
-    admitPluginBackends(pluginLoader_->getLoadedPlugins());
+    const auto rolledBack = admitPluginBackends(pluginLoader_->getLoadedPlugins());
+    count -= std::min(count, rolledBack.size());
 
     return count;
 }
@@ -198,19 +228,30 @@ size_t BackendRegistry::loadPlugins(const std::string &pluginDirectory) {
  * @details Calls: THEMIS_INFO(), getLoadedPlugins(), empty(), back(), THEMIS_ERROR(), createVectorBackend(), registerBackend(), std::move().
  */
 bool BackendRegistry::loadPlugin(const std::string &pluginPath) {
+    if (callbackDepth_ != 0) {
+        return false;
+    }
     std::lock_guard<std::recursive_mutex> admissionLock(pluginAdmissionMutex_);
     THEMIS_INFO("Loading acceleration plugin: {}", pluginPath);
 
+    const size_t previousPluginCount = pluginLoader_->getLoadedPluginNames().size();
     if (!pluginLoader_->loadPlugin(pluginPath)) {
         return false;
     }
 
     const auto plugins = pluginLoader_->getLoadedPlugins();
-    admitPluginBackends(plugins);
-    return !plugins.empty();
+    const auto pluginNames = pluginLoader_->getLoadedPluginNames();
+    std::string newlyLoadedName;
+    if (plugins.size() > previousPluginCount) {
+        newlyLoadedName = pluginNames.back();
+    }
+    const auto rolledBack = admitPluginBackends(plugins);
+    return newlyLoadedName.empty() ||
+           std::find(rolledBack.begin(), rolledBack.end(), newlyLoadedName) == rolledBack.end();
 }
 
-void BackendRegistry::admitPluginBackends(const std::vector<BackendPlugin *> &plugins) {
+std::vector<std::string>
+BackendRegistry::admitPluginBackends(const std::vector<BackendPlugin *> &plugins) {
     struct PendingBackend {
         std::unique_ptr<IComputeBackend> backend;
         std::string name;
@@ -229,41 +270,59 @@ void BackendRegistry::admitPluginBackends(const std::vector<BackendPlugin *> &pl
     }
 
     std::vector<PendingPlugin> pendingPlugins;
-    for (BackendPlugin *plugin : plugins) {
+    std::vector<std::string> rolledBackNames;
+    const auto pluginNames = pluginLoader_->getLoadedPluginNames();
+    CallbackGuard callbackGuard;
+    for (size_t index = 0; index < plugins.size(); ++index) {
+        BackendPlugin *plugin = plugins[index];
         if (!plugin) {
             continue;
         }
-        const char *pluginName = plugin->pluginName();
-        if (!pluginName || pluginName[0] == '\0') {
-            continue;
-        }
-        PendingPlugin pending;
-        pending.name = pluginName;
-        if (alreadyRegistered.find(pending.name) != alreadyRegistered.end()) {
-            continue;
-        }
-
-        auto prepare = [&pending](std::unique_ptr<IComputeBackend> backend) {
-            if (!backend || !backend->isAvailable()) {
-                return;
+        const std::string storedName =
+            index < pluginNames.size() ? pluginNames[index] : std::string();
+        try {
+            const char *pluginName = plugin->pluginName();
+            if (!pluginName || pluginName[0] == '\0') {
+                continue;
             }
-            PendingBackend result;
-            result.name = backend->name();
-            result.type = backend->type();
-            result.registration.base = backend.get();
-            result.registration.vectorPtr = dynamic_cast<IVectorBackend *>(backend.get());
-            result.registration.graphPtr = dynamic_cast<IGraphBackend *>(backend.get());
-            result.registration.geoPtr = dynamic_cast<IGeoBackend *>(backend.get());
-            result.registration.matrixPtr = dynamic_cast<IMatrixBackend *>(backend.get());
-            result.backend = std::move(backend);
-            pending.backends.push_back(std::move(result));
-        };
+            PendingPlugin pending;
+            pending.name = pluginName;
+            if (alreadyRegistered.find(pending.name) != alreadyRegistered.end()) {
+                continue;
+            }
 
-        prepare(plugin->createVectorBackend());
-        prepare(plugin->createGraphBackend());
-        prepare(plugin->createGeoBackend());
-        pendingPlugins.push_back(std::move(pending));
-        alreadyRegistered.insert(pluginName);
+            auto prepare = [&pending](std::unique_ptr<IComputeBackend> backend) {
+                if (!backend || !backend->isAvailable()) {
+                    return;
+                }
+                PendingBackend result;
+                result.name = backend->name();
+                result.type = backend->type();
+                result.registration.base = backend.get();
+                result.registration.vectorPtr = dynamic_cast<IVectorBackend *>(backend.get());
+                result.registration.graphPtr = dynamic_cast<IGraphBackend *>(backend.get());
+                result.registration.geoPtr = dynamic_cast<IGeoBackend *>(backend.get());
+                result.registration.matrixPtr = dynamic_cast<IMatrixBackend *>(backend.get());
+                result.backend = std::move(backend);
+                pending.backends.push_back(std::move(result));
+            };
+
+            prepare(plugin->createVectorBackend());
+            prepare(plugin->createGraphBackend());
+            prepare(plugin->createGeoBackend());
+            pendingPlugins.push_back(std::move(pending));
+            alreadyRegistered.insert(pending.name);
+        } catch (const std::exception &ex) {
+            if (!storedName.empty()) {
+                rolledBackNames.push_back(storedName);
+            }
+            THEMIS_ERROR("Plugin backend admission callback threw: {}", ex.what());
+        } catch (...) {
+            if (!storedName.empty()) {
+                rolledBackNames.push_back(storedName);
+            }
+            THEMIS_ERROR("Plugin backend admission callback threw an unknown exception");
+        }
     }
 
     // All plugin entry points and backend virtual methods above run without
@@ -291,6 +350,10 @@ void BackendRegistry::admitPluginBackends(const std::vector<BackendPlugin *> &pl
         }
     }
     lock.unlock();
+    for (const auto &name : rolledBackNames) {
+        pluginLoader_->unloadPlugin(name);
+    }
+    return rolledBackNames;
 }
 
 IComputeBackend *BackendRegistry::getBackend(BackendType type) const {
@@ -526,6 +589,9 @@ IMatrixBackend *BackendRegistry::getBestMatrixBackend() const {
  * @details Calls: THEMIS_INFO(), MultiGPUVectorBackend::detectGPUCount(), registerBackend(), loadPlugins(), lock(), size(), getCapabilities(), THEMIS_DEBUG().
  */
 void BackendRegistry::autoDetect() {
+    if (callbackDepth_ != 0) {
+        return;
+    }
     THEMIS_INFO("Auto-detecting acceleration backends...");
 
     // Register multi-GPU sharding backend when multiple GPUs are visible.
@@ -586,6 +652,9 @@ std::vector<BackendType> BackendRegistry::getAvailableBackends() const {
  * @details Calls: THEMIS_INFO(), lock(), shutdown(), clear(), store(), unlock(), unloadAllPlugins().
  */
 void BackendRegistry::shutdownAll() {
+    if (callbackDepth_ != 0) {
+        return;
+    }
     THEMIS_INFO("Shutting down all acceleration backends...");
 
     std::unique_lock<std::recursive_mutex> admissionLock(pluginAdmissionMutex_);
@@ -611,18 +680,21 @@ void BackendRegistry::shutdownAll() {
         detachedPlugins = pluginLoader_->detachAllPlugins();
     }
 
-    for (auto &backend : detachedBackends) {
-        try {
-            backend->shutdown();
-        } catch (const std::exception &ex) {
-            THEMIS_ERROR("Backend shutdown threw during registry teardown: {}", ex.what());
-        } catch (...) {
-            THEMIS_ERROR("Backend shutdown threw an unknown exception during registry teardown");
+    {
+        CallbackGuard callbackGuard;
+        for (auto &backend : detachedBackends) {
+            try {
+                backend->shutdown();
+            } catch (const std::exception &ex) {
+                THEMIS_ERROR("Backend shutdown threw during registry teardown: {}", ex.what());
+            } catch (...) {
+                THEMIS_ERROR("Backend shutdown threw an unknown exception during registry teardown");
+            }
         }
-    }
-    detachedBackends.clear();
-    if (pluginLoader_) {
-        pluginLoader_->destroyPluginHandles(std::move(detachedPlugins));
+        detachedBackends.clear();
+        if (pluginLoader_) {
+            pluginLoader_->destroyPluginHandles(std::move(detachedPlugins));
+        }
     }
 }
 
@@ -669,6 +741,9 @@ BackendRegistry::CapabilityRequirements BackendRegistry::defaultGeoRequirements(
 void BackendRegistry::initializeRuntime(const CapabilityRequirements &vectorReqs,
                                         const CapabilityRequirements &graphReqs,
                                         const CapabilityRequirements &geoReqs) {
+    if (callbackDepth_ != 0) {
+        return;
+    }
     THEMIS_INFO("Initializing acceleration runtime with capability-driven backend selection...");
 
     // Hardware probing and plugin loading are done without the registry lock

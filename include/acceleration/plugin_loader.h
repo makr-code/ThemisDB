@@ -155,6 +155,7 @@ private:
     mutable std::recursive_mutex mutex_;
 
     bool loadPluginLocked(const std::string& libraryPath);
+    std::vector<std::string> getLoadedPluginNames() const;
     std::vector<PluginHandle> detachAllPlugins();
     void destroyPluginHandles(std::vector<PluginHandle> plugins);
 

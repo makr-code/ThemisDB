@@ -131,6 +131,7 @@ bool PluginLoader::loadPlugin(const std::string &libraryPath) {
 }
 
 bool PluginLoader::loadPluginLocked(const std::string &libraryPath) {
+    BackendRegistry::CallbackGuard callbackGuard;
     namespace fs = std::filesystem;
 
     // SECURITY: Validate path to prevent path traversal attacks
@@ -259,12 +260,27 @@ bool PluginLoader::loadPluginLocked(const std::string &libraryPath) {
         return false;
     }
 
-    const char *pluginName = plugin->pluginName();
-    if (!pluginName || pluginName[0] == '\0') {
-        std::cerr << "Plugin has an empty name: " << libraryPath << std::endl;
+    std::string name;
+    std::string version;
+    try {
+        const char *pluginName = plugin->pluginName();
+        if (!pluginName || pluginName[0] == '\0') {
+            std::cerr << "Plugin has an empty name: " << libraryPath << std::endl;
+            return false;
+        }
+        name.assign(pluginName);
+        const char *pluginVersion = plugin->pluginVersion();
+        if (pluginVersion) {
+            version.assign(pluginVersion);
+        }
+    } catch (const std::exception &ex) {
+        std::cerr << "Plugin metadata callback threw while loading " << libraryPath
+                  << ": " << ex.what() << std::endl;
+        return false;
+    } catch (...) {
+        std::cerr << "Plugin metadata callback threw while loading " << libraryPath << std::endl;
         return false;
     }
-    const std::string name(pluginName);
 
     for (const auto &loaded : plugins_) {
         if (loaded.name == name) {
@@ -288,11 +304,10 @@ bool PluginLoader::loadPluginLocked(const std::string &libraryPath) {
 
     const std::string loadedName = pluginHandle.name;
     const std::string hashPrefix = pluginHandle.fileHash.substr(0, 16);
-    const char *version = pluginHandle.plugin->pluginVersion();
     plugins_.push_back(std::move(pluginHandle));
     handleGuard.release();
 
-    std::cout << "Loaded plugin: " << loadedName << " v" << (version ? version : "unknown")
+    std::cout << "Loaded plugin: " << loadedName << " v" << (version.empty() ? "unknown" : version)
               << " (Hash: " << hashPrefix << "...)" << std::endl;
 
     return true;
@@ -384,15 +399,18 @@ size_t PluginLoader::loadPluginsFromDirectory(const std::string &directoryPath) 
  */
 void PluginLoader::unloadPlugin(const std::string &pluginName) {
     PluginHandle removed;
-    std::lock_guard<std::recursive_mutex> lock(mutex_);
-    for (auto it = plugins_.begin(); it != plugins_.end(); ++it) {
-        if (it->name == pluginName) {
-            removed = std::move(*it);
-            plugins_.erase(it);
-            break;
+    {
+        std::lock_guard<std::recursive_mutex> lock(mutex_);
+        for (auto it = plugins_.begin(); it != plugins_.end(); ++it) {
+            if (it->name == pluginName) {
+                removed = std::move(*it);
+                plugins_.erase(it);
+                break;
+            }
         }
     }
     if (removed.libraryHandle) {
+        BackendRegistry::CallbackGuard callbackGuard;
         std::cout << "Unloading plugin: " << pluginName << std::endl;
         removed.plugin.reset();
         unloadLibrary(removed.libraryHandle);
@@ -405,7 +423,6 @@ void PluginLoader::unloadPlugin(const std::string &pluginName) {
  * @details Calls: unloadLibrary(), clear().
  */
 void PluginLoader::unloadAllPlugins() {
-    std::lock_guard<std::recursive_mutex> lock(mutex_);
     destroyPluginHandles(detachAllPlugins());
 }
 
@@ -417,7 +434,7 @@ std::vector<PluginLoader::PluginHandle> PluginLoader::detachAllPlugins() {
 }
 
 void PluginLoader::destroyPluginHandles(std::vector<PluginHandle> plugins) {
-    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    BackendRegistry::CallbackGuard callbackGuard;
     for (auto &plugin : plugins) {
         std::cout << "Unloading plugin: " << plugin.name << std::endl;
         // The plugin object's virtual destructor lives in the shared library.
@@ -447,6 +464,16 @@ std::vector<BackendPlugin *> PluginLoader::getLoadedPlugins() const {
         result.push_back(plugin.plugin.get());
     }
 
+    return result;
+}
+
+std::vector<std::string> PluginLoader::getLoadedPluginNames() const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    std::vector<std::string> result;
+    result.reserve(plugins_.size());
+    for (const auto &plugin : plugins_) {
+        result.push_back(plugin.name);
+    }
     return result;
 }
 
