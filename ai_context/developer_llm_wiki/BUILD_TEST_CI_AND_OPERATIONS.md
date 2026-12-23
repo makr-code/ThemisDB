@@ -130,10 +130,10 @@ Status: Active
   checkboxes are emitted as one issue with one acceptance criterion; title-only,
   specification/evidence, and multi-wave packets remain human-scoped. Preview
   output is bounded to the first 50 processed candidates and records omitted
-  candidates as a count instead of serializing   every skipped task. Human-scoped bodies carry an explicit scoping gate instead
+  candidates as a count instead of serializing every skipped task. Human-scoped
+  bodies carry an explicit scoping gate instead
   of a coding-PR contract and cannot retain a Copilot coding assignment.
-- The serialized Copilot Roadmap queue reconciles twice daily and advances
-  The serialized Copilot Roadmap queue reconciles hourly and advances
+- The serialized Copilot Roadmap queue reconciles hourly and advances
   immediately on a coding-agent PR's `ready_for_review` or `closed` event.
   A trusted push to `develop` repeats the reconciliation because Copilot-branch
   pull-request runs can remain `action_required` before any job starts.
@@ -143,6 +143,9 @@ Status: Active
   Initial dispatch uses `gh agent-task create` with the full issue context;
   active labels are written only after the native task command returns
   evidence, so an assignment failure cannot produce a false delegated state.
+  Admission is author-bound: only the repository owner or
+  `github-actions[bot]` may own a queued Developer Diary issue; a copied source
+  marker plus queue label from another author is fail-closed.
   Queue reads and updates use the scoped Actions token; only the agent-task
   command receives repository secret `THEMIS_TOKEN` as `COPILOT_OAUTH_TOKEN`
   because the default token cannot create OAuth-backed Copilot sessions. This

@@ -22,6 +22,7 @@ COPILOT_ASSIGNEE = "Copilot"
 COPILOT_COMMENT_AUTHORS = {"copilot", "copilot-swe-agent"}
 MAX_QUEUE_ISSUES = 100
 ROADMAP_SOURCE_MARKER = "Developer diary source key:"
+TRUSTED_ISSUE_BOTS = {"github-actions[bot]"}
 REQUIRED_REVIEW_WORKFLOWS = {
     "Gate: PR Core",
     "Gate: PR File Size",
@@ -139,7 +140,7 @@ def _list_queue(repo_root: Path, repo: str) -> list[dict[str, Any]]:
             "--limit",
             str(MAX_QUEUE_ISSUES + 1),
             "--json",
-            "number,title,body,labels,assignees,createdAt,url",
+            "number,title,body,labels,assignees,author,authorAssociation,createdAt,url",
         ],
     )
     if not isinstance(issues, list):
@@ -148,11 +149,28 @@ def _list_queue(repo_root: Path, repo: str) -> list[dict[str, Any]]:
         raise RuntimeError(
             f"Copilot queue inventory exceeds the bounded {MAX_QUEUE_ISSUES} issue limit"
         )
-    return [
+    candidates = [
         issue
         for issue in issues
         if ROADMAP_SOURCE_MARKER in str(issue.get("body") or "")
     ]
+    owner = repo.partition("/")[0].casefold()
+    untrusted = [
+        issue
+        for issue in candidates
+        if str((issue.get("author") or {}).get("login") or "").casefold()
+        not in {owner, *TRUSTED_ISSUE_BOTS}
+    ]
+    if untrusted:
+        raise RuntimeError(
+            "Untrusted issues carry queue/roadmap-copilot: "
+            + ", ".join(
+                f"#{issue['number']} by "
+                f"{(issue.get('author') or {}).get('login') or 'unknown'}"
+                for issue in untrusted
+            )
+        )
+    return candidates
 
 
 def _linked_pull_requests(repo_root: Path, repo: str, issue_number: int) -> list[int]:
@@ -356,6 +374,14 @@ def _pr_contract_issues(summary: str) -> list[str]:
             if not value or "<" in value or value in {"todo", "tbd", "n/a", "pending"}:
                 issues.append(f"{field} field is not actionable")
     return issues
+
+
+def _visible_pr_body(body: str) -> str:
+    return re.sub(
+        r"(?is)<details>\s*.*?</details>",
+        "",
+        body,
+    ).strip()
 
 
 def _copilot_comment_contract(
@@ -674,11 +700,14 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
 
     number, pull = linked_open[0]
     body = str(pull.get("body") or "")
+    visible_body = _visible_pr_body(body)
     missing_contract = []
-    if PR_CONTRACT_HEADING.casefold() not in body.casefold():
+    if PR_CONTRACT_HEADING.casefold() not in visible_body.casefold():
         missing_contract.append(PR_CONTRACT_HEADING)
-    summary_start = body.casefold().find(PR_CONTRACT_HEADING.casefold())
-    summary = body[summary_start:] if summary_start >= 0 else ""
+    summary_start = visible_body.casefold().find(
+        PR_CONTRACT_HEADING.casefold()
+    )
+    summary = visible_body[summary_start:] if summary_start >= 0 else ""
     missing_contract.extend(
         field
         for field in sorted(PR_CONTRACT_FIELDS)

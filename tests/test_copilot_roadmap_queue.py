@@ -38,6 +38,8 @@ def issue(number: int, **kwargs):
         "number": number,
         "title": f"Issue {number}",
         "body": "Developer diary source key: diary:test",
+        "author": {"login": "github-actions[bot]"},
+        "authorAssociation": "CONTRIBUTOR",
         "labels": [{"name": queue.QUEUE_LABEL}],
         "assignees": [],
         "createdAt": f"2026-01-{number:02d}T00:00:00Z",
@@ -393,6 +395,31 @@ Reuse the existing dispatcher.
 
         self.assertEqual(queued, [])
 
+    def test_untrusted_author_cannot_enter_queue(self):
+        untrusted = issue(
+            8,
+            author={"login": "external-user"},
+            authorAssociation="CONTRIBUTOR",
+        )
+        with patch.object(queue, "_json", return_value=[untrusted]):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                r"Untrusted issues carry queue/roadmap-copilot: #8 by external-user",
+            ):
+                queue._list_queue(self.root, "owner/repo")
+
+    def test_repository_owner_can_enter_queue(self):
+        owner = issue(
+            8,
+            author={"login": "owner"},
+            authorAssociation="OWNER",
+        )
+        with patch.object(queue, "_json", return_value=[owner]):
+            self.assertEqual(
+                queue._list_queue(self.root, "owner/repo"),
+                [owner],
+            )
+
     def test_queue_inventory_limit_fails_closed(self):
         with patch.object(
             queue,
@@ -714,6 +741,39 @@ Reuse the existing dispatcher.
             "state": "open",
             "draft": True,
             "body": "## Pull Request\n\nFixes #1",
+            "mergeable_state": "clean",
+        }
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(queue, "_checks") as checks,
+        ):
+            result = queue.process_queue(self.root, "owner/repo")
+
+        self.assertEqual(result["action"], "would_request_pr_work_order")
+        self.assertIn(queue.PR_CONTRACT_HEADING, result["missing"])
+        checks.assert_not_called()
+
+    def test_original_prompt_summary_inside_details_is_not_completion_evidence(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        body = (
+            "## Pull Request\n\n"
+            "<details>\n"
+            "<summary>Original prompt</summary>\n"
+            + CONTRACT_BODY
+            + "\n</details>\n\nFixes #1"
+        )
+        pull = {
+            "state": "open",
+            "draft": True,
+            "body": body,
             "mergeable_state": "clean",
         }
         with (
