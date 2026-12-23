@@ -2,8 +2,7 @@ name: "Maintenance: Copilot Roadmap Queue"
 
 on:
   schedule:
-    - cron: "45 3 * * *"
-    - cron: "45 15 * * *"
+    - cron: "15 * * * *"
   push:
     branches: [develop]
   pull_request:
@@ -64,7 +63,8 @@ jobs:
           persist-credentials: false
       - name: Inspect or advance serialized queue
         env:
-          GH_TOKEN: ${{ secrets.THEMIS_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          COPILOT_OAUTH_TOKEN: ${{ secrets.THEMIS_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           args=()
@@ -89,6 +89,7 @@ jobs:
         run: |
           {
             echo "- The queue permits one active Copilot coding issue; the slot is released when its PR becomes ready for review."
+            echo "- Hourly schedule reconciliation is the fail-safe path when PR/comment/push events are skipped or require approval."
             echo "- Trusted pushes to develop reconcile merged Copilot PRs without requiring Copilot-branch workflow approval."
             echo "- Draft PRs become ready only after all required checks report pass/skip and no merge conflict is present."
             echo "- Approval, merge, and protected branch policy remain human-controlled."

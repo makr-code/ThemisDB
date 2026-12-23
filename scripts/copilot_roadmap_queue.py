@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -48,7 +49,13 @@ PRIORITY_ORDER = {
 }
 
 
-def _run(repo_root: Path, args: list[str], *, stdin: str | None = None) -> str:
+def _run(
+    repo_root: Path,
+    args: list[str],
+    *,
+    stdin: str | None = None,
+    env: dict[str, str] | None = None,
+) -> str:
     result = subprocess.run(
         ["gh", *args],
         cwd=repo_root,
@@ -57,6 +64,7 @@ def _run(repo_root: Path, args: list[str], *, stdin: str | None = None) -> str:
         text=True,
         encoding="utf-8",
         errors="replace",
+        env=env,
         timeout=120,
         check=False,
     )
@@ -503,6 +511,15 @@ Keep the pull request as a Draft until all required checks report pass or skip.
             f"Fixes #{issue['number']}",
         ]
     )
+    agent_token = os.environ.get("COPILOT_OAUTH_TOKEN")
+    agent_env = None
+    if agent_token:
+        agent_env = os.environ.copy()
+        agent_env["GH_TOKEN"] = agent_token
+    elif os.environ.get("GITHUB_ACTIONS") == "true":
+        raise RuntimeError(
+            "COPILOT_OAUTH_TOKEN is required to create a Copilot coding-agent task"
+        )
     output = _run(
         repo_root,
         [
@@ -516,6 +533,7 @@ Keep the pull request as a Draft until all required checks report pass or skip.
             "develop",
         ],
         stdin=prompt,
+        env=agent_env,
     ).strip()
     if not output:
         raise RuntimeError(

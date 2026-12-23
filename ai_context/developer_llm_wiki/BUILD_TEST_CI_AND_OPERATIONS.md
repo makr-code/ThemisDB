@@ -133,6 +133,7 @@ Status: Active
   candidates as a count instead of serializing   every skipped task. Human-scoped bodies carry an explicit scoping gate instead
   of a coding-PR contract and cannot retain a Copilot coding assignment.
 - The serialized Copilot Roadmap queue reconciles twice daily and advances
+  The serialized Copilot Roadmap queue reconciles hourly and advances
   immediately on a coding-agent PR's `ready_for_review` or `closed` event.
   A trusted push to `develop` repeats the reconciliation because Copilot-branch
   pull-request runs can remain `action_required` before any job starts.
@@ -142,9 +143,11 @@ Status: Active
   Initial dispatch uses `gh agent-task create` with the full issue context;
   active labels are written only after the native task command returns
   evidence, so an assignment failure cannot produce a false delegated state.
-  The agent-task command uses repository secret `THEMIS_TOKEN`; the default
-  Actions token is intentionally not used because it cannot create OAuth-backed
-  Copilot sessions. Its prompt starts with an exact mandatory PR-body template
+  Queue reads and updates use the scoped Actions token; only the agent-task
+  command receives repository secret `THEMIS_TOKEN` as `COPILOT_OAUTH_TOKEN`
+  because the default token cannot create OAuth-backed Copilot sessions. This
+  split keeps hourly monitoring healthy when OAuth dispatch credentials fail.
+  Its prompt starts with an exact mandatory PR-body template
   so the five summary fields and exact validation outcomes must be present
   before completion; queue validation remains independent and fail-closed.
   The prompt also grants explicit decision authority to choose the smallest

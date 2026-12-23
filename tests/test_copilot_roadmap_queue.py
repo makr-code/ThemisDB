@@ -103,7 +103,10 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
 
     def test_copilot_task_prompt_carries_issue_contract_and_link(self):
         queued = issue(7, title="Fix queue dispatch")
-        with patch.object(queue, "_run", return_value="https://example.test/task/7") as run:
+        with (
+            patch.dict(queue.os.environ, {"COPILOT_OAUTH_TOKEN": "oauth-token"}),
+            patch.object(queue, "_run", return_value="https://example.test/task/7") as run,
+        ):
             output = queue._create_copilot_task(
                 self.root,
                 "owner/repo",
@@ -151,6 +154,26 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         self.assertIn("Research → Plan → TODO → Execute → Verify:", run.call_args.kwargs["stdin"])
         self.assertIn("Research the exact source", run.call_args.kwargs["stdin"])
         self.assertIn("Execute the TODOs without pausing", run.call_args.kwargs["stdin"])
+        self.assertEqual(run.call_args.kwargs["env"]["GH_TOKEN"], "oauth-token")
+
+    def test_actions_dispatch_fails_explicitly_without_oauth_token(self):
+        with (
+            patch.dict(
+                queue.os.environ,
+                {"GITHUB_ACTIONS": "true", "GH_TOKEN": "actions-token"},
+            ),
+            patch.object(queue, "_run") as run,
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "COPILOT_OAUTH_TOKEN is required",
+            ):
+                queue._create_copilot_task(
+                    self.root,
+                    "owner/repo",
+                    issue(7),
+                )
+        run.assert_not_called()
 
     def test_work_order_extracts_issue_acceptance_and_validation(self):
         queued = issue(
