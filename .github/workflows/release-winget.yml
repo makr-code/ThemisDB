@@ -10,8 +10,9 @@ name: "Release: WinGet Consumer"
 # Automated WinGet community package submission for published releases.
 #
 # Trigger:
-#   - Manually or via workflow_call with an explicit version, including dry runs.
-#     Blank versions fail; the specified published release must contain exactly
+#   - Manually or via workflow_call. Manual dispatch may omit version and resolve
+#     it through the canonical VERSION/RELEASE_TYPE manager; reusable callers
+#     must provide version. The specified published release must contain exactly
 #     one non-empty Windows x64/amd64 ZIP that passes runtime payload validation.
 #     Asset validation never selects another release.
 #   - Prereleases require allow_prerelease and use a separate Preview package
@@ -64,8 +65,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Exact version to submit to WinGet (e.g., 2.4.0); required to prevent historical release fallback."
-        required: true
+        description: "Exact published version to validate or submit (e.g., 2.4.0); validated by the first job."
+        required: false
         type: string
       dry_run:
         description: "Generate and validate manifests without submitting a PR or updating GitHub issue status."
@@ -185,8 +186,28 @@ jobs:
           set -euo pipefail
           VERSION="${VERSION_INPUT#v}"
           if [[ -z "${VERSION}" ]]; then
-            echo "::error::WinGet runs require an explicit version; automatic latest-compatible fallback is disabled."
-            exit 1
+            CANONICAL_VERSION="$(.github/scripts/version-release-type-manager.sh read-version)"
+            CANONICAL_RELEASE_TYPE="$(.github/scripts/version-release-type-manager.sh read-release-type)"
+            case "${CANONICAL_RELEASE_TYPE}" in
+              stable)
+                VERSION="${CANONICAL_VERSION}"
+                ;;
+              alpha|beta|rc)
+                if [[ "${CANONICAL_VERSION}" == *-* ]]; then
+                  VERSION="${CANONICAL_VERSION}"
+                else
+                  VERSION="${CANONICAL_VERSION}-${CANONICAL_RELEASE_TYPE}"
+                fi
+                ;;
+              nightly)
+                VERSION="$(.github/scripts/version-release-type-manager.sh generate-nightly-version "${GITHUB_RUN_NUMBER:-0}")"
+                ;;
+              *)
+                echo "::error::Unsupported canonical RELEASE_TYPE=${CANONICAL_RELEASE_TYPE}."
+                exit 1
+                ;;
+            esac
+            echo "::notice::No WinGet version input was supplied; using canonical VERSION/RELEASE_TYPE result ${VERSION}."
           fi
           if [[ -n "$VERSION" ]]; then
             if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]; then
