@@ -93,9 +93,10 @@ public:
      * @return True when the plugin was admitted or was already admitted
      *         with identical signed content; conflicting definitions and
      *         verification failures return false.
-     * @thread_safety Concurrent load, scan, unload, and snapshot operations
-     *        are serialized. Returned plugin pointers are borrowed and remain
-     *        valid only while the plugin is not unloaded.
+     * @thread_safety Concurrent load, scan, and unload operations are
+     *        serialized through plugin destruction and library closure.
+     *        Returned plugin pointers are borrowed and remain valid only while
+     *        the plugin is not unloaded.
      */
     bool loadPlugin(const std::string& libraryPath);
     
@@ -104,24 +105,27 @@ public:
      * @param[in] directoryPath Input parameter.
      * @return Number of newly admitted plugins; identical admitted providers
      *         do not contribute to the count.
-     * @thread_safety Concurrent load, scan, unload, and snapshot operations
-     *        are serialized. Pointers returned by getLoadedPlugins() remain
-     *        borrowed and are not protected after that call returns.
+     * @thread_safety Concurrent load, scan, and unload operations are
+     *        serialized through plugin destruction and library closure.
+     *        Pointers returned by getLoadedPlugins() remain borrowed and are
+     *        not protected after that call returns.
      */
     size_t loadPluginsFromDirectory(const std::string& directoryPath);
     
     /**
      * @brief Unload Plugin.
      * @param[in] pluginName Input parameter.
-     * @thread_safety Removal is serialized with load, scan, and snapshot
-     *        operations. The plugin is destroyed before its library is closed.
+     * @thread_safety Mutating load, scan, and unload operations are serialized
+     *        through destruction and library closure. State snapshots remain
+     *        available during teardown but do not extend plugin lifetimes.
      */
     void unloadPlugin(const std::string& pluginName);
     
     /**
      * @brief Unload All Plugins.
      * @thread_safety Plugin state is detached under the loader lock; plugin
-     *        destructors and library unloading run after releasing that lock.
+     *        destructors and library unloading run after releasing the state
+     *        lock while mutating operations remain serialized.
      */
     void unloadAllPlugins();
     
@@ -152,6 +156,7 @@ private:
     
     std::vector<PluginHandle> plugins_;
     std::vector<std::string> trusted_signer_fingerprints_;
+    mutable std::mutex operationMutex_;
     mutable std::recursive_mutex mutex_;
 
     bool loadPluginLocked(const std::string& libraryPath);

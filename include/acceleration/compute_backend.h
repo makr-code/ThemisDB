@@ -883,6 +883,7 @@ struct CapabilityRequirements {
     
 private:
     std::vector<std::string> admitPluginBackends(const std::vector<BackendPlugin*>& plugins);
+    void registerBackendInternal(std::unique_ptr<IComputeBackend> backend);
 
     /**
      * @brief Reject same-thread registry mutation while plugin/backend code runs.

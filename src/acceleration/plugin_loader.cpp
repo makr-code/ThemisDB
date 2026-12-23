@@ -126,6 +126,10 @@ void PluginLoader::unloadLibrary(void *handle) {
  * @details Calls: PluginSecurityVerifier::validatePluginPath(), PluginSecurityAuditor::instance(), logEvent(), std::time(), stat(), c_str(), verifier(), verifyPlugin().
  */
 bool PluginLoader::loadPlugin(const std::string &libraryPath) {
+    if (BackendRegistry::callbackDepth_ != 0) {
+        return false;
+    }
+    std::lock_guard<std::mutex> operationLock(operationMutex_);
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     return loadPluginLocked(libraryPath);
 }
@@ -215,6 +219,8 @@ bool PluginLoader::loadPluginLocked(const std::string &libraryPath) {
             std::cerr << "Conflicting plugin contents for canonical path: " << resolvedPath << std::endl;
             return false;
         }
+    }
+    for (const auto &loaded : plugins_) {
         if (loaded.fileHash == fileHash) {
             // The hash identifies the exact signed library bytes. Treat a
             // second path to those bytes as the same admitted definition
@@ -320,6 +326,10 @@ bool PluginLoader::loadPluginLocked(const std::string &libraryPath) {
  * @details Calls: fs::exists(), fs::is_directory(), fs::canonical(), defined(), fs::directory_iterator(), is_symlink(), path(), value().
  */
 size_t PluginLoader::loadPluginsFromDirectory(const std::string &directoryPath) {
+    if (BackendRegistry::callbackDepth_ != 0) {
+        return 0;
+    }
+    std::lock_guard<std::mutex> operationLock(operationMutex_);
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     namespace fs = std::filesystem;
 
@@ -398,6 +408,10 @@ size_t PluginLoader::loadPluginsFromDirectory(const std::string &directoryPath) 
  * @details Calls: begin(), end(), unloadLibrary(), erase().
  */
 void PluginLoader::unloadPlugin(const std::string &pluginName) {
+    if (BackendRegistry::callbackDepth_ != 0) {
+        return;
+    }
+    std::lock_guard<std::mutex> operationLock(operationMutex_);
     PluginHandle removed;
     {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -423,6 +437,10 @@ void PluginLoader::unloadPlugin(const std::string &pluginName) {
  * @details Calls: unloadLibrary(), clear().
  */
 void PluginLoader::unloadAllPlugins() {
+    if (BackendRegistry::callbackDepth_ != 0) {
+        return;
+    }
+    std::lock_guard<std::mutex> operationLock(operationMutex_);
     destroyPluginHandles(detachAllPlugins());
 }
 

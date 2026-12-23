@@ -415,6 +415,20 @@ TEST(AccelerationPluginAdmission, RepeatedDirectoryScanAdmitsOneBackend) {
     EXPECT_EQ(fixture.backendCreations(), 1u);
 }
 
+TEST(AccelerationPluginAdmission, StandaloneLoaderFactoryPreservesCpuBackends) {
+    ScopedSignerPins trustedSigner(signer().fingerprint);
+    PluginLoader loader({signer().fingerprint});
+    TemporaryPluginDirectory directory;
+    const fs::path pluginPath = directory.copyAndSign(
+        THEMIS_ADMISSION_FIXTURE_BOOTSTRAP, "themis_accel_admission_standalone");
+
+    ASSERT_TRUE(loader.loadPlugin(pluginPath.string()));
+    auto* backend = dynamic_cast<IVectorBackend*>(
+        BackendRegistry::instance().getBackend(BackendType::CPU));
+    ASSERT_NE(backend, nullptr);
+    EXPECT_EQ(backend->type(), BackendType::CPU);
+}
+
 TEST(AccelerationPluginAdmission, ConcurrentScanDoesNotHoldRegistryLockDuringFactory) {
     ScopedSignerPins trustedSigner(signer().fingerprint);
     TemporaryPluginDirectory directory;
@@ -485,6 +499,32 @@ TEST(AccelerationPluginAdmission, ConflictingSameNameDefinitionIsRejected) {
     ASSERT_TRUE(loader.loadPlugin(original.string()));
     EXPECT_FALSE(loader.loadPlugin(conflict.string()));
     EXPECT_EQ(loader.getLoadedPlugins().size(), 1u);
+}
+
+TEST(AccelerationPluginAdmission, CanonicalPathConflictPrecedesContentDeduplication) {
+    TemporaryPluginDirectory directory;
+    const fs::path providerA = directory.copyAndSign(
+        THEMIS_ADMISSION_FIXTURE_IDEMPOTENT, "themis_accel_admission_provider_a");
+    const fs::path providerB = directory.copyAndSign(
+        THEMIS_ADMISSION_FIXTURE_VALID, "themis_accel_admission_provider_b");
+    PluginLoader loader({signer().fingerprint});
+
+    ASSERT_TRUE(loader.loadPlugin(providerA.string()));
+    ASSERT_TRUE(loader.loadPlugin(providerB.string()));
+#ifdef _WIN32
+    GTEST_SKIP() << "Replacing a loaded DLL is not supported on Windows";
+#else
+    const fs::path replacement = directory.copyAndSign(
+        THEMIS_ADMISSION_FIXTURE_IDEMPOTENT, "themis_accel_admission_replacement");
+    std::error_code replaceError;
+    fs::rename(replacement, providerB, replaceError);
+    ASSERT_FALSE(replaceError) << replaceError.message();
+    fs::rename(replacement.string() + ".json", providerB.string() + ".json", replaceError);
+    ASSERT_FALSE(replaceError) << replaceError.message();
+
+    EXPECT_FALSE(loader.loadPlugin(providerB.string()));
+    EXPECT_EQ(loader.getLoadedPlugins().size(), 2u);
+#endif
 }
 
 TEST(AccelerationPluginAdmission, ReentrantMutationIsRejectedDuringFactoryAndBackendCallbacks) {
@@ -619,6 +659,7 @@ private:
 } // namespace
 
 TEST(AccelerationPluginAdmission, ShutdownDestroysDetachedBackendsOutsideRegistryLock) {
+    ScopedSignerPins trustedSigner(signer().fingerprint);
     auto& registry = BackendRegistry::instance();
     std::atomic<bool> observedNull{false};
     registry.registerBackend(std::make_unique<RegistryReentrantDestructorBackend>(observedNull));
@@ -626,4 +667,100 @@ TEST(AccelerationPluginAdmission, ShutdownDestroysDetachedBackendsOutsideRegistr
     EXPECT_TRUE(observedNull.load(std::memory_order_acquire))
         << "Backend destructors must observe the cleared registry without deadlocking";
     EXPECT_EQ(registry.getBestVectorBackend(), nullptr);
+}
+
+TEST(AccelerationPluginAdmission, FailedBackendDestructionKeepsCallbackGuardActive) {
+    class ReentrantFailedBackend final : public IVectorBackend {
+    public:
+        ~ReentrantFailedBackend() override {
+            BackendRegistry::instance().registerBackend(
+                std::make_unique<ReentryMarkerBackend>());
+        }
+        const char* name() const noexcept override { return "ReentrantFailedBackend"; }
+        BackendType type() const noexcept override { return BackendType::CPU; }
+        bool isAvailable() const noexcept override { return false; }
+        bool initialize() override { return true; }
+        void shutdown() override {}
+        BackendCapabilities getCapabilities() const override { return {}; }
+        std::vector<float> computeDistances(
+            const float*, size_t, size_t, const float*, size_t, bool) override {
+            return {};
+        }
+        std::vector<std::vector<std::pair<uint32_t, float>>> batchKnnSearch(
+            const float*, size_t, size_t, const float*, size_t, size_t, bool) override {
+            return {};
+        }
+    };
+
+    ReentryMarkerBackend::availabilityCalls_.store(0, std::memory_order_relaxed);
+    BackendRegistry::instance().registerBackend(
+        std::make_unique<ReentrantFailedBackend>());
+    EXPECT_EQ(ReentryMarkerBackend::availabilityCalls_.load(
+                  std::memory_order_relaxed), 0u);
+}
+
+TEST(AccelerationPluginAdmission, ConcurrentLoadsWaitForPluginDestructionAndLibraryClosure) {
+    for (const bool unloadAll : {false, true}) {
+        ScopedSignerPins trustedSigner(signer().fingerprint);
+        TemporaryPluginDirectory directory;
+        const fs::path pluginPath = directory.copyAndSign(
+            THEMIS_ADMISSION_FIXTURE_VALID,
+            unloadAll ? "themis_accel_admission_unload_all"
+                      : "themis_accel_admission_unload_one");
+        PluginLoader loader({signer().fingerprint});
+        ASSERT_TRUE(loader.loadPlugin(pluginPath.string()));
+        FixtureControlLibrary fixture(pluginPath);
+
+        const fs::path enteredPath = directory.path() / "destructor-entered";
+        const fs::path releasePath = directory.path() / "destructor-release";
+        ScopedFactoryPause pausePluginDestruction(enteredPath, releasePath);
+        std::thread unloader([&] {
+            if (unloadAll) {
+                loader.unloadAllPlugins();
+            } else {
+                loader.unloadPlugin("AdmissionValidFollowupFixture");
+            }
+        });
+
+        const auto destructorDeadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!fs::exists(enteredPath) &&
+               std::chrono::steady_clock::now() < destructorDeadline) {
+            std::this_thread::yield();
+        }
+        const bool destructorPaused = fs::exists(enteredPath);
+
+        std::atomic<bool> loadStarted{false};
+        std::atomic<bool> loadFinished{false};
+        std::atomic<bool> loadResult{false};
+        std::thread loaderThread([&] {
+            loadStarted.store(true, std::memory_order_release);
+            loadResult.store(loader.loadPlugin(pluginPath.string()),
+                             std::memory_order_release);
+            loadFinished.store(true, std::memory_order_release);
+        });
+
+        const auto loadDeadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!loadStarted.load(std::memory_order_acquire) ||
+               (!loadFinished.load(std::memory_order_acquire) &&
+                fixture.factoryCalls() == 1u &&
+                std::chrono::steady_clock::now() < loadDeadline)) {
+            std::this_thread::yield();
+        }
+        const bool factoryEnteredDuringDestruction = fixture.factoryCalls() > 1u;
+
+        {
+            std::ofstream release(releasePath);
+            release << "release";
+        }
+        unloader.join();
+        loaderThread.join();
+
+        EXPECT_TRUE(destructorPaused);
+        EXPECT_FALSE(factoryEnteredDuringDestruction);
+        EXPECT_TRUE(loadFinished.load(std::memory_order_acquire));
+        EXPECT_TRUE(loadResult.load(std::memory_order_acquire));
+        EXPECT_EQ(fixture.factoryCalls(), 2u);
+    }
 }
