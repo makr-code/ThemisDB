@@ -433,9 +433,12 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                 "project(evidence_fixture C)\n"
                 "enable_testing()\n"
                 "add_executable(runner runner.c)\n"
+                'file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/runner.target-file.txt" '
+                'CONTENT "$<TARGET_FILE:runner>")\n'
                 "foreach(name IN ITEMS normal benchmark)\n"
                 '  add_test(NAME "${name}" COMMAND "${CMAKE_COMMAND}"\n'
-                '    "-DTARGET_NAME=runner" "-DTARGET_FILE=$<TARGET_FILE:runner>"\n'
+                '    "-DTARGET_NAME=runner"\n'
+                '    "-DTARGET_FILE_MANIFEST=${CMAKE_BINARY_DIR}/runner.target-file.txt"\n'
                 f'    "-DBUILD_DIR=${{CMAKE_BINARY_DIR}}" -P "{runner}")\n'
                 "endforeach()\n"
                 'set_tests_properties(benchmark PROPERTIES LABELS "tier:benchmark")\n',
@@ -659,10 +662,11 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             jobs["issue-sync"]["permissions"],
             {"actions": "read", "contents": "read", "issues": "write"},
         )
-        self.assertEqual(
-            jobs["issue-sync"]["if"],
+        self.assertIn(
             "always() && needs.issue-preview.result == 'success'",
+            jobs["issue-sync"]["if"],
         )
+        self.assertIn("inputs.dry_run != true", jobs["issue-sync"]["if"])
         activation = jobs["issue-sync"]["steps"][0]
         self.assertEqual(activation["id"], "activation")
         self.assertIn("SYNC_INPUT", activation["env"])
@@ -2037,7 +2041,11 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         aliases = load_workflow("maintenance-label-aliases.yml")
         alias_triggers = aliases.get(True, aliases.get("on", {}))
         self.assertIn("schedule", alias_triggers)
-        alias_step = aliases["jobs"]["migrate"]["steps"][-1]
+        alias_step = next(
+            step
+            for step in aliases["jobs"]["migrate"]["steps"]
+            if step.get("name") == "Migrate canonical aliases"
+        )
         self.assertIn("migrate-label-aliases", alias_step["run"])
         self.assertIn("--limit", alias_step["run"])
         self.assertNotIn("github.event.pull_request.head", str(workflow["jobs"]))

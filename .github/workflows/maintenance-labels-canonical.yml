@@ -12,9 +12,11 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
+        description: "Preview canonical label synchronization without writes"
         type: boolean
         default: true
       apply:
+        description: "Apply canonical label synchronization when dry_run is false"
         type: boolean
         default: false
 
