@@ -235,6 +235,11 @@ public:
                 }
                 auto similar_it = cache_.find(similar_prefix);
                 if (similar_it != cache_.end() && !isExpired(similar_it->second)) {
+                    if (!similar_it->second.generated_text.empty()) {
+                        stats_.misses++;
+                        updateLookupTime(start);
+                        return std::nullopt;
+                    }
                     similar_it->second.usage_count++;
                     similar_it->second.last_used = clock_->now();
                     // Update average similarity before incrementing hits
@@ -261,7 +266,8 @@ public:
             // re-use a different cached prompt simply because it shares the same
             // vector payload. This keeps eviction semantics stable for identical
             // payloads while still allowing genuinely similar-but-distinct prompts.
-            if (similarity >= config_.similarity_threshold && similarity < 1.0 - 1e-9 &&
+            if (entry.generated_text.empty() &&
+                similarity >= config_.similarity_threshold && similarity < 1.0 - 1e-9 &&
                 similarity > best_similarity) {
                 best_similarity = similarity;
                 best_match = entry;

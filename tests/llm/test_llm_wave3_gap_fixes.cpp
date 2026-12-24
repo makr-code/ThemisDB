@@ -263,12 +263,14 @@ TEST(LlmWave3, NonLocalHttpLookalikeHostIsRejected) {
 
 TEST(LlmWave3, DirectDownloadRejectsUnsafeUrlAndTraversal) {
     const auto unsafe_url =
-        ModelDownloader{}.downloadFromURL("file:///etc/passwd", "/tmp/w3_direct_model.gguf");
+        ModelDownloader{}.downloadFromURL(
+            "file:///etc/passwd", "/tmp/w3_direct_model.gguf", std::string(64, '0'));
     EXPECT_FALSE(unsafe_url.success);
     EXPECT_NE(unsafe_url.error_message.find("Invalid download URL"), std::string::npos);
 
     const auto unsafe_path = ModelDownloader{}.downloadFromURL(
-        "https://example.com/model.gguf", "/tmp/w3_direct/../escaped.gguf");
+        "https://example.com/model.gguf", "/tmp/w3_direct/../escaped.gguf",
+        std::string(64, '0'));
     EXPECT_FALSE(unsafe_path.success);
     EXPECT_NE(unsafe_path.error_message.find("Invalid output_path"), std::string::npos);
 }

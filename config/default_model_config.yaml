@@ -17,6 +17,7 @@ default_llm:
   ollama:
     model_name: "tinyllama:1.1b"
     endpoint: "http://localhost:11434"
+    sha256: ""  # Required operator-pinned digest for downloads and cache reuse
     fallback_endpoints:
       - "http://127.0.0.1:11434"
   
