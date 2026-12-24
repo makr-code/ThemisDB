@@ -1852,11 +1852,11 @@ if(THEMIS_ENABLE_LLM AND
 endif()
 
 # LLM Model Loading from ThemisDB Benchmarks
-if(THEMIS_ENABLE_LLM AND EXISTS "${CMAKE_SOURCE_DIR}/tests/llm/bench_model_loading_from_themisdb.cpp")
+if(THEMIS_ENABLE_LLM AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/llm/bench_model_loading_from_themisdb.cpp")
     message(STATUS "Adding LLM Model Loading from ThemisDB benchmarks")
 
     add_executable(bench_llm_model_loading_from_themisdb
-        ${CMAKE_SOURCE_DIR}/tests/llm/bench_model_loading_from_themisdb.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/llm/bench_model_loading_from_themisdb.cpp
     )
 
     target_include_directories(bench_llm_model_loading_from_themisdb PRIVATE
@@ -1885,6 +1885,13 @@ if(THEMIS_ENABLE_LLM AND EXISTS "${CMAKE_SOURCE_DIR}/tests/llm/bench_model_loadi
     )
 
     message(STATUS "  LLM: Model store/load latency (1KB/1MB/10MB), SHA256 verification, temp-file cleanup")
+
+    themis_register_benchmark_ctest(
+        NAME bench_llm_model_loading_from_themisdb
+        TARGET bench_llm_model_loading_from_themisdb
+        MODULE "llm"
+        TIMEOUT 600
+    )
 endif()
 
 # ActiveVRAMAllocator Benchmarks (LLM-MISSING-001)

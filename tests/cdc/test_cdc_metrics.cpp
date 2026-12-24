@@ -356,3 +356,21 @@ TEST(CDCMetricsTest, HighThroughputScenario) {
     // Average latency should be very low
     EXPECT_LT(metrics.record_event_latency.average(), 100);
 }
+
+TEST(CDCMetricsTest, TransportLifecycleCountersRemainDistinct) {
+    CDCMetrics metrics;
+
+    metrics.transport_events_accepted = 4;
+    metrics.transport_events_delivered = 3;
+    metrics.transport_events_acknowledged = 2;
+
+    const auto counters = metrics.toJson()["counters"];
+    EXPECT_EQ(counters["transport_events_accepted"], 4u);
+    EXPECT_EQ(counters["transport_events_delivered"], 3u);
+    EXPECT_EQ(counters["transport_events_acknowledged"], 2u);
+
+    metrics.reset();
+    EXPECT_EQ(metrics.transport_events_accepted.load(), 0u);
+    EXPECT_EQ(metrics.transport_events_delivered.load(), 0u);
+    EXPECT_EQ(metrics.transport_events_acknowledged.load(), 0u);
+}

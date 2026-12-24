@@ -36,6 +36,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <condition_variable>
 #include <string>
 #include <optional>
 #include <functional>
@@ -160,7 +161,13 @@ public:
      * @param[in] tenant_id Identifier of the tenant.
      * @return Return value.
      */
-    std::optional<std::reference_wrapper<const CDCMetrics>> getTenantMetrics(const std::string& tenant_id) const;
+    /**
+     * @brief Return a stable metrics snapshot for a tenant.
+     * @param[in] tenant_id Tenant identifier.
+     * @return A JSON metrics snapshot, or nullopt if the tenant is absent.
+     * @thread_safety Safe concurrently with tenant removal.
+     */
+    std::optional<nlohmann::json> getTenantMetrics(const std::string& tenant_id) const;
     
         /**
          * @brief Get Global Metrics.
@@ -202,9 +209,21 @@ public:
     void removeTenant(const std::string& tenant_id);
 
 private:
+    class OperationGuard {
+    public:
+        explicit OperationGuard(TenantBufferManager& manager);
+        ~OperationGuard();
+        OperationGuard(const OperationGuard&) = delete;
+        OperationGuard& operator=(const OperationGuard&) = delete;
+
+    private:
+        TenantBufferManager& manager_;
+        bool active_ = false;
+    };
+
     // Per-tenant buffer state
     struct TenantBufferState {
-        std::unique_ptr<ChangefeedBuffer> buffer;
+        std::shared_ptr<ChangefeedBuffer> buffer;
         TenantConfig config;
         TenantStats stats;
         std::chrono::steady_clock::time_point last_event_time;
@@ -215,11 +234,15 @@ private:
     ChangefeedBufferConfig default_config_;
     
     // Tenant buffers: tenant_id -> buffer state
-    std::map<std::string, TenantBufferState> tenant_buffers_;
+    std::map<std::string, std::shared_ptr<TenantBufferState>> tenant_buffers_;
     mutable std::mutex buffers_mutex_;
     
     // Manager state
     std::atomic<bool> running_{false};
+    std::mutex lifecycle_mutex_;
+    std::mutex operation_mutex_;
+    std::condition_variable operation_cv_;
+    size_t active_operations_{0};
     
     // Helper methods
     /**
@@ -227,7 +250,7 @@ private:
      * @param[in] tenant_id Identifier of the tenant.
      * @return Return value.
      */
-    TenantBufferState& getOrCreateTenantBuffer(const std::string& tenant_id);
+    std::shared_ptr<TenantBufferState> getOrCreateTenantBuffer(const std::string& tenant_id);
     /**
      * @brief Check Tenant Quota.
      * @param[in] tenant_id Identifier of the tenant.
@@ -241,6 +264,8 @@ private:
      * @param[in,out] state Input/output parameter.
      */
     void updateTenantStats(const std::string& tenant_id, TenantBufferState& state);
+    void beginOperation();
+    void endOperation() noexcept;
 };
 
 } // namespace cdc

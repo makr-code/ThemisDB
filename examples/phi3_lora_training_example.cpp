@@ -180,7 +180,11 @@ int main(int argc, char** argv) {
         
         // Step 2: Verify base model exists
         spdlog::info("\nStep 2: Checking base model availability...");
-        if (!ModelDownloader::isModelAvailable(config.base_model_path)) {
+        const auto training_yaml = YAML::LoadFile("config/phi3_lora_training.yaml");
+        const auto expected_sha256 = training_yaml["phi3_lora_training"]["base_model"]["sha256"]
+            ? training_yaml["phi3_lora_training"]["base_model"]["sha256"].as<std::string>()
+            : std::string{};
+        if (!ModelDownloader::isModelAvailable(config.base_model_path, expected_sha256)) {
             spdlog::error("Base model not found: {}", config.base_model_path);
             spdlog::info("\nPlease run phi3_query_example first to download the model,");
             spdlog::info("or ensure the model exists at the configured path.");

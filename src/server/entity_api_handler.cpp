@@ -26,7 +26,6 @@
 #include "server/auth_middleware.h"
 #include "server/policy_engine.h"
 #include "server/group_decryption_guard.h"
-#include "cdc/changefeed.h"
 #include "sharding/entity_wal_outbox.h"
 #include "sharding/wal_transport_detail.h"
 #include "sharding/wal_manager.h"
@@ -366,7 +365,6 @@ EntityApiHandler::EntityApiHandler(
     std::shared_ptr<AuthMiddleware> auth,
     const EntityApiConfig& config,
     index::SpatialIndexManager* spatial_index,
-    std::shared_ptr<Changefeed> changefeed,
     std::shared_ptr<sharding::WALManager> wal_manager,
     std::shared_ptr<sharding::ReplicationCoordinator> replication_coordinator,
     std::shared_ptr<sharding::MultiPrimaryCoordinator> multi_primary_coordinator,
@@ -384,7 +382,6 @@ EntityApiHandler::EntityApiHandler(
     , auth_(std::move(auth))
     , config_(config)
     , spatial_index_(spatial_index)
-    , changefeed_(std::move(changefeed))
     , wal_manager_(std::move(wal_manager))
     , replication_coordinator_(std::move(replication_coordinator))
     , multi_primary_coordinator_(std::move(multi_primary_coordinator))
@@ -450,6 +447,7 @@ std::optional<http::response<http::string_body>> EntityApiHandler::requireTenant
     context = {};
     if (!auth_ || !auth_->isEnabled()) {
         if (config_.trusted_single_tenant_mode) {
+            context.tenant_id = config_.tenant_id;
             return std::nullopt;
         }
         return makeErrorResponse(
@@ -1066,22 +1064,6 @@ http::response<http::string_body> EntityApiHandler::handlePut(
             }
         }
 
-        // Capture before snapshot for CDC enrichment (read prior to the write)
-        std::optional<std::string> cdc_before_snapshot = {};
-
-        if (changefeed_ && config_.feature_cdc) {
-            auto old_bytes = storage_->get(KeySchema::makeRelationalKey(table, pk));
-            if (!old_bytes) {
-                return makeErrorResponse(
-                    http::status::service_unavailable,
-                    old_bytes.error().message(), req);
-            }
-            if (old_bytes.value().has_value()) {
-                cdc_before_snapshot = std::string(
-                    old_bytes.value()->begin(), old_bytes.value()->end());
-            }
-        }
-
         if (!tx_manager_) {
             span.setStatus(false, "Transactional entity writer is unavailable");
             return makeErrorResponse(
@@ -1104,18 +1086,22 @@ http::response<http::string_body> EntityApiHandler::handlePut(
                 req);
         }
 
-        std::optional<std::string> geo_before_snapshot;
-        if (spatial_index_ && config_.feature_geo) {
+        std::optional<std::string> entity_before_snapshot;
+        if ((spatial_index_ && config_.feature_geo) ||
+            config_.feature_replication) {
             auto preimage = transaction->readEntityJson(table, pk);
             if (!preimage) {
                 return makeErrorResponse(
                     http::status::service_unavailable,
                     preimage.error().message(), req);
             }
-            geo_before_snapshot = std::move(preimage.value());
+            entity_before_snapshot = std::move(preimage.value());
         }
 
-        auto st = transaction->putEntity(table, entity);
+        TransactionManager::Transaction::EntityCDCContext cdc_context;
+        cdc_context.tenant_id = request_auth.tenant_id;
+        cdc_context.principal_id = request_auth.user_id;
+        auto st = transaction->putEntity(table, entity, cdc_context);
         if (!st.ok) {
             const bool rollback_confirmed =
                 rollbackEntityMutation(*tx_manager_, transaction_id, st);
@@ -1152,7 +1138,8 @@ http::response<http::string_body> EntityApiHandler::handlePut(
             uint64_t staged_operation_id = 0;
             const auto outbox_status =
                 transaction->stageEntityWALOutbox(
-                    "INSERT", wal_payload.dump(), staged_operation_id);
+                    entity_before_snapshot ? "UPDATE" : "INSERT",
+                    wal_payload.dump(), staged_operation_id);
             if (!outbox_status.ok) {
                 const bool rollback_confirmed =
                     rollbackEntityMutation(
@@ -1259,9 +1246,9 @@ http::response<http::string_body> EntityApiHandler::handlePut(
         // Geo MVP: Update spatial index if enabled (best-effort, non-transactional)
         if (spatial_index_ && config_.feature_geo) {
             try {
-                if (geo_before_snapshot) {
+                if (entity_before_snapshot) {
                     const std::vector<uint8_t> old_blob(
-                        geo_before_snapshot->begin(), geo_before_snapshot->end());
+                        entity_before_snapshot->begin(), entity_before_snapshot->end());
                     api::GeoIndexHooks::onEntityDelete(
                         *storage_, spatial_index_, table, pk, old_blob);
                 }
@@ -1271,26 +1258,6 @@ http::response<http::string_body> EntityApiHandler::handlePut(
             } catch (const std::exception& e) {
                 // Log but don't fail the request - geo index is best-effort
                 THEMIS_WARN("Geo index hook failed for {}:{}: {}", table, pk, e.what());
-            }
-        }
-
-        // Record CDC event if changefeed enabled
-        if (changefeed_ && config_.feature_cdc) {
-            try {
-                Changefeed::ChangeEvent event;
-                event.type = Changefeed::ChangeEventType::EVENT_PUT;
-                event.key = key;
-                event.value = stored_entity_json;
-                event.timestamp_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::system_clock::now().time_since_epoch()
-                ).count();
-                event.metadata = {{"table", table}, {"pk", pk}};
-                event.before_snapshot = cdc_before_snapshot;
-                event.after_snapshot = stored_entity_json;
-                changefeed_->recordEvent(event);
-            } catch (const std::exception& e) {
-                // Log but don't fail the request
-                THEMIS_WARN("CDC event recording failed: {}", e.what());
             }
         }
 
@@ -1391,7 +1358,6 @@ http::response<http::string_body> EntityApiHandler::handlePut(
         }
 
         span.setStatus(true);
-        span.setAttribute("entity.cdc_recorded", changefeed_ && config_.feature_cdc);
         span.setAttribute("entity.raid_applied", raid_applied);
 
         // Write concern enforcement (RAID replication)
@@ -1600,22 +1566,6 @@ http::response<http::string_body> EntityApiHandler::handleDelete(
             }
         }
         
-        // Capture before snapshot for CDC enrichment (read prior to the delete)
-        std::optional<std::string> cdc_before_snapshot = {};
-
-        if (changefeed_ && config_.feature_cdc) {
-            auto old_bytes = storage_->get(KeySchema::makeRelationalKey(table, pk));
-            if (!old_bytes) {
-                return makeErrorResponse(
-                    http::status::service_unavailable,
-                    old_bytes.error().message(), req);
-            }
-            if (old_bytes.value().has_value()) {
-                cdc_before_snapshot = std::string(
-                    old_bytes.value()->begin(), old_bytes.value()->end());
-            }
-        }
-
         if (!tx_manager_) {
             span.setStatus(false, "Transactional entity writer is unavailable");
             return makeErrorResponse(
@@ -1649,7 +1599,10 @@ http::response<http::string_body> EntityApiHandler::handleDelete(
             geo_before_snapshot = std::move(preimage.value());
         }
 
-        auto st = transaction->eraseEntity(table, pk);
+        TransactionManager::Transaction::EntityCDCContext cdc_context;
+        cdc_context.tenant_id = request_auth.tenant_id;
+        cdc_context.principal_id = request_auth.user_id;
+        auto st = transaction->eraseEntity(table, pk, cdc_context);
         if (!st.ok) {
             const bool rollback_confirmed =
                 rollbackEntityMutation(*tx_manager_, transaction_id, st);
@@ -1794,24 +1747,6 @@ http::response<http::string_body> EntityApiHandler::handleDelete(
             }
         }
 
-        // Record CDC event if changefeed enabled
-        if (changefeed_ && config_.feature_cdc) {
-            try {
-                Changefeed::ChangeEvent event;
-                event.type = Changefeed::ChangeEventType::EVENT_DELETE;
-                event.key = key;
-                event.value = std::nullopt; // No value for DELETE
-                event.timestamp_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::system_clock::now().time_since_epoch()
-                ).count();
-                event.metadata = {{"table", table}, {"pk", pk}};
-                event.before_snapshot = cdc_before_snapshot;
-                changefeed_->recordEvent(event);
-            } catch (const std::exception& e) {
-                THEMIS_WARN("CDC event recording failed: {}", e.what());
-            }
-        }
-
         // Stronger concerns staged the identity-only DELETE with the local
         // transaction and the relay already published it before this wait.
         std::string concern_str = "ONE";
@@ -1891,7 +1826,6 @@ http::response<http::string_body> EntityApiHandler::handleDelete(
         }
 
         span.setStatus(true);
-        span.setAttribute("entity.cdc_recorded", changefeed_ && config_.feature_cdc);
 
         json response = {
             {"success", true},
@@ -2010,7 +1944,7 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
             std::string key; // table:pk
             std::string blob; // Only for PUT
             int64_t index;
-            std::optional<std::string> before_snapshot; // captured before write for CDC
+            std::optional<std::string> before_snapshot; // geo/WAL preimage
             std::optional<BaseEntity> entity;
             std::optional<uint64_t> wal_operation_id;
         };
@@ -2314,8 +2248,8 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
                  batch_index < executable_ops.size();
                  ++batch_index) {
                 auto& operation = executable_ops[batch_index];
-                if ((changefeed_ && config_.feature_cdc) ||
-                    (spatial_index_ && config_.feature_geo)) {
+                if ((spatial_index_ && config_.feature_geo) ||
+                    config_.feature_replication) {
                     auto preimage = transaction->readEntityJson(
                         operation.table, operation.pk);
                     if (!preimage) {
@@ -2326,9 +2260,17 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
                     operation.before_snapshot = std::move(preimage.value());
                 }
 
+                TransactionManager::Transaction::EntityCDCContext cdc_context;
+                cdc_context.tenant_id = request_auth.tenant_id;
+                cdc_context.principal_id = request_auth.user_id;
+                cdc_context.batch_id = replication_batch_id;
+                cdc_context.batch_index = batch_index;
+                cdc_context.batch_size = executable_ops.size();
                 const auto status = operation.op_type == "put"
-                    ? transaction->putEntity(operation.table, *operation.entity)
-                    : transaction->eraseEntity(operation.table, operation.pk);
+                    ? transaction->putEntity(
+                        operation.table, *operation.entity, cdc_context)
+                    : transaction->eraseEntity(
+                        operation.table, operation.pk, cdc_context);
                 if (!status.ok) {
                     if (!rollbackEntityMutation(*tx_manager_, transaction_id, status)) {
                         span.setStatus(false, "Batch transaction cleanup is not confirmed");
@@ -2364,7 +2306,9 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
                     const auto outbox_status =
                         transaction->stageEntityWALOutbox(
                             operation.op_type == "put"
-                                ? "INSERT"
+                                ? (operation.before_snapshot
+                                       ? "UPDATE"
+                                       : "INSERT")
                                 : "DELETE",
                             wal_payload.dump(),
                             staged_operation_id);
@@ -2506,42 +2450,7 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
             }
         }
 
-        // Geo and CDC side effects happen only after the primary transaction commits.
-        if (changefeed_ && config_.feature_cdc) {
-            auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::system_clock::now().time_since_epoch()
-            ).count();
-            
-            for (const auto& operation : executable_ops) {
-                try {
-                    Changefeed::ChangeEvent event;
-                    event.type = (operation.op_type == "put") ?
-                        Changefeed::ChangeEventType::EVENT_PUT : 
-                        Changefeed::ChangeEventType::EVENT_DELETE;
-                    event.key = operation.key;
-                    if (operation.op_type == "put") {
-                        const auto stored_json = operation.entity->toJson();
-                        event.value = stored_json;
-                        event.after_snapshot = stored_json;
-                    } else {
-                        event.value = std::nullopt;
-                    }
-                    event.before_snapshot = operation.before_snapshot;
-                    event.timestamp_ms = now_ms;
-                    event.metadata = {
-                        {"table", operation.table},
-                        {"pk", operation.pk},
-                        {"batch", true}
-                    };
-                    changefeed_->recordEvent(event);
-                } catch (const std::exception& e) {
-                    // Log but don't fail the request
-                    THEMIS_WARN(
-                        "CDC event recording failed for {}: {}", operation.key, e.what());
-                }
-            }
-        }
-
+        // Geo side effects happen only after the primary transaction commits.
         if (spatial_index_ && config_.feature_geo) {
             for (const auto& operation : executable_ops) {
                 try {
@@ -2667,7 +2576,6 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
         span.setStatus(true);
         span.setAttribute("batch.succeeded", succeeded);
         span.setAttribute("batch.failed", failed);
-        span.setAttribute("batch.cdc_recorded", changefeed_ && config_.feature_cdc);
         
         json response = {
             {"success", true},

@@ -31,9 +31,14 @@ namespace rocksdb {
     class TransactionDB;
     class ColumnFamilyHandle;
     class MergeOperator;
+    class Transaction;
 }
 
 namespace themis {
+
+namespace cdc {
+class OutboxRelay;
+}
 
 class Changefeed {
 public:
@@ -141,9 +146,14 @@ public:
     ~Changefeed() noexcept;
 
     /**
-     * @brief Record Event.
-     * @param[in] event Input parameter.
-     * @return Return value.
+     * @brief Atomically append an event to the changefeed.
+     * @param event Event to append; any supplied sequence is replaced with the
+     *        next monotonically allocated sequence.
+     * @return The committed event, including its allocated sequence and
+     *         defaulted timestamp.
+     * @throws error::eventRecordFailed if sequence allocation, staging, or the
+     *         RocksDB commit fails.
+     * @note Sequence allocation and event persistence are serialized and atomic.
      */
     ChangeEvent recordEvent(ChangeEvent event);
 
@@ -160,6 +170,26 @@ public:
      *         scan or a stored event is malformed. No partial result is returned.
      */
     std::vector<ChangeEvent> listEvents(const ListOptions& options) const;
+
+    /**
+     * @brief Load a durable consumer checkpoint from the changefeed database.
+     * @param checkpoint_id Non-empty bounded logical consumer identifier.
+     * @return The checkpoint when present; `std::nullopt` when absent.
+     * @throws std::runtime_error for I/O failure, invalid identifiers, or
+     *         malformed persisted checkpoint values.
+     */
+    [[nodiscard]] std::optional<uint64_t> loadConsumerCheckpoint(
+        const std::string& checkpoint_id) const;
+
+    /**
+     * @brief Durably persist a consumer checkpoint.
+     * @param checkpoint_id Non-empty bounded logical consumer identifier.
+     * @param sequence Last sequence whose downstream delivery completed.
+     * @return True only when the synchronous RocksDB write succeeded.
+     * @throws std::invalid_argument for an invalid checkpoint identifier.
+     */
+    [[nodiscard]] bool storeConsumerCheckpoint(
+        const std::string& checkpoint_id, uint64_t sequence);
 
     /**
      * @brief Get Latest Sequence.
@@ -356,12 +386,16 @@ public:
     void unsubscribe(uint64_t subscription_id) noexcept;
 
 private:
+    friend class cdc::OutboxRelay;
+
     rocksdb::TransactionDB* db_;
     rocksdb::ColumnFamilyHandle* cf_;
     RetentionPolicy retention_policy_;
 
     static constexpr const char* KEY_PREFIX = "changefeed:";
     static constexpr const char* SEQUENCE_KEY = "changefeed_sequence";
+    static constexpr const char* CHECKPOINT_KEY_PREFIX =
+        "changefeed_consumer_checkpoint:";
 
     /**
      * @brief Make Key.
@@ -369,11 +403,25 @@ private:
      * @return Return value.
      */
     std::string makeKey(uint64_t sequence) const;
+    using AtomicEventWriter =
+        std::function<bool(rocksdb::Transaction&, const ChangeEvent&)>;
+
     /**
-     * @brief Next Sequence.
-     * @return Return value.
+     * @brief Atomically append an event with additional transaction-local writes.
+     * @param event Event to append.
+     * @param stage_additional Transaction callback invoked after the sequence
+     *        counter and event are staged and before the synchronous commit.
+     * @param synchronous_request Whether the transaction commit must wait for a
+     *        synchronous WAL write.
+     * @return The committed event.
+     * @throws error::eventRecordFailed if staging or commit fails.
+     * @note Returning false from @p stage_additional rolls back the complete
+     *       transaction, including the event and sequence reservation.
      */
-    uint64_t nextSequence();
+    ChangeEvent recordEventAtomically(
+        ChangeEvent event,
+        const AtomicEventWriter& stage_additional,
+        bool synchronous_request);
 
     /**
      * @brief Load the initial sequence counter value from RocksDB at construction.
@@ -399,16 +447,15 @@ private:
      */
     bool waitForEvents(uint64_t from_sequence, uint32_t timeout_ms) const;
     
-    // In-process atomic sequence counter.  Updated by fetch_add on every
-    // nextSequence() call; persisted to RocksDB via Merge() for crash recovery.
-    // Eliminates the need for sequence_mutex_ and a Get+Put round-trip per event.
+    // Highest successfully committed sequence visible in this process.
     std::atomic<uint64_t> sequence_counter_{0};
 
-    // Tracks the highest sequence known to be durably persisted. When RocksDB
-    // Merge() is unavailable because no merge_operator was configured, we fall
-    // back to a monotonic Put() path guarded by this mutex.
+    // Highest sequence known to be durably persisted.
     std::atomic<uint64_t> persisted_sequence_{0};
-    std::atomic<bool> sequence_merge_supported_{true};
+
+    // Serializes normal and transactional Changefeed appends, including the
+    // sequence counter write, so an allocation is never observed by another
+    // appender before its atomic transaction commits.
     mutable std::mutex sequence_persist_mutex_;
     
     // Retention cleanup thread

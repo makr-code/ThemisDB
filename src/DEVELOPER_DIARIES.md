@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-15"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-24"
 Status: "active"
 AI_Used: false
 AI_Models: "unknown"
@@ -17,14 +17,14 @@ Automatically refreshed from module roadmaps and explicitly supported task docum
 <!-- developer-diary-managed:start -->
 
 Scan inventory: 75 module directories, 1691 Markdown files, 239 supported task sources.
-Tasks: 2865 open, 718 in progress, 101 uncertain/blocked, 14 issue/PR-linked.
+Tasks: 2835 open, 736 in progress, 101 uncertain/blocked, 14 issue/PR-linked.
 
 Priority order is explicit source priority only (critical, high, medium, low); unspecified items remain unranked.
 This is a derived index, not a module contract or completion/status assertion. Module-local sources remain authoritative.
 
 ### `acceleration`
 
-Explicit open/in-progress entries: 109; all extracted entries: 113.
+Explicit open/in-progress entries: 107; all extracted entries: 111.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** lock backend capability matrix and fallback semantics under degraded device states \(Target: v2\.5\.0\) — Context: Acceleration Module \- Future Enhancements &gt; Acceleration v2\.5\.0 / v3\.0\.0 research plan &gt; Implementation Notes &gt; v2\.5\.0 — `src/acceleration/FUTURE_ENHANCEMENTS.md:41`
@@ -123,12 +123,12 @@ Explicit open/in-progress entries: 32; all extracted entries: 32.
 
 ### `cdc`
 
-Explicit open/in-progress entries: 50; all extracted entries: 50.
+Explicit open/in-progress entries: 46; all extracted entries: 46.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
-- [ ] **unranked** \*\*P0: Reconcile SSE replay, subscription, and acknowledged cursors\*\* — Context: CDC Module Roadmap &gt; In Progress &gt; HTTP, SSE and tenant\-bound delivery contract — `src/cdc/ROADMAP.md:46`
-- [ ] **unranked** \*\*P0: Bind CDC HTTP/SSE/WebSocket identity to tenant and consumer\*\* — Context: CDC Module Roadmap &gt; In Progress &gt; HTTP, SSE and tenant\-bound delivery contract — `src/cdc/ROADMAP.md:82`
-- [ ] **unranked** \*\*P1: Bound CDC HTTP replay and event polling\*\* — Context: CDC Module Roadmap &gt; In Progress &gt; HTTP, SSE and tenant\-bound delivery contract — `src/cdc/ROADMAP.md:93`
+- [ ] **unranked** \*\*P0: Reconcile SSE replay, subscription, and acknowledged cursors\*\* — Context: CDC Module Roadmap &gt; In Progress &gt; HTTP, SSE and tenant\-bound delivery contract — `src/cdc/ROADMAP.md:64`
+- [~] **unranked** \*\*P0: Bind CDC HTTP/SSE/WebSocket identity to tenant and consumer\*\* — Context: CDC Module Roadmap &gt; In Progress &gt; HTTP, SSE and tenant\-bound delivery contract — `src/cdc/ROADMAP.md:100`
+- [ ] **unranked** \*\*P0: Complete source capture coverage matrix\*\* — Context: CDC Module Roadmap &gt; In Progress &gt; HTTP, SSE and tenant\-bound delivery contract — `src/cdc/ROADMAP.md:164`
 
 ### `chaos`
 
@@ -308,16 +308,16 @@ Explicit open/in-progress entries: 67; all extracted entries: 67.
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** \*\*ROADMAP\.md\*\* — Updated with Wave B exit criteria, performance gates — Context: importers Module \- Gap Analysis &amp; Wave B Alignment \(Batch 5\) &gt; Batch 5 Deliverables Checklist — `src/importers/MODULE_GAPS_BATCH5.md:129`
 - [ ] **unranked** \*\*Operator Runbooks\*\* — Started; Q4 2026 target — Context: importers Module \- Gap Analysis &amp; Wave B Alignment \(Batch 5\) &gt; Batch 5 Deliverables Checklist — `src/importers/MODULE_GAPS_BATCH5.md:134`
-- [ ] **unranked** \*\*IMP\-PC\-01 — Outcome and persistence ownership\.\*\* Importers and server — Context: Importers Module Roadmap &gt; Provider / consumer follow\-up \(proposed\) — `src/importers/ROADMAP.md:30`
+- [ ] **unranked** \*\*IMP\-PC\-01 — Outcome and persistence ownership\.\*\* Importer and — Context: Importers Module Roadmap &gt; Provider / consumer follow\-up \(proposed\) — `src/importers/ROADMAP.md:30`
 
 ### `index`
 
 Explicit open/in-progress entries: 82; all extracted entries: 83.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
-- [ ] **high** Compare periodic rebuild/consolidation with candidate incremental graph — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1205`
-- [ ] **high** Specify atomic publication, retention, recovery, and rollback semantics — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1208`
-- [ ] **high** Add crash/fault tests at acknowledged\-write, compaction, and snapshot — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1210`
+- [ ] **high** Compare periodic rebuild/consolidation with candidate incremental graph — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1248`
+- [ ] **high** Specify atomic publication, retention, recovery, and rollback semantics — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1251`
+- [ ] **high** Add crash/fault tests at acknowledged\-write, compaction, and snapshot — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1253`
 
 ### `ingestion`
 
@@ -339,12 +339,12 @@ Explicit open/in-progress entries: 24; all extracted entries: 24.
 
 ### `llm`
 
-Explicit open/in-progress entries: 143; all extracted entries: 145.
+Explicit open/in-progress entries: 141; all extracted entries: 143.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
-- [ ] **critical** All files with shared state access without proper synchronization — Context: TODO: Critical Gaps in llm Module &gt; 🔴 CRITICAL PRIORITY \(Must Fix Before Production\) &gt; 1\. Data Race \(330 occurrences\) — `src/llm/TODO_CRITICAL_GAPS.md:13`
-- [ ] **critical** All files with resource acquisition without exception\-safe release — Context: TODO: Critical Gaps in llm Module &gt; 🔴 CRITICAL PRIORITY \(Must Fix Before Production\) &gt; 3\. Resource Leaked in Exception \(108 occurrences\) — `src/llm/TODO_CRITICAL_GAPS.md:29`
 - [ ] **unranked** Embedding\- und Query\-Cache Version Governance vereinheitlichen \(Target: Q4 2026\) — Context: LLM Module \- Future Enhancements &gt; RAG\-Readiness Audit Backlog \(2026\-09\-23\) — `src/llm/FUTURE_ENHANCEMENTS.md:710`
+- [ ] **unranked** Optionalen Cross\-Encoder Re\-Ranker als budget\-aware Stage integrieren \(Target: Q1 2027\) — Context: LLM Module \- Future Enhancements &gt; RAG\-Readiness Audit Backlog \(2026\-09\-23\) — `src/llm/FUTURE_ENHANCEMENTS.md:716`
+- [ ] **unranked** \*\*INF\-C1 — Render and honor the selected provider's generation contract\*\* — Context: LLM Module Roadmap &gt; v2\.5\.0 / v3\.0\.0 Research and Wave Plan \(proposed 2026\-11\-06\) &gt; Inference chain contract reconciliation — `src/llm/ROADMAP.md:56`
 
 ### `llm_l_wiki`
 
@@ -486,9 +486,9 @@ Explicit open/in-progress entries: 104; all extracted entries: 104.
 Explicit open/in-progress entries: 37; all extracted entries: 37.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
-- [ ] **unranked** Align replication entries, terms, CDC and consumer retention with the — Context: Replication Module Roadmap &gt; Planned Features — `src/replication/ROADMAP.md:75`
-- [ ] **unranked** \*\*RPL\-01 — Bind entity concern to verified follower outcome\*\* \(P0, — Context: Replication Module Roadmap &gt; Planned Features &gt; RocksDB\-to\-replica integration boundary \(source review 2026\-11\-30\) — `src/replication/ROADMAP.md:82`
-- [ ] **unranked** \*\*RPL\-02 — Preserve entity representation through follower apply\*\* — Context: Replication Module Roadmap &gt; Planned Features &gt; RocksDB\-to\-replica integration boundary \(source review 2026\-11\-30\) — `src/replication/ROADMAP.md:117`
+- [ ] **unranked** Align replication entries, terms, CDC and consumer retention with the — Context: Replication Module Roadmap &gt; Planned Features — `src/replication/ROADMAP.md:89`
+- [ ] **unranked** \*\*RPL\-01 — Bind entity concern to verified follower outcome\*\* \(P0, — Context: Replication Module Roadmap &gt; Planned Features &gt; RocksDB\-to\-replica integration boundary \(source review 2026\-11\-30\) — `src/replication/ROADMAP.md:96`
+- [~] **unranked** \*\*RPL\-02 — Preserve entity representation through follower apply\*\* — Context: Replication Module Roadmap &gt; Planned Features &gt; RocksDB\-to\-replica integration boundary \(source review 2026\-11\-30\) — `src/replication/ROADMAP.md:162`
 
 ### `retrieval`
 
@@ -546,7 +546,7 @@ Explicit open/in-progress entries: 82; all extracted entries: 84.
 
 ### `server`
 
-Explicit open/in-progress entries: 96; all extracted entries: 96.
+Explicit open/in-progress entries: 90; all extracted entries: 90.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** OpenAPI and JSON\-schema validation must remain source\-driven from handler contracts \(Target: Q4 2026\) — Context: Server Module \- Future Enhancements &gt; Design Constraints — `src/server/FUTURE_ENHANCEMENTS.md:29`
@@ -609,7 +609,7 @@ Explicit open/in-progress entries: 10; all extracted entries: 27.
 
 ### `timeseries`
 
-Explicit open/in-progress entries: 11; all extracted entries: 11.
+Explicit open/in-progress entries: 12; all extracted entries: 12.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [~] **unranked** hardening adaptive flush and high\-ingest behavior under sustained concurrency pressure \(Target: Q3 2026\) — Context: Timeseries Module Roadmap &gt; In Progress — `src/timeseries/ROADMAP.md:38`
@@ -636,7 +636,7 @@ Explicit open/in-progress entries: 70; all extracted entries: 70.
 
 ### `transaction`
 
-Explicit open/in-progress entries: 106; all extracted entries: 113.
+Explicit open/in-progress entries: 107; all extracted entries: 114.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** Transaction state transitions must remain deterministic and fail\-safe under partial failures \(Target: ongoing\) — Context: Transaction Module \- Future Enhancements &gt; Design Constraints — `src/transaction/FUTURE_ENHANCEMENTS.md:15`

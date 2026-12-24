@@ -42,8 +42,8 @@ struct ModelSource {
     virtual ~ModelSource() = default;
     std::string type;              // "local", "ollama", "http", "https"
     std::string location;          // Path or URL
-    std::string checksum_type;     // "sha256", "md5", etc.
-    std::string checksum_value;    // Expected checksum
+    std::string checksum_type;     // Model downloads require "sha256"
+    std::string checksum_value;    // Operator-pinned expected SHA-256 digest
     int priority = 0;              // Higher priority sources are tried first
     
     json metadata;                 // Additional source-specific config

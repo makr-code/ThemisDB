@@ -304,7 +304,7 @@ TEST_F(TenantBufferManagerTest, TenantMetrics) {
     // Get tenant metrics
     auto metrics = manager.getTenantMetrics("tenant1");
     ASSERT_TRUE(metrics.has_value());
-    EXPECT_EQ(metrics->get().events_recorded.load(), 50);
+    EXPECT_EQ((*metrics)["counters"]["events_recorded"].get<uint64_t>(), 50);
     
     manager.stop();
 }

@@ -263,6 +263,13 @@ struct CDCMetrics {
     std::atomic<uint64_t> ws_events_delivered{0};   ///< cdc_ws_events_delivered_total
     std::atomic<uint64_t> ws_overflow_total{0};     ///< cdc_ws_overflow_total
 
+    // Transport lifecycle counters. Accepted means provider queue admission;
+    // delivered means explicit provider completion; acknowledged is consumer
+    // commit/ACK and must not be inferred from either earlier stage.
+    std::atomic<uint64_t> transport_events_accepted{0};
+    std::atomic<uint64_t> transport_events_delivered{0};
+    std::atomic<uint64_t> transport_events_acknowledged{0};
+
     // Kafka producer counters (cdc_kafka_* Prometheus metric names)
     std::atomic<uint64_t> kafka_delivered_total{0}; ///< cdc_kafka_delivered_total
     std::atomic<uint64_t> kafka_error_total{0};     ///< cdc_kafka_error_total
@@ -286,6 +293,9 @@ struct CDCMetrics {
                 {"retries", retries.load()},
                 {"ws_events_delivered", ws_events_delivered.load()},
                 {"ws_overflow_total", ws_overflow_total.load()},
+                {"transport_events_accepted", transport_events_accepted.load()},
+                {"transport_events_delivered", transport_events_delivered.load()},
+                {"transport_events_acknowledged", transport_events_acknowledged.load()},
                 {"kafka_delivered_total", kafka_delivered_total.load()},
                 {"kafka_error_total", kafka_error_total.load()}
             }}
@@ -312,6 +322,9 @@ struct CDCMetrics {
         retries = 0;
         ws_events_delivered = 0;
         ws_overflow_total = 0;
+        transport_events_accepted = 0;
+        transport_events_delivered = 0;
+        transport_events_acknowledged = 0;
         kafka_delivered_total = 0;
         kafka_error_total = 0;
     }

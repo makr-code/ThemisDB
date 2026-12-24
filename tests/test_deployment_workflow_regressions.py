@@ -28,8 +28,15 @@ def step(name, job, step_id):
 def run_bash(script, directory, **environment):
     output = directory / "output"
     output.write_text("")
+    bash = shutil.which("bash")
+    if os.name == "nt":
+        git_bash = Path(os.environ.get("ProgramFiles", "")) / "Git" / "bin" / "bash.exe"
+        if git_bash.is_file():
+            bash = str(git_bash)
+    if bash is None:
+        raise RuntimeError("A POSIX bash executable is required for workflow regression tests")
     result = subprocess.run(
-        ["bash", "-euo", "pipefail", "-c", script],
+        [bash, "-euo", "pipefail", "-c", script],
         cwd=directory,
         env={
             **os.environ,
@@ -1396,7 +1403,8 @@ class DeploymentWorkflowTests(unittest.TestCase):
             'if [[ -z "${VERSION}" ]]',
             detect["run"],
         )
-        self.assertIn("require an explicit version", detect["run"])
+        self.assertIn("read-version", detect["run"])
+        self.assertIn("read-release-type", detect["run"])
         self.assertIn("--allow-missing-docs-db", detect["run"])
         self.assertIn("$PayloadArgs = @('--allow-missing-docs-db')",
                       step("release-winget.yml", "generate-manifests", "generate")["run"])
@@ -1436,6 +1444,45 @@ class DeploymentWorkflowTests(unittest.TestCase):
         )
         self.assertIn("IsNullOrWhiteSpace($env:GH_TOKEN)", submit["run"])
         self.assertIn("IsNullOrWhiteSpace($env:WINGET_FORK_OWNER)", submit["run"])
+
+    def test_winget_dispatch_accepts_ui_start_and_validates_version_in_job(self):
+        triggers = workflow("release-winget.yml")[True]
+        reusable_version = triggers["workflow_call"]["inputs"]["version"]
+        manual_version = triggers["workflow_dispatch"]["inputs"]["version"]
+
+        self.assertTrue(reusable_version["required"])
+        self.assertFalse(manual_version["required"])
+        detect = step("release-winget.yml", "detect-release", "detect")["run"]
+        self.assertIn('if [[ -z "${VERSION}" ]]', detect)
+        self.assertIn("read-version", detect)
+        self.assertIn("read-release-type", detect)
+        self.assertIn("generate-nightly-version", detect)
+        self.assertIn("using canonical VERSION/RELEASE_TYPE result", detect)
+
+    def test_winget_manual_dispatch_resolves_canonical_version_and_release_type(self):
+        script = step("release-winget.yml", "detect-release", "detect")["run"]
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            (directory / ".github/scripts").mkdir(parents=True)
+            shutil.copy(
+                ROOT / ".github/scripts/version-release-type-manager.sh",
+                directory / ".github/scripts/version-release-type-manager.sh",
+            )
+            (directory / "VERSION").write_text("2.4.5\n", encoding="utf-8")
+            (directory / "RELEASE_TYPE").write_text("alpha\n", encoding="utf-8")
+
+            result, outputs = run_bash(
+                script,
+                directory,
+                VERSION_INPUT="",
+                DRY_RUN="true",
+                ALLOW_PRERELEASE="false",
+                REPOSITORY="makr-code/ThemisDB",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(outputs["version"], "2.4.5-alpha")
+            self.assertEqual(outputs["release-type"], "prerelease")
+            self.assertEqual(outputs["should-submit"], "false")
 
     def test_winget_detection_enforces_opt_in_and_release_status(self):
         script = step("release-winget.yml", "detect-release", "detect")["run"]
@@ -1537,26 +1584,6 @@ class DeploymentWorkflowTests(unittest.TestCase):
                                      ALLOW_PRERELEASE="true", DRY_RUN="true",
                                      **{**environment, "GH_PUBLISHED": published})
                 self.assertNotEqual(result.returncode, 0)
-
-            releases = [
-                {"tag_name": tag, "html_url": f"https://github.com/makr-code/ThemisDB/releases/tag/{tag}",
-                 "draft": False, "prerelease": False, "published_at": published, "body": "notes",
-                 "assets": [{"name": name, "size": 1}]}
-                for tag, published, name in [
-                    ("v1.0.0", "2026-02-16T17:41:51Z", "themisdb-1.0.0-source.zip"),
-                    ("v1.3.4", "2025-12-28T20:34:22Z", "themisdb-1.3.4-community-binary-x64.zip"),
-                    ("v1.3.0", "2025-12-21T07:13:14Z", "themisdb-v1.3.0-windows-x64.zip"),
-                ]
-            ]
-            run_without_version, _ = run_bash(
-                script, directory, VERSION_INPUT="", ALLOW_PRERELEASE="true",
-                DRY_RUN="true", GH_RELEASES=json.dumps(releases), **environment,
-            )
-            self.assertNotEqual(run_without_version.returncode, 0)
-            self.assertIn(
-                "require an explicit version",
-                run_without_version.stdout + run_without_version.stderr,
-            )
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required")
     def test_winget_workflow_generates_isolated_preview_and_stable_manifests(self):

@@ -32,10 +32,14 @@ using json = nlohmann::json;
 // ── Construction / destruction ────────────────────────────────────────────────
 
 WsTransport::WsTransport(Changefeed* changefeed, uint32_t poll_interval_ms,
-                         cdc::CDCMetrics* metrics)
+                         cdc::CDCMetrics* metrics,
+                         size_t max_pending_events)
     : changefeed_(changefeed)
     , poll_interval_ms_(poll_interval_ms)
     , metrics_(metrics)
+    , max_pending_events_(max_pending_events == 0
+                              ? kMaxPendingEvents
+                              : max_pending_events)
 {
     THEMIS_INFO("WsTransport created (poll_interval={}ms)", poll_interval_ms_);
 }
@@ -129,10 +133,16 @@ void WsTransport::unsubscribe(const std::string& session_id,
  * @details Calls: lock(), empty(), push_back(), std::move(), listEvents(), THEMIS_ERROR(), what(), find().
  */
 
-void WsTransport::pollAndDeliver(const SendFn& send_fn, const CloseFn& close_fn) {
+WsTransport::PollResult WsTransport::pollAndDeliver(
+    const SendFn& send_fn, const CloseFn& close_fn) {
+    PollResult poll_result;
     if (!changefeed_) {
         total_poll_cycles_++;
-        return;
+        poll_result.complete = false;
+        poll_result.failed = 1;
+        poll_result.failure_class =
+            CdcTransportFailureClass::BackendUnreachable;
+        return poll_result;
     }
 
     total_poll_cycles_++;
@@ -165,7 +175,7 @@ void WsTransport::pollAndDeliver(const SendFn& send_fn, const CloseFn& close_fn)
     }
 
     if (query_items.empty()) {
-        return;
+        return poll_result;
     }
 
     // Phase 2: query changefeed without holding the mutex (may take time).
@@ -185,11 +195,15 @@ void WsTransport::pollAndDeliver(const SendFn& send_fn, const CloseFn& close_fn)
         } catch (const std::exception& ex) {
             THEMIS_ERROR("WsTransport: changefeed query failed for session {} sub {}: {}",
                          item.session_id, item.sub_id, ex.what());
+            poll_result.complete = false;
+            poll_result.failed++;
+            poll_result.failure_class =
+                CdcTransportFailureClass::BackendUnreachable;
         }
     }
 
     if (results.empty()) {
-        return;
+        return poll_result;
     }
 
     // Phase 3: apply back-pressure checks and update sequence pointers (under lock).
@@ -216,7 +230,8 @@ void WsTransport::pollAndDeliver(const SendFn& send_fn, const CloseFn& close_fn)
             }
 
             // Back-pressure: close and remove sessions that cannot accept more events.
-            if (session.pending_events + result.events.size() > kMaxPendingEvents) {
+            if (session.pending_events + result.events.size() >
+                max_pending_events_) {
                 THEMIS_WARN("WsTransport: session {} back-pressure limit reached "
                             "(pending={}, new={}), closing with 1011",
                             result.session_id, session.pending_events,
@@ -225,10 +240,13 @@ void WsTransport::pollAndDeliver(const SendFn& send_fn, const CloseFn& close_fn)
                               result.session_id) == overflow_sessions.end()) {
                     overflow_sessions.push_back(result.session_id);
                 }
+                poll_result.complete = false;
+                poll_result.failed += result.events.size();
+                poll_result.failure_class =
+                    CdcTransportFailureClass::BackpressureRequired;
                 continue;
             }
 
-            sub_it->second.last_sent_sequence = result.events.back().sequence;
             session.pending_events += result.events.size();
             deliveries.push_back({result.session_id, result.sub_id, std::move(result.events)});
         }
@@ -236,29 +254,75 @@ void WsTransport::pollAndDeliver(const SendFn& send_fn, const CloseFn& close_fn)
 
     // Phase 4: deliver events outside the lock.
     for (auto& delivery : deliveries) {
+        bool advance_cursor = true;
+        uint64_t committed_sequence = 0;
         for (const auto& event : delivery.events) {
+            if (!advance_cursor) {
+                break;
+            }
             // Each frame matches ChangeEvent::toJson() extended with transport metadata.
             json frame = event.toJson();
             frame["type"] = "cdc_event";
             frame["subscription_id"] = delivery.sub_id;
 
             try {
-                send_fn(delivery.session_id, frame.dump());
-                total_events_delivered_++;
+                total_events_accepted_++;
+                poll_result.accepted++;
                 if (metrics_) {
-                    metrics_->ws_events_delivered++;
+                    metrics_->transport_events_accepted++;
+                }
+
+                const auto provider_result =
+                    send_fn(delivery.session_id, frame.dump());
+                if (provider_result.isComplete()) {
+                    const uint64_t count =
+                        std::max<std::uint64_t>(1, provider_result.completed_count);
+                    total_events_delivered_ += count;
+                    poll_result.delivered += count;
+                    committed_sequence = event.sequence;
+                    if (metrics_) {
+                        metrics_->ws_events_delivered += count;
+                        metrics_->transport_events_delivered += count;
+                    }
+                    if (provider_result.stage ==
+                        CdcDeliveryStage::Acknowledged) {
+                        if (metrics_) {
+                            metrics_->transport_events_acknowledged += count;
+                        }
+                    }
+                } else {
+                    poll_result.complete = false;
+                    poll_result.failed++;
+                    poll_result.failure_class =
+                        provider_result.isFailure()
+                            ? provider_result.failure_class
+                            : CdcTransportFailureClass::Transient;
+                    advance_cursor = false;
                 }
             } catch (const std::exception& ex) {
                 THEMIS_ERROR("WsTransport: send_fn threw for session {}: {}",
                              delivery.session_id, ex.what());
+                poll_result.complete = false;
+                poll_result.failed++;
+                poll_result.failure_class =
+                    CdcTransportFailureClass::InternalError;
+                advance_cursor = false;
             }
         }
 
-        // Decrement the pending counter now that we have handed off the events.
+        // Cursor and pending accounting follow explicit provider evidence.
         {
             std::lock_guard<std::mutex> lock(mutex_);
             auto it = sessions_.find(delivery.session_id);
             if (it != sessions_.end()) {
+                if (committed_sequence != 0) {
+                    auto sub = it->second.subscriptions.find(delivery.sub_id);
+                    if (sub != it->second.subscriptions.end()) {
+                        sub->second.last_sent_sequence =
+                            std::max(sub->second.last_sent_sequence,
+                                     committed_sequence);
+                    }
+                }
                 const size_t delivered = delivery.events.size();
                 if (it->second.pending_events >= delivered) {
                     it->second.pending_events -= delivered;
@@ -284,6 +348,8 @@ void WsTransport::pollAndDeliver(const SendFn& send_fn, const CloseFn& close_fn)
         }
         removeSession(sid);
     }
+
+    return poll_result;
 }
 
 /**
@@ -362,6 +428,7 @@ WsTransport::Stats WsTransport::getStats() const {
     return Stats{
         sessions_.size(),
         total_subs,
+        total_events_accepted_.load(),
         total_events_delivered_.load(),
         total_overflow_closes_.load(),
         total_poll_cycles_.load()

@@ -204,6 +204,7 @@ TEST_F(DiagnosticsHardeningTest, DGH06_GetAllStatsReturnsAllConsumers) {
     // Each consumer must have at least 1 pending event.
     for (const auto& s : all_stats) {
         EXPECT_GE(s.pending_count, 1u);
+        EXPECT_GE(s.total_accepted, 1u);
         EXPECT_GE(s.total_delivered, 1u);
     }
 }

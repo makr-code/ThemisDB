@@ -533,6 +533,15 @@ TEST(AccelerationPluginAdmission, RepeatedDirectoryScanAdmitsOneBackend) {
     EXPECT_EQ(fixture.backendCreations(), 1u);
 }
 
+TEST(AccelerationPluginAdmission, FileHashFailsClosedForUnreadableInput) {
+    TemporaryPluginDirectory directory;
+    const fs::path unreadablePath = directory.path() / "directory-input";
+    ASSERT_TRUE(fs::create_directory(unreadablePath));
+
+    PluginSecurityVerifier verifier(PluginSecurityPolicy{});
+    EXPECT_TRUE(verifier.calculateFileHash(unreadablePath.string()).empty());
+}
+
 TEST(AccelerationPluginAdmission, StandaloneLoaderFactoryPreservesCpuBackends) {
     if (!std::getenv("THEMIS_ADMISSION_BOOTSTRAP_CPU_CHILD")) {
         const fs::path executable = currentExecutablePath();

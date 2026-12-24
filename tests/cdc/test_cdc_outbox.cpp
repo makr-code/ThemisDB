@@ -26,6 +26,9 @@ namespace fs = std::filesystem;
 class OutboxTest : public ::testing::Test {
 protected:
     void SetUp() override {
+        OutboxRelay::TestHooks::clearOutcomeWriteFailure();
+        OutboxRelay::TestHooks::clearFailurePersistencePause();
+        Changefeed::TestHooks::clearListIteratorStatusFailure();
         const auto suffix = std::to_string(
             std::chrono::steady_clock::now().time_since_epoch().count());
         for (int attempt = 0; attempt < 100; ++attempt) {
@@ -76,6 +79,9 @@ protected:
     }
 
     void TearDown() override {
+        OutboxRelay::TestHooks::clearOutcomeWriteFailure();
+        OutboxRelay::TestHooks::clearFailurePersistencePause();
+        Changefeed::TestHooks::clearListIteratorStatusFailure();
         relay_.reset();
         writer_.reset();
         changefeed_.reset();
@@ -525,12 +531,159 @@ TEST_F(OutboxTest, RetryAfterPersistedEventIsIdempotent) {
     already_relayed.key = rec.key;
     already_relayed.value = rec.value;
     already_relayed.type = rec.event_type;
-    already_relayed.metadata = {{"_cdc_outbox_sequence", rec.outbox_sequence}};
-    changefeed_->recordEvent(already_relayed);
+    already_relayed.metadata = {
+        {"_cdc_outbox_sequence", rec.outbox_sequence},
+        {"_cdc_outbox_envelope_id", rec.envelope_id},
+    };
+    const auto persisted_event = changefeed_->recordEvent(already_relayed);
+    ASSERT_TRUE(raw_db_->Put(
+        rocksdb::WriteOptions{},
+        "cdc_outbox_publish:" + rec.envelope_id,
+        std::to_string(persisted_event.sequence)).ok());
 
     EXPECT_EQ(relay_->relayOnce(), 1u);
     EXPECT_EQ(changefeed_->listEvents().size(), 1u);
     EXPECT_EQ(relay_->listRecords(OutboxState::PUBLISHED).size(), 1u);
+}
+
+TEST_F(OutboxTest, FailedAtomicPublicationRecoversAcrossRestartWithoutDuplicate) {
+    auto* txn = raw_db_->BeginTransaction(rocksdb::WriteOptions{});
+    ASSERT_NE(txn, nullptr);
+    OutboxRecord rec = makeRecord("restart:identity");
+    rec.before_snapshot = R"({"value":1})";
+    rec.after_snapshot = R"({"value":2})";
+    rec.metadata = {{"cdc_operation", "UPDATE"}};
+    writer_->writeToOutbox(txn, rec);
+    ASSERT_TRUE(txn->Commit().ok());
+    delete txn;
+
+    OutboxRelay::TestHooks::failNextOutcomeWrite();
+    EXPECT_EQ(relay_->relayOnce(), 0u);
+    ASSERT_TRUE(changefeed_->listEvents().empty());
+    ASSERT_EQ(relay_->listRecords(OutboxState::PENDING).size(), 1u);
+    EXPECT_EQ(changefeed_->getLatestSequence(), 0u);
+    std::string marker_value;
+    EXPECT_TRUE(raw_db_->Get(
+        rocksdb::ReadOptions{},
+        "cdc_outbox_publish:" + rec.envelope_id,
+        &marker_value).IsNotFound());
+
+    reopenDatabaseAndComponents();
+
+    EXPECT_EQ(relay_->relayOnce(), 1u);
+    EXPECT_EQ(relay_->relayOnce(), 0u);
+    const auto events = changefeed_->listEvents();
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events.front().sequence, 1u);
+    EXPECT_EQ(
+        events.front().metadata.value("_cdc_outbox_envelope_id", ""),
+        rec.envelope_id);
+    ASSERT_TRUE(events.front().before_snapshot.has_value());
+    ASSERT_TRUE(events.front().after_snapshot.has_value());
+    EXPECT_EQ(*events.front().before_snapshot, R"({"value":1})");
+    EXPECT_EQ(*events.front().after_snapshot, R"({"value":2})");
+    ASSERT_TRUE(raw_db_->Get(
+        rocksdb::ReadOptions{},
+        "cdc_outbox_publish:" + rec.envelope_id,
+        &marker_value).ok());
+}
+
+TEST_F(OutboxTest, LegacyRecordIdentityIsDeterministicAndMigratedBeforePublication) {
+    OutboxRecord rec = makeRecord("legacy:record");
+    rocksdb::WriteOptions write_options;
+    std::unique_ptr<rocksdb::Transaction> transaction(
+        raw_db_->BeginTransaction(write_options));
+    ASSERT_NE(transaction, nullptr);
+    writer_->writeToOutbox(transaction.get(), rec);
+    ASSERT_TRUE(transaction->Commit().ok());
+
+    auto legacy_json = rec.toJson();
+    legacy_json.erase("envelope_id");
+    const auto decoded_once = OutboxRecord::fromJson(legacy_json);
+    const auto decoded_twice = OutboxRecord::fromJson(legacy_json);
+    EXPECT_EQ(decoded_once.envelope_id, decoded_twice.envelope_id);
+    EXPECT_EQ(
+        decoded_once.envelope_id,
+        OutboxRecord::legacyEnvelopeId(rec.outbox_sequence));
+
+    char legacy_key[64];
+    std::snprintf(
+        legacy_key,
+        sizeof(legacy_key),
+        "cdc_outbox:%020llu",
+        static_cast<unsigned long long>(rec.outbox_sequence));
+    ASSERT_TRUE(raw_db_->Put(
+        rocksdb::WriteOptions{},
+        legacy_key,
+        legacy_json.dump()).ok());
+
+    OutboxRelay::TestHooks::failNextOutcomeWrite();
+    EXPECT_EQ(relay_->relayOnce(), 0u);
+    EXPECT_TRUE(changefeed_->listEvents().empty());
+
+    std::string migrated_value;
+    ASSERT_TRUE(raw_db_->Get(
+        rocksdb::ReadOptions{}, legacy_key, &migrated_value).ok());
+    const auto migrated = nlohmann::json::parse(migrated_value);
+    EXPECT_EQ(
+        migrated.value("envelope_id", std::string{}),
+        OutboxRecord::legacyEnvelopeId(rec.outbox_sequence));
+
+    EXPECT_EQ(relay_->relayOnce(), 1u);
+    const auto published = relay_->listRecords(OutboxState::PUBLISHED);
+    ASSERT_EQ(published.size(), 1u);
+    EXPECT_EQ(
+        published.front().envelope_id,
+        OutboxRecord::legacyEnvelopeId(rec.outbox_sequence));
+}
+
+TEST_F(OutboxTest, PublicationMarkerPreventsDuplicateAfterRetentionAndRestart) {
+    auto* transaction =
+        raw_db_->BeginTransaction(rocksdb::WriteOptions{});
+    ASSERT_NE(transaction, nullptr);
+    OutboxRecord original = makeRecord("retained-marker:1");
+    original.envelope_id = "retained-envelope";
+    writer_->writeToOutbox(transaction, original);
+    ASSERT_TRUE(transaction->Commit().ok());
+    delete transaction;
+
+    ASSERT_EQ(relay_->relayOnce(), 1u);
+    ASSERT_EQ(changefeed_->listEvents().size(), 1u);
+    EXPECT_EQ(
+        changefeed_->deleteOldEvents(
+            changefeed_->getLatestSequence() + 1),
+        1u);
+    ASSERT_EQ(changefeed_->listEvents().size(), 0u);
+    EXPECT_EQ(relay_->purgePublished(), 1u);
+
+    reopenDatabaseAndComponents();
+
+    transaction = raw_db_->BeginTransaction(rocksdb::WriteOptions{});
+    ASSERT_NE(transaction, nullptr);
+    OutboxRecord retry = makeRecord("retained-marker:2");
+    retry.envelope_id = original.envelope_id;
+    writer_->writeToOutbox(transaction, retry);
+    ASSERT_TRUE(transaction->Commit().ok());
+    delete transaction;
+
+    EXPECT_EQ(relay_->relayOnce(), 1u);
+    EXPECT_TRUE(changefeed_->listEvents().empty());
+    const auto published = relay_->listRecords(OutboxState::PUBLISHED);
+    ASSERT_EQ(published.size(), 1u);
+    EXPECT_EQ(published.front().key, retry.key);
+}
+
+TEST_F(OutboxTest, RelayDoesNotScanTheChangefeed) {
+    auto* transaction =
+        raw_db_->BeginTransaction(rocksdb::WriteOptions{});
+    ASSERT_NE(transaction, nullptr);
+    OutboxRecord rec = makeRecord("bounded-relay:1");
+    writer_->writeToOutbox(transaction, rec);
+    ASSERT_TRUE(transaction->Commit().ok());
+    delete transaction;
+
+    Changefeed::TestHooks::failListIteratorStatusAfter(0);
+    EXPECT_EQ(relay_->relayOnce(), 1u);
 }
 
 TEST_F(OutboxTest, FailedRelayRetainsPendingRecordForRetry) {
@@ -557,6 +710,134 @@ TEST_F(OutboxTest, FailedRelayRetainsPendingRecordForRetry) {
 
     EXPECT_EQ(relay_->relayOnce(), 1u);
     EXPECT_EQ(relay_->listRecords(OutboxState::PUBLISHED).size(), 1u);
+}
+
+TEST_F(
+    OutboxTest,
+    StaleFailureCannotOverwriteConcurrentPublicationAndRestoresPendingIndex) {
+    rocksdb::WriteOptions write_options;
+    std::unique_ptr<rocksdb::Transaction> transaction(
+        raw_db_->BeginTransaction(write_options));
+    ASSERT_NE(transaction, nullptr);
+    OutboxRecord rec = makeRecord("stale-failure:1");
+    rec.metadata = "invalid";
+    writer_->writeToOutbox(transaction.get(), rec);
+    ASSERT_TRUE(transaction->Commit().ok());
+
+    char record_key[64];
+    std::snprintf(
+        record_key,
+        sizeof(record_key),
+        "cdc_outbox:%020llu",
+        static_cast<unsigned long long>(rec.outbox_sequence));
+    char pending_key[64];
+    std::snprintf(
+        pending_key,
+        sizeof(pending_key),
+        "cdc_outbox_pending:%020llu",
+        static_cast<unsigned long long>(rec.outbox_sequence));
+
+    // A pending failure update must repair a missing migration/index entry
+    // while the record still remains PENDING.
+    OutboxRelay::TestHooks::pauseNextFailurePersistence();
+    size_t first_relay_result = 0;
+    std::exception_ptr first_relay_error;
+    std::thread first_relay([&] {
+        try {
+            first_relay_result = relay_->relayOnce();
+        } catch (...) {
+            first_relay_error = std::current_exception();
+        }
+    });
+    const bool first_pause_reached =
+        OutboxRelay::TestHooks::waitForFailurePersistencePause(
+            std::chrono::seconds(5));
+    bool pending_deleted = false;
+    if (first_pause_reached) {
+        pending_deleted =
+            raw_db_->Delete(
+                rocksdb::WriteOptions{}, pending_key).ok();
+    }
+    OutboxRelay::TestHooks::resumeFailurePersistence();
+    first_relay.join();
+    OutboxRelay::TestHooks::clearFailurePersistencePause();
+
+    ASSERT_TRUE(first_pause_reached);
+    ASSERT_TRUE(pending_deleted);
+    if (first_relay_error) {
+        std::rethrow_exception(first_relay_error);
+    }
+    EXPECT_EQ(first_relay_result, 0u);
+    const auto pending_after_failure =
+        relay_->listRecords(OutboxState::PENDING);
+    ASSERT_EQ(pending_after_failure.size(), 1u);
+    EXPECT_EQ(pending_after_failure.front().relay_attempts, 1);
+    std::string pending_value;
+    ASSERT_TRUE(raw_db_->Get(
+        rocksdb::ReadOptions{}, pending_key, &pending_value).ok());
+
+    // Let another relay publish after this relay has read the stale PENDING
+    // record and paused immediately before its transactional revalidation.
+    OutboxRelay::TestHooks::pauseNextFailurePersistence();
+    size_t stale_relay_result = 0;
+    std::exception_ptr stale_relay_error;
+    std::thread stale_relay([&] {
+        try {
+            stale_relay_result = relay_->relayOnce();
+        } catch (...) {
+            stale_relay_error = std::current_exception();
+        }
+    });
+    const bool second_pause_reached =
+        OutboxRelay::TestHooks::waitForFailurePersistencePause(
+            std::chrono::seconds(5));
+
+    bool repair_staged = false;
+    size_t concurrent_relay_result = 0;
+    std::exception_ptr concurrent_relay_error;
+    if (second_pause_reached) {
+        OutboxRecord repaired = pending_after_failure.front();
+        repaired.metadata = nlohmann::json::object();
+        repair_staged =
+            raw_db_->Put(
+                rocksdb::WriteOptions{},
+                record_key,
+                repaired.toJson().dump()).ok();
+        if (repair_staged) {
+            try {
+                OutboxRelay concurrent_relay(
+                    raw_db_, nullptr, *changefeed_);
+                concurrent_relay_result =
+                    concurrent_relay.relayOnce();
+            } catch (...) {
+                concurrent_relay_error = std::current_exception();
+            }
+        }
+    }
+    OutboxRelay::TestHooks::resumeFailurePersistence();
+    stale_relay.join();
+    OutboxRelay::TestHooks::clearFailurePersistencePause();
+
+    ASSERT_TRUE(second_pause_reached);
+    ASSERT_TRUE(repair_staged);
+    if (concurrent_relay_error) {
+        std::rethrow_exception(concurrent_relay_error);
+    }
+    if (stale_relay_error) {
+        std::rethrow_exception(stale_relay_error);
+    }
+    EXPECT_EQ(concurrent_relay_result, 1u);
+    EXPECT_EQ(stale_relay_result, 0u);
+    EXPECT_EQ(changefeed_->listEvents().size(), 1u);
+
+    const auto published =
+        relay_->listRecords(OutboxState::PUBLISHED);
+    ASSERT_EQ(published.size(), 1u);
+    EXPECT_EQ(published.front().key, rec.key);
+    EXPECT_TRUE(published.front().failure_reason.empty());
+    EXPECT_GT(published.front().published_at_ms, int64_t(0));
+    EXPECT_TRUE(raw_db_->Get(
+        rocksdb::ReadOptions{}, pending_key, &pending_value).IsNotFound());
 }
 
 // ===== Maintenance Tests =====
@@ -651,6 +932,7 @@ TEST_F(OutboxTest, BackgroundRelayPublishesRecord) {
 TEST_F(OutboxTest, OutboxRecordJsonRoundTrip) {
     OutboxRecord r;
     r.outbox_sequence  = 42;
+    r.envelope_id      = "round-trip-envelope";
     r.collection       = "orders";
     r.key              = "orders:99";
     r.value            = R"({"amount":100})";
@@ -661,16 +943,21 @@ TEST_F(OutboxTest, OutboxRecordJsonRoundTrip) {
     r.relay_attempts   = 1;
     r.failure_reason   = "";
     r.metadata         = {{"tx_id", "txn-123"}};
+    r.before_snapshot  = R"({"amount":50})";
+    r.after_snapshot   = R"({"amount":100})";
 
     nlohmann::json j = r.toJson();
     OutboxRecord r2  = OutboxRecord::fromJson(j);
 
     EXPECT_EQ(r2.outbox_sequence, r.outbox_sequence);
+    EXPECT_EQ(r2.envelope_id,      r.envelope_id);
     EXPECT_EQ(r2.collection,      r.collection);
     EXPECT_EQ(r2.key,             r.key);
     ASSERT_TRUE(r2.value.has_value());
     EXPECT_EQ(*r2.value,          *r.value);
     EXPECT_EQ(r2.event_type,      r.event_type);
+    EXPECT_EQ(r2.before_snapshot, r.before_snapshot);
+    EXPECT_EQ(r2.after_snapshot,  r.after_snapshot);
     EXPECT_EQ(r2.state,           r.state);
     EXPECT_EQ(r2.created_at_ms,   r.created_at_ms);
     EXPECT_EQ(r2.published_at_ms, r.published_at_ms);
@@ -680,6 +967,7 @@ TEST_F(OutboxTest, OutboxRecordJsonRoundTrip) {
 TEST_F(OutboxTest, OutboxRecordJsonDeleteEventNullValue) {
     OutboxRecord r;
     r.outbox_sequence = 7;
+    r.envelope_id     = "delete-envelope";
     r.key             = "orders:del";
     r.event_type      = Changefeed::ChangeEventType::EVENT_DELETE;
     // value is nullopt

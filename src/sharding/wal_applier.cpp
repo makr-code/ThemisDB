@@ -16,6 +16,7 @@
 #include "cdc/outbox.h"
 #include "index/graph_index.h"
 #include "index/secondary_index.h"
+#include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
 #include <iostream>
 #include <algorithm>
@@ -82,17 +83,49 @@ bool stageReplicaCDCOutbox(
         cdc::OutboxRecord record;
         record.collection =
             entry.data["collection"].get<std::string>();
-        record.key = entry.data["primary_key"].get<std::string>();
+        const auto primary_key =
+            entry.data["primary_key"].get<std::string>();
+        record.key = record.collection + ":" + primary_key;
         if (entry.type == WALEntryType::DELETE) {
             record.event_type =
                 Changefeed::ChangeEventType::EVENT_DELETE;
             record.value = std::nullopt;
+            record.metadata["cdc_operation"] = "DELETE";
+        } else if (entry.type == WALEntryType::INSERT) {
+            record.event_type =
+                Changefeed::ChangeEventType::EVENT_PUT;
+            record.value = entry.data["entity"].dump();
+            record.metadata["cdc_operation"] = "INSERT";
         } else {
             record.event_type =
                 Changefeed::ChangeEventType::EVENT_PUT;
             record.value = entry.data["entity"].dump();
+            record.metadata["cdc_operation"] = "UPDATE";
+        }
+        record.after_snapshot = record.value;
+        if (entry.type != WALEntryType::INSERT) {
+            const auto relational_key =
+                KeySchema::makeRelationalKey(
+                    record.collection, primary_key);
+            auto preimage =
+                transaction.getChecked(
+                    relational_key,
+                    kMaxReplicaStateRecordBytes);
+            if (!preimage) {
+                return false;
+            }
+            if (preimage.value()) {
+                record.before_snapshot =
+                    std::string(
+                        preimage.value()->begin(),
+                        preimage.value()->end());
+            } else if (entry.type == WALEntryType::UPDATE) {
+                return false;
+            }
         }
 
+        record.metadata["collection"] = record.collection;
+        record.metadata["pk"] = primary_key;
         record.metadata["wal_source_id"] = std::string(source_id);
         record.metadata["wal_source_epoch"] = source_epoch;
         record.metadata["wal_lsn"] = entry.lsn.toString();
@@ -124,10 +157,17 @@ bool stageReplicaGraphCDCOutbox(
             record.event_type =
                 Changefeed::ChangeEventType::EVENT_DELETE;
             record.value = std::nullopt;
+            record.metadata["cdc_operation"] = "DELETE";
+        } else if (entry.type == WALEntryType::INSERT) {
+            record.event_type =
+                Changefeed::ChangeEventType::EVENT_PUT;
+            record.value = entry.data.at("entity").dump();
+            record.metadata["cdc_operation"] = "INSERT";
         } else {
             record.event_type =
                 Changefeed::ChangeEventType::EVENT_PUT;
             record.value = entry.data.at("entity").dump();
+            record.metadata["cdc_operation"] = "UPDATE";
         }
         record.metadata["wal_source_id"] = std::string(source_id);
         record.metadata["wal_source_epoch"] = source_epoch;
@@ -1176,6 +1216,11 @@ bool applyReplicaEntryToRocksDB(
         return false;
     }
 
+    if (!stageReplicaCDCOutbox(
+            db, *transaction, entry, source_id, source_epoch)) {
+        transaction->rollback();
+        return false;
+    }
     const auto mutation = entry.type == WALEntryType::DELETE
         ? secondary_index.erase(collection, primary_key, *transaction)
         : secondary_index.put(collection, entity, *transaction);
@@ -1187,8 +1232,6 @@ bool applyReplicaEntryToRocksDB(
                   storage::encodeEntityOCCVersion(entity_version));
     if (!mutation.ok ||
         !version_mutation ||
-        !stageReplicaCDCOutbox(
-            db, *transaction, entry, source_id, source_epoch) ||
         !transaction->put(marker_key, marker_value) ||
         !transaction->put(kWalReplicaCursorKey, cursor_value) ||
         !transaction->commit()) {
@@ -1323,6 +1366,11 @@ bool applyReplicaBatchToRocksDB(
             continue;
         }
         has_new_member = true;
+        if (!stageReplicaCDCOutbox(
+                db, *transaction, entry, source_id, source_epoch)) {
+            transaction->rollback();
+            return false;
+        }
         const auto mutation = entry.type == WALEntryType::DELETE
             ? secondary_index.erase(
                   entry.data["collection"].get<std::string>(),
@@ -1341,8 +1389,6 @@ bool applyReplicaBatchToRocksDB(
                           member.entity_version));
         if (!mutation.ok ||
             !version_mutation ||
-            !stageReplicaCDCOutbox(
-                db, *transaction, entry, source_id, source_epoch) ||
             !transaction->put(
                 member.marker_key, member.marker_value)) {
             transaction->rollback();

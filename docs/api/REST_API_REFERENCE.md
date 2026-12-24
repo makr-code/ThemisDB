@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-04-06"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-24"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -29,7 +29,7 @@ Exact model backend not verifiable from final document text alone.
 # REST/HTTP API Reference
 
 **Version:** 1.5.0-dev  
-**Last Updated:** 2026-12-19
+**Last Updated:** 2026-12-24
 
 ## Overview
 
@@ -783,6 +783,16 @@ Content-Type: application/json
 
 **Authentication**: Required (`config:write`)  
 **Rate Limit**: 10 req/min (very restrictive)
+
+`features.cdc` is startup-only. At startup it controls CDC endpoint
+availability, the host-owned `Changefeed`/outbox relay, and transactional
+outbox staging. `POST /config` may reaffirm the current value, but cannot
+change it. A request to enable CDC on a server started with CDC disabled
+returns `503 Service Unavailable`; a request to disable CDC on a server
+started with CDC enabled returns `400 Bad Request`. These responses reject the
+whole configuration patch before other fields are applied, and `GET /config`
+continues to advertise the startup value. Change the startup configuration and
+restart ThemisDB to enable or disable CDC.
 
 ### Administrative Operations
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-22"
+Last Updated: "2026-12-24"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -199,18 +199,25 @@ foreign author carrying the queue label and a copied
 source marker is treated as an untrusted queue issue and fails the
 reconciliation visibly; it is never assigned to Copilot.
 Dispatch passes the full source issue, base branch `develop`, and an explicit
-`Fixes #<issue>` link to `gh agent-task create`. The queue adds active-state
+`Fixes #<issue>` link to `gh agent-task create`, using the repository custom
+agent `themisdb-roadmap-implementer`. The custom agent is restricted to the
+read, search, edit, and execute tools and treats plan-only or zero-file tasks as
+incomplete. Broad `harden` roadmap items require human scoping before queue
+admission. The queue adds active-state
 labels only after the agent command succeeds and returns task evidence. The
-previous slot is released when its PR becomes ready for review; a closed,
-unmerged PR instead enters the `needs-info` human intervention state.
+previous slot is released when its PR becomes ready for review; the completed
+issue then carries both `status/ready-to-merge` and `status:needs-review` while
+the PR remains unmerged and human-gated. A closed, unmerged PR instead enters
+the `needs-info` human intervention state.
 
 Issue creation and PR concurrency are intentionally independent: a scheduled
 scan may create several backlog items, while this queue still admits exactly one
 active Copilot coding task at a time. Additional `queue/roadmap-copilot` issues
 remain waiting until the active Draft PR reaches ready-for-review. At that
-point the agent slot is released, the issue leaves the active queue label, and
-the next priority candidate is assigned in the same queue run. The PR remains
-human-gated through review and merge.
+point the agent slot is released, the issue leaves the active queue label, gets
+the explicit merge-ready and human-review labels, and the next priority
+candidate is assigned in the same queue run. The PR remains human-gated through
+review and merge; the queue never invokes a merge operation.
 
 Every Copilot-ready issue and Copilot PR uses the same compact task packet contract:
 `Objective`, `Research`, `Plan`, `TODOs`, `Execution`, `Scope`, `Acceptance`,
@@ -222,7 +229,13 @@ records the same required fields in a Copilot-authored PR comment because its
 editing interface is unavailable, the queue materializes that comment into the
 PR body. If neither location contains the contract, the queue posts one
 SHA-keyed `DERIVED WORK ORDER` to the existing PR; it reuses the branch and
-never creates a second PR or asks the agent to re-plan completed work.
+never creates a second PR or asks the agent to re-plan completed work. The
+steering comment is posted through the maintainer OAuth identity, because
+GitHub Copilot responds only to `@copilot` comments authored by users with
+repository write access; the workflow token's `github-actions[bot]` comment is
+not a reliable steering surface. Truncated initial prompts remain linkable
+through the canonical `PRIMARY TASK — COMPLETE ISSUE #<n>` and source issue
+URL markers.
 Completion is derived from the PR, never from the Coding Agent task status.
 The queue additionally requires a non-empty changed-file set, completed TODO
 checkboxes, actionable Research/Plan/Execution fields, and every configured
@@ -240,16 +253,21 @@ workflow families, and no merge conflict is present. This explicit workflow
 contract is used because GitHub reports no classic required checks for
 `develop`. It never approves or merges a PR. Multiple delegated queue issues,
 missing required checks, ambiguous linked PRs, or closed-unmerged PRs fail
-closed or route to human intervention. Timeline cross-references alone are
-not PR linkage: only closing keywords (`Fixes`, `Closes`, or `Resolves`)
-referencing the queue issue can advance or release the active slot.
+closed or route to human intervention. A timeline cross-reference is accepted
+only when the PR also has a closing keyword, the Copilot branch contains the
+canonical primary-task marker, or its prompt retains the source issue URL.
 
 Scheduled and PR-event queue mutation requires
 `COPILOT_ROADMAP_QUEUE_ENABLED=true`. Manual runs remain dry-run by default.
 An hourly scheduled reconciliation is the fail-safe path; PR, comment, and
-push lifecycle events accelerate the same transition when available. The
-monitor must not depend on Copilot-branch workflow approval to advance the
-queue.
+push lifecycle events accelerate the same transition when available.
+Completion of the Core, File-Size, Docs-Metadata, Workflow-Guidelines, and
+CodeQL workflow families also triggers an immediate trusted `workflow_run`
+reconciliation on `develop`. Failed checks and merge conflicts are returned to
+the same Copilot PR through one SHA-keyed maintainer-authored `@copilot`
+comment, so the agent iterates on the existing branch instead of opening a
+duplicate PR. The monitor must not depend on Copilot-branch workflow approval
+to advance the queue.
 Because GitHub may require explicit approval for workflows started from a
 Copilot PR branch, a trusted `push` to `develop` is also an apply reconciliation
 point. A merged Copilot PR therefore releases its slot and admits the next queue
@@ -259,10 +277,17 @@ Copilot task creation requires the repository secret `THEMIS_TOKEN` to provide
 OAuth-backed `gh agent-task create` access. The Actions `github.token` can read
 and update issues but cannot create Copilot coding-agent sessions. Queue
 monitoring therefore uses `github.token` for all state reads and PR/issue
-updates, while only the `agent-task create` subprocess receives
-`COPILOT_OAUTH_TOKEN`. If that OAuth token is unavailable, monitoring still
-reports the exact state and the dispatch fails visibly without poisoning later
-reconciliation runs.
+updates. The dispatch first writes `THEMIS_TOKEN` into an isolated temporary
+`GH_CONFIG_DIR` with `gh auth login --with-token`; the `agent-task create`
+subprocess uses that OAuth host configuration and does not receive the Actions
+`GH_TOKEN`. This distinction is required because `gh agent-task` rejects a
+token supplied only through `GH_TOKEN`. The same OAuth identity posts
+`@copilot` continuation comments so GitHub recognizes them as maintainer
+steering comments; ordinary queue state remains on `github.token`.
+If the OAuth token is unavailable, monitoring still reports the exact state and
+the dispatch fails visibly without poisoning later reconciliation runs. Before
+creating a new task, the queue also recovers an already-open linked Copilot PR
+and restores its delegated labels.
 The dispatch prompt places an exact mandatory PR-body template before the issue
 content and requires the agent to record the five task-summary fields and exact
 validation outcomes before completion. The queue still verifies that text; it
@@ -272,9 +297,40 @@ the agent selects the smallest repository-consistent best-practice approach
 without requesting approval for ordinary technical choices. Human input is
 reserved for genuinely external authorization, hardware, credential, or
 contradictory-requirement blockers.
+
+Copilot-generated workflow runs are controlled separately in **Repository
+Settings → Copilot → Cloud agent → Policies → Require approval for workflow
+runs**. Disabling that policy allows validation workflows to start without the
+`Approve and run workflows` click, but GitHub warns that unreviewed Copilot code
+could then reach privileged workflows or secrets. This repository therefore
+keeps human review and merge policy as independent gates even if workflow-start
+approval is automated.
 This is separate from issue creation: `DEVELOPER_DIARY_ISSUE_SYNC_ENABLED`
 controls source backlog issue writes, while the Copilot queue variable controls
 assignment and PR readiness.
+
+## GitHub-native Cloud Agent execution
+
+`.github/workflows/copilot-setup-steps.yml` is the canonical GitHub Cloud Agent
+setup contract. It is recognized only at that exact path and must remain on the
+default branch. Its single `copilot-setup-steps` job prepares Python validation
+tools, bootstraps the pinned vcpkg submodule, publishes vcpkg environment
+variables, and restores dependency/download caches before Copilot begins work.
+The setup workflow is intentionally limited to shared prerequisites; source
+changes still use the smallest module-specific build and CTest targets.
+
+The custom agent profile and setup workflow provide the repository-owned parts
+of the GitHub best-practice sequence. GitHub's **Agent Merge / Watch and fix**
+policy may additionally watch failed Actions, merge conflicts, review feedback,
+and code scanning alerts. It remains a GitHub-side setting and never replaces
+the queue's evidence gate or the human merge decision.
+
+The `Require approval for workflow runs` setting is also GitHub-side. Keeping
+it enabled is the safer default because GitHub warns that unreviewed Copilot
+code could reach privileged workflows or secrets. Disabling it removes the
+manual `Approve and run workflows` prompt and permits the complete unattended
+path through check execution; that administrator trust decision is deliberately
+not encoded in repository YAML.
 
 The hard code limit is ten new issues per run, and the candidate scan is limited
 to 50. GitHub reads are paginated; a roadmap-queue inventory above 1,000

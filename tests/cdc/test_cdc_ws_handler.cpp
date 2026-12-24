@@ -4,12 +4,91 @@
 #include "cdc/consumer_group.h"
 #include "storage/rocksdb_wrapper.h"
 #include <nlohmann/json.hpp>
+#include <rocksdb/env.h>
+#include <rocksdb/utilities/transaction_db.h>
+#include <atomic>
 #include <filesystem>
+#include <string_view>
 #include <thread>
 
 using namespace themis::cdc;
 using themis::RocksDBWrapper;
 using json = nlohmann::json;
+
+namespace {
+
+class WalSyncFailure {
+public:
+    void arm() noexcept {
+        triggered_.store(false, std::memory_order_relaxed);
+        armed_.store(true, std::memory_order_release);
+    }
+
+    bool consume() noexcept {
+        if (!armed_.exchange(false, std::memory_order_acq_rel)) {
+            return false;
+        }
+        triggered_.store(true, std::memory_order_release);
+        return true;
+    }
+
+    bool triggered() const noexcept {
+        return triggered_.load(std::memory_order_acquire);
+    }
+
+private:
+    std::atomic<bool> armed_{false};
+    std::atomic<bool> triggered_{false};
+};
+
+class FaultingWalFile final : public rocksdb::WritableFileWrapper {
+public:
+    FaultingWalFile(std::unique_ptr<rocksdb::WritableFile> target,
+                    WalSyncFailure& failure)
+        : rocksdb::WritableFileWrapper(target.get()),
+          target_(std::move(target)),
+          failure_(failure) {}
+
+    rocksdb::Status Sync() override {
+        if (failure_.consume()) {
+            return rocksdb::Status::IOError(
+                "injected CDC acknowledgement WAL sync failure");
+        }
+        return rocksdb::WritableFileWrapper::Sync();
+    }
+
+private:
+    std::unique_ptr<rocksdb::WritableFile> target_;
+    WalSyncFailure& failure_;
+};
+
+class FaultingWalEnv final : public rocksdb::EnvWrapper {
+public:
+    explicit FaultingWalEnv(WalSyncFailure& failure)
+        : rocksdb::EnvWrapper(rocksdb::Env::Default()), failure_(failure) {}
+
+    rocksdb::Status NewWritableFile(
+        const std::string& filename,
+        std::unique_ptr<rocksdb::WritableFile>* result,
+        const rocksdb::EnvOptions& options) override {
+        auto status =
+            rocksdb::EnvWrapper::NewWritableFile(filename, result, options);
+        constexpr std::string_view wal_suffix = ".log";
+        if (!status.ok() || filename.size() < wal_suffix.size() ||
+            filename.compare(filename.size() - wal_suffix.size(),
+                             wal_suffix.size(), wal_suffix) != 0) {
+            return status;
+        }
+        *result =
+            std::make_unique<FaultingWalFile>(std::move(*result), failure_);
+        return status;
+    }
+
+private:
+    WalSyncFailure& failure_;
+};
+
+} // namespace
 
 // ============================================================================
 // Subscribe / Unsubscribe
@@ -259,15 +338,29 @@ TEST(CdcWsHandlerTest, OverflowCounterUnchangedWithoutBackpressure) {
 
 class CdcWsOverflowTest : public ::testing::Test {
 protected:
+    static void safeRemoveDbPath(const std::filesystem::path& path) {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+        if (ec) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            std::filesystem::remove_all(path, ec);
+        }
+    }
+
     void SetUp() override {
-#ifdef _WIN32
-        GTEST_SKIP() << "Skipping CdcWsOverflowTest on Windows due to intermittent SEH in pollEvents path.";
-#endif
-        test_db_path_ = "./data/test_cdc_ws_handler_overflow";
-        std::filesystem::remove_all(test_db_path_);
+        static std::atomic<uint64_t> sequence{0};
+        test_db_path_ =
+            (std::filesystem::temp_directory_path() /
+             ("test_cdc_ws_handler_overflow-" +
+              std::to_string(
+                  std::chrono::steady_clock::now().time_since_epoch().count()) +
+              "-" + std::to_string(sequence.fetch_add(1))))
+                .string();
+        safeRemoveDbPath(test_db_path_);
 
         RocksDBWrapper::Config cfg;
         cfg.db_path = test_db_path_;
+        cfg.env = &fault_env_;
         cfg.merge_operator_preset =
             RocksDBWrapper::Config::MergeOperatorPreset::SequenceU64Increment;
         db_ = std::make_unique<RocksDBWrapper>(cfg);
@@ -282,10 +375,12 @@ protected:
             db_->close();
         }
         db_.reset();
-        std::filesystem::remove_all(test_db_path_);
+        safeRemoveDbPath(test_db_path_);
     }
 
     std::string test_db_path_;
+    WalSyncFailure wal_sync_failure_;
+    FaultingWalEnv fault_env_{wal_sync_failure_};
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<themis::Changefeed> changefeed_;
 };
@@ -431,6 +526,7 @@ protected:
 
         RocksDBWrapper::Config cfg;
         cfg.db_path = test_db_path_;
+        cfg.env = &fault_env_;
         cfg.merge_operator_preset =
             RocksDBWrapper::Config::MergeOperatorPreset::SequenceU64Increment;
         db_ = std::make_unique<RocksDBWrapper>(cfg);
@@ -472,6 +568,8 @@ protected:
     }
 
     std::string test_db_path_;
+    WalSyncFailure wal_sync_failure_;
+    FaultingWalEnv fault_env_{wal_sync_failure_};
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<themis::Changefeed> changefeed_;
     std::unique_ptr<themis::cdc::ConsumerGroupManager> group_mgr_;
@@ -489,7 +587,10 @@ TEST_F(CdcWsGroupIntegrationTest, SubscribeResumesFromCommittedOffset) {
     ASSERT_EQ(events.size(), 3u);
 
     const uint64_t third_seq = events.back().sequence;
-    group_mgr_->commitOffset("etl-workers", third_seq);
+    group_mgr_->recordDelivery(
+        "etl-workers", "worker-0", events.back());
+    group_mgr_->acknowledgeEvents(
+        "etl-workers", "worker-0", third_seq);
     EXPECT_EQ(group_mgr_->getCommittedOffset("etl-workers"), third_seq);
 
     // Create handler and subscribe in group mode.
@@ -543,6 +644,202 @@ TEST_F(CdcWsGroupIntegrationTest, AckByGroupIdAdvancesCommittedOffset) {
     EXPECT_EQ(group_mgr_->getCommittedOffset("etl-workers"), last_seq);
 }
 
+TEST_F(CdcWsGroupIntegrationTest, MissingGroupSubscriptionFailsClosed) {
+    CdcWebSocketHandler handler(
+        CdcWebSocketHandler::kMaxPendingAck, group_mgr_.get());
+
+    const auto responses = handler.handleFrame({
+        {"action", "subscribe"},
+        {"group_id", "missing-group"},
+        {"consumer_id", "worker-0"},
+        {"collection", "orders"}
+    });
+
+    ASSERT_EQ(responses.size(), 1u);
+    EXPECT_EQ(responses[0]["action"], "error");
+    EXPECT_FALSE(handler.hasSubscriptions());
+}
+
+TEST_F(CdcWsGroupIntegrationTest, CorruptOffsetSubscriptionFailsWithoutZeroResume) {
+    const auto status = db_->getDB()->Put(
+        rocksdb::WriteOptions(),
+        "cdc_group:etl-workers:offset:1:0",
+        "not-a-number");
+    ASSERT_TRUE(status.ok()) << status.ToString();
+
+    CdcWebSocketHandler handler(
+        CdcWebSocketHandler::kMaxPendingAck, group_mgr_.get());
+    const auto responses = handler.handleFrame({
+        {"action", "subscribe"},
+        {"group_id", "etl-workers"},
+        {"consumer_id", "worker-0"},
+        {"collection", "orders"}
+    });
+
+    ASSERT_EQ(responses.size(), 1u);
+    EXPECT_EQ(responses[0]["action"], "error");
+    EXPECT_FALSE(handler.hasSubscriptions());
+}
+
+TEST_F(CdcWsGroupIntegrationTest, DeletedGroupStopsSubscriptionBeforeDelivery) {
+    addOrderEvents(1);
+    CdcWebSocketHandler handler(
+        CdcWebSocketHandler::kMaxPendingAck, group_mgr_.get());
+    ASSERT_EQ(handler.handleFrame({
+        {"action", "subscribe"},
+        {"group_id", "etl-workers"},
+        {"consumer_id", "worker-0"},
+        {"collection", "orders"}
+    })[0]["action"], "subscribed");
+
+    group_mgr_->deleteGroup("etl-workers");
+    const auto frames = handler.pollEvents(*changefeed_);
+
+    ASSERT_EQ(frames.size(), 1u);
+    EXPECT_EQ(frames[0]["action"], "error");
+    EXPECT_EQ(frames[0]["id"], "etl-workers:worker-0");
+    EXPECT_FALSE(handler.hasSubscriptions());
+    EXPECT_TRUE(frames[0]["message"].get<std::string>().find("partition") !=
+                std::string::npos);
+}
+
+TEST_F(CdcWsGroupIntegrationTest, NonOwnedPartitionIsNotDeliveredOrStuck) {
+    ConsumerGroupConfig cfg;
+    cfg.group_id = "split-cursor";
+    cfg.consumer_count = 2;
+    group_mgr_->createGroup(cfg);
+
+    constexpr const char* consumer = "worker-0";
+    const auto consumer_partition =
+        ConsumerGroupManager::partitionForConsumer(consumer, 2);
+    std::string non_owned;
+    std::string owned;
+    for (int i = 0; i < 100 && (non_owned.empty() || owned.empty()); ++i) {
+        const auto candidate = "orders:item-" + std::to_string(i);
+        if (ConsumerGroupManager::partitionForKey(candidate, 2) ==
+            consumer_partition) {
+            if (owned.empty()) {
+                owned = candidate;
+            }
+        } else if (non_owned.empty()) {
+            non_owned = candidate;
+        }
+    }
+    ASSERT_FALSE(non_owned.empty());
+    ASSERT_FALSE(owned.empty());
+
+    themis::Changefeed::ChangeEvent ev;
+    ev.type = themis::Changefeed::ChangeEventType::EVENT_PUT;
+    ev.key = non_owned;
+    ev.value = "{}";
+    ASSERT_GT(changefeed_->recordEvent(ev).sequence, 0u);
+
+    CdcWebSocketHandler handler(
+        CdcWebSocketHandler::kMaxPendingAck, group_mgr_.get());
+    ASSERT_EQ(handler.handleFrame({
+        {"action", "subscribe"},
+        {"group_id", "split-cursor"},
+        {"consumer_id", consumer},
+        {"collection", "orders"}
+    })[0]["action"], "subscribed");
+
+    EXPECT_TRUE(handler.pollEvents(*changefeed_).empty());
+
+    ev.key = owned;
+    ASSERT_GT(changefeed_->recordEvent(ev).sequence, 0u);
+    const auto owned_frames = handler.pollEvents(*changefeed_);
+    ASSERT_EQ(owned_frames.size(), 1u);
+    EXPECT_EQ(owned_frames[0]["key"], owned);
+}
+
+TEST_F(CdcWsGroupIntegrationTest, AckAboveDeliveredSequenceIsRejected) {
+    addOrderEvents(1);
+    CdcWebSocketHandler handler(
+        CdcWebSocketHandler::kMaxPendingAck, group_mgr_.get());
+    handler.handleFrame({
+        {"action", "subscribe"},
+        {"group_id", "etl-workers"},
+        {"consumer_id", "worker-0"},
+        {"collection", "orders"}
+    });
+    const auto frames = handler.pollEvents(*changefeed_);
+    ASSERT_EQ(frames.size(), 1u);
+    const auto sent = frames[0]["sequence"].get<uint64_t>();
+
+    const auto responses = handler.handleFrame({
+        {"action", "ack"},
+        {"group_id", "etl-workers"},
+        {"consumer_id", "worker-0"},
+        {"sequence", sent + 1}
+    });
+
+    ASSERT_EQ(responses.size(), 1u);
+    EXPECT_EQ(responses[0]["action"], "error");
+    EXPECT_EQ(group_mgr_->getCommittedOffset("etl-workers"), 0u);
+}
+
+TEST_F(CdcWsGroupIntegrationTest, AckPersistenceFailureRetainsPendingFrame) {
+    addOrderEvents(1);
+    CdcWebSocketHandler handler(/*max_pending_ack=*/1, group_mgr_.get());
+    handler.handleFrame({
+        {"action", "subscribe"},
+        {"group_id", "etl-workers"},
+        {"consumer_id", "worker-0"},
+        {"collection", "orders"}
+    });
+    const auto frames = handler.pollEvents(*changefeed_);
+    ASSERT_EQ(frames.size(), 1u);
+    const auto sent = frames[0]["sequence"].get<uint64_t>();
+
+    wal_sync_failure_.arm();
+    const auto failed_ack = handler.handleFrame({
+        {"action", "ack"},
+        {"group_id", "etl-workers"},
+        {"consumer_id", "worker-0"},
+        {"sequence", sent}
+    });
+    ASSERT_EQ(failed_ack.size(), 1u);
+    EXPECT_EQ(failed_ack[0]["action"], "error");
+    EXPECT_TRUE(wal_sync_failure_.triggered());
+
+    // The full pending queue proves the frame was retained after commit failure.
+    EXPECT_TRUE(handler.pollEvents(*changefeed_).empty());
+    EXPECT_EQ(handler.getWsOverflowTotal(), 1u);
+}
+
+TEST_F(CdcWsGroupIntegrationTest, ReconnectResumesAfterDurableAck) {
+    addOrderEvents(2);
+    CdcWebSocketHandler first(
+        CdcWebSocketHandler::kMaxPendingAck, group_mgr_.get());
+    ASSERT_EQ(first.handleFrame({
+        {"action", "subscribe"},
+        {"group_id", "etl-workers"},
+        {"consumer_id", "worker-0"},
+        {"collection", "orders"}
+    })[0]["action"], "subscribed");
+    const auto first_frames = first.pollEvents(*changefeed_);
+    ASSERT_EQ(first_frames.size(), 2u);
+    const auto acked = first_frames.back()["sequence"].get<uint64_t>();
+    EXPECT_TRUE(first.handleFrame({
+        {"action", "ack"},
+        {"group_id", "etl-workers"},
+        {"consumer_id", "worker-0"},
+        {"sequence", acked}
+    }).empty());
+
+    group_mgr_.reset();
+    group_mgr_ = std::make_unique<ConsumerGroupManager>(db_->getDB(), nullptr);
+    CdcWebSocketHandler reconnected(
+        CdcWebSocketHandler::kMaxPendingAck, group_mgr_.get());
+    ASSERT_EQ(reconnected.handleFrame({
+        {"action", "subscribe"},
+        {"group_id", "etl-workers"},
+        {"consumer_id", "worker-0"},
+        {"collection", "orders"}
+    })[0]["action"], "subscribed");
+    EXPECT_TRUE(reconnected.pollEvents(*changefeed_).empty());
+}
+
 TEST_F(CdcWsGroupIntegrationTest, PartitionFilterDeliverOnlyConsumerEvents) {
     // Create a 2-consumer group so that events are split across two partitions.
     themis::cdc::ConsumerGroupConfig cfg2;
@@ -570,11 +867,13 @@ TEST_F(CdcWsGroupIntegrationTest, PartitionFilterDeliverOnlyConsumerEvents) {
     // Subscribe worker-0.
     handler.handleFrame({{"action", "subscribe"},
                           {"group_id", "split-group"},
-                          {"consumer_id", "worker-0"}});
+                          {"consumer_id", "worker-0"},
+                          {"collection", "doc"}});
     // Subscribe worker-1.
     handler.handleFrame({{"action", "subscribe"},
                           {"group_id", "split-group"},
-                          {"consumer_id", "worker-1"}});
+                          {"consumer_id", "worker-1"},
+                          {"collection", "doc"}});
 
     auto frames = handler.pollEvents(*changefeed_);
 

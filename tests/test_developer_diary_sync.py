@@ -187,6 +187,10 @@ class DeveloperDiarySyncTests(unittest.TestCase):
             **ready,
             "text": "ACC-DISPATCH-01 — Index/backend boundary and actual device",
         }
+        broad_hardening = {
+            **ready,
+            "text": "Harden plugin/security and shader integrity checks",
+        }
 
         self.assertTrue(diary.copilot_ready(ready))
         self.assertFalse(diary.copilot_ready(historical))
@@ -194,6 +198,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         self.assertFalse(diary.copilot_ready(release_evidence))
         self.assertFalse(diary.copilot_ready(specification))
         self.assertFalse(diary.copilot_ready(title_only))
+        self.assertFalse(diary.copilot_ready(broad_hardening))
 
     def test_issue_metadata_fails_closed_without_required_governance_metadata(self):
         metadata_index = {

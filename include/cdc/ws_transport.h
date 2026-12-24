@@ -45,6 +45,7 @@
 #ifdef THEMIS_ENABLE_WEBSOCKET
 
 #include "cdc/changefeed.h"
+#include "cdc/cdc_delivery_contract.h"
 #include "cdc/cdc_metrics.h"
 #include <atomic>
 #include <boost/asio.hpp>
@@ -60,8 +61,14 @@ namespace cdc {
 
 class WsTransport {
 public:
-    using SendFn = std::function<void(const std::string& session_id,
-                                     const std::string& message)>;
+    /**
+     * @brief Sends or enqueues one serialized frame.
+     * @return Explicit provider status. Accepted is not treated as delivery;
+     *         callers must return Delivered only after the provider confirms
+     *         the write.
+     */
+    using SendFn = std::function<CdcDeliveryResult(
+        const std::string& session_id, const std::string& message)>;
 
     using CloseFn = std::function<void(const std::string& session_id)>;
 
@@ -74,9 +81,19 @@ public:
     struct Stats {
         size_t active_sessions = 0;
         size_t total_subscriptions = 0;
+        uint64_t total_events_accepted = 0;
         uint64_t total_events_delivered = 0;  ///< cdc_ws_events_delivered_total
         uint64_t total_overflow_closes = 0;   ///< cdc_ws_overflow_total
         uint64_t total_poll_cycles = 0;
+    };
+
+    struct PollResult {
+        bool complete{true};
+        uint64_t accepted{0};
+        uint64_t delivered{0};
+        uint64_t failed{0};
+        CdcTransportFailureClass failure_class{
+            CdcTransportFailureClass::InternalError};
     };
 
     static constexpr size_t kMaxPendingEvents = 1000;
@@ -85,7 +102,8 @@ public:
 
     explicit WsTransport(Changefeed* changefeed,
                          uint32_t poll_interval_ms = kDefaultPollIntervalMs,
-                         cdc::CDCMetrics* metrics = nullptr);
+                         cdc::CDCMetrics* metrics = nullptr,
+                         size_t max_pending_events = kMaxPendingEvents);
 
     ~WsTransport();
 
@@ -126,7 +144,13 @@ public:
 
     // ── Event delivery ─────────────────────────────────────────────────────
 
-    void pollAndDeliver(const SendFn& send_fn, const CloseFn& close_fn = {});
+    /**
+     * @brief Polls and dispatches CDC frames with explicit completion evidence.
+     * @return Aggregate accepted/delivered counts and the first typed failure.
+     *         A provider-unavailable poll is incomplete, not a successful no-op.
+     */
+    [[nodiscard]] PollResult pollAndDeliver(
+        const SendFn& send_fn, const CloseFn& close_fn = {});
 
     // ── Background polling ─────────────────────────────────────────────────
 
@@ -166,6 +190,7 @@ private:
     Changefeed* changefeed_;
     uint32_t poll_interval_ms_;
     cdc::CDCMetrics* metrics_; ///< Optional external metrics sink (not owned)
+    size_t max_pending_events_;
 
     mutable std::mutex mutex_;
     std::unordered_map<std::string, Session> sessions_; ///< session_id → Session
@@ -178,6 +203,7 @@ private:
 
     // Counters (atomic; updated without holding mutex_)
     std::atomic<uint64_t> total_events_delivered_{0};
+    std::atomic<uint64_t> total_events_accepted_{0};
     std::atomic<uint64_t> total_overflow_closes_{0};
     std::atomic<uint64_t> total_poll_cycles_{0};
 

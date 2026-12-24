@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-29"
-Last Updated: "2026-12-22"
+Last Updated: "2026-12-24"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -169,9 +169,10 @@ The roadmap does not promise vague “performance wins.” It is tied to specifi
 - [ ] Re-baseline benchmark gates and fallback overhead under representative hardware profiles (Target: v2.5.0)
   - Dependencies: `benchmarks/acceleration/`, release gate suite, GPU/CPU validation host
   - KPI: fallback overhead ≤ 5%; no regression beyond approved tolerance band
-- [ ] Harden plugin/security and shader integrity checks under degraded runtime conditions (Target: v2.5.0)
-  - Dependencies: `plugin_loader.cpp`, `plugin_security.cpp`, `shader_integrity.cpp`
+- [~] Harden plugin/security and shader integrity checks under degraded runtime conditions (Target: v2.5.0)
+  - Dependencies: `plugin_loader.cpp`, `plugin_security.cpp`, `shader_integrity.cpp`, `graphics_backends.cpp`, `vulkan_backend_full.cpp`
   - KPI: 100% deny/fail-closed coverage for invalid plugin or integrity path
+  - 2026-12-24: Shader verification now defaults to strict mode, rejects malformed/stale manifest hashes and digest failures, and both Vulkan SPIR-V loaders reject incomplete reads and verify bytes before module creation. Plugin file hashing now rejects stream I/O failures. Focused GTest execution remains pending: this runner lacks fmt, spdlog, Vulkan headers, and GoogleTest; the shader translation unit and standalone verifier smoke test passed.
 - [ ] Publish a release-level runbook and support matrix for optional acceleration backends (Target: v2.5.0)
   - Dependencies: docs, benchmark evidence, operator guidance
   - KPI: all release claims map to tested host profiles and explicit exceptions

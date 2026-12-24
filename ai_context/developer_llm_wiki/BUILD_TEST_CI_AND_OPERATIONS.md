@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-22"
+Last Updated: "2026-12-24"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -78,6 +78,11 @@ Status: Active
   4 GiB. Docker writes one shared architecture/model BuildKit scope and only
   reads the legacy per-ref lane scope. This removes the dominant quota churn
   while preserving older-cache fallback.
+- Current CI regression coverage keeps one sccache binary per Linux release
+  lane, installs `yaml-cpp` in the Wave A test lane, and resolves Wave B test
+  binaries from the generated target-file manifest before building. Benchmark
+  coverage accepts only canonical benchmark locations; migrated root copies and
+  test-scoped benchmark sources are not retained as parallel registrations.
 - Docker release and nightly producers use BuildKit's native `type=gha`
   transport; the three DAST image jobs share one compatible Community AMD64
   scope as well. This prevents repeated cold Docker builds without adding a
@@ -148,9 +153,12 @@ Status: Active
   Developer Diary issue; a copied source
   marker plus queue label from another author is fail-closed.
   Queue reads and updates use the scoped Actions token; only the agent-task
-  command receives repository secret `THEMIS_TOKEN` as `COPILOT_OAUTH_TOKEN`
-  because the default token cannot create OAuth-backed Copilot sessions. This
-  split keeps hourly monitoring healthy when OAuth dispatch credentials fail.
+  step writes repository secret `THEMIS_TOKEN` into an isolated temporary
+  `GH_CONFIG_DIR` via `gh auth login --with-token`, because `gh agent-task`
+  rejects a token supplied only as `GH_TOKEN`. Before creation, the queue
+  recovers an existing linked Copilot PR and restores delegated labels, preventing
+  duplicate sessions after a partial label-update failure. This split keeps
+  hourly monitoring healthy when OAuth dispatch credentials fail.
   Its prompt starts with an exact mandatory PR-body template
   so the five summary fields and exact validation outcomes must be present
   before completion; queue validation remains independent and fail-closed.
@@ -167,7 +175,32 @@ Status: Active
   and Task Summary phases. Coding Agent status alone cannot release a slot:
   completion additionally requires changed files, no open TODO checkbox,
   actionable Research/Plan/Execution text, and all configured check families,
-  including for PRs already marked Ready for review.
+  including for PRs already marked Ready for review. A verified completion
+  removes active queue labels and sets both `status/ready-to-merge` and
+  `status:needs-review`; the queue never merges the PR automatically.
+- New queue tasks use the repository custom agent
+  `.github/agents/themisdb-roadmap-implementer.agent.md`, whose explicit
+  completion contract rejects plan-only and zero-file outcomes. Broad `harden`
+  backlog items are routed to human scoping rather than declared autonomous.
+  Continuation `@copilot` comments use the maintainer OAuth identity because
+  GitHub accepts those steering comments only from users with repository write
+  access; `github-actions[bot]` comments are not a dependable substitute.
+- `.github/workflows/copilot-setup-steps.yml` is the canonical GitHub Cloud
+  Agent setup entry point. It bootstraps vcpkg, restores shared binary/download
+  caches, and pre-installs Python and focused build tooling before the agent
+  starts. The inert legacy path `copilot-code-review.yml` is removed so one
+  setup workflow owns this contract.
+- Required workflow completions trigger immediate `workflow_run`
+  reconciliation. Failures and merge conflicts receive one SHA-keyed
+  `@copilot` recovery comment on the existing PR, while pending and skipped
+  checks remain wait states. Hourly reconciliation remains the fail-safe.
+- GitHub supports unattended workflow-start approval through the repository
+  Copilot Cloud agent policy **Require approval for workflow runs**. It is a
+  separate privileged-workflow trust decision with a documented security
+  warning; it does not make merge, review approval, or branch protection
+  automatic. Agent Merge can watch failed workflows, conflicts, and review
+  feedback, but GitHub documents it as preparation for human review, not as an
+  automatic merge gate.
 - Module-local documents remain authoritative. The generated files distinguish
   checkbox posture from implementation, execution, acceptance, release and
   security evidence.
@@ -785,7 +818,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 - The checked-in `.github/workflow-job-outcomes.json` assigns every one of its 426 job entries to a hard-error, summary-only, warning, or informational class and records a source signature. `tools/ci/workflow_job_outcomes.py` and `gate-pr-core.yml` reject future projector/lane/job drift until the manifest is regenerated and reviewed. Sources: `.github/docs/WORKFLOW_JOB_OUTCOMES.md`, `tools/ci/workflow_job_outcomes.py`, `tools/tests/test_workflow_job_outcomes.py`.
 - Five read-only `workflow_run` status projectors give README badges distinct Linux AMD64, Linux ARM64, Windows AMD64, CTest and benchmark states. They inspect exact Mainline jobs and do not repeat builds; `status-mainline-*.yml` fails if the required job is missing, skipped, cancelled or failed.
 - Docker, WinGet, Linux and Windows consumers use `reusable-release-publication-gate.yml` as the single final environment stop after build, scan and payload validation. The following publication job cannot run without the gate's `approved=true`; Docker Hub overwrite additionally requires an explicit reason. Sources: `.github/workflows/reusable-release-publication-gate.yml`, release consumer workflows, and `RELEASE_STRATEGY.md`.
-- Manual and reusable WinGet calls require an explicit version, including dry runs; a blank value fails before release resolution. The exact published release must contain one non-empty Windows x64/amd64 ZIP, which WinGet downloads and validates with `--validate-runtime-asset windows-zip`; validation failures never select another release. WinGet permits a missing compiled `data/docs.db` for both stable and Preview ZIPs, but still requires TinyLlama. Opted-out prereleases skip payload downloads and submission. The shared `scripts/release/resolve_release_metadata.py` still supports automatic selection for callers that omit a version, but WinGet does not use it. Sources: `.github/workflows/release-winget.yml`, `scripts/release/validate_runtime_payload.py`, `tests/test_release_metadata_resolver.py`, `tests/test_deployment_workflow_regressions.py`.
+- Reusable WinGet calls require an explicit version. Manual dispatch may omit it and resolves the exact version from the canonical `VERSION` and `RELEASE_TYPE` manager, including nightly tag construction. The exact published release must contain one non-empty Windows x64/amd64 ZIP, which WinGet downloads and validates with `--validate-runtime-asset windows-zip`; validation failures never select another release. WinGet permits a missing compiled `data/docs.db` for both stable and Preview ZIPs, but still requires TinyLlama. Opted-out prereleases skip payload downloads and submission. Sources: `.github/workflows/release-winget.yml`, `.github/scripts/version-release-type-manager.sh`, `scripts/release/validate_runtime_payload.py`, `tests/test_release_metadata_resolver.py`, `tests/test_deployment_workflow_regressions.py`.
 - Issue reconciliation is idempotent, but repeated new approval comments can dispatch multiple runs. Failures are visible in workflow results and escalation issues; if GitHub publication succeeded before tracking reconciliation failed, the release remains public. Summaries report scoped job outcomes (`PASS`, `PASS WITH SKIPS`, `CANCELLED`, or `FAIL`), not the status of an asynchronously dispatched run.
 
 ## Isolated local Gemma 4 DevDB
@@ -903,10 +936,10 @@ wiring is not a substitute for a green workflow run on the target commit.
 - Hash: `a4c98d9a1bc43698`
 - Titel: (binary or unreadable)
 
-## .github/workflows/copilot-code-review.yml
+## .github/workflows/copilot-setup-steps.yml
 - Kategorie: build_test_ci
 - Hash: `6891719d327c907d`
-- Titel: (binary or unreadable)
+- Titel: Copilot Setup Steps
 
 ## .github/workflows/coverage-report-nightly.yml
 - Kategorie: build_test_ci

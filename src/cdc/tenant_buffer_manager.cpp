@@ -25,6 +25,18 @@
 namespace themis {
 namespace cdc {
 
+TenantBufferManager::OperationGuard::OperationGuard(TenantBufferManager& manager)
+    : manager_(manager) {
+    manager_.beginOperation();
+    active_ = true;
+}
+
+TenantBufferManager::OperationGuard::~OperationGuard() {
+    if (active_) {
+        manager_.endOperation();
+    }
+}
+
 TenantBufferManager::TenantBufferManager(Changefeed *changefeed, const ChangefeedBufferConfig &default_config)
     : changefeed_(changefeed), default_config_(default_config) {
     if (!changefeed_) {
@@ -45,19 +57,27 @@ TenantBufferManager::~TenantBufferManager() noexcept {
  * @details Calls: exchange(), THEMIS_WARN(), lock(), THEMIS_INFO(), size().
  */
 void TenantBufferManager::start() {
-    if (running_.exchange(true)) {
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    if (running_.load()) {
         THEMIS_WARN("TenantBufferManager already running");
         return;
     }
 
-    std::lock_guard<std::mutex> lock(buffers_mutex_);
-    for (auto &[tenant_id, state] : tenant_buffers_) {
-        if (state.buffer && state.enabled) {
-            state.buffer->start();
+    std::vector<std::shared_ptr<TenantBufferState>> states;
+    {
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        for (auto &[tenant_id, state] : tenant_buffers_) {
+            states.push_back(state);
+        }
+    }
+    for (const auto &state : states) {
+        if (state->buffer && state->enabled) {
+            state->buffer->start();
         }
     }
 
-    THEMIS_INFO("TenantBufferManager started with {} tenants",tenant_buffers_.size());
+    running_.store(true);
+    THEMIS_INFO("TenantBufferManager started with {} tenants", states.size());
 }
 
 /**
@@ -65,20 +85,39 @@ void TenantBufferManager::start() {
  * @details Calls: exchange(), lock(), THEMIS_INFO().
  */
 void TenantBufferManager::stop() {
-    if (!running_.exchange(false)) {
-        return; // Already stopped
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    running_.store(false);
+
+    {
+        std::unique_lock<std::mutex> operation_lock(operation_mutex_);
+        operation_cv_.wait(operation_lock, [this] { return active_operations_ == 0; });
     }
 
-    std::lock_guard<std::mutex> lock(buffers_mutex_);
+    std::vector<std::shared_ptr<TenantBufferState>> states;
+    {
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        for (auto &[tenant_id, state] : tenant_buffers_) {
+            states.push_back(state);
+        }
+    }
 
-    // Stop all tenant buffers
-    for (auto &[tenant_id, state] : tenant_buffers_) {
-        if (state.buffer) {
-            state.buffer->stop();
+    std::exception_ptr first_error;
+    for (const auto &state : states) {
+        if (state->buffer) {
+            try {
+                state->buffer->stop();
+            } catch (...) {
+                if (!first_error) {
+                    first_error = std::current_exception();
+                }
+            }
         }
     }
 
     THEMIS_INFO("TenantBufferManager stopped");
+    if (first_error) {
+        std::rethrow_exception(first_error);
+    }
 }
 
 /**
@@ -91,53 +130,48 @@ void TenantBufferManager::stop() {
  * @details Calls: empty(), lock(), getOrCreateTenantBuffer(), checkTenantQuota(), std::move(), std::chrono::steady_clock::now(), updateTenantStats().
  */
 Changefeed::ChangeEvent TenantBufferManager::recordEvent(const std::string &tenant_id, Changefeed::ChangeEvent event) {
-    if (!running_) {
-        throw CDCException(ErrorCode::BUFFER_NOT_RUNNING, ErrorSeverity::FAILURE, "TenantBufferManager not running",
-                           "tenant_id=" + tenant_id);
-    }
+    OperationGuard operation_guard(*this);
 
     if (tenant_id.empty()) {
         throw error::invalidArgument("tenant_id", "Cannot be empty");
     }
 
-    std::lock_guard<std::mutex> lock(buffers_mutex_);
-
-    // Get or create tenant buffer
-    auto &state = getOrCreateTenantBuffer(tenant_id);
-
-    // Check if tenant is enabled
-    if (!state.enabled) {
-        throw CDCException(ErrorCode::TENANT_UNAUTHORIZED, ErrorSeverity::FAILURE, "Tenant is disabled",
-                           "tenant_id=" + tenant_id);
-    }
-
-    // Check quota if enabled
-    if (state.config.enable_quotas) {
-        if (!checkTenantQuota(tenant_id, state)) {
-            state.stats.quota_violations++;
-            throw CDCException(ErrorCode::TENANT_QUOTA_EXCEEDED, ErrorSeverity::WARNING, "Tenant quota exceeded",
+    std::shared_ptr<TenantBufferState> state;
+    {
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        state = getOrCreateTenantBuffer(tenant_id);
+        if (!state->enabled) {
+            throw CDCException(ErrorCode::TENANT_UNAUTHORIZED, ErrorSeverity::FAILURE, "Tenant is disabled",
                                "tenant_id=" + tenant_id);
+        }
+        if (state->config.enable_quotas && !checkTenantQuota(tenant_id, *state)) {
+            state->stats.quota_violations++;
+            throw CDCException(ErrorCode::TENANT_QUOTA_EXCEEDED, ErrorSeverity::WARNING,
+                               "Tenant quota exceeded", "tenant_id=" + tenant_id);
         }
     }
 
-    // Record event
     try {
-        auto recorded_event = state.buffer->recordEvent(std::move(event));
-
-        // Update stats
-        state.stats.events_recorded++;
-        state.last_event_time = std::chrono::steady_clock::now();
-        updateTenantStats(tenant_id, state);
+        auto recorded_event = state->buffer->recordEvent(std::move(event));
+        {
+            std::lock_guard<std::mutex> lock(buffers_mutex_);
+            state->stats.events_recorded++;
+            state->last_event_time = std::chrono::steady_clock::now();
+            updateTenantStats(tenant_id, *state);
+        }
 
         return recorded_event;
     } catch (const std::string&) {
-        state.stats.errors++;
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        state->stats.errors++;
         throw;
     } catch (const char*) {
-        state.stats.errors++;
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        state->stats.errors++;
         throw;
     } catch (...) {
-        state.stats.errors++;
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        state->stats.errors++;
         throw;
     }
 }
@@ -149,21 +183,25 @@ Changefeed::ChangeEvent TenantBufferManager::recordEvent(const std::string &tena
  * @details Calls: lock(), find(), end(), flush(), updateTenantStats().
  */
 size_t TenantBufferManager::flushTenant(const std::string &tenant_id) {
-    std::lock_guard<std::mutex> lock(buffers_mutex_);
-
-    auto it = tenant_buffers_.find(tenant_id);
-    if (it == tenant_buffers_.end()) {
+    std::shared_ptr<TenantBufferState> state;
+    {
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        auto it = tenant_buffers_.find(tenant_id);
+        if (it == tenant_buffers_.end()) {
+            return 0;
+        }
+        state = it->second;
+    }
+    if (!state->buffer) {
         return 0;
     }
 
-    auto &state = it->second;
-    if (!state.buffer) {
-        return 0;
+    size_t flushed = state->buffer->flush();
+    {
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        state->stats.events_flushed += flushed;
+        updateTenantStats(tenant_id, *state);
     }
-
-    size_t flushed = state.buffer->flush();
-    state.stats.events_flushed += flushed;
-    updateTenantStats(tenant_id, state);
 
     return flushed;
 }
@@ -174,14 +212,23 @@ size_t TenantBufferManager::flushTenant(const std::string &tenant_id) {
  * @details Calls: lock(), flush(), updateTenantStats().
  */
 size_t TenantBufferManager::flushAll() {
-    std::lock_guard<std::mutex> lock(buffers_mutex_);
+    std::vector<std::pair<std::string, std::shared_ptr<TenantBufferState>>> states;
+    {
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        for (const auto &[tenant_id, state] : tenant_buffers_) {
+            states.emplace_back(tenant_id, state);
+        }
+    }
 
     size_t total_flushed = 0;
-    for (auto &[tenant_id, state] : tenant_buffers_) {
-        if (state.buffer) {
-            size_t flushed = state.buffer->flush();
-            state.stats.events_flushed += flushed;
-            updateTenantStats(tenant_id, state);
+    for (auto &[tenant_id, state] : states) {
+        if (state->buffer) {
+            size_t flushed = state->buffer->flush();
+            {
+                std::lock_guard<std::mutex> lock(buffers_mutex_);
+                state->stats.events_flushed += flushed;
+                updateTenantStats(tenant_id, *state);
+            }
             total_flushed += flushed;
         }
     }
@@ -200,30 +247,48 @@ void TenantBufferManager::configureTenant(const TenantConfig &config) {
         throw error::invalidArgument("tenant_id", "Cannot be empty");
     }
 
-    std::lock_guard<std::mutex> lock(buffers_mutex_);
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    std::shared_ptr<TenantBufferState> state;
 
-    auto it = tenant_buffers_.find(config.tenant_id);
-    if (it != tenant_buffers_.end()) {
-        // Update existing tenant config
-        it->second.config  = config;
-        it->second.enabled = config.enabled;
+    {
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        auto it = tenant_buffers_.find(config.tenant_id);
+        if (it != tenant_buffers_.end()) {
+            state = it->second;
+        }
+    }
+    if (state) {
+        {
+            std::lock_guard<std::mutex> lock(buffers_mutex_);
+            state->config = config;
+            state->enabled = config.enabled;
+        }
 
         // Note: buffer config changes take effect on next buffer creation/restart
         THEMIS_INFO("Updated config for tenant: {}", config.tenant_id);
     } else {
         // Create the buffer before publishing it into tenant state so ownership
         // stays within a local std::unique_ptr if construction/startup throws.
-        auto buffer = std::make_unique<ChangefeedBuffer>(changefeed_, config.buffer_config);
+        auto buffer = std::make_shared<ChangefeedBuffer>(changefeed_, config.buffer_config);
         if (running_ && config.enabled) {
             buffer->start();
         }
 
-        auto [new_it, inserted] = tenant_buffers_.try_emplace(config.tenant_id);
-        auto &state             = new_it->second;
-        state.config            = config;
-        state.stats.tenant_id   = config.tenant_id;
-        state.enabled           = config.enabled;
-        state.buffer            = std::move(buffer);
+        state = std::make_shared<TenantBufferState>();
+        state->config = config;
+        state->stats.tenant_id = config.tenant_id;
+        state->enabled = config.enabled;
+        state->buffer = std::move(buffer);
+        {
+            std::lock_guard<std::mutex> lock(buffers_mutex_);
+            auto [published_it, inserted] =
+                tenant_buffers_.emplace(config.tenant_id, state);
+            if (!inserted) {
+                state = published_it->second;
+                state->config = config;
+                state->enabled = config.enabled;
+            }
+        }
 
         THEMIS_INFO("Created new tenant: {}", config.tenant_id);
     }
@@ -239,7 +304,7 @@ std::optional<TenantConfig> TenantBufferManager::getTenantConfig(const std::stri
 
     auto it = tenant_buffers_.find(tenant_id);
     if (it != tenant_buffers_.end()) {
-        return it->second.config;
+        return it->second->config;
     }
     return std::nullopt;
 }
@@ -254,23 +319,28 @@ std::optional<TenantStats> TenantBufferManager::getTenantStats(const std::string
 
     auto it = tenant_buffers_.find(tenant_id);
     if (it != tenant_buffers_.end()) {
-        return it->second.stats;
+        return it->second->stats;
     }
     return std::nullopt;
 }
 
-std::optional<std::reference_wrapper<const CDCMetrics>>
+std::optional<nlohmann::json>
 TenantBufferManager::getTenantMetrics(const std::string &tenant_id) const {
     /**
      * @brief Lock.
      * @param[in] buffers_mutex_ Input parameter.
      * @return Return value.
      */
-    std::lock_guard<std::mutex> lock(buffers_mutex_);
-
-    auto it = tenant_buffers_.find(tenant_id);
-    if (it != tenant_buffers_.end() && it->second.buffer) {
-        return std::cref(it->second.buffer->getMetrics());
+    std::shared_ptr<ChangefeedBuffer> buffer;
+    {
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        auto it = tenant_buffers_.find(tenant_id);
+        if (it != tenant_buffers_.end() && it->second->buffer) {
+            buffer = it->second->buffer;
+        }
+    }
+    if (buffer) {
+        return buffer->getMetricsSnapshot();
     }
     return std::nullopt;
 }
@@ -292,11 +362,11 @@ nlohmann::json TenantBufferManager::getGlobalMetrics() const {
     uint64_t retries             = 0;
 
     for (const auto &[tenant_id, state] : tenant_buffers_) {
-        if (!state.buffer) {
+        if (!state->buffer) {
             continue;
         }
 
-        const auto &tenant_metrics = state.buffer->getMetrics();
+        const auto &tenant_metrics = state->buffer->getMetrics();
 
         // Aggregate counters
         events_recorded += tenant_metrics.events_recorded.load();
@@ -331,7 +401,7 @@ std::map<std::string, TenantStats> TenantBufferManager::getAllTenantStats() cons
     std::map<std::string, TenantStats> all_stats = {};
 
     for (const auto &[tenant_id, state] : tenant_buffers_) {
-        all_stats[tenant_id] = state.stats;
+        all_stats[tenant_id] = state->stats;
     }
 
     return all_stats;
@@ -350,7 +420,7 @@ std::vector<std::string> TenantBufferManager::getActiveTenants() const {
     tenants.reserve(tenant_buffers_.size());
 
     for (const auto &[tenant_id, state] : tenant_buffers_) {
-        if (state.enabled) {
+        if (state->enabled) {
             tenants.push_back(tenant_id);
         }
     }
@@ -374,15 +444,20 @@ bool TenantBufferManager::hasTenant(const std::string &tenant_id) const {
  * @details Calls: lock(), find(), end(), stop(), THEMIS_INFO().
  */
 void TenantBufferManager::disableTenant(const std::string &tenant_id) {
-    std::lock_guard<std::mutex> lock(buffers_mutex_);
-
-    auto it = tenant_buffers_.find(tenant_id);
-    if (it != tenant_buffers_.end()) {
-        it->second.enabled        = false;
-        it->second.config.enabled = false;
-
-        if (it->second.buffer) {
-            it->second.buffer->stop();
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    std::shared_ptr<TenantBufferState> state;
+    {
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        auto it = tenant_buffers_.find(tenant_id);
+        if (it != tenant_buffers_.end()) {
+            state = it->second;
+            state->enabled = false;
+            state->config.enabled = false;
+        }
+    }
+    if (state) {
+        if (state->buffer) {
+            state->buffer->stop();
         }
 
         THEMIS_INFO("Disabled tenant: {}", tenant_id);
@@ -395,15 +470,20 @@ void TenantBufferManager::disableTenant(const std::string &tenant_id) {
  * @details Calls: lock(), find(), end(), start(), THEMIS_INFO().
  */
 void TenantBufferManager::enableTenant(const std::string &tenant_id) {
-    std::lock_guard<std::mutex> lock(buffers_mutex_);
-
-    auto it = tenant_buffers_.find(tenant_id);
-    if (it != tenant_buffers_.end()) {
-        it->second.enabled        = true;
-        it->second.config.enabled = true;
-
-        if (it->second.buffer && running_) {
-            it->second.buffer->start();
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    std::shared_ptr<TenantBufferState> state;
+    {
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        auto it = tenant_buffers_.find(tenant_id);
+        if (it != tenant_buffers_.end()) {
+            state = it->second;
+            state->enabled = true;
+            state->config.enabled = true;
+        }
+    }
+    if (state) {
+        if (state->buffer && running_) {
+            state->buffer->start();
         }
 
         THEMIS_INFO("Enabled tenant: {}", tenant_id);
@@ -416,25 +496,35 @@ void TenantBufferManager::enableTenant(const std::string &tenant_id) {
  * @details Calls: lock(), find(), end(), flush(), stop(), erase(), THEMIS_INFO().
  */
 void TenantBufferManager::removeTenant(const std::string &tenant_id) {
-    std::lock_guard<std::mutex> lock(buffers_mutex_);
-
-    auto it = tenant_buffers_.find(tenant_id);
-    if (it != tenant_buffers_.end()) {
-        // Flush before removing
-        if (it->second.buffer) {
-            it->second.buffer->flush();
-            it->second.buffer->stop();
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    std::shared_ptr<TenantBufferState> state;
+    {
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        auto it = tenant_buffers_.find(tenant_id);
+        if (it != tenant_buffers_.end()) {
+            state = it->second;
         }
+    }
 
-        tenant_buffers_.erase(it);
-
+    if (state) {
+        if (state->buffer) {
+            // stop() drains after waiting for admitted producers. A failed
+            // drain leaves the state published so no accepted event is lost.
+            state->buffer->stop();
+        }
+        std::lock_guard<std::mutex> lock(buffers_mutex_);
+        auto it = tenant_buffers_.find(tenant_id);
+        if (it != tenant_buffers_.end() && it->second == state) {
+            tenant_buffers_.erase(it);
+        }
         THEMIS_INFO("Removed tenant: {}", tenant_id);
     }
 }
 
 // Private helper methods
 
-TenantBufferManager::TenantBufferState &TenantBufferManager::getOrCreateTenantBuffer(const std::string &tenant_id) {
+std::shared_ptr<TenantBufferManager::TenantBufferState>
+TenantBufferManager::getOrCreateTenantBuffer(const std::string &tenant_id) {
     // Must be called with lock held
 
     auto it = tenant_buffers_.find(tenant_id);
@@ -444,20 +534,20 @@ TenantBufferManager::TenantBufferState &TenantBufferManager::getOrCreateTenantBu
 
     // Create the buffer up front so any constructor/start failure occurs before
     // ownership is published into the tenant state map.
-    auto buffer = std::make_unique<ChangefeedBuffer>(changefeed_, default_config_);
+    auto buffer = std::make_shared<ChangefeedBuffer>(changefeed_, default_config_);
     if (running_) {
         buffer->start();
     }
 
-    auto [inserted_it, inserted] = tenant_buffers_.try_emplace(tenant_id);
-    auto &state                  = inserted_it->second;
-    state.config.tenant_id       = tenant_id;
-    state.config.buffer_config   = default_config_;
-    state.stats.tenant_id        = tenant_id;
-    state.buffer                 = std::move(buffer);
+    auto state = std::make_shared<TenantBufferState>();
+    state->config.tenant_id = tenant_id;
+    state->config.buffer_config = default_config_;
+    state->stats.tenant_id = tenant_id;
+    state->buffer = std::move(buffer);
+    tenant_buffers_.emplace(tenant_id, state);
 
     THEMIS_INFO("Auto-created buffer for new tenant: {}", tenant_id);
-    return inserted_it->second;
+    return state;
 }
 
 /**
@@ -514,20 +604,40 @@ void TenantBufferManager::updateTenantStats(const std::string &/*tenant_id*/, Te
     }
 
     const auto &buffer_stats = state.buffer->getStats();
-    const auto &metrics      = state.buffer->getMetrics();
+    const auto metrics       = state.buffer->getMetricsSnapshot();
 
     // Update stats from buffer
     state.stats.current_buffer_size  = buffer_stats.current_buffer_size;
     state.stats.current_memory_bytes = buffer_stats.current_buffer_memory;
 
     // Calculate rates
-    state.stats.events_per_second = metrics.throughput.eventsPerSecond();
+    state.stats.events_per_second =
+        metrics["throughput"]["events_per_second"].get<double>();
 
     // Calculate memory usage percent
     if (state.config.max_memory_bytes > 0) {
         state.stats.memory_usage_percent
             = (static_cast<double>(state.stats.current_memory_bytes) / state.config.max_memory_bytes) * 100.0;
     }
+}
+
+void TenantBufferManager::beginOperation() {
+    std::lock_guard<std::mutex> lock(operation_mutex_);
+    if (!running_.load()) {
+        throw CDCException(ErrorCode::BUFFER_NOT_RUNNING, ErrorSeverity::FAILURE,
+                           "TenantBufferManager not running");
+    }
+    ++active_operations_;
+}
+
+void TenantBufferManager::endOperation() noexcept {
+    {
+        std::lock_guard<std::mutex> lock(operation_mutex_);
+        if (active_operations_ > 0) {
+            --active_operations_;
+        }
+    }
+    operation_cv_.notify_all();
 }
 
 } // namespace cdc

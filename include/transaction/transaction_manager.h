@@ -40,7 +40,9 @@ namespace themis {
 
 class BaseEntity;
 
+class GraphIndexManager;
 class SecondaryIndexManager;
+class GraphIndexManager;
 class VectorIndexManager;
 class Saga;
 
@@ -181,6 +183,19 @@ public:
     class Transaction {
     public:
         /**
+         * @brief Host-supplied identity carried by the transactional CDC envelope.
+         * @note The transaction still derives collection, primary key, operation,
+         *       version and document images from the committed mutation.
+         */
+        struct EntityCDCContext {
+            std::string tenant_id;
+            std::string principal_id;
+            std::string batch_id;
+            uint64_t batch_index{0};
+            uint64_t batch_size{0};
+        };
+
+        /**
          * @brief Exact graph identity captured by a transactional mutation.
          * @note This is a notification handoff. The transaction result remains
          *       the authority establishing that publication may proceed.
@@ -295,7 +310,10 @@ public:
          *       preimage; a later failure can abort the entire transaction.
          * @note A non-empty transaction tenant ID must not contain ':'.
          */
-        Status putEntity(std::string_view table, const BaseEntity& entity);
+        Status putEntity(
+            std::string_view table,
+            const BaseEntity& entity,
+            const EntityCDCContext& cdc_context = {});
         /**
          * @brief Deletes an entity and retains a monotonic OCC tombstone.
          * @param table Non-empty entity table name without ':'.
@@ -309,13 +327,16 @@ public:
          *       preimage; a later failure can abort the entire transaction.
          * @note A non-empty transaction tenant ID must not contain ':'.
          */
-        Status eraseEntity(std::string_view table, std::string_view pk);
+        Status eraseEntity(
+            std::string_view table,
+            std::string_view pk,
+            const EntityCDCContext& cdc_context = {});
 
         /**
          * @brief Stages one internal entity logical-WAL outbox record.
-         * @param operation_type Exact `INSERT` or `DELETE` operation identity.
+         * @param operation_type Exact `INSERT`, `UPDATE` or `DELETE` operation identity.
          * @param payload_json Versioned `entity-v1` JSON object containing the
-         *        collection, primary key and, for INSERT, the post-encryption
+         *        collection, primary key and, for INSERT/UPDATE, the post-encryption
          *        entity representation. The canonical unsigned OCC version for
          *        the matching staged entity is injected into
          *        `entity_version`; caller-supplied versions are not authoritative.
@@ -795,7 +816,8 @@ public:
                     std::shared_ptr<OwnerLifetime> owner_lifetime,
                     std::shared_ptr<OutboxSequenceAllocator>
                         outbox_sequence_allocator,
-                    bool entity_wal_outbox_required);
+                    bool entity_wal_outbox_required,
+                    bool cdc_outbox_enabled);
         /**
          * @brief Track Write.
          * @param[in] key Input parameter.
@@ -816,6 +838,7 @@ public:
          */
         Status stageEntityPut(std::string_view table, const BaseEntity& entity,
                               uint64_t new_version,
+                              const EntityCDCContext& cdc_context,
                               const std::optional<std::vector<uint8_t>>*
                                   preimage = nullptr);
         /**
@@ -828,7 +851,8 @@ public:
          *         history, index, or CDC write failures.
          */
         Status stageEntityErase(std::string_view table, std::string_view pk,
-                                uint64_t new_version);
+                                uint64_t new_version,
+                                const EntityCDCContext& cdc_context);
         TransactionId id_;
         std::shared_ptr<OwnerLifetime> owner_lifetime_;
         RocksDBWrapper& db_;
@@ -849,6 +873,7 @@ public:
         FinalizationOutcome confirmed_storage_outcome_{FinalizationOutcome::NotAttempted};
         RecordPublicationState record_publication_state_{RecordPublicationState::NotRequired};
         bool entity_wal_outbox_required_{false};
+        bool cdc_outbox_enabled_{true};
         size_t entity_mutation_count_{0};
         size_t entity_wal_outbox_count_{0};
         std::vector<EntityWALMutation> entity_wal_mutations_;
@@ -925,6 +950,8 @@ public:
         std::vector<SavepointEntry> savepoints_; ///< named and anonymous savepoints in stack order
 
         std::vector<ExplainWriteEntry> write_set_; ///< write-set accumulated for explain()
+        /** Transactional CDC records; sequence reservation and staging occur
+         *  only during commit finalization. */
         std::vector<cdc::OutboxRecord> pending_outbox_records_;
         std::shared_ptr<OutboxSequenceAllocator> outbox_sequence_allocator_;
 
@@ -985,6 +1012,14 @@ public:
      *       unsupported domain representations remain fail-closed.
      */
     void setEntityWALOutboxRequired(bool required);
+    /**
+     * @brief Enable transaction-owned CDC outbox staging for future sessions.
+     * @param enabled True when the host owns a CDC relay; false suppresses all
+     *        transactional CDC outbox records and therefore avoids an orphaned
+     *        pending queue when the CDC feature is disabled.
+     * @throws std::runtime_error while any managed transaction is active.
+     */
+    void setCDCOutboxEnabled(bool enabled);
     /**
      * @brief Finalize a managed transaction.
      * @param id Active transaction identifier.
@@ -1430,6 +1465,7 @@ private:
     std::unordered_map<TransactionId, std::shared_ptr<Transaction>> active_transactions_;
     std::unordered_map<TransactionId, std::shared_ptr<Transaction>> completed_transactions_;
     std::atomic<bool> entity_wal_outbox_required_{false};
+    std::atomic<bool> cdc_outbox_enabled_{true};
     
     // Transaction ID generator
     std::atomic<uint64_t> next_transaction_id_{1};

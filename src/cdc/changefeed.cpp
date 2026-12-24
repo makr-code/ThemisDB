@@ -91,6 +91,21 @@ std::string sequenceValueForLog(const std::string& value) {
     return hex;
 }
 
+std::string checkpointKey(const std::string& checkpoint_id) {
+    constexpr size_t kMaxCheckpointIdLength = 128;
+    if (checkpoint_id.empty() ||
+        checkpoint_id.size() > kMaxCheckpointIdLength) {
+        throw std::invalid_argument(
+            "Changefeed checkpoint identifier must be 1..128 bytes");
+    }
+    if (std::any_of(checkpoint_id.begin(), checkpoint_id.end(),
+                    [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; })) {
+        throw std::invalid_argument(
+            "Changefeed checkpoint identifier contains control characters");
+    }
+    return std::string("changefeed_consumer_checkpoint:") + checkpoint_id;
+}
+
 class SequenceIncrementOperator : public rocksdb::AssociativeMergeOperator {
   public:
     // Stateless RocksDB merge operator: no owned resources beyond the base class.
@@ -362,37 +377,7 @@ Changefeed::Changefeed(rocksdb::TransactionDB *db, rocksdb::ColumnFamilyHandle *
     sequence_counter_.store(initial_sequence, std::memory_order_relaxed);
     persisted_sequence_.store(initial_sequence, std::memory_order_relaxed);
 
-    // Keep Merge enabled by default and rely on the first Merge() status in
-    // nextSequence() to self-disable when the DB/CF was opened without a merge
-    // operator. TransactionDB option introspection can be unreliable across
-    // wrappers and may falsely report no merge operator.
-    // Detect merge operator support at construction time by querying the DB's
-    // ColumnFamilyOptions.  This MUST happen before the first nextSequence()
-    // call: calling db_->Merge() on a CF without a merge_operator triggers
-    // RocksDB's background error handler (stop=1) which permanently blocks
-    // all subsequent writes — even plain Put() calls.
-    {
-        bool merge_available = false;
-        try {
-            rocksdb::Options opts = cf_
-                ? db_->GetOptions(cf_)
-                : db_->GetOptions();
-            merge_available = (opts.merge_operator != nullptr);
-        } catch (const std::exception&) {
-            // If introspection fails, default to disabled (safe — prevents error state).
-            merge_available = false;
-        } catch (const std::string&) {
-            // If introspection fails, default to disabled (safe — prevents error state).
-            merge_available = false;
-        } catch (const char*) {
-            // If introspection fails, default to disabled (safe — prevents error state).
-            merge_available = false;
-        }
-        sequence_merge_supported_.store(merge_available, std::memory_order_relaxed);
-    }
-
     if (sequence_recovery_errors_.load(std::memory_order_relaxed) > 0) {
-        sequence_merge_supported_.store(false, std::memory_order_relaxed);
         std::string repaired_value(sizeof(uint64_t), '\0');
         std::memcpy(repaired_value.data(), &initial_sequence, sizeof(initial_sequence));
         rocksdb::WriteOptions write_opts;
@@ -415,6 +400,51 @@ Changefeed::~Changefeed() noexcept {
     stopRetentionCleanup();
 }
 
+std::optional<uint64_t> Changefeed::loadConsumerCheckpoint(
+    const std::string& checkpoint_id) const {
+    const std::string key = checkpointKey(checkpoint_id);
+    std::string value;
+    rocksdb::ReadOptions read_opts;
+    const rocksdb::Status status = cf_
+        ? db_->Get(read_opts, cf_, key, &value)
+        : db_->Get(read_opts, key, &value);
+    if (status.IsNotFound()) {
+        return std::nullopt;
+    }
+    if (!status.ok()) {
+        throw std::runtime_error(
+            "Failed to load Changefeed checkpoint '" + checkpoint_id +
+            "': " + status.ToString());
+    }
+
+    uint64_t sequence = 0;
+    const auto begin = value.data();
+    const auto end = begin + value.size();
+    const auto [parsed, error] = std::from_chars(begin, end, sequence);
+    if (error != std::errc{} || parsed != end) {
+        throw std::runtime_error(
+            "Malformed Changefeed checkpoint '" + checkpoint_id + "'");
+    }
+    return sequence;
+}
+
+bool Changefeed::storeConsumerCheckpoint(
+    const std::string& checkpoint_id, uint64_t sequence) {
+    const std::string key = checkpointKey(checkpoint_id);
+    rocksdb::WriteOptions write_opts;
+    write_opts.sync = true;
+    const std::string value = std::to_string(sequence);
+    const rocksdb::Status status = cf_
+        ? db_->Put(write_opts, cf_, key, value)
+        : db_->Put(write_opts, key, value);
+    if (!status.ok()) {
+        THEMIS_ERROR("Failed to persist Changefeed checkpoint '{}': {}",
+                     checkpoint_id, status.ToString());
+        return false;
+    }
+    return true;
+}
+
 std::string Changefeed::makeKey(uint64_t sequence) const {
     // Zero-pad sequence for lexicographic ordering
     char buf[128];
@@ -423,85 +453,78 @@ std::string Changefeed::makeKey(uint64_t sequence) const {
 }
 
 /**
- * @brief Next Sequence.
- * @return Return value.
- * @details Calls: fetch_add(), load(), delta_slice(), Merge(), ok(), compare_exchange_weak(), store(), THEMIS_ERROR().
- */
-uint64_t Changefeed::nextSequence() {
-    // Atomically increment the in-process counter — lock-free, O(1).
-    // No mutex needed; std::atomic<uint64_t> guarantees uniqueness across threads.
-    const uint64_t seq = sequence_counter_.fetch_add(1, std::memory_order_relaxed) + 1;
-
-    // Persist the increment to RocksDB via the SequenceIncrementOperator for
-    // crash recovery.  Merge() is non-blocking from the caller perspective
-    // (the operand is buffered in the LSM write-path and applied lazily).
-    rocksdb::WriteOptions write_opts;
-
-    if (sequence_merge_supported_.load(std::memory_order_acquire)) {
-        const uint64_t delta = 1;
-        const rocksdb::Slice delta_slice(reinterpret_cast<const char *>(&delta), sizeof(delta));
-
-        rocksdb::Status s;
-        if (cf_) {
-            s = db_->Merge(write_opts, cf_, SEQUENCE_KEY, delta_slice);
-        } else {
-            s = db_->Merge(write_opts, SEQUENCE_KEY, delta_slice);
-        }
-
-        if (s.ok()) {
-            uint64_t persisted = persisted_sequence_.load(std::memory_order_relaxed);
-            while (persisted < seq
-                   && !persisted_sequence_.compare_exchange_weak(persisted, seq, std::memory_order_relaxed)) {
-            }
-            return seq;
-        }
-
-        // Disable Merge path after first failure to avoid repeated write-path
-        // errors on DBs/CFs opened without a merge operator.
-        sequence_merge_supported_.store(false, std::memory_order_release);
-        THEMIS_ERROR("Changefeed: failed to persist sequence via Merge: {}", s.ToString());
-    }
-
-    uint64_t persisted = persisted_sequence_.load(std::memory_order_acquire);
-    if (seq <= persisted) {
-        return seq;
-    }
-
-    std::lock_guard<std::mutex> lock(sequence_persist_mutex_);
-    persisted = persisted_sequence_.load(std::memory_order_relaxed);
-    if (seq <= persisted) {
-        return seq;
-    }
-
-    std::string seq_value(sizeof(uint64_t), '\0');
-    std::memcpy(seq_value.data(), &seq, sizeof(uint64_t));
-
-    rocksdb::Status persist_status;
-    if (cf_) {
-        persist_status = db_->Put(write_opts, cf_, SEQUENCE_KEY, seq_value);
-    } else {
-        persist_status = db_->Put(write_opts, SEQUENCE_KEY, seq_value);
-    }
-
-    if (!persist_status.ok()) {
-        THEMIS_ERROR("Changefeed: fallback Put persistence failed: {}", persist_status.ToString());
-    } else {
-        persisted_sequence_.store(seq, std::memory_order_release);
-    }
-
-    return seq;
-}
-
-/**
  * @brief Record Event.
  * @param[in] event Input parameter.
  * @return Return value.
  * @throws error::eventRecordFailed if an error occurs.
- * @details Calls: nextSequence(), std::chrono::system_clock::now(), time_since_epoch(), count(), toJson(), dump(), makeKey(), Put().
+ * @details The sequence counter and event are committed by one RocksDB
+ *          transaction under the normal asynchronous WAL policy.
  */
 Changefeed::ChangeEvent Changefeed::recordEvent(ChangeEvent event) {
-    // Assign sequence number
-    event.sequence = nextSequence();
+    return recordEventAtomically(
+        std::move(event), {}, /*synchronous_request=*/false);
+}
+
+Changefeed::ChangeEvent Changefeed::recordEventAtomically(
+    ChangeEvent event,
+    const AtomicEventWriter& stage_additional,
+    bool synchronous_request) {
+    std::unique_lock<std::mutex> sequence_lock(sequence_persist_mutex_);
+
+    rocksdb::WriteOptions write_options;
+    write_options.sync = synchronous_request;
+    write_options.disableWAL = false;
+    std::unique_ptr<rocksdb::Transaction> transaction(
+        db_->BeginTransaction(write_options));
+    if (!transaction) {
+        throw error::eventRecordFailed(
+            "Changefeed: failed to begin event transaction");
+    }
+
+    rocksdb::ReadOptions read_options;
+    std::string persisted_value;
+    const rocksdb::Status sequence_status = cf_
+        ? transaction->GetForUpdate(
+              read_options, cf_, SEQUENCE_KEY, &persisted_value)
+        : transaction->GetForUpdate(
+              read_options, SEQUENCE_KEY, &persisted_value);
+    if (!sequence_status.ok() && !sequence_status.IsNotFound()) {
+        throw error::eventRecordFailed(
+            "Changefeed: failed to lock sequence counter: " +
+            sequence_status.ToString());
+    }
+
+    uint64_t base_sequence =
+        sequence_counter_.load(std::memory_order_relaxed);
+    if (sequence_status.ok() && !persisted_value.empty()) {
+        uint64_t durable_sequence = 0;
+        bool decoded = false;
+        const auto decimal = std::from_chars(
+            persisted_value.data(),
+            persisted_value.data() + persisted_value.size(),
+            durable_sequence);
+        if (decimal.ec == std::errc{} &&
+            decimal.ptr == persisted_value.data() + persisted_value.size()) {
+            decoded = true;
+        } else if (persisted_value.size() == sizeof(uint64_t)) {
+            std::memcpy(
+                &durable_sequence,
+                persisted_value.data(),
+                sizeof(durable_sequence));
+            decoded = true;
+        }
+        if (!decoded) {
+            throw error::eventRecordFailed(
+                "Changefeed: malformed locked sequence counter");
+        }
+        base_sequence = std::max(base_sequence, durable_sequence);
+    }
+
+    if (base_sequence == std::numeric_limits<uint64_t>::max()) {
+        throw error::eventRecordFailed(
+            "Changefeed: sequence counter exhausted");
+    }
+    event.sequence = base_sequence + 1;
 
     // Set timestamp if not set
     if (event.timestamp_ms == 0) {
@@ -513,20 +536,42 @@ Changefeed::ChangeEvent Changefeed::recordEvent(ChangeEvent event) {
     std::string value = event.toJson().dump();
     std::string key   = makeKey(event.sequence);
 
-    // Store in RocksDB
-    rocksdb::WriteOptions write_opts;
-    rocksdb::Status s;
-
-    if (cf_) {
-        s = db_->Put(write_opts, cf_, key, value);
-    } else {
-        s = db_->Put(write_opts, key, value);
+    std::string sequence_value(sizeof(uint64_t), '\0');
+    std::memcpy(
+        sequence_value.data(), &event.sequence, sizeof(event.sequence));
+    rocksdb::Status status = cf_
+        ? transaction->Put(cf_, SEQUENCE_KEY, sequence_value)
+        : transaction->Put(SEQUENCE_KEY, sequence_value);
+    if (!status.ok()) {
+        throw error::eventRecordFailed(
+            "Changefeed: failed to stage sequence " +
+            status.ToString());
     }
 
-    if (!s.ok()) {
-        THEMIS_ERROR("Failed to record change event {}: {}", event.sequence, s.ToString());
-        throw error::eventRecordFailed(s.ToString());
+    status = cf_
+        ? transaction->Put(cf_, key, value)
+        : transaction->Put(key, value);
+    if (!status.ok()) {
+        throw error::eventRecordFailed(
+            "Changefeed: failed to stage event: " + status.ToString());
     }
+
+    if (stage_additional && !stage_additional(*transaction, event)) {
+        throw error::eventRecordFailed(
+            "Changefeed: additional atomic event writes were aborted");
+    }
+
+    status = transaction->Commit();
+    if (!status.ok()) {
+        THEMIS_ERROR(
+            "Failed to commit change event transaction {}: {}",
+            event.sequence, status.ToString());
+        throw error::eventRecordFailed(status.ToString());
+    }
+
+    sequence_counter_.store(event.sequence, std::memory_order_release);
+    persisted_sequence_.store(event.sequence, std::memory_order_release);
+    sequence_lock.unlock();
 
     THEMIS_DEBUG("Recorded change event {} (type={}, key={})", event.sequence, static_cast<int>(event.type), event.key);
 
@@ -710,6 +755,7 @@ Changefeed::Stats Changefeed::getStats() const {
  * @details Calls: reset(), NewIterator(), Seek(), Valid(), Next(), key(), ToString(), compare().
  */
 void Changefeed::clear() {
+    std::lock_guard<std::mutex> sequence_lock(sequence_persist_mutex_);
     rocksdb::ReadOptions read_opts;
     rocksdb::WriteOptions write_opts;
     std::unique_ptr<rocksdb::Iterator> it;
@@ -743,9 +789,9 @@ void Changefeed::clear() {
     }
 
     // Reset the in-process counter and the persisted RocksDB base value.
-    // Using Put() overwrites any prior Merge operands so that subsequent
-    // Merge(+1) calls start from zero again.
+    // Using Put() overwrites any prior Merge operands.
     sequence_counter_.store(0, std::memory_order_relaxed);
+    persisted_sequence_.store(0, std::memory_order_relaxed);
     const uint64_t zero = 0;
     const std::string zero_bytes(reinterpret_cast<const char *>(&zero), sizeof(zero));
     if (cf_) {

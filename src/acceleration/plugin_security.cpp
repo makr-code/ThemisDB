@@ -449,13 +449,13 @@ std::string PluginSecurityVerifier::calculateFileHash(const std::string &filePat
         return "";
     }
 
-    EVP_MD_CTX *mdctx = EVP_MD_CTX_new();
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> mdctx(
+        EVP_MD_CTX_new(), EVP_MD_CTX_free);
     if (!mdctx) {
         return "";
     }
 
-    if (EVP_DigestInit_ex(mdctx, EVP_sha256(), nullptr) != 1) {
-        EVP_MD_CTX_free(mdctx);
+    if (EVP_DigestInit_ex(mdctx.get(), EVP_sha256(), nullptr) != 1) {
         return "";
     }
 
@@ -467,19 +467,20 @@ std::string PluginSecurityVerifier::calculateFileHash(const std::string &filePat
         if (bytes_read <= 0) {
             continue;
         }
-        if (EVP_DigestUpdate(mdctx, buffer.data(), static_cast<size_t>(bytes_read)) != 1) {
-            EVP_MD_CTX_free(mdctx);
+        if (EVP_DigestUpdate(mdctx.get(), buffer.data(), static_cast<size_t>(bytes_read)) != 1) {
             return "";
         }
     }
 
-    unsigned char hash[EVP_MAX_MD_SIZE];
-    unsigned int hashLen = 0;
-    if (EVP_DigestFinal_ex(mdctx, hash, &hashLen) != 1) {
-        EVP_MD_CTX_free(mdctx);
+    if (file.bad() || !file.eof()) {
         return "";
     }
-    EVP_MD_CTX_free(mdctx);
+
+    unsigned char hash[EVP_MAX_MD_SIZE];
+    unsigned int hashLen = 0;
+    if (EVP_DigestFinal_ex(mdctx.get(), hash, &hashLen) != 1) {
+        return "";
+    }
 
     std::stringstream ss = {};
     for (unsigned int i = 0; i < hashLen; i++) {

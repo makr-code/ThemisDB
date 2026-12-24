@@ -3,7 +3,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-30
-**Last Updated:** 2026-12-19
+**Last Updated:** 2026-12-24
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -37,30 +37,30 @@ release or security claim has been verified.
 
 ## Generated Module Roadmap Status
 
-> Generated: 2026-12-19 · Source SHA: `fab94cd817c9bcd5018cb3a4888523f70ffc05e2`
+> Generated: 2026-12-24 · Source SHA: `0ffa1ac9bcdf510431748e6807df58e08e6ac477`
 
 This managed section consolidates current checkbox posture from `src/*/ROADMAP.md`. Detailed implementation state and acceptance criteria remain in each module roadmap.
 
 - Modules scanned: **75**
-- Extracted `ROADMAP.md` entries: **3169**
-- Open: **2351** · in progress: **711** · uncertain/blocked: **101**
+- Extracted `ROADMAP.md` entries: **3159**
+- Open: **2323** · in progress: **729** · uncertain/blocked: **101**
 
 Counts describe checkbox state in module-owned documents. They do not prove implementation, execution, acceptance, or release readiness.
 
 | Module | Open | In progress | Uncertain/blocked | Active total | Source |
 |---|---:|---:|---:|---:|---|
 | `query` | 60 | 47 | 4 | **107** | [ROADMAP.md](query/ROADMAP.md) |
-| `transaction` | 56 | 45 | 7 | **101** | [ROADMAP.md](transaction/ROADMAP.md) |
+| `transaction` | 55 | 47 | 7 | **102** | [ROADMAP.md](transaction/ROADMAP.md) |
 | `rag` | 53 | 47 | 0 | **100** | [ROADMAP.md](rag/ROADMAP.md) |
-| `server` | 53 | 33 | 0 | **86** | [ROADMAP.md](server/ROADMAP.md) |
 | `llm_wiki` | 66 | 14 | 1 | **80** | [ROADMAP.md](llm_wiki/ROADMAP.md) |
+| `server` | 41 | 39 | 0 | **80** | [ROADMAP.md](server/ROADMAP.md) |
 | `index` | 41 | 36 | 1 | **77** | [ROADMAP.md](index/ROADMAP.md) |
 | `llm` | 36 | 40 | 1 | **76** | [ROADMAP.md](llm/ROADMAP.md) |
 | `tensor` | 52 | 18 | 0 | **70** | [ROADMAP.md](tensor/ROADMAP.md) |
 | `training` | 66 | 4 | 0 | **70** | [ROADMAP.md](training/ROADMAP.md) |
 | `importers` | 65 | 0 | 0 | **65** | [ROADMAP.md](importers/ROADMAP.md) |
-| `acceleration` | 29 | 32 | 4 | **61** | [ROADMAP.md](acceleration/ROADMAP.md) |
 | `config` | 60 | 0 | 0 | **60** | [ROADMAP.md](config/ROADMAP.md) |
+| `acceleration` | 27 | 32 | 4 | **59** | [ROADMAP.md](acceleration/ROADMAP.md) |
 | `analytics` | 48 | 10 | 0 | **58** | [ROADMAP.md](analytics/ROADMAP.md) |
 | `gpu` | 36 | 22 | 0 | **58** | [ROADMAP.md](gpu/ROADMAP.md) |
 | `llm_streaming` | 55 | 3 | 0 | **58** | [ROADMAP.md](llm_streaming/ROADMAP.md) |
@@ -69,13 +69,13 @@ Counts describe checkbox state in module-owned documents. They do not prove impl
 | `access_model` | 35 | 16 | 0 | **51** | [ROADMAP.md](access_model/ROADMAP.md) |
 | `distributed_tensor` | 23 | 28 | 3 | **51** | [ROADMAP.md](distributed_tensor/ROADMAP.md) |
 | `projects` | 50 | 1 | 0 | **51** | [ROADMAP.md](projects/ROADMAP.md) |
-| `cdc` | 44 | 6 | 0 | **50** | [ROADMAP.md](cdc/ROADMAP.md) |
 | `content` | 50 | 0 | 0 | **50** | [ROADMAP.md](content/ROADMAP.md) |
 | `stable_diffusion` | 43 | 7 | 4 | **50** | [ROADMAP.md](stable_diffusion/ROADMAP.md) |
 | `ethics_ai` | 37 | 12 | 0 | **49** | [ROADMAP.md](ethics_ai/ROADMAP.md) |
 | `geo` | 42 | 7 | 0 | **49** | [ROADMAP.md](geo/ROADMAP.md) |
 | `sharding` | 25 | 22 | 7 | **47** | [ROADMAP.md](sharding/ROADMAP.md) |
-| `api` | 35 | 10 | 6 | **45** | [ROADMAP.md](api/ROADMAP.md) |
+| `cdc` | 34 | 12 | 0 | **46** | [ROADMAP.md](cdc/ROADMAP.md) |
+| `api` | 33 | 12 | 6 | **45** | [ROADMAP.md](api/ROADMAP.md) |
 | `whisper` | 43 | 2 | 4 | **45** | [ROADMAP.md](whisper/ROADMAP.md) |
 | `search` | 26 | 18 | 0 | **44** | [ROADMAP.md](search/ROADMAP.md) |
 | `vector_search` | 36 | 8 | 0 | **44** | [ROADMAP.md](vector_search/ROADMAP.md) |
@@ -87,7 +87,7 @@ Counts describe checkbox state in module-owned documents. They do not prove impl
 | `aql` | 36 | 2 | 0 | **38** | [ROADMAP.md](aql/ROADMAP.md) |
 | `failover` | 37 | 1 | 0 | **38** | [ROADMAP.md](failover/ROADMAP.md) |
 | `graph` | 20 | 17 | 0 | **37** | [ROADMAP.md](graph/ROADMAP.md) |
-| `replication` | 36 | 1 | 0 | **37** | [ROADMAP.md](replication/ROADMAP.md) |
+| `replication` | 35 | 2 | 0 | **37** | [ROADMAP.md](replication/ROADMAP.md) |
 | `voice` | 36 | 1 | 0 | **37** | [ROADMAP.md](voice/ROADMAP.md) |
 | `ai` | 33 | 3 | 0 | **36** | [ROADMAP.md](ai/ROADMAP.md) |
 | `document` | 26 | 9 | 0 | **35** | [ROADMAP.md](document/ROADMAP.md) |
@@ -119,8 +119,8 @@ Counts describe checkbox state in module-owned documents. They do not prove impl
 | `performance` | 13 | 0 | 0 | **13** | [ROADMAP.md](performance/ROADMAP.md) |
 | `agent_skills` | 2 | 10 | 0 | **12** | [ROADMAP.md](agent_skills/ROADMAP.md) |
 | `governance` | 11 | 1 | 0 | **12** | [ROADMAP.md](governance/ROADMAP.md) |
+| `timeseries` | 4 | 8 | 0 | **12** | [ROADMAP.md](timeseries/ROADMAP.md) |
 | `plugins` | 10 | 1 | 2 | **11** | [ROADMAP.md](plugins/ROADMAP.md) |
-| `timeseries` | 4 | 7 | 0 | **11** | [ROADMAP.md](timeseries/ROADMAP.md) |
 | `themis` | 0 | 10 | 17 | **10** | [ROADMAP.md](themis/ROADMAP.md) |
 | `onnx_clip` | 7 | 0 | 0 | **7** | [ROADMAP.md](onnx_clip/ROADMAP.md) |
 | `chaos` | 5 | 0 | 0 | **5** | [ROADMAP.md](chaos/ROADMAP.md) |
@@ -130,17 +130,17 @@ Counts describe checkbox state in module-owned documents. They do not prove impl
 This ranking is calculated from explicit open plus in-progress checkboxes in `src/*/ROADMAP.md` only.
 
 1. `query` — **107 active** (60 open, 47 in progress)
-2. `transaction` — **101 active** (56 open, 45 in progress)
+2. `transaction` — **102 active** (55 open, 47 in progress)
 3. `rag` — **100 active** (53 open, 47 in progress)
-4. `server` — **86 active** (53 open, 33 in progress)
-5. `llm_wiki` — **80 active** (66 open, 14 in progress)
+4. `llm_wiki` — **80 active** (66 open, 14 in progress)
+5. `server` — **80 active** (41 open, 39 in progress)
 6. `index` — **77 active** (41 open, 36 in progress)
 7. `llm` — **76 active** (36 open, 40 in progress)
 8. `tensor` — **70 active** (52 open, 18 in progress)
 9. `training` — **70 active** (66 open, 4 in progress)
 10. `importers` — **65 active** (65 open, 0 in progress)
-11. `acceleration` — **61 active** (29 open, 32 in progress)
-12. `config` — **60 active** (60 open, 0 in progress)
+11. `config` — **60 active** (60 open, 0 in progress)
+12. `acceleration` — **59 active** (27 open, 32 in progress)
 13. `analytics` — **58 active** (48 open, 10 in progress)
 14. `gpu` — **58 active** (36 open, 22 in progress)
 15. `llm_streaming` — **58 active** (55 open, 3 in progress)

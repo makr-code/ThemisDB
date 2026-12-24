@@ -194,6 +194,7 @@ bool DeliveryTracker::trackDelivery(const std::string& consumer_id,
         pending.attempt = 1;
         state.pending.emplace(ev.sequence, std::move(pending));
     }
+    state.total_accepted += new_pending;
     state.total_delivered += new_pending;
 
     THEMIS_DEBUG("DeliveryTracker: tracked {} event(s) for consumer '{}' (pending={})",
@@ -391,6 +392,7 @@ DeliveryTracker::getStats(const std::string& consumer_id) const {
     ConsumerDeliveryStats stats;
     stats.consumer_id = consumer_id;
     stats.pending_count = state.pending.size();
+    stats.total_accepted = state.total_accepted;
     stats.total_delivered = state.total_delivered;
     stats.total_acknowledged = state.total_acknowledged;
     stats.total_redeliveries = state.total_redeliveries;
@@ -413,6 +415,7 @@ std::vector<ConsumerDeliveryStats> DeliveryTracker::getAllStats() const {
         ConsumerDeliveryStats stats;
         stats.consumer_id = consumer_id;
         stats.pending_count = state.pending.size();
+        stats.total_accepted = state.total_accepted;
         stats.total_delivered = state.total_delivered;
         stats.total_acknowledged = state.total_acknowledged;
         stats.total_redeliveries = state.total_redeliveries;

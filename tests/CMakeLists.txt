@@ -5733,7 +5733,7 @@ else()
 endif()
 
 # Transaction Savepoint Tests
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_savepoints.cpp")
+if(NOT THEMIS_BUILD_MODULAR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_savepoints.cpp")
     message(STATUS "Adding Transaction Savepoint tests")
 
     add_executable(test_savepoints
@@ -11311,9 +11311,9 @@ add_cdc_focused_test(
 )
 
 # ============================================================================
-# CDC Kafka Producer Focused Tests (v1.9.0 - KafkaCDCProducer / ICDCTransport;
-# exercises config defaults, no-op stub behaviour, ICDCTransport compliance,
-# Prometheus counter fields, Debezium format integration)
+# CDC Kafka Producer Focused Tests (KafkaCDCProducer / ICDCTransport;
+# exercises unavailable state, injected callbacks, bounded retries/queues,
+# durable checkpoint restart, retention/corruption, and format integration)
 # ============================================================================
 
 add_cdc_focused_test(
@@ -11322,9 +11322,12 @@ add_cdc_focused_test(
     CDCKafkaProducerFocusedTests
     "cdc;kafka;producer;transport;metrics;debezium;v1.9.0;unit"
     60
-    "CDCKafkaProducer: config defaults, no-op stub, ICDCTransport compliance, Prometheus counters (cdc_kafka_delivered_total/cdc_kafka_error_total), Debezium format"
+    "CDCKafkaProducer: explicit availability, bounded transport retries, durable checkpoint restart/retention/corruption, ICDCTransport compliance, metrics, Debezium format"
     nlohmann_json::nlohmann_json
     RocksDB::rocksdb
+)
+set_tests_properties(CDCKafkaProducerFocusedTests PROPERTIES
+    FAIL_REGULAR_EXPRESSION "completed successfully but registered no test cases|0 tests from 0 test suites ran|does NOT link in any test case"
 )
 
 # ============================================================================

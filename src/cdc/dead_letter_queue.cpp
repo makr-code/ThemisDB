@@ -12,20 +12,81 @@
 #include "cdc/dead_letter_queue.h"
 #include "cdc/cdc_error.h"
 #include "utils/logger.h"
+#include "utils/zstd_codec.h"
 #include <rocksdb/utilities/transaction_db.h>
 #include <rocksdb/utilities/transaction.h>
+#include <rocksdb/write_batch.h>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
+#include <string_view>
 
 namespace themis {
 namespace cdc {
 
+#ifdef THEMIS_TEST_BUILD
+std::atomic<bool> DeadLetterQueue::test_fail_next_remove_{false};
+
+void DeadLetterQueue::TestHooks::failNextRemove() noexcept {
+    DeadLetterQueue::test_fail_next_remove_.store(true);
+}
+#endif
+
+namespace {
+
+std::string hexEncode(std::string_view input) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string encoded;
+    encoded.resize(input.size() * 2);
+    for (size_t i = 0; i < input.size(); ++i) {
+        const auto byte = static_cast<unsigned char>(input[i]);
+        encoded[i * 2] = kHex[byte >> 4];
+        encoded[i * 2 + 1] = kHex[byte & 0x0f];
+    }
+    return encoded;
+}
+
+std::string hexDecode(std::string_view encoded) {
+    if (encoded.size() % 2 != 0) {
+        throw std::invalid_argument("DLQ compressed payload hex is not byte-aligned");
+    }
+    const auto nibble = [](char value) -> unsigned char {
+        if (value >= '0' && value <= '9') {
+            return static_cast<unsigned char>(value - '0');
+        }
+        if (value >= 'a' && value <= 'f') {
+            return static_cast<unsigned char>(value - 'a' + 10);
+        }
+        if (value >= 'A' && value <= 'F') {
+            return static_cast<unsigned char>(value - 'A' + 10);
+        }
+        throw std::invalid_argument("DLQ compressed payload contains invalid hex");
+    };
+
+    std::string decoded;
+    decoded.resize(encoded.size() / 2);
+    for (size_t i = 0; i < decoded.size(); ++i) {
+        decoded[i] = static_cast<char>(
+            (nibble(encoded[i * 2]) << 4) | nibble(encoded[i * 2 + 1]));
+    }
+    return decoded;
+}
+
+} // namespace
+
 // ===== DLQEntry JSON Serialization =====
 
 nlohmann::json DLQEntry::toJson() const {
+    Changefeed::ChangeEvent encoded_event = event;
+    if (encoded_event.value.has_value() &&
+        encoded_event.metadata.is_object() &&
+        encoded_event.metadata.value("_compressed", false)) {
+        encoded_event.value = hexEncode(*encoded_event.value);
+        encoded_event.metadata["_dlq_value_encoding"] = "hex";
+    }
     return {
         {"dlq_sequence",    dlq_sequence},
-        {"event",           event.toJson()},
+        {"event",           encoded_event.toJson()},
         {"failure_reason",  failure_reason},
         {"attempt_count",   attempt_count},
         {"enqueued_at_ms",  enqueued_at_ms}
@@ -46,6 +107,14 @@ DLQEntry DLQEntry::fromJson(const nlohmann::json& j) {
     entry.enqueued_at_ms  = j.value("enqueued_at_ms", int64_t(0));
     if (j.contains("event")) {
         entry.event = Changefeed::ChangeEvent::fromJson(j["event"]);
+        if (entry.event.metadata.is_object() &&
+            entry.event.metadata.value("_dlq_value_encoding", "") == "hex") {
+            if (!entry.event.value.has_value()) {
+                throw std::invalid_argument("DLQ encoded event is missing its payload");
+            }
+            entry.event.value = hexDecode(*entry.event.value);
+            entry.event.metadata.erase("_dlq_value_encoding");
+        }
     }
     return entry;
 }
@@ -68,47 +137,6 @@ std::string DeadLetterQueue::makeKey(uint64_t dlq_sequence) const {
 }
 
 /**
- * @brief Next Sequence.
- * @return Return value.
- * @throws error::sequenceGenerationFailed if an error occurs.
- * @details Calls: lock(), Get(), ok(), empty(), std::stoull(), std::to_string(), Put(), ToString().
- */
-uint64_t DeadLetterQueue::nextSequence() {
-    std::lock_guard<std::mutex> lock(sequence_mutex_);
-
-    std::string seq_value = {};
-    rocksdb::ReadOptions read_opts;
-    rocksdb::Status s;
-
-    if (cf_) {
-        s = db_->Get(read_opts, cf_, SEQUENCE_KEY, &seq_value);
-    } else {
-        s = db_->Get(read_opts, SEQUENCE_KEY, &seq_value);
-    }
-
-    uint64_t next_seq = 1;
-    if (s.ok() && !seq_value.empty()) {
-        next_seq = std::stoull(seq_value) + 1;
-    }
-
-    rocksdb::WriteOptions write_opts;
-    const std::string next_seq_str = std::to_string(next_seq);
-    rocksdb::Status write_status;
-
-    if (cf_) {
-        write_status = db_->Put(write_opts, cf_, SEQUENCE_KEY, next_seq_str);
-    } else {
-        write_status = db_->Put(write_opts, SEQUENCE_KEY, next_seq_str);
-    }
-
-    if (!write_status.ok()) {
-        throw error::sequenceGenerationFailed(write_status.ToString());
-    }
-
-    return next_seq;
-}
-
-/**
  * @brief Enqueue.
  * @param[in] event Input parameter.
  * @param[in] failure_reason Input parameter.
@@ -120,8 +148,30 @@ uint64_t DeadLetterQueue::nextSequence() {
 DLQEntry DeadLetterQueue::enqueue(const Changefeed::ChangeEvent& event,
                                   const std::string& failure_reason,
                                   int attempt_count) {
+    std::lock_guard<std::mutex> lock(sequence_mutex_);
+
+    rocksdb::ReadOptions read_opts;
+    std::string seq_value;
+    auto* column_family = cf_ ? cf_ : db_->DefaultColumnFamily();
+    const auto read_status =
+        db_->Get(read_opts, column_family, SEQUENCE_KEY, &seq_value);
+
+    uint64_t previous_sequence = 0;
+    if (read_status.ok()) {
+        const auto parsed = std::from_chars(
+            seq_value.data(), seq_value.data() + seq_value.size(),
+            previous_sequence);
+        if (seq_value.empty() || parsed.ec != std::errc{} ||
+            parsed.ptr != seq_value.data() + seq_value.size()) {
+            throw error::sequenceGenerationFailed(
+                "invalid persisted DLQ sequence counter");
+        }
+    } else if (!read_status.IsNotFound()) {
+        throw error::sequenceGenerationFailed(read_status.ToString());
+    }
+
     DLQEntry entry;
-    entry.dlq_sequence   = nextSequence();
+    entry.dlq_sequence   = previous_sequence + 1;
     entry.event          = event;
     entry.failure_reason = failure_reason;
     entry.attempt_count  = attempt_count;
@@ -132,15 +182,14 @@ DLQEntry DeadLetterQueue::enqueue(const Changefeed::ChangeEvent& event,
     const std::string key   = makeKey(entry.dlq_sequence);
     const std::string value = entry.toJson().dump();
 
+    rocksdb::WriteBatch batch;
+    batch.Put(column_family, SEQUENCE_KEY,
+              std::to_string(entry.dlq_sequence));
+    batch.Put(column_family, key, value);
+
     rocksdb::WriteOptions write_opts;
-    rocksdb::Status s;
-
-    if (cf_) {
-        s = db_->Put(write_opts, cf_, key, value);
-    } else {
-        s = db_->Put(write_opts, key, value);
-    }
-
+    write_opts.sync = true;
+    const rocksdb::Status s = db_->Write(write_opts, &batch);
     if (!s.ok()) {
         THEMIS_ERROR("DeadLetterQueue: failed to enqueue event (key={}): {}",
                      event.key, s.ToString());
@@ -158,11 +207,8 @@ DLQEntry DeadLetterQueue::getEntry(uint64_t dlq_sequence) const {
     rocksdb::ReadOptions read_opts;
     rocksdb::Status s;
 
-    if (cf_) {
-        s = db_->Get(read_opts, cf_, key, &value);
-    } else {
-        s = db_->Get(read_opts, key, &value);
-    }
+    s = db_->Get(read_opts, cf_ ? cf_ : db_->DefaultColumnFamily(),
+                 key, &value);
 
     if (!s.ok()) {
         throw error::invalidArgument("dlq_sequence",
@@ -183,6 +229,33 @@ Changefeed::ChangeEvent DeadLetterQueue::replay(uint64_t dlq_sequence,
                                                  Changefeed& changefeed) {
     DLQEntry entry = getEntry(dlq_sequence);
 
+    if (entry.event.metadata.contains("_compressed") &&
+        entry.event.metadata["_compressed"] == true) {
+        if (!entry.event.value.has_value()) {
+            throw CDCException(ErrorCode::DECOMPRESSION_FAILED,
+                               ErrorSeverity::FAILURE,
+                               "Compressed DLQ event has no payload",
+                               "dlq_sequence=" + std::to_string(dlq_sequence));
+        }
+        try {
+            const std::vector<uint8_t> compressed(
+                entry.event.value->begin(), entry.event.value->end());
+            const auto decompressed = utils::zstd_decompress(compressed);
+            if (decompressed.empty()) {
+                throw std::runtime_error("decompression returned empty result");
+            }
+            entry.event.value =
+                std::string(decompressed.begin(), decompressed.end());
+            entry.event.metadata.erase("_compressed");
+        } catch (const std::exception& e) {
+            throw CDCException(ErrorCode::DECOMPRESSION_FAILED,
+                               ErrorSeverity::FAILURE,
+                               "Failed to decompress DLQ event",
+                               "dlq_sequence=" + std::to_string(dlq_sequence) +
+                               "; error=" + e.what());
+        }
+    }
+
     // Reset sequence so the Changefeed assigns a fresh one
     entry.event.sequence = 0;
 
@@ -190,8 +263,11 @@ Changefeed::ChangeEvent DeadLetterQueue::replay(uint64_t dlq_sequence,
 
     // Remove from DLQ on successful replay
     if (!remove(dlq_sequence)) {
-        THEMIS_WARN("DeadLetterQueue: replay succeeded but remove failed for dlq_seq={}",
-                    dlq_sequence);
+        throw error::dbOperationFailed(
+            "DLQ replay removal",
+            "replay published sequence=" + std::to_string(recorded.sequence) +
+            " but dlq_seq=" + std::to_string(dlq_sequence) +
+            " remains retry-owned");
     }
 
     THEMIS_INFO("DeadLetterQueue: replayed dlq_seq={} → new seq={}",
@@ -206,16 +282,21 @@ Changefeed::ChangeEvent DeadLetterQueue::replay(uint64_t dlq_sequence,
  * @details Calls: makeKey(), Get(), IsNotFound(), ok(), THEMIS_ERROR(), ToString(), Delete(), THEMIS_DEBUG().
  */
 bool DeadLetterQueue::remove(uint64_t dlq_sequence) {
+#ifdef THEMIS_TEST_BUILD
+    if (test_fail_next_remove_.exchange(false)) {
+        THEMIS_ERROR("DeadLetterQueue: injected removal failure for dlq_seq={}",
+                     dlq_sequence);
+        return false;
+    }
+#endif
+
     const std::string key = makeKey(dlq_sequence);
     rocksdb::ReadOptions read_opts;
     std::string existing = {};
     rocksdb::Status read_status;
 
-    if (cf_) {
-        read_status = db_->Get(read_opts, cf_, key, &existing);
-    } else {
-        read_status = db_->Get(read_opts, key, &existing);
-    }
+    auto* column_family = cf_ ? cf_ : db_->DefaultColumnFamily();
+    read_status = db_->Get(read_opts, column_family, key, &existing);
 
     if (read_status.IsNotFound()) {
         return false;
@@ -227,13 +308,10 @@ bool DeadLetterQueue::remove(uint64_t dlq_sequence) {
     }
 
     rocksdb::WriteOptions write_opts;
+    write_opts.sync = true;
     rocksdb::Status s;
 
-    if (cf_) {
-        s = db_->Delete(write_opts, cf_, key);
-    } else {
-        s = db_->Delete(write_opts, key);
-    }
+    s = db_->Delete(write_opts, column_family, key);
 
     if (s.ok()) {
         THEMIS_DEBUG("DeadLetterQueue: removed dlq_seq={}", dlq_sequence);
@@ -256,11 +334,8 @@ size_t DeadLetterQueue::drain() {
 
     std::unique_ptr<rocksdb::Iterator> it = {};
 
-    if (cf_) {
-        it.reset(db_->NewIterator(read_opts, cf_));
-    } else {
-        it.reset(db_->NewIterator(read_opts));
-    }
+    auto* column_family = cf_ ? cf_ : db_->DefaultColumnFamily();
+    it.reset(db_->NewIterator(read_opts, column_family));
 
     const std::string prefix_start = makeKey(0);
     it->Seek(prefix_start);
@@ -273,11 +348,7 @@ size_t DeadLetterQueue::drain() {
         }
 
         rocksdb::Status s;
-        if (cf_) {
-            s = db_->Delete(write_opts, cf_, key);
-        } else {
-            s = db_->Delete(write_opts, key);
-        }
+        s = db_->Delete(write_opts, column_family, key);
 
         if (s.ok()) {
             ++deleted;
@@ -299,11 +370,8 @@ std::vector<DLQEntry> DeadLetterQueue::listEntries(size_t limit) const {
     rocksdb::ReadOptions read_opts;
     std::unique_ptr<rocksdb::Iterator> it;
 
-    if (cf_) {
-        it.reset(db_->NewIterator(read_opts, cf_));
-    } else {
-        it.reset(db_->NewIterator(read_opts));
-    }
+    it.reset(db_->NewIterator(
+        read_opts, cf_ ? cf_ : db_->DefaultColumnFamily()));
 
     const std::string start = makeKey(0);
     it->Seek(start);
@@ -336,11 +404,8 @@ size_t DeadLetterQueue::size() const {
     rocksdb::ReadOptions read_opts;
     std::unique_ptr<rocksdb::Iterator> it;
 
-    if (cf_) {
-        it.reset(db_->NewIterator(read_opts, cf_));
-    } else {
-        it.reset(db_->NewIterator(read_opts));
-    }
+    it.reset(db_->NewIterator(
+        read_opts, cf_ ? cf_ : db_->DefaultColumnFamily()));
 
     const std::string start = makeKey(0);
     it->Seek(start);

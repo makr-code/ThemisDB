@@ -304,10 +304,21 @@ public:
         std::ifstream f(path, std::ios::ate | std::ios::binary);
         if (!f.is_open())
             throw std::runtime_error("Cannot open SPIR-V: " + path);
-        size_t sz = static_cast<size_t>(f.tellg());
-        std::vector<uint32_t> buf(sz / sizeof(uint32_t));
+        const std::streamoff fileSize = static_cast<std::streamoff>(f.tellg());
+        if (fileSize <= 0 ||
+            fileSize % static_cast<std::streamoff>(sizeof(uint32_t)) != 0 ||
+            fileSize > std::numeric_limits<std::streamsize>::max() ||
+            static_cast<std::uintmax_t>(fileSize / sizeof(uint32_t)) >
+                std::numeric_limits<size_t>::max()) {
+            throw std::runtime_error("[ShaderIntegrity] Invalid SPIR-V file size: " + path);
+        }
+        std::vector<uint32_t> buf(
+            static_cast<size_t>(fileSize / static_cast<std::streamoff>(sizeof(uint32_t))));
         f.seekg(0);
-        f.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(sz));
+        f.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(fileSize));
+        if (!f || f.gcount() != static_cast<std::streamsize>(fileSize)) {
+            throw std::runtime_error("[ShaderIntegrity] Could not read complete SPIR-V file: " + path);
+        }
 
         // Phase 4.1: verify shader integrity before handing bytes to Vulkan
         // Extract just the filename as the registry key

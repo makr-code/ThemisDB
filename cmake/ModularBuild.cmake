@@ -513,6 +513,7 @@ set(THEMIS_STORAGE_SOURCES
     ../src/utils/geo/ewkb.cpp
     # Metadata management
     ../src/metadata/schema_manager.cpp
+    ../src/metadata/schema_read_operation.cpp
     ../src/metadata/statistics_collector.cpp
     ../src/metadata/information_schema.cpp
     ../src/metadata/schema_constraints.cpp
@@ -639,7 +640,7 @@ set(THEMIS_STORAGE_SOURCES
     ../src/temporal/temporal_cold_store.cpp
     ../src/temporal/temporal_tier_manager.cpp
     ../src/analytics/incremental_view.cpp
-    $<$<BOOL:${THEMIS_ENABLE_KAFKA}>:../src/cdc/kafka_cdc_producer.cpp>
+    ../src/cdc/kafka_cdc_producer.cpp
 )
 
 # Optional performance-optimization sources for the storage module
@@ -1684,11 +1685,10 @@ if(THEMIS_ENABLE_VULKAN)
 endif()
 
 # Optional split for very large LLM builds (notably MSVC toolchains).
-# Keep the real EmbeddedLLM implementation in the core module. Circular
-# consumers link against the API registry module, not a duplicate implementation.
+# Keep the real assistant implementations in the core module. Circular
+# consumers link against the API registry module, not duplicate implementations.
 if(THEMIS_BUILD_MODULAR AND THEMIS_MODULE_LLM)
     list(REMOVE_ITEM THEMIS_LLM_SOURCES
-        ../src/llm/docs_assistant.cpp
         ../src/llm/applications/themis_help_lora.cpp
     )
 endif()
@@ -1709,13 +1709,21 @@ else()
     set(THEMIS_LLM_EXT_SOURCES)
 endif()
 
+# Keep the documentation assistant implementation in the core library even
+# when the remaining LLM sources are split; its public API must not be replaced
+# by a factory-only adapter with no registered production provider.
+if(THEMIS_BUILD_MODULAR AND THEMIS_MODULE_LLM)
+    list(REMOVE_ITEM THEMIS_LLM_CORE_SOURCES ../src/llm/docs_assistant.cpp)
+    list(REMOVE_ITEM THEMIS_LLM_EXT_SOURCES ../src/llm/docs_assistant.cpp)
+    list(APPEND THEMIS_LLM_CORE_SOURCES ../src/llm/docs_assistant.cpp)
+endif()
+
 # The small LLM API module owns registries and lightweight adapters.
-# Concrete EmbeddedLLM behavior remains in the real core implementation.
+# Concrete DocsAssistant and EmbeddedLLM behavior remains in the core implementation.
 set(THEMIS_LLM_API_SOURCES
     ../src/llm/prompt_policy.cpp
     ../src/llm/llm_factory_stub.cpp
     ../src/llm/embedded_llm_stub.cpp
-    ../src/llm/api/docs_assistant_adapter.cpp
     ../src/llm/api/themis_help_lora_adapter.cpp
 )
 
@@ -2002,6 +2010,9 @@ set(THEMIS_NETWORK_SOURCES
     ../src/server/classification_api_handler.cpp
     ../src/server/reports_api_handler.cpp
     ../src/server/schema_api_handler.cpp
+    $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/api/http_endpoint_registration.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/metadata/endpoints/http_schema_read.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_schema_read.cpp>
     ../src/server/ranger_adapter.cpp
     ../src/security/query_masking_policy.cpp
     ../src/server/rate_limiter.cpp
@@ -2048,6 +2059,12 @@ set(THEMIS_NETWORK_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_MQTT}>:../src/server/mqtt_client_service.cpp>
     $<$<BOOL:${THEMIS_ENABLE_POSTGRES_WIRE}>:../src/server/postgres_session.cpp>
     $<$<BOOL:${THEMIS_ENABLE_POSTGRES_WIRE}>:../src/server/postgres_wire_listener.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_RESP3}>:../src/api/resp_endpoint.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_RESP3}>:../src/api/resp_endpoint_registry.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_RESP3}>:../src/api/resp_builtin_endpoints.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_RESP3}>:../src/network/resp_protocol.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_RESP3}>:../src/network/resp_server.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_RESP3}>:../src/server/endpoints/resp_entity_read.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/server/mcp_server.cpp>
     $<$<AND:$<BOOL:${THEMIS_ENABLE_MCP}>,$<BOOL:${THEMIS_ENABLE_LLM}>>:../src/llm/mcp_tool_bridge.cpp>
     ../src/server/grpc_web_proxy_handler.cpp
@@ -2840,6 +2857,10 @@ function(themis_build_modular)
         target_compile_definitions(
             themis_network PUBLIC THEMIS_ENABLE_POSTGRES_WIRE)
     endif()
+    if(THEMIS_ENABLE_RESP3)
+        target_compile_definitions(
+            themis_network PUBLIC THEMIS_ENABLE_RESP3)
+    endif()
     if(MSVC)
         option(THEMIS_MSVC_HEAVY_HANDLER_LOW_MEMORY
             "Disable optimization of heavy HTTP handlers to reduce MSVC compiler memory usage"
@@ -3045,7 +3066,7 @@ function(themis_build_modular)
     endif()
     
     if(THEMIS_MODULE_LLM)
-        # Small API module providing DocsAssistant/EmbeddedLLM/ThemisHelpLoRA
+        # Small API module providing EmbeddedLLM/ThemisHelpLoRA adapters
         # and factory registrations for runtime components that must resolve even
         # when the heavier LLM implementation is split or not linked in the final
         # target graph.

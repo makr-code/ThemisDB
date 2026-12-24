@@ -15,6 +15,9 @@
 #include <rocksdb/utilities/transaction_db.h>
 #include <filesystem>
 #include <thread>
+#include <future>
+#include <atomic>
+#include <chrono>
 
 using namespace themis;
 using namespace themis::cdc;
@@ -23,7 +26,11 @@ class TenantBufferManagerTest : public ::testing::Test {
 protected:
     void SetUp() override {
         // Create temp directory for RocksDB
-        test_db_path_ = "/tmp/test_tenant_cdc_" + std::to_string(std::time(nullptr));
+        test_db_path_ = (std::filesystem::temp_directory_path() /
+                         ("themis_test_tenant_cdc_" +
+                          std::to_string(std::chrono::steady_clock::now()
+                                             .time_since_epoch().count())))
+                            .string();
         std::filesystem::create_directories(test_db_path_);
         
         // Open RocksDB as a TransactionDB (required by Changefeed)
@@ -43,6 +50,14 @@ protected:
         changefeed_.reset();
         db_.reset();
         std::filesystem::remove_all(test_db_path_);
+    }
+
+    Changefeed::ChangeEvent make_event(const std::string& key) {
+        Changefeed::ChangeEvent event;
+        event.type = Changefeed::ChangeEventType::EVENT_PUT;
+        event.key = key;
+        event.value = "{}";
+        return event;
     }
     
     std::string test_db_path_;
@@ -312,7 +327,7 @@ TEST_F(TenantBufferManagerTest, TenantMetrics) {
     // Get tenant metrics
     auto metrics = manager.getTenantMetrics("tenant1");
     ASSERT_TRUE(metrics.has_value());
-    EXPECT_EQ(metrics->get().events_recorded.load(), 50);
+    EXPECT_EQ((*metrics)["counters"]["events_recorded"].get<uint64_t>(), 50);
     
     manager.stop();
 }
@@ -411,7 +426,7 @@ TEST_F(TenantBufferManagerTest, ConcurrentMultiTenantAccess) {
                 
                 try {
                     manager.recordEvent(tenant_id, event);
-                } catch (const std::exception& e) {
+                } catch (const std::exception&) {
                     // Ignore errors in concurrent test
                 }
             }
@@ -435,6 +450,135 @@ TEST_F(TenantBufferManagerTest, ConcurrentMultiTenantAccess) {
     }
     
     manager.stop();
+}
+
+TEST_F(TenantBufferManagerTest, RetrySleepForOneTenantDoesNotBlockAnotherTenant) {
+    ChangefeedBufferConfig default_config;
+    default_config.async_flush = false;
+    default_config.max_events_per_buffer = 100;
+    TenantBufferManager manager(changefeed_.get(), default_config);
+
+    TenantConfig slow;
+    slow.tenant_id = "slow";
+    slow.buffer_config = default_config;
+    slow.buffer_config.max_events_per_buffer = 1;
+    slow.buffer_config.max_retry_attempts = 1;
+    slow.buffer_config.retry_backoff_ms = std::chrono::milliseconds(200);
+    slow.buffer_config.exponential_backoff = false;
+    manager.configureTenant(slow);
+
+    TenantConfig fast;
+    fast.tenant_id = "fast";
+    fast.buffer_config = default_config;
+    fast.buffer_config.max_events_per_buffer = 100;
+    fast.buffer_config.max_retry_attempts = 0;
+    manager.configureTenant(fast);
+    manager.start();
+
+    ChangefeedBuffer::TestHooks::failFeedWrites(true);
+
+    std::promise<void> slow_started;
+    auto slow_started_future = slow_started.get_future();
+    std::thread slow_producer([&] {
+        slow_started.set_value();
+        try {
+            manager.recordEvent("slow", make_event("slow_key"));
+        } catch (const CDCException&) {
+        }
+    });
+    slow_started_future.wait();
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+
+    const auto started = std::chrono::steady_clock::now();
+    EXPECT_NO_THROW(manager.recordEvent("fast", make_event("fast_key")));
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    EXPECT_LT(elapsed, std::chrono::milliseconds(150));
+
+    slow_producer.join();
+    ChangefeedBuffer::TestHooks::failFeedWrites(false);
+}
+
+TEST_F(TenantBufferManagerTest, RemoveTenantIsSafeAgainstConcurrentProducer) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 1000;
+    cfg.max_total_events = 10000;
+    TenantBufferManager manager(changefeed_.get(), cfg);
+    manager.start();
+    manager.recordEvent("removing", make_event("initial"));
+
+    std::atomic<bool> start{false};
+    std::thread producer([&] {
+        start.wait(false);
+        for (int i = 0; i < 200; ++i) {
+            try {
+                manager.recordEvent("removing", make_event("remove_" + std::to_string(i)));
+            } catch (const CDCException&) {
+                // Removal can close or replace the acquired tenant buffer.
+            }
+        }
+    });
+    start = true;
+    start.notify_all();
+    manager.removeTenant("removing");
+    producer.join();
+
+    manager.stop();
+    SUCCEED();
+}
+
+TEST_F(TenantBufferManagerTest, RemoveTenantPreservesStateWhenFinalFlushFails) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 100;
+    cfg.max_retry_attempts = 0;
+    TenantBufferManager manager(changefeed_.get(), cfg);
+    manager.start();
+    manager.recordEvent("retained", make_event("remove_failure"));
+
+    ChangefeedBuffer::TestHooks::failFeedWrites(true);
+    EXPECT_THROW(manager.removeTenant("retained"), CDCException);
+    ChangefeedBuffer::TestHooks::failFeedWrites(false);
+
+    EXPECT_TRUE(manager.hasTenant("retained"));
+    const auto stats = manager.getTenantStats("retained");
+    ASSERT_TRUE(stats.has_value());
+    EXPECT_EQ(stats->current_buffer_size, 1u);
+    EXPECT_GT(stats->current_memory_bytes, 0u);
+}
+
+TEST_F(TenantBufferManagerTest, StopIsSafeAgainstConcurrentProducers) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 1000;
+    cfg.max_total_events = 10000;
+    TenantBufferManager manager(changefeed_.get(), cfg);
+    manager.start();
+
+    std::atomic<bool> start{false};
+    std::vector<std::thread> producers;
+    for (int tenant = 0; tenant < 4; ++tenant) {
+        producers.emplace_back([&, tenant] {
+            start.wait(false);
+            for (int i = 0; i < 100; ++i) {
+                try {
+                    manager.recordEvent(
+                        "stop_" + std::to_string(tenant),
+                        make_event("key_" + std::to_string(i)));
+                } catch (const CDCException&) {
+                    // The stop linearization point rejects later producers.
+                }
+            }
+        });
+    }
+    start = true;
+    start.notify_all();
+    manager.stop();
+    for (auto& producer : producers) {
+        producer.join();
+    }
+
+    SUCCEED();
 }
 
 // ===== Error Handling =====
@@ -469,4 +613,9 @@ TEST_F(TenantBufferManagerTest, RecordWhenNotRunningThrows) {
     EXPECT_THROW({
         manager.recordEvent("tenant1", event);
     }, CDCException);
+}
+
+int main(int argc, char** argv) {
+    testing::InitGoogleTest(&argc, argv);
+    return RUN_ALL_TESTS();
 }

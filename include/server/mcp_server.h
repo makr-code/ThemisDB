@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include "api/mcp_endpoint_registration.h"
+
 #ifdef THEMIS_ENABLE_MCP
 
 #include <chrono>
@@ -108,6 +110,17 @@ public:
     };
 
     /**
+     * @brief Trusted identity snapshot supplied by an authenticated MCP transport.
+     * @note Never construct this value from tool arguments.
+     */
+    struct TrustedContext {
+        std::string principal;
+        std::string tenant_id;
+        std::string credential_revision_handle;
+        std::string trace_context;
+    };
+
+    /**
      * @brief Mcp Server.
      * @param[in,out] io_context Input/output parameter.
      * @return Return value.
@@ -121,6 +134,23 @@ public:
      */
     explicit McpServer(asio::io_context& io_context, const Config& config);
     ~McpServer();
+
+    /**
+     * @brief Register one explicit, collision-checked MCP tool contribution.
+     * @param registration Complete module-owned tool metadata and callback.
+     * @throws std::invalid_argument for incomplete or duplicate names.
+     * @throws std::logic_error when the server is already running.
+     */
+    void registerMcpToolEndpoint(
+        themis::api::McpToolEndpointRegistration registration);
+
+    /**
+     * @brief Return the authenticated transport identity for the active dispatch.
+     * @return Trusted context, or nullopt outside an authenticated network dispatch.
+     * @warning The returned value is valid only as a copied request snapshot.
+     */
+    [[nodiscard]] std::optional<TrustedContext>
+    currentMcpTrustedContext() const;
 
     /**
      * @brief Register built-in handlers and start the configured transports.
@@ -224,6 +254,15 @@ public:
      */
     void attachDatabase(std::shared_ptr<RocksDBWrapper> db,
                         bool fresh_v2_graph_storage);
+
+    /**
+     * @brief Attach the host-owned schema manager for legacy MCP reads outside
+     *        the migrated canonical `get_schema` tool.
+     * @param manager Single host-owned identity; null makes those reads unavailable.
+     * @note Must be called before starting transports. This method does not
+     *       construct a manager and is not used by `get_schema`.
+     */
+    void attachSchemaManager(std::shared_ptr<SchemaManager> manager);
 
     /**
      * @brief Attaches the shared tenant-aware entity mutation service.
@@ -409,12 +448,6 @@ private:
      * @return Return value.
      */
     json toolListIndexes(const json& args);
-    /**
-     * @brief Tool Get Schema.
-     * @param[in] args Input parameter.
-     * @return Return value.
-     */
-    json toolGetSchema(const json& args);
     /**
      * @brief Tool Get Stats.
      * @param[in] args Input parameter.
@@ -685,7 +718,7 @@ private:
     
     // Schema management
     std::shared_ptr<SecondaryIndexManager> index_mgr_;
-    std::unique_ptr<SchemaManager> schema_mgr_;
+    std::shared_ptr<SchemaManager> schema_mgr_;
 
     // QueryEngine stores a borrowed GraphIndexManager reference; retain it
     // until after query_engine_ is destroyed.

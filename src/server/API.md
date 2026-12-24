@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-22"
+Last Updated: "2026-12-24"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -17,6 +17,7 @@ SOT domain: api-contract
 Canonical references: `include/server/api_gateway.h`, `include/server/distributed_gateway.h`, `include/server/auth_middleware.h`, `include/server/mcp_server.h`, `include/server/vector_api_handler.h`, `include/utils/logger.h`, `src/server/api_gateway.cpp`, `src/server/distributed_gateway.cpp`, `src/server/auth_middleware.cpp`, `src/server/http_server.cpp`, `src/server/mcp_server.cpp`, `src/server/entity_api_handler.cpp`, `src/server/vector_api_handler.cpp`, `src/server/buffer_api_handler.cpp`, `src/utils/logger.cpp`, `src/gpu/gpu_error.cpp`, `tests/server/test_api_gateway.cpp`, `tests/server/test_api_integration.cpp`, `tests/server/test_mcp_graph_query.cpp`, `tests/test_distributed_gateway.cpp`
 Additional canonical references for HTTP listener TLS and certificate identity: `include/server/http_server.h`, `include/auth/mtls_authenticator.h`, `src/main_server.cpp`, `src/auth/mtls_authenticator.cpp`, `config/config.yaml`, `config/core/security.yaml`, `config/editions/military.yaml`, `cmake/features/NetworkFeatures.cmake`, `tests/network/test_http_server_network.cpp`, `tests/server/test_mcp_network.cpp`, `tests/server/test_mcp_server_startup.py`, `tests/auth/test_auth_middleware.cpp`, `tests/auth/CMakeLists.txt`, `tests/security/test_mtls_authenticator.cpp`, `tests/CMakeLists.txt`, `tests/server/CMakeLists.txt`
 Additional canonical references for PostgreSQL wire listener and framing: `include/server/postgres_wire_listener.h`, `include/server/postgres_session.h`, `include/server/server_listen_settings.h`, `src/server/postgres_wire_listener.cpp`, `src/server/postgres_session.cpp`, `src/main_server.cpp`, `tests/network/test_postgres_wire_listener.cpp`, `tests/network/CMakeLists.txt`, `config/config.yaml`
+Additional canonical references for the bounded RESP3 pilot: `include/api/resp_endpoint.h`, `include/api/resp_endpoint_registry.h`, `include/network/resp_protocol.h`, `include/network/resp_server.h`, `src/api/resp_endpoint_registry.cpp`, `src/network/resp_server.cpp`, `src/server/endpoints/resp_entity_read.cpp`, `src/main_server.cpp`, `tests/network/test_resp3_server.cpp`
 Additional canonical references for provider-backed relational SQL:
 `include/query/sql_parser.h`, `src/query/sql_parser.cpp`,
 `include/query/relational_sql_executor.h`,
@@ -38,6 +39,46 @@ Additional canonical references for internal tenant entity reads: `include/serve
 Additional canonical references for the entity WAL profile: `include/storage/rocksdb_wrapper.h`, `include/sharding/mtls_client.h`, `include/sharding/wal_shipper.h`, `include/server/wal_grpc_service.h`, `src/storage/rocksdb_wrapper.cpp`, `src/main_server.cpp`, `src/server/entity_api_handler.cpp`, `src/server/wal_api_handler.cpp`, `src/server/wal_grpc_service.cpp`, `src/sharding/entity_wal_outbox.cpp`, `src/sharding/mtls_client.cpp`, `src/sharding/wal_applier.cpp`, `src/sharding/wal_manager.cpp`, `src/sharding/wal_shipper.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/wal/test_entity_wal_outbox.cpp`, `tests/wal/test_wal_http_transport.cpp`, `tests/wal/test_wal_manager.cpp`, `tests/wal/test_wal_replica_apply.cpp`
 
 # Server API contract
+
+## RESP3 pilot contract
+
+`THEMIS_ENABLE_RESP3` compiles a separate TCP listener but does not expose it.
+Runtime activation requires `protocols.resp3.enabled: true`; omitted or false
+configuration is reported explicitly as disabled in host readiness. Enabling a
+runtime listener in a binary without the capability is a startup error.
+
+This is a narrow ThemisDB protocol pilot, not a Redis database-compatible mode.
+The explicit immutable command registry contains exactly `HELLO`, `AUTH`,
+`PING`, `GET`, and `QUIT`. Duplicate or missing registrations prevent listener
+startup. The listener does not create domain providers and has no HTTP or other
+transport fallback.
+
+`HELLO` accepts only protocol version `3`. `AUTH [username] bearer-credential`
+uses the host `AuthMiddleware` `data:read` decision; if supplied, the username
+must be the literal `default` and never selects principal or tenant. The
+resulting opaque
+`credential_revision_handle` remains in session context and is revalidated by
+the entity operation. `GET <collection> <primary-key>` invokes exactly the
+host-owned `TenantEntityOperationService::read()` path with middleware-derived
+principal, tenant and revision. Clients cannot supply those identity fields.
+Present JSON is returned as a RESP bulk string, confirmed absence as RESP null,
+and denial, invalid input, limit or provider failure as an error without a
+result payload.
+
+Framing is binary-safe and handles fragmented, coalesced and pipelined array
+commands. Frame, argument, pipeline, result and response-queue limits plus idle,
+read and operation deadlines are configured under `protocols.resp3`. Pipeline
+handlers are ordered per session so AUTH becomes visible before a later GET.
+Runtime enablement currently accepts only the loopback addresses `127.0.0.1`
+and `::1`; remote plaintext activation is rejected until a TLS contract exists.
+An operation timeout prevents stale publication but does not cancel a
+non-preemptible synchronous provider call; shutdown joins active workers before
+releasing host provider ownership. Focused source tests cover parser, registry,
+authorization and real listener/service paths. The registered network CTest
+`test_resp3_server_network_FocusedTests` passed 1/1 on 2026-12-24, and the
+RESP3-enabled `themis_server` target linked in the same profile. This is
+focused execution evidence, not production deployment or Redis-compatibility
+evidence.
 
 ## PostgreSQL wire listener contract
 

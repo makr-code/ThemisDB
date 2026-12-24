@@ -121,6 +121,30 @@
       "type": "report"
     },
     {
+      "name": "CDC_CONSUMER_GROUP_OWNERSHIP_DURABILITY_PLAN.md",
+      "sha256_prefix": "ba0e72c034c00c3c",
+      "size_bytes": "1965",
+      "type": "design"
+    },
+    {
+      "name": "CDC_INCREMENTAL_VIEW_REPLAY_CONTRACT_PLAN.md",
+      "sha256_prefix": "0294eb7410a85369",
+      "size_bytes": "1458",
+      "type": "design"
+    },
+    {
+      "name": "CDC_KAFKA_TRANSPORT_CHECKPOINT_IMPLEMENTATION_PLAN.md",
+      "sha256_prefix": "1f085026b77a68a3",
+      "size_bytes": "1116",
+      "type": "design"
+    },
+    {
+      "name": "CDC_TRANSPORT_COMPLETION_HARDENING_PLAN.md",
+      "sha256_prefix": "6d00d5ee6b322914",
+      "size_bytes": "1077",
+      "type": "design"
+    },
+    {
       "name": "CHIMERA_V1_1_0_V1_2_0_IMPLEMENTATION_COMPLETE.md",
       "sha256_prefix": "8aec75a76ec2f725",
       "size_bytes": "10517",
@@ -1033,6 +1057,12 @@
       "type": "report"
     },
     {
+      "name": "SERVER_ENDPOINT_MODULE_REGISTRATION_PLAN.md",
+      "sha256_prefix": "c248b8dc6985b4ee",
+      "size_bytes": "25192",
+      "type": "design"
+    },
+    {
       "name": "SESSION_FINAL_SUMMARY_2026-06-02.md",
       "sha256_prefix": "3d4f5c967e28d268",
       "size_bytes": "7948",
@@ -1399,6 +1429,12 @@
       "type": "design"
     },
     {
+      "name": "cdc_ws_fail_closed_plan.md",
+      "sha256_prefix": "fdcad8457734c198",
+      "size_bytes": "1132",
+      "type": "design"
+    },
+    {
       "name": "check_filters.py",
       "sha256_prefix": "c91b8a242db510e6",
       "size_bytes": "570",
@@ -1463,6 +1499,12 @@
       "sha256_prefix": "625de48241727322",
       "size_bytes": "1321",
       "type": "wave_report"
+    },
+    {
+      "name": "current_ci_regression_fix_plan.md",
+      "sha256_prefix": "989fc3417abb5772",
+      "size_bytes": "1368",
+      "type": "design"
     },
     {
       "name": "dc02-dispatch-pool-plan.md",
@@ -3239,12 +3281,12 @@
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "a3fb125f6a659ba4"
+      "sha256_prefix": "928f91f7158b6ad1"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "b1d187f8d8bc52ea"
+      "sha256_prefix": "066ffe986b7313d4"
     },
     {
       "category": "governance",
@@ -3259,7 +3301,7 @@
     {
       "category": "governance",
       "path": "RELEASE_STRATEGY.md",
-      "sha256_prefix": "7b1c96a6ba6c4828"
+      "sha256_prefix": "961f0614b9559143"
     },
     {
       "category": "governance",
@@ -4194,7 +4236,7 @@
     {
       "category": "docs",
       "path": "docs/api/REST_API_REFERENCE.md",
-      "sha256_prefix": "7f0f530aa769cb3e"
+      "sha256_prefix": "24b0c752c02ef1d0"
     },
     {
       "category": "docs",
@@ -5204,12 +5246,12 @@
     {
       "category": "docs",
       "path": "docs/ci-cd/workflows-inventory.md",
-      "sha256_prefix": "8ac35247d53ef237"
+      "sha256_prefix": "498624e70ef144a4"
     },
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "93354c6fe7d1fc6d"
+      "sha256_prefix": "b00345ea2c498953"
     },
     {
       "category": "docs",
@@ -7969,7 +8011,7 @@
     {
       "category": "docs",
       "path": "docs/operations/DEVELOPER_DIARY_SYNC.md",
-      "sha256_prefix": "f85460d83a92da81"
+      "sha256_prefix": "172a85c705958e42"
     },
     {
       "category": "docs",
@@ -9752,7 +9794,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-23T15:05:49.126760+00:00",
+  "generated_at": "2026-12-24T12:05:10.195604+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -11652,18 +11694,18 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "a3fb125f6a659ba4",
+    "ARCHITECTURE.md": "928f91f7158b6ad1",
     "FUTURE_ENHANCEMENTS.md": "8490a071159a1e89",
-    "ROADMAP.md": "b1d187f8d8bc52ea",
+    "ROADMAP.md": "066ffe986b7313d4",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
     "ai_context/api_contracts/": "df5b558bdf67b67c",
-    "ai_context/developer_llm_wiki/": "5c46eba99e3d4a93",
-    "ai_working/": "1627ee9ed99bf556",
-    "docs/": "5dd6da9c6eac3e84"
+    "ai_context/developer_llm_wiki/": "73eb92906822308a",
+    "ai_working/": "050fd3abf2d1e18f",
+    "docs/": "af2e298e27f4890c"
   },
   "statistics": {
-    "ai_working_artifact_count": 447,
+    "ai_working_artifact_count": 454,
     "documentation_source_count": 1303,
     "isolated_module_count": 31,
     "modules_with_api_contracts": 6,

@@ -940,7 +940,6 @@ void McpServer::attachDatabase(std::shared_ptr<RocksDBWrapper> db,
     // Drop borrowers before replacing their backing database and indexes.
     query_engine_.reset();
     graph_mgr_.reset();
-    schema_mgr_.reset();
     index_mgr_.reset();
     db_ = db;
     
@@ -948,9 +947,6 @@ void McpServer::attachDatabase(std::shared_ptr<RocksDBWrapper> db,
     if (db && db->isOpen()) {
         // Create SecondaryIndexManager for index metadata
         index_mgr_ = std::make_shared<SecondaryIndexManager>(*db);
-        
-        // Create SchemaManager with database and index manager
-        schema_mgr_ = std::make_unique<SchemaManager>(*db, index_mgr_.get());
         
         // Create GraphIndexManager for graph queries
         graph_mgr_ = std::make_shared<GraphIndexManager>(
@@ -979,10 +975,12 @@ void McpServer::attachDatabase(std::shared_ptr<RocksDBWrapper> db,
             spdlog::warn("MCP Server could not load system prompts from {}", prompt_file);
         }
         
-        spdlog::info("MCP Server attached to RocksDB database with SchemaManager, QueryEngine, and PromptManager initialized");
+        spdlog::info(
+            "MCP Server attached to RocksDB database with QueryEngine and PromptManager initialized");
     } else {
         spdlog::info("MCP Server attached to RocksDB database (not open yet)");
     }
+
     for (const auto& [id, approval] : invalidated) {
         const auto& binding = *approval.binding;
         logAiEvent(themis::utils::SecurityEventType::AI_OPERATION_DENIED,
@@ -990,6 +988,69 @@ void McpServer::attachDatabase(std::shared_ptr<RocksDBWrapper> db,
                    {{"operation_id", id}, {"requested_by", binding.requester_id},
                     {"outcome", "DATABASE_REATTACHED"}});
     }
+}
+
+void McpServer::attachSchemaManager(
+    std::shared_ptr<SchemaManager> manager) {
+    if (isRunning()) {
+        throw std::logic_error(
+            "Schema manager must be attached before MCP transports start");
+    }
+    schema_mgr_ = std::move(manager);
+}
+
+void McpServer::registerMcpToolEndpoint(
+    themis::api::McpToolEndpointRegistration registration) {
+    if (isRunning()) {
+        throw std::logic_error(
+            "MCP endpoints must be registered before transports start");
+    }
+    if (registration.owner_module.empty() ||
+        registration.capability.empty() ||
+        registration.version.empty() ||
+        registration.name.empty() ||
+        registration.description.empty() ||
+        !registration.input_schema.is_object() ||
+        registration.required_scope.empty() ||
+        registration.resource_rule.empty() ||
+        !registration.handler) {
+        throw std::invalid_argument("MCP tool registration is incomplete");
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        if (tools_.find(registration.name) != tools_.end()) {
+            throw std::invalid_argument(
+                "Duplicate MCP tool registration: " + registration.name);
+        }
+        const auto handler_identity =
+            tools_revision_.fetch_add(1, std::memory_order_release) + 1;
+        tools_[registration.name] = {
+            registration.description,
+            registration.input_schema,
+            std::move(registration.handler),
+            handler_identity,
+            false,
+            registration.network_authorized};
+        approval_handler_identities_.erase(registration.name);
+    }
+    spdlog::debug(
+        "Registered module-owned MCP tool: {}", registration.name);
+}
+
+std::optional<McpServer::TrustedContext>
+McpServer::currentMcpTrustedContext() const {
+    const auto* identity = current_request_identity;
+    if (!identity || identity->network_server != this ||
+        identity->principal_id.empty() || identity->tenant_id.empty()) {
+        return std::nullopt;
+    }
+    return TrustedContext{
+        identity->principal_id,
+        identity->tenant_id,
+        identity->credential_revision_handle,
+        {}
+    };
 }
 
 void McpServer::attachTenantEntityOperationService(
@@ -2040,11 +2101,7 @@ void McpServer::registerDefaultTools() {
         },
         [this](const json& args) { return toolDeleteEntity(args); });
 
-    // Schema and stats
-    registerTool("get_schema", "Get database schema information",
-        {{"type", "object"}, {"properties", {}}},
-        [this](const json& args) { return toolGetSchema(args); });
-
+    // Schema operation contributions are registered explicitly by metadata.
     registerTool("get_stats", "Get database statistics",
         {{"type", "object"}, {"properties", {}}},
         [this](const json& args) { return toolGetStats(args); });
@@ -2349,7 +2406,7 @@ void McpServer::registerDefaultTools() {
 
     {
         std::lock_guard<std::mutex> lock(registry_mutex_);
-        for (const auto* name : {"query", "get_schema"}) {
+        for (const auto* name : {"query"}) {
             if (const auto it = tools_.find(name); it != tools_.end()) {
                 it->second.network_authorized = true;
             }
@@ -3077,63 +3134,6 @@ json McpServer::toolListIndexes(const json& args) {
             {"status", "error"},
             {"message", fmt::format("Failed to list indexes: {}", e.what())},
             {"indexes", json::array()}
-        };
-    }
-}
-
-/**
- * @brief Tool Get Schema.
- * @param[in] args Input parameter.
- * @return Return value.
- * @details Calls: spdlog::info(), isOpen(), json::array(), json::object(), toJSON(), spdlog::error(), what(), std::string().
- */
-json McpServer::toolGetSchema(const json& args) {
-    spdlog::info("MCP Tool 'get_schema' called");
-
-    const bool database_connected = db_ && db_->isOpen();
-    if (!database_connected) {
-        return {
-            {"status", "error"},
-            {"message", "Database not attached or not open"},
-            {"database_connected", false},
-            {"nodes", json::array()},
-            {"edges", json::array()},
-            {"properties", json::object()}
-        };
-    }
-
-    if (!schema_mgr_) {
-        return {
-            {"status", "error"},
-            {"message", "SchemaManager not initialized"},
-            {"database_connected", true},
-            {"integration_level", "minimal"},
-            {"nodes", json::array()},
-            {"edges", json::array()},
-            {"properties", json::object()}
-        };
-    }
-    auto& schema_mgr = *schema_mgr_;
-
-    // Full integration: return real schema data from SchemaManager
-    try {
-        auto schema_json = schema_mgr.toJSON();
-        
-        // Add integration level indicator
-        schema_json["integration_level"] = "full";
-        schema_json["database_connected"] = database_connected;
-        
-        return schema_json;
-    } catch (const std::exception& e) {
-        spdlog::error("Error retrieving schema: {}", e.what());
-        return {
-            {"status", "error"},
-            {"message", std::string("Failed to retrieve schema: ") + e.what()},
-            {"database_connected", database_connected},
-            {"integration_level", "full"},
-            {"nodes", json::array()},
-            {"edges", json::array()},
-            {"properties", json::object()}
         };
     }
 }
@@ -6244,7 +6244,7 @@ json McpServer::toolSchemaDiff(const json& args) {
         }
 
         // Version tracking not yet available — return current schema with diff_available=false
-        json current_schema = toolGetSchema(json::object());
+        json current_schema = schema_mgr_->toJSON();
 
         spdlog::info("schema_diff: collection={} diff_available=false", collection);
         return {

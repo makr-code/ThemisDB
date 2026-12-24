@@ -94,6 +94,7 @@
 #include "server/tenant_entity_skill_tool_adapter.h"
 #include "prompt_engineering/prompt_manager.h"
 #include "cdc/changefeed.h"
+#include "cdc/outbox.h"
 #include "cdc/consumer_group.h"
 #include "transaction/snapshot_manager.h"
 #include "transaction/branch_manager.h"
@@ -169,6 +170,7 @@ static inline time_t portable_mkgmtime_impl(std::tm const* tmin) {
     return timegm(const_cast<std::tm*>(tmin));
 #endif // _WIN32
 }
+
 /**
  * @brief Portable gmtime r impl.
  * @param[in] t Input parameter.
@@ -212,6 +214,7 @@ static inline void portable_gmtime_r_impl(const time_t* t, std::tm* out) {
 #include "server/server_listen_settings.h"
 #include "server/serverless_function_api_handler.h"
 #include "metadata/schema_manager.h"
+#include "metadata/schema_read_endpoints.h"
 
 #ifdef THEMIS_ENABLE_HTTP2
 #include "server/http2_session.h"
@@ -280,6 +283,15 @@ using json = nlohmann::json;
 
 namespace themis {
 namespace server {
+
+void HttpServer::registerHttpEndpoint(
+    themis::api::HttpEndpointRegistration registration) {
+    if (running_) {
+        throw std::logic_error(
+            "HTTP endpoints must be registered before the listener starts");
+    }
+    http_endpoint_registry_.registerEndpoint(std::move(registration));
+}
 
 #if THEMIS_ENABLE_LLM
 struct AgentSkillsHttpRuntime {
@@ -1013,11 +1025,16 @@ HttpServer::HttpServer(
     , hash_ring_(std::move(hash_ring))
     , shard_topology_(std::move(shard_topology))
     , entity_wal_outbox_relay_(std::move(entity_wal_outbox_relay))
+    , schema_manager_(config.schema_manager)
+    , schema_read_operation_(config.schema_read_operation)
     , request_timeout_ms_live_(config.request_timeout_ms)
     , ioc_(static_cast<int>(config_.num_threads))
     , acceptor_(ioc_)
     , start_time_(std::chrono::steady_clock::now())
 {
+    if (tx_manager_) {
+        tx_manager_->setCDCOutboxEnabled(config_.feature_cdc);
+    }
     THEMIS_INFO("HTTP Server created with {} threads on {}:{}", 
         config_.num_threads, config_.host, config_.port);
 
@@ -1223,6 +1240,8 @@ HttpServer::HttpServer(
             cdc_cf_handle_,
             cdc_retention_policy
         );
+        cdc_outbox_relay_ = std::make_unique<cdc::OutboxRelay>(
+            storage_->getRawDB(), cdc_cf_handle_, *changefeed_);
         THEMIS_INFO("Changefeed initialized using default CF");
 
         // Initialize ConsumerGroupManager for /v2/cdc/stream group-protocol
@@ -2089,7 +2108,6 @@ HttpServer::HttpServer(
         policy_engine_ = std::make_unique<themis::PolicyEngine>();
     }
     server::EntityApiConfig entity_config;
-    entity_config.feature_cdc = config_.feature_cdc;
     entity_config.feature_geo = true; // Enable geo if spatial_index exists
     entity_config.feature_replication =
         entity_wal_outbox_relay_ != nullptr;
@@ -2119,7 +2137,6 @@ HttpServer::HttpServer(
         auth_,
         entity_config,
         spatial_index_.get(),
-        changefeed_,
         wal_manager_,
         replication_coordinator_,
         multi_primary_coordinator_,
@@ -2467,10 +2484,9 @@ HttpServer::HttpServer(
     feedback_api_handler_ = nullptr;
 #endif
 
-    // Initialize SchemaManager and Schema API Handler
+    // Initialize the schema API over the one host-owned SchemaManager identity.
     try {
-        if (storage_ && storage_->isOpen()) {
-            schema_manager_ = std::make_unique<themis::SchemaManager>(*storage_, secondary_index_.get());
+        if (storage_ && storage_->isOpen() && schema_manager_) {
             schema_api_handler_ = std::make_unique<server::SchemaApiHandler>(
                 storage_, secondary_index_, schema_manager_.get());
             schema_api_handler_->setMetadataSecurityProvider(
@@ -2518,9 +2534,10 @@ HttpServer::HttpServer(
                 schema_manager_->setChangefeed(changefeed_.get());
             }
 
-            THEMIS_INFO("SchemaManager, Schema API Handler, and metadata sub-components initialized");
+            THEMIS_INFO("Schema API and metadata sub-components initialized");
         } else {
-            THEMIS_WARN("Storage not open, SchemaManager initialization deferred");
+            THEMIS_WARN(
+                "Schema provider not injected or storage not open; schema API unavailable");
         }
     } catch (const std::exception& e) {
         THEMIS_WARN("Failed to initialize SchemaManager/Schema API: {}", e.what());
@@ -3572,6 +3589,8 @@ void HttpServer::start() {
             "Health/Error service startup failed: " + error);
     }
 
+    http_endpoint_registry_.freeze();
+
 #ifdef THEMIS_ENABLE_MCP
     if (config_.enable_mcp) {
         if (!config_.enable_websocket) {
@@ -3601,6 +3620,11 @@ void HttpServer::start() {
                     graph_index_->storageMode() ==
                         GraphIndexManager::StorageMode::FreshV2);
         }
+        if (schema_manager_) {
+            mcp_server_->attachSchemaManager(schema_manager_);
+        }
+        metadata::registerSchemaReadMcpEndpoint(
+            *mcp_server_, schema_read_operation_);
         mcp_server_->setAuthorizationProviders(
             auth_,
             config_.metadata_security_provider,
@@ -3647,6 +3671,9 @@ void HttpServer::start() {
     THEMIS_INFO("HTTP Server listening on {}:{}", config_.host, config_.port);
 
     running_ = true;
+    if (cdc_outbox_relay_) {
+        cdc_outbox_relay_->start();
+    }
     
     // Start accepting connections
     doAccept();
@@ -3852,6 +3879,10 @@ void HttpServer::stop(StorageShutdownPolicy storage_policy) {
         THEMIS_WARN("Request or RAG worker(s) still active after shutdown drain; "
                     "deferring vector-index and RocksDB shutdown until all "
                     "request resource leases are released");
+    }
+
+    if (cdc_outbox_relay_) {
+        cdc_outbox_relay_->stop();
     }
 
     // Flush and cleanup Sprint A/B features
@@ -15206,6 +15237,52 @@ http::response<http::string_body> HttpServer::handleConfig(
                 THEMIS_DEBUG("http_server: unhandled exception caught");
                 return makeErrorResponse(http::status::bad_request, "Invalid JSON body", req);
             }
+
+            // CDC availability is fixed at process startup.  The Changefeed /
+            // OutboxRelay providers and TransactionManager outbox staging are
+            // composed only during host construction, so a runtime flag update
+            // would advertise a capability that does not exist (or claim that
+            // initialized transactional staging is disabled).  Validate this
+            // before applying any other part of the patch so rejection is
+            // atomic and cannot mutate unrelated live configuration.
+            if (body.contains("features") && body["features"].is_object()) {
+                const auto& features = body["features"];
+                if (features.contains("cdc")) {
+                    if (!features["cdc"].is_boolean()) {
+                        return makeErrorResponse(
+                            http::status::bad_request,
+                            "features.cdc must be a boolean", req);
+                    }
+
+                    const bool requested = features["cdc"].get<bool>();
+                    const bool startup_enabled = config_.feature_cdc;
+                    if (requested != startup_enabled) {
+                        const auto status =
+                            requested ? http::status::service_unavailable
+                                      : http::status::bad_request;
+                        const std::string message =
+                            requested
+                                ? "CDC is startup-only and was not initialized; "
+                                  "enable features.cdc in startup configuration and restart the server"
+                                : "CDC availability and transactional outbox staging are startup-only; "
+                                  "disable features.cdc in startup configuration and restart the server";
+                        if (audit_logger_) {
+                            nlohmann::json entry;
+                            entry["event"]           = "feature_flag_update_rejected";
+                            entry["feature"]         = "cdc";
+                            entry["requested_enabled"] = requested;
+                            entry["startup_enabled"] = startup_enabled;
+                            entry["reason"]          = "startup_only";
+                            try { audit_logger_->logEvent(entry); } catch (...) {}
+                        }
+                        THEMIS_WARN(
+                            "Hot-reload rejected for startup-only feature_cdc: "
+                            "requested={}, startup={}",
+                            requested, startup_enabled);
+                        return makeErrorResponse(status, message, req);
+                    }
+                }
+            }
             
             // 1) Logging config (level, format)
             if (body.contains("logging") && body["logging"].is_object()) {
@@ -15272,7 +15349,8 @@ http::response<http::string_body> HttpServer::handleConfig(
                 }
             }
             
-            // 3) Feature flags (runtime toggle for beta features)
+            // 3) Runtime-toggleable feature flags. CDC was validated above
+            // and is intentionally not written at runtime.
             if (body.contains("features") && body["features"].is_object()) {
                 const auto& features = body["features"];
                 if (features.contains("semantic_cache")) {
@@ -15299,18 +15377,6 @@ http::response<http::string_body> HttpServer::handleConfig(
                         try { audit_logger_->logEvent(entry); } catch (...) {}
                     }
                     THEMIS_INFO("Hot-reload: feature_llm_store set to {}", enabled);
-                }
-                if (features.contains("cdc")) {
-                    bool enabled = features["cdc"].get<bool>();
-                    feature_cdc_live_.store(enabled, std::memory_order_relaxed);
-                    if (audit_logger_) {
-                        nlohmann::json entry;
-                        entry["event"]      = "feature_flag_updated";
-                        entry["feature"]    = "cdc";
-                        entry["enabled"]    = enabled;
-                        try { audit_logger_->logEvent(entry); } catch (...) {}
-                    }
-                    THEMIS_INFO("Hot-reload: feature_cdc set to {}", enabled);
                 }
                 if (features.contains("timeseries")) {
                     bool enabled = features["timeseries"].get<bool>();
@@ -20332,12 +20398,14 @@ http::response<http::string_body> HttpServer::handleErrorApiSearch(
 http::response<http::string_body> HttpServer::handleSchemaGetFull(
     const http::request<http::string_body>& req
 ) {
-    if (!schema_api_handler_) {
-        return makeErrorResponse(http::status::service_unavailable, 
-            "Schema API not available", req);
+    const auto* registration = http_endpoint_registry_.find(
+        http::verb::get, "/api/v1/schema");
+    if (!registration) {
+        return makeErrorResponse(
+            http::status::service_unavailable,
+            "Schema read endpoint not available", req);
     }
-    auto& schema_api_handler = *schema_api_handler_;
-    return schema_api_handler.handleGetSchema(req);
+    return registration->handler(req);
 }
 
 /**

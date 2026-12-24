@@ -2,6 +2,7 @@
 #include "llm/llm_prefix_cache.h"
 #include <thread>
 #include <chrono>
+#include <filesystem>
 
 using namespace themis::llm;
 
@@ -49,6 +50,33 @@ TEST_F(LLMPrefixCacheTest, SimilarityMatching) {
     
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(result->prefix, prefix);
+}
+
+TEST_F(LLMPrefixCacheTest, ApproximateMatchCannotReturnGeneratedResponse) {
+    const auto cache_dir = std::filesystem::temp_directory_path() /
+        ("themis_prefix_response_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    config_.cache_dir = cache_dir.string();
+    config_.similarity_threshold = 0.9;
+
+    {
+        LLMPrefixCache cache("response_isolation", config_);
+        const std::string request_key = "tenant-a|system-a|prompt about weather";
+        const std::vector<float> stored_embedding = {1.0f, 0.0f, 0.0f};
+        const std::vector<float> similar_embedding = {0.99f, 0.1f, 0.0f};
+        cache.put(request_key, {1, 2, 3}, stored_embedding, {}, "tenant A answer");
+
+        const auto exact = cache.get(request_key, {});
+        ASSERT_TRUE(exact.has_value());
+        EXPECT_EQ(exact->generated_text, "tenant A answer");
+
+        const auto approximate = cache.get(
+            "tenant-b|system-b|prompt about weather", similar_embedding);
+        EXPECT_FALSE(approximate.has_value());
+    }
+
+    std::error_code ec;
+    std::filesystem::remove_all(cache_dir, ec);
 }
 
 TEST_F(LLMPrefixCacheTest, NoMatchBelowThreshold) {

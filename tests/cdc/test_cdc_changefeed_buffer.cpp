@@ -143,6 +143,26 @@ TEST_F(ChangefeedBufferTest, RecordEventReturnsSequenceZeroWhileBuffered) {
     buf.stop();
 }
 
+TEST_F(ChangefeedBufferTest, AdmissionFailsBeforeStartAndAfterStop) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+
+    for (const bool after_stop : {false, true}) {
+        if (after_stop) {
+            buf.start();
+            buf.stop();
+        }
+        try {
+            buf.recordEvent(makePut(after_stop ? "after_stop" : "before_start"));
+            FAIL() << "admission outside the running lifecycle succeeded";
+        } catch (const CDCException& ex) {
+            EXPECT_EQ(ex.code(), ErrorCode::BUFFER_NOT_RUNNING);
+        }
+    }
+    EXPECT_EQ(buf.getStats().current_buffer_size, 0u);
+}
+
 TEST_F(ChangefeedBufferTest, EmptyKeyReturnsEventWithoutRecording) {
     ChangefeedBufferConfig cfg;
     cfg.async_flush = false;
@@ -314,6 +334,114 @@ TEST_F(ChangefeedBufferTest, FlushFailureReturnsExplicitErrorAndRollsBackAdmissi
     EXPECT_EQ(buf.getStats().current_buffer_size, 1u);
 }
 
+TEST_F(ChangefeedBufferTest, PartialFlushClearsOnlySuccessfulCountAndBytes) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 100;
+    cfg.max_total_events = 10;
+    cfg.max_memory_bytes = 1024 * 1024;
+    cfg.compress_payloads = false;
+    cfg.max_retry_attempts = 0;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    buf.start();
+
+    buf.recordEvent(makePut("partial_success", "{}"));
+    auto corrupt = makePut("partial_failure", "not-zstd");
+    corrupt.metadata["_compressed"] = true;
+    buf.recordEvent(corrupt);
+    const auto admitted_bytes = buf.getStats().current_buffer_memory;
+
+    EXPECT_THROW(buf.flush(), CDCException);
+    auto stats = buf.getStats();
+    EXPECT_EQ(stats.current_buffer_size, 1u);
+    EXPECT_GT(stats.current_buffer_memory, 0u);
+    EXPECT_LT(stats.current_buffer_memory, admitted_bytes);
+    EXPECT_EQ(stats.events_flushed.load(), 1u);
+    EXPECT_EQ(changefeed_->listEvents().size(), 1u);
+}
+
+TEST_F(ChangefeedBufferTest, DecompressionFailureRetainsEventWithoutDlqOwnershipTransfer) {
+    DeadLetterQueue dlq(db_.get(), nullptr);
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 100;
+    cfg.max_total_events = 10;
+    cfg.max_retry_attempts = 0;
+    cfg.compress_payloads = false;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    buf.setDeadLetterQueue(&dlq);
+    buf.start();
+
+    auto corrupt = makePut("dlq_failure", "not-zstd");
+    corrupt.metadata["_compressed"] = true;
+    buf.recordEvent(corrupt);
+    const auto admitted = buf.getStats();
+
+    EXPECT_THROW(buf.flush(), CDCException);
+    EXPECT_EQ(dlq.size(), 0u);
+    auto retained = buf.getStats();
+    EXPECT_EQ(retained.current_buffer_size, admitted.current_buffer_size);
+    EXPECT_EQ(retained.current_buffer_memory, admitted.current_buffer_memory);
+    EXPECT_EQ(retained.events_flushed.load(), 0u);
+}
+
+TEST_F(ChangefeedBufferTest, DlqEnqueueFailureStillRetainsExactReservation) {
+    DeadLetterQueue dlq(db_.get(), nullptr);
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 100;
+    cfg.max_total_events = 10;
+    cfg.max_retry_attempts = 0;
+    cfg.compress_payloads = false;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    buf.setDeadLetterQueue(&dlq);
+    buf.start();
+
+    buf.recordEvent(makePut("dlq_enqueue_failure", "canonical"));
+    const auto admitted = buf.getStats();
+    ChangefeedBuffer::TestHooks::failFeedWrites(true);
+    ChangefeedBuffer::TestHooks::failDlqEnqueue(true);
+
+    EXPECT_THROW(buf.flush(), CDCException);
+    ChangefeedBuffer::TestHooks::failFeedWrites(false);
+    ChangefeedBuffer::TestHooks::failDlqEnqueue(false);
+    auto retained = buf.getStats();
+    EXPECT_EQ(retained.current_buffer_size, admitted.current_buffer_size);
+    EXPECT_EQ(retained.current_buffer_memory, admitted.current_buffer_memory);
+    EXPECT_EQ(retained.events_flushed.load(), 0u);
+}
+
+TEST_F(ChangefeedBufferTest, DlqHandoffClearsBufferAndReconcilesOwnershipStats) {
+    DeadLetterQueue dlq(db_.get(), nullptr);
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 100;
+    cfg.max_retry_attempts = 0;
+    cfg.compress_payloads = false;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    buf.setDeadLetterQueue(&dlq);
+    buf.start();
+    buf.recordEvent(makePut("durable_handoff", "canonical"));
+    ChangefeedBuffer::TestHooks::failFeedWrites(true);
+
+    EXPECT_EQ(buf.flush(), 0u);
+    ChangefeedBuffer::TestHooks::failFeedWrites(false);
+    EXPECT_EQ(dlq.size(), 1u);
+    const auto entry = dlq.getEntry(1);
+    EXPECT_EQ(entry.event.key, "durable_handoff");
+    EXPECT_EQ(*entry.event.value, "canonical");
+
+    const auto stats = buf.getStats();
+    EXPECT_EQ(stats.current_buffer_size, 0u);
+    EXPECT_EQ(stats.current_buffer_memory, 0u);
+    EXPECT_EQ(stats.events_dead_lettered.load(), 1u);
+    EXPECT_EQ(stats.events_buffered.load(),
+              stats.events_flushed.load() +
+              stats.events_dead_lettered.load() +
+              stats.current_buffer_size);
+    buf.stop();
+}
+
 TEST_F(ChangefeedBufferTest, StatsSnapshotsRemainStableAfterMutation) {
     ChangefeedBufferConfig cfg;
     cfg.async_flush = false;
@@ -331,6 +459,68 @@ TEST_F(ChangefeedBufferTest, StatsSnapshotsRemainStableAfterMutation) {
     EXPECT_EQ(snapshot.current_buffer_size, 1u);
     EXPECT_EQ(snapshot.events_buffered.load(), 1u);
     EXPECT_EQ(buf.getStats().current_buffer_size, 2u);
+}
+
+TEST_F(ChangefeedBufferTest, ReentrantSubscriberCanEnqueueWithoutDeadlock) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 1;
+    cfg.max_total_events = 10;
+    cfg.compress_payloads = false;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    buf.start();
+
+    std::atomic<bool> callback_recorded{false};
+    std::atomic<size_t> callback_count{0};
+    auto subscription = changefeed_->subscribe(
+        {},
+        [&](const Changefeed::ChangeEvent& event) {
+            ++callback_count;
+            if (event.key == "outer" && !callback_recorded.exchange(true)) {
+                buf.recordEvent(makePut("inner"));
+            }
+        });
+
+    EXPECT_EQ(buf.recordEvent(makePut("outer")).sequence, 0u);
+    EXPECT_GE(callback_count.load(), 2u);
+    EXPECT_TRUE(callback_recorded.load());
+    EXPECT_EQ(buf.getStats().current_buffer_size, 0u);
+}
+
+TEST_F(ChangefeedBufferTest, StopWaitsForConcurrentProducer) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 1000;
+    cfg.max_total_events = 10000;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    buf.start();
+
+    std::atomic<size_t> attempts{0};
+    std::atomic<bool> start{false};
+    std::thread producer([&] {
+        while (!start.load()) {
+            std::this_thread::yield();
+        }
+        for (size_t i = 0; i < 200; ++i) {
+            try {
+                buf.recordEvent(makePut("stop_race_" + std::to_string(i)));
+                ++attempts;
+            } catch (const CDCException& ex) {
+                if (ex.code() != ErrorCode::BUFFER_NOT_RUNNING) {
+                    throw;
+                }
+            }
+        }
+    });
+
+    start = true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    buf.stop();
+    producer.join();
+
+    EXPECT_GT(attempts.load(), 0u);
+    EXPECT_FALSE(buf.isRunning());
+    EXPECT_EQ(buf.getStats().current_buffer_size, 0u);
 }
 
 // ---------------------------------------------------------------------------
@@ -356,6 +546,51 @@ TEST_F(ChangefeedBufferTest, ExplicitFlushWritesToChangefeed) {
     EXPECT_EQ(events.size(), 5u);
 
     buf.stop();
+}
+
+TEST_F(ChangefeedBufferTest, SameKeyPutDeleteOrderIsAdmissionOrder) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 100;
+    cfg.compress_payloads = false;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    buf.start();
+
+    buf.recordEvent(makeDelete("ordered_key"));
+    buf.recordEvent(makePut("ordered_key", "new-value"));
+    EXPECT_EQ(buf.flush(), 2u);
+
+    const auto events = changefeed_->listEvents();
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_EQ(events[0].type, Changefeed::ChangeEventType::EVENT_DELETE);
+    EXPECT_EQ(events[1].type, Changefeed::ChangeEventType::EVENT_PUT);
+    EXPECT_EQ(events[1].key, events[0].key);
+    EXPECT_EQ(*events[1].value, "new-value");
+    buf.stop();
+}
+
+TEST_F(ChangefeedBufferTest, StopReportsPartialFlushAndPreservesUnresolvedTail) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 100;
+    cfg.max_retry_attempts = 0;
+    cfg.compress_payloads = false;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    buf.start();
+
+    buf.recordEvent(makePut("published_before_stop", "ok"));
+    auto corrupt = makePut("retained_at_stop", "not-zstd");
+    corrupt.metadata["_compressed"] = true;
+    buf.recordEvent(corrupt);
+
+    EXPECT_THROW(buf.stop(), CDCException);
+    EXPECT_FALSE(buf.isRunning());
+    const auto stats = buf.getStats();
+    EXPECT_EQ(stats.events_flushed.load(), 1u);
+    EXPECT_EQ(stats.current_buffer_size, 1u);
+    EXPECT_GT(stats.current_buffer_memory, 0u);
+    ASSERT_EQ(changefeed_->listEvents().size(), 1u);
+    EXPECT_EQ(changefeed_->listEvents().front().key, "published_before_stop");
 }
 
 TEST_F(ChangefeedBufferTest, FlushEmptyBufferReturnsZero) {

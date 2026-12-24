@@ -39,6 +39,10 @@
 #include "cdc/consumer_group.h"
 #include "cdc/cdc_delivery_contract.h"
 #include "cdc/delivery_tracker.h"
+#ifdef THEMIS_ENABLE_WEBSOCKET
+#include "cdc/ws_transport.h"
+#include "cdc/cdc_metrics.h"
+#endif
 
 #include <filesystem>
 #include <memory>
@@ -131,6 +135,7 @@ TEST_F(TransportDegradationTest, TRD01_TrackDeliveryRecordsPending) {
     auto stats = tracker.getStats("consumer_a");
     ASSERT_TRUE(stats.has_value());
     EXPECT_EQ(stats->pending_count,   5u);
+    EXPECT_EQ(stats->total_accepted, 5u);
     EXPECT_EQ(stats->total_delivered, 5u);
     EXPECT_EQ(stats->total_acknowledged, 0u);
 }
@@ -292,3 +297,80 @@ TEST_F(TransportDegradationTest, TRD08_AcknowledgeReturnsFalseForUnknownContext)
     EXPECT_FALSE(tracker.acknowledge("consumer_f", 50u))
         << "Duplicate ack must return false";
 }
+
+#ifdef THEMIS_ENABLE_WEBSOCKET
+TEST_F(TransportDegradationTest,
+       TRD09_UnavailableTransportProviderIsIncomplete) {
+    WsTransport transport(nullptr);
+    transport.addSession("session");
+    WsTransport::SubscriptionFilter filter;
+    transport.subscribe("session", "subscription", filter);
+
+    const auto result = transport.pollAndDeliver(
+        [](const std::string&, const std::string&) {
+            return CdcDeliveryResult::delivered();
+        });
+
+    EXPECT_FALSE(result.complete);
+    EXPECT_EQ(result.failure_class,
+              CdcTransportFailureClass::BackendUnreachable);
+    EXPECT_EQ(result.delivered, 0u);
+}
+
+TEST_F(TransportDegradationTest,
+       TRD10_SendFailureDoesNotAdvanceOrReportDelivery) {
+    seedEvents(1);
+    CDCMetrics metrics;
+    WsTransport transport(changefeed.get(), 0, &metrics);
+    transport.addSession("session");
+    WsTransport::SubscriptionFilter filter;
+    transport.subscribe("session", "subscription", filter);
+
+    int send_calls = 0;
+    const auto result = transport.pollAndDeliver(
+        [&send_calls](const std::string&, const std::string&) {
+            ++send_calls;
+            return CdcDeliveryResult::failed(
+                CdcTransportFailureClass::InternalError);
+        });
+
+    EXPECT_FALSE(result.complete);
+    EXPECT_EQ(result.failure_class, CdcTransportFailureClass::InternalError);
+    EXPECT_EQ(result.accepted, 1u);
+    EXPECT_EQ(result.delivered, 0u);
+    EXPECT_EQ(metrics.transport_events_accepted.load(), 1u);
+    EXPECT_EQ(metrics.transport_events_delivered.load(), 0u);
+
+    transport.pollAndDeliver(
+        [&send_calls](const std::string&, const std::string&) {
+            ++send_calls;
+            return CdcDeliveryResult::failed(
+                CdcTransportFailureClass::InternalError);
+        });
+    EXPECT_EQ(send_calls, 2)
+        << "A failed provider send must leave the sequence for retry";
+}
+
+TEST_F(TransportDegradationTest,
+       TRD11_QueueOverflowRetainsBackpressureFailureClass) {
+    seedEvents(2);
+    WsTransport transport(
+        changefeed.get(), WsTransport::kDefaultPollIntervalMs,
+        nullptr, /*max_pending_events=*/1);
+    transport.addSession("session");
+    WsTransport::SubscriptionFilter filter;
+    transport.subscribe("session", "subscription", filter);
+
+    const auto result = transport.pollAndDeliver(
+        [](const std::string&, const std::string&) {
+            return CdcDeliveryResult::delivered();
+        });
+
+    EXPECT_FALSE(result.complete);
+    EXPECT_EQ(result.failure_class,
+              CdcTransportFailureClass::BackpressureRequired);
+    EXPECT_EQ(result.delivered, 0u);
+    EXPECT_EQ(transport.getStats().total_overflow_closes, 1u);
+    EXPECT_EQ(transport.getStats().active_sessions, 0u);
+}
+#endif

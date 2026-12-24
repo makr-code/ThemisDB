@@ -60,6 +60,20 @@ static bool validEntityTenant(std::string_view tenant) {
     return tenant.empty() || KeySchema::isValidNamespaceComponent(tenant);
 }
 
+static bool validEntityCDCContext(
+    std::string_view transaction_tenant,
+    const TransactionManager::Transaction::EntityCDCContext& context) {
+    if (!validEntityTenant(context.tenant_id) ||
+        (!transaction_tenant.empty() &&
+         !context.tenant_id.empty() &&
+         transaction_tenant != context.tenant_id)) {
+        return false;
+    }
+    return context.batch_size == 0
+        ? context.batch_id.empty() && context.batch_index == 0
+        : !context.batch_id.empty() && context.batch_index < context.batch_size;
+}
+
 static bool rollbackStorageConfirmed(TransactionManager::RollbackOutcome outcome) {
     return outcome == TransactionManager::RollbackOutcome::RolledBack ||
         outcome ==
@@ -637,7 +651,8 @@ TransactionManager::TransactionId TransactionManager::beginTransaction(Isolation
         txn_id, db_, secIdx_, graphIdx_, vecIdx_, isolation,
         &lock_manager_, std::string_view{}, owner_lifetime_,
         outbox_sequence_allocator_,
-        entity_wal_outbox_required_.load(std::memory_order_acquire)));
+        entity_wal_outbox_required_.load(std::memory_order_acquire),
+        cdc_outbox_enabled_.load(std::memory_order_acquire)));
     // Inject history/conflict managers so the transaction can record history entries
     // and build conflict artifacts.
     txn->history_mgr_  = history_mgr_;
@@ -694,6 +709,8 @@ TransactionManager::TransactionId TransactionManager::beginTransaction(
                                               std::string(tenant_id), owner_lifetime_,
                                               outbox_sequence_allocator_,
                                               entity_wal_outbox_required_.load(
+                                                  std::memory_order_acquire),
+                                              cdc_outbox_enabled_.load(
                                                   std::memory_order_acquire)));
     txn->history_mgr_  = history_mgr_;
     txn->conflict_mgr_ = conflict_mgr_;
@@ -753,6 +770,16 @@ void TransactionManager::setEntityWALOutboxRequired(bool required) {
             "while transactions are active");
     }
     entity_wal_outbox_required_.store(required, std::memory_order_release);
+}
+
+void TransactionManager::setCDCOutboxEnabled(bool enabled) {
+    std::lock_guard<std::mutex> lock(sessions_mutex_);
+    if (!active_transactions_.empty()) {
+        throw std::runtime_error(
+            "TransactionManager CDC outbox policy cannot change while "
+            "transactions are active");
+    }
+    cdc_outbox_enabled_.store(enabled, std::memory_order_release);
 }
 
 /**
@@ -1472,7 +1499,8 @@ TransactionManager::Transaction TransactionManager::begin(IsolationLevel isolati
         txn_id, db_, secIdx_, graphIdx_, vecIdx_, isolation,
         &lock_manager_, std::string_view{}, nullptr,
         outbox_sequence_allocator_,
-        entity_wal_outbox_required_.load(std::memory_order_acquire));
+        entity_wal_outbox_required_.load(std::memory_order_acquire),
+        cdc_outbox_enabled_.load(std::memory_order_acquire));
     txn.history_mgr_  = history_mgr_;
     txn.conflict_mgr_ = conflict_mgr_;
     applyDefaultTimeout(txn);
@@ -1490,7 +1518,7 @@ TransactionManager::Transaction::Transaction(TransactionId id,
                                              LockManager* lock_manager,
                                              std::string_view tenant_id)
     : Transaction(id, db, secIdx, graphIdx, vecIdx, isolation,
-                  lock_manager, tenant_id, nullptr, nullptr, false) {}
+                  lock_manager, tenant_id, nullptr, nullptr, false, true) {}
 
 TransactionManager::Transaction::Transaction(
     TransactionId id,
@@ -1503,12 +1531,14 @@ TransactionManager::Transaction::Transaction(
     std::string_view tenant_id,
     std::shared_ptr<OwnerLifetime> owner_lifetime,
     std::shared_ptr<OutboxSequenceAllocator> outbox_sequence_allocator,
-    bool entity_wal_outbox_required)
+    bool entity_wal_outbox_required,
+    bool cdc_outbox_enabled)
     : id_(id), owner_lifetime_(std::move(owner_lifetime)),
       db_(db), secIdx_(secIdx), graphIdx_(graphIdx),
       vecIdx_(vecIdx), isolation_(isolation),
       start_time_(std::chrono::system_clock::now()),
       entity_wal_outbox_required_(entity_wal_outbox_required),
+      cdc_outbox_enabled_(cdc_outbox_enabled),
       lock_manager_(lock_manager),
       outbox_sequence_allocator_(
           std::move(outbox_sequence_allocator)),
@@ -1625,6 +1655,7 @@ TransactionManager::Transaction::Transaction(Transaction&& other)
       confirmed_storage_outcome_(other.confirmed_storage_outcome_),
       record_publication_state_(other.record_publication_state_),
       entity_wal_outbox_required_(other.entity_wal_outbox_required_),
+      cdc_outbox_enabled_(other.cdc_outbox_enabled_),
       entity_mutation_count_(other.entity_mutation_count_),
       entity_wal_outbox_count_(other.entity_wal_outbox_count_),
       entity_wal_mutations_(std::move(other.entity_wal_mutations_)),
@@ -1715,6 +1746,7 @@ TransactionManager::Transaction& TransactionManager::Transaction::operator=(Tran
         confirmed_storage_outcome_ = other.confirmed_storage_outcome_;
         record_publication_state_ = other.record_publication_state_;
         entity_wal_outbox_required_ = other.entity_wal_outbox_required_;
+        cdc_outbox_enabled_ = other.cdc_outbox_enabled_;
         entity_mutation_count_ = other.entity_mutation_count_;
         entity_wal_outbox_count_ = other.entity_wal_outbox_count_;
         entity_wal_mutations_ = std::move(other.entity_wal_mutations_);
@@ -1754,7 +1786,10 @@ TransactionManager::Status TransactionManager::Transaction::setReadOnly([[maybe_
  * @return Return value.
  * @details Calls: isActive(), Status::Error(), isTimedOut(), serialize(), makeNamespacedKey(), std::string(), getPrimaryKey(), checkSerializableWriteConflict().
  */
-TransactionManager::Status TransactionManager::Transaction::putEntity(std::string_view table, const BaseEntity& entity) {
+TransactionManager::Status TransactionManager::Transaction::putEntity(
+    std::string_view table,
+    const BaseEntity& entity,
+    const EntityCDCContext& cdc_context) {
     std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
         return Status::Error("putEntity: keine aktive Transaktion");
@@ -1769,6 +1804,9 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(std::strin
     const std::string pk = entity.getPrimaryKey();
     if (!validEntityKeyComponents(tenant_id_, table, pk)) {
         return Status::Error("putEntity: invalid tenant, table, or primary key");
+    }
+    if (!validEntityCDCContext(tenant_id_, cdc_context)) {
+        return Status::Error("putEntity: invalid CDC mutation context");
     }
     const std::string key = KeySchema::makeRelationalKey(
         makeNamespacedTable(table), pk);
@@ -1836,7 +1874,7 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(std::strin
     // A normal put is also the explicit migration point for an existing legacy
     // entity: the write and its first marker commit atomically.
     return stageEntityPut(
-        table, entity, current_version + 1, &preimage.value());
+        table, entity, current_version + 1, cdc_context, &preimage.value());
 }
 
 /**
@@ -1846,7 +1884,10 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(std::strin
  * @return Return value.
  * @details Calls: isActive(), Status::Error(), isTimedOut(), makeNamespacedKey(), std::string(), checkSerializableWriteConflict(), empty(), count().
  */
-TransactionManager::Status TransactionManager::Transaction::eraseEntity(std::string_view table, std::string_view pk) {
+TransactionManager::Status TransactionManager::Transaction::eraseEntity(
+    std::string_view table,
+    std::string_view pk,
+    const EntityCDCContext& cdc_context) {
     std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
         return Status::Error("eraseEntity: keine aktive Transaktion");
@@ -1859,6 +1900,9 @@ TransactionManager::Status TransactionManager::Transaction::eraseEntity(std::str
     }
     if (!validEntityKeyComponents(tenant_id_, table, pk)) {
         return Status::Error("eraseEntity: invalid tenant, table, or primary key");
+    }
+    if (!validEntityCDCContext(tenant_id_, cdc_context)) {
+        return Status::Error("eraseEntity: invalid CDC mutation context");
     }
     const auto ddl_generation = db_.get("idxddl:generation");
     if (!ddl_generation) {
@@ -1930,7 +1974,7 @@ TransactionManager::Status TransactionManager::Transaction::eraseEntity(std::str
     }
     const uint64_t next_version = entity_exists ? current_version + 1 : current_version;
 
-    return stageEntityErase(table, pk, next_version);
+    return stageEntityErase(table, pk, next_version, cdc_context);
 }
 
 TransactionManager::Status
@@ -1948,9 +1992,11 @@ TransactionManager::Transaction::stageEntityWALOutbox(
     if (read_only_) {
         return Status::Error("stageEntityWALOutbox: transaction is read-only");
     }
-    if (operation_type != "INSERT" && operation_type != "DELETE") {
+    if (operation_type != "INSERT" &&
+        operation_type != "UPDATE" &&
+        operation_type != "DELETE") {
         return Status::Error(
-            "stageEntityWALOutbox: operation type must be INSERT or DELETE");
+            "stageEntityWALOutbox: operation type must be INSERT, UPDATE, or DELETE");
     }
 
     nlohmann::json payload;
@@ -1986,10 +2032,10 @@ TransactionManager::Transaction::stageEntityWALOutbox(
         return Status::Error(
             "stageEntityWALOutbox: invalid entity-v1 batch identity");
     }
-    if (operation_type == "INSERT" &&
+    if (operation_type != "DELETE" &&
         (!payload.contains("entity") || !payload.at("entity").is_object())) {
         return Status::Error(
-            "stageEntityWALOutbox: INSERT payload is missing its entity");
+            "stageEntityWALOutbox: PUT payload is missing its entity");
     }
     if (operation_type == "DELETE" && payload.contains("entity")) {
         return Status::Error(
@@ -2003,11 +2049,11 @@ TransactionManager::Transaction::stageEntityWALOutbox(
         return Status::Error(
             "stageEntityWALOutbox: failed to read canonical entity version");
     }
-    if (operation_type == "INSERT" &&
+    if (operation_type != "DELETE" &&
         (!entity_version.value() ||
          *entity_version.value() == 0)) {
         return Status::Error(
-            "stageEntityWALOutbox: INSERT entity version must be positive");
+            "stageEntityWALOutbox: PUT entity version must be positive");
     }
     payload["entity_version"] =
         entity_version.value().value_or(uint64_t{0});
@@ -2550,6 +2596,29 @@ TransactionManager::Status TransactionManager::Transaction::addEdge(
     if (read_only_) {
       return Status::Error("addEdge: transaction is read-only");
     }
+    const auto edge_id = edgeEntity.getFieldAsString("id");
+    if (!edge_id || edge_id->empty()) {
+        return Status::Error("addEdge: edge ID is required");
+    }
+    std::optional<std::string> before_snapshot;
+    if (cdc_outbox_enabled_) {
+        const auto preimage =
+            graphIdx_.readEdgeDocument(*edge_id, *mvcc_txn_);
+        if (!preimage.first.ok) {
+            return Status::Error(
+                "addEdge: canonical graph preimage read failed: " +
+                preimage.first.message);
+        }
+        if (preimage.second) {
+            const auto previous =
+                BaseEntity::deserialize(*edge_id, *preimage.second);
+            if (!previous.isParseSuccessful()) {
+                return Status::Error(
+                    "addEdge: stored edge cannot be decoded for CDC");
+            }
+            before_snapshot = previous.toJson();
+        }
+    }
     GraphIndexManager::EdgeMutationResult graph_outcome;
     const auto status =
         graphIdx_.addEdge(edgeEntity, *mvcc_txn_, graph_outcome);
@@ -2560,10 +2629,6 @@ TransactionManager::Status TransactionManager::Transaction::addEdge(
     outcome.previous_from = std::move(graph_outcome.previousFrom);
     outcome.previous_to = std::move(graph_outcome.previousTo);
     outcome.previous_graph_id = std::move(graph_outcome.previousGraphId);
-    const auto edge_id = edgeEntity.getFieldAsString("id");
-    if (!edge_id || edge_id->empty()) {
-        return Status::Error("addEdge: graph manager accepted an invalid edge ID");
-    }
     const auto stored = graphIdx_.readEdgeDocument(*edge_id, *mvcc_txn_);
     if (!stored.first.ok || !stored.second) {
         const auto cleanup = rollbackOutcome();
@@ -2584,17 +2649,26 @@ TransactionManager::Status TransactionManager::Transaction::addEdge(
             edgeEntity.getFieldAsString("_graph").value_or("default");
         const auto graph_id =
             raw_graph_id.empty() ? std::string{"default"} : raw_graph_id;
-        cdc::OutboxWriter outbox_writer(db_.getRawDB());
-        cdc::OutboxRecord outbox;
-        outbox.collection =
-            "graph-v1/" + graph_id + "/edges";
-        outbox.key = *edge_id;
-        outbox.event_type = Changefeed::ChangeEventType::EVENT_PUT;
-        outbox.value = canonical.toJson();
-        outbox.metadata["tx_id"] = id_;
-        outbox_writer.writeToOutbox(*mvcc_txn_, outbox);
+        if (cdc_outbox_enabled_) {
+            cdc::OutboxRecord outbox;
+            outbox.collection =
+                "graph-v1/" + graph_id + "/edges";
+            outbox.key = outbox.collection + ":" + *edge_id;
+            outbox.event_type = Changefeed::ChangeEventType::EVENT_PUT;
+            outbox.value = canonical.toJson();
+            outbox.before_snapshot = std::move(before_snapshot);
+            outbox.after_snapshot = outbox.value;
+            outbox.metadata = {
+                {"tx_id", id_},
+                {"collection", outbox.collection},
+                {"pk", *edge_id},
+                {"cdc_operation",
+                 outbox.before_snapshot ? "UPDATE" : "INSERT"},
+            };
+            pending_outbox_records_.push_back(std::move(outbox));
+        }
         graph_wal_mutations_.push_back(GraphWALMutation{
-            "INSERT",
+            outcome.previous_from ? "UPDATE" : "INSERT",
             "edge",
             *edge_id,
             graph_id,
@@ -2628,6 +2702,23 @@ TransactionManager::Transaction::putNode(const BaseEntity& node) {
     if (vertex_id.empty()) {
         return Status::Error("putNode: node primary key is required");
     }
+    const auto preimage =
+        graphIdx_.readNodeDocument(vertex_id, *mvcc_txn_);
+    if (!preimage.first.ok) {
+        return Status::Error(
+            "putNode: canonical node preimage read failed: " +
+            preimage.first.message);
+    }
+    std::optional<std::string> before_snapshot;
+    if (cdc_outbox_enabled_ && preimage.second) {
+        const auto previous =
+            BaseEntity::deserialize(vertex_id, *preimage.second);
+        if (!previous.isParseSuccessful()) {
+            return Status::Error(
+                "putNode: stored node cannot be decoded for CDC");
+        }
+        before_snapshot = previous.toJson();
+    }
     const auto status = graphIdx_.putNode(node, *mvcc_txn_);
     if (!status.ok) {
         return Status::Error("putNode: " + status.message);
@@ -2645,16 +2736,25 @@ TransactionManager::Transaction::putNode(const BaseEntity& node) {
         if (!canonical.isParseSuccessful()) {
             throw std::runtime_error("stored node cannot be decoded");
         }
-        cdc::OutboxWriter outbox_writer(db_.getRawDB());
-        cdc::OutboxRecord outbox;
-        outbox.collection = "graph-v1/default/nodes";
-        outbox.key = vertex_id;
-        outbox.event_type = Changefeed::ChangeEventType::EVENT_PUT;
-        outbox.value = canonical.toJson();
-        outbox.metadata["tx_id"] = id_;
-        outbox_writer.writeToOutbox(*mvcc_txn_, outbox);
+        if (cdc_outbox_enabled_) {
+            cdc::OutboxRecord outbox;
+            outbox.collection = "graph-v1/default/nodes";
+            outbox.key = outbox.collection + ":" + vertex_id;
+            outbox.event_type = Changefeed::ChangeEventType::EVENT_PUT;
+            outbox.value = canonical.toJson();
+            outbox.before_snapshot = std::move(before_snapshot);
+            outbox.after_snapshot = outbox.value;
+            outbox.metadata = {
+                {"tx_id", id_},
+                {"collection", outbox.collection},
+                {"pk", vertex_id},
+                {"cdc_operation",
+                 outbox.before_snapshot ? "UPDATE" : "INSERT"},
+            };
+            pending_outbox_records_.push_back(std::move(outbox));
+        }
         graph_wal_mutations_.push_back(GraphWALMutation{
-            "INSERT",
+            preimage.second ? "UPDATE" : "INSERT",
             "node",
             vertex_id,
             "default",
@@ -2691,6 +2791,25 @@ TransactionManager::Status TransactionManager::Transaction::deleteEdge(
     if (read_only_) {
       return Status::Error("deleteEdge: transaction is read-only");
     }
+    std::optional<std::string> before_snapshot;
+    if (cdc_outbox_enabled_) {
+        const auto preimage =
+            graphIdx_.readEdgeDocument(edgeId, *mvcc_txn_);
+        if (!preimage.first.ok) {
+            return Status::Error(
+                "deleteEdge: canonical graph preimage read failed: " +
+                preimage.first.message);
+        }
+        if (preimage.second) {
+            const auto previous =
+                BaseEntity::deserialize(edgeId, *preimage.second);
+            if (!previous.isParseSuccessful()) {
+                return Status::Error(
+                    "deleteEdge: stored edge cannot be decoded for CDC");
+            }
+            before_snapshot = previous.toJson();
+        }
+    }
     GraphIndexManager::EdgeMutationResult graph_outcome;
     const auto status =
         graphIdx_.deleteEdge(edgeId, *mvcc_txn_, graph_outcome);
@@ -2704,14 +2823,21 @@ TransactionManager::Status TransactionManager::Transaction::deleteEdge(
     const auto graph_id =
         outcome.previous_graph_id.value_or(std::string{"default"});
     try {
-        cdc::OutboxWriter outbox_writer(db_.getRawDB());
-        cdc::OutboxRecord outbox;
-        outbox.collection = "graph-v1/" + graph_id + "/edges";
-        outbox.key = std::string(edgeId);
-        outbox.event_type = Changefeed::ChangeEventType::EVENT_DELETE;
-        outbox.value = std::nullopt;
-        outbox.metadata["tx_id"] = id_;
-        outbox_writer.writeToOutbox(*mvcc_txn_, outbox);
+        if (cdc_outbox_enabled_ && before_snapshot) {
+            cdc::OutboxRecord outbox;
+            outbox.collection = "graph-v1/" + graph_id + "/edges";
+            outbox.key = outbox.collection + ":" + std::string(edgeId);
+            outbox.event_type = Changefeed::ChangeEventType::EVENT_DELETE;
+            outbox.value = std::nullopt;
+            outbox.before_snapshot = std::move(before_snapshot);
+            outbox.metadata = {
+                {"tx_id", id_},
+                {"collection", outbox.collection},
+                {"pk", std::string(edgeId)},
+                {"cdc_operation", "DELETE"},
+            };
+            pending_outbox_records_.push_back(std::move(outbox));
+        }
     } catch (const std::exception& exception) {
         const auto cleanup = rollbackOutcome();
         return rollbackOperationError(
@@ -2738,20 +2864,46 @@ TransactionManager::Transaction::deleteNode(std::string_view vertexId) {
     if (read_only_) {
         return Status::Error("deleteNode: transaction is read-only");
     }
+    std::optional<std::string> before_snapshot;
+    if (cdc_outbox_enabled_) {
+        const auto preimage =
+            graphIdx_.readNodeDocument(vertexId, *mvcc_txn_);
+        if (!preimage.first.ok) {
+            return Status::Error(
+                "deleteNode: canonical node preimage read failed: " +
+                preimage.first.message);
+        }
+        if (preimage.second) {
+            const auto previous =
+                BaseEntity::deserialize(vertexId, *preimage.second);
+            if (!previous.isParseSuccessful()) {
+                return Status::Error(
+                    "deleteNode: stored node cannot be decoded for CDC");
+            }
+            before_snapshot = previous.toJson();
+        }
+    }
     const auto status =
         graphIdx_.deleteNode(vertexId, *mvcc_txn_);
     if (!status.ok) {
         return Status::Error("deleteNode: " + status.message);
     }
     try {
-        cdc::OutboxWriter outbox_writer(db_.getRawDB());
-        cdc::OutboxRecord outbox;
-        outbox.collection = "graph-v1/default/nodes";
-        outbox.key = std::string(vertexId);
-        outbox.event_type = Changefeed::ChangeEventType::EVENT_DELETE;
-        outbox.value = std::nullopt;
-        outbox.metadata["tx_id"] = id_;
-        outbox_writer.writeToOutbox(*mvcc_txn_, outbox);
+        if (cdc_outbox_enabled_ && before_snapshot) {
+            cdc::OutboxRecord outbox;
+            outbox.collection = "graph-v1/default/nodes";
+            outbox.key = outbox.collection + ":" + std::string(vertexId);
+            outbox.event_type = Changefeed::ChangeEventType::EVENT_DELETE;
+            outbox.value = std::nullopt;
+            outbox.before_snapshot = std::move(before_snapshot);
+            outbox.metadata = {
+                {"tx_id", id_},
+                {"collection", outbox.collection},
+                {"pk", std::string(vertexId)},
+                {"cdc_operation", "DELETE"},
+            };
+            pending_outbox_records_.push_back(std::move(outbox));
+        }
     } catch (const std::exception& exception) {
         const auto cleanup = rollbackOutcome();
         return rollbackOperationError(
@@ -2840,6 +2992,7 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
     std::string_view table,
     const BaseEntity& entity,
     uint64_t new_version,
+    const EntityCDCContext& cdc_context,
     const std::optional<std::vector<uint8_t>>* preimage)
 {
     const std::string pk = entity.getPrimaryKey();
@@ -2930,29 +3083,56 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
             cleanup);
     }
 
-    try {
-        cdc::OutboxRecord outbox;
-        outbox.collection = std::string(table);
-        outbox.key = pk;
-        outbox.event_type = Changefeed::ChangeEventType::EVENT_PUT;
-        outbox.value = entity.toJson();
-        outbox.metadata["tx_id"] = id_;
-        pending_outbox_records_.push_back(std::move(outbox));
-    } catch (const std::exception& e) {
-        const auto cleanup = rollbackOutcome();
-        return rollbackOperationError(
-            "putEntity: transactional CDC outbox write failed: " +
-            std::string(e.what()) +
-            (rollbackStorageConfirmed(cleanup)
-                ? "; rollback confirmed"
-                : "; rollback failed, unknown, or superseded"),
-            cleanup);
+    if (cdc_outbox_enabled_) {
+        try {
+            cdc::OutboxRecord outbox;
+            outbox.collection = std::string(table);
+            outbox.key = std::string(table) + ":" + pk;
+            outbox.event_type = Changefeed::ChangeEventType::EVENT_PUT;
+            outbox.value = entity.toJson();
+            if (preimage && *preimage) {
+                outbox.before_snapshot =
+                    BaseEntity::deserialize(pk, **preimage).toJson();
+            }
+            outbox.after_snapshot = outbox.value;
+            outbox.metadata = {
+                {"tx_id", id_},
+                {"collection", std::string(table)},
+                {"pk", pk},
+                {"entity_version", new_version},
+                {"cdc_operation",
+                 preimage && *preimage ? "UPDATE" : "INSERT"},
+            };
+            const auto& tenant =
+                !tenant_id_.empty() ? tenant_id_ : cdc_context.tenant_id;
+            if (!tenant.empty()) {
+                outbox.metadata["tenant_id"] = tenant;
+            }
+            if (!cdc_context.principal_id.empty()) {
+                outbox.metadata["principal_id"] = cdc_context.principal_id;
+            }
+            if (cdc_context.batch_size > 0) {
+                outbox.metadata["batch_id"] = cdc_context.batch_id;
+                outbox.metadata["batch_index"] = cdc_context.batch_index;
+                outbox.metadata["batch_size"] = cdc_context.batch_size;
+            }
+            pending_outbox_records_.push_back(std::move(outbox));
+        } catch (const std::exception& e) {
+            const auto cleanup = rollbackOutcome();
+            return rollbackOperationError(
+                "putEntity: transactional CDC outbox write failed: " +
+                std::string(e.what()) +
+                (rollbackStorageConfirmed(cleanup)
+                    ? "; rollback confirmed"
+                    : "; rollback failed, unknown, or superseded"),
+                cleanup);
+        }
     }
 
     trackWrite(relational_key, "put");
     ++entity_mutation_count_;
     entity_wal_mutations_.push_back(EntityWALMutation{
-        "INSERT",
+        preimage && *preimage ? "UPDATE" : "INSERT",
         std::string(table),
         entity.getPrimaryKey(),
         new_version,
@@ -2963,7 +3143,10 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
 }
 
 TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
-    std::string_view table, std::string_view pk, uint64_t new_version)
+    std::string_view table,
+    std::string_view pk,
+    uint64_t new_version,
+    const EntityCDCContext& cdc_context)
 {
     if (!validEntityKeyComponents(tenant_id_, table, pk)) {
         return Status::Error("eraseEntity: invalid tenant, table, or primary key");
@@ -3028,23 +3211,46 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
             cleanup);
     }
 
-    try {
-        cdc::OutboxRecord outbox;
-        outbox.collection = std::string(table);
-        outbox.key = std::string(pk);
-        outbox.event_type = Changefeed::ChangeEventType::EVENT_DELETE;
-        outbox.value = std::nullopt;
-        outbox.metadata["tx_id"] = id_;
-        pending_outbox_records_.push_back(std::move(outbox));
-    } catch (const std::exception& e) {
-        const auto cleanup = rollbackOutcome();
-        return rollbackOperationError(
-            "eraseEntity: transactional CDC outbox write failed: " +
-            std::string(e.what()) +
-            (rollbackStorageConfirmed(cleanup)
-                ? "; rollback confirmed"
-                : "; rollback failed, unknown, or superseded"),
-            cleanup);
+    if (cdc_outbox_enabled_ && preimage.value()) {
+        try {
+            cdc::OutboxRecord outbox;
+            outbox.collection = std::string(table);
+            outbox.key = std::string(table) + ":" + std::string(pk);
+            outbox.event_type = Changefeed::ChangeEventType::EVENT_DELETE;
+            outbox.value = std::nullopt;
+            outbox.before_snapshot =
+                BaseEntity::deserialize(pk, *preimage.value()).toJson();
+            outbox.metadata = {
+                {"tx_id", id_},
+                {"collection", std::string(table)},
+                {"pk", std::string(pk)},
+                {"entity_version", new_version},
+                {"cdc_operation", "DELETE"},
+            };
+            const auto& tenant =
+                !tenant_id_.empty() ? tenant_id_ : cdc_context.tenant_id;
+            if (!tenant.empty()) {
+                outbox.metadata["tenant_id"] = tenant;
+            }
+            if (!cdc_context.principal_id.empty()) {
+                outbox.metadata["principal_id"] = cdc_context.principal_id;
+            }
+            if (cdc_context.batch_size > 0) {
+                outbox.metadata["batch_id"] = cdc_context.batch_id;
+                outbox.metadata["batch_index"] = cdc_context.batch_index;
+                outbox.metadata["batch_size"] = cdc_context.batch_size;
+            }
+            pending_outbox_records_.push_back(std::move(outbox));
+        } catch (const std::exception& e) {
+            const auto cleanup = rollbackOutcome();
+            return rollbackOperationError(
+                "eraseEntity: transactional CDC outbox write failed: " +
+                std::string(e.what()) +
+                (rollbackStorageConfirmed(cleanup)
+                    ? "; rollback confirmed"
+                    : "; rollback failed, unknown, or superseded"),
+                cleanup);
+        }
     }
 
     trackWrite(relational_key, "delete");
@@ -3220,7 +3426,8 @@ TransactionManager::Status TransactionManager::Transaction::optimisticPut(
       return Status::Error(conflict);
     }
 
-    auto status = stageEntityPut(table, entity, expected_version + 1);
+    auto status =
+        stageEntityPut(table, entity, expected_version + 1, {}, &entity_result.value());
     if (status.ok) {
         THEMIS_DEBUG("OCC optimisticPut: table={} pk={} version {} -> {}",
                      table, pk, expected_version, expected_version + 1);
@@ -3322,7 +3529,7 @@ TransactionManager::Status TransactionManager::Transaction::optimisticErase(
       return Status::Error(conflict);
     }
 
-    auto status = stageEntityErase(table, pk, current_version + 1);
+    auto status = stageEntityErase(table, pk, current_version + 1, {});
     if (status.ok) {
         THEMIS_DEBUG("OCC optimisticErase: table={} pk={} version={} tombstone={}",
                      table, pk, expected_version, current_version + 1);
@@ -3471,7 +3678,7 @@ TransactionManager::Status TransactionManager::Transaction::bulkPutEntities(
         }
         auto& current_preimage = current_preimages.at(relational_key);
         const auto status = stageEntityPut(
-            table, entity, ++version->second, &current_preimage);
+            table, entity, ++version->second, {}, &current_preimage);
         if (!status.ok) {
             if (!isFinished() && write_set_.size() > initial_write_count) {
                 rollback();
@@ -3822,9 +4029,10 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
     }
 
     // Read-only fast path: release the snapshot without writing to the WAL.
-    // An empty write set is also read-only even when callers did not opt in
-    // explicitly with setReadOnly().
-    if (read_only_ || write_set_.empty()) {
+    // Both entity-index bookkeeping and graph mutations must be absent before
+    // an empty transaction can release its snapshot without committing.
+    if (read_only_ ||
+        (write_set_.empty() && graph_mutation_count_ == 0)) {
         THEMIS_DEBUG(
             "Transaction {} has no staged writes — skipping WAL commit (duration: {} ms)",
             id_, getDurationMs());

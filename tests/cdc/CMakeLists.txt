@@ -13,7 +13,30 @@ foreach(_src IN LISTS CDC_MODULE_TEST_SOURCES)
         continue()
     endif()
 
-    add_executable(${_target} "${_src}")
+    set(_cdc_case_target "")
+    if(MSVC AND (_stem STREQUAL "test_cdc_consumer_group" OR
+                 _stem STREQUAL "test_cdc_ws_handler" OR
+                 _stem STREQUAL "test_cdc_materialized_view" OR
+                 _stem STREQUAL "test_cdc_kafka_producer"))
+        set(_cdc_case_target "${_target}_cases")
+        add_library(${_cdc_case_target} STATIC "${_src}")
+        target_include_directories(${_cdc_case_target} PRIVATE
+            ${THEMIS_ROOT_DIR}/include
+            ${THEMIS_ROOT_DIR}/src
+        )
+        target_link_libraries(${_cdc_case_target} PRIVATE
+            GTest::gtest
+            nlohmann_json::nlohmann_json
+            RocksDB::rocksdb
+        )
+        target_compile_definitions(${_cdc_case_target} PRIVATE THEMIS_TEST_BUILD=1)
+        target_compile_options(${_cdc_case_target} PRIVATE /Gy-)
+
+        add_executable(${_target} ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp)
+        target_link_libraries(${_target} PRIVATE ${_cdc_case_target})
+    else()
+        add_executable(${_target} "${_src}")
+    endif()
     target_include_directories(${_target} PRIVATE
         ${THEMIS_ROOT_DIR}/include
         ${THEMIS_ROOT_DIR}/src
@@ -21,9 +44,14 @@ foreach(_src IN LISTS CDC_MODULE_TEST_SOURCES)
     set(_cdc_test_libs ${TEST_LIBS})
     if(_stem STREQUAL "test_cdc_outbox")
         list(REMOVE_ITEM _cdc_test_libs ${TEST_GMOCK_LIB})
+    elseif(_stem STREQUAL "test_cdc_dead_letter_queue")
+        list(REMOVE_ITEM _cdc_test_libs GTest::gtest_main)
     elseif(_stem STREQUAL "test_cdc_changefeed_replay_gates" OR
            _stem STREQUAL "test_cdc_cross_collection_stream")
         set(_cdc_test_libs GTest::gtest GTest::gtest_main)
+    endif()
+    if(_cdc_case_target)
+        list(REMOVE_ITEM _cdc_test_libs GTest::gtest_main)
     endif()
     target_link_libraries(${_target} PRIVATE
         ${_cdc_test_libs}
@@ -47,7 +75,16 @@ foreach(_src IN LISTS CDC_MODULE_TEST_SOURCES)
     else()
         target_link_libraries(${_target} PRIVATE themis_core)
     endif()
-    if(MSVC AND _stem STREQUAL "test_cdc_cross_collection_stream")
+    if(MSVC AND (_stem STREQUAL "test_cdc_cross_collection_stream" OR
+                 _stem STREQUAL "test_cdc_materialized_view"))
+        target_compile_options(${_target} PRIVATE /Gy-)
+        target_link_options(${_target} PRIVATE /OPT:NOREF)
+    endif()
+    if(_cdc_case_target)
+        target_link_options(${_target} PRIVATE
+            /OPT:NOREF
+            "/WHOLEARCHIVE:$<TARGET_FILE:${_cdc_case_target}>")
+    elseif(MSVC AND _stem STREQUAL "test_cdc_dead_letter_queue")
         target_compile_options(${_target} PRIVATE /Gy-)
         target_link_options(${_target} PRIVATE /OPT:NOREF)
     endif()
@@ -109,6 +146,12 @@ foreach(_src IN LISTS CDC_MODULE_TEST_SOURCES)
             target_compile_definitions(${_target} PRIVATE THEMIS_ENABLE_KAFKA=1)
         endif()
     endif()
+    if(_stem STREQUAL "test_cdc_transport_degradation" AND
+       THEMIS_ENABLE_WEBSOCKET)
+        target_sources(${_target} PRIVATE
+            ${THEMIS_ROOT_DIR}/src/cdc/ws_transport.cpp
+        )
+    endif()
 
     if(_stem STREQUAL "test_cdc_changefeed_sequence_counter" AND WIN32)
         themis_sync_runtime_dlls_for_target(${_target})
@@ -124,9 +167,14 @@ foreach(_src IN LISTS CDC_MODULE_TEST_SOURCES)
         TIMEOUT 120
         LABELS cdc
     )
-    if(_stem STREQUAL "test_cdc_outbox")
+    if(_stem STREQUAL "test_cdc_outbox" OR
+       _stem STREQUAL "test_cdc_materialized_view")
         set_tests_properties(${_ctest} PROPERTIES
             FAIL_REGULAR_EXPRESSION "completed successfully but registered no test cases"
+        )
+    elseif(_stem STREQUAL "test_cdc_kafka_producer")
+        set_tests_properties(${_ctest} PROPERTIES
+            FAIL_REGULAR_EXPRESSION "completed successfully but registered no test cases|0 tests from 0 test suites ran|does NOT link in any test case"
         )
     endif()
 endforeach()

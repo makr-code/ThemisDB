@@ -67,12 +67,12 @@ COPILOT_BLOCKER_RE = re.compile(
     r"investigat(?:e|ion)|decid(?:e|ing|sion)|owner approval|approver|"
     r"representative hardware|owner disposition|hardware|named-topology|"
     r"multi-device|support tiers|release thresholds|human review required|"
-    r"publish|record|establish|specif(?:y|ication)|define|unverified)\b",
+    r"publish|record|establish|specif(?:y|ication)|define|harden|unverified)\b",
     re.I,
 )
 COPILOT_ACTION_RE = re.compile(
     r"\b(?:add|extend|implement|fix|remove|replace|migrate|update|support|"
-    r"verify|validate|test|harden|deduplicate|serialize|enforce|ensure|"
+    r"verify|validate|test|deduplicate|serialize|enforce|ensure|"
     r"introduce|refactor|wire|reject|limit|guard|route|integrate)\b",
     re.I,
 )

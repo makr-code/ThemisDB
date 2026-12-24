@@ -18,6 +18,11 @@ foreach(_src IN LISTS NET_BENCH_SOURCES)
     get_filename_component(_stem "${_src}" NAME_WE)
     set(_target "bench_network_${_stem}")
 
+    if(_stem STREQUAL "bench_resp3_gates" AND NOT THEMIS_ENABLE_RESP3)
+        message(STATUS "[benchmarks/network] Skipping RESP3 benchmark: capability disabled")
+        continue()
+    endif()
+
     if(TARGET ${_target})
         continue()
     endif()
@@ -36,6 +41,14 @@ foreach(_src IN LISTS NET_BENCH_SOURCES)
         spdlog::spdlog
         Threads::Threads
     )
+
+    if(_stem STREQUAL "bench_resp3_gates")
+        target_compile_definitions(${_target} PRIVATE THEMIS_ENABLE_RESP3=1)
+        target_compile_features(${_target} PRIVATE cxx_std_20)
+        if(TARGET themis_network)
+            target_link_libraries(${_target} PRIVATE themis_network)
+        endif()
+    endif()
 
     target_compile_definitions(${_target} PRIVATE THEMIS_BENCHMARK_BUILD=1)
     target_compile_features(${_target} PRIVATE cxx_std_17)

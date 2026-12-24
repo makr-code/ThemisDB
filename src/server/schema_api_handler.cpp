@@ -226,58 +226,6 @@ SchemaApiHandler::authorizeMetadataRequest(
 }
 
 /**
- * @brief Handle Get Schema.
- * @param[in] req Input parameter.
- * @return Return value.
- * @details Calls: Tracer::startSpan(), version(), set(), keep_alive(), setStatus(), body(), dump(), result().
- */
-http::response<http::string_body> SchemaApiHandler::handleGetSchema(
-    const http::request<http::string_body>& req
-) {
-    if (auto denied = authorizeMetadataRequest(req)) return std::move(*denied);
-    auto span = Tracer::startSpan("GET /schema");
-    http::response<http::string_body> res{http::status::ok, req.version()};
-    res.set(http::field::server, "ThemisDB");
-    res.set(http::field::content_type, "application/json");
-    res.keep_alive(req.keep_alive());
-
-    try {
-        if (!schema_mgr_) {
-            span.setStatus(false, "Schema manager not available");
-            json error_resp;
-            error_resp["status"] = "error";
-            error_resp["message"] = "Schema manager not available";
-            res.body() = error_resp.dump();
-            res.result(http::status::service_unavailable);
-            res.prepare_payload();
-            return res;
-        }
-
-        // Get full schema from SchemaManager
-        auto schema_json = schema_mgr_->toJSON();
-        res.body() = schema_json.dump(2);  // Pretty print with 2-space indent
-        res.prepare_payload();
-        
-        span.setStatus(true);
-        spdlog::debug("Schema API: Returned full schema");
-        return res;
-        
-    } catch (const std::exception& e) {
-        span.recordError(e.what());
-        span.setStatus(false, e.what());
-        spdlog::error("Schema API error: {}", e.what());
-        
-        json error_resp;
-        error_resp["status"] = "error";
-        error_resp["message"] = std::string("Failed to retrieve schema: ") + e.what();
-        res.body() = error_resp.dump();
-        res.result(http::status::internal_server_error);
-        res.prepare_payload();
-        return res;
-    }
-}
-
-/**
  * @brief Handle Get Tables.
  * @param[in] req Input parameter.
  * @return Return value.

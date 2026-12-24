@@ -42,6 +42,7 @@ protected:
         vector_index_ = std::make_shared<themis::VectorIndexManager>(*storage_);
         tx_manager_ = std::make_shared<themis::TransactionManager>(*storage_, *secondary_index_, *graph_index_, *vector_index_);
         themis::server::HttpServer::Config scfg; scfg.host = "127.0.0.1"; scfg.port = 18085; scfg.num_threads = 2;
+        scfg.feature_cdc = cdcEnabledAtStartup();
         server_ = std::make_unique<themis::server::HttpServer>(scfg, storage_, secondary_index_, graph_index_, vector_index_, tx_manager_);
         server_->start();
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -77,6 +78,7 @@ protected:
             return http::response<http::string_body>{http::status::internal_server_error, 11};
         }
     }
+    virtual bool cdcEnabledAtStartup() const { return false; }
 
     std::unique_ptr<themis::server::HttpServer> server_;
     std::shared_ptr<themis::RocksDBWrapper> storage_;
@@ -115,10 +117,11 @@ TEST_F(HttpConfigTest, PostConfig_UpdateRequestTimeout) {
 }
 
 TEST_F(HttpConfigTest, PostConfig_UpdateFeatureFlags) {
-    // Enable CDC feature flag
+    // Reaffirming the startup CDC value is a no-op; the other live flags remain
+    // runtime-toggleable.
     json body = {
         {"features", {
-            {"cdc", true},
+            {"cdc", false},
             {"semantic_cache", false}
         }}
     };
@@ -128,8 +131,54 @@ TEST_F(HttpConfigTest, PostConfig_UpdateFeatureFlags) {
     // Verify feature flags in response
     auto conf = json::parse(res.body());
     ASSERT_TRUE(conf.contains("features"));
-    ASSERT_EQ(conf["features"]["cdc"], true);
+    ASSERT_EQ(conf["features"]["cdc"], false);
     ASSERT_EQ(conf["features"]["semantic_cache"], false);
+}
+
+TEST_F(HttpConfigTest, PostConfig_RejectsCdcRuntimeEnableWithoutAdvertisingChange) {
+    json body = {
+        {"features", {
+            {"cdc", true},
+            // Prove startup-only CDC rejection happens before applying any
+            // other field from the same patch.
+            {"semantic_cache", true}
+        }}
+    };
+    auto res = post("/config", body);
+    ASSERT_EQ(res.result(), http::status::service_unavailable) << res.body();
+    const auto error = json::parse(res.body());
+    EXPECT_NE(error.value("message", "").find("startup-only"),
+              std::string::npos);
+
+    auto get_res = get("/config");
+    ASSERT_EQ(get_res.result(), http::status::ok) << get_res.body();
+    const auto conf = json::parse(get_res.body());
+    EXPECT_FALSE(conf["features"]["cdc"]);
+    EXPECT_FALSE(conf["features"]["semantic_cache"]);
+}
+
+class HttpConfigCdcEnabledTest : public HttpConfigTest {
+protected:
+    bool cdcEnabledAtStartup() const override { return true; }
+};
+
+TEST_F(HttpConfigCdcEnabledTest,
+       PostConfig_RejectsCdcRuntimeDisableWithoutAdvertisingChange) {
+    json body = {
+        {"features", {
+            {"cdc", false}
+        }}
+    };
+    auto res = post("/config", body);
+    ASSERT_EQ(res.result(), http::status::bad_request) << res.body();
+    const auto error = json::parse(res.body());
+    EXPECT_NE(error.value("message", "").find("startup-only"),
+              std::string::npos);
+
+    auto get_res = get("/config");
+    ASSERT_EQ(get_res.result(), http::status::ok) << get_res.body();
+    const auto conf = json::parse(get_res.body());
+    EXPECT_TRUE(conf["features"]["cdc"]);
 }
 
 TEST_F(HttpConfigTest, PostConfig_RejectInvalidTimeout) {

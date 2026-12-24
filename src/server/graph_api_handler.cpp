@@ -227,10 +227,14 @@ http::response<http::string_body> GraphApiHandler::handleEdgeCreate(
                         graph_status.message,
                     req);
             }
+            const std::string_view operation_type =
+                (mutation.previous_from || mutation.previous_to)
+                    ? "UPDATE"
+                    : "INSERT";
             uint64_t operation_id = 0;
             const auto outbox_status =
                 transaction->stageGraphWALOutbox(
-                    "INSERT", graph_payload.dump(), operation_id);
+                    operation_type, graph_payload.dump(), operation_id);
             if (!outbox_status.ok) {
                 (void)tx_manager_->rollbackTransaction(transaction_id);
                 return makeErrorResponse(
