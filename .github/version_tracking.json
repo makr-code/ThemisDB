@@ -63567,14 +63567,6 @@
     "score": 94.0,
     "recent_commits": 0
   },
-  "src/llm/api/docs_assistant_adapter.cpp": {
-    "version": "0.0.505",
-    "last_update": "2026-12-24 07:18:03 UTC",
-    "author": "unknown",
-    "maturity_level": "🟢 PRODUCTION-READY",
-    "score": 100.0,
-    "recent_commits": 0
-  },
   "src/llm/api/embedded_llm_adapter.cpp": {
     "version": "0.0.505",
     "last_update": "2026-12-24 07:18:03 UTC",

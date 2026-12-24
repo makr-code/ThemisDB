@@ -1684,8 +1684,8 @@ if(THEMIS_ENABLE_VULKAN)
 endif()
 
 # Optional split for very large LLM builds (notably MSVC toolchains).
-# Keep the real EmbeddedLLM implementation in the core module. Circular
-# consumers link against the API registry module, not a duplicate implementation.
+# Keep the real assistant implementations in the core module. Circular
+# consumers link against the API registry module, not duplicate implementations.
 if(THEMIS_BUILD_MODULAR AND THEMIS_MODULE_LLM)
     list(REMOVE_ITEM THEMIS_LLM_SOURCES
         ../src/llm/applications/themis_help_lora.cpp
@@ -1718,7 +1718,7 @@ if(THEMIS_BUILD_MODULAR AND THEMIS_MODULE_LLM)
 endif()
 
 # The small LLM API module owns registries and lightweight adapters.
-# Concrete DocsAssistant and EmbeddedLLM behavior remains in the real core implementation.
+# Concrete DocsAssistant and EmbeddedLLM behavior remains in the core implementation.
 set(THEMIS_LLM_API_SOURCES
     ../src/llm/prompt_policy.cpp
     ../src/llm/llm_factory_stub.cpp
@@ -3052,7 +3052,7 @@ function(themis_build_modular)
     endif()
     
     if(THEMIS_MODULE_LLM)
-        # Small API module providing DocsAssistant/EmbeddedLLM/ThemisHelpLoRA
+        # Small API module providing EmbeddedLLM/ThemisHelpLoRA adapters
         # and factory registrations for runtime components that must resolve even
         # when the heavier LLM implementation is split or not linked in the final
         # target graph.

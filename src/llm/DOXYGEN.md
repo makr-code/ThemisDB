@@ -2,7 +2,7 @@
 
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-02
+Last Updated: 2026-12-24
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -27581,70 +27581,6 @@ source_weight: 60
 - Source: `include/llm/docs_assistant.h`:118
 - Brief: n/a
 - Parameters: none
-
-### themis::llm::DocsAssistant::Impl
-
-#### `Impl()`
-- Source: `src/llm/api/docs_assistant_adapter.cpp`:11
-- Brief: n/a
-- Parameters: none
-
-#### `void clearCache()`
-- Source: `src/llm/api/docs_assistant_adapter.cpp`:53
-- Brief: Clear Cache.
-- Parameters: none
-- Details: Implements clearCache without additional internal calls.
-
-#### `DocsQueryResult getConfigHelp(const std::string &topic)`
-- Source: `src/llm/api/docs_assistant_adapter.cpp`:60
-- Brief: Get Config Help.
-- Parameters:
-  - `topic` (const std::string &): Input parameter.
-- Return: Return value.
-- Details: topic Input parameter. Return value. Implements getConfigHelp without additional internal calls.
-
-#### `nlohmann::json getStats() const`
-- Source: `src/llm/api/docs_assistant_adapter.cpp`:80
-- Brief: n/a
-- Parameters: none
-
-#### `DocsQueryResult getTroubleshootingHelp(const std::string &topic)`
-- Source: `src/llm/api/docs_assistant_adapter.cpp`:73
-- Brief: Get Troubleshooting Help.
-- Parameters:
-  - `topic` (const std::string &): Input parameter.
-- Return: Return value.
-- Details: topic Input parameter. Return value. Implements getTroubleshootingHelp without additional internal calls.
-
-#### `bool isReady() const`
-- Source: `src/llm/api/docs_assistant_adapter.cpp`:20
-- Brief: n/a
-- Parameters: none
-
-#### `bool loadDatabase(const std::string &path)`
-- Source: `src/llm/api/docs_assistant_adapter.cpp`:19
-- Brief: Load Database.
-- Parameters:
-  - `path` (const std::string &): Input parameter.
-- Return: True when the operation succeeds.
-- Details: path Input parameter. True when the operation succeeds. Implements loadDatabase without additional internal calls.
-
-#### `DocsQueryResult queryResult(const std::string &q)`
-- Source: `src/llm/api/docs_assistant_adapter.cpp`:27
-- Brief: Query Result.
-- Parameters:
-  - `q` (const std::string &): Input parameter.
-- Return: Return value.
-- Details: q Input parameter. Return value. Calls: query().
-
-#### `std::vector< DocumentEntry > searchDocs(const std::string &q, int max_results)`
-- Source: `src/llm/api/docs_assistant_adapter.cpp`:43
-- Brief: Search Docs.
-- Parameters:
-  - `q` (const std::string &): Input parameter.
-  - `max_results` (int): Input parameter.
-- Return: Return value.
-- Details: q Input parameter. max_results Input parameter. Return value. Implements searchDocs without additional internal calls.
 
 ### themis::llm::DocsAssistantConfig
 
