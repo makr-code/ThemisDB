@@ -76,6 +76,7 @@ TEST_F(OptionalBackendMatrix, PairwiseSelectionAndDegradedDevices) {
             EXPECT_EQ(manager.getBestDevice().backend_type, BackendType::CPU);
             EXPECT_EQ(manager.bestBackendType(), BackendType::CPU);
             EXPECT_FALSE(manager.hasGPU());
+            DeviceManager::setEnumerateFn({});
         }
     }
 }
