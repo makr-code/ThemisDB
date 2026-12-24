@@ -178,6 +178,20 @@ Status: Active
   including for PRs already marked Ready for review. A verified completion
   removes active queue labels and sets both `status/ready-to-merge` and
   `status:needs-review`; the queue never merges the PR automatically.
+- New queue tasks use the repository custom agent
+  `.github/agents/themisdb-roadmap-implementer.agent.md`, whose explicit
+  completion contract rejects plan-only and zero-file outcomes. Broad `harden`
+  backlog items are routed to human scoping rather than declared autonomous.
+  Continuation `@copilot` comments use the maintainer OAuth identity because
+  GitHub accepts those steering comments only from users with repository write
+  access; `github-actions[bot]` comments are not a dependable substitute.
+- GitHub supports unattended workflow-start approval through the repository
+  Copilot Cloud agent policy **Require approval for workflow runs**. It is a
+  separate privileged-workflow trust decision with a documented security
+  warning; it does not make merge, review approval, or branch protection
+  automatic. Agent Merge can watch failed workflows, conflicts, and review
+  feedback, but GitHub documents it as preparation for human review, not as an
+  automatic merge gate.
 - Module-local documents remain authoritative. The generated files distinguish
   checkbox posture from implementation, execution, acceptance, release and
   security evidence.
