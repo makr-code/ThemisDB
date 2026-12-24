@@ -286,7 +286,7 @@ These follow-on goals are conditional on v2.5.0 evidence and the root roadmap's 
 ### Wave Step C1 — Storage-transfer resilience and security review (estimate: 5–9 person-days)
 - **Goal:** Reduce and make auditable partial-transfer and adapter-failure risk within the coordinator's storage-tier scope.
 - [ ] Threat-model adapter trust boundaries, key/data handling, and failure recovery; explicitly leave identity/authorization enforcement to owning layers.
-- [ ] Test destination failure, source invalidation failure, exceptions, queue saturation, and shutdown with bounded and unresponsive adapters; document duplicate reconciliation and lifecycle contracts.
+- [x] Test destination failure, source invalidation failure, exceptions, queue saturation, and shutdown with bounded and unresponsive adapters; document duplicate reconciliation and lifecycle contracts (`tests/access_model/test_access_coordinator_focused.cpp`; `RUNBOOK.md`).
 - [ ] Decide from evidence whether cancellation/timeouts, idempotency, or reconciliation hooks merit an API change; do not introduce a runtime simulation or legacy pathway.
 - **Dependencies:** B1/B2 evidence, adapter contract owners, and root Wave B baseline closure before Wave C security validation.
 - **Risk / trade-off:** Stronger timeout/retry behavior can alter delivery semantics or leave uncertain adapter outcomes; API changes need compatibility and migration review.
