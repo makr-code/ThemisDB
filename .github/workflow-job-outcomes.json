@@ -1184,7 +1184,7 @@
       },
       "prepare-release-matrix": {
         "class": "error-summary",
-        "signature": "e8cda816cc0d0a61"
+        "signature": "a40ea1b3e42e642d"
       },
       "release-platform-matrix": {
         "class": "error-summary",
@@ -1914,7 +1914,7 @@
       },
       "phase3-test-execution": {
         "class": "error-issue",
-        "signature": "867e6d2d29d92263"
+        "signature": "6c8da59cdf083884"
       },
       "phase4-baseline-validation": {
         "class": "error-issue",
