@@ -30,6 +30,7 @@ struct ModelDownloadConfig {
     bool use_cache = true;            // Use cached model if available
     int timeout_seconds = 300;        // Download timeout
     DownloadProgressCallback progress_callback;  // Optional progress tracking
+    std::string expected_sha256;       // Operator-pinned model digest; required for downloads and cache reuse
     /// @brief Opt in to non-local plain HTTP. Secure deployments should leave
     /// this false; HTTPS and loopback HTTP are always preferred.
     bool allow_insecure_http = false;
@@ -65,22 +66,30 @@ public:
      * @param url Direct HTTPS URL, or a loopback-only HTTP URL.
      * @param output_path Destination path without traversal; relative paths are
      *        resolved from the process working directory.
+     * @param expected_sha256 Trusted, operator-pinned SHA-256 digest in 64-digit
+     *        hexadecimal form. Empty or malformed values reject the request.
      * @param progress_callback Optional progress observer.
      * @return A result describing success or the validation/network/filesystem
-     *         failure. Unsafe URLs, redirects, and paths are rejected before I/O.
+     *         failure. The artifact is published only when its digest matches.
      */
     ModelDownloadResult downloadFromURL(
         const std::string& url,
         const std::string& output_path,
+        const std::string& expected_sha256,
         DownloadProgressCallback progress_callback = nullptr
     );
     
     /**
-     * @brief Is Model Available.
+     * @brief Verify that a cached model matches its trusted SHA-256 digest.
      * @param[in] model_path Path to the model.
-     * @return True when the operation succeeds.
+     * @param[in] expected_sha256 Trusted, operator-pinned 64-digit hexadecimal
+     *            digest. Empty or malformed values fail closed.
+     * @return True only for a readable regular model file larger than 1 MiB
+     *         whose SHA-256 matches the expected digest.
      */
-    static bool isModelAvailable(const std::string& model_path);
+    [[nodiscard]] static bool isModelAvailable(
+        const std::string& model_path,
+        const std::string& expected_sha256);
     
     /**
      * @brief Get Ollama Manifest.

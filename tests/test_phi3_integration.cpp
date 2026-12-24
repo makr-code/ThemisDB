@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 #include "llm/model_downloader.h"
 #include "llm/lora_framework/lora_training_service.h"
+#include "utils/checksum_utils.h"
 #include <filesystem>
 #include <fstream>
 #include <yaml-cpp/yaml.h>
@@ -168,15 +169,19 @@ TEST_F(Phi3IntegrationTest, Phi3TrainingConfigHasOptimalSettings) {
 
 TEST_F(Phi3IntegrationTest, ModelDownloaderCanCheckAvailability) {
     // Existing model should be available
-    EXPECT_TRUE(ModelDownloader::isModelAvailable(mock_model_path_.string()));
+    EXPECT_TRUE(ModelDownloader::isModelAvailable(
+        mock_model_path_.string(),
+        themis::utils::calculateSHA256(mock_model_path_.string())));
     
     // Non-existent model should not be available
-    EXPECT_FALSE(ModelDownloader::isModelAvailable("/nonexistent/model.gguf"));
+    EXPECT_FALSE(ModelDownloader::isModelAvailable(
+        "/nonexistent/model.gguf", std::string(64, '0')));
     
     // Too small file should not be available
     fs::path tiny_file = test_dir_ / "tiny.gguf";
     std::ofstream(tiny_file) << "tiny";
-    EXPECT_FALSE(ModelDownloader::isModelAvailable(tiny_file.string()));
+    EXPECT_FALSE(ModelDownloader::isModelAvailable(
+        tiny_file.string(), std::string(64, '0')));
 }
 
 TEST_F(Phi3IntegrationTest, DownloadConfigCreation) {

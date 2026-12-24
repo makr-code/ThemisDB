@@ -245,37 +245,16 @@ std::optional<ModelStatus> LLMDeploymentPlugin::deployModel(const std::string& m
         // Verify integrity if enabled
         if (config_.verify_checksums) {
             LOG_INFO("Verifying model integrity...");
-            
-            // For newly downloaded models or models not in registry,
-            // verify using the resolved model_path directly
-            bool verified = false;
-            if (!model_path.empty() && fs::exists(model_path)) {
-                try {
-                    auto checksum = utils::calculateSHA256(model_path);
-                    // Treat successful checksum computation as a basic integrity check
-                    verified = !checksum.empty();
-                    if (verified) {
-                        LOG_INFO("Model integrity verified via checksum calculation");
-                    }
-                } catch (const std::exception& e) {
-                    LOG_WARN("Checksum calculation for model '{}' at '{}' failed: {}", 
-                             model_id, model_path, e.what());
-                    verified = false;
-                } catch (...) {
-                    LOG_WARN("Checksum calculation for model '{}' at '{}' failed with unknown error", 
-                             model_id, model_path);
-                    verified = false;
-                }
-            }
-            
-            // If file-based verification did not succeed, fall back to registry-based verification
-            if (!verified && !verifyModel(model_id)) {
+            const auto source = findBestSource(model_id);
+            if (!source || source->checksum_type != "sha256" ||
+                !verifyChecksum(model_path, source->checksum_value, "sha256")) {
                 audit.success = false;
                 audit.error_message = "Model integrity verification failed";
                 logAudit(audit);
                 LOG_ERROR("{}", audit.error_message);
                 return std::nullopt;
             }
+            LOG_INFO("Model integrity verified against the configured SHA-256 digest");
         }
         
         // Create or update model status
@@ -382,13 +361,21 @@ ModelDownloadResult LLMDeploymentPlugin::downloadModel(const std::string& model_
         dl_config.use_cache = config_.enable_cache;
         dl_config.timeout_seconds = config_.ollama_timeout_seconds;
         dl_config.progress_callback = progress_callback;
+        dl_config.expected_sha256 =
+            source->checksum_type == "sha256" ? source->checksum_value : "";
         
         result = downloader_->downloadFromOllama(dl_config);
     } 
     else if (source->type == "http" || source->type == "https") {
         // Direct HTTP/HTTPS download
         std::string output_path = getModelPath(model_id);
-        result = downloader_->downloadFromURL(source->location, output_path, progress_callback);
+        if (source->checksum_type != "sha256") {
+            result.error_message =
+                "HTTP model sources require a trusted SHA-256 checksum";
+            return result;
+        }
+        result = downloader_->downloadFromURL(
+            source->location, output_path, source->checksum_value, progress_callback);
     }
     else if (source->type == "local") {
         // Local filesystem source - support both directory and direct file paths
@@ -551,12 +538,13 @@ bool LLMDeploymentPlugin::verifyModel(const std::string& model_id) {
     
     // Find source with checksum
     auto source = findBestSource(model_id);
-    if (!source || source->checksum_value.empty()) {
+    if (!source || source->checksum_type != "sha256" ||
+        source->checksum_value.empty()) {
         LOG_WARN("No checksum available for model '{}'", model_id);
-        return true; // Consider it verified if no checksum to check
+        return false;
     }
     
-    return verifyChecksum(status->model_path, source->checksum_value, source->checksum_type);
+    return verifyChecksum(status->model_path, source->checksum_value, "sha256");
 }
 
 /**
@@ -1150,7 +1138,14 @@ bool LLMDeploymentPlugin::verifyChecksum(const std::string& file_path,
         return false;
     }
     
-    bool match = (calculated_checksum == expected_checksum);
+    auto normalize = [](std::string value) {
+        std::transform(value.begin(), value.end(), value.begin(),
+                       [](unsigned char ch) {
+                           return static_cast<char>(std::tolower(ch));
+                       });
+        return value;
+    };
+    bool match = (normalize(calculated_checksum) == normalize(expected_checksum));
     
     if (match) {
         LOG_INFO("Checksum verification passed for {}", file_path);

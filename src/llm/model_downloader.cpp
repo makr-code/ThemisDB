@@ -13,6 +13,7 @@
 
 #include "llm/model_downloader.h"
 #include "utils/logger.h"
+#include "utils/checksum_utils.h"
 #include <filesystem>
 #include <fstream>
 #include <chrono>
@@ -25,6 +26,7 @@
 #include <charconv>
 #include <limits>
 #include <stdexcept>
+#include <random>
 
 namespace fs = std::filesystem;
 
@@ -32,6 +34,20 @@ namespace themis {
 namespace llm {
 
 namespace {
+
+[[nodiscard]] bool isSha256Hex(std::string_view digest) {
+    return digest.size() == 64 &&
+        std::all_of(digest.begin(), digest.end(), [](unsigned char ch) {
+            return std::isxdigit(ch) != 0;
+        });
+}
+
+[[nodiscard]] std::string lowercase(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    return value;
+}
 
 /**
  * @brief Validate and normalize a caller-supplied model output path.
@@ -54,7 +70,6 @@ namespace {
         error_out = label + " must not be empty";
         return false;
     }
-
     // Reject NULs before any path processing because filesystem constructors may
     // truncate embedded null bytes and hide the malicious payload from later checks.
     if (requested_path.find('\0') != std::string::npos) {
@@ -83,6 +98,53 @@ namespace {
         error_out = label + " could not be normalized: " + e.code().message();
         return false;
     }
+}
+
+struct VerifiedPublishResult {
+    bool published = false;
+    bool preserve_staging_directory = false;
+    std::string error;
+};
+
+[[nodiscard]] VerifiedPublishResult publishVerifiedModel(
+    const fs::path& staged_path,
+    const fs::path& output_path,
+    const fs::path& backup_path) {
+    std::error_code publish_error;
+    fs::rename(staged_path, output_path, publish_error);
+    if (!publish_error) {
+        return {.published = true};
+    }
+
+    if (!fs::exists(output_path)) {
+        return {.error = "Failed to publish verified model: " + publish_error.message()};
+    }
+
+    std::error_code backup_error;
+    fs::rename(output_path, backup_path, backup_error);
+    if (backup_error) {
+        return {.error = "Failed to preserve the existing model before replacement: " +
+                         backup_error.message()};
+    }
+
+    publish_error.clear();
+    fs::rename(staged_path, output_path, publish_error);
+    if (!publish_error) {
+        return {.published = true};
+    }
+
+    std::error_code restore_error;
+    fs::rename(backup_path, output_path, restore_error);
+    if (restore_error) {
+        return {
+            .preserve_staging_directory = true,
+            .error = "Failed to publish verified model and restore the previous model; "
+                     "the previous model is preserved at " + backup_path.string() +
+                     ": " + restore_error.message()
+        };
+    }
+
+    return {.error = "Failed to publish verified model: " + publish_error.message()};
 }
 
 /**
@@ -372,10 +434,17 @@ ModelDownloadResult ModelDownloader::downloadFromOllama(const ModelDownloadConfi
         }
     }
 
+    if (!isSha256Hex(config.expected_sha256)) {
+        result.error_message =
+            "A trusted SHA-256 digest is required for Ollama downloads and cache reuse";
+        return result;
+    }
+
     try {
         // Check if model already exists
         const fs::path expected_path = safe_download_dir / (config.model_name + ".gguf");
-        if (config.use_cache && isModelAvailable(expected_path.string())) {
+        if (config.use_cache &&
+            isModelAvailable(expected_path.string(), config.expected_sha256)) {
             THEMIS_INFO("Model already available: {}", expected_path.string());
             result.success = true;
             result.model_path = expected_path.string();
@@ -449,6 +518,12 @@ ModelDownloadResult ModelDownloader::pullFromOllama(const ModelDownloadConfig& c
         }
     }
 
+    if (!isSha256Hex(config.expected_sha256)) {
+        result.error_message =
+            "A trusted SHA-256 digest is required for Ollama downloads and cache reuse";
+        return result;
+    }
+
     // Initialize CURL
     CURL* curl = curl_easy_init();
     if (!curl) {
@@ -497,33 +572,69 @@ ModelDownloadResult ModelDownloader::pullFromOllama(const ModelDownloadConfig& c
         return result;
     }
     
-    // After pulling, export model to GGUF format
-    const std::string output_path = (safe_download_dir / (config.model_name + ".gguf")).string();
-    bool export_success = exportOllamaModel(
-        config.ollama_url, config.model_name, output_path,
-        config.allow_insecure_http);
-    
-    if (!export_success) {
-        result.success = false;
-        result.error_message = "Ollama model pull succeeded but export to GGUF failed. "
-                               "Ensure the Ollama service is running and ~/.ollama/models/blobs/ "
-                               "is accessible, or use a direct HuggingFace GGUF download instead.";
-        THEMIS_WARN("exportOllamaModel failed; consider direct download from HuggingFace");
-        THEMIS_WARN("Example: https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf");
+    const fs::path output_path = safe_download_dir / (config.model_name + ".gguf");
+    fs::path staging_directory;
+    try {
+        fs::create_directories(safe_download_dir);
+        std::random_device random;
+        bool staging_directory_created = false;
+        for (int attempt = 0; attempt < 16 && !staging_directory_created; ++attempt) {
+            const auto nonce =
+                (static_cast<std::uint64_t>(random()) << 32) ^ random() ^
+                static_cast<std::uint64_t>(
+                    std::chrono::steady_clock::now().time_since_epoch().count());
+            staging_directory = safe_download_dir /
+                (output_path.filename().string() + ".themis-export-" + std::to_string(nonce));
+            staging_directory_created = fs::create_directory(staging_directory);
+        }
+        if (!staging_directory_created) {
+            result.error_message = "Failed to create a private Ollama export directory";
+            return result;
+        }
+        fs::permissions(staging_directory, fs::perms::owner_all,
+                        fs::perm_options::replace);
+
+        const fs::path staged_model = staging_directory / output_path.filename();
+        if (!exportOllamaModel(
+                config.ollama_url, config.model_name, staged_model.string(),
+                config.allow_insecure_http)) {
+            fs::remove_all(staging_directory);
+            result.error_message = "Ollama model pull succeeded but export to GGUF failed. "
+                                  "Ensure the Ollama service and local model blobs are available.";
+            return result;
+        }
+
+        if (!isModelAvailable(staged_model.string(), config.expected_sha256)) {
+            fs::remove_all(staging_directory);
+            result.error_message =
+                "Exported Ollama model SHA-256 does not match the configured digest";
+            return result;
+        }
+
+        const auto publish = publishVerifiedModel(
+            staged_model, output_path, staging_directory / "previous-model");
+        if (!publish.published) {
+            if (!publish.preserve_staging_directory) {
+                fs::remove_all(staging_directory);
+            }
+            result.error_message = publish.error;
+            return result;
+        }
+
+        fs::remove_all(staging_directory);
+        result.success = true;
+        result.model_path = output_path.string();
+        result.file_size_bytes = fs::file_size(output_path);
+        THEMIS_INFO("Model successfully downloaded: {} ({} MB)", result.model_path,
+                    result.file_size_bytes / (1024 * 1024));
+        return result;
+    } catch (const std::exception& e) {
+        if (!staging_directory.empty() && fs::exists(staging_directory)) {
+            fs::remove_all(staging_directory);
+        }
+        result.error_message = std::string("Failed to publish verified Ollama model: ") + e.what();
         return result;
     }
-    
-    if (export_success && fs::exists(output_path)) {
-        result.success = true;
-        result.model_path = output_path;
-        result.file_size_bytes = fs::file_size(output_path);
-        THEMIS_INFO("Model successfully downloaded: {} ({} MB)", output_path, result.file_size_bytes / (1024 * 1024));
-    } else {
-        result.success = false;
-        result.error_message = "Failed to export model to GGUF format";
-    }
-    
-    return result;
 }
 
 /**
@@ -630,6 +741,11 @@ bool ModelDownloader::exportOllamaModel(
             THEMIS_WARN("exportOllamaModel: blob is not a regular non-symlink file");
             return false;
         }
+        if (lowercase(utils::calculateSHA256(blob_path.string())) !=
+            lowercase(digest.substr(kDigestPrefix.size()))) {
+            THEMIS_WARN("exportOllamaModel: local Ollama blob failed SHA-256 verification");
+            return false;
+        }
 
         // Create parent directory for output
         fs::path out;
@@ -674,10 +790,17 @@ bool ModelDownloader::exportOllamaModel(
 ModelDownloadResult ModelDownloader::downloadFromURL(
     const std::string& url,
     const std::string& output_path,
+    const std::string& expected_sha256,
     DownloadProgressCallback progress_callback
 ) {
     ModelDownloadResult result;
     auto start_time = std::chrono::steady_clock::now();
+
+    if (!isSha256Hex(expected_sha256)) {
+        result.success = false;
+        result.error_message = "A trusted 64-digit SHA-256 digest is required";
+        return result;
+    }
 
     if (!validateOllamaUrl(url)) {
         result.success = false;
@@ -695,27 +818,50 @@ ModelDownloadResult ModelDownloader::downloadFromURL(
         return result;
     }
     
+    fs::path temporary_directory;
+    fs::path temporary_path;
     try {
         // Create parent directory if needed
         const fs::path& path = safe_path;
         if (path.has_parent_path()) {
             fs::create_directories(path.parent_path());
         }
+
+        std::random_device random;
+        bool temporary_directory_created = false;
+        for (int attempt = 0; attempt < 16 && !temporary_directory_created; ++attempt) {
+            const auto nonce =
+                (static_cast<std::uint64_t>(random()) << 32) ^ random() ^
+                static_cast<std::uint64_t>(
+                    std::chrono::steady_clock::now().time_since_epoch().count());
+            temporary_directory = path.parent_path() /
+                (path.filename().string() + ".themis-download-" + std::to_string(nonce));
+            temporary_directory_created = fs::create_directory(temporary_directory);
+        }
+        if (!temporary_directory_created) {
+            result.error_message = "Failed to create a private temporary download directory";
+            return result;
+        }
+        fs::permissions(temporary_directory, fs::perms::owner_all,
+                        fs::perm_options::replace);
+        temporary_path = temporary_directory / "download";
         
         // Initialize CURL
         CURL* curl = curl_easy_init();
         if (!curl) {
             result.success = false;
             result.error_message = "Failed to initialize CURL";
+            fs::remove_all(temporary_directory);
             return result;
         }
         
         // Open output file
-        std::ofstream output_file(safe_path, std::ios::binary);
+        std::ofstream output_file(temporary_path, std::ios::binary);
         if (!output_file.is_open()) {
             curl_easy_cleanup(curl);
             result.success = false;
-            result.error_message = "Failed to open output file: " + safe_path.string();
+            result.error_message = "Failed to open temporary model output file";
+            fs::remove_all(temporary_directory);
             return result;
         }
         
@@ -743,7 +889,7 @@ ModelDownloadResult ModelDownloader::downloadFromURL(
         
         if (res != CURLE_OK) {
             curl_easy_cleanup(curl);
-            fs::remove(safe_path);  // Clean up partial download
+            fs::remove_all(temporary_directory);
             result.success = false;
             result.error_message = std::string("Download failed: ") + curl_easy_strerror(res);
             return result;
@@ -755,11 +901,32 @@ ModelDownloadResult ModelDownloader::downloadFromURL(
         curl_easy_cleanup(curl);
         
         if (response_code != 200) {
-            fs::remove(safe_path);
+            fs::remove_all(temporary_directory);
             result.success = false;
             result.error_message = "HTTP error: " + std::to_string(response_code);
             return result;
         }
+
+        const auto actual_sha256 = utils::calculateSHA256(temporary_path.string());
+        if (actual_sha256.empty() ||
+            lowercase(actual_sha256) != lowercase(expected_sha256)) {
+            fs::remove_all(temporary_directory);
+            result.success = false;
+            result.error_message = "Downloaded model SHA-256 does not match the configured digest";
+            return result;
+        }
+
+        const auto publish = publishVerifiedModel(
+            temporary_path, safe_path, temporary_directory / "previous-model");
+        if (!publish.published) {
+            if (!publish.preserve_staging_directory) {
+                fs::remove_all(temporary_directory);
+            }
+            result.success = false;
+            result.error_message = publish.error;
+            return result;
+        }
+        fs::remove_all(temporary_directory);
         
         // Success
         result.success = true;
@@ -782,8 +949,8 @@ ModelDownloadResult ModelDownloader::downloadFromURL(
         THEMIS_ERROR("Download failed: {}", e.what());
         
         // Clean up partial download
-        if (fs::exists(safe_path)) {
-            fs::remove(safe_path);
+        if (!temporary_directory.empty() && fs::exists(temporary_directory)) {
+            fs::remove_all(temporary_directory);
         }
         
         return result;
@@ -796,15 +963,22 @@ ModelDownloadResult ModelDownloader::downloadFromURL(
  * @return True when the operation succeeds.
  * @details Calls: fs::exists(), fs::file_size(), THEMIS_WARN().
  */
-bool ModelDownloader::isModelAvailable(const std::string& model_path) {
-    if (!fs::exists(model_path)) {
+bool ModelDownloader::isModelAvailable(
+    const std::string& model_path,
+    const std::string& expected_sha256) {
+    if (!isSha256Hex(expected_sha256)) {
         return false;
     }
     
-    // Check if file is readable and has reasonable size (> 1MB)
     try {
-        auto file_size = fs::file_size(model_path);
-        return file_size > 1024 * 1024;  // At least 1 MB
+        const fs::path path(model_path);
+        if (fs::symlink_status(path).type() != fs::file_type::regular ||
+            fs::file_size(path) <= 1024 * 1024) {
+            return false;
+        }
+        const auto actual_sha256 = utils::calculateSHA256(model_path);
+        return !actual_sha256.empty() &&
+            lowercase(actual_sha256) == lowercase(expected_sha256);
     } catch (...) {
         THEMIS_WARN("model_downloader: unhandled exception caught");
         return false;
@@ -934,6 +1108,9 @@ std::optional<ModelDownloadConfig> loadModelConfigFromYAML(
         YAML::Node config = YAML::LoadFile(config_path);
         ModelDownloadConfig dl_config;
         dl_config.model_name = model_name;
+        if (config["sha256"]) {
+            dl_config.expected_sha256 = config["sha256"].as<std::string>();
+        }
         dl_config.ollama_url = config["ollama_url"]
             ? config["ollama_url"].as<std::string>()
             : "http://localhost:11434";
@@ -967,6 +1144,9 @@ std::optional<ModelDownloadConfig> loadModelConfigFromYAML(
             }
             if (model["timeout_seconds"]) {
                 resolved.timeout_seconds = model["timeout_seconds"].as<int>();
+            }
+            if (model["sha256"]) {
+                resolved.expected_sha256 = model["sha256"].as<std::string>();
             }
             if (model["allow_insecure_http"]) {
                 resolved.allow_insecure_http =

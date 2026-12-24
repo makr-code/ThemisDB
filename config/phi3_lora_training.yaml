@@ -7,6 +7,7 @@ phi3_lora_training:
   base_model:
     model_id: "phi-3-mini-4k-default"
     model_path: "models/default/phi-3-mini-4k-instruct-q4.gguf"
+    sha256: ""  # Required operator-pinned digest; set before using the cached model
     architecture: "phi3"
     
   # Phi-3 specific target modules (Grouped Query Attention architecture)

@@ -7,6 +7,7 @@
 #include "llm/llm_deployment_plugin.h"
 #include "llm/llm_model_storage.h"
 #include "llm/model_downloader.h"
+#include "utils/checksum_utils.h"
 #include "scheduler/task_scheduler.h"
 #include "storage/rocksdb_wrapper.h"
 #include <algorithm>
@@ -116,12 +117,13 @@ TEST(ModelDownloaderTest, IsModelAvailable) {
         file.write(data.data(), data.size());
     }
     
-    EXPECT_TRUE(ModelDownloader::isModelAvailable(test_file));
+    EXPECT_TRUE(ModelDownloader::isModelAvailable(
+        test_file, themis::utils::calculateSHA256(test_file)));
     
     // Clean up
     fs::remove(test_file);
     
-    EXPECT_FALSE(ModelDownloader::isModelAvailable(test_file));
+    EXPECT_FALSE(ModelDownloader::isModelAvailable(test_file, std::string(64, '0')));
 }
 
 TEST(ModelDownloaderTest, SmallFileNotAvailable) {
@@ -133,7 +135,7 @@ TEST(ModelDownloaderTest, SmallFileNotAvailable) {
         file << "small file";
     }
     
-    EXPECT_FALSE(ModelDownloader::isModelAvailable(test_file));
+    EXPECT_FALSE(ModelDownloader::isModelAvailable(test_file, std::string(64, '0')));
     
     // Clean up
     fs::remove(test_file);
