@@ -16,7 +16,7 @@ build-wave-b-transaction.yml,no,yes,direct/inline CMake-or-CTest
 build-widget.yml,no,no,exception-or-not-relevant
 compliance-governance-gates.yml,no,no,exception-or-not-relevant
 compliance-supply-chain.yml,no,no,exception-or-not-relevant
-copilot-code-review.yml,no,no,exception-or-not-relevant
+copilot-setup-steps.yml,no,yes,direct/inline CMake-or-CTest
 coverage-report-nightly.yml,no,yes,direct/inline CMake-or-CTest
 crda.yml,no,no,exception-or-not-relevant
 edition-hyperscaler-ci.yml,yes,no,uses reusable-cmake-build.yml
@@ -52,12 +52,16 @@ maintenance-architecture-ci.yml,no,no,exception-or-not-relevant
 maintenance-build-issues.yml,no,no,exception-or-not-relevant
 maintenance-ci-health.yml,no,no,exception-or-not-relevant
 maintenance-compendium-sync.yml,no,no,exception-or-not-relevant
+maintenance-copilot-roadmap-queue.yml,no,no,exception-or-not-relevant
 maintenance-ctest-evidence-monitor.yml,no,no,exception-or-not-relevant
 maintenance-developer-diaries.yml,no,no,exception-or-not-relevant
 maintenance-docs-db-build.yml,no,no,exception-or-not-relevant
 maintenance-docs.yml,no,no,exception-or-not-relevant
 maintenance-housekeeping.yml,no,no,exception-or-not-relevant
 maintenance-issues.yml,no,no,exception-or-not-relevant
+maintenance-label-aliases.yml,no,no,exception-or-not-relevant
+maintenance-labels-canonical.yml,no,no,exception-or-not-relevant
+maintenance-milestones-canonical.yml,no,no,exception-or-not-relevant
 maintenance-pr-failure-diagnosis.yml,no,no,exception-or-not-relevant
 maintenance-soll-ist-gap-issues.yml,no,no,exception-or-not-relevant
 maintenance-source-audit.yml,no,no,exception-or-not-relevant

@@ -2,7 +2,7 @@
 
 > **Auto-generated** — do not edit manually.
 > Source: `tools/architecture-generator/generate_architecture.py`
-> Generated: `2026-12-21T10:04:18.599638+00:00`
+> Generated: `2026-12-23T15:05:49.126760+00:00`
 
 ## Statistics
 
@@ -16,8 +16,8 @@
 | Documentation sources scanned | 1303 |
 | Developer Wiki source files | 9728 |
 | Developer Wiki module/API entries | 80 |
-| Developer Wiki generated | `2026-12-20T10:18:02+00:00` |
-| ai_working artifacts | 429 |
+| Developer Wiki generated | `2026-12-21T10:40:56+00:00` |
+| ai_working artifacts | 447 |
 
 ## Module Architecture Diagram
 
@@ -350,13 +350,13 @@ Isolated modules (no incoming/outgoing dependency): 31
 ## Knowledge Sources
 
 ### Developer Wiki
-- Generated at: `2026-12-20T10:18:02+00:00`
-- Source hash: `d1b9260f6a0754c8f01d2c7c3a22729082033357ad1628e8ba44a1b61c3cd538`
+- Generated at: `2026-12-21T10:40:56+00:00`
+- Source hash: `6d81a92b6721b0b2d8a27dd8f2bba19ff9a54a24927f748fde8d060dea12b85f`
 - Source file count: 9728
 - Module/API entries indexed: 80
 
 ### ai_working Artifacts
-Wave/batch reports: 20
+Wave/batch reports: 21
 JSON analysis artifacts: 42
 
 ### Documentation Sources
@@ -366,12 +366,12 @@ JSON analysis artifacts: 42
 
 | Source | SHA-256 prefix |
 |--------|----------------|
-| `ARCHITECTURE.md` | `4e7523235e3072a2` |
+| `ARCHITECTURE.md` | `a3fb125f6a659ba4` |
 | `FUTURE_ENHANCEMENTS.md` | `8490a071159a1e89` |
-| `ROADMAP.md` | `1fe2069a1607a3d3` |
+| `ROADMAP.md` | `b1d187f8d8bc52ea` |
 | `ai_context/ARCHITECTURE_CLASSIFICATION.md` | `57a7f2182a1193c8` |
 | `ai_context/MODULES_AND_NAMESPACES.md` | `b76a31687665bacf` |
-| `ai_context/api_contracts/` | `61bb6c256f654a6c` |
-| `ai_context/developer_llm_wiki/` | `87fdeb9b905b4fc6` |
-| `ai_working/` | `cfb23a3988f8b272` |
-| `docs/` | `68c6135115e794a3` |
+| `ai_context/api_contracts/` | `df5b558bdf67b67c` |
+| `ai_context/developer_llm_wiki/` | `5c46eba99e3d4a93` |
+| `ai_working/` | `1627ee9ed99bf556` |
+| `docs/` | `5dd6da9c6eac3e84` |

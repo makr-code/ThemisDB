@@ -49,6 +49,8 @@ deployment:
     # Ollama source (highest priority)
     - type: ollama
       location: "http://localhost:11434"
+      checksum_type: sha256
+      checksum_value: "<replace-with-64-digit-pinned-model-sha256>"
       priority: 100
     
     # Local filesystem source (can be directory or full file path)
@@ -66,6 +68,8 @@ deployment:
     # HTTP source (for internal networks)
     - type: http
       location: "http://internal-model-server/models/mistral-7b.gguf"
+      checksum_type: sha256
+      checksum_value: "<replace-with-64-digit-pinned-model-sha256>"
       priority: 70
 
 # NOTE: The current implementation requires:
@@ -80,6 +84,7 @@ models:
   # Example: LLaMA 2 7B
   llama2:7b:
     ollama_url: "http://localhost:11434"
+    sha256: "<replace-with-64-digit-pinned-model-sha256>"
     download_dir: "./models"
     use_cache: true
     timeout_seconds: 600
@@ -87,6 +92,7 @@ models:
   # Example: Mistral 7B Instruct
   mistral:7b-instruct:
     ollama_url: "http://localhost:11434"
+    sha256: "<replace-with-64-digit-pinned-model-sha256>"
     download_dir: "./models"
     use_cache: true
     timeout_seconds: 600
@@ -94,6 +100,7 @@ models:
   # Example: Phi-2
   phi:2:
     ollama_url: "http://localhost:11434"
+    sha256: "<replace-with-64-digit-pinned-model-sha256>"
     download_dir: "./models"
     use_cache: true
     timeout_seconds: 300

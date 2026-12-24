@@ -68,16 +68,18 @@ public:
     // -------------------------------------------------------------------------
 
     /**
-     * @brief Register Expected Hash.
-     * @param[in] name Input parameter.
-     * @param[in] hexHash Input parameter.
+     * @brief Register the expected SHA-256 digest for a shader identifier.
+     * @param[in] name Non-empty shader identifier used by verification.
+     * @param[in] hexHash Exactly 64 hexadecimal characters; invalid values are ignored.
      */
     void registerExpectedHash(const std::string& name, const std::string& hexHash);
 
     /**
-     * @brief Load Manifest.
-     * @param[in] manifestPath Input parameter.
-     * @return Return value.
+     * @brief Atomically replace expected shader digests from a manifest.
+     * @param[in] manifestPath Path to a text file containing exactly two fields per entry.
+     * @return Number of entries loaded, or zero if the file is unavailable, malformed,
+     *         or empty.
+     * @note Any load failure clears the registry; no partial manifest is trusted.
      */
     size_t loadManifest(const std::string& manifestPath);
 
@@ -91,20 +93,23 @@ public:
     // -------------------------------------------------------------------------
 
     /**
-     * @brief Verify identity and enforce network policies for a request.
-     * @param[in] name Input parameter.
-     * @param[in] spvWords Input parameter.
-     * @return Verification result.
+     * @brief Verify shader bytes against the registered SHA-256 digest.
+     * @param[in] name Registered shader identifier.
+     * @param[in] spvWords Shader bytes represented as 32-bit words.
+     * @return Passed only when hashing succeeds and the digest matches, or when
+     *         the shader is unregistered and strict mode is disabled.
      */
     VerifyResult verify(const std::string& name,
                         const std::vector<uint32_t>& spvWords) const;
 
     /**
-     * @brief Verify identity and enforce network policies for a request.
-     * @param[in] name Input parameter.
-     * @param[in] data Input parameter.
-     * @param[in] byteLen Input parameter.
-     * @return Verification result.
+     * @brief Verify shader bytes against the registered SHA-256 digest.
+     * @param[in] name Registered shader identifier.
+     * @param[in] data Shader bytes; may be null only when byteLen is zero.
+     * @param[in] byteLen Number of bytes to verify.
+     * @return Passed only when hashing succeeds and the digest matches, or when
+     *         the shader is unregistered and strict mode is disabled. Invalid
+     *         input and digest failures return a failed result.
      */
     VerifyResult verify(const std::string& name,
                         const uint8_t* data,
@@ -115,10 +120,11 @@ public:
     // -------------------------------------------------------------------------
 
     /**
-     * @brief Sha256 Hex.
-     * @param[in] data Input parameter.
-     * @param[in] len Input parameter.
-     * @return Return value.
+     * @brief Compute the SHA-256 digest as lowercase hexadecimal.
+     * @param[in] data Input bytes; may be null only when len is zero.
+     * @param[in] len Number of input bytes.
+     * @return A 64-character digest, or an empty string if hashing fails or
+     *         data is null while len is nonzero.
      */
     static std::string sha256Hex(const uint8_t* data, size_t len);
     /**
@@ -129,8 +135,9 @@ public:
     static std::string sha256Hex(const std::vector<uint32_t>& spvWords);
 
     /**
-     * @brief Set Strict Mode.
-     * @param[in] strict Input parameter.
+     * @brief Control whether unregistered shader bytes are rejected.
+     * @param[in] strict When true, verification fails if no expected hash is registered.
+     * @note Strict verification is enabled by default; disabling it permits unregistered shaders.
      */
     void setStrictMode(bool strict);
     /**
@@ -152,7 +159,7 @@ private:
 
     mutable std::mutex mutex_;
     std::unordered_map<std::string, std::string> expectedHashes_; // name → sha256hex
-    bool strict_ = false;
+    bool strict_ = true;
 };
 
 } // namespace acceleration

@@ -2389,6 +2389,7 @@ int main(int argc, char* argv[]) {
                             themis::llm::ModelDownloadConfig dl_config;
                             dl_config.model_name = llm_cfg.value("ollama_model", std::string("tinyllama:1.1b"));
                             dl_config.ollama_url = llm_cfg.value("ollama_url", std::string("http://localhost:11434"));
+                            dl_config.expected_sha256 = llm_cfg.value("sha256", std::string{});
                             
                             // Override with environment variable if set
                             if (const char* env_ollama = std::getenv("THEMIS_OLLAMA_ENDPOINT")) {

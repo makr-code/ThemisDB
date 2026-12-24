@@ -5733,7 +5733,7 @@ else()
 endif()
 
 # Transaction Savepoint Tests
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_savepoints.cpp")
+if(NOT THEMIS_BUILD_MODULAR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_savepoints.cpp")
     message(STATUS "Adding Transaction Savepoint tests")
 
     add_executable(test_savepoints

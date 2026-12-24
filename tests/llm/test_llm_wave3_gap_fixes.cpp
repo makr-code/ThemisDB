@@ -20,6 +20,7 @@
 #include "llm/docs_assistant.h"
 #include "llm/llm_plugin_interface.h"
 #include "llm/prompt_safety_utils.h"
+#include "utils/checksum_utils.h"
 #include <string>
 #include <memory>
 #include <optional>
@@ -30,6 +31,10 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#if __has_include(<httplib.h>)
+#include <httplib.h>
+#define THEMIS_TEST_HAS_HTTPLIB 1
+#endif
 
 namespace themis::llm {
 
@@ -263,15 +268,133 @@ TEST(LlmWave3, NonLocalHttpLookalikeHostIsRejected) {
 
 TEST(LlmWave3, DirectDownloadRejectsUnsafeUrlAndTraversal) {
     const auto unsafe_url =
-        ModelDownloader{}.downloadFromURL("file:///etc/passwd", "/tmp/w3_direct_model.gguf");
+        ModelDownloader{}.downloadFromURL(
+            "file:///etc/passwd", "/tmp/w3_direct_model.gguf", std::string(64, '0'));
     EXPECT_FALSE(unsafe_url.success);
     EXPECT_NE(unsafe_url.error_message.find("Invalid download URL"), std::string::npos);
 
     const auto unsafe_path = ModelDownloader{}.downloadFromURL(
-        "https://example.com/model.gguf", "/tmp/w3_direct/../escaped.gguf");
+        "https://example.com/model.gguf", "/tmp/w3_direct/../escaped.gguf",
+        std::string(64, '0'));
     EXPECT_FALSE(unsafe_path.success);
     EXPECT_NE(unsafe_path.error_message.find("Invalid output_path"), std::string::npos);
 }
+
+TEST(LlmWave3, ModelAvailabilityRequiresMatchingTrustedDigest) {
+    const auto path = std::filesystem::temp_directory_path() /
+        ("themis_model_digest_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()) + ".gguf");
+    const std::string contents(1024 * 1024 + 1, 'm');
+    {
+        std::ofstream model(path, std::ios::binary);
+        ASSERT_TRUE(model.is_open());
+        model.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+        ASSERT_TRUE(model.good());
+    }
+
+    const auto digest = themis::utils::calculateSHA256(path.string());
+    ASSERT_EQ(digest.size(), 64u);
+    EXPECT_TRUE(ModelDownloader::isModelAvailable(path.string(), digest));
+    EXPECT_FALSE(ModelDownloader::isModelAvailable(path.string(), std::string(64, '0')));
+    EXPECT_FALSE(ModelDownloader::isModelAvailable(path.string(), ""));
+
+    {
+        std::ofstream model(path, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(model.is_open());
+        const std::string tampered(1024 * 1024 + 1, 't');
+        model.write(tampered.data(), static_cast<std::streamsize>(tampered.size()));
+        ASSERT_TRUE(model.good());
+    }
+    EXPECT_FALSE(ModelDownloader::isModelAvailable(path.string(), digest));
+
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+#ifdef THEMIS_TEST_HAS_HTTPLIB
+TEST(LlmWave3, DirectDownloadPublishesOnlyMatchingDigest) {
+    const auto root = std::filesystem::temp_directory_path() /
+        ("themis_model_download_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    std::filesystem::create_directories(root, ec);
+    if (ec) {
+        GTEST_SKIP() << "Cannot create a temporary directory: " << ec.message();
+    }
+
+    const std::string original(1024 * 1024 + 1, 'o');
+    const std::string downloaded(1024 * 1024 + 1, 'd');
+    const auto output_path = root / "model.gguf";
+    const auto digest_fixture = root / "expected.gguf";
+    bool fixtures_created = false;
+    {
+        std::ofstream output(output_path, std::ios::binary);
+        std::ofstream fixture(digest_fixture, std::ios::binary);
+        if (output.is_open() && fixture.is_open()) {
+            output.write(original.data(), static_cast<std::streamsize>(original.size()));
+            fixture.write(downloaded.data(), static_cast<std::streamsize>(downloaded.size()));
+            fixtures_created = output.good() && fixture.good();
+        }
+    }
+    if (!fixtures_created) {
+        std::filesystem::remove_all(root, ec);
+        GTEST_SKIP() << "Cannot create or write model download fixtures";
+    }
+    const auto trusted_digest = themis::utils::calculateSHA256(digest_fixture.string());
+    const auto original_digest = themis::utils::calculateSHA256(output_path.string());
+    if (trusted_digest.size() != 64 || original_digest.size() != 64) {
+        std::filesystem::remove_all(root, ec);
+        GTEST_SKIP() << "Cannot calculate model fixture digests";
+    }
+
+    httplib::Server server;
+    server.Get("/health", [](const httplib::Request&, httplib::Response& response) {
+        response.set_content("ready", "text/plain");
+    });
+    server.Get("/model.gguf", [&downloaded](const httplib::Request&, httplib::Response& response) {
+        response.set_content(downloaded, "application/octet-stream");
+    });
+    const int port = server.bind_to_any_port("127.0.0.1");
+    if (port <= 0) {
+        std::filesystem::remove_all(root, ec);
+        GTEST_SKIP() << "Cannot bind a local HTTP server";
+    }
+    std::thread server_thread([&server] { server.listen_after_bind(); });
+    httplib::Client client("127.0.0.1", port);
+    client.set_connection_timeout(1, 0);
+    const auto readiness_deadline = std::chrono::steady_clock::now() +
+                                    std::chrono::seconds(5);
+    bool server_ready = false;
+    while (std::chrono::steady_clock::now() < readiness_deadline) {
+        if (client.Get("/health")) {
+            server_ready = true;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    if (!server_ready) {
+        server.stop();
+        server_thread.join();
+        std::filesystem::remove_all(root, ec);
+        GTEST_SKIP() << "Local HTTP server did not become ready";
+    }
+
+    const std::string url = "http://127.0.0.1:" + std::to_string(port) + "/model.gguf";
+    const auto mismatch = ModelDownloader{}.downloadFromURL(
+        url, output_path.string(), std::string(64, '0'));
+    EXPECT_FALSE(mismatch.success);
+    EXPECT_EQ(themis::utils::calculateSHA256(output_path.string()), original_digest);
+
+    const auto verified = ModelDownloader{}.downloadFromURL(
+        url, output_path.string(), trusted_digest);
+    EXPECT_TRUE(verified.success) << verified.error_message;
+    EXPECT_EQ(themis::utils::calculateSHA256(output_path.string()), trusted_digest);
+
+    server.stop();
+    server_thread.join();
+    std::filesystem::remove_all(root, ec);
+}
+#endif
 
 TEST(LlmWave3, DownloadPathNormalizesSymlinkComponents) {
     const auto root = std::filesystem::temp_directory_path() /

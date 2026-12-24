@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-21"
-Last Updated: "2026-12-22"
+Last Updated: "2026-12-24"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 # GitHub Actions Workflows Inventory
 
-**Generated:** 2026-12-22 15:45:30
+**Generated:** 2026-12-24 12:18:43
 
 **Total Workflows:** 116
 
@@ -29,7 +29,7 @@ Exact model backend not verifiable from final document text alone.
 ## Summary Statistics
 
 - **Total Workflows:** 116
-- **Total Jobs:** 428
+- **Total Jobs:** 427
 - **Unique Actions Used:** 66
 
 ### Workflows by Category
@@ -166,7 +166,7 @@ Exact model backend not verifiable from final document text alone.
 - **build-wave-b-transaction.yml** - Build: Wave B Transaction
 - **build-widget.yml** - Build: WinGet E2E Validation
 - **compliance-supply-chain.yml** - Compliance: Supply Chain
-- **copilot-code-review.yml** - Automation: Copilot Code Review Setup
+- **copilot-setup-steps.yml** - Automation: Copilot Setup Steps
 - **coverage-report-nightly.yml** - Maintenance: Nightly Coverage Collection & Baseline Update
 - **crda.yml** - Security: Trivy Dependency Scan
 - **edition-hyperscaler-ci.yml** - Edition: Hyperscaler [CI]
@@ -914,32 +914,32 @@ Exact model backend not verifiable from final document text alone.
 
 ---
 
-### copilot-code-review.yml
+### copilot-setup-steps.yml
 
-**Name:** Automation: Copilot Code Review Setup
+**Name:** Automation: Copilot Setup Steps
 
-**Path:** `.github\workflows\copilot-code-review.yml`
+**Path:** `.github\workflows\copilot-setup-steps.yml`
 
 **Triggers:**
 - Events: workflow_dispatch, pull_request
 - Branches: develop, community
 - Paths: 1 path filters
 
-**Jobs (2):**
-- `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
-  - Timeout: `15` minutes
-- `copilot-setup-steps`: copilot-setup-steps (runs-on: ubuntu-latest)
-  - Timeout: `60` minutes
+**Jobs (1):**
+- `copilot-setup-steps`: copilot-setup-steps (runs-on: ubuntu-24.04)
+  - Timeout: `45` minutes
+
+**Technologies:** CMake, Python, vcpkg
 
 **Permissions:**
 - contents: read
 
 **Concurrency:**
-- group: copilot-code-review-${{ github.ref }}
+- group: copilot-setup-steps-${{ github.ref }}
 - cancel-in-progress: True
 
 **Actions Used (2):**
-- `./.github/actions/write-run-summary`
+- `actions/cache`
 - `actions/checkout`
 
 ---
@@ -2234,14 +2234,16 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\maintenance-copilot-roadmap-queue.yml`
 
 **Triggers:**
-- Events: schedule, workflow_dispatch
-- Schedule: 45 3 * * *, 45 15 * * *
+- Events: schedule, push, pull_request, issue_comment, workflow_run, workflow_dispatch
+- Branches: develop, develop
+- Schedule: 15 * * * *
+- Types: ready_for_review, closed, created, completed
 
 **Jobs (1):**
 - `queue`: Route: One Copilot Roadmap Issue (runs-on: ubuntu-latest)
   - Timeout: `10` minutes
 
-**Technologies:** Python
+**Technologies:** CodeQL, Python, Rust
 
 **Permissions:**
 - contents: read
@@ -2655,7 +2657,7 @@ Exact model backend not verifiable from final document text alone.
 - `run-summary`: Validate: Source Audit Workflow Summary (runs-on: ubuntu-latest)
   - Timeout: `15` minutes
 
-**Technologies:** Python
+**Technologies:** Go, Python
 
 **Permissions:**
 - contents: read
@@ -3201,7 +3203,7 @@ Exact model backend not verifiable from final document text alone.
 - `track-downstream`: Release: Track Downstream Approvals (runs-on: ubuntu-latest)
   - Timeout: `180` minutes
 - `publish-docker`: Validate: Nightly Docker Runtime (${{ matrix.arch }}) (runs-on: ${{ matrix.runner }})
-  - Timeout: `420` minutes
+  - Timeout: `240` minutes
 - `publish-docker-manifest`: Publish: Validated Nightly Docker Manifests (runs-on: ubuntu-24.04)
   - Timeout: `180` minutes
 - `finalize-release-status`: Release: Finalize Nightly Status (runs-on: ubuntu-latest)
@@ -4509,14 +4511,14 @@ Exact model backend not verifiable from final document text alone.
 
 - `actions/checkout`: used in 104 workflows
 - `actions/upload-artifact`: used in 65 workflows
-- `./.github/actions/write-run-summary`: used in 60 workflows
+- `./.github/actions/write-run-summary`: used in 59 workflows
 - `actions/setup-python`: used in 34 workflows
 - `actions/github-script`: used in 32 workflows
 - `./.github/actions/status-flags-and-issues`: used in 28 workflows
 - `actions/download-artifact`: used in 22 workflows
 - `./.github/actions/build-telemetry`: used in 21 workflows
 - `workflow:./.github/workflows/reusable-cmake-build.yml`: used in 13 workflows
-- `actions/cache`: used in 10 workflows
+- `actions/cache`: used in 11 workflows
 - `workflow:./.github/workflows/reusable-status-flags-and-issues.yml`: used in 8 workflows
 - `github/codeql-action/upload-sarif`: used in 5 workflows
 - `./.github/actions/post-failure-comment`: used in 5 workflows
@@ -4525,16 +4527,16 @@ Exact model backend not verifiable from final document text alone.
 
 ### Technology Distribution
 
-- Python: 74 workflows
-- CMake: 43 workflows
-- Go: 37 workflows
+- Python: 75 workflows
+- CMake: 44 workflows
+- Go: 38 workflows
 - LoRA/LLM: 35 workflows
-- vcpkg: 26 workflows
+- vcpkg: 27 workflows
 - Docker: 19 workflows
-- Rust: 10 workflows
+- Rust: 11 workflows
 - Node.js: 8 workflows
+- CodeQL: 8 workflows
 - SBOM/Anchore: 7 workflows
-- CodeQL: 7 workflows
 - Sanitizers: 3 workflows
 - .NET: 2 workflows
 - Java: 2 workflows
@@ -4545,8 +4547,8 @@ Exact model backend not verifiable from final document text alone.
 
 ### Runner Distribution
 
-- ubuntu-latest: 275 jobs
-- ubuntu-24.04: 52 jobs
+- ubuntu-latest: 273 jobs
+- ubuntu-24.04: 53 jobs
 - ubuntu-22.04: 13 jobs
 - windows-latest: 6 jobs
 - self-hosted: 4 jobs

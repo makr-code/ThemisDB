@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-06-13"
-Last Updated: "2026-12-22"
+Last Updated: "2026-12-24"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -38,10 +38,11 @@ Exact model backend not verifiable from final document text alone.
 
 ### 2. Model Integrity Gap (123 occurrences)
 **Description:** Potential model integrity issues
-**Action:**
-- Add model validation before loading
-- Add checksum/digest verification for model files
-- Implement model integrity monitoring
+**Resolution:** `ModelDownloader` now requires an operator-pinned SHA-256 for
+Ollama and direct URL downloads and for cache reuse. Downloads are staged and
+verified before publication; cached models must be regular files larger than
+1 MiB whose actual SHA-256 matches the configured pin. A missing, malformed, or
+mismatched digest fails closed.
 
 ### 3. Resource Leaked in Exception (108 occurrences)
 **Top Files:**

@@ -113,7 +113,19 @@ jobs:
           cmake --build "${{ env.CMAKE_BUILD_DIR }}" --parallel 8 --target \
             module_llm_test_llm_tinyllama_inference_focused \
             module_llm_test_llm_doku_rag_focused \
+            module_llm_test_llm_wave3_gap_fixes_focused \
             module_llm_test_wiki_index_store_phase_b_focused
+
+      - name: Run DocsAssistant prompt-injection regressions
+        run: |
+          set -euo pipefail
+          ctest --test-dir "${{ env.CMAKE_BUILD_DIR }}" \
+            --verbose \
+            --output-on-failure \
+            --parallel 1 \
+            --timeout 120 \
+            -R '^test_llm_wave3_gap_fixes_LlmFocusedTests$' \
+            --output-log "${{ env.CMAKE_BUILD_DIR }}/ctest-docs-assistant-prompt-safety.log"
 
       - name: Run TinyLlama inference tests
         env:
@@ -158,6 +170,7 @@ jobs:
           name: final-runtime-llm-gate-${{ github.run_number }}
           path: |
             build/test-assets/doku.db.json
+            ${{ env.CMAKE_BUILD_DIR }}/ctest-docs-assistant-prompt-safety.log
             ${{ env.CMAKE_BUILD_DIR }}/ctest-tinyllama.log
             ${{ env.CMAKE_BUILD_DIR }}/Testing/Temporary/LastTest.log
             ${{ env.CMAKE_BUILD_DIR }}/ctest-doku-rag.log

@@ -429,14 +429,10 @@
         "signature": "55c27cd70c82a282"
       }
     },
-    "copilot-code-review.yml": {
+    "copilot-setup-steps.yml": {
       "copilot-setup-steps": {
         "class": "error-summary",
-        "signature": "46e16f788c061cfc"
-      },
-      "run-summary": {
-        "class": "info-summary",
-        "signature": "1aceea31872dfbc1"
+        "signature": "8e450f80682f7d0a"
       }
     },
     "coverage-report-nightly.yml": {
@@ -960,7 +956,7 @@
     "maintenance-copilot-roadmap-queue.yml": {
       "queue": {
         "class": "error-summary",
-        "signature": "b5a39624723eeb22"
+        "signature": "0b749b6938f5f1d9"
       }
     },
     "maintenance-ctest-evidence-monitor.yml": {
@@ -1184,7 +1180,7 @@
       },
       "prepare-release-matrix": {
         "class": "error-summary",
-        "signature": "e8cda816cc0d0a61"
+        "signature": "a40ea1b3e42e642d"
       },
       "release-platform-matrix": {
         "class": "error-summary",
@@ -1534,7 +1530,7 @@
       },
       "detect-release": {
         "class": "error-summary",
-        "signature": "86171ab0d40194d8"
+        "signature": "a79b94c7230ad760"
       },
       "download-artifacts": {
         "class": "error-summary",
@@ -1914,7 +1910,7 @@
       },
       "phase3-test-execution": {
         "class": "error-issue",
-        "signature": "867e6d2d29d92263"
+        "signature": "6c8da59cdf083884"
       },
       "phase4-baseline-validation": {
         "class": "error-issue",

@@ -21,19 +21,17 @@
 using namespace themis::acceleration;
 
 // ============================================================================
-// Fixture: clears registry and strict mode before every test
+// Fixture: clears registry and restores the secure default after every test
 // ============================================================================
 class ShaderIntegrityTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        auto& v = ShaderIntegrityVerifier::instance();
-        v.clearRegistry();
-        v.setStrictMode(false);
+        ShaderIntegrityVerifier::instance().clearRegistry();
     }
     void TearDown() override {
         auto& v = ShaderIntegrityVerifier::instance();
         v.clearRegistry();
-        v.setStrictMode(false);
+        v.setStrictMode(true);
     }
 };
 
@@ -103,11 +101,22 @@ TEST_F(ShaderIntegrityTest, NormalisesToLowerCase) {
 // ============================================================================
 
 TEST_F(ShaderIntegrityTest, NoRegisteredHash_NonStrict_Passes) {
+    ShaderIntegrityVerifier::instance().setStrictMode(false);
     std::vector<uint32_t> spv = {0x07230203u, 0x00010000u};
     auto r = ShaderIntegrityVerifier::instance().verify("unknown.spv", spv);
     EXPECT_TRUE(r.passed);
     EXPECT_TRUE(r.expectedHash.empty());
     EXPECT_FALSE(r.actualHash.empty());
+}
+
+TEST_F(ShaderIntegrityTest, DefaultModeRejectsUnregisteredShader) {
+    auto& v = ShaderIntegrityVerifier::instance();
+    EXPECT_TRUE(v.strictMode());
+
+    const std::vector<uint32_t> spv = {0x07230203u};
+    const auto result = v.verify("unregistered.spv", spv);
+    EXPECT_FALSE(result.passed);
+    EXPECT_NE(result.message.find("strict"), std::string::npos);
 }
 
 // ============================================================================
@@ -121,6 +130,26 @@ TEST_F(ShaderIntegrityTest, NoRegisteredHash_StrictMode_Fails) {
     auto r = v.verify("missing.spv", spv);
     EXPECT_FALSE(r.passed);
     EXPECT_NE(r.message.find("strict"), std::string::npos);
+}
+
+TEST_F(ShaderIntegrityTest, InvalidExpectedHashDoesNotReplaceRegisteredValue) {
+    auto& v = ShaderIntegrityVerifier::instance();
+    const std::vector<uint32_t> spv = {0x07230203u};
+    v.registerExpectedHash("invalid.spv", ShaderIntegrityVerifier::sha256Hex(spv));
+    ASSERT_TRUE(v.isRegistered("invalid.spv"));
+    v.registerExpectedHash("invalid.spv", std::string(63, 'a') + "g");
+
+    EXPECT_TRUE(v.isRegistered("invalid.spv"));
+    EXPECT_TRUE(v.verify("invalid.spv", spv).passed);
+}
+
+TEST_F(ShaderIntegrityTest, InvalidInputFailsHashVerification) {
+    const auto result =
+        ShaderIntegrityVerifier::instance().verify("invalid.spv", nullptr, 1);
+
+    EXPECT_FALSE(result.passed);
+    EXPECT_TRUE(result.actualHash.empty());
+    EXPECT_NE(result.message.find("could not be hashed"), std::string::npos);
 }
 
 // ============================================================================
@@ -171,7 +200,6 @@ TEST_F(ShaderIntegrityTest, LoadManifest_ParsesValidLines) {
         f << "l2_distance.comp.spv     " << std::string(64, 'a') << "\n";
         f << "cosine_distance.comp.spv " << std::string(64, 'b') << "\n";
         f << "\n";  // empty line
-        f << "bad_entry too_short_hash\n";  // too short hash — ignored
     }
 
     auto& v = ShaderIntegrityVerifier::instance();
@@ -179,15 +207,39 @@ TEST_F(ShaderIntegrityTest, LoadManifest_ParsesValidLines) {
     EXPECT_EQ(count, 2u);
     EXPECT_TRUE(v.isRegistered("l2_distance.comp.spv"));
     EXPECT_TRUE(v.isRegistered("cosine_distance.comp.spv"));
-    EXPECT_FALSE(v.isRegistered("bad_entry"));
+
+    std::filesystem::remove(tmpPath);
+}
+
+TEST_F(ShaderIntegrityTest, MalformedManifestClearsRegistryWithoutPartialLoad) {
+    const auto tmpPath =
+        (std::filesystem::temp_directory_path() / "test_shader_manifest_invalid.txt").string();
+    auto& v = ShaderIntegrityVerifier::instance();
+
+    for (const auto& malformedEntry : {
+             std::string("bad_hash.spv ") + std::string(64, 'g'),
+             std::string("extra_field.spv ") + std::string(64, 'c') + " unexpected"}) {
+        v.registerExpectedHash("stale.spv", std::string(64, 'a'));
+        {
+            std::ofstream f(tmpPath);
+            f << "valid.spv " << std::string(64, 'b') << "\n";
+            f << malformedEntry << "\n";
+        }
+
+        EXPECT_EQ(v.loadManifest(tmpPath), 0u);
+        EXPECT_FALSE(v.isRegistered("stale.spv"));
+        EXPECT_FALSE(v.isRegistered("valid.spv"));
+    }
 
     std::filesystem::remove(tmpPath);
 }
 
 TEST_F(ShaderIntegrityTest, LoadManifest_MissingFile_Returns0) {
-    size_t count = ShaderIntegrityVerifier::instance()
-                       .loadManifest("/tmp/nonexistent_manifest_xyz.txt");
+    auto& verifier = ShaderIntegrityVerifier::instance();
+    verifier.registerExpectedHash("stale.spv", std::string(64, 'a'));
+    size_t count = verifier.loadManifest("/tmp/nonexistent_manifest_xyz.txt");
     EXPECT_EQ(count, 0u);
+    EXPECT_FALSE(verifier.isRegistered("stale.spv"));
 }
 
 // ============================================================================

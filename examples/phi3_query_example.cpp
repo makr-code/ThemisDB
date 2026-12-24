@@ -43,7 +43,7 @@
 using namespace themis::llm;
 
 // Load Phi-3 configuration from default_model_config.yaml
-bool loadPhi3Config(EmbeddedLLM::Config& config) {
+bool loadPhi3Config(EmbeddedLLM::Config& config, std::string& expected_sha256) {
     try {
         YAML::Node yaml = YAML::LoadFile("config/default_model_config.yaml");
         
@@ -53,6 +53,9 @@ bool loadPhi3Config(EmbeddedLLM::Config& config) {
         }
         
         auto llm = yaml["default_llm"];
+        expected_sha256 = llm["ollama"]["sha256"]
+            ? llm["ollama"]["sha256"].as<std::string>()
+            : std::string{};
         
         // Model paths
         auto storage = llm["storage"];
@@ -92,9 +95,10 @@ bool loadPhi3Config(EmbeddedLLM::Config& config) {
 }
 
 // Ensure Phi-3 model is downloaded
-bool ensurePhi3ModelAvailable(const std::string& model_path) {
+bool ensurePhi3ModelAvailable(const std::string& model_path,
+                              const std::string& expected_sha256) {
     // Check if model already exists
-    if (ModelDownloader::isModelAvailable(model_path)) {
+    if (ModelDownloader::isModelAvailable(model_path, expected_sha256)) {
         spdlog::info("✓ Phi-3 model found: {}", model_path);
         return true;
     }
@@ -116,6 +120,7 @@ bool ensurePhi3ModelAvailable(const std::string& model_path) {
         ModelDownloadConfig dl_config;
         dl_config.model_name = llm["ollama"]["model_name"].as<std::string>();
         dl_config.ollama_url = llm["ollama"]["endpoint"].as<std::string>();
+        dl_config.expected_sha256 = expected_sha256;
         
         // Extract directory from model path
         size_t last_slash = model_path.find_last_of("/\\");
@@ -160,13 +165,14 @@ int main(int argc, char** argv) {
     
     // Step 1: Load Phi-3 configuration
     EmbeddedLLM::Config config;
-    if (!loadPhi3Config(config)) {
+    std::string expected_sha256;
+    if (!loadPhi3Config(config, expected_sha256)) {
         spdlog::error("Failed to load Phi-3 configuration");
         return 1;
     }
-    
+
     // Step 2: Ensure model is available (auto-download if needed)
-    if (!ensurePhi3ModelAvailable(config.model_path)) {
+    if (!ensurePhi3ModelAvailable(config.model_path, expected_sha256)) {
         spdlog::error("Phi-3 model not available and download failed");
         spdlog::info("\nPlease ensure:");
         spdlog::info("1. Ollama is running (http://localhost:11434)");

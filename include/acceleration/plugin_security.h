@@ -122,9 +122,10 @@ public:
     bool verifyPlugin(const std::string& pluginPath, std::string& errorMessage);
     
     /**
-     * @brief Calculate File Hash.
-     * @param[in] filePath Input parameter.
-     * @return Return value.
+     * @brief Calculate the SHA-256 digest of a plugin file.
+     * @param[in] filePath Path to the file to hash.
+     * @return A lowercase hexadecimal digest, or an empty string if opening,
+     *         reading, or hashing the file fails.
      */
     std::string calculateFileHash(const std::string& filePath);
     

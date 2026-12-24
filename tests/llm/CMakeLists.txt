@@ -298,11 +298,6 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
             ${THEMIS_ROOT_DIR}/src/llm/lora_framework/peft_subprocess_backend.cpp
         )
     endif()
-    if(_stem STREQUAL "test_llm_wave3_gap_fixes")
-        target_sources(${_target} PRIVATE
-            ${_llm_orchestrator_link_sources}
-        )
-    endif()
     if(_stem STREQUAL "test_kernel_fusion_cpu_fallback" OR _stem STREQUAL "test_kernel_fusion_cuda")
         target_sources(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/src/llm/kernel_fusion.cpp
@@ -606,6 +601,10 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
     )
     if(_stem STREQUAL "test_llm_inference_admission" AND TARGET themis_llm)
         target_link_libraries(${_target} PRIVATE themis_llm)
+    endif()
+    if(_stem STREQUAL "test_llm_wave3_gap_fixes" AND TARGET themis_llm)
+        target_link_libraries(${_target} PRIVATE themis_llm)
+        themis_llm_rescan_sharding_dependencies(${_target})
     endif()
     if(_stem IN_LIST _llm_legacy_focused_stems)
         target_compile_definitions(${_target} PRIVATE THEMIS_LLM_EXPORTS)

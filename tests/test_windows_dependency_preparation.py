@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -98,17 +99,45 @@ endif()
     def plan(self, selector="all", edition="community", build_type="Release", concurrency="2",
              ref="", source_sha="", run_ctest=True):
         command = self.release["jobs"]["prepare-release-matrix"]["steps"][0]["run"]
-        result = subprocess.run(
-            ["bash", "-euo", "pipefail", "-c", command.replace(' >> "$GITHUB_OUTPUT"', "")],
-            env={**os.environ, "BUILD_MATRIX": selector, "OS_SELECTOR": "all",
-                 "ARCH_SELECTOR": "all", "EDITION": edition, "BUILD_TYPE": build_type,
-                 "PACKAGING": "auto", "DISTRIBUTION": "all", "RUN_NUMBER": "1",
-                 "WINDOWS_DEPENDENCY_CONCURRENCY": concurrency, "GITHUB_REF": ref,
-                 "GITHUB_SHA": "test-sha", "GITHUB_RUN_ID": "123", "SOURCE_SHA": source_sha,
-                 "RUN_CTEST": str(run_ctest).lower()},
-            capture_output=True, text=True,
-        )
-        return result, dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+        bash = shutil.which("bash")
+        if os.name == "nt":
+            git_bash = Path(os.environ.get("ProgramFiles", "")) / "Git" / "bin" / "bash.exe"
+            if git_bash.is_file():
+                bash = str(git_bash)
+        if bash is None:
+            raise RuntimeError("A POSIX bash executable is required for matrix planning tests")
+        with tempfile.TemporaryDirectory() as temp:
+            environment = {**os.environ, "BUILD_MATRIX": selector, "OS_SELECTOR": "all",
+                           "ARCH_SELECTOR": "all", "EDITION": edition, "BUILD_TYPE": build_type,
+                           "PACKAGING": "auto", "DISTRIBUTION": "all", "RUN_NUMBER": "1",
+                           "WINDOWS_DEPENDENCY_CONCURRENCY": concurrency, "GITHUB_REF": ref,
+                           "GITHUB_SHA": "test-sha", "GITHUB_RUN_ID": "123",
+                           "SOURCE_SHA": source_sha, "RUN_CTEST": str(run_ctest).lower()}
+            script = command.replace(' >> "$GITHUB_OUTPUT"', "")
+            if os.name == "nt":
+                python_bin = Path(temp) / "bin"
+                python_bin.mkdir()
+                python3 = python_bin / "python3"
+                python3.write_text(
+                    f'#!/usr/bin/env bash\nexec "{Path(sys.executable).as_posix()}" "$@"\n',
+                    encoding="utf-8",
+                )
+                python3.chmod(0o755)
+                environment["PYTHON_BIN_DIR"] = str(python_bin)
+                script = 'export PATH="$(cygpath -u "$PYTHON_BIN_DIR"):$PATH"\n' + script
+            script_path = Path(temp) / "plan-matrix.sh"
+            script_path.write_text(script, encoding="utf-8")
+            result = subprocess.run(
+                [bash, "-euo", "pipefail", str(script_path)],
+                env=environment,
+                capture_output=True, text=True,
+            )
+            values = dict(
+                line.split("=", 1)
+                for line in result.stdout.splitlines()
+                if "=" in line
+            )
+        return result, values
 
     def test_ctest_can_be_disabled_for_matrix_callers_with_external_gates(self):
         for run_ctest in (True, False):
@@ -833,8 +862,10 @@ endif()
         self.assertEqual(result.returncode, 0, result.stderr)
         matrix = json.loads(values["matrix"])["include"]
         lanes = {entry["id"]: entry for entry in matrix}
-        self.assertTrue(lanes["linux-amd64"]["enable_sccache_gha"])
-        self.assertTrue(lanes["linux-arm64"]["enable_sccache_gha"])
+        for lane_name in ("linux-amd64", "linux-arm64"):
+            lane = lanes[lane_name]
+            self.assertTrue(lane["enable_sccache_gha"])
+            self.assertNotIn(" pkg-config sccache ", lane["setup_command"])
 
     def test_metrics_count_only_zips_and_report_actual_install_reuse(self):
         with tempfile.TemporaryDirectory() as temp:

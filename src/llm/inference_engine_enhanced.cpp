@@ -2147,13 +2147,11 @@ std::optional<std::string> InferenceEngineEnhanced::makeAdapterCacheKey(
     const InferenceRequest& request,
     std::uint64_t model_generation
 ) const {
-    if (model_generation == 0) {
+    if (model_generation == 0 || request.stream_callback || !request.image_paths.empty()) {
         return std::nullopt;
     }
 
-    std::string key = request.prompt + "|" + request.model_id +
-                      "|model_generation=" + std::to_string(model_generation) +
-                      "|lora=";
+    std::string adapter_identity = "<none>";
     if (request.lora_adapter_id && !request.lora_adapter_id->empty()) {
         std::lock_guard<std::mutex> lock(lora_adapters_mutex_);
         const auto it = lora_adapters_.find(*request.lora_adapter_id);
@@ -2163,12 +2161,42 @@ std::optional<std::string> InferenceEngineEnhanced::makeAdapterCacheKey(
         }
 
         const auto scale_bits = std::bit_cast<std::uint32_t>(it->second.scale);
-        key += *request.lora_adapter_id + "@" + it->second.artifact_digest +
-               "@scale_bits=" + std::to_string(scale_bits);
-    } else {
-        key += "<none>";
+        adapter_identity = *request.lora_adapter_id + "@" + it->second.artifact_digest +
+                           "@scale_bits=" + std::to_string(scale_bits);
     }
-    return key;
+
+    json tools = json::array();
+    for (const auto& tool : request.tools) {
+        tools.push_back({
+            {"name", tool.name},
+            {"description", tool.description},
+            {"parameters", tool.parameters}
+        });
+    }
+
+    return json{
+        {"prompt", request.prompt},
+        {"model_id", request.model_id},
+        {"model_generation", model_generation},
+        {"tenant_id", request.tenant_id},
+        {"system_prompt", request.system_prompt
+            ? json(*request.system_prompt) : json(nullptr)},
+        {"max_tokens", request.max_tokens},
+        {"temperature", request.temperature},
+        {"top_p", request.top_p},
+        {"top_k", request.top_k},
+        {"repetition_penalty", request.repetition_penalty},
+        {"lora", adapter_identity},
+        {"grammar_type", request.grammar_type
+            ? json(*request.grammar_type) : json(nullptr)},
+        {"grammar_ebnf", request.grammar_ebnf
+            ? json(*request.grammar_ebnf) : json(nullptr)},
+        {"json_schema", request.json_schema
+            ? *request.json_schema : json(nullptr)},
+        {"tools", std::move(tools)},
+        {"stop_sequences", request.stop_sequences},
+        {"metadata", request.metadata}
+    }.dump();
 }
 
 std::optional<InferenceResponse> InferenceEngineEnhanced::checkCache(
@@ -2184,31 +2212,9 @@ std::optional<InferenceResponse> InferenceEngineEnhanced::checkCache(
         return std::nullopt;
     }
 
-    // Compute real embedding for embedding-based similarity lookup.
-    // Falls back to an empty vector when no plugin is available; the prefix
-    // cache will then perform an exact-key match only.
-    std::vector<float> embedding = computeEmbeddingForCache(request.prompt);
-
-    // IV-03: Validate embedding dimension consistency before passing to the
-    // cache index.  Typical LLM embeddings are at least 64-dimensional; a
-    // smaller vector indicates a corrupted or stub embedding that must not be
-    // fed into the HNSW similarity index (wrong dimensionality would silently
-    // corrupt similarity scores).  Fall back to exact-key matching only.
-    constexpr size_t MIN_EMBEDDING_DIM = 64;
-    if (!embedding.empty() && embedding.size() < MIN_EMBEDDING_DIM) {
-        spdlog::warn("checkCache: embedding dimension {} is below minimum {}; "
-                     "falling back to exact-key lookup",
-                     embedding.size(), MIN_EMBEDDING_DIM);
-        embedding.clear();
-    }
-
-    // Adapter-qualified exact key; adapter requests use exact-key lookup only so the
-    // semantic index can never return a response produced with another adapter.
-    const bool has_adapter = request.lora_adapter_id && !request.lora_adapter_id->empty();
-    if (has_adapter) {
-        embedding.clear();
-    }
-    auto cached = cache->get(*cache_key, embedding);
+    // Generated responses are request-specific and must never be returned for
+    // an approximate semantic match.
+    auto cached = cache->get(*cache_key, {});
 
     if (cached) {
         // Only return a cached response when we have a stored generated text.
@@ -2248,29 +2254,14 @@ void InferenceEngineEnhanced::updateCache(
         return;
     }
 
-    // Compute real embedding for future similarity-based lookups
-    std::vector<float> embedding = computeEmbeddingForCache(request.prompt);
-
-    // IV-03: Reject stub/corrupted embeddings (see checkCache for rationale).
-    constexpr size_t MIN_EMBEDDING_DIM = 64;
-    if (!embedding.empty() && embedding.size() < MIN_EMBEDDING_DIM) {
-        spdlog::warn("updateCache: embedding dimension {} is below minimum {}; "
-                     "storing without embedding (exact-key lookup only)",
-                     embedding.size(), MIN_EMBEDDING_DIM);
-        embedding.clear();
-    }
-
     std::vector<int> tokens = estimateTokenSequence(request.prompt);
 
     // KV cache tensors would be extracted from the model state in a full implementation
     std::vector<float> kv_cache;
 
-    // Store under the adapter-qualified key (see checkCache()); adapter responses are
-    // stored without embedding so semantic lookups cannot cross adapters.
-    if (request.lora_adapter_id && !request.lora_adapter_id->empty()) {
-        embedding.clear();
-    }
-    cache->put(cache_key, tokens, embedding, kv_cache, response.text);
+    // Response-bearing entries have no embedding and cannot be retrieved by
+    // approximate similarity; checkCache also performs exact-key lookup only.
+    cache->put(cache_key, tokens, {}, kv_cache, response.text);
 }
 
 /**
