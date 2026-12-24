@@ -100,6 +100,53 @@ namespace {
     }
 }
 
+struct VerifiedPublishResult {
+    bool published = false;
+    bool preserve_staging_directory = false;
+    std::string error;
+};
+
+[[nodiscard]] VerifiedPublishResult publishVerifiedModel(
+    const fs::path& staged_path,
+    const fs::path& output_path,
+    const fs::path& backup_path) {
+    std::error_code publish_error;
+    fs::rename(staged_path, output_path, publish_error);
+    if (!publish_error) {
+        return {.published = true};
+    }
+
+    if (!fs::exists(output_path)) {
+        return {.error = "Failed to publish verified model: " + publish_error.message()};
+    }
+
+    std::error_code backup_error;
+    fs::rename(output_path, backup_path, backup_error);
+    if (backup_error) {
+        return {.error = "Failed to preserve the existing model before replacement: " +
+                         backup_error.message()};
+    }
+
+    publish_error.clear();
+    fs::rename(staged_path, output_path, publish_error);
+    if (!publish_error) {
+        return {.published = true};
+    }
+
+    std::error_code restore_error;
+    fs::rename(backup_path, output_path, restore_error);
+    if (restore_error) {
+        return {
+            .preserve_staging_directory = true,
+            .error = "Failed to publish verified model and restore the previous model; "
+                     "the previous model is preserved at " + backup_path.string() +
+                     ": " + restore_error.message()
+        };
+    }
+
+    return {.error = "Failed to publish verified model: " + publish_error.message()};
+}
+
 /**
  * @brief CURL write callback for downloading files
  * @param[in,out] ptr Input/output parameter.
@@ -564,25 +611,13 @@ ModelDownloadResult ModelDownloader::pullFromOllama(const ModelDownloadConfig& c
             return result;
         }
 
-        std::error_code publish_error;
-        fs::rename(staged_model, output_path, publish_error);
-        if (publish_error && fs::exists(output_path)) {
-            const fs::path backup_path = staging_directory / "previous-model";
-            std::error_code backup_error;
-            fs::rename(output_path, backup_path, backup_error);
-            if (!backup_error) {
-                publish_error.clear();
-                fs::rename(staged_model, output_path, publish_error);
-                if (publish_error) {
-                    std::error_code restore_error;
-                    fs::rename(backup_path, output_path, restore_error);
-                }
+        const auto publish = publishVerifiedModel(
+            staged_model, output_path, staging_directory / "previous-model");
+        if (!publish.published) {
+            if (!publish.preserve_staging_directory) {
+                fs::remove_all(staging_directory);
             }
-        }
-        if (publish_error) {
-            fs::remove_all(staging_directory);
-            result.error_message =
-                "Failed to publish verified Ollama model: " + publish_error.message();
+            result.error_message = publish.error;
             return result;
         }
 
@@ -881,20 +916,14 @@ ModelDownloadResult ModelDownloader::downloadFromURL(
             return result;
         }
 
-        std::error_code rename_error;
-        fs::rename(temporary_path, safe_path, rename_error);
-        if (rename_error && fs::exists(safe_path)) {
-            std::error_code remove_error;
-            fs::remove(safe_path, remove_error);
-            if (!remove_error) {
-                rename_error.clear();
-                fs::rename(temporary_path, safe_path, rename_error);
+        const auto publish = publishVerifiedModel(
+            temporary_path, safe_path, temporary_directory / "previous-model");
+        if (!publish.published) {
+            if (!publish.preserve_staging_directory) {
+                fs::remove_all(temporary_directory);
             }
-        }
-        if (rename_error) {
-            fs::remove_all(temporary_directory);
             result.success = false;
-            result.error_message = "Failed to publish verified model: " + rename_error.message();
+            result.error_message = publish.error;
             return result;
         }
         fs::remove_all(temporary_directory);

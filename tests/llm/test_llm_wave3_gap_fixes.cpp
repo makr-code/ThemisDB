@@ -326,19 +326,19 @@ TEST(LlmWave3, DirectDownloadPublishesOnlyMatchingDigest) {
     const std::string downloaded(1024 * 1024 + 1, 'd');
     const auto output_path = root / "model.gguf";
     const auto digest_fixture = root / "expected.gguf";
+    bool fixtures_created = false;
     {
         std::ofstream output(output_path, std::ios::binary);
         std::ofstream fixture(digest_fixture, std::ios::binary);
-        if (!output.is_open() || !fixture.is_open()) {
-            std::filesystem::remove_all(root, ec);
-            GTEST_SKIP() << "Cannot create model download fixtures";
+        if (output.is_open() && fixture.is_open()) {
+            output.write(original.data(), static_cast<std::streamsize>(original.size()));
+            fixture.write(downloaded.data(), static_cast<std::streamsize>(downloaded.size()));
+            fixtures_created = output.good() && fixture.good();
         }
-        output.write(original.data(), static_cast<std::streamsize>(original.size()));
-        fixture.write(downloaded.data(), static_cast<std::streamsize>(downloaded.size()));
-        if (!output.good() || !fixture.good()) {
-            std::filesystem::remove_all(root, ec);
-            GTEST_SKIP() << "Cannot write model download fixtures";
-        }
+    }
+    if (!fixtures_created) {
+        std::filesystem::remove_all(root, ec);
+        GTEST_SKIP() << "Cannot create or write model download fixtures";
     }
     const auto trusted_digest = themis::utils::calculateSHA256(digest_fixture.string());
     const auto original_digest = themis::utils::calculateSHA256(output_path.string());
@@ -348,6 +348,9 @@ TEST(LlmWave3, DirectDownloadPublishesOnlyMatchingDigest) {
     }
 
     httplib::Server server;
+    server.Get("/health", [](const httplib::Request&, httplib::Response& response) {
+        response.set_content("ready", "text/plain");
+    });
     server.Get("/model.gguf", [&downloaded](const httplib::Request&, httplib::Response& response) {
         response.set_content(downloaded, "application/octet-stream");
     });
@@ -357,7 +360,24 @@ TEST(LlmWave3, DirectDownloadPublishesOnlyMatchingDigest) {
         GTEST_SKIP() << "Cannot bind a local HTTP server";
     }
     std::thread server_thread([&server] { server.listen_after_bind(); });
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    httplib::Client client("127.0.0.1", port);
+    client.set_connection_timeout(1, 0);
+    const auto readiness_deadline = std::chrono::steady_clock::now() +
+                                    std::chrono::seconds(5);
+    bool server_ready = false;
+    while (std::chrono::steady_clock::now() < readiness_deadline) {
+        if (client.Get("/health")) {
+            server_ready = true;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    if (!server_ready) {
+        server.stop();
+        server_thread.join();
+        std::filesystem::remove_all(root, ec);
+        GTEST_SKIP() << "Local HTTP server did not become ready";
+    }
 
     const std::string url = "http://127.0.0.1:" + std::to_string(port) + "/model.gguf";
     const auto mismatch = ModelDownloader{}.downloadFromURL(
