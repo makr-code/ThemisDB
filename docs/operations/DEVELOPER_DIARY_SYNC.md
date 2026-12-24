@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-22"
+Last Updated: "2026-12-24"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -201,16 +201,19 @@ reconciliation visibly; it is never assigned to Copilot.
 Dispatch passes the full source issue, base branch `develop`, and an explicit
 `Fixes #<issue>` link to `gh agent-task create`. The queue adds active-state
 labels only after the agent command succeeds and returns task evidence. The
-previous slot is released when its PR becomes ready for review; a closed,
-unmerged PR instead enters the `needs-info` human intervention state.
+previous slot is released when its PR becomes ready for review; the completed
+issue then carries both `status/ready-to-merge` and `status:needs-review` while
+the PR remains unmerged and human-gated. A closed, unmerged PR instead enters
+the `needs-info` human intervention state.
 
 Issue creation and PR concurrency are intentionally independent: a scheduled
 scan may create several backlog items, while this queue still admits exactly one
 active Copilot coding task at a time. Additional `queue/roadmap-copilot` issues
 remain waiting until the active Draft PR reaches ready-for-review. At that
-point the agent slot is released, the issue leaves the active queue label, and
-the next priority candidate is assigned in the same queue run. The PR remains
-human-gated through review and merge.
+point the agent slot is released, the issue leaves the active queue label, gets
+the explicit merge-ready and human-review labels, and the next priority
+candidate is assigned in the same queue run. The PR remains human-gated through
+review and merge; the queue never invokes a merge operation.
 
 Every Copilot-ready issue and Copilot PR uses the same compact task packet contract:
 `Objective`, `Research`, `Plan`, `TODOs`, `Execution`, `Scope`, `Acceptance`,

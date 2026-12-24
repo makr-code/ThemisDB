@@ -236,7 +236,11 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
             "owner/repo",
             queued,
             {queue.DELEGATED_LABEL, queue.WORKING_LABEL},
-            {queue.NEEDS_REVIEW_LABEL, queue.NEEDS_HUMAN_LABEL},
+            {
+                queue.NEEDS_REVIEW_LABEL,
+                queue.READY_TO_MERGE_LABEL,
+                queue.NEEDS_HUMAN_LABEL,
+            },
         )
         create_task.assert_not_called()
 
@@ -596,6 +600,10 @@ Reuse the existing dispatcher.
         self.assertIn(queue.QUEUE_LABEL, replace.call_args.args[4])
         self.assertIn(queue.DELEGATED_LABEL, replace.call_args.args[4])
         self.assertIn(queue.NEEDS_REVIEW_LABEL, replace.call_args.args[3])
+        self.assertIn(queue.READY_TO_MERGE_LABEL, replace.call_args.args[3])
+        self.assertNotIn(queue.QUEUE_LABEL, replace.call_args.args[3])
+        self.assertNotIn(queue.DELEGATED_LABEL, replace.call_args.args[3])
+        self.assertNotIn(queue.WORKING_LABEL, replace.call_args.args[3])
 
     def test_ready_pr_dispatches_next_issue_in_same_run(self):
         active = issue(
@@ -1048,6 +1056,7 @@ Reuse the existing dispatcher.
         )
         replace.assert_called_once()
         self.assertIn(queue.NEEDS_REVIEW_LABEL, replace.call_args.args[3])
+        self.assertIn(queue.READY_TO_MERGE_LABEL, replace.call_args.args[3])
         self.assertIn(queue.QUEUE_LABEL, replace.call_args.args[4])
         self.assertIn(queue.DELEGATED_LABEL, replace.call_args.args[4])
         self.assertEqual(result["next"]["action"], "idle")

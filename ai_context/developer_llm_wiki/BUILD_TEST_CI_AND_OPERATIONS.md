@@ -175,7 +175,9 @@ Status: Active
   and Task Summary phases. Coding Agent status alone cannot release a slot:
   completion additionally requires changed files, no open TODO checkbox,
   actionable Research/Plan/Execution text, and all configured check families,
-  including for PRs already marked Ready for review.
+  including for PRs already marked Ready for review. A verified completion
+  removes active queue labels and sets both `status/ready-to-merge` and
+  `status:needs-review`; the queue never merges the PR automatically.
 - Module-local documents remain authoritative. The generated files distinguish
   checkbox posture from implementation, execution, acceptance, release and
   security evidence.
