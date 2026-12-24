@@ -260,9 +260,14 @@ canonical primary-task marker, or its prompt retains the source issue URL.
 Scheduled and PR-event queue mutation requires
 `COPILOT_ROADMAP_QUEUE_ENABLED=true`. Manual runs remain dry-run by default.
 An hourly scheduled reconciliation is the fail-safe path; PR, comment, and
-push lifecycle events accelerate the same transition when available. The
-monitor must not depend on Copilot-branch workflow approval to advance the
-queue.
+push lifecycle events accelerate the same transition when available.
+Completion of the Core, File-Size, Docs-Metadata, Workflow-Guidelines, and
+CodeQL workflow families also triggers an immediate trusted `workflow_run`
+reconciliation on `develop`. Failed checks and merge conflicts are returned to
+the same Copilot PR through one SHA-keyed maintainer-authored `@copilot`
+comment, so the agent iterates on the existing branch instead of opening a
+duplicate PR. The monitor must not depend on Copilot-branch workflow approval
+to advance the queue.
 Because GitHub may require explicit approval for workflows started from a
 Copilot PR branch, a trusted `push` to `develop` is also an apply reconciliation
 point. A merged Copilot PR therefore releases its slot and admits the next queue
@@ -303,6 +308,29 @@ approval is automated.
 This is separate from issue creation: `DEVELOPER_DIARY_ISSUE_SYNC_ENABLED`
 controls source backlog issue writes, while the Copilot queue variable controls
 assignment and PR readiness.
+
+## GitHub-native Cloud Agent execution
+
+`.github/workflows/copilot-setup-steps.yml` is the canonical GitHub Cloud Agent
+setup contract. It is recognized only at that exact path and must remain on the
+default branch. Its single `copilot-setup-steps` job prepares Python validation
+tools, bootstraps the pinned vcpkg submodule, publishes vcpkg environment
+variables, and restores dependency/download caches before Copilot begins work.
+The setup workflow is intentionally limited to shared prerequisites; source
+changes still use the smallest module-specific build and CTest targets.
+
+The custom agent profile and setup workflow provide the repository-owned parts
+of the GitHub best-practice sequence. GitHub's **Agent Merge / Watch and fix**
+policy may additionally watch failed Actions, merge conflicts, review feedback,
+and code scanning alerts. It remains a GitHub-side setting and never replaces
+the queue's evidence gate or the human merge decision.
+
+The `Require approval for workflow runs` setting is also GitHub-side. Keeping
+it enabled is the safer default because GitHub warns that unreviewed Copilot
+code could reach privileged workflows or secrets. Disabling it removes the
+manual `Approve and run workflows` prompt and permits the complete unattended
+path through check execution; that administrator trust decision is deliberately
+not encoded in repository YAML.
 
 The hard code limit is ten new issues per run, and the candidate scan is limited
 to 50. GitHub reads are paginated; a roadmap-queue inventory above 1,000

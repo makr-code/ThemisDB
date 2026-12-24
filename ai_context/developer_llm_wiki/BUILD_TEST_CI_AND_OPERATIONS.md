@@ -185,6 +185,15 @@ Status: Active
   Continuation `@copilot` comments use the maintainer OAuth identity because
   GitHub accepts those steering comments only from users with repository write
   access; `github-actions[bot]` comments are not a dependable substitute.
+- `.github/workflows/copilot-setup-steps.yml` is the canonical GitHub Cloud
+  Agent setup entry point. It bootstraps vcpkg, restores shared binary/download
+  caches, and pre-installs Python and focused build tooling before the agent
+  starts. The inert legacy path `copilot-code-review.yml` is removed so one
+  setup workflow owns this contract.
+- Required workflow completions trigger immediate `workflow_run`
+  reconciliation. Failures and merge conflicts receive one SHA-keyed
+  `@copilot` recovery comment on the existing PR, while pending and skipped
+  checks remain wait states. Hourly reconciliation remains the fail-safe.
 - GitHub supports unattended workflow-start approval through the repository
   Copilot Cloud agent policy **Require approval for workflow runs**. It is a
   separate privileged-workflow trust decision with a documented security
@@ -927,10 +936,10 @@ wiring is not a substitute for a green workflow run on the target commit.
 - Hash: `a4c98d9a1bc43698`
 - Titel: (binary or unreadable)
 
-## .github/workflows/copilot-code-review.yml
+## .github/workflows/copilot-setup-steps.yml
 - Kategorie: build_test_ci
 - Hash: `6891719d327c907d`
-- Titel: (binary or unreadable)
+- Titel: Copilot Setup Steps
 
 ## .github/workflows/coverage-report-nightly.yml
 - Kategorie: build_test_ci

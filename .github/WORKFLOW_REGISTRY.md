@@ -431,7 +431,7 @@ Build-/Validation-Kommandos.
 | `compliance-governance-gates.yml` | Compliance: Governance Gates (Multi-layer compliance validation) | compliance |
 | `compliance-supply-chain.yml` | Compliance: Supply Chain (Supply chain security validation) | compliance |
 | `gate-copilot-regression.yml` | Gate: Copilot Regression (Copilot code review regression detection) | quality |
-| `copilot-code-review.yml` | Copilot: Code Review Setup (Copilot code review initialization) | tooling |
+| `copilot-setup-steps.yml` | Copilot Setup Steps (GitHub Cloud Agent dependency and cache preparation) | tooling |
 
 ### 5. SECURITY (6 Workflows)
 

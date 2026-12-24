@@ -429,14 +429,10 @@
         "signature": "55c27cd70c82a282"
       }
     },
-    "copilot-code-review.yml": {
+    "copilot-setup-steps.yml": {
       "copilot-setup-steps": {
         "class": "error-summary",
-        "signature": "46e16f788c061cfc"
-      },
-      "run-summary": {
-        "class": "info-summary",
-        "signature": "1aceea31872dfbc1"
+        "signature": "9f566ccc6c04317e"
       }
     },
     "coverage-report-nightly.yml": {
@@ -960,7 +956,7 @@
     "maintenance-copilot-roadmap-queue.yml": {
       "queue": {
         "class": "error-summary",
-        "signature": "efb98d6ac473318c"
+        "signature": "0b749b6938f5f1d9"
       }
     },
     "maintenance-ctest-evidence-monitor.yml": {

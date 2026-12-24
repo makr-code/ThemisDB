@@ -206,16 +206,16 @@
       "new_name": "\ud83d\udcc5\ud83d\udcdd\ud83c\udfaf\ud83e\uddea Maintenance: Wiki PR Gate"
     },
     {
-      "filename": "copilot-code-review.yml",
-      "current_name": "Copilot: Code Review Setup",
+      "filename": "copilot-setup-steps.yml",
+      "current_name": "Copilot Setup Steps",
       "triggers": [
         "pull_request",
-        "push"
+        "workflow_dispatch"
       ],
-      "primary_trigger": "push",
+      "primary_trigger": "pull_request",
       "secondary_tags": [],
       "recommended_emoji": "\ud83d\udd04",
-      "new_name": "\ud83d\udd04 Copilot: Code Review Setup"
+      "new_name": "\ud83d\udd04 Copilot Setup Steps"
     },
     {
       "filename": "edition-hyperscaler-ci.yml",

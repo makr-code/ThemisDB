@@ -416,6 +416,45 @@ def _copilot_comment_contract(
     return None
 
 
+def _copilot_steering_env() -> dict[str, str] | None:
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return None
+    if not os.environ.get("COPILOT_OAUTH_TOKEN"):
+        raise RuntimeError(
+            "COPILOT_OAUTH_TOKEN is required to steer Copilot from Actions"
+        )
+    if not os.environ.get("GH_CONFIG_DIR"):
+        raise RuntimeError(
+            "GH_CONFIG_DIR is required to steer Copilot from Actions"
+        )
+    env = os.environ.copy()
+    env.pop("GH_TOKEN", None)
+    return env
+
+
+def _post_once(
+    repo_root: Path,
+    repo: str,
+    number: int,
+    comments: list[dict[str, Any]],
+    marker: str,
+    body: str,
+    *,
+    apply: bool,
+) -> bool:
+    if any(marker in str(comment.get("body") or "") for comment in comments):
+        return False
+    if apply:
+        _api(
+            repo_root,
+            f"{repo}/issues/{number}/comments",
+            method="POST",
+            fields={"body": "\n\n".join([marker, body])},
+            env=_copilot_steering_env(),
+        )
+    return True
+
+
 def _request_pr_work_order(
     repo_root: Path,
     repo: str,
@@ -431,36 +470,100 @@ def _request_pr_work_order(
         f"{issue['number']}:{head_sha} -->"
     )
     comments = _pull_request_comments(repo_root, repo, number)
-    if any(marker in str(comment.get("body") or "") for comment in comments):
-        return False
-    if apply:
-        body = "\n\n".join(
-            [
-                marker,
-                "@copilot Continue this existing pull request. Do not create a new PR or ask for a technical approval.",
-                _work_order(issue),
-            ]
-        )
-        env = None
-        if os.environ.get("GITHUB_ACTIONS") == "true":
-            if not os.environ.get("COPILOT_OAUTH_TOKEN"):
-                raise RuntimeError(
-                    "COPILOT_OAUTH_TOKEN is required to steer Copilot from Actions"
-                )
-            if not os.environ.get("GH_CONFIG_DIR"):
-                raise RuntimeError(
-                    "GH_CONFIG_DIR is required to steer Copilot from Actions"
-                )
-            env = os.environ.copy()
-            env.pop("GH_TOKEN", None)
-        _api(
-            repo_root,
-            f"{repo}/issues/{number}/comments",
-            method="POST",
-            fields={"body": body},
-            env=env,
-        )
-    return True
+    body = "\n\n".join(
+        [
+            "@copilot Continue this existing pull request. Do not create a new PR or ask for a technical approval.",
+            _work_order(issue),
+        ]
+    )
+    return _post_once(
+        repo_root,
+        repo,
+        number,
+        comments,
+        marker,
+        body,
+        apply=apply,
+    )
+
+
+def _request_pr_check_recovery(
+    repo_root: Path,
+    repo: str,
+    issue: dict[str, Any],
+    number: int,
+    pull: dict[str, Any],
+    failed_checks: list[str],
+    *,
+    apply: bool,
+) -> bool:
+    head_sha = str((pull.get("head") or {}).get("sha") or "unknown")
+    base_sha = str((pull.get("base") or {}).get("sha") or "unknown")
+    check_key = re.sub(
+        r"[^a-z0-9]+",
+        "-",
+        "|".join(sorted(failed_checks)).casefold(),
+    ).strip("-")
+    marker = (
+        f"<!-- copilot-roadmap-check-recovery:"
+        f"{issue['number']}:{head_sha}:{base_sha}:{check_key} -->"
+    )
+    checks = "\n".join(f"- {name}" for name in sorted(failed_checks))
+    body = "\n\n".join(
+        [
+            "@copilot Fix the failed checks on this existing pull request.",
+            "Failed checks:",
+            checks,
+            (
+                "Inspect the exact workflow logs, make the smallest repository-"
+                "consistent changes, run focused validation, and update the PR "
+                "summary with exact outcomes. Do not create a new PR or pause "
+                "for ordinary technical approval."
+            ),
+        ]
+    )
+    return _post_once(
+        repo_root,
+        repo,
+        number,
+        _pull_request_comments(repo_root, repo, number),
+        marker,
+        body,
+        apply=apply,
+    )
+
+
+def _request_pr_conflict_recovery(
+    repo_root: Path,
+    repo: str,
+    issue: dict[str, Any],
+    number: int,
+    pull: dict[str, Any],
+    *,
+    apply: bool,
+) -> bool:
+    head_sha = str((pull.get("head") or {}).get("sha") or "unknown")
+    base_sha = str((pull.get("base") or {}).get("sha") or "unknown")
+    marker = (
+        f"<!-- copilot-roadmap-conflict-recovery:"
+        f"{issue['number']}:{head_sha}:{base_sha} -->"
+    )
+    body = (
+        "@copilot Resolve the merge conflict on this existing pull request "
+        "against the current base branch. Preserve the task's production "
+        "behavior, run focused validation, update the PR evidence, and push to "
+        "this branch. Do not create another PR or ask for approval for an "
+        "ordinary conflict-resolution choice."
+    )
+    return _post_once(
+        repo_root,
+        repo,
+        number,
+        _pull_request_comments(repo_root, repo, number),
+        marker,
+        body,
+        apply=apply,
+    )
 
 
 def _replace_labels(repo_root: Path, repo: str, issue: dict[str, Any], add: set[str], remove: set[str]) -> None:
@@ -893,6 +996,28 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
         if str(check.get("bucket") or "").casefold() not in {"pass", "skipping"}
     ]
     if blocking:
+        failed = [
+            str(check.get("name"))
+            for check in checks
+            if str(check.get("bucket") or "").casefold() == "fail"
+        ]
+        if failed and _request_pr_check_recovery(
+            repo_root,
+            repo,
+            issue,
+            number,
+            pull,
+            failed,
+            apply=apply,
+        ):
+            return {
+                "action": "requested_check_recovery"
+                if apply
+                else "would_request_check_recovery",
+                "issue": issue["number"],
+                "pull_request": number,
+                "failed_checks": sorted(failed),
+            }
         return {
             "action": "waiting_for_checks",
             "issue": issue["number"],
@@ -900,6 +1025,22 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
             "blocking": blocking,
         }
     if str(pull.get("mergeable_state") or "").casefold() == "dirty":
+        if _request_pr_conflict_recovery(
+            repo_root,
+            repo,
+            issue,
+            number,
+            pull,
+            apply=apply,
+        ):
+            return {
+                "action": "requested_conflict_recovery"
+                if apply
+                else "would_request_conflict_recovery",
+                "issue": issue["number"],
+                "pull_request": number,
+                "reason": "merge_conflict",
+            }
         return {
             "action": "needs_human",
             "issue": issue["number"],
