@@ -132,15 +132,15 @@ TEST_F(ShaderIntegrityTest, NoRegisteredHash_StrictMode_Fails) {
     EXPECT_NE(r.message.find("strict"), std::string::npos);
 }
 
-TEST_F(ShaderIntegrityTest, InvalidExpectedHashIsNotRegistered) {
+TEST_F(ShaderIntegrityTest, InvalidExpectedHashDoesNotReplaceRegisteredValue) {
     auto& v = ShaderIntegrityVerifier::instance();
-    v.registerExpectedHash("invalid.spv", std::string(64, 'a'));
+    const std::vector<uint32_t> spv = {0x07230203u};
+    v.registerExpectedHash("invalid.spv", ShaderIntegrityVerifier::sha256Hex(spv));
     ASSERT_TRUE(v.isRegistered("invalid.spv"));
     v.registerExpectedHash("invalid.spv", std::string(63, 'a') + "g");
 
-    EXPECT_FALSE(v.isRegistered("invalid.spv"));
-    const std::vector<uint32_t> spv = {0x07230203u};
-    EXPECT_FALSE(v.verify("invalid.spv", spv).passed);
+    EXPECT_TRUE(v.isRegistered("invalid.spv"));
+    EXPECT_TRUE(v.verify("invalid.spv", spv).passed);
 }
 
 TEST_F(ShaderIntegrityTest, InvalidInputFailsHashVerification) {

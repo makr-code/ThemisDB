@@ -99,11 +99,11 @@ void ShaderIntegrityVerifier::registerExpectedHash(const std::string &name, cons
         return;
     }
 
-    std::lock_guard<std::mutex> lk(mutex_);
     if (!isSha256Hex(hexHash)) {
-        expectedHashes_.erase(name);
         return;
     }
+
+    std::lock_guard<std::mutex> lk(mutex_);
 
     // Normalise to lower-case
     std::string lower = hexHash;

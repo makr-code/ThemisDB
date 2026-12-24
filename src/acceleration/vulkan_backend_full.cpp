@@ -247,13 +247,15 @@ static VkShaderModule createShaderModule(VkDevice device, const std::vector<uint
 }
 
 /**
- * @brief Load SPIRV.
- * @param[in] filename Input parameter.
+ * @brief Load SPIR-V from disk and verify it under its canonical registry name.
+ * @param[in] filename Path to the SPIR-V binary.
+ * @param[in] shaderName Canonical manifest identifier shared with other Vulkan loaders.
  * @return Return value.
- * @throws std::runtime_error if an error occurs.
- * @details Calls: file(), is_open(), tellg(), buffer(), seekg(), read(), data(), close().
+ * @throws std::runtime_error if the file is unavailable, incomplete, or fails integrity verification.
+ * @details Calls: file(), is_open(), tellg(), buffer(), seekg(), read(), data().
  */
-static std::vector<uint32_t> loadSPIRV(const std::string& filename) {
+static std::vector<uint32_t> loadSPIRV(
+    const std::string& filename, const std::string& shaderName) {
     std::ifstream file(filename, std::ios::ate | std::ios::binary);
     if (!file.is_open()) {
         throw std::runtime_error("Failed to open SPIR-V file: " + filename);
@@ -276,9 +278,6 @@ static std::vector<uint32_t> loadSPIRV(const std::string& filename) {
         throw std::runtime_error("[ShaderIntegrity] Could not read complete SPIR-V file: " + filename);
     }
 
-    const auto separator = filename.find_last_of("/\\");
-    const auto shaderName =
-        separator == std::string::npos ? filename : filename.substr(separator + 1);
     const auto verification =
         ShaderIntegrityVerifier::instance().verify(shaderName, buffer);
     if (!verification.passed) {
@@ -511,8 +510,10 @@ public:
         // In production, these would be pre-compiled or compiled at runtime
         try {
             // Try to load pre-compiled SPIR-V binaries
-            auto l2SpirV = loadSPIRV("shaders/l2_distance.spv");
-            auto cosineSpirV = loadSPIRV("shaders/cosine_distance.spv");
+            auto l2SpirV = loadSPIRV(
+                "shaders/l2_distance.spv", "l2_distance.comp.spv");
+            auto cosineSpirV = loadSPIRV(
+                "shaders/cosine_distance.spv", "cosine_distance.comp.spv");
             
             ctx.l2ShaderModule = createShaderModule(ctx.device, l2SpirV);
             ctx.cosineShaderModule = createShaderModule(ctx.device, cosineSpirV);
