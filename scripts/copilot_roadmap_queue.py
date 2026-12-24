@@ -17,6 +17,7 @@ QUEUE_LABEL = "queue/roadmap-copilot"
 DELEGATED_LABEL = "copilot/delegated"
 WORKING_LABEL = "copilot/status-working"
 NEEDS_REVIEW_LABEL = "status:needs-review"
+READY_TO_MERGE_LABEL = "status/ready-to-merge"
 NEEDS_HUMAN_LABEL = "status:needs-info"
 COPILOT_ASSIGNEE = "Copilot"
 COPILOT_COMMENT_AUTHORS = {"copilot", "copilot-swe-agent"}
@@ -597,7 +598,7 @@ def _dispatch(repo_root: Path, repo: str, issue: dict[str, Any], *, apply: bool)
             repo,
             issue,
             {DELEGATED_LABEL, WORKING_LABEL},
-            {NEEDS_REVIEW_LABEL, NEEDS_HUMAN_LABEL},
+            {NEEDS_REVIEW_LABEL, READY_TO_MERGE_LABEL, NEEDS_HUMAN_LABEL},
         )
     return result
 
@@ -670,7 +671,7 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
                         repo,
                         candidate,
                         {DELEGATED_LABEL, WORKING_LABEL},
-                        {NEEDS_REVIEW_LABEL, NEEDS_HUMAN_LABEL},
+                        {NEEDS_REVIEW_LABEL, READY_TO_MERGE_LABEL, NEEDS_HUMAN_LABEL},
                     )
                 return {
                     "action": "recovered_active_task" if apply else "would_recover_active_task",
@@ -905,7 +906,7 @@ def _release_to_review(
             repo_root,
             repo,
             issue,
-            {NEEDS_REVIEW_LABEL},
+            {NEEDS_REVIEW_LABEL, READY_TO_MERGE_LABEL},
             {QUEUE_LABEL, DELEGATED_LABEL, WORKING_LABEL},
         )
 
