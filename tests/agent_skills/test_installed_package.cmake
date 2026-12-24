@@ -81,3 +81,19 @@ execute_process(
 if(result EQUAL 0 OR NOT "${output}${error}" MATCHES "OpenSSL")
     message(FATAL_ERROR "Missing OpenSSL was not rejected as expected: ${output}${error}")
 endif()
+
+file(REMOVE "${relocated}/include/agent_skills/skill_registry.h")
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" -S "${SKILLS_TEST_SOURCE}" -B "${run_dir}/missing-header"
+        ${consumer_args}
+    RESULT_VARIABLE result)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "Missing-header consumer configure failed unexpectedly: ${result}")
+endif()
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" --build "${run_dir}/missing-header"
+        --config "${SKILLS_CONFIG}" --target agent_skills_consumer
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(result EQUAL 0 OR NOT "${output}${error}" MATCHES "skill_registry\\.h")
+    message(FATAL_ERROR "Missing installed header was not rejected as expected: ${output}${error}")
+endif()
