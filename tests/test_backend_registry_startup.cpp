@@ -17,11 +17,92 @@
 #include <gtest/gtest.h>
 #include "acceleration/compute_backend.h"
 #include "acceleration/cpu_backend.h"
+#include "acceleration/device_manager.h"
+#include <array>
 #include <thread>
 #include <vector>
 #include <atomic>
 
 using namespace themis::acceleration;
+
+namespace {
+
+DeviceCapabilityInfo matrixDevice(BackendType type, uint64_t free_memory, bool healthy) {
+    DeviceCapabilityInfo device;
+    device.backend_type = type;
+    device.name = "matrix device";
+    device.free_vram_bytes = free_memory;
+    device.is_healthy = healthy;
+    return device;
+}
+
+class OptionalBackendMatrix : public ::testing::Test {
+protected:
+    void TearDown() override { DeviceManager::setEnumerateFn({}); }
+};
+
+} // namespace
+
+TEST_F(OptionalBackendMatrix, PairwiseSelectionAndDegradedDevices) {
+    constexpr std::array<BackendType, 5> backends{
+        BackendType::CUDA, BackendType::ROCM, BackendType::VULKAN,
+        BackendType::METAL, BackendType::OPENCL};
+
+    for (size_t i = 0; i < backends.size(); ++i) {
+        for (size_t j = i + 1; j < backends.size(); ++j) {
+            SCOPED_TRACE(::testing::Message() << "backend pair " << i << ", " << j);
+            bool first_healthy = true;
+            bool second_healthy = true;
+            DeviceManager::setEnumerateFn([&] {
+                return std::vector<DeviceCapabilityInfo>{
+                    matrixDevice(backends[i], 8, first_healthy),
+                    matrixDevice(backends[j], 16, second_healthy),
+                    matrixDevice(BackendType::CPU, 0, true)};
+            });
+
+            auto& manager = DeviceManager::instance();
+            manager.refresh();
+            EXPECT_EQ(manager.getBestDevice().backend_type, backends[j]);
+            EXPECT_EQ(manager.bestBackendType(), backends[j]);
+            EXPECT_TRUE(manager.hasGPU());
+
+            second_healthy = false;
+            manager.refresh();
+            EXPECT_EQ(manager.getBestDevice().backend_type, backends[i]);
+            EXPECT_TRUE(manager.hasGPU());
+
+            first_healthy = false;
+            manager.refresh();
+            EXPECT_EQ(manager.getBestDevice().backend_type, BackendType::CPU);
+            EXPECT_EQ(manager.bestBackendType(), BackendType::CPU);
+            EXPECT_FALSE(manager.hasGPU());
+        }
+    }
+}
+
+TEST_F(OptionalBackendMatrix, EqualMemoryUsesEnumerationOrder) {
+    DeviceManager::setEnumerateFn([] {
+        return std::vector<DeviceCapabilityInfo>{
+            matrixDevice(BackendType::VULKAN, 8, true),
+            matrixDevice(BackendType::OPENCL, 8, true)};
+    });
+
+    EXPECT_EQ(DeviceManager::instance().getBestDevice().backend_type, BackendType::VULKAN);
+}
+
+TEST_F(OptionalBackendMatrix, AllUnhealthyWithoutCpuSynthesizesFallback) {
+    DeviceManager::setEnumerateFn([] {
+        return std::vector<DeviceCapabilityInfo>{
+            matrixDevice(BackendType::ROCM, 8, false),
+            matrixDevice(BackendType::OPENCL, 16, false)};
+    });
+
+    const auto best = DeviceManager::instance().getBestDevice();
+    EXPECT_EQ(best.backend_type, BackendType::CPU);
+    EXPECT_EQ(best.index, -1);
+    EXPECT_TRUE(best.is_healthy);
+    EXPECT_FALSE(DeviceManager::instance().hasGPU());
+}
 
 // =============================================================================
 // Default requirement helpers
