@@ -31,10 +31,15 @@
 #include "analytics/incremental_view.h"
 #include "utils/logger.h"
 
+#include <nlohmann/json.hpp>
+
 #include <cassert>
 #include <cmath>
+#include <initializer_list>
 #include <limits>
+#include <set>
 #include <sstream>
+#include <stdexcept>
 #include <thread>
 
 #ifdef DELETE
@@ -92,6 +97,303 @@ double fieldValueToDouble(const FieldValue &v) {
         return *b ? 1.0 : 0.0;
     }
     return 0.0;
+}
+
+constexpr int kIncrementalViewSnapshotVersion = 1;
+constexpr const char* kIncrementalViewSnapshotFormat =
+    "themis.analytics.incremental-view";
+
+[[nodiscard]] nlohmann::json parseStrictSnapshot(
+    std::string_view snapshot,
+    const char* context) {
+    bool duplicate = false;
+    std::vector<std::set<std::string>> object_keys;
+    const nlohmann::json::parser_callback_t callback =
+        [&object_keys, &duplicate](
+            int,
+            nlohmann::json::parse_event_t event,
+            nlohmann::json& value) {
+            if (event == nlohmann::json::parse_event_t::object_start) {
+                object_keys.emplace_back();
+            } else if (event == nlohmann::json::parse_event_t::key) {
+                if (object_keys.empty() ||
+                    !object_keys.back()
+                         .insert(value.template get<std::string>())
+                         .second) {
+                    duplicate = true;
+                }
+            } else if (
+                event == nlohmann::json::parse_event_t::object_end &&
+                !object_keys.empty()) {
+                object_keys.pop_back();
+            }
+            return true;
+        };
+    try {
+        auto parsed = nlohmann::json::parse(
+            snapshot.begin(), snapshot.end(), callback, false);
+        if (duplicate || parsed.is_discarded()) {
+            throw std::invalid_argument(
+                std::string(context) + " contains duplicate JSON fields");
+        }
+        return parsed;
+    } catch (const std::invalid_argument&) {
+        throw;
+    } catch (const nlohmann::json::exception& error) {
+        throw std::invalid_argument(
+            std::string(context) + ": " + error.what());
+    }
+}
+
+void requireObjectFields(
+    const nlohmann::json& value,
+    std::initializer_list<const char*> fields,
+    const char* context) {
+    if (!value.is_object() || value.size() != fields.size()) {
+        throw std::invalid_argument(
+            std::string(context) + " has an invalid object shape");
+    }
+    for (const auto field : fields) {
+        if (!value.contains(field)) {
+            throw std::invalid_argument(
+                std::string(context) + " is missing field " + field);
+        }
+    }
+}
+
+std::string viewAggFuncName(ViewAggFunc value) {
+    const char* name = viewAggFuncToString(value);
+    if (std::string_view(name) == "UNKNOWN") {
+        throw std::runtime_error(
+            "IncrementalView snapshot contains an unknown aggregate");
+    }
+    return name;
+}
+
+ViewAggFunc parseViewAggFunc(const nlohmann::json& value) {
+    if (!value.is_string()) {
+        throw std::invalid_argument(
+            "incremental-view aggregate function must be a string");
+    }
+    const auto name = value.template get<std::string>();
+    if (name == "COUNT") return ViewAggFunc::COUNT;
+    if (name == "SUM") return ViewAggFunc::SUM;
+    if (name == "AVG") return ViewAggFunc::AVG;
+    if (name == "MIN") return ViewAggFunc::MIN;
+    if (name == "MAX") return ViewAggFunc::MAX;
+    if (name == "STDDEV") return ViewAggFunc::STDDEV;
+    if (name == "VARIANCE") return ViewAggFunc::VARIANCE;
+    if (name == "COUNT_DISTINCT") return ViewAggFunc::COUNT_DISTINCT;
+    if (name == "FIRST") return ViewAggFunc::FIRST;
+    if (name == "LAST") return ViewAggFunc::LAST;
+    throw std::invalid_argument(
+        "incremental-view snapshot has an unsupported aggregate function");
+}
+
+const char* viewFilterOpName(ViewFilter::Op value) {
+    switch (value) {
+        case ViewFilter::Op::EQ: return "EQ";
+        case ViewFilter::Op::NE: return "NE";
+        case ViewFilter::Op::LT: return "LT";
+        case ViewFilter::Op::LE: return "LE";
+        case ViewFilter::Op::GT: return "GT";
+        case ViewFilter::Op::GE: return "GE";
+        case ViewFilter::Op::IS_NULL: return "IS_NULL";
+        case ViewFilter::Op::IS_NOT_NULL: return "IS_NOT_NULL";
+    }
+    throw std::runtime_error(
+        "IncrementalView snapshot contains an unknown filter operator");
+}
+
+ViewFilter::Op parseViewFilterOp(const nlohmann::json& value) {
+    if (!value.is_string()) {
+        throw std::invalid_argument(
+            "incremental-view filter operator must be a string");
+    }
+    const auto name = value.template get<std::string>();
+    if (name == "EQ") return ViewFilter::Op::EQ;
+    if (name == "NE") return ViewFilter::Op::NE;
+    if (name == "LT") return ViewFilter::Op::LT;
+    if (name == "LE") return ViewFilter::Op::LE;
+    if (name == "GT") return ViewFilter::Op::GT;
+    if (name == "GE") return ViewFilter::Op::GE;
+    if (name == "IS_NULL") return ViewFilter::Op::IS_NULL;
+    if (name == "IS_NOT_NULL") return ViewFilter::Op::IS_NOT_NULL;
+    throw std::invalid_argument(
+        "incremental-view snapshot has an unsupported filter operator");
+}
+
+nlohmann::json fieldValueJson(const FieldValue& value) {
+    if (std::holds_alternative<std::nullptr_t>(value)) {
+        return {{"type", "null"}};
+    }
+    if (const auto* boolean = std::get_if<bool>(&value)) {
+        return {{"type", "bool"}, {"value", *boolean}};
+    }
+    if (const auto* integer = std::get_if<int64_t>(&value)) {
+        return {{"type", "int64"}, {"value", *integer}};
+    }
+    if (const auto* number = std::get_if<double>(&value)) {
+        if (!std::isfinite(*number)) {
+            throw std::runtime_error(
+                "IncrementalView snapshot contains a non-finite number");
+        }
+        return {{"type", "double"}, {"value", *number}};
+    }
+    if (const auto* text = std::get_if<std::string>(&value)) {
+        return {{"type", "string"}, {"value", *text}};
+    }
+    throw std::runtime_error(
+        "IncrementalView snapshot contains an unsupported field value");
+}
+
+FieldValue parseFieldValue(const nlohmann::json& value) {
+    if (!value.is_object() || !value.contains("type") ||
+        !value["type"].is_string()) {
+        throw std::invalid_argument(
+            "incremental-view field value is malformed");
+    }
+    const auto type = value["type"].template get<std::string>();
+    if (type == "null") {
+        requireObjectFields(
+            value, {"type"}, "incremental-view null field value");
+        return FieldValue{nullptr};
+    }
+    requireObjectFields(
+        value, {"type", "value"}, "incremental-view field value");
+    if (type == "bool" && value["value"].is_boolean()) {
+        return FieldValue{value["value"].template get<bool>()};
+    }
+    if (type == "int64" &&
+        (value["value"].is_number_integer() ||
+         value["value"].is_number_unsigned())) {
+        return FieldValue{value["value"].template get<int64_t>()};
+    }
+    if (type == "double" && value["value"].is_number()) {
+        const auto number = value["value"].template get<double>();
+        if (std::isfinite(number)) {
+            return FieldValue{number};
+        }
+    }
+    if (type == "string" && value["value"].is_string()) {
+        return FieldValue{value["value"].template get<std::string>()};
+    }
+    throw std::invalid_argument(
+        "incremental-view field value has an invalid type or payload");
+}
+
+nlohmann::json viewDefinitionJson(const ViewDefinition& definition) {
+    if (definition.name.empty() || definition.source_collection.empty()) {
+        throw std::runtime_error(
+            "IncrementalView snapshot requires nonempty identity fields");
+    }
+    nlohmann::json aggregations = nlohmann::json::array();
+    std::set<std::string> output_names;
+    for (const auto& aggregation : definition.aggregations) {
+        if (aggregation.output_name.empty() ||
+            !output_names.insert(aggregation.output_name).second) {
+            throw std::runtime_error(
+                "IncrementalView snapshot requires unique nonempty aggregate names");
+        }
+        aggregations.push_back({
+            {"output_name", aggregation.output_name},
+            {"func", viewAggFuncName(aggregation.func)},
+            {"source_field", aggregation.source_field}});
+    }
+    nlohmann::json filters = nlohmann::json::array();
+    for (const auto& filter : definition.base_filters) {
+        filters.push_back({
+            {"field", filter.field},
+            {"op", viewFilterOpName(filter.op)},
+            {"value", fieldValueJson(filter.value)}});
+    }
+    return {
+        {"name", definition.name},
+        {"source_collection", definition.source_collection},
+        {"dimensions", definition.dimensions},
+        {"aggregations", std::move(aggregations)},
+        {"base_filters", std::move(filters)},
+        {"staleness_seconds", definition.staleness_seconds}};
+}
+
+ViewDefinition parseViewDefinition(const nlohmann::json& value) {
+    requireObjectFields(
+        value,
+        {"name", "source_collection", "dimensions", "aggregations",
+         "base_filters", "staleness_seconds"},
+        "incremental-view definition");
+    if (!value["name"].is_string() ||
+        !value["source_collection"].is_string() ||
+        !value["dimensions"].is_array() ||
+        !value["aggregations"].is_array() ||
+        !value["base_filters"].is_array() ||
+        !value["staleness_seconds"].is_number_integer()) {
+        throw std::invalid_argument(
+            "incremental-view definition fields have invalid types");
+    }
+
+    ViewDefinition definition;
+    definition.name = value["name"].template get<std::string>();
+    definition.source_collection =
+        value["source_collection"].template get<std::string>();
+    if (definition.name.empty() || definition.source_collection.empty()) {
+        throw std::invalid_argument(
+            "incremental-view definition requires nonempty identity fields");
+    }
+    std::set<std::string> dimensions;
+    for (const auto& dimension : value["dimensions"]) {
+        if (!dimension.is_string()) {
+            throw std::invalid_argument(
+                "incremental-view dimensions must be strings");
+        }
+        const auto name = dimension.template get<std::string>();
+        if (name.empty() || !dimensions.insert(name).second) {
+            throw std::invalid_argument(
+                "incremental-view dimensions must be unique and nonempty");
+        }
+        definition.dimensions.push_back(name);
+    }
+    std::set<std::string> output_names;
+    for (const auto& aggregation : value["aggregations"]) {
+        requireObjectFields(
+            aggregation,
+            {"output_name", "func", "source_field"},
+            "incremental-view aggregation");
+        if (!aggregation["output_name"].is_string() ||
+            !aggregation["source_field"].is_string()) {
+            throw std::invalid_argument(
+                "incremental-view aggregation fields have invalid types");
+        }
+        ViewAggSpec spec;
+        spec.output_name =
+            aggregation["output_name"].template get<std::string>();
+        spec.func = parseViewAggFunc(aggregation["func"]);
+        spec.source_field =
+            aggregation["source_field"].template get<std::string>();
+        if (spec.output_name.empty() ||
+            !output_names.insert(spec.output_name).second) {
+            throw std::invalid_argument(
+                "incremental-view aggregate names must be unique and nonempty");
+        }
+        definition.aggregations.push_back(std::move(spec));
+    }
+    for (const auto& filter : value["base_filters"]) {
+        requireObjectFields(
+            filter, {"field", "op", "value"},
+            "incremental-view base filter");
+        if (!filter["field"].is_string()) {
+            throw std::invalid_argument(
+                "incremental-view filter field must be a string");
+        }
+        ViewFilter parsed;
+        parsed.field = filter["field"].template get<std::string>();
+        parsed.op = parseViewFilterOp(filter["op"]);
+        parsed.value = parseFieldValue(filter["value"]);
+        definition.base_filters.push_back(std::move(parsed));
+    }
+    definition.staleness_seconds =
+        value["staleness_seconds"].template get<int64_t>();
+    return definition;
 }
 
 /**
@@ -249,6 +551,256 @@ FieldValue IncrementalView::AggState::result(ViewAggFunc func) const {
 
 IncrementalView::IncrementalView(const ViewDefinition &def) : def_(def) {}
 IncrementalView::~IncrementalView() = default;
+
+std::string IncrementalView::snapshotState() const {
+    std::shared_lock lock(rw_mutex_);
+    nlohmann::json groups = nlohmann::json::array();
+    for (const auto& [group_key, aggregate_map] : groups_) {
+        std::vector<std::string> aggregate_names;
+        aggregate_names.reserve(aggregate_map.size());
+        for (const auto& [output_name, state] : aggregate_map) {
+            static_cast<void>(state);
+            aggregate_names.push_back(output_name);
+        }
+        std::sort(aggregate_names.begin(), aggregate_names.end());
+
+        nlohmann::json aggregates = nlohmann::json::array();
+        for (const auto& output_name : aggregate_names) {
+            const auto& state = aggregate_map.at(output_name);
+            if (!std::isfinite(state.sum) ||
+                !std::isfinite(state.welford_mean) ||
+                !std::isfinite(state.welford_m2)) {
+                throw std::runtime_error(
+                    "IncrementalView snapshot contains non-finite aggregate state");
+            }
+            nlohmann::json min_max_values = nlohmann::json::array();
+            for (const auto number : state.min_max_values) {
+                if (!std::isfinite(number)) {
+                    throw std::runtime_error(
+                        "IncrementalView snapshot contains a non-finite min/max value");
+                }
+                min_max_values.push_back(number);
+            }
+            nlohmann::json distinct_ref_counts = nlohmann::json::array();
+            for (const auto& [field_value, count] :
+                 state.distinct_ref_counts) {
+                distinct_ref_counts.push_back({
+                    {"value", field_value},
+                    {"count", count}});
+            }
+            aggregates.push_back({
+                {"output_name", output_name},
+                {"count", static_cast<uint64_t>(state.count)},
+                {"sum", state.sum},
+                {"min_max_values", std::move(min_max_values)},
+                {"welford_mean", state.welford_mean},
+                {"welford_m2", state.welford_m2},
+                {"distinct_ref_counts", std::move(distinct_ref_counts)},
+                {"first_value", fieldValueJson(state.first_val)},
+                {"last_value", fieldValueJson(state.last_val)},
+                {"has_first", state.has_first}});
+        }
+        groups.push_back({
+            {"key", group_key},
+            {"aggregates", std::move(aggregates)}});
+    }
+
+    const nlohmann::json snapshot = {
+        {"format", kIncrementalViewSnapshotFormat},
+        {"version", kIncrementalViewSnapshotVersion},
+        {"definition", viewDefinitionJson(def_)},
+        {"groups", std::move(groups)},
+        {"dirty", dirty_.load(std::memory_order_relaxed)},
+        {"change_count", change_count_.load(std::memory_order_relaxed)},
+        {"last_update_us", last_update_us_.load(std::memory_order_relaxed)}};
+    return snapshot.dump();
+}
+
+std::unique_ptr<IncrementalView> IncrementalView::restoreState(
+    std::string_view snapshot) {
+    const auto parsed = parseStrictSnapshot(
+        snapshot, "incremental-view snapshot");
+    requireObjectFields(
+        parsed,
+        {"format", "version", "definition", "groups", "dirty",
+         "change_count", "last_update_us"},
+        "incremental-view snapshot");
+    if (!parsed["format"].is_string() ||
+        parsed["format"].template get<std::string>() !=
+            kIncrementalViewSnapshotFormat ||
+        !parsed["version"].is_number_integer() ||
+        parsed["version"].template get<int>() !=
+            kIncrementalViewSnapshotVersion ||
+        !parsed["groups"].is_array() ||
+        !parsed["dirty"].is_boolean() ||
+        !parsed["change_count"].is_number_unsigned() ||
+        !parsed["last_update_us"].is_number_integer()) {
+        throw std::invalid_argument(
+            "incremental-view snapshot header is invalid");
+    }
+
+    auto restored =
+        std::make_unique<IncrementalView>(
+            parseViewDefinition(parsed["definition"]));
+    std::set<std::string> expected_output_names;
+    for (const auto& aggregation : restored->def_.aggregations) {
+        expected_output_names.insert(aggregation.output_name);
+    }
+
+    std::set<std::string> restored_group_keys;
+    for (const auto& group : parsed["groups"]) {
+        requireObjectFields(
+            group, {"key", "aggregates"}, "incremental-view group");
+        if (!group["key"].is_string() ||
+            !group["aggregates"].is_array() ||
+            !restored_group_keys
+                 .insert(group["key"].template get<std::string>())
+                 .second) {
+            throw std::invalid_argument(
+                "incremental-view group identity is invalid or duplicated");
+        }
+        auto& aggregate_map =
+            restored->groups_[group["key"].template get<std::string>()];
+        std::set<std::string> output_names;
+        for (const auto& aggregate : group["aggregates"]) {
+            requireObjectFields(
+                aggregate,
+                {"output_name", "count", "sum", "min_max_values",
+                 "welford_mean", "welford_m2", "distinct_ref_counts",
+                 "first_value", "last_value", "has_first"},
+                "incremental-view aggregate");
+            if (!aggregate["output_name"].is_string() ||
+                !aggregate["count"].is_number_unsigned() ||
+                !aggregate["sum"].is_number() ||
+                !aggregate["min_max_values"].is_array() ||
+                !aggregate["welford_mean"].is_number() ||
+                !aggregate["welford_m2"].is_number() ||
+                !aggregate["distinct_ref_counts"].is_array() ||
+                !aggregate["has_first"].is_boolean()) {
+                throw std::invalid_argument(
+                    "incremental-view aggregate fields have invalid types");
+            }
+
+            const auto output_name =
+                aggregate["output_name"].template get<std::string>();
+            if (!expected_output_names.contains(output_name) ||
+                !output_names.insert(output_name).second) {
+                throw std::invalid_argument(
+                    "incremental-view aggregate identity is invalid");
+            }
+            AggState state;
+            const auto count =
+                aggregate["count"].template get<uint64_t>();
+            if (count == 0 ||
+                count > static_cast<uint64_t>(
+                    std::numeric_limits<int64_t>::max())) {
+                throw std::invalid_argument(
+                    "incremental-view aggregate count is invalid");
+            }
+            state.count = static_cast<int64_t>(count);
+            state.sum = aggregate["sum"].template get<double>();
+            state.welford_mean =
+                aggregate["welford_mean"].template get<double>();
+            state.welford_m2 =
+                aggregate["welford_m2"].template get<double>();
+            if (!std::isfinite(state.sum) ||
+                !std::isfinite(state.welford_mean) ||
+                !std::isfinite(state.welford_m2) ||
+                state.welford_m2 < 0.0) {
+                throw std::invalid_argument(
+                    "incremental-view aggregate arithmetic state is invalid");
+            }
+
+            double previous = -std::numeric_limits<double>::infinity();
+            for (const auto& value : aggregate["min_max_values"]) {
+                if (!value.is_number()) {
+                    throw std::invalid_argument(
+                        "incremental-view min/max values must be numbers");
+                }
+                const auto number = value.template get<double>();
+                if (!std::isfinite(number) || number < previous) {
+                    throw std::invalid_argument(
+                        "incremental-view min/max values are invalid");
+                }
+                state.min_max_values.insert(number);
+                previous = number;
+            }
+            if (state.min_max_values.size() !=
+                static_cast<size_t>(state.count)) {
+                throw std::invalid_argument(
+                    "incremental-view min/max cardinality is inconsistent");
+            }
+
+            uint64_t distinct_cardinality = 0;
+            for (const auto& ref_count :
+                 aggregate["distinct_ref_counts"]) {
+                requireObjectFields(
+                    ref_count, {"value", "count"},
+                    "incremental-view distinct reference");
+                if (!ref_count["value"].is_string() ||
+                    !ref_count["count"].is_number_integer()) {
+                    throw std::invalid_argument(
+                        "incremental-view distinct reference is malformed");
+                }
+                const auto field_value =
+                    ref_count["value"].template get<std::string>();
+                const auto reference_count =
+                    ref_count["count"].template get<int64_t>();
+                if (reference_count <= 0 ||
+                    reference_count >
+                        static_cast<int64_t>(
+                            std::numeric_limits<int>::max()) ||
+                    static_cast<uint64_t>(reference_count) >
+                        static_cast<uint64_t>(state.count) -
+                            distinct_cardinality ||
+                    !state.distinct_ref_counts
+                         .emplace(field_value, static_cast<int>(reference_count))
+                         .second) {
+                    throw std::invalid_argument(
+                        "incremental-view distinct reference is inconsistent");
+                }
+                distinct_cardinality +=
+                    static_cast<uint64_t>(reference_count);
+            }
+            if (distinct_cardinality !=
+                static_cast<uint64_t>(state.count)) {
+                throw std::invalid_argument(
+                    "incremental-view distinct cardinality is inconsistent");
+            }
+            state.first_val =
+                parseFieldValue(aggregate["first_value"]);
+            state.last_val =
+                parseFieldValue(aggregate["last_value"]);
+            state.has_first =
+                aggregate["has_first"].template get<bool>();
+            if (!state.has_first) {
+                throw std::invalid_argument(
+                    "incremental-view aggregate is missing FIRST state");
+            }
+            aggregate_map.emplace(
+                std::move(output_name), std::move(state));
+        }
+        if (output_names != expected_output_names) {
+            throw std::invalid_argument(
+                "incremental-view group is missing aggregate outputs");
+        }
+    }
+
+    const auto last_update_us =
+        parsed["last_update_us"].template get<int64_t>();
+    if (last_update_us < 0) {
+        throw std::invalid_argument(
+            "incremental-view last update time is negative");
+    }
+    restored->dirty_.store(
+        parsed["dirty"].template get<bool>(), std::memory_order_relaxed);
+    restored->change_count_.store(
+        parsed["change_count"].template get<uint64_t>(),
+        std::memory_order_relaxed);
+    restored->last_update_us_.store(
+        last_update_us, std::memory_order_relaxed);
+    return restored;
+}
 
 std::string IncrementalView::makeGroupKey(const ChangeRecord::Row &row) const {
     std::ostringstream oss = {};
@@ -638,6 +1190,78 @@ std::chrono::system_clock::time_point IncrementalView::lastUpdateTime() const {
 
 IncrementalViewManager::IncrementalViewManager()  = default;
 IncrementalViewManager::~IncrementalViewManager() = default;
+
+std::string IncrementalViewManager::snapshotState() const {
+    std::unique_lock lock(views_mutex_);
+    std::vector<std::string> names;
+    names.reserve(views_.size());
+    for (const auto& [name, view] : views_) {
+        static_cast<void>(view);
+        names.push_back(name);
+    }
+    std::sort(names.begin(), names.end());
+
+    nlohmann::json views = nlohmann::json::array();
+    for (const auto& name : names) {
+        views.push_back({
+            {"name", name},
+            {"snapshot", views_.at(name)->snapshotState()}});
+    }
+    const nlohmann::json snapshot = {
+        {"format", "themis.analytics.incremental-view-manager"},
+        {"version", kIncrementalViewSnapshotVersion},
+        {"views", std::move(views)},
+        {"total_changes", total_changes_.load(
+            std::memory_order_relaxed)}};
+    return snapshot.dump();
+}
+
+void IncrementalViewManager::restoreState(std::string_view snapshot) {
+    const auto parsed = parseStrictSnapshot(
+        snapshot, "incremental-view manager snapshot");
+    requireObjectFields(
+        parsed,
+        {"format", "version", "views", "total_changes"},
+        "incremental-view manager snapshot");
+    if (!parsed["format"].is_string() ||
+        parsed["format"].template get<std::string>() !=
+            "themis.analytics.incremental-view-manager" ||
+        !parsed["version"].is_number_integer() ||
+        parsed["version"].template get<int>() !=
+            kIncrementalViewSnapshotVersion ||
+        !parsed["views"].is_array() ||
+        !parsed["total_changes"].is_number_unsigned()) {
+        throw std::invalid_argument(
+            "incremental-view manager snapshot header is invalid");
+    }
+
+    std::unordered_map<std::string, std::shared_ptr<IncrementalView>>
+        restored_views;
+    restored_views.reserve(parsed["views"].size());
+    for (const auto& entry : parsed["views"]) {
+        requireObjectFields(
+            entry, {"name", "snapshot"},
+            "incremental-view manager entry");
+        if (!entry["name"].is_string() || !entry["snapshot"].is_string()) {
+            throw std::invalid_argument(
+                "incremental-view manager entry has invalid types");
+        }
+        const auto name = entry["name"].template get<std::string>();
+        auto view = IncrementalView::restoreState(
+            entry["snapshot"].template get_ref<const std::string&>());
+        if (name.empty() || view->definition().name != name ||
+            !restored_views.emplace(name, std::move(view)).second) {
+            throw std::invalid_argument(
+                "incremental-view manager entry identity is inconsistent");
+        }
+    }
+
+    std::unique_lock lock(views_mutex_);
+    views_.swap(restored_views);
+    total_changes_.store(
+        parsed["total_changes"].template get<uint64_t>(),
+        std::memory_order_relaxed);
+}
 
 /**
  * @brief Create View.

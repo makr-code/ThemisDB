@@ -41,6 +41,11 @@ std::vector<json> CdcWebSocketHandler::handleFrame(const json &frame) {
     const std::string consumer_id = frame.value("consumer_id", "");
 
     if (action == "subscribe") {
+        if (!group_id.empty() && consumer_id.empty()) {
+            responses.push_back({{"action", "error"},
+                                 {"message", "consumer group subscribe requires 'consumer_id'"}});
+            return responses;
+        }
         if (!frame.contains("collection") ||
             !frame["collection"].is_string() ||
             frame["collection"].get_ref<const std::string&>().empty()) {
@@ -104,9 +109,11 @@ std::vector<json> CdcWebSocketHandler::handleFrame(const json &frame) {
         // off without scanning the full change log (v1.8.0 acceptance criterion).
         if (!group_id.empty() && group_manager_ != nullptr) {
             try {
-                const uint64_t committed = group_manager_->getCommittedOffset(group_id);
+                const uint64_t committed =
+                    group_manager_->getCommittedOffset(group_id, consumer_id);
                 sub.last_acked_sequence  = committed;
                 sub.last_sent_sequence   = committed;
+                sub.last_scanned_sequence = committed;
                 THEMIS_INFO("CdcWebSocketHandler: group subscription '{}' resuming from "
                             "committed_sequence+1={}",
                             sub_key, committed + 1);
@@ -125,6 +132,7 @@ std::vector<json> CdcWebSocketHandler::handleFrame(const json &frame) {
             // from_seq onwards (listEvents excludes the from_sequence itself).
             sub.last_acked_sequence = (from_seq > 0) ? (from_seq - 1) : 0;
             sub.last_sent_sequence  = sub.last_acked_sequence;
+            sub.last_scanned_sequence = sub.last_acked_sequence;
         }
 
         const std::string key_prefix_copy = sub.key_prefix;
@@ -162,102 +170,63 @@ std::vector<json> CdcWebSocketHandler::handleFrame(const json &frame) {
         // ConsumerGroupManager so the group resumes correctly after reconnect.
         const uint64_t acked_seq = frame.value("sequence", uint64_t(0));
 
-        if (!group_id.empty()) {
-            // Group-level ack: find the subscription for this group/consumer pair
-            // and advance the durable committed offset.
-            // When consumer_id is absent the key is "group_id:" — this mirrors
-            // the subscribe path where an empty consumer_id also produces "group_id:".
-            const std::string ack_key = group_id + ":" + consumer_id;
+        const std::string ack_key = !group_id.empty()
+            ? group_id + ":" + consumer_id
+            : id;
+        if (ack_key.empty()) {
+            responses.push_back({{"action", "error"},
+                                 {"message", "ack requires 'id' or 'group_id'"}});
+            return responses;
+        }
 
-            std::string matched_key = {};
-            {
-                std::lock_guard<std::mutex> lock(mu_);
-                // Fast path: exact key match (typical case: one subscription per group).
-                if (subscriptions_.count(ack_key)) {
-                    matched_key = ack_key;
-                }
-                if (!matched_key.empty()) {
-                    auto &sub = subscriptions_.at(matched_key);
-                    if (acked_seq > sub.last_sent_sequence) {
-                        responses.push_back({{"action", "error"},
-                                             {"message", "ack exceeds delivered sequence"}});
-                        return responses;
-                    }
-                    if (acked_seq > sub.last_acked_sequence) {
-                        while (!sub.pending_ack.empty()) {
-                            const uint64_t seq = sub.pending_ack.front().frame.value("sequence", uint64_t(0));
-                            if (seq <= acked_seq) {
-                                sub.pending_ack.pop_front();
-                            } else {
-                                break;
-                            }
-                        }
-                        sub.last_acked_sequence = acked_seq;
-                        THEMIS_DEBUG("CdcWebSocketHandler: group ack '{}' up to seq {}", group_id, acked_seq);
-                    }
-                }
-            }
-            if (matched_key.empty()) {
+        std::lock_guard<std::mutex> lock(mu_);
+        const auto it = subscriptions_.find(ack_key);
+        if (it == subscriptions_.end()) {
+            responses.push_back({{"action", "error"},
+                                 {"message", "subscription not found"}});
+            return responses;
+        }
+
+        auto& sub = it->second;
+        if (acked_seq > sub.last_sent_sequence) {
+            responses.push_back({{"action", "error"},
+                                 {"message", "ack exceeds delivered sequence"}});
+            return responses;
+        }
+        if (acked_seq <= sub.last_acked_sequence) {
+            return responses;
+        }
+
+        if (!sub.group_id.empty()) {
+            if (group_manager_ == nullptr) {
                 responses.push_back({{"action", "error"},
-                                     {"message", "subscription not found"}});
+                                     {"message", "consumer group manager is unavailable"}});
                 return responses;
             }
-            // Persist the committed offset durably after releasing the lock.
-            if (group_manager_ != nullptr) {
-                try {
-                    group_manager_->commitOffset(group_id, acked_seq);
-                } catch (const std::exception &e) {
-                    THEMIS_ERROR("CdcWebSocketHandler: commitOffset failed for group '{}': {}", group_id, e.what());
-                }
-            }
-            // No response frame for ack.
-        } else {
-            // Legacy id-based ack.
-            if (id.empty()) {
-                responses.push_back({{"action", "error"}, {"message", "ack requires 'id' or 'group_id'"}});
+            try {
+                group_manager_->acknowledgeEvents(
+                    sub.group_id, sub.consumer_id, acked_seq);
+            } catch (const std::exception& e) {
+                THEMIS_ERROR("CdcWebSocketHandler: acknowledgeEvents failed for "
+                             "group '{}', consumer '{}': {}",
+                             sub.group_id, sub.consumer_id, e.what());
+                responses.push_back({{"action", "error"},
+                                     {"message", "ack persistence failed"}});
                 return responses;
-            }
-
-            {
-                std::lock_guard<std::mutex> lock(mu_);
-                auto it = subscriptions_.find(id);
-                if (it == subscriptions_.end()) {
-                    responses.push_back({{"action", "error"},
-                                         {"message", "subscription not found"}});
-                } else {
-                    auto &sub = it->second;
-                    if (acked_seq > sub.last_sent_sequence) {
-                        responses.push_back({{"action", "error"},
-                                             {"message", "ack exceeds delivered sequence"}});
-                        return responses;
-                    }
-                    if (acked_seq > sub.last_acked_sequence) {
-                        // Drain the pending-ack queue up to acked_seq.
-                        while (!sub.pending_ack.empty()) {
-                            const uint64_t seq = sub.pending_ack.front().frame.value("sequence", uint64_t(0));
-                            if (seq <= acked_seq) {
-                                sub.pending_ack.pop_front();
-                            } else {
-                                break;
-                            }
-                        }
-                        sub.last_acked_sequence = acked_seq;
-                        // If the subscription belongs to a group, also persist
-                        // the durable committed offset.
-                        if (!sub.group_id.empty() && group_manager_ != nullptr) {
-                            try {
-                                group_manager_->commitOffset(sub.group_id, acked_seq);
-                            } catch (const std::exception &e) {
-                                THEMIS_ERROR("CdcWebSocketHandler: commitOffset failed for "
-                                             "group '{}': {}",
-                                             sub.group_id, e.what());
-                            }
-                        }
-                        THEMIS_DEBUG("CdcWebSocketHandler: ack '{}' up to seq {}", id, acked_seq);
-                    }
-                }
             }
         }
+
+        // Pending state is released only after group persistence succeeds.
+        while (!sub.pending_ack.empty()) {
+            const uint64_t seq =
+                sub.pending_ack.front().frame.value("sequence", uint64_t(0));
+            if (seq > acked_seq) {
+                break;
+            }
+            sub.pending_ack.pop_front();
+        }
+        sub.last_acked_sequence = acked_seq;
+        THEMIS_DEBUG("CdcWebSocketHandler: ack '{}' up to seq {}", ack_key, acked_seq);
         // No response frame for ack; the client is only notified on error.
     } else {
         responses.push_back({{"action", "error"}, {"message", "unknown action: " + action}});
@@ -281,7 +250,10 @@ std::vector<json> CdcWebSocketHandler::pollEvents(Changefeed &feed) {
 
     std::lock_guard<std::mutex> lock(mu_);
 
-    for (auto &[id, sub] : subscriptions_) {
+    for (auto it = subscriptions_.begin(); it != subscriptions_.end();) {
+        const auto& id = it->first;
+        auto& sub = it->second;
+
         // Back-pressure: pause delivery when the pending-ack window is full.
         // Record the cdc_ws_overflow_total metric each time this fires.
         if (sub.pending_ack.size() >= static_cast<size_t>(max_pending_ack_)) {
@@ -289,11 +261,12 @@ std::vector<json> CdcWebSocketHandler::pollEvents(Changefeed &feed) {
             THEMIS_WARN("CdcWebSocketHandler: subscription '{}' pending_ack full "
                         "({}), pausing delivery (cdc_ws_overflow_total={})",
                         id, sub.pending_ack.size(), ws_overflow_total_.load(std::memory_order_relaxed));
+            ++it;
             continue;
         }
 
         Changefeed::ListOptions opts;
-        opts.from_sequence = sub.last_sent_sequence;
+        opts.from_sequence = sub.last_scanned_sequence;
         opts.limit         = 100;
         opts.long_poll_ms  = 0; // Non-blocking; caller drives the poll interval.
         if (!sub.key_prefix.empty()) {
@@ -304,14 +277,23 @@ std::vector<json> CdcWebSocketHandler::pollEvents(Changefeed &feed) {
         }
 
         try {
-            auto events    = feed.listEvents(opts);
+            auto events = feed.listEvents(opts);
             const auto now = std::chrono::steady_clock::now();
+            std::vector<PendingEvent> pending_batch;
+            std::vector<json> event_batch;
+            pending_batch.reserve(events.size());
+            event_batch.reserve(events.size());
+            bool partition_lookup_failed = false;
+            uint64_t last_scanned_sequence = sub.last_scanned_sequence;
+            uint64_t last_delivered_sequence = sub.last_sent_sequence;
 
             for (const auto &ev : events) {
                 // Re-check back-pressure within the batch.
-                if (sub.pending_ack.size() >= static_cast<size_t>(max_pending_ack_)) {
+                if (sub.pending_ack.size() + pending_batch.size() >=
+                    static_cast<size_t>(max_pending_ack_)) {
                     break;
                 }
+                last_scanned_sequence = ev.sequence;
 
                 // Consumer-group mode: filter events to the consumer's partition.
                 // Each event's key is hashed modulo consumer_count; only events
@@ -321,33 +303,63 @@ std::vector<json> CdcWebSocketHandler::pollEvents(Changefeed &feed) {
                         if (!group_manager_->consumerHandlesKey(sub.group_id, sub.consumer_id, ev.key)) {
                             continue; // Belongs to a different consumer's partition
                         }
+                        group_manager_->recordDelivery(
+                            sub.group_id, sub.consumer_id, ev);
                     } catch (const std::exception &e) {
                         THEMIS_WARN("CdcWebSocketHandler: consumer partition check failed for "
-                                    "subscription '{}' (group='{}', consumer='{}'): {}",
-                                    id, sub.group_id, sub.consumer_id, e.what());
-                        continue;
+                                     "subscription '{}' (group='{}', consumer='{}'): {}",
+                                     id, sub.group_id, sub.consumer_id, e.what());
+                        partition_lookup_failed = true;
+                        break;
                     } catch (const std::string &e) {
                         THEMIS_WARN("CdcWebSocketHandler: consumer partition check failed for "
-                                    "subscription '{}' (group='{}', consumer='{}'): {}",
-                                    id, sub.group_id, sub.consumer_id, e);
-                        continue;
+                                     "subscription '{}' (group='{}', consumer='{}'): {}",
+                                     id, sub.group_id, sub.consumer_id, e);
+                        partition_lookup_failed = true;
+                        break;
                     } catch (const char *e) {
                         THEMIS_WARN("CdcWebSocketHandler: consumer partition check failed for "
-                                    "subscription '{}' (group='{}', consumer='{}'): {}",
-                                    id, sub.group_id, sub.consumer_id, (e ? e : "<null>"));
-                        continue;
+                                     "subscription '{}' (group='{}', consumer='{}'): {}",
+                                     id, sub.group_id, sub.consumer_id,
+                                     (e ? e : "<null>"));
+                        partition_lookup_failed = true;
+                        break;
+                    } catch (...) {
+                        THEMIS_ERROR("CdcWebSocketHandler: consumer partition check failed for "
+                                     "subscription '{}' (group='{}', consumer='{}')",
+                                     id, sub.group_id, sub.consumer_id);
+                        partition_lookup_failed = true;
+                        break;
                     }
                 }
 
                 auto event_frame = buildEventFrame(ev, id);
                 event_frame["collection"] = sub.collection;
-                sub.pending_ack.push_back({event_frame, now});
-                sub.last_sent_sequence = ev.sequence;
-                frames.push_back(std::move(event_frame));
+                pending_batch.push_back({event_frame, now});
+                event_batch.push_back(std::move(event_frame));
+                last_delivered_sequence = ev.sequence;
             }
+
+            if (partition_lookup_failed) {
+                frames.push_back({{"action", "error"},
+                                  {"id", id},
+                                  {"message", "consumer partition lookup failed"}});
+                it = subscriptions_.erase(it);
+                continue;
+            }
+
+            for (auto& pending : pending_batch) {
+                sub.pending_ack.push_back(std::move(pending));
+            }
+            for (auto& frame : event_batch) {
+                frames.push_back(std::move(frame));
+            }
+            sub.last_scanned_sequence = last_scanned_sequence;
+            sub.last_sent_sequence = last_delivered_sequence;
         } catch (const std::exception &e) {
             THEMIS_ERROR("CdcWebSocketHandler: poll error for subscription '{}': {}", id, e.what());
         }
+        ++it;
     }
 
     return frames;

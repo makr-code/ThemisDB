@@ -331,7 +331,10 @@ TEST(WsTransportTest, PollWithNullChangefeedIsNoop) {
     transport.subscribe("sess", "sub-1", f);
 
     int send_calls = 0;
-    auto send_fn = [&](const std::string&, const std::string&) { ++send_calls; };
+    auto send_fn = [&](const std::string&, const std::string&) {
+        ++send_calls;
+        return CdcDeliveryResult::delivered();
+    };
 
     transport.pollAndDeliver(send_fn);
 
@@ -344,7 +347,10 @@ TEST(WsTransportTest, PollWithNoSessionsIsNoop) {
     WsTransport transport(nullptr);
 
     int send_calls = 0;
-    auto send_fn = [&](const std::string&, const std::string&) { ++send_calls; };
+    auto send_fn = [&](const std::string&, const std::string&) {
+        ++send_calls;
+        return CdcDeliveryResult::delivered();
+    };
 
     transport.pollAndDeliver(send_fn);
     EXPECT_EQ(send_calls, 0);

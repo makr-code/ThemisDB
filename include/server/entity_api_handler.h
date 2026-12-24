@@ -33,7 +33,6 @@ class SecondaryIndexManager;
 class GraphIndexManager;
 class TransactionManager;
 class FieldEncryption;
-class Changefeed;
 
 namespace index {
 class SpatialIndexManager;
@@ -63,7 +62,6 @@ class HttpServer;
 
 // Configuration for entity operations
 struct EntityApiConfig {
-    bool feature_cdc = false;  // Enable change data capture
     bool feature_geo = false;  // Enable geo/spatial index
     bool feature_replication = false;  // Enable replication/write concern
     bool feature_raid = false;  // Enable RAID-style redundancy via RedundancyStrategy
@@ -112,7 +110,6 @@ public:
         std::shared_ptr<themis::AuthMiddleware> auth,
         const EntityApiConfig& config = EntityApiConfig{},
         index::SpatialIndexManager* spatial_index = nullptr,
-        std::shared_ptr<Changefeed> changefeed = nullptr,
         std::shared_ptr<sharding::WALManager> wal_manager = nullptr,
         std::shared_ptr<sharding::ReplicationCoordinator> replication_coordinator = nullptr,
         std::shared_ptr<sharding::MultiPrimaryCoordinator> multi_primary_coordinator = nullptr,
@@ -190,8 +187,9 @@ public:
      *         stronger write concern could not be fulfilled after commit.
      * @note Malformed or unencryptable operations are excluded before the
      *       transaction; valid operations may still commit. Executable writes
-     *       update entity records, secondary indexes and OCC markers together.
-     *       CDC and geo hooks are best-effort post-commit effects; geo hooks
+     *       update entity records, secondary indexes, OCC markers and one
+     *       transaction-owned CDC outbox envelope together. Geo hooks remain
+     *       best-effort post-commit effects and
      *       receive the post-encryption entity representation. Protected
      *       geometry fields are therefore not spatially indexed.
      *       Replication-enabled batches, including ONE, stage one ordered
@@ -239,7 +237,6 @@ private:
     
     // Optional features
     index::SpatialIndexManager* spatial_index_;  // Not owned
-    std::shared_ptr<Changefeed> changefeed_;
     std::shared_ptr<sharding::WALManager> wal_manager_;
     std::shared_ptr<sharding::ReplicationCoordinator> replication_coordinator_;
     std::shared_ptr<sharding::MultiPrimaryCoordinator> multi_primary_coordinator_;

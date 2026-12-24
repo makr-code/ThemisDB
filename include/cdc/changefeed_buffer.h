@@ -89,6 +89,7 @@ struct ChangefeedBufferStats {
     std::atomic<uint64_t> retry_failures{0};         // Failed retries (exhausted)
     std::atomic<uint64_t> flush_errors{0};           // Total flush errors
     std::atomic<uint64_t> rate_limited_events{0};    // Events delayed by rate limiting
+    std::atomic<uint64_t> events_dead_lettered{0};    // Events durably transferred to a DLQ
     
     size_t current_buffer_size{0};
     size_t current_buffer_memory{0};
@@ -108,6 +109,22 @@ struct ChangefeedBufferStats {
 
 class ChangefeedBuffer {
 public:
+#ifdef THEMIS_TEST_BUILD
+    struct TestHooks {
+        /**
+         * @brief Force feed writes to fail for deterministic failure-path tests.
+         * @param enabled Whether subsequent feed write attempts fail.
+         */
+        static void failFeedWrites(bool enabled) noexcept;
+
+        /**
+         * @brief Force DLQ enqueue to fail for deterministic failure-path tests.
+         * @param enabled Whether subsequent DLQ enqueue attempts fail.
+         */
+        static void failDlqEnqueue(bool enabled) noexcept;
+    };
+#endif
+
     explicit ChangefeedBuffer(Changefeed* changefeed, 
                               ChangefeedBufferConfig config = ChangefeedBufferConfig{});
     
@@ -125,20 +142,32 @@ public:
     void start();
     
     /**
-     * @brief Stop.
+     * @brief Stop admission and worker processing, then perform a final flush.
+     * @throws CDCException when any accepted event remains without Changefeed
+     *         publication or durable DLQ handoff. Resolved entries are removed
+     *         and unresolved entries stay buffered for retry.
      */
     void stop();
     
     /**
-     * @brief Record Event.
-     * @param[in] event Input parameter.
-     * @return Return value.
+     * @brief Accept an event into the bounded, volatile in-memory buffer.
+     * @param[in] event Event to accept. Its key must be non-empty and the
+     *        admission must fit the configured count and byte bounds.
+     * @return The accepted event with sequence zero. Sequence zero means the
+     *         event has not yet been published to the Changefeed.
+     * @throws CDCException with BUFFER_NOT_RUNNING outside the started
+     *         lifecycle or BUFFER_OVERFLOW when admission fails.
+     * @note Acceptance alone is not an at-least-once guarantee. The buffer
+     *       retains ownership until feed publication or durable DLQ transfer.
+     * @thread_safety Concurrent calls are admitted in one serialized order.
      */
     Changefeed::ChangeEvent recordEvent(Changefeed::ChangeEvent event);
     
     /**
-     * @brief Flush.
-     * @return Return value.
+     * @brief Publish buffered events in admission order.
+     * @return Number published to the Changefeed; durable DLQ handoffs are not
+     *         included.
+     * @throws CDCException when an event remains without either durable outcome.
      */
     size_t flush();
     
@@ -156,6 +185,13 @@ public:
     ChangefeedBufferStats getStats() const;
     
     const CDCMetrics& getMetrics() const { return metrics_; }
+
+    /**
+     * @brief Return a coherent metrics value snapshot.
+     * @return JSON snapshot isolated from later metric mutations.
+     * @thread_safety Safe concurrently with record and flush operations.
+     */
+    nlohmann::json getMetricsSnapshot() const;
     
     /**
      * @brief Reset Metrics.
@@ -178,22 +214,51 @@ public:
      * @param[in,out] dlq Input/output parameter.
      * @details Implements setDeadLetterQueue without additional internal calls.
      */
-    void setDeadLetterQueue(cdc::DeadLetterQueue* dlq) { dlq_ = dlq; }
+    /**
+     * @brief Attach or detach the borrowed dead-letter queue.
+     * @param[in] dlq Borrowed queue; must outlive active flush operations.
+     * @thread_safety May be called concurrently with snapshot and flush calls.
+     */
+    void setDeadLetterQueue(cdc::DeadLetterQueue* dlq);
 
-    cdc::DeadLetterQueue* getDeadLetterQueue() const { return dlq_; }
+    /**
+     * @brief Return the currently attached borrowed dead-letter queue.
+     * @return The queue pointer snapshot, or nullptr.
+     * @thread_safety Returns a synchronized pointer snapshot; the caller owns its lifetime.
+     */
+    cdc::DeadLetterQueue* getDeadLetterQueue() const;
 
 private:
+#ifdef THEMIS_TEST_BUILD
+    static std::atomic<bool> test_fail_feed_writes_;
+    static std::atomic<bool> test_fail_dlq_enqueue_;
+#endif
+
+    class RecordOperationGuard {
+    public:
+        explicit RecordOperationGuard(ChangefeedBuffer& buffer);
+        ~RecordOperationGuard();
+        RecordOperationGuard(const RecordOperationGuard&) = delete;
+        RecordOperationGuard& operator=(const RecordOperationGuard&) = delete;
+
+    private:
+        ChangefeedBuffer& buffer_;
+        bool active_ = false;
+    };
+
     // Dead-letter queue (optional, not owned)
     cdc::DeadLetterQueue* dlq_ = nullptr;
     // Buffered event wrapper
     struct BufferedEvent {
         Changefeed::ChangeEvent event;
         std::chrono::steady_clock::time_point timestamp;
+        uint64_t admission_order = 0;
         size_t memory_bytes = 0;
         bool compressed = false;
         
-        BufferedEvent(const Changefeed::ChangeEvent& e) 
-            : event(e), timestamp(std::chrono::steady_clock::now()) {
+        BufferedEvent(const Changefeed::ChangeEvent& e, uint64_t order = 0)
+            : event(e), timestamp(std::chrono::steady_clock::now()),
+              admission_order(order) {
             // Rough memory estimate
             memory_bytes = sizeof(Changefeed::ChangeEvent) + 
                           event.key.size() + 
@@ -239,12 +304,14 @@ private:
     // Buffer storage: map[event_type -> buffer]
     std::map<Changefeed::ChangeEventType, EventTypeBuffer> buffers_;
     mutable std::mutex buffers_mutex_;
+    uint64_t next_admission_order_ = 1;
     
     // Background flush thread
     std::atomic<bool> running_{false};
     std::thread flush_thread_;
     std::condition_variable flush_cv_;
-    std::mutex flush_mutex_;
+    std::recursive_mutex flush_mutex_;
+    std::mutex flush_wait_mutex_;
     
     // Statistics
     ChangefeedBufferStats stats_;
@@ -273,11 +340,12 @@ private:
     struct FlushResult {
         size_t flushed = 0;
         size_t failed = 0;
+        size_t dead_lettered = 0;
         size_t memory_flushed = 0;
     };
-    FlushResult flushBuffer(Changefeed::ChangeEventType event_type,
-                            EventTypeBuffer& buffer,
-                            const ChangefeedBufferConfig& config);
+    FlushResult flushBuffer(EventTypeBuffer& buffer,
+                            const ChangefeedBufferConfig& config,
+                            cdc::DeadLetterQueue* dlq);
     /**
      * @brief Should Flush Buffer.
      * @param[in] buffer Input parameter.
@@ -296,6 +364,8 @@ private:
      * @return True when the user remains within the configured limit.
      */
     bool checkRateLimit();
+    void beginRecordOperation();
+    void endRecordOperation() noexcept;
     
     // Compression helpers
     /**
@@ -315,6 +385,13 @@ private:
     std::chrono::steady_clock::time_point rate_limit_window_start_;
     std::atomic<size_t> events_in_current_window_{0};
     std::mutex rate_limit_mutex_;
+
+    // Lifecycle operations are admitted independently of the data lock so
+    // stop() can wait for producers without holding a lock across callbacks.
+    std::mutex lifecycle_mutex_;
+    std::mutex record_lifecycle_mutex_;
+    std::condition_variable record_lifecycle_cv_;
+    size_t active_record_operations_{0};
 };
 
 } // namespace themis

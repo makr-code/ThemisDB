@@ -7,6 +7,8 @@
 #include "cdc/changefeed_buffer.h"
 #include "cdc/cdc_error.h"
 #include "storage/rocksdb_wrapper.h"
+#include "utils/zstd_codec.h"
+#include <rocksdb/utilities/transaction_db.h>
 #include <filesystem>
 #include <stdexcept>
 
@@ -19,36 +21,30 @@ namespace fs = std::filesystem;
 class DeadLetterQueueTest : public ::testing::Test {
 protected:
     void SetUp() override {
-#ifdef _WIN32
-        GTEST_SKIP() << "Skipping CDC dead-letter-queue focused tests on Windows due to fixture crash in current runtime.";
-#endif
-        test_db_path_ = "/tmp/test_dlq_" + std::to_string(
-            std::chrono::steady_clock::now().time_since_epoch().count());
+        test_db_path_ = (std::filesystem::temp_directory_path() /
+                         ("test_dlq_" + std::to_string(
+                             std::chrono::steady_clock::now()
+                                 .time_since_epoch().count())))
+                            .string();
         if (fs::exists(test_db_path_)) {
             fs::remove_all(test_db_path_);
         }
 
-        RocksDBWrapper::Config cfg;
-        cfg.db_path = test_db_path_;
-        cfg.memtable_size_mb  = 16;
-        cfg.block_cache_size_mb = 32;
+        rocksdb::Options options;
+        options.create_if_missing = true;
+        rocksdb::TransactionDBOptions transaction_options;
+        rocksdb::TransactionDB* raw = nullptr;
+        ASSERT_TRUE(rocksdb::TransactionDB::Open(
+                        options, transaction_options, test_db_path_, &raw).ok());
+        db_.reset(raw);
 
-        db_ = std::make_unique<RocksDBWrapper>(cfg);
-        ASSERT_TRUE(db_->open());
-
-        auto* raw = db_->getDB();
-        ASSERT_NE(raw, nullptr);
-
-        changefeed_ = std::make_unique<Changefeed>(raw, nullptr);
-        dlq_        = std::make_unique<DeadLetterQueue>(raw, nullptr);
+        changefeed_ = std::make_unique<Changefeed>(db_.get(), nullptr);
+        dlq_        = std::make_unique<DeadLetterQueue>(db_.get(), nullptr);
     }
 
     void TearDown() override {
         dlq_.reset();
         changefeed_.reset();
-        if (db_) {
-            db_->close();
-        }
         db_.reset();
         if (fs::exists(test_db_path_)) {
             fs::remove_all(test_db_path_);
@@ -67,7 +63,7 @@ protected:
     }
 
     std::string test_db_path_;
-    std::unique_ptr<RocksDBWrapper>   db_;
+    std::unique_ptr<rocksdb::TransactionDB> db_;
     std::unique_ptr<Changefeed>       changefeed_;
     std::unique_ptr<DeadLetterQueue>  dlq_;
 };
@@ -92,6 +88,26 @@ TEST_F(DeadLetterQueueTest, EnqueueMultipleIncreasesSequence) {
 
     EXPECT_LT(e1.dlq_sequence, e2.dlq_sequence);
     EXPECT_LT(e2.dlq_sequence, e3.dlq_sequence);
+}
+
+TEST_F(DeadLetterQueueTest, PersistedEntrySurvivesDatabaseRestart) {
+    const auto entry = dlq_->enqueue(
+        makeEvent("restart-key", "restart-value"), "restart failure", 2);
+    dlq_.reset();
+    changefeed_.reset();
+    db_.reset();
+
+    rocksdb::Options options;
+    options.create_if_missing = false;
+    rocksdb::TransactionDBOptions transaction_options;
+    rocksdb::TransactionDB* reopened = nullptr;
+    ASSERT_TRUE(rocksdb::TransactionDB::Open(
+                    options, transaction_options, test_db_path_, &reopened).ok());
+    db_.reset(reopened);
+    DeadLetterQueue reopened_dlq(db_.get(), nullptr);
+    EXPECT_EQ(reopened_dlq.size(), 1u);
+    EXPECT_EQ(reopened_dlq.getEntry(entry.dlq_sequence).event.key,
+              "restart-key");
 }
 
 // ===== List / Size Tests =====
@@ -200,6 +216,33 @@ TEST_F(DeadLetterQueueTest, ReplayThrowsOnMissingEntry) {
     EXPECT_THROW(dlq_->replay(99999, *changefeed_), CDCException);
 }
 
+TEST_F(DeadLetterQueueTest, ReplayDecodesCompressedPayloadBeforePublication) {
+    auto event = makeEvent("compressed-replay", "original-payload");
+    const std::string original = *event.value;
+    const auto compressed = themis::utils::zstd_compress(original, 3);
+    ASSERT_FALSE(compressed.empty());
+    event.value = std::string(compressed.begin(), compressed.end());
+    event.metadata["_compressed"] = true;
+    const auto entry = dlq_->enqueue(event, "compressed failure", 1);
+
+    const auto replayed = dlq_->replay(entry.dlq_sequence, *changefeed_);
+    ASSERT_TRUE(replayed.value.has_value());
+    EXPECT_EQ(*replayed.value, original);
+    EXPECT_FALSE(replayed.metadata.contains("_compressed"));
+    EXPECT_EQ(dlq_->size(), 0u);
+}
+
+TEST_F(DeadLetterQueueTest, ReplayRemovalFailureKeepsDurableRetryOwnership) {
+    const auto entry = dlq_->enqueue(
+        makeEvent("remove-failure", "published-once"), "test", 1);
+    DeadLetterQueue::TestHooks::failNextRemove();
+    EXPECT_THROW(dlq_->replay(entry.dlq_sequence, *changefeed_), CDCException);
+    EXPECT_EQ(dlq_->size(), 1u);
+    EXPECT_EQ(dlq_->getEntry(entry.dlq_sequence).event.key,
+              "remove-failure");
+    EXPECT_EQ(changefeed_->listEvents().size(), 1u);
+}
+
 // ===== DLQEntry JSON Serialization =====
 
 TEST_F(DeadLetterQueueTest, DlqEntryRoundTripJson) {
@@ -247,7 +290,7 @@ protected:
     void TearDown() override {
         dlq_.reset();
         changefeed_.reset();
-        db_->close();
+        EXPECT_TRUE(db_->close());
         db_.reset();
         if (fs::exists(test_db_path_)) {
             fs::remove_all(test_db_path_);
@@ -274,4 +317,9 @@ TEST_F(DLQBufferIntegrationTest, GetAndSetDeadLetterQueue) {
 
     buffer.setDeadLetterQueue(nullptr);
     EXPECT_EQ(buffer.getDeadLetterQueue(), nullptr);
+}
+
+int main(int argc, char** argv) {
+    testing::InitGoogleTest(&argc, argv);
+    return RUN_ALL_TESTS();
 }

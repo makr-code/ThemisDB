@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-30"
-Last Updated: "2026-12-16"
+Last Updated: "2026-12-24"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -54,6 +54,22 @@ The wire product requirement is not established by this trace; the existing
 composition and identity tasks below own the conditional keep-or-remove path.
 
 ## In Progress
+- [x] **P0: RESP3 Batch R0 pilot — focused execution passed (2026-12-24).**
+  The opt-in listener, immutable exact command registry, AUTH/HELLO/PING/GET/
+  QUIT contributions, host entity-read composition, bounded config and
+  focused CTest are present. The slice is intentionally not Redis-compatible.
+  `module_network_test_resp3_server_focused` builds in the isolated
+  `THEMIS_ENABLE_RESP3=ON` profile, and
+  `test_resp3_server_network_FocusedTests` passed 1/1 in 4.16 s. The test
+  proves a real RocksDB-backed authorized read, missing/denied cases, framing
+  and limits, pipeline order, backpressure and active-session shutdown. The
+  RESP3-enabled `themis_server` executable also linked successfully. The
+  registered benchmark CTest passed 3/3 including expectation postprocessing;
+  five mapped gates passed: parser 400 ns, registry 36.6 ns, 64/4096-byte
+  encoding 191/265 ns and loopback PING 88.150 µs real time. This closes the
+  architecture pilot only; remote plaintext/TLS, sustained-load, p99,
+  multi-client and broader commands remain intentionally unavailable or
+  unverified.
 - [ ] **P1: Resolve wire product requirement and canonical host composition**
   (Target: v3.0.0, proposed). First obtain maintainer-approved evidence that
   wire protocol is a supported product requirement and inventory actual

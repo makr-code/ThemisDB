@@ -6,6 +6,9 @@
 #include "cdc/changefeed.h"
 #include "storage/rocksdb_wrapper.h"
 #include <filesystem>
+#include <future>
+#include <memory>
+#include <rocksdb/utilities/transaction_db.h>
 #include <thread>
 #include <vector>
 #include <unordered_set>
@@ -20,13 +23,12 @@ using namespace themis::cdc;
 class ConsumerGroupTest : public ::testing::Test {
 protected:
     void SetUp() override {
-#ifdef _WIN32
-        GTEST_SKIP() << "Skipping CDC consumer-group focused tests on Windows due to fixture crash in current runtime.";
-#endif
-        test_db_path_ = "./data/themis_cdc_consumer_group_test";
-        if (std::filesystem::exists(test_db_path_)) {
-            std::filesystem::remove_all(test_db_path_);
-        }
+        test_db_path_ =
+            (std::filesystem::temp_directory_path() /
+             ("themis_cdc_consumer_group_test-" +
+              std::to_string(std::chrono::steady_clock::now()
+                                 .time_since_epoch()
+                                 .count()))).string();
 
         RocksDBWrapper::Config config;
         config.db_path            = test_db_path_;
@@ -49,6 +51,31 @@ protected:
         manager_ = std::make_unique<ConsumerGroupManager>(raw_db, nullptr);
     }
 
+    void reopenDatabase() {
+        manager_.reset();
+        changefeed_.reset();
+        ASSERT_TRUE(db_->close());
+        db_.reset();
+
+        RocksDBWrapper::Config config;
+        config.db_path            = test_db_path_;
+        config.memtable_size_mb   = 64;
+        config.block_cache_size_mb = 128;
+        config.merge_operator_preset =
+            RocksDBWrapper::Config::MergeOperatorPreset::SequenceU64Increment;
+
+        db_ = std::make_unique<RocksDBWrapper>(config);
+        ASSERT_TRUE(db_->open());
+        ASSERT_NE(db_->getDB(), nullptr);
+
+        Changefeed::RetentionPolicy ret;
+        ret.enabled = false;
+        changefeed_ =
+            std::make_unique<Changefeed>(db_->getDB(), nullptr, ret);
+        manager_ =
+            std::make_unique<ConsumerGroupManager>(db_->getDB(), nullptr);
+    }
+
     void TearDown() override {
         manager_.reset();
         changefeed_.reset();
@@ -56,8 +83,16 @@ protected:
             db_->close();
         }
         db_.reset();
-        if (std::filesystem::exists(test_db_path_)) {
-            std::filesystem::remove_all(test_db_path_);
+        std::error_code error;
+        for (int attempt = 0;
+             attempt < 10 &&
+             std::filesystem::exists(test_db_path_);
+             ++attempt) {
+            if (std::filesystem::remove_all(test_db_path_, error) > 0 ||
+                !std::filesystem::exists(test_db_path_)) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
     }
 
@@ -70,6 +105,16 @@ protected:
             ev.type  = Changefeed::ChangeEventType::EVENT_PUT;
             changefeed_->recordEvent(ev);
         }
+    }
+
+    void acknowledgeDelivered(const std::string& group_id,
+                              const std::string& consumer_id,
+                              uint64_t sequence) {
+        Changefeed::ChangeEvent event;
+        event.sequence = sequence;
+        event.key = "key_" + std::to_string(sequence);
+        manager_->recordDelivery(group_id, consumer_id, event);
+        manager_->acknowledgeEvents(group_id, consumer_id, sequence);
     }
 
     std::string                          test_db_path_;
@@ -200,22 +245,21 @@ TEST_F(ConsumerGroupTest, ListGroups) {
     }
 }
 
-TEST_F(ConsumerGroupTest, UpdateGroupPreservesOffset) {
+TEST_F(ConsumerGroupTest, UpdateGroupStartsNewAssignmentGeneration) {
     ConsumerGroupConfig cfg;
     cfg.group_id       = "updateable";
-    cfg.consumer_count = 2;
+    cfg.consumer_count = 1;
     manager_->createGroup(cfg);
 
-    // Commit an offset
-    manager_->commitOffset("updateable", 42);
+    acknowledgeDelivered("updateable", "worker-0", 42);
     ASSERT_EQ(manager_->getCommittedOffset("updateable"), 42u);
 
-    // Update consumer_count
     cfg.consumer_count = 4;
-    manager_->createGroup(cfg);  // should update config, preserve offset
+    manager_->createGroup(cfg);
 
     EXPECT_EQ(manager_->getGroupConfig("updateable").consumer_count, 4u);
-    EXPECT_EQ(manager_->getCommittedOffset("updateable"), 42u);
+    EXPECT_GT(manager_->getGroupConfig("updateable").assignment_generation, 1u);
+    EXPECT_EQ(manager_->getCommittedOffset("updateable"), 0u);
 }
 
 // ============================================================
@@ -237,10 +281,10 @@ TEST_F(ConsumerGroupTest, CommitOffsetAdvances) {
     cfg.consumer_count = 1;
     manager_->createGroup(cfg);
 
-    manager_->commitOffset("offset-test", 10);
+    acknowledgeDelivered("offset-test", "worker-0", 10);
     EXPECT_EQ(manager_->getCommittedOffset("offset-test"), 10u);
 
-    manager_->commitOffset("offset-test", 25);
+    acknowledgeDelivered("offset-test", "worker-0", 25);
     EXPECT_EQ(manager_->getCommittedOffset("offset-test"), 25u);
 }
 
@@ -250,20 +294,27 @@ TEST_F(ConsumerGroupTest, CommitOffsetDoesNotGoBackward) {
     cfg.consumer_count = 1;
     manager_->createGroup(cfg);
 
-    manager_->commitOffset("no-backward", 50);
+    acknowledgeDelivered("no-backward", "worker-0", 50);
     ASSERT_EQ(manager_->getCommittedOffset("no-backward"), 50u);
 
-    // Attempting to commit a lower sequence is a no-op
-    manager_->commitOffset("no-backward", 20);
+    EXPECT_THROW(
+        manager_->acknowledgeEvents("no-backward", "worker-0", 20),
+        CDCException);
     EXPECT_EQ(manager_->getCommittedOffset("no-backward"), 50u);
 
-    // Same sequence is also no-op
-    manager_->commitOffset("no-backward", 50);
+    EXPECT_THROW(
+        manager_->acknowledgeEvents("no-backward", "worker-0", 50),
+        CDCException);
     EXPECT_EQ(manager_->getCommittedOffset("no-backward"), 50u);
 }
 
 TEST_F(ConsumerGroupTest, CommitOffsetNonExistentGroupThrows) {
-    EXPECT_THROW(manager_->commitOffset("does-not-exist", 1), CDCException);
+    Changefeed::ChangeEvent event;
+    event.sequence = 1;
+    event.key = "key";
+    EXPECT_THROW(
+        manager_->recordDelivery("does-not-exist", "worker-0", event),
+        CDCException);
 }
 
 TEST_F(ConsumerGroupTest, GetOffsetNonExistentGroupThrows) {
@@ -273,15 +324,80 @@ TEST_F(ConsumerGroupTest, GetOffsetNonExistentGroupThrows) {
 TEST_F(ConsumerGroupTest, GroupInfoReturnsConfigAndOffset) {
     ConsumerGroupConfig cfg;
     cfg.group_id       = "info-test";
-    cfg.consumer_count = 3;
+    cfg.consumer_count = 1;
     manager_->createGroup(cfg);
 
-    manager_->commitOffset("info-test", 77);
+    acknowledgeDelivered("info-test", "worker-0", 77);
 
     ConsumerGroupInfo info = manager_->getGroupInfo("info-test");
     EXPECT_EQ(info.config.group_id, "info-test");
-    EXPECT_EQ(info.config.consumer_count, 3u);
+    EXPECT_EQ(info.config.consumer_count, 1u);
     EXPECT_EQ(info.committed_sequence, 77u);
+}
+
+TEST_F(ConsumerGroupTest,
+       LegacyOffsetMigratesToEveryPartitionAtomicallyAndSurvivesRestart) {
+    ConsumerGroupConfig cfg;
+    cfg.group_id = "legacy-migration";
+    cfg.consumer_count = 2;
+    manager_->createGroup(cfg);
+    cfg.consumer_count = 3;
+    manager_->createGroup(cfg);
+    const auto generation =
+        manager_->getGroupConfig("legacy-migration").assignment_generation;
+    ASSERT_GT(generation, 1u);
+
+    rocksdb::WriteOptions write_opts;
+    write_opts.sync = true;
+    write_opts.disableWAL = false;
+    ASSERT_TRUE(db_->getDB()->Put(
+        write_opts, "cdc_group:legacy-migration:offset", "37").ok());
+
+    EXPECT_EQ(manager_->getCommittedOffset("legacy-migration"), 37u);
+
+    rocksdb::ReadOptions read_opts;
+    std::string value;
+    EXPECT_TRUE(db_->getDB()->Get(
+        read_opts, "cdc_group:legacy-migration:offset", &value).IsNotFound());
+    for (uint32_t partition = 0; partition < cfg.consumer_count; ++partition) {
+        value.clear();
+        const auto key = "cdc_group:legacy-migration:offset:" +
+                         std::to_string(generation) + ":" +
+                         std::to_string(partition);
+        ASSERT_TRUE(db_->getDB()->Get(read_opts, key, &value).ok());
+        EXPECT_EQ(value, "37");
+    }
+
+    reopenDatabase();
+    EXPECT_EQ(manager_->getCommittedOffset("legacy-migration"), 37u);
+}
+
+TEST_F(ConsumerGroupTest, MalformedLegacyOffsetFailsClosedWithoutMutation) {
+    ConsumerGroupConfig cfg;
+    cfg.group_id = "legacy-malformed";
+    cfg.consumer_count = 2;
+    manager_->createGroup(cfg);
+
+    rocksdb::WriteOptions write_opts;
+    write_opts.sync = true;
+    ASSERT_TRUE(db_->getDB()->Put(
+        write_opts, "cdc_group:legacy-malformed:offset",
+        "12-not-a-decimal").ok());
+
+    EXPECT_THROW(
+        manager_->getCommittedOffset("legacy-malformed"), CDCException);
+
+    rocksdb::ReadOptions read_opts;
+    std::string value;
+    ASSERT_TRUE(db_->getDB()->Get(
+        read_opts, "cdc_group:legacy-malformed:offset", &value).ok());
+    EXPECT_EQ(value, "12-not-a-decimal");
+    for (uint32_t partition = 0; partition < cfg.consumer_count; ++partition) {
+        const auto key = "cdc_group:legacy-malformed:offset:1:" +
+                         std::to_string(partition);
+        EXPECT_TRUE(
+            db_->getDB()->Get(read_opts, key, &value).IsNotFound());
+    }
 }
 
 // ============================================================
@@ -343,6 +459,186 @@ TEST_F(ConsumerGroupTest, GetPartitionForKeyIsConsistent) {
     uint32_t p2 = manager_->getPartitionForKey("key-part", key);
     EXPECT_EQ(p1, p2);
     EXPECT_LT(p1, 4u);
+}
+
+TEST_F(ConsumerGroupTest, PartitionOwnerCollisionAcrossManagersIsRejected) {
+    ConsumerGroupConfig cfg;
+    cfg.group_id = "owner-collision";
+    cfg.consumer_count = 1;
+    manager_->createGroup(cfg);
+    auto second_manager =
+        std::make_unique<ConsumerGroupManager>(db_->getDB(), nullptr);
+
+    Changefeed::ChangeEvent event;
+    event.sequence = 7;
+    event.key = "collision-key";
+    std::promise<void> start;
+    auto gate = start.get_future().share();
+    auto attempt = [gate, &event](ConsumerGroupManager* candidate,
+                                  const char* consumer_id) {
+        gate.wait();
+        try {
+            candidate->recordDelivery(
+                "owner-collision", consumer_id, event);
+            return true;
+        } catch (const CDCException&) {
+            return false;
+        }
+    };
+    auto first = std::async(
+        std::launch::async, attempt, manager_.get(), "worker-a");
+    auto second = std::async(
+        std::launch::async, attempt, second_manager.get(), "worker-b");
+    start.set_value();
+    const bool first_claimed = first.get();
+    const bool second_claimed = second.get();
+    EXPECT_NE(first_claimed, second_claimed);
+
+    rocksdb::ReadOptions read_opts;
+    std::string owner;
+    ASSERT_TRUE(db_->getDB()->Get(
+        read_opts, "cdc_group:owner-collision:owner:1:0", &owner).ok());
+    EXPECT_EQ(owner, first_claimed ? "worker-a" : "worker-b");
+}
+
+TEST_F(ConsumerGroupTest, PartitionOwnerLockFailureDoesNotFallBack) {
+    ConsumerGroupConfig cfg;
+    cfg.group_id = "owner-lock";
+    cfg.consumer_count = 1;
+    manager_->createGroup(cfg);
+
+    rocksdb::WriteOptions write_opts;
+    std::unique_ptr<rocksdb::Transaction> holder(
+        db_->getDB()->BeginTransaction(write_opts));
+    ASSERT_NE(holder, nullptr);
+    rocksdb::ReadOptions read_opts;
+    std::string ignored;
+    const auto lock_status = holder->GetForUpdate(
+        read_opts, "cdc_group:owner-lock:owner:1:0", &ignored,
+        /*exclusive=*/true);
+    ASSERT_TRUE(lock_status.IsNotFound()) << lock_status.ToString();
+
+    Changefeed::ChangeEvent event;
+    event.sequence = 9;
+    event.key = "lock-key";
+    EXPECT_THROW(
+        manager_->recordDelivery("owner-lock", "worker-a", event),
+        CDCException);
+
+    std::string owner;
+    EXPECT_TRUE(db_->getDB()->Get(
+        read_opts, "cdc_group:owner-lock:owner:1:0", &owner).IsNotFound());
+    ASSERT_TRUE(holder->Rollback().ok());
+}
+
+TEST_F(ConsumerGroupTest, PartitionOwnerClaimSurvivesRocksDbRestart) {
+    ConsumerGroupConfig cfg;
+    cfg.group_id = "owner-restart";
+    cfg.consumer_count = 1;
+    manager_->createGroup(cfg);
+
+    Changefeed::ChangeEvent event;
+    event.sequence = 11;
+    event.key = "restart-key";
+    manager_->recordDelivery("owner-restart", "worker-a", event);
+
+    reopenDatabase();
+    EXPECT_NO_THROW(manager_->recordDelivery(
+        "owner-restart", "worker-a", event));
+    EXPECT_THROW(
+        manager_->recordDelivery("owner-restart", "worker-b", event),
+        CDCException);
+}
+
+TEST_F(ConsumerGroupTest,
+       OverlappingManagersRejectStaleAckAfterHigherConcurrentAck) {
+    ConsumerGroupConfig cfg;
+    cfg.group_id = "overlapping-stale-ack";
+    cfg.consumer_count = 1;
+    manager_->createGroup(cfg);
+    auto second_manager =
+        std::make_unique<ConsumerGroupManager>(db_->getDB(), nullptr);
+
+    Changefeed::ChangeEvent lower_event;
+    lower_event.sequence = 10;
+    lower_event.key = "lower-key";
+    Changefeed::ChangeEvent higher_event;
+    higher_event.sequence = 20;
+    higher_event.key = "higher-key";
+    manager_->recordDelivery(
+        "overlapping-stale-ack", "worker-0", lower_event);
+    second_manager->recordDelivery(
+        "overlapping-stale-ack", "worker-0", higher_event);
+
+    rocksdb::WriteOptions write_opts;
+    write_opts.sync = true;
+    std::unique_ptr<rocksdb::Transaction> offset_blocker(
+        db_->getDB()->BeginTransaction(write_opts));
+    ASSERT_NE(offset_blocker, nullptr);
+    rocksdb::ReadOptions read_opts;
+    std::string ignored;
+    const auto offset_lock_status = offset_blocker->GetForUpdate(
+        read_opts, "cdc_group:overlapping-stale-ack:offset:1:0",
+        &ignored, /*exclusive=*/true);
+    ASSERT_TRUE(offset_lock_status.IsNotFound())
+        << offset_lock_status.ToString();
+
+    auto acknowledge = [](ConsumerGroupManager* candidate,
+                          uint64_t sequence) {
+        try {
+            candidate->acknowledgeEvents(
+                "overlapping-stale-ack", "worker-0", sequence);
+            return true;
+        } catch (const CDCException&) {
+            return false;
+        }
+    };
+    auto higher_ack = std::async(
+        std::launch::async, acknowledge, second_manager.get(), 20);
+
+    bool higher_ack_holds_owner = false;
+    for (int attempt = 0; attempt < 200; ++attempt) {
+        std::unique_ptr<rocksdb::Transaction> probe(
+            db_->getDB()->BeginTransaction(write_opts));
+        ASSERT_NE(probe, nullptr);
+        probe->SetLockTimeout(1);
+        const auto owner_status = probe->GetForUpdate(
+            read_opts, "cdc_group:overlapping-stale-ack:owner:1:0",
+            &ignored, /*exclusive=*/true);
+        if (owner_status.IsBusy() || owner_status.IsTimedOut()) {
+            higher_ack_holds_owner = true;
+            break;
+        }
+        ASSERT_TRUE(owner_status.ok()) << owner_status.ToString();
+        ASSERT_TRUE(probe->Rollback().ok());
+        std::this_thread::yield();
+    }
+    ASSERT_TRUE(higher_ack_holds_owner);
+
+    std::promise<void> lower_ack_entered;
+    auto lower_ack = std::async(
+        std::launch::async,
+        [acknowledge, &lower_ack_entered, this] {
+            lower_ack_entered.set_value();
+            return acknowledge(manager_.get(), 10);
+        });
+    lower_ack_entered.get_future().wait();
+    ASSERT_EQ(
+        lower_ack.wait_for(std::chrono::milliseconds(10)),
+        std::future_status::timeout);
+    ASSERT_TRUE(offset_blocker->Rollback().ok());
+
+    EXPECT_TRUE(higher_ack.get());
+    EXPECT_FALSE(lower_ack.get());
+    EXPECT_EQ(
+        manager_->getCommittedOffset("overlapping-stale-ack", "worker-0"),
+        20u);
+    EXPECT_EQ(
+        manager_->getInFlightCount("overlapping-stale-ack", "worker-0"), 1u);
+    EXPECT_EQ(
+        second_manager->getInFlightCount(
+            "overlapping-stale-ack", "worker-0"),
+        0u);
 }
 
 // ============================================================
@@ -409,7 +705,9 @@ TEST_F(ConsumerGroupTest, FetchEventsRespectsCommittedOffset) {
     ASSERT_EQ(first_five.size(), 5u);
     uint64_t mid_seq = first_five.back().sequence;
 
-    manager_->commitOffset("resume-test", mid_seq);
+    manager_->recordDelivery("resume-test", "worker-0",
+                             first_five.back());
+    manager_->acknowledgeEvents("resume-test", "worker-0", mid_seq);
 
     // fetchEvents should only see events *after* mid_seq
     auto remaining = manager_->fetchEvents("resume-test", "worker-0", *changefeed_, 100);
@@ -654,8 +952,10 @@ TEST_F(ConsumerGroupTest, AtLeastOnce_AcknowledgeDoesNotGoBackward) {
     manager_->acknowledgeEvents("alo-no-backward", "worker-0", last_seq);
     ASSERT_EQ(manager_->getCommittedOffset("alo-no-backward"), last_seq);
 
-    // Acknowledge an earlier sequence — offset must not regress
-    manager_->acknowledgeEvents("alo-no-backward", "worker-0", 1);
+    // A sequence that is no longer in flight cannot be acknowledged.
+    EXPECT_THROW(
+        manager_->acknowledgeEvents("alo-no-backward", "worker-0", 1),
+        CDCException);
     EXPECT_EQ(manager_->getCommittedOffset("alo-no-backward"), last_seq);
 }
 

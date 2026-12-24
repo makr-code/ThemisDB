@@ -5,6 +5,7 @@
 #include <chrono>
 #include <filesystem>
 #include <future>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -158,11 +159,36 @@ protected:
         return response;
     }
 
-    uint64_t publish(const std::string& key) {
+    std::vector<themis::Changefeed::ChangeEvent> waitForEvents(
+        const std::string& key, size_t count) {
+        const auto feed =
+            themis::server::ServerAuthorizationTestAccess::changefeed(*server_);
+        EXPECT_NE(feed, nullptr);
+        const auto deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        for (;;) {
+            themis::Changefeed::ListOptions options;
+            options.limit = std::numeric_limits<size_t>::max();
+            options.key_prefix = key;
+            const auto events = feed->listEvents(options);
+            if (events.size() >= count) {
+                return events;
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                return events;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+
+    uint64_t publish(const std::string& key, int value = 1) {
         const auto response = request(
             http::verb::post, "/entities", "writer-a",
-            {{"key", key}, {"blob", R"({"value":1})"}});
+            {{"key", key},
+             {"blob", json{{"value", value}}.dump()}});
         EXPECT_EQ(response.result(), http::status::created);
+        const auto events = waitForEvents(key, 1);
+        EXPECT_FALSE(events.empty());
         return json::parse(response.body()).value("sequence", 0);
     }
 
@@ -222,6 +248,38 @@ TEST_F(CdcHttpAuthorizationNetworkTest,
     EXPECT_EQ(request(
         http::verb::get, "/changefeed?collection=orders", "reader-a")
         .result(), http::status::unauthorized);
+}
+
+TEST_F(CdcHttpAuthorizationNetworkTest,
+       TransactionalOutboxIsTheOnlyHttpPublicationPath) {
+    publish("orders:canonical", 1);
+    auto events = waitForEvents("orders:canonical", 1);
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events.front().type,
+              themis::Changefeed::ChangeEventType::EVENT_PUT);
+    EXPECT_EQ(events.front().metadata.value("collection", ""), "orders");
+    EXPECT_EQ(events.front().metadata.value("pk", ""), "canonical");
+    EXPECT_EQ(events.front().metadata.value("tenant_id", ""), "tenant-a");
+    EXPECT_EQ(events.front().metadata.value("principal_id", ""), "writer-a");
+    EXPECT_EQ(events.front().metadata.value("cdc_operation", ""), "INSERT");
+    EXPECT_FALSE(events.front().before_snapshot.has_value());
+    ASSERT_TRUE(events.front().after_snapshot.has_value());
+    EXPECT_EQ(json::parse(*events.front().after_snapshot)["value"], 1);
+    EXPECT_TRUE(
+        events.front().metadata.value("cdc_event_id", "").size() > 0u);
+    EXPECT_TRUE(
+        events.front().metadata.contains("_cdc_outbox_envelope_id"));
+
+    publish("orders:canonical", 2);
+    events = waitForEvents("orders:canonical", 2);
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_EQ(events.back().metadata.value("cdc_operation", ""), "UPDATE");
+    ASSERT_TRUE(events.back().before_snapshot.has_value());
+    ASSERT_TRUE(events.back().after_snapshot.has_value());
+    EXPECT_EQ(json::parse(*events.back().before_snapshot)["value"], 1);
+    EXPECT_EQ(json::parse(*events.back().after_snapshot)["value"], 2);
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    EXPECT_EQ(waitForEvents("orders:canonical", 2).size(), 2u);
 }
 
 TEST_F(CdcHttpAuthorizationNetworkTest,

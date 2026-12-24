@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-24"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -34,3 +34,12 @@ The release and routing gates exercise in-process helper paths; the protocol
 path cases are explicitly stubs. These targets do not establish live transport
 capacity or production latency. See [`../../src/network/RESEARCH.md`](../../src/network/RESEARCH.md)
 for measurement limits and interpretation.
+
+When `THEMIS_ENABLE_RESP3=ON`, the `bench_network_bench_resp3_gates` target
+adds production RESP3 measurements. It covers incremental command parsing,
+immutable registry lookup, bulk-response encoding, and a real loopback TCP
+`PING` roundtrip through `RespServer`. The network case is intentionally
+loopback-only and is not a Redis compatibility or remote/TLS benchmark.
+On 2026-12-24, the registered benchmark CTest and expectation postprocessor
+passed 3/3 with all five mapped targets within budget; the retained baseline is
+documented in `src/network/PERFORMANCE_EXPECTATIONS.md`.

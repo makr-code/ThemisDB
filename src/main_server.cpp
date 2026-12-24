@@ -101,10 +101,19 @@
 #include "toolbox/toolbox_registry.h"
 #include "transaction/transaction_manager.h"
 #ifdef THEMIS_ENABLE_HTTP_SERVER
+#include "metadata/schema_manager.h"
+#include "metadata/schema_read_endpoints.h"
+#include "metadata/schema_read_operation.h"
 #include "server/http_server.h"
 #endif
 #ifdef THEMIS_ENABLE_POSTGRES_WIRE
 #include "server/postgres_wire_listener.h"
+#endif
+#ifdef THEMIS_ENABLE_RESP3
+#include "api/resp_builtin_endpoints.h"
+#include "network/resp_server.h"
+#include "server/resp_entity_read_endpoint.h"
+#include "server/tenant_entity_operation_service.h"
 #endif
 #include "server/server_activation_profile.h"
 #include "server/server_listen_settings.h"
@@ -757,6 +766,9 @@ bool parse_server_command_line(int argc,
 #endif
 #ifdef THEMIS_ENABLE_POSTGRES_WIRE
     capabilities.postgres_wire = true;
+#endif
+#ifdef THEMIS_ENABLE_RESP3
+    capabilities.resp3 = true;
 #endif
     return capabilities;
 }
@@ -1668,6 +1680,16 @@ int main(int argc, char* argv[]) {
                 postgres_listen.port_source);
         }
 
+        const auto resp3_listen_resolution =
+            themis::server::resolveResp3ListenSettings(cfg);
+        if (!resp3_listen_resolution.ok) {
+            THEMIS_CRITICAL(
+                "Invalid RESP3 listen configuration: {}",
+                resp3_listen_resolution.error);
+            return 1;
+        }
+        const auto& resp3_listen = resp3_listen_resolution.settings;
+
         size_t aql_full_scan_entry_limit = 0;
         size_t aql_max_rows = 0;
         size_t aql_max_memory_bytes = 0;
@@ -1722,6 +1744,7 @@ int main(int argc, char* argv[]) {
             cfg, themis::security::isHSMStubOptInEnabled(argc, argv));
         runtime_requests.postgres_wire_enabled =
             postgres_listen.enabled;
+        runtime_requests.resp3_enabled = resp3_listen.enabled;
 
         constexpr const char* kDefaultServerProfile = THEMIS_SERVER_PROFILE_DEFAULT;
         const auto profile_resolution = themis::server::resolveServerActivationProfile(
@@ -5351,6 +5374,15 @@ int main(int argc, char* argv[]) {
 
         // Create HttpServer with all components
 #ifdef THEMIS_ENABLE_HTTP_SERVER
+        auto schema_manager = std::make_shared<themis::SchemaManager>(
+            *db, secondary_index.get());
+        auto schema_read_operation =
+            themis::metadata::makeSchemaReadOperation(
+                schema_manager,
+                server_config.metadata_security_provider);
+        server_config.schema_manager = schema_manager;
+        server_config.schema_read_operation = schema_read_operation;
+
         g_server = std::make_shared<server::HttpServer>(
             server_config,
             db,
@@ -5368,6 +5400,11 @@ int main(int argc, char* argv[]) {
             shard_topology,
             g_entity_wal_outbox_relay
         );
+        themis::metadata::registerSchemaReadHttpEndpoint(
+            *g_server,
+            schema_read_operation,
+            g_server->getAuthMiddleware(),
+            server_config.entity_tenant_id);
         g_server->setHostReadiness(host_readiness);
         g_server->setTensorIndexManager(tensor_index_mgr);
         g_server->setScopedVectorWriterRegistry(
@@ -5758,6 +5795,11 @@ int main(int argc, char* argv[]) {
         std::shared_ptr<themis::query::RelationalSqlExecutor>
             postgres_sql_executor;
 #endif
+#ifdef THEMIS_ENABLE_RESP3
+        std::shared_ptr<themis::network::RespServer> resp3_server;
+        std::shared_ptr<themis::server::TenantEntityOperationService>
+            resp3_entity_operations;
+#endif
 
 #ifdef THEMIS_ENABLE_GRPC
         // Start gRPC services (WAL Apply + ThemisDB API) when available.
@@ -5977,6 +6019,98 @@ int main(int argc, char* argv[]) {
             THEMIS_CRITICAL("Server startup aborted: configured gRPC services failed to start");
             return 1;
         }
+#endif
+
+#ifdef THEMIS_ENABLE_RESP3
+        if (resp3_listen.enabled) {
+            host_readiness->declare(
+                "transport.resp3", true, "RESP3 listener enabled");
+#ifdef THEMIS_ENABLE_HTTP_SERVER
+            if (!g_server || !g_server->getAuthMiddleware() ||
+                !g_server->getPolicyEngine()) {
+                host_readiness->reportFailed(
+                    "transport.resp3",
+                    "RESP3 requires host auth and policy providers");
+                throw std::runtime_error(
+                    "RESP3 requires host auth and policy providers");
+            }
+            resp3_entity_operations =
+                std::make_shared<themis::server::TenantEntityOperationService>(
+                    tx_manager,
+                    g_server->getAuthMiddleware(),
+                    g_server->getPolicyEngine(),
+                    &themis::TenantManager::instance());
+            themis::api::RespEndpointRegistry resp3_registry;
+            if (const auto error =
+                    themis::api::registerRespBuiltinEndpoints(
+                        resp3_registry, g_server->getAuthMiddleware())) {
+                host_readiness->reportFailed(
+                    "transport.resp3", *error);
+                throw std::runtime_error(*error);
+            }
+            if (const auto error =
+                    themis::server::registerRespEntityReadEndpoint(
+                        resp3_registry,
+                        resp3_entity_operations,
+                        resp3_listen.max_result_bytes)) {
+                host_readiness->reportFailed(
+                    "transport.resp3", *error);
+                throw std::runtime_error(*error);
+            }
+            std::string registry_error;
+            auto resp3_snapshot = resp3_registry.freeze(registry_error);
+            if (!resp3_snapshot) {
+                host_readiness->reportFailed(
+                    "transport.resp3", registry_error);
+                throw std::runtime_error(registry_error);
+            }
+            themis::network::RespServer::Config resp3_config;
+            resp3_config.host = resp3_listen.host;
+            resp3_config.port = resp3_listen.port;
+            resp3_config.worker_threads = resp3_listen.worker_threads;
+            resp3_config.max_connections = resp3_listen.max_connections;
+            resp3_config.max_frame_bytes = resp3_listen.max_frame_bytes;
+            resp3_config.max_commands_per_connection =
+                resp3_listen.max_commands_per_connection;
+            resp3_config.max_arguments = resp3_listen.max_arguments;
+            resp3_config.max_argument_bytes =
+                resp3_listen.max_argument_bytes;
+            resp3_config.max_result_bytes = resp3_listen.max_result_bytes;
+            resp3_config.max_write_queue_bytes =
+                resp3_listen.max_write_queue_bytes;
+            resp3_config.idle_timeout = resp3_listen.idle_timeout;
+            resp3_config.read_timeout = resp3_listen.read_timeout;
+            resp3_config.operation_timeout =
+                resp3_listen.operation_timeout;
+            resp3_server =
+                std::make_shared<themis::network::RespServer>(
+                    std::move(resp3_config),
+                    std::move(resp3_snapshot),
+                    g_server->getAuthMiddleware());
+            try {
+                resp3_server->start();
+                host_readiness->reportReady(
+                    "transport.resp3", "RESP3 listener started");
+            } catch (const std::exception& exception) {
+                host_readiness->reportFailed(
+                    "transport.resp3", exception.what());
+                throw;
+            }
+#else
+            host_readiness->reportFailed(
+                "transport.resp3", "HTTP host auth providers unavailable");
+            throw std::runtime_error(
+                "RESP3 requires the host auth and policy providers");
+#endif
+        } else {
+            host_readiness->declare(
+                "transport.resp3", false, "RESP3 listener disabled");
+        }
+#else
+        host_readiness->declare(
+            "transport.resp3",
+            false,
+            "RESP3 absent from this build");
 #endif
 
 #ifdef THEMIS_ENABLE_POSTGRES_WIRE
@@ -6783,6 +6917,15 @@ int main(int argc, char* argv[]) {
         THEMIS_INFO("Shutdown signal received, initiating graceful shutdown...");
         hardware_telemetry_reporter->stopBackgroundReporting();
 
+#ifdef THEMIS_ENABLE_RESP3
+        if (resp3_server) {
+            THEMIS_INFO("Stopping RESP3 listener...");
+            resp3_server->stop();
+            resp3_server.reset();
+        }
+        resp3_entity_operations.reset();
+#endif
+
 #ifdef THEMIS_ENABLE_HTTP_SERVER
         g_server->stop(server::HttpServer::StorageShutdownPolicy::DeferToHost);
 #ifdef THEMIS_ENABLE_LLM
@@ -6800,7 +6943,6 @@ int main(int argc, char* argv[]) {
         }
         postgres_sql_executor.reset();
 #endif
-
 #ifdef THEMIS_ENABLE_GRPC
 #ifdef THEMIS_ENABLE_LLM
         if (lora_domain_follower_thread.joinable()) {

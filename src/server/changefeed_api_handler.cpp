@@ -988,12 +988,26 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
                         "CDC SSE response exceeds the serialized byte limit",
                         req);
                 }
+                if (stream.getDroppedEventCount() != 0) {
+                    span.setStatus(false, "queue_overflow");
+                    return makeErrorResponse(
+                        http::status::service_unavailable,
+                        "CDC SSE queue overflow; delivery window is incomplete",
+                        req);
+                }
 
                 if (!consumer_id.empty()) {
                     auto delivered = stream.getDeliveredEvents();
                     if (!delivered.empty()) {
-                        delivery_tracker_.trackDelivery(
-                            scoped_consumer_id, delivered);
+                        if (!delivery_tracker_.trackDelivery(
+                                scoped_consumer_id, delivered)) {
+                            span.setStatus(false, "delivery_queue_overflow");
+                            return makeErrorResponse(
+                                http::status::service_unavailable,
+                                "CDC delivery tracker rejected the window; "
+                                "completion is not established",
+                                req);
+                        }
                         THEMIS_DEBUG("Async SSE stream tracked {} events for consumer '{}'",
                                     delivered.size(), consumer_id);
                     }
@@ -1077,7 +1091,14 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
 
             // --- At-least-once: track newly delivered events ---
             if (!consumer_id.empty() && !events.empty()) {
-                delivery_tracker_.trackDelivery(scoped_consumer_id, events);
+                if (!delivery_tracker_.trackDelivery(
+                        scoped_consumer_id, events)) {
+                    return makeErrorResponse(
+                        http::status::service_unavailable,
+                        "CDC delivery tracker rejected the window; "
+                        "completion is not established",
+                        req);
+                }
             }
 
             span.setAttribute("sse.mode", "mvp_batch");
@@ -1168,11 +1189,22 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamAck(
 
         size_t removed =
             delivery_tracker_.acknowledgeUpTo(scoped_consumer_id, up_to_sequence);
+        const uint64_t committed_up_to =
+            delivery_tracker_.getAcknowledgedUpTo(scoped_consumer_id);
+        if (committed_up_to < up_to_sequence) {
+            span.setStatus(false, "ack_commit_unavailable");
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "CDC ACK was not committed; no completion status is available",
+                req);
+        }
 
         nlohmann::json response = {
             {"consumer_id",     consumer_id},
             {"up_to_sequence",  up_to_sequence},
-            {"acknowledged",    removed}
+            {"acknowledged",    removed},
+            {"commit_status",   "committed"},
+            {"committed_up_to", committed_up_to}
         };
 
         span.setAttribute("sse.acknowledged", static_cast<int64_t>(removed));
@@ -1224,10 +1256,24 @@ http::response<http::string_body> ChangefeedApiHandler::handleStats(
 
     try {
         auto stats = changefeed_->getStats();
+        const auto delivery_stats = delivery_tracker_.getAllStats();
+        uint64_t accepted = 0;
+        uint64_t delivered = 0;
+        uint64_t acknowledged = 0;
+        for (const auto& delivery : delivery_stats) {
+            accepted += delivery.total_accepted;
+            delivered += delivery.total_delivered;
+            acknowledged += delivery.total_acknowledged;
+        }
         nlohmann::json response = {
             {"total_events", stats.total_events},
             {"latest_sequence", stats.latest_sequence},
-            {"total_size_bytes", stats.total_size_bytes}
+            {"total_size_bytes", stats.total_size_bytes},
+            {"delivery", {
+                {"accepted", accepted},
+                {"delivered", delivered},
+                {"acknowledged", acknowledged}
+            }}
         };
         span.setAttribute("events.total", static_cast<int64_t>(stats.total_events));
         span.setAttribute("events.latest_seq", static_cast<int64_t>(stats.latest_sequence));

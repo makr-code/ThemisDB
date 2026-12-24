@@ -143,6 +143,63 @@ enum class CdcTransportFailureClass : int {
     InternalError       = 7,
 };
 
+/**
+ * @brief Progress stage explicitly confirmed by a CDC transport provider.
+ *
+ * Accepted is queue admission only and is not a completion state. A caller may
+ * advance a delivery cursor only after a provider confirms Delivered or
+ * Acknowledged. Failed always carries the canonical failure class.
+ */
+enum class CdcDeliveryStage : int {
+    Accepted,
+    Delivered,
+    Acknowledged,
+    Failed,
+};
+
+/**
+ * @brief Explicit provider result for one CDC dispatch or acknowledgement.
+ */
+struct CdcDeliveryResult {
+    CdcDeliveryStage stage{CdcDeliveryStage::Failed};
+    CdcTransportFailureClass failure_class{
+        CdcTransportFailureClass::InternalError};
+    std::uint64_t completed_count{0};
+
+    [[nodiscard]] static constexpr CdcDeliveryResult accepted(
+        std::uint64_t count = 1) noexcept {
+        return {CdcDeliveryStage::Accepted,
+                CdcTransportFailureClass::InternalError, count};
+    }
+
+    [[nodiscard]] static constexpr CdcDeliveryResult delivered(
+        std::uint64_t count = 1) noexcept {
+        return {CdcDeliveryStage::Delivered,
+                CdcTransportFailureClass::InternalError, count};
+    }
+
+    [[nodiscard]] static constexpr CdcDeliveryResult acknowledged(
+        std::uint64_t count = 1) noexcept {
+        return {CdcDeliveryStage::Acknowledged,
+                CdcTransportFailureClass::InternalError, count};
+    }
+
+    [[nodiscard]] static constexpr CdcDeliveryResult failed(
+        CdcTransportFailureClass failure) noexcept {
+        return {CdcDeliveryStage::Failed, failure, 0};
+    }
+
+    /// Accepted events are not complete; only provider delivery/ACK is.
+    [[nodiscard]] constexpr bool isComplete() const noexcept {
+        return stage == CdcDeliveryStage::Delivered ||
+               stage == CdcDeliveryStage::Acknowledged;
+    }
+
+    [[nodiscard]] constexpr bool isFailure() const noexcept {
+        return stage == CdcDeliveryStage::Failed;
+    }
+};
+
 // ============================================================================
 // § 5  Fail-closed contract for transport degradation
 //

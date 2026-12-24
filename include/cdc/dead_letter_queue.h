@@ -32,6 +32,7 @@
 #include <string>
 #include <vector>
 #include <mutex>
+#include <atomic>
 
 // Forward declarations for RocksDB types
 namespace rocksdb {
@@ -67,6 +68,12 @@ public:
     explicit DeadLetterQueue(rocksdb::TransactionDB* db,
                              rocksdb::ColumnFamilyHandle* cf = nullptr);
 
+#ifdef THEMIS_TEST_BUILD
+    struct TestHooks {
+        static void failNextRemove() noexcept;
+    };
+#endif
+
     ~DeadLetterQueue() = default;
 
     // Non-copyable, non-movable (contains a mutex)
@@ -80,21 +87,27 @@ public:
     // ------------------------------------------------------------------ //
 
     /**
-     * @brief Enqueue.
-     * @param[in] event Input parameter.
-     * @param[in] failure_reason Input parameter.
-     * @param[in] attempt_count Input parameter.
-     * @return Return value.
+     * @brief Atomically and durably append a failed event.
+     * @param[in] event Canonical, uncompressed event retained for retry.
+     * @param[in] failure_reason Last publication failure.
+     * @param[in] attempt_count Number of publication attempts already made.
+     * @return Persisted DLQ entry with a durable sequence.
+     * @throws CDCException if the sequence, entry or durable write fails.
+     * @note Successful return transfers failure ownership to the DLQ.
      */
     DLQEntry enqueue(const Changefeed::ChangeEvent& event,
                      const std::string& failure_reason,
                      int attempt_count);
 
     /**
-     * @brief Replay.
-     * @param[in] dlq_sequence Input parameter.
-     * @param[in,out] changefeed Input/output parameter.
-     * @return Return value.
+     * @brief Publish a DLQ entry and remove it only after publication.
+     * @param[in] dlq_sequence Durable DLQ sequence to replay.
+     * @param[in,out] changefeed Destination feed.
+     * @return Event returned by the destination feed with a fresh sequence.
+     * @throws CDCException or std::exception on read, decode, publication or
+     *         removal failure. The DLQ entry remains retry-owned whenever
+     *         removal fails, so callers must tolerate duplicate publication
+     *         after an ambiguous replay/remove boundary.
      */
     Changefeed::ChangeEvent replay(uint64_t dlq_sequence,
                                    Changefeed& changefeed);
@@ -140,17 +153,16 @@ private:
 
     mutable std::mutex sequence_mutex_;
 
+#ifdef THEMIS_TEST_BUILD
+    static std::atomic<bool> test_fail_next_remove_;
+#endif
+
     /**
      * @brief Make Key.
      * @param[in] dlq_sequence Input parameter.
      * @return Return value.
      */
     std::string makeKey(uint64_t dlq_sequence) const;
-    /**
-     * @brief Next Sequence.
-     * @return Return value.
-     */
-    uint64_t    nextSequence();
 };
 
 } // namespace cdc

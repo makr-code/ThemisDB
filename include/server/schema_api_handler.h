@@ -120,14 +120,6 @@ public:
     // ========================================================================
 
     /**
-     * @brief Handle Get Schema.
-     * @param[in] req Input parameter.
-     * @return Return value.
-     */
-    http::response<http::string_body> handleGetSchema(
-        const http::request<http::string_body>& req);
-
-    /**
      * @brief Handle Get Tables.
      * @param[in] req Input parameter.
      * @return Return value.

@@ -44,6 +44,7 @@
 #include <set>
 #include <shared_mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <variant>
 #include <vector>
@@ -213,6 +214,25 @@ public:
      */
     std::chrono::system_clock::time_point lastUpdateTime() const;
 
+    /**
+     * @brief Capture the complete aggregate state as a versioned snapshot.
+     * @return Self-contained snapshot including definition, group state, and
+     *         mutation metadata.
+     * @throws std::runtime_error if a non-finite numeric state cannot be
+     *         represented without loss.
+     */
+    [[nodiscard]] std::string snapshotState() const;
+
+    /**
+     * @brief Restore an incremental view from a validated snapshot.
+     * @param snapshot Value returned by snapshotState().
+     * @return Exclusively owned restored view.
+     * @throws std::invalid_argument for an unsupported, malformed, or internally
+     *         inconsistent snapshot.
+     */
+    [[nodiscard]] static std::unique_ptr<IncrementalView> restoreState(
+        std::string_view snapshot);
+
 private:
     ViewDefinition def_;
 
@@ -353,6 +373,21 @@ public:
     ) const;
 
     uint64_t totalChanges() const { return total_changes_.load(); }
+
+    /**
+     * @brief Capture all views and manager diagnostic state atomically.
+     * @return Versioned snapshot accepted by restoreState().
+     * @throws std::runtime_error if any view contains non-finite state.
+     */
+    [[nodiscard]] std::string snapshotState() const;
+
+    /**
+     * @brief Atomically replace all views with a validated snapshot.
+     * @param snapshot Value returned by snapshotState().
+     * @throws std::invalid_argument if any view or manager field is invalid.
+     * @note The current manager is unchanged when validation fails.
+     */
+    void restoreState(std::string_view snapshot);
 
 private:
     mutable std::shared_mutex views_mutex_;

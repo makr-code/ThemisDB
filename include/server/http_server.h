@@ -97,6 +97,7 @@ namespace themis { namespace server { class FeedbackAPIHandler; } }
 #endif
 #include "server/error_api_handler.h"
 #include "server/schema_api_handler.h"
+#include "api/http_endpoint_registration.h"
 #include "server/graphql_api_handler.h"
 #include "server/grpc_web_proxy_handler.h"
 #include "server/serverless_function_api_handler.h"
@@ -170,6 +171,10 @@ namespace themis::observability { class IProvenanceStore; }
 #endif
 
 namespace themis {
+namespace cdc {
+class OutboxRelay;
+}
+
 // Forward declarations
 class RocksDBWrapper;
 class SecondaryIndexManager;
@@ -244,6 +249,7 @@ class TensorIndexManager;
 
 namespace metadata {
 class IMetadataSecurityProvider;
+class SchemaReadOperation;
 }
 
 namespace server {
@@ -344,6 +350,19 @@ public:
          */
         std::shared_ptr<themis::metadata::IMetadataSecurityProvider>
             metadata_security_provider;
+
+        /**
+         * @brief Single host-owned SchemaManager identity for all metadata consumers.
+         * @note Null makes schema-backed capabilities explicitly unavailable.
+         */
+        std::shared_ptr<SchemaManager> schema_manager;
+
+        /**
+         * @brief Canonical metadata-owned full schema read operation.
+         * @note HTTP and MCP receive this same shared identity from the composition root.
+         */
+        std::shared_ptr<themis::metadata::SchemaReadOperation>
+            schema_read_operation;
         
         // TLS/SSL Configuration
         bool enable_tls = false; // Enable HTTPS (TLS)
@@ -411,6 +430,15 @@ public:
     );
 
     ~HttpServer();
+
+    /**
+     * @brief Add one explicitly module-owned HTTP contribution.
+     * @param registration Complete exact endpoint contribution.
+     * @throws std::invalid_argument for incomplete or duplicate registrations.
+     * @note Call before start(); registration does not construct or authorize providers.
+     */
+    void registerHttpEndpoint(
+        themis::api::HttpEndpointRegistration registration);
 
     /**
      * @brief Start.
@@ -1948,6 +1976,7 @@ private:
     // Changefeed (Sprint A CDC)
     std::shared_ptr<Changefeed> changefeed_; // shared_ptr for SSE manager
     rocksdb::ColumnFamilyHandle* cdc_cf_handle_ = nullptr;
+    std::unique_ptr<cdc::OutboxRelay> cdc_outbox_relay_;
     // Consumer group manager for /v2/cdc/stream group-protocol sessions
     std::unique_ptr<cdc::ConsumerGroupManager> consumer_group_manager_;
     
@@ -2162,7 +2191,10 @@ private:
     
     // Schema API Handler
     std::unique_ptr<themis::server::SchemaApiHandler> schema_api_handler_;
-    std::unique_ptr<SchemaManager> schema_manager_;
+    std::shared_ptr<SchemaManager> schema_manager_;
+    std::shared_ptr<themis::metadata::SchemaReadOperation>
+        schema_read_operation_;
+    themis::api::HttpEndpointRegistry http_endpoint_registry_;
 
     // GraphQL API Handler
     // IMPORTANT: graphql_query_engine_ must be declared BEFORE graphql_api_handler_

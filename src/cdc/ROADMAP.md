@@ -217,17 +217,24 @@ The maturity gap is primarily consistency across process failure, source integra
   errors through group, SSE and Kafka callers. Test malformed stored event,
   corrupt counter, iterator/read failure, failed counter write, retention
   boundary and reopen, including no partial result reported as complete.
-- [ ] **P0: Scope group acknowledgement to delivered partitions**
-  (Target: v2.5.0). `ConsumerGroupManager::acknowledgeEvents` advances one
-  group-wide offset to the supplied sequence without verifying that the
-  consumer received it or that earlier other-partition events were handled.
-  Define partition ownership, monotonic per-partition progress, rebalance,
-  in-flight recovery and offset durability before migrating the stored format.
-  Acceptance: interleaved two-partition delivery, fast/slow consumers,
-  arbitrary/duplicate ACK, process restart, write failure and reassignment
-  never skip an unacknowledged event; duplicates remain possible and explicit.
-  Extend `tests/cdc/test_cdc_consumer_group.cpp` and retain real-DB results.
-- [ ] **P0: Make outbox identity and relay outcome durable**
+- [~] **P0: Scope group acknowledgement to delivered partitions**
+  (Target: v2.5.0). `ConsumerGroupManager` now stores monotonic offsets and a
+  durable owner per assignment generation and partition. Delivery records the
+  exact in-flight event before ACK; ACK rejects non-owned, stale, duplicate,
+  backward and undelivered sequences. Partition claims use RocksDB
+  `GetForUpdate`; config, owner and offset commits use synchronous WAL writes.
+  Existing group-wide `cdc_group:{group}:offset` values migrate atomically to
+  every active partition and are deleted only after the migration commits.
+  Evidence (2026-12-24, `F:\CopilotSessionBuilds\ThemisDB`): exact target
+  `module_cdc_test_cdc_consumer_group_focused` built; registered CTest passed,
+  and the direct binary passed 47/47 tests. Coverage includes manager-instance
+  ownership collision, lock failure, malformed/legacy migration, RocksDB
+  restart, strict delivery/ACK ranges, write failure, overlapping-manager
+  stale ACK rejection and monotonic partition progress. ACK owner/config/offset
+  validation and advancement now share one synchronous RocksDB transaction.
+  Reassignment with complete in-flight recovery, including a
+  separate-process ownership lease policy, remains open before closure.
+- [~] **P0: Make outbox identity and relay outcome durable**
   (Target: v2.5.0). The raw `rocksdb::Transaction*` overload uses
   `OutboxWriter::nextSequence`, which reserves under a RocksDB counter lock
   shared by writers in the same database and column family, separately from
@@ -238,28 +245,22 @@ The maturity gap is primarily consistency across process failure, source integra
   reservation. This is not a crash, retention, or cross-column-family proof.
   The `TransactionWrapper` overload instead
   locks and reads `cdc_outbox_sequence` and stages the increment with the record
-  in the caller's MVCC transaction. `TransactionManager` invokes that overload
-  unconditionally for entity puts/deletes, including when HTTP `feature_cdc` is
-  disabled. Its shared sequence-key lock is a potential cross-collection write
+  in the caller's MVCC transaction. A host enables entity/graph outbox staging
+  only when CDC publication is enabled, so `feature_cdc=false` leaves no
+  orphaned pending queue. Its shared sequence-key lock is a potential cross-collection write
   contention point; no representative overhead baseline is established.
-  `OutboxRelay::updateRecord` checks the RocksDB write status and returns it;
-  `relayOnce` does not count a record as published when the `PUBLISHED` state
-  write fails, then attempts to persist `PENDING` while ignoring that recovery
-  write's result. It still scans all retained feed events for deduplication
-  each batch, and an appended feed event plus failed state writes leave a
-  retry/duplicate window.
-  Specify a database-wide, collision-safe identity and a durable relay
-  checkpoint/deduplication contract that survives retention and concurrent
-  relays; report failed state writes rather than counting them as completed.
-  Test multiple writers/relays, corrupt counter, I/O failure, rollback,
-  crash between publish and state update, retention and restart against real
-  RocksDB. Record explicit at-least-once/duplicate semantics, not exactly-once
-  external effects. Also test the HTTP entity/batch dual path: handler
-  `recordEvent` entries lack `_cdc_outbox_sequence`, so relay activation can
-  duplicate an event already appended after commit. Define feature-disabled
-  behavior and measure p50/p95/p99 latency and throughput at 1/8/32 writers
-  against a no-outbox baseline; set an approved regression budget before
-  release.
+  `OutboxRelay` now uses a bounded pending scan and a durable publication
+  marker rather than scanning the retained Changefeed. The event, sequence,
+  `cdc_outbox_publish:{envelope_id}` marker and `PUBLISHED` outbox record are
+  committed through one synchronous RocksDB transaction. Legacy records
+  without an envelope receive a deterministic sequence-derived identity and
+  are synchronously migrated before relay. A crash therefore exposes either
+  the complete publication unit or a pending record, not a feed/state split.
+  Test multiple relays, corrupt counter, I/O failure, retention and concurrent
+  process ownership; measure p50/p95/p99 latency and throughput at 1/8/32
+  writers against a no-outbox baseline and set an approved regression budget
+  before release. Keep external effects at-least-once: retries may duplicate a
+  downstream Kafka/network/consumer side effect after an uncertain sink ACK.
   Progress: `OutboxWriter` now provides a transaction-wrapper overload that
   reserves and stages `cdc_outbox_sequence` plus the outbox record in the
   caller's MVCC transaction. `TransactionManager::stageEntityPut/Erase`
@@ -293,52 +294,59 @@ The maturity gap is primarily consistency across process failure, source integra
   disjoint-concurrent-writer regression test. An aborted application commit
   after reservation can leave sequence gaps; consumers and relay validation
   must explicitly tolerate non-contiguous numbers.
-- [ ] **P0: Preserve buffered events and their ordering on failure**
-  (Target: v2.5.0). `ChangefeedBuffer` groups entries by event type and flushes
-  the ordered type map, rather than input order: a DELETE followed by a PUT
-  for the same key can be published as PUT then DELETE. `recordEvent` returns
-  sequence zero for buffered work; it can also accept work before `start` or
-  after `stop`, when the destructor does not perform a final flush. On flush,
-  exhausted retries are optionally sent to the DLQ, but missing or failed DLQ
-  enqueue does not retain the event. A decompression failure breaks before
-  retry exhaustion, bypasses the DLQ branch, and is also cleared.
-  `current_buffer_size` is reduced only by successful records although the
-  entire buffer is cleared. A compressed buffered event sent to the DLQ is
-  replayed by `DeadLetterQueue::replay` without buffer decompression; replay
-  and DLQ removal are separate writes.
-  Define accepted versus durable publication, ordering across event types,
-  crash/shutdown and partial-flush semantics, and ownership of failed records.
-  Do not claim at-least-once capture from volatile enqueue alone. Ensure an
-  event remains available for retry or is durably handed off with a canonical
-  payload, with explicit result on failure; reconcile metrics and acknowledge
-  duplicate risk across feed/DLQ transitions. Test alternating same-key PUT/
-  DELETE, pre-start/post-stop calls, shutdown, partial flush, decompression
-  error, exhausted retry, absent/full/failing DLQ, compressed payload replay,
-  failed DLQ removal and restart. Assert event order, bytes, remaining queue,
-  accounting and actual persisted state with isolated real RocksDB.
+  On 2026-12-24 the production entity capture path was narrowed to the
+  transaction-owned outbox: `EntityApiHandler` no longer records Changefeed
+  events after commit, and `HttpServer` owns the one relay worker lifecycle,
+  including shutdown drain. Entity envelopes now persist a stable UUID,
+  INSERT/UPDATE/DELETE metadata, tenant/collection/transaction identity, and
+  before/after images; the committed entity, indexes and outbox record remain
+  one RocksDB transaction. Relay retries deduplicate by the persisted envelope
+  identity, so an appended feed event can be reconciled after a restart when
+  publication of the PENDING-to-PUBLISHED state did not complete. CDC-disabled
+  hosts disable transactional outbox staging, preventing an orphaned pending
+  queue. Focused Windows execution passed for HTTP single-publication,
+  transaction commit visibility and restart deduplication. The exact target
+  `module_cdc_test_cdc_outbox_focused` subsequently built on
+  `F:\CopilotSessionBuilds\ThemisDB`; registered CTest passed and the direct
+  binary passed 33/33 tests, including legacy migration, atomic publication,
+  bounded pending scans, crash/reopen, retention, stale failure races and
+  duplicate suppression. Transaction-owned entity and graph mutations now use
+  one deferred CDC allocation/finalization path; the focused mixed
+  entity+graph commit/rollback tests passed 2/2.
+  Cross-process relay ownership, representative throughput/latency baselines
+  and exactly-once downstream effects remain open; delivery is still
+  at-least-once, not exactly-once.
+- [x] **P0: Preserve buffered events and their ordering on failure**
+  (Target: v2.5.0). `recordEvent` now explicitly rejects pre-start/post-stop
+  admission and sequence zero means volatile acceptance, not durable
+  publication. Flushes are merged by admission order across event types and
+  stop at the first unresolved event after preserving the exact tail. Buffer
+  ownership ends only after Changefeed publication or an atomic, sync-enabled
+  DLQ handoff; absent/failing DLQ enqueue and decompression failure retain the
+  event, bytes and retry ownership. DLQ writes persist the counter and entry in
+  one batch, compressed payloads have a binary-safe canonical representation,
+  replay decodes before publication, and failed replay removal throws while
+  retaining the DLQ entry. Stats reconcile accepted events with feed
+  publications, DLQ handoffs and remaining queue entries. Feed/DLQ transition
+  ambiguity can still publish a duplicate; callers must tolerate that risk.
+  Evidence (2026-12-23, `F:\CopilotSessionBuilds\ThemisDB`): focused Windows
+  build of `module_cdc_test_cdc_changefeed_buffer_focused` and
+  `module_cdc_test_cdc_dead_letter_queue_focused`; registered CTests passed
+  2/2, with 37 buffer and 18 DLQ tests covering same-key PUT/DELETE order,
+  lifecycle admission, shutdown partial flush, decompression retention,
+  feed/DLQ failure ownership, stats/bytes, compressed replay, failed removal
+  and real-RocksDB restart.
 - [~] **P0: Enforce CDC buffer bounds and synchronization**
-  (Target: v2.5.0). The global memory check tests the current estimated usage
-  before adding the next event and flushes rather than rejecting if over
-  limit; one large event can exceed it. The estimate omits snapshots and
-  metadata, and `max_total_events` is a background flush trigger rather than
-  a synchronous admission cap. The background thread reads non-atomic buffer
-  statistics via `shouldFlushGlobal` under `flush_mutex_`, while updates use
-  `buffers_mutex_`; `getStats` returns a reference after releasing its lock.
-  `flushBuffer` holds `buffers_mutex_` during feed writes, synchronous
-  subscriber callbacks and retry sleeps; a callback that re-enters the same
-  buffer can deadlock. Tenant-buffer methods also hold the manager lock while
-  calling buffer operations. These are source-derived risks, not measured
-  throughput or runtime incident claims.
-  Define real count/byte admission and oversize behavior, synchronize
-  snapshots/configuration and state, and avoid calling subscribers or waiting
-  for I/O/retry while holding buffer/tenant-wide locks. Preserve ordering and
-  lifetime on concurrent stop/remove. Test large snapshots/metadata, exact
-  bounds and saturation, reentrant subscriber, retry delay versus another
-  tenant, config/stat reads and stop/remove under concurrent producers;
-  include sanitizer-enabled coverage and bounded completion assertions.
-  `tests/cdc/test_cdc_changefeed_buffer.cpp` has happy-path cases and checks
-  only DLQ attachment, not the failure handoff matrix; its fixture uses a
-  `/tmp`-style path. Verify safe isolated fixture paths before execution.
+  (Target: v2.5.0). Synchronous count and byte admission now protects the
+  detached/pending reservation, oversize is rejected before insertion, stats
+  are returned by value, callbacks/retries run outside `buffers_mutex_`, and
+  stop waits for active producers. The focused buffer suite verifies exact
+  bounds, concurrent saturation, snapshot stability, reentrant subscription
+  and stop/producer ordering on an isolated real RocksDB. This item remains
+  open for the separately assigned tenant-buffer manager synchronization and
+  cross-tenant bounded-completion proof; `tenant_buffer_manager.cpp` is not
+  claimed closed by the CDC buffer work. Sanitizer coverage and full
+  large-snapshot/metadata characterization also remain open.
   Progress (2026-12-23): `ChangefeedBuffer` now treats `max_total_events` and
   `max_memory_bytes` as synchronous admission limits, rejects one-event
   oversize cases and retains the outstanding reservation while a flush is
@@ -351,10 +359,27 @@ The maturity gap is primarily consistency across process failure, source integra
   limit, limit+1, one oversized event, 8-thread concurrent saturation, snapshot
   stability and decompression-failure rollback. The focused Windows Debug CTest
   `test_cdc_changefeed_buffer_cdc_FocusedTests` passed on 2026-12-23 with 28
-  GoogleTest cases on `F:\CopilotSessionBuilds\ThemisDB`. Tenant-wide lock
-  scope, sanitizer evidence, stop/remove lifetime races and the remaining
-  failure/DLQ matrix remain open before closing this P0.
-- [ ] **P0: Define CDC-to-incremental-view input and replay contract**
+  GoogleTest cases on `F:\CopilotSessionBuilds\ThemisDB`. Follow-up
+  execution on 2026-12-23 used the exact
+  `module_cdc_test_cdc_changefeed_buffer_focused` target (37 GoogleTest cases)
+  and the focused tenant-manager binary (20 GoogleTest cases) in
+  `F:\CopilotSessionBuilds\ThemisDB`; all cases passed. The coverage now
+  includes reentrant subscriber enqueue, producer/stop and producer/remove
+  races, retry-sleep isolation between tenants, synchronized config/stats and
+  tenant metric snapshots, partial flush accounting, decompression failure,
+  DLQ enqueue failure, durable DLQ handoff, and failed-remove retention. The
+  shared tenant state now outlives detached operations, and manager/buffer
+  lifecycle waits fence admitted producers without holding manager or buffer
+  data locks across feed I/O, callbacks or backoff sleeps. Sanitizer execution
+  was not available in this verification run, so this item remains `[~]`;
+  sanitizer-enabled evidence is still required before closing it.
+
+  The tenant manager portion is now covered by 19/19 focused cases: remove and
+  stop fence admitted producers, per-tenant retry sleep does not hold the
+  manager lock, config/stat/metric reads use synchronized snapshots, and
+  detached tenant state outlives in-flight operations. Sanitizer-only evidence
+  remains the sole closure blocker for this synchronization slice.
+- [x] **P0: Define CDC-to-incremental-view input and replay contract**
   (Target: v2.5.0). `CDCMaterializedViewMaintainer` accepts events explicitly;
   no production `src` caller or feed subscription was found. It owns an
   in-memory `IncrementalViewManager`; its `applyEvent(s)` APIs have no result
@@ -396,22 +421,82 @@ The maturity gap is primarily consistency across process failure, source integra
   Existing `tests/cdc/test_cdc_materialized_view.cpp` constructs synthetic
   events, mostly with sequence zero and JSON snapshots; its malformed-JSON
   case asserts no throw/count, not the queried aggregate.
-- [ ] **P0: Fail closed on WebSocket partition lookup errors**
-  (Target: v2.5.0). `CdcWebSocketHandler::pollEvents` delivers a group event
-  after a partition-check exception; subscription setup also resumes at zero
-  after an offset-read error. ACK handling removes pending frames before
-  `commitOffset`, accepts any increasing client sequence without checking it
-  against the last sequence sent, and only logs a failed commit.
-  `ConsumerGroupManager::commitOffset` only enforces monotonicity; its RocksDB
-  `Put` uses default `WriteOptions` with no explicit sync request. Define the
-  required crash-durability boundary instead of implying fsync durability.
-  Stop or explicitly fail the affected subscription without advancing its
-  cursor; reject ACKs beyond delivered state and persist successful ACKs before
-  releasing pending state, retain authorization checks and bound feed I/O
-  under the subscription mutex. Test deleted/missing group, offset read/write
-  failure, non-owned partition, out-of-range ACK, backpressure, reconnect and
-  restart using `tests/cdc/test_cdc_ws_handler.cpp` plus actual enabled
-  HTTP/TLS transport dispatch.
+  Progress (2026-12-23): `CDCMaterializedViewMaintainer` now returns a
+  typed, non-discardable `CDCApplyResult`; event and atomic-batch failures
+  leave both view state and the replay position unchanged. The contract requires
+  persisted nonzero contiguous sequences, rejects duplicate and gapped
+  delivery, accepts transaction markers only as sequence-consuming no-op
+  records, strictly resolves collection identity from `collection:pk` or
+  consistent HTTP/outbox metadata, and fails redacted, malformed, empty,
+  non-object, missing, or inconsistent row images explicitly. HTTP producers
+  may carry the after image in both `after_snapshot` and `value`; when present
+  those encodings must agree. Outbox PUT events identify `INSERT` versus
+  `UPDATE` through `metadata.cdc_operation`, so legacy value-only outbox events
+  are visibly rejected rather than guessed. WAL replica outbox producers now
+  publish that operation discriminator; UPDATE/DELETE still fail replay until
+  their producer supplies a before image.
+  Progress (2026-12-24): `IncrementalView` and
+  `IncrementalViewManager` expose versioned, validated snapshot and restore
+  APIs covering the private per-group aggregate state. The canonical
+  `CDCMaterializedViewMaintainer` constructor now requires the owning
+  `RocksDBWrapper` and a stable state identity; there is no production
+  in-memory-only fallback. `CDCMaterializedViewStateStore` writes the
+  checksummed view snapshot, tenant/scope identity and exact accepted
+  Changefeed sequence as one value through one synchronous durable RocksDB
+  transaction. Events are applied to a staged candidate, so confirmed storage
+  failure leaves the published view and checkpoint unchanged. An unconfirmed
+  synchronous commit poisons the instance until restart, and construction
+  restores or rejects the complete recovery unit without silent rebuild.
+  Verification (2026-12-24, central Windows Debug build at
+  `F:\CopilotSessionBuilds\ThemisDB`): exact affected target
+  `module_cdc_test_cdc_materialized_view_focused` built and linked
+  successfully. The registered focused CTest
+  `test_cdc_materialized_view_cdc_FocusedTests` passed; direct GTest evidence
+  ran 22 cases with 21 passes and one skipped worker entry point (the same
+  worker is executed by
+  `ProcessExitReopensExactRecoveryUnit`). Coverage includes abrupt process exit
+  after the synchronous checkpoint commit, reopen with exact aggregate and
+  sequence recovery, duplicate and gap rejection, malformed envelope and
+  checksummed-but-invalid aggregate corruption, tenant/state identity mismatch,
+  all aggregate state families, and confirmed persistence failure with atomic
+  batch/checkpoint rollback. This closes the durable state/checkpoint blocker.
+  A production feed subscription/host lifecycle owner, including end-to-end
+  Changefeed/Outbox-to-maintainer wiring and operational recovery policy,
+  remains separate wiring work.
+- [x] **P0: Fail closed on WebSocket partition lookup errors**
+  (Target: v2.5.0). `CdcWebSocketHandler::pollEvents` now stages candidate
+  batches and removes the subscription with an error if a
+  partition lookup throws; no event from that failed batch is returned.
+  Subscription offsets separate scanned from delivered sequences, so corrupt
+  offset reads fail setup and non-owned events cannot authorize an ACK.
+  Successful ACK persistence precedes pending-frame removal and offset-commit
+  writes use `sync=true` with `disableWAL=false`; equal-sequence retries are
+  synchronously rewritten after an uncertain failed commit. Build evidence:
+  the Debug targets `module_cdc_test_cdc_consumer_group_focused`,
+  `module_cdc_test_cdc_ws_handler_focused`, and
+  `module_server_test_cdc_websocket_network_focused` built on
+  `F:\CopilotSessionBuilds\ThemisDB`. CTest passed 2/2 focused CDC tests
+  (WebSocket 39/39, plus the registered consumer-group run) and 1/1 actual
+  HTTP WebSocket network test. Focused coverage includes missing/deleted group,
+  malformed offset read, synchronous ACK write failure, non-owned partition,
+  out-of-range ACK, backpressure, reconnect, and authorization-preserving
+  transport dispatch (`tests/cdc/test_cdc_ws_handler.cpp`,
+  `tests/server/test_cdc_websocket_network.cpp`, executed 2026-12-23).
+
+- [~] **P0: Require explicit CDC transport completion evidence**
+  (Target: v2.5.0). `CdcDeliveryStage` and `CdcDeliveryResult` now distinguish
+  queue admission from explicit provider delivery and consumer acknowledgement.
+  `WsTransport::pollAndDeliver()` does not advance subscription cursors on
+  provider failure, unavailable feed, overflow or thrown send callbacks.
+  SSE queue overflow and delivery-tracker rejection return 503 instead of a
+  success-shaped incomplete window. Operator metrics distinguish accepted,
+  delivered and acknowledged transport events. On 2026-12-23 the focused
+  central CTests `test_cdc_transport_degradation_cdc_FocusedTests`,
+  `test_cdc_metrics_cdc_FocusedTests`, `test_cdc_diagnostics_hardening_cdc_FocusedTests`,
+  `test_cdc_delivery_tracker_cdc_FocusedTests`, and
+  `test_cdc_websocket_network_server_FocusedTests` passed with no CTest
+  failures. Keep in progress until sustained transport failure, reconnect and
+  process-restart evidence proves the provider-state mapping under load.
 - [x] **P1: Return explicit completion for cross-collection aggregation**
   (Target: v2.5.0). `CrossCollectionStream` now returns typed
   `COMPLETE`/`PARTIAL`/`FAILED` outcomes and deterministic failed-collection
@@ -432,19 +517,20 @@ The maturity gap is primarily consistency across process failure, source integra
   `F:\CopilotSessionBuilds\ThemisDB` on 2026-12-23. The registered CTest
   passed 23/23 GoogleTests after isolating each RocksDB fixture under a unique
   temporary directory and retaining static GoogleTest registration on Windows.
-- [ ] **P1: Wire Kafka transport and define delivery/restart checkpoint**
-  (Target: v2.5.0). No production construction/start/stop caller for
-  `KafkaCDCProducer` was found under `src/`; build-flag and class presence do
-  not activate server delivery. The poller reads one event at a time from an
-  in-memory cursor that starts at zero; manual `publish` returns on local queue
-  acceptance, while the polling path advances only on a delivery callback.
-  Bind the adapter to an explicit host/configuration lifecycle or document it
-  as embedding-only. Define durable checkpoint, retention-expiry, retry and
-  duplicate semantics; never advance on queue acceptance or a failed callback.
-  Test a real Kafka broker with callback failure, queue saturation, broker
-  restart, process crash before/after checkpoint persistence, and owned
-  start/stop/flush behavior. A successful broker acknowledgement is not proof
-  of an exactly-once downstream effect.
+- [~] **P1: Wire Kafka transport and define delivery/restart checkpoint**
+  (Target: v2.5.0). `KafkaCDCProducer` now has one owned lifecycle and a
+  bounded, single-in-flight polling path. A synchronous RocksDB consumer
+  checkpoint is loaded at start and advances only after an acknowledged
+  delivery callback and confirmed checkpoint write. Queue admission, failed
+  callbacks, corruption, retention-expired progress and checkpoint-ahead-of-feed
+  never advance it. Builds without librdkafka expose explicit `Unavailable`;
+  the old callback bridge is removed. Evidence (2026-12-24,
+  `F:\CopilotSessionBuilds\ThemisDB`): exact target
+  `module_cdc_test_cdc_kafka_producer_focused` built; registered CTest and
+  direct binary passed 16/16 backend, retry, queue, restart, retention,
+  corruption and Debezium tests. Production host construction/start/stop and
+  a real-broker crash/restart/failure matrix remain open; a broker
+  acknowledgement is not proof of an exactly-once downstream effect.
 - [ ] **P1: Measure real CDC costs and bounded fan-out**
   (Target: v3.0.0). Benchmark `recordEvent`, replay, outbox relay and
   group/stream consumers on isolated real RocksDB with 1/8/32 writers,

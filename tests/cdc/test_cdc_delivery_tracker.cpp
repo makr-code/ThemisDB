@@ -53,6 +53,7 @@ TEST(DeliveryTrackerTest, TrackAndAcknowledge) {
     auto stats = tracker.getStats("c1");
     ASSERT_TRUE(stats.has_value());
     EXPECT_EQ(stats->pending_count, 3u);
+    EXPECT_EQ(stats->total_accepted, 3u);
     EXPECT_EQ(stats->total_delivered, 3u);
     EXPECT_EQ(stats->total_acknowledged, 0u);
 

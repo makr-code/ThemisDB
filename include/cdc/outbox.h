@@ -22,9 +22,14 @@
  * crash between a DB commit and an event emit would silently drop events.
  *
  * Storage layout (RocksDB):
- *   Key:     "cdc_outbox:{20-digit-zero-padded-sequence}"
- *   Value:   JSON — OutboxRecord::toJson()
- *   Counter: "cdc_outbox_sequence"
+ *   Record:          "cdc_outbox:{20-digit-zero-padded-sequence}"
+ *   Pending index:   "cdc_outbox_pending:{20-digit-zero-padded-sequence}"
+ *   Publish marker:  "cdc_outbox_publish:{envelope_id}"
+ *   Record value:    JSON — OutboxRecord::toJson()
+ *   Sequence counter: "cdc_outbox_sequence"
+ *
+ * The relay uses the pending index for bounded reads. Publication atomically
+ * writes the Changefeed sequence/event, publish marker, and PUBLISHED record.
  *
  * Copyright (c) 2025 ThemisDB Project
  * SPDX-License-Identifier: Apache-2.0
@@ -42,6 +47,7 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -73,9 +79,12 @@ enum class OutboxState {
 
 struct OutboxRecord {
     uint64_t     outbox_sequence{0};  ///< Monotonic outbox-internal sequence
+    std::string  envelope_id;         ///< Stable identity carried across relay retries
     std::string  collection;          ///< Target collection / table name
     std::string  key;                 ///< Document key
     std::optional<std::string> value; ///< Serialised document value (nullopt = DELETE)
+    std::optional<std::string> before_snapshot; ///< Document state before mutation
+    std::optional<std::string> after_snapshot;  ///< Document state after mutation
     Changefeed::ChangeEventType event_type{Changefeed::ChangeEventType::EVENT_PUT};
     OutboxState  state{OutboxState::PENDING};
     int64_t      created_at_ms{0};    ///< Wall-clock ms when enqueued
@@ -85,16 +94,26 @@ struct OutboxRecord {
     nlohmann::json metadata;          ///< Caller-supplied metadata (tx_id, user, …)
 
     /**
-     * @brief To Json.
-     * @return Return value.
+     * @brief Serialize the record using the current persisted schema.
+     * @return JSON object containing all envelope, payload, and relay fields.
      */
     nlohmann::json toJson() const;
     /**
-     * @brief From Json.
-     * @param[in] j Input parameter.
-     * @return Return value.
+     * @brief Decode a persisted outbox record.
+     * @param j Serialized current-schema or pre-envelope record.
+     * @return Decoded record. A missing legacy envelope receives
+     *         @ref legacyEnvelopeId based on @c outbox_sequence.
+     * @throws CDCException if the sequence, identity, or state is invalid.
      */
     static OutboxRecord fromJson(const nlohmann::json& j);
+
+    /**
+     * @brief Derive the stable identity for a pre-envelope persisted record.
+     * @param outbox_sequence Persisted outbox sequence; must be nonzero.
+     * @return Deterministic identity, independent of relay process or time.
+     * @throws std::invalid_argument if @p outbox_sequence is zero.
+     */
+    static std::string legacyEnvelopeId(uint64_t outbox_sequence);
 };
 
 // ============================================================
@@ -200,6 +219,7 @@ private:
     rocksdb::ColumnFamilyHandle* cf_;
 
     static constexpr const char* KEY_PREFIX    = "cdc_outbox:";
+    static constexpr const char* PENDING_KEY_PREFIX = "cdc_outbox_pending:";
     static constexpr const char* SEQUENCE_KEY  = "cdc_outbox_sequence";
 
     /**
@@ -208,6 +228,12 @@ private:
      * @return Return value.
      */
     std::string  makeKey(uint64_t seq) const;
+    /**
+     * @brief Build the bounded relay-index key for an outbox record.
+     * @param seq Outbox sequence.
+     * @return Lexicographically ordered pending-index key.
+     */
+    std::string makePendingKey(uint64_t seq) const;
     /**
      * @brief Next Sequence.
      * @return Return value.
@@ -233,6 +259,33 @@ struct OutboxRelayConfig {
 
 class OutboxRelay {
 public:
+#ifdef THEMIS_TEST_BUILD
+    /// @brief Test-only deterministic atomic-publication fault controls.
+    struct TestHooks {
+        /// @brief Abort the next outbox atomic publication before commit.
+        static void failNextOutcomeWrite() noexcept;
+        /// @brief Clear a pending publication fault.
+        static void clearOutcomeWriteFailure() noexcept;
+        /// @brief Pause the next failure transaction before it locks outbox state.
+        static void pauseNextFailurePersistence() noexcept;
+        /// @brief Wait until failure persistence reaches its test pause point.
+        static bool waitForFailurePersistencePause(
+            std::chrono::milliseconds timeout) noexcept;
+        /// @brief Resume a paused failure persistence transaction.
+        static void resumeFailurePersistence() noexcept;
+        /// @brief Clear and release any pending failure-persistence pause.
+        static void clearFailurePersistencePause() noexcept;
+    };
+#endif
+
+    /**
+     * @brief Construct a relay over an existing Changefeed database.
+     * @param db Transaction database containing the Changefeed and outbox keys.
+     * @param cf Optional column family; must match @p changefeed.
+     * @param changefeed Changefeed whose normal sequence allocator is used.
+     * @param config Polling, bounded batch, and retry policy.
+     * @throws error::invalidArgument if @p db is null.
+     */
     explicit OutboxRelay(rocksdb::TransactionDB* db,
                          rocksdb::ColumnFamilyHandle* cf,
                          Changefeed& changefeed,
@@ -244,48 +297,60 @@ public:
     OutboxRelay& operator=(const OutboxRelay&) = delete;
 
     /**
-     * @brief Start.
+     * @brief Start the background relay thread.
+     * @note Repeated calls while running are no-ops.
      */
     void start();
 
     /**
-     * @brief Stop.
+     * @brief Stop the background relay thread and attempt a final bounded drain.
      */
     void stop();
 
     /**
-     * @brief Relay Once.
-     * @return Return value.
+     * @brief Relay one bounded batch of pending records.
+     * @return Number of records durably transitioned to PUBLISHED.
+     * @note Each publication atomically commits the Changefeed event,
+     *       cdc_outbox_publish:<envelope> marker, and outbox state.
      */
     size_t relayOnce();
 
+    /**
+     * @brief List records in a single state.
+     * @param state State to match.
+     * @param limit Maximum records to return, or zero for no limit.
+     * @return Matching records in outbox-sequence order.
+     */
     std::vector<OutboxRecord> listRecords(OutboxState state,
                                           size_t limit = 0) const;
 
+    /**
+     * @brief List records in all states.
+     * @param limit Maximum records to return, or zero for no limit.
+     * @return Records in outbox-sequence order.
+     */
     std::vector<OutboxRecord> listAllRecords(size_t limit = 0) const;
 
     /**
-     * @brief Remove Record.
-     * @param[in] outbox_sequence Input parameter.
-     * @return True when the operation succeeds.
+     * @brief Remove one outbox record and any pending index entry.
+     * @param outbox_sequence Outbox identity to remove.
+     * @return True when the removal write succeeds.
      */
     bool removeRecord(uint64_t outbox_sequence);
 
     /**
-     * @brief Purge Published.
-     * @return Return value.
+     * @brief Remove all PUBLISHED records.
+     * @return Number of records removed.
      */
     size_t purgePublished();
 
     /**
-     * @brief Total Relayed.
-     * @return Return value.
+     * @brief Return records published by this relay instance.
      */
     uint64_t totalRelayed() const;
 
     /**
-     * @brief Total Failed.
-     * @return Return value.
+     * @brief Return records exhausted by this relay instance.
      */
     uint64_t totalFailed() const;
 
@@ -299,12 +364,16 @@ private:
     std::thread             relay_thread_;
     std::condition_variable cv_;
     std::mutex              cv_mutex_;
+    std::mutex              relay_mutex_;
 
     std::atomic<uint64_t>   total_relayed_{0};
     std::atomic<uint64_t>   total_failed_{0};
 
     static constexpr const char* KEY_PREFIX   = "cdc_outbox:";
-    static constexpr const char* SEQUENCE_KEY = "cdc_outbox_sequence";
+    static constexpr const char* PENDING_KEY_PREFIX = "cdc_outbox_pending:";
+    static constexpr const char* PUBLISH_KEY_PREFIX = "cdc_outbox_publish:";
+    static constexpr const char* MIGRATION_CURSOR_KEY =
+        "cdc_outbox_relay_migration_cursor";
 
     /**
      * @brief Make Key.
@@ -316,16 +385,16 @@ private:
      * @brief Relay Thread Func.
      */
     void        relayThreadFunc();
-    /**
-     * @brief Update Record.
-     * @param[in] rec Input parameter.
-     */
-    /**
-     * @brief Persist an outbox state transition.
-     * @param rec Outbox record including PENDING, PUBLISHED or FAILED state.
-     * @return true only when RocksDB accepts the state write.
-     */
-    bool updateRecord(const OutboxRecord &rec);
+    std::string makePublishKey(const std::string& envelope_id) const;
+    std::string makePendingKey(uint64_t seq) const;
+    std::optional<uint64_t> findPublishedSequence(
+        const OutboxRecord& rec) const;
+    bool loadRecord(uint64_t outbox_sequence, OutboxRecord& rec) const;
+    std::vector<uint64_t> scanPendingSequences(size_t limit) const;
+    size_t migrateLegacyRecords(size_t limit);
+    bool relayRecord(uint64_t outbox_sequence);
+    bool persistFailure(uint64_t outbox_sequence,
+                        const std::string& failure_reason);
     /**
      * @brief Scan Records.
      * @param[in] limit Input parameter.

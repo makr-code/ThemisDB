@@ -3,6 +3,8 @@
 #include "index/graph_index.h"
 #include "index/secondary_index.h"
 #include "index/vector_index.h"
+#include "cdc/changefeed.h"
+#include "cdc/outbox.h"
 #include "server/transaction_api_handler.h"
 #include "storage/base_entity.h"
 #include "storage/entity_wal_outbox_schema.h"
@@ -20,6 +22,7 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
@@ -252,6 +255,213 @@ TEST_F(TransactionFinalizationTest, CanonicalEntityWALRequiredCommitsExactOutbox
             .value_or(std::vector<uint8_t>{})
             .empty(),
         true);
+}
+
+TEST_F(
+    TransactionFinalizationTest,
+    CDCOutboxPublishesOnlyAfterEntityTransactionCommit) {
+    Changefeed changefeed(db_->getRawDB(), nullptr);
+    cdc::OutboxRelay relay(db_->getRawDB(), nullptr, changefeed);
+
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    BaseEntity entity("atomic");
+    entity.setField("value", std::string("committed"));
+    TransactionManager::Transaction::EntityCDCContext context;
+    context.tenant_id = "tenant-a";
+    context.principal_id = "writer-a";
+    ASSERT_TRUE(txn->putEntity("users", entity, context).ok);
+
+    EXPECT_EQ(relay.relayOnce(), 0u);
+    EXPECT_TRUE(changefeed.listEvents().empty());
+    EXPECT_FALSE(entityExists("rel:users:atomic"));
+
+    const auto commit = manager_->commitTransaction(id);
+    ASSERT_TRUE(commit.ok) << commit.message;
+    EXPECT_TRUE(entityExists("rel:users:atomic"));
+    ASSERT_EQ(relay.relayOnce(), 1u);
+
+    const auto events = changefeed.listEvents();
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events.front().key, "users:atomic");
+    EXPECT_EQ(events.front().metadata.value("tenant_id", ""), "tenant-a");
+    EXPECT_EQ(events.front().metadata.value("collection", ""), "users");
+    EXPECT_EQ(events.front().metadata.value("cdc_operation", ""), "INSERT");
+    EXPECT_FALSE(events.front().metadata.value("cdc_event_id", "").empty());
+    EXPECT_FALSE(events.front().before_snapshot.has_value());
+    ASSERT_TRUE(events.front().after_snapshot.has_value());
+    EXPECT_EQ(
+        nlohmann::json::parse(*events.front().after_snapshot)["value"],
+        "committed");
+}
+
+TEST_F(
+    TransactionFinalizationTest,
+    MixedEntityGraphCDCCommitIsAtomicAndPreservesSnapshots) {
+    manager_->setCDCOutboxEnabled(false);
+
+    const auto seed_id = manager_->beginTransaction();
+    auto seed = manager_->getTransaction(seed_id);
+    ASSERT_NE(seed, nullptr);
+    BaseEntity original_entity("mixed-entity");
+    original_entity.setField("value", std::string("before-entity"));
+    ASSERT_TRUE(seed->putEntity("users", original_entity).ok);
+    ASSERT_TRUE(manager_->commitTransaction(seed_id).ok);
+
+    BaseEntity original_edge("mixed-edge");
+    original_edge.setField("id", std::string("mixed-edge"));
+    original_edge.setField("_from", std::string("source-old"));
+    original_edge.setField("_to", std::string("target-old"));
+    original_edge.setField("_graph", std::string("default"));
+    ASSERT_TRUE(graph_->addEdge(original_edge).ok);
+
+    manager_->setCDCOutboxEnabled(true);
+    Changefeed changefeed(db_->getRawDB(), nullptr);
+    cdc::OutboxRelay relay(db_->getRawDB(), nullptr, changefeed);
+
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    BaseEntity replacement_entity("mixed-entity");
+    replacement_entity.setField("value", std::string("after-entity"));
+    TransactionManager::Transaction::EntityCDCContext context;
+    context.principal_id = "mixed-writer";
+    ASSERT_TRUE(txn->putEntity(
+        "users", replacement_entity, context).ok);
+
+    BaseEntity replacement_edge("mixed-edge");
+    replacement_edge.setField("id", std::string("mixed-edge"));
+    replacement_edge.setField("_from", std::string("source-new"));
+    replacement_edge.setField("_to", std::string("target-new"));
+    replacement_edge.setField("_graph", std::string("default"));
+    ASSERT_TRUE(txn->addEdge(replacement_edge).ok);
+
+    EXPECT_EQ(relay.relayOnce(), 0u);
+    EXPECT_TRUE(changefeed.listEvents().empty());
+    EXPECT_FALSE(entityExists("cdc_outbox_sequence"));
+
+    const auto commit = manager_->commitTransaction(id);
+    ASSERT_TRUE(commit.ok) << commit.message;
+    EXPECT_EQ(
+        commit.finalization_outcome,
+        TransactionManager::FinalizationOutcome::Committed);
+    ASSERT_EQ(relay.relayOnce(), 2u);
+
+    const auto stored_entity = db_->get("rel:users:mixed-entity");
+    ASSERT_TRUE(stored_entity);
+    ASSERT_TRUE(stored_entity.value());
+    EXPECT_EQ(
+        nlohmann::json::parse(
+            BaseEntity::deserialize(
+                "mixed-entity", *stored_entity.value()).toJson())["value"],
+        "after-entity");
+    const auto stored_edge = graph_->readEdgeDocument("mixed-edge");
+    ASSERT_TRUE(stored_edge);
+    EXPECT_EQ(
+        BaseEntity::deserialize("mixed-edge", *stored_edge)
+            .getFieldAsString("_from"),
+        std::optional<std::string>{"source-new"});
+
+    const auto events = changefeed.listEvents();
+    ASSERT_EQ(events.size(), 2u);
+    const auto entity_event = std::find_if(
+        events.begin(), events.end(),
+        [](const auto& event) {
+            return event.key == "users:mixed-entity";
+        });
+    ASSERT_NE(entity_event, events.end());
+    EXPECT_EQ(entity_event->metadata.value("collection", ""), "users");
+    EXPECT_EQ(entity_event->metadata.value("pk", ""), "mixed-entity");
+    EXPECT_EQ(
+        entity_event->metadata.value("cdc_operation", ""), "UPDATE");
+    EXPECT_EQ(
+        entity_event->metadata.value("principal_id", ""), "mixed-writer");
+    EXPECT_EQ(
+        entity_event->metadata.value("entity_version", 0u), 2u);
+    ASSERT_TRUE(entity_event->before_snapshot);
+    ASSERT_TRUE(entity_event->after_snapshot);
+    EXPECT_EQ(
+        nlohmann::json::parse(*entity_event->before_snapshot)["value"],
+        "before-entity");
+    EXPECT_EQ(
+        nlohmann::json::parse(*entity_event->after_snapshot)["value"],
+        "after-entity");
+
+    const auto graph_event = std::find_if(
+        events.begin(), events.end(),
+        [](const auto& event) {
+            return event.key ==
+                "graph-v1/default/edges:mixed-edge";
+        });
+    ASSERT_NE(graph_event, events.end());
+    EXPECT_EQ(
+        graph_event->metadata.value("collection", ""),
+        "graph-v1/default/edges");
+    EXPECT_EQ(graph_event->metadata.value("pk", ""), "mixed-edge");
+    EXPECT_EQ(
+        graph_event->metadata.value("cdc_operation", ""), "UPDATE");
+    EXPECT_EQ(
+        graph_event->metadata.value("tx_id", uint64_t{0}),
+        id);
+    ASSERT_TRUE(graph_event->before_snapshot);
+    ASSERT_TRUE(graph_event->after_snapshot);
+    EXPECT_EQ(
+        nlohmann::json::parse(*graph_event->before_snapshot)["_from"],
+        "source-old");
+    EXPECT_EQ(
+        nlohmann::json::parse(*graph_event->after_snapshot)["_from"],
+        "source-new");
+
+    size_t cdc_records = 0;
+    ASSERT_TRUE(db_->scanPrefix(
+        "cdc_outbox:",
+        [&cdc_records](std::string_view, std::string_view) {
+            ++cdc_records;
+            return true;
+        }));
+    EXPECT_EQ(cdc_records, 2u);
+}
+
+TEST_F(
+    TransactionFinalizationTest,
+    MixedEntityGraphCDCRollbackPublishesNothing) {
+    Changefeed changefeed(db_->getRawDB(), nullptr);
+    cdc::OutboxRelay relay(db_->getRawDB(), nullptr, changefeed);
+
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    BaseEntity entity("mixed-rollback-entity");
+    entity.setField("value", std::string("rolled-back"));
+    ASSERT_TRUE(txn->putEntity("users", entity).ok);
+
+    BaseEntity edge("mixed-rollback-edge");
+    edge.setField("id", std::string("mixed-rollback-edge"));
+    edge.setField("_from", std::string("rollback-source"));
+    edge.setField("_to", std::string("rollback-target"));
+    edge.setField("_graph", std::string("default"));
+    ASSERT_TRUE(txn->addEdge(edge).ok);
+
+    EXPECT_EQ(relay.relayOnce(), 0u);
+    ASSERT_TRUE(manager_->rollbackTransaction(id));
+    EXPECT_EQ(relay.relayOnce(), 0u);
+    EXPECT_TRUE(changefeed.listEvents().empty());
+    EXPECT_FALSE(entityExists("rel:users:mixed-rollback-entity"));
+    EXPECT_FALSE(entityExists("edge:mixed-rollback-edge"));
+    EXPECT_FALSE(entityExists(
+        "graph:out:rollback-source:mixed-rollback-edge"));
+    EXPECT_FALSE(entityExists(
+        "graph:in:rollback-target:mixed-rollback-edge"));
+    EXPECT_FALSE(entityExists("cdc_outbox_sequence"));
+    size_t cdc_records = 0;
+    ASSERT_TRUE(db_->scanPrefix(
+        "cdc_outbox:",
+        [&cdc_records](std::string_view, std::string_view) {
+            ++cdc_records;
+            return true;
+        }));
+    EXPECT_EQ(cdc_records, 0u);
 }
 
 TEST_F(TransactionFinalizationTest, CanonicalGraphCommitStagesDataIndexCDCAndOutbox) {

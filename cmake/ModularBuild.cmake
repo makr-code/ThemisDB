@@ -513,6 +513,7 @@ set(THEMIS_STORAGE_SOURCES
     ../src/utils/geo/ewkb.cpp
     # Metadata management
     ../src/metadata/schema_manager.cpp
+    ../src/metadata/schema_read_operation.cpp
     ../src/metadata/statistics_collector.cpp
     ../src/metadata/information_schema.cpp
     ../src/metadata/schema_constraints.cpp
@@ -639,7 +640,7 @@ set(THEMIS_STORAGE_SOURCES
     ../src/temporal/temporal_cold_store.cpp
     ../src/temporal/temporal_tier_manager.cpp
     ../src/analytics/incremental_view.cpp
-    $<$<BOOL:${THEMIS_ENABLE_KAFKA}>:../src/cdc/kafka_cdc_producer.cpp>
+    ../src/cdc/kafka_cdc_producer.cpp
 )
 
 # Optional performance-optimization sources for the storage module
@@ -2002,6 +2003,9 @@ set(THEMIS_NETWORK_SOURCES
     ../src/server/classification_api_handler.cpp
     ../src/server/reports_api_handler.cpp
     ../src/server/schema_api_handler.cpp
+    $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/api/http_endpoint_registration.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/metadata/endpoints/http_schema_read.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_schema_read.cpp>
     ../src/server/ranger_adapter.cpp
     ../src/security/query_masking_policy.cpp
     ../src/server/rate_limiter.cpp
@@ -2048,6 +2052,12 @@ set(THEMIS_NETWORK_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_MQTT}>:../src/server/mqtt_client_service.cpp>
     $<$<BOOL:${THEMIS_ENABLE_POSTGRES_WIRE}>:../src/server/postgres_session.cpp>
     $<$<BOOL:${THEMIS_ENABLE_POSTGRES_WIRE}>:../src/server/postgres_wire_listener.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_RESP3}>:../src/api/resp_endpoint.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_RESP3}>:../src/api/resp_endpoint_registry.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_RESP3}>:../src/api/resp_builtin_endpoints.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_RESP3}>:../src/network/resp_protocol.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_RESP3}>:../src/network/resp_server.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_RESP3}>:../src/server/endpoints/resp_entity_read.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/server/mcp_server.cpp>
     $<$<AND:$<BOOL:${THEMIS_ENABLE_MCP}>,$<BOOL:${THEMIS_ENABLE_LLM}>>:../src/llm/mcp_tool_bridge.cpp>
     ../src/server/grpc_web_proxy_handler.cpp
@@ -2839,6 +2849,10 @@ function(themis_build_modular)
     if(THEMIS_ENABLE_POSTGRES_WIRE)
         target_compile_definitions(
             themis_network PUBLIC THEMIS_ENABLE_POSTGRES_WIRE)
+    endif()
+    if(THEMIS_ENABLE_RESP3)
+        target_compile_definitions(
+            themis_network PUBLIC THEMIS_ENABLE_RESP3)
     endif()
     if(MSVC)
         option(THEMIS_MSVC_HEAVY_HANDLER_LOW_MEMORY

@@ -476,7 +476,10 @@ TEST_F(CdcWsGroupIntegrationTest, SubscribeResumesFromCommittedOffset) {
     ASSERT_EQ(events.size(), 3u);
 
     const uint64_t third_seq = events.back().sequence;
-    group_mgr_->commitOffset("etl-workers", third_seq);
+    group_mgr_->recordDelivery(
+        "etl-workers", "worker-0", events.back());
+    group_mgr_->acknowledgeEvents(
+        "etl-workers", "worker-0", third_seq);
     EXPECT_EQ(group_mgr_->getCommittedOffset("etl-workers"), third_seq);
 
     // Create handler and subscribe in group mode.

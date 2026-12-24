@@ -104,6 +104,25 @@ protocols:
     # Explicit development opt-in; a real principal provider is still required
     # before this transport can be safely exposed to untrusted networks.
     allow_insecure_trust: false
+
+  resp3:
+    # Compile-time flag: THEMIS_ENABLE_RESP3
+    # Not Redis-compatible: only HELLO 3, AUTH, PING, GET and QUIT.
+    # The pilot is loopback-only because it does not yet provide TLS.
+    enabled: false
+    host: "127.0.0.1"
+    port: 6380
+    worker_threads: 2
+    max_connections: 256
+    max_frame_bytes: 262144
+    max_commands_per_connection: 64
+    max_arguments: 16
+    max_argument_bytes: 65536
+    max_result_bytes: 1048576
+    max_write_queue_bytes: 2097152
+    idle_timeout_ms: 300000
+    read_timeout_ms: 30000
+    operation_timeout_ms: 10000
     
   mcp:
     # Compile-time flag: THEMIS_ENABLE_MCP

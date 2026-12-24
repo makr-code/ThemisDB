@@ -95,6 +95,13 @@ foreach(_src IN LISTS NETWORK_MODULE_TEST_SOURCES)
                 ${_target} PRIVATE THEMIS_ENABLE_POSTGRES_WIRE=1)
         endif()
     endif()
+    if(_stem STREQUAL "test_resp3_server" AND THEMIS_ENABLE_RESP3)
+        target_compile_definitions(
+            ${_target} PRIVATE THEMIS_ENABLE_RESP3=1)
+        if(TARGET themis_network)
+            target_link_libraries(${_target} PRIVATE themis_network)
+        endif()
+    endif()
     target_compile_definitions(${_target} PRIVATE THEMIS_TEST_BUILD=1)
 
     if(_stem STREQUAL "test_network_contract_hardening_focused" OR

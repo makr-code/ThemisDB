@@ -1,234 +1,537 @@
-// Tests for KafkaCDCProducer
-//
-// These tests exercise the producer without a live Kafka broker:
-//  - Configuration defaults
-//  - No-op stub behaviour when THEMIS_ENABLE_KAFKA is not defined
-//  - Topic-routing logic (per-collection vs single-topic)
-//  - Metric counter initialisation
-//  - getStats() snapshot
-//  - ICDCTransport interface compliance
-//
-// Live-broker integration tests require a running Kafka instance and are
-// outside the scope of the unit-test suite.
-
 #include <gtest/gtest.h>
-#include <memory>
-#include <type_traits>
+
 #include "cdc/debezium_format.h"
 #include "cdc/icdc_transport.h"
 #include "cdc/kafka_cdc_producer.h"
+#include "storage/rocksdb_wrapper.h"
 
-using namespace themis;
+#include <rocksdb/options.h>
+#include <rocksdb/utilities/transaction_db.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using themis::Changefeed;
+using themis::RocksDBWrapper;
 using namespace themis::cdc;
 
-// ── KafkaProducerConfig defaults ─────────────────────────────────────────────
+class TestKafkaBackend final : public KafkaCDCBackend {
+public:
+    struct EnqueuedMessage {
+        std::string topic;
+        std::string key;
+        std::string payload;
+        uint64_t sequence{0};
+        bool checkpoint_on_success{false};
+        bool completed{false};
+    };
 
-TEST(KafkaCDCProducerTest, DefaultConfigValues) {
-    KafkaProducerConfig cfg;
-    EXPECT_EQ(cfg.brokers,           "localhost:9092");
-    EXPECT_EQ(cfg.topic_prefix,      "themis.cdc.");
-    EXPECT_TRUE(cfg.single_topic.empty());
-    EXPECT_EQ(cfg.acks,              "all");
-    EXPECT_TRUE(cfg.enable_idempotence);
-    EXPECT_EQ(cfg.poll_interval_ms,  500u);
-    EXPECT_EQ(cfg.linger_ms,         5);
-    EXPECT_EQ(cfg.max_in_flight,     5);
-    EXPECT_EQ(cfg.security_protocol, "plaintext");
-    EXPECT_TRUE(cfg.sasl_mechanism.empty());
-    EXPECT_TRUE(cfg.sasl_username.empty());
-    EXPECT_TRUE(cfg.sasl_password.empty());
-    EXPECT_TRUE(cfg.ssl_ca_location.empty());
-    EXPECT_EQ(cfg.flush_timeout_ms,  10000u);
-    EXPECT_FALSE(cfg.use_debezium_format);
+    [[nodiscard]] bool deliveryCapable() const noexcept override {
+        return capable;
+    }
+
+    [[nodiscard]] bool start(
+        const KafkaProducerConfig&,
+        DeliveryCallback callback,
+        std::string& error) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        callback_ = std::move(callback);
+        ++start_calls;
+        if (!start_result) {
+            error = "injected backend unavailable";
+        }
+        return start_result;
+    }
+
+    void stop() noexcept override {
+        stopped.store(true, std::memory_order_release);
+    }
+
+    [[nodiscard]] EnqueueResult enqueue(
+        const std::string& topic, const std::string& key,
+        const std::string& payload, uint64_t sequence,
+        bool checkpoint_on_success) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ++enqueue_attempts;
+        const auto result = enqueue_result;
+        if (result == EnqueueResult::Accepted) {
+            messages_.push_back(
+                {topic, key, payload, sequence, checkpoint_on_success, false});
+            ++pending_count;
+        }
+        changed_.notify_all();
+        return result;
+    }
+
+    void poll(int timeout_ms) override {
+        std::unique_lock<std::mutex> lock(mutex_);
+        changed_.wait_for(lock, std::chrono::milliseconds(
+                                   std::max(1, std::min(timeout_ms, 5))));
+    }
+
+    [[nodiscard]] bool flush(int) override {
+        return flush_result;
+    }
+
+    [[nodiscard]] size_t queuedMessages() const override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return pending_count;
+    }
+
+    [[nodiscard]] bool waitForEnqueueCount(
+        size_t count,
+        std::chrono::milliseconds timeout = std::chrono::milliseconds(2000))
+        const {
+        std::unique_lock<std::mutex> lock(mutex_);
+        return changed_.wait_for(
+            lock, timeout, [&] { return messages_.size() >= count; });
+    }
+
+    [[nodiscard]] bool waitForEnqueueAttempts(
+        size_t count,
+        std::chrono::milliseconds timeout = std::chrono::milliseconds(2000))
+        const {
+        std::unique_lock<std::mutex> lock(mutex_);
+        return changed_.wait_for(
+            lock, timeout, [&] { return enqueue_attempts >= count; });
+    }
+
+    [[nodiscard]] size_t messageCount() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return messages_.size();
+    }
+
+    [[nodiscard]] EnqueuedMessage message(size_t index) const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return messages_.at(index);
+    }
+
+    void deliver(uint64_t sequence, std::string error = {}) {
+        DeliveryCallback callback;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (auto& message : messages_) {
+                if (message.sequence == sequence && !message.completed) {
+                    message.completed = true;
+                    --pending_count;
+                    callback = callback_;
+                    break;
+                }
+            }
+        }
+        ASSERT_TRUE(callback) << "No pending injected Kafka message";
+        const bool checkpoint = [this, sequence] {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (const auto& message : messages_) {
+                if (message.sequence == sequence && message.completed) {
+                    return message.checkpoint_on_success;
+                }
+            }
+            return false;
+        }();
+        callback(sequence, checkpoint, error);
+    }
+
+    bool capable{true};
+    bool start_result{true};
+    bool flush_result{true};
+    EnqueueResult enqueue_result{EnqueueResult::Accepted};
+    size_t start_calls{0};
+    size_t enqueue_attempts{0};
+    std::atomic<bool> stopped{false};
+
+private:
+    mutable std::mutex mutex_;
+    mutable std::condition_variable changed_;
+    DeliveryCallback callback_;
+    std::vector<EnqueuedMessage> messages_;
+    size_t pending_count{0};
+};
+
+template <typename Predicate>
+[[nodiscard]] bool waitFor(Predicate&& predicate,
+                           std::chrono::milliseconds timeout =
+                               std::chrono::milliseconds(3000)) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (predicate()) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return predicate();
 }
 
-// ── KafkaProducerStats defaults ───────────────────────────────────────────────
+class KafkaCDCProducerTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        const auto suffix =
+            std::to_string(std::chrono::steady_clock::now()
+                               .time_since_epoch()
+                               .count());
+        path_ = std::filesystem::temp_directory_path() /
+                ("themis-cdc-kafka-" + suffix);
+        std::filesystem::create_directories(path_);
+        reopenDatabase();
+    }
 
-TEST(KafkaCDCProducerTest, DefaultStatsValues) {
-    KafkaProducerStats s;
-    EXPECT_EQ(s.delivered_total, 0u);
-    EXPECT_EQ(s.error_total,     0u);
-    EXPECT_EQ(s.poll_cycles,     0u);
-#ifdef THEMIS_ENABLE_KAFKA
-    EXPECT_TRUE(s.delivery_capable);
-#else
-    EXPECT_FALSE(s.delivery_capable);
-#endif
-    EXPECT_FALSE(s.running);
+    void TearDown() override {
+        feed_.reset();
+        db_.reset();
+        std::error_code ignored;
+        std::filesystem::remove_all(path_, ignored);
+    }
+
+    void reopenDatabase() {
+        feed_.reset();
+        db_.reset();
+        RocksDBWrapper::Config config;
+        config.db_path = path_.string();
+        config.merge_operator_preset =
+            RocksDBWrapper::Config::MergeOperatorPreset::
+                SequenceU64Increment;
+        db_ = std::make_unique<RocksDBWrapper>(config);
+        ASSERT_TRUE(db_->open());
+        Changefeed::RetentionPolicy retention;
+        retention.enabled = false;
+        feed_ = std::make_unique<Changefeed>(
+            db_->getDB(), nullptr, retention);
+    }
+
+    Changefeed::ChangeEvent makeEvent(std::string key) {
+        Changefeed::ChangeEvent event;
+        event.type = Changefeed::ChangeEventType::EVENT_PUT;
+        event.key = std::move(key);
+        event.value = R"({"value":42})";
+        event.timestamp_ms = 1740000000000;
+        return event;
+    }
+
+    KafkaProducerConfig fastConfig() {
+        KafkaProducerConfig config;
+        config.poll_interval_ms = 5;
+        config.retry_backoff_ms = 1;
+        config.broker_startup_timeout_ms = 10;
+        config.flush_timeout_ms = 50;
+        return config;
+    }
+
+    std::filesystem::path path_;
+    std::unique_ptr<RocksDBWrapper> db_;
+    std::unique_ptr<Changefeed> feed_;
+};
+
+TEST(KafkaCDCProducerContractTest, ConfigAndStatsDefaults) {
+    KafkaProducerConfig config;
+    EXPECT_EQ(config.brokers, "localhost:9092");
+    EXPECT_EQ(config.topic_prefix, "themis.cdc.");
+    EXPECT_TRUE(config.single_topic.empty());
+    EXPECT_EQ(config.poll_interval_ms, 500u);
+    EXPECT_EQ(config.broker_startup_timeout_ms, 5000u);
+    EXPECT_EQ(config.max_delivery_retries, 3u);
+    EXPECT_EQ(config.max_queue_messages, 1024u);
+    EXPECT_EQ(config.checkpoint_id, "kafka-cdc-primary");
+
+    KafkaProducerStats stats;
+    EXPECT_FALSE(stats.delivery_capable);
+    EXPECT_FALSE(stats.running);
+    EXPECT_EQ(stats.checkpoint_sequence, 0u);
+    EXPECT_EQ(stats.availability, KafkaProducerAvailability::Disabled);
 }
 
-// ── No-op stub or stopped-producer getStats() ─────────────────────────────────
+TEST_F(KafkaCDCProducerTest, ImplementsExactICDCTransportContract) {
+    static_assert(std::is_base_of_v<ICDCTransport, KafkaCDCProducer>);
+    static_assert(std::is_same_v<
+                  decltype(static_cast<bool (ICDCTransport::*)()>(
+                      &ICDCTransport::start)),
+                  bool (ICDCTransport::*)()>);
+    static_assert(std::is_same_v<
+                  decltype(static_cast<void (ICDCTransport::*)()>(
+                      &ICDCTransport::stop)),
+                  void (ICDCTransport::*)()>);
+    static_assert(std::is_same_v<
+                  decltype(static_cast<bool (ICDCTransport::*)(
+                      const Changefeed::ChangeEvent&)>(
+                      &ICDCTransport::publish)),
+                  bool (ICDCTransport::*)(
+                      const Changefeed::ChangeEvent&)>);
 
-// This test is valid in both stub and full builds: before start() is called
-// (or when compiled without THEMIS_ENABLE_KAFKA) stats must show zeroes and
-// running=false.
-TEST(KafkaCDCProducerTest, GetStatsBeforeStart) {
-    // KafkaCDCProducer requires a Changefeed* but we only need the stub/ctor
-    // path here; pass nullptr — the constructor must not dereference it before
-    // start() is called.
-    KafkaCDCProducer producer(nullptr);
-    KafkaProducerStats s = producer.getStats();
-    EXPECT_EQ(s.delivered_total, 0u);
-    EXPECT_EQ(s.error_total,     0u);
-    EXPECT_EQ(s.poll_cycles,     0u);
-    EXPECT_FALSE(s.running);
+    auto backend = std::make_unique<TestKafkaBackend>();
+    KafkaCDCProducer producer(
+        feed_.get(), fastConfig(), nullptr, std::move(backend));
+    ICDCTransport& transport = producer;
+    EXPECT_TRUE(transport.start());
+    transport.stop();
 }
 
-// ── No-op stub: start() returns false, publish() returns false ────────────────
-
-#ifndef THEMIS_ENABLE_KAFKA
-TEST(KafkaCDCProducerTest, StubStartReturnsFalse) {
-    KafkaCDCProducer producer(nullptr);
+TEST_F(KafkaCDCProducerTest, MissingBackendIsExplicitlyUnavailable) {
+    KafkaCDCProducer producer(
+        feed_.get(), fastConfig(), nullptr,
+        std::unique_ptr<KafkaCDCBackend>{});
     EXPECT_FALSE(producer.start());
-    EXPECT_EQ(producer.getStats().error_total, 1u);
+    EXPECT_FALSE(producer.deliveryCapable());
+    EXPECT_EQ(producer.getStats().availability,
+              KafkaProducerAvailability::Unavailable);
 }
 
-TEST(KafkaCDCProducerTest, StubPublishReturnsFalse) {
-    KafkaCDCProducer producer(nullptr);
-    Changefeed::ChangeEvent ev;
-    ev.sequence    = 1;
-    ev.type        = Changefeed::ChangeEventType::EVENT_PUT;
-    ev.key         = "orders:42";
-    ev.value       = R"({"qty":3})";
-    ev.timestamp_ms = 1740000000000LL;
-    EXPECT_FALSE(producer.publish(ev));
-    EXPECT_EQ(producer.getStats().error_total, 1u);
+TEST_F(KafkaCDCProducerTest, BackendStartupFailureIsUnavailable) {
+    auto backend = std::make_unique<TestKafkaBackend>();
+    backend->start_result = false;
+    auto* backend_ptr = backend.get();
+    KafkaCDCProducer producer(
+        feed_.get(), fastConfig(), nullptr, std::move(backend));
+
+    EXPECT_FALSE(producer.start());
+    EXPECT_EQ(backend_ptr->start_calls, 1u);
+    EXPECT_EQ(producer.getStats().availability,
+              KafkaProducerAvailability::Unavailable);
+    EXPECT_FALSE(producer.isReady());
 }
 
-TEST(KafkaCDCProducerTest, StubStopIsNoOp) {
-    KafkaCDCProducer producer(nullptr);
-    EXPECT_NO_THROW(producer.stop());
-    EXPECT_NO_THROW(producer.stop());  // Idempotent.
-}
-#endif // !THEMIS_ENABLE_KAFKA
+TEST_F(KafkaCDCProducerTest, QueueAdmissionDoesNotAdvanceCheckpoint) {
+    const auto recorded = feed_->recordEvent(makeEvent("orders:1"));
+    auto backend = std::make_unique<TestKafkaBackend>();
+    auto* backend_ptr = backend.get();
+    KafkaCDCProducer producer(
+        feed_.get(), fastConfig(), nullptr, std::move(backend));
 
-// ── CDCMetrics Kafka counter fields ──────────────────────────────────────────
+    ASSERT_TRUE(producer.start());
+    ASSERT_TRUE(backend_ptr->waitForEnqueueCount(1));
+    EXPECT_FALSE(feed_->loadConsumerCheckpoint("kafka-cdc-primary"));
+    EXPECT_EQ(producer.getStats().checkpoint_sequence, 0u);
 
-TEST(KafkaCDCProducerTest, MetricsHasKafkaCounters) {
-    CDCMetrics m;
-    EXPECT_EQ(m.kafka_delivered_total.load(), 0u);
-    EXPECT_EQ(m.kafka_error_total.load(),     0u);
-
-    ++m.kafka_delivered_total;
-    ++m.kafka_delivered_total;
-    ++m.kafka_error_total;
-
-    EXPECT_EQ(m.kafka_delivered_total.load(), 2u);
-    EXPECT_EQ(m.kafka_error_total.load(),     1u);
-
-    m.reset();
-    EXPECT_EQ(m.kafka_delivered_total.load(), 0u);
-    EXPECT_EQ(m.kafka_error_total.load(),     0u);
+    backend_ptr->deliver(recorded.sequence);
+    ASSERT_TRUE(waitFor([&] {
+        return feed_->loadConsumerCheckpoint("kafka-cdc-primary")
+                   .value_or(0) == recorded.sequence;
+    }));
+    EXPECT_EQ(producer.getStats().checkpoint_sequence, recorded.sequence);
 }
 
-TEST(KafkaCDCProducerTest, MetricsToJsonContainsKafkaCounters) {
-    CDCMetrics m;
-    ++m.kafka_delivered_total;
-    nlohmann::json j = m.toJson();
-    ASSERT_TRUE(j.contains("counters"));
-    const auto& counters = j["counters"];
-    EXPECT_EQ(counters["kafka_delivered_total"].get<uint64_t>(), 1u);
-    EXPECT_EQ(counters["kafka_error_total"].get<uint64_t>(),     0u);
+TEST_F(KafkaCDCProducerTest, FailedDeliveryRetriesOnlyUntilBound) {
+    const auto recorded = feed_->recordEvent(makeEvent("orders:retry"));
+    auto config = fastConfig();
+    config.max_delivery_retries = 1;
+    auto backend = std::make_unique<TestKafkaBackend>();
+    auto* backend_ptr = backend.get();
+    KafkaCDCProducer producer(
+        feed_.get(), config, nullptr, std::move(backend));
+
+    ASSERT_TRUE(producer.start());
+    ASSERT_TRUE(backend_ptr->waitForEnqueueCount(1));
+    backend_ptr->deliver(recorded.sequence, "injected transient failure");
+    ASSERT_TRUE(backend_ptr->waitForEnqueueCount(2));
+    EXPECT_FALSE(feed_->loadConsumerCheckpoint(config.checkpoint_id));
+
+    backend_ptr->deliver(recorded.sequence);
+    ASSERT_TRUE(waitFor([&] {
+        return feed_->loadConsumerCheckpoint(config.checkpoint_id)
+                   .value_or(0) == recorded.sequence;
+    }));
+    EXPECT_EQ(backend_ptr->messageCount(), 2u);
 }
 
-// ── Topic routing helpers (exercised via public config, not private method) ───
-//
-// We verify the documented routing rules by inspecting config options only;
-// the private topicForEvent() is implicitly tested by publish() in integration
-// tests that require a live broker.
+TEST_F(KafkaCDCProducerTest, DeliveryRetryExhaustionFailsClosed) {
+    const auto recorded = feed_->recordEvent(makeEvent("orders:exhaust"));
+    auto config = fastConfig();
+    config.max_delivery_retries = 2;
+    auto backend = std::make_unique<TestKafkaBackend>();
+    auto* backend_ptr = backend.get();
+    KafkaCDCProducer producer(
+        feed_.get(), config, nullptr, std::move(backend));
 
-TEST(KafkaCDCProducerTest, ConfigSingleTopicOverride) {
-    KafkaProducerConfig cfg;
-    cfg.single_topic = "my.events";
-    EXPECT_FALSE(cfg.single_topic.empty());
-    // With single_topic set, all events should go to "my.events".
+    ASSERT_TRUE(producer.start());
+    for (size_t expected = 1; expected <= 3; ++expected) {
+        ASSERT_TRUE(backend_ptr->waitForEnqueueCount(expected));
+        backend_ptr->deliver(recorded.sequence, "permanent failure");
+    }
+    ASSERT_TRUE(waitFor([&] {
+        return producer.getStats().availability ==
+               KafkaProducerAvailability::Failed;
+    }));
+    EXPECT_EQ(backend_ptr->messageCount(), 3u);
+    EXPECT_FALSE(feed_->loadConsumerCheckpoint(config.checkpoint_id));
+    EXPECT_FALSE(producer.isReady());
 }
 
-TEST(KafkaCDCProducerTest, ConfigPerCollectionTopicPrefix) {
-    KafkaProducerConfig cfg;
-    cfg.topic_prefix = "db.cdc.";
-    EXPECT_TRUE(cfg.single_topic.empty());
-    // With single_topic empty, per-collection routing uses topic_prefix.
+TEST_F(KafkaCDCProducerTest, AutomaticInFlightWindowIsStrictlyBounded) {
+    const auto first = feed_->recordEvent(makeEvent("orders:one"));
+    const auto second = feed_->recordEvent(makeEvent("orders:two"));
+    auto backend = std::make_unique<TestKafkaBackend>();
+    auto* backend_ptr = backend.get();
+    KafkaCDCProducer producer(
+        feed_.get(), fastConfig(), nullptr, std::move(backend));
+
+    ASSERT_TRUE(producer.start());
+    ASSERT_TRUE(backend_ptr->waitForEnqueueCount(1));
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    EXPECT_EQ(backend_ptr->messageCount(), 1u);
+
+    backend_ptr->deliver(first.sequence);
+    ASSERT_TRUE(backend_ptr->waitForEnqueueCount(2));
+    backend_ptr->deliver(second.sequence);
+    ASSERT_TRUE(waitFor([&] {
+        return producer.getStats().checkpoint_sequence == second.sequence;
+    }));
 }
 
-// ── ICDCTransport interface compliance ────────────────────────────────────────
+TEST_F(KafkaCDCProducerTest, QueueSaturationUsesBoundedRetry) {
+    auto config = fastConfig();
+    config.max_delivery_retries = 2;
+    auto backend = std::make_unique<TestKafkaBackend>();
+    backend->enqueue_result = KafkaCDCBackend::EnqueueResult::QueueFull;
+    auto* backend_ptr = backend.get();
+    KafkaCDCProducer producer(
+        feed_.get(), config, nullptr, std::move(backend));
 
-// Verify that KafkaCDCProducer is a subtype of ICDCTransport so it can be
-// used polymorphically through the transport interface.
-TEST(KafkaCDCProducerTest, ImplementsICDCTransport) {
-    static_assert(std::is_base_of<ICDCTransport, KafkaCDCProducer>::value,
-                  "KafkaCDCProducer must derive from ICDCTransport");
-    KafkaCDCProducer producer(nullptr);
-    ICDCTransport* transport = &producer;
-    // Interface methods must be callable via the base pointer.
-    EXPECT_FALSE(transport->start());
-    EXPECT_NO_THROW(transport->stop());
-    Changefeed::ChangeEvent ev;
-    ev.sequence     = 1;
-    ev.type         = Changefeed::ChangeEventType::EVENT_PUT;
-    ev.key          = "col:1";
-    ev.timestamp_ms = 0;
-    EXPECT_FALSE(transport->publish(ev));
+    ASSERT_TRUE(producer.start());
+    EXPECT_FALSE(producer.publish(makeEvent("manual:queue-full")));
+    EXPECT_EQ(backend_ptr->enqueue_attempts, 3u);
+    EXPECT_TRUE(producer.isReady());
 }
 
-// Verify that a unique_ptr<ICDCTransport> can own a KafkaCDCProducer, which
-// is the expected usage pattern in enterprise CDC pipeline setup code.
-TEST(KafkaCDCProducerTest, PolymorphicOwnershipViaUniquePtr) {
-    std::unique_ptr<ICDCTransport> transport =
-        std::make_unique<KafkaCDCProducer>(nullptr);
-    ASSERT_NE(transport, nullptr);
-    EXPECT_FALSE(transport->start());
-    transport->stop();
+TEST_F(KafkaCDCProducerTest, ManualPublishPreservesTopicAndPayload) {
+    auto config = fastConfig();
+    config.topic_prefix = "db.cdc.";
+    auto backend = std::make_unique<TestKafkaBackend>();
+    auto* backend_ptr = backend.get();
+    KafkaCDCProducer producer(
+        feed_.get(), config, nullptr, std::move(backend));
+
+    ASSERT_TRUE(producer.start());
+    auto event = makeEvent("orders:42");
+    event.sequence = 99;
+    ASSERT_TRUE(producer.publish(event));
+    ASSERT_TRUE(backend_ptr->waitForEnqueueCount(1));
+    const auto message = backend_ptr->message(0);
+    EXPECT_EQ(message.topic, "db.cdc.orders");
+    EXPECT_EQ(message.key, "orders:42");
+    EXPECT_EQ(message.sequence, 99u);
+    EXPECT_FALSE(message.checkpoint_on_success);
+    EXPECT_EQ(nlohmann::json::parse(message.payload)["key"], "orders:42");
 }
 
-// ── Debezium format configuration ─────────────────────────────────────────────
+TEST_F(KafkaCDCProducerTest, RestartResumesAfterDurableCheckpoint) {
+    auto recorded = feed_->recordEvent(makeEvent("orders:before-restart"));
+    auto backend = std::make_unique<TestKafkaBackend>();
+    auto* backend_ptr = backend.get();
+    auto producer = std::make_unique<KafkaCDCProducer>(
+        feed_.get(), fastConfig(), nullptr, std::move(backend));
+    ASSERT_TRUE(producer->start());
+    ASSERT_TRUE(backend_ptr->waitForEnqueueCount(1));
+    backend_ptr->deliver(recorded.sequence);
+    ASSERT_TRUE(waitFor([&] {
+        return producer->getStats().checkpoint_sequence == recorded.sequence;
+    }));
+    producer.reset();
 
-TEST(KafkaCDCProducerTest, DebeziumFormatFlagCanBeEnabled) {
-    KafkaProducerConfig cfg;
-    cfg.use_debezium_format = true;
-    EXPECT_TRUE(cfg.use_debezium_format);
+    reopenDatabase();
+    recorded = feed_->recordEvent(makeEvent("orders:after-restart"));
+    auto restarted_backend = std::make_unique<TestKafkaBackend>();
+    auto* restarted_ptr = restarted_backend.get();
+    producer = std::make_unique<KafkaCDCProducer>(
+        feed_.get(), fastConfig(), nullptr, std::move(restarted_backend));
+    ASSERT_TRUE(producer->start());
+    ASSERT_TRUE(restarted_ptr->waitForEnqueueCount(1));
+    EXPECT_EQ(restarted_ptr->message(0).sequence, recorded.sequence);
 }
 
-TEST(KafkaCDCProducerTest, DebeziumConfigDefaultServerName) {
-    KafkaProducerConfig cfg;
-    // Default debezium_config should reflect DebeziumFormatter::Config defaults.
-    EXPECT_EQ(cfg.debezium_config.server_name, "themis");
-    EXPECT_EQ(cfg.debezium_config.db_name,     "themisdb");
-    EXPECT_EQ(cfg.debezium_config.version,     "1.5.0-dev");
+TEST_F(KafkaCDCProducerTest, RetentionGapFailsClosedAtStartup) {
+    feed_->recordEvent(makeEvent("orders:expired"));
+    feed_->recordEvent(makeEvent("orders:retained"));
+    ASSERT_EQ(feed_->deleteOldEvents(2), 1u);
+
+    auto backend = std::make_unique<TestKafkaBackend>();
+    auto* backend_ptr = backend.get();
+    KafkaCDCProducer producer(
+        feed_.get(), fastConfig(), nullptr, std::move(backend));
+    EXPECT_FALSE(producer.start());
+    EXPECT_EQ(backend_ptr->start_calls, 0u);
+    EXPECT_EQ(producer.getStats().availability,
+              KafkaProducerAvailability::Failed);
+    EXPECT_NE(producer.getStats().last_error.find("expired"),
+              std::string::npos);
 }
 
-TEST(KafkaCDCProducerTest, DebeziumConfigCanBeCustomized) {
-    KafkaProducerConfig cfg;
-    cfg.use_debezium_format        = true;
-    cfg.debezium_config.server_name = "prod-cluster";
-    cfg.debezium_config.db_name     = "myapp";
-    EXPECT_EQ(cfg.debezium_config.server_name, "prod-cluster");
-    EXPECT_EQ(cfg.debezium_config.db_name,     "myapp");
+TEST_F(KafkaCDCProducerTest, CorruptCheckpointFailsClosedAtStartup) {
+    rocksdb::WriteOptions options;
+    ASSERT_TRUE(db_->getDB()->Put(
+        options,
+        "changefeed_consumer_checkpoint:kafka-cdc-primary",
+        "not-a-sequence").ok());
+
+    auto backend = std::make_unique<TestKafkaBackend>();
+    auto* backend_ptr = backend.get();
+    KafkaCDCProducer producer(
+        feed_.get(), fastConfig(), nullptr, std::move(backend));
+    EXPECT_FALSE(producer.start());
+    EXPECT_EQ(backend_ptr->start_calls, 0u);
+    EXPECT_EQ(producer.getStats().availability,
+              KafkaProducerAvailability::Failed);
 }
 
-// Verify that DebeziumFormatter (used by the producer when use_debezium_format
-// is true) produces a valid Debezium envelope for a sample PUT event.  This
-// acts as a smoke test for the integration path without requiring a live broker.
-TEST(KafkaCDCProducerTest, DebeziumFormatterProducesValidEnvelope) {
-    DebeziumFormatter::Config dcfg;
-    dcfg.server_name = "test-cluster";
-    dcfg.db_name     = "testdb";
-    DebeziumFormatter fmt(dcfg);
+TEST_F(KafkaCDCProducerTest, CheckpointAheadOfFeedFailsClosedAtStartup) {
+    feed_->recordEvent(makeEvent("orders:only"));
+    ASSERT_TRUE(feed_->storeConsumerCheckpoint(
+        "kafka-cdc-primary", 2));
 
-    Changefeed::ChangeEvent ev;
-    ev.sequence     = 7;
-    ev.type         = Changefeed::ChangeEventType::EVENT_PUT;
-    ev.key          = "orders:42";
-    ev.value        = R"({"qty":5})";
-    ev.timestamp_ms = 1740000000000LL;
-
-    nlohmann::json j = fmt.toJson(ev, "orders");
-
-    ASSERT_TRUE(j.contains("payload"));
-    EXPECT_EQ(j["payload"]["op"].get<std::string>(), "c");
-    EXPECT_EQ(j["payload"]["source"]["table"].get<std::string>(), "orders");
-    EXPECT_EQ(j["payload"]["source"]["connector"].get<std::string>(), "themisdb");
-    EXPECT_EQ(j["payload"]["source"]["name"].get<std::string>(), "test-cluster");
-    EXPECT_EQ(j["payload"]["source"]["db"].get<std::string>(), "testdb");
-    EXPECT_EQ(j["payload"]["source"]["sequence"].get<uint64_t>(), 7ULL);
+    auto backend = std::make_unique<TestKafkaBackend>();
+    auto* backend_ptr = backend.get();
+    KafkaCDCProducer producer(
+        feed_.get(), fastConfig(), nullptr, std::move(backend));
+    EXPECT_FALSE(producer.start());
+    EXPECT_EQ(backend_ptr->start_calls, 0u);
+    EXPECT_EQ(producer.getStats().availability,
+              KafkaProducerAvailability::Failed);
 }
+
+TEST_F(KafkaCDCProducerTest, DebeziumPayloadUsesCollectionRouting) {
+    auto config = fastConfig();
+    config.use_debezium_format = true;
+    config.debezium_config.server_name = "test-cluster";
+    config.debezium_config.db_name = "testdb";
+    auto backend = std::make_unique<TestKafkaBackend>();
+    auto* backend_ptr = backend.get();
+    KafkaCDCProducer producer(
+        feed_.get(), config, nullptr, std::move(backend));
+
+    ASSERT_TRUE(producer.start());
+    ASSERT_TRUE(producer.publish(makeEvent("orders:42")));
+    ASSERT_TRUE(backend_ptr->waitForEnqueueCount(1));
+    const auto payload =
+        nlohmann::json::parse(backend_ptr->message(0).payload);
+    EXPECT_EQ(payload["payload"]["source"]["table"], "orders");
+    EXPECT_EQ(payload["payload"]["source"]["name"], "test-cluster");
+}
+
+TEST_F(KafkaCDCProducerTest, MetricsTrackOnlyConfirmedDeliveriesAndErrors) {
+    CDCMetrics metrics;
+    auto backend = std::make_unique<TestKafkaBackend>();
+    auto* backend_ptr = backend.get();
+    KafkaCDCProducer producer(
+        feed_.get(), fastConfig(), &metrics, std::move(backend));
+    ASSERT_TRUE(producer.start());
+    ASSERT_TRUE(producer.publish(makeEvent("manual:metrics")));
+    ASSERT_TRUE(backend_ptr->waitForEnqueueCount(1));
+    backend_ptr->deliver(0);
+
+    ASSERT_TRUE(waitFor([&] {
+        return metrics.kafka_delivered_total.load() == 1u;
+    }));
+    EXPECT_EQ(metrics.kafka_error_total.load(), 0u);
+}
+
+} // namespace

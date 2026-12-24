@@ -11,7 +11,10 @@
 
 #include "cdc/outbox.h"
 #include "storage/rocksdb_wrapper.h"
+#include "utils/uuid.h"
 
+#include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cstdio>
@@ -20,7 +23,7 @@
 #include <rocksdb/utilities/transaction.h>
 #include <rocksdb/utilities/transaction_db.h>
 #include <stdexcept>
-#include <unordered_set>
+#include <string_view>
 
 #include "utils/logger.h"
 
@@ -49,6 +52,29 @@ uint64_t nextOutboxSequence(std::string_view value) {
                            "OutboxWriter: outbox sequence exhausted", "counter overflow");
     }
     return current + 1;
+}
+
+uint64_t parseOutboxSequence(std::string_view value) {
+    if (value.empty()) {
+        throw CDCException(
+            ErrorCode::DB_OPERATION_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay: corrupt persisted sequence",
+            "empty value");
+    }
+    uint64_t sequence = 0;
+    const auto result =
+        std::from_chars(value.data(), value.data() + value.size(), sequence);
+    if (result.ec != std::errc{} ||
+        result.ptr != value.data() + value.size() ||
+        sequence == 0) {
+        throw CDCException(
+            ErrorCode::DB_OPERATION_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay: corrupt persisted sequence",
+            "invalid value");
+    }
+    return sequence;
 }
 
 } // namespace
@@ -82,13 +108,18 @@ static std::string outboxStateToString(OutboxState s) {
  * @details Implements outboxStateFromString without additional internal calls.
  */
 static OutboxState outboxStateFromString(const std::string &s) {
+    if (s == "PENDING") {
+        return OutboxState::PENDING;
+    }
     if (s == "PUBLISHED") {
         return OutboxState::PUBLISHED;
     }
     if (s == "FAILED") {
         return OutboxState::FAILED;
     }
-    return OutboxState::PENDING;
+    throw CDCException(ErrorCode::EVENT_DESERIALIZATION_FAILED, ErrorSeverity::FAILURE,
+                       "OutboxRelay: corrupt outbox state",
+                       "unknown state: " + s);
 }
 
 /**
@@ -133,12 +164,19 @@ static Changefeed::ChangeEventType changeEventTypeFromString(const std::string &
 nlohmann::json OutboxRecord::toJson() const {
     nlohmann::json j;
     j["outbox_sequence"] = outbox_sequence;
+    j["envelope_id"]     = envelope_id;
     j["collection"]      = collection;
     j["key"]             = key;
     if (value.has_value()) {
         j["value"] = *value;
     } else {
         j["value"] = nullptr;
+    }
+    if (before_snapshot) {
+        j["before_snapshot"] = *before_snapshot;
+    }
+    if (after_snapshot) {
+        j["after_snapshot"] = *after_snapshot;
     }
     j["event_type"]      = changeEventTypeToString(event_type);
     j["state"]           = outboxStateToString(state);
@@ -159,10 +197,27 @@ nlohmann::json OutboxRecord::toJson() const {
 OutboxRecord OutboxRecord::fromJson(const nlohmann::json &j) {
     OutboxRecord r;
     r.outbox_sequence = j.value("outbox_sequence", uint64_t{0});
+    if (r.outbox_sequence == 0) {
+        throw CDCException(
+            ErrorCode::EVENT_DESERIALIZATION_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay: corrupt outbox identity",
+            "outbox_sequence must be nonzero");
+    }
+    r.envelope_id      = j.value("envelope_id", std::string{});
+    if (r.envelope_id.empty()) {
+        r.envelope_id = legacyEnvelopeId(r.outbox_sequence);
+    }
     r.collection      = j.value("collection", std::string{});
     r.key             = j.value("key", std::string{});
     if (j.contains("value") && !j["value"].is_null()) {
         r.value = j["value"].get<std::string>();
+    }
+    if (j.contains("before_snapshot") && !j["before_snapshot"].is_null()) {
+        r.before_snapshot = j["before_snapshot"].get<std::string>();
+    }
+    if (j.contains("after_snapshot") && !j["after_snapshot"].is_null()) {
+        r.after_snapshot = j["after_snapshot"].get<std::string>();
     }
     r.event_type      = changeEventTypeFromString(j.value("event_type", std::string{"PUT"}));
     r.state           = outboxStateFromString(j.value("state", std::string{"PENDING"}));
@@ -174,6 +229,20 @@ OutboxRecord OutboxRecord::fromJson(const nlohmann::json &j) {
         r.metadata = j["metadata"];
     }
     return r;
+}
+
+std::string OutboxRecord::legacyEnvelopeId(uint64_t outbox_sequence) {
+    if (outbox_sequence == 0) {
+        throw std::invalid_argument(
+            "OutboxRecord::legacyEnvelopeId: sequence must be nonzero");
+    }
+    char buffer[80];
+    std::snprintf(
+        buffer,
+        sizeof(buffer),
+        "cdc-outbox-legacy:%020llu",
+        static_cast<unsigned long long>(outbox_sequence));
+    return std::string(buffer);
 }
 
 // ============================================================
@@ -189,6 +258,17 @@ OutboxWriter::OutboxWriter(rocksdb::TransactionDB *db, rocksdb::ColumnFamilyHand
 std::string OutboxWriter::makeKey(uint64_t seq) const {
     char buf[64];
     std::snprintf(buf, sizeof(buf), "%s%020llu", KEY_PREFIX, static_cast<unsigned long long>(seq));
+    return std::string(buf);
+}
+
+std::string OutboxWriter::makePendingKey(uint64_t seq) const {
+    char buf[64];
+    std::snprintf(
+        buf,
+        sizeof(buf),
+        "%s%020llu",
+        PENDING_KEY_PREFIX,
+        static_cast<unsigned long long>(seq));
     return std::string(buf);
 }
 
@@ -275,6 +355,9 @@ OutboxRecord &OutboxWriter::writeToOutbox(rocksdb::Transaction *txn, OutboxRecor
     }
 
     rec.outbox_sequence = nextSequence();
+    if (rec.envelope_id.empty()) {
+        rec.envelope_id = ::utils::generate_uuid_v4();
+    }
     rec.state           = OutboxState::PENDING;
     rec.relay_attempts  = 0;
     rec.published_at_ms = 0;
@@ -296,6 +379,21 @@ OutboxRecord &OutboxWriter::writeToOutbox(rocksdb::Transaction *txn, OutboxRecor
     if (!s.ok()) {
         throw CDCException(ErrorCode::DB_WRITE_FAILED, ErrorSeverity::FAILURE,
                            "OutboxWriter: failed to write outbox record", s.ToString());
+    }
+
+    const std::string pending_key = makePendingKey(rec.outbox_sequence);
+    const std::string pending_value = std::to_string(rec.outbox_sequence);
+    if (cf_) {
+        s = txn->Put(cf_, pending_key, pending_value);
+    } else {
+        s = txn->Put(pending_key, pending_value);
+    }
+    if (!s.ok()) {
+        throw CDCException(
+            ErrorCode::DB_WRITE_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxWriter: failed to write pending outbox index",
+            s.ToString());
     }
 
     THEMIS_DEBUG("OutboxWriter: enqueued record seq={} key={}", rec.outbox_sequence, rec.key);
@@ -330,6 +428,9 @@ OutboxRecord& OutboxWriter::writeReservedToOutbox(
     }
 
     rec.outbox_sequence = sequence;
+    if (rec.envelope_id.empty()) {
+        rec.envelope_id = ::utils::generate_uuid_v4();
+    }
     rec.state = OutboxState::PENDING;
     rec.relay_attempts = 0;
     rec.published_at_ms = 0;
@@ -346,6 +447,18 @@ OutboxRecord& OutboxWriter::writeReservedToOutbox(
             ErrorCode::DB_WRITE_FAILED,
             ErrorSeverity::FAILURE,
             "OutboxWriter: failed to stage outbox record",
+            "TransactionWrapper put failed");
+    }
+    const auto pending_key = makePendingKey(sequence);
+    const auto pending_value = std::to_string(sequence);
+    if (!txn.put(
+            pending_key,
+            std::vector<uint8_t>(
+                pending_value.begin(), pending_value.end()))) {
+        throw CDCException(
+            ErrorCode::DB_WRITE_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxWriter: failed to stage pending outbox index",
             "TransactionWrapper put failed");
     }
     return rec;
@@ -430,27 +543,334 @@ std::string OutboxRelay::makeKey(uint64_t seq) const {
     return std::string(buf);
 }
 
-/**
- * @brief Update Record.
- * @param[in] rec Input parameter.
- * @details Calls: makeKey(), toJson(), dump(), Put(), ok(), THEMIS_WARN(), ToString().
- */
-bool OutboxRelay::updateRecord(const OutboxRecord &rec) {
-    std::string db_key     = makeKey(rec.outbox_sequence);
-    std::string serialised = rec.toJson().dump();
+std::string OutboxRelay::makePendingKey(uint64_t seq) const {
+    char buf[64];
+    std::snprintf(
+        buf,
+        sizeof(buf),
+        "%s%020llu",
+        PENDING_KEY_PREFIX,
+        static_cast<unsigned long long>(seq));
+    return std::string(buf);
+}
 
-    rocksdb::WriteOptions write_opts;
-    rocksdb::Status s;
-    if (cf_) {
-        s = db_->Put(write_opts, cf_, db_key, serialised);
-    } else {
-        s = db_->Put(write_opts, db_key, serialised);
-    }
-    if (!s.ok()) {
-        THEMIS_WARN("OutboxRelay: failed to update record seq={}: {}", rec.outbox_sequence, s.ToString());
-        return false;
+std::string OutboxRelay::makePublishKey(const std::string& envelope_id) const {
+    return std::string(PUBLISH_KEY_PREFIX) + envelope_id;
+}
+
+#ifdef THEMIS_TEST_BUILD
+namespace {
+std::atomic<bool> g_fail_next_outbox_outcome_write{false};
+std::atomic<bool> g_pause_next_outbox_failure_persistence{false};
+std::atomic<bool> g_outbox_failure_persistence_paused{false};
+std::atomic<bool> g_resume_outbox_failure_persistence{true};
+}
+
+void OutboxRelay::TestHooks::failNextOutcomeWrite() noexcept {
+    g_fail_next_outbox_outcome_write.store(true, std::memory_order_release);
+}
+
+void OutboxRelay::TestHooks::clearOutcomeWriteFailure() noexcept {
+    g_fail_next_outbox_outcome_write.store(false, std::memory_order_release);
+}
+
+void OutboxRelay::TestHooks::pauseNextFailurePersistence() noexcept {
+    g_outbox_failure_persistence_paused.store(
+        false, std::memory_order_release);
+    g_resume_outbox_failure_persistence.store(
+        false, std::memory_order_release);
+    g_pause_next_outbox_failure_persistence.store(
+        true, std::memory_order_release);
+}
+
+bool OutboxRelay::TestHooks::waitForFailurePersistencePause(
+    std::chrono::milliseconds timeout) noexcept {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!g_outbox_failure_persistence_paused.load(
+        std::memory_order_acquire)) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::yield();
     }
     return true;
+}
+
+void OutboxRelay::TestHooks::resumeFailurePersistence() noexcept {
+    g_resume_outbox_failure_persistence.store(
+        true, std::memory_order_release);
+}
+
+void OutboxRelay::TestHooks::clearFailurePersistencePause() noexcept {
+    g_pause_next_outbox_failure_persistence.store(
+        false, std::memory_order_release);
+    g_resume_outbox_failure_persistence.store(
+        true, std::memory_order_release);
+    g_outbox_failure_persistence_paused.store(
+        false, std::memory_order_release);
+}
+#endif
+
+bool OutboxRelay::loadRecord(
+    uint64_t outbox_sequence,
+    OutboxRecord& rec) const {
+    std::string value;
+    rocksdb::ReadOptions read_options;
+    const rocksdb::Status status = cf_
+        ? db_->Get(read_options, cf_, makeKey(outbox_sequence), &value)
+        : db_->Get(read_options, makeKey(outbox_sequence), &value);
+    if (status.IsNotFound()) {
+        return false;
+    }
+    if (!status.ok()) {
+        throw CDCException(
+            ErrorCode::DB_READ_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay: failed to load outbox record",
+            status.ToString());
+    }
+    rec = OutboxRecord::fromJson(nlohmann::json::parse(value));
+    if (rec.outbox_sequence != outbox_sequence) {
+        throw CDCException(
+            ErrorCode::EVENT_DESERIALIZATION_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay: outbox key/value sequence mismatch",
+            "key=" + std::to_string(outbox_sequence) +
+                " value=" + std::to_string(rec.outbox_sequence));
+    }
+    return true;
+}
+
+std::vector<uint64_t> OutboxRelay::scanPendingSequences(size_t limit) const {
+    std::vector<uint64_t> result;
+    if (limit == 0) {
+        return result;
+    }
+    result.reserve(limit);
+
+    rocksdb::ReadOptions read_options;
+    std::unique_ptr<rocksdb::Iterator> iterator(
+        cf_ ? db_->NewIterator(read_options, cf_)
+            : db_->NewIterator(read_options));
+    iterator->Seek(PENDING_KEY_PREFIX);
+    for (; iterator->Valid() && result.size() < limit; iterator->Next()) {
+        if (!iterator->key().starts_with(PENDING_KEY_PREFIX)) {
+            break;
+        }
+        const std::string_view key_value = iterator->key().ToStringView();
+        result.push_back(parseOutboxSequence(
+            key_value.substr(std::string_view(PENDING_KEY_PREFIX).size())));
+    }
+
+    const rocksdb::Status status = iterator->status();
+    if (!status.ok()) {
+        throw CDCException(
+            ErrorCode::DB_READ_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay: pending index scan failed",
+            status.ToString());
+    }
+    return result;
+}
+
+size_t OutboxRelay::migrateLegacyRecords(size_t limit) {
+    if (limit == 0) {
+        return 0;
+    }
+
+    rocksdb::WriteOptions write_options;
+    write_options.sync = true;
+    write_options.disableWAL = false;
+    std::unique_ptr<rocksdb::Transaction> migration(
+        db_->BeginTransaction(write_options));
+    if (!migration) {
+        throw CDCException(
+            ErrorCode::DB_OPERATION_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay: failed to begin outbox migration transaction",
+            "BeginTransaction failed");
+    }
+
+    uint64_t cursor = 0;
+    std::string cursor_value;
+    rocksdb::ReadOptions read_options;
+    const rocksdb::Status cursor_status = cf_
+        ? migration->GetForUpdate(
+              read_options, cf_, MIGRATION_CURSOR_KEY, &cursor_value)
+        : migration->GetForUpdate(
+              read_options, MIGRATION_CURSOR_KEY, &cursor_value);
+    if (cursor_status.ok()) {
+        cursor = parseOutboxSequence(cursor_value);
+    } else if (!cursor_status.IsNotFound()) {
+        throw CDCException(
+            ErrorCode::DB_READ_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay: failed to lock migration cursor",
+            cursor_status.ToString());
+    }
+
+    if (cursor == std::numeric_limits<uint64_t>::max()) {
+        return 0;
+    }
+
+    std::unique_ptr<rocksdb::Iterator> iterator(
+        cf_ ? db_->NewIterator(read_options, cf_)
+            : db_->NewIterator(read_options));
+    iterator->Seek(makeKey(cursor + 1));
+    size_t examined = 0;
+    uint64_t last_examined = cursor;
+    for (; iterator->Valid() && examined < limit; iterator->Next()) {
+        if (!iterator->key().starts_with(KEY_PREFIX)) {
+            break;
+        }
+
+        const auto key_value = iterator->key().ToString();
+        const std::string_view suffix = std::string_view(key_value).substr(
+            std::string_view(KEY_PREFIX).size());
+        uint64_t key_sequence = 0;
+        const auto key_parse = std::from_chars(
+            suffix.data(), suffix.data() + suffix.size(), key_sequence);
+        if (key_parse.ec != std::errc{} ||
+            key_parse.ptr != suffix.data() + suffix.size() ||
+            key_sequence == 0) {
+            throw CDCException(
+                ErrorCode::EVENT_DESERIALIZATION_FAILED,
+                ErrorSeverity::FAILURE,
+                "OutboxRelay: corrupt persisted outbox key",
+                key_value);
+        }
+        last_examined = key_sequence;
+        ++examined;
+
+        try {
+            std::string locked_value;
+            rocksdb::Status status = cf_
+                ? migration->GetForUpdate(
+                      read_options, cf_, key_value, &locked_value)
+                : migration->GetForUpdate(
+                      read_options, key_value, &locked_value);
+            if (status.IsNotFound()) {
+                continue;
+            }
+            if (!status.ok()) {
+                throw CDCException(
+                    ErrorCode::DB_READ_FAILED,
+                    ErrorSeverity::FAILURE,
+                    "OutboxRelay: failed to lock outbox migration record",
+                    status.ToString());
+            }
+
+            const auto json = nlohmann::json::parse(locked_value);
+            const bool needs_envelope_migration =
+                !json.contains("envelope_id") ||
+                !json["envelope_id"].is_string() ||
+                json["envelope_id"].get<std::string>().empty();
+            OutboxRecord rec = OutboxRecord::fromJson(json);
+            if (rec.outbox_sequence != key_sequence) {
+                throw CDCException(
+                    ErrorCode::EVENT_DESERIALIZATION_FAILED,
+                    ErrorSeverity::FAILURE,
+                    "OutboxRelay: outbox key/value sequence mismatch",
+                    key_value);
+            }
+
+            if (needs_envelope_migration) {
+                const auto serialized = rec.toJson().dump();
+                status = cf_
+                    ? migration->Put(cf_, key_value, serialized)
+                    : migration->Put(key_value, serialized);
+                if (!status.ok()) {
+                    throw CDCException(
+                        ErrorCode::DB_WRITE_FAILED,
+                        ErrorSeverity::FAILURE,
+                        "OutboxRelay: failed to persist legacy identity migration",
+                        status.ToString());
+                }
+            }
+
+            const auto pending_key = makePendingKey(key_sequence);
+            if (rec.state == OutboxState::PENDING) {
+                const auto pending_value = std::to_string(key_sequence);
+                status = cf_
+                    ? migration->Put(cf_, pending_key, pending_value)
+                    : migration->Put(pending_key, pending_value);
+            } else {
+                status = cf_
+                    ? migration->Delete(cf_, pending_key)
+                    : migration->Delete(pending_key);
+            }
+            if (!status.ok()) {
+                throw CDCException(
+                    ErrorCode::DB_WRITE_FAILED,
+                    ErrorSeverity::FAILURE,
+                    "OutboxRelay: failed to stage migrated pending index",
+                    status.ToString());
+            }
+        } catch (const CDCException&) {
+            throw;
+        } catch (const std::exception& error) {
+            THEMIS_WARN(
+                "OutboxRelay: skipped malformed outbox record during migration "
+                "key={}: {}",
+                key_value, error.what());
+        }
+    }
+
+    const rocksdb::Status iterator_status = iterator->status();
+    if (!iterator_status.ok()) {
+        throw CDCException(
+            ErrorCode::DB_READ_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay: migration scan failed",
+            iterator_status.ToString());
+    }
+    if (examined == 0) {
+        return 0;
+    }
+
+    const auto status = cf_
+        ? migration->Put(
+              cf_, MIGRATION_CURSOR_KEY, std::to_string(last_examined))
+        : migration->Put(
+              MIGRATION_CURSOR_KEY, std::to_string(last_examined));
+    if (!status.ok()) {
+        throw CDCException(
+            ErrorCode::DB_WRITE_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay: failed to persist migration cursor",
+            status.ToString());
+    }
+
+    const auto commit_status = migration->Commit();
+    if (!commit_status.ok()) {
+        throw CDCException(
+            ErrorCode::DB_WRITE_FAILED,
+            ErrorSeverity::CRITICAL,
+            "OutboxRelay: outbox migration commit failed",
+            commit_status.ToString());
+    }
+    return examined;
+}
+
+std::optional<uint64_t> OutboxRelay::findPublishedSequence(
+    const OutboxRecord& rec) const {
+    std::string value;
+    rocksdb::ReadOptions read_options;
+    const auto key = makePublishKey(rec.envelope_id);
+    const rocksdb::Status status = cf_
+        ? db_->Get(read_options, cf_, key, &value)
+        : db_->Get(read_options, key, &value);
+    if (status.IsNotFound()) {
+        return std::nullopt;
+    }
+    if (!status.ok()) {
+        throw CDCException(
+            ErrorCode::DB_READ_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay: failed to read publication marker",
+            status.ToString());
+    }
+    return parseOutboxSequence(value);
 }
 
 std::vector<OutboxRecord> OutboxRelay::scanRecords(size_t limit, OutboxState filter_state, bool all_states) const {
@@ -483,91 +903,340 @@ std::vector<OutboxRecord> OutboxRelay::scanRecords(size_t limit, OutboxState fil
     return result;
 }
 
-/**
- * @brief ============================================================ OutboxRelay::relayOnce ============================================================
- * @return Return value.
- * @details Calls: scanRecords(), empty(), recordEvent(), std::chrono::system_clock::now(), time_since_epoch(), count(), updateRecord(), fetch_add().
- */
+bool OutboxRelay::persistFailure(
+    uint64_t outbox_sequence,
+    const std::string& failure_reason) {
+    OutboxRecord identity;
+    if (!loadRecord(outbox_sequence, identity) ||
+        identity.state == OutboxState::PUBLISHED ||
+        identity.state == OutboxState::FAILED) {
+        return false;
+    }
+
+    rocksdb::WriteOptions write_options;
+    write_options.sync = true;
+    write_options.disableWAL = false;
+    std::unique_ptr<rocksdb::Transaction> transaction(
+        db_->BeginTransaction(write_options));
+    if (!transaction) {
+        return false;
+    }
+
+#ifdef THEMIS_TEST_BUILD
+    if (g_pause_next_outbox_failure_persistence.exchange(
+            false, std::memory_order_acq_rel)) {
+        g_outbox_failure_persistence_paused.store(
+            true, std::memory_order_release);
+        while (!g_resume_outbox_failure_persistence.load(
+            std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        g_outbox_failure_persistence_paused.store(
+            false, std::memory_order_release);
+    }
+#endif
+
+    // Publication locks the marker before updating the outbox record. Use
+    // the same order so a failed relay cannot race a concurrent publication
+    // and overwrite its committed PUBLISHED state.
+    const auto publish_key = makePublishKey(identity.envelope_id);
+    std::string marker_value;
+    rocksdb::ReadOptions read_options;
+    rocksdb::Status status = cf_
+        ? transaction->GetForUpdate(
+              read_options, cf_, publish_key, &marker_value)
+        : transaction->GetForUpdate(
+              read_options, publish_key, &marker_value);
+    if (status.ok()) {
+        (void)parseOutboxSequence(marker_value);
+        return false;
+    }
+    if (!status.IsNotFound()) {
+        return false;
+    }
+
+    const auto record_key = makeKey(outbox_sequence);
+    std::string record_value;
+    status = cf_
+        ? transaction->GetForUpdate(
+              read_options, cf_, record_key, &record_value)
+        : transaction->GetForUpdate(
+              read_options, record_key, &record_value);
+    if (status.IsNotFound()) {
+        return false;
+    }
+    if (!status.ok()) {
+        return false;
+    }
+
+    OutboxRecord rec =
+        OutboxRecord::fromJson(nlohmann::json::parse(record_value));
+    if (rec.outbox_sequence != outbox_sequence) {
+        throw CDCException(
+            ErrorCode::EVENT_DESERIALIZATION_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay: outbox key/value sequence mismatch",
+            record_key);
+    }
+    // Envelope identities are immutable. Refuse to update a record if it was
+    // concurrently migrated or repaired to use a different publication marker.
+    if (rec.envelope_id != identity.envelope_id ||
+        rec.state != OutboxState::PENDING) {
+        return false;
+    }
+
+    ++rec.relay_attempts;
+    rec.failure_reason = failure_reason;
+    const bool exhausted =
+        config_.max_relay_attempts > 0 &&
+        rec.relay_attempts >= config_.max_relay_attempts;
+    if (exhausted) {
+        rec.state = OutboxState::FAILED;
+    }
+
+    const auto serialized = rec.toJson().dump();
+    status = cf_
+        ? transaction->Put(cf_, record_key, serialized)
+        : transaction->Put(record_key, serialized);
+    if (!status.ok()) {
+        return false;
+    }
+    const auto pending_key = makePendingKey(outbox_sequence);
+    if (rec.state == OutboxState::PENDING) {
+        const auto pending_value = std::to_string(outbox_sequence);
+        status = cf_
+            ? transaction->Put(cf_, pending_key, pending_value)
+            : transaction->Put(pending_key, pending_value);
+    } else {
+        status = cf_
+            ? transaction->Delete(cf_, pending_key)
+            : transaction->Delete(pending_key);
+    }
+    if (!status.ok()) {
+        return false;
+    }
+    if (!transaction->Commit().ok()) {
+        return false;
+    }
+
+    if (exhausted) {
+        total_failed_.fetch_add(1, std::memory_order_relaxed);
+    }
+    return true;
+}
+
+bool OutboxRelay::relayRecord(uint64_t outbox_sequence) {
+    OutboxRecord rec;
+    if (!loadRecord(outbox_sequence, rec)) {
+        // A stale pending index is removable without touching the Changefeed.
+        rocksdb::WriteOptions write_options;
+        write_options.sync = true;
+        const auto pending_key = makePendingKey(outbox_sequence);
+        const auto status = cf_
+            ? db_->Delete(write_options, cf_, pending_key)
+            : db_->Delete(write_options, pending_key);
+        if (!status.ok()) {
+            throw CDCException(
+                ErrorCode::DB_WRITE_FAILED,
+                ErrorSeverity::FAILURE,
+                "OutboxRelay: failed to remove stale pending index",
+                status.ToString());
+        }
+        return false;
+    }
+    if (rec.state != OutboxState::PENDING) {
+        rocksdb::WriteOptions write_options;
+        write_options.sync = true;
+        const auto pending_key = makePendingKey(outbox_sequence);
+        const auto status = cf_
+            ? db_->Delete(write_options, cf_, pending_key)
+            : db_->Delete(write_options, pending_key);
+        if (!status.ok()) {
+            throw CDCException(
+                ErrorCode::DB_WRITE_FAILED,
+                ErrorSeverity::FAILURE,
+                "OutboxRelay: failed to remove stale pending state",
+                status.ToString());
+        }
+        return false;
+    }
+
+    ++rec.relay_attempts;
+    rec.state = OutboxState::PUBLISHED;
+    rec.failure_reason.clear();
+    rec.published_at_ms = static_cast<int64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+
+    const auto reconcile_published_from_marker = [this, &rec]() {
+        rocksdb::WriteOptions write_options;
+        write_options.sync = true;
+        write_options.disableWAL = false;
+        std::unique_ptr<rocksdb::Transaction> reconciliation(
+            db_->BeginTransaction(write_options));
+        if (!reconciliation) {
+            throw CDCException(
+                ErrorCode::DB_OPERATION_FAILED,
+                ErrorSeverity::FAILURE,
+                "OutboxRelay: failed to begin marker reconciliation",
+                "BeginTransaction failed");
+        }
+        const auto pending_key = makePendingKey(rec.outbox_sequence);
+        rocksdb::Status status = cf_
+            ? reconciliation->Put(
+                  cf_, makeKey(rec.outbox_sequence), rec.toJson().dump())
+            : reconciliation->Put(
+                  makeKey(rec.outbox_sequence), rec.toJson().dump());
+        if (status.ok()) {
+            status = cf_
+                ? reconciliation->Delete(cf_, pending_key)
+                : reconciliation->Delete(pending_key);
+        }
+        if (!status.ok()) {
+            throw CDCException(
+                ErrorCode::DB_WRITE_FAILED,
+                ErrorSeverity::CRITICAL,
+                "OutboxRelay: marker reconciliation failed",
+                status.ToString());
+        }
+        const auto commit_status = reconciliation->Commit();
+        if (!commit_status.ok()) {
+            throw CDCException(
+                ErrorCode::DB_WRITE_FAILED,
+                ErrorSeverity::CRITICAL,
+                "OutboxRelay: marker reconciliation commit failed",
+                commit_status.ToString());
+        }
+    };
+
+    if (findPublishedSequence(rec).has_value()) {
+        reconcile_published_from_marker();
+        return true;
+    }
+
+    Changefeed::ChangeEvent event;
+    event.type = rec.event_type;
+    event.key = rec.key;
+    event.value = rec.value;
+    event.metadata = rec.metadata;
+    event.before_snapshot = rec.before_snapshot;
+    event.after_snapshot = rec.after_snapshot;
+    if (!event.metadata.is_object()) {
+        if (event.metadata.is_null()) {
+            event.metadata = nlohmann::json::object();
+        } else {
+            throw CDCException(
+                ErrorCode::EVENT_RECORD_FAILED,
+                ErrorSeverity::FAILURE,
+                "OutboxRelay: invalid outbox metadata",
+                "metadata must be an object");
+        }
+    }
+    if (!rec.collection.empty()) {
+        event.metadata["collection"] = rec.collection;
+    }
+    event.metadata["cdc_event_id"] = rec.envelope_id;
+    event.metadata["_cdc_outbox_sequence"] = rec.outbox_sequence;
+    event.metadata["_cdc_outbox_envelope_id"] = rec.envelope_id;
+    event.timestamp_ms = rec.created_at_ms;
+
+    bool marker_observed_during_publish = false;
+    try {
+        (void)changefeed_.recordEventAtomically(
+            event,
+            [this, &rec, &marker_observed_during_publish](
+                rocksdb::Transaction& transaction,
+                const Changefeed::ChangeEvent& committed_event) {
+#ifdef THEMIS_TEST_BUILD
+                if (g_fail_next_outbox_outcome_write.exchange(
+                        false, std::memory_order_acq_rel)) {
+                    return false;
+                }
+#endif
+                const auto publish_key = makePublishKey(rec.envelope_id);
+                std::string marker_value;
+                rocksdb::ReadOptions read_options;
+                const rocksdb::Status marker_status = cf_
+                    ? transaction.GetForUpdate(
+                          read_options, cf_, publish_key, &marker_value)
+                    : transaction.GetForUpdate(
+                          read_options, publish_key, &marker_value);
+                if (marker_status.ok()) {
+                    marker_observed_during_publish = true;
+                    return false;
+                }
+                if (!marker_status.IsNotFound()) {
+                    return false;
+                }
+
+                rocksdb::Status status = cf_
+                    ? transaction.Put(
+                          cf_, publish_key,
+                          std::to_string(committed_event.sequence))
+                    : transaction.Put(
+                          publish_key,
+                          std::to_string(committed_event.sequence));
+                if (!status.ok()) {
+                    return false;
+                }
+                status = cf_
+                    ? transaction.Put(
+                          cf_, makeKey(rec.outbox_sequence),
+                          rec.toJson().dump())
+                    : transaction.Put(
+                          makeKey(rec.outbox_sequence),
+                          rec.toJson().dump());
+                if (!status.ok()) {
+                    return false;
+                }
+                const auto pending_key =
+                    makePendingKey(rec.outbox_sequence);
+                status = cf_
+                    ? transaction.Delete(cf_, pending_key)
+                    : transaction.Delete(pending_key);
+                return status.ok();
+            },
+            /*synchronous_request=*/true);
+    } catch (...) {
+        if (!marker_observed_during_publish) {
+            throw;
+        }
+        if (!findPublishedSequence(rec).has_value()) {
+            throw;
+        }
+        reconcile_published_from_marker();
+    }
+    return true;
+}
 
 size_t OutboxRelay::relayOnce() {
-    std::vector<OutboxRecord> pending = scanRecords(config_.batch_size, OutboxState::PENDING, /*all_states=*/false);
-    if (pending.empty()) {
-        return 0;
-    }
+    std::lock_guard<std::mutex> relay_lock(relay_mutex_);
+    const size_t batch_limit =
+        std::max<size_t>(config_.batch_size, size_t{1});
 
-    Changefeed::ListOptions event_options;
-    event_options.limit = std::numeric_limits<size_t>::max();
-    const auto existing_events = changefeed_.listEvents(event_options);
-    std::unordered_set<uint64_t> relayed_outbox_sequences;
-    for (const auto& event : existing_events) {
-        if (event.metadata.is_object() &&
-            event.metadata.contains("_cdc_outbox_sequence") &&
-            event.metadata["_cdc_outbox_sequence"].is_number_unsigned()) {
-            relayed_outbox_sequences.insert(
-                event.metadata["_cdc_outbox_sequence"].get<uint64_t>());
-        }
-    }
+    // Progress legacy/index migration by at most one batch per call. This
+    // keeps relay I/O bounded even when upgrading a database with a large
+    // retained outbox history.
+    (void)migrateLegacyRecords(batch_limit);
 
+    const auto pending_sequences =
+        scanPendingSequences(batch_limit);
     size_t published = 0;
-    for (OutboxRecord &rec : pending) {
-        rec.relay_attempts++;
-
+    for (const uint64_t sequence : pending_sequences) {
         try {
-            Changefeed::ChangeEvent event;
-            event.type     = rec.event_type;
-            event.key      = rec.key;
-            event.value    = rec.value;
-            event.metadata = rec.metadata;
-            if (!rec.collection.empty()) {
-                event.metadata["collection"] = rec.collection;
+            if (relayRecord(sequence)) {
+                ++published;
+                total_relayed_.fetch_add(
+                    1, std::memory_order_relaxed);
             }
-            event.timestamp_ms = rec.created_at_ms;
-
-            if (relayed_outbox_sequences.find(rec.outbox_sequence) ==
-                relayed_outbox_sequences.end()) {
-                event.metadata["_cdc_outbox_sequence"] = rec.outbox_sequence;
-                changefeed_.recordEvent(event);
-                relayed_outbox_sequences.insert(rec.outbox_sequence);
+        } catch (const std::exception& error) {
+            if (!persistFailure(sequence, error.what())) {
+                THEMIS_WARN(
+                    "OutboxRelay: failed to persist relay failure for seq={}: {}",
+                    sequence, error.what());
             }
-
-            rec.state           = OutboxState::PUBLISHED;
-            rec.failure_reason.clear();
-            auto now            = std::chrono::system_clock::now();
-            rec.published_at_ms = static_cast<int64_t>(
-                std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
-
-            if (!updateRecord(rec)) {
-                rec.state = OutboxState::PENDING;
-                rec.published_at_ms = 0;
-                rec.failure_reason = "failed to persist PUBLISHED outbox state";
-                (void)updateRecord(rec);
-                THEMIS_ERROR("OutboxRelay: Changefeed event seq was appended but outbox state publication failed for seq={}",
-                             rec.outbox_sequence);
-                continue;
-            }
-            ++published;
-            total_relayed_.fetch_add(1, std::memory_order_relaxed);
-
-            THEMIS_DEBUG("OutboxRelay: published record seq={} key={}", rec.outbox_sequence, rec.key);
-
-        } catch (const std::exception &e) {
-            rec.failure_reason = e.what();
-
-            bool exhausted = (config_.max_relay_attempts > 0 && rec.relay_attempts >= config_.max_relay_attempts);
-            if (exhausted) {
-                rec.state = OutboxState::FAILED;
-                total_failed_.fetch_add(1, std::memory_order_relaxed);
-                THEMIS_WARN("OutboxRelay: record seq={} failed permanently after {} attempts: {}", rec.outbox_sequence,
-                            rec.relay_attempts, e.what());
-            } else {
-                THEMIS_WARN("OutboxRelay: record seq={} relay attempt {} failed (will retry): {}", rec.outbox_sequence,
-                            rec.relay_attempts, e.what());
-            }
-
-            updateRecord(rec);
         }
     }
-
     return published;
 }
 
@@ -581,7 +1250,17 @@ size_t OutboxRelay::relayOnce() {
  */
 void OutboxRelay::relayThreadFunc() {
     while (running_.load(std::memory_order_acquire)) {
-        relayOnce();
+        try {
+            relayOnce();
+        } catch (const std::exception& error) {
+            THEMIS_ERROR(
+                "OutboxRelay: batch relay failed; retrying on the next poll: {}",
+                error.what());
+        } catch (...) {
+            THEMIS_ERROR(
+                "OutboxRelay: batch relay failed with an unknown error; "
+                "retrying on the next poll");
+        }
 
         std::unique_lock<std::mutex> lock(cv_mutex_);
         cv_.wait_for(lock, config_.poll_interval, [this] { return !running_.load(std::memory_order_acquire); });
@@ -613,6 +1292,19 @@ void OutboxRelay::stop() {
     if (relay_thread_.joinable()) {
         relay_thread_.join();
     }
+    try {
+        // Graceful host shutdown drains work committed before request
+        // admission stopped. Failed records remain pending for restart.
+        (void)relayOnce();
+    } catch (const std::exception& error) {
+        THEMIS_WARN(
+            "OutboxRelay: final shutdown drain failed; pending work remains: {}",
+            error.what());
+    } catch (...) {
+        THEMIS_WARN(
+            "OutboxRelay: final shutdown drain failed with an unknown error; "
+            "pending work remains");
+    }
     THEMIS_INFO("OutboxRelay: stopped");
 }
 
@@ -635,15 +1327,26 @@ std::vector<OutboxRecord> OutboxRelay::listAllRecords(size_t limit) const {
  * @details Calls: makeKey(), Delete(), ok().
  */
 bool OutboxRelay::removeRecord(uint64_t outbox_sequence) {
-    std::string db_key = makeKey(outbox_sequence);
-    rocksdb::WriteOptions write_opts;
-    rocksdb::Status s;
-    if (cf_) {
-        s = db_->Delete(write_opts, cf_, db_key);
-    } else {
-        s = db_->Delete(write_opts, db_key);
+    rocksdb::WriteOptions write_options;
+    write_options.sync = true;
+    write_options.disableWAL = false;
+    std::unique_ptr<rocksdb::Transaction> transaction(
+        db_->BeginTransaction(write_options));
+    if (!transaction) {
+        return false;
     }
-    return s.ok();
+    rocksdb::Status status = cf_
+        ? transaction->Delete(cf_, makeKey(outbox_sequence))
+        : transaction->Delete(makeKey(outbox_sequence));
+    if (status.ok()) {
+        status = cf_
+            ? transaction->Delete(cf_, makePendingKey(outbox_sequence))
+            : transaction->Delete(makePendingKey(outbox_sequence));
+    }
+    if (!status.ok()) {
+        return false;
+    }
+    return transaction->Commit().ok();
 }
 
 /**

@@ -88,7 +88,7 @@ protected:
         config.trusted_single_tenant_mode = true;
         return std::make_unique<EntityApiHandler>(
             storage_, secondary_index_, graph_index_, transaction_manager_,
-            field_encryption_, key_provider_, auth_, config, nullptr, nullptr,
+            field_encryption_, key_provider_, auth_, config, nullptr,
             std::move(wal), std::move(coordinator), nullptr,
             std::move(redundancy), std::move(ring), std::move(topology));
     }

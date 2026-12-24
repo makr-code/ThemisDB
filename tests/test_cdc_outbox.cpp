@@ -363,6 +363,7 @@ TEST_F(OutboxTest, BackgroundRelayPublishesRecord) {
 TEST_F(OutboxTest, OutboxRecordJsonRoundTrip) {
     OutboxRecord r;
     r.outbox_sequence  = 42;
+    r.envelope_id      = "round-trip-envelope";
     r.collection       = "orders";
     r.key              = "orders:99";
     r.value            = R"({"amount":100})";
@@ -392,6 +393,7 @@ TEST_F(OutboxTest, OutboxRecordJsonRoundTrip) {
 TEST_F(OutboxTest, OutboxRecordJsonDeleteEventNullValue) {
     OutboxRecord r;
     r.outbox_sequence = 7;
+    r.envelope_id     = "delete-envelope";
     r.key             = "orders:del";
     r.event_type      = Changefeed::ChangeEventType::EVENT_DELETE;
     // value is nullopt

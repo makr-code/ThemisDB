@@ -21,7 +21,15 @@
  *
  * RocksDB key layout:
  *   cdc_group:{group_id}:config   -> JSON-serialised ConsumerGroupConfig
- *   cdc_group:{group_id}:offset   -> uint64 committed sequence (decimal string)
+ *   cdc_group:{group_id}:offset:{generation}:{partition}
+ *                                 -> uint64 committed sequence (decimal string)
+ *   cdc_group:{group_id}:owner:{generation}:{partition}
+ *                                 -> durable consumer owner
+ *   cdc_group:{group_id}:offset   -> legacy group-wide sequence
+ *
+ * A legacy offset is migrated to every partition of the active generation in
+ * one synchronous transaction. Its key is synchronously deleted only after
+ * that transaction commits successfully.
  *
  * Copyright (c) 2025 ThemisDB Project
  * SPDX-License-Identifier: Apache-2.0
@@ -56,9 +64,14 @@ namespace cdc {
 struct ConsumerGroupConfig {
     std::string group_id;       ///< Unique group identifier
     uint32_t consumer_count{1}; ///< Number of partitions (consumers) in this group
+    uint64_t assignment_generation{1}; ///< Durable rebalance generation
 
     nlohmann::json toJson() const {
-        return {{"group_id", group_id}, {"consumer_count", consumer_count}};
+        return {
+            {"group_id", group_id},
+            {"consumer_count", consumer_count},
+            {"assignment_generation", assignment_generation}
+        };
     }
 
     /**
@@ -71,6 +84,8 @@ struct ConsumerGroupConfig {
         ConsumerGroupConfig cfg;
         cfg.group_id       = j.value("group_id", "");
         cfg.consumer_count = j.value("consumer_count", uint32_t{1});
+        cfg.assignment_generation =
+            j.value("assignment_generation", uint64_t{1});
         return cfg;
     }
 };
@@ -117,8 +132,11 @@ public:
     // --------------------------------------------------------
 
     /**
-     * @brief Create Group.
-     * @param[in] config Input parameter.
+     * @brief Create a group or update its partition count.
+     * @param config Group identity and consumer/partition count.
+     * @throws CDCException if validation or synchronous persistence fails.
+     * @note Changing the partition count starts a new durable assignment
+     *       generation with independent offset and owner keys.
      */
     void createGroup(const ConsumerGroupConfig& config);
 
@@ -159,19 +177,40 @@ public:
     // Offset tracking
     // --------------------------------------------------------
 
-    /**
-     * @brief Get Committed Offset.
-     * @param[in] group_id Identifier of the group.
-     * @return Return value.
-     */
+    /// @brief Return the minimum committed sequence across all partitions.
+    /// @param group_id Non-empty consumer-group identifier.
+    /// @return The safe group-wide progress watermark.
+    /// @throws CDCException if the group is missing, legacy migration cannot
+    ///         complete, or any persisted offset is corrupt.
+    /// @note Reads first complete the legacy-offset migration, if present.
     uint64_t getCommittedOffset(const std::string& group_id) const;
 
     /**
-     * @brief Commit Offset.
-     * @param[in] group_id Identifier of the group.
-     * @param[in] sequence Input parameter.
+     * @brief Read durable progress for the consumer's owned partition.
+     * @param group_id Non-empty consumer-group identifier.
+     * @param consumer_id Persisted partition owner.
+     * @return The partition sequence, zero when no ACK exists yet.
+     * @throws CDCException when the group is missing, ownership is invalid, or
+     *         persisted progress cannot be read and parsed.
      */
-    void commitOffset(const std::string& group_id, uint64_t sequence);
+    uint64_t getCommittedOffset(const std::string& group_id,
+                                const std::string& consumer_id) const;
+
+    /**
+     * @brief Durably claim a partition and record a delivered event as in-flight.
+     * @param group_id Existing consumer-group identifier.
+     * @param consumer_id Non-empty consumer identity.
+     * @param event Event selected for this consumer's partition.
+     * @throws CDCException for missing/deleted groups, ownership conflicts,
+     *         lock acquisition failures, non-owned events, duplicate/committed
+     *         delivery, or failed sync.
+     * @note This is the only production entry point that authorizes a later ACK.
+     *       Partition ownership is claimed with RocksDB GetForUpdate and a
+     *       synchronous-WAL transaction; there is no in-memory fallback.
+     */
+    void recordDelivery(const std::string& group_id,
+                        const std::string& consumer_id,
+                        const Changefeed::ChangeEvent& event);
 
     // --------------------------------------------------------
     // Partition assignment
@@ -210,16 +249,27 @@ public:
     // Event fetching
     // --------------------------------------------------------
 
+    /**
+     * @brief Fetch events for a durably owned partition.
+     * @note The current generation's owner key is claimed atomically before
+     *       fetching. Conflicts and RocksDB lock failures are reported as
+     *       CDCException; no process-local fallback owner is used.
+     */
     std::vector<Changefeed::ChangeEvent> fetchEvents(
         const std::string& group_id,
         const std::string& consumer_id,
         const Changefeed& changefeed,
-        size_t limit = 100) const;
+        size_t limit = 100);
 
     // --------------------------------------------------------
     // At-least-once delivery
     // --------------------------------------------------------
 
+    /**
+     * @brief Fetch new or overdue events for strict at-least-once ACK handling.
+     * @note This first claims the durable partition owner. Only events recorded
+     *       as delivered in this manager instance may later be acknowledged.
+     */
     std::vector<Changefeed::ChangeEvent> fetchEventsAtLeastOnce(
         const std::string& group_id,
         const std::string& consumer_id,
@@ -227,12 +277,15 @@ public:
         size_t limit = 100,
         uint32_t ack_timeout_ms = 30000);
 
-    /**
-     * @brief Acknowledge Events.
-     * @param[in] group_id Identifier of the group.
-     * @param[in] consumer_id Identifier of the consumer.
-     * @param[in] up_to_sequence Input parameter.
-     */
+    /// @brief Persist and release an exact delivered in-flight prefix.
+    /// @param group_id Existing consumer-group identifier.
+    /// @param consumer_id Durable owner of the delivered partition.
+    /// @param up_to_sequence An exact sequence currently in flight.
+    /// @throws CDCException for missing ownership, stale assignment, duplicate,
+    ///         backward/out-of-range ACK, or synchronous persistence failure.
+    /// @note A single synchronous transaction locks and revalidates the
+    ///       assignment, owner, and offset. In-memory pending state is advanced
+    ///       only after that transaction commits.
     void acknowledgeEvents(const std::string& group_id,
                            const std::string& consumer_id,
                            uint64_t up_to_sequence);
@@ -284,6 +337,7 @@ private:
     static constexpr const char* GROUP_KEY_PREFIX  = "cdc_group:";
     static constexpr const char* CONFIG_SUFFIX     = ":config";
     static constexpr const char* OFFSET_SUFFIX     = ":offset";
+    static constexpr const char* OWNER_SUFFIX      = ":owner";
 
     /**
      * @brief Make Config Key.
@@ -291,12 +345,13 @@ private:
      * @return Return value.
      */
     std::string makeConfigKey(const std::string& group_id) const;
-    /**
-     * @brief Make Offset Key.
-     * @param[in] group_id Identifier of the group.
-     * @return Return value.
-     */
-    std::string makeOffsetKey(const std::string& group_id) const;
+    std::string makeLegacyOffsetKey(const std::string& group_id) const;
+    std::string makeOffsetKey(const std::string& group_id,
+                              uint64_t generation,
+                              uint32_t partition) const;
+    std::string makeOwnerKey(const std::string& group_id,
+                             uint64_t generation,
+                             uint32_t partition) const;
 
     /**
      * @brief Internal helpers (caller must hold mutex_)
@@ -309,18 +364,27 @@ private:
      * @param[in] group_id Identifier of the group.
      * @return Return value.
      */
-    uint64_t            readOffsetLocked(const std::string& group_id) const;
+    uint64_t readOffsetLocked(const ConsumerGroupConfig& config,
+                              uint32_t partition) const;
+    std::string readOwnerLocked(const ConsumerGroupConfig& config,
+                                uint32_t partition) const;
+    /**
+     * @brief Atomically migrate a legacy group-wide offset.
+     * @param config Active group configuration.
+     * @throws CDCException if the legacy value is malformed, the synchronous
+     *         RocksDB transaction cannot commit, or post-commit deletion fails.
+     * @note All current generation/partition keys become visible together.
+     *       The legacy key is untouched until that commit succeeds.
+     */
+    void migrateLegacyOffsetLocked(const ConsumerGroupConfig& config) const;
     /**
      * @brief Write Config Locked.
      * @param[in] config Input parameter.
      */
     void                writeConfigLocked(const ConsumerGroupConfig& config);
-    /**
-     * @brief Write Offset Locked.
-     * @param[in] group_id Identifier of the group.
-     * @param[in] sequence Input parameter.
-     */
-    void                writeOffsetLocked(const std::string& group_id, uint64_t sequence);
+    void claimOwnerLocked(const ConsumerGroupConfig& config,
+                          uint32_t partition,
+                          const std::string& consumer_id);
 
     // --------------------------------------------------------
     // In-flight tracking (in-memory; not persisted across restarts)
@@ -328,6 +392,8 @@ private:
 
     struct InFlightRecord {
         uint64_t sequence = 0;
+        uint64_t assignment_generation{0};
+        uint32_t partition{0};
         std::chrono::steady_clock::time_point delivered_at;
         uint32_t delivery_count{1};  ///< Times this event has been delivered
     };

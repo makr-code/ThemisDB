@@ -51,6 +51,7 @@ struct ServerBuildCapabilities {
     bool mimalloc = false;
     bool hsm_real = false;
     bool postgres_wire = false;
+    bool resp3 = false;
 
     [[nodiscard]] nlohmann::json toJson() const {
         return {
@@ -61,6 +62,7 @@ struct ServerBuildCapabilities {
             {"mimalloc", mimalloc},
             {"hsm_real", hsm_real},
             {"postgres_wire", postgres_wire},
+            {"resp3", resp3},
         };
     }
 };
@@ -74,6 +76,7 @@ struct ServerRuntimeFeatureRequests {
     bool mimalloc_enabled = false;
     bool hsm_stub_opt_in = false;
     bool postgres_wire_enabled = false;
+    bool resp3_enabled = false;
 
     [[nodiscard]] nlohmann::json toJson() const {
         return {
@@ -84,6 +87,7 @@ struct ServerRuntimeFeatureRequests {
             {"mimalloc_enabled", mimalloc_enabled},
             {"hsm_stub_opt_in", hsm_stub_opt_in},
             {"postgres_wire_enabled", postgres_wire_enabled},
+            {"resp3_enabled", resp3_enabled},
         };
     }
 };
@@ -275,6 +279,10 @@ struct ServerProfileValidationResult {
             jsonBoolAtPath(*config, {"protocols", "postgres_wire", "enabled"})) {
         requests.postgres_wire_enabled = *value;
     }
+    if (const auto value =
+            jsonBoolAtPath(*config, {"protocols", "resp3", "enabled"})) {
+        requests.resp3_enabled = *value;
+    }
     if (const auto value = jsonBoolAtPath(*config, {"llm", "enabled"})) {
         requests.llm_enabled = *value;
     }
@@ -351,6 +359,10 @@ struct ServerProfileValidationResult {
         runtime_requests.postgres_wire_enabled,
         build_capabilities.postgres_wire,
         "postgres_wire");
+    require_runtime_compatibility(
+        runtime_requests.resp3_enabled,
+        build_capabilities.resp3,
+        "resp3");
 
     return result;
 }

@@ -252,6 +252,23 @@ protocols:
     port: 5432
     # Required until provider-backed principal authentication is implemented.
     allow_insecure_trust: false
+  resp3:
+    # Compile-time capability: THEMIS_ENABLE_RESP3
+    # Bounded pilot only; not Redis database compatible and loopback-only.
+    enabled: false
+    host: "127.0.0.1"
+    port: 6380
+    worker_threads: 2
+    max_connections: 256
+    max_frame_bytes: 262144
+    max_commands_per_connection: 64
+    max_arguments: 16
+    max_argument_bytes: 65536
+    max_result_bytes: 1048576
+    max_write_queue_bytes: 2097152
+    idle_timeout_ms: 300000
+    read_timeout_ms: 30000
+    operation_timeout_ms: 10000
 
 # =============================================================================
 # SERVER CONFIGURATION

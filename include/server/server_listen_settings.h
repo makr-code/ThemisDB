@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -506,6 +507,152 @@ struct PostgresListenResolution {
             "allow_insecure_trust=true until principal authentication is wired");
     }
 
+    result.ok = true;
+    return result;
+}
+
+/// @brief Effective bounded settings for the opt-in RESP3 listener.
+struct Resp3ListenSettings {
+    bool enabled = false;
+    std::string host = "127.0.0.1";
+    std::uint16_t port = 6380;
+    std::size_t worker_threads = 2;
+    std::size_t max_connections = 256;
+    std::size_t max_frame_bytes = 256 * 1024;
+    std::size_t max_commands_per_connection = 64;
+    std::size_t max_arguments = 16;
+    std::size_t max_argument_bytes = 64 * 1024;
+    std::size_t max_result_bytes = 1024 * 1024;
+    std::size_t max_write_queue_bytes = 2 * 1024 * 1024;
+    std::chrono::milliseconds idle_timeout{std::chrono::minutes(5)};
+    std::chrono::milliseconds read_timeout{std::chrono::seconds(30)};
+    std::chrono::milliseconds operation_timeout{std::chrono::seconds(10)};
+};
+
+/// @brief Result of @ref resolveResp3ListenSettings.
+struct Resp3ListenResolution {
+    bool ok = false;
+    Resp3ListenSettings settings;
+    std::string error;
+};
+
+/**
+ * @brief Resolve the explicitly opt-in `protocols.resp3` listener.
+ * @param config Parsed runtime configuration, if any.
+ * @return False for malformed values or limits outside production bounds.
+ * @note Missing runtime configuration is an explicit disabled state. RESP3
+ *       credentials are never accepted from environment variables by this
+ *       resolver.
+ */
+[[nodiscard]] inline Resp3ListenResolution resolveResp3ListenSettings(
+    const std::optional<nlohmann::json>& config) {
+    Resp3ListenResolution result;
+    auto& settings = result.settings;
+    const auto* node = detail::jsonAt(config, "protocols", "resp3");
+    if (!node) {
+        result.ok = true;
+        return result;
+    }
+    if (!node->is_object()) {
+        result.error = "config.protocols.resp3 must be an object";
+        return result;
+    }
+    const auto boolean = [&](const char* name, bool& destination) {
+        const auto it = node->find(name);
+        if (it == node->end()) {
+            return true;
+        }
+        if (!it->is_boolean()) {
+            result.error =
+                std::string("config.protocols.resp3.") + name +
+                " must be boolean";
+            return false;
+        }
+        destination = it->get<bool>();
+        return true;
+    };
+    if (!boolean("enabled", settings.enabled)) {
+        return result;
+    }
+    if (const auto it = node->find("host"); it != node->end()) {
+        if (!it->is_string() || it->get<std::string>().empty()) {
+            result.error =
+                "config.protocols.resp3.host must be a non-empty string";
+            return result;
+        }
+        settings.host = it->get<std::string>();
+    }
+
+    const auto bounded = [&](const char* name, std::size_t low,
+                             std::size_t high, std::size_t& destination) {
+        const auto it = node->find(name);
+        if (it == node->end()) {
+            return true;
+        }
+        if (!it->is_number_integer() && !it->is_number_unsigned()) {
+            result.error =
+                std::string("config.protocols.resp3.") + name +
+                " must be a non-negative integer";
+            return false;
+        }
+        if (!it->is_number_unsigned() && it->get<std::int64_t>() < 0) {
+            result.error =
+                std::string("config.protocols.resp3.") + name +
+                " must be a non-negative integer";
+            return false;
+        }
+        const auto value = it->is_number_unsigned()
+            ? it->get<std::uint64_t>()
+            : static_cast<std::uint64_t>(it->get<std::int64_t>());
+        if (value < low || value > high) {
+            result.error =
+                std::string("config.protocols.resp3.") + name +
+                " is outside " + std::to_string(low) + ".." +
+                std::to_string(high);
+            return false;
+        }
+        destination = static_cast<std::size_t>(value);
+        return true;
+    };
+
+    std::size_t port = settings.port;
+    std::size_t idle_ms = 300000;
+    std::size_t read_ms = 30000;
+    std::size_t operation_ms = 10000;
+    if (!bounded("port", 1, 65535, port) ||
+        !bounded("worker_threads", 1, 16, settings.worker_threads) ||
+        !bounded("max_connections", 1, 4096, settings.max_connections) ||
+        !bounded("max_frame_bytes", 1024, 16 * 1024 * 1024,
+                 settings.max_frame_bytes) ||
+        !bounded("max_commands_per_connection", 1, 1024,
+                 settings.max_commands_per_connection) ||
+        !bounded("max_arguments", 1, 64, settings.max_arguments) ||
+        !bounded("max_argument_bytes", 1, 1024 * 1024,
+                 settings.max_argument_bytes) ||
+        !bounded("max_result_bytes", 1, 16 * 1024 * 1024,
+                 settings.max_result_bytes) ||
+        !bounded("max_write_queue_bytes", 1024, 64 * 1024 * 1024,
+                 settings.max_write_queue_bytes) ||
+        !bounded("idle_timeout_ms", 100, 3600000, idle_ms) ||
+        !bounded("read_timeout_ms", 100, 300000, read_ms) ||
+        !bounded("operation_timeout_ms", 100, 300000, operation_ms)) {
+        return result;
+    }
+    if (settings.max_argument_bytes > settings.max_frame_bytes) {
+        result.error =
+            "config.protocols.resp3.max_argument_bytes must not exceed max_frame_bytes";
+        return result;
+    }
+    if (settings.enabled && settings.host != "127.0.0.1" &&
+        settings.host != "::1") {
+        result.error =
+            "enabled RESP3 listener currently requires loopback host 127.0.0.1 or ::1";
+        return result;
+    }
+    settings.port = static_cast<std::uint16_t>(port);
+    settings.idle_timeout = std::chrono::milliseconds(idle_ms);
+    settings.read_timeout = std::chrono::milliseconds(read_ms);
+    settings.operation_timeout = std::chrono::milliseconds(operation_ms);
     result.ok = true;
     return result;
 }

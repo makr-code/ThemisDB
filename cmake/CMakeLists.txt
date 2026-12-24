@@ -814,6 +814,7 @@ option(THEMIS_ENABLE_SSE "Enable Server-Sent Events (SSE) support" ON)  # Alread
 option(THEMIS_ENABLE_MCP "Enable Model Context Protocol (MCP) support for LLM integration" OFF)
 option(THEMIS_ENABLE_MQTT "Enable MQTT protocol support (IoT)" OFF)
 option(THEMIS_ENABLE_POSTGRES_WIRE "Enable PostgreSQL Wire Protocol support" OFF)
+option(THEMIS_ENABLE_RESP3 "Enable the opt-in RESP3 TCP listener" OFF)
 option(THEMIS_ENABLE_KAFKA "Enable Kafka-compatible CDC producer (requires librdkafka)" OFF)
 option(THEMIS_ENABLE_SERVICE_MESH "Enable Istio/Envoy service mesh sidecar proxy mode (xDS v3 REST client)" OFF)
 
@@ -2130,6 +2131,9 @@ set(THEMIS_CORE_SOURCES
     ../src/storage/mvcc_snapshot_pins.cpp
 
     ../src/metadata/schema_manager.cpp
+    ../src/metadata/schema_read_operation.cpp
+    $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/metadata/endpoints/http_schema_read.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_schema_read.cpp>
     ../src/metadata/statistics_collector.cpp
     ../src/metadata/information_schema.cpp
     ../src/metadata/schema_constraints.cpp
@@ -2142,6 +2146,7 @@ set(THEMIS_CORE_SOURCES
     ../src/metadata/distributed_catalog.cpp
     ../src/metadata/er_diagram_exporter.cpp
     ../src/server/schema_api_handler.cpp
+    $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/api/http_endpoint_registration.cpp>
     
     ../src/index/secondary_index.cpp
     ../src/index/inverted_index.cpp
@@ -2487,6 +2492,12 @@ set(THEMIS_CORE_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_MQTT}>:../src/server/mqtt_session.cpp>
     $<$<BOOL:${THEMIS_ENABLE_POSTGRES_WIRE}>:../src/server/postgres_session.cpp>
     $<$<BOOL:${THEMIS_ENABLE_POSTGRES_WIRE}>:../src/server/postgres_wire_listener.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_RESP3}>:../src/api/resp_endpoint.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_RESP3}>:../src/api/resp_endpoint_registry.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_RESP3}>:../src/api/resp_builtin_endpoints.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_RESP3}>:../src/network/resp_protocol.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_RESP3}>:../src/network/resp_server.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_RESP3}>:../src/server/endpoints/resp_entity_read.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/server/mcp_server.cpp>
     ../src/server/grpc_web_proxy_handler.cpp
     $<$<BOOL:${THEMIS_ENABLE_SERVICE_MESH}>:../src/server/service_mesh_api_handler.cpp>
@@ -2656,7 +2667,7 @@ set(THEMIS_CORE_SOURCES
     ../src/cdc/cdc_materialized_view.cpp
     ../src/cdc/tenant_buffer_manager.cpp
     $<$<BOOL:${THEMIS_ENABLE_WEBSOCKET}>:../src/cdc/ws_transport.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_KAFKA}>:../src/cdc/kafka_cdc_producer.cpp>
+    ../src/cdc/kafka_cdc_producer.cpp
     ../src/cdc/delivery_tracker.cpp
     ../src/cdc/dead_letter_queue.cpp
     ../src/cdc/outbox.cpp
@@ -5037,11 +5048,15 @@ if(THEMIS_ENABLE_KAFKA)
     if(RdKafka_FOUND)
         target_compile_definitions(themis_core PUBLIC THEMIS_ENABLE_KAFKA)
         target_link_libraries(themis_core PUBLIC RdKafka::rdkafka RdKafka::rdkafka++)
+        if(TARGET themis_storage)
+            target_compile_definitions(themis_storage PUBLIC THEMIS_ENABLE_KAFKA)
+            target_link_libraries(themis_storage PUBLIC RdKafka::rdkafka RdKafka::rdkafka++)
+        endif()
         message(STATUS "Kafka CDC producer enabled (librdkafka found)")
     else()
-        message(WARNING "THEMIS_ENABLE_KAFKA=ON but librdkafka not found; "
-                        "KafkaCDCProducer will compile as a no-op stub. "
-                        "Install librdkafka or add it via vcpkg to enable Kafka support.")
+        message(FATAL_ERROR
+                "THEMIS_ENABLE_KAFKA=ON but librdkafka was not found. "
+                "Install the Kafka vcpkg feature or disable THEMIS_ENABLE_KAFKA.")
     endif()
 endif()
 
@@ -5068,7 +5083,16 @@ if(THEMIS_ENABLE_POSTGRES_WIRE)
     if(TARGET themis_network)
         target_compile_definitions(themis_network PUBLIC THEMIS_ENABLE_POSTGRES_WIRE)
     endif()
+
     message(STATUS "PostgreSQL Wire Protocol support enabled")
+endif()
+
+if(THEMIS_ENABLE_RESP3)
+    target_compile_definitions(themis_core PUBLIC THEMIS_ENABLE_RESP3)
+    if(TARGET themis_network)
+        target_compile_definitions(themis_network PUBLIC THEMIS_ENABLE_RESP3)
+    endif()
+    message(STATUS "RESP3 TCP listener enabled (runtime opt-in)")
 endif()
 
 # Service mesh sidecar proxy mode (Envoy xDS v3 REST client)
@@ -5288,6 +5312,15 @@ if(THEMIS_ENABLE_POSTGRES_WIRE)
         target_compile_definitions(themis_network PUBLIC THEMIS_ENABLE_POSTGRES_WIRE)
     endif()
     message(STATUS "PostgreSQL Wire Protocol support enabled")
+endif()
+
+# RESP3 listener is compile-time optional and additionally runtime opt-in.
+if(THEMIS_ENABLE_RESP3)
+    target_compile_definitions(themis_core PUBLIC THEMIS_ENABLE_RESP3)
+    if(TARGET themis_network)
+        target_compile_definitions(themis_network PUBLIC THEMIS_ENABLE_RESP3)
+    endif()
+    message(STATUS "RESP3 TCP listener enabled (runtime opt-in)")
 endif()
 
 # v1.1.0: vLLM Co-Location compile definitions

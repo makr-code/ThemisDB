@@ -2434,6 +2434,9 @@ paths:
   /config:
     get:
       summary: Get server configuration
+      description: >-
+        Returns the effective configuration. The advertised `features.cdc`
+        value is the immutable value selected at server startup.
       operationId: getConfig
       tags: [admin]
       security:
@@ -2449,6 +2452,13 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
     post:
       summary: Update server configuration
+      description: |
+        Updates supported runtime configuration. CDC is startup-only because
+        it controls host `Changefeed`/outbox initialization and transactional
+        outbox staging. A request may reaffirm the startup `features.cdc`
+        value, but a changed value rejects the complete patch before applying
+        other fields. Change startup configuration and restart the server to
+        enable or disable CDC.
       operationId: updateConfig
       tags: [admin]
       security:
@@ -2469,8 +2479,11 @@ paths:
                 type: object
                 properties:
                   success: { type: boolean }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400':
+          description: Invalid configuration, or attempted runtime CDC disable
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503':
+          description: Attempted runtime CDC enable, but CDC was not initialized at startup
 
   /admin/backup:
     post:

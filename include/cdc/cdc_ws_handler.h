@@ -19,6 +19,7 @@
 #include <deque>
 #include <set>
 #include <mutex>
+#include <atomic>
 #include <optional>
 #include <vector>
 #include <chrono>
@@ -37,16 +38,25 @@ public:
         : max_pending_ack_(max_pending_ack), group_manager_(group_manager) {}
 
     /**
-     * @brief Handle Frame.
-     * @param[in] frame Input parameter.
-     * @return Return value.
+     * @brief Apply a subscribe, unsubscribe, or acknowledgement control frame.
+     * @param frame JSON control frame; acknowledgements must identify an active
+     *        subscription and must not exceed the last sequence sent.
+     * @return Zero or one protocol response. Group subscriptions fail closed on
+     *         missing/corrupt offsets, and a failed durable ACK is returned as
+     *         an error without releasing pending frames.
+     * @note Subscription state access is serialized internally. Persistent
+     *       acknowledgement writes complete before pending state is advanced.
      */
     std::vector<nlohmann::json> handleFrame(const nlohmann::json& frame);
 
     /**
-     * @brief Poll Events.
-     * @param[in,out] feed Input/output parameter.
-     * @return Return value.
+     * @brief Poll active subscriptions and build bounded delivery frames.
+     * @param feed Changefeed read source.
+     * @return Delivery frames and, when a partition lookup fails, one
+     *         subscription error frame. The failed subscription is removed and
+     *         no events from its partial poll are returned.
+     * @note Polling is serialized with acknowledgement and subscription state.
+     *       Partition lookup must succeed for the complete candidate batch.
      */
     std::vector<nlohmann::json> pollEvents(Changefeed& feed);
 
@@ -56,6 +66,7 @@ public:
      */
     std::vector<nlohmann::json> checkRedelivery();
 
+    /// @brief Return the monotonic number of pending-ACK backpressure pauses.
     uint64_t getWsOverflowTotal() const {
         return ws_overflow_total_.load(std::memory_order_relaxed);
     }
@@ -98,6 +109,7 @@ private:
         std::set<Changefeed::ChangeEventType> event_types;
         uint64_t last_acked_sequence{0};
         uint64_t last_sent_sequence{0};
+        uint64_t last_scanned_sequence{0};
         std::deque<PendingEvent> pending_ack;
         // Consumer-group fields (empty when not in group mode)
         std::string group_id;

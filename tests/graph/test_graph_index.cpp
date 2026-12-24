@@ -1,9 +1,14 @@
 #include <gtest/gtest.h>
 #include "index/graph_index.h"
+#include "index/secondary_index.h"
+#include "index/vector_index.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
+#include "sharding/entity_wal_outbox.h"
+#include "sharding/wal_manager.h"
 #include "server/graph_api_handler.h"
+#include "transaction/transaction_manager.h"
 #include <rocksdb/env.h>
 #include <atomic>
 #include <chrono>
@@ -144,8 +149,10 @@ TEST_F(GraphIndexTest, SameIdReplacement_AtomicallyCleansOldAdjacency) {
     EXPECT_EQ(new_out.front(), "D");
 
     auto stored = db_->get(themis::KeySchema::makeGraphEdgeKey("replace"));
-    ASSERT_TRUE(stored);
-    const auto persisted = themis::BaseEntity::deserialize("replace", *stored);
+    ASSERT_TRUE(stored.has_value());
+    ASSERT_TRUE(stored.value().has_value());
+    const auto persisted = themis::BaseEntity::deserialize(
+        "replace", themis::BaseEntity::Blob(*stored.value()));
     EXPECT_EQ(persisted.getFieldAsString("_from"), "C");
     EXPECT_EQ(persisted.getFieldAsString("_to"), "D");
     EXPECT_EQ(persisted.getFieldAsString("_type"), "new-type");
@@ -216,6 +223,59 @@ TEST_F(GraphIndexTest, HttpMutationUsesAuthoritativeGraphIndex) {
     const auto repeated_delete = handler.handleEdgeDelete(delete_request);
     EXPECT_EQ(repeated_delete.result(), http::status::ok) << repeated_delete.body();
     EXPECT_FALSE(db_->get(themis::KeySchema::makeGraphEdgeKey("http-edge")));
+}
+
+TEST_F(GraphIndexTest, HttpCanonicalExistingEdgeReplacementPublishesUpdateWal) {
+    themis::SecondaryIndexManager secondary(*db_);
+    themis::VectorIndexManager vector(*db_);
+    auto transactions = std::make_shared<themis::TransactionManager>(
+        *db_, secondary, *graph_mgr_, vector);
+    transactions->setEntityWALOutboxRequired(true);
+    db_->requireCanonicalEntityWAL();
+
+    themis::sharding::WALManagerConfig wal_config;
+    wal_config.wal_directory =
+        (std::filesystem::path(test_db_path_) / "canonical-edge-wal").string();
+    auto wal = std::make_shared<themis::sharding::WALManager>(wal_config);
+    auto relay =
+        std::make_shared<themis::sharding::EntityWALOutboxRelay>(
+            db_, wal);
+    themis::server::GraphApiHandler handler(
+        db_, graph_mgr_, nullptr, transactions, relay);
+
+    auto create_request = [](std::string id, std::string from, std::string to) {
+        http::request<http::string_body> request{
+            http::verb::post, "/graph/edge", 11};
+        request.body() = nlohmann::json{
+            {"id", std::move(id)},
+            {"_from", std::move(from)},
+            {"_to", std::move(to)},
+            {"_graph", "default"}}.dump();
+        request.prepare_payload();
+        return request;
+    };
+
+    const auto created = handler.handleEdgeCreate(
+        create_request("canonical-http-edge", "old-from", "old-to"));
+    ASSERT_EQ(created.result(), http::status::created) << created.body();
+
+    const auto replaced = handler.handleEdgeCreate(
+        create_request("canonical-http-edge", "new-from", "new-to"));
+    ASSERT_EQ(replaced.result(), http::status::created) << replaced.body();
+
+    const auto entries = wal->readRange(wal->getOldestLSN());
+    ASSERT_EQ(entries.size(), 2u);
+    EXPECT_EQ(entries.front().type,
+              themis::sharding::WALEntryType::INSERT);
+    EXPECT_EQ(entries.back().type,
+              themis::sharding::WALEntryType::UPDATE);
+    EXPECT_EQ(
+        entries.back().data.at("entity").at("_from"),
+        "new-from");
+    EXPECT_FALSE(db_->get(themis::KeySchema::makeGraphOutdexKey(
+        "old-from", "canonical-http-edge")));
+    EXPECT_TRUE(db_->get(themis::KeySchema::makeGraphOutdexKey(
+        "new-from", "canonical-http-edge")));
 }
 
 TEST_F(GraphIndexTest, ConcurrentReadersSeeCompleteReplacementPublication) {

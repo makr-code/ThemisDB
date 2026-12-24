@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-16"
+Last Updated: "2026-12-24"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -42,6 +42,33 @@ and starts `HttpServer`, and no production constructor for either wire-server
 implementation was found.
 
 ## Schnittstellen
+
+### RESP3 architecture pilot
+
+The opt-in `themis::network::RespServer` is a separate listener for a bounded
+RESP3 command surface, not a Redis-compatible keyspace. It owns TCP accept,
+incremental framing, timers, backpressure, response ordering, metrics and
+shutdown only. `main_server.cpp` is the composition root: after the HTTP host's
+shared authentication and policy providers exist, it creates one
+`TenantEntityOperationService`, freezes an explicit command snapshot and passes
+that snapshot to the listener.
+
+The exact command inventory is `HELLO`, `AUTH`, `PING`, `GET`, and `QUIT`.
+Provider contributions contain owner/module identity, arity, argument schema,
+required scope and handler. Duplicate registration is rejected before start and
+the published snapshot is immutable. Only `GET collection primary-key` crosses
+into the domain; trusted principal, tenant and credential revision come from
+`AuthMiddleware`, never command arguments. Unknown commands and absent identity
+fail in the protocol layer without invoking a provider.
+
+Pipelined handlers are ordered per session. Operation deadlines suppress stale
+replies but cannot preempt a synchronous provider call, so stop closes sessions
+and joins workers before releasing provider lifetimes. This is source-backed
+pilot implementation status. The focused network CTest passed against a real
+RocksDB-backed listener path and the RESP3-enabled `themis_server` linked.
+Runtime activation is restricted to loopback until a RESP3 TLS contract is
+implemented. It is not production-readiness, Redis-compatibility or deployment
+evidence.
 
 ### Provider / consumer boundary
 

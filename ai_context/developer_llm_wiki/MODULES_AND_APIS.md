@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-21"
+Last Updated: "2026-12-24"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Modules and APIs
 
-Datum: 2026-12-21
+Datum: 2026-12-24
 Status: Active
 
 ## Curated module contexts
@@ -110,6 +110,28 @@ Status: Active
 - This listener test does not establish tenant-isolated storage or TLS/mTLS.
   See the source-of-truth [API contract](../../src/api/API.md) and
   [API roadmap](../../src/api/ROADMAP.md).
+
+### RESP3 architecture pilot
+
+- The opt-in `RespServer` is a loopback-only RESP3 TCP pilot, not a
+  Redis-compatible database mode. Its exact command inventory is `HELLO`,
+  `AUTH`, `PING`, `GET`, and `QUIT`; unsupported commands fail without
+  fallback to another transport.
+- `main_server` composes one host-owned `TenantEntityOperationService` and an
+  immutable exact command registry. `GET collection key` consumes only the
+  middleware-issued principal, tenant and credential revision, then calls the
+  canonical tenant-bound read; client arguments cannot select identity.
+- The 2026-12-24 isolated RESP3 profile built
+  `module_network_test_resp3_server_focused` and linked `themis_server`.
+  `test_resp3_server_network_FocusedTests` passed 1/1, covering a real
+  RocksDB-backed read, missing/denied outcomes, framing, pipelining,
+  backpressure and shutdown. This is focused pilot evidence, not remote
+  transport, TLS, Redis compatibility or production deployment evidence.
+- The registered benchmark CTest and expectation postprocessor passed 3/3 on
+  2026-12-24. All five mapped thresholds passed: parser 400 ns, registry
+  36.6 ns, 64/4096-byte encoding 191/265 ns and loopback `PING` 88.150 µs.
+  This is a focused single-process mean-time baseline, not p99, sustained-load,
+  multi-client, remote/TLS or peak-memory evidence.
 
 ### MCP runtime and interoperability
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-24"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -40,6 +40,19 @@ Related issues: #7093, #7167
   literal-only CDC binding, callback lifetime and queued-frame delivery limits
   are described in [architecture](ARCHITECTURE.md) and [roadmap](ROADMAP.md).
 - GraphQL and other protocol APIs are defined in their matching `include/api/` headers; confirm the declaration before relying on behavior not listed here.
+
+### RESP3 command registry
+
+`RespEndpointRegistry` is a narrow transport registration contract for the
+RESP3 pilot, not a universal service locator. A contribution records owner,
+case-insensitive command identity, total arity bounds, argument schema,
+required scope, authentication requirement and one typed callback. Duplicate
+registration fails before freeze; the snapshot is immutable and rejects any
+later addition. Freeze requires exactly `HELLO`, `AUTH`, `PING`, `GET`, and
+`QUIT`. Handler arguments are parser-owned binary-safe views and may not be
+retained; endpoint handlers captured by the snapshot own only their explicitly
+supplied provider lifetime. No registry method discovers, constructs or
+authorizes a provider.
 
 ## gRPC query/search authorization and cancellation
 

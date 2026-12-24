@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-19"
-Last Updated: "2026-12-22"
+Last Updated: "2026-12-24"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,7 +15,7 @@ Human_Author: "ThemisDB Contributors"
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
 
 **Version:** 2.4.5-alpha
-**Last Updated:** 2026-12-22 (release-status authority synchronized to the canonical root `VERSION` and `RELEASE_TYPE`; provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, scoped vector single-node E2E/readiness evidence, search host/performance evidence, bounded WAL-U1 production ownership for Entity/Graph, HTTP distributed coordinator and LoRA Raft, CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence, local single-process WAL HTTPS/mTLS automatic retry through the production handler/applier/RocksDB, transaction-owned entity and bounded graph-v1 WAL outbox publication/recovery, exact readiness/authorization and transport preflights, source-aware ApplyWalBatch canonicalization of inter-shard entity/graph replication, production MVCC mutation/outbox fencing and fail-closed unsupported-domain routing, the LLM/RAG WikiIndexStore namespace boundary, source-wired pinned read-only Skill-to-RAG security gates, VSIX out-of-box GitHub metadata bootstrap/readiness gating, the 2026-12-19 REST/index/storage source reconciliation, and the 2026-12-21 release/CI control reconciliation; the bounded production cutover remains gated, and focused tests plus remote publication evidence remain execution-gated)
+**Last Updated:** 2026-12-24 (release-status authority synchronized to the canonical root `VERSION` and `RELEASE_TYPE`; provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, scoped vector single-node E2E/readiness evidence, search host/performance evidence, bounded WAL-U1 production ownership for Entity/Graph, HTTP distributed coordinator and LoRA Raft, CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence, local single-process WAL HTTPS/mTLS automatic retry through the production handler/applier/RocksDB, transaction-owned entity and bounded graph-v1 WAL outbox publication/recovery, exact readiness/authorization and transport preflights, source-aware ApplyWalBatch canonicalization of inter-shard entity/graph replication, production MVCC mutation/outbox fencing and fail-closed unsupported-domain routing, the LLM/RAG WikiIndexStore namespace boundary, source-wired pinned read-only Skill-to-RAG security gates, VSIX out-of-box GitHub metadata bootstrap/readiness gating, the 2026-12-19 REST/index/storage source reconciliation, the 2026-12-21 release/CI control reconciliation, and focused RESP3 Batch R0 execution evidence; the bounded production cutover remains gated, and focused tests plus remote publication evidence remain execution-gated)
 **Distributed knowledge evidence update (2026-11-19):** 110 test declarations exist in 9 module test sources, but execution remains unverified; graph synchronization, durable recovery, and representative-hardware p95/p99 evidence are not implemented or established. See `src/distributed_knowledge/ROADMAP.md`.
 **Scope:** Aggregated roadmap across tracked modules in `src/` (improved scanner pipeline Phase 1–6 complete; Phase 1–6 execution contract evidence closure COMPLETE). Wave C (Security Production Validation) remains open: the 2026-10-01 manifest records C1/C2 as successful, C3 sustained-load evidence as pending, C4 compliance sign-off as in progress, and `overall_status` as open. The latest `gate-wave-closure.yml` develop run [41036260560](https://github.com/makr-code/ThemisDB/actions/runs/41036260560) succeeded structural manifest validation only; artifact `12967483854` (digest `sha256:159a15db1d236c2b6992b5ca8ede4c6f01289752bc0f76bb3d93746822f8b33e`, expires 2026-11-29) is not C3/C4 evidence. See `audit/evidence/waves/manifests/security_wave_c_integrated_evidence_chain_2026-10-01.md`. GA promotion also remains gated by unresolved Wave-A/B evidence and final human sign-off at `docs/governance/GA_PROMOTION_SIGN_OFF.md` §9. **The Q3 quarterly pentest workflow run 36261285860 produced simulated results only, not an executed pentest/vendor assessment; PENTEST-Q3-001 remains HIGH OPEN and PENTEST-Q3-002/003/004 remain OPEN without verified dispositions. See `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`.**
 **Documentation reconciliation:** 2026-12-21; workflow and release-control
@@ -258,6 +258,20 @@ repository-wide class-hierarchy census or a measured performance report.
   provider and keyspace work in
   [gRPC](src/rpc_grpc/ROADMAP.md) and [API](src/api/ROADMAP.md); keep the
   composition flat and use the server-owned canonical providers.
+- **RESP3 Batch R0 — focused pilot completed (2026-12-24):** The
+  compile-time/runtime opt-in listener, exact immutable command registry and
+  host-owned tenant entity `GET` contribution are implemented. The command set
+  is limited to `HELLO 3`, `AUTH`, `PING`, `GET collection primary-key` and
+  `QUIT`; it is not Redis database compatibility. Focused parser, registry,
+  real RocksDB service and independent TCP listener tests are registered.
+  `test_resp3_server_network_FocusedTests` passed 1/1 in 4.16 s and the
+  RESP3-enabled `themis_server` executable linked. The benchmark CTest passed
+  3/3 including expectation postprocessing: 5/5 gates passed (parser 400 ns,
+  registry 36.6 ns, response encoding 191/265 ns and loopback PING
+  88.150 µs). The pilot remains loopback-only and is not a production-readiness
+  or sustained-load/deployment claim; remote plaintext and RESP3 TLS are not
+  exposed. See the
+  [network roadmap](src/network/ROADMAP.md) and [server API contract](src/server/API.md).
 - **PostgreSQL wire path — remaining durability/authentication gates:**
   Listener ownership and bounded framing are production-composed, and both
   Simple Query and extended execution now use the canonical SQL parser plus a
