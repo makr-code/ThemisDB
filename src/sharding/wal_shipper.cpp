@@ -1980,7 +1980,7 @@ void WALShipper::healthCheck(ReplicaInfo& replica) {
                 capabilities.at("representations").end(),
                 [](const auto& value) {
                     return value.is_string() &&
-                           value.get<std::string>() == "entity-v1";
+                           value.template get<std::string>() == "entity-v1";
                 });
         const bool has_graph_v1 =
             capabilities.contains("representations") &&
@@ -1990,7 +1990,7 @@ void WALShipper::healthCheck(ReplicaInfo& replica) {
                 capabilities.at("representations").end(),
                 [](const auto& value) {
                     return value.is_string() &&
-                           value.get<std::string>() == "graph-v1";
+                           value.template get<std::string>() == "graph-v1";
                 });
         replica.is_healthy =
             capabilities.value("success", false) &&
