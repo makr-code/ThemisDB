@@ -2,7 +2,7 @@
 
 > **Auto-generated** — do not edit manually.
 > Source: `tools/architecture-generator/generate_architecture.py`
-> Generated: `2026-12-23T15:05:49.126760+00:00`
+> Generated: `2026-12-24T12:05:10.195604+00:00`
 
 ## Statistics
 
@@ -17,7 +17,7 @@
 | Developer Wiki source files | 9728 |
 | Developer Wiki module/API entries | 80 |
 | Developer Wiki generated | `2026-12-21T10:40:56+00:00` |
-| ai_working artifacts | 447 |
+| ai_working artifacts | 454 |
 
 ## Module Architecture Diagram
 
@@ -366,12 +366,12 @@ JSON analysis artifacts: 42
 
 | Source | SHA-256 prefix |
 |--------|----------------|
-| `ARCHITECTURE.md` | `a3fb125f6a659ba4` |
+| `ARCHITECTURE.md` | `928f91f7158b6ad1` |
 | `FUTURE_ENHANCEMENTS.md` | `8490a071159a1e89` |
-| `ROADMAP.md` | `b1d187f8d8bc52ea` |
+| `ROADMAP.md` | `066ffe986b7313d4` |
 | `ai_context/ARCHITECTURE_CLASSIFICATION.md` | `57a7f2182a1193c8` |
 | `ai_context/MODULES_AND_NAMESPACES.md` | `b76a31687665bacf` |
 | `ai_context/api_contracts/` | `df5b558bdf67b67c` |
-| `ai_context/developer_llm_wiki/` | `5c46eba99e3d4a93` |
-| `ai_working/` | `1627ee9ed99bf556` |
-| `docs/` | `5dd6da9c6eac3e84` |
+| `ai_context/developer_llm_wiki/` | `73eb92906822308a` |
+| `ai_working/` | `050fd3abf2d1e18f` |
+| `docs/` | `af2e298e27f4890c` |
