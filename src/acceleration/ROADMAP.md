@@ -399,7 +399,8 @@ All major GPU acceleration backends are now fully implemented and integrated:
 
 ### Mid-term (6-12 months)
 - [ ] Re-baseline acceleration latency/throughput envelopes across representative hardware profiles (Target: Q1 2027)
-- [ ] Extend capability-matrix coverage for optional backend combinations (Target: Q1 2027)
+- [x] Extend capability-matrix coverage for optional backend combinations (Target: Q1 2027)
+  - `tests/test_backend_registry_startup.cpp` covers injected-discovery pairs of CUDA, ROCm, Vulkan, Metal, and OpenCL, including degraded devices, equal-memory ties, and CPU fallback. `tests/acceleration/test_backend_capability_matrix.cpp` covers capability-based registry selection, unavailable backends, and fallback. Both focused CTests passed in a CPU-only diagnostic build; these synthetic cases do not validate optional-backend builds, drivers, or kernels.
 - [x] Improve operator-facing observability for backend health and dispatch routing decisions (Wave D: RUNBOOK_ACCELERATION.md delivered 2026-09-16)
 
 ## Implementation Phases
