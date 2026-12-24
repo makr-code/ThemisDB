@@ -137,6 +137,8 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
                 "owner/repo",
                 "--base",
                 "develop",
+                "--custom-agent",
+                queue.ROADMAP_COPILOT_AGENT,
             ],
         )
         self.assertIn("Fixes #7", run.call_args.kwargs["stdin"])
@@ -433,7 +435,11 @@ Reuse the existing dispatcher.
                         "state": "open",
                         "draft": True,
                         "head": {"ref": "copilot/primary-task"},
-                        "body": "Complete Roadmap issue #1: focused task\n<!-- truncated -->",
+                        "body": (
+                            "PRIMARY TASK — COMPLETE ISSUE #1: focused task\n"
+                            "Source issue: https://github.com/makr-code/ThemisDB/issues/1\n"
+                            "<!-- truncated -->"
+                        ),
                         "mergeable_state": "clean",
                     },
                     {
@@ -734,8 +740,47 @@ Reuse the existing dispatcher.
         ):
             result = queue.process_queue(self.root, "owner/repo")
 
-        self.assertEqual(result["action"], "waiting_for_implementation")
+        self.assertEqual(result["action"], "would_request_implementation")
         self.assertEqual(result["reason"], "pull_request_has_no_changed_files")
+
+    def test_actions_steering_comment_uses_owner_oauth_identity(self):
+        pull = {
+            "head": {"sha": "abc123"},
+        }
+        with (
+            patch.dict(
+                queue.os.environ,
+                {
+                    "GITHUB_ACTIONS": "true",
+                    "COPILOT_OAUTH_TOKEN": "oauth-token",
+                    "GH_CONFIG_DIR": "/tmp/gh-copilot-oauth",
+                    "GH_TOKEN": "actions-token",
+                },
+                clear=True,
+            ),
+            patch.object(queue, "_pull_request_comments", return_value=[]),
+            patch.object(queue, "_api", return_value={}) as api,
+        ):
+            self.assertTrue(
+                queue._request_pr_work_order(
+                    self.root,
+                    "owner/repo",
+                    issue(7),
+                    9,
+                    pull,
+                    apply=True,
+                )
+            )
+
+        self.assertNotIn("GH_TOKEN", api.call_args.kwargs["env"])
+        self.assertEqual(
+            api.call_args.kwargs["env"]["GH_CONFIG_DIR"],
+            "/tmp/gh-copilot-oauth",
+        )
+        self.assertIn(
+            "@copilot Continue this existing pull request",
+            api.call_args.kwargs["fields"]["body"],
+        )
 
     def test_non_draft_pr_still_waits_for_required_checks(self):
         active = issue(
