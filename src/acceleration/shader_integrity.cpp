@@ -52,13 +52,28 @@
 #include "acceleration/shader_integrity.h"
 
 // SHA-256 via OpenSSL (consistent with plugin_security.cpp)
+#include <algorithm>
+#include <array>
 #include <fstream>
 #include <iomanip>
+#include <memory>
 #include <openssl/evp.h>
 #include <sstream>
 
 namespace themis {
 namespace acceleration {
+namespace {
+
+bool isSha256Hex(const std::string& value) {
+    return value.size() == 64 &&
+           std::all_of(value.begin(), value.end(), [](unsigned char character) {
+               return (character >= '0' && character <= '9') ||
+                      (character >= 'a' && character <= 'f') ||
+                      (character >= 'A' && character <= 'F');
+           });
+}
+
+} // namespace
 
 // ============================================================================
 // Singleton
@@ -80,7 +95,16 @@ ShaderIntegrityVerifier &ShaderIntegrityVerifier::instance() {
  * @details Calls: lk(), std::move().
  */
 void ShaderIntegrityVerifier::registerExpectedHash(const std::string &name, const std::string &hexHash) {
+    if (name.empty()) {
+        return;
+    }
+
     std::lock_guard<std::mutex> lk(mutex_);
+    if (!isSha256Hex(hexHash)) {
+        expectedHashes_.erase(name);
+        return;
+    }
+
     // Normalise to lower-case
     std::string lower = hexHash;
     for (char &c : lower) {
@@ -100,10 +124,12 @@ void ShaderIntegrityVerifier::registerExpectedHash(const std::string &name, cons
 size_t ShaderIntegrityVerifier::loadManifest(const std::string &manifestPath) {
     std::ifstream f(manifestPath);
     if (!f.is_open()) {
+        clearRegistry();
         return 0;
     }
 
     size_t count = 0;
+    std::unordered_map<std::string, std::string> manifestHashes;
     std::string line = {};
     while (std::getline(f, line)) {
         // Strip comments and whitespace
@@ -116,11 +142,36 @@ size_t ShaderIntegrityVerifier::loadManifest(const std::string &manifestPath) {
         }
 
         std::istringstream ss(line);
-        std::string name, hash;
-        if (ss >> name >> hash && name.size() > 0 && hash.size() == 64) {
-            registerExpectedHash(name, hash);
-            ++count;
+        std::string name, hash, extra;
+        if (!(ss >> name)) {
+            continue;
         }
+        if (!(ss >> hash) || (ss >> extra) || !isSha256Hex(hash)) {
+            clearRegistry();
+            return 0;
+        }
+
+        std::string lowerHash = hash;
+        for (char& character : lowerHash) {
+            if (character >= 'A' && character <= 'F') {
+                character = static_cast<char>(character - 'A' + 'a');
+            }
+        }
+        if (!manifestHashes.emplace(name, std::move(lowerHash)).second) {
+            clearRegistry();
+            return 0;
+        }
+        ++count;
+    }
+
+    if (f.bad() || count == 0) {
+        clearRegistry();
+        return 0;
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        expectedHashes_ = std::move(manifestHashes);
     }
     return count;
 }
@@ -150,6 +201,10 @@ ShaderIntegrityVerifier::VerifyResult ShaderIntegrityVerifier::verify(const std:
     VerifyResult result;
     result.name       = name;
     result.actualHash = sha256Hex(data, byteLen);
+    if (!isSha256Hex(result.actualHash)) {
+        result.message = "Shader '" + name + "' could not be hashed";
+        return result;
+    }
 
     /**
      * @brief Lk.
@@ -201,27 +256,29 @@ ShaderIntegrityVerifier::VerifyResult ShaderIntegrityVerifier::verify(const std:
  * @details Calls: EVP_MD_CTX_new(), EVP_DigestInit_ex(), EVP_sha256(), EVP_MD_CTX_free(), EVP_DigestUpdate(), EVP_DigestFinal_ex(), std::setw(), std::setfill().
  */
 std::string ShaderIntegrityVerifier::sha256Hex(const uint8_t *data, size_t len) {
-    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    if (len > 0 && data == nullptr) {
+        return {};
+    }
+
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(
+        EVP_MD_CTX_new(), EVP_MD_CTX_free);
     if (!ctx) {
-        return "";
+        return {};
     }
 
-    if (EVP_DigestInit_ex(ctx, EVP_sha256(), nullptr) != 1) {
-        EVP_MD_CTX_free(ctx);
-        return "";
+    if (EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) != 1) {
+        return {};
     }
-    if (len > 0 && EVP_DigestUpdate(ctx, data, len) != 1) {
-        EVP_MD_CTX_free(ctx);
-        return "";
+    if (len > 0 && EVP_DigestUpdate(ctx.get(), data, len) != 1) {
+        return {};
     }
 
-    unsigned char hash[EVP_MAX_MD_SIZE];
+    std::array<unsigned char, EVP_MAX_MD_SIZE> hash{};
     unsigned int hashLen = 0;
-    if (EVP_DigestFinal_ex(ctx, hash, &hashLen) != 1) {
-        EVP_MD_CTX_free(ctx);
-        return "";
+    if (EVP_DigestFinal_ex(ctx.get(), hash.data(), &hashLen) != 1 ||
+        hashLen != 32) {
+        return {};
     }
-    EVP_MD_CTX_free(ctx);
 
     std::ostringstream ss = {};
     for (unsigned int i = 0; i < hashLen; ++i) {

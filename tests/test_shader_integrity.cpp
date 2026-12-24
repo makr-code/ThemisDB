@@ -165,7 +165,6 @@ TEST_F(ShaderIntegrityTest, LoadManifest_ParsesValidLines) {
         f << "l2_distance.comp.spv     " << std::string(64, 'a') << "\n";
         f << "cosine_distance.comp.spv " << std::string(64, 'b') << "\n";
         f << "\n";  // empty line
-        f << "bad_entry too_short_hash\n";  // too short hash — ignored
     }
 
     auto& v = ShaderIntegrityVerifier::instance();

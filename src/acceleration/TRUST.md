@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-12-24"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -22,8 +22,8 @@ This document identifies what the acceleration layer trusts and what controls it
 |---|---|---|
 | Host driver, runtime, and vendor SDK | A compromised or incompatible driver may misreport devices or corrupt execution | Discovery and backend health/capability checks gate selection, but do not sandbox or attest a vendor runtime |
 | Dynamically loaded plugin | Path traversal, tampering, unsigned or untrusted code | Loader validates the path, verifies the plugin before loading, logs security events, and in non-Windows builds rejects group/world-writable files and files over 128 MiB |
-| Plugin provenance | Unauthorized binary or metadata | `PluginSecurityPolicy` supports signatures, trusted issuers, hashes, revocation, whitelists, and blacklists; the loader requires signatures in `NDEBUG` builds and permits unsigned plugins in development builds |
-| Shader bytes | Substituted or corrupted SPIR-V/GLSL artifacts | `ShaderIntegrityVerifier` hashes bytes against registered SHA-256 values; strict mode rejects missing entries. Strict mode is initialized `false`, so deployments must explicitly configure and populate it if this enforcement is required |
+| Plugin provenance | Unauthorized binary or metadata | `PluginSecurityPolicy` supports signatures, trusted issuers, hashes, revocation, whitelists, and blacklists; the loader requires signatures in `NDEBUG` builds and permits unsigned plugins in development builds. Plugin hashing rejects failed or incomplete file reads |
+| Shader bytes | Substituted or corrupted SPIR-V/GLSL artifacts | `ShaderIntegrityVerifier` hashes bytes against registered SHA-256 values and defaults to strict mode; unregistered shaders are rejected. Manifest replacement is atomic and invalid/unavailable manifests clear the registry. Deployments must populate the expected-hash registry before shader execution; explicitly disabling strict mode permits unregistered shader bytes |
 | Model path and tensor input | Untrusted path, malformed tensor, or resource exhaustion | Callers must authorize model paths and validate input ownership/shape. ONNX inference reports load/run errors, but the dispatcher does not provide a general model sandbox or application authorization policy |
 | Fallback dispatch | Unsafe execution after a failed or unavailable backend | Invalid capability/request or integrity failures remain errors; documented fallback applies only to paths that explicitly implement it and must be checked by the caller |
 

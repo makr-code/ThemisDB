@@ -14,9 +14,12 @@
 // Cross-platform support: Windows, Linux, macOS (via MoltenVK), Android
 
 #include "acceleration/graphics_backends.h"
+#include "acceleration/shader_integrity.h"
 #include <iostream>
 #include <fstream>
 #include <functional>
+#include <cstdint>
+#include <limits>
 #include <mutex>
 #include <vector>
 #include <algorithm>
@@ -255,14 +258,33 @@ static std::vector<uint32_t> loadSPIRV(const std::string& filename) {
     if (!file.is_open()) {
         throw std::runtime_error("Failed to open SPIR-V file: " + filename);
     }
-    
-    size_t fileSize = (size_t)file.tellg();
-    std::vector<uint32_t> buffer(fileSize / sizeof(uint32_t));
-    
+
+    const std::streamoff fileSize = static_cast<std::streamoff>(file.tellg());
+    if (fileSize <= 0 ||
+        fileSize % static_cast<std::streamoff>(sizeof(uint32_t)) != 0 ||
+        fileSize > std::numeric_limits<std::streamsize>::max() ||
+        static_cast<std::uintmax_t>(fileSize / sizeof(uint32_t)) >
+            std::numeric_limits<size_t>::max()) {
+        throw std::runtime_error("[ShaderIntegrity] Invalid SPIR-V file size: " + filename);
+    }
+    std::vector<uint32_t> buffer(
+        static_cast<size_t>(fileSize / static_cast<std::streamoff>(sizeof(uint32_t))));
+
     file.seekg(0);
-    file.read(reinterpret_cast<char*>(buffer.data()), fileSize);
-    file.close();
-    
+    file.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(fileSize));
+    if (!file || file.gcount() != static_cast<std::streamsize>(fileSize)) {
+        throw std::runtime_error("[ShaderIntegrity] Could not read complete SPIR-V file: " + filename);
+    }
+
+    const auto separator = filename.find_last_of("/\\");
+    const auto shaderName =
+        separator == std::string::npos ? filename : filename.substr(separator + 1);
+    const auto verification =
+        ShaderIntegrityVerifier::instance().verify(shaderName, buffer);
+    if (!verification.passed) {
+        throw std::runtime_error("[ShaderIntegrity] " + verification.message);
+    }
+
     return buffer;
 }
 
