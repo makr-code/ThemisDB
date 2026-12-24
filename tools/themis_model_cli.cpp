@@ -22,13 +22,13 @@
  * @brief CLI tool for managing LLM models in ThemisDB (similar to Ollama)
  * 
  * Commands:
- *   themis-model pull <model>    Download a model
+ *   themis-model pull <model> --sha256 <digest>    Download a verified model
  *   themis-model list            List downloaded models
  *   themis-model rm <model>      Remove a model
  *   themis-model show <model>    Show model information
  * 
  * Example:
- *   themis-model pull phi3:mini-4k
+ *   themis-model pull phi3:mini-4k --sha256 <trusted-digest>
  */
 
 #include "llm/model_downloader.h"
@@ -50,6 +50,7 @@ namespace {
 
 struct ModelCliOptions {
     std::string model_dir = "models/default";
+    std::string expected_sha256;
     std::string command;
     std::vector<std::string> positional_args;
     bool show_help = false;
@@ -64,12 +65,12 @@ bool parse_model_cli_options(int argc,
     for (int index = 1; index < argc; ++index) {
         const std::string arg = argv[index];
 
-        if (options.command.empty() && is_help_flag(arg)) {
+        if (is_help_flag(arg)) {
             options.show_help = true;
             continue;
         }
 
-        if (options.command.empty() && arg == "--model-dir") {
+        if (arg == "--model-dir") {
             if (index + 1 >= argc) {
                 error_message = "Missing value for option --model-dir";
                 return false;
@@ -78,7 +79,16 @@ bool parse_model_cli_options(int argc,
             continue;
         }
 
-        if (options.command.empty() && arg.starts_with("--")) {
+        if (arg == "--sha256") {
+            if (index + 1 >= argc) {
+                error_message = "Missing value for option --sha256";
+                return false;
+            }
+            options.expected_sha256 = argv[++index];
+            continue;
+        }
+
+        if (arg.starts_with("--")) {
             error_message = "Unknown option: " + arg;
             return false;
         }
@@ -162,7 +172,9 @@ void drawProgressBar(float percentage, size_t downloaded, size_t total, double s
 }
 
 // Pull (download) a model
-int cmdPull(const std::string& model_name, const std::string& model_dir) {
+int cmdPull(const std::string& model_name,
+            const std::string& model_dir,
+            const std::string& expected_sha256) {
     std::cout << Color::Bold << "Pulling model: " << Color::Green << model_name << Color::Reset << "\n";
     std::cout << "Destination: " << model_dir << "\n\n";
     
@@ -178,6 +190,7 @@ int cmdPull(const std::string& model_name, const std::string& model_dir) {
     config.download_dir = model_dir;
     config.use_cache = true;
     config.timeout_seconds = 600;  // 10 minutes
+    config.expected_sha256 = expected_sha256;
     
     // Track progress
     auto start_time = std::chrono::steady_clock::now();
@@ -331,9 +344,10 @@ void printUsage(const char* prog_name) {
     std::cout << "\n";
     std::cout << Color::Bold << "OPTIONS:" << Color::Reset << "\n";
     std::cout << "  --model-dir <path>    Model storage directory (default: models/default)\n";
+    std::cout << "  --sha256 <digest>     Required trusted model SHA-256 for pull\n";
     std::cout << "\n";
     std::cout << Color::Bold << "EXAMPLES:" << Color::Reset << "\n";
-    std::cout << "  " << prog_name << " pull phi3:mini-4k\n";
+    std::cout << "  " << prog_name << " pull phi3:mini-4k --sha256 <trusted-digest>\n";
     std::cout << "  " << prog_name << " list\n";
     std::cout << "  " << prog_name << " show phi3-mini-4k-instruct-q4.gguf\n";
     std::cout << "  " << prog_name << " rm phi3-mini-4k-instruct-q4.gguf\n";
@@ -361,11 +375,17 @@ int main(int argc, char** argv) {
     if (command == "pull") {
         if (options.positional_args.empty()) {
             std::cerr << Color::Red << "Error: 'pull' requires a model name" << Color::Reset << "\n";
-            std::cerr << "Usage: " << argv[0] << " pull <model>\n";
+            std::cerr << "Usage: " << argv[0] << " pull <model> --sha256 <digest>\n";
+            return 1;
+        }
+        if (options.expected_sha256.empty()) {
+            std::cerr << Color::Red
+                      << "Error: 'pull' requires a trusted SHA-256 via --sha256"
+                      << Color::Reset << "\n";
             return 1;
         }
         const auto& model_name = options.positional_args[0];
-        return cmdPull(model_name, model_dir);
+        return cmdPull(model_name, model_dir, options.expected_sha256);
         
     } else if (command == "list" || command == "ls") {
         return cmdList(model_dir);

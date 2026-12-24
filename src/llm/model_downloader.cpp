@@ -722,6 +722,12 @@ ModelDownloadResult ModelDownloader::downloadFromURL(
     ModelDownloadResult result;
     auto start_time = std::chrono::steady_clock::now();
 
+    if (!isSha256Hex(expected_sha256)) {
+        result.success = false;
+        result.error_message = "A trusted 64-digit SHA-256 digest is required";
+        return result;
+    }
+
     if (!validateOllamaUrl(url)) {
         result.success = false;
         result.error_message =

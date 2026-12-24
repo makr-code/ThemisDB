@@ -2212,30 +2212,8 @@ std::optional<InferenceResponse> InferenceEngineEnhanced::checkCache(
         return std::nullopt;
     }
 
-    // Compute real embedding for embedding-based similarity lookup.
-    // Falls back to an empty vector when no plugin is available; the prefix
-    // cache will then perform an exact-key match only.
-    std::vector<float> embedding;
-
-    // IV-03: Validate embedding dimension consistency before passing to the
-    // cache index.  Typical LLM embeddings are at least 64-dimensional; a
-    // smaller vector indicates a corrupted or stub embedding that must not be
-    // fed into the HNSW similarity index (wrong dimensionality would silently
-    // corrupt similarity scores).  Fall back to exact-key matching only.
-    constexpr size_t MIN_EMBEDDING_DIM = 64;
-    if (!embedding.empty() && embedding.size() < MIN_EMBEDDING_DIM) {
-        spdlog::warn("checkCache: embedding dimension {} is below minimum {}; "
-                     "falling back to exact-key lookup",
-                     embedding.size(), MIN_EMBEDDING_DIM);
-        embedding.clear();
-    }
-
-    // Adapter-qualified exact key; adapter requests use exact-key lookup only so the
-    // semantic index can never return a response produced with another adapter.
-    const bool has_adapter = request.lora_adapter_id && !request.lora_adapter_id->empty();
-    if (has_adapter) {
-        embedding.clear();
-    }
+    // Generated responses are request-specific and must never be returned for
+    // an approximate semantic match.
     auto cached = cache->get(*cache_key, {});
 
     if (cached) {

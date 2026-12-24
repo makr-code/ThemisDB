@@ -380,6 +380,8 @@ TEST_F(InferenceEngineEnhancedTest, ContextCachingHitMiss) {
     req1.request_id = "req1";
     req1.base_request.prompt = "What is ThemisDB?";
     req1.base_request.max_tokens = 50;
+    req1.base_request.tenant_id = "tenant-a";
+    req1.base_request.system_prompt = "Answer as tenant A's assistant.";
     req1.allow_caching = true;
     
     auto handle1 = engine.submit(req1);
@@ -394,11 +396,26 @@ TEST_F(InferenceEngineEnhancedTest, ContextCachingHitMiss) {
     req2.request_id = "req2";
     req2.base_request.prompt = "What is ThemisDB?";
     req2.base_request.max_tokens = 50;
+    req2.base_request.tenant_id = "tenant-a";
+    req2.base_request.system_prompt = "Answer as tenant A's assistant.";
     req2.allow_caching = true;
     
     auto handle2 = engine.submit(req2);
     auto response2 = handle2.get();
     EXPECT_FALSE(response2.text.empty());
+    EXPECT_TRUE(response2.cache_hit);
+
+    InferenceEngineEnhanced::EnhancedInferenceRequest req3;
+    req3.request_id = "req3";
+    req3.base_request.prompt = "What is ThemisDB?";
+    req3.base_request.max_tokens = 50;
+    req3.base_request.tenant_id = "tenant-b";
+    req3.base_request.system_prompt = "Answer as tenant B's assistant.";
+    req3.allow_caching = true;
+
+    auto handle3 = engine.submit(req3);
+    auto response3 = handle3.get();
+    EXPECT_FALSE(response3.cache_hit);
     
     // Check statistics
     auto stats = engine.getStatistics();
