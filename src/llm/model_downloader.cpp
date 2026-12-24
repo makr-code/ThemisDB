@@ -482,6 +482,12 @@ ModelDownloadResult ModelDownloader::pullFromOllama(const ModelDownloadConfig& c
         }
     }
 
+    if (!isSha256Hex(config.expected_sha256)) {
+        result.error_message =
+            "A trusted SHA-256 digest is required for Ollama downloads and cache reuse";
+        return result;
+    }
+
     // Initialize CURL
     CURL* curl = curl_easy_init();
     if (!curl) {
@@ -530,42 +536,81 @@ ModelDownloadResult ModelDownloader::pullFromOllama(const ModelDownloadConfig& c
         return result;
     }
     
-    // After pulling, export model to GGUF format
-    const std::string output_path = (safe_download_dir / (config.model_name + ".gguf")).string();
-    bool export_success = exportOllamaModel(
-        config.ollama_url, config.model_name, output_path,
-        config.allow_insecure_http);
-    
-    if (!export_success) {
-        result.success = false;
-        result.error_message = "Ollama model pull succeeded but export to GGUF failed. "
-                               "Ensure the Ollama service is running and ~/.ollama/models/blobs/ "
-                               "is accessible, or use a direct HuggingFace GGUF download instead.";
-        THEMIS_WARN("exportOllamaModel failed; consider direct download from HuggingFace");
-        THEMIS_WARN("Example: https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf");
-        return result;
-    }
+    const fs::path output_path = safe_download_dir / (config.model_name + ".gguf");
+    fs::path staging_directory;
+    try {
+        fs::create_directories(safe_download_dir);
+        std::random_device random;
+        bool staging_directory_created = false;
+        for (int attempt = 0; attempt < 16 && !staging_directory_created; ++attempt) {
+            const auto nonce =
+                (static_cast<std::uint64_t>(random()) << 32) ^ random() ^
+                static_cast<std::uint64_t>(
+                    std::chrono::steady_clock::now().time_since_epoch().count());
+            staging_directory = safe_download_dir /
+                (output_path.filename().string() + ".themis-export-" + std::to_string(nonce));
+            staging_directory_created = fs::create_directory(staging_directory);
+        }
+        if (!staging_directory_created) {
+            result.error_message = "Failed to create a private Ollama export directory";
+            return result;
+        }
+        fs::permissions(staging_directory, fs::perms::owner_all,
+                        fs::perm_options::replace);
 
-    if (!isModelAvailable(output_path, config.expected_sha256)) {
-        std::error_code remove_error;
-        fs::remove(output_path, remove_error);
-        result.success = false;
-        result.error_message =
-            "Exported Ollama model SHA-256 does not match the configured digest";
+        const fs::path staged_model = staging_directory / output_path.filename();
+        if (!exportOllamaModel(
+                config.ollama_url, config.model_name, staged_model.string(),
+                config.allow_insecure_http)) {
+            fs::remove_all(staging_directory);
+            result.error_message = "Ollama model pull succeeded but export to GGUF failed. "
+                                  "Ensure the Ollama service and local model blobs are available.";
+            return result;
+        }
+
+        if (!isModelAvailable(staged_model.string(), config.expected_sha256)) {
+            fs::remove_all(staging_directory);
+            result.error_message =
+                "Exported Ollama model SHA-256 does not match the configured digest";
+            return result;
+        }
+
+        std::error_code publish_error;
+        fs::rename(staged_model, output_path, publish_error);
+        if (publish_error && fs::exists(output_path)) {
+            const fs::path backup_path = staging_directory / "previous-model";
+            std::error_code backup_error;
+            fs::rename(output_path, backup_path, backup_error);
+            if (!backup_error) {
+                publish_error.clear();
+                fs::rename(staged_model, output_path, publish_error);
+                if (publish_error) {
+                    std::error_code restore_error;
+                    fs::rename(backup_path, output_path, restore_error);
+                }
+            }
+        }
+        if (publish_error) {
+            fs::remove_all(staging_directory);
+            result.error_message =
+                "Failed to publish verified Ollama model: " + publish_error.message();
+            return result;
+        }
+
+        fs::remove_all(staging_directory);
+        result.success = true;
+        result.model_path = output_path.string();
+        result.file_size_bytes = fs::file_size(output_path);
+        THEMIS_INFO("Model successfully downloaded: {} ({} MB)", result.model_path,
+                    result.file_size_bytes / (1024 * 1024));
+        return result;
+    } catch (const std::exception& e) {
+        if (!staging_directory.empty() && fs::exists(staging_directory)) {
+            fs::remove_all(staging_directory);
+        }
+        result.error_message = std::string("Failed to publish verified Ollama model: ") + e.what();
         return result;
     }
-    
-    if (export_success && fs::exists(output_path)) {
-        result.success = true;
-        result.model_path = output_path;
-        result.file_size_bytes = fs::file_size(output_path);
-        THEMIS_INFO("Model successfully downloaded: {} ({} MB)", output_path, result.file_size_bytes / (1024 * 1024));
-    } else {
-        result.success = false;
-        result.error_message = "Failed to export model to GGUF format";
-    }
-    
-    return result;
 }
 
 /**
