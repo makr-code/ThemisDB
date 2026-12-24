@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-24"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -296,12 +296,40 @@ These follow-on goals are conditional on v2.5.0 evidence and the root roadmap's 
 ### Wave Step D1 — Operability and maintainability closure (estimate: 4–8 person-days)
 - **Goal:** Provide deployment-level visibility and repeatable recovery without making the module an independent source of release status.
 - [ ] Define and validate queue saturation, transfer failure, adapter health, and shutdown alerts/runbook actions with embedding-application owners.
-- [ ] Evaluate worker-utilization and metrics-export needs; add only contract-backed telemetry with cardinality and overhead tests.
+- [x] Evaluate worker-utilization and metrics-export needs; add only contract-backed telemetry with cardinality and overhead tests. Evaluation below defers new telemetry; it does not claim export or worker utilization is implemented.
 - [ ] Refresh generated Doxygen through its supported generator and close or track remaining source-marker gaps.
 - **Dependencies:** C1 contract review, B1 representative baselines, exporter/alerting owners, and root Wave C/D ordering.
 - **Risk / trade-off:** More telemetry improves diagnosis but can add overhead, high-cardinality cost, and operational coupling; retain only measured, owned signals.
 - **Measurable success metrics:** Every accepted alert has a tested operator action; exported metrics preserve bounded cardinality; telemetry overhead is reported against the B1 baseline; generated documentation is dated and source-linked.
 - **Validation strategy:** Exercise runbook scenarios in a test deployment, verify exporter/alert behavior and overhead, run module tests, and validate generated Doxygen using the repository generator.
+
+**Worker utilization and export evaluation (issue #9330, source review):**
+
+- An instantaneous busy-worker count could distinguish a saturated pool from
+  an idle one when the waiting queue is empty, but it is not time-weighted
+  utilization and cannot identify why an adapter is busy. The current snapshot
+  reports waiting depth and capacity only; workers remove a task before
+  executing it. See `include/access_model/access_metrics.h` and
+  `src/access_model/access_coordinator.cpp` (`workerMain`).
+- The embedding application owns telemetry exposure; the library has no
+  exporter. Existing aggregate counters and histograms can inform that
+  integration, but there is no agreed worker-utilization definition, exporter
+  schema, label budget, polling interval, or deployment owner in this module.
+  Keys from per-key queries or transition records must not be used as
+  unbounded metric labels. See [`OPERATIONS.md`](./OPERATIONS.md).
+- Decision: add neither a worker metric nor an exporter without those
+  contracts. B2 retains the owner/follow-up work, and D1 retains deployment
+  alert/export validation. Before adding telemetry, its owner must specify
+  busy/idle and lifecycle semantics, bounded label dimensions and series
+  budget, and a polling/overhead budget. Tests must cover idle, active,
+  concurrent, failure and shutdown behavior, assert the series bound under
+  varying keys and error text, and compare enabled versus baseline overhead
+  on the same representative workload and hardware.
+- No new telemetry is introduced, so no new cardinality or overhead test is
+  applicable to this decision. The existing benchmark does not exercise the
+  policy/transfer paths or establish the B1 baseline; no overhead or
+  deployment-validation result is claimed. See
+  [`PERFORMANCE_EXPECTATIONS.md`](./PERFORMANCE_EXPECTATIONS.md).
 
 ---
 
