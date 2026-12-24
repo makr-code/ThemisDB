@@ -315,7 +315,7 @@ These follow-on goals are conditional on v2.5.0 evidence and the root roadmap's 
   exporter. Existing aggregate counters and histograms can inform that
   integration, but there is no agreed worker-utilization definition, exporter
   schema, label budget, polling interval, or deployment owner in this module.
-  Per-key metrics and transition records contain keys and must not be used as
+  Keys from per-key queries or transition records must not be used as
   unbounded metric labels. See [`OPERATIONS.md`](./OPERATIONS.md).
 - Decision: add neither a worker metric nor an exporter without those
   contracts. B2 retains the owner/follow-up work, and D1 retains deployment
