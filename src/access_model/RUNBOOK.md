@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-24"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -79,13 +79,42 @@ Disable the integration at its owner by unregistering the cache/storage
 listener. If the owner has no safe live toggle, use its established deployment
 rollback procedure; this module does not define one.
 
+## Reconcile partial or uncertain transfers
+
+Treat failed demotions as potentially partial, not as proof that no destination
+write occurred. A successful destination `put()` followed by failed or
+throwing source invalidation is reported as a failed transfer, and both copies
+may remain. A failed or throwing `put()` can also have an uncertain backend
+outcome if the adapter committed before reporting the error.
+
+1. Read both tiers independently and retain the source while the destination
+   outcome is uncertain.
+2. Use the owning application's version, checksum, or equivalent consistency
+   metadata to decide whether the copies represent the same value; do not infer
+   equivalence from the coordinator result or transition record alone.
+3. Apply the embedding application's authority and conflict-resolution rules.
+   Remove a duplicate only after that validation; if authority or equivalence
+   cannot be established, retain both copies and escalate to the storage owner.
+4. Record the decision and backend evidence with the failed transition's
+   correlation ID. The coordinator does not retry, deduplicate, roll back a
+   destination write, or select an authoritative copy.
+
 ## Symptom: shutdown or pending work
 
-`shutdown()` stops queue admission, wakes workers, drains accepted tasks, and
-joins them. A blocked adapter call can delay it. Unregister listener producers
-before shutdown. If an adapter is stuck, preserve logs/backend state and follow
-the owning application's established process-level recovery procedure; the
-module has no cancellation or force-drain API.
+Stop event producers and unregister listener bridges before calling
+`shutdown()`. Shutdown rejects new queued work, lets accepted queued tasks
+finish, completes any associated futures with their results, and joins workers.
+It does not gate or join direct synchronous `executeDemotion()` calls; quiesce
+those callers along with event producers before teardown. Keep the coordinator's
+caller-owned adapters alive until shutdown returns; the coordinator validates
+adapters but does not initialize or shut them down. Adapter operations have no
+coordinator-enforced timeout or cancellation, so a slow but returning call
+delays shutdown until it completes and an indefinitely blocked call can block
+shutdown indefinitely. The module has no cancellation or force-drain API.
+
+If shutdown is delayed, preserve logs and backend state and follow the owning
+application's established process-level recovery procedure. Do not destroy
+adapter state or assume queued work was cancelled while shutdown is waiting.
 
 ## Escalation packet
 

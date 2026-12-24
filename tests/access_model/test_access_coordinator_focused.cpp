@@ -19,6 +19,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <future>
 #include <limits>
 #include <memory>
@@ -118,6 +119,75 @@ class TestAccessTier : public AccessTier {
     std::unordered_map<std::string, std::string> values_;
 };
 
+/** @brief Stateful adapter that injects returned failures or exceptions per operation. */
+class FaultInjectingTestAccessTier : public TestAccessTier {
+ public:
+    enum class Fault {
+        NONE,
+        RETURN_FAILURE,
+        THROW_STANDARD,
+        THROW_UNKNOWN,
+    };
+
+    using TestAccessTier::TestAccessTier;
+
+    TierGetResult get(std::string_view key,
+                      const TierAccessOptions& options) override {
+        switch (get_fault.load()) {
+            case Fault::RETURN_FAILURE: {
+                TierGetResult result{};
+                result.current_tier = getTierLevel();
+                result.error_message = "injected get failure";
+                return result;
+            }
+            case Fault::THROW_STANDARD:
+                throw std::runtime_error("injected get exception");
+            case Fault::THROW_UNKNOWN:
+                throw 1;
+            case Fault::NONE:
+                return TestAccessTier::get(key, options);
+        }
+        return {};
+    }
+
+    TierPutResult put(std::string_view key, std::string_view value,
+                      const TierAccessOptions& options) override {
+        switch (put_fault.load()) {
+            case Fault::RETURN_FAILURE: {
+                TierPutResult result{};
+                result.placed_in_tier = getTierLevel();
+                result.error_message = "injected put failure";
+                return result;
+            }
+            case Fault::THROW_STANDARD:
+                throw std::runtime_error("injected put exception");
+            case Fault::THROW_UNKNOWN:
+                throw 1;
+            case Fault::NONE:
+                return TestAccessTier::put(key, value, options);
+        }
+        return {};
+    }
+
+    bool invalidate(std::string_view key) override {
+        switch (invalidate_fault.load()) {
+            case Fault::RETURN_FAILURE:
+                return false;
+            case Fault::THROW_STANDARD:
+                throw std::runtime_error("injected invalidate exception");
+            case Fault::THROW_UNKNOWN:
+                throw 1;
+            case Fault::NONE:
+                return TestAccessTier::invalidate(key);
+        }
+        return false;
+    }
+
+    std::atomic<Fault> get_fault{Fault::NONE};
+    std::atomic<Fault> put_fault{Fault::NONE};
+    std::atomic<Fault> invalidate_fault{Fault::NONE};
+};
+
 /** @brief Test tier that pauses reads so queue admission and draining are deterministic. */
 class BlockingTestAccessTier : public TestAccessTier {
  public:
@@ -126,15 +196,34 @@ class BlockingTestAccessTier : public TestAccessTier {
 
     TierGetResult get(std::string_view key,
                       const TierAccessOptions& options) override {
-        get_started = true;
-        while (!release_get) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        {
+            std::unique_lock<std::mutex> lock(gate_mutex_);
+            get_started_ = true;
+            gate_condition_.notify_all();
+            gate_condition_.wait(lock, [this] { return release_get_; });
         }
         return TestAccessTier::get(key, options);
     }
 
-    std::atomic<bool> get_started{false};
-    std::atomic<bool> release_get{false};
+    bool waitForGetStarted(std::chrono::milliseconds timeout) {
+        std::unique_lock<std::mutex> lock(gate_mutex_);
+        return gate_condition_.wait_for(lock, timeout,
+                                        [this] { return get_started_; });
+    }
+
+    void releaseGet() {
+        {
+            std::lock_guard<std::mutex> lock(gate_mutex_);
+            release_get_ = true;
+        }
+        gate_condition_.notify_all();
+    }
+
+ private:
+    std::mutex gate_mutex_;
+    std::condition_variable gate_condition_;
+    bool get_started_ = false;
+    bool release_get_ = false;
 };
 
 /** @brief Fixture for isolated coordinator behavior and edge-case tests. */
@@ -446,6 +535,132 @@ TEST_F(AccessCoordinatorFocusedTest, ACM05_DemotionPlanExecution) {
     coordinator_->shutdown();
 }
 
+TEST_F(AccessCoordinatorFocusedTest,
+       ACM12_DestinationAndSourceInvalidationFailuresRemainVisible) {
+    auto source =
+        std::make_shared<FaultInjectingTestAccessTier>(TierLevel::L3_SEMANTIC,
+                                                       "L3_SEMANTIC");
+    auto destination =
+        std::make_shared<FaultInjectingTestAccessTier>(TierLevel::STORAGE_WARM,
+                                                       "STORAGE_WARM");
+    auto coordinator = createAccessCoordinator(1);
+    const std::map<TierLevel, std::shared_ptr<AccessTier>> tiers{
+        {TierLevel::L3_SEMANTIC, source},
+        {TierLevel::STORAGE_WARM, destination},
+    };
+    ASSERT_TRUE(coordinator->initialize(tiers));
+    coordinator->start();
+
+    source->seed("put-failure", "source-value");
+    destination->put_fault = FaultInjectingTestAccessTier::Fault::RETURN_FAILURE;
+    const auto failed_put_plan = coordinator->planDemotion(
+        "put-failure", TierLevel::L3_SEMANTIC, TierLevel::STORAGE_WARM, 12);
+    ASSERT_TRUE(failed_put_plan.has_value());
+    const auto failed_put =
+        coordinator->executeDemotion(failed_put_plan->plan_id);
+
+    ASSERT_TRUE(failed_put.has_value());
+    EXPECT_FALSE(failed_put->success);
+    EXPECT_EQ(failed_put->error_message, "injected put failure");
+    EXPECT_TRUE(source->hasKey("put-failure"));
+    EXPECT_FALSE(destination->hasKey("put-failure"));
+
+    destination->put_fault = FaultInjectingTestAccessTier::Fault::NONE;
+    source->seed("invalidate-failure", "source-value");
+    source->invalidate_fault =
+        FaultInjectingTestAccessTier::Fault::RETURN_FAILURE;
+    const auto failed_invalidate_plan = coordinator->planDemotion(
+        "invalidate-failure", TierLevel::L3_SEMANTIC,
+        TierLevel::STORAGE_WARM, 12);
+    ASSERT_TRUE(failed_invalidate_plan.has_value());
+    const auto failed_invalidate =
+        coordinator->executeDemotion(failed_invalidate_plan->plan_id);
+
+    ASSERT_TRUE(failed_invalidate.has_value());
+    EXPECT_FALSE(failed_invalidate->success);
+    EXPECT_NE(failed_invalidate->error_message.find("both copies may remain"),
+              std::string::npos);
+    EXPECT_TRUE(source->hasKey("invalidate-failure"));
+    EXPECT_TRUE(destination->hasKey("invalidate-failure"));
+
+    const auto metrics = coordinator->getAccessModelMetrics();
+    EXPECT_EQ(metrics.counters.demotions_succeeded, 0);
+    EXPECT_EQ(metrics.counters.demotions_failed, 2);
+    const auto transitions = coordinator->getRecentTransitions(2);
+    ASSERT_EQ(transitions.size(), 2);
+    EXPECT_FALSE(transitions[0].success);
+    EXPECT_FALSE(transitions[1].success);
+    coordinator->shutdown();
+}
+
+TEST_F(AccessCoordinatorFocusedTest,
+       ACM12_AdapterExceptionsNeverReportSuccessfulTransfers) {
+    auto storage =
+        std::make_shared<FaultInjectingTestAccessTier>(TierLevel::STORAGE_WARM,
+                                                       "STORAGE_WARM");
+    auto cache =
+        std::make_shared<FaultInjectingTestAccessTier>(TierLevel::L3_SEMANTIC,
+                                                       "L3_SEMANTIC");
+    auto coordinator = createAccessCoordinator(1);
+    const std::map<TierLevel, std::shared_ptr<AccessTier>> tiers{
+        {TierLevel::L3_SEMANTIC, cache},
+        {TierLevel::STORAGE_WARM, storage},
+    };
+    ASSERT_TRUE(coordinator->initialize(tiers));
+    coordinator->start();
+
+    storage->seed("get-exception", "value");
+    storage->get_fault =
+        FaultInjectingTestAccessTier::Fault::THROW_STANDARD;
+    const auto get_result = coordinator->promoteAsync(
+        "get-exception", TierLevel::STORAGE_WARM, TierLevel::L3_SEMANTIC, 5).get();
+    EXPECT_FALSE(get_result.success);
+    EXPECT_NE(get_result.error_message.find("injected get exception"),
+              std::string::npos);
+    EXPECT_FALSE(cache->hasKey("get-exception"));
+
+    storage->get_fault = FaultInjectingTestAccessTier::Fault::NONE;
+    cache->put_fault =
+        FaultInjectingTestAccessTier::Fault::THROW_UNKNOWN;
+    storage->seed("put-exception", "value");
+    const auto put_result = coordinator->promoteAsync(
+        "put-exception", TierLevel::STORAGE_WARM, TierLevel::L3_SEMANTIC, 5).get();
+    EXPECT_FALSE(put_result.success);
+    EXPECT_NE(put_result.error_message.find("unknown exception"),
+              std::string::npos);
+    EXPECT_TRUE(storage->hasKey("put-exception"));
+    EXPECT_FALSE(cache->hasKey("put-exception"));
+
+    cache->put_fault = FaultInjectingTestAccessTier::Fault::NONE;
+    cache->seed("invalidate-exception", "value");
+    cache->invalidate_fault =
+        FaultInjectingTestAccessTier::Fault::THROW_STANDARD;
+    const auto plan = coordinator->planDemotion(
+        "invalidate-exception", TierLevel::L3_SEMANTIC,
+        TierLevel::STORAGE_WARM, 5);
+    ASSERT_TRUE(plan.has_value());
+    const auto invalidate_result = coordinator->executeDemotion(plan->plan_id);
+    ASSERT_TRUE(invalidate_result.has_value());
+    EXPECT_FALSE(invalidate_result->success);
+    EXPECT_NE(invalidate_result->error_message.find("injected invalidate exception"),
+              std::string::npos);
+    EXPECT_TRUE(cache->hasKey("invalidate-exception"));
+    EXPECT_TRUE(storage->hasKey("invalidate-exception"));
+
+    const auto metrics = coordinator->getAccessModelMetrics();
+    EXPECT_EQ(metrics.counters.promotions_succeeded, 0);
+    EXPECT_EQ(metrics.counters.promotions_failed, 2);
+    EXPECT_EQ(metrics.counters.demotions_succeeded, 0);
+    EXPECT_EQ(metrics.counters.demotions_failed, 1);
+    const auto transitions = coordinator->getRecentTransitions(3);
+    ASSERT_EQ(transitions.size(), 3);
+    for (const auto& transition : transitions) {
+        EXPECT_FALSE(transition.success);
+        EXPECT_FALSE(transition.error_message.empty());
+    }
+    coordinator->shutdown();
+}
+
 // ============================================================================
 // § 7  ACM-06: Correlation ID Tracking
 // ============================================================================
@@ -519,6 +734,40 @@ TEST_F(AccessCoordinatorFocusedTest, ACM07_MetricsCollection) {
     coordinator_->shutdown();
 }
 
+TEST_F(AccessCoordinatorFocusedTest,
+       ACM09_ShutdownDrainsResponsiveAdapterAndCompletesAcceptedFuture) {
+    auto source =
+        std::make_shared<TestAccessTier>(TierLevel::STORAGE_COLD,
+                                         "STORAGE_COLD");
+    auto destination =
+        std::make_shared<TestAccessTier>(TierLevel::L3_SEMANTIC,
+                                         "L3_SEMANTIC");
+    source->seed("shutdown-drain", "value");
+    auto bounded = createAccessCoordinator(1, 1);
+    const std::map<TierLevel, std::shared_ptr<AccessTier>> tiers{
+        {TierLevel::STORAGE_COLD, source},
+        {TierLevel::L3_SEMANTIC, destination},
+    };
+    ASSERT_TRUE(bounded->initialize(tiers));
+    bounded->start();
+
+    auto accepted = bounded->promoteAsync(
+        "shutdown-drain", TierLevel::STORAGE_COLD,
+        TierLevel::L3_SEMANTIC, 5);
+    auto shutdown = std::async(std::launch::async, [&bounded] {
+        bounded->shutdown();
+    });
+
+    const auto shutdown_completed =
+        shutdown.wait_for(std::chrono::seconds(1)) == std::future_status::ready;
+    shutdown.get();
+    EXPECT_TRUE(shutdown_completed);
+    ASSERT_EQ(accepted.wait_for(std::chrono::seconds(1)),
+              std::future_status::ready);
+    EXPECT_TRUE(accepted.get().success);
+    EXPECT_EQ(bounded->getAccessModelMetrics().counters.pending_queue_depth, 0);
+}
+
 TEST_F(AccessCoordinatorFocusedTest, ACM09_BoundedQueueCompletesAndDrainsFutures) {
     auto source = std::make_shared<BlockingTestAccessTier>();
     auto destination =
@@ -535,31 +784,52 @@ TEST_F(AccessCoordinatorFocusedTest, ACM09_BoundedQueueCompletesAndDrainsFutures
 
     auto first = bounded->promoteAsync(
         "key", TierLevel::STORAGE_COLD, TierLevel::L3_SEMANTIC, 5);
-    while (!source->get_started) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (!source->waitForGetStarted(std::chrono::seconds(1))) {
+        source->releaseGet();
+        bounded->shutdown();
+        FAIL() << "Worker did not enter the blocking adapter";
+        return;
     }
     auto queued = bounded->promoteAsync(
         "key", TierLevel::STORAGE_COLD, TierLevel::L3_SEMANTIC, 5);
     auto rejected = bounded->promoteAsync(
         "key", TierLevel::STORAGE_COLD, TierLevel::L3_SEMANTIC, 5);
-    EXPECT_FALSE(rejected.get().success);
+    const auto rejection = rejected.get();
+    EXPECT_FALSE(rejection.success);
+    EXPECT_NE(rejection.error_message.find("queue is full"), std::string::npos);
     EXPECT_EQ(bounded->getAccessModelMetrics().counters.pending_queue_depth, 1);
 
     auto shutdown = std::async(std::launch::async, [&bounded] {
         bounded->shutdown();
     });
-    while (bounded->isRunning()) {
+    const auto shutdown_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while (bounded->isRunning() &&
+           std::chrono::steady_clock::now() < shutdown_deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    source->release_get = true;
+    const bool shutdown_requested = !bounded->isRunning();
+    const auto blocked_shutdown =
+        shutdown.wait_for(std::chrono::milliseconds(50));
+    source->releaseGet();
+    const auto shutdown_completed =
+        shutdown.wait_for(std::chrono::seconds(1)) == std::future_status::ready;
     shutdown.get();
 
+    EXPECT_TRUE(shutdown_requested);
+    EXPECT_EQ(blocked_shutdown, std::future_status::timeout);
+    EXPECT_TRUE(shutdown_completed);
     EXPECT_TRUE(first.get().success);
     EXPECT_TRUE(queued.get().success);
     const auto metrics = bounded->getAccessModelMetrics();
     EXPECT_EQ(metrics.counters.pending_queue_depth, 0);
     EXPECT_EQ(metrics.counters.max_queue_depth, 1);
     EXPECT_EQ(metrics.counters.promotions_succeeded, 2);
+    EXPECT_EQ(metrics.counters.promotions_failed, 1);
+    const auto after_shutdown = bounded->promoteAsync(
+        "key", TierLevel::STORAGE_COLD, TierLevel::L3_SEMANTIC, 5).get();
+    EXPECT_FALSE(after_shutdown.success);
+    EXPECT_EQ(after_shutdown.error_message, "Coordinator not running");
 }
 
 TEST_F(AccessCoordinatorFocusedTest, ACM09_RejectsZeroQueueCapacity) {
