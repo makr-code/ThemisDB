@@ -259,10 +259,15 @@ Copilot task creation requires the repository secret `THEMIS_TOKEN` to provide
 OAuth-backed `gh agent-task create` access. The Actions `github.token` can read
 and update issues but cannot create Copilot coding-agent sessions. Queue
 monitoring therefore uses `github.token` for all state reads and PR/issue
-updates, while only the `agent-task create` subprocess receives
-`COPILOT_OAUTH_TOKEN`. If that OAuth token is unavailable, monitoring still
-reports the exact state and the dispatch fails visibly without poisoning later
-reconciliation runs.
+updates. The dispatch first writes `THEMIS_TOKEN` into an isolated temporary
+`GH_CONFIG_DIR` with `gh auth login --with-token`; the `agent-task create`
+subprocess uses that OAuth host configuration and does not receive the Actions
+`GH_TOKEN`. This distinction is required because `gh agent-task` rejects a
+token supplied only through `GH_TOKEN`.
+If the OAuth token is unavailable, monitoring still reports the exact state and
+the dispatch fails visibly without poisoning later reconciliation runs. Before
+creating a new task, the queue also recovers an already-open linked Copilot PR
+and restores its delegated labels.
 The dispatch prompt places an exact mandatory PR-body template before the issue
 content and requires the agent to record the five task-summary fields and exact
 validation outcomes before completion. The queue still verifies that text; it

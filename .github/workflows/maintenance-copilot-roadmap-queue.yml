@@ -61,6 +61,25 @@ jobs:
         with:
           ref: develop
           persist-credentials: false
+      - name: Authenticate Copilot agent task
+        env:
+          COPILOT_OAUTH_TOKEN: ${{ secrets.THEMIS_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${COPILOT_OAUTH_TOKEN:-}" || {
+            echo "::error::THEMIS_TOKEN is required for Copilot agent dispatch"
+            exit 1
+          }
+          config_dir="$RUNNER_TEMP/gh-copilot-oauth"
+          mkdir -p "$config_dir"
+          chmod 700 "$config_dir"
+          export GH_CONFIG_DIR="$config_dir"
+          unset GH_TOKEN
+          printf '%s\n' "$COPILOT_OAUTH_TOKEN" |
+            gh auth login --hostname github.com --with-token
+          gh auth status
+          echo "GH_CONFIG_DIR=$config_dir" >> "$GITHUB_ENV"
       - name: Inspect or advance serialized queue
         env:
           GH_TOKEN: ${{ github.token }}

@@ -552,14 +552,16 @@ Keep the pull request as a Draft until all required checks report pass or skip.
         ]
     )
     agent_token = os.environ.get("COPILOT_OAUTH_TOKEN")
-    agent_env = None
-    if agent_token:
-        agent_env = os.environ.copy()
-        agent_env["GH_TOKEN"] = agent_token
-    elif os.environ.get("GITHUB_ACTIONS") == "true":
+    if os.environ.get("GITHUB_ACTIONS") == "true" and not agent_token:
         raise RuntimeError(
             "COPILOT_OAUTH_TOKEN is required to create a Copilot coding-agent task"
         )
+    if os.environ.get("GITHUB_ACTIONS") == "true" and not os.environ.get("GH_CONFIG_DIR"):
+        raise RuntimeError(
+            "GH_CONFIG_DIR is required to authenticate gh agent-task in Actions"
+        )
+    agent_env = os.environ.copy()
+    agent_env.pop("GH_TOKEN", None)
     output = _run(
         repo_root,
         [
@@ -642,6 +644,40 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
         )
         if not candidates:
             return {"action": "idle", "queue_count": 0}
+        for candidate in candidates:
+            linked_open = []
+            for number in _linked_pull_requests(repo_root, repo, candidate["number"]):
+                pull = _pull_request(repo_root, repo, number)
+                if (
+                    pull.get("state") == "open"
+                    and str((pull.get("head") or {}).get("ref") or "").casefold().startswith("copilot/")
+                    and (
+                        _closes_issue(pull, repo, candidate["number"])
+                        or _is_copilot_pr_for_issue(pull, candidate["number"])
+                    )
+                ):
+                    linked_open.append((number, pull))
+            if len(linked_open) > 1:
+                raise RuntimeError(
+                    f"issue #{candidate['number']} has multiple open Copilot pull requests: "
+                    + ", ".join(str(number) for number, _ in linked_open)
+                )
+            if linked_open:
+                number = linked_open[0][0]
+                if apply:
+                    _replace_labels(
+                        repo_root,
+                        repo,
+                        candidate,
+                        {DELEGATED_LABEL, WORKING_LABEL},
+                        {NEEDS_REVIEW_LABEL, NEEDS_HUMAN_LABEL},
+                    )
+                return {
+                    "action": "recovered_active_task" if apply else "would_recover_active_task",
+                    "issue": candidate["number"],
+                    "pull_request": number,
+                    "queue_count": len(queue),
+                }
         result = _dispatch(repo_root, repo, candidates[0], apply=apply)
         result["queue_count"] = len(queue)
         return result
