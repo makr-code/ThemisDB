@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 # GitHub Actions Workflows Inventory
 
-**Generated:** 2026-12-24 12:10:01
+**Generated:** 2026-12-24 12:18:43
 
 **Total Workflows:** 116
 
@@ -166,7 +166,7 @@ Exact model backend not verifiable from final document text alone.
 - **build-wave-b-transaction.yml** - Build: Wave B Transaction
 - **build-widget.yml** - Build: WinGet E2E Validation
 - **compliance-supply-chain.yml** - Compliance: Supply Chain
-- **copilot-setup-steps.yml** - Copilot Setup Steps
+- **copilot-setup-steps.yml** - Automation: Copilot Setup Steps
 - **coverage-report-nightly.yml** - Maintenance: Nightly Coverage Collection & Baseline Update
 - **crda.yml** - Security: Trivy Dependency Scan
 - **edition-hyperscaler-ci.yml** - Edition: Hyperscaler [CI]
@@ -916,7 +916,7 @@ Exact model backend not verifiable from final document text alone.
 
 ### copilot-setup-steps.yml
 
-**Name:** Copilot Setup Steps
+**Name:** Automation: Copilot Setup Steps
 
 **Path:** `.github\workflows\copilot-setup-steps.yml`
 

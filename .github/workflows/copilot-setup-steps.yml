@@ -1,4 +1,4 @@
-name: "Copilot Setup Steps"
+name: "Automation: Copilot Setup Steps"
 
 on:
   workflow_dispatch:
@@ -74,3 +74,13 @@ jobs:
           python3 -m pytest --version
           "${VCPKG_ROOT}/vcpkg" version
           test -f "${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
+
+      - name: Publish Copilot setup summary
+        run: |
+          {
+            echo "## Copilot Setup Steps"
+            echo ""
+            echo "- vcpkg toolchain bootstrapped"
+            echo "- vcpkg dependency and download caches restored"
+            echo "- CMake, Ninja, C/C++ toolchain, Python, pytest, and PyYAML verified"
+          } >> "$GITHUB_STEP_SUMMARY"

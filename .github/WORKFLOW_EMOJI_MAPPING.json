@@ -207,7 +207,7 @@
     },
     {
       "filename": "copilot-setup-steps.yml",
-      "current_name": "Copilot Setup Steps",
+      "current_name": "Automation: Copilot Setup Steps",
       "triggers": [
         "pull_request",
         "workflow_dispatch"
@@ -215,7 +215,7 @@
       "primary_trigger": "pull_request",
       "secondary_tags": [],
       "recommended_emoji": "\ud83d\udd04",
-      "new_name": "\ud83d\udd04 Copilot Setup Steps"
+      "new_name": "\ud83d\udd04 Automation: Copilot Setup Steps"
     },
     {
       "filename": "edition-hyperscaler-ci.yml",
