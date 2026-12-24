@@ -53,9 +53,25 @@ def target_metadata(test: dict[str, Any]) -> tuple[str, Path]:
     command = test.get("command", [])
     targets = [arg.removeprefix("-DTARGET_NAME=") for arg in command if arg.startswith("-DTARGET_NAME=")]
     files = [arg.removeprefix("-DTARGET_FILE=") for arg in command if arg.startswith("-DTARGET_FILE=")]
-    if len(targets) != 1 or not targets[0] or len(files) != 1 or not files[0]:
+    manifests = [
+        arg.removeprefix("-DTARGET_FILE_MANIFEST=")
+        for arg in command
+        if arg.startswith("-DTARGET_FILE_MANIFEST=")
+    ]
+    if len(targets) != 1 or not targets[0]:
         raise ValueError(f"{test.get('name')}: missing unambiguous registered target/binary metadata")
-    return targets[0], Path(files[0])
+    if len(files) + len(manifests) != 1:
+        raise ValueError(f"{test.get('name')}: missing unambiguous registered target/binary metadata")
+    if files:
+        binary = files[0]
+    else:
+        manifest = Path(manifests[0])
+        if not manifest.is_file():
+            raise ValueError(f"{test.get('name')}: target manifest is missing: {manifest}")
+        binary = manifest.read_text(encoding="utf-8").strip()
+    if not binary:
+        raise ValueError(f"{test.get('name')}: missing unambiguous registered target/binary metadata")
+    return targets[0], Path(binary)
 
 
 def run(

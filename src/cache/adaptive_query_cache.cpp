@@ -444,7 +444,7 @@ std::optional<AdaptiveQueryCache::CacheEntry> AdaptiveQueryCache::get(const std:
 
         // C1: Timeout-safe L3 lock — avoid indefinite blocking on slow RocksDB I/O.
         {
-            auto l3_deadline = std::chrono::steady_clock::now() + kL3LockTimeoutMs;
+            auto l3_deadline = std::chrono::system_clock::now() + kL3LockTimeoutMs;
             if (!l3_mutex_.try_lock_until(l3_deadline)) {
                 THEMIS_WARN("{{\"event\":\"cache_lock_timeout\",\"operation\":\"l3_cache_access\",\"timeout_ms\":1000}}");
                 stats_.misses++;
@@ -759,7 +759,7 @@ bool AdaptiveQueryCache::put(const std::string &fingerprint, const nlohmann::jso
                 l3_entry_json["window_count"]    = 0;
 
                 // C1: Timeout-safe L3 lock for write-through path.
-                auto l3_wt_deadline = std::chrono::steady_clock::now() + kL3LockTimeoutMs;
+                auto l3_wt_deadline = std::chrono::system_clock::now() + kL3LockTimeoutMs;
                 if (!l3_mutex_.try_lock_until(l3_wt_deadline)) {
                     THEMIS_WARN("{{\"event\":\"cache_lock_timeout\",\"operation\":\"l3_write_through\",\"timeout_ms\":1000}}");
                     enhanced_metrics_.l3_write_errors++;
@@ -934,7 +934,7 @@ bool AdaptiveQueryCache::put(const std::string &fingerprint, const nlohmann::jso
         bool ok                   = false;
         {
             // C1: Timeout-safe L3 lock — 1 000 ms deadline.
-            auto l3_deadline = std::chrono::steady_clock::now() + kL3LockTimeoutMs;
+            auto l3_deadline = std::chrono::system_clock::now() + kL3LockTimeoutMs;
             if (!l3_mutex_.try_lock_until(l3_deadline)) {
                 THEMIS_WARN("{{\"event\":\"cache_lock_timeout\",\"operation\":\"l3_cache_write\",\"timeout_ms\":1000}}");
                 enhanced_metrics_.l3_write_errors++;
@@ -1034,7 +1034,7 @@ size_t AdaptiveQueryCache::invalidate(const std::string &pattern) {
     // Phase 1: Invalidate L3 with proper iterator-based pattern matching
     if (l3_db_) {
         // C1: Timeout-safe initial L3 lock acquisition.
-        auto l3_inv_deadline = std::chrono::steady_clock::now() + kL3LockTimeoutMs;
+        auto l3_inv_deadline = std::chrono::system_clock::now() + kL3LockTimeoutMs;
         if (!l3_mutex_.try_lock_until(l3_inv_deadline)) {
             THEMIS_WARN("{{\"event\":\"cache_lock_timeout\",\"operation\":\"l3_invalidate\",\"timeout_ms\":1000}}");
             enhanced_metrics_.l3_read_errors++;
@@ -1080,7 +1080,7 @@ size_t AdaptiveQueryCache::invalidate(const std::string &pattern) {
 
                 // C1: Re-acquire with timeout instead of blocking lock().
                 {
-                    auto relock_deadline = std::chrono::steady_clock::now() + kL3LockTimeoutMs;
+                    auto relock_deadline = std::chrono::system_clock::now() + kL3LockTimeoutMs;
                     if (lock.try_lock_until(relock_deadline)) {
                         if (l3_circuit_breaker_) {
                             l3_circuit_breaker_->recordSuccess();
@@ -1096,7 +1096,7 @@ size_t AdaptiveQueryCache::invalidate(const std::string &pattern) {
             } catch (const std::exception &e) {
                 if (!lock.owns_lock()) {
                     // C1: Re-acquire with timeout in error path.
-                    auto err_deadline = std::chrono::steady_clock::now() + kL3LockTimeoutMs;
+                    auto err_deadline = std::chrono::system_clock::now() + kL3LockTimeoutMs;
                     if (!lock.try_lock_until(err_deadline)) {
                         THEMIS_WARN("{{\"event\":\"cache_lock_timeout\",\"operation\":\"l3_invalidate_error_relock\",\"timeout_ms\":1000}}");
                     }

@@ -41,6 +41,7 @@ namespace themis {
 class BaseEntity;
 
 class SecondaryIndexManager;
+class GraphIndexManager;
 class VectorIndexManager;
 class Saga;
 

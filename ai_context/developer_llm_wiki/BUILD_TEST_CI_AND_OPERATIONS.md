@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-22"
+Last Updated: "2026-12-24"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -78,6 +78,11 @@ Status: Active
   4 GiB. Docker writes one shared architecture/model BuildKit scope and only
   reads the legacy per-ref lane scope. This removes the dominant quota churn
   while preserving older-cache fallback.
+- Current CI regression coverage keeps one sccache binary per Linux release
+  lane, installs `yaml-cpp` in the Wave A test lane, and resolves Wave B test
+  binaries from the generated target-file manifest before building. Benchmark
+  coverage accepts only canonical benchmark locations; migrated root copies and
+  test-scoped benchmark sources are not retained as parallel registrations.
 - Docker release and nightly producers use BuildKit's native `type=gha`
   transport; the three DAST image jobs share one compatible Community AMD64
   scope as well. This prevents repeated cold Docker builds without adding a

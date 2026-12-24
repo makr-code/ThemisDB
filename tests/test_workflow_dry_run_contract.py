@@ -78,6 +78,13 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             self.assertIn(f"-DTHEMIS_ENABLE_GPU={expected}", mode)
             self.assertIn(f"-DTHEMIS_ENABLE_CUDA={expected}", mode)
             self.assertIn("-DTHEMIS_ENABLE_LLM=OFF", mode)
+        for job_name in ("phase2-build-gpu-module", "phase3-test-execution"):
+            setup = next(
+                step["run"]
+                for step in workflow["jobs"][job_name]["steps"]
+                if step.get("name") in {"Setup build environment", "Setup test environment"}
+            )
+            self.assertIn("libyaml-cpp-dev", setup)
 
     def test_mainline_full_suite_runs_for_each_develop_push(self) -> None:
         triggers = load_workflow("build-mainline.yml").get(

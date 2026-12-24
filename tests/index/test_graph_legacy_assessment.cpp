@@ -436,7 +436,13 @@ TEST_F(GraphLegacyAssessmentTest, AbruptProcessCrashRecoversExactPrefixAndResume
             ADD_FAILURE() << "cannot open recovered staging database";
             return 0;
         }
-        const auto bytes = destination.get(manifestKey);
+        const auto read = destination.get(manifestKey);
+        if (!read) {
+            ADD_FAILURE() << "recovered staging manifest read failed: "
+                          << read.error().message();
+            return 0;
+        }
+        const auto& bytes = read.value();
         if (!bytes) {
             ADD_FAILURE() << "recovered staging manifest missing";
             return 0;

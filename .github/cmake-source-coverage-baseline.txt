@@ -30,7 +30,7 @@ benchmarks/bench_plugin_system.cpp
 benchmarks/bench_postgres_e2e.cpp
 benchmarks/bench_postgres_protocol.cpp
 benchmarks/bench_postgres_transactions.cpp
-benchmarks/bench_scalability_comprehensive.cpp
+benchmarks/base/bench_scalability_comprehensive.cpp
 benchmarks/bench_shard_resource_manager.cpp
 benchmarks/bench_vulkan_lora.cpp
 benchmarks/chimera/chimera_example.cpp
