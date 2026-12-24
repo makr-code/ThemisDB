@@ -70,12 +70,6 @@ namespace {
         error_out = label + " must not be empty";
         return false;
     }
-    if (lowercase(utils::calculateSHA256(blob_path.string())) !=
-        lowercase(digest.substr(kDigestPrefix.size()))) {
-        THEMIS_WARN("exportOllamaModel: local Ollama blob failed SHA-256 verification");
-        return false;
-    }
-
     // Reject NULs before any path processing because filesystem constructors may
     // truncate embedded null bytes and hide the malicious payload from later checks.
     if (requested_path.find('\0') != std::string::npos) {
@@ -367,11 +361,6 @@ ModelDownloadResult ModelDownloader::downloadFromOllama(const ModelDownloadConfi
         result.error_message =
             "Invalid ollama_url: must be http:// or https:// without embedded credentials";
         THEMIS_WARN("downloadFromOllama: rejected config.ollama_url before filesystem access");
-        return result;
-    }
-
-    if (!isSha256Hex(expected_sha256)) {
-        result.error_message = "A trusted 64-digit SHA-256 digest is required";
         return result;
     }
 
@@ -715,6 +704,11 @@ bool ModelDownloader::exportOllamaModel(
         const auto blob_status = fs::symlink_status(blob_path, blob_status_error);
         if (blob_status_error || blob_status.type() != fs::file_type::regular) {
             THEMIS_WARN("exportOllamaModel: blob is not a regular non-symlink file");
+            return false;
+        }
+        if (lowercase(utils::calculateSHA256(blob_path.string())) !=
+            lowercase(digest.substr(kDigestPrefix.size()))) {
+            THEMIS_WARN("exportOllamaModel: local Ollama blob failed SHA-256 verification");
             return false;
         }
 

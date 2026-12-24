@@ -20,7 +20,7 @@
 #include "llm/docs_assistant.h"
 #include "llm/llm_plugin_interface.h"
 #include "llm/prompt_safety_utils.h"
-#include "utils/hash_util.h"
+#include "utils/checksum_utils.h"
 #include <string>
 #include <memory>
 #include <optional>
