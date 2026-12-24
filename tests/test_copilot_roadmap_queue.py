@@ -77,6 +77,7 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
             patch.object(queue, "_list_queue", return_value=queued),
             patch.object(queue, "_create_copilot_task", return_value="task:1") as create,
             patch.object(queue, "_api"),
+            patch.object(queue, "_linked_pull_requests", return_value=[]),
         ):
             result = queue.process_queue(self.root, "owner/repo", apply=True)
 
@@ -97,6 +98,7 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
             patch.object(queue, "_list_queue", return_value=[low, critical]),
             patch.object(queue, "_create_copilot_task", return_value="task:2") as create,
             patch.object(queue, "_api"),
+            patch.object(queue, "_linked_pull_requests", return_value=[]),
         ):
             result = queue.process_queue(self.root, "owner/repo", apply=True)
 
@@ -106,7 +108,15 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
     def test_copilot_task_prompt_carries_issue_contract_and_link(self):
         queued = issue(7, title="Fix queue dispatch")
         with (
-            patch.dict(queue.os.environ, {"COPILOT_OAUTH_TOKEN": "oauth-token"}),
+            patch.dict(
+                queue.os.environ,
+                {
+                    "COPILOT_OAUTH_TOKEN": "oauth-token",
+                    "GITHUB_ACTIONS": "true",
+                    "GH_CONFIG_DIR": "/tmp/gh-copilot-oauth",
+                    "GH_TOKEN": "actions-token",
+                },
+            ),
             patch.object(queue, "_run", return_value="https://example.test/task/7") as run,
         ):
             output = queue._create_copilot_task(
@@ -156,7 +166,11 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
         self.assertIn("Research → Plan → TODO → Execute → Verify:", run.call_args.kwargs["stdin"])
         self.assertIn("Research the exact source", run.call_args.kwargs["stdin"])
         self.assertIn("Execute the TODOs without pausing", run.call_args.kwargs["stdin"])
-        self.assertEqual(run.call_args.kwargs["env"]["GH_TOKEN"], "oauth-token")
+        self.assertNotIn("GH_TOKEN", run.call_args.kwargs["env"])
+        self.assertEqual(
+            run.call_args.kwargs["env"]["GH_CONFIG_DIR"],
+            "/tmp/gh-copilot-oauth",
+        )
 
     def test_actions_dispatch_fails_explicitly_without_oauth_token(self):
         with (
@@ -176,6 +190,59 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
                     issue(7),
                 )
         run.assert_not_called()
+
+    def test_actions_dispatch_requires_oauth_config_directory(self):
+        with (
+            patch.dict(
+                queue.os.environ,
+                {
+                    "GITHUB_ACTIONS": "true",
+                    "GH_TOKEN": "actions-token",
+                    "COPILOT_OAUTH_TOKEN": "oauth-token",
+                },
+                clear=True,
+            ),
+            patch.object(queue, "_run") as run,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "GH_CONFIG_DIR is required"):
+                queue._create_copilot_task(
+                    self.root,
+                    "owner/repo",
+                    issue(7),
+                )
+        run.assert_not_called()
+
+    def test_recovers_existing_copilot_pr_before_dispatching_new_task(self):
+        queued = issue(7)
+        pull = {
+            "number": 70,
+            "state": "open",
+            "body": "Fixes #7",
+            "head": {"ref": "copilot/fix-issue-7"},
+        }
+        with (
+            patch.object(queue, "_list_queue", return_value=[queued]),
+            patch.object(queue, "_linked_pull_requests", return_value=[70]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(queue, "_replace_labels") as replace_labels,
+            patch.object(queue, "_create_copilot_task") as create_task,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "recovered_active_task")
+        self.assertEqual(result["pull_request"], 70)
+        replace_labels.assert_called_once_with(
+            self.root,
+            "owner/repo",
+            queued,
+            {queue.DELEGATED_LABEL, queue.WORKING_LABEL},
+            {
+                queue.NEEDS_REVIEW_LABEL,
+                queue.READY_TO_MERGE_LABEL,
+                queue.NEEDS_HUMAN_LABEL,
+            },
+        )
+        create_task.assert_not_called()
 
     def test_work_order_extracts_issue_acceptance_and_validation(self):
         queued = issue(
@@ -288,6 +355,7 @@ Reuse the existing dispatcher.
                 "_create_copilot_task",
                 side_effect=RuntimeError("Copilot task creation failed"),
             ),
+            patch.object(queue, "_linked_pull_requests", return_value=[]),
             patch.object(
                 queue,
                 "_checks",
@@ -532,6 +600,10 @@ Reuse the existing dispatcher.
         self.assertIn(queue.QUEUE_LABEL, replace.call_args.args[4])
         self.assertIn(queue.DELEGATED_LABEL, replace.call_args.args[4])
         self.assertIn(queue.NEEDS_REVIEW_LABEL, replace.call_args.args[3])
+        self.assertIn(queue.READY_TO_MERGE_LABEL, replace.call_args.args[3])
+        self.assertNotIn(queue.QUEUE_LABEL, replace.call_args.args[3])
+        self.assertNotIn(queue.DELEGATED_LABEL, replace.call_args.args[3])
+        self.assertNotIn(queue.WORKING_LABEL, replace.call_args.args[3])
 
     def test_ready_pr_dispatches_next_issue_in_same_run(self):
         active = issue(
@@ -984,6 +1056,7 @@ Reuse the existing dispatcher.
         )
         replace.assert_called_once()
         self.assertIn(queue.NEEDS_REVIEW_LABEL, replace.call_args.args[3])
+        self.assertIn(queue.READY_TO_MERGE_LABEL, replace.call_args.args[3])
         self.assertIn(queue.QUEUE_LABEL, replace.call_args.args[4])
         self.assertIn(queue.DELEGATED_LABEL, replace.call_args.args[4])
         self.assertEqual(result["next"]["action"], "idle")

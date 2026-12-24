@@ -675,7 +675,8 @@ def test_linux_amd64_release_uses_native_sccache_backend(tmp_path: Path):
     assert lane["id"] == "linux-amd64"
     assert lane["release_manifest"]["source_sha"] == env["SOURCE_SHA"]
     assert lane["enable_sccache_gha"] is True
-    assert "pkg-config sccache ccache" in lane["setup_command"]
+    assert "pkg-config ccache" in lane["setup_command"]
+    assert "pkg-config sccache ccache" not in lane["setup_command"]
     for command in ("configure_command", "build_command"):
         assert "CMAKE_C_COMPILER_LAUNCHER=sccache" in lane[command]
         assert "CMAKE_CXX_COMPILER_LAUNCHER=sccache" in lane[command]
@@ -970,7 +971,8 @@ def test_linux_release_commands_keep_configured_sccache_backend(
     assert lane["release_manifest"]["source_sha"] == env["SOURCE_SHA"]
     assert lane["runs_on"] == runs_on
     assert lane["enable_sccache_gha"] is gha_enabled
-    assert "pkg-config sccache ccache" in lane["setup_command"]
+    assert "pkg-config ccache" in lane["setup_command"]
+    assert "pkg-config sccache ccache" not in lane["setup_command"]
 
     reusable = yaml.safe_load((workflows / "reusable-cmake-build.yml").read_text(encoding="utf-8"))
     job = reusable["jobs"]["build"]

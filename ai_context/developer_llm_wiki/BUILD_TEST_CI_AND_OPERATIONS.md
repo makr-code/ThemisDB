@@ -153,9 +153,12 @@ Status: Active
   Developer Diary issue; a copied source
   marker plus queue label from another author is fail-closed.
   Queue reads and updates use the scoped Actions token; only the agent-task
-  command receives repository secret `THEMIS_TOKEN` as `COPILOT_OAUTH_TOKEN`
-  because the default token cannot create OAuth-backed Copilot sessions. This
-  split keeps hourly monitoring healthy when OAuth dispatch credentials fail.
+  step writes repository secret `THEMIS_TOKEN` into an isolated temporary
+  `GH_CONFIG_DIR` via `gh auth login --with-token`, because `gh agent-task`
+  rejects a token supplied only as `GH_TOKEN`. Before creation, the queue
+  recovers an existing linked Copilot PR and restores delegated labels, preventing
+  duplicate sessions after a partial label-update failure. This split keeps
+  hourly monitoring healthy when OAuth dispatch credentials fail.
   Its prompt starts with an exact mandatory PR-body template
   so the five summary fields and exact validation outcomes must be present
   before completion; queue validation remains independent and fail-closed.
@@ -172,7 +175,9 @@ Status: Active
   and Task Summary phases. Coding Agent status alone cannot release a slot:
   completion additionally requires changed files, no open TODO checkbox,
   actionable Research/Plan/Execution text, and all configured check families,
-  including for PRs already marked Ready for review.
+  including for PRs already marked Ready for review. A verified completion
+  removes active queue labels and sets both `status/ready-to-merge` and
+  `status:needs-review`; the queue never merges the PR automatically.
 - Module-local documents remain authoritative. The generated files distinguish
   checkbox posture from implementation, execution, acceptance, release and
   security evidence.
