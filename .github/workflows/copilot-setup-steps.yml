@@ -1,0 +1,86 @@
+name: "Automation: Copilot Setup Steps"
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [develop, community]
+    paths:
+      - ".github/workflows/copilot-setup-steps.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: copilot-setup-steps-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  copilot-setup-steps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Initialize vcpkg toolchain
+        run: |
+          set -euo pipefail
+          git submodule sync -- vcpkg
+          git submodule update --init --depth 1 vcpkg
+          test -f vcpkg/scripts/buildsystems/vcpkg.cmake
+          ./vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          {
+            echo "VCPKG_ROOT=${GITHUB_WORKSPACE}/vcpkg"
+            echo "VCPKG_DEFAULT_BINARY_CACHE=${GITHUB_WORKSPACE}/.cache/vcpkg/archives"
+            echo "VCPKG_DOWNLOADS=${GITHUB_WORKSPACE}/.cache/vcpkg/downloads"
+            echo "VCPKG_DOWNLOADS_ROOT=${GITHUB_WORKSPACE}/.cache/vcpkg/downloads"
+            echo "VCPKG_FORCE_SYSTEM_BINARIES=true"
+            echo "CMAKE_BUILD_PARALLEL_LEVEL=4"
+          } >> "$GITHUB_ENV"
+
+      - name: Restore Copilot dependency caches
+        uses: actions/cache@v5
+        with:
+          path: |
+            .cache/vcpkg/archives
+            .cache/vcpkg/downloads
+            ~/.cache/pip
+          key: copilot-setup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg/scripts/buildsystems/vcpkg.cmake') }}
+          restore-keys: |
+            copilot-setup-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install focused build and validation tools
+        run: |
+          set -euo pipefail
+          if ! command -v cmake >/dev/null 2>&1 ||
+             ! command -v ninja >/dev/null 2>&1 ||
+             ! command -v ccache >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends \
+              build-essential cmake ninja-build pkg-config ccache
+          fi
+          python3 -m pip install --disable-pip-version-check pytest pyyaml
+
+      - name: Verify Copilot setup contract
+        run: |
+          set -euo pipefail
+          cmake --version
+          ninja --version
+          python3 -m pytest --version
+          "${VCPKG_ROOT}/vcpkg" version
+          test -f "${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
+
+      - name: Publish Copilot setup summary
+        run: |
+          {
+            echo "## Copilot Setup Steps"
+            echo ""
+            echo "- vcpkg toolchain bootstrapped"
+            echo "- vcpkg dependency and download caches restored"
+            echo "- CMake, Ninja, C/C++ toolchain, Python, pytest, and PyYAML verified"
+          } >> "$GITHUB_STEP_SUMMARY"

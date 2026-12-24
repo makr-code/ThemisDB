@@ -729,6 +729,19 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertEqual(triggers["issue_comment"], {"types": ["created"]})
         self.assertEqual(triggers["push"], {"branches": ["develop"]})
+        self.assertEqual(
+            triggers["workflow_run"],
+            {
+                "workflows": [
+                    "Gate: PR Core",
+                    "Gate: PR File Size",
+                    "Gate: PR Doc Metadata",
+                    "Gate: Workflow Guidelines Compliance",
+                    "Security: CodeQL",
+                ],
+                "types": ["completed"],
+            },
+        )
         self.assertEqual(workflow["concurrency"]["group"], "copilot-roadmap-queue")
         self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
 
@@ -740,6 +753,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                 "contents": "read",
                 "issues": "write",
                 "pull-requests": "write",
+                "actions": "read",
             },
         )
         advance = next(
@@ -748,6 +762,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn("github.event_name == 'pull_request'", advance["run"])
         self.assertIn("github.event_name == 'push'", advance["run"])
+        self.assertIn("github.event_name == 'workflow_run'", advance["run"])
         self.assertIn("inputs.dry_run == false", advance["run"])
         self.assertIn("--apply", advance["run"])
         self.assertEqual(advance["env"]["GH_TOKEN"], "${{ github.token }}")
@@ -766,6 +781,42 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn("START COPILOT CODING AGENT SUFFIX", job["if"])
         self.assertIn("Fixes #", job["if"])
+
+    def test_copilot_setup_steps_follow_github_cloud_agent_contract(self) -> None:
+        workflow = load_workflow("copilot-setup-steps.yml")
+        triggers = workflow.get(True, workflow.get("on", {}))
+        self.assertIn("workflow_dispatch", triggers)
+        self.assertIn("pull_request", triggers)
+        self.assertEqual(
+            set(workflow["jobs"]),
+            {"copilot-setup-steps"},
+        )
+
+        setup = workflow["jobs"]["copilot-setup-steps"]
+        self.assertLessEqual(setup["timeout-minutes"], 59)
+        self.assertEqual(setup["permissions"], {"contents": "read"})
+        steps = setup["steps"]
+        self.assertTrue(
+            any(
+                step.get("uses") == "actions/cache@v5"
+                and ".cache/vcpkg/archives" in step["with"]["path"]
+                for step in steps
+            )
+        )
+        self.assertTrue(
+            any(
+                "run-changed-scope.ps1" not in step.get("run", "")
+                and "pytest" in step.get("run", "")
+                for step in steps
+            )
+        )
+        self.assertTrue(
+            any(
+                "vcpkg" in step.get("run", "")
+                and "bootstrap-vcpkg.sh" in step.get("run", "")
+                for step in steps
+            )
+        )
 
     def test_copilot_templates_require_research_plan_todo_execute_verify(self) -> None:
         templates = [

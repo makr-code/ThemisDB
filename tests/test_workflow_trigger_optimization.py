@@ -24,7 +24,7 @@ class WorkflowTriggerOptimizationTests(unittest.TestCase):
         workflows = (
             "benchmark-gate.yml",
             "build-ollama-router.yml",
-            "copilot-code-review.yml",
+            "copilot-setup-steps.yml",
             "gate-distributed-knowledge.yml",
             "gate-pr-core.yml",
             "gate-pr-doc-metadata.yml",

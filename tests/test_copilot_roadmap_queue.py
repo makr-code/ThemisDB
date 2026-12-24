@@ -137,6 +137,8 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
                 "owner/repo",
                 "--base",
                 "develop",
+                "--custom-agent",
+                queue.ROADMAP_COPILOT_AGENT,
             ],
         )
         self.assertIn("Fixes #7", run.call_args.kwargs["stdin"])
@@ -433,7 +435,11 @@ Reuse the existing dispatcher.
                         "state": "open",
                         "draft": True,
                         "head": {"ref": "copilot/primary-task"},
-                        "body": "Complete Roadmap issue #1: focused task\n<!-- truncated -->",
+                        "body": (
+                            "PRIMARY TASK — COMPLETE ISSUE #1: focused task\n"
+                            "Source issue: https://github.com/makr-code/ThemisDB/issues/1\n"
+                            "<!-- truncated -->"
+                        ),
                         "mergeable_state": "clean",
                     },
                     {
@@ -734,8 +740,183 @@ Reuse the existing dispatcher.
         ):
             result = queue.process_queue(self.root, "owner/repo")
 
-        self.assertEqual(result["action"], "waiting_for_implementation")
+        self.assertEqual(result["action"], "would_request_implementation")
         self.assertEqual(result["reason"], "pull_request_has_no_changed_files")
+
+    def test_actions_steering_comment_uses_owner_oauth_identity(self):
+        pull = {
+            "head": {"sha": "abc123"},
+        }
+        with (
+            patch.dict(
+                queue.os.environ,
+                {
+                    "GITHUB_ACTIONS": "true",
+                    "COPILOT_OAUTH_TOKEN": "oauth-token",
+                    "GH_CONFIG_DIR": "/tmp/gh-copilot-oauth",
+                    "GH_TOKEN": "actions-token",
+                },
+                clear=True,
+            ),
+            patch.object(queue, "_pull_request_comments", return_value=[]),
+            patch.object(queue, "_api", return_value={}) as api,
+        ):
+            self.assertTrue(
+                queue._request_pr_work_order(
+                    self.root,
+                    "owner/repo",
+                    issue(7),
+                    9,
+                    pull,
+                    apply=True,
+                )
+            )
+
+        self.assertNotIn("GH_TOKEN", api.call_args.kwargs["env"])
+        self.assertEqual(
+            api.call_args.kwargs["env"]["GH_CONFIG_DIR"],
+            "/tmp/gh-copilot-oauth",
+        )
+        self.assertIn(
+            "@copilot Continue this existing pull request",
+            api.call_args.kwargs["fields"]["body"],
+        )
+
+    def test_failed_check_requests_one_copilot_recovery(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        pull = {
+            "state": "open",
+            "draft": True,
+            "body": CONTRACT_BODY,
+            "changed_files": 1,
+            "mergeable_state": "clean",
+            "head": {"sha": "head-sha"},
+            "base": {"sha": "base-sha"},
+        }
+        checks = [
+            {
+                "name": workflow,
+                "workflow": workflow,
+                "bucket": "fail" if workflow == "Gate: PR Core" else "pass",
+            }
+            for workflow in sorted(queue.REQUIRED_REVIEW_WORKFLOWS)
+        ]
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(queue, "_checks", return_value=checks),
+            patch.object(
+                queue,
+                "_request_pr_check_recovery",
+                return_value=True,
+            ) as recover,
+        ):
+            result = queue.process_queue(self.root, "owner/repo")
+
+        self.assertEqual(result["action"], "would_request_check_recovery")
+        self.assertEqual(result["failed_checks"], ["Gate: PR Core"])
+        recover.assert_called_once_with(
+            self.root,
+            "owner/repo",
+            active,
+            9,
+            pull,
+            ["Gate: PR Core"],
+            apply=False,
+        )
+
+    def test_failed_check_recovery_posts_with_maintainer_identity(self):
+        pull = {
+            "head": {"sha": "head-sha"},
+            "base": {"sha": "base-sha"},
+        }
+        with (
+            patch.dict(
+                queue.os.environ,
+                {
+                    "GITHUB_ACTIONS": "true",
+                    "COPILOT_OAUTH_TOKEN": "oauth-token",
+                    "GH_CONFIG_DIR": "/tmp/gh-copilot-oauth",
+                    "GH_TOKEN": "actions-token",
+                },
+                clear=True,
+            ),
+            patch.object(queue, "_pull_request_comments", return_value=[]),
+            patch.object(queue, "_api", return_value={}) as api,
+        ):
+            self.assertTrue(
+                queue._request_pr_check_recovery(
+                    self.root,
+                    "owner/repo",
+                    issue(7),
+                    9,
+                    pull,
+                    ["Gate: PR Core"],
+                    apply=True,
+                )
+            )
+
+        self.assertNotIn("GH_TOKEN", api.call_args.kwargs["env"])
+        self.assertIn("@copilot Fix the failed checks", api.call_args.kwargs["fields"]["body"])
+        self.assertIn("Gate: PR Core", api.call_args.kwargs["fields"]["body"])
+
+    def test_merge_conflict_requests_copilot_recovery(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        pull = {
+            "state": "open",
+            "draft": True,
+            "body": CONTRACT_BODY,
+            "changed_files": 1,
+            "mergeable_state": "dirty",
+            "head": {"sha": "head-sha"},
+            "base": {"sha": "base-sha"},
+        }
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(
+                queue,
+                "_checks",
+                return_value=[
+                    {
+                        "name": workflow,
+                        "workflow": workflow,
+                        "bucket": "pass",
+                    }
+                    for workflow in sorted(queue.REQUIRED_REVIEW_WORKFLOWS)
+                ],
+            ),
+            patch.object(
+                queue,
+                "_request_pr_conflict_recovery",
+                return_value=True,
+            ) as recover,
+        ):
+            result = queue.process_queue(self.root, "owner/repo")
+
+        self.assertEqual(result["action"], "would_request_conflict_recovery")
+        recover.assert_called_once_with(
+            self.root,
+            "owner/repo",
+            active,
+            9,
+            pull,
+            apply=False,
+        )
 
     def test_non_draft_pr_still_waits_for_required_checks(self):
         active = issue(
