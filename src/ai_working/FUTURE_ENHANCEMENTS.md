@@ -25,7 +25,7 @@
 |---|---|
 | Existing archive helper | Preserve `scripts/archive_ai_working.py --archive-stale` and `--check-freshness`; document that archival selects unprotected top-level Markdown and freshness checks only required-document presence, a placeholder pattern, and minimum size. |
 | Existing compactor | Preserve root `ai_working/` compaction, age-based archive/cleanup, and dry-run behavior; keep it separate from the `src/ai_working/` archive helper. |
-| Proposed artifact manifest (v2.5.0, approval required) | Versioned records with normalized relative path, topic, content hash, byte size, source modification time, generation time, and lifecycle state; generated content must not become a source of truth. |
+| Active artifact manifest (v2.5.0) | Versioned post-operation snapshot with normalized relative path, topic, content hash, byte size, source modification time, generation time, and active state; generated content is not a source of truth. See [README](README.md) for exclusions and recovery. |
 | Proposed discovery evaluation (v3.0.0) | Human-reviewed queries with gold source paths; measure source retrieval separately from generated-answer quality. |
 
 ## Implementation Notes
@@ -38,7 +38,7 @@
 
 ## Test Strategy
 
-- Existing focused tests in `tests/ai_working/test_compact.py` verify that generated pages disclaim normative authority, unreadable sources fail, and archive collisions do not overwrite existing entries. Run them with `python -m unittest discover -s tests/ai_working -p 'test_*.py'`; they are not registered with CTest.
+- Focused tests in `tests/ai_working/test_compact.py` cover manifest snapshots, selected lifecycle and path-safety cases, source authority, unreadable inputs, and archive collisions. Run them with `python -m unittest discover -s tests/ai_working -p 'test_*.py'`; they are not registered with CTest.
 - Extend standard-library Python coverage for protected files, dry-run non-mutation, empty and oversized inputs, deterministic ordering, malformed manifest data, path containment, and interrupted operations.
 - Verify repeated manifest generation over unchanged inputs yields equivalent manifest data and that every indexed path resolves inside the repository.
 - For v3.0.0, use at least 50 maintainer-reviewed discovery queries with gold source paths; target at least 90% overall top-5 source recall and at least 80% per topic. Keep any answer-generation evaluation separate and require citations that resolve to authoritative sources.

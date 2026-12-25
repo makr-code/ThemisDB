@@ -32,10 +32,15 @@ artifact-maintenance scripts and their GitHub Actions workflow. The module
   non-normative; repository source-of-truth documents remain authoritative.
 - `scripts/ai-working-compact.py` groups eligible top-level files by
   filename-derived topic. It inlines at most 15 files up to 12 KiB each and
-  extracts headings for other inputs. Source filenames, modification dates,
-  and sizes are recorded; content-hash lineage is not.
+  extracts headings for other inputs. A versioned manifest snapshots active
+  source paths, metadata, and content hashes after selected operations.
+  It is non-normative, is not an archive history, and can become stale after
+  external changes. See the [README](../../src/ai_working/README.md) for
+  scope, lifecycle ordering, symlink restrictions, and recovery.
 - Default archive/cleanup thresholds are 90 and 365 days. `--dry-run` previews
-  compaction, archive, and cleanup operations without writing.
+  compaction, archive, and cleanup operations without writing. `--all` cleanup
+  can immediately delete newly archived files under the existing age policy;
+  dry-run does not simulate that post-archive state.
 - Unreadable compaction input fails with a source path rather than silently
   omitting content. Archive collisions use a unique suffix instead of
   overwriting existing entries.
@@ -70,10 +75,9 @@ artifact-maintenance scripts and their GitHub Actions workflow. The module
 ## Tests and performance evidence
 
 - Run the focused Python tests with
-  `python -m unittest discover -s tests/ai_working -p 'test_*.py'`. Four tests
-  cover whitespace counting, non-normative output labeling, unreadable-source
-  failure, and archive collision preservation. They are not registered with
-  CTest and do not cover the full lifecycle or interruption behavior.
+  `python -m unittest discover -s tests/ai_working -p 'test_*.py'`. Tests
+  cover selected manifest, lifecycle, path-safety, and existing compactor cases.
+  They are not registered with CTest and do not cover all interruption behavior.
 - No benchmark source, target, measured baseline, or performance gate exists.
   Proposed corpus sizes, latency/regression thresholds, and discovery metrics
   in the module roadmap are future acceptance targets, not current results.

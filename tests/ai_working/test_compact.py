@@ -1,7 +1,10 @@
 import contextlib
+import hashlib
 import importlib.util
 import io
+import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -24,6 +27,195 @@ ARCHIVE_SPEC.loader.exec_module(ARCHIVE)
 
 
 class CompactTests(unittest.TestCase):
+    def run_tool(self, root, *args, success=True):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--repo-root", str(root), *args],
+            text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+        return result
+
+    def test_manifest_tracks_post_operation_active_sources(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            work = root / "ai_working"
+            work.mkdir()
+            old = work / "AQL_old.md"
+            old.write_bytes(b"old")
+            os.utime(old, (1, 1))
+            live = work / "SECURITY_live.md"
+            live.write_bytes(b"live\n")
+            self.run_tool(root, "--all", "--archive-days", "1", "--cleanup-days", "1")
+            manifest_path = work / "compact" / "MANIFEST.json"
+            data = json.loads(manifest_path.read_text())
+            self.assertEqual(data["schema_version"], 1)
+            self.assertEqual(data["status"], "complete")
+            self.assertEqual(len(data["sources"]), 1)
+            record = data["sources"][0]
+            self.assertEqual(record["path"], "ai_working/SECURITY_live.md")
+            self.assertEqual(record["topic"], "SECURITY")
+            self.assertEqual(record["sha256"], hashlib.sha256(b"live\n").hexdigest())
+            self.assertEqual(record["size_bytes"], 5)
+            self.assertEqual(record["lifecycle_state"], "active")
+            self.assertTrue(datetime.fromisoformat(record["source_mtime"]).tzinfo)
+            self.assertTrue(datetime.fromisoformat(data["generated_at"]).tzinfo)
+            archives = list(work.glob("ARCHIVE_*/AQL_old.md"))
+            self.assertEqual(archives, [])
+            self.run_tool(root, "--compact")
+            again = json.loads(manifest_path.read_text())
+            self.assertEqual(data["sources"], again["sources"])
+            self.assertEqual(data["sources"], sorted(data["sources"], key=lambda r: r["path"]))
+            self.run_tool(root, "--archive", "--archive-days", "0")
+            self.assertEqual(json.loads(manifest_path.read_text())["sources"], [])
+            empty = work / "empty.txt"
+            empty.touch()
+            self.run_tool(root, "--cleanup", "--cleanup-days", "1")
+            self.assertFalse(empty.exists())
+            self.assertEqual(json.loads(manifest_path.read_text())["sources"], [])
+
+    def test_dry_run_and_invalid_existing_manifest_do_not_mutate(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            work = root / "ai_working"
+            work.mkdir()
+            (work / "x.md").write_text("data")
+            self.run_tool(root, "--compact")
+            before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            self.run_tool(root, "--all", "--dry-run", "--archive-days", "0")
+            self.assertEqual(before, {p.relative_to(root): p.read_bytes()
+                                      for p in root.rglob("*") if p.is_file()})
+            manifest = work / "compact" / "MANIFEST.json"
+            manifest.write_text('{"schema_version": 99}')
+            result = self.run_tool(root, "--archive", "--archive-days", "0", success=False)
+            self.assertIn("Invalid manifest", result.stderr)
+            self.assertEqual(manifest.read_text(), '{"schema_version": 99}')
+            self.assertTrue((work / "x.md").exists())
+
+    def test_sorted_inventory_and_fresh_dry_run(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            work = root / "ai_working"
+            work.mkdir()
+            for name in ("z.txt", "a.md", "00_START_HERE.md", "ignored.bin"):
+                (work / name).write_text(name)
+            self.run_tool(root, "--all", "--dry-run")
+            self.assertFalse((work / "compact").exists())
+            self.run_tool(root, "--compact")
+            manifest = work / "compact" / "MANIFEST.json"
+            first = json.loads(manifest.read_text())
+            self.assertEqual([r["path"] for r in first["sources"]],
+                             ["ai_working/a.md", "ai_working/z.txt"])
+            self.run_tool(root, "--compact")
+            second = json.loads(manifest.read_text())
+            self.assertEqual(first["sources"], second["sources"])
+
+    def test_symlinked_manifest_and_archive_entry_are_rejected(self):
+        for kind in ("manifest", "archive"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                work = root / "ai_working"
+                work.mkdir()
+                (work / "x.md").write_text("source")
+                outside = root / "outside"
+                outside.write_text("unchanged")
+                if kind == "manifest":
+                    (work / "compact").mkdir()
+                    (work / "compact" / "MANIFEST.json").symlink_to(outside)
+                else:
+                    (work / "ARCHIVE_PRE_2020_01").mkdir()
+                    (work / "ARCHIVE_PRE_2020_01" / "entry.md").symlink_to(outside)
+                self.run_tool(root, "--all", success=False)
+                self.assertEqual(outside.read_text(), "unchanged")
+                self.assertTrue((work / "x.md").exists())
+
+    def test_rejects_source_and_output_symlinks(self):
+        for symlink_output in (False, True):
+            with self.subTest(symlink_output=symlink_output), tempfile.TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                work = root / "ai_working"
+                work.mkdir()
+                outside = root / "outside"
+                outside.mkdir()
+                (outside / "data.md").write_text("untouched")
+                if symlink_output:
+                    (work / "compact").symlink_to(outside, target_is_directory=True)
+                else:
+                    (work / "link.md").symlink_to(outside / "data.md")
+                result = self.run_tool(root, "--all", success=False)
+                self.assertIn("Symlink not allowed", result.stderr)
+                self.assertEqual((outside / "data.md").read_text(), "untouched")
+                self.assertFalse((outside / "MANIFEST.json").exists())
+
+    def test_rejects_traversal_in_existing_manifest(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            work = root / "ai_working"
+            work.mkdir()
+            (work / "x.md").write_text("source")
+            self.run_tool(root, "--compact")
+            manifest = work / "compact" / "MANIFEST.json"
+            data = json.loads(manifest.read_text())
+            data["sources"][0]["path"] = "ai_working/../x.md"
+            manifest.write_text(json.dumps(data))
+            self.run_tool(root, "--cleanup", success=False)
+            self.assertTrue((work / "x.md").exists())
+
+    def test_rejects_non_utc_manifest_timestamps_without_mutation(self):
+        for field in ("generated_at", "source_mtime"):
+            for value in ("2026-11-18T12:00:00", "2026-11-18T12:00:00+01:00"):
+                with self.subTest(field=field, value=value), tempfile.TemporaryDirectory() as temp_dir:
+                    root = Path(temp_dir)
+                    work = root / "ai_working"
+                    work.mkdir()
+                    source = work / "x.md"
+                    source.write_text("source")
+                    self.run_tool(root, "--compact")
+                    manifest = work / "compact" / "MANIFEST.json"
+                    data = json.loads(manifest.read_text())
+                    target = data if field == "generated_at" else data["sources"][0]
+                    target[field] = value
+                    manifest.write_text(json.dumps(data))
+                    before = manifest.read_bytes()
+                    result = self.run_tool(root, "--archive", "--archive-days", "0", success=False)
+                    self.assertIn("timestamp must have a UTC offset", result.stderr)
+                    self.assertEqual(manifest.read_bytes(), before)
+                    self.assertEqual(source.read_text(), "source")
+
+    def test_accepts_utc_manifest_timestamps(self):
+        for value in ("2026-11-18T12:00:00Z", "2026-11-18T12:00:00+00:00"):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                work = root / "ai_working"
+                work.mkdir()
+                (work / "x.md").write_text("source")
+                self.run_tool(root, "--compact")
+                manifest = work / "compact" / "MANIFEST.json"
+                data = json.loads(manifest.read_text())
+                data["generated_at"] = value
+                data["sources"][0]["source_mtime"] = value
+                manifest.write_text(json.dumps(data))
+                self.run_tool(root, "--compact")
+
+    def test_failure_after_invalidation_leaves_updating_marker(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            work = root / "ai_working"
+            work.mkdir()
+            (work / "x.md").write_text("source")
+            previous_cwd = Path.cwd()
+            try:
+                with patch.object(COMPACT, "archive", side_effect=RuntimeError("interrupted")):
+                    with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                        COMPACT.main(["--repo-root", str(root), "--archive"])
+            finally:
+                os.chdir(previous_cwd)
+            data = json.loads((work / "compact" / "MANIFEST.json").read_text())
+            self.assertEqual(data["status"], "updating")
+            self.assertEqual(data["sources"], [])
+            self.run_tool(root, "--compact")
+            self.assertEqual(json.loads((work / "compact" / "MANIFEST.json").read_text())["status"],
+                             "complete")
+
     def test_generated_summary_is_non_normative(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             source = Path(temp_dir) / "source.md"

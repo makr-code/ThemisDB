@@ -24,13 +24,13 @@ The `ai_working` module is a documentation and planning artifact container. It h
 - **Contract:** The scripts operate with the invoking process's filesystem
   permissions; they do not enforce tenant isolation or per-operation
   authorization. Review access and secret handling outside this boundary.
-  Dry-run previews changes, not a transaction. An unreadable input stops
-  compaction, but earlier generated pages may already have changed; interruption
-  or a successful structural check does not prove complete publication or
-  semantic freshness. Python tests in
-  [`tests/ai_working/`](../../tests/ai_working/) cover selected cases, not
-  interrupted lifecycle operations. There is no module-specific cancellation
-  or runtime shutdown contract.
+  Dry-run previews changes, not a transaction. Source reads for all topic
+  pages complete before page writes begin, but output writes and lifecycle
+  operations are not transactional. Interruption or a successful structural
+  check does not prove complete publication or semantic freshness. Python tests
+  in [`tests/ai_working/`](../../tests/ai_working/) cover selected cases,
+  including an interrupted-operation marker, not all failure points. There is
+  no module-specific cancellation or runtime shutdown contract.
 - **Target:** Proposed lifecycle, provenance, containment, interrupted-operation,
   and secret-review work is already tracked in the
   [roadmap](ROADMAP.md); no runtime provider or universal abstraction is
@@ -57,13 +57,16 @@ The root working-artifact and module-document flows are separate:
 ai_working/ root files
   ├─ compaction ─> non-normative ai_working/compact/ pages
   └─ mtime cutoff ─> ai_working/ARCHIVE_PRE_* ─> age-based cleanup
+  selected operations ─> post-operation active-source snapshot ─> compact/MANIFEST.json
 
 src/ai_working/*.md
   ├─ required/protected docs ─> remain active; structural check only
   └─ other top-level Markdown ─> dated docs/ARCHIVED/ai-working-history/
 ```
 
-The root `ai_working/` directory is compacted, rotated, and cleaned by `scripts/ai-working-compact.py`. With default options, files older than 90 days are moved into a month-labeled archive and empty root files plus archive entries older than 365 days are removed. A dry run previews actions without writing. Generated compact pages list source names, modification dates, and sizes but have no content-hash lineage; they are non-normative. Files exceeding the 15-file or 12-KiB inline limits are represented by extracted headings. An unreadable source now fails compaction rather than producing a seemingly complete page.
+The root `ai_working/` directory is compacted, rotated, and cleaned by `scripts/ai-working-compact.py`. With default options, files older than 90 days are moved into a month-labeled archive and empty root files plus archive entries older than 365 days are removed. A dry run previews actions without writing. Generated compact pages list source names, modification dates, and sizes but do not record content hashes; they are non-normative. Files exceeding the 15-file or 12-KiB inline limits are represented by extracted headings.
+
+The separate, non-normative `compact/MANIFEST.json` records versioned paths, topics, source hashes and metadata for eligible active root files after the selected operations. It is not complete lineage for individual pages or an archive history: `--all` builds pages before archival and cleanup, whereas the manifest describes the remaining active sources afterwards. Standalone archive and cleanup refresh the manifest without regenerating pages, and external edits can make the snapshot stale. See [README](README.md) for scope, ordering, recovery, and cleanup caveats.
 
 Separately, `scripts/archive_ai_working.py --archive-stale` moves every unprotected top-level Markdown file in `src/ai_working/` into a dated `docs/ARCHIVED/ai-working-history/` directory. It does not determine whether a file is old or superseded. On collision it selects an unused suffixed name; inspect `--dry-run` output before moving files.
 
@@ -71,14 +74,15 @@ Separately, `scripts/archive_ai_working.py --archive-stale` moves every unprotec
 
 - No public C++ API.
 - `scripts/archive_ai_working.py --check-freshness` checks nine required documents for existence, one placeholder pattern, and 200 non-whitespace characters. Missing, unreadable, and placeholder files fail; short files warn by default and fail with `--strict`. It does not compare dates, links, or factual content.
-- `scripts/ai-working-compact.py` provides compaction, age-based archive/cleanup, and dry-run modes. Read errors fail with a source path; generated pages disclaim normative authority; archive collision handling chooses an unused suffix.
+- `scripts/ai-working-compact.py` provides compaction, age-based archive/cleanup, and dry-run modes. Read errors fail with a source path; generated pages and the active-source manifest are non-normative; archive collision handling chooses an unused suffix.
 - `.github/workflows/maintenance-ai-working.yml` runs root compaction, module archival, and the non-strict document check on scheduled/push/manual paths. Each push loop allows up to three attempts total for non-fast-forward conflicts. The compaction job treats protected-branch push refusal as a warning/skip; the separate wiki-sync job does not. Workflow logs/reports are retained as artifacts for 14 days.
 - There is no `src/ai_working/CMakeLists.txt`, no public header, and no registered C++ module target.
 
 ## Failure Paths
 
 - Missing, unreadable, or placeholder required documents → the freshness command fails; fewer than 200 non-whitespace characters warn unless strict mode is selected.
-- An unreadable root working artifact → compaction fails instead of silently omitting that artifact's content. The operation may have already written earlier topic outputs when a later read fails; source files are not changed by compaction, but generated output can be partial locally. CI stops before its commit step on command failure.
+- An unreadable root working artifact → compaction fails instead of silently omitting it. Topic pages are prepared before any page write, so a source read failure during preparation does not write earlier pages. A later write or lifecycle failure can still leave partial changes; CI stops before its commit step on command failure.
+- An invalid existing manifest fails validation before replacement. Once the tool has written the `updating` marker and until it publishes a `complete` snapshot, a failure leaves the marker for recovery; resolve the error and rerun. Failures before the marker leave any previous manifest untouched, and failures after completion can leave a complete snapshot. Neither output writes nor archive/cleanup are transactional.
 - A document can pass the structural freshness check while containing outdated claims; compare it with source, scripts, workflow configuration, and current Actions evidence during review.
 - There is no module runtime fallback or recovery logic. The only retry is the workflow's bounded push-conflict loop; protected-branch push skips do not count as successful publication.
 
