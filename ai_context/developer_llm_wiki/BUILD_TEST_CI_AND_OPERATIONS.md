@@ -140,12 +140,17 @@ Status: Active
   candidates as a count instead of serializing every skipped task. Human-scoped
   bodies carry an explicit scoping gate instead
   of a coding-PR contract and cannot retain a Copilot coding assignment.
-- The serialized Copilot Roadmap queue reconciles hourly and on trusted
-  `develop` pushes or completed required PR workflows. Stale queued
-  reconciliations are cancelled because every run derives the full current
-  queue state from GitHub and the implementation is idempotent. Bot-branch
-  `pull_request` and `issue_comment` triggers are intentionally not used because
-  they can remain `action_required` before any job starts.
+- The serialized Copilot Roadmap queue reconciles hourly, on trusted `develop`
+  pushes, on required PR `workflow_run` completion, and on Copilot PR
+  `ready_for_review`/`closed` transitions. Bot-authored `issue_comment` triggers
+  are intentionally not used. Queue runs are not cancelled mid-write because
+  task dispatch and label reconciliation are side effects; idempotent linked-PR
+  recovery protects against partial execution.
+- Queue readiness derives the required workflow set from the PR's complete
+  changed-file inventory. File Size always applies; PR Core, Docs Metadata,
+  Workflow Guidelines and default CodeQL apply only to their matching paths.
+  The latest result per check/workflow identity wins, so a failed historical
+  rerun cannot hide a newer pass.
   Production checkout is pinned to `develop`; the event is ignored unless the
   PR contains the coding-agent suffix and a `Fixes #` reference. Releasing a
   ready PR's slot and assigning the next priority issue happen in one run.

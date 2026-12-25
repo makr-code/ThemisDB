@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -25,7 +26,127 @@ COPILOT_COMMENT_AUTHORS = {"copilot", "copilot-swe-agent"}
 MAX_QUEUE_ISSUES = 100
 ROADMAP_SOURCE_MARKER = "Developer diary source key:"
 TRUSTED_ISSUE_BOTS = {"github-actions[bot]", "app/github-actions"}
-REQUIRED_REVIEW_WORKFLOWS = {
+ALWAYS_REQUIRED_REVIEW_WORKFLOWS = {"Gate: PR File Size"}
+CORE_REVIEW_PATHS = (
+    "CMakeLists.txt",
+    "CMakePresets.json",
+    "cmake/**/*.cmake",
+    "cmake/**/*.txt",
+    "cmake/**/*.in",
+    "src/aql/**",
+    "src/server/**",
+    "include/server/**",
+    "src/auth/**",
+    "include/auth/**",
+    "src/api/**",
+    "include/api/**",
+    "src/network/**",
+    "include/network/**",
+    "**/*.proto",
+    "tests/test_server_authorization_evidence.py",
+    "include/aql/**",
+    "src/query/aql_parser*",
+    "include/query/aql_parser*",
+    "tests/*.cpp",
+    "tests/**/*.cpp",
+    "tests/CMakeLists.txt",
+    "tests/**/CMakeLists.txt",
+    "tests/test_test_registration.py",
+    "tests/test_cmake_registration_contracts.py",
+    "src/storage/**",
+    "include/storage/**",
+    "tests/storage/**",
+    "tests/test_wal_process_crash_report.py",
+    "tests/test_wal_process_crash_workflows.py",
+    "tests/test_final_runtime_inference_gate.py",
+    "tests/test_runtime_smoke_gate.py",
+    "tests/test_docker_base_image_security.py",
+    "tests/test_docker_runtime_package_regressions.py",
+    "tests/test_docker_platform_validation.py",
+    "tests/test_release_runtime_payload.py",
+    "tests/cmake/RunRegisteredTest.cmake",
+    "scripts/release/runtime_smoke_gate.py",
+    "scripts/release/validate_runtime_payload.py",
+    "scripts/release/runtime-dependencies-ubuntu-24.04.txt",
+    "docker/Dockerfile.unified",
+    "Dockerfile",
+    ".github/dependabot.yml",
+    ".github/workflows/**/*.yml",
+    ".github/workflows/**/*.yaml",
+    ".github/actions/**/action.yml",
+    ".github/actions/**/*.sh",
+    ".github/actions/**/*.py",
+    ".github/scripts/**/*.py",
+    ".github/scripts/**/*.sh",
+    ".github/WORKFLOW_GUIDELINES.md",
+    ".github/WORKFLOW_REGISTRY.md",
+    "tools/ci/**/*.py",
+    "tools/ci/**/*.sh",
+    "tools/ci/workflow_fail_open_allowlist.json",
+    "tools/tests/**/*.py",
+)
+DOC_REVIEW_PATHS = (
+    "CHANGELOG.md",
+    "ROADMAP.md",
+    "RELEASE_STRATEGY.md",
+    "SECURITY.md",
+    "VERSIONING.md",
+    "VERSION",
+    "RELEASE_TYPE",
+    "docs/**/*.md",
+    "audit/**/*.md",
+    "security/**/*.md",
+    "ai_context/**/*.md",
+    ".github/**/*.md",
+    "tests/**/*.md",
+    "src/**/FEATURES.md",
+    "README.md",
+    "QUICKSTART.md",
+    "SETUP.md",
+    "CONTRIBUTING.md",
+    "SUPPORT.md",
+    "INDEX.md",
+    "LOG.md",
+    "AI_WIKI_INTEGRATION_PLAYBOOK.md",
+    "DOCUMENTATION_GOVERNANCE.md",
+    ".github/doc-metadata-gate.json",
+    "scripts/validate_doc_metadata.py",
+    "scripts/compendium_claim_guard.py",
+    "scripts/validate_module_features.py",
+    "tests/test_doc_metadata_gate.py",
+    "tests/test_changelog_order.py",
+    "tests/test_compendium_claim_guard.py",
+    "tests/test_llm_concurrency_claim.py",
+    "tests/test_release_status_alignment.py",
+    "src/llm/THREADING.md",
+    ".github/workflows/gate-pr-doc-metadata.yml",
+)
+WORKFLOW_REVIEW_PATHS = (
+    ".github/workflows/*.yml",
+    ".github/WORKFLOW_GUIDELINES.md",
+    ".github/WORKFLOW_REGISTRY.md",
+    ".github/actions/write-run-summary/action.yml",
+    ".github/workflows/gate-workflow-guidelines.yml",
+)
+CODEQL_SUFFIXES = (
+    ".c",
+    ".cc",
+    ".cpp",
+    ".cxx",
+    ".h",
+    ".hh",
+    ".hpp",
+    ".hxx",
+    ".cs",
+    ".rs",
+    ".py",
+    ".js",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".go",
+)
+REVIEW_WORKFLOW_NAMES = {
     "Gate: PR Core",
     "Gate: PR File Size",
     "Gate: PR Doc Metadata",
@@ -147,13 +268,13 @@ def _list_queue(repo_root: Path, repo: str) -> list[dict[str, Any]]:
             "--repo",
             repo,
             "--state",
-            "open",
+            "all",
             "--label",
             QUEUE_LABEL,
             "--limit",
             str(MAX_QUEUE_ISSUES + 1),
             "--json",
-            "number,title,body,labels,assignees,author,createdAt,url",
+            "number,title,body,labels,assignees,author,state,createdAt,url",
         ],
     )
     if not isinstance(issues, list):
@@ -222,6 +343,61 @@ def _pull_request(repo_root: Path, repo: str, number: int) -> dict[str, Any]:
     return result
 
 
+def _changed_file_paths(repo_root: Path, repo: str, number: int) -> list[str]:
+    data = _json(
+        repo_root,
+        [
+            "pr",
+            "view",
+            str(number),
+            "--repo",
+            repo,
+            "--json",
+            "files",
+        ],
+    )
+    files = data.get("files") if isinstance(data, dict) else None
+    if not isinstance(files, list):
+        raise RuntimeError(f"pull request #{number} returned invalid changed-file data")
+    paths = [
+        str(item.get("path") or "")
+        for item in files
+        if isinstance(item, dict)
+    ]
+    if not all(paths):
+        raise RuntimeError(f"pull request #{number} contains incomplete changed-file data")
+    return paths
+
+
+def _matches_any_path(path: str, patterns: tuple[str, ...]) -> bool:
+    normalized = path.replace("\\", "/")
+    expanded = (pattern.replace("\\", "/") for pattern in patterns)
+    return any(
+        fnmatch.fnmatchcase(normalized, pattern)
+        or (
+            "/**/" in pattern
+            and fnmatch.fnmatchcase(
+                normalized,
+                pattern.replace("/**/", "/"),
+            )
+        )
+        for pattern in expanded
+    )
+
+
+def _required_review_workflows(paths: list[str]) -> set[str]:
+    required = set(ALWAYS_REQUIRED_REVIEW_WORKFLOWS)
+    if any(_matches_any_path(path, CORE_REVIEW_PATHS) for path in paths):
+        required.add("Gate: PR Core")
+    if any(_matches_any_path(path, DOC_REVIEW_PATHS) for path in paths):
+        required.add("Gate: PR Doc Metadata")
+    if any(_matches_any_path(path, WORKFLOW_REVIEW_PATHS) for path in paths):
+        required.add("Gate: Workflow Guidelines Compliance")
+    if any(path.casefold().endswith(CODEQL_SUFFIXES) for path in paths):
+        required.add("CodeQL")
+    return required
+
+
 def _closes_issue(pull: dict[str, Any], repo: str, issue_number: int) -> bool:
     body = str(pull.get("body") or "")
     repository_ref = rf"(?:{re.escape(repo)}\s*)?"
@@ -260,12 +436,31 @@ def _checks(repo_root: Path, repo: str, number: int) -> list[dict[str, Any]]:
             "--repo",
             repo,
             "--json",
-            "bucket,name,state,workflow",
+            "bucket,completedAt,name,startedAt,state,workflow",
         ],
     )
     if not isinstance(checks, list):
         raise RuntimeError(f"pull request #{number} returned invalid required-check data")
-    return checks
+    latest: dict[tuple[str, str], dict[str, Any]] = {}
+    for check in checks:
+        if not isinstance(check, dict):
+            continue
+        key = (
+            str(check.get("workflow") or ""),
+            str(check.get("name") or ""),
+        )
+        timestamp = str(
+            check.get("completedAt") or check.get("startedAt") or ""
+        )
+        previous = latest.get(key)
+        previous_timestamp = str(
+            (previous or {}).get("completedAt")
+            or (previous or {}).get("startedAt")
+            or ""
+        )
+        if previous is None or timestamp >= previous_timestamp:
+            latest[key] = check
+    return list(latest.values())
 
 
 def _pull_request_comments(
@@ -750,7 +945,12 @@ def _dispatch_next(
     apply: bool,
 ) -> dict[str, Any]:
     candidates = sorted(
-        (issue for issue in queue if issue["number"] != excluded_issue),
+        (
+            issue
+            for issue in queue
+            if issue["number"] != excluded_issue
+            and str(issue.get("state") or "open").casefold() == "open"
+        ),
         key=lambda issue: (
             _priority_rank(issue),
             issue.get("createdAt") or "",
@@ -774,7 +974,11 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
         )
     if not active:
         candidates = sorted(
-            queue,
+            (
+                issue
+                for issue in queue
+                if str(issue.get("state") or "open").casefold() == "open"
+            ),
             key=lambda issue: (
                 _priority_rank(issue),
                 issue.get("createdAt") or "",
@@ -871,6 +1075,21 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
                         {QUEUE_LABEL, DELEGATED_LABEL, WORKING_LABEL},
                     )
                 return result
+        if str(issue.get("state") or "open").casefold() == "closed":
+            result = {
+                "action": "needs_human" if apply else "would_mark_needs_human",
+                "issue": issue["number"],
+                "reason": "closed_issue_without_linked_pr",
+            }
+            if apply:
+                _replace_labels(
+                    repo_root,
+                    repo,
+                    issue,
+                    {NEEDS_HUMAN_LABEL},
+                    {QUEUE_LABEL, DELEGATED_LABEL, WORKING_LABEL},
+                )
+            return result
         return {"action": "waiting_for_copilot_pr", "issue": issue["number"]}
 
     number, pull = linked_open[0]
@@ -970,6 +1189,8 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
             "pull_request": number,
             "reason": "pull_request_has_no_changed_files",
         }
+    changed_paths = _changed_file_paths(repo_root, repo, number)
+    required_workflows = _required_review_workflows(changed_paths)
     checks = _checks(repo_root, repo, number)
     if not checks:
         return {
@@ -982,7 +1203,7 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
         str(check.get("workflow") or "")
         for check in checks
     }
-    missing_workflows = sorted(REQUIRED_REVIEW_WORKFLOWS - workflow_names)
+    missing_workflows = sorted(required_workflows - workflow_names)
     if missing_workflows:
         return {
             "action": "waiting_for_checks",

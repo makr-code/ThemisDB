@@ -164,7 +164,7 @@
       },
       "build-with-llm-tests": {
         "class": "error-issue",
-        "signature": "309f49f7b78cea27"
+        "signature": "f2ea97e3ba5c9f8b"
       },
       "report": {
         "class": "error-summary",
@@ -176,7 +176,7 @@
       },
       "run-inference-suite": {
         "class": "error-summary",
-        "signature": "bde386d5047b5a2d"
+        "signature": "2bc936c0b95eae36"
       },
       "run-rag-suite": {
         "class": "error-summary",
@@ -644,7 +644,7 @@
       },
       "llm-docsdb-inference-gate": {
         "class": "error-summary",
-        "signature": "a8d01038d5dd7de5"
+        "signature": "2fd9538e6c0f857e"
       },
       "run-summary": {
         "class": "info-summary",
@@ -956,7 +956,7 @@
     "maintenance-copilot-roadmap-queue.yml": {
       "queue": {
         "class": "error-summary",
-        "signature": "62c45dc92e9c9250"
+        "signature": "f9156c6d6c4f5461"
       }
     },
     "maintenance-ctest-evidence-monitor.yml": {
@@ -1216,11 +1216,11 @@
     "release-devdb-vscode.yml": {
       "build": {
         "class": "error-issue",
-        "signature": "e36a32d299b0b46c"
+        "signature": "7ed985c9c4db1512"
       },
       "publish": {
         "class": "error-summary",
-        "signature": "6ea2c42d29eae3f1"
+        "signature": "7ff60d127a453479"
       }
     },
     "release-docker-image.yml": {

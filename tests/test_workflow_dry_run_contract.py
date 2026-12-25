@@ -720,7 +720,13 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             triggers["workflow_dispatch"]["inputs"]["dry_run"]["default"],
             True,
         )
-        self.assertNotIn("pull_request", triggers)
+        self.assertEqual(
+            triggers["pull_request"],
+            {
+                "types": ["ready_for_review", "closed"],
+                "branches": ["develop"],
+            },
+        )
         self.assertNotIn("issue_comment", triggers)
         self.assertEqual(triggers["push"], {"branches": ["develop"]})
         self.assertEqual(
@@ -731,13 +737,12 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                     "Gate: PR File Size",
                     "Gate: PR Doc Metadata",
                     "Gate: Workflow Guidelines Compliance",
-                    "Security: CodeQL",
                 ],
                 "types": ["completed"],
             },
         )
         self.assertEqual(workflow["concurrency"]["group"], "copilot-roadmap-queue")
-        self.assertTrue(workflow["concurrency"]["cancel-in-progress"])
+        self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
 
         job = workflow["jobs"]["queue"]
         self.assertEqual(job["steps"][0]["with"]["ref"], "develop")
@@ -754,7 +759,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             step for step in job["steps"]
             if step.get("name") == "Inspect or advance serialized queue"
         )
-        self.assertNotIn("github.event_name == 'pull_request'", advance["run"])
+        self.assertIn("github.event_name == 'pull_request'", advance["run"])
         self.assertIn("github.event_name == 'push'", advance["run"])
         self.assertIn("github.event_name == 'workflow_run'", advance["run"])
         self.assertIn("inputs.dry_run == false", advance["run"])
@@ -766,6 +771,9 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn("COPILOT_ROADMAP_QUEUE_ENABLED", job["if"])
         self.assertIn("github.event_name == 'push'", job["if"])
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", job["if"])
+        self.assertIn("START COPILOT CODING AGENT SUFFIX", job["if"])
+        self.assertIn("Fixes #", job["if"])
         self.assertIn(
             "github.event.workflow_run.pull_requests[0].head.repo.full_name == github.repository",
             job["if"],

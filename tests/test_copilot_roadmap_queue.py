@@ -43,6 +43,7 @@ def issue(number: int, **kwargs):
         "labels": [{"name": queue.QUEUE_LABEL}],
         "assignees": [],
         "createdAt": f"2026-01-{number:02d}T00:00:00Z",
+        "state": "OPEN",
         "url": f"https://example.test/issues/{number}",
     }
     result.update(kwargs)
@@ -65,8 +66,15 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
             return_value=[],
         )
         self.pull_comments_patcher.start()
+        self.changed_files_patcher = patch.object(
+            queue,
+            "_changed_file_paths",
+            return_value=["src/server/example.cpp"],
+        )
+        self.changed_files_patcher.start()
 
     def tearDown(self):
+        self.changed_files_patcher.stop()
         self.pull_comments_patcher.stop()
         self.comment_contract_patcher.stop()
         self.temp_dir.cleanup()
@@ -367,7 +375,7 @@ Reuse the existing dispatcher.
                         "workflow": workflow,
                         "bucket": "pass",
                     }
-                    for workflow in sorted(queue.REQUIRED_REVIEW_WORKFLOWS)
+                    for workflow in sorted(queue.REVIEW_WORKFLOW_NAMES)
                 ],
             ),
             patch.object(queue, "_replace_labels") as replace,
@@ -488,7 +496,12 @@ Reuse the existing dispatcher.
 
         fields = json_call.call_args.args[1][-1].split(",")
         self.assertIn("author", fields)
+        self.assertIn("state", fields)
         self.assertNotIn("authorAssociation", fields)
+        self.assertEqual(
+            json_call.call_args.args[1][json_call.call_args.args[1].index("--state") + 1],
+            "all",
+        )
 
     def test_repository_owner_can_enter_queue(self):
         owner = issue(
@@ -594,7 +607,7 @@ Reuse the existing dispatcher.
                         "workflow": workflow,
                         "bucket": "pass",
                     }
-                    for workflow in sorted(queue.REQUIRED_REVIEW_WORKFLOWS)
+                    for workflow in sorted(queue.REVIEW_WORKFLOW_NAMES)
                 ],
             ),
             patch.object(queue, "_replace_labels") as replace,
@@ -644,7 +657,7 @@ Reuse the existing dispatcher.
                         "workflow": workflow,
                         "bucket": "pass",
                     }
-                    for workflow in sorted(queue.REQUIRED_REVIEW_WORKFLOWS)
+                    for workflow in sorted(queue.REVIEW_WORKFLOW_NAMES)
                 ],
             ),
             patch.object(queue, "_replace_labels") as replace,
@@ -805,7 +818,7 @@ Reuse the existing dispatcher.
                 "workflow": workflow,
                 "bucket": "fail" if workflow == "Gate: PR Core" else "pass",
             }
-            for workflow in sorted(queue.REQUIRED_REVIEW_WORKFLOWS)
+            for workflow in sorted(queue.REVIEW_WORKFLOW_NAMES)
         ]
         with (
             patch.object(queue, "_list_queue", return_value=[active]),
@@ -897,7 +910,7 @@ Reuse the existing dispatcher.
                         "workflow": workflow,
                         "bucket": "pass",
                     }
-                    for workflow in sorted(queue.REQUIRED_REVIEW_WORKFLOWS)
+                    for workflow in sorted(queue.REVIEW_WORKFLOW_NAMES)
                 ],
             ),
             patch.object(
@@ -1190,6 +1203,86 @@ Reuse the existing dispatcher.
         with patch.object(queue, "_json", return_value=[]):
             self.assertEqual(queue._checks(self.root, "owner/repo", 9), [])
 
+    def test_latest_check_result_wins_over_older_failed_rerun(self):
+        checks = [
+            {
+                "name": "build",
+                "workflow": "Gate: PR Core",
+                "bucket": "fail",
+                "startedAt": "2026-01-01T10:00:00Z",
+            },
+            {
+                "name": "build",
+                "workflow": "Gate: PR Core",
+                "bucket": "pass",
+                "startedAt": "2026-01-01T10:05:00Z",
+            },
+        ]
+        with patch.object(queue, "_json", return_value=checks):
+            result = queue._checks(self.root, "owner/repo", 9)
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["bucket"], "pass")
+
+    def test_required_workflows_are_scoped_to_changed_paths(self):
+        self.assertEqual(
+            queue._required_review_workflows(["docs/guide.md"]),
+            {"Gate: PR File Size", "Gate: PR Doc Metadata"},
+        )
+        self.assertEqual(
+            queue._required_review_workflows(
+                [".github/workflows/release-devdb-vscode.yml"]
+            ),
+            {
+                "Gate: PR File Size",
+                "Gate: PR Core",
+                "Gate: Workflow Guidelines Compliance",
+            },
+        )
+        self.assertEqual(
+            queue._required_review_workflows(["src/server/main.cpp"]),
+            {
+                "Gate: PR File Size",
+                "Gate: PR Core",
+                "CodeQL",
+            },
+        )
+
+    def test_non_applicable_missing_workflows_do_not_block_ready_pr(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        pull = {
+            "state": "open",
+            "draft": True,
+            "body": CONTRACT_BODY,
+            "changed_files": 1,
+            "mergeable_state": "clean",
+        }
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(queue, "_changed_file_paths", return_value=["docs/guide.md"]),
+            patch.object(
+                queue,
+                "_checks",
+                return_value=[
+                    {"name": "file-size", "workflow": "Gate: PR File Size", "bucket": "pass"},
+                    {"name": "docs", "workflow": "Gate: PR Doc Metadata", "bucket": "pass"},
+                ],
+            ),
+            patch.object(queue, "_run"),
+            patch.object(queue, "_replace_labels"),
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "marked_ready")
+
     def test_draft_pr_with_passing_required_checks_becomes_ready(self):
         active = issue(
             1,
@@ -1220,7 +1313,7 @@ Reuse the existing dispatcher.
                             "workflow": workflow,
                             "bucket": "pass",
                         }
-                        for workflow in sorted(queue.REQUIRED_REVIEW_WORKFLOWS)
+                        for workflow in sorted(queue.REVIEW_WORKFLOW_NAMES)
                     ],
                     {"name": "optional", "bucket": "skipping"},
                 ],
@@ -1269,6 +1362,26 @@ Reuse the existing dispatcher.
         self.assertEqual(result["action"], "needs_human")
         self.assertIn(queue.NEEDS_HUMAN_LABEL, replace.call_args.args[3])
         self.assertIn(queue.QUEUE_LABEL, replace.call_args.args[4])
+
+    def test_closed_issue_without_linked_pr_requires_human(self):
+        active = issue(
+            1,
+            state="CLOSED",
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[]),
+            patch.object(queue, "_replace_labels") as replace,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "needs_human")
+        self.assertEqual(result["reason"], "closed_issue_without_linked_pr")
+        self.assertIn(queue.NEEDS_HUMAN_LABEL, replace.call_args.args[3])
 
     def test_merged_pr_releases_slot_without_merge_operation(self):
         active = issue(

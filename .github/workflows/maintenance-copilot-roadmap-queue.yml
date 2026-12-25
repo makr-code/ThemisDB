@@ -5,13 +5,15 @@ on:
     - cron: "15 * * * *"
   push:
     branches: [develop]
+  pull_request:
+    types: [ready_for_review, closed]
+    branches: [develop]
   workflow_run:
     workflows:
       - "Gate: PR Core"
       - "Gate: PR File Size"
       - "Gate: PR Doc Metadata"
       - "Gate: Workflow Guidelines Compliance"
-      - "Security: CodeQL"
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -25,7 +27,7 @@ permissions:
 
 concurrency:
   group: copilot-roadmap-queue
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   queue:
@@ -39,6 +41,12 @@ jobs:
         (
           github.event_name == 'schedule' ||
           github.event_name == 'push' ||
+          (
+            github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            contains(github.event.pull_request.body, '<!-- START COPILOT CODING AGENT SUFFIX -->') &&
+            contains(github.event.pull_request.body, 'Fixes #')
+          ) ||
           (
             github.event_name == 'workflow_run' &&
             github.event.workflow_run.event == 'pull_request' &&
@@ -83,7 +91,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           args=()
-          if [ "${{ github.event_name == 'schedule' || github.event_name == 'push' || github.event_name == 'workflow_run' || inputs.dry_run == false }}" = "true" ]; then
+          if [ "${{ github.event_name == 'schedule' || github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_run' || inputs.dry_run == false }}" = "true" ]; then
             args+=(--apply)
           fi
           python3 scripts/copilot_roadmap_queue.py \
@@ -104,7 +112,7 @@ jobs:
         run: |
           {
             echo "- The queue permits one active Copilot coding issue; the slot is released when its PR becomes ready for review."
-            echo "- Hourly schedule reconciliation is the fail-safe path when required check completions are skipped or require approval."
+            echo "- Hourly schedule reconciliation is the fail-safe path when PR/check events are skipped or require approval."
             echo "- Required workflow completion events trigger immediate recovery or readiness reconciliation."
             echo "- Trusted pushes to develop reconcile merged Copilot PRs without requiring Copilot-branch workflow approval."
             echo "- Draft PRs become ready only after all required checks report pass/skip and no merge conflict is present."

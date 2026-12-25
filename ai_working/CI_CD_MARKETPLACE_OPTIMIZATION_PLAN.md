@@ -28,7 +28,9 @@ Human_Author: "ThemisDB Team"
 - Mainline concurrency separates push and protected runs and contains no
   `queue: max` directive.
 - Copilot queue automation retains one apply path per serialized queue while
-  cancelling stale queued reconciliation runs.
+  preserving every terminal PR transition and non-cancelling side-effecting runs.
+- Queue checks are derived from changed-file paths; obsolete failed reruns cannot
+  block a newer passing result.
 - A scheduled DevDB run reports `publish=false` and does not package or
   publish when no relevant extension, workflow, or release-validator source
   changed; manual dispatch still validates in dry-run mode.
