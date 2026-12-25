@@ -530,16 +530,45 @@ Reuse the existing dispatcher.
         with patch.object(queue, "_json", return_value=[]) as json_call:
             self.assertEqual(queue._list_queue(self.root, "owner/repo"), [])
 
-        fields = json_call.call_args.args[1][-1].split(",")
+        fields = json_call.call_args_list[0].args[1][-1].split(",")
         self.assertIn("author", fields)
         self.assertIn("state", fields)
         self.assertNotIn("authorAssociation", fields)
         self.assertEqual(
-            json_call.call_args.args[1][
-                json_call.call_args.args[1].index("--state") + 1
+            [
+                call.args[1][call.args[1].index("--state") + 1]
+                for call in json_call.call_args_list
             ],
-            "all",
+            ["open", "closed", "closed", "closed"],
         )
+        self.assertEqual(
+            [
+                call.args[1][call.args[1].index("--limit") + 1]
+                for call in json_call.call_args_list
+            ],
+            [str(queue.MAX_QUEUE_ISSUES + 1), "2", "2", "2"],
+        )
+
+    def test_closed_nondelegated_queue_items_are_not_loaded(self):
+        open_issue = issue(1)
+        closed_plain = issue(2, state="CLOSED")
+        closed_active = issue(
+            3,
+            state="CLOSED",
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        with patch.object(
+            queue,
+            "_json",
+            side_effect=[[open_issue], [closed_active], [], []],
+        ):
+            result = queue._list_queue(self.root, "owner/repo")
+
+        self.assertEqual({item["number"] for item in result}, {1, 3})
+        self.assertNotIn(closed_plain["number"], {item["number"] for item in result})
 
     def test_repository_owner_can_enter_queue(self):
         owner = issue(
