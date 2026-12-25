@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-22"
+Last Updated: "2026-12-24"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -28,6 +28,21 @@ Human_Author: "unknown"
 
 ## Current Status
 The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL wire, gRPC, and GraphQL components. PostgreSQL wire now has a production-owned, opt-in listener and bounded provider-backed DDL/DML/SELECT framing, but it does not establish authenticated PostgreSQL principal context, real JDBC interoperability, or durable multi-statement transaction semantics; see [SVR-PG-01](#in-progress). Native MCP networking is opt-in and wired into `HttpServer` startup, but MCP is not production-ready and remains disabled by default until its security, cancellation, transport, and interoperability gates pass.
+
+### Batch B1: MCP read registration migration
+
+- [~] **SVR-MCP-B1-01: Verify module-owned statistics/index reads**
+  (Target: DOC-WEEKLY-2026-W52). Implementation units compiled. Metadata now
+  explicitly contributes `get_stats` and `stats://database`; index explicitly
+  contributes `list_indexes`. The host owns and shares the database,
+  `SchemaManager`, and `SecondaryIndexManager`, and `attachDatabase()` no
+  longer constructs the secondary-index manager. Operations are typed and
+  synchronous, assert exact `READ_STATISTICS`/`READ_SCHEMA`, preserve
+  unavailable and denied semantics, and have no fallback or dual path. MCP edge
+  admission/revalidation retains credential revocation checks. E2E is pending
+  from the test agent; source registration does not itself establish effective
+  network publication.
+  Graph/query manager migration is expressly out of scope.
 
 On 2026-12-08, `themis_server` began constructing one process-shared
 `LoRAOrchestrator`, registering it with the lightweight LoRA factory and
@@ -791,7 +806,7 @@ and storage closes exactly once.
   tests alone. Coordinate with [cache](../cache/ROADMAP.md), including
   `CACHE-FUNC-05`: the admin-specific cache and query cache may be separate,
   and their L3 tenant-key composition is not thereby cross-tenant-safe.
-- [ ] **P1: Design and migrate a composition-based HTTP/MCP server core**
+- [~] **P1: Design and migrate a composition-based HTTP/MCP server core**
   (Target: v3.0.0, subject to security and contract gates). Execute the
   phased [implementation and documentation rollout plan](MODULAR_SERVER_IMPLEMENTATION_PLAN.md):
   inventory actual exposures and policies, define ownership and trusted
@@ -804,7 +819,12 @@ and storage closes exactly once.
   [stats candidate inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#stats-candidate-inventory)
   establishes different providers, responses and edge permissions. The
   [schema candidate inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#schema-candidate-inventory)
-  identifies a common domain operation but leaves acceptance open. For MCP,
+  is now implemented as Batch A: one host-owned schema manager and canonical
+  operation serve explicit HTTP and MCP contributions while retaining the
+  public names. MCP-local schema construction and this resource implementation
+  were removed. The 2026-12-24 Batch A CTests passed for canonical-operation
+  fail-closed behavior, real HTTP/MCP schema E2E, metadata security and MCP
+  network discovery/dispatch. For MCP,
   require query/schema/index consumers to use the same provider identities as
   the host HTTP composition; assert equivalent provider state,
   provider-unavailable behavior, and ownership/teardown ordering.
@@ -835,8 +855,14 @@ and storage closes exactly once.
   fallback is permitted. Focused source regressions cover real HTTP schema
   dispatch plus MCP schema/query dispatch, missing providers and zero metadata-
   provider access after revocation; execution evidence is not claimed in this
-  worktree. Broader sustained-load and credential-provider qualification remain
-  part of the transport qualification gates.
+  worktree. Batch A supersedes the former separately constructed schema path
+  with the one canonical operation and explicit endpoint contributions.
+  Deadline/cancellation are post-check publication fences because the source is
+  synchronous. `SchemaReadOperationBatchAFocusedTests` passed 2/2,
+  `SchemaReadBatchAE2EFocusedTests` passed 7/7, the metadata security target
+  passed 11/11, and `test_mcp_network_server_FocusedTests` passed. Broader
+  sustained-load and credential-provider
+  qualification remain part of the transport qualification gates.
 - [ ] **P1: Reconcile the published HTTP stats schema**
   (Target: v2.5.0). The static
   [OpenAPI document](../../docs/openapi.yaml) describes top-level
@@ -1733,10 +1759,12 @@ and storage closes exactly once.
   (Target: Q1 2027). `resourceMetadata` hardcodes `supported_operations`,
   including raw entity/index operations removed from network MCP; it does not
   derive the list from registered and authorized capabilities.
-  `resourceSchema` returns an error object with empty `nodes`/`edges` when its
-  manager is unavailable, but `handleResourcesRead` wraps any handler JSON as
-  a successful `resources/read` content result. `MCPIntegrationTest.ResourceRead`
-  asserts only the outer result exists. The published MCP API specification
+  Batch A removed the MCP-local `resourceSchema`; metadata explicitly
+  contributes `schema://database` over the canonical operation and emits
+  provider/denial errors as inner JSON. `handleResourcesRead` still wraps any
+  handler JSON as a successful `resources/read` content result, and existing
+  `MCPIntegrationTest.ResourceRead` assertions cover only the outer result.
+  The published MCP API specification
   also shows `themisdb://.../schema` and `themisdb://.../stats`, while default
   registration uses `schema://database` and `stats://database`.
   HTTP `subscriptions/listen` validates `notifications.resourceSubscriptions`
@@ -1754,6 +1782,11 @@ and storage closes exactly once.
   through the existing metadata-authorization P0, and test actual contents,
   unavailable providers, denied reads, URI parity and subscription
   acknowledgments/events.
+
+  Batch B1 likewise moved `stats://database` into metadata-owned explicit
+  registration and now uses a typed statistics operation. No generic resource
+  fallback remains, but E2E evidence for stats/index registration, exact
+  authorization, unavailable and revocation semantics is still pending.
 
 - [ ] **SVR-MCP-CAP-01: Align MCP handshake and capabilities across transports**
   (Target: Q1 2027). `handleInitialize` returns hardcoded protocol version

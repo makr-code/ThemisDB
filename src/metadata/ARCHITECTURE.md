@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors  
 **Created:** 2026-10-31  
-**Last Updated:** 2026-12-15
+**Last Updated:** 2026-12-24
 **Status:** review  
 **AI_Used:** true  
 **AI_Models:** unknown  
@@ -11,8 +11,8 @@
 **Human_Author:** ThemisDB Contributors  
 **Source level:** level1 — module-local  
 **SOT domain:** architecture-governance  
-**Canonical source references:** [metadata public headers](../../include/metadata/), [metadata implementations](./), [key schema contract](../../include/storage/key_schema.h), [key schema implementation](../storage/key_schema.cpp), [build source registration](../../cmake/CMakeLists.txt), [module tests](../../tests/metadata/CMakeLists.txt)
-**Related issue / milestone:** [#7362](https://github.com/makr-code/ThemisDB/issues/7362) · DOC-WEEKLY-2026-W44
+**Canonical source references:** [metadata public headers](../../include/metadata/), [schema read operation](../../include/metadata/schema_read_operation.h), [schema read endpoint registrations](../../include/metadata/schema_read_endpoints.h), [statistics read operation](../../include/metadata/metadata_stats_read_operation.h), [statistics read endpoint registrations](../../include/metadata/metadata_stats_read_endpoints.h), [metadata implementations](./), [host composition](../main_server.cpp), [key schema contract](../../include/storage/key_schema.h), [key schema implementation](../storage/key_schema.cpp), [build source registration](../../cmake/CMakeLists.txt), [module tests](../../tests/metadata/CMakeLists.txt)
+**Related issue / milestone:** [#7362](https://github.com/makr-code/ThemisDB/issues/7362) · DOC-WEEKLY-2026-W52
 
 > Exact model backend not verifiable from final document text alone.
 
@@ -25,13 +25,19 @@ generation.
 
 ## Provider / consumer boundary
 
-**Current:** [`SchemaManager`](../../include/metadata/schema_manager.h)
-provides schema and database metadata; [`McpServer`](../server/mcp_server.cpp)
-constructs one when attaching its database and uses it for `get_stats` and
-`get_schema`. HTTP constructs a separate manager and uses the same `toJSON()`
-operation for full schema reads; the two instances have independent caches.
-It consumes RocksDB and an optional index collaborator; the owner must retain
-those dependencies and respect each interface's synchronization contract.
+**Current:** the composition root owns one
+[`SchemaManager`](../../include/metadata/schema_manager.h) identity and one
+metadata-owned [`SchemaReadOperation`](../../include/metadata/schema_read_operation.h).
+HTTP `GET /api/v1/schema`, MCP `get_schema`, and MCP
+`schema://database` are explicit adapter contributions over that same
+operation. MCP no longer constructs a local schema manager or implements this
+full-schema construction/resource path inside `McpServer`. Batch B1 similarly
+adds one metadata-owned `MetadataStatsReadOperation` and explicit contributions
+for `get_stats` and `stats://database` over the same host-owned `SchemaManager`;
+it does not merge the HTTP `/stats` aggregate into that contract. The manager
+consumes RocksDB and an optional index
+collaborator; the composition root retains those dependencies and the operation.
+The explicit registries neither discover nor construct providers.
 Sampled schema, absent data and backend errors are not interchangeable.
 `HttpServer` separately loads `SchemaConstraints` and injects it into
 `SchemaApiHandler` and `SchemaConsistencyChecker`. The metadata batch-validation
@@ -54,6 +60,21 @@ must not be assumed equivalent. See [ROADMAP.md](ROADMAP.md) and the
   snapshot. Fixed and adaptive TTL reconfiguration is synchronized through the
   TTL/mutation mutex, and successful empty discoveries are cached until expiry
   or explicit refresh.
+- `SchemaReadOperation` is the canonical authorized read boundary. It requires
+  transport-trusted non-empty principal and tenant context, checks optional
+  cancellation and deadline before provider access, requires both source and
+  metadata security providers, and asserts exact `READ_SCHEMA` on the selected
+  resource before reading. It returns typed unavailable, denied, not-found,
+  deadline, cancellation, or backend outcomes instead of a success-shaped
+  empty fallback.
+- `MetadataStatsReadOperation` is the separate canonical MCP statistics-read
+  boundary. It requires an attached/open database, the shared
+  `SchemaManager`, and the metadata security provider, then asserts exact
+  `READ_STATISTICS` before the synchronous
+  `SchemaManager::getDatabaseMetadata()` call. It returns typed unavailable,
+  denied, deadline, cancellation or backend outcomes. MCP retains its
+  historical external response shapes; these are not equivalent to HTTP
+  `/stats`. There is no fallback provider or alternate registration.
 - `InformationSchema` constructs metadata rows from a `SchemaManager`; it is a
   read view, not an independent schema store.
 - `StatisticsCollector` samples entities, caches results, and persists
@@ -98,6 +119,11 @@ flowchart TD
     DB[RocksDBWrapper and stored entities] --> SM[SchemaManager]
     IX[SecondaryIndexManager, when supplied] --> SM
     HTTP[HttpServer] --> API[SchemaApiHandler]
+    HTTP --> REG[explicit HTTP endpoint registry]
+    HOST[main_server composition root] --> SRO[one SchemaReadOperation]
+    REG --> SRO
+    MCP[McpServer explicit endpoint registry] --> SRO
+    SRO --> SM
     HTTP --> CN[SchemaConstraints]
     API -->|explicit batch validation| CN
     HTTP --> SC[SchemaConsistencyChecker]
@@ -119,7 +145,34 @@ flowchart TD
 
 Kurzinterpretation: Stored entities feed schema discovery and statistics;
 those results supply read views, consistency checks, exports, and adapters.
-Lineage remains a separate in-memory path.
+The host-owned schema read operation is the sole full-schema read path for the
+preserved HTTP and MCP surfaces. Lineage remains a separate in-memory path.
+
+## Batch A schema-read publication boundary
+
+The transport adapters preserve the public contracts
+`GET /api/v1/schema`, MCP `get_schema`, and MCP `schema://database`. They do
+not add a shim, alternate route, or compatibility fallback. Identity is
+supplied only by the authenticated HTTP middleware or MCP trusted invocation
+context, never by caller arguments.
+
+The operation's source is synchronous `SchemaManager` work and therefore
+cannot be interrupted once dispatched. Cancellation and deadline are checked
+before source access and again after it returns; deadline expiry, cancellation,
+credential revocation, or an unavailable provider suppresses publication of a
+late result. The deadline is a publication fence, not an interruption
+mechanism. HTTP supplies the configured request timeout and rechecks the
+credential commit fence before publication. MCP currently supplies neither a
+deadline nor a cancellation token at this adapter boundary; its network
+admission and currentness checks remain transport-owned.
+
+Missing source or security providers and denied exact `READ_SCHEMA` grants are
+terminal typed outcomes. A denied grant is not retried through storage, and an
+unavailable provider is not replaced by a locally constructed manager or an
+empty schema. Table reads may explicitly return not-found; full-schema
+backend exceptions are typed backend failures. HTTP maps unavailable to 503,
+denial to 403, and deadline expiry to 408; MCP maps the canonical failure to
+its explicit JSON error content without a success payload.
 
 ## Sequenz (kritischer Ablauf)
 
@@ -193,10 +246,10 @@ looks up the
 same discovered name in the wrapper's index-metadata cache, so `rel` does not
 bind the actual `users` index definitions.
 
-[`buildCache`](schema_manager.cpp#L1026) publishes these value-owned
-`TableSchema` records to HTTP [`/schema`](../server/schema_api_handler.cpp#L202)
-and to MCP [`get_schema`](../server/mcp_server.cpp#L2473), both through
-`toJSON()`. HTTP also constructs a temporary
+[`buildCache`](schema_manager.cpp#L1026) publishes value-owned
+`TableSchema` records through the host-owned `SchemaReadOperation` to the
+explicit HTTP and MCP schema adapters. The adapters consume one manager
+identity. HTTP's remaining schema-handler APIs also construct a temporary
 [`InformationSchema`](../server/schema_api_handler.cpp#L870) over its manager.
 There, `table_catalog="def"` and `table_schema="main"` are fixed labels, not
 tenant/database resolution; columns and statistics are projections of the same

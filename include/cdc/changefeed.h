@@ -74,9 +74,12 @@ public:
          */
         nlohmann::json toJson() const;
         /**
-         * @brief From Json.
-         * @param[in] j Input parameter.
-         * @return Return value.
+         * @brief Decode one persisted ChangeEvent.
+         * @param j Versionless event JSON produced by toJson().
+         * @return A fully validated persisted event.
+         * @throws nlohmann::json::exception for malformed field types.
+         * @throws std::invalid_argument for zero sequence, empty key, or an
+         *         unknown event type.
          */
         static ChangeEvent fromJson(const nlohmann::json& j);
     };
@@ -139,7 +142,18 @@ public:
      */
     static std::shared_ptr<rocksdb::MergeOperator> makeSequenceMergeOperator();
 
-    explicit Changefeed(rocksdb::TransactionDB* db, 
+    /**
+     * @brief Open a strictly recoverable Changefeed view.
+     * @param db Borrowed RocksDB database; must outlive this object.
+     * @param cf Optional borrowed column family; `nullptr` selects default.
+     * @param retention Retention worker policy copied for this feed.
+     * @throws std::invalid_argument when @p db is null.
+     * @throws std::runtime_error when the sequence counter is corrupt,
+     *         unreadable, or missing while persisted events exist.
+     * @note Startup never reconstructs a counter from event maxima. Sequence
+     *       publication and event storage must remain one durable recovery unit.
+     */
+    explicit Changefeed(rocksdb::TransactionDB* db,
                         rocksdb::ColumnFamilyHandle* cf = nullptr,
                         RetentionPolicy retention = RetentionPolicy::defaults());
 
@@ -192,8 +206,12 @@ public:
         const std::string& checkpoint_id, uint64_t sequence);
 
     /**
-     * @brief Get Latest Sequence.
-     * @return Return value.
+     * @brief Read the exact durable published sequence.
+     * @return Highest sequence committed with its event.
+     * @throws std::runtime_error for corrupt, unreadable, or missing
+     *         counter state while events exist.
+     * @note Reads RocksDB so overlapping Changefeed writer instances cannot
+     *       expose a stale process-local watermark.
      */
     uint64_t getLatestSequence() const;
 
@@ -210,7 +228,10 @@ public:
     Watermarks getWatermarks() const;
 
     /**
-     * @brief Clear.
+     * @brief Atomically remove all events and reset the sequence.
+     * @throws CDCException when scan, staging, locking, or commit fails.
+     * @note Event deletions and counter reset become visible as one RocksDB
+     *       transaction, serialized with appenders.
      */
     void clear();
 
@@ -393,6 +414,8 @@ private:
     RetentionPolicy retention_policy_;
 
     static constexpr const char* KEY_PREFIX = "changefeed:";
+    static constexpr const char* COMPACTED_KEY_PREFIX =
+        "changefeed_compacted:";
     static constexpr const char* SEQUENCE_KEY = "changefeed_sequence";
     static constexpr const char* CHECKPOINT_KEY_PREFIX =
         "changefeed_consumer_checkpoint:";
@@ -403,6 +426,7 @@ private:
      * @return Return value.
      */
     std::string makeKey(uint64_t sequence) const;
+    std::string makeCompactedKey(uint64_t sequence) const;
     using AtomicEventWriter =
         std::function<bool(rocksdb::Transaction&, const ChangeEvent&)>;
 
@@ -424,18 +448,14 @@ private:
         bool synchronous_request);
 
     /**
-     * @brief Load the initial sequence counter value from RocksDB at construction.
-     * @return Return value.
-     * @details Handles both the binary little-endian uint64 format (new) and the legacy decimal-string format (old). Falls back to scanning events when the DB key cannot be read (e.g. unresolved Merge operands without a registered merge operator).
+     * @brief Load and validate the durable sequence counter.
+     * @return The exact last committed sequence.
+     * @throws std::runtime_error for corrupt/unreadable state or a missing
+     *         counter while persisted Changefeed events exist.
+     * @note Binary and legacy decimal encodings are accepted; no event scan
+     *       is used to synthesize a missing or invalid counter.
      */
     uint64_t loadInitialSequence() const;
-
-    /**
-     * @brief Scan all stored changefeed events and return the maximum sequence number.
-     * @return Return value.
-     * @details Used as a crash-recovery fallback when loadInitialSequence() cannot read SEQUENCE_KEY directly.
-     */
-    uint64_t scanMaxSequence() const;
 
     mutable std::atomic<uint64_t> sequence_recovery_errors_{0};
     

@@ -818,6 +818,19 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             )
         )
 
+        agent = yaml.safe_load(
+            (
+                ROOT
+                / ".github"
+                / "agents"
+                / "themisdb-roadmap-implementer.agent.md"
+            )
+            .read_text(encoding="utf-8")
+            .split("---", 2)[1]
+        )
+        self.assertIs(agent["user-invocable"], True)
+        self.assertIs(agent["disable-model-invocation"], True)
+
     def test_copilot_templates_require_research_plan_todo_execute_verify(self) -> None:
         templates = [
             ROOT / ".github" / "pull_request_template.md",

@@ -357,7 +357,15 @@ std::vector<json> CdcWebSocketHandler::pollEvents(Changefeed &feed) {
             sub.last_scanned_sequence = last_scanned_sequence;
             sub.last_sent_sequence = last_delivered_sequence;
         } catch (const std::exception &e) {
-            THEMIS_ERROR("CdcWebSocketHandler: poll error for subscription '{}': {}", id, e.what());
+            THEMIS_ERROR(
+                "CdcWebSocketHandler: poll error for subscription '{}': {}",
+                id, e.what());
+            frames.push_back({
+                {"action", "error"},
+                {"id", id},
+                {"message", "changefeed replay failed"}});
+            it = subscriptions_.erase(it);
+            continue;
         }
         ++it;
     }

@@ -133,10 +133,9 @@ TEST_F(AsyncSSEStreamTest, BackpressureHandlingWhenQueueFull) {
     std::ostringstream output = {};
 
     AsyncSSEStream::Config config;
-    config.max_buffered_events = 10;      // Small buffer to trigger backpressure
+    config.max_tracked_events = 10;       // Bounded in-flight delivery state
     config.max_duration_seconds = 2;
     config.heartbeat_interval_ms = 0;
-    config.drop_oldest_on_overflow = true;
 
     AsyncSSEStream stream(changefeed_, output, "", config);
 

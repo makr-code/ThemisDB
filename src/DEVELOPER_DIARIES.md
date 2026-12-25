@@ -17,7 +17,7 @@ Automatically refreshed from module roadmaps and explicitly supported task docum
 <!-- developer-diary-managed:start -->
 
 Scan inventory: 75 module directories, 1691 Markdown files, 239 supported task sources.
-Tasks: 2835 open, 736 in progress, 101 uncertain/blocked, 14 issue/PR-linked.
+Tasks: 2831 open, 738 in progress, 101 uncertain/blocked, 14 issue/PR-linked.
 
 Priority order is explicit source priority only (critical, high, medium, low); unspecified items remain unranked.
 This is a derived index, not a module contract or completion/status assertion. Module-local sources remain authoritative.
@@ -123,7 +123,7 @@ Explicit open/in-progress entries: 32; all extracted entries: 32.
 
 ### `cdc`
 
-Explicit open/in-progress entries: 46; all extracted entries: 46.
+Explicit open/in-progress entries: 44; all extracted entries: 44.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** \*\*P0: Reconcile SSE replay, subscription, and acknowledged cursors\*\* — Context: CDC Module Roadmap &gt; In Progress &gt; HTTP, SSE and tenant\-bound delivery contract — `src/cdc/ROADMAP.md:64`
@@ -387,9 +387,9 @@ Explicit open/in-progress entries: 36; all extracted entries: 40.
 Explicit open/in-progress entries: 29; all extracted entries: 35.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
-- [~] **unranked** re\-baseline p95/p99 envelopes for metadata access and cache operations \(Target: Q1 2027\) — independent\-process p50/p95/p99 plus peak\-RSS runner delivered; representative hardware and approved thresholds pending — Context: Metadata Module Roadmap &gt; In Progress — `src/metadata/ROADMAP.md:61`
-- [~] **unranked** broaden benchmark depth beyond cache\-centric metadata hot paths \(Target: Q1 2027\) — Context: Metadata Module Roadmap &gt; In Progress — `src/metadata/ROADMAP.md:62`
-- [~] **unranked** harden long\-running reliability under sustained schema mutation pressure \(Target: Q1 2027\) — Context: Metadata Module Roadmap &gt; In Progress — `src/metadata/ROADMAP.md:63`
+- [~] **unranked** re\-baseline p95/p99 envelopes for metadata access and cache operations \(Target: Q1 2027\) — independent\-process p50/p95/p99 plus peak\-RSS runner delivered; representative hardware and approved thresholds pending — Context: Metadata Module Roadmap &gt; In Progress — `src/metadata/ROADMAP.md:79`
+- [~] **unranked** broaden benchmark depth beyond cache\-centric metadata hot paths \(Target: Q1 2027\) — Context: Metadata Module Roadmap &gt; In Progress — `src/metadata/ROADMAP.md:80`
+- [~] **unranked** harden long\-running reliability under sustained schema mutation pressure \(Target: Q1 2027\) — Context: Metadata Module Roadmap &gt; In Progress — `src/metadata/ROADMAP.md:81`
 
 ### `network`
 

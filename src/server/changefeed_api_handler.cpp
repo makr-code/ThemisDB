@@ -16,7 +16,6 @@
 #include "cdc/changefeed.h"
 #include "cdc/cdc_admin.h"
 #ifdef THEMIS_ENABLE_SSE
-#include "server/sse_connection_manager.h"
 #endif
 #include "server/auth_middleware.h"
 #include "utils/input_validator.h"
@@ -182,11 +181,12 @@ AsyncSSEStream::AsyncSSEStream(
     , output_(output)
     , consumer_id_(consumer_id)
     , config_(config)
-    , callback_state_(std::make_shared<CallbackState>(config))
+    , already_emitted_sequences_(config.already_emitted_sequences)
+    , last_scanned_sequence_(config.from_sequence)
     , last_heartbeat_time_(std::chrono::steady_clock::now())
     , stream_start_time_(std::chrono::steady_clock::now())
 {
-    callback_state_->output_bytes.store(
+    output_bytes_.store(
         config.initial_output_bytes, std::memory_order_relaxed);
     // Initialize heartbeat timer
     last_heartbeat_time_ = std::chrono::steady_clock::now();
@@ -197,7 +197,7 @@ AsyncSSEStream::~AsyncSSEStream() noexcept {
 }
 
 size_t AsyncSSEStream::getDroppedEventCount() const noexcept {
-    return callback_state_->dropped_events.load(std::memory_order_relaxed);
+    return dropped_events_.load(std::memory_order_relaxed);
 }
 
 uint64_t AsyncSSEStream::getTotalDroppedEventCount() noexcept {
@@ -205,135 +205,92 @@ uint64_t AsyncSSEStream::getTotalDroppedEventCount() noexcept {
 }
 
 bool AsyncSSEStream::outputLimitExceeded() const noexcept {
-    return callback_state_->output_limit_exceeded.load(
+    return output_limit_exceeded_.load(
         std::memory_order_acquire);
 }
 
-void AsyncSSEStream::onChangeEvent(
-    const std::shared_ptr<CallbackState>& state,
-    const Changefeed::ChangeEvent& evt) noexcept {
-    if (!state || !state->active.load(std::memory_order_acquire)) {
-        return;  // Stream is closed, ignore events
+bool AsyncSSEStream::pollAndDeliver(
+    const std::string& key_prefix,
+    const std::set<Changefeed::ChangeEventType>& event_types) {
+    Changefeed::ListOptions options;
+    options.from_sequence = last_scanned_sequence_;
+    options.limit = config_.max_events_per_drain;
+    const auto events = changefeed_->listEvents(options);
+
+    for (const auto& event : events) {
+        last_scanned_sequence_ = event.sequence;
+        if (!key_prefix.empty() &&
+            event.key.rfind(key_prefix, 0) != 0) {
+            continue;
+        }
+        if (!event_types.empty() && !event_types.contains(event.type)) {
+            continue;
+        }
+        if (already_emitted_sequences_.contains(event.sequence)) {
+            continue;
+        }
+        if (event_count_.load(std::memory_order_relaxed) >=
+            config_.max_tracked_events) {
+            dropped_events_.fetch_add(1, std::memory_order_relaxed);
+            g_sse_dropped_events.fetch_add(
+                1, std::memory_order_relaxed);
+            should_close_.store(true, std::memory_order_release);
+            return false;
+        }
+
+        const std::string event_json = event.toJson().dump();
+        const size_t frame_bytes =
+            std::string("id: ").size() +
+            std::to_string(event.sequence).size() + 1 +
+            std::string("data: ").size() + event_json.size() + 2;
+        const size_t current_bytes =
+            output_bytes_.load(std::memory_order_relaxed);
+        if (frame_bytes > config_.max_output_bytes ||
+            current_bytes > config_.max_output_bytes - frame_bytes) {
+            output_limit_exceeded_.store(
+                true, std::memory_order_release);
+            should_close_.store(true, std::memory_order_release);
+            return false;
+        }
+
+        const auto deliver = [&] {
+            output_ << "id: " << event.sequence << "\n";
+            output_ << "data: " << event_json << "\n\n";
+            output_.flush();
+            output_bytes_.fetch_add(
+                frame_bytes, std::memory_order_relaxed);
+        };
+        if (delivery_authorizer_ && !delivery_authorizer_(deliver)) {
+            should_close_.store(true, std::memory_order_release);
+            return false;
+        }
+        if (!delivery_authorizer_) {
+            deliver();
+        }
+
+        event_count_.fetch_add(1, std::memory_order_relaxed);
+        already_emitted_sequences_.insert(event.sequence);
+        std::lock_guard<std::mutex> lock(delivered_mutex_);
+        delivered_events_.push_back(event);
     }
-
-    try {
-        std::lock_guard<std::mutex> lock(state->queue_mutex);
-        if (!state->active.load(std::memory_order_acquire)) {
-            return;
-        }
-
-        // Check for backpressure
-        if (state->event_queue.size() >= state->config.max_buffered_events) {
-            state->dropped_events.fetch_add(1, std::memory_order_relaxed);
-            g_sse_dropped_events.fetch_add(1, std::memory_order_relaxed);
-
-            if (state->config.drop_oldest_on_overflow &&
-                !state->event_queue.empty()) {
-                state->event_queue.erase(state->event_queue.begin());
-            } else if (!state->config.drop_oldest_on_overflow) {
-                // Drop newest: don't enqueue this event
-                return;
-            }
-        }
-
-        // Enqueue the event
-        QueuedEvent queued;
-        queued.event = evt;
-        queued.enqueued_at_ms = std::chrono::system_clock::now().time_since_epoch().count() / 1'000'000;
-        state->event_queue.push_back(queued);
-    } catch (const std::exception& ex) {
-        THEMIS_WARN("AsyncSSEStream::onChangeEvent caught exception: {}", ex.what());
-    }
-}
-
-void AsyncSSEStream::drainEventQueue() noexcept {
-    try {
-        std::vector<QueuedEvent> to_send;
-        {
-            std::lock_guard<std::mutex> lock(callback_state_->queue_mutex);
-            const auto count = std::min(
-                config_.max_events_per_drain,
-                callback_state_->event_queue.size());
-            to_send.assign(
-                std::make_move_iterator(callback_state_->event_queue.begin()),
-                std::make_move_iterator(
-                    callback_state_->event_queue.begin() +
-                    static_cast<std::ptrdiff_t>(count)));
-            callback_state_->event_queue.erase(
-                callback_state_->event_queue.begin(),
-                callback_state_->event_queue.begin() +
-                    static_cast<std::ptrdiff_t>(count));
-        }
-
-        for (const auto& queued : to_send) {
-            try {
-                const std::string event_json = queued.event.toJson().dump();
-                const size_t frame_bytes =
-                    std::string("id: ").size() +
-                    std::to_string(queued.event.sequence).size() + 1 +
-                    std::string("data: ").size() + event_json.size() + 2;
-                const size_t current_bytes =
-                    callback_state_->output_bytes.load(
-                        std::memory_order_relaxed);
-                if (frame_bytes > config_.max_output_bytes ||
-                    current_bytes > config_.max_output_bytes - frame_bytes) {
-                    callback_state_->output_limit_exceeded.store(
-                        true, std::memory_order_release);
-                    should_close_.store(true, std::memory_order_release);
-                    break;
-                }
-                const auto deliver = [&] {
-                    output_ << "id: " << queued.event.sequence << "\n";
-                    output_ << "data: " << event_json << "\n\n";
-                    output_.flush();
-                    callback_state_->output_bytes.fetch_add(
-                        frame_bytes, std::memory_order_relaxed);
-                };
-                if (delivery_authorizer_ && !delivery_authorizer_(deliver)) {
-                    should_close_.store(true, std::memory_order_release);
-                    break;
-                }
-                if (!delivery_authorizer_) {
-                    deliver();
-                }
-                event_count_.fetch_add(1, std::memory_order_relaxed);
-                
-                // Track delivered event for at-least-once guarantees
-                {
-                    /**
-                     * @brief Lock.
-                     * @param[in] delivered_mutex_ Input parameter.
-                     * @return Return value.
-                     */
-                    std::lock_guard<std::mutex> lock(delivered_mutex_);
-                    delivered_events_.push_back(queued.event);
-                }
-            } catch (const std::exception& ex) {
-                THEMIS_WARN("AsyncSSEStream::drainEventQueue write failed: {}", ex.what());
-                should_close_.store(true, std::memory_order_release);
-                break;
-            }
-        }
-    } catch (const std::exception& ex) {
-        THEMIS_WARN("AsyncSSEStream::drainEventQueue caught exception: {}", ex.what());
-    }
+    return true;
 }
 
 void AsyncSSEStream::sendHeartbeat() noexcept {
     try {
         constexpr std::string_view heartbeat = ": heartbeat\n\n";
         const size_t current_bytes =
-            callback_state_->output_bytes.load(std::memory_order_relaxed);
+            output_bytes_.load(std::memory_order_relaxed);
         if (heartbeat.size() > config_.max_output_bytes ||
             current_bytes > config_.max_output_bytes - heartbeat.size()) {
-            callback_state_->output_limit_exceeded.store(
+            output_limit_exceeded_.store(
                 true, std::memory_order_release);
             should_close_.store(true, std::memory_order_release);
             return;
         }
         output_ << ": heartbeat\n\n";
         output_.flush();
-        callback_state_->output_bytes.fetch_add(
+        output_bytes_.fetch_add(
             heartbeat.size(), std::memory_order_relaxed);
         heartbeat_count_.fetch_add(1, std::memory_order_relaxed);
     } catch (const std::exception& ex) {
@@ -347,7 +304,7 @@ void AsyncSSEStream::sendHeartbeat() noexcept {
  * @param[in] key_prefix Input parameter.
  * @param[in] event_types Input parameter.
  * @return Return value.
- * @details Calls: THEMIS_WARN(), subscribe(), onChangeEvent(), active(), THEMIS_DEBUG(), id(), std::chrono::seconds(), std::chrono::milliseconds().
+ * @throws std::runtime_error when strict replay or storage access fails.
  */
 size_t AsyncSSEStream::run(
     const std::string& key_prefix,
@@ -359,70 +316,51 @@ size_t AsyncSSEStream::run(
         return 0;
     }
 
-    try {
-        delivery_authorizer_ = std::move(delivery_authorizer);
-        // Create subscription filter
-        Changefeed::SubscriptionFilter filter;
-        filter.key_prefix = key_prefix;
-        filter.event_types = event_types;
+    delivery_authorizer_ = std::move(delivery_authorizer);
+    const auto max_duration =
+        std::chrono::seconds(config_.max_duration_seconds);
+    const auto heartbeat_interval =
+        std::chrono::milliseconds(config_.heartbeat_interval_ms);
 
-        // Subscribe to events
-        std::weak_ptr<CallbackState> callback_state = callback_state_;
-        subscription_handle_ = changefeed_->subscribe(filter, [callback_state](
-                const Changefeed::ChangeEvent& evt) {
-            if (auto state = callback_state.lock()) {
-                onChangeEvent(state, evt);
-            }
-        });
-
-        if (!subscription_handle_.active()) {
-            THEMIS_WARN("AsyncSSEStream::run: subscription failed");
-            return 0;
+    while (active_.load(std::memory_order_acquire) &&
+           !should_close_.load(std::memory_order_acquire) &&
+           std::chrono::steady_clock::now() - stream_start_time_ <
+               max_duration) {
+        if (delivery_authorizer_ && !delivery_authorizer_([] {})) {
+            should_close_.store(true, std::memory_order_release);
+            break;
         }
+        pollAndDeliver(key_prefix, event_types);
 
-        THEMIS_DEBUG("AsyncSSEStream::run: subscribed with id={}", subscription_handle_.id());
-
-        // Main event loop
-        const auto max_duration = std::chrono::seconds(config_.max_duration_seconds);
-        const auto heartbeat_interval = std::chrono::milliseconds(config_.heartbeat_interval_ms);
-
-        while (callback_state_->active.load(std::memory_order_acquire) &&
-               !should_close_.load(std::memory_order_acquire) &&
-               std::chrono::steady_clock::now() - stream_start_time_ < max_duration) {
-            // Drain any queued events
-            if (delivery_authorizer_ && !delivery_authorizer_([] {})) {
-                should_close_.store(true, std::memory_order_release);
-                break;
-            }
-            drainEventQueue();
-
-            // Check if heartbeat is needed
-            auto now = std::chrono::steady_clock::now();
-            if (config_.heartbeat_interval_ms > 0 &&
-                now - last_heartbeat_time_ >= heartbeat_interval) {
-                sendHeartbeat();
-                last_heartbeat_time_ = now;
-            }
-
-            // Sleep briefly to prevent busy-wait
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        const auto now = std::chrono::steady_clock::now();
+        if (config_.heartbeat_interval_ms > 0 &&
+            now - last_heartbeat_time_ >= heartbeat_interval) {
+            sendHeartbeat();
+            last_heartbeat_time_ = now;
         }
-
-        THEMIS_DEBUG("AsyncSSEStream::run: stream closed after {} events",
-                    event_count_.load(std::memory_order_acquire));
-
-        return event_count_.load(std::memory_order_acquire);
-    } catch (const std::exception& ex) {
-        THEMIS_ERROR("AsyncSSEStream::run caught exception: {}", ex.what());
-        callback_state_->active.store(false, std::memory_order_release);
-        return event_count_.load(std::memory_order_acquire);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
+
+    const uint64_t latest_sequence = changefeed_->getLatestSequence();
+    if (last_scanned_sequence_ < latest_sequence) {
+        const uint64_t incomplete =
+            latest_sequence - last_scanned_sequence_;
+        dropped_events_.fetch_add(
+            static_cast<size_t>(incomplete),
+            std::memory_order_relaxed);
+        g_sse_dropped_events.fetch_add(
+            incomplete, std::memory_order_relaxed);
+        should_close_.store(true, std::memory_order_release);
+    }
+
+    THEMIS_DEBUG("AsyncSSEStream::run: stream closed after {} events",
+                event_count_.load(std::memory_order_acquire));
+    return event_count_.load(std::memory_order_acquire);
 }
 
 void AsyncSSEStream::close() noexcept {
-    callback_state_->active.store(false, std::memory_order_release);
+    active_.store(false, std::memory_order_release);
     should_close_.store(true, std::memory_order_release);
-    subscription_handle_.cancel();
 }
 
 std::vector<Changefeed::ChangeEvent> AsyncSSEStream::getDeliveredEvents() const noexcept {
@@ -932,20 +870,20 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
         // Advise client reconnect delay
         body << "retry: " << retry_ms << "\n\n";
         
-        // Live delivery owns one Changefeed subscription; no injected writer or
-        // parallel manager poller can bypass per-frame authorization.
+        // One bounded polling owner serves backlog and live events; no callback
+        // queue or parallel manager poller can fork cursor ownership.
 #ifdef THEMIS_ENABLE_SSE
         if (keep_alive) {
             span.setAttribute("sse.consumer_id", consumer_id);
 
             try {
                 AsyncSSEStream::Config stream_config;
-                stream_config.max_buffered_events = 1000;
+                stream_config.max_tracked_events = 1000;
                 stream_config.max_events_per_drain = max_events_per_drain;
+                stream_config.from_sequence = from_seq;
                 stream_config.heartbeat_interval_ms = heartbeat_ms_override > 0
                     ? heartbeat_ms_override : 15000;
                 stream_config.max_duration_seconds = max_seconds;
-                stream_config.drop_oldest_on_overflow = true;
                 stream_config.max_output_bytes = kMaxCdcResponseBytes;
 
                 if (!consumer_id.empty()) {
@@ -964,6 +902,8 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
                                         "CDC SSE response byte limit exceeded");
                                 }
                                 body << frame;
+                                stream_config.already_emitted_sequences.insert(
+                                    ev.sequence);
                             }
                         });
                     if (!authorized) {
@@ -989,10 +929,10 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
                         req);
                 }
                 if (stream.getDroppedEventCount() != 0) {
-                    span.setStatus(false, "queue_overflow");
+                    span.setStatus(false, "delivery_tracking_limit");
                     return makeErrorResponse(
                         http::status::service_unavailable,
-                        "CDC SSE queue overflow; delivery window is incomplete",
+                        "CDC SSE delivery tracking limit; window is incomplete",
                         req);
                 }
 
@@ -1013,7 +953,7 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
                     }
                 }
 
-                span.setAttribute("sse.delivery_mode", "async_event_driven");
+                span.setAttribute("sse.delivery_mode", "single_owner_polling");
                 span.setAttribute("sse.events_delivered", static_cast<int64_t>(events_delivered));
                 span.setAttribute("sse.heartbeats", static_cast<int64_t>(stream.getHeartbeatCount()));
                 span.setAttribute("sse.dropped_events", static_cast<int64_t>(stream.getDroppedEventCount()));

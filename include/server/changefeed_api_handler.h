@@ -38,16 +38,15 @@ namespace server {
 namespace beast = boost::beast;
 namespace http = beast::http;
 
-class SseConnectionManager;
-
 struct AsyncSSEStreamConfig {
-    size_t max_buffered_events = 1000;
+    size_t max_tracked_events = 1000;
     size_t max_events_per_drain = 100;
     size_t initial_output_bytes = 0;
     size_t max_output_bytes = 8 * 1024 * 1024;
+    uint64_t from_sequence = 0;
     uint32_t heartbeat_interval_ms = 15000;
     uint32_t max_duration_seconds = 300;
-    bool drop_oldest_on_overflow = true;
+    std::set<uint64_t> already_emitted_sequences;
 };
 
 class AsyncSSEStream {
@@ -96,26 +95,10 @@ public:
     std::vector<Changefeed::ChangeEvent> getDeliveredEvents() const noexcept;
 
 private:
-    struct QueuedEvent {
-        Changefeed::ChangeEvent event;
-        int64_t enqueued_at_ms = 0;
-    };
-
-    /**
-     * @brief On Change Event.
-     * @param[in] evt Input parameter.
-     * @note Exception safety: noexcept.
-     */
-    struct CallbackState;
-    static void onChangeEvent(
-        const std::shared_ptr<CallbackState>& state,
-        const Changefeed::ChangeEvent& evt) noexcept;
-
-    /**
-     * @brief Drain Event Queue.
-     * @note Exception safety: noexcept.
-     */
-    void drainEventQueue() noexcept;
+    /// @brief Poll and emit one bounded, strictly ordered replay window.
+    bool pollAndDeliver(
+        const std::string& key_prefix,
+        const std::set<Changefeed::ChangeEventType>& event_types);
 
     /**
      * @brief Send Heartbeat.
@@ -128,30 +111,16 @@ private:
     std::string consumer_id_;
     Config config_;
 
-    Changefeed::SubscriptionHandle subscription_handle_;
-
-    struct CallbackState {
-        explicit CallbackState(const Config& stream_config)
-            : config(stream_config)
-        {
-        }
-
-        Config config;
-        std::mutex queue_mutex;
-        std::vector<QueuedEvent> event_queue;
-        std::atomic<bool> active{true};
-        std::atomic<size_t> dropped_events{0};
-        std::atomic<size_t> output_bytes{0};
-        std::atomic<bool> output_limit_exceeded{false};
-    };
-
-    std::shared_ptr<CallbackState> callback_state_;
-    
     mutable std::mutex delivered_mutex_;
     std::vector<Changefeed::ChangeEvent> delivered_events_;
+    std::set<uint64_t> already_emitted_sequences_;
+    uint64_t last_scanned_sequence_{0};
 
+    std::atomic<bool> active_{true};
     std::atomic<bool> should_close_{false};
-
+    std::atomic<size_t> output_bytes_{0};
+    std::atomic<size_t> dropped_events_{0};
+    std::atomic<bool> output_limit_exceeded_{false};
     std::atomic<size_t> event_count_{0};
     std::atomic<size_t> heartbeat_count_{0};
 

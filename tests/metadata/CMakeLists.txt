@@ -693,13 +693,26 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_schema_api_metadata_security.cpp")
         test_schema_api_metadata_security.cpp
     )
 
+    set(_schema_api_metadata_security_test_libs ${TEST_LIBS})
+    if(WIN32)
+        target_sources(test_schema_api_metadata_security_focused PRIVATE
+            ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
+        )
+        list(REMOVE_ITEM _schema_api_metadata_security_test_libs
+            GTest::gtest_main
+            ${TEST_GMOCK_LIB})
+        if(TARGET GTest::gtest)
+            list(APPEND _schema_api_metadata_security_test_libs GTest::gtest)
+        endif()
+    endif()
+
     target_include_directories(test_schema_api_metadata_security_focused PRIVATE
         ${THEMIS_ROOT_DIR}/include
         ${THEMIS_ROOT_DIR}/src
     )
 
     target_link_libraries(test_schema_api_metadata_security_focused PRIVATE
-        ${TEST_LIBS}
+        ${_schema_api_metadata_security_test_libs}
         themis_core
         Threads::Threads
     )
@@ -715,6 +728,26 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_schema_api_metadata_security.cpp")
         TIER unit
         TIMEOUT 60
         LABELS security rbac http access-control
+    )
+
+    add_test(
+        NAME SchemaReadOperationBatchAFocusedTests
+        COMMAND $<TARGET_FILE:test_schema_api_metadata_security_focused>
+            --gtest_filter=SchemaApiMetadataSecurityTest.MissingProviderFailsClosedBeforeSchemaManager:SchemaReadOperationTest.UnknownOrInvalidScopeFailsClosed
+    )
+    set_tests_properties(SchemaReadOperationBatchAFocusedTests PROPERTIES
+        LABELS "module:metadata;metadata;schema;batch_a;focused"
+        TIMEOUT 60
+    )
+
+    add_test(
+        NAME MetadataStatsReadOperationBatchB1FocusedTests
+        COMMAND $<TARGET_FILE:test_schema_api_metadata_security_focused>
+            --gtest_filter=MetadataStatsReadOperationBatchB1Test.*
+    )
+    set_tests_properties(MetadataStatsReadOperationBatchB1FocusedTests PROPERTIES
+        LABELS "module:metadata;metadata;statistics;batch_b1;focused"
+        TIMEOUT 60
     )
 endif()
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-20"
+Last Updated: "2026-12-24"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -168,8 +168,10 @@ server but is not wired as production ingress.
 **Current:** `HttpServer` provides listener, dispatch and session services
 to clients, while consuming storage, index, transaction and CDC collaborators.
 `McpServer` provides registered tools/resources/prompts to its transports;
-[`attachDatabase`](mcp_server.cpp) also constructs its own query and index
-collaborators. The `ToolHandler` signature accepts JSON arguments only.
+[`attachDatabase`](mcp_server.cpp) still constructs its local graph/query
+dependencies but no longer constructs a `SecondaryIndexManager`. The host
+injects that shared manager through `attachSecondaryIndexManager()`. The
+`ToolHandler` signature accepts JSON arguments only.
 HTTP-hosted MCP passes the authenticated user ID into
 `handleProtocolRequest()`, which scopes it to tool dispatch and guard/approval
 handling; this does not bind it to a per-collection query policy.
@@ -186,6 +188,18 @@ composition. `HttpServer` creates `McpServer` and attaches the database when
 MCP is enabled, but does not attach an orchestrator. The claimed Group 3
 management surface is therefore not source-backed; see
 [SVR-MCP-EXT-01](ROADMAP.md#mid-term-6-12-months).
+
+Batch B1 registers statistics and index-list reads as explicit domain-owned MCP
+contributions. Metadata contributes `get_stats` and `stats://database`; index
+contributes `list_indexes`. `main_server` composes the typed operations from
+the host-owned database, `SchemaManager`, `SecondaryIndexManager`, and security
+provider. The operations require exact `READ_STATISTICS` or `READ_SCHEMA`;
+MCP edge authorization and credential revalidation occur before synchronous
+dispatch. Unavailable and denied outcomes stay distinct. No fallback, local
+secondary-index manager, or dual handler is present. The B1 units compiled,
+but E2E is pending. Effective MCP availability is therefore not claimed from
+registration or compilation alone. Graph/query manager
+migration is outside B1.
 
 The optional Agent Skills HTTP host is a separate `HttpServer` path. When
 `llm.agent_skills.enabled` is explicitly true, `main_server` completes the
@@ -469,13 +483,12 @@ operations; see
 
 Default MCP resources also need a truthful provider contract.
 `resourceMetadata` hardcodes supported operations that include raw entity and
-index tools removed from network MCP. `resourceSchema` returns an error object
-with empty schema arrays when its manager is unavailable, but
-`handleResourcesRead` still wraps that object in a successful content result.
-The `schema://database` resource calls `SchemaManager::toJSON` without
-consulting the optional metadata-provider authorization check used by the
-HTTP schema path; the existing schema-authorization P0 must cover this
-resource as well. See
+index tools removed from network MCP. For the Batch A schema path,
+`schema://database` is no longer a default transport-local `resourceSchema`:
+metadata explicitly contributes it over the canonical host-owned operation.
+The remaining generic `handleResourcesRead` wrapper still represents handler
+JSON as resource content, so newly contributed errors must not be confused
+with the absence of a JSON-RPC-level read result. See
 [SVR-MCP-RES-01](ROADMAP.md#short-term-3-6-months).
 
 **Target:** Compose explicit module operations into HTTP/MCP adapters; publish
@@ -537,18 +550,24 @@ identity, pre-scan authorization and policy-provider binding in the
 
 The HTTP `/stats` and MCP `get_stats` candidates do not currently consume the
 same operation: HTTP composes server counters and RocksDB statistics, whereas
-MCP reads metadata through its own `SchemaManager`. Their response shapes and
+MCP reads metadata through the host-injected `SchemaManager`. Their response shapes and
 edge policies differ. The [plan's candidate inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#stats-candidate-inventory)
 records the evidence and leaves the shared-slice selection open.
-By contrast, HTTP `/api/v1/schema` and MCP `get_schema` both invoke
-`SchemaManager::toJSON()` on separately owned managers. Their reviewed
-authorization boundary is aligned: the host-injected metadata provider,
-enabled authenticator, verified principal/tenant, database-tenant check and
-metadata grant are evaluated before either manager is called. A missing
-provider is terminal (HTTP 503; MCP provider-unavailable error), never an
-instruction to scan. Response envelope and cache state may still differ. The
+By contrast, HTTP `GET /api/v1/schema`, MCP `get_schema`, and MCP
+`schema://database` now invoke one host-owned
+`metadata::SchemaReadOperation`. `main_server` creates the one `SchemaManager`
+and operation; HTTP and MCP receive explicit registrations rather than
+discovering or constructing providers. The same operation checks the trusted
+principal/tenant, exact `READ_SCHEMA` grant, and provider availability before
+the synchronous manager call. Missing providers and denied grants are terminal
+outcomes (HTTP 503/403; explicit MCP error content), not instructions to scan
+through another manager or return an empty schema. HTTP deadline and post-call
+credential checks suppress stale publication; cancellation and deadline are
+post-checks because `SchemaManager` cannot be interrupted after dispatch. MCP
+preserves its protocol-specific result envelope and currently supplies no
+deadline or stop token to this operation. The
 [schema candidate inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#schema-candidate-inventory)
-specifies the prerequisites before treating this as a shared vertical slice.
+records the implemented source shape and the remaining E2E evidence gate.
 The [RPC/wire inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#schema-across-rpc-and-wire)
 distinguishes per-collection RPC metadata from full-schema reads and the two
 different wire implementations; it does not assert optional listeners are live.

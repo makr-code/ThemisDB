@@ -101,9 +101,11 @@
 #include "toolbox/toolbox_registry.h"
 #include "transaction/transaction_manager.h"
 #ifdef THEMIS_ENABLE_HTTP_SERVER
+#include "metadata/metadata_stats_read_operation.h"
 #include "metadata/schema_manager.h"
 #include "metadata/schema_read_endpoints.h"
 #include "metadata/schema_read_operation.h"
+#include "index/index_list_read_operation.h"
 #include "server/http_server.h"
 #endif
 #ifdef THEMIS_ENABLE_POSTGRES_WIRE
@@ -5381,8 +5383,19 @@ int main(int argc, char* argv[]) {
             themis::metadata::makeSchemaReadOperation(
                 schema_manager,
                 server_config.metadata_security_provider);
+        auto metadata_stats_read_operation =
+            themis::metadata::makeMetadataStatsReadOperation(
+                db, schema_manager,
+                server_config.metadata_security_provider);
+        auto index_list_read_operation =
+            themis::index::makeIndexListReadOperation(
+                db, schema_manager, secondary_index,
+                server_config.metadata_security_provider);
         server_config.schema_manager = schema_manager;
         server_config.schema_read_operation = schema_read_operation;
+        server_config.metadata_stats_read_operation =
+            metadata_stats_read_operation;
+        server_config.index_list_read_operation = index_list_read_operation;
 
         g_server = std::make_shared<server::HttpServer>(
             server_config,
@@ -5405,7 +5418,8 @@ int main(int argc, char* argv[]) {
             *g_server,
             schema_read_operation,
             g_server->getAuthMiddleware(),
-            server_config.entity_tenant_id);
+            server_config.entity_tenant_id,
+            std::chrono::milliseconds(server_config.request_timeout_ms));
         g_server->setHostReadiness(host_readiness);
         g_server->setTensorIndexManager(tensor_index_mgr);
         g_server->setScopedVectorWriterRegistry(

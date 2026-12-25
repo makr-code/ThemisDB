@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-12-15
+**Last Updated:** 2026-12-24
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -11,8 +11,8 @@
 **Human_Author:** ThemisDB Contributors
 **Source level:** level1 — module-local
 **SOT domain:** api-contract
-**Canonical source references:** [metadata public headers](../../include/metadata/), [catalog exporter API](../../include/metadata/catalog_exporter.h), [AQL schema adapter](../../include/metadata/aql_schema_bridge.h)
-**Related issue / milestone:** [#7133](https://github.com/makr-code/ThemisDB/issues/7133), [#7530](https://github.com/makr-code/ThemisDB/issues/7530) · v2.5.0/v3.0.0 hardening
+**Canonical source references:** [metadata public headers](../../include/metadata/), [schema read operation](../../include/metadata/schema_read_operation.h), [schema endpoint contributions](../../include/metadata/schema_read_endpoints.h), [schema operation implementation](./schema_read_operation.cpp), [statistics read operation](../../include/metadata/metadata_stats_read_operation.h), [statistics endpoint contributions](../../include/metadata/metadata_stats_read_endpoints.h), [statistics operation implementation](./metadata_stats_read_operation.cpp), [catalog exporter API](../../include/metadata/catalog_exporter.h), [AQL schema adapter](../../include/metadata/aql_schema_bridge.h)
+**Related issue / milestone:** [#7133](https://github.com/makr-code/ThemisDB/issues/7133), [#7530](https://github.com/makr-code/ThemisDB/issues/7530) · DOC-WEEKLY-2026-W52
 
 > Exact model backend not verifiable from final document text alone.
 
@@ -25,6 +25,8 @@ definition of signatures.
 | API | Main operations | Contract notes |
 |---|---|---|
 | `SchemaManager` | Discover tables/relationships; read JSON; refresh cache; validate, set, patch, or delete custom schemas. | Unknown `getTable()` returns `std::nullopt`; schema parser can throw on malformed JSON; setters return explicit boolean outcomes. Full JSON export is one cache-generation snapshot, not a RocksDB-wide transaction. |
+| `SchemaReadOperation` | Perform the canonical authorized full-database or table schema read. | Requires trusted principal/tenant, exact `READ_SCHEMA` on the request resource, and both source/security providers. Returns typed success or failure; synchronous source execution is not preemptible. |
+| `MetadataStatsReadOperation` | Read database metadata statistics for MCP. | Requires trusted principal/tenant, exact `READ_STATISTICS` on `*`, an open host database and the shared `SchemaManager`; synchronous source execution is not preemptible. |
 | AQL schema adapter | `themis::aql::fromTableSchema()` copies a `SchemaManager::TableSchema` into `CollectionMetadata`. | The adapter accepts an empty property list; the metadata header does not declare an AQL field-resolution API. |
 | `StatisticsCollector` | Collect, read, update, and clear table/index statistics; set refresh interval. | Operations return typed `StatsResult`; reads may load persisted data; refresh thread is stopped by `stopRefresh()` or destruction. |
 | `InformationSchema` | Read TABLES, COLUMNS, STATISTICS, and related rows. | Derived from `SchemaManager`; no independent schema persistence. |
@@ -44,6 +46,52 @@ global registry lock remains held while shard operations execute, and
 atomic remove-if-present operation. See the
 [metadata contract task](ROADMAP.md#meta-contract-04-distributed-catalog-consumer-and-failure-contract)
 and [sharding router task](../sharding/ROADMAP.md#metadata-shard-router-registry-safety).
+
+## Canonical schema-read contract
+
+`makeSchemaReadOperation()` binds the one host-owned `SchemaManager` to the
+host-owned metadata security provider. The operation does not discover
+dependencies. A null source or security provider yields `unavailable`; an
+incomplete trusted context yields `invalid_request`; an absent exact
+`READ_SCHEMA` grant yields `forbidden`; a selected table that is not present
+yields `not_found`; provider exceptions become typed backend failures.
+
+Metadata owns the explicit endpoint contributions:
+
+- HTTP registers exactly `GET /api/v1/schema`.
+- MCP registers exactly `get_schema` and `schema://database`.
+
+Caller arguments cannot select principal, tenant, credential revision, or
+network identity. HTTP constructs trusted identity from `AuthMiddleware` and
+MCP copies the server's trusted invocation context. The HTTP adapter adds the
+configured request timeout; the operation checks it before and after the
+synchronous source call, so expiry prevents publication but does not interrupt
+`SchemaManager`. The cancellation token follows the same pre/post-check rule.
+The MCP adapter currently supplies no deadline or cancellation token. HTTP
+also rechecks the credential commit fence after the operation.
+
+There is no alternate, shim, local MCP schema-construction, or dual-route path.
+The external names are preserved and errors remain explicit rather than
+falling back to a cached authorization or empty success result.
+
+## Canonical statistics-read contract
+
+`makeMetadataStatsReadOperation()` binds the host-owned database and
+`SchemaManager` to the host-owned metadata security provider. Metadata owns and
+explicitly contributes MCP `get_stats` and `stats://database`; neither adapter
+constructs a provider from caller input. Both preserve their existing outer
+response shapes, while the operation enforces trusted identity and exact
+`READ_STATISTICS`. Missing/open-state or provider failures are `unavailable`;
+an absent grant is `forbidden`; cancellation, deadline and backend failures
+remain distinct.
+
+The MCP adapters currently provide no deadline or stop token. Network ingress
+authorizes the exact operation before dispatch and revalidates the credential
+revision immediately before the handler. Direct operation execution performs
+the same permission assertion, so revocation is not replaced by a cached
+authorization decision. The manager call is synchronous and cannot be
+interrupted. No fallback, local manager, or dual path is registered. E2E
+acceptance remains pending from the test agent.
 
 ## Schema mutation and degraded-state contract
 

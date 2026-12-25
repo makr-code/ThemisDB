@@ -133,11 +133,16 @@ TEST_F(GraphIndexTest, SameIdReplacement_AtomicallyCleansOldAdjacency) {
     EXPECT_EQ(outcome.previousFrom, "A");
     EXPECT_EQ(outcome.previousTo, "B");
 
-    EXPECT_FALSE(db_->get(themis::KeySchema::makeGraphOutdexKey("A", "replace")));
-    EXPECT_FALSE(db_->get(themis::KeySchema::makeGraphIndexKey("B", "replace")));
-    EXPECT_EQ(db_->get(themis::KeySchema::makeGraphOutdexKey("C", "replace")),
+    const auto read = [this](std::string_view key) {
+        auto result = db_->get(key);
+        EXPECT_TRUE(result.has_value());
+        return result.value();
+    };
+    EXPECT_FALSE(read(themis::KeySchema::makeGraphOutdexKey("A", "replace")));
+    EXPECT_FALSE(read(themis::KeySchema::makeGraphIndexKey("B", "replace")));
+    EXPECT_EQ(read(themis::KeySchema::makeGraphOutdexKey("C", "replace")),
               std::make_optional(std::vector<uint8_t>{'D'}));
-    EXPECT_EQ(db_->get(themis::KeySchema::makeGraphIndexKey("D", "replace")),
+    EXPECT_EQ(read(themis::KeySchema::makeGraphIndexKey("D", "replace")),
               std::make_optional(std::vector<uint8_t>{'C'}));
 
     auto [old_out_status, old_out] = graph_mgr_->outNeighbors("A");
