@@ -820,6 +820,20 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                 for step in steps
             )
         )
+        submodule_step = next(
+            step
+            for step in steps
+            if "Initialize pinned development toolchains" == step.get("name")
+        )
+        for submodule in (
+            "vcpkg",
+            "llama.cpp",
+            "whisper.cpp",
+            "stable-diffusion.cpp",
+            "ffmpeg",
+            "external/GIUF",
+        ):
+            self.assertIn(submodule, submodule_step["run"])
 
         agent = yaml.safe_load(
             (

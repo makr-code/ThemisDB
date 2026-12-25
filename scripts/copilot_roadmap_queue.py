@@ -260,12 +260,26 @@ def _checks(repo_root: Path, repo: str, number: int) -> list[dict[str, Any]]:
             "--repo",
             repo,
             "--json",
-            "bucket,name,state,workflow",
+            "bucket,completedAt,name,startedAt,state,workflow",
         ],
     )
     if not isinstance(checks, list):
         raise RuntimeError(f"pull request #{number} returned invalid required-check data")
-    return checks
+    latest: dict[tuple[str, str], tuple[tuple[str, int], dict[str, Any]]] = {}
+    for index, check in enumerate(checks):
+        workflow = str(check.get("workflow") or "")
+        name = str(check.get("name") or "")
+        timestamp = str(
+            check.get("completedAt")
+            or check.get("startedAt")
+            or ""
+        )
+        key = (workflow, name)
+        rank = (timestamp, index)
+        previous = latest.get(key)
+        if previous is None or rank > previous[0]:
+            latest[key] = (rank, check)
+    return [check for _, check in sorted(latest.values(), key=lambda item: item[0][1])]
 
 
 def _pull_request_comments(
@@ -527,6 +541,61 @@ def _request_pr_check_recovery(
         repo,
         number,
         _pull_request_comments(repo_root, repo, number),
+        marker,
+        body,
+        apply=apply,
+    )
+
+
+def _request_pr_completion_recovery(
+    repo_root: Path,
+    repo: str,
+    issue: dict[str, Any],
+    number: int,
+    pull: dict[str, Any],
+    completion_issues: list[str],
+    *,
+    apply: bool,
+) -> bool:
+    head_sha = str((pull.get("head") or {}).get("sha") or "unknown")
+    issue_key = re.sub(
+        r"[^a-z0-9]+",
+        "-",
+        "|".join(sorted(completion_issues)).casefold(),
+    ).strip("-")
+    marker = (
+        f"<!-- copilot-roadmap-completion-recovery:"
+        f"{issue['number']}:{head_sha}:{issue_key} -->"
+    )
+    comments = _pull_request_comments(repo_root, repo, number)
+    if any(marker in str(comment.get("body") or "") for comment in comments):
+        return False
+    if apply and not pull.get("draft"):
+        _run(
+            repo_root,
+            ["pr", "ready", "--undo", str(number), "--repo", repo],
+        )
+    missing = "\n".join(f"- {item}" for item in sorted(completion_issues))
+    body = "\n\n".join(
+        [
+            "@copilot Continue this existing pull request through completion.",
+            "The completion contract still reports:",
+            missing,
+            (
+                "Resolve every item, run the smallest focused validation, and "
+                "replace placeholder or stale Research/Plan/TODO/Execution "
+                "fields with exact evidence. If a genuine external blocker "
+                "remains, state it precisely and add a concrete human-owned "
+                "follow-up instead of reporting the task as complete. Do not "
+                "create another PR."
+            ),
+        ]
+    )
+    return _post_once(
+        repo_root,
+        repo,
+        number,
+        comments,
         marker,
         body,
         apply=apply,
@@ -978,6 +1047,24 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
     summary = body[summary_start:] if summary_start >= 0 else body
     completion_issues = _pr_contract_issues(summary)
     if completion_issues:
+        if _request_pr_completion_recovery(
+            repo_root,
+            repo,
+            issue,
+            number,
+            pull,
+            completion_issues,
+            apply=apply,
+        ):
+            return {
+                "action": "requested_completion_recovery"
+                if apply
+                else "would_request_completion_recovery",
+                "issue": issue["number"],
+                "pull_request": number,
+                "missing": completion_issues,
+                "returned_to_draft": not bool(pull.get("draft")) if apply else False,
+            }
         return {
             "action": "waiting_for_completion",
             "issue": issue["number"],

@@ -207,7 +207,14 @@ Status: Active
 - Required workflow completions trigger immediate `workflow_run`
   reconciliation. Failures and merge conflicts receive one SHA-keyed
   `@copilot` recovery comment on the existing PR, while pending and skipped
-  checks remain wait states. Hourly reconciliation remains the fail-safe.
+  checks remain wait states. An incomplete PR-contract is also returned to
+  Draft and resumed on the existing branch with the exact missing evidence.
+  Check suites use only the latest run per workflow/name, so an older failed
+  attempt cannot override a successful rerun. Hourly reconciliation remains
+  the fail-safe.
+- Copilot setup initializes the pinned optional-development submodules in
+  addition to vcpkg. This keeps modular and monolithic validation reproducible
+  instead of stopping on missing repository toolchains.
 - GitHub supports unattended workflow-start approval through the repository
   Copilot Cloud agent policy **Require approval for workflow runs**. It is a
   separate privileged-workflow trust decision with a documented security
