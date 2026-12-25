@@ -187,9 +187,11 @@ jobs:
             --render-backlogs \
             --copilot-status "$status" \
             "${args[@]}"
-          echo "Copilot summary status: **$status**" >> "$GITHUB_STEP_SUMMARY"
-          echo "Copilot issue proposals are validated per source key; rejected output cannot create or update issues." >> "$GITHUB_STEP_SUMMARY"
-          echo "Source: recursive, filename-allowlisted Markdown scan from the \`develop\` checkout; generated diary is review-only." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "Copilot summary status: **$status**"
+            echo "Copilot issue proposals are validated per source key; rejected output cannot create or update issues."
+            echo "Source: recursive, filename-allowlisted Markdown scan from the \`develop\` checkout; generated diary is review-only."
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload rendered diary and complete report
         uses: actions/upload-artifact@v5
         with:
