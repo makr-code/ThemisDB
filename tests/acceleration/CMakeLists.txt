@@ -12,9 +12,13 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_backend_registry_startup.cpp")
         ${THEMIS_ROOT_DIR}/src
     )
 
+    set(_acceleration_startup_core_target themis_core)
+    if(THEMIS_BUILD_MODULAR AND TARGET themis_base)
+        set(_acceleration_startup_core_target themis_base)
+    endif()
     target_link_libraries(test_backend_registry_startup_focused PRIVATE
         ${TEST_LIBS}
-        themis_core
+        ${_acceleration_startup_core_target}
         Threads::Threads
     )
 
@@ -34,6 +38,32 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_backend_registry_startup.cpp")
     message(STATUS "  BackendRegistry: initializeRuntime, default requirements, capability-driven selection, re-initialization, consistency with selectXBackendFor, thread-safety")
 else()
     message(STATUS "BackendRegistry startup focused tests not found at ${CMAKE_CURRENT_LIST_DIR}/../test_backend_registry_startup.cpp")
+endif()
+
+if(NOT TARGET test_backend_capability_matrix_focused)
+    add_executable(test_backend_capability_matrix_focused test_backend_capability_matrix.cpp)
+    target_include_directories(test_backend_capability_matrix_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+        ${THEMIS_ROOT_DIR}/src
+    )
+    set(_acceleration_matrix_core_target themis_core)
+    if(THEMIS_BUILD_MODULAR AND TARGET themis_base)
+        set(_acceleration_matrix_core_target themis_base)
+    endif()
+    target_link_libraries(test_backend_capability_matrix_focused PRIVATE
+        ${TEST_LIBS}
+        ${_acceleration_matrix_core_target}
+        Threads::Threads
+    )
+    target_compile_definitions(test_backend_capability_matrix_focused PRIVATE THEMIS_TEST_BUILD=1)
+    themis_register_module_focused_test(
+        MODULE acceleration
+        NAME BackendCapabilityMatrixFocusedTests
+        TARGET test_backend_capability_matrix_focused
+        TIER unit
+        TIMEOUT 60
+        LABELS backend-registry capability-negotiation
+    )
 endif()
 
 if(EXISTS "${THEMIS_ROOT_DIR}/tests/test_multi_gpu_backend.cpp" AND

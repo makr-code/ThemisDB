@@ -4,7 +4,7 @@ description: Completes one narrow ThemisDB roadmap issue with production code, f
 target: github-copilot
 tools: ["read", "search", "edit", "execute"]
 disable-model-invocation: true
-user-invocable: false
+user-invocable: true
 metadata:
   Author: "ThemisDB Team"
   Created: "2026-12-24"
