@@ -71,7 +71,7 @@ jobs:
 
   copilot-summary:
     continue-on-error: true
-    name: "Analyze: Optional Copilot Module Summaries"
+    name: "Analyze: Optional Copilot Issue Proposals"
     if: vars.DEVELOPER_DIARY_COPILOT_ENABLED == 'true' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
     needs: [scan]
     runs-on: ubuntu-latest
@@ -90,7 +90,7 @@ jobs:
           path: ${{ runner.temp }}/diary-input
       - name: Install pinned Copilot CLI
         run: npm install --global @github/copilot@1.0.117
-      - name: Request constrained summary
+      - name: Request bounded issue proposals
         id: result
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -188,6 +188,7 @@ jobs:
             --copilot-status "$status" \
             "${args[@]}"
           echo "Copilot summary status: **$status**" >> "$GITHUB_STEP_SUMMARY"
+          echo "Copilot issue proposals are validated per source key; rejected output cannot create or update issues." >> "$GITHUB_STEP_SUMMARY"
           echo "Source: recursive, filename-allowlisted Markdown scan from the \`develop\` checkout; generated diary is review-only." >> "$GITHUB_STEP_SUMMARY"
       - name: Upload rendered diary and complete report
         uses: actions/upload-artifact@v5
@@ -445,7 +446,7 @@ jobs:
           print()
           print("## Admin setup and review")
           print()
-          print("- Copilot summaries require the organization Copilot CLI policy and `DEVELOPER_DIARY_COPILOT_ENABLED=true`; unavailable integration is reported, not simulated.")
+          print("- Copilot issue proposals require the organization Copilot CLI policy and `DEVELOPER_DIARY_COPILOT_ENABLED=true`; unavailable or invalid output is reported and stays human-scoped.")
           print("- Issue writes require `DEVELOPER_DIARY_ISSUE_SYNC_ENABLED=true` plus explicit manual opt-in; new issues are capped at one per run.")
           print("- PR publication requires the narrowly scoped App ID/private-key configuration documented below; a maintainer reviews and merges through the normal protected-branch process.")
           print("- No `.github/PULL_REQUEST_TEMPLATE*` is present in this checkout; this body provides the task-specific review context.")

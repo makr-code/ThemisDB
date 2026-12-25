@@ -270,6 +270,38 @@ Developer diary source key: diary:test
         self.assertIn("1. verify retry exhaustion", work_order)
         self.assertIn("Run the smallest focused build and test target.", work_order)
 
+    def test_work_order_uses_refined_issue_sections(self):
+        queued = issue(
+            7,
+            body="""\
+## Task Packet
+- Objective: prove retry exhaustion
+- Scope: tests/acceleration/regression.cpp
+
+## Non-goals
+- No production retry policy change.
+
+## External blockers
+- Representative timeout hardware is not available.
+
+## Validation
+- Run the focused retry exhaustion CTest.
+- Record the exact commit and result.
+
+## Acceptance criteria
+- [ ] A retry cap prevents an extra attempt.
+- [ ] The final timeout error is preserved.
+""",
+        )
+
+        work_order = queue._work_order(queued)
+
+        self.assertIn("1. A retry cap prevents an extra attempt.", work_order)
+        self.assertIn("2. The final timeout error is preserved.", work_order)
+        self.assertIn("Run the focused retry exhaustion CTest.", work_order)
+        self.assertIn("Representative timeout hardware is not available.", work_order)
+        self.assertIn("No production retry policy change.", work_order)
+
     def test_copilot_comment_with_inline_summary_is_recoverable(self):
         body = (
             "**Objective:** verify retry outcomes. "

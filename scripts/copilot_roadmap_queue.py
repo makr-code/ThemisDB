@@ -578,6 +578,32 @@ def _replace_labels(repo_root: Path, repo: str, issue: dict[str, Any], add: set[
 
 def _work_order(issue: dict[str, Any]) -> str:
     body = str(issue.get("body") or "")
+
+    def section(name: str) -> str:
+        match = re.search(
+            rf"(?ims)^##\s+{re.escape(name)}\s*$\n(?P<body>.*?)(?=^##\s+|\Z)",
+            body,
+        )
+        return str(match.group("body") or "") if match else ""
+
+    def checkbox_items(name: str) -> list[str]:
+        return [
+            re.sub(r"\s+", " ", item).strip()
+            for item in re.findall(
+                r"(?m)^-\s+\[[ xX]\]\s+(?:Resolve:\s*)?(.+?)\s*$",
+                section(name),
+            )
+        ]
+
+    def bullet_items(name: str) -> list[str]:
+        return [
+            re.sub(r"\s+", " ", item).strip()
+            for item in re.findall(
+                r"(?m)^-\s+(?!\[[ xX]\])(.+?)\s*$",
+                section(name),
+            )
+        ]
+
     sections = {
         "Objective": re.search(
             r"(?im)^-\s+Objective:\s*(.+?)\s*$",
@@ -598,11 +624,18 @@ def _work_order(issue: dict[str, Any]) -> str:
     }
     objective = sections["Objective"].group(1) if sections["Objective"] else issue["title"]
     scope = sections["Scope"].group(1) if sections["Scope"] else "Only files required by the acceptance criterion"
-    acceptance = sections["Acceptance"] or [issue["title"]]
+    acceptance = checkbox_items("Acceptance criteria") or sections["Acceptance"] or [issue["title"]]
     validation = [
         f"{prefix} {detail}".strip()
         for prefix, detail in sections["Validation"]
-    ] or ["Run the smallest build and test target covering the changed files."]
+    ]
+    validation = (
+        bullet_items("Validation")
+        or validation
+        or ["Run the smallest build and test target covering the changed files."]
+    )
+    blockers = bullet_items("External blockers")
+    non_goals = bullet_items("Non-goals")
     acceptance_lines = "\n".join(
         f"{index}. {criterion}"
         for index, criterion in enumerate(acceptance, start=1)
@@ -620,6 +653,10 @@ def _work_order(issue: dict[str, Any]) -> str:
             acceptance_lines,
             "Validation:",
             validation_lines,
+            "External blockers:",
+            "\n".join(f"- {item}" for item in blockers) or "- none recorded",
+            "Non-goals:",
+            "\n".join(f"- {item}" for item in non_goals) or "- none recorded",
             "Research → Plan → TODO → Execute → Verify:",
             "1. Research the exact source, existing implementation, tests, architecture/API evidence, and prior PRs.",
             "2. Plan the smallest repository-consistent solution and record non-goals.",
