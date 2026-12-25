@@ -164,7 +164,7 @@
       },
       "build-with-llm-tests": {
         "class": "error-issue",
-        "signature": "309f49f7b78cea27"
+        "signature": "f2ea97e3ba5c9f8b"
       },
       "report": {
         "class": "error-summary",
@@ -176,7 +176,7 @@
       },
       "run-inference-suite": {
         "class": "error-summary",
-        "signature": "bde386d5047b5a2d"
+        "signature": "2bc936c0b95eae36"
       },
       "run-rag-suite": {
         "class": "error-summary",
@@ -432,7 +432,7 @@
     "copilot-setup-steps.yml": {
       "copilot-setup-steps": {
         "class": "error-summary",
-        "signature": "8e450f80682f7d0a"
+        "signature": "fd10052a9c95732a"
       }
     },
     "coverage-report-nightly.yml": {
@@ -644,7 +644,7 @@
       },
       "llm-docsdb-inference-gate": {
         "class": "error-summary",
-        "signature": "a8d01038d5dd7de5"
+        "signature": "2fd9538e6c0f857e"
       },
       "run-summary": {
         "class": "info-summary",
@@ -968,11 +968,11 @@
     "maintenance-developer-diaries.yml": {
       "copilot-summary": {
         "class": "info-summary",
-        "signature": "8d962ab76426e659"
+        "signature": "4b2fc8abed84ad76"
       },
       "documentation-pr": {
         "class": "error-summary",
-        "signature": "144c8b70cf65ca87"
+        "signature": "2a686f2e1a32a9f9"
       },
       "issue-preview": {
         "class": "error-summary",
@@ -984,7 +984,7 @@
       },
       "render": {
         "class": "error-summary",
-        "signature": "68615b17ed23afec"
+        "signature": "7ae8555677594821"
       },
       "run-summary": {
         "class": "info-summary",
