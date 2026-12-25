@@ -139,6 +139,15 @@ struct McpServerTestAccess {
     static void clearCredentialProvider(McpServer& server) {
         server.auth_middleware_.reset();
     }
+
+    static SchemaManager* schemaManager(const McpServer& server) {
+        return server.schema_mgr_.get();
+    }
+
+    static SecondaryIndexManager* secondaryIndexManager(
+        const McpServer& server) {
+        return server.index_mgr_.get();
+    }
 };
 
 } // namespace themis::server

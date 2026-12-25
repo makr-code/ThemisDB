@@ -1,13 +1,11 @@
-/**
- * @file sse_connection_manager.cpp
- * @brief Canonical Doxygen file header for ThemisDB-generated maturity metadata.
- * @version 0.0.47
- * @note Maturity: 🟢 PRODUCTION-READY
- * @note Score: 85/100
- * @note Status: Production Ready
- * @note This block is auto-generated and will be overwritten.
+/*
+ * ThemisDB | File: sse_connection_manager.cpp | Version: 0.0.47 | Last Modified: 2026-05-31 12:17:24
+ * Author: makr-code | Maturity: 🟢 PRODUCTION-READY | Score: 100/100 | Lines: 448
+ * Gap Summary: total=3; TODO=1, Stub=1, Unimpl=0, Mock=1, Sim=0, Debt=0, C=1, H=4, M=1, L=0
+ * PR History (last 5): none
+ * Status: Production Ready
+ * (Automatisch generiert, Änderungen werden überschrieben)
  */
-
 
 #include "server/sse_connection_manager.h"
 #include "cdc/changefeed.h"
@@ -38,6 +36,7 @@ SseConnectionManager::SseConnectionManager(
     );
 }
 
+// Delegating constructor with default config
 SseConnectionManager::SseConnectionManager(
     std::shared_ptr<Changefeed> changefeed,
     boost::asio::io_context& ioc
@@ -48,14 +47,6 @@ SseConnectionManager::~SseConnectionManager() {
     shutdown();
 }
 
-/**
- * @brief Register Connection.
- * @param[in] from_seq Input parameter.
- * @param[in] key_prefix Input parameter.
- * @param[in] event_types Input parameter.
- * @return Return value.
- * @details Calls: lock(), std::chrono::steady_clock::now(), THEMIS_INFO(), size(), backgroundPollTask().
- */
 uint64_t SseConnectionManager::registerConnection(
     uint64_t from_seq,
     const std::string& key_prefix,
@@ -97,11 +88,6 @@ uint64_t SseConnectionManager::registerConnection(
     return conn_id;
 }
 
-/**
- * @brief Unregister Connection.
- * @param[in] conn_id Identifier of the conn.
- * @details Calls: lock(), extract(), empty(), mapped(), store(), THEMIS_INFO(), unlock(), timer_lock().
- */
 void SseConnectionManager::unregisterConnection(uint64_t conn_id) {
     bool stop_polling = false;
     std::unique_lock<std::shared_mutex> lock(connections_mutex_);
@@ -131,13 +117,6 @@ void SseConnectionManager::unregisterConnection(uint64_t conn_id) {
     }
 }
 
-/**
- * @brief Poll Events.
- * @param[in] conn_id Identifier of the conn.
- * @param[in] max_events Input parameter.
- * @return Return value.
- * @details Calls: lock(), find(), end(), load(), std::chrono::steady_clock::now(), count(), std::min(), size().
- */
 std::vector<std::string> SseConnectionManager::pollEvents(
     uint64_t conn_id,
     size_t   max_events
@@ -207,13 +186,6 @@ std::vector<std::string> SseConnectionManager::pollEvents(
     return events;
 }
 
-/**
- * @brief Poll Raw Events.
- * @param[in] conn_id Identifier of the conn.
- * @param[in] max_events Input parameter.
- * @return Return value.
- * @details Calls: lock(), find(), end(), load(), std::chrono::steady_clock::now(), count(), std::min(), size().
- */
 std::vector<Changefeed::ChangeEvent> SseConnectionManager::pollRawEvents(
     uint64_t conn_id,
     size_t max_events
@@ -276,11 +248,6 @@ std::vector<Changefeed::ChangeEvent> SseConnectionManager::pollRawEvents(
 }
 
 bool SseConnectionManager::needsHeartbeat(uint64_t conn_id) const {
-    /**
-     * @brief Lock.
-     * @param[in] connections_mutex_ Input parameter.
-     * @return Return value.
-     */
     std::shared_lock<std::shared_mutex> lock(connections_mutex_);
 
     auto it = connections_.find(conn_id);
@@ -295,11 +262,6 @@ bool SseConnectionManager::needsHeartbeat(uint64_t conn_id) const {
     return elapsed >= config_.heartbeat_interval_ms;
 }
 
-/**
- * @brief Record Heartbeat.
- * @param[in] conn_id Identifier of the conn.
- * @details Calls: lock(), find(), end(), std::chrono::steady_clock::now().
- */
 void SseConnectionManager::recordHeartbeat(uint64_t conn_id) {
     std::unique_lock<std::shared_mutex> lock(connections_mutex_);
     
@@ -311,11 +273,6 @@ void SseConnectionManager::recordHeartbeat(uint64_t conn_id) {
 }
 
 SseConnectionManager::ConnectionStats SseConnectionManager::getStats() const {
-    /**
-     * @brief Lock.
-     * @param[in] connections_mutex_ Input parameter.
-     * @return Return value.
-     */
     std::shared_lock<std::shared_mutex> lock(connections_mutex_);
     
     ConnectionStats s{};
@@ -327,10 +284,6 @@ SseConnectionManager::ConnectionStats SseConnectionManager::getStats() const {
     return s;
 }
 
-/**
- * @brief Shutdown.
- * @details Calls: THEMIS_INFO(), lock(), store(), clear(), unlock(), timer_lock(), cancel(), reset().
- */
 void SseConnectionManager::shutdown() {
     THEMIS_INFO("SSE Connection Manager shutting down...");
     
@@ -357,10 +310,6 @@ void SseConnectionManager::shutdown() {
     THEMIS_INFO("SSE Connection Manager shutdown complete");
 }
 
-/**
- * @brief Background Poll Task.
- * @details Calls: THEMIS_WARN(), lock(), reserve(), size(), load(), push_back(), empty(), listEvents().
- */
 void SseConnectionManager::backgroundPollTask() {
     if (!running_) {
         return;
@@ -374,7 +323,7 @@ void SseConnectionManager::backgroundPollTask() {
     
     try {
         struct PollTarget {
-            uint64_t id = 0;
+            uint64_t id;
             std::shared_ptr<Connection> conn;
             uint64_t from_sequence;
             std::string key_prefix;
@@ -391,14 +340,12 @@ void SseConnectionManager::backgroundPollTask() {
             std::shared_lock<std::shared_mutex> lock(connections_mutex_);
             active_conns.reserve(connections_.size());
             for (auto& [id, conn] : connections_) {
-                if (!conn || !conn->active.load(std::memory_order_relaxed)) {
-                  continue;
-                }
+                if (!conn || !conn->active.load(std::memory_order_relaxed)) continue;
                 // Backpressure: skip non-drop-oldest connections whose buffer is
                 // already full.  This read is safe here because we hold the
                 // connections_mutex_ shared lock; the write side (pollEventsWithSequences,
                 // backgroundPollTask write path) holds the exclusive lock.
-                if (conn->buffered_events.size() >= static_cast<size_t>(config_.max_buffered_events)
+                if (conn->buffered_events.size() >= config_.max_buffered_events
                     && !config_.drop_oldest_on_overflow) {
                     THEMIS_WARN("SSE connection {} buffer full, skipping poll", id);
                     continue;
@@ -429,23 +376,19 @@ void SseConnectionManager::backgroundPollTask() {
             
             auto events = changefeed_->listEvents(options);
             
-            if (events.empty()) {
-              continue;
-            }
+            if (events.empty()) continue;
 
             // Re-acquire write lock briefly to append events to the connection buffer.
             std::unique_lock<std::shared_mutex> lock(connections_mutex_);
             // Re-check active flag: the connection may have been unregistered while we polled.
-            if (!target.conn || !target.conn->active.load(std::memory_order_relaxed)) {
-              continue;
-            }
+            if (!target.conn || !target.conn->active.load(std::memory_order_relaxed)) continue;
             auto& c = *target.conn;
 
             for (const auto& event : events) {
                 // Enforce capacity limit: drop oldest when configured, otherwise skip
                 // new events to preserve the hard max_buffered_events bound.
                 if (config_.drop_oldest_on_overflow
-                    && c.buffered_events.size() >= static_cast<size_t>(config_.max_buffered_events)
+                    && c.buffered_events.size() >= config_.max_buffered_events
                     && config_.max_buffered_events > 0) {
                     const size_t overflow_count =
                         c.buffered_events.size() - static_cast<size_t>(config_.max_buffered_events) + 1;
@@ -466,7 +409,7 @@ void SseConnectionManager::backgroundPollTask() {
                 }
 
                 // Skip event if buffer is still at capacity (drop_oldest_on_overflow==false).
-                if (c.buffered_events.size() >= static_cast<size_t>(config_.max_buffered_events)) {
+                if (c.buffered_events.size() >= config_.max_buffered_events) {
                     c.dropped_events++;
                     total_dropped_events_++;
                     continue;

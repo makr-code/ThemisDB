@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-24"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -23,8 +23,12 @@ Canonical_Sources:
   - "include/index/index_manifest_v1.h"
   - "include/index/index_error_codes.h"
   - "include/index/secondary_index.h"
+  - "include/index/index_list_read_operation.h"
+  - "include/index/index_list_read_endpoints.h"
   - "include/index/inverted_index.h"
   - "src/index/secondary_index.cpp"
+  - "src/index/index_list_read_operation.cpp"
+  - "src/index/endpoints/mcp_index_list_read.cpp"
   - "src/index/inverted_index.cpp"
   - "tests/index/test_secondary_index_generation.cpp"
   - "tests/index/test_secondary_index_staged_writes.cpp"
@@ -353,6 +357,23 @@ write/delete `_idx_meta:` descriptors, which its index-operations listing reads
 back. These RPC descriptors are not installed secondary indexes. The adapter
 semantics and remaining facade gaps are documented in
 [`ARCHITECTURE.md`](ARCHITECTURE.md#generic-indexmanager-adapter-boundary).
+
+## MCP index-list read
+
+`makeIndexListReadOperation()` binds the host-owned database,
+`SchemaManager`, `SecondaryIndexManager`, and metadata security provider into
+one `IndexListReadOperation`. Index owns the explicit `list_indexes` MCP
+registration. The operation trusts only transport-issued principal/tenant
+state, requires exact `READ_SCHEMA` on `*`, and returns typed unavailable,
+denied, deadline, cancellation, or backend outcomes. On success it returns the
+index-stat records from the shared managers; it never falls back to an empty
+list for provider failure or authorization denial.
+
+The MCP adapter supplies no deadline or stop token. Network admission and
+pre-dispatch credential revalidation remain at the MCP edge, while the
+operation repeats exact authorization before synchronous provider access.
+`McpServer::attachDatabase()` does not construct a secondary-index manager.
+B1 compilation is recorded; effective ingress and E2E results remain pending.
 
 ## Full-text index lifecycle and search
 

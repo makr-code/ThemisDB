@@ -968,11 +968,11 @@
     "maintenance-developer-diaries.yml": {
       "copilot-summary": {
         "class": "info-summary",
-        "signature": "8d962ab76426e659"
+        "signature": "4b2fc8abed84ad76"
       },
       "documentation-pr": {
         "class": "error-summary",
-        "signature": "144c8b70cf65ca87"
+        "signature": "2a686f2e1a32a9f9"
       },
       "issue-preview": {
         "class": "error-summary",
@@ -984,7 +984,7 @@
       },
       "render": {
         "class": "error-summary",
-        "signature": "68615b17ed23afec"
+        "signature": "7ae8555677594821"
       },
       "run-summary": {
         "class": "info-summary",

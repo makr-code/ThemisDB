@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-24"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -109,6 +109,31 @@ On the standalone WSL2/GCC build
 result verifies the standalone install/consumer path and Registry suite for
 this revision; it is not Windows consumer evidence or clean release/build
 qualification.
+On 2026-12-24, an Ubuntu 24.04/GCC 13.3 standalone Debug build passed the
+registry, host-bootstrap and relocated installed-package consumer CTests
+(3/3). The consumer check also verifies that deleting the installed public
+header makes a fresh consumer build fail, rather than finding the source-tree
+header. Commands:
+
+```sh
+cmake -S src/agent_skills -B /tmp/themis-9333-standalone -G Ninja -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Debug
+cmake --build /tmp/themis-9333-standalone --target module_agent_skills_registry_focused agent_skills_host_bootstrap_focused --parallel 2
+ctest --test-dir /tmp/themis-9333-standalone -R '^(registry_AgentSkillsFocusedTests|agent_skills_installed_package_consumer|agent_skills_host_bootstrap_focused)$' --output-on-failure --no-tests=error
+ctest --test-dir /tmp/themis-9333-standalone -R '^agent_skills_installed_package_consumer$' --output-on-failure --no-tests=error
+```
+
+The final command passed after adding the missing-header check. Both root
+configuration commands below stopped at the missing pinned `llama.cpp`
+submodule before generating build targets:
+
+```sh
+cmake -S . -B /tmp/themis-9333-modular -G Ninja -DTHEMIS_BUILD_MODULAR=ON -DTHEMIS_ENABLE_LLM=ON -DTHEMIS_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Debug -DCMAKE_TOOLCHAIN_FILE=
+cmake -S . -B /tmp/themis-9333-monolithic -G Ninja -DTHEMIS_BUILD_MODULAR=OFF -DTHEMIS_ENABLE_LLM=ON -DTHEMIS_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Debug -DCMAKE_TOOLCHAIN_FILE=
+```
+
+Neither root link path nor root installed headers was validated by this run;
+the checklist item remains open pending those builds and supported-matrix
+evidence.
 The repeat standalone run after the host-handoff change passed both CTests
 again: `agent_skills_installed_package_consumer` in 169.17 seconds and
 `registry_AgentSkillsFocusedTests` in 0.53 seconds, combined 2/2. The repeat

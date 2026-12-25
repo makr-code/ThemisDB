@@ -406,6 +406,9 @@ TEST_F(CDCRetentionTest, CompactionKeepsLatestEventPerKey) {
 
     auto stats_after = changefeed_->getStats();
     EXPECT_EQ(stats_after.total_events, 1u);
+    const auto replayed = changefeed_->listEvents();
+    ASSERT_EQ(replayed.size(), 1u);
+    EXPECT_EQ(replayed.front().sequence, 3u);
 }
 
 TEST_F(CDCRetentionTest, CompactionMultipleKeys) {

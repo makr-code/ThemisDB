@@ -116,11 +116,14 @@ bool stageReplicaCDCOutbox(
             }
             if (preimage.value()) {
                 record.before_snapshot =
-                    std::string(
-                        preimage.value()->begin(),
-                        preimage.value()->end());
+                    BaseEntity::deserialize(
+                        primary_key, *preimage.value()).toJson();
             } else if (entry.type == WALEntryType::UPDATE) {
                 return false;
+            } else {
+                // Match local entity erase semantics: an absent entity
+                // advances replica state without publishing a CDC DELETE.
+                return true;
             }
         }
 
@@ -142,7 +145,9 @@ bool stageReplicaCDCOutbox(
 bool stageReplicaGraphCDCOutbox(
     RocksDBWrapper& db,
     RocksDBWrapper::TransactionWrapper& transaction,
+    GraphIndexManager& graph_index,
     const WALEntry& entry,
+    const std::optional<std::string>& before_snapshot,
     std::string_view source_id,
     uint64_t source_epoch) {
     try {
@@ -152,28 +157,97 @@ bool stageReplicaGraphCDCOutbox(
             "graph-v1/" +
             entry.data.at("graph_id").get<std::string>() + "/" +
             entry.data.at("object_type").get<std::string>() + "s";
-        record.key = entry.data.at("object_id").get<std::string>();
+        const auto object_id =
+            entry.data.at("object_id").get<std::string>();
+        const auto object_type =
+            entry.data.at("object_type").get<std::string>();
+        record.key = record.collection + ":" + object_id;
         if (entry.type == WALEntryType::DELETE) {
+            if (!before_snapshot) {
+                // Match local graph erase semantics: an absent object
+                // advances replica state without publishing a CDC DELETE.
+                return true;
+            }
             record.event_type =
                 Changefeed::ChangeEventType::EVENT_DELETE;
             record.value = std::nullopt;
+            record.before_snapshot = before_snapshot;
             record.metadata["cdc_operation"] = "DELETE";
         } else if (entry.type == WALEntryType::INSERT) {
+            if (before_snapshot) {
+                return false;
+            }
             record.event_type =
                 Changefeed::ChangeEventType::EVENT_PUT;
-            record.value = entry.data.at("entity").dump();
             record.metadata["cdc_operation"] = "INSERT";
         } else {
+            if (!before_snapshot) {
+                return false;
+            }
             record.event_type =
                 Changefeed::ChangeEventType::EVENT_PUT;
-            record.value = entry.data.at("entity").dump();
+            record.before_snapshot = before_snapshot;
             record.metadata["cdc_operation"] = "UPDATE";
         }
+        if (entry.type != WALEntryType::DELETE) {
+            const auto stored = object_type == "edge"
+                ? graph_index.readEdgeDocument(object_id, transaction)
+                : graph_index.readNodeDocument(object_id, transaction);
+            if (!stored.first.ok || !stored.second) {
+                return false;
+            }
+            const auto canonical =
+                BaseEntity::deserialize(object_id, *stored.second);
+            if (!canonical.isParseSuccessful()) {
+                return false;
+            }
+            record.value = canonical.toJson();
+            record.after_snapshot = record.value;
+        }
+        record.metadata["collection"] = record.collection;
+        record.metadata["pk"] = object_id;
         record.metadata["wal_source_id"] = std::string(source_id);
         record.metadata["wal_source_epoch"] = source_epoch;
         record.metadata["wal_lsn"] = entry.lsn.toString();
         record.metadata["wal_transaction_id"] = entry.transaction_id;
         outbox_writer.writeToOutbox(transaction, record);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool captureReplicaGraphCDCPreimage(
+    GraphIndexManager& graph_index,
+    RocksDBWrapper::TransactionWrapper& transaction,
+    const WALEntry& entry,
+    std::optional<std::string>& before_snapshot) {
+    before_snapshot.reset();
+    try {
+        const auto object_type =
+            entry.data.at("object_type").get<std::string>();
+        const auto object_id =
+            entry.data.at("object_id").get<std::string>();
+        const auto stored = object_type == "edge"
+            ? graph_index.readEdgeDocument(object_id, transaction)
+            : graph_index.readNodeDocument(object_id, transaction);
+        if (!stored.first.ok) {
+            return false;
+        }
+        if (!stored.second) {
+            return entry.type != WALEntryType::UPDATE;
+        }
+        const auto canonical =
+            BaseEntity::deserialize(object_id, *stored.second);
+        if (!canonical.isParseSuccessful()) {
+            return false;
+        }
+        if (entry.type == WALEntryType::INSERT) {
+            return false;
+        }
+        before_snapshot = canonical.toJson();
         return true;
     } catch (const std::exception&) {
         return false;
@@ -1513,6 +1587,12 @@ bool applyReplicaEntryToRocksDB(
         return false;
     }
 
+    std::optional<std::string> before_snapshot;
+    if (!captureReplicaGraphCDCPreimage(
+            graph_index, *transaction, entry, before_snapshot)) {
+        transaction->rollback();
+        return false;
+    }
     GraphIndexManager::Status mutation;
     if (entry.type == WALEntryType::DELETE) {
         mutation = object_type == "edge"
@@ -1525,7 +1605,8 @@ bool applyReplicaEntryToRocksDB(
     }
     if (!mutation.ok ||
         !stageReplicaGraphCDCOutbox(
-            db, *transaction, entry, source_id, source_epoch) ||
+            db, *transaction, graph_index, entry, before_snapshot,
+            source_id, source_epoch) ||
         !transaction->put(marker_key, marker_value) ||
         !transaction->put(kWalReplicaCursorKey, cursor_value) ||
         !transaction->commit()) {
@@ -1671,6 +1752,12 @@ bool applyReplicaBatchToRocksDB(
         if (member.duplicate) {
             continue;
         }
+        std::optional<std::string> before_snapshot;
+        if (!captureReplicaGraphCDCPreimage(
+                graph_index, *transaction, entry, before_snapshot)) {
+            transaction->rollback();
+            return false;
+        }
         GraphIndexManager::Status mutation;
         if (entry.type == WALEntryType::DELETE) {
             mutation = member.object_type == "edge"
@@ -1683,7 +1770,8 @@ bool applyReplicaBatchToRocksDB(
         }
         if (!mutation.ok ||
             !stageReplicaGraphCDCOutbox(
-                db, *transaction, entry, source_id, source_epoch) ||
+                db, *transaction, graph_index, entry, before_snapshot,
+                source_id, source_epoch) ||
             !transaction->put(
                 member.marker_key, member.marker_value)) {
             transaction->rollback();

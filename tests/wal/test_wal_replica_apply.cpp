@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "cdc/cdc_materialized_view.h"
 #include "cdc/outbox.h"
 #include "index/graph_index.h"
 #include "index/secondary_index.h"
@@ -316,6 +317,185 @@ TEST_F(
 
 TEST_F(
     WalReplicaApplyTest,
+    ReplicaGraphCDCEnvelopeMatchesCanonicalTransactionContract) {
+    GraphIndexManager graph(*db_);
+
+    WALEntry insert;
+    insert.lsn = LSN(1, 1);
+    insert.type = WALEntryType::INSERT;
+    insert.transaction_id = "graph-contract-insert";
+    insert.data = {
+        {"representation", "graph-v1"},
+        {"graph_id", "default"},
+        {"object_type", "node"},
+        {"object_id", "cdc-node"},
+        {"entity", {
+            {"id", "cdc-node"},
+            {"version", 1}
+        }},
+    };
+    ASSERT_TRUE(applyReplicaEntryToRocksDB(
+        *db_, insert, "primary-graph", 1, graph));
+
+    WALEntry update = insert;
+    update.lsn = LSN(1, 2);
+    update.type = WALEntryType::UPDATE;
+    update.transaction_id = "graph-contract-update";
+    update.data["entity"]["version"] = 2;
+    ASSERT_TRUE(applyReplicaEntryToRocksDB(
+        *db_, update, "primary-graph", 1, graph));
+
+    WALEntry remove = update;
+    remove.lsn = LSN(1, 3);
+    remove.type = WALEntryType::DELETE;
+    remove.transaction_id = "graph-contract-delete";
+    remove.data.erase("entity");
+    ASSERT_TRUE(applyReplicaEntryToRocksDB(
+        *db_, remove, "primary-graph", 1, graph));
+
+    std::vector<nlohmann::json> records;
+    ASSERT_TRUE(db_->scanPrefix(
+        "cdc_outbox:",
+        [&records](std::string_view, std::string_view value) {
+            records.push_back(
+                nlohmann::json::parse(value.begin(), value.end()));
+            return true;
+        }));
+    ASSERT_EQ(records.size(), 3u);
+
+    const std::string collection = "graph-v1/default/nodes";
+    const std::string key = collection + ":cdc-node";
+    for (const auto& record : records) {
+        EXPECT_EQ(record.at("collection"), collection);
+        EXPECT_EQ(record.at("key"), key);
+        EXPECT_EQ(record.at("metadata").at("collection"), collection);
+        EXPECT_EQ(record.at("metadata").at("pk"), "cdc-node");
+        EXPECT_EQ(record.at("metadata").at("wal_source_id"), "primary-graph");
+        EXPECT_EQ(record.at("metadata").at("wal_source_epoch"), 1u);
+    }
+
+    EXPECT_EQ(records[0].at("event_type"), "PUT");
+    EXPECT_FALSE(records[0].contains("before_snapshot"));
+    EXPECT_EQ(
+        records[0].at("metadata").at("cdc_operation"),
+        "INSERT");
+    EXPECT_EQ(
+        nlohmann::json::parse(
+            records[0].at("after_snapshot").get<std::string>())
+            .at("version"),
+        1);
+
+    EXPECT_EQ(records[1].at("event_type"), "PUT");
+    EXPECT_EQ(
+        records[1].at("metadata").at("cdc_operation"),
+        "UPDATE");
+    ASSERT_TRUE(records[1].contains("before_snapshot"));
+    ASSERT_TRUE(records[1].contains("after_snapshot"));
+    EXPECT_EQ(
+        nlohmann::json::parse(
+            records[1].at("before_snapshot").get<std::string>())
+            .at("version"),
+        1);
+    EXPECT_EQ(
+        nlohmann::json::parse(
+            records[1].at("after_snapshot").get<std::string>())
+            .at("version"),
+        2);
+
+    EXPECT_EQ(records[2].at("event_type"), "DELETE");
+    EXPECT_TRUE(records[2].at("value").is_null());
+    EXPECT_EQ(
+        records[2].at("metadata").at("cdc_operation"),
+        "DELETE");
+    ASSERT_TRUE(records[2].contains("before_snapshot"));
+    EXPECT_FALSE(records[2].contains("after_snapshot"));
+    EXPECT_EQ(
+        nlohmann::json::parse(
+            records[2].at("before_snapshot").get<std::string>())
+            .at("version"),
+        2);
+}
+
+TEST_F(
+    WalReplicaApplyTest,
+    GraphDeleteAbsentCommitsStateWithoutCDCForSingleAndBatchPaths) {
+    GraphIndexManager graph(*db_);
+
+    WALEntry single;
+    single.lsn = LSN(1, 1);
+    single.type = WALEntryType::DELETE;
+    single.data = {
+        {"representation", "graph-v1"},
+        {"graph_id", "default"},
+        {"object_type", "node"},
+        {"object_id", "absent-single-node"},
+    };
+    ASSERT_TRUE(applyReplicaEntryToRocksDB(
+        *db_, single, "primary-graph", 7, graph));
+
+    WALEntry batch_node = single;
+    batch_node.lsn = LSN(1, 2);
+    batch_node.data["object_id"] = "absent-batch-node";
+    batch_node.data["batch_id"] = "absent-graph-deletes";
+    batch_node.data["batch_index"] = 0u;
+    batch_node.data["batch_size"] = 2u;
+
+    WALEntry batch_edge = single;
+    batch_edge.lsn = LSN(1, 3);
+    batch_edge.data["object_type"] = "edge";
+    batch_edge.data["object_id"] = "absent-batch-edge";
+    batch_edge.data["batch_id"] = "absent-graph-deletes";
+    batch_edge.data["batch_index"] = 1u;
+    batch_edge.data["batch_size"] = 2u;
+
+    ASSERT_TRUE(applyReplicaBatchToRocksDB(
+        *db_, {batch_node, batch_edge},
+        "primary-graph", 7, graph));
+    ASSERT_TRUE(applyReplicaEntryToRocksDB(
+        *db_, single, "primary-graph", 7, graph));
+    ASSERT_TRUE(applyReplicaBatchToRocksDB(
+        *db_, {batch_node, batch_edge},
+        "primary-graph", 7, graph));
+
+    std::string value;
+    const auto check_marker =
+        [this, &value](const WALEntry& entry) {
+            ASSERT_TRUE(readValue(
+                walReplicaMarkerKey("primary-graph", entry.lsn),
+                value));
+            const auto marker = nlohmann::json::parse(value);
+            EXPECT_EQ(marker.at("version"), 2u);
+            EXPECT_EQ(marker.at("source_id"), "primary-graph");
+            EXPECT_EQ(marker.at("source_epoch"), 7u);
+            EXPECT_EQ(marker.at("lsn"), entry.lsn.toString());
+        };
+    check_marker(single);
+    check_marker(batch_node);
+    check_marker(batch_edge);
+
+    ASSERT_TRUE(readValue(
+        std::string(kWalReplicaCursorKey), value));
+    const auto cursor = nlohmann::json::parse(value);
+    EXPECT_EQ(cursor.at("version"), 2u);
+    EXPECT_EQ(cursor.at("source_id"), "primary-graph");
+    EXPECT_EQ(cursor.at("source_epoch"), 7u);
+    EXPECT_EQ(cursor.at("lsn"), "1/3");
+
+    EXPECT_FALSE(valueExists("node:absent-single-node"));
+    EXPECT_FALSE(valueExists("node:absent-batch-node"));
+    EXPECT_FALSE(valueExists("edge:absent-batch-edge"));
+    size_t cdc_records = 0;
+    ASSERT_TRUE(db_->scanPrefix(
+        "cdc_outbox:",
+        [&cdc_records](std::string_view, std::string_view) {
+            ++cdc_records;
+            return true;
+        }));
+    EXPECT_EQ(cdc_records, 0u);
+}
+
+TEST_F(
+    WalReplicaApplyTest,
     GraphV1WholeBatchRollbackOnSecondIndexFailure) {
     auto indexes = std::make_shared<SecondaryIndexManager>(*db_);
     auto graph = std::make_shared<GraphIndexManager>(*db_);
@@ -505,7 +685,7 @@ TEST_F(WalReplicaApplyTest, EntityDataIndexesMarkerAndCursorCommitTogether) {
     ASSERT_EQ(cdc_records.size(), 1u);
     EXPECT_EQ(cdc_records.front().at("event_type"), "PUT");
     EXPECT_EQ(cdc_records.front().at("collection"), "users");
-    EXPECT_EQ(cdc_records.front().at("key"), "user-1");
+    EXPECT_EQ(cdc_records.front().at("key"), "users:user-1");
     EXPECT_EQ(
         cdc_records.front().at("metadata").at("wal_source_id"),
         "primary-a");
@@ -639,6 +819,14 @@ TEST_F(WalReplicaApplyTest, EntityDeleteAbsentPersistsAndReplaysZeroVersion) {
         themis::storage::makeEntityOCCVersionKey(
             "users", "never-existed"),
         value));
+    size_t cdc_records = 0;
+    ASSERT_TRUE(db_->scanPrefix(
+        "cdc_outbox:",
+        [&cdc_records](std::string_view, std::string_view) {
+            ++cdc_records;
+            return true;
+        }));
+    EXPECT_EQ(cdc_records, 0u);
 }
 
 TEST_F(WalReplicaApplyTest, EntityV1RequiresExactUnsignedEntityVersion) {
@@ -720,6 +908,110 @@ TEST_F(WalReplicaApplyTest, EntityUpdateAppliesEntityAndIndexSemantics) {
         (std::vector<std::string>{"user-1"}));
 }
 
+TEST_F(
+    WalReplicaApplyTest,
+    EntityUpdateAndDeletePublishCanonicalJsonPreimagesForMaterializedViews) {
+    SecondaryIndexManager indexes(*db_);
+    ASSERT_TRUE(indexes.createIndex("users", "email").ok);
+    const auto binary_preimage =
+        BaseEntity::fromFields(
+            "user-1",
+            {
+                {"email", "old@example.test"},
+                {"primary_key", "user-1"},
+                {"score", int64_t{7}},
+            });
+    ASSERT_TRUE(indexes.put("users", binary_preimage).ok);
+
+    WALEntry update;
+    update.lsn = LSN(1, 1);
+    update.type = WALEntryType::UPDATE;
+    update.data = {
+        {"representation", "entity-v1"},
+        {"collection", "users"},
+        {"primary_key", "user-1"},
+        {"entity_version", 2u},
+        {"entity", {
+            {"primary_key", "user-1"},
+            {"email", "new@example.test"},
+            {"score", 9}
+        }},
+    };
+    ASSERT_TRUE(applyReplicaEntryToRocksDB(
+        *db_, update, "primary-a", 1, indexes));
+
+    WALEntry remove;
+    remove.lsn = LSN(1, 2);
+    remove.type = WALEntryType::DELETE;
+    remove.data = {
+        {"representation", "entity-v1"},
+        {"collection", "users"},
+        {"primary_key", "user-1"},
+        {"entity_version", 3u},
+    };
+    ASSERT_TRUE(applyReplicaEntryToRocksDB(
+        *db_, remove, "primary-a", 1, indexes));
+
+    std::vector<nlohmann::json> persisted_records;
+    ASSERT_TRUE(db_->scanPrefix(
+        "cdc_outbox:",
+        [&persisted_records](
+            std::string_view, std::string_view value) {
+            persisted_records.push_back(
+                nlohmann::json::parse(value.begin(), value.end()));
+            return true;
+        }));
+    ASSERT_EQ(persisted_records.size(), 2u);
+
+    const auto update_record =
+        themis::cdc::OutboxRecord::fromJson(persisted_records[0]);
+    const auto delete_record =
+        themis::cdc::OutboxRecord::fromJson(persisted_records[1]);
+    ASSERT_TRUE(update_record.before_snapshot);
+    EXPECT_EQ(
+        *update_record.before_snapshot,
+        binary_preimage.toJson());
+    EXPECT_EQ(
+        nlohmann::json::parse(*update_record.before_snapshot),
+        nlohmann::json::parse(binary_preimage.toJson()));
+    ASSERT_TRUE(delete_record.before_snapshot);
+    EXPECT_EQ(
+        *delete_record.before_snapshot,
+        update.data.at("entity").dump());
+    EXPECT_EQ(
+        nlohmann::json::parse(*delete_record.before_snapshot),
+        update.data.at("entity"));
+
+    themis::cdc::CDCMaterializedViewOptions options;
+    options.state_store_id = "wal-replica-materialized-contract";
+    themis::cdc::CDCMaterializedViewMaintainer maintainer(
+        *db_, std::move(options));
+    for (size_t index = 0;
+         index < persisted_records.size();
+         ++index) {
+        const auto record =
+            themis::cdc::OutboxRecord::fromJson(
+                persisted_records[index]);
+        themis::Changefeed::ChangeEvent event;
+        event.sequence = static_cast<uint64_t>(index + 1);
+        event.type = record.event_type;
+        event.key = record.key;
+        event.value = record.value;
+        event.timestamp_ms = record.created_at_ms;
+        event.metadata = record.metadata;
+        event.metadata["collection"] = record.collection;
+        event.metadata["_cdc_outbox_sequence"] =
+            record.outbox_sequence;
+        event.metadata["_cdc_outbox_envelope_id"] =
+            record.envelope_id;
+        event.before_snapshot = record.before_snapshot;
+        event.after_snapshot = record.after_snapshot;
+        const auto applied = maintainer.applyEvent(event);
+        EXPECT_TRUE(applied.succeeded()) << applied.message;
+    }
+    EXPECT_EQ(maintainer.lastAppliedSequence(), 2u);
+}
+
 TEST_F(WalReplicaApplyTest, EntityDeleteFailureLeavesDataIndexAndStateUntouched) {
     SecondaryIndexManager indexes(*db_);
     ASSERT_TRUE(indexes.createIndex("users", "email").ok);
@@ -757,6 +1049,14 @@ TEST_F(WalReplicaApplyTest, EntityDeleteFailureLeavesDataIndexAndStateUntouched)
         themis::storage::makeEntityOCCVersionKey(
             "users", "user-1"),
         value));
+    size_t cdc_records = 0;
+    ASSERT_TRUE(db_->scanPrefix(
+        "cdc_outbox:",
+        [&cdc_records](std::string_view, std::string_view) {
+            ++cdc_records;
+            return true;
+        }));
+    EXPECT_EQ(cdc_records, 0u);
 }
 
 TEST_F(WalReplicaApplyTest, EntityIndexFailureRollsBackDataMarkerAndCursor) {

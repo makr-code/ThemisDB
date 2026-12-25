@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-30"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-24"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -403,20 +403,21 @@ concurrent-mutation semantics and scale tests.
 
 ### Current MCP resource behavior
 
-The default resource registry contains schema, stats, metadata and example
-resources. `resourceMetadata` publishes a hardcoded operation list including
+The resource registry contains explicitly contributed schema/statistics
+resources plus metadata and example resources. `resourceMetadata` publishes a hardcoded operation list including
 raw entity/index operations that network MCP removes; the resource does not
 reflect the effective public tool set. The API specification's example schema
 and stats URIs (`themisdb://...`) also differ from the actual registered
 `schema://database` and `stats://database` URIs.
 
-`resourceSchema` returns an error-shaped object with empty schema arrays when
-`SchemaManager` is unavailable. `handleResourcesRead` wraps handler output as
-successful resource content regardless of its internal status; the current
-`MCPIntegrationTest.ResourceRead` checks only that a result exists. The schema
-resource also needs the same metadata-provider authorization contract as HTTP
-schema reads. See [SVR-MCP-RES-01](ROADMAP.md#short-term-3-6-months) and the
-existing schema-authorization P0 in the server roadmap.
+Batch A removed `McpServer::resourceSchema`; metadata now contributes
+`schema://database` through the canonical authorized operation. Unavailable
+provider and denied outcomes are explicit error JSON. The generic
+`handleResourcesRead` wrapper still carries handler JSON as successful MCP
+resource content, so the inner status remains significant; existing tests may
+not prove the new provider outcomes. See
+[SVR-MCP-RES-01](ROADMAP.md#short-term-3-6-months) and the schema-authorization
+entry in the server roadmap.
 
 The HTTP `subscriptions/listen` path validates
 `notifications.resourceSubscriptions` as a string array but drops it from the
@@ -436,13 +437,16 @@ unsupported-request response or that no slot is consumed.
 - [`HttpServer`](http_server.cpp) constructs collaborators and uses a central
   route enum/dispatch. The entity handler also accesses storage and indexes
   directly; see [server architecture](ARCHITECTURE.md).
-- [`McpServer`](mcp_server.cpp) registers default tools centrally and
-  `attachDatabase` constructs its own managers. Its current
+- [`McpServer`](mcp_server.cpp) retains centrally defaulted tools for unrelated
+  slices. `attachDatabase` constructs its local graph/query dependencies but
+  no longer constructs a `SecondaryIndexManager`; the host injects the shared
+  manager. Its current
   [`ToolHandler`](../../include/server/mcp_server.h) receives JSON arguments,
   not a verified principal or tenant. Its `stop()` does not join in-flight
   handlers.
 - HTTP-hosted network MCP explicitly removes `put_entity`, `get_entity`,
-  `delete_entity`, `create_index`, and `drop_index`. Do not re-enable them
+  `delete_entity`, `create_index`, `drop_index`, and `vector_index_list`.
+  Do not re-enable the mutation candidates
   while canonical operation and trusted tenant/collection authorization are
   absent. Standalone MCP is a separate exposure and must be inventoried too.
 - [`IHttpHandler`](../../include/api/http_handler.h),
@@ -503,11 +507,27 @@ the first shared operation. No test below is claimed to have been run here.
 
 | Property | HTTP `GET /stats` | MCP `get_stats` |
 |---|---|---|
-| Current provider / path | [`HttpServer` route and dispatch](http_server.cpp) call [`MonitoringApiHandler::handleStats`](monitoring_api_handler.cpp), which combines host counters with [`RocksDBWrapper::getStats`](../storage/rocksdb_wrapper.cpp). | [`McpServer::start`, default tool registration and handler](mcp_server.cpp) call its own `SchemaManager::getDatabaseMetadata`; `attachDatabase` constructs the schema manager and index manager when the database is open. The provider is [metadata](../metadata/schema_manager.cpp), not the HTTP handler. |
-| Publication and access | The route matches the exact target `/stats` with GET; its dispatch has no local `requireAccess`. A [server auth test](../../tests/server/test_server_integration_complete.cpp) expects it without authentication. Deployment-level restrictions remain unverified. | The default tool registers an object schema with empty properties. HTTP-hosted network MCP requires the build/runtime gates, WebSocket support, authentication, admin access and an accepted peer; tenant-scoped identities are rejected. Standalone transport exposure and its protection must be inventoried separately. |
-| Result | HTTP 200 contains `server` counters and parsed `storage`; optional continuous-learning status may be present. A RocksDB parse failure is embedded in `storage` with HTTP 200; an outer exception returns HTTP 500, and a missing handler returns 503. | `tools/call` returns a text content item containing serialized JSON and `isError`. With an open DB and schema manager, fields include `status`, `database_connected`, `integration_level`, `version`, `table_count`, `total_rows` and `capabilities`. A closed/missing DB returns an error result with zero fields; without a schema manager the open-DB branch returns minimal connection information. Metadata exceptions become an error result. |
+| Current provider / path | [`HttpServer` route and dispatch](http_server.cpp) call [`MonitoringApiHandler::handleStats`](monitoring_api_handler.cpp), which combines host counters with [`RocksDBWrapper::getStats`](../storage/rocksdb_wrapper.cpp). | `main_server` composes the metadata-owned `MetadataStatsReadOperation`; `HttpServer` explicitly contributes `get_stats` and `stats://database` before MCP start. The operation calls the shared `SchemaManager`; no MCP-local stats or secondary-index provider is constructed. |
+| Publication and access | The route matches the exact target `/stats` with GET; its dispatch has no local `requireAccess`. A [server auth test](../../tests/server/test_server_integration_complete.cpp) expects it without authentication. Deployment-level restrictions remain unverified. | Both explicit registrations use the existing external schemas/names. HTTP-hosted network MCP requires the build/runtime gates, WebSocket support, authentication, accepted peer and exact `READ_STATISTICS`; the operation repeats the permission check. Standalone transport exposure and protection remain separate inventory work. |
+| Result | HTTP 200 contains `server` counters and parsed `storage`; optional continuous-learning status may be present. A RocksDB parse failure is embedded in `storage` with HTTP 200; an outer exception returns HTTP 500, and a missing handler returns 503. | `tools/call` and `resources/read` retain their protocol envelopes. Success uses `SchemaManager::getDatabaseMetadata()` fields. The operation has typed unavailable, denied, deadline, cancellation and backend outcomes; adapters preserve explicit error/disconnected JSON rather than substituting a fallback. |
 | Semantics and gaps | [`docs/openapi.yaml`](../../docs/openapi.yaml) describes top-level fields, not the handler's nested shape. `/api/openapi.json` instead builds from `RouteRegistry`; its [monitoring registration](monitoring_api_routes.cpp) describes a 200 response without a body schema. The inspected [HTTP integration tests](../../tests/server/test_api_integration.cpp) check the two sections, not full compatibility. | `total_rows` sums schema estimates, not an exact transactional count. [`getDatabaseMetadata`](../metadata/schema_manager.cpp) has a stale-cache lock-scope race risk tracked by the [metadata roadmap](../metadata/ROADMAP.md). [MCP integration tests](../../tests/test_mcp_integration.cpp) check connected and disconnected status; [network SDK tests](../../tests/server/test_mcp_sdk_interop.py) check successful content, not field parity. |
 | Guard and lifecycle | No operation-specific AI approval call appears in the inspected stats handler. The server owns the handler and its counter/storage dependencies. Request cancellation and shutdown behavior for this call remain to be verified. | The inspected tool itself does not call the AI operation guard. The handler captures the MCP server; `stop()` does not drain in-flight calls. Cancellation, database reattachment and teardown synchronization remain to be verified. |
+
+**Batch B1 update (implementation compiled; E2E pending):** metadata now owns a
+typed `MetadataStatsReadOperation` and explicitly contributes MCP `get_stats`
+and `stats://database`. The host provides one database, `SchemaManager`, and
+security provider. Exact `READ_STATISTICS`, typed unavailable/denied/backend
+outcomes, synchronous execution, and network credential revalidation are
+preserved. The old MCP-local/default stats implementation is absent; there is
+no fallback or dual route. This does not make MCP statistics equivalent to the
+HTTP aggregate.
+
+Index also now owns a typed `IndexListReadOperation` and explicit
+`list_indexes` contribution over the host-owned database, `SchemaManager`, and
+`SecondaryIndexManager`. It requires exact `READ_SCHEMA`; `attachDatabase()`
+does not construct a local secondary-index manager. Graph/query manager
+ownership is outside this batch. Registration exists, but E2E/network
+availability remains pending until retained focused results arrive.
 
 These are different aggregates and disclosure boundaries, even though both
 are called statistics. Do not equate fields or route either transport through
@@ -519,26 +539,24 @@ inventory, golden tests, lifecycle and security evidence remain open.
 
 #### Schema candidate inventory
 
-The full-schema read is a stronger **candidate**, not an accepted migration
-slice or a claim that the two exposures have equivalent permissions.
+The full-schema read is the completed Batch A shared vertical slice. Its source
+implementation and focused end-to-end acceptance are present.
 
 | Property | HTTP `GET /api/v1/schema` | MCP `get_schema` |
 |---|---|---|
-| Current path / owner | [`HttpServer`](http_server.cpp) classifies and dispatches to `SchemaApiHandler::handleGetSchema`, which calls [`SchemaManager::toJSON`](../metadata/schema_manager.cpp). The server creates the manager and handler only when storage is open at initialization. | [`McpServer`](mcp_server.cpp) registers the empty-object tool schema and calls the same domain method. `attachDatabase` creates a **separate** manager and index manager for an open DB. Independent caches can differ in refresh timing. |
-| Policy | [`SchemaApiHandler`](schema_api_handler.cpp) uses the configured metadata security provider, when present, for `READ_SCHEMA` on `*`, after bearer-token validation; missing or disabled auth is denied in that case. With no provider the local metadata check allows the request. Effective deployment-level protection is not established here. | HTTP-hosted network MCP has its own admin, peer and origin gates and rejects tenant-scoped identities; see the stats inventory. `toolGetSchema` itself does not invoke the HTTP metadata security provider or an operation-specific AI guard. Standalone MCP exposure and protection need separate inventory. |
-| Result / errors | Success returns domain JSON (`status`, `metadata`, `tables`, `relationships`); missing handler/manager is HTTP 503 and exceptions return HTTP 500. The HTTP handler does not add MCP connection fields. | Success wraps domain JSON as MCP text content with `isError` and adds `integration_level` and `database_connected`. Missing/closed DB, missing manager and caught exceptions return tool error content rather than HTTP handler statuses. Preserve these distinctions, including JSON-RPC validation errors and disclosure policy. |
-| Consistency / lifetime | `toJSON()` obtains its three views separately; it does not establish a single generation under concurrent change. The metadata [roadmap](../metadata/ROADMAP.md) tracks cache-lock and snapshot risks. Host owns the manager and handler. | Same operation and race/snapshot limits; separately cached instances need not give identical results at the same instant. Handler captures its server; stop does not drain in-flight calls. Database reattachment and teardown synchronization remain to be verified. |
-| Existing test sources | [`test_schema_api_metadata_security.cpp`](../../tests/metadata/test_schema_api_metadata_security.cpp) exercises direct-handler authorization with a null schema manager. The [HTTP breadth test](../../tests/server/test_server_integration_complete.cpp) accepts any live HTTP status; neither proves authorized real-schema response parity through the listener. | [`test_mcp_integration.cpp`](../../tests/test_mcp_integration.cpp) checks connection fields and closed-DB error, not full cross-transport schema parity or metadata-provider denial. These source references are not passing-run evidence. |
+| Current path / owner | `main_server` constructs one host-owned `SchemaManager` and `metadata::SchemaReadOperation`. `registerSchemaReadHttpEndpoint()` contributes exactly `GET /api/v1/schema` to the frozen explicit HTTP registry. | `HttpServer::start()` explicitly contributes `get_schema` and `schema://database`; MCP defaults no longer construct or contribute this schema path. `attachDatabase()` retains local graph/query dependencies, but neither schema nor secondary-index managers. |
+| Policy | The adapter derives identity from authenticated bearer state, enforces the configured database tenant, and passes trusted principal/tenant/revision plus an HTTP deadline to the canonical operation. The operation requires exact `READ_SCHEMA` on `*` and both providers before source access. | The adapter receives only MCP trusted invocation identity; JSON arguments cannot supply it. Network admission/currentness remains at the MCP edge before the operation. The same canonical operation performs the exact metadata grant. |
+| Result / errors | Success returns the canonical value-owned schema JSON. Missing provider/source is 503; denied grant or tenant mismatch is 403; deadline expiry is 408; invalid auth is 401. Credential and deadline post-checks suppress late publication. | Success preserves the existing `get_schema` connection fields and the resource's JSON content. Missing provider or denied operation is explicit MCP error content, never local construction or an empty-schema success. |
+| Consistency / lifetime | Both transports share one `SchemaManager` and operation identity. `toJSON()` returns one manager-cache generation, not a RocksDB-wide snapshot. The synchronous call cannot be interrupted; deadline/cancellation are checked before and after it. HTTP owns the external request deadline and post-operation credential check. | MCP uses the same manager and operation. This adapter supplies no deadline or stop token. Registration occurs before MCP start, with collisions/late registration rejected. `stop()` does not generally drain in-flight MCP handlers. |
+| Current evidence | 2026-12-24 `SchemaReadOperationBatchAFocusedTests` passed 2/2 and the real HTTP/MCP `SchemaReadBatchAE2EFocusedTests` passed 7/7. The production `themis_server` target also linked. | The same E2E target exercised both transports, provider unavailability, revocation/denial and discovery; `test_mcp_network_server_FocusedTests` passed. |
 
-Investigate this candidate with a real, stable fixture and explicit permission
-decisions before Phase 2: preserve each protocol's existing successful and error
-shape; define absent-provider and tenant behavior without silently weakening
-either edge; test cache refresh, mutation, disabled/unavailable dependencies,
-cancellation, reattachment and shutdown. Choose whether a shared manager is
-necessary based on the ownership and consistency contract, not simply because
-both methods have the same name. Address the metadata P0 and obtain required
-security/compatibility decisions before implementation; do not enable any
-currently disabled MCP tool as a side effect.
+Batch A adds no shim, fallback, duplicate route, or alternate manager. The
+accepted slice retains each protocol's external names and success/error shape;
+it exercises allowed, denied, missing-provider, unavailable-source, tenant,
+credential-revocation and deadline/publication cases through configured
+ingress, and verifies shared provider ownership through the composed host. The
+focused tests do not claim sustained-load, p99, remote/TLS, restart or
+deployment qualification.
 
 #### Schema across RPC and wire
 

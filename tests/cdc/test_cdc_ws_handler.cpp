@@ -660,6 +660,30 @@ TEST_F(CdcWsGroupIntegrationTest, MissingGroupSubscriptionFailsClosed) {
     EXPECT_FALSE(handler.hasSubscriptions());
 }
 
+TEST_F(CdcWsGroupIntegrationTest, ReplayFailureTerminatesSubscription) {
+    addOrderEvents(1);
+    ASSERT_TRUE(db_->getDB()->Put(
+        rocksdb::WriteOptions{},
+        "changefeed:00000000000000000001",
+        "{corrupt").ok());
+
+    CdcWebSocketHandler handler(
+        CdcWebSocketHandler::kMaxPendingAck, group_mgr_.get());
+    const auto subscribe = handler.handleFrame({
+        {"action", "subscribe"},
+        {"group_id", "etl-workers"},
+        {"consumer_id", "worker-0"},
+        {"collection", "orders"}
+    });
+    ASSERT_EQ(subscribe.size(), 1u);
+    ASSERT_EQ(subscribe[0]["action"], "subscribed");
+
+    const auto frames = handler.pollEvents(*changefeed_);
+    ASSERT_EQ(frames.size(), 1u);
+    EXPECT_EQ(frames[0]["action"], "error");
+    EXPECT_FALSE(handler.hasSubscriptions());
+}
+
 TEST_F(CdcWsGroupIntegrationTest, CorruptOffsetSubscriptionFailsWithoutZeroResume) {
     const auto status = db_->getDB()->Put(
         rocksdb::WriteOptions(),

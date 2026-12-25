@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors  
 **Created:** 2026-10-31  
-**Last Updated:** 2026-12-15
+**Last Updated:** 2026-12-24
 **Status:** review  
 **AI_Used:** true  
 **AI_Models:** unknown  
@@ -11,8 +11,8 @@
 **Human_Author:** ThemisDB Contributors  
 **Source level:** level1 — module-local  
 **SOT domain:** module-behavior  
-**Canonical source references:** [public metadata headers](../../include/metadata/), [metadata implementations](./), [focused test registration](../../tests/metadata/CMakeLists.txt), [module build source list](../../cmake/CMakeLists.txt)  
-**Related issue / milestone:** [#7362](https://github.com/makr-code/ThemisDB/issues/7362) · DOC-WEEKLY-2026-W44
+**Canonical source references:** [public metadata headers](../../include/metadata/), [schema read operation](../../include/metadata/schema_read_operation.h), [schema endpoint contributions](../../include/metadata/schema_read_endpoints.h), [statistics read operation](../../include/metadata/metadata_stats_read_operation.h), [statistics endpoint contributions](../../include/metadata/metadata_stats_read_endpoints.h), [metadata implementations](./), [focused test registration](../../tests/metadata/CMakeLists.txt), [module build source list](../../cmake/CMakeLists.txt)
+**Related issue / milestone:** [#7362](https://github.com/makr-code/ThemisDB/issues/7362) · DOC-WEEKLY-2026-W52
 
 > Exact model backend not verifiable from final document text alone.
 
@@ -56,6 +56,7 @@ ctest --test-dir <build-dir> --output-on-failure -R '^SchemaManagerFocusedTests$
 | Concern | Public contract | Implementation |
 |---|---|---|
 | Schema discovery, cache, overrides | [`SchemaManager`](../../include/metadata/schema_manager.h) | `schema_manager.cpp` |
+| Authorized full/table schema reads | [`SchemaReadOperation`](../../include/metadata/schema_read_operation.h), [`endpoint contributions`](../../include/metadata/schema_read_endpoints.h) | `schema_read_operation.cpp`, `endpoints/http_schema_read.cpp`, `endpoints/mcp_schema_read.cpp` |
 | Statistics collection and refresh | [`StatisticsCollector`](../../include/metadata/statistics_collector.h) | `statistics_collector.cpp` |
 | Read-only information-schema rows | [`InformationSchema`](../../include/metadata/information_schema.h) | `information_schema.cpp` |
 | Version history and migration helpers | [`SchemaVersionManager`](../../include/metadata/schema_version_manager.h) | `schema_version_manager.cpp` |
@@ -67,15 +68,33 @@ ctest --test-dir <build-dir> --output-on-failure -R '^SchemaManagerFocusedTests$
 | Index recommendations | [`IndexRecommender`](../../include/metadata/index_recommender.h) | `index_recommender.cpp` |
 
 There is no metadata-specific command-line interface. Server-facing schema
-routes are owned by the server module; metadata consumers use the C++ contracts
-linked above. The public headers define the exact ownership, threading, and
-error behavior.
+routes consume the metadata-owned canonical operation through explicit HTTP
+and MCP registrations. The composition root owns the one manager and operation
+identity; the adapters do not construct a fallback provider. The public headers
+define the exact ownership, threading, deadline and error behavior.
+
+Batch B1 adds the metadata-owned `MetadataStatsReadOperation` for MCP
+`get_stats` and `stats://database`. The host composes it from the same
+host-owned database and `SchemaManager` used by the schema slice; metadata
+contributes the two names explicitly. The operation requires trusted
+principal/tenant context and exact `READ_STATISTICS`; unavailable providers and
+denied grants are terminal typed outcomes. There is no MCP-local statistics
+provider, fallback, or dual registration. Its synchronous
+`SchemaManager::getDatabaseMetadata()` call is bracketed by context checks but
+is not interruptible.
 
 ## Integration Overview
 
 ```mermaid
 flowchart LR
     DB[Stored entities and metadata] --> SM[SchemaManager]
+    HOST[Composition root] --> OP[SchemaReadOperation]
+    SM --> OP
+    OP --> HTTP["GET /api/v1/schema"]
+    OP --> MCP["get_schema + schema://database"]
+    HOST --> STATSOP[MetadataStatsReadOperation]
+    SM --> STATSOP
+    STATSOP --> MCPSTATS["get_stats + stats://database"]
     IX[Optional SecondaryIndexManager] --> SM
     SM --> IS[InformationSchema]
     SM --> SC[SchemaConsistencyChecker]

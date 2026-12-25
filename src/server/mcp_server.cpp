@@ -20,6 +20,7 @@
 #include "server/http_server.h"
 #include "storage/rocksdb_wrapper.h"
 #include "metadata/schema_manager.h"
+#include "metadata/imetadata_security_provider.h"
 #include "index/secondary_index.h"
 #include "query/query_engine.h"
 #include "query/aql_runner.h"
@@ -943,21 +944,14 @@ void McpServer::attachDatabase(std::shared_ptr<RocksDBWrapper> db,
     index_mgr_.reset();
     db_ = db;
     
-    // Initialize SchemaManager with the database
+    // Initialize MCP-local query dependencies. Schema state is host-injected.
     if (db && db->isOpen()) {
-        // Create SecondaryIndexManager for index metadata
-        index_mgr_ = std::make_shared<SecondaryIndexManager>(*db);
-        
         // Create GraphIndexManager for graph queries
         graph_mgr_ = std::make_shared<GraphIndexManager>(
             *db,
             fresh_v2_graph_storage
                 ? GraphIndexManager::StorageMode::FreshV2
                 : GraphIndexManager::StorageMode::Legacy);
-        
-        // Create QueryEngine for AQL execution
-        // Note: VectorIndexManager and SpatialIndexManager are optional
-        query_engine_ = std::make_unique<QueryEngine>(*db, *index_mgr_, *graph_mgr_);
         
         // Initialize PromptManager and load system prompts
         prompt_mgr_ = std::make_unique<themis::prompt_engineering::PromptManager>();
@@ -976,7 +970,7 @@ void McpServer::attachDatabase(std::shared_ptr<RocksDBWrapper> db,
         }
         
         spdlog::info(
-            "MCP Server attached to RocksDB database with QueryEngine and PromptManager initialized");
+            "MCP Server attached to RocksDB database with PromptManager initialized");
     } else {
         spdlog::info("MCP Server attached to RocksDB database (not open yet)");
     }
@@ -997,6 +991,24 @@ void McpServer::attachSchemaManager(
             "Schema manager must be attached before MCP transports start");
     }
     schema_mgr_ = std::move(manager);
+}
+
+void McpServer::attachSecondaryIndexManager(
+    std::shared_ptr<SecondaryIndexManager> manager) {
+    if (isRunning()) {
+        throw std::logic_error(
+            "Secondary index manager must be attached before MCP transports start");
+    }
+    if (manager && db_ && !manager->isBoundTo(*db_)) {
+        throw std::invalid_argument(
+            "Secondary index manager is not bound to the attached database");
+    }
+    query_engine_.reset();
+    index_mgr_ = std::move(manager);
+    if (db_ && db_->isOpen() && graph_mgr_ && index_mgr_) {
+        query_engine_ =
+            std::make_unique<QueryEngine>(*db_, *index_mgr_, *graph_mgr_);
+    }
 }
 
 void McpServer::registerMcpToolEndpoint(
@@ -1036,6 +1048,41 @@ void McpServer::registerMcpToolEndpoint(
     }
     spdlog::debug(
         "Registered module-owned MCP tool: {}", registration.name);
+}
+
+void McpServer::registerMcpResourceEndpoint(
+    themis::api::McpResourceEndpointRegistration registration) {
+    if (isRunning()) {
+        throw std::logic_error(
+            "MCP endpoints must be registered before transports start");
+    }
+    if (registration.owner_module.empty() ||
+        registration.capability.empty() ||
+        registration.version.empty() ||
+        registration.uri.empty() ||
+        registration.description.empty() ||
+        registration.mime_type.empty() ||
+        registration.required_scope.empty() ||
+        registration.resource_rule.empty() ||
+        !registration.handler) {
+        throw std::invalid_argument("MCP resource registration is incomplete");
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        if (resources_.find(registration.uri) != resources_.end()) {
+            throw std::invalid_argument(
+                "Duplicate MCP resource registration: " + registration.uri);
+        }
+        resources_[registration.uri] = {
+            registration.description,
+            registration.mime_type,
+            std::move(registration.handler),
+            registration.network_authorized};
+        resources_revision_.fetch_add(1, std::memory_order_release);
+    }
+    spdlog::debug(
+        "Registered module-owned MCP resource: {}", registration.uri);
 }
 
 std::optional<McpServer::TrustedContext>
@@ -1549,7 +1596,8 @@ json McpServer::handleInitialize(const json& params) {
     return createSuccessResponse(result);
 }
 
-std::optional<json> McpServer::authorizeMetadataRead() const {
+std::optional<json> McpServer::authorizeMetadataRead(
+    metadata::MetadataOperation operation) const {
     if (!current_request_identity) {
         return std::nullopt;
     }
@@ -1576,7 +1624,7 @@ std::optional<json> McpServer::authorizeMetadataRead() const {
     }
     try {
         metadata_security_provider_->assertPermission(
-            identity.principal_id, metadata::MetadataOperation::READ_SCHEMA, "*");
+            identity.principal_id, operation, "*");
     } catch (const metadata::MetadataAccessDeniedException&) {
         return authorizationError(
             "MCP_METADATA_ACCESS_DENIED",
@@ -1833,8 +1881,12 @@ json McpServer::handleToolsCall(const json& params) {
     }
     if (current_request_identity && network_authorized) {
         std::optional<json> authorization_failure;
-        if (name == "get_schema") {
-            authorization_failure = authorizeMetadataRead();
+        if (name == "get_schema" || name == "list_indexes") {
+            authorization_failure =
+                authorizeMetadataRead(metadata::MetadataOperation::READ_SCHEMA);
+        } else if (name == "get_stats") {
+            authorization_failure = authorizeMetadataRead(
+                metadata::MetadataOperation::READ_STATISTICS);
         } else if (name == "query") {
             authorization_failure = authorizeQueryExecution(args);
         }
@@ -1949,8 +2001,12 @@ json McpServer::handleResourcesRead(const json& params) {
         return createError(-32601, "Resource handler not available: " + uri);
     }
     if (current_request_identity && resource.network_authorized &&
-        uri == "schema://database") {
-        if (const auto denied = authorizeMetadataRead()) {
+        (uri == "schema://database" || uri == "stats://database")) {
+        const auto operation =
+            uri == "stats://database"
+                ? metadata::MetadataOperation::READ_STATISTICS
+                : metadata::MetadataOperation::READ_SCHEMA;
+        if (const auto denied = authorizeMetadataRead(operation)) {
             return *denied;
         }
     }
@@ -2045,7 +2101,8 @@ json McpServer::handlePromptsGet(const json& params) {
 
 /**
  * @brief Register Default Tools.
- * @details Calls: registerTool(), toolQuery(), toolPutEntity(), toolGetEntity(), toolDeleteEntity(), toolGetSchema(), toolGetStats(), toolCreateIndex().
+ * @details Registers transport-local tools; `get_schema` is contributed
+ *          explicitly by the metadata module before start.
  */
 void McpServer::registerDefaultTools() {
     // Query tool
@@ -2101,11 +2158,6 @@ void McpServer::registerDefaultTools() {
         },
         [this](const json& args) { return toolDeleteEntity(args); });
 
-    // Schema operation contributions are registered explicitly by metadata.
-    registerTool("get_stats", "Get database statistics",
-        {{"type", "object"}, {"properties", {}}},
-        [this](const json& args) { return toolGetStats(args); });
-
     registerTool("create_index", "Create a database index",
         {
             {"type", "object"},
@@ -2134,13 +2186,6 @@ void McpServer::registerDefaultTools() {
             {"required", {"table", "column"}}
         },
         [this](const json& args) { return toolDropIndex(args); });
-
-    registerTool("list_indexes", "List all database indexes",
-        {
-            {"type", "object"},
-            {"properties", {}}
-        },
-        [this](const json& args) { return toolListIndexes(args); });
 
     // ASL-11: AI snapshot cleanup tool
     registerTool("ai_cleanup_snapshots",
@@ -3071,132 +3116,6 @@ json McpServer::toolDropIndex(const json& args) {
     }
 }
 
-/**
- * @brief Tool List Indexes.
- * @param[in] args Input parameter.
- * @return Return value.
- * @details Calls: spdlog::info(), isOpen(), json::array(), getAllTables(), getAllIndexStats(), push_back(), size(), fmt::format().
- */
-json McpServer::toolListIndexes(const json& args) {
-    spdlog::info("MCP Tool 'list_indexes' called");
-    
-    if (!db_ || !db_->isOpen()) {
-        return {
-            {"status", "error"},
-            {"message", "Database not attached or not open"},
-            {"indexes", json::array()}
-        };
-    }
-    
-    if (!index_mgr_) {
-        return {
-            {"status", "error"},
-            {"message", "Index manager not initialized"},
-            {"indexes", json::array()}
-        };
-    }
-    auto& index_mgr = *index_mgr_;
-    
-    try {
-        // Get all tables from schema manager
-        json indexes = json::array();
-        
-        if (schema_mgr_) {
-            auto& schema_mgr = *schema_mgr_;
-            auto tables = schema_mgr.getAllTables();
-            
-            for (const auto& table : tables) {
-                // Get index stats for each table
-                auto stats = index_mgr.getAllIndexStats(table.name);
-                
-                for (const auto& stat : stats) {
-                    json index_info = {
-                        {"table", stat.table},
-                        {"column", stat.column},
-                        {"type", stat.type},
-                        {"unique", stat.unique},
-                        {"estimated_size_bytes", stat.estimated_size_bytes},
-                        {"entry_count", stat.entry_count},
-                        {"additional_info", stat.additional_info}
-                    };
-                    indexes.push_back(index_info);
-                }
-            }
-        }
-        
-        return {
-            {"status", "success"},
-            {"indexes", indexes},
-            {"total_count",indexes.size()}
-        };
-    } catch (const std::exception& e) {
-        return {
-            {"status", "error"},
-            {"message", fmt::format("Failed to list indexes: {}", e.what())},
-            {"indexes", json::array()}
-        };
-    }
-}
-
-/**
- * @brief Tool Get Stats.
- * @param[in] args Input parameter.
- * @return Return value.
- * @details Calls: spdlog::info(), isOpen(), getDatabaseMetadata(), spdlog::error(), what(), std::string().
- */
-json McpServer::toolGetStats(const json& args) {
-    spdlog::info("MCP Tool 'get_stats' called");
-
-    const bool database_connected = db_ && db_->isOpen();
-    if (!database_connected) {
-        return {
-            {"status", "error"},
-            {"message", "Database not attached or not open"},
-            {"database_connected", false},
-            {"node_count", 0},
-            {"edge_count", 0},
-            {"storage_size_bytes", 0}
-        };
-    }
-
-    // Full integration: return real statistics from SchemaManager
-    if (schema_mgr_) {
-        auto& schema_mgr = *schema_mgr_;
-        try {
-            auto metadata = schema_mgr.getDatabaseMetadata();
-            return {
-                {"status", "success"},
-                {"database_connected", database_connected},
-                {"integration_level", "full"},
-                {"version", metadata.version},
-                {"table_count", metadata.table_count},
-                {"total_rows", metadata.total_rows},
-                {"capabilities", metadata.capabilities}
-            };
-        } catch (const std::exception& e) {
-            spdlog::error("Error retrieving stats: {}", e.what());
-            return {
-                {"status", "error"},
-                {"message", std::string("Failed to retrieve stats: ") + e.what()},
-                {"database_connected", database_connected},
-                {"integration_level", "full"}
-            };
-        }
-    }
-
-    // Minimal integration: return connection status
-    return {
-        {"status", "success"},
-        {"database_connected", database_connected},
-        {"message", "Detailed statistics require full query engine integration"},
-        {"integration_level", "minimal"},
-        {"node_count", 0},
-        {"edge_count", 0},
-        {"storage_size_bytes", 0},
-        {"note", "Full statistics available in production integration"}
-    };
-}
-
 // ============================================================================
 // LLM Tool Handlers (NEW)
 // ============================================================================
@@ -3779,17 +3698,10 @@ std::string McpServer::generateErrorAnswer(const std::string& question) {
 
 /**
  * @brief Register Default Resources.
- * @details Calls: registerResource(), resourceSchema(), resourceStats(), resourceMetadata(), resourceExamples().
+ * @details Registers transport-local resources; `schema://database` is
+ *          contributed explicitly by the metadata module before start.
  */
 void McpServer::registerDefaultResources() {
-    registerResource("schema://database", "Database schema information",
-        "application/json",
-        [this](const std::string& uri) { return resourceSchema(uri); });
-
-    registerResource("stats://database", "Database statistics",
-        "application/json",
-        [this](const std::string& uri) { return resourceStats(uri); });
-
     registerResource("metadata://database", "Database metadata",
         "application/json",
         [this](const std::string& uri) { return resourceMetadata(uri); });
@@ -3797,92 +3709,6 @@ void McpServer::registerDefaultResources() {
     registerResource("examples://queries", "Example query patterns",
         "application/json",
         [this](const std::string& uri) { return resourceExamples(uri); });
-
-    {
-        std::lock_guard<std::mutex> lock(registry_mutex_);
-        if (const auto it = resources_.find("schema://database");
-            it != resources_.end()) {
-            it->second.network_authorized = true;
-        }
-    }
-}
-
-/**
- * @brief Resource Schema.
- * @param[in] uri Input parameter.
- * @return Return value.
- * @details Calls: json::array(), toJSON(), spdlog::error(), what(), std::string().
- */
-json McpServer::resourceSchema(const std::string& uri) {
-    // Full integration: return real schema data from SchemaManager
-    if (!schema_mgr_) {
-        return {
-            {"status", "error"},
-            {"message", "SchemaManager not initialized"},
-            {"nodes", json::array()},
-            {"edges", json::array()}
-        };
-    }
-    auto& schema_mgr = *schema_mgr_;
-    
-    try {
-        return schema_mgr.toJSON();
-    } catch (const std::exception& e) {
-        spdlog::error("Error retrieving schema resource: {}", e.what());
-        return {
-            {"status", "error"},
-            {"message", std::string("Failed to retrieve schema: ") + e.what()},
-            {"nodes", json::array()},
-            {"edges", json::array()}
-        };
-    }
-}
-
-/**
- * @brief Resource Stats.
- * @param[in] uri Input parameter.
- * @return Return value.
- * @details Calls: isOpen(), getDatabaseMetadata(), toJSON(), spdlog::error(), what(), std::string().
- */
-json McpServer::resourceStats(const std::string& uri) {
-    // Provide real statistics if SchemaManager is available
-    if (!db_ || !db_->isOpen()) {
-        return {
-            {"status", "disconnected"},
-            {"database_open", false},
-            {"message", "Database not attached or not open"}
-        };
-    }
-    
-    if (schema_mgr_) {
-        auto& schema_mgr = *schema_mgr_;
-        try {
-            auto metadata = schema_mgr.getDatabaseMetadata();
-            return {
-                {"status", "connected"},
-                {"database_open", true},
-                {"version", metadata.version},
-                {"table_count", metadata.table_count},
-                {"total_rows", metadata.total_rows},
-                {"capabilities", metadata.capabilities},
-                {"last_refresh", metadata.toJSON()["last_refresh"]}
-            };
-        } catch (const std::exception& e) {
-            spdlog::error("Error retrieving stats: {}", e.what());
-            return {
-                {"status", "connected"},
-                {"database_open", true},
-                {"message", std::string("Error retrieving stats: ") + e.what()}
-            };
-        }
-    }
-    
-    return {
-        {"status", "connected"},
-        {"database_open", true},
-        {"message", "Database statistics available in full integration"},
-        {"note", "Minimal integration provides basic connectivity status only"}
-    };
 }
 
 /**
@@ -6178,21 +6004,34 @@ json McpServer::toolRagRetrieve(const json& args) {
  * @brief Tool Vector Index List.
  * @param[in] args Input parameter.
  * @return Return value.
- * @details Calls: value(), toolListIndexes(), json::object(), json::array(), contains(), empty(), push_back(), spdlog::info().
+ * @details Calls: value(), isOpen(), getAllTables(), getAllIndexStats(), push_back(), spdlog::info().
  */
 json McpServer::toolVectorIndexList(const json& args) {
     try {
         const std::string filter_collection = args.value("collection", "");
 
-        // Delegate to list_indexes and filter for vector index type
-        json idx_result = toolListIndexes(json::object());
-        if (idx_result.value("status", "") != "success") {
-            return idx_result;
+        if (!db_ || !db_->isOpen()) {
+            return {{"status", "error"},
+                    {"message", "Database not attached or not open"},
+                    {"indexes", json::array()}};
+        }
+        if (!index_mgr_ || !schema_mgr_) {
+            return {{"status", "error"},
+                    {"message", "Index manager not initialized"},
+                    {"indexes", json::array()}};
         }
 
         json vector_indexes = json::array();
-        if (idx_result.value("status", "") == "success" && idx_result.contains("indexes")) {
-            for (auto& idx : idx_result["indexes"]) {
+        for (const auto& table : schema_mgr_->getAllTables()) {
+            for (const auto& stat : index_mgr_->getAllIndexStats(table.name)) {
+                const json idx = {
+                    {"table", stat.table},
+                    {"column", stat.column},
+                    {"type", stat.type},
+                    {"unique", stat.unique},
+                    {"estimated_size_bytes", stat.estimated_size_bytes},
+                    {"entry_count", stat.entry_count},
+                    {"additional_info", stat.additional_info}};
                 std::string idx_type = idx.value("type", "");
                 if (idx_type != "vector" && idx_type != "hnsw" && idx_type != "flat" && idx_type != "ivf") {
                   continue;

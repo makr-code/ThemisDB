@@ -73,6 +73,11 @@ protected:
 
     // Basic HTTP helpers
     std::string getRaw(const std::string& target) {
+        return getResponse(target).body();
+    }
+
+    http::response<http::string_body> getResponse(
+        const std::string& target) {
         net::io_context ioc;
         tcp::resolver resolver(ioc);
         beast::tcp_stream stream(ioc);
@@ -84,7 +89,7 @@ protected:
         beast::flat_buffer buf; http::response<http::string_body> res;
         http::read(stream, buf, res);
         beast::error_code ec; stream.socket().shutdown(tcp::socket::shutdown_both, ec);
-        return res.body();
+        return res;
     }
 
     std::string getRawWithHeader(const std::string& target, const std::string& name, const std::string& value) {
@@ -128,6 +133,22 @@ protected:
         return ids;
     }
 
+    void waitForCdcEvents(size_t expected) {
+        const auto deadline =
+            std::chrono::steady_clock::now() +
+            std::chrono::seconds(3);
+        const auto feed =
+            themis::server::ServerAuthorizationTestAccess::changefeed(*server_);
+        ASSERT_NE(feed, nullptr);
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (feed->listEvents().size() >= expected) {
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        FAIL() << "Timed out waiting for " << expected << " CDC events";
+    }
+
     std::unique_ptr<themis::server::HttpServer> server_;
     std::shared_ptr<themis::RocksDBWrapper> storage_;
     std::shared_ptr<themis::SecondaryIndexManager> secondary_index_;
@@ -138,9 +159,11 @@ protected:
 
 TEST_F(HttpChangefeedSseExtendedTest, LastEventId_Resume) {
     for (int i = 0; i < 5; ++i) postEntity("resume:" + std::to_string(i), json{{"v", i}});
+    waitForCdcEvents(5);
     auto b1 = getRaw("/changefeed/stream?keep_alive=false&collection=resume");
     auto ids1 = parseIds(b1); ASSERT_GE(ids1.size(), 5u); auto last = ids1.back();
     for (int i = 5; i < 8; ++i) postEntity("resume:" + std::to_string(i), json{{"v", i}});
+    waitForCdcEvents(8);
     auto b2 = getRawWithHeader("/changefeed/stream?keep_alive=false&collection=resume", "Last-Event-ID", std::to_string(last));
     auto ids2 = parseIds(b2); ASSERT_FALSE(ids2.empty()); EXPECT_GT(ids2.front(), last);
 }
@@ -177,12 +200,13 @@ TEST_F(HttpChangefeedSseExtendedTest, Backpressure_DropsVisibleInMetrics) {
     ASSERT_TRUE(found); EXPECT_GE(drops, 1u);
 }
 
-TEST_F(HttpChangefeedSseExtendedTest, PerPoll_MaxEvents_CapsTotalWithinWindow) {
+TEST_F(HttpChangefeedSseExtendedTest,
+       IncompleteWindowFailsClosedWithoutPartialSse) {
     const auto feed =
         themis::server::ServerAuthorizationTestAccess::changefeed(*server_);
     ASSERT_NE(feed, nullptr);
     auto stream = std::async(std::launch::async, [&] {
-        return getRaw(
+        return getResponse(
             "/changefeed/stream?keep_alive=true&max_seconds=1"
             "&max_events=3&retry_ms=100&collection=cap");
     });
@@ -194,6 +218,8 @@ TEST_F(HttpChangefeedSseExtendedTest, PerPoll_MaxEvents_CapsTotalWithinWindow) {
         event.type = themis::Changefeed::ChangeEventType::EVENT_PUT;
         feed->recordEvent(std::move(event));
     }
-    auto body = stream.get();
-    auto ids = parseIds(body); ASSERT_GE(ids.size(), 1u); EXPECT_LE(ids.size(), 50u);
+    const auto response = stream.get();
+    EXPECT_EQ(response.result(), http::status::service_unavailable);
+    EXPECT_TRUE(parseIds(response.body()).empty());
+    EXPECT_NE(response.body().find("incomplete"), std::string::npos);
 }

@@ -11,9 +11,9 @@
 #include <chrono>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <string_view>
-#include <stop_token>
 
 #include <nlohmann/json.hpp>
 
@@ -29,44 +29,55 @@ class IMetadataSecurityProvider;
  * @brief Trusted transport context propagated into a schema read.
  */
 struct SchemaReadContext {
-    std::string principal;
-    std::string tenant_id;
-    std::string credential_revision_handle;
-    std::string trace_context;
-    std::optional<std::chrono::steady_clock::time_point> deadline;
-    std::stop_token cancellation{};
+  /** @brief Authenticated principal; must be non-empty at operation entry. */
+  std::string principal;
+  /** @brief Authenticated tenant; must be non-empty at operation entry. */
+  std::string tenant_id;
+  /** @brief Opaque credential revision supplied by the transport. */
+  std::string credential_revision_handle;
+  /** @brief Transport trace/correlation context; never used as authority. */
+  std::string trace_context;
+  /** @brief Optional publication deadline; the source itself is synchronous. */
+  std::optional<std::chrono::steady_clock::time_point> deadline;
+  /** @brief Cooperative cancellation token polled before and after source work.
+   */
+  std::stop_token cancellation{};
 };
 
 /**
  * @brief Identifies the read shape requested from the canonical operation.
  */
 enum class SchemaReadTarget {
-    full_database, ///< Return the complete schema-manager JSON snapshot.
-    table         ///< Return one table schema selected by @c collection.
+  full_database, ///< Return the complete schema-manager JSON snapshot.
+  table          ///< Return one table schema selected by @c collection.
 };
 
 /**
  * @brief Typed input for an authorized schema metadata read.
  */
 struct SchemaReadRequest {
-    SchemaReadContext context;
-    SchemaReadTarget target{SchemaReadTarget::full_database};
-    std::string collection;
-    std::string resource{"*"};
+  /** @brief Trusted identity, deadline and cancellation state. */
+  SchemaReadContext context;
+  /** @brief Requested schema result shape. */
+  SchemaReadTarget target{SchemaReadTarget::full_database};
+  /** @brief Exact collection for table reads; empty for full-database reads. */
+  std::string collection;
+  /** @brief Exact metadata permission resource (`*` for full schema). */
+  std::string resource{"*"};
 };
 
 /**
  * @brief Classification of an unsuccessful schema read.
  */
 enum class SchemaReadErrorCode {
-    invalid_request,
-    unauthorized,
-    forbidden,
-    unavailable,
-    not_found,
-    deadline_exceeded,
-    cancelled,
-    backend_failure
+  invalid_request,
+  unauthorized,
+  forbidden,
+  unavailable,
+  not_found,
+  deadline_exceeded,
+  cancelled,
+  backend_failure
 };
 
 /**
@@ -75,8 +86,10 @@ enum class SchemaReadErrorCode {
  * @param message Human-readable diagnostic without credential material.
  */
 struct SchemaReadError {
-    SchemaReadErrorCode code;
-    std::string message;
+  /** @brief Stable category used by transport adapters. */
+  SchemaReadErrorCode code;
+  /** @brief Safe human-readable diagnostic. */
+  std::string message;
 };
 
 /**
@@ -86,9 +99,12 @@ struct SchemaReadError {
  * schema snapshot. It is not a retained reference to SchemaManager state.
  */
 struct SchemaReadResult {
-    SchemaReadTarget target;
-    std::string resource;
-    nlohmann::json value;
+  /** @brief Shape of the returned value. */
+  SchemaReadTarget target;
+  /** @brief Authorized exact metadata resource. */
+  std::string resource;
+  /** @brief Value-owned compatibility JSON snapshot. */
+  nlohmann::json value;
 };
 
 /**
@@ -97,28 +113,30 @@ struct SchemaReadResult {
  * @invariant Exactly one of @c result and @c error is present.
  */
 struct SchemaReadOutcome {
-    std::optional<SchemaReadResult> result;
-    std::optional<SchemaReadError> error;
+  /** @brief Present only on success. */
+  std::optional<SchemaReadResult> result;
+  /** @brief Present only on failure. */
+  std::optional<SchemaReadError> error;
 
-    /**
-     * @brief Construct a successful outcome.
-     * @param value Successful schema read result.
-     */
-    [[nodiscard]] static SchemaReadOutcome success(SchemaReadResult value);
+  /**
+   * @brief Construct a successful outcome.
+   * @param value Successful schema read result.
+   */
+  [[nodiscard]] static SchemaReadOutcome success(SchemaReadResult value);
 
-    /**
-     * @brief Construct an unsuccessful outcome.
-     * @param code Error category.
-     * @param message Safe diagnostic text.
-     */
-    [[nodiscard]] static SchemaReadOutcome failure(
-        SchemaReadErrorCode code, std::string message);
+  /**
+   * @brief Construct an unsuccessful outcome.
+   * @param code Error category.
+   * @param message Safe diagnostic text.
+   */
+  [[nodiscard]] static SchemaReadOutcome failure(SchemaReadErrorCode code,
+                                                 std::string message);
 
-    /**
-     * @brief Report whether this outcome contains a result.
-     * @return true only for a valid success outcome.
-     */
-    [[nodiscard]] bool succeeded() const noexcept;
+  /**
+   * @brief Report whether this outcome contains a result.
+   * @return true only for a valid success outcome.
+   */
+  [[nodiscard]] bool succeeded() const noexcept;
 };
 
 /**
@@ -130,15 +148,15 @@ struct SchemaReadOutcome {
  */
 class ISchemaReadSource {
 public:
-    virtual ~ISchemaReadSource() = default;
+  virtual ~ISchemaReadSource() = default;
 
-    /**
-     * @brief Read the requested schema snapshot.
-     * @param request Fully validated read request.
-     * @return A success-shaped snapshot or a source-specific typed error.
-     */
-    [[nodiscard]] virtual SchemaReadOutcome read(
-        const SchemaReadRequest& request) = 0;
+  /**
+   * @brief Read the requested schema snapshot.
+   * @param request Fully validated read request.
+   * @return A success-shaped snapshot or a source-specific typed error.
+   */
+  [[nodiscard]] virtual SchemaReadOutcome
+  read(const SchemaReadRequest &request) = 0;
 };
 
 /**
@@ -151,27 +169,27 @@ public:
  */
 class SchemaReadOperation {
 public:
-    /**
-     * @brief Construct the canonical operation.
-     * @param source Non-owning-observable source retained by shared ownership.
-     * @param security Metadata permission provider retained for this operation.
-     */
-    SchemaReadOperation(
-        std::shared_ptr<ISchemaReadSource> source,
-        std::shared_ptr<const IMetadataSecurityProvider> security);
+  /**
+   * @brief Construct the canonical operation.
+   * @param source Non-owning-observable source retained by shared ownership.
+   * @param security Metadata permission provider retained for this operation.
+   */
+  SchemaReadOperation(
+      std::shared_ptr<ISchemaReadSource> source,
+      std::shared_ptr<const IMetadataSecurityProvider> security);
 
-    /**
-     * @brief Execute one schema read using trusted transport identity.
-     * @param request Typed trusted identity, resource and optional stop/deadline.
-     * @return Schema data on success or an explicit non-success outcome.
-     * @note No provider call is made when identity, cancellation, deadline,
-     *       provider availability, or exact permission checks fail.
-     */
-    [[nodiscard]] SchemaReadOutcome read(const SchemaReadRequest& request) const;
+  /**
+   * @brief Execute one schema read using trusted transport identity.
+   * @param request Typed trusted identity, resource and optional stop/deadline.
+   * @return Schema data on success or an explicit non-success outcome.
+   * @note No provider call is made when identity, cancellation, deadline,
+   *       provider availability, or exact permission checks fail.
+   */
+  [[nodiscard]] SchemaReadOutcome read(const SchemaReadRequest &request) const;
 
 private:
-    std::shared_ptr<ISchemaReadSource> source_;
-    std::shared_ptr<const IMetadataSecurityProvider> security_;
+  std::shared_ptr<ISchemaReadSource> source_;
+  std::shared_ptr<const IMetadataSecurityProvider> security_;
 };
 
 /**
@@ -179,8 +197,8 @@ private:
  * @param manager Host-owned manager. Null produces an unavailable source.
  * @return Source adapter borrowing no raw ownership.
  */
-[[nodiscard]] std::shared_ptr<ISchemaReadSource> makeSchemaManagerReadSource(
-    std::shared_ptr<SchemaManager> manager);
+[[nodiscard]] std::shared_ptr<ISchemaReadSource>
+makeSchemaManagerReadSource(std::shared_ptr<SchemaManager> manager);
 
 /**
  * @brief Create the one canonical schema read operation for a host.

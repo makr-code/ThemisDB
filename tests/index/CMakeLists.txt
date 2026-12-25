@@ -238,6 +238,18 @@ foreach(_src IN LISTS INDEX_MODULE_TEST_SOURCES)
     endif()
 endforeach()
 
+if(TARGET module_index_test_index_list_read_operation_focused)
+    add_test(
+        NAME IndexListReadOperationBatchB1FocusedTests
+        COMMAND $<TARGET_FILE:module_index_test_index_list_read_operation_focused>
+            --gtest_filter=IndexListReadOperationBatchB1Test.*
+    )
+    set_tests_properties(IndexListReadOperationBatchB1FocusedTests PROPERTIES
+        LABELS "module:index;index;schema;batch_b1;focused"
+        TIMEOUT 60
+    )
+endif()
+
 # AUTOGEN PREFIX BLOCK: index
 file(GLOB INDEX_AUTOGEN_PREFIX_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/test_index_*.cpp"

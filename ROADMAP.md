@@ -221,15 +221,31 @@ repository-wide class-hierarchy census or a measured performance report.
   status-bearing preimages before optimizing. See
   [server](src/server/ROADMAP.md) and
   [index](src/index/ROADMAP.md).
-- **MCP provider composition — divergent providers and absent mutation/audit wiring:**
-  Production MCP constructs separate storage/index/schema/query providers
-  instead of consuming the host HTTP provider identities; it has no
-  transactional mutation context and production construction does not attach
-  the supported audit logger. Keep MCP query-only with explicit DML rejection
-  until the canonical transaction boundary is wired, and make audit-provider
-  absence explicit. Provider identity is added to the existing server
-  composition task; mutation and audit acceptance live in the new MCP tasks
-  in [server](src/server/ROADMAP.md).
+- **MCP provider composition — canonical schema and Batch B1 read slices
+  implemented; E2E pending for B1:** Batch A gives HTTP and MCP schema reads
+  one host-owned `SchemaManager` and `metadata::SchemaReadOperation`, reached
+  through explicit registrations for `GET /api/v1/schema`, `get_schema`, and
+  `schema://database`. The MCP-local construction and resource implementation
+  for that path were removed. Trusted identity, exact `READ_SCHEMA`, provider
+  absence and pre/post deadline/cancellation publication checks are enforced;
+  the synchronous manager cannot be interrupted after dispatch. On 2026-12-24
+  the production server linked and focused Batch A evidence passed: canonical
+  operation 2/2, real HTTP/MCP E2E 7/7, metadata security 11/11, plus the MCP
+  network CTest. Other MCP storage/index/query composition, mutation and audit-provider
+  gaps remain separate work in [server](src/server/ROADMAP.md). No fallback or
+  dual route was added.
+
+  Batch B1 moves MCP `get_stats`/`stats://database` into a metadata-owned
+  typed operation and `list_indexes` into an index-owned typed operation.
+  Both use host-owned providers: statistics reuse the shared `SchemaManager`;
+  index listing reuses that manager plus the one host-owned
+  `SecondaryIndexManager`. `McpServer::attachDatabase()` no longer creates a
+  local secondary-index manager. Exact `READ_STATISTICS`/`READ_SCHEMA`,
+  synchronous calls, revocation checks, and typed unavailable/denied behavior
+  are source-backed, with no fallback or dual path. Implementation units
+  compiled. Focused E2E and retained execution evidence are pending, so this
+  records source implementation rather than runtime acceptance.
+  Graph/query manager migration remains out of scope.
 - **themisctl client boundary — HTTP-only, CLI/server contract drift:** The
   CLI uses the HTTP API rather than direct RocksDB/QueryEngine providers, but
   `config validate` calls an unregistered route and successful `get`/`schema`

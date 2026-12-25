@@ -95,6 +95,133 @@ TEST_F(ChangefeedReplayGatesTest, IteratorStatusFailureThrowsWithoutPartialResul
         << "A failed iterator status must not expose already scanned events";
 }
 
+TEST_F(ChangefeedReplayGatesTest, MissingSequenceThrowsWithoutPartialReplay) {
+    for (size_t i = 0; i < 3; ++i) {
+        feed_->recordEvent(makeEvent(i));
+    }
+    ASSERT_TRUE(db_->Delete(
+        rocksdb::WriteOptions{},
+        "changefeed:00000000000000000002").ok());
+
+    Changefeed::ListOptions options;
+    options.limit = 3;
+    EXPECT_THROW(feed_->listEvents(options), std::runtime_error);
+}
+
+TEST_F(ChangefeedReplayGatesTest, MissingCommittedTailThrows) {
+    for (size_t i = 0; i < 3; ++i) {
+        feed_->recordEvent(makeEvent(i));
+    }
+    ASSERT_TRUE(db_->Delete(
+        rocksdb::WriteOptions{},
+        "changefeed:00000000000000000003").ok());
+
+    Changefeed::ListOptions options;
+    options.from_sequence = 2;
+    options.limit = 1;
+    EXPECT_THROW(feed_->listEvents(options), std::runtime_error);
+}
+
+TEST_F(ChangefeedReplayGatesTest, EventAboveSnapshotWatermarkFailsClosed) {
+    feed_->recordEvent(makeEvent(0));
+    feed_->recordEvent(makeEvent(1));
+    const uint64_t stale_watermark = 1;
+    const std::string stale_value(
+        reinterpret_cast<const char*>(&stale_watermark),
+        sizeof(stale_watermark));
+    ASSERT_TRUE(db_->Put(
+        rocksdb::WriteOptions{}, "changefeed_sequence", stale_value).ok());
+
+    Changefeed::ListOptions options;
+    options.limit = 2;
+    EXPECT_THROW(feed_->listEvents(options), std::runtime_error);
+}
+
+TEST_F(ChangefeedReplayGatesTest, GapMarkerAboveSnapshotWatermarkFailsClosed) {
+    for (size_t i = 0; i < 3; ++i) {
+        feed_->recordEvent(makeEvent(i));
+    }
+    ASSERT_EQ(feed_->deleteOldEvents(4), 3u);
+    const uint64_t stale_watermark = 2;
+    const std::string stale_value(
+        reinterpret_cast<const char*>(&stale_watermark),
+        sizeof(stale_watermark));
+    ASSERT_TRUE(db_->Put(
+        rocksdb::WriteOptions{}, "changefeed_sequence", stale_value).ok());
+
+    Changefeed::ListOptions options;
+    options.limit = 1;
+    EXPECT_THROW(feed_->listEvents(options), std::runtime_error);
+}
+
+TEST_F(ChangefeedReplayGatesTest, EventSequenceMustMatchStorageKey) {
+    feed_->recordEvent(makeEvent(0));
+    auto stored = makeEvent(0);
+    stored.sequence = 2;
+    ASSERT_TRUE(db_->Put(
+        rocksdb::WriteOptions{},
+        "changefeed:00000000000000000001",
+        stored.toJson().dump()).ok());
+
+    Changefeed::ListOptions options;
+    options.limit = 1;
+    EXPECT_THROW(feed_->listEvents(options), std::runtime_error);
+}
+
+TEST_F(ChangefeedReplayGatesTest, UnknownEventTypeFailsClosed) {
+    feed_->recordEvent(makeEvent(0));
+    nlohmann::json stored = {
+        {"sequence", 1},
+        {"type", "UNKNOWN"},
+        {"key", "profile:0"},
+        {"value", "{}"},
+        {"timestamp_ms", 1},
+        {"metadata", nullptr},
+    };
+    ASSERT_TRUE(db_->Put(
+        rocksdb::WriteOptions{},
+        "changefeed:00000000000000000001",
+        stored.dump()).ok());
+
+    Changefeed::ListOptions options;
+    options.limit = 1;
+    EXPECT_THROW(feed_->listEvents(options), std::runtime_error);
+}
+
+TEST_F(ChangefeedReplayGatesTest, ReplayBeforeRetentionBoundaryFailsClosed) {
+    for (size_t i = 0; i < 3; ++i) {
+        feed_->recordEvent(makeEvent(i));
+    }
+    ASSERT_TRUE(db_->Delete(
+        rocksdb::WriteOptions{},
+        "changefeed:00000000000000000001").ok());
+
+    Changefeed::ListOptions options;
+    options.from_sequence = 0;
+    options.limit = 3;
+    EXPECT_THROW(feed_->listEvents(options), std::runtime_error);
+
+    options.from_sequence = 1;
+    EXPECT_EQ(feed_->listEvents(options).size(), 2u);
+}
+
+TEST_F(ChangefeedReplayGatesTest, ManagedRetentionIsTerminalBeforeItsBoundary) {
+    for (size_t i = 0; i < 3; ++i) {
+        feed_->recordEvent(makeEvent(i));
+    }
+    ASSERT_EQ(feed_->deleteOldEvents(2), 1u);
+
+    Changefeed::ListOptions options;
+    options.limit = 3;
+    EXPECT_THROW(feed_->listEvents(options), std::runtime_error);
+
+    options.from_sequence = 1;
+    const auto retained = feed_->listEvents(options);
+    ASSERT_EQ(retained.size(), 2u);
+    EXPECT_EQ(retained.front().sequence, 2u);
+    EXPECT_EQ(retained.back().sequence, 3u);
+}
+
 TEST_F(ChangefeedReplayGatesTest, BoundedReplayFixedProfileLatencyBaseline) {
     constexpr size_t kStoredEvents = 1024;
     constexpr size_t kFromIndex = 255;

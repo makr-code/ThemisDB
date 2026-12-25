@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-09"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-24"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -30,14 +30,25 @@ intent, not a current execution result.
 For secondary-index DDL, `HttpServer` passes the same `SecondaryIndexManager`
 to `IndexApiHandler` and `QueryApiHandler`; AQL equality execution can consume
 it through `scanKeysEqual()`. When enabled, HTTP MCP attaches the same
-`RocksDBWrapper`, but `McpServer::attachDatabase()` constructs a separate
-manager and `QueryEngine` over it. The metadata cache is owned by that wrapper
-and DDL invalidates it, so these are distinct manager objects over shared
-storage/cache, not a process-wide manager. The HTTP MCP registry removes its
-`create_index`/`drop_index` tools. RPC query methods are different: they do not
+`RocksDBWrapper` and the host-owned `SecondaryIndexManager` identity;
+`McpServer::attachDatabase()` no longer constructs a local secondary-index
+manager. It can still construct its MCP-local graph/query dependencies after
+the host attaches the index manager, which is outside the Batch B1 list-read
+slice. The HTTP MCP registry retains its existing mutation removals. RPC query
+methods are different: they do not
 use `QueryEngine` or `SecondaryIndexManager`; see the
 [server API contract](../server/API.md#index-ddl-provider-boundary-across-transports).
 The source wiring is not a substitute for real-RocksDB cross-route E2E evidence.
+
+Batch B1 makes `IndexListReadOperation` the module-owned MCP `list_indexes`
+operation. It consumes the shared `SchemaManager` to enumerate tables and the
+same host-owned `SecondaryIndexManager` to read each table's index statistics.
+It requires trusted context and exact `READ_SCHEMA`; missing providers/database
+and denied grants are terminal typed outcomes. Calls are synchronous. No local
+index manager, empty-list fallback, or alternate registration is present.
+The explicit registration is contributed before startup. Effective network
+availability still remains an open E2E gate and is not inferred from
+registration alone.
 
 **Target:** Expose only explicit domain operations to transport consumers and
 retain storage/index ownership without per-operation passthrough wrappers. See

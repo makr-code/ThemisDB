@@ -96,17 +96,23 @@ preview, the generated region includes issue match/status evidence only for
 candidates actually checked; omitted candidates are labelled as unevaluated
 rather than being assigned an issue state.
 
-## Copilot summaries
+## Copilot issue proposals
 
 Copilot is optional and is invoked through the documented Copilot CLI in
 GitHub Actions, not through a self-hosted model or the separate GitHub Agentic
-Workflows (`gh aw`) framework. The workflow gives the CLI only
-`copilot-requests: write`; it receives a prompt containing at most 150
-truncated task records and is launched with no available tools, no built-in
-MCPs, and no repository checkout in its working directory. Repository text is
-serialized as untrusted data and cannot grant tools or alter workflow
-permissions. Output is accepted only as bounded JSON whose modules and source
-keys match the scan. Invalid output is not presented as a Copilot summary.
+Workflows (`gh aw`) framework. The deterministic scanner embeds at most 20
+source-keyed task records plus bounded source snippets and existing relative
+file paths into the prompt. The Copilot CLI has no available tools and cannot
+use shell, edit, network, MCP, custom instructions, or repository execution.
+Repository text remains untrusted data
+and cannot grant tools or alter workflow permissions.
+
+Copilot returns bounded JSON containing module summaries and one proposal per
+selected source key. A proposal has a title, observable outcome, exact affected
+files, non-goals, acceptance criteria, validation, external blockers and split
+recommendations. The parser rejects malformed, omitted, duplicated, invented,
+unreferenced or non-existent-path proposals as a unit. Invalid output is never
+used to create or update an issue.
 
 To enable the integration, set repository variable
 `DEVELOPER_DIARY_COPILOT_ENABLED` to `true` and ensure the organization allows
@@ -119,13 +125,14 @@ AI analysis. The deterministic preview remains available in all cases.
 
 The current job uses the pinned npm package `@github/copilot@1.0.117`. Updating
 that version requires checking the package advisory database and verifying the
-CLI’s no-tools invocation and output contract again.
+CLI’s read-only tool restriction and output contract again.
 
 ## Issue preview and synchronization
 
 Manual dispatch defaults to no issue writes and no documentation PR. Issue
-preview reads managed issues bearing either `queue/roadmap-copilot` or
-`status:needs-info`, then reports only the first 50 candidates in explicit
+preview reads managed issues bearing `queue/roadmap-copilot`,
+`status:needs-review`, or `status:needs-info`, then reports only the first 50
+candidates in explicit
 priority/source order plus the omitted-candidate count. It
 checks explicit source issue references first, then matches the stable
 synchronizer marker locally, and performs a targeted exact-title search only
@@ -155,7 +162,19 @@ are checked per source point, and unrelated issues are never rewritten.
 
 New issues include a stable source-key marker and generated managed block.
 Every new issue receives the repository labels `type:enhancement`,
-`status:open`, and `automation`. Packets with explicit historical, research,
+`status:open`, and `automation`. A valid Copilot proposal that is ready for
+implementation is created with `status:needs-review`, not the coding-queue
+label. A maintainer must review the affected files, acceptance criteria,
+validation and external-blocker statements, then explicitly replace
+`status:needs-review` with `queue/roadmap-copilot`. Existing human-approved
+queue labels are preserved by later synchronization. Split-required or
+externally blocked proposals receive `status:needs-info`.
+
+Packets without an accepted proposal receive the previous deterministic
+classification only when Copilot issue refinement is not configured. If
+Copilot refinement is enabled but output is failed, invalid, empty, or omitted
+for a candidate, the candidate fails closed to human scoping rather than
+entering the coding queue. Packets with explicit historical, research,
 gap-analysis, investigation, decision, approval, or representative-hardware
 and named-topology/release-policy blockers receive `status:needs-info` and are
 not admitted to the coding queue. Specification and evidence verbs such as
@@ -164,7 +183,8 @@ human-scoping work; a Copilot coding issue must request a concrete production
 change with a code/test deliverable. The checkbox text itself must contain an
 implementation verb such as `add`, `implement`, `fix`, `verify`, `test`, or
 `harden`; section titles and noun-only roadmap labels are not executable tasks.
-Other packets receive `queue/roadmap-copilot`. The synchronizer adds the matching `area:<module>` and explicit
+Other deterministic packets receive `queue/roadmap-copilot` only in the
+non-refined mode. The synchronizer adds the matching `area:<module>` and explicit
 `priority:<level>` labels when those labels exist in the repository. A task
 with exactly one active milestone named in its text is assigned to that
 milestone; all other tasks use the `Backlog` milestone. Missing required labels

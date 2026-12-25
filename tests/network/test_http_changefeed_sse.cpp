@@ -23,6 +23,14 @@ namespace http = beast::http;
 namespace net = boost::asio;
 using tcp = net::ip::tcp;
 
+namespace themis::server {
+struct ServerAuthorizationTestAccess {
+    static std::shared_ptr<Changefeed> changefeed(HttpServer& server) {
+        return server.changefeed_;
+    }
+};
+}
+
 class HttpChangefeedSseTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -178,6 +186,22 @@ protected:
         return res.body();
     }
 
+    void waitForCdcEvents(size_t expected) {
+        const auto deadline =
+            std::chrono::steady_clock::now() +
+            std::chrono::seconds(3);
+        const auto feed =
+            themis::server::ServerAuthorizationTestAccess::changefeed(*server_);
+        ASSERT_NE(feed, nullptr);
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (feed->listEvents().size() >= expected) {
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        FAIL() << "Timed out waiting for " << expected << " CDC events";
+    }
+
     std::shared_ptr<themis::RocksDBWrapper> storage_;
     std::shared_ptr<themis::SecondaryIndexManager> secondary_index_;
     std::shared_ptr<themis::GraphIndexManager> graph_index_;
@@ -193,8 +217,7 @@ TEST_F(HttpChangefeedSseTest, SseStream_ReturnsEventsInSseFormat) {
     (void)httpPost("/entities", e1);
     (void)httpPost("/entities", e2);
 
-    // Wait briefly for events to propagate
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    waitForCdcEvents(2);
 
     // GET /changefeed/stream should return SSE format (use keep_alive=false for speed)
     std::string sseBody = httpGetRaw("/changefeed/stream?from_seq=0&keep_alive=false&collection=test");
@@ -230,7 +253,7 @@ TEST_F(HttpChangefeedSseTest, SseStream_FiltersByKeyPrefix) {
     (void)httpPost("/entities", e1);
     (void)httpPost("/entities", e2);
 
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    waitForCdcEvents(2);
 
     // Stream with key_prefix=alpha (use keep_alive=false for speed)
     std::string sseBody = httpGetRaw("/changefeed/stream?from_seq=0&collection=alpha&keep_alive=false");
@@ -314,7 +337,7 @@ TEST_F(HttpChangefeedSseTest, SseStream_AtLeastOnce_UnackedEventsRedelivered) {
     // Insert two events
     (void)httpPost("/entities", json{{"key", "alo:item1"}, {"blob", "{\"v\":1}"}});
     (void)httpPost("/entities", json{{"key", "alo:item2"}, {"blob", "{\"v\":2}"}});
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    waitForCdcEvents(2);
 
     const std::string consumer = "test-consumer-redeliver";
 
@@ -354,7 +377,7 @@ TEST_F(HttpChangefeedSseTest, SseStream_AtLeastOnce_UnackedEventsRedelivered) {
 TEST_F(HttpChangefeedSseTest, SseStream_AtLeastOnce_AckPreventsRedelivery) {
     (void)httpPost("/entities", json{{"key", "alo:ack1"}, {"blob", "{\"v\":1}"}});
     (void)httpPost("/entities", json{{"key", "alo:ack2"}, {"blob", "{\"v\":2}"}});
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    waitForCdcEvents(2);
 
     const std::string consumer = "test-consumer-ack-no-redeliver";
 
@@ -395,7 +418,7 @@ TEST_F(HttpChangefeedSseTest, SseStream_AtLeastOnce_AckPreventsRedelivery) {
 // The ACK endpoint must return a valid JSON response with 'acknowledged' count.
 TEST_F(HttpChangefeedSseTest, SseStreamAck_ReturnsAcknowledgedCount) {
     (void)httpPost("/entities", json{{"key", "alo:acktest"}, {"blob", "{\"v\":1}"}});
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    waitForCdcEvents(1);
 
     const std::string consumer = "test-consumer-ack-response";
 
@@ -443,7 +466,7 @@ TEST_F(HttpChangefeedSseTest, SseStreamAck_MissingConsumerIdReturnsBadRequest) {
 TEST_F(HttpChangefeedSseTest, SseStream_AtLeastOnce_ReconnectWithLastEventId) {
     (void)httpPost("/entities", json{{"key", "reconn:1"}, {"blob", "{\"v\":1}"}});
     (void)httpPost("/entities", json{{"key", "reconn:2"}, {"blob", "{\"v\":2}"}});
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    waitForCdcEvents(2);
 
     const std::string consumer = "test-consumer-reconnect";
 

@@ -214,6 +214,8 @@ static inline void portable_gmtime_r_impl(const time_t* t, std::tm* out) {
 #include "server/server_listen_settings.h"
 #include "server/serverless_function_api_handler.h"
 #include "metadata/schema_manager.h"
+#include "metadata/metadata_stats_read_endpoints.h"
+#include "index/index_list_read_endpoints.h"
 #include "metadata/schema_read_endpoints.h"
 
 #ifdef THEMIS_ENABLE_HTTP2
@@ -1027,6 +1029,8 @@ HttpServer::HttpServer(
     , entity_wal_outbox_relay_(std::move(entity_wal_outbox_relay))
     , schema_manager_(config.schema_manager)
     , schema_read_operation_(config.schema_read_operation)
+    , metadata_stats_read_operation_(config.metadata_stats_read_operation)
+    , index_list_read_operation_(config.index_list_read_operation)
     , request_timeout_ms_live_(config.request_timeout_ms)
     , ioc_(static_cast<int>(config_.num_threads))
     , acceptor_(ioc_)
@@ -1332,23 +1336,6 @@ HttpServer::HttpServer(
             }
         }
         
-        // Initialize SSE Connection Manager for streaming (if enabled)
-#ifdef THEMIS_ENABLE_SSE
-        {
-            SseConnectionManager::ConnectionConfig sse_config;
-            sse_config.heartbeat_interval_ms = 15000;
-            sse_config.max_buffered_events = 1000;
-            sse_config.event_poll_interval_ms = 500;
-            sse_config.max_events_per_second = config_.sse_max_events_per_second; // from server config
-
-            sse_manager_ = std::make_unique<SseConnectionManager>(
-                changefeed_,
-                ioc_,
-                sse_config
-            );
-            THEMIS_INFO("SSE Connection Manager initialized");
-        }
-#endif
     }
 
 #ifdef THEMIS_ENABLE_WEBSOCKET
@@ -3623,8 +3610,19 @@ void HttpServer::start() {
         if (schema_manager_) {
             mcp_server_->attachSchemaManager(schema_manager_);
         }
-        metadata::registerSchemaReadMcpEndpoint(
-            *mcp_server_, schema_read_operation_);
+        mcp_server_->attachSecondaryIndexManager(secondary_index_);
+        if (!mcp_schema_read_registered_) {
+            metadata::registerSchemaReadMcpEndpoint(
+                *mcp_server_, schema_read_operation_);
+            mcp_schema_read_registered_ = true;
+        }
+        if (!mcp_batch_b1_registered_) {
+            metadata::registerMetadataStatsReadMcpEndpoints(
+                *mcp_server_, metadata_stats_read_operation_);
+            index::registerIndexListReadMcpEndpoint(
+                *mcp_server_, index_list_read_operation_);
+            mcp_batch_b1_registered_ = true;
+        }
         mcp_server_->setAuthorizationProviders(
             auth_,
             config_.metadata_security_provider,
@@ -3657,7 +3655,6 @@ void HttpServer::start() {
             mcp_server_->unregisterTool("delete_entity");
             mcp_server_->unregisterTool("create_index");
             mcp_server_->unregisterTool("drop_index");
-            mcp_server_->unregisterTool("list_indexes");
             mcp_server_->unregisterTool("vector_index_list");
         } catch (...) {
             beast::error_code close_error;
@@ -3930,16 +3927,6 @@ void HttpServer::stop(StorageShutdownPolicy storage_policy) {
     }
     execution_thread_pool_.reset();
 #endif  // THEMIS_EXECUTION_MODULE
-
-    // Shut down the SSE manager before the io_context so that its internal
-    // poll_timer_ is cancelled and reset while the executor is still alive.
-    // (sse_manager_ is declared before ioc_ and would otherwise be destroyed
-    // after ioc_, accessing a dead executor in its destructor.)
-#ifdef THEMIS_ENABLE_SSE
-    if (sse_manager_) {
-        sse_manager_->shutdown();
-    }
-#endif
 
     const uint64_t active_transactions = tx_manager_
         ? tx_manager_->getStats().active_count
@@ -20947,6 +20934,8 @@ void HttpServer::setMcpServer(
     std::shared_ptr<themis::server::McpServer> mcp_server)
 {
     mcp_server_ = std::move(mcp_server);
+    mcp_schema_read_registered_ = false;
+    mcp_batch_b1_registered_ = false;
     if (mcp_server_) {
         THEMIS_INFO("McpServer wired — AI Safety Layer HILG endpoints active at /v1/ai/*");
     } else {

@@ -896,7 +896,10 @@ ConsumerGroupManager::fetchEventsAtLeastOnce(const std::string &group_id, const 
         try {
             result.push_back(changefeed.getEvent(seq));
         } catch (const std::exception &e) {
-            THEMIS_WARN("fetchEventsAtLeastOnce: redelivery failed for seq={}: {}", seq, e.what());
+            THEMIS_ERROR(
+                "fetchEventsAtLeastOnce: redelivery failed for seq={}: {}",
+                seq, e.what());
+            throw;
         }
     }
 

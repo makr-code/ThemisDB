@@ -23,7 +23,6 @@
 
 #include "server/changefeed_api_handler.h"
 #include "server/auth_middleware.h"
-#include "server/sse_connection_manager.h"
 #include "storage/rocksdb_wrapper.h"
 #include "cdc/changefeed.h"
 

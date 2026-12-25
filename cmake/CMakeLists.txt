@@ -2132,8 +2132,12 @@ set(THEMIS_CORE_SOURCES
 
     ../src/metadata/schema_manager.cpp
     ../src/metadata/schema_read_operation.cpp
+    ../src/metadata/metadata_stats_read_operation.cpp
+    ../src/index/index_list_read_operation.cpp
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/metadata/endpoints/http_schema_read.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_schema_read.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_metadata_stats_read.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/index/endpoints/mcp_index_list_read.cpp>
     ../src/metadata/statistics_collector.cpp
     ../src/metadata/information_schema.cpp
     ../src/metadata/schema_constraints.cpp
@@ -2367,7 +2371,6 @@ set(THEMIS_CORE_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/request_validation_middleware.cpp>
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/api_auth_config.cpp>
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/api_security_audit.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_SSE}>:../src/server/sse_connection_manager.cpp>
     ../src/server/cache_api_handler.cpp
     ../src/server/workload_fingerprint_engine.cpp
     ../src/server/cache_admin_api_handler.cpp

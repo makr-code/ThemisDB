@@ -138,6 +138,20 @@ Status: Active
   candidates as a count instead of serializing every skipped task. Human-scoped
   bodies carry an explicit scoping gate instead
   of a coding-PR contract and cannot retain a Copilot coding assignment.
+- When enabled, Copilot refines up to 20 ROADMAP candidates into source-keyed
+  issue proposals using deterministic bounded source snippets and existing
+  relative file paths; the CLI receives no tools. Proposals must
+  provide an outcome, exact existing affected files, non-goals, acceptance
+  criteria, validation and external blockers; ambiguous or multi-PR work must
+  set `split_required`. Deterministic validation rejects malformed,
+  unreferenced, duplicated or invented-path output as a unit.
+- Valid refined issues start with `status:needs-review` and do not enter the
+  coding queue automatically. Maintainers explicitly replace that label with
+  `queue/roadmap-copilot`; split-required, blocked or omitted proposals retain
+  `status:needs-info`. Existing approved queue labels survive idempotent scans.
+  The Coding Agent work order extracts the reviewed outcome, acceptance,
+  validation, non-goals and external blockers instead of repeating the raw
+  roadmap sentence.
 - The serialized Copilot Roadmap queue reconciles hourly and advances
   immediately on a coding-agent PR's `ready_for_review` or `closed` event.
   A trusted push to `develop` repeats the reconciliation because Copilot-branch

@@ -3,7 +3,9 @@
 #include <filesystem>
 
 #include "metadata/imetadata_security_provider.h"
+#include "metadata/metadata_stats_read_operation.h"
 #include "metadata/schema_manager.h"
+#include "metadata/schema_read_operation.h"
 #include "server/auth_middleware.h"
 #include "server/schema_api_handler.h"
 #include "storage/rocksdb_wrapper.h"
@@ -55,51 +57,6 @@ struct MetadataSecurityHandlerFixture : testing::Test {
     }
 };
 
-TEST_F(MetadataSecurityHandlerFixture, MissingBearerIdentityIsRejected) {
-    const auto response = handler.handleGetSchema(
-        makeRequest(http::verb::get, "/api/v1/schema", false));
-
-    EXPECT_EQ(response.result(), http::status::unauthorized);
-}
-
-TEST_F(MetadataSecurityHandlerFixture, InvalidPrincipalIsRejectedBeforeProviderScan) {
-    auto request = makeRequest(http::verb::get, "/api/v1/schema", false);
-    request.set(http::field::authorization, "Bearer unknown-token");
-
-    const auto response = handler.handleGetSchema(request);
-
-    EXPECT_EQ(response.result(), http::status::unauthorized);
-}
-
-TEST_F(MetadataSecurityHandlerFixture, MissingAuthenticatedTenantIsRejected) {
-    AuthMiddleware::TokenConfig token;
-    token.token = "tenantless-token";
-    token.user_id = "tenantless-user";
-    token.scopes = {"schema:read"};
-    auth->addToken(std::move(token));
-    auto request = makeRequest(http::verb::get, "/api/v1/schema", false);
-    request.set(http::field::authorization, "Bearer tenantless-token");
-
-    const auto response = handler.handleGetSchema(request);
-
-    EXPECT_EQ(response.result(), http::status::unauthorized);
-}
-
-TEST_F(MetadataSecurityHandlerFixture, CrossTenantPrincipalIsRejected) {
-    AuthMiddleware::TokenConfig token;
-    token.token = "cross-tenant-token";
-    token.user_id = "cross-tenant-user";
-    token.tenant_id = "tenant-b";
-    token.scopes = {"schema:read"};
-    auth->addToken(std::move(token));
-    auto request = makeRequest(http::verb::get, "/api/v1/schema", false);
-    request.set(http::field::authorization, "Bearer cross-tenant-token");
-
-    const auto response = handler.handleGetSchema(request);
-
-    EXPECT_EQ(response.result(), http::status::forbidden);
-}
-
 TEST_F(MetadataSecurityHandlerFixture, SchemaReadChecksTheRequestedTableGrant) {
     provider->grant("metadata-test-user", MetadataOperation::READ_SCHEMA, "orders");
 
@@ -146,15 +103,177 @@ TEST_F(MetadataSecurityHandlerFixture, StatisticsCollectionRequiresWriteGrant) {
 }
 
 TEST(SchemaApiMetadataSecurityTest, MissingProviderFailsClosedBeforeSchemaManager) {
-    SchemaApiHandler handler{nullptr, nullptr, nullptr};
-    handler.setAuthMiddleware(makeAuthenticatedUser());
-    handler.setDatabaseTenantId("tenant-a");
-    const auto response = handler.handleGetSchema(
-        makeRequest(http::verb::get, "/api/v1/schema"));
+    class CountingSource final : public themis::metadata::ISchemaReadSource {
+    public:
+        themis::metadata::SchemaReadOutcome read(
+            const themis::metadata::SchemaReadRequest&) override {
+            ++calls;
+            return themis::metadata::SchemaReadOutcome::success({
+                themis::metadata::SchemaReadTarget::full_database,
+                "*",
+                nlohmann::json::object()});
+        }
 
-    EXPECT_EQ(response.result(), http::status::service_unavailable);
-    EXPECT_NE(response.body().find("Metadata authorization provider is not configured"),
-              std::string::npos);
+        int calls{0};
+    };
+
+    auto source = std::make_shared<CountingSource>();
+    themis::metadata::SchemaReadOperation operation(source, nullptr);
+    const auto outcome = operation.read({
+        {"metadata-test-user", "tenant-a", {}, {}, std::nullopt, {}},
+        themis::metadata::SchemaReadTarget::full_database,
+        {},
+        "*"});
+
+    ASSERT_TRUE(outcome.error);
+    EXPECT_EQ(outcome.error->code,
+              themis::metadata::SchemaReadErrorCode::unavailable);
+    EXPECT_EQ(source->calls, 0);
+}
+
+TEST(SchemaReadOperationTest, UnknownOrInvalidScopeFailsClosed) {
+    class CountingSource final : public themis::metadata::ISchemaReadSource {
+    public:
+        themis::metadata::SchemaReadOutcome read(
+            const themis::metadata::SchemaReadRequest&) override {
+            ++calls;
+            return themis::metadata::SchemaReadOutcome::success({
+                themis::metadata::SchemaReadTarget::full_database,
+                "*",
+                nlohmann::json::object()});
+        }
+
+        int calls{0};
+    };
+    class CountingProvider final :
+        public themis::metadata::InMemoryRbacMetadataSecurityProvider {
+    public:
+        bool hasPermission(
+            std::string_view principal,
+            themis::metadata::MetadataOperation operation,
+            std::string_view resource) const override {
+            ++calls;
+            return InMemoryRbacMetadataSecurityProvider::hasPermission(
+                principal, operation, resource);
+        }
+
+        void assertPermission(
+            std::string_view principal,
+            themis::metadata::MetadataOperation operation,
+            std::string_view resource) const override {
+            ++calls;
+            InMemoryRbacMetadataSecurityProvider::assertPermission(
+                principal, operation, resource);
+        }
+
+        mutable int calls{0};
+    };
+
+    auto source = std::make_shared<CountingSource>();
+    auto provider = std::make_shared<CountingProvider>();
+    themis::metadata::SchemaReadOperation operation(source, provider);
+
+    const auto unknown = operation.read({
+        {"metadata-test-user", "tenant-a", {}, {}, std::nullopt, {}},
+        themis::metadata::SchemaReadTarget::full_database,
+        {},
+        "unknown-scope"});
+    ASSERT_TRUE(unknown.error);
+    EXPECT_EQ(unknown.error->code,
+              themis::metadata::SchemaReadErrorCode::forbidden);
+    EXPECT_EQ(source->calls, 0);
+    EXPECT_EQ(provider->calls, 1);
+
+    provider->calls = 0;
+    const auto invalid = operation.read({
+        {"metadata-test-user", "tenant-a", {}, {}, std::nullopt, {}},
+        themis::metadata::SchemaReadTarget::full_database,
+        {},
+        ""});
+    ASSERT_TRUE(invalid.error);
+    EXPECT_EQ(invalid.error->code,
+              themis::metadata::SchemaReadErrorCode::invalid_request);
+    EXPECT_EQ(source->calls, 0);
+    EXPECT_EQ(provider->calls, 0);
+}
+
+TEST(MetadataStatsReadOperationBatchB1Test,
+     MissingDependenciesAndDenialDoNotInvokeSource) {
+    class CountingSource final
+        : public themis::metadata::IMetadataStatsReadSource {
+    public:
+        themis::metadata::MetadataStatsReadOutcome read(
+            const themis::metadata::MetadataStatsReadContext&) override {
+            ++calls;
+            return themis::metadata::MetadataStatsReadOutcome::success(
+                {nlohmann::json{{"statistics", true}}});
+        }
+        int calls{0};
+    };
+    class RecordingProvider final
+        : public themis::metadata::InMemoryRbacMetadataSecurityProvider {
+    public:
+        void assertPermission(
+            std::string_view principal,
+            themis::metadata::MetadataOperation operation,
+            std::string_view resource) const override {
+            last_operation = operation;
+            last_resource = std::string(resource);
+            InMemoryRbacMetadataSecurityProvider::assertPermission(
+                principal, operation, resource);
+        }
+        mutable themis::metadata::MetadataOperation last_operation{
+            themis::metadata::MetadataOperation::ADMIN};
+        mutable std::string last_resource;
+    };
+
+    auto source = std::make_shared<CountingSource>();
+    auto provider = std::make_shared<RecordingProvider>();
+    const themis::metadata::MetadataStatsReadContext context{
+        "stats-user", "tenant-a", {}, {}, std::nullopt, {}};
+
+    themis::metadata::MetadataStatsReadOperation missing_source(nullptr, provider);
+    auto outcome = missing_source.read(context);
+    ASSERT_TRUE(outcome.error);
+    EXPECT_EQ(outcome.error->code,
+              themis::metadata::MetadataStatsReadErrorCode::unavailable);
+
+    themis::metadata::MetadataStatsReadOperation missing_security(source, nullptr);
+    outcome = missing_security.read(context);
+    ASSERT_TRUE(outcome.error);
+    EXPECT_EQ(outcome.error->code,
+              themis::metadata::MetadataStatsReadErrorCode::unavailable);
+    EXPECT_EQ(source->calls, 0);
+
+    themis::metadata::MetadataStatsReadOperation operation(source, provider);
+    provider->grant(
+        "stats-user", themis::metadata::MetadataOperation::READ_SCHEMA, "*");
+    outcome = operation.read(context);
+    ASSERT_TRUE(outcome.error);
+    EXPECT_EQ(outcome.error->code,
+              themis::metadata::MetadataStatsReadErrorCode::forbidden);
+    EXPECT_EQ(provider->last_operation,
+              themis::metadata::MetadataOperation::READ_STATISTICS);
+    EXPECT_EQ(provider->last_resource, "*");
+    EXPECT_EQ(source->calls, 0);
+
+    provider->grant(
+        "stats-user",
+        themis::metadata::MetadataOperation::READ_STATISTICS,
+        "orders");
+    outcome = operation.read(context);
+    ASSERT_TRUE(outcome.error);
+    EXPECT_EQ(outcome.error->code,
+              themis::metadata::MetadataStatsReadErrorCode::forbidden);
+    EXPECT_EQ(source->calls, 0);
+
+    provider->grant(
+        "stats-user",
+        themis::metadata::MetadataOperation::READ_STATISTICS,
+        "*");
+    outcome = operation.read(context);
+    ASSERT_TRUE(outcome.succeeded());
+    EXPECT_EQ(source->calls, 1);
 }
 
 class SchemaMutationResponseTest : public testing::Test {
@@ -186,20 +305,20 @@ protected:
         handler_.reset();
         schema_manager_.reset();
         if (storage_) {
-            storage_->close();
+            (void)storage_->close();
             storage_.reset();
         }
         std::filesystem::remove_all(db_path_);
     }
 
     http::response<http::string_body> putSchema(std::string body) {
-        auto request = makeRequest(http::verb::put, "/api/v1/schema/tables/orders");
+        auto request = makeRequest(http::verb::put, "/api/v1/schema/orders");
         request.body() = std::move(body);
         return handler_->handlePutSchema(request);
     }
 
     http::response<http::string_body> patchSchema(std::string body) {
-        auto request = makeRequest(http::verb::patch, "/api/v1/schema/tables/orders");
+        auto request = makeRequest(http::verb::patch, "/api/v1/schema/orders");
         request.body() = std::move(body);
         return handler_->handlePatchSchema(request);
     }
@@ -225,7 +344,7 @@ TEST_F(SchemaMutationResponseTest, PutRejectsNonObjectBodyAsBadRequest) {
 }
 
 TEST_F(SchemaMutationResponseTest, PutReportsStorageFailureAsServerError) {
-    storage_->close();
+    ASSERT_TRUE(storage_->close().has_value());
 
     const auto response = putSchema(R"({"name":"orders","type":"relational"})");
 
@@ -243,7 +362,7 @@ TEST_F(SchemaMutationResponseTest, PatchReportsStorageFailureAsServerError) {
     schema.name = "orders";
     schema.type = "relational";
     ASSERT_TRUE(schema_manager_->setTableSchema("orders", schema));
-    storage_->close();
+    ASSERT_TRUE(storage_->close().has_value());
 
     const auto response = patchSchema(R"({"type":"document"})");
 

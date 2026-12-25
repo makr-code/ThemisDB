@@ -17,6 +17,22 @@ Human_Author: "ThemisDB Team"
 Datum: 2026-12-24
 Status: Active
 
+## Batch B1 MCP read composition (2026-12-24)
+
+- Metadata now owns explicit MCP contributions for `get_stats` and
+  `stats://database` through `MetadataStatsReadOperation`; index owns
+  `list_indexes` through `IndexListReadOperation`.
+- The composition root shares one database, `SchemaManager`, and
+  `SecondaryIndexManager`. MCP attachment no longer constructs a secondary
+  index manager. Graph/query manager ownership is outside B1.
+- The operations are typed and synchronous, require exact
+  `READ_STATISTICS` or `READ_SCHEMA`, and preserve unavailable and denied
+  outcomes. Network credential revalidation still runs before dispatch; no
+  fallback, alternate handler, or local index-manager path is introduced.
+- Implementation units compiled, but B1 E2E is pending. Compilation establishes only
+  bounded source build evidence, not availability, revocation E2E, lifecycle or
+  production readiness.
+
 ## Curated module contexts
 
 - [Provider/Consumer Wiring Gaps](../../src/PROVIDER_CONSUMER_WIRING_GAPS.md) — 16 source-backed cross-module wiring gaps with issue-ready acceptance packets.
@@ -134,6 +150,26 @@ Status: Active
   multi-client, remote/TLS or peak-memory evidence.
 
 ### MCP runtime and interoperability
+
+- **Batch A canonical schema read (focused E2E passed).**
+  `main_server` owns one `SchemaManager` and one
+  `metadata::SchemaReadOperation`. Metadata explicitly contributes the
+  preserved `GET /api/v1/schema`, MCP `get_schema`, and MCP
+  `schema://database` registrations. MCP no longer constructs a local schema
+  manager or implements this resource in its default local handlers. Trusted
+  principal/tenant and exact `READ_SCHEMA` on `*` are required; missing
+  providers and denied grants return explicit outcomes without an empty-schema
+  or alternate-route fallback.
+  - HTTP supplies a request deadline and credential commit-fence recheck
+    before publication. Deadline and cancellation are checked before and after
+    the canonical call; because `SchemaManager` is synchronous, neither can
+    interrupt an in-flight source read.
+  - MCP takes identity only from the trusted invocation context, while the
+    current adapter supplies no deadline or stop token.
+  - On 2026-12-24, `themis_server` linked; canonical-operation tests passed
+    2/2, real HTTP/MCP E2E passed 7/7, metadata security passed 11/11, and the
+    MCP network CTest passed. No shim, fallback or dual route exists. This is
+    focused evidence, not sustained-load or deployment qualification.
 
 - HTTP and custom WebSocket reject JSON numbers outside the parser's range
   with JSON-RPC parse errors; process probes verify SDK error decoding and
@@ -321,8 +357,9 @@ Status: Active
   query-limit helper checks after execution returns, so it alone does not bound
   backend work or peak result memory. See
   [SVR-MCP-QUERY-01](../../src/server/ROADMAP.md#short-term-3-6-months).
-- Production MCP constructs separate storage/index/schema/query providers
-  rather than using the host HTTP provider identities, supplies no
+- Production MCP now shares the host-owned database, schema provider and
+  secondary-index manager for the Batch A/B1 schema/statistics/index read
+  slices. MCP still creates local graph/query dependencies, supplies no
   transaction/mutation context, and does not attach its supported audit
   logger. Keep the network tool query-only with explicit DML rejection until
   canonical mutation wiring exists; audit-dependent operations must report

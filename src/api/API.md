@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 Source level: 1
 SOT domain: api-contract
-Canonical references: `include/api/api_transport_contracts.h`, `include/api/api_transport_policy.h`, `include/api/grpc_server.h`, `include/api/ws_handler.h`, `include/api/api_error_taxonomy.h`
+Canonical references: `include/api/api_transport_contracts.h`, `include/api/api_transport_policy.h`, `include/api/http_endpoint_registration.h`, `include/api/mcp_endpoint_registration.h`, `include/api/grpc_server.h`, `include/api/ws_handler.h`, `include/api/api_error_taxonomy.h`
 Related issues: #7093, #7167
 
 # API transport contract
@@ -24,6 +24,36 @@ Related issues: #7093, #7167
 `ITransportContract` exposes adapter capabilities, supported versions, failure classification, and an adapter name. The shared constants declare API versions v1/v2, a 10 MiB maximum payload, a 4096-byte path limit, and an 8192-byte header-value limit. The policy middleware may lower the payload/path limits, but normalization caps them at the shared maxima.
 
 `TransportFailureClass` distinguishes malformed requests, oversized payloads, unsupported versions, content-type issues, unauthorized requests, rate limiting, unavailable capabilities, and internal errors. Keep these classes distinct when mapping responses.
+
+## Explicit endpoint registration contracts
+
+`HttpEndpointRegistration` records the owner module, capability, version,
+exact method/path, required scope/resource rule, and callback.
+`HttpEndpointRegistry` rejects incomplete/colliding contributions and accepts
+only exact method/path resolution. The host freezes it before listener
+readiness; a frozen registry rejects additions.
+
+`McpToolEndpointRegistration` and `McpResourceEndpointRegistration` provide
+the analogous owner, capability, external name/URI, scope/resource rule,
+network publication decision, and callback. `McpServer` rejects duplicate or
+incomplete entries and registration after start. These registries do not
+discover, own, construct, or authorize domain providers.
+
+Batch A uses these contracts to preserve `GET /api/v1/schema`, MCP
+`get_schema`, and MCP `schema://database` as one metadata-owned operation path.
+The callbacks receive provider identity from the composition root and trusted
+MCP identity from transport state. No caller-supplied identity, fallback
+registration, or dual route is admitted.
+
+Batch B1 adds separate module-owned MCP contributions: metadata supplies
+`get_stats` plus `stats://database`, and index supplies `list_indexes`. Each
+callback receives a pre-composed typed operation. The registry does not
+construct providers or translate a denial into empty success. Network
+authorization maps `get_stats`/`stats://database` to exact `READ_STATISTICS`
+and `list_indexes` to exact `READ_SCHEMA`; operation-level authorization
+repeats the grant before synchronous provider access. Registration is
+source-visible, but effective end-to-end availability remains execution-gated
+until the focused test agent records results.
 
 ## Adapter surfaces
 

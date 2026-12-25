@@ -514,6 +514,8 @@ set(THEMIS_STORAGE_SOURCES
     # Metadata management
     ../src/metadata/schema_manager.cpp
     ../src/metadata/schema_read_operation.cpp
+    ../src/metadata/metadata_stats_read_operation.cpp
+    ../src/index/index_list_read_operation.cpp
     ../src/metadata/statistics_collector.cpp
     ../src/metadata/information_schema.cpp
     ../src/metadata/schema_constraints.cpp
@@ -2013,6 +2015,8 @@ set(THEMIS_NETWORK_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/api/http_endpoint_registration.cpp>
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/metadata/endpoints/http_schema_read.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_schema_read.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_metadata_stats_read.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/index/endpoints/mcp_index_list_read.cpp>
     ../src/server/ranger_adapter.cpp
     ../src/security/query_masking_policy.cpp
     ../src/server/rate_limiter.cpp
@@ -2035,9 +2039,6 @@ set(THEMIS_NETWORK_SOURCES
     ../src/server/shard_repair_api_handler.cpp
     ../src/server/tenant_manager.cpp
     ../src/server/sharding_metrics_handler.cpp
-    
-    # SSE support (conditional)
-    $<$<BOOL:${THEMIS_ENABLE_SSE}>:../src/server/sse_connection_manager.cpp>
     
     # gRPC support (conditional)
     $<$<BOOL:${THEMIS_ENABLE_GRPC}>:../src/server/wal_grpc_service.cpp>

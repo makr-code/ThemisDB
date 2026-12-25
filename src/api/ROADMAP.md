@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-14"
+Last Updated: "2026-12-24"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -31,6 +31,16 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
 - No dated, representative benchmark result has been established by this review. Benchmark source budgets and synthetic test results are not release-performance passes.
 
 ## In Progress
+
+- [~] **P0: Verify Batch B1 module-owned MCP registrations**
+  (Target: DOC-WEEKLY-2026-W52). Metadata and index now contribute typed
+  operations through the explicit MCP registration contracts. `get_stats` and
+  `stats://database` require exact `READ_STATISTICS`; `list_indexes` requires
+  exact `READ_SCHEMA`. Implementation compilation is recorded, with no fallback
+  or dual path. Focused E2E plus retained revocation/denial/unavailable
+  evidence are pending from the test agent; effective publication is
+  therefore not yet accepted.
+  Graph/query manager ownership is not part of this slice.
 
 - [ ] **P1: Align transport adapters with the modular server migration**
   (Target: v3.0.0). Coordinate with the
