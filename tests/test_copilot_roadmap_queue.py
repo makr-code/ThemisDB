@@ -43,6 +43,7 @@ def issue(number: int, **kwargs):
         "labels": [{"name": queue.QUEUE_LABEL}],
         "assignees": [],
         "createdAt": f"2026-01-{number:02d}T00:00:00Z",
+        "state": "OPEN",
         "url": f"https://example.test/issues/{number}",
     }
     result.update(kwargs)
@@ -531,7 +532,14 @@ Reuse the existing dispatcher.
 
         fields = json_call.call_args.args[1][-1].split(",")
         self.assertIn("author", fields)
+        self.assertIn("state", fields)
         self.assertNotIn("authorAssociation", fields)
+        self.assertEqual(
+            json_call.call_args.args[1][
+                json_call.call_args.args[1].index("--state") + 1
+            ],
+            "all",
+        )
 
     def test_repository_owner_can_enter_queue(self):
         owner = issue(
@@ -1515,6 +1523,26 @@ Reuse the existing dispatcher.
         self.assertEqual(result["action"], "needs_human")
         self.assertIn(queue.NEEDS_HUMAN_LABEL, replace.call_args.args[3])
         self.assertIn(queue.QUEUE_LABEL, replace.call_args.args[4])
+
+    def test_closed_issue_without_linked_pr_requires_human(self):
+        active = issue(
+            1,
+            state="CLOSED",
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[]),
+            patch.object(queue, "_replace_labels") as replace,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "needs_human")
+        self.assertEqual(result["reason"], "closed_issue_without_linked_pr")
+        self.assertIn(queue.NEEDS_HUMAN_LABEL, replace.call_args.args[3])
 
     def test_merged_pr_releases_slot_without_merge_operation(self):
         active = issue(

@@ -173,6 +173,9 @@ Status: Active
   recovers an existing linked Copilot PR and restores delegated labels, preventing
   duplicate sessions after a partial label-update failure. This split keeps
   hourly monitoring healthy when OAuth dispatch credentials fail.
+  The inventory also includes closed queued issues with retained delegated
+  labels; a closed issue without a linked merged PR is moved to
+  `status:needs-info` instead of silently freeing or redispatching the slot.
   Its prompt starts with an exact mandatory PR-body template
   so the five summary fields and exact validation outcomes must be present
   before completion; queue validation remains independent and fail-closed.

@@ -245,13 +245,13 @@ def _list_queue(repo_root: Path, repo: str) -> list[dict[str, Any]]:
             "--repo",
             repo,
             "--state",
-            "open",
+            "all",
             "--label",
             QUEUE_LABEL,
             "--limit",
             str(MAX_QUEUE_ISSUES + 1),
             "--json",
-            "number,title,body,labels,assignees,author,createdAt,url",
+            "number,title,body,labels,assignees,author,state,createdAt,url",
         ],
     )
     if not isinstance(issues, list):
@@ -1027,7 +1027,12 @@ def _dispatch_next(
     apply: bool,
 ) -> dict[str, Any]:
     candidates = sorted(
-        (issue for issue in queue if issue["number"] != excluded_issue),
+        (
+            issue
+            for issue in queue
+            if issue["number"] != excluded_issue
+            and str(issue.get("state") or "open").casefold() == "open"
+        ),
         key=lambda issue: (
             _priority_rank(issue),
             issue.get("createdAt") or "",
@@ -1051,7 +1056,11 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
         )
     if not active:
         candidates = sorted(
-            queue,
+            (
+                issue
+                for issue in queue
+                if str(issue.get("state") or "open").casefold() == "open"
+            ),
             key=lambda issue: (
                 _priority_rank(issue),
                 issue.get("createdAt") or "",
@@ -1148,6 +1157,21 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
                         {QUEUE_LABEL, DELEGATED_LABEL, WORKING_LABEL},
                     )
                 return result
+        if str(issue.get("state") or "open").casefold() == "closed":
+            result = {
+                "action": "needs_human" if apply else "would_mark_needs_human",
+                "issue": issue["number"],
+                "reason": "closed_issue_without_linked_pr",
+            }
+            if apply:
+                _replace_labels(
+                    repo_root,
+                    repo,
+                    issue,
+                    {NEEDS_HUMAN_LABEL},
+                    {QUEUE_LABEL, DELEGATED_LABEL, WORKING_LABEL},
+                )
+            return result
         return {"action": "waiting_for_copilot_pr", "issue": issue["number"]}
 
     number, pull = linked_open[0]
