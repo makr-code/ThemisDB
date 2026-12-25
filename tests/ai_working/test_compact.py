@@ -1,4 +1,5 @@
 import contextlib
+import copy
 import hashlib
 import importlib.util
 import io
@@ -160,6 +161,76 @@ class CompactTests(unittest.TestCase):
             self.run_tool(root, "--cleanup", success=False)
             self.assertTrue((work / "x.md").exists())
 
+    def test_invalid_manifest_schema_and_paths_leave_all_files_untouched(self):
+        record = {
+            "path": "ai_working/x.md",
+            "topic": "MISC",
+            "sha256": hashlib.sha256(b"source").hexdigest(),
+            "size_bytes": 6,
+            "source_mtime": "2026-11-18T12:00:00+00:00",
+            "lifecycle_state": "active",
+        }
+        valid = {
+            "schema_version": 1,
+            "status": "complete",
+            "generated_at": "2026-11-18T12:00:00+00:00",
+            "sources": [record],
+        }
+        cases = []
+        for field, value in (
+            ("schema_version", True), ("schema_version", 2),
+            ("status", "unknown"), ("sources", {}),
+            ("generated_at", "not-a-date"),
+        ):
+            data = copy.deepcopy(valid)
+            data[field] = value
+            cases.append((field, value, data))
+        for field, value in (
+            ("path", "../x.md"), ("path", "/tmp/x.md"),
+            ("path", "ai_working/../x.md"), ("path", "ai_working/nested/x.md"),
+            ("path", "ai_working/00_START_HERE.md"), ("path", "ai_working/x.bin"),
+            ("topic", "AQL"), ("sha256", "bad"), ("sha256", "A" * 64),
+            ("size_bytes", -1), ("size_bytes", True),
+            ("source_mtime", "not-a-date"), ("lifecycle_state", "archived"),
+        ):
+            data = copy.deepcopy(valid)
+            data["sources"][0][field] = value
+            cases.append((field, value, data))
+        for name, change in (
+            ("missing envelope field", lambda data: data.pop("generated_at")),
+            ("extra envelope field", lambda data: data.update(extra=1)),
+            ("missing record field", lambda data: data["sources"][0].pop("sha256")),
+            ("extra record field", lambda data: data["sources"][0].update(extra=1)),
+            ("duplicate path", lambda data: data["sources"].append(copy.deepcopy(record))),
+            ("updating with sources", lambda data: data.update(status="updating")),
+        ):
+            data = copy.deepcopy(valid)
+            change(data)
+            cases.append((name, None, data))
+        cases.extend((("malformed JSON", None, None), ("non-object envelope", None, [])))
+
+        for field, value, data in cases:
+            with self.subTest(field=field, value=value), tempfile.TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                work = root / "ai_working"
+                compact = work / "compact"
+                archive = work / "ARCHIVE_PRE_2020_01"
+                compact.mkdir(parents=True)
+                archive.mkdir()
+                (work / "x.md").write_text("source")
+                (archive / "x.md").write_text("existing archive")
+                (compact / "MISC.md").write_text("existing output")
+                (compact / "MANIFEST.json").write_text(
+                    "{" if data is None else json.dumps(data)
+                )
+                before = {p.relative_to(root): p.read_bytes()
+                          for p in root.rglob("*") if p.is_file()}
+                for mode in ("--compact", "--archive", "--cleanup", "--all"):
+                    self.run_tool(root, mode, "--archive-days", "0",
+                                  "--cleanup-days", "0", success=False)
+                    self.assertEqual(before, {p.relative_to(root): p.read_bytes()
+                                              for p in root.rglob("*") if p.is_file()})
+
     def test_rejects_non_utc_manifest_timestamps_without_mutation(self):
         for field in ("generated_at", "source_mtime"):
             for value in ("2026-11-18T12:00:00", "2026-11-18T12:00:00+01:00"):
@@ -282,6 +353,46 @@ class CompactTests(unittest.TestCase):
                 (archive_dir / "report_dup_1.md").read_text(encoding="utf-8"),
                 "new report",
             )
+
+    def test_archive_collision_move_failure_preserves_source_and_archive(self):
+        fixed_now = datetime(2026, 11, 18, 12, tzinfo=timezone.utc)
+
+        class FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fixed_now
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            work = root / "ai_working"
+            work.mkdir()
+            source = work / "report.md"
+            source.write_text("new report")
+            os.utime(source, (1, 1))
+            archive = work / (fixed_now - timedelta(days=1)).strftime(
+                "ARCHIVE_PRE_%Y_%m"
+            )
+            archive.mkdir()
+            (archive / "report.md").write_text("existing report")
+            (archive / "report_dup.md").write_text("existing duplicate")
+            self.run_tool(root, "--compact")
+
+            previous_cwd = Path.cwd()
+            try:
+                with patch.object(COMPACT, "datetime", FixedDateTime), patch.object(
+                    Path, "rename", side_effect=OSError("move failed")
+                ):
+                    with self.assertRaisesRegex(OSError, "move failed"):
+                        COMPACT.main(["--repo-root", str(root), "--archive", "--archive-days", "1"])
+            finally:
+                os.chdir(previous_cwd)
+
+            self.assertEqual(source.read_text(), "new report")
+            self.assertEqual((archive / "report.md").read_text(), "existing report")
+            self.assertEqual((archive / "report_dup.md").read_text(), "existing duplicate")
+            self.assertFalse((archive / "report_dup_1.md").exists())
+            manifest = json.loads((work / "compact" / "MANIFEST.json").read_text())
+            self.assertEqual(manifest["status"], "updating")
 
 
 if __name__ == "__main__":

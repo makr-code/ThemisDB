@@ -4,10 +4,10 @@
 
 # tests/ai_working
 
-`ai_working` has no C++ test target. `CMakeLists.txt` contains only the minimum CMake version and registers no executable with CTest. The standard-library Python tests exercise the compactor's generated trust label, unreadable-source failure, and archive collision handling:
+`ai_working` has no C++ test target. `CMakeLists.txt` contains only the minimum CMake version and registers no executable with CTest. The standard-library Python tests exercise manifest schema and path rejection without mutation, generated trust labels, unreadable-source failure, and archive collision and move-failure preservation:
 
 ```bash
 python -m unittest discover -s tests/ai_working -p 'test_*.py'
 ```
 
-These focused checks do not cover the separate `scripts/archive_ai_working.py` governance checker, the full compaction lifecycle, or performance. The directory is not registered as a CTest target.
+These focused checks do not comprehensively cover the separate `scripts/archive_ai_working.py` governance checker, concurrent operations, the full compaction lifecycle, or performance. The directory is not registered as a CTest target.

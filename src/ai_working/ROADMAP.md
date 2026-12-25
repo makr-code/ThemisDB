@@ -55,7 +55,7 @@ The research supports strengthening source traceability, evaluation, and lifecyc
 - [~] Expand the focused standard-library Python tests for current archive and compaction behavior; current tests cover the whitespace threshold, generated authority labeling, unreadable-source failure, and collision preservation. Remaining cases include dry-run non-mutation, protected files, empty/large inputs, and archive-helper failures (Target: v2.5.0).
 - [ ] Establish a reproducible baseline for governance-check and compaction costs, and capture environment, corpus size, elapsed time, and peak memory before setting absolute performance limits (Target: v2.5.0).
 - [x] Add a versioned active-source snapshot manifest with normalized relative path, topic, content hash, byte size, source modification time, generation time, and lifecycle state; source documents remain authoritative (Target: v2.5.0).
-- [~] Add manifest/schema and path-containment checks to focused tests; malformed manifests and archive collisions are covered, while broader interruption and concurrency coverage remains open (Target: v2.5.0).
+- [x] Add manifest/schema and path-containment checks to focused tests; invalid manifests leave files unchanged across all modes, and archive collision and move-failure cases preserve existing data. Broader interruption and concurrency coverage remains open (Target: v2.5.0).
 - [ ] Confirm an applicable secret scan and review gate for changed active and archived artifacts; do not treat archive movement as redaction (Target: v2.5.0).
 
 ### v3.0.0 — Measured discovery and lifecycle governance (priority: P1, conditional)
