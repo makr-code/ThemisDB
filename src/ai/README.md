@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-18"
+Last Updated: "2026-12-25"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -62,6 +62,21 @@ ctest --test-dir build/linux-release -R 'test_ai_plugin_generator_ai_FocusedTest
 
 The focused test exercises deterministic callbacks; it does not contact a live
 provider or measure model latency.
+
+For the separately labeled CAI soak, configure a build with
+`THEMIS_BUILD_TESTS=ON`, then run:
+
+```sh
+cmake --build <build-dir> --target module_ai_test_cai_evaluation_soak_focused
+ctest --test-dir <build-dir> -R '^test_cai_evaluation_soak_ai_FocusedTests$' --output-on-failure
+ctest --test-dir <build-dir> -R '^test_cai_evaluation_soak_10min$' --output-on-failure
+```
+
+The 10-minute test schedules 500 real CAI/ethics evaluations per minute using
+a deterministic prompt callback, rejects degraded results, and compares each
+minute's p95 latency to the first (at most twice the baseline plus 2 ms timer
+noise allowance). It is not a live-provider or representative-hardware
+baseline; the full Wave D hardware run remains separate.
 
 ## Integrationsueberblick
 

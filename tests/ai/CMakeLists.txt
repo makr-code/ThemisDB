@@ -42,12 +42,33 @@ foreach(_src IN LISTS AI_MODULE_TEST_SOURCES)
     endif()
     target_compile_definitions(${_target} PRIVATE THEMIS_TEST_BUILD=1)
 
-    themis_register_module_focused_test(
-        MODULE ai
-        NAME ${_ctest}
-        TARGET ${_target}
-        TIER unit
-        TIMEOUT 120
-        LABELS ai
-    )
+    if(_stem STREQUAL "test_cai_evaluation_soak")
+        themis_register_module_focused_test(
+            MODULE ai
+            NAME ${_ctest}
+            TARGET ${_target}
+            TIER unit
+            TIMEOUT 120
+            LABELS ai
+            ARGS --gtest_filter=CAISoakContract.*
+        )
+        themis_register_module_test(
+            MODULE ai
+            NAME test_cai_evaluation_soak_10min
+            TARGET ${_target}
+            TIER soak
+            TIMEOUT 660
+            LABELS ai wave_d soak not_release_critical
+            ARGS --gtest_filter=CAISustainedEvaluation.*
+        )
+    else()
+        themis_register_module_focused_test(
+            MODULE ai
+            NAME ${_ctest}
+            TARGET ${_target}
+            TIER unit
+            TIMEOUT 120
+            LABELS ai
+        )
+    endif()
 endforeach()

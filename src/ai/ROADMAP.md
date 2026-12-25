@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-25"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -469,7 +469,7 @@ human review time.
 
 ### D3: Soak Tests (Sustained Load)
 - [x] `tests/ai/test_ai_generation_soak_60min.cpp` source exists; it simulates the pipeline and does not invoke `AIPluginGenerator` (Target: 2026-12)
-- [ ] CAI 10-min sustained evaluation test — 500 evaluations/min (Target: 2026-12)
+- [x] CAI 10-min sustained evaluation test — 500 evaluations/min: `tests/ai/test_cai_evaluation_soak.cpp` uses the real integration with a deterministic callback; representative-hardware and provider evidence remain separate (Target: 2026-12)
 - [ ] Federated 30-min round-stability test (Target: Q1 2027)
 - [ ] Execute full soak suite on representative hardware (Target: Q1 2027)
 
@@ -482,7 +482,7 @@ human review time.
 - [x] AI generation runbook published (`docs/operability/RUNBOOK_AI_GENERATION.md`)
 - [ ] Observability expansion complete (CAI latency histogram remains open; federated latency is cross-module)
 - [x] OpenTelemetry span propagation in `generatePlugin`; LLMAQLHandler paths are cross-module
-- [~] Soak test source created; it uses an in-process stub and is not representative-hardware or production-path evidence (full soak run pending)
+- [~] Soak test sources created; the generation test uses an in-process stub and the CAI test uses a deterministic callback, not a live provider (representative-hardware soak run pending)
 - [ ] Representative-hardware p95/p99 baselines captured for AI generation + CAI gate
 - [ ] Wave D sign-off: human approval at `docs/operability/WAVE_D_SIGN_OFF.md`
 
