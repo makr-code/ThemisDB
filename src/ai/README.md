@@ -64,7 +64,8 @@ The focused test exercises deterministic callbacks; it does not contact a live
 provider or measure model latency.
 
 For the separately labeled CAI soak, configure a build with
-`THEMIS_BUILD_TESTS=ON`, then run:
+`THEMIS_BUILD_TESTS=ON` and the CAI implementation enabled (the modular LLM
+module, or `THEMIS_ENABLE_LLM=ON` in a non-modular build), then run:
 
 ```sh
 cmake --build <build-dir> --target module_ai_test_cai_evaluation_soak_focused

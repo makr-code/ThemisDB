@@ -14,6 +14,14 @@ foreach(_src IN LISTS AI_MODULE_TEST_SOURCES)
         continue()
     endif()
 
+    if(_stem STREQUAL "test_cai_evaluation_soak")
+        if(THEMIS_BUILD_MODULAR AND NOT TARGET themis_llm)
+            continue()
+        elseif(NOT THEMIS_BUILD_MODULAR AND NOT THEMIS_ENABLE_LLM)
+            continue()
+        endif()
+    endif()
+
     if(_stem STREQUAL "test_ai_plugin_generator")
         list(APPEND _extra_sources
             ${THEMIS_ROOT_DIR}/src/ai/ai_plugin_generator.cpp
