@@ -31,6 +31,12 @@ foreach(_src IN LISTS AI_MODULE_TEST_SOURCES)
         )
     endif()
 
+    if(_stem STREQUAL "test_ai_federated_round_stability_soak")
+        list(APPEND _extra_sources
+            ${THEMIS_ROOT_DIR}/src/importers/federated_learning.cpp
+        )
+    endif()
+
     add_executable(${_target}
         "${_src}"
         ${_extra_sources}
@@ -45,12 +51,32 @@ foreach(_src IN LISTS AI_MODULE_TEST_SOURCES)
         spdlog::spdlog
         Threads::Threads
     )
-    if(_stem STREQUAL "test_ai_plugin_generator")
+    if(_stem STREQUAL "test_ai_plugin_generator" OR
+       _stem STREQUAL "test_ai_federated_round_stability_soak")
         target_link_libraries(${_target} PRIVATE nlohmann_json::nlohmann_json)
     endif()
     target_compile_definitions(${_target} PRIVATE THEMIS_TEST_BUILD=1)
 
-    if(_stem STREQUAL "test_cai_evaluation_soak")
+    if(_stem STREQUAL "test_ai_federated_round_stability_soak")
+        themis_register_module_focused_test(
+            MODULE ai
+            NAME ${_ctest}
+            TARGET ${_target}
+            TIER unit
+            TIMEOUT 120
+            LABELS ai
+            ARGS --gtest_filter=FederatedRoundStabilityContract.*
+        )
+        themis_register_module_test(
+            MODULE ai
+            NAME test_federated_round_stability_30min
+            TARGET ${_target}
+            TIER soak
+            TIMEOUT 1860
+            LABELS ai wave_d soak not_release_critical
+            ARGS --gtest_filter=FederatedRoundStabilitySoak.*
+        )
+    elseif(_stem STREQUAL "test_cai_evaluation_soak")
         themis_register_module_focused_test(
             MODULE ai
             NAME ${_ctest}
