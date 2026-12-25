@@ -17,6 +17,7 @@
 
 #include <chrono>
 #include <string>
+#include <string_view>
 #include <memory>
 #include <functional>
 #include <optional>
@@ -54,9 +55,7 @@ enum class SecurityEventType : int;
 namespace themis {
 class RocksDBWrapper;
 class SecondaryIndexManager;
-class GraphIndexManager;
 class SchemaManager;
-class PolicyEngine;
 class AuthMiddleware;
 namespace query { class QueryEngine; }
 namespace prompt_engineering { class PromptManager; }
@@ -247,25 +246,29 @@ public:
      */
     void attachHttpServer(std::shared_ptr<HttpServer> http_server);
     /**
-     * @brief Attach a database using legacy graph storage.
-     * @param[in] db Shared database; null or a closed database leaves managers unavailable.
+     * @brief Attach a database for prompt and non-query MCP dependencies.
+     * @param[in] db Shared database; null or a closed database leaves database-backed
+     *        operations unavailable.
+     * @throws std::logic_error if an approval is already claimed.
+     * @note Attachment invalidates an explicitly injected query provider and
+     *       all unclaimed approvals, including when reattaching the same
+     *       database. This method does not construct index, graph, or query
+     *       providers.
      */
     void attachDatabase(std::shared_ptr<RocksDBWrapper> db);
 
     /**
-     * @brief Attach a database and select graph storage for dependent managers.
-     * @param[in] db Shared database; null or a closed database leaves managers unavailable.
-     * @param[in] fresh_v2_graph_storage Select v2-only graph keys. The database
-     *        must be empty on first activation or already carry its v2 marker.
-     * @throws std::logic_error if an approval is already claimed.
-     * @throws std::runtime_error if fresh-v2 selection cannot establish or
-     *         validate exclusive graph-key ownership.
-     * @note Every attachment invalidates unclaimed approvals, including when
-     *       reattaching the same database. Callers must serialize this operation
-     *       with request dispatch, approval execution and lifecycle changes.
+     * @brief Attach the single host-owned query engine for unmigrated local
+     *        query-derived tools.
+     * @param[in] engine Exact shared provider identity. Null makes query tools
+     *        explicitly unavailable.
+     * @throws std::logic_error when called after transports start.
+     * @note The composition root owns the engine's database, secondary, graph,
+     *       and vector collaborators and must keep them alive for this server.
+     *       Database reattachment invalidates the provider; attach it again only
+     *       with the engine bound to the new host owners.
      */
-    void attachDatabase(std::shared_ptr<RocksDBWrapper> db,
-                        bool fresh_v2_graph_storage);
+    void attachQueryEngine(std::shared_ptr<QueryEngine> engine);
 
     /**
      * @brief Attach the host-owned schema manager for legacy MCP reads outside
@@ -278,20 +281,22 @@ public:
 
     /**
      * @brief Attach the single host-owned SecondaryIndexManager.
-     * @param manager Canonical host identity. Null keeps index-backed MCP
-     *        query access explicitly unavailable.
+     * @param manager Canonical host identity for still-unmigrated MCP index
+     *        mutation dependencies. Null makes those mutations unavailable.
      * @throws std::logic_error when called after transports start.
      * @throws std::invalid_argument when the manager is bound to another DB.
+     * @note This attachment does not construct, replace, or invalidate the
+     *       separately injected query provider.
      */
     void attachSecondaryIndexManager(
         std::shared_ptr<SecondaryIndexManager> manager);
 
     /**
-     * @brief Attaches the shared tenant-aware entity mutation service.
+     * @brief Attach the host-owned tenant-aware entity operation service.
      * @param service Shared service whose dependencies must outlive this server.
-     * @note Call before starting transports. Attachment does not enable network
-     *       handler exposure; the network gate and REST approval gate remain
-     *       independently fail-closed.
+     * @note Call before starting transports. Attachment does not register or
+     *       publish an MCP endpoint. Explicit module contributions retain
+     *       independent network authorization and callback identity contracts.
      */
     void attachTenantEntityOperationService(
         std::shared_ptr<TenantEntityOperationService> service);
@@ -299,11 +304,9 @@ public:
     /**
      * @brief Install the host-owned authorization providers used by MCP reads.
      * @param auth_middleware Host credential-currentness provider. A null
-     *        provider makes reviewed network schema/query dispatch unavailable.
+     *        provider makes reviewed network endpoint dispatch unavailable.
      * @param metadata_provider Exact metadata permission provider. Null fails
      *        schema tool/resource requests closed.
-     * @param policy_engine Borrowed tenant/collection policy engine. The host
-     *        must retain it for this server's lifetime.
      * @param database_tenant_id The trusted tenant owning this database, when
      *        the host configures a single-tenant namespace.
      * @note Attach before starting transports or admitting requests. No caller
@@ -312,7 +315,6 @@ public:
     void setAuthorizationProviders(
         std::shared_ptr<AuthMiddleware> auth_middleware,
         std::shared_ptr<const metadata::IMetadataSecurityProvider> metadata_provider,
-        PolicyEngine* policy_engine,
         std::string database_tenant_id);
 
     /**
@@ -429,23 +431,11 @@ private:
         const json& input_schema,
         ToolHandler handler);
     /**
-     * @brief Tool Query.
-     * @param[in] args Input parameter.
-     * @return Return value.
-     */
-    json toolQuery(const json& args);
-    /**
      * @brief Tool Put Entity.
      * @param[in] args Input parameter.
      * @return Return value.
      */
     json toolPutEntity(const json& args);
-    /**
-     * @brief Tool Get Entity.
-     * @param[in] args Input parameter.
-     * @return Return value.
-     */
-    json toolGetEntity(const json& args);
     /**
      * @brief Tool Delete Entity.
      * @param[in] args Input parameter.
@@ -542,12 +532,6 @@ private:
      * @return Return value.
      */
     json toolKgShortestPath(const json& args);
-    /**
-     * @brief Tool Kg Node Properties.
-     * @param[in] args Input parameter.
-     * @return Return value.
-     */
-    json toolKgNodeProperties(const json& args);
 
     /**
      * @brief Tool Semantic Search.
@@ -568,24 +552,11 @@ private:
      */
     json toolRagRetrieve(const json& args);
     /**
-     * @brief Tool Vector Index List.
-     * @param[in] args Input parameter.
-     * @return Return value.
-     */
-    json toolVectorIndexList(const json& args);
-
-    /**
      * @brief Tool Schema Diff.
      * @param[in] args Input parameter.
      * @return Return value.
      */
     json toolSchemaDiff(const json& args);
-    /**
-     * @brief Tool Schema Validate.
-     * @param[in] args Input parameter.
-     * @return Return value.
-     */
-    json toolSchemaValidate(const json& args);
     /**
      * @brief Tool Explain Query.
      * @param[in] args Input parameter.
@@ -639,9 +610,8 @@ private:
     json promptEntityOperation(const std::string& name, const json& args);
 
     [[nodiscard]] std::optional<json> authorizeMetadataRead(
-        metadata::MetadataOperation operation) const;
-    [[nodiscard]] std::optional<json> authorizeQueryExecution(
-        const json& args) const;
+        metadata::MetadataOperation operation,
+        std::string_view resource = "*") const;
     [[nodiscard]] std::optional<json> revalidateNetworkCredential() const;
 
     // Error handling
@@ -711,19 +681,14 @@ private:
     std::shared_ptr<const metadata::IMetadataSecurityProvider>
         metadata_security_provider_;
     std::shared_ptr<AuthMiddleware> auth_middleware_;
-    PolicyEngine* policy_engine_ = nullptr;
     std::string database_tenant_id_;
     
     // Schema management
     std::shared_ptr<SecondaryIndexManager> index_mgr_;
     std::shared_ptr<SchemaManager> schema_mgr_;
 
-    // QueryEngine stores a borrowed GraphIndexManager reference; retain it
-    // until after query_engine_ is destroyed.
-    std::shared_ptr<GraphIndexManager> graph_mgr_;
-
-    // Query engine for AQL execution
-    std::unique_ptr<QueryEngine> query_engine_;
+    // The process host owns the engine and all of its borrowed collaborators.
+    std::shared_ptr<QueryEngine> query_engine_;
     
     // Prompt management for natural language queries
     std::unique_ptr<themis::prompt_engineering::PromptManager> prompt_mgr_;

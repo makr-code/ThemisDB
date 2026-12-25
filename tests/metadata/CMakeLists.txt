@@ -749,6 +749,16 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_schema_api_metadata_security.cpp")
         LABELS "module:metadata;metadata;statistics;batch_b1;focused"
         TIMEOUT 60
     )
+
+    add_test(
+        NAME SchemaValidationOperationBatchB4FocusedTests
+        COMMAND $<TARGET_FILE:test_schema_api_metadata_security_focused>
+            --gtest_filter=SchemaValidationOperationBatchB4Test.*
+    )
+    set_tests_properties(SchemaValidationOperationBatchB4FocusedTests PROPERTIES
+        LABELS "module:metadata;metadata;schema;batch_b4;focused"
+        TIMEOUT 60
+    )
 endif()
 
 # Metadata - IMetadataChangeListener focused tests

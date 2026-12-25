@@ -126,6 +126,12 @@ Human_Author: "ThemisDB Team"
 
 ## Validation entry points
 
+- Batch B4 makes MCP `schema_validate` a metadata-owned operation and endpoint
+  contribution over the canonical host `SchemaReadOperation`. Exact
+  collection `READ_SCHEMA` precedes source access; identity comes only from MCP
+  trusted context. Required/nullability and supported declared JSON types are
+  validated, while unknown declared types are explicit operation errors.
+  `McpServer` no longer owns a local registration or helper.
 - Schema mutation and reload regressions are registered in
   [`tests/metadata/CMakeLists.txt`](../../tests/metadata/CMakeLists.txt) under
   `SchemaManagerFocusedTests`. Coverage includes close/reopen recovery,
@@ -133,6 +139,9 @@ Human_Author: "ThemisDB Team"
   concurrent set/patch/refresh reads.
 - HTTP metadata handler tests are registered there under
   `SchemaApiMetadataSecurityFocusedTests`.
+- Batch B4 operation tests use
+  `SchemaValidationOperationBatchB4FocusedTests`; MCP endpoint/real network
+  coverage is registered under the server module.
 - Consult the [API contract](../../src/metadata/API.md),
   [architecture evidence](../../src/metadata/ARCHITECTURE.md), and
   [operations guidance](../../src/metadata/OPERATIONS.md) before changing

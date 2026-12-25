@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-02"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-25"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -144,9 +144,11 @@ component, which has no legacy Wiki JSON reader.
 - **Trusted-server persistence adapter:** `TrustedExcerptEntityRepository`
   persists a base/profile aggregate with `TransactionManager` OCC and durable
   idempotency outcomes through `TenantEntityOperationService` exact grants and
-  commit fences. It is internal server code, has no production host attachment
-  or network route, and does not provide source rights/currentness. The generic
-  MCP service attachment remains test-fixture-only and is not Excerpt ingress.
+  commit fences. It is internal server code and does not provide source
+  rights/currentness; its repository/route is not configured as Excerpt
+  ingress. The generic host-owned entity service is now attached in production
+  for canonical MCP `get_entity`, but that endpoint is not an Excerpt provider
+  and does not establish Excerpt publication/read-disclosure authorization.
 - **Importer boundary:** shared importer permission checks are optional and
   cover only `("import", "write")`; connector `source_id` and in-memory run
   lineage are not immutable source revisions or current-rights decisions.

@@ -6,6 +6,7 @@
 #include "metadata/metadata_stats_read_operation.h"
 #include "metadata/schema_manager.h"
 #include "metadata/schema_read_operation.h"
+#include "metadata/schema_validation_operation.h"
 #include "server/auth_middleware.h"
 #include "server/schema_api_handler.h"
 #include "storage/rocksdb_wrapper.h"
@@ -195,6 +196,195 @@ TEST(SchemaReadOperationTest, UnknownOrInvalidScopeFailsClosed) {
               themis::metadata::SchemaReadErrorCode::invalid_request);
     EXPECT_EQ(source->calls, 0);
     EXPECT_EQ(provider->calls, 0);
+}
+
+TEST(SchemaValidationOperationBatchB4Test,
+     DeniedAndMissingProvidersDoNotInvokeSchemaSource) {
+    class CountingSource final
+        : public themis::metadata::ISchemaReadSource {
+    public:
+        themis::metadata::SchemaReadOutcome read(
+            const themis::metadata::SchemaReadRequest &) override {
+            ++calls;
+            return themis::metadata::SchemaReadOutcome::success(
+                {themis::metadata::SchemaReadTarget::table,
+                 "orders",
+                 {{"name", "orders"},
+                  {"properties", nlohmann::json::array()}}});
+        }
+        int calls{0};
+    };
+    class RecordingProvider final
+        : public themis::metadata::InMemoryRbacMetadataSecurityProvider {
+    public:
+        void assertPermission(
+            std::string_view principal,
+            themis::metadata::MetadataOperation operation,
+            std::string_view resource) const override {
+            last_operation = operation;
+            last_resource = std::string(resource);
+            InMemoryRbacMetadataSecurityProvider::assertPermission(
+                principal, operation, resource);
+        }
+        mutable themis::metadata::MetadataOperation last_operation{
+            themis::metadata::MetadataOperation::ADMIN};
+        mutable std::string last_resource;
+    };
+
+    auto source = std::make_shared<CountingSource>();
+    auto provider = std::make_shared<RecordingProvider>();
+    auto read = std::make_shared<themis::metadata::SchemaReadOperation>(
+        source, provider);
+    themis::metadata::SchemaValidationOperation operation(read);
+    const themis::metadata::SchemaValidationRequest request{
+        {"schema-user", "tenant-a", "credential-v1", {}, std::nullopt, {}},
+        "orders",
+        nlohmann::json::object()};
+
+    auto outcome = operation.validate(request);
+    ASSERT_TRUE(outcome.error);
+    EXPECT_EQ(outcome.error->code,
+              themis::metadata::SchemaValidationErrorCode::forbidden);
+    EXPECT_EQ(provider->last_operation,
+              themis::metadata::MetadataOperation::READ_SCHEMA);
+    EXPECT_EQ(provider->last_resource, "orders");
+    EXPECT_EQ(source->calls, 0);
+
+    themis::metadata::SchemaValidationOperation missing_provider(nullptr);
+    outcome = missing_provider.validate(request);
+    ASSERT_TRUE(outcome.error);
+    EXPECT_EQ(outcome.error->code,
+              themis::metadata::SchemaValidationErrorCode::unavailable);
+    EXPECT_EQ(source->calls, 0);
+}
+
+TEST(SchemaValidationOperationBatchB4Test,
+     ValidatesRequiredNullabilityAndEverySupportedDeclaredType) {
+    class TableSource final : public themis::metadata::ISchemaReadSource {
+    public:
+        themis::metadata::SchemaReadOutcome read(
+            const themis::metadata::SchemaReadRequest &) override {
+            nlohmann::json properties = nlohmann::json::array();
+            for (const auto &entry :
+                 {std::pair{"required", "string"},
+                  std::pair{"integer", "integer"},
+                  std::pair{"double", "double"},
+                  std::pair{"boolean", "boolean"},
+                  std::pair{"vector", "vector"},
+                  std::pair{"binary", "binary"},
+                  std::pair{"nothing", "null"}}) {
+                properties.push_back(
+                    {{"name", entry.first},
+                     {"type", entry.second},
+                     {"nullable", false}});
+            }
+            return themis::metadata::SchemaReadOutcome::success(
+                {themis::metadata::SchemaReadTarget::table, "orders",
+                 {{"name", "orders"}, {"properties", properties}}});
+        }
+    };
+    auto provider =
+        std::make_shared<InMemoryRbacMetadataSecurityProvider>();
+    provider->grant(
+        "schema-user", MetadataOperation::READ_SCHEMA, "orders");
+    themis::metadata::SchemaValidationOperation operation(
+        std::make_shared<themis::metadata::SchemaReadOperation>(
+            std::make_shared<TableSource>(), provider));
+    const themis::metadata::SchemaValidationRequest base_request{
+        {"schema-user", "tenant-a", "credential-v1", {}, std::nullopt, {}},
+        "orders",
+        nlohmann::json{
+            {"required", "value"},
+            {"integer", 7},
+            {"double", 1.5},
+            {"boolean", true},
+            {"vector", nlohmann::json::array({1, 2.5})},
+            {"binary", nlohmann::json::array({0, 127, 255})},
+            {"nothing", nullptr}}};
+
+    auto outcome = operation.validate(base_request);
+    ASSERT_TRUE(outcome.succeeded());
+    EXPECT_TRUE(outcome.result->valid);
+    EXPECT_TRUE(outcome.result->errors.empty());
+    EXPECT_EQ(outcome.result->validation_scope, "required_fields");
+
+    auto invalid = base_request;
+    invalid.document["required"] = nullptr;
+    invalid.document["integer"] = 1.5;
+    invalid.document["double"] = 2;
+    invalid.document["boolean"] = 1;
+    invalid.document["vector"] = nlohmann::json::array({"not-number"});
+    invalid.document["binary"] = nlohmann::json::array({256});
+    invalid.document["nothing"] = "not-null";
+    outcome = operation.validate(invalid);
+    ASSERT_TRUE(outcome.succeeded());
+    EXPECT_FALSE(outcome.result->valid);
+    EXPECT_EQ(outcome.result->errors.size(), 7u);
+}
+
+TEST(SchemaValidationOperationBatchB4Test,
+     MissingTableInvalidInputAndUnsupportedDeclaredTypeAreExplicit) {
+    class SelectedSource final
+        : public themis::metadata::ISchemaReadSource {
+    public:
+        explicit SelectedSource(nlohmann::json value, bool found = true)
+            : value_(std::move(value)), found_(found) {}
+        themis::metadata::SchemaReadOutcome read(
+            const themis::metadata::SchemaReadRequest &) override {
+            if (!found_) {
+                return themis::metadata::SchemaReadOutcome::failure(
+                    themis::metadata::SchemaReadErrorCode::not_found,
+                    "Schema not found");
+            }
+            return themis::metadata::SchemaReadOutcome::success(
+                {themis::metadata::SchemaReadTarget::table, "orders",
+                 value_});
+        }
+        nlohmann::json value_;
+        bool found_;
+    };
+    auto provider =
+        std::make_shared<InMemoryRbacMetadataSecurityProvider>();
+    provider->grant(
+        "schema-user", MetadataOperation::READ_SCHEMA, "orders");
+    const auto make_operation =
+        [&provider](std::shared_ptr<SelectedSource> source) {
+          return themis::metadata::SchemaValidationOperation(
+              std::make_shared<themis::metadata::SchemaReadOperation>(
+                  std::move(source), provider));
+        };
+    themis::metadata::SchemaValidationRequest request{
+        {"schema-user", "tenant-a", "credential-v1", {}, std::nullopt, {}},
+        "orders",
+        nlohmann::json::object()};
+
+    auto operation = make_operation(
+        std::make_shared<SelectedSource>(nlohmann::json::object(), false));
+    auto outcome = operation.validate(request);
+    ASSERT_TRUE(outcome.error);
+    EXPECT_EQ(outcome.error->code,
+              themis::metadata::SchemaValidationErrorCode::not_found);
+
+    operation = make_operation(std::make_shared<SelectedSource>(
+        nlohmann::json{{"properties", nlohmann::json::array()}}));
+    auto invalid = request;
+    invalid.collection.clear();
+    outcome = operation.validate(invalid);
+    ASSERT_TRUE(outcome.error);
+    EXPECT_EQ(outcome.error->code,
+              themis::metadata::SchemaValidationErrorCode::invalid_request);
+
+    operation = make_operation(std::make_shared<SelectedSource>(
+        nlohmann::json{{"properties",
+                        nlohmann::json::array(
+                            {{{"name", "custom"},
+                              {"type", "date-time"},
+                              {"nullable", true}}})}}));
+    outcome = operation.validate(request);
+    ASSERT_TRUE(outcome.error);
+    EXPECT_EQ(outcome.error->code,
+              themis::metadata::SchemaValidationErrorCode::unsupported_type);
+    EXPECT_NE(outcome.error->message.find("date-time"), std::string::npos);
 }
 
 TEST(MetadataStatsReadOperationBatchB1Test,

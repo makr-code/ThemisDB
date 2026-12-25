@@ -57,6 +57,7 @@ ctest --test-dir <build-dir> --output-on-failure -R '^SchemaManagerFocusedTests$
 |---|---|---|
 | Schema discovery, cache, overrides | [`SchemaManager`](../../include/metadata/schema_manager.h) | `schema_manager.cpp` |
 | Authorized full/table schema reads | [`SchemaReadOperation`](../../include/metadata/schema_read_operation.h), [`endpoint contributions`](../../include/metadata/schema_read_endpoints.h) | `schema_read_operation.cpp`, `endpoints/http_schema_read.cpp`, `endpoints/mcp_schema_read.cpp` |
+| Authorized active-schema document validation | [`SchemaValidationOperation`](../../include/metadata/schema_validation_operation.h), [`MCP contribution`](../../include/metadata/schema_validation_endpoints.h) | `schema_validation_operation.cpp`, `endpoints/mcp_schema_validation.cpp` |
 | Statistics collection and refresh | [`StatisticsCollector`](../../include/metadata/statistics_collector.h) | `statistics_collector.cpp` |
 | Read-only information-schema rows | [`InformationSchema`](../../include/metadata/information_schema.h) | `information_schema.cpp` |
 | Version history and migration helpers | [`SchemaVersionManager`](../../include/metadata/schema_version_manager.h) | `schema_version_manager.cpp` |
@@ -83,6 +84,12 @@ provider, fallback, or dual registration. Its synchronous
 `SchemaManager::getDatabaseMetadata()` call is bracketed by context checks but
 is not interruptible.
 
+Batch B4 adds the metadata-owned `SchemaValidationOperation` and explicit MCP
+`schema_validate` endpoint. It reuses the canonical host schema-read operation,
+requires exact collection `READ_SCHEMA`, validates required/nullability and
+supported declared JSON types, and reports unknown declared types as errors.
+`McpServer` no longer contains the registration or implementation.
+
 ## Integration Overview
 
 ```mermaid
@@ -92,6 +99,8 @@ flowchart LR
     SM --> OP
     OP --> HTTP["GET /api/v1/schema"]
     OP --> MCP["get_schema + schema://database"]
+    OP --> VAL[SchemaValidationOperation]
+    VAL --> MCPVAL["schema_validate"]
     HOST --> STATSOP[MetadataStatsReadOperation]
     SM --> STATSOP
     STATSOP --> MCPSTATS["get_stats + stats://database"]

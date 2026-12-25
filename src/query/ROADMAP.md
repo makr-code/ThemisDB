@@ -29,6 +29,15 @@ Related milestone: `v2.5.0 → v3.0.0 module rollout`
 ## Current Status
 Read-query parser, optimizer, execution, federation, and query plan caching are in active use. `QueryCacheManager` result caching has no source-established production owner or query-execution call site; its module test registration is not host-wiring evidence. AQL mutation parsing and executor scaffolding are not production-ready; the P0 DML storage and atomicity gate below remains open.
 
+The MCP `query` read path is now owned by `QueryReadOperation` rather than by
+the transport. The operation retains one host-composed `QueryEngine`, policy
+engine and database tenant; normalizes and transpiles the accepted languages;
+authorizes every explicit collection before engine access; blocks DML and
+unsupported bounded query shapes; and returns typed cancellation, deadline,
+row, serialized-result, policy and provider outcomes. Successful MCP JSON and
+the public tool schema remain unchanged. Explain, traversal and vector/RAG
+tools are intentionally not migrated by this operation.
+
 The canonical `SQLParser` and the RocksDB-backed `RelationalSqlExecutor` now
 provide the bounded PostgreSQL/BenchBase slice: persisted table/index
 metadata, prepared statement parameters, statement-atomic DML and bounded

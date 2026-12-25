@@ -2,7 +2,7 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-12-21
+> Last Updated: 2026-12-25
 > Status: active
 > AI_Used: true
 > AI_Models: unknown
@@ -168,9 +168,13 @@ die bestehende Concurrency-Policy erfüllen.
 
 `release-devdb-vscode.yml` is an independent, extension-only publication
 pipeline. It runs nightly at 06:00 UTC and may be dispatched manually on
-`develop`. It does not publish on ordinary pushes, avoiding Marketplace version
-spam and hosted-runner queue churn. It does not depend on CMake, Docker, ThemisDB release matrices,
+`develop`. Scheduled runs compare the current revision with the previous
+successful scheduled publication and skip packaging/publication when the
+extension, release validator, or release workflow did not change. Ordinary
+pushes do not publish. It does not depend on CMake, Docker, ThemisDB release matrices,
 milestone promotion, or any broader repository build.
+Build and publication timeouts are bounded to 20 and 15 minutes respectively,
+based on the observed 1-2 minute successful job duration.
 
 Every successful scheduled/manual build is followed by Marketplace publication. The build job:
 
@@ -182,7 +186,9 @@ Every successful scheduled/manual build is followed by Marketplace publication. 
 
 The version mutation exists only in the runner workspace; it does not commit
 or tag the repository. Publication uses the exact artifact and SHA-256 from
-the build job and calls `vsce publish --oidc`. A failed build or
+the build job and calls the committed-lockfile copy of `vsce publish --oidc`.
+The OIDC job installs dependencies with `npm ci --ignore-scripts`; an unlocked
+publisher install is forbidden. A failed build or
 test cannot reach publication. `--skip-duplicate` is forbidden so Marketplace
 failures remain visible rather than being converted to success.
 

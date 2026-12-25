@@ -168,16 +168,17 @@ server but is not wired as production ingress.
 **Current:** `HttpServer` provides listener, dispatch and session services
 to clients, while consuming storage, index, transaction and CDC collaborators.
 `McpServer` provides registered tools/resources/prompts to its transports;
-[`attachDatabase`](mcp_server.cpp) still constructs its local graph/query
-dependencies but no longer constructs a `SecondaryIndexManager`. The host
-injects that shared manager through `attachSecondaryIndexManager()`. The
+[`attachDatabase`](mcp_server.cpp) attaches only the database and prompt state
+and does not construct index, graph or query providers. The host injects the
+single secondary mutation dependency and exact shared query-provider identity
+through `attachSecondaryIndexManager()` and `attachQueryEngine()`. The
 `ToolHandler` signature accepts JSON arguments only.
 HTTP-hosted MCP passes the authenticated user ID into
 `handleProtocolRequest()`, which scopes it to tool dispatch and guard/approval
 handling; this does not bind it to a per-collection query policy.
-`attachDatabase()` creates its `QueryEngine` without installing the optional
-collection access checker, so MCP AQL, including SQL/Cypher translated to AQL,
-has no source-established collection-level authorization. The HTTP route
+The host-created `QueryEngine` does not install the optional collection access
+checker, so MCP AQL, including SQL/Cypher translated to AQL, has no
+source-established collection-level authorization. The HTTP route
 enum and default MCP tools are centrally maintained. OpenAPI registry metadata
 or `APIGateway::registerHandler` alone does not establish production dispatch.
 The current default MCP registrations contain no `plugin_list`, `plugin_load`,
@@ -234,8 +235,8 @@ consumers do not inherit the handler checks. The HTTP RAG retrieval paths instea
 equality checker on the engine, demonstrating a separate resource-bound path.
 
 The HTTP index and query handlers receive `HttpServer`'s shared secondary
-index manager. MCP AQL instead uses the separate manager created by
-`attachDatabase()` over the attached storage. RPC collection queries, search
+index manager. MCP AQL uses the same host manager through the exact injected
+query-engine identity; MCP does not create a local manager. RPC collection queries, search
 and pagination are direct scans only in the `ThemisRPCService` JSON-RPC
 helper; no production host registration/call site was found. The gRPC service
 is registered by `main_server` when enabled. The host injects an AQL engine
@@ -396,26 +397,28 @@ route status and ingress evidence are tracked by
 [SVR-SAGA-AUDIT-01](ROADMAP.md#in-progress). See the
 [SAGA audit API contract](API.md#saga-audit-batch-api).
 
-The Group 7 schema tools are registered but not behavior-complete.
-`schema_diff` always returns `diff_available=false` with empty deltas and
-ignores its version inputs, despite separate schema-version/diff APIs.
-`schema_validate` checks only required non-null fields, not the declared
-property type. `explain_query` returns an empty plan with cost `0` without
-calling a planner; the separate AQL explain API is not connected. Existing
-shape-only tests do not close these contracts; direct MCP validation coverage
-is limited to unavailable schema and required/null fields. Track provider
-wiring, truthful output and real-ingress tests in
+The Group 7 schema tools are registered, with `schema_validate` now
+contributed by metadata over the canonical schema-read operation. It validates
+the exact active table, requires collection-specific `READ_SCHEMA`, checks
+required/nullability and supported declared JSON types, and fails explicitly
+for unsupported declarations. `schema_diff` still returns
+`diff_available=false` with empty deltas and ignores its version inputs despite
+separate schema-version/diff APIs. `explain_query` returns an empty plan with
+cost `0` without calling a planner; the separate AQL explain API is not
+connected. Track the remaining provider wiring, truthful output and real-ingress
+tests in
 [SVR-MCP-SCHEMA-01](ROADMAP.md#short-term-3-6-months).
 
 The Group 1 graph tools are also incomplete: the default set registers
-`kg_neighbours`, `kg_shortest_path` and `kg_node_properties`, but not the
-planned `kg_subgraph`. The graph handlers build AQL and call the MCP
+`kg_neighbours` and `kg_shortest_path`, while the graph module explicitly
+contributes `kg_node_properties`; the planned `kg_subgraph` remains absent.
+The two traversal handlers build AQL and call the MCP
 `toolQuery` handler; `kg_neighbours` caps mapped output only after the full
 query result is returned, while `kg_shortest_path` does not apply its
 `max_hops` value to traversal. This couples one tool handler to another
-handler's response envelope and does not bound backend work. The separate
-[`kg_node_properties` raw-read issue](ROADMAP.md#in-progress) also remains:
-its optional collection does not scope the initial raw-key read. See
+handler's response envelope and does not bound backend work. The explicit
+node-property endpoint uses the canonical tenant entity read service and does
+not read raw graph keys or query AQL. See
 [SVR-MCP-GRAPH-01](ROADMAP.md#short-term-3-6-months).
 
 The Group 2 vector/search tools are registered but have no successful
@@ -423,9 +426,10 @@ end-to-end path in the inspected default handlers: semantic search passes
 nonempty `bind_vars` that `toolQuery` rejects, while builds without LLM support
 fail before query execution. Hybrid and RAG depend on that same failing path;
 the hybrid lexical leg is `CONTAINS` with a constant score, and the RAG
-`rerank` option only re-sorts existing scores. `attachDatabase` does not
-construct a vector index manager, and `vector_index_list` reports generic
-index metadata as `"ready"` without checking runtime state. The search unit
+`rerank` option only re-sorts existing scores. The host query engine retains
+the configured vector-index owner, but these handlers do not invoke an ANN
+provider; `vector_index_list` reports generic index metadata as `"ready"`
+without checking runtime state. The search unit
 file's JSON/math fixtures do not invoke these handlers. See
 [SVR-MCP-VECTOR-01](ROADMAP.md#short-term-3-6-months).
 

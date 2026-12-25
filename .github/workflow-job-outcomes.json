@@ -956,7 +956,7 @@
     "maintenance-copilot-roadmap-queue.yml": {
       "queue": {
         "class": "error-summary",
-        "signature": "0b749b6938f5f1d9"
+        "signature": "62c45dc92e9c9250"
       }
     },
     "maintenance-ctest-evidence-monitor.yml": {
@@ -1216,11 +1216,11 @@
     "release-devdb-vscode.yml": {
       "build": {
         "class": "error-issue",
-        "signature": "b69edd26d9fd1d21"
+        "signature": "e36a32d299b0b46c"
       },
       "publish": {
         "class": "error-summary",
-        "signature": "9c3dc9dc58ef94fa"
+        "signature": "6ea2c42d29eae3f1"
       }
     },
     "release-docker-image.yml": {

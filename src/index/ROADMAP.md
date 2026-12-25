@@ -27,15 +27,18 @@ Production index runtime exists across vector/secondary/spatial/graph indexing, 
 
 ### Batch B1: canonical MCP index-list read
 
-- [~] **P0: Expose `list_indexes` through one index-owned typed operation**
+- [x] **P0: Expose `list_indexes` through one index-owned typed operation**
   (Target: DOC-WEEKLY-2026-W52). The B1 implementation units compiled.
   `main_server` creates `IndexListReadOperation` with the host-owned database,
   `SchemaManager`, and `SecondaryIndexManager`; the index module explicitly
   contributes the MCP endpoint. The operation asserts exact `READ_SCHEMA`,
   preserves typed unavailable/denied errors and has no local manager or empty
   fallback. The synchronous calls and credential revocation boundary are
-  source-documented.   E2E is pending, so effective publication is not accepted from source
-  registration alone. Graph/query manager migration is outside this batch.
+  source-documented. On 2026-12-24, the clean isolated B1 build passed
+  `IndexListReadOperationBatchB1FocusedTests` and
+  `McpBatchB1E2EFocusedTests`, including effective network discovery/call,
+  shared manager identity, denial and stale-credential non-invocation.
+  Graph/query manager migration is outside this batch.
 
 **Wave Alignment (see root ROADMAP.md § Program Execution Model):**
 - **Wave B (Q3–Q4 2026):** AnnFrontdoor+vector integration gates, GPU backend validation (CUDA/HIP), hybrid retrieval Phase B (buffer lifecycle RAII, concurrency ThreadSanitizer)

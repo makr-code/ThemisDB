@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-24"
+Last Updated: "2026-12-25"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -107,9 +107,11 @@ Status: Active
   `status-flags-and-issues`.
 - All 112 workflows declare concurrency. Mainline validation uses
   `mainline-validation-${{ github.ref }}` with `cancel-in-progress: false`.
-- The Mainline producer uses `queue: max` to retain up to 100 pending runs.
-  Additional runs are cancelled when the queue is full, and queued builds can
-  delay validation of newer commits.
+- Mainline separates push and protected/scheduled concurrency groups. New push
+  revisions cancel superseded push runs, while protected scheduled evidence is
+  not cancelled. The producer does not combine push cancellation with
+  `queue: max`, which previously caused post-merge runs to fail before jobs
+  were created.
 - The RAG security and embedding-version test lanes now use the canonical
   `reusable-cmake-build.yml` while preserving target-help and CTest
   registration guards. `.github/workflows/cmake-reuse-audit.csv` is generated
@@ -138,10 +140,12 @@ Status: Active
   candidates as a count instead of serializing every skipped task. Human-scoped
   bodies carry an explicit scoping gate instead
   of a coding-PR contract and cannot retain a Copilot coding assignment.
-- The serialized Copilot Roadmap queue reconciles hourly and advances
-  immediately on a coding-agent PR's `ready_for_review` or `closed` event.
-  A trusted push to `develop` repeats the reconciliation because Copilot-branch
-  pull-request runs can remain `action_required` before any job starts.
+- The serialized Copilot Roadmap queue reconciles hourly and on trusted
+  `develop` pushes or completed required PR workflows. Stale queued
+  reconciliations are cancelled because every run derives the full current
+  queue state from GitHub and the implementation is idempotent. Bot-branch
+  `pull_request` and `issue_comment` triggers are intentionally not used because
+  they can remain `action_required` before any job starts.
   Production checkout is pinned to `develop`; the event is ignored unless the
   PR contains the coding-agent suffix and a `Fixes #` reference. Releasing a
   ready PR's slot and assigning the next priority issue happen in one run.
@@ -213,12 +217,17 @@ Status: Active
 ## Independent DevDB VSIX Marketplace pipeline
 
 - `.github/workflows/release-devdb-vscode.yml` runs at 06:00 UTC nightly for
-  `develop` and supports manual dispatch on `develop`. Ordinary extension
-  pushes no longer publish, avoiding Marketplace version/queue churn.
+  `develop` and supports manual dispatch on `develop`. Scheduled publication
+  compares the current revision with the latest successful scheduled run and
+  skips package/publication work when no relevant extension, workflow, or
+  validator source changed. Ordinary extension pushes do not publish.
 - Every successful run executes `npm ci`, `npm run build`, `npm test`, derives a
   runner-local unique Marketplace version, packages and verifies the VSIX, and
   then starts a downstream OIDC stable publication.
-- The publisher consumes the exact uploaded SHA-256 artifact. OIDC requires the
+- The publisher consumes the exact uploaded SHA-256 artifact and installs
+  `@vscode/vsce` from the committed `package-lock.json` with
+  `npm ci --ignore-scripts`; no unlocked `npm install` remains in the
+  publication job. OIDC requires the
   external `devdb-marketplace-production` Trusted Publishing policy; no token is
   stored in the repository. External environment review rules must not gate the
   job if publication after every successful build is required.

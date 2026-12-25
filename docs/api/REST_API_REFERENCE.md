@@ -574,7 +574,16 @@ Accept: text/event-stream
 **Authentication**: Required (`cdc:read`)  
 **Rate Limit**: 100 req/min
 
-**Response**: Server-Sent Events (SSE) stream
+**Response**: A bounded SSE-formatted delivery window.
+
+`keep_alive=true` polls backlog and new events through one cursor owner for up
+to `max_seconds`, but the HTTP response is completed only after that window
+finishes; it is not an incrementally flushed network stream. A successful
+response carries `X-CDC-Completion: window-complete`. Replay gaps, incomplete
+rate-limited tail delivery, redelivery windows that exceed the event/8 MiB
+budgets, or credential/policy failure return an error response rather than a
+success-shaped partial SSE body. `keep_alive=false` returns one finite bounded
+batch and shares the same pending/fresh event budget.
 
 #### Get Change History
 

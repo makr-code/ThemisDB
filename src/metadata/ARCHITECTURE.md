@@ -339,7 +339,7 @@ The owned schema model and the real consumers have different contracts:
 | [`PropertyInfo` / `TableSchema`](../../include/metadata/schema_manager.h#L92) | Property `{name,type,indexed,nullable,index_type}`; index `{name,type,columns,unique}`; table `{name,type,properties,indexes,estimated_row_count}`. No required-list, default-value, schema-version, tenant, relationship-endpoint or validation-authority field. `nullable` defaults true; `indexed` and `unique` default false. |
 | [`parseTableSchema`](schema_manager.cpp#L1628) / [`validateSchema`](schema_manager.cpp#L1530) | Absent/wrong-kind table type defaults `relational`; absent/wrong-kind property type defaults `string`; absent index type defaults `regular`, absent columns default to index name. Validation checks descriptor names/type vocabulary/referenced columns, not stored values, existing duplicates, backfill or FK targets. Discovery can emit `partial` indexes, but mutation validation's index-type sets exclude `partial`. |
 | [`discoverProperties`](schema_manager.cpp#L689) | Observed variants map to `boolean`, `integer`, `double`, `string`, `vector`, `binary`, otherwise `null`; conflicting non-null observations collapse to `string`, not a union or data coercion. Inference never sets `nullable=false`, even when every sample has a value. |
-| MCP [`schema_validate`](../server/mcp_server.cpp#L5420) | Registered tool takes `{collection,document:object}`, calls `getTable(collection)` and checks only missing/null fields where `nullable=false`. Returns `{valid,errors,validation_scope:"required_fields"}` or explicit unavailable/not-found/error objects. It neither checks the declared type nor writes the document. |
+| MCP [`schema_validate`](endpoints/mcp_schema_validation.cpp) | Explicit metadata-owned endpoint takes `{collection,document:object}` and delegates to `SchemaValidationOperation` over the host-owned canonical schema read. Exact `READ_SCHEMA` is asserted on `collection` before source access. It validates required/nullability plus declared `string`, `integer`, `double`, `boolean`, `vector`, `binary` and `null` JSON types, preserves `{valid,errors,validation_scope}` for completed validation, and returns typed input/denied/unavailable/not-found/unsupported-type failures. It never writes the document. |
 | HTTP [`constraint validation`](../server/schema_api_handler.cpp#L1511) | Separate `{rows:[...]}` request converts scalars to `ColumnValue`, arrays/objects to dumped strings, and calls `SchemaConstraints::enforce`. It returns counts/violations with HTTP 200 or 422; it does not persist rows. Missing fields are NULL; NOT_NULL and recognized CHECK expressions run, UNIQUE/FK are only noted, and DEFAULT is not applied. |
 | [`SchemaConstraints`](schema_constraints.cpp#L578) | Explicitly persisted separate map at `config:constraints:<table>`, JSON `{column:[constraint,...]}`. HTTP startup loads it independently of `config:schema:*`. Its `applyDefaults` fills absent **or null** values, but no production caller was found in the inspected `src` tree. It is not synthesized from `PropertyInfo.nullable` or explicit index declarations. |
 | [`InformationSchema`](information_schema.cpp#L212) | Copies nullable/type/index declarations; `column_default` remains null. Unique declarations become key-usage rows. `fk_*` index names synthesize referential rows with `NO ACTION`; they are not resolved FK definitions. |
@@ -355,9 +355,10 @@ make that HTTP writer reject missing/wrong-type/duplicate data. Actual index
 constraints remain owned by index operations; schema mutation does not alter
 existing entities or prove a reindex.
 
-MCP [`attachDatabase`](../server/mcp_server.cpp#L747) composes its own manager
-and `QueryEngine` with the database/index/graph managers; it does not inject
-`SchemaManager` into that query engine. The
+MCP [`attachDatabase`](../server/mcp_server.cpp) attaches database and prompt
+state only. The process host supplies the exact shared `QueryEngine` and its
+database/index/graph/vector owners; `SchemaManager` is not injected into that
+engine. The
 [`aql::fromTableSchema`](../../include/metadata/aql_schema_bridge.h#L47)
 adapter copies descriptors, but no production call site was found in `src`;
 its declared/example existence is not query-execution enforcement.

@@ -186,7 +186,10 @@ class ContinuousAggregateManager;
 class AdaptiveIndexManager;
 class PITRManager;
 class TaskScheduler;
-namespace query { class QueryEngine; }
+namespace query {
+class QueryEngine;
+class QueryReadOperation;
+}
 using QueryEngine = query::QueryEngine;
 class MVCCStore;
 
@@ -247,11 +250,13 @@ class TensorIndexManager;
 namespace metadata {
 class IMetadataSecurityProvider;
 class MetadataStatsReadOperation;
+class SchemaValidationOperation;
 class SchemaReadOperation;
 }
 
 namespace index {
 class IndexListReadOperation;
+class VectorIndexListReadOperation;
 }
 
 namespace server {
@@ -368,8 +373,20 @@ public:
         std::shared_ptr<themis::metadata::MetadataStatsReadOperation>
             metadata_stats_read_operation;
 
+        /** @brief Canonical metadata-owned MCP schema validation operation. */
+        std::shared_ptr<themis::metadata::SchemaValidationOperation>
+            schema_validation_operation;
+
         std::shared_ptr<themis::index::IndexListReadOperation>
             index_list_read_operation;
+
+        /**
+         * @brief Exact host-owned query engine shared by MCP and other process consumers.
+         * @note Null leaves MCP query execution explicitly unavailable. The
+         *       composition root must keep the engine's borrowed storage, index,
+         *       graph and vector owners alive for the server lifetime.
+         */
+        std::shared_ptr<QueryEngine> query_engine;
         
         // TLS/SSL Configuration
         bool enable_tls = false; // Enable HTTPS (TLS)
@@ -753,6 +770,18 @@ public:
      * @param[in] mcp_server Input parameter.
      */
     void setMcpServer(std::shared_ptr<themis::server::McpServer> mcp_server);
+
+    /**
+     * @brief Inject the single host-owned tenant entity operation service.
+     * @param service Shared provider composed by the process host. Null leaves
+     *        canonical entity endpoints explicitly unavailable.
+     * @throws std::logic_error if called after the HTTP listener starts.
+     * @note HttpServer does not construct or discover this provider. It retains
+     *       the same identity for MCP injection and endpoint contribution
+     *       throughout the listener lifetime.
+     */
+    void setTenantEntityOperationService(
+        std::shared_ptr<TenantEntityOperationService> service);
 
     /**
      * @brief Attach or detach the runtime used by Agent Skills HTTP routes.
@@ -2021,7 +2050,7 @@ private:
     rocksdb::ColumnFamilyHandle* ts_cf_handle_ = nullptr;
     std::shared_ptr<ContinuousAggregateManager> ts_agg_manager_;
     // Governance Policy Engine
-    std::unique_ptr<themis::PolicyEngine> policy_engine_;
+    std::shared_ptr<themis::PolicyEngine> policy_engine_;
     std::unique_ptr<themis::OpaAdapter> opa_adapter_;
     std::unique_ptr<themis::server::RangerClient> ranger_client_;
     
@@ -2086,6 +2115,13 @@ private:
     std::shared_ptr<themis::server::McpServer> mcp_server_;
     bool mcp_schema_read_registered_{false};
     bool mcp_batch_b1_registered_{false};
+    bool mcp_batch_b2_registered_{false};
+    bool mcp_batch_b3_registered_{false};
+    bool mcp_batch_b4_registered_{false};
+    bool mcp_batch_b6_registered_{false};
+    bool mcp_batch_b7_registered_{false};
+    std::shared_ptr<TenantEntityOperationService>
+        tenant_entity_operation_service_;
     std::shared_ptr<themis::server::detail::McpSubscriptionManager> mcp_subscriptions_;
     // Policy API Handler
     std::unique_ptr<themis::server::PolicyApiHandler> policy_api_;
@@ -2200,8 +2236,14 @@ private:
         schema_read_operation_;
     std::shared_ptr<themis::metadata::MetadataStatsReadOperation>
         metadata_stats_read_operation_;
+    std::shared_ptr<themis::metadata::SchemaValidationOperation>
+        schema_validation_operation_;
     std::shared_ptr<themis::index::IndexListReadOperation>
         index_list_read_operation_;
+    std::shared_ptr<themis::index::VectorIndexListReadOperation>
+        vector_index_list_read_operation_;
+    std::shared_ptr<themis::query::QueryReadOperation>
+        query_read_operation_;
     themis::api::HttpEndpointRegistry http_endpoint_registry_;
 
     // GraphQL API Handler
