@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -25,13 +26,110 @@ COPILOT_COMMENT_AUTHORS = {"copilot", "copilot-swe-agent"}
 MAX_QUEUE_ISSUES = 100
 ROADMAP_SOURCE_MARKER = "Developer diary source key:"
 TRUSTED_ISSUE_BOTS = {"github-actions[bot]", "app/github-actions"}
-REQUIRED_REVIEW_WORKFLOWS = {
-    "Gate: PR Core",
+ALWAYS_REQUIRED_REVIEW_WORKFLOWS = {
     "Gate: PR File Size",
+}
+REQUIRED_REVIEW_WORKFLOWS = ALWAYS_REQUIRED_REVIEW_WORKFLOWS | {
+    "Gate: PR Core",
     "Gate: PR Doc Metadata",
     "Gate: Workflow Guidelines Compliance",
     "CodeQL",
 }
+CORE_REVIEW_PATHS = (
+    "CMakeLists.txt",
+    "CMakePresets.json",
+    "cmake/**/*.cmake",
+    "cmake/**/*.txt",
+    "cmake/**/*.in",
+    "src/aql/**",
+    "src/server/**",
+    "include/server/**",
+    "src/auth/**",
+    "include/auth/**",
+    "src/api/**",
+    "include/api/**",
+    "src/network/**",
+    "include/network/**",
+    "**/*.proto",
+    "tests/test_server_authorization_evidence.py",
+    "include/aql/**",
+    "src/query/aql_parser*",
+    "include/query/aql_parser*",
+    "tests/*.cpp",
+    "tests/**/*.cpp",
+    "tests/CMakeLists.txt",
+    "tests/**/CMakeLists.txt",
+    "tests/test_test_registration.py",
+    "tests/test_cmake_registration_contracts.py",
+    "src/storage/**",
+    "include/storage/**",
+    "tests/storage/**",
+    "tests/test_wal_process_crash_report.py",
+    "tests/test_wal_process_crash_workflows.py",
+    "tests/test_final_runtime_inference_gate.py",
+    "tests/test_runtime_smoke_gate.py",
+    "tests/test_docker_base_image_security.py",
+    "tests/test_docker_runtime_package_regressions.py",
+    "tests/test_docker_platform_validation.py",
+    "tests/test_release_runtime_payload.py",
+    "tests/cmake/RunRegisteredTest.cmake",
+    "scripts/release/runtime_smoke_gate.py",
+    "scripts/release/validate_runtime_payload.py",
+    "scripts/release/runtime-dependencies-ubuntu-24.04.txt",
+    "docker/Dockerfile.unified",
+    "Dockerfile",
+    ".github/dependabot.yml",
+    ".github/workflows/**/*.yml",
+    ".github/workflows/**/*.yaml",
+    ".github/actions/**/action.yml",
+    ".github/actions/**/*.sh",
+    ".github/actions/**/*.py",
+    ".github/scripts/**/*.py",
+    ".github/scripts/**/*.sh",
+    ".github/WORKFLOW_GUIDELINES.md",
+    ".github/WORKFLOW_REGISTRY.md",
+    "tools/ci/**/*.py",
+    "tools/ci/**/*.sh",
+    "tools/ci/workflow_fail_open_allowlist.json",
+    "tools/tests/**/*.py",
+)
+DOC_METADATA_ROOTS = (
+    "CHANGELOG.md",
+    "ROADMAP.md",
+    "RELEASE_STRATEGY.md",
+    "SECURITY.md",
+    "VERSIONING.md",
+    "VERSION",
+    "RELEASE_TYPE",
+    "docs/**/*.md",
+    "audit/**/*.md",
+    "security/**/*.md",
+    "ai_context/**/*.md",
+    ".github/**/*.md",
+    "tests/**/*.md",
+    "src/**/FEATURES.md",
+    "README.md",
+    "QUICKSTART.md",
+    "SETUP.md",
+    "CONTRIBUTING.md",
+    "SUPPORT.md",
+    "INDEX.md",
+    "LOG.md",
+    "AI_WIKI_INTEGRATION_PLAYBOOK.md",
+    "DOCUMENTATION_GOVERNANCE.md",
+    ".github/doc-metadata-gate.json",
+    "scripts/validate_doc_metadata.py",
+    "scripts/compendium_claim_guard.py",
+    "scripts/validate_module_features.py",
+    "tests/test_doc_metadata_gate.py",
+)
+WORKFLOW_GUIDELINE_PATHS = (
+    ".github/workflows/*.yml",
+    ".github/WORKFLOW_GUIDELINES.md",
+    ".github/WORKFLOW_REGISTRY.md",
+    ".github/actions/write-run-summary/action.yml",
+    ".github/workflows/gate-workflow-guidelines.yml",
+)
 PR_CONTRACT_HEADING = "## Copilot Task Summary"
 PR_CONTRACT_FIELDS = {
     "Objective",
@@ -282,6 +380,79 @@ def _checks(repo_root: Path, repo: str, number: int) -> list[dict[str, Any]]:
     return [check for _, check in sorted(latest.values(), key=lambda item: item[0][1])]
 
 
+def _pull_request_files(repo_root: Path, repo: str, number: int) -> list[str]:
+    pages = _json(
+        repo_root,
+        [
+            "api",
+            "--paginate",
+            "--slurp",
+            f"repos/{repo}/pulls/{number}/files?per_page=100",
+        ],
+    )
+    paths = [
+        str(item.get("filename") or "").replace("\\", "/")
+        for page in (pages if isinstance(pages, list) else [pages])
+        for item in (page if isinstance(page, list) else [page])
+        if isinstance(item, dict) and item.get("filename")
+    ]
+    if not paths:
+        raise RuntimeError(
+            f"pull request #{number} returned no changed-file inventory"
+        )
+    return sorted(set(paths))
+
+
+def _required_review_workflows(files: list[str]) -> set[str]:
+    required = set(ALWAYS_REQUIRED_REVIEW_WORKFLOWS)
+    paths = [path.replace("\\", "/") for path in files]
+
+    def matches(patterns: tuple[str, ...]) -> bool:
+        for path in paths:
+            for pattern in patterns:
+                variants = (pattern, pattern.replace("/**/", "/"))
+                if any(fnmatch.fnmatchcase(path, variant) for variant in variants):
+                    return True
+        return False
+
+    if matches(CORE_REVIEW_PATHS):
+        required.add("Gate: PR Core")
+    if matches(DOC_METADATA_ROOTS):
+        required.add("Gate: PR Doc Metadata")
+    if matches(WORKFLOW_GUIDELINE_PATHS):
+        required.add("Gate: Workflow Guidelines Compliance")
+    if any(
+        path.endswith(
+            (
+                ".c",
+                ".cc",
+                ".cpp",
+                ".cxx",
+                ".h",
+                ".hh",
+                ".hpp",
+                ".hxx",
+                ".go",
+                ".java",
+                ".kt",
+                ".kts",
+                ".js",
+                ".jsx",
+                ".ts",
+                ".tsx",
+                ".py",
+                ".rb",
+                ".rs",
+                ".cs",
+                ".swift",
+            )
+        )
+        for path in paths
+    ):
+        required.add("CodeQL")
+    return required
+
+
 def _pull_request_comments(
     repo_root: Path,
     repo: str,
@@ -378,7 +549,7 @@ def _summary_from_text(text: str) -> str | None:
 def _pr_contract_issues(summary: str) -> list[str]:
     issues: list[str] = []
     todo_match = re.search(
-        r"(?im)^-\s+TODOs:\s*(.+?)\s*$",
+        r"(?im)^-\s+(?:\*\*)?TODOs(?:\*\*)?\s*:\s*(.+?)\s*$",
         summary,
     )
     if not todo_match:
@@ -393,7 +564,7 @@ def _pr_contract_issues(summary: str) -> list[str]:
             issues.append("TODOs contain open checkboxes")
     for field in ("Research", "Plan", "Execution"):
         match = re.search(
-            rf"(?im)^-\s+{field}:\s*(.+?)\s*$",
+            rf"(?im)^-\s+(?:\*\*)?{field}(?:\*\*)?\s*:\s*(.+?)\s*$",
             summary,
         )
         if not match:
@@ -1102,17 +1273,20 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
             "pull_request": number,
             "reason": "required_checks_not_reported",
         }
+    changed_files = _pull_request_files(repo_root, repo, number)
+    required_workflows = _required_review_workflows(changed_files)
     workflow_names = {
         str(check.get("workflow") or "")
         for check in checks
     }
-    missing_workflows = sorted(REQUIRED_REVIEW_WORKFLOWS - workflow_names)
+    missing_workflows = sorted(required_workflows - workflow_names)
     if missing_workflows:
         return {
             "action": "waiting_for_checks",
             "issue": issue["number"],
             "pull_request": number,
             "missing_workflows": missing_workflows,
+            "required_workflows": sorted(required_workflows),
         }
     blocking = [
         check.get("name")
@@ -1147,6 +1321,7 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
             "issue": issue["number"],
             "pull_request": number,
             "blocking": blocking,
+            "required_workflows": sorted(required_workflows),
         }
     if str(pull.get("mergeable_state") or "").casefold() == "dirty":
         if _request_pr_conflict_recovery(

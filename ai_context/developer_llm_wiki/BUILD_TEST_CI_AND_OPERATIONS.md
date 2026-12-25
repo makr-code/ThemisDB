@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-24"
+Last Updated: "2026-12-25"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -188,8 +188,10 @@ Status: Active
   work order and PR contract use the same Research, Plan, TODOs, Execute/Verify,
   and Task Summary phases. Coding Agent status alone cannot release a slot:
   completion additionally requires changed files, no open TODO checkbox,
-  actionable Research/Plan/Execution text, and all configured check families,
-  including for PRs already marked Ready for review. A verified completion
+  actionable Research/Plan/Execution text, and all path-applicable check
+  families, including for PRs already marked Ready for review. File Size is
+  universal; Core, Docs Metadata, Workflow Guidelines and CodeQL are selected
+  from the PR changed-file inventory. A verified completion
   removes active queue labels and sets both `status/ready-to-merge` and
   `status:needs-review`; the queue never merges the PR automatically.
 - New queue tasks use the repository custom agent

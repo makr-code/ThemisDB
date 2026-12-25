@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-24"
+Last Updated: "2026-12-25"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -272,12 +272,16 @@ issues before entering `queue/roadmap-copilot`.
 
 The queue promotes a Draft PR to ready-for-review only when every required
 check reports `pass` or an explicitly expected `skip`, the PR exposes evidence
-from the Core, File-Size, Docs-Metadata, Workflow-Guidelines, and CodeQL
-workflow families, and no merge conflict is present. This explicit workflow
-contract is used because GitHub reports no classic required checks for
-`develop`. Check suites are evaluated by the latest run for each workflow/name;
-an older failed attempt does not override a later successful rerun. It never
-approves or merges a PR. Multiple delegated queue issues,
+from the applicable Core, File-Size, Docs-Metadata, Workflow-Guidelines, and
+CodeQL workflow families, and no merge conflict is present. Applicability is
+derived from the complete PR changed-file inventory: File Size is universal;
+Core, Docs Metadata, Workflow Guidelines and CodeQL are required only for
+matching path classes. A path-scoped workflow that did not start is therefore
+not a missing gate. This explicit workflow contract is used because GitHub
+reports no classic required checks for `develop`. Check suites are evaluated
+by the latest run for each workflow/name; an older failed attempt does not
+override a later successful rerun. It never approves or merges a PR. Multiple
+delegated queue issues,
 missing required checks, ambiguous linked PRs, or closed-unmerged PRs fail
 closed or route to human intervention. A timeline cross-reference is accepted
 only when the PR also has a closing keyword, the Copilot branch contains the
