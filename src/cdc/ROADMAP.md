@@ -189,7 +189,7 @@ The maturity gap is primarily consistency across process failure, source integra
 
 ### RocksDB-to-stream correctness (source review 2026-11-30)
 
-- [ ] **P0: Make published sequence and replay cursor consistent**
+- [x] **P0: Make published sequence and replay cursor consistent**
   (Target: v2.5.0). `Changefeed::nextSequence` advances a process-local
   counter and persists it separately from `recordEvent`'s event write.
   Concurrent writers can make a later event visible before an earlier event;
@@ -208,7 +208,19 @@ The maturity gap is primarily consistency across process failure, source integra
   - Extend `tests/cdc/test_cdc_changefeed_sequence_counter.cpp` and
     `tests/cdc/test_cdc_changefeed_core.cpp` with real RocksDB and deterministic
     fault/interleaving cases; retain execution artifacts.
-- [ ] **P0: Fail closed on incomplete replay and recovery**
+  Evidence (2026-12-24, `F:\CopilotSessionBuilds\ThemisDB`): event and
+  sequence-counter publication now commit in one RocksDB transaction; the
+  durable counter is authoritative across overlapping `Changefeed` instances.
+  Candidate event/compaction-marker keys are checked before allocation, stale
+  counters cannot overwrite existing events, exhaustion rejects the
+  `UINT64_MAX` sentinel, and clear/retention/compaction fence appenders.
+  `module_cdc_test_cdc_changefeed_sequence_counter_focused`,
+  `module_cdc_test_cdc_changefeed_replay_gates_focused` and
+  `module_cdc_test_cdc_changefeed_core_focused` built successfully. Their
+  registered focused CTests passed; sequence coverage includes concurrent
+  writer instances, reopen, corrupt/missing counters, stale-counter
+  overwrite, clear-reset continuity and overflow rejection.
+- [x] **P0: Fail closed on incomplete replay and recovery**
   (Target: v2.5.0). `listEvents` skips malformed events and does not check
   iterator status; `scanMaxSequence` also skips malformed events and does not
   check iterator status. `nextSequence` logs a failed fallback counter write
@@ -217,6 +229,18 @@ The maturity gap is primarily consistency across process failure, source integra
   errors through group, SSE and Kafka callers. Test malformed stored event,
   corrupt counter, iterator/read failure, failed counter write, retention
   boundary and reopen, including no partial result reported as complete.
+  Evidence (2026-12-24, `F:\CopilotSessionBuilds\ThemisDB`): startup never
+  reconstructs a counter from event maxima. Replay uses one RocksDB snapshot,
+  verifies the durable watermark, key/JSON/event sequence identity, committed
+  tail completeness and iterator status before returning any result.
+  Compaction and retention publish typed `compacted:`/`retention` gap markers
+  atomically with deletion; only verified compaction gaps are replay-skippable,
+  while a retention boundary or missing/corrupt marker fails closed. Group
+  redelivery propagates `getEvent()` failures, WebSocket removes a failed
+  subscription with an error, SSE marks the affected connection terminal
+  without terminating healthy cursors and Kafka fails readiness on scan error.
+  Focused replay, retention, consumer, WebSocket and real HTTP-SSE CTests
+  passed, including the fixed Outbox-to-SSE publication wait boundary.
 - [~] **P0: Scope group acknowledgement to delivered partitions**
   (Target: v2.5.0). `ConsumerGroupManager` now stores monotonic offsets and a
   durable owner per assignment generation and partition. Delivery records the
@@ -304,8 +328,21 @@ The maturity gap is primarily consistency across process failure, source integra
   identity, so an appended feed event can be reconciled after a restart when
   publication of the PENDING-to-PUBLISHED state did not complete. CDC-disabled
   hosts disable transactional outbox staging, preventing an orphaned pending
-  queue. Focused Windows execution passed for HTTP single-publication,
-  transaction commit visibility and restart deduplication. The exact target
+  queue. Mixed entity/graph transactions use one finalization-time reservation
+  path, and replacing an existing graph edge stages canonical `UPDATE` rather
+  than `INSERT`. CDC runtime enable/disable is now explicitly startup-only:
+  `/config` rejects a changed CDC value before applying any other field, while
+  reaffirming the startup value remains a no-op. Focused Windows execution
+  passed for HTTP single-publication, transaction commit visibility,
+  existing-edge replacement, startup-only config rejection and restart
+  deduplication. Replica entity UPDATE/DELETE preimages are now deserialized
+  from `BaseEntity` into canonical JSON; replica graph events use qualified
+  collection keys and carry operation/collection/PK plus required before/after
+  images. The exact WAL target `module_wal_test_wal_replica_apply_focused`
+  built on `F:\CopilotSessionBuilds\ThemisDB`, and
+  `test_wal_replica_apply_wal_FocusedTests` passed 33/33 cases, including
+  entity JSON preimages, graph INSERT/UPDATE/DELETE envelopes and idempotent
+  absent-object DELETE without a CDC publication. The exact target
   `module_cdc_test_cdc_outbox_focused` subsequently built on
   `F:\CopilotSessionBuilds\ThemisDB`; registered CTest passed and the direct
   binary passed 33/33 tests, including legacy migration, atomic publication,

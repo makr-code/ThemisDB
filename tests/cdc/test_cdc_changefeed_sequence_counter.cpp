@@ -394,7 +394,7 @@ TEST(SequenceCounterLegacyInit, LoadsLegacyStringFormatOnConstruction) {
     fs::remove_all(path);
 }
 
-TEST_F(SequenceCounterTest, CorruptLegacyCounterIsCountedAndRecoveredFromEvents) {
+TEST_F(SequenceCounterTest, CorruptLegacyCounterFailsClosedWithoutRepair) {
     feed_.reset();
 
     Changefeed::ChangeEvent persisted_event;
@@ -411,17 +411,179 @@ TEST_F(SequenceCounterTest, CorruptLegacyCounterIsCountedAndRecoveredFromEvents)
 
     Changefeed::RetentionPolicy rp;
     rp.enabled = false;
-    feed_ = std::make_unique<Changefeed>(
-        db_.get(), db_->DefaultColumnFamily(), rp);
+    EXPECT_THROW(
+        std::make_unique<Changefeed>(
+            db_.get(), db_->DefaultColumnFamily(), rp),
+        std::runtime_error);
 
-    EXPECT_EQ(feed_->getLatestSequence(), 7u);
-    EXPECT_EQ(feed_->getStats().sequence_recovery_errors, 1u);
-
-    std::string repaired_value;
+    std::string persisted_value;
     ASSERT_TRUE(db_->Get(rocksdb::ReadOptions{}, "changefeed_sequence",
-                         &repaired_value).ok());
-    ASSERT_EQ(repaired_value.size(), sizeof(uint64_t));
-    uint64_t repaired_sequence = 0;
-    std::memcpy(&repaired_sequence, repaired_value.data(), sizeof(repaired_sequence));
-    EXPECT_EQ(repaired_sequence, 7u);
+                         &persisted_value).ok());
+    EXPECT_EQ(persisted_value, "7-corrupt");
+}
+
+TEST_F(SequenceCounterTest, MissingCounterWithPersistedEventsFailsClosed) {
+    feed_.reset();
+
+    Changefeed::ChangeEvent persisted_event;
+    persisted_event.sequence = 1;
+    persisted_event.type = Changefeed::ChangeEventType::EVENT_PUT;
+    persisted_event.key = "orphaned";
+    persisted_event.value = "{}";
+    persisted_event.timestamp_ms = 1;
+    ASSERT_TRUE(db_->Put(
+        rocksdb::WriteOptions{},
+        "changefeed:00000000000000000001",
+        persisted_event.toJson().dump()).ok());
+    ASSERT_TRUE(db_->Delete(
+        rocksdb::WriteOptions{}, "changefeed_sequence").ok());
+
+    Changefeed::RetentionPolicy rp;
+    rp.enabled = false;
+    EXPECT_THROW(
+        std::make_unique<Changefeed>(
+            db_.get(), db_->DefaultColumnFamily(), rp),
+        std::runtime_error);
+}
+
+TEST_F(SequenceCounterTest, MissingCounterWithOnlyGapMarkersFailsClosed) {
+    for (int i = 0; i < 3; ++i) {
+        feed_->recordEvent(makePut("removed-" + std::to_string(i)));
+    }
+    ASSERT_EQ(feed_->deleteOldEvents(4), 3u);
+    feed_.reset();
+    ASSERT_TRUE(db_->Delete(
+        rocksdb::WriteOptions{}, "changefeed_sequence").ok());
+
+    Changefeed::RetentionPolicy rp;
+    rp.enabled = false;
+    EXPECT_THROW(
+        std::make_unique<Changefeed>(
+            db_.get(), db_->DefaultColumnFamily(), rp),
+        std::runtime_error);
+}
+
+TEST_F(SequenceCounterTest, LiveAppendRejectsMissingCounterGapMarkers) {
+    for (int i = 0; i < 2; ++i) {
+        feed_->recordEvent(makePut("append-marker-" + std::to_string(i)));
+    }
+    ASSERT_EQ(feed_->deleteOldEvents(3), 2u);
+    ASSERT_TRUE(db_->Delete(
+        rocksdb::WriteOptions{}, "changefeed_sequence").ok());
+
+    EXPECT_THROW(
+        feed_->recordEvent(makePut("must-not-append")), std::exception);
+    EXPECT_THROW(feed_->listEvents(), std::runtime_error);
+    std::string persisted;
+    EXPECT_TRUE(db_->Get(
+        rocksdb::ReadOptions{}, "changefeed_sequence", &persisted)
+                    .IsNotFound());
+}
+
+TEST_F(SequenceCounterTest, MultipleWriterInstancesRemainContiguous) {
+    Changefeed::RetentionPolicy rp;
+    rp.enabled = false;
+    auto second = std::make_unique<Changefeed>(
+        db_.get(), db_->DefaultColumnFamily(), rp);
+    constexpr int kWritesPerWriter = 100;
+    std::vector<std::thread> writers;
+    for (Changefeed* writer : {feed_.get(), second.get()}) {
+        writers.emplace_back([writer] {
+            for (int i = 0; i < kWritesPerWriter; ++i) {
+                Changefeed::ChangeEvent event;
+                event.type = Changefeed::ChangeEventType::EVENT_PUT;
+                event.key = "shared-writer";
+                event.value = "{}";
+                ASSERT_NE(writer->recordEvent(std::move(event)).sequence, 0u);
+            }
+        });
+    }
+    for (auto& writer : writers) {
+        writer.join();
+    }
+    EXPECT_EQ(feed_->getLatestSequence(),
+              static_cast<uint64_t>(2 * kWritesPerWriter));
+    EXPECT_EQ(second->getLatestSequence(),
+              static_cast<uint64_t>(2 * kWritesPerWriter));
+
+    Changefeed::ListOptions options;
+    options.limit = std::numeric_limits<size_t>::max();
+    const auto events = feed_->listEvents(options);
+    ASSERT_EQ(events.size(), static_cast<size_t>(2 * kWritesPerWriter));
+    for (size_t index = 0; index < events.size(); ++index) {
+        EXPECT_EQ(events[index].sequence, index + 1u);
+    }
+}
+
+TEST_F(SequenceCounterTest, StaleWriterUsesDurableCounterAfterClear) {
+    Changefeed::RetentionPolicy rp;
+    rp.enabled = false;
+    auto second = std::make_unique<Changefeed>(
+        db_.get(), db_->DefaultColumnFamily(), rp);
+    for (int i = 0; i < 10; ++i) {
+        feed_->recordEvent(makePut("before-clear"));
+    }
+
+    second->clear();
+    const auto restarted = feed_->recordEvent(makePut("after-clear"));
+    EXPECT_EQ(restarted.sequence, 1u);
+    EXPECT_EQ(feed_->getLatestSequence(), 1u);
+    EXPECT_EQ(second->getLatestSequence(), 1u);
+
+    const auto events = feed_->listEvents();
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events.front().sequence, 1u);
+}
+
+TEST_F(SequenceCounterTest, InvalidEventIsRejectedBeforeSequenceAllocation) {
+    Changefeed::ChangeEvent empty_key;
+    empty_key.type = Changefeed::ChangeEventType::EVENT_PUT;
+    EXPECT_THROW(feed_->recordEvent(empty_key), std::exception);
+
+    Changefeed::ChangeEvent invalid_type = makePut("invalid-type");
+    invalid_type.type =
+        static_cast<Changefeed::ChangeEventType>(0x7fffffff);
+    EXPECT_THROW(feed_->recordEvent(invalid_type), std::exception);
+
+    EXPECT_EQ(feed_->getLatestSequence(), 0u);
+    EXPECT_TRUE(feed_->listEvents().empty());
+}
+
+TEST_F(SequenceCounterTest, StaleCounterCannotOverwriteExistingEvent) {
+    const auto first = feed_->recordEvent(makePut("first"));
+    const auto second = feed_->recordEvent(makePut("second"));
+    ASSERT_EQ(first.sequence, 1u);
+    ASSERT_EQ(second.sequence, 2u);
+
+    const uint64_t stale = 1;
+    const std::string stale_value(
+        reinterpret_cast<const char*>(&stale), sizeof(stale));
+    ASSERT_TRUE(db_->Put(
+        rocksdb::WriteOptions{},
+        "changefeed_sequence", stale_value).ok());
+
+    EXPECT_THROW(feed_->recordEvent(makePut("must-not-overwrite")),
+                 std::exception);
+    const auto unchanged = feed_->getEvent(second.sequence);
+    EXPECT_EQ(unchanged.key, "second");
+}
+
+TEST_F(SequenceCounterTest, FinalAllocationCannotPersistExhaustedSentinel) {
+    const uint64_t penultimate =
+        std::numeric_limits<uint64_t>::max() - 1;
+    const std::string penultimate_value(
+        reinterpret_cast<const char*>(&penultimate), sizeof(penultimate));
+    ASSERT_TRUE(db_->Put(
+        rocksdb::WriteOptions{},
+        "changefeed_sequence", penultimate_value).ok());
+
+    EXPECT_THROW(feed_->recordEvent(makePut("overflow")), std::exception);
+    std::string persisted;
+    ASSERT_TRUE(db_->Get(
+        rocksdb::ReadOptions{}, "changefeed_sequence", &persisted).ok());
+    uint64_t persisted_value = 0;
+    ASSERT_EQ(persisted.size(), sizeof(persisted_value));
+    std::memcpy(
+        &persisted_value, persisted.data(), sizeof(persisted_value));
+    EXPECT_EQ(persisted_value, penultimate);
 }

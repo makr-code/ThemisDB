@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-24"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -43,6 +43,10 @@ Canonical_References:
   - "tracing_middleware.cpp"
   - "otlp_exporter.cpp"
   - "../observability/opentelemetry_tracer.cpp"
+  - "../../include/api/http_endpoint_registration.h"
+  - "../../include/api/mcp_endpoint_registration.h"
+  - "../metadata/endpoints/http_schema_read.cpp"
+  - "../metadata/endpoints/mcp_schema_read.cpp"
   - "../../tests/aql/test_aql_graphql_integration.cpp"
   - "../../tests/integration/test_graphql_e2e.cpp"
   - "../../tests/server/test_route_authorization_ingress.cpp"
@@ -56,7 +60,7 @@ Exact model backend not verifiable from final document text alone.
 
 # API Module Architecture
 
-## Scope, boundaries, and ownership
+## Kontext
 
 `src/api/` owns protocol-adaptation components implemented here: GraphQL parsing/resolution and subscription handling, gRPC lifecycle/service adapters, WebSocket change-stream handling, shared transport policy, and request tracing/export helpers. The primary HTTP server and general request routing are owned by `src/server/`; API adapters delegate query/data behavior to other modules.
 
@@ -105,7 +109,7 @@ describe a component contract, not an available endpoint. Its transaction-ID
 handling and the outbound distributed bridge are tracked in the
 [transaction roadmap](../transaction/ROADMAP.md).
 
-## Components and public interfaces
+## Komponenten
 
 | Component | Public interface | Source-backed responsibility |
 |---|---|---|
@@ -114,8 +118,18 @@ handling and the outbound distributed bridge are tracked in the
 | gRPC | [`GrpcApiServer`](../../include/api/grpc_server.h), [`ThemisDB gRPC service`](../../include/api/themisdb_grpc_service.h) | Configure/start/stop the optional gRPC server and bind service methods. |
 | Admission and errors | [`api_transport_policy.h`](../../include/api/api_transport_policy.h), [`api_transport_contracts.h`](../../include/api/api_transport_contracts.h), [`api_error_taxonomy.h`](../../include/api/api_error_taxonomy.h) | Apply shared transport-level validation and map protocol failures. |
 | Correlation/export | [`TracingMiddleware`](../../include/api/tracing_middleware.h), [`OtlpExporter`](../../include/api/otlp_exporter.h) | Maintain request correlation/span context and provide an OTLP export path. |
+| Explicit endpoint contributions | [`HttpEndpointRegistry`](../../include/api/http_endpoint_registration.h), [`MCP endpoint registrations`](../../include/api/mcp_endpoint_registration.h) | Validate and retain narrow module-owned HTTP/MCP route, scope and resource metadata plus callbacks. The contracts do not discover providers or authorize requests. |
 
-## Request and event flow
+## Schnittstellen
+
+Registration interfaces carry immutable endpoint metadata and a callback, not
+provider ownership. HTTP resolves an exact method/path pair only after the
+registry is frozen. MCP accepts explicit tool/resource contributions before
+start and exposes trusted invocation identity separately from JSON arguments.
+Domain authorization and provider lifetime remain owned by the composed
+operation and its host.
+
+## Datenfluss
 
 1. A transport adapter parses protocol input and applies its protocol/resource checks.
 2. GraphQL resolution validates limits and translates supported operations to AQL; gRPC service methods delegate through configured core interfaces.
@@ -124,6 +138,60 @@ handling and the outbound distributed bridge are tracked in the
    processor. No construction or dispatch of that GraphQL handler was found
    in the inspected `src/` server paths.
 4. API `TracingMiddleware` may enqueue spans only when an exporter is attached; the HTTP host's default construction and separate `OpenTelemetryTracer` path are distinguished below.
+5. A module may contribute an exact endpoint registration before host start.
+   For Batch A, metadata contributes `GET /api/v1/schema`, `get_schema`, and
+   `schema://database` over the same host-owned operation. HTTP freezes its
+   exact method/path registry before listener readiness; MCP rejects duplicate
+   or incomplete contributions and late registration. Registration publication
+   is not evidence that provider authorization or execution tests passed.
+   Batch B1 follows the same mechanism for metadata-owned `get_stats` and
+   `stats://database` plus index-owned `list_indexes`, without adding a
+   registry fallback. The operations carry the exact `READ_STATISTICS` or
+   `READ_SCHEMA` decision and retain typed unavailable/denied outcomes.
+   Current E2E state remains pending; source compilation alone is not endpoint
+   acceptance.
+
+## Sequenz (kritischer Ablauf)
+
+```mermaid
+sequenceDiagram
+    participant Host as Composition root
+    participant Domain as SchemaReadOperation
+    participant Registry as HTTP/MCP registry
+    participant Client
+    Host->>Registry: explicit registration
+    Registry->>Registry: duplicate and readiness validation
+    Client->>Registry: exact path/tool/resource dispatch
+    Registry->>Domain: trusted context plus request
+    Domain-->>Registry: success or typed outcome
+    Registry-->>Client: protocol-specific result
+```
+
+Kurzinterpretation: the host registers one immutable contribution before
+readiness; domain authorization and synchronous provider work occur only
+after exact transport dispatch, and late publication can still be suppressed
+by the operation and adapter fences.
+
+## Fehlerpfade und Resilienz
+
+Incomplete or duplicate registrations fail before readiness; late additions
+fail on the frozen or running registry. Missing providers, denied
+authorization, expired deadlines, cancellation, and backend exceptions remain
+explicit outcomes rather than registry fallback. A synchronous provider can
+continue after a deadline, but its late result is not published.
+
+## Nicht-Ziele
+
+The registration contracts are not service locators, domain authorization
+engines, provider factories, compatibility shims, or evidence that E2E tests
+passed. They do not make every protocol equivalent or imply automatic
+publication.
+
+## Verweise
+
+Use the canonical headers and the host/module implementations linked in the
+front matter and the sections below. Tests establish only the evidence stated
+with their retained result provenance.
 
 See [`graphql.cpp`](graphql.cpp), [`graphql_aql_resolver.cpp`](graphql_aql_resolver.cpp), [`grpc_server.cpp`](grpc_server.cpp), [`ws_handler.cpp`](ws_handler.cpp), and [`tracing_middleware.cpp`](tracing_middleware.cpp).
 

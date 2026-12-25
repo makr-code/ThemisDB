@@ -39,9 +39,6 @@
 #include "content/mime_detector.h"
 #include "cache/semantic_cache.h"
 #include "query/request_context.h"
-#ifdef THEMIS_ENABLE_SSE
-#include "server/sse_connection_manager.h"
-#endif
 #ifdef THEMIS_ENABLE_WEBSOCKET
 #include "server/websocket_session.h"
 #endif
@@ -249,7 +246,12 @@ class TensorIndexManager;
 
 namespace metadata {
 class IMetadataSecurityProvider;
+class MetadataStatsReadOperation;
 class SchemaReadOperation;
+}
+
+namespace index {
+class IndexListReadOperation;
 }
 
 namespace server {
@@ -257,7 +259,6 @@ namespace server {
 class HostReadiness;
 
 // Forward declare SSE manager so member can exist without header
-class SseConnectionManager;
 #ifdef THEMIS_ENABLE_HTTP3
 class Http3Handler;
 class Http3Session;
@@ -363,6 +364,12 @@ public:
          */
         std::shared_ptr<themis::metadata::SchemaReadOperation>
             schema_read_operation;
+
+        std::shared_ptr<themis::metadata::MetadataStatsReadOperation>
+            metadata_stats_read_operation;
+
+        std::shared_ptr<themis::index::IndexListReadOperation>
+            index_list_read_operation;
         
         // TLS/SSL Configuration
         bool enable_tls = false; // Enable HTTPS (TLS)
@@ -2004,11 +2011,6 @@ private:
     std::unique_ptr<transaction::MergeEngine> merge_engine_;
     std::unique_ptr<MergeApiHandler> merge_api_handler_;
     
-    // SSE Connection Manager for Changefeed streaming
-#ifdef THEMIS_ENABLE_SSE
-    std::unique_ptr<SseConnectionManager> sse_manager_;
-#endif
-    
 #ifdef THEMIS_ENABLE_WEBSOCKET
     // WebSocket Connection Manager
     std::shared_ptr<WebSocketManager> websocket_manager_;
@@ -2082,6 +2084,8 @@ private:
     std::shared_ptr<themis::query::ContinuousQueryEngine> continuous_query_engine_;
     // MCP server reference for AI Safety Layer HILG endpoints (ASL-6)
     std::shared_ptr<themis::server::McpServer> mcp_server_;
+    bool mcp_schema_read_registered_{false};
+    bool mcp_batch_b1_registered_{false};
     std::shared_ptr<themis::server::detail::McpSubscriptionManager> mcp_subscriptions_;
     // Policy API Handler
     std::unique_ptr<themis::server::PolicyApiHandler> policy_api_;
@@ -2194,6 +2198,10 @@ private:
     std::shared_ptr<SchemaManager> schema_manager_;
     std::shared_ptr<themis::metadata::SchemaReadOperation>
         schema_read_operation_;
+    std::shared_ptr<themis::metadata::MetadataStatsReadOperation>
+        metadata_stats_read_operation_;
+    std::shared_ptr<themis::index::IndexListReadOperation>
+        index_list_read_operation_;
     themis::api::HttpEndpointRegistry http_endpoint_registry_;
 
     // GraphQL API Handler

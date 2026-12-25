@@ -18,6 +18,8 @@ Canonical references: `include/server/api_gateway.h`, `include/server/distribute
 Additional canonical references for HTTP listener TLS and certificate identity: `include/server/http_server.h`, `include/auth/mtls_authenticator.h`, `src/main_server.cpp`, `src/auth/mtls_authenticator.cpp`, `config/config.yaml`, `config/core/security.yaml`, `config/editions/military.yaml`, `cmake/features/NetworkFeatures.cmake`, `tests/network/test_http_server_network.cpp`, `tests/server/test_mcp_network.cpp`, `tests/server/test_mcp_server_startup.py`, `tests/auth/test_auth_middleware.cpp`, `tests/auth/CMakeLists.txt`, `tests/security/test_mtls_authenticator.cpp`, `tests/CMakeLists.txt`, `tests/server/CMakeLists.txt`
 Additional canonical references for PostgreSQL wire listener and framing: `include/server/postgres_wire_listener.h`, `include/server/postgres_session.h`, `include/server/server_listen_settings.h`, `src/server/postgres_wire_listener.cpp`, `src/server/postgres_session.cpp`, `src/main_server.cpp`, `tests/network/test_postgres_wire_listener.cpp`, `tests/network/CMakeLists.txt`, `config/config.yaml`
 Additional canonical references for the bounded RESP3 pilot: `include/api/resp_endpoint.h`, `include/api/resp_endpoint_registry.h`, `include/network/resp_protocol.h`, `include/network/resp_server.h`, `src/api/resp_endpoint_registry.cpp`, `src/network/resp_server.cpp`, `src/server/endpoints/resp_entity_read.cpp`, `src/main_server.cpp`, `tests/network/test_resp3_server.cpp`
+Additional canonical references for Batch A schema reads: `include/metadata/schema_read_operation.h`, `include/metadata/schema_read_endpoints.h`, `include/api/http_endpoint_registration.h`, `include/api/mcp_endpoint_registration.h`, `src/metadata/schema_read_operation.cpp`, `src/metadata/endpoints/http_schema_read.cpp`, `src/metadata/endpoints/mcp_schema_read.cpp`
+Additional canonical references for Batch B1 MCP reads: `include/metadata/metadata_stats_read_operation.h`, `include/metadata/metadata_stats_read_endpoints.h`, `src/metadata/metadata_stats_read_operation.cpp`, `src/metadata/endpoints/mcp_metadata_stats_read.cpp`, `include/index/index_list_read_operation.h`, `include/index/index_list_read_endpoints.h`, `src/index/index_list_read_operation.cpp`, `src/index/endpoints/mcp_index_list_read.cpp`
 Additional canonical references for provider-backed relational SQL:
 `include/query/sql_parser.h`, `src/query/sql_parser.cpp`,
 `include/query/relational_sql_executor.h`,
@@ -949,28 +951,44 @@ acceptance.
   remaining reviewed-tool and all custom/prompt registrations remain
   unavailable over the network transports.
 
-  HTTP schema/metadata routes and the `get_schema` tool or
-  `schema://database` resource share the same fail-closed identity and metadata
-  permission boundary. They require enabled authentication, a bearer-backed
-  non-empty principal and tenant, a tenant match when the host configures a
-  database tenant, and the host-configured metadata provider's applicable
-  permission. A missing provider makes HTTP unavailable with 503 and produces
-  `MCP_METADATA_PROVIDER_UNAVAILABLE` for MCP. Missing/invalid HTTP
-  credentials are 401; tenant mismatch or a denied metadata grant is 403.
-  The HTTP schema dispatcher also binds the original middleware-issued
-  principal, tenant, scope and credential revision. Immediately before schema
-  or metadata authorization and again before provider execution, the credential
-  must still be current. MCP schema and `query` dispatch performs the same
-  currentness check with the original network identity before exact policy and
-  immediately before the reviewed handler. Removed, replaced, unsupported or
-  otherwise stale revisions are typed 401 failures; a missing MCP credential-
-  currentness provider is 503. There is no fallback to a cached authorized
-  identity, principal, tenant or policy result.
-  These decisions occur before `SchemaManager`, `QueryEngine`, policy providers,
-  metadata statistics/lineage, or storage; no empty-schema or availability
-  fallback is substituted. Direct non-network MCP dispatch retains its
-  existing explicit local transport contract and must not be treated as an
-  HTTP auth-disabled mode.
+  HTTP `GET /api/v1/schema` and the MCP `get_schema` tool plus
+  `schema://database` resource are explicit metadata-module contributions over
+  one host-owned `metadata::SchemaReadOperation`. Their external names and
+  protocol-specific response shapes are preserved; no alternate route, shim,
+  or locally constructed MCP schema provider is added.
+
+  The operation accepts only transport-trusted non-empty principal and tenant,
+  checks exact `MetadataOperation::READ_SCHEMA` on `*`, and requires the source
+  and security providers. HTTP derives identity and credential revision from
+  bearer authentication, requires a configured-tenant match, checks the
+  current credential before invocation, supplies the configured request
+  timeout, and checks the credential again before publication. MCP identity
+  comes from `McpServer`'s trusted network context, never tool arguments.
+  Its network dispatcher performs currentness and admission checks before the
+  explicitly registered handler.
+
+  Missing providers produce explicit unavailable outcomes; denied grants and
+  tenant mismatches produce no source read. HTTP maps unavailable to 503,
+  missing/invalid credentials to 401, and denied or tenant-mismatched access to
+  403. MCP publishes explicit schema error content, not a successful empty
+  schema. Table reads can return a distinct not-found outcome, while source
+  exceptions are backend failures.
+
+  `SchemaManager` is synchronous and cannot be interrupted after dispatch.
+  Optional cancellation and deadline values are checked immediately before and
+  after source work; therefore they are publication fences, not cancellation
+  of an in-flight read. HTTP supplies a deadline, and a late/deadline-expired
+  result is suppressed with 408. This MCP adapter currently supplies no
+  deadline or stop token. A stale credential or failed post-check likewise
+  suppresses publication; there is no fallback to a cached authorization,
+  principal, tenant, or policy result. Direct non-network MCP dispatch retains
+  its existing explicit local transport contract.
+
+  **Batch A evidence (2026-12-24):** `themis_server` linked; the canonical
+  operation tests passed 2/2, real HTTP/MCP schema E2E passed 7/7, the complete
+  metadata security target passed 11/11, and the MCP network target passed.
+  This is focused composition and security evidence, not sustained-load or
+  production-deployment qualification.
 
   The network `query` tool parses or transpiles the complete request before
   execution, derives every explicit AQL `FOR` collection (including nested
@@ -1024,9 +1042,19 @@ acceptance.
   schema-disallowed group returns 403; absent/malformed persisted group
   context or confirmed absent key state returns 404; group-key backend errors
   return 503. Authorized reads retain existing decrypted output.
+  The Batch B1 registry additions are explicit module-owned contributions:
+  metadata owns `get_stats` and `stats://database`, and index owns
+  `list_indexes`. The host supplies the one shared `SchemaManager` and
+  `SecondaryIndexManager`; `attachDatabase()` no longer constructs a local
+  secondary-index manager. The statistics operation asserts exact
+  `READ_STATISTICS`; the index-list operation asserts exact `READ_SCHEMA`.
+  Both have typed unavailable/denied/backend outcomes, synchronous calls,
+  operation authorization plus network credential revalidation, and no
+  fallback or dual registration. Compilation is recorded; E2E is pending, so
+  effective MCP network availability is not yet claimed.
   The network-owned MCP registry removes the built-in `put_entity`,
-  `get_entity`, `delete_entity`, `create_index`, `drop_index`, `list_indexes`,
-  and `vector_index_list` tools at startup. This removal is an independent
+  `get_entity`, `delete_entity`, `create_index`, `drop_index`, and
+  `vector_index_list` tools at startup. This removal is an independent
   network policy and remains in force; no removed tool is re-enabled by the
   reviewed `query`/schema read admission.
   `get_entity` and `kg_node_properties` use only

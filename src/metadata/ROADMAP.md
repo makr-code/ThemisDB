@@ -6,7 +6,7 @@
 
 **Author:** ThemisDB Contributors  
 **Created:** 2026-10-31  
-**Last Updated:** 2026-12-06
+**Last Updated:** 2026-12-24
 **Status:** review  
 **AI_Used:** true  
 **AI_Models:** unknown  
@@ -32,6 +32,39 @@ does not write them. The entity-write path does not call `enforce()`, so
 explicit validation is not DML enforcement. See
 [`WR-08`](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog) and
 [`META-CONTRACT-03`](#meta-contract-03-descriptor-authority-and-write-enforcement).
+
+### Batch A: canonical schema read
+
+- [x] **P0: Retain one host-owned authorized schema-read operation across
+  HTTP and MCP** (Target: DOC-WEEKLY-2026-W52). The source now preserves
+  `GET /api/v1/schema`, `get_schema`, and `schema://database` through explicit
+  registrations over one `metadata::SchemaReadOperation` and one host-owned
+  `SchemaManager`. MCP-local construction and the local schema-resource
+  implementation for this path were removed. The operation enforces trusted
+  identity, exact `READ_SCHEMA`, typed provider/denial outcomes, and pre/post
+  deadline or cancellation publication checks. `SchemaManager` remains
+  synchronous, so a deadline is not in-flight interruption. No shim, fallback,
+  alternate route, or dual provider is present. Object compilation for the
+  affected implementation units and `themis_server` passed. The 2026-12-24
+  focused evidence passed `SchemaReadOperationBatchAFocusedTests` (2/2),
+  `SchemaReadBatchAE2EFocusedTests` with real HTTP/MCP ingress (7/7),
+  `SchemaApiMetadataSecurityFocusedTests` (11/11), and
+  `test_mcp_network_server_FocusedTests`.
+
+### Batch B1: canonical MCP statistics read
+
+- [~] **P0: Retain module-owned MCP statistics reads over the host-owned
+  provider** (Target: DOC-WEEKLY-2026-W52). Source compilation is recorded for
+  the B1 implementation units. `main_server` composes
+  `MetadataStatsReadOperation` with the shared database, one host-owned
+  `SchemaManager`, and the metadata security provider. Metadata explicitly
+  contributes `get_stats` and `stats://database`; `McpServer` no longer owns a
+  statistics implementation. The operation enforces trusted identity and
+  exact `READ_STATISTICS`, with typed unavailable, denied, deadline,
+  cancellation and backend outcomes. The synchronous manager call cannot be
+  interrupted, and the MCP adapter supplies no deadline/stop token. No
+  fallback or duplicate registration is present. B1 E2E is pending; compilation
+  is not treated as ingress, authorization or lifecycle acceptance.
 
 ## In Progress
 

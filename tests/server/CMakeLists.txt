@@ -529,6 +529,37 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TIMEOUT 120
         )
     endif()
+    if(_stem STREQUAL "test_mcp_network")
+        add_test(
+            NAME SchemaReadBatchAE2EFocusedTests
+            COMMAND $<TARGET_FILE:${_target}>
+                "--gtest_filter=\
+McpNetworkTest.StreamableHttpSseDiscoversServerAndRejectsMismatchedMetadata:\
+McpNetworkTest.SchemaAndQueryAuthorizationFailBeforeProvidersExecute:\
+MissingSchemaProviderNetworkTest.HttpAndMcpSchemaReadsRejectMissingProvider:\
+McpNetworkTest.HttpSchemaRevocationIs401BeforeMetadataProvider:\
+McpNetworkTest.HttpAndMcpSchemaIngressDenialsPrecedeMetadataProvider:\
+McpNetworkTest.McpSchemaAndQueryRejectRemovedAndReplacedRevision:\
+McpNetworkTest.ProductionWiringAllowsExactSchemaAndQueryGrants"
+        )
+        set_tests_properties(SchemaReadBatchAE2EFocusedTests PROPERTIES
+            LABELS "module:server;server;mcp;http;schema;batch_a;focused;network"
+            TIMEOUT 180
+        )
+        add_test(
+            NAME McpBatchB1E2EFocusedTests
+            COMMAND $<TARGET_FILE:${_target}>
+                "--gtest_filter=\
+McpNetworkTest.BatchB1CapabilitiesUseHostManagersAndPreserveMcpContracts:\
+MissingBatchB1OperationsNetworkTest.BatchB1NullOperationsFailExplicitlyWithoutFallback:\
+CountingBatchB1NetworkTest.BatchB1DeniedAndStaleRequestsDoNotInvokeSources:\
+McpNetworkTest.BatchB1AttachDatabaseDoesNotConstructIndexManager"
+        )
+        set_tests_properties(McpBatchB1E2EFocusedTests PROPERTIES
+            LABELS "module:server;server;mcp;http;metadata;index;batch_b1;focused;network"
+            TIMEOUT 180
+        )
+    endif()
 endforeach()
 
 set(THEMIS_MCP_SDK_PYTHON "" CACHE FILEPATH

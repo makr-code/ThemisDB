@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <charconv>
 #include <limits>
+#include <rocksdb/write_batch.h>
 #ifdef THEMIS_TEST_BUILD
 #include <optional>
 #endif
@@ -89,6 +90,66 @@ std::string sequenceValueForLog(const std::string& value) {
         hex += "...";
     }
     return hex;
+}
+
+uint64_t parseChangefeedEventKey(std::string_view key,
+                                 std::string_view prefix) {
+    constexpr size_t kDecimalSequenceWidth = 20;
+    if (key.size() != prefix.size() + kDecimalSequenceWidth ||
+        key.substr(0, prefix.size()) != prefix) {
+        throw std::runtime_error(
+            "Changefeed event key has an invalid format: " +
+            std::string(key));
+    }
+    const auto sequence_text = key.substr(prefix.size());
+    if (!std::all_of(
+            sequence_text.begin(), sequence_text.end(),
+            [](unsigned char ch) { return ch >= '0' && ch <= '9'; })) {
+        throw std::runtime_error(
+            "Changefeed event key has a non-decimal sequence: " +
+            std::string(key));
+    }
+    uint64_t sequence = 0;
+    const auto parsed = std::from_chars(
+        sequence_text.data(),
+        sequence_text.data() + sequence_text.size(),
+        sequence);
+    if (parsed.ec != std::errc{} ||
+        parsed.ptr != sequence_text.data() + sequence_text.size() ||
+        sequence == 0) {
+        throw std::runtime_error(
+            "Changefeed event key has an invalid sequence: " +
+            std::string(key));
+    }
+    return sequence;
+}
+
+uint64_t parseChangefeedSequenceValue(std::string_view value) {
+    if (value.empty()) {
+        throw std::runtime_error(
+            "Changefeed sequence counter value is empty");
+    }
+    uint64_t sequence = 0;
+    const auto decimal = std::from_chars(
+        value.data(), value.data() + value.size(), sequence);
+    if (decimal.ec == std::errc{} &&
+        decimal.ptr == value.data() + value.size()) {
+        if (sequence == std::numeric_limits<uint64_t>::max()) {
+            throw std::runtime_error(
+                "Changefeed sequence counter is exhausted");
+        }
+        return sequence;
+    }
+    if (value.size() == sizeof(uint64_t)) {
+        std::memcpy(&sequence, value.data(), sizeof(sequence));
+        if (sequence != std::numeric_limits<uint64_t>::max()) {
+            return sequence;
+        }
+        throw std::runtime_error(
+            "Changefeed sequence counter is exhausted");
+    }
+    throw std::runtime_error(
+        "Changefeed sequence counter has an unsupported encoding");
 }
 
 std::string checkpointKey(const std::string& checkpoint_id) {
@@ -208,11 +269,27 @@ nlohmann::json Changefeed::ChangeEvent::toJson() const {
  * @details Calls: value(), uint64_t(), contains(), is_null(), int64_t(), is_string().
  */
 Changefeed::ChangeEvent Changefeed::ChangeEvent::fromJson(const nlohmann::json &j) {
+    if (!j.is_object()) {
+        throw std::invalid_argument(
+            "Changefeed event JSON must be an object");
+    }
+    if (!j.contains("sequence") || !j["sequence"].is_number_unsigned()) {
+        throw std::invalid_argument(
+            "Changefeed event sequence must be an unsigned integer");
+    }
     ChangeEvent event;
-    event.sequence = j.value("sequence", uint64_t(0));
+    event.sequence = j.at("sequence").get<uint64_t>();
+    if (event.sequence == 0) {
+        throw std::invalid_argument(
+            "Changefeed event sequence must be nonzero");
+    }
 
     // Parse ChangeEventType
-    std::string type_str = j.value("type", "PUT");
+    if (!j.contains("type") || !j["type"].is_string()) {
+        throw std::invalid_argument(
+            "Changefeed event type must be a string");
+    }
+    const std::string type_str = j.at("type").get<std::string>();
     if (type_str == "PUT") {
         event.type = ChangeEventType::EVENT_PUT;
     } else if (type_str == "DELETE") {
@@ -222,10 +299,19 @@ Changefeed::ChangeEvent Changefeed::ChangeEvent::fromJson(const nlohmann::json &
     } else if (type_str == "TRANSACTION_ROLLBACK") {
         event.type = ChangeEventType::EVENT_TRANSACTION_ROLLBACK;
     } else {
-        event.type = ChangeEventType::EVENT_PUT; // default
+        throw std::invalid_argument(
+            "Changefeed event type is unknown: " + type_str);
     }
 
-    event.key = j.value("key", "");
+    if (!j.contains("key") || !j["key"].is_string()) {
+        throw std::invalid_argument(
+            "Changefeed event key must be a string");
+    }
+    event.key = j.at("key").get<std::string>();
+    if (event.key.empty()) {
+        throw std::invalid_argument(
+            "Changefeed event key must not be empty");
+    }
 
     if (j.contains("value") && !j["value"].is_null()) {
         event.value = j["value"].get<std::string>();
@@ -309,60 +395,61 @@ uint64_t Changefeed::loadInitialSequence() const {
         }
 
         sequence_recovery_errors_.fetch_add(1, std::memory_order_relaxed);
-        THEMIS_ERROR("Changefeed: corrupt sequence counter key='{}' raw_value_hex='{}' size={} ; scanning events for max sequence",
-                     SEQUENCE_KEY, sequenceValueForLog(seq_value), seq_value.size());
-        return scanMaxSequence();
+        throw std::runtime_error(
+            "Changefeed: corrupt sequence counter; raw_value_hex=" +
+            sequenceValueForLog(seq_value));
     }
 
     if (s.IsNotFound()) {
+        rocksdb::ReadOptions event_read_opts;
+        std::unique_ptr<rocksdb::Iterator> it(
+            cf_ ? db_->NewIterator(event_read_opts, cf_)
+                : db_->NewIterator(event_read_opts));
+        if (!it) {
+            throw std::runtime_error(
+                "Changefeed: failed to create recovery iterator");
+        }
+        it->Seek(KEY_PREFIX);
+        if (it->Valid() &&
+            it->key().ToString().rfind(KEY_PREFIX, 0) == 0) {
+            sequence_recovery_errors_.fetch_add(
+                1, std::memory_order_relaxed);
+            throw std::runtime_error(
+                "Changefeed: sequence counter is missing while events exist");
+        }
+        if (!it->status().ok()) {
+            sequence_recovery_errors_.fetch_add(
+                1, std::memory_order_relaxed);
+            throw std::runtime_error(
+                "Changefeed: failed to verify missing sequence counter: " +
+                it->status().ToString());
+        }
+        std::unique_ptr<rocksdb::Iterator> marker_it(
+            cf_ ? db_->NewIterator(event_read_opts, cf_)
+                : db_->NewIterator(event_read_opts));
+        if (!marker_it) {
+            throw std::runtime_error(
+                "Changefeed: failed to verify missing sequence counter markers");
+        }
+        marker_it->Seek(COMPACTED_KEY_PREFIX);
+        if (marker_it->Valid() &&
+            marker_it->key().ToString().rfind(COMPACTED_KEY_PREFIX, 0) == 0) {
+            sequence_recovery_errors_.fetch_add(
+                1, std::memory_order_relaxed);
+            throw std::runtime_error(
+                "Changefeed: sequence counter is missing while gap markers exist");
+        }
+        if (!marker_it->status().ok()) {
+            throw std::runtime_error(
+                "Changefeed: failed to verify missing counter markers: " +
+                marker_it->status().ToString());
+        }
         return 0;
     }
 
-    // Get failed (possibly due to unresolved Merge operands when the merge
-    // operator was not registered at DB open time).  Fall back to scanning
-    // stored events for the highest sequence number.
     sequence_recovery_errors_.fetch_add(1, std::memory_order_relaxed);
-    THEMIS_ERROR("Changefeed: failed to read sequence counter key='{}' ({}); scanning events for max sequence",
-                 SEQUENCE_KEY, s.ToString());
-    return scanMaxSequence();
-}
-
-uint64_t Changefeed::scanMaxSequence() const {
-    uint64_t max_seq = 0;
-
-    rocksdb::ReadOptions read_opts;
-    std::unique_ptr<rocksdb::Iterator> it = {};
-
-    if (cf_) {
-        it.reset(db_->NewIterator(read_opts, cf_));
-    } else {
-        it.reset(db_->NewIterator(read_opts));
-    }
-
-    it->Seek(KEY_PREFIX);
-    for (; it->Valid(); it->Next()) {
-        const std::string k = it->key().ToString();
-        if (k.compare(0, strlen(KEY_PREFIX), KEY_PREFIX) != 0) {
-            break;
-        }
-        try {
-            const nlohmann::json j = nlohmann::json::parse(it->value().ToString());
-            const uint64_t seq     = j.value("sequence", uint64_t(0));
-            if (seq > max_seq) {
-                max_seq = seq;
-            }
-        } catch (const nlohmann::json::exception&) {
-            // Skip unparseable entries
-        } catch (const std::string&) {
-            // Skip unparseable entries
-        } catch (const char*) {
-            // Skip unparseable entries
-        } catch (...) {
-            // Skip unparseable entries
-        }
-    }
-
-    return max_seq;
+    throw std::runtime_error(
+        "Changefeed: failed to read sequence counter: " + s.ToString());
 }
 
 Changefeed::Changefeed(rocksdb::TransactionDB *db, rocksdb::ColumnFamilyHandle *cf, RetentionPolicy retention)
@@ -376,19 +463,6 @@ Changefeed::Changefeed(rocksdb::TransactionDB *db, rocksdb::ColumnFamilyHandle *
     const uint64_t initial_sequence = loadInitialSequence();
     sequence_counter_.store(initial_sequence, std::memory_order_relaxed);
     persisted_sequence_.store(initial_sequence, std::memory_order_relaxed);
-
-    if (sequence_recovery_errors_.load(std::memory_order_relaxed) > 0) {
-        std::string repaired_value(sizeof(uint64_t), '\0');
-        std::memcpy(repaired_value.data(), &initial_sequence, sizeof(initial_sequence));
-        rocksdb::WriteOptions write_opts;
-        const rocksdb::Status repair_status = cf_
-            ? db_->Put(write_opts, cf_, SEQUENCE_KEY, repaired_value)
-            : db_->Put(write_opts, SEQUENCE_KEY, repaired_value);
-        if (!repair_status.ok()) {
-            THEMIS_ERROR("Changefeed: failed to repair sequence counter key='{}' after recovery: {}",
-                         SEQUENCE_KEY, repair_status.ToString());
-        }
-    }
 
     // Start retention cleanup if enabled
     if (retention_policy_.enabled) {
@@ -452,6 +526,14 @@ std::string Changefeed::makeKey(uint64_t sequence) const {
     return std::string(buf);
 }
 
+std::string Changefeed::makeCompactedKey(uint64_t sequence) const {
+    char buf[128];
+    snprintf(
+        buf, sizeof(buf), "%s%020llu",
+        COMPACTED_KEY_PREFIX, static_cast<unsigned long long>(sequence));
+    return std::string(buf);
+}
+
 /**
  * @brief Record Event.
  * @param[in] event Input parameter.
@@ -469,6 +551,21 @@ Changefeed::ChangeEvent Changefeed::recordEventAtomically(
     ChangeEvent event,
     const AtomicEventWriter& stage_additional,
     bool synchronous_request) {
+    if (event.key.empty()) {
+        throw error::eventRecordFailed(
+            "Changefeed: event key must not be empty");
+    }
+    switch (event.type) {
+        case ChangeEventType::EVENT_PUT:
+        case ChangeEventType::EVENT_DELETE:
+        case ChangeEventType::EVENT_TRANSACTION_COMMIT:
+        case ChangeEventType::EVENT_TRANSACTION_ROLLBACK:
+            break;
+        default:
+            throw error::eventRecordFailed(
+                "Changefeed: event type is unsupported");
+    }
+
     std::unique_lock<std::mutex> sequence_lock(sequence_persist_mutex_);
 
     rocksdb::WriteOptions write_options;
@@ -494,37 +591,100 @@ Changefeed::ChangeEvent Changefeed::recordEventAtomically(
             sequence_status.ToString());
     }
 
-    uint64_t base_sequence =
-        sequence_counter_.load(std::memory_order_relaxed);
+    uint64_t base_sequence = 0;
     if (sequence_status.ok() && !persisted_value.empty()) {
-        uint64_t durable_sequence = 0;
-        bool decoded = false;
-        const auto decimal = std::from_chars(
-            persisted_value.data(),
-            persisted_value.data() + persisted_value.size(),
-            durable_sequence);
-        if (decimal.ec == std::errc{} &&
-            decimal.ptr == persisted_value.data() + persisted_value.size()) {
-            decoded = true;
-        } else if (persisted_value.size() == sizeof(uint64_t)) {
-            std::memcpy(
-                &durable_sequence,
-                persisted_value.data(),
-                sizeof(durable_sequence));
-            decoded = true;
-        }
-        if (!decoded) {
+        try {
+            base_sequence =
+                parseChangefeedSequenceValue(persisted_value);
+        } catch (const std::exception& error) {
             throw error::eventRecordFailed(
-                "Changefeed: malformed locked sequence counter");
+                std::string("Changefeed: malformed locked sequence counter: ") +
+                error.what());
         }
-        base_sequence = std::max(base_sequence, durable_sequence);
+    } else if (sequence_status.ok()) {
+        throw error::eventRecordFailed(
+            "Changefeed: locked sequence counter is empty");
+    } else {
+        std::unique_ptr<rocksdb::Iterator> event_iterator(
+            cf_ ? db_->NewIterator(read_options, cf_)
+                : db_->NewIterator(read_options));
+        if (!event_iterator) {
+            throw error::eventRecordFailed(
+                "Changefeed: failed to verify absent sequence counter");
+        }
+        event_iterator->Seek(KEY_PREFIX);
+        if (event_iterator->Valid() &&
+            event_iterator->key().ToString().rfind(KEY_PREFIX, 0) == 0) {
+            throw error::eventRecordFailed(
+                "Changefeed: sequence counter is missing while events exist");
+        }
+        if (!event_iterator->status().ok()) {
+            throw error::eventRecordFailed(
+                "Changefeed: failed to verify absent sequence counter: " +
+                event_iterator->status().ToString());
+        }
+        std::unique_ptr<rocksdb::Iterator> marker_iterator(
+            cf_ ? db_->NewIterator(read_options, cf_)
+                : db_->NewIterator(read_options));
+        if (!marker_iterator) {
+            throw error::eventRecordFailed(
+                "Changefeed: failed to verify missing sequence counter markers");
+        }
+        marker_iterator->Seek(COMPACTED_KEY_PREFIX);
+        if (marker_iterator->Valid() &&
+            marker_iterator->key().ToString().rfind(
+                COMPACTED_KEY_PREFIX, 0) == 0) {
+            throw error::eventRecordFailed(
+                "Changefeed: sequence counter is missing while gap markers exist");
+        }
+        if (!marker_iterator->status().ok()) {
+            throw error::eventRecordFailed(
+                "Changefeed: failed to verify absent gap markers: " +
+                marker_iterator->status().ToString());
+        }
     }
 
-    if (base_sequence == std::numeric_limits<uint64_t>::max()) {
+    if (base_sequence >= std::numeric_limits<uint64_t>::max() - 1) {
         throw error::eventRecordFailed(
             "Changefeed: sequence counter exhausted");
     }
     event.sequence = base_sequence + 1;
+
+    rocksdb::ReadOptions candidate_read_opts;
+    std::string candidate_event_value;
+    const auto candidate_event_status = cf_
+        ? transaction->GetForUpdate(
+              candidate_read_opts, cf_, makeKey(event.sequence),
+              &candidate_event_value)
+        : transaction->GetForUpdate(
+              candidate_read_opts, makeKey(event.sequence),
+              &candidate_event_value);
+    if (candidate_event_status.ok()) {
+        throw error::eventRecordFailed(
+            "Changefeed: durable counter is behind an existing event");
+    }
+    if (!candidate_event_status.IsNotFound()) {
+        throw error::eventRecordFailed(
+            "Changefeed: failed to verify candidate event key: " +
+            candidate_event_status.ToString());
+    }
+    std::string candidate_marker;
+    const auto candidate_marker_status = cf_
+        ? transaction->GetForUpdate(
+              candidate_read_opts, cf_, makeCompactedKey(event.sequence),
+              &candidate_marker)
+        : transaction->GetForUpdate(
+              candidate_read_opts, makeCompactedKey(event.sequence),
+              &candidate_marker);
+    if (candidate_marker_status.ok()) {
+        throw error::eventRecordFailed(
+            "Changefeed: durable counter collides with a gap marker");
+    }
+    if (!candidate_marker_status.IsNotFound()) {
+        throw error::eventRecordFailed(
+            "Changefeed: failed to verify candidate gap marker: " +
+            candidate_marker_status.ToString());
+    }
 
     // Set timestamp if not set
     if (event.timestamp_ms == 0) {
@@ -585,6 +745,10 @@ std::vector<Changefeed::ChangeEvent> Changefeed::listEvents(const ListOptions &o
     if (options.from_sequence == std::numeric_limits<uint64_t>::max()) {
         return results;
     }
+    if (options.to_sequence > 0 &&
+        options.to_sequence <= options.from_sequence) {
+        return results;
+    }
 
     // Long-poll support: wait for events if none available
     if (options.long_poll_ms > 0) {
@@ -595,7 +759,76 @@ std::vector<Changefeed::ChangeEvent> Changefeed::listEvents(const ListOptions &o
         }
     }
 
+    const rocksdb::Snapshot* raw_snapshot = db_->GetSnapshot();
+    if (raw_snapshot == nullptr) {
+        throw std::runtime_error(
+            "Changefeed: failed to create replay snapshot");
+    }
+    std::unique_ptr<const rocksdb::Snapshot, std::function<void(
+        const rocksdb::Snapshot*)>> snapshot(
+            raw_snapshot,
+            [this](const rocksdb::Snapshot* value) {
+                db_->ReleaseSnapshot(value);
+            });
+
     rocksdb::ReadOptions read_opts;
+    read_opts.snapshot = snapshot.get();
+    std::string durable_sequence_value;
+    const auto sequence_status = cf_
+        ? db_->Get(read_opts, cf_, SEQUENCE_KEY, &durable_sequence_value)
+        : db_->Get(read_opts, SEQUENCE_KEY, &durable_sequence_value);
+    const bool counter_present = sequence_status.ok();
+    if (!counter_present && !sequence_status.IsNotFound()) {
+        throw std::runtime_error(
+            "Changefeed: failed to read replay sequence watermark: " +
+            sequence_status.ToString());
+    }
+    uint64_t durable_high_sequence = 0;
+    if (counter_present) {
+        try {
+            durable_high_sequence =
+                parseChangefeedSequenceValue(durable_sequence_value);
+        } catch (const std::exception& error) {
+            throw std::runtime_error(
+                std::string("Changefeed: corrupt replay sequence watermark: ") +
+                error.what());
+        }
+    }
+    std::unique_ptr<rocksdb::Iterator> marker_it(
+        cf_ ? db_->NewIterator(read_opts, cf_)
+            : db_->NewIterator(read_opts));
+    if (!marker_it) {
+        throw std::runtime_error(
+            "Changefeed: failed to inspect gap marker watermark");
+    }
+    marker_it->SeekForPrev(
+        makeCompactedKey(std::numeric_limits<uint64_t>::max() - 1));
+    if (marker_it->Valid()) {
+        const auto marker_key = marker_it->key().ToString();
+        if (marker_key.rfind(COMPACTED_KEY_PREFIX, 0) == 0) {
+            const auto marker_sequence =
+                parseChangefeedEventKey(
+                    marker_key, COMPACTED_KEY_PREFIX);
+            if (marker_sequence > durable_high_sequence) {
+                throw std::runtime_error(
+                    "Changefeed gap marker sequence " +
+                    std::to_string(marker_sequence) +
+                    " exceeds durable snapshot watermark " +
+                    std::to_string(durable_high_sequence));
+            }
+            const auto marker_value = marker_it->value().ToString();
+            if (marker_value != "compacted" &&
+                marker_value != "retention") {
+                throw std::runtime_error(
+                    "Changefeed gap marker has an unknown classification");
+            }
+        }
+    }
+    if (!marker_it->status().ok()) {
+        throw std::runtime_error(
+            "Changefeed gap marker scan failed: " +
+            marker_it->status().ToString());
+    }
     std::unique_ptr<rocksdb::Iterator> it;
 
     if (cf_) {
@@ -612,6 +845,7 @@ std::vector<Changefeed::ChangeEvent> Changefeed::listEvents(const ListOptions &o
     it->Seek(start_key);
 
     size_t count = 0;
+    uint64_t expected_sequence = options.from_sequence + 1;
     for (; it->Valid(); it->Next()) {
         std::string key = it->key().ToString();
 
@@ -625,16 +859,55 @@ std::vector<Changefeed::ChangeEvent> Changefeed::listEvents(const ListOptions &o
             break;
         }
 
-        // Apply to_sequence upper bound using the RocksDB key (no JSON parse needed).
-        // Keys are formatted as KEY_PREFIX + zero-padded 20-digit sequence, and RocksDB
-        // iterates in lexicographic (== numeric) order, so we can break early here.
-        if (options.to_sequence > 0) {
-            const char *seq_start = key.c_str() + strlen(KEY_PREFIX);
-            char *end_ptr         = nullptr;
-            uint64_t key_seq      = std::strtoull(seq_start, &end_ptr, 10);
-            if (end_ptr != seq_start && key_seq > options.to_sequence) {
-                break;
+        const uint64_t key_sequence =
+            parseChangefeedEventKey(key, KEY_PREFIX);
+        if (!counter_present) {
+            throw std::runtime_error(
+                "Changefeed replay sequence watermark is missing");
+        }
+        if (key_sequence > durable_high_sequence) {
+            throw std::runtime_error(
+                "Changefeed replay event sequence " +
+                std::to_string(key_sequence) +
+                " exceeds durable snapshot watermark " +
+                std::to_string(durable_high_sequence));
+        }
+        if (key_sequence != expected_sequence) {
+            for (uint64_t missing = expected_sequence;
+                 missing < key_sequence;
+                 ++missing) {
+                std::string marker;
+                const auto marker_status = cf_
+                    ? db_->Get(
+                          read_opts, cf_, makeCompactedKey(missing), &marker)
+                    : db_->Get(
+                          read_opts, makeCompactedKey(missing), &marker);
+                if (marker_status.IsNotFound()) {
+                    throw std::runtime_error(
+                        "Changefeed replay gap: expected sequence " +
+                        std::to_string(expected_sequence) + ", found " +
+                        std::to_string(key_sequence));
+                }
+                if (!marker_status.ok()) {
+                    throw std::runtime_error(
+                        "Changefeed replay compaction marker read failed: " +
+                        marker_status.ToString());
+                }
+                if (marker != "compacted") {
+                    throw std::runtime_error(
+                        "Changefeed replay cannot cross retention gap at " +
+                        std::to_string(missing));
+                }
             }
+        }
+        expected_sequence =
+            key_sequence == std::numeric_limits<uint64_t>::max()
+                ? key_sequence
+                : key_sequence + 1;
+
+        if (options.to_sequence > 0 &&
+            key_sequence > options.to_sequence) {
+            break;
         }
 
         nlohmann::json j;
@@ -645,6 +918,12 @@ std::vector<Changefeed::ChangeEvent> Changefeed::listEvents(const ListOptions &o
         } catch (const std::exception& e) {
             throw std::runtime_error(
                 "changefeed event parse failed at " + key + ": " + e.what());
+        }
+        if (event.sequence != key_sequence) {
+            throw std::runtime_error(
+                "Changefeed event sequence " +
+                std::to_string(event.sequence) +
+                " does not match storage key " + key);
         }
 
         // Apply filters
@@ -685,6 +964,41 @@ std::vector<Changefeed::ChangeEvent> Changefeed::listEvents(const ListOptions &o
         throw std::runtime_error(
             "changefeed iterator failed: " + status.ToString());
     }
+    if (count < options.limit) {
+        const uint64_t target_high =
+            options.to_sequence > 0
+                ? std::min(options.to_sequence, durable_high_sequence)
+                : durable_high_sequence;
+        for (uint64_t missing = expected_sequence;
+             missing <= target_high;
+             ++missing) {
+            std::string marker;
+            const auto marker_status = cf_
+                ? db_->Get(
+                      read_opts, cf_, makeCompactedKey(missing), &marker)
+                : db_->Get(read_opts, makeCompactedKey(missing), &marker);
+            if (marker_status.IsNotFound()) {
+                throw std::runtime_error(
+                    "Changefeed replay ended before durable sequence " +
+                    std::to_string(target_high) +
+                    "; uncompacted sequence " +
+                    std::to_string(missing) + " is missing");
+            }
+            if (!marker_status.ok()) {
+                throw std::runtime_error(
+                    "Changefeed replay tail marker read failed: " +
+                    marker_status.ToString());
+            }
+            if (marker != "compacted") {
+                throw std::runtime_error(
+                    "Changefeed replay ended in retention gap at sequence " +
+                    std::to_string(missing));
+            }
+            if (missing == std::numeric_limits<uint64_t>::max()) {
+                break;
+            }
+        }
+    }
     return results;
 }
 
@@ -693,8 +1007,7 @@ std::vector<Changefeed::ChangeEvent> Changefeed::listEvents() const {
 }
 
 uint64_t Changefeed::getLatestSequence() const {
-    // Return the in-process atomic counter directly — no DB round-trip needed.
-    return sequence_counter_.load(std::memory_order_relaxed);
+    return loadInitialSequence();
 }
 
 bool Changefeed::waitForEvents(uint64_t from_sequence, uint32_t timeout_ms) const {
@@ -756,16 +1069,35 @@ Changefeed::Stats Changefeed::getStats() const {
  */
 void Changefeed::clear() {
     std::lock_guard<std::mutex> sequence_lock(sequence_persist_mutex_);
-    rocksdb::ReadOptions read_opts;
     rocksdb::WriteOptions write_opts;
-    std::unique_ptr<rocksdb::Iterator> it;
-
-    if (cf_) {
-        it.reset(db_->NewIterator(read_opts, cf_));
-    } else {
-        it.reset(db_->NewIterator(read_opts));
+    write_opts.sync = true;
+    write_opts.disableWAL = false;
+    std::unique_ptr<rocksdb::Transaction> transaction(
+        db_->BeginTransaction(write_opts));
+    if (!transaction) {
+        throw error::dbOperationFailed(
+            "Clear changefeed", "failed to begin transaction");
+    }
+    rocksdb::ReadOptions read_opts;
+    std::string locked_sequence;
+    const auto lock_status = cf_
+        ? transaction->GetForUpdate(
+              read_opts, cf_, SEQUENCE_KEY, &locked_sequence)
+        : transaction->GetForUpdate(
+              read_opts, SEQUENCE_KEY, &locked_sequence);
+    if (!lock_status.ok() && !lock_status.IsNotFound()) {
+        throw error::dbOperationFailed(
+            "Lock changefeed sequence", lock_status.ToString());
     }
 
+    std::unique_ptr<rocksdb::Iterator> it(
+        cf_ ? db_->NewIterator(read_opts, cf_)
+            : db_->NewIterator(read_opts));
+    if (!it) {
+        throw error::dbOperationFailed(
+            "Scan changefeed for clear",
+            "failed to create iterator after counter lock");
+    }
     it->Seek(KEY_PREFIX);
 
     size_t count = 0;
@@ -776,29 +1108,64 @@ void Changefeed::clear() {
             break;
         }
 
-        rocksdb::Status s;
-        if (cf_) {
-            s = db_->Delete(write_opts, cf_, key);
-        } else {
-            s = db_->Delete(write_opts, key);
+        const rocksdb::Status status = cf_
+            ? transaction->Delete(cf_, key)
+            : transaction->Delete(key);
+        if (!status.ok()) {
+            throw error::dbOperationFailed(
+                "Stage changefeed clear", status.ToString());
         }
-
-        if (s.ok()) {
-            count++;
-        }
+        ++count;
+    }
+    if (!it->status().ok()) {
+        throw error::dbOperationFailed(
+            "Scan changefeed for clear", it->status().ToString());
     }
 
-    // Reset the in-process counter and the persisted RocksDB base value.
-    // Using Put() overwrites any prior Merge operands.
-    sequence_counter_.store(0, std::memory_order_relaxed);
-    persisted_sequence_.store(0, std::memory_order_relaxed);
+    std::unique_ptr<rocksdb::Iterator> compacted_it(
+        cf_ ? db_->NewIterator(read_opts, cf_)
+            : db_->NewIterator(read_opts));
+    if (!compacted_it) {
+        throw error::dbOperationFailed(
+            "Scan compacted changefeed markers",
+            "failed to create iterator");
+    }
+    compacted_it->Seek(COMPACTED_KEY_PREFIX);
+    for (; compacted_it->Valid(); compacted_it->Next()) {
+        const auto key = compacted_it->key().ToString();
+        if (key.rfind(COMPACTED_KEY_PREFIX, 0) != 0) {
+            break;
+        }
+        const auto status = cf_
+            ? transaction->Delete(cf_, key)
+            : transaction->Delete(key);
+        if (!status.ok()) {
+            throw error::dbOperationFailed(
+                "Clear compacted changefeed marker", status.ToString());
+        }
+    }
+    if (!compacted_it->status().ok()) {
+        throw error::dbOperationFailed(
+            "Scan compacted changefeed markers",
+            compacted_it->status().ToString());
+    }
+
     const uint64_t zero = 0;
     const std::string zero_bytes(reinterpret_cast<const char *>(&zero), sizeof(zero));
-    if (cf_) {
-        db_->Put(write_opts, cf_, SEQUENCE_KEY, zero_bytes);
-    } else {
-        db_->Put(write_opts, SEQUENCE_KEY, zero_bytes);
+    const auto reset_status = cf_
+        ? transaction->Put(cf_, SEQUENCE_KEY, zero_bytes)
+        : transaction->Put(SEQUENCE_KEY, zero_bytes);
+    if (!reset_status.ok()) {
+        throw error::dbOperationFailed(
+            "Reset changefeed sequence", reset_status.ToString());
     }
+    const auto commit_status = transaction->Commit();
+    if (!commit_status.ok()) {
+        throw error::dbOperationFailed(
+            "Commit changefeed clear", commit_status.ToString());
+    }
+    sequence_counter_.store(0, std::memory_order_release);
+    persisted_sequence_.store(0, std::memory_order_release);
 
     THEMIS_INFO("Cleared {} change events", count);
 }
@@ -819,8 +1186,18 @@ Changefeed::ChangeEvent Changefeed::getEvent(uint64_t sequence) const {
         throw error::dbOperationFailed("getEvent", s.ToString());
     }
 
-    nlohmann::json j = nlohmann::json::parse(value);
-    return ChangeEvent::fromJson(j);
+    try {
+        nlohmann::json j = nlohmann::json::parse(value);
+        auto event = ChangeEvent::fromJson(j);
+        if (event.sequence != sequence) {
+            throw std::runtime_error(
+                "Changefeed event sequence does not match requested key");
+        }
+        return event;
+    } catch (const std::exception& error) {
+        throw std::runtime_error(
+            "changefeed event parse failed at " + key + ": " + error.what());
+    }
 }
 
 /**
@@ -831,8 +1208,25 @@ Changefeed::ChangeEvent Changefeed::getEvent(uint64_t sequence) const {
 Changefeed::CompactionResult Changefeed::compactByKey() {
     CompactionResult result;
 
+    std::lock_guard<std::mutex> sequence_lock(sequence_persist_mutex_);
     rocksdb::ReadOptions read_opts;
     rocksdb::WriteOptions write_opts;
+    std::unique_ptr<rocksdb::Transaction> publication_fence(
+        db_->BeginTransaction(write_opts));
+    if (!publication_fence) {
+        throw error::dbOperationFailed(
+            "Compact changefeed", "failed to begin publication fence");
+    }
+    std::string sequence_value;
+    const auto lock_status = cf_
+        ? publication_fence->GetForUpdate(
+              read_opts, cf_, SEQUENCE_KEY, &sequence_value)
+        : publication_fence->GetForUpdate(
+              read_opts, SEQUENCE_KEY, &sequence_value);
+    if (!lock_status.ok() && !lock_status.IsNotFound()) {
+        throw error::dbOperationFailed(
+            "Compact changefeed", lock_status.ToString());
+    }
 
     // Phase 1: Scan all events and record the latest sequence per document key.
     // Use the rocksdb key string as the storage key (not the document key) to
@@ -863,8 +1257,15 @@ Changefeed::CompactionResult Changefeed::compactByKey() {
                 // because we iterate in key (sequence) order.
                 latest_seq_per_doc_key[ev.key] = ev.sequence;
             } catch (const std::exception &e) {
-                THEMIS_WARN("compactByKey: failed to parse event at {}: {}", k, e.what());
+                throw std::runtime_error(
+                    "compactByKey: failed to parse event at " + k + ": " +
+                    e.what());
             }
+        }
+        if (!it->status().ok()) {
+            throw error::dbOperationFailed(
+                "Scan changefeed compaction phase one",
+                it->status().ToString());
         }
     }
 
@@ -907,28 +1308,41 @@ Changefeed::CompactionResult Changefeed::compactByKey() {
                 bool is_delete = (ev.type == ChangeEventType::EVENT_DELETE);
 
                 if (!is_latest && !is_delete) {
-                    // Superseded — remove it
-                    rocksdb::Status s;
+                    rocksdb::WriteBatch batch;
                     if (cf_) {
-                        s = db_->Delete(write_opts, cf_, k);
+                        batch.Delete(cf_, k);
+                        batch.Put(
+                            cf_, makeCompactedKey(ev.sequence), "compacted");
                     } else {
-                        s = db_->Delete(write_opts, k);
+                        batch.Delete(k);
+                        batch.Put(
+                            makeCompactedKey(ev.sequence), "compacted");
                     }
-
-                    if (s.ok()) {
+                    write_opts.sync = true;
+                    write_opts.disableWAL = false;
+                    const auto status = db_->Write(write_opts, &batch);
+                    if (status.ok()) {
                         result.events_deleted++;
                         compacted_keys.insert(ev.key);
                     } else {
-                        THEMIS_WARN("compactByKey: failed to delete event {}: {}", k, s.ToString());
+                        THEMIS_WARN(
+                            "compactByKey: failed to compact event {}: {}",
+                            k, status.ToString());
                         result.events_retained++;
                     }
                 } else {
                     result.events_retained++;
                 }
             } catch (const std::exception &e) {
-                THEMIS_WARN("compactByKey: failed to parse event at {}: {}", k, e.what());
-                result.events_retained++;
+                throw std::runtime_error(
+                    "compactByKey: failed to parse event at " + k + ": " +
+                    e.what());
             }
+        }
+        if (!it->status().ok()) {
+            throw error::dbOperationFailed(
+                "Scan changefeed compaction phase two",
+                it->status().ToString());
         }
 
         result.keys_compacted = compacted_keys.size();
@@ -1030,8 +1444,28 @@ Changefeed::RedactionResult Changefeed::redactByKeyPrefix(const std::string &key
  * @details Calls: reset(), NewIterator(), Seek(), Valid(), Next(), key(), ToString(), compare().
  */
 size_t Changefeed::deleteOldEvents(uint64_t before_sequence) {
+    std::lock_guard<std::mutex> sequence_lock(sequence_persist_mutex_);
     rocksdb::ReadOptions read_opts;
     rocksdb::WriteOptions write_opts;
+    std::unique_ptr<rocksdb::Transaction> publication_fence(
+        db_->BeginTransaction(write_opts));
+    if (!publication_fence) {
+        throw error::dbOperationFailed(
+            "Delete old changefeed events",
+            "failed to begin publication fence");
+    }
+    std::string sequence_value;
+    const auto lock_status = cf_
+        ? publication_fence->GetForUpdate(
+              read_opts, cf_, SEQUENCE_KEY, &sequence_value)
+        : publication_fence->GetForUpdate(
+              read_opts, SEQUENCE_KEY, &sequence_value);
+    if (!lock_status.ok() && !lock_status.IsNotFound()) {
+        throw error::dbOperationFailed(
+            "Lock changefeed sequence for retention",
+            lock_status.ToString());
+    }
+
     std::unique_ptr<rocksdb::Iterator> it;
 
     if (cf_) {
@@ -1055,14 +1489,20 @@ size_t Changefeed::deleteOldEvents(uint64_t before_sequence) {
             ChangeEvent event = ChangeEvent::fromJson(j);
 
             if (event.sequence < before_sequence) {
-                rocksdb::Status s;
+                rocksdb::WriteBatch batch;
                 if (cf_) {
-                    s = db_->Delete(write_opts, cf_, key);
+                    batch.Delete(cf_, key);
+                    batch.Put(
+                        cf_, makeCompactedKey(event.sequence), "retention");
                 } else {
-                    s = db_->Delete(write_opts, key);
+                    batch.Delete(key);
+                    batch.Put(
+                        makeCompactedKey(event.sequence), "retention");
                 }
-
-                if (s.ok()) {
+                write_opts.sync = true;
+                write_opts.disableWAL = false;
+                const auto status = db_->Write(write_opts, &batch);
+                if (status.ok()) {
                     count++;
                 }
             }
@@ -1070,6 +1510,10 @@ size_t Changefeed::deleteOldEvents(uint64_t before_sequence) {
             THEMIS_WARN("Failed to parse change event for deletion: {}", e.what());
             continue;
         }
+    }
+    if (!it->status().ok()) {
+        throw error::dbOperationFailed(
+            "Scan changefeed retention range", it->status().ToString());
     }
 
     THEMIS_INFO("Deleted {} old change events (before sequence {})", count, before_sequence);
@@ -1138,8 +1582,28 @@ Changefeed::Watermarks Changefeed::getWatermarks() const {
  * @details Calls: reset(), NewIterator(), Seek(), Valid(), Next(), key(), ToString(), compare().
  */
 size_t Changefeed::deleteOldEventsByTimestamp(int64_t before_timestamp_ms) {
+    std::lock_guard<std::mutex> sequence_lock(sequence_persist_mutex_);
     rocksdb::ReadOptions read_opts;
     rocksdb::WriteOptions write_opts;
+    std::unique_ptr<rocksdb::Transaction> publication_fence(
+        db_->BeginTransaction(write_opts));
+    if (!publication_fence) {
+        throw error::dbOperationFailed(
+            "Delete timestamp-expired changefeed events",
+            "failed to begin publication fence");
+    }
+    std::string sequence_value;
+    const auto lock_status = cf_
+        ? publication_fence->GetForUpdate(
+              read_opts, cf_, SEQUENCE_KEY, &sequence_value)
+        : publication_fence->GetForUpdate(
+              read_opts, SEQUENCE_KEY, &sequence_value);
+    if (!lock_status.ok() && !lock_status.IsNotFound()) {
+        throw error::dbOperationFailed(
+            "Lock changefeed sequence for timestamp retention",
+            lock_status.ToString());
+    }
+
     std::unique_ptr<rocksdb::Iterator> it;
 
     if (cf_) {
@@ -1163,14 +1627,20 @@ size_t Changefeed::deleteOldEventsByTimestamp(int64_t before_timestamp_ms) {
             ChangeEvent event = ChangeEvent::fromJson(j);
 
             if (event.timestamp_ms < before_timestamp_ms) {
-                rocksdb::Status s;
+                rocksdb::WriteBatch batch;
                 if (cf_) {
-                    s = db_->Delete(write_opts, cf_, key);
+                    batch.Delete(cf_, key);
+                    batch.Put(
+                        cf_, makeCompactedKey(event.sequence), "retention");
                 } else {
-                    s = db_->Delete(write_opts, key);
+                    batch.Delete(key);
+                    batch.Put(
+                        makeCompactedKey(event.sequence), "retention");
                 }
-
-                if (s.ok()) {
+                write_opts.sync = true;
+                write_opts.disableWAL = false;
+                const auto status = db_->Write(write_opts, &batch);
+                if (status.ok()) {
                     count++;
                 }
             }
@@ -1178,6 +1648,11 @@ size_t Changefeed::deleteOldEventsByTimestamp(int64_t before_timestamp_ms) {
             THEMIS_WARN("Failed to parse change event for deletion: {}", e.what());
             continue;
         }
+    }
+    if (!it->status().ok()) {
+        throw error::dbOperationFailed(
+            "Scan changefeed timestamp retention range",
+            it->status().ToString());
     }
 
     THEMIS_INFO("Deleted {} old change events (before timestamp {})", count, before_timestamp_ms);

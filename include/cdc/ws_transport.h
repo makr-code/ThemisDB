@@ -13,7 +13,7 @@
  * ThemisDB - CDC WebSocket Transport
  *
  * Provides WebSocket-based delivery of CDC change events as an alternative
- * to the SSE-based SseConnectionManager.  Unlike SSE (server-push only),
+ * to the single-owner HTTP CDC/SSE polling path. Unlike SSE (server-push only),
  * WebSocket connections support bidirectional control frames so clients can
  * dynamically add or remove named subscriptions without reconnecting.
  *

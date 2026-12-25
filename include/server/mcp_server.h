@@ -60,7 +60,10 @@ class PolicyEngine;
 class AuthMiddleware;
 namespace query { class QueryEngine; }
 namespace prompt_engineering { class PromptManager; }
-namespace metadata { class IMetadataSecurityProvider; }
+namespace metadata {
+class IMetadataSecurityProvider;
+enum class MetadataOperation;
+}
 
 namespace server {
 
@@ -143,6 +146,15 @@ public:
      */
     void registerMcpToolEndpoint(
         themis::api::McpToolEndpointRegistration registration);
+
+    /**
+     * @brief Register one explicit, collision-checked MCP resource contribution.
+     * @param registration Complete module-owned resource metadata and callback.
+     * @throws std::invalid_argument for incomplete or duplicate URIs.
+     * @throws std::logic_error when the server is already running.
+     */
+    void registerMcpResourceEndpoint(
+        themis::api::McpResourceEndpointRegistration registration);
 
     /**
      * @brief Return the authenticated transport identity for the active dispatch.
@@ -263,6 +275,16 @@ public:
      *       construct a manager and is not used by `get_schema`.
      */
     void attachSchemaManager(std::shared_ptr<SchemaManager> manager);
+
+    /**
+     * @brief Attach the single host-owned SecondaryIndexManager.
+     * @param manager Canonical host identity. Null keeps index-backed MCP
+     *        query access explicitly unavailable.
+     * @throws std::logic_error when called after transports start.
+     * @throws std::invalid_argument when the manager is bound to another DB.
+     */
+    void attachSecondaryIndexManager(
+        std::shared_ptr<SecondaryIndexManager> manager);
 
     /**
      * @brief Attaches the shared tenant-aware entity mutation service.
@@ -443,19 +465,6 @@ private:
      */
     json toolDropIndex(const json& args);
     /**
-     * @brief Tool List Indexes.
-     * @param[in] args Input parameter.
-     * @return Return value.
-     */
-    json toolListIndexes(const json& args);
-    /**
-     * @brief Tool Get Stats.
-     * @param[in] args Input parameter.
-     * @return Return value.
-     */
-    json toolGetStats(const json& args);
-
-    /**
      * @brief Tool Get Error Info.
      * @param[in] args Input parameter.
      * @return Return value.
@@ -590,18 +599,6 @@ private:
      */
     void registerDefaultResources();
     /**
-     * @brief Resource Schema.
-     * @param[in] uri Input parameter.
-     * @return Return value.
-     */
-    json resourceSchema(const std::string& uri);
-    /**
-     * @brief Resource Stats.
-     * @param[in] uri Input parameter.
-     * @return Return value.
-     */
-    json resourceStats(const std::string& uri);
-    /**
      * @brief Resource Metadata.
      * @param[in] uri Input parameter.
      * @return Return value.
@@ -641,7 +638,8 @@ private:
      */
     json promptEntityOperation(const std::string& name, const json& args);
 
-    [[nodiscard]] std::optional<json> authorizeMetadataRead() const;
+    [[nodiscard]] std::optional<json> authorizeMetadataRead(
+        metadata::MetadataOperation operation) const;
     [[nodiscard]] std::optional<json> authorizeQueryExecution(
         const json& args) const;
     [[nodiscard]] std::optional<json> revalidateNetworkCredential() const;

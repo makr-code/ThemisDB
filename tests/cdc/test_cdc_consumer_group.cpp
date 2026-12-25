@@ -959,6 +959,28 @@ TEST_F(ConsumerGroupTest, AtLeastOnce_AcknowledgeDoesNotGoBackward) {
     EXPECT_EQ(manager_->getCommittedOffset("alo-no-backward"), last_seq);
 }
 
+TEST_F(ConsumerGroupTest, AtLeastOnce_CorruptRedeliveryFailsClosed) {
+    ConsumerGroupConfig cfg;
+    cfg.group_id = "alo-corrupt-redelivery";
+    cfg.consumer_count = 1;
+    manager_->createGroup(cfg);
+
+    addEvents(1, "redelivery");
+    const auto events = manager_->fetchEventsAtLeastOnce(
+        cfg.group_id, "worker-0", *changefeed_, 10, 1);
+    ASSERT_EQ(events.size(), 1u);
+    ASSERT_TRUE(db_->getDB()->Put(
+        rocksdb::WriteOptions{},
+        "changefeed:00000000000000000001",
+        "{corrupt").ok());
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+
+    EXPECT_THROW(
+        manager_->fetchEventsAtLeastOnce(
+            cfg.group_id, "worker-0", *changefeed_, 10, 1),
+        std::runtime_error);
+}
+
 // ============================================================
 // JSON serialisation helpers
 // ============================================================

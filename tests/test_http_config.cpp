@@ -30,7 +30,13 @@ using tcp = net::ip::tcp;
 class HttpConfigTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        const std::string db_path = "data/themis_http_config_test";
+        const std::string db_path =
+            (std::filesystem::temp_directory_path() /
+             ("themis_http_config_test-" +
+              std::to_string(std::chrono::steady_clock::now()
+                                 .time_since_epoch()
+                                 .count()))).string();
+        db_path_ = db_path;
         if (std::filesystem::exists(db_path)) {
             std::filesystem::remove_all(db_path);
         }
@@ -49,7 +55,15 @@ protected:
     }
     void TearDown() override {
         if (server_) server_->stop();
+        server_.reset();
+        tx_manager_.reset();
+        vector_index_.reset();
+        graph_index_.reset();
+        secondary_index_.reset();
         storage_->close();
+        storage_.reset();
+        std::error_code ignored;
+        std::filesystem::remove_all(db_path_, ignored);
     }
     http::response<http::string_body> post(const std::string& target, const json& body) {
         try {
@@ -86,6 +100,7 @@ protected:
     std::shared_ptr<themis::GraphIndexManager> graph_index_;
     std::shared_ptr<themis::VectorIndexManager> vector_index_;
     std::shared_ptr<themis::TransactionManager> tx_manager_;
+    std::string db_path_;
 };
 
 TEST_F(HttpConfigTest, PostConfig_UpdateLoggingAcceptsJson) {
