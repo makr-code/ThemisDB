@@ -28,11 +28,13 @@ Usage
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
-import shutil
+import stat
 import sys
+import tempfile
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -49,6 +51,9 @@ TOOL_VERSION = "1.0.0"
 AI_WORKING = Path("ai_working")
 COMPACT_DIR = AI_WORKING / "compact"
 INDEX_FILE = COMPACT_DIR / "INDEX.md"
+MANIFEST_FILE = COMPACT_DIR / "MANIFEST.json"
+SUMMARY_FILE = COMPACT_DIR / "COMPACT_RUN_SUMMARY.json"
+SOURCE_SUFFIXES = {".md", ".txt", ".json", ".yml", ".yaml"}
 
 # Files that must never be archived or removed
 PINNED_FILES = {
@@ -146,7 +151,144 @@ def _safe_read(p: Path) -> str:
         raise RuntimeError(f"Unable to read compaction source {p}: {exc}") from exc
 
 
+def _check_path(p: Path) -> None:
+    """Reject symlinks in every existing component and paths outside the workspace."""
+    root = Path.cwd()
+    if p.is_absolute() or ".." in p.parts:
+        raise RuntimeError(f"Invalid workspace path: {p}")
+    for parent in (p, *p.parents):
+        if parent == Path("."):
+            break
+        if parent.is_symlink():
+            raise RuntimeError(f"Symlink not allowed: {parent}")
+    if not p.resolve().is_relative_to(root):
+        raise RuntimeError(f"Path outside workspace: {p}")
+
+
+def _regular_file(p: Path) -> None:
+    _check_path(p)
+    if not stat.S_ISREG(p.stat().st_mode):
+        raise RuntimeError(f"Not a regular file: {p}")
+
+
+def _source_entries() -> List[FileEntry]:
+    files = []
+    for p in sorted(AI_WORKING.iterdir()):
+        _check_path(p)
+        if p.is_dir() or p.name in PINNED_FILES or p.suffix.lower() not in SOURCE_SUFFIXES:
+            continue
+        _regular_file(p)
+        info = p.stat()
+        files.append(FileEntry(p, datetime.fromtimestamp(info.st_mtime, tz=UTC), info.st_size))
+    return files
+
+
+def _validate_utc_timestamp(value: str) -> None:
+    timestamp = datetime.fromisoformat(value)
+    if timestamp.tzinfo is None or timestamp.utcoffset() != timedelta(0):
+        raise ValueError("timestamp must have a UTC offset")
+
+
+def _validate_manifest() -> None:
+    _check_path(MANIFEST_FILE)
+    if not MANIFEST_FILE.exists():
+        return
+    _regular_file(MANIFEST_FILE)
+    try:
+        data = json.loads(MANIFEST_FILE.read_text(encoding="utf-8"))
+        if (not isinstance(data, dict) or set(data) != {"schema_version", "status", "generated_at", "sources"}
+                or type(data["schema_version"]) is not int or data["schema_version"] != 1
+                or data["status"] not in ("complete", "updating")
+                or not isinstance(data["generated_at"], str)
+                or not isinstance(data["sources"], list)
+                or (data["status"] == "updating" and data["sources"])):
+            raise ValueError("invalid envelope")
+        _validate_utc_timestamp(data["generated_at"])
+        seen = set()
+        for record in data["sources"]:
+            if not isinstance(record, dict) or set(record) != {
+                "path", "topic", "sha256", "size_bytes", "source_mtime", "lifecycle_state"
+            }:
+                raise ValueError("invalid record")
+            path = record["path"]
+            if (not isinstance(path, str) or Path(path).as_posix() != path
+                    or len(Path(path).parts) != 2 or Path(path).parts[0] != "ai_working"
+                    or path in seen or Path(path).name in PINNED_FILES
+                    or Path(path).suffix.lower() not in SOURCE_SUFFIXES
+                    or record["topic"] != _classify_topic(Path(path).stem.upper())
+                    or not isinstance(record["sha256"], str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", record["sha256"])
+                    or type(record["size_bytes"]) is not int or record["size_bytes"] < 0
+                    or not isinstance(record["source_mtime"], str)
+                    or record["lifecycle_state"] != "active"):
+                raise ValueError("invalid source")
+            _check_path(Path(path))
+            _validate_utc_timestamp(record["source_mtime"])
+            seen.add(path)
+    except (OSError, UnicodeError, ValueError, TypeError, KeyError) as exc:
+        raise RuntimeError(f"Invalid manifest {MANIFEST_FILE}: {exc}") from exc
+
+
+def _manifest(status: str, entries: List[FileEntry]) -> dict:
+    records = []
+    for entry in entries:
+        _regular_file(entry.path)
+        try:
+            content = entry.path.read_bytes()
+            info = entry.path.stat()
+        except OSError as exc:
+            raise RuntimeError(f"Unable to read manifest source {entry.path}: {exc}") from exc
+        if info.st_size != len(content) or info.st_size != entry.size or (
+            datetime.fromtimestamp(info.st_mtime, tz=UTC) != entry.mtime
+        ):
+            raise RuntimeError(f"Source changed while generating manifest: {entry.path}")
+        records.append({
+            "path": entry.path.as_posix(),
+            "topic": _classify_topic(entry.path.stem.upper()),
+            "sha256": hashlib.sha256(content).hexdigest(),
+            "size_bytes": len(content),
+            "source_mtime": entry.mtime.isoformat(),
+            "lifecycle_state": "active",
+        })
+    return {"schema_version": 1, "status": status, "generated_at": datetime.now(UTC).isoformat(),
+            "sources": records}
+
+
+def _write_manifest(data: dict) -> None:
+    _check_path(MANIFEST_FILE)
+    MANIFEST_FILE.parent.mkdir(parents=True, exist_ok=True)
+    temp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=MANIFEST_FILE.parent,
+                                         prefix=".manifest-", delete=False) as temp:
+            temp_name = temp.name
+            temp.write(json.dumps(data, indent=2, ensure_ascii=True) + "\n")
+        os.replace(temp_name, MANIFEST_FILE)
+    finally:
+        if temp_name and os.path.exists(temp_name):
+            os.unlink(temp_name)
+
+
+def _preflight() -> None:
+    """Validate managed paths before any generated output or lifecycle mutation."""
+    _check_path(AI_WORKING)
+    _check_path(COMPACT_DIR)
+    for p in (INDEX_FILE, SUMMARY_FILE, MANIFEST_FILE):
+        _check_path(p)
+        if p.exists():
+            _regular_file(p)
+    _validate_manifest()
+    for p in sorted(AI_WORKING.iterdir()):
+        _check_path(p)
+        if p.is_dir() and p.name.startswith("ARCHIVE_"):
+            for child in sorted(p.iterdir()):
+                _regular_file(child)
+        elif not p.is_dir():
+            _regular_file(p)
+
+
 def _write_if_changed(p: Path, content: str, dry_run: bool) -> bool:
+    _check_path(p)
     if not dry_run:
         p.parent.mkdir(parents=True, exist_ok=True)
         existing = p.read_text(encoding="utf-8") if p.exists() else ""
@@ -163,15 +305,7 @@ def _write_if_changed(p: Path, content: str, dry_run: bool) -> bool:
 
 def compact(dry_run: bool, stats: Stats) -> None:
     """Group ai_working/ root files by topic and produce compact wiki pages."""
-    files: List[FileEntry] = []
-    for p in sorted(AI_WORKING.iterdir()):
-        if p.is_dir():
-            continue
-        if p.name in PINNED_FILES:
-            continue
-        if p.suffix.lower() not in {".md", ".txt", ".json", ".yml", ".yaml"}:
-            continue
-        files.append(FileEntry(path=p, mtime=_mtime(p), size=p.stat().st_size))
+    files = _source_entries()
 
     # Group by topic
     by_topic: Dict[str, List[FileEntry]] = defaultdict(list)
@@ -182,13 +316,19 @@ def compact(dry_run: bool, stats: Stats) -> None:
     now_str = datetime.now(UTC).strftime("%Y-%m-%d")
     stats.topics = len(by_topic)
 
+    pages = []
     for topic, entries in sorted(by_topic.items()):
         entries.sort(key=lambda e: e.mtime, reverse=True)
         page = _build_compact_page(topic, entries, now_str)
         dest = COMPACT_DIR / f"{topic}.md"
+        _check_path(dest)
+        if dest.exists():
+            _regular_file(dest)
+        pages.append((dest, page, len(entries)))
+    for dest, page, count in pages:
         if _write_if_changed(dest, page, dry_run):
             stats.compacted += 1
-            print(f"  [compact] wrote {dest}  ({len(entries)} sources)")
+            print(f"  [compact] wrote {dest}  ({count} sources)")
 
     # Always regenerate index
     _write_index(by_topic, now_str, dry_run)
@@ -290,6 +430,7 @@ def archive(archive_days: int, dry_run: bool, stats: Stats) -> None:
     cutoff = datetime.now(UTC) - timedelta(days=archive_days)
     archive_label = cutoff.strftime("ARCHIVE_PRE_%Y_%m")
     dest_dir = AI_WORKING / archive_label
+    _check_path(dest_dir)
 
     moved: List[Path] = []
     for p in sorted(AI_WORKING.iterdir()):
@@ -393,6 +534,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="Print actions without modifying files")
     ap.add_argument("--repo-root", default=".", help="Repository root (default: .)")
     args = ap.parse_args(argv)
+    if args.archive_days < 0 or args.cleanup_days < 0:
+        ap.error("Age thresholds must be non-negative")
 
     # Change to repo root so relative paths work
     os.chdir(args.repo_root)
@@ -400,7 +543,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if not (args.compact or args.archive or args.cleanup or args.all):
         ap.error("Specify at least one mode: --compact, --archive, --cleanup, or --all")
 
-    if not AI_WORKING.is_dir():
+    if AI_WORKING.is_symlink() or not AI_WORKING.is_dir():
         print(f"ERROR: {AI_WORKING} not found — run from repository root", file=sys.stderr)
         return 1
 
@@ -416,6 +559,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     stats = Stats()
 
+    _preflight()
+    # Read all inputs before publishing an invalidation marker or moving sources.
+    _manifest("complete", _source_entries())
+    if not args.dry_run:
+        _write_manifest(_manifest("updating", []))
+
     if run_compact:
         print("=== compact ===")
         compact(args.dry_run, stats)
@@ -430,6 +579,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("=== cleanup ===")
         cleanup(args.cleanup_days, args.dry_run, stats)
         print()
+
+    if not args.dry_run:
+        _write_manifest(_manifest("complete", _source_entries()))
+        print(f"  manifest written : {MANIFEST_FILE}")
+    else:
+        print("  [dry-run] manifest would be refreshed after selected operations")
 
     print("=== summary ===")
     print(f"  topics compacted : {stats.topics}")
@@ -450,11 +605,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "files_removed": stats.removed,
         },
     }
-    summary_path = AI_WORKING / "compact" / "COMPACT_RUN_SUMMARY.json"
     if not args.dry_run:
-        summary_path.parent.mkdir(parents=True, exist_ok=True)
-        summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
-        print(f"  summary written  : {summary_path}")
+        _check_path(SUMMARY_FILE)
+        SUMMARY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        SUMMARY_FILE.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        print(f"  summary written  : {SUMMARY_FILE}")
 
     return 0
 
