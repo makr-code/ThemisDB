@@ -715,7 +715,7 @@ Reuse the existing dispatcher.
         ):
             result = queue.process_queue(self.root, "owner/repo")
 
-        self.assertEqual(result["action"], "waiting_for_completion")
+        self.assertEqual(result["action"], "would_request_completion_recovery")
         self.assertIn("open checkboxes", " ".join(result["missing"]))
 
     def test_pr_without_changed_files_is_not_complete(self):
@@ -1189,6 +1189,111 @@ Reuse the existing dispatcher.
     def test_new_pr_without_checks_is_not_a_queue_error(self):
         with patch.object(queue, "_json", return_value=[]):
             self.assertEqual(queue._checks(self.root, "owner/repo", 9), [])
+
+    def test_checks_keep_only_latest_run_for_each_name(self):
+        checks = [
+            {
+                "name": "Validate",
+                "workflow": "Gate: PR Core",
+                "bucket": "fail",
+                "startedAt": "2026-12-25T05:00:00Z",
+                "completedAt": "2026-12-25T05:01:00Z",
+            },
+            {
+                "name": "Validate",
+                "workflow": "Gate: PR Core",
+                "bucket": "pass",
+                "startedAt": "2026-12-25T05:02:00Z",
+                "completedAt": "2026-12-25T05:03:00Z",
+            },
+            {
+                "name": "Analyze",
+                "workflow": "CodeQL",
+                "bucket": "pass",
+                "startedAt": "2026-12-25T05:00:00Z",
+                "completedAt": "2026-12-25T05:04:00Z",
+            },
+        ]
+        with patch.object(queue, "_json", return_value=checks):
+            result = queue._checks(self.root, "owner/repo", 9)
+
+        self.assertEqual(len(result), 2)
+        latest = next(check for check in result if check["name"] == "Validate")
+        self.assertEqual(latest["bucket"], "pass")
+
+    def test_incomplete_non_draft_pr_is_returned_to_draft_and_resumed(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        pull = {
+            "state": "open",
+            "draft": False,
+            "body": CONTRACT_BODY.replace(
+                "- TODOs: [x] inspect, [x] implement, [x] verify",
+                "- TODOs: [x] inspect, [ ] implement, [ ] verify",
+            ),
+            "changed_files": 1,
+            "mergeable_state": "clean",
+            "head": {"sha": "head-sha"},
+        }
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(
+                queue,
+                "_request_pr_completion_recovery",
+                return_value=True,
+            ) as recover,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "requested_completion_recovery")
+        self.assertTrue(result["returned_to_draft"])
+        recover.assert_called_once_with(
+            self.root,
+            "owner/repo",
+            active,
+            9,
+            pull,
+            ["TODOs contain open checkboxes"],
+            apply=True,
+        )
+
+    def test_completion_recovery_undoes_ready_state_before_steering(self):
+        pull = {
+            "draft": False,
+            "head": {"sha": "head-sha"},
+        }
+        with (
+            patch.object(queue, "_pull_request_comments", return_value=[]),
+            patch.object(queue, "_run") as run,
+            patch.object(queue, "_api") as api,
+        ):
+            self.assertTrue(
+                queue._request_pr_completion_recovery(
+                    self.root,
+                    "owner/repo",
+                    issue(7),
+                    9,
+                    pull,
+                    ["TODOs contain open checkboxes"],
+                    apply=True,
+                )
+            )
+
+        run.assert_called_once_with(
+            self.root,
+            ["pr", "ready", "--undo", "9", "--repo", "owner/repo"],
+        )
+        self.assertIn(
+            "@copilot Continue this existing pull request through completion",
+            api.call_args.kwargs["fields"]["body"],
+        )
 
     def test_draft_pr_with_passing_required_checks_becomes_ready(self):
         active = issue(

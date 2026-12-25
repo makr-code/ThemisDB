@@ -241,7 +241,11 @@ The queue additionally requires a non-empty changed-file set, completed TODO
 checkboxes, actionable Research/Plan/Execution fields, and every configured
 workflow family before a non-Draft PR can release the slot. This prevents an
 agent from reporting a completed task while the implementation or checks remain
-incomplete.
+incomplete. If a Copilot task marks a PR Ready for review before that contract
+is complete, the queue returns it to Draft and posts one SHA-keyed `@copilot`
+completion-recovery comment with the exact missing fields. The next Coding
+Agent session continues the same branch; it does not wait for a human to reopen
+the task or create another PR.
 Human-scoped issues instead carry a `## Human Scoping Gate`: they must not be
 assigned to Copilot and must be split into single-checkbox implementation
 issues before entering `queue/roadmap-copilot`.
@@ -251,7 +255,9 @@ check reports `pass` or an explicitly expected `skip`, the PR exposes evidence
 from the Core, File-Size, Docs-Metadata, Workflow-Guidelines, and CodeQL
 workflow families, and no merge conflict is present. This explicit workflow
 contract is used because GitHub reports no classic required checks for
-`develop`. It never approves or merges a PR. Multiple delegated queue issues,
+`develop`. Check suites are evaluated by the latest run for each workflow/name;
+an older failed attempt does not override a later successful rerun. It never
+approves or merges a PR. Multiple delegated queue issues,
 missing required checks, ambiguous linked PRs, or closed-unmerged PRs fail
 closed or route to human intervention. A timeline cross-reference is accepted
 only when the PR also has a closing keyword, the Copilot branch contains the
@@ -316,6 +322,10 @@ setup contract. It is recognized only at that exact path and must remain on the
 default branch. Its single `copilot-setup-steps` job prepares Python validation
 tools, bootstraps the pinned vcpkg submodule, publishes vcpkg environment
 variables, and restores dependency/download caches before Copilot begins work.
+It also initializes the pinned `llama.cpp`, `whisper.cpp`,
+`stable-diffusion.cpp`, `ffmpeg`, and `external/GIUF` submodules so modular and
+monolithic validation can run without treating missing repository content as an
+external blocker.
 The setup workflow is intentionally limited to shared prerequisites; source
 changes still use the smallest module-specific build and CTest targets.
 
