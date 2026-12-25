@@ -53,6 +53,16 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.root = Path(self.temp_dir.name)
+        self.pull_files_patcher = patch.object(
+            queue,
+            "_pull_request_files",
+            return_value=[
+                ".github/workflows/example.yml",
+                "docs/example.md",
+                "tests/example.py",
+            ],
+        )
+        self.pull_files_patcher.start()
         self.comment_contract_patcher = patch.object(
             queue,
             "_copilot_comment_contract",
@@ -69,6 +79,7 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
     def tearDown(self):
         self.pull_comments_patcher.stop()
         self.comment_contract_patcher.stop()
+        self.pull_files_patcher.stop()
         self.temp_dir.cleanup()
 
     def test_dispatches_oldest_candidate_only(self):
@@ -750,6 +761,18 @@ Reuse the existing dispatcher.
         self.assertEqual(result["action"], "would_request_completion_recovery")
         self.assertIn("open checkboxes", " ".join(result["missing"]))
 
+    def test_bold_task_summary_is_parsed_for_completion(self):
+        summary = """\
+## Copilot Task Summary
+
+- **Research:** inspected implementation and tests.
+- **Plan:** add one focused regression.
+- **TODOs:** [x] inspect, [x] implement, [x] verify
+- **Execution:** all TODOs completed.
+"""
+
+        self.assertEqual(queue._pr_contract_issues(summary), [])
+
     def test_pr_without_changed_files_is_not_complete(self):
         active = issue(
             1,
@@ -1253,6 +1276,43 @@ Reuse the existing dispatcher.
         latest = next(check for check in result if check["name"] == "Validate")
         self.assertEqual(latest["bucket"], "pass")
 
+    def test_required_workflows_are_path_scoped(self):
+        self.assertEqual(
+            queue._required_review_workflows(
+                ["tests/ai/test_eval.cpp", "src/ai/ROADMAP.md"]
+            ),
+            {
+                "Gate: PR File Size",
+                "Gate: PR Core",
+                "CodeQL",
+            },
+        )
+        self.assertEqual(
+            queue._required_review_workflows(
+                [
+                    ".github/workflows/example.yml",
+                    "docs/operations/example.md",
+                    "tests/example.py",
+                ]
+            ),
+            {
+                "Gate: PR File Size",
+                "Gate: PR Core",
+                "Gate: PR Doc Metadata",
+                "Gate: Workflow Guidelines Compliance",
+                "CodeQL",
+            },
+        )
+
+    def test_pull_request_files_fail_closed_when_empty(self):
+        self.pull_files_patcher.stop()
+        try:
+            with patch.object(queue, "_json", return_value=[]):
+                with self.assertRaisesRegex(RuntimeError, "no changed-file inventory"):
+                    queue._pull_request_files(self.root, "owner/repo", 9)
+        finally:
+            self.pull_files_patcher.start()
+
     def test_incomplete_non_draft_pr_is_returned_to_draft_and_resumed(self):
         active = issue(
             1,
@@ -1377,6 +1437,55 @@ Reuse the existing dispatcher.
         self.assertIn(queue.READY_TO_MERGE_LABEL, replace.call_args.args[3])
         self.assertIn(queue.QUEUE_LABEL, replace.call_args.args[4])
         self.assertIn(queue.DELEGATED_LABEL, replace.call_args.args[4])
+        self.assertEqual(result["next"]["action"], "idle")
+
+    def test_draft_code_only_pr_does_not_wait_for_inapplicable_doc_workflows(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        pull = {
+            "state": "open",
+            "draft": True,
+            "body": CONTRACT_BODY,
+            "changed_files": 1,
+            "mergeable_state": "clean",
+        }
+        applicable = {
+            "Gate: PR File Size",
+            "Gate: PR Core",
+            "CodeQL",
+        }
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(
+                queue,
+                "_pull_request_files",
+                return_value=["tests/ai/test_eval.cpp"],
+            ),
+            patch.object(
+                queue,
+                "_checks",
+                return_value=[
+                    {
+                        "name": workflow,
+                        "workflow": workflow,
+                        "bucket": "pass",
+                    }
+                    for workflow in sorted(applicable)
+                ],
+            ),
+            patch.object(queue, "_run"),
+            patch.object(queue, "_replace_labels"),
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "marked_ready")
         self.assertEqual(result["next"]["action"], "idle")
 
     def test_closed_unmerged_pr_requires_human(self):

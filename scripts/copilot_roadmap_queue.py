@@ -25,9 +25,11 @@ COPILOT_COMMENT_AUTHORS = {"copilot", "copilot-swe-agent"}
 MAX_QUEUE_ISSUES = 100
 ROADMAP_SOURCE_MARKER = "Developer diary source key:"
 TRUSTED_ISSUE_BOTS = {"github-actions[bot]", "app/github-actions"}
-REQUIRED_REVIEW_WORKFLOWS = {
-    "Gate: PR Core",
+ALWAYS_REQUIRED_REVIEW_WORKFLOWS = {
     "Gate: PR File Size",
+}
+REQUIRED_REVIEW_WORKFLOWS = ALWAYS_REQUIRED_REVIEW_WORKFLOWS | {
+    "Gate: PR Core",
     "Gate: PR Doc Metadata",
     "Gate: Workflow Guidelines Compliance",
     "CodeQL",
@@ -282,6 +284,136 @@ def _checks(repo_root: Path, repo: str, number: int) -> list[dict[str, Any]]:
     return [check for _, check in sorted(latest.values(), key=lambda item: item[0][1])]
 
 
+def _pull_request_files(repo_root: Path, repo: str, number: int) -> list[str]:
+    pages = _json(
+        repo_root,
+        [
+            "api",
+            "--paginate",
+            "--slurp",
+            f"repos/{repo}/pulls/{number}/files?per_page=100",
+        ],
+    )
+    paths = [
+        str(item.get("filename") or "").replace("\\", "/")
+        for page in (pages if isinstance(pages, list) else [pages])
+        for item in (page if isinstance(page, list) else [page])
+        if isinstance(item, dict) and item.get("filename")
+    ]
+    if not paths:
+        raise RuntimeError(
+            f"pull request #{number} returned no changed-file inventory"
+        )
+    return sorted(set(paths))
+
+
+def _required_review_workflows(files: list[str]) -> set[str]:
+    required = set(ALWAYS_REQUIRED_REVIEW_WORKFLOWS)
+    paths = [path.casefold() for path in files]
+    if any(
+        path.startswith(
+            (
+                "cmake/",
+                "src/",
+                "include/",
+                "tests/",
+                "benchmarks/",
+                "tools/",
+                "scripts/",
+                ".github/workflows/",
+                ".github/actions/",
+                ".github/scripts/",
+                "docker/",
+            )
+        )
+        or path
+        in {
+            "cmakelists.txt",
+            "cmakepresets.json",
+            "vcpkg.json",
+            "vcpkg-configuration.json",
+            "dockerfile",
+            ".github/workflow_guidelines.md",
+            ".github/workflow_registry.md",
+        }
+        for path in paths
+    ):
+        required.add("Gate: PR Core")
+    if any(
+        path.startswith(
+            (
+                "docs/",
+                "audit/",
+                "security/",
+                "ai_context/",
+                ".github/",
+                "tests/",
+            )
+        )
+        and path.endswith(".md")
+        or path.startswith("src/") and path.endswith("/features.md")
+        or path
+        in {
+            "changelog.md",
+            "roadmap.md",
+            "release_strategy.md",
+            "security.md",
+            "versioning.md",
+            "readme.md",
+            "quickstart.md",
+            "setup.md",
+            "contributing.md",
+            "support.md",
+            "index.md",
+            "log.md",
+            "ai_wiki_integration_playbook.md",
+            "documentation_governance.md",
+        }
+        for path in paths
+    ):
+        required.add("Gate: PR Doc Metadata")
+    if any(
+        path.startswith((".github/workflows/", ".github/actions/"))
+        or path
+        in {
+            ".github/workflow_guidelines.md",
+            ".github/workflow_registry.md",
+        }
+        for path in paths
+    ):
+        required.add("Gate: Workflow Guidelines Compliance")
+    if any(
+        path.endswith(
+            (
+                ".c",
+                ".cc",
+                ".cpp",
+                ".cxx",
+                ".h",
+                ".hh",
+                ".hpp",
+                ".hxx",
+                ".go",
+                ".java",
+                ".kt",
+                ".kts",
+                ".js",
+                ".jsx",
+                ".ts",
+                ".tsx",
+                ".py",
+                ".rb",
+                ".rs",
+                ".cs",
+                ".swift",
+            )
+        )
+        for path in paths
+    ):
+        required.add("CodeQL")
+    return required
+
+
 def _pull_request_comments(
     repo_root: Path,
     repo: str,
@@ -378,7 +510,7 @@ def _summary_from_text(text: str) -> str | None:
 def _pr_contract_issues(summary: str) -> list[str]:
     issues: list[str] = []
     todo_match = re.search(
-        r"(?im)^-\s+TODOs:\s*(.+?)\s*$",
+        r"(?im)^-\s+(?:\*\*)?TODOs(?:\*\*)?\s*:\s*(.+?)\s*$",
         summary,
     )
     if not todo_match:
@@ -393,7 +525,7 @@ def _pr_contract_issues(summary: str) -> list[str]:
             issues.append("TODOs contain open checkboxes")
     for field in ("Research", "Plan", "Execution"):
         match = re.search(
-            rf"(?im)^-\s+{field}:\s*(.+?)\s*$",
+            rf"(?im)^-\s+(?:\*\*)?{field}(?:\*\*)?\s*:\s*(.+?)\s*$",
             summary,
         )
         if not match:
@@ -1102,17 +1234,20 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
             "pull_request": number,
             "reason": "required_checks_not_reported",
         }
+    changed_files = _pull_request_files(repo_root, repo, number)
+    required_workflows = _required_review_workflows(changed_files)
     workflow_names = {
         str(check.get("workflow") or "")
         for check in checks
     }
-    missing_workflows = sorted(REQUIRED_REVIEW_WORKFLOWS - workflow_names)
+    missing_workflows = sorted(required_workflows - workflow_names)
     if missing_workflows:
         return {
             "action": "waiting_for_checks",
             "issue": issue["number"],
             "pull_request": number,
             "missing_workflows": missing_workflows,
+            "required_workflows": sorted(required_workflows),
         }
     blocking = [
         check.get("name")
@@ -1147,6 +1282,7 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
             "issue": issue["number"],
             "pull_request": number,
             "blocking": blocking,
+            "required_workflows": sorted(required_workflows),
         }
     if str(pull.get("mergeable_state") or "").casefold() == "dirty":
         if _request_pr_conflict_recovery(
