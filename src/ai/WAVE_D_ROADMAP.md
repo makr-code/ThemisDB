@@ -98,7 +98,7 @@ production incidents on the AI module.
 
 **Target:** Q1 2027 (requires representative-hardware runner)  
 **Owner:** AI module + QA team  
-**Output:** `tests/ai/test_ai_generation_soak_60min.cpp`, `tests/ai/test_cai_evaluation_soak.cpp`
+**Output:** `tests/ai/test_ai_generation_soak_60min.cpp`, `tests/ai/test_cai_evaluation_soak.cpp`, `tests/ai/test_ai_federated_round_stability_soak.cpp`
 
 ### Scope
 
@@ -112,7 +112,7 @@ production incidents on the AI module.
 
 - [x] Create `tests/ai/test_ai_generation_soak_60min.cpp` (label: `wave_d;soak;not_release_critical`) (Target: 2026-12)
 - [x] Add CAI 10-minute sustained evaluation test with deterministic provider callback (Target: 2026-12); live-provider and representative-hardware evidence remain pending
-- [ ] Add federated 30-minute round-stability test (Target: Q1 2027)
+- [x] Add federated 30-minute round-stability test using the production coordinator at 10 rounds/minute; focused contract and dimension-failure checks run separately from the 30-minute CTest soak (`tests/ai/test_ai_federated_round_stability_soak.cpp`) (Target: Q1 2027)
 - [x] Add retry-budget exhaustion soak scenario (Target: Q1 2027)
 - [ ] Execute full soak suite on representative hardware (Target: Q1 2027)
 - [ ] Publish soak results as Wave D evidence artefact (Target: Q1 2027)

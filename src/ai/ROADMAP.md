@@ -30,7 +30,7 @@ serving engine, a general AI/ML framework, or an isolated code-execution sandbox
 | Runtime | Prompt/configuration validation, exact endpoint allow-listing, selected-route retry/backoff, response mapping, and optional C1/C2/sandbox gates are present. | Requested capability strings are forwarded but not provider-acknowledged; artifact read-back is not code isolation. |
 | Public API | `AIPluginGenerator` exposes limits, transport callbacks, gates, seven outcome counters, and `CAIEvaluationResult` fallback/status fields. | Adding the trailing CAI status fields changes `CAIEvaluationResult` binary layout; binary consumers must rebuild. Calls on one generator instance remain unsynchronized. |
 | Tests | Focused tests cover prompt/config validation, no route failover, bounded retry, parsing, limits, gates, and both CAI degraded-state markers. | Injected endpoint callbacks do not exercise a live provider. |
-| Soak/stress | AI generation soak and high-cardinality stress test sources exist. | These use in-process stubs/simulations; they are not production-path, provider, or throughput evidence. |
+| Soak/stress | AI generation and high-cardinality tests exist; the federated 30-minute soak exercises the production `FederatedTrainingCoordinator`. | AI-generation stress uses an in-process stub; the federated test does not provide representative-hardware or provider evidence. |
 | Benchmark | `bench_ai_plugin_generator.cpp` measures validation, orchestration, and malformed-response handling using canned JSON. | It excludes model inference, provider queueing, output quality, and provider cost. |
 
 **Evidence maturity:** hardened component; module release readiness remains
@@ -470,7 +470,7 @@ human review time.
 ### D3: Soak Tests (Sustained Load)
 - [x] `tests/ai/test_ai_generation_soak_60min.cpp` source exists; it simulates the pipeline and does not invoke `AIPluginGenerator` (Target: 2026-12)
 - [x] CAI 10-min sustained evaluation test — 500 evaluations/min: `tests/ai/test_cai_evaluation_soak.cpp` uses the real integration with a deterministic callback; representative-hardware and provider evidence remain separate (Target: 2026-12)
-- [ ] Federated 30-min round-stability test (Target: Q1 2027)
+- [x] Federated 30-min round-stability test: real coordinator, 10 rounds/minute, convergence and dimension-failure checks (`tests/ai/test_ai_federated_round_stability_soak.cpp`; 30-minute soak registered separately) (Target: Q1 2027)
 - [ ] Execute full soak suite on representative hardware (Target: Q1 2027)
 
 ### D4: Representative-Hardware Baselines
