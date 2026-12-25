@@ -237,32 +237,53 @@ def _priority_rank(issue: dict[str, Any]) -> int:
 
 
 def _list_queue(repo_root: Path, repo: str) -> list[dict[str, Any]]:
-    issues = _json(
-        repo_root,
-        [
-            "issue",
-            "list",
-            "--repo",
-            repo,
-            "--state",
-            "open",
-            "--label",
-            QUEUE_LABEL,
-            "--limit",
-            str(MAX_QUEUE_ISSUES + 1),
-            "--json",
-            "number,title,body,labels,assignees,author,createdAt,url",
-        ],
-    )
-    if not isinstance(issues, list):
-        raise RuntimeError("GitHub returned an invalid queue issue inventory")
-    if len(issues) > MAX_QUEUE_ISSUES:
+    fields = "number,title,body,labels,assignees,author,state,createdAt,url"
+
+    def list_issues(
+        state: str,
+        selectors: list[str],
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        issues = _json(
+            repo_root,
+            [
+                "issue",
+                "list",
+                "--repo",
+                repo,
+                "--state",
+                state,
+                "--label",
+                QUEUE_LABEL,
+                *selectors,
+                "--limit",
+                str(limit),
+                "--json",
+                fields,
+            ],
+        )
+        if not isinstance(issues, list):
+            raise RuntimeError("GitHub returned an invalid queue issue inventory")
+        return issues
+
+    open_issues = list_issues("open", [], MAX_QUEUE_ISSUES + 1)
+    if len(open_issues) > MAX_QUEUE_ISSUES:
         raise RuntimeError(
             f"Copilot queue inventory exceeds the bounded {MAX_QUEUE_ISSUES} issue limit"
         )
+    closed_active = [
+        *list_issues("closed", ["--search", f"label:{DELEGATED_LABEL}"], 2),
+        *list_issues("closed", ["--search", f"label:{WORKING_LABEL}"], 2),
+        *list_issues("closed", ["--assignee", COPILOT_ASSIGNEE], 2),
+    ]
+    issues = {
+        issue["number"]: issue
+        for issue in [*open_issues, *closed_active]
+        if isinstance(issue, dict) and isinstance(issue.get("number"), int)
+    }
     candidates = [
         issue
-        for issue in issues
+        for issue in issues.values()
         if ROADMAP_SOURCE_MARKER in str(issue.get("body") or "")
     ]
     owner = repo.partition("/")[0].casefold()
@@ -1027,7 +1048,12 @@ def _dispatch_next(
     apply: bool,
 ) -> dict[str, Any]:
     candidates = sorted(
-        (issue for issue in queue if issue["number"] != excluded_issue),
+        (
+            issue
+            for issue in queue
+            if issue["number"] != excluded_issue
+            and str(issue.get("state") or "open").casefold() == "open"
+        ),
         key=lambda issue: (
             _priority_rank(issue),
             issue.get("createdAt") or "",
@@ -1051,7 +1077,11 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
         )
     if not active:
         candidates = sorted(
-            queue,
+            (
+                issue
+                for issue in queue
+                if str(issue.get("state") or "open").casefold() == "open"
+            ),
             key=lambda issue: (
                 _priority_rank(issue),
                 issue.get("createdAt") or "",
@@ -1148,6 +1178,21 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
                         {QUEUE_LABEL, DELEGATED_LABEL, WORKING_LABEL},
                     )
                 return result
+        if str(issue.get("state") or "open").casefold() == "closed":
+            result = {
+                "action": "needs_human" if apply else "would_mark_needs_human",
+                "issue": issue["number"],
+                "reason": "closed_issue_without_linked_pr",
+            }
+            if apply:
+                _replace_labels(
+                    repo_root,
+                    repo,
+                    issue,
+                    {NEEDS_HUMAN_LABEL},
+                    {QUEUE_LABEL, DELEGATED_LABEL, WORKING_LABEL},
+                )
+            return result
         return {"action": "waiting_for_copilot_pr", "issue": issue["number"]}
 
     number, pull = linked_open[0]
