@@ -73,10 +73,13 @@ ctest --test-dir <build-dir> -R '^test_cai_evaluation_soak_10min$' --output-on-f
 ```
 
 The 10-minute test schedules 500 real CAI/ethics evaluations per minute using
-a deterministic prompt callback, rejects degraded results, and compares each
-minute's p95 latency to the first (at most twice the baseline plus 2 ms timer
-noise allowance). It is not a live-provider or representative-hardware
-baseline; the full Wave D hardware run remains separate.
+a deterministic prompt callback, rejects degraded or invalid results at a
+zero safety threshold, and compares each minute's p95 latency to the first
+(at most twice the baseline plus 2 ms timer noise allowance). The fixed
+duration does not use `THEMIS_SOAK_DURATION_MULTIPLIER`. This is an
+orchestration stability test, not a safety-quality assessment, live-provider
+measurement, or representative-hardware baseline; the full Wave D hardware
+run remains separate.
 
 ## Integrationsueberblick
 

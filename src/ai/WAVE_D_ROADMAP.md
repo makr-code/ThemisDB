@@ -11,6 +11,7 @@ Human_Author: "unknown"
 ---
 
 Exact model backend not verifiable from final document text alone.
+The Created date records metadata introduction; the original document creation date is unknown.
 
 # AI Module — Wave D Operability Hardening Roadmap
 
