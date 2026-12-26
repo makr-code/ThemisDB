@@ -900,6 +900,17 @@ Die folgenden Tool-Gruppen sind geplant und werden auf `develop` implementiert. 
 | `hybrid_search` | BM25 + Vektor kombiniert |
 | `rag_retrieve` | Vollständige RAG-Pipeline (embed → search → rerank) |
 | `vector_index_list` | Verfügbare Vektor-Indizes auflisten |
+| `vector_index_inventory` | Administratives systemweites Inventar host-eigener Scoped-Vector-Indizes |
+
+`vector_index_list` bleibt tenant- und collection-begrenzt. Davon getrennt
+verwendet `vector_index_inventory` die vorhandene MCP-Netzwerkfreigabe
+`admin` und zusätzlich zwingend den Scope `vector:index:inventory`. Die
+Quelle ist ausschließlich die host-eigene `ScopedVectorWriterRegistry`.
+Ergebnisse tragen `source_generation` und `completeness` (`complete`,
+`partial`, `failed`). Optionale Paginierung nutzt genau einen opaken,
+serververwalteten Cursor; `offset` und ein geänderter Seitenwert bei
+Fortsetzung werden abgewiesen. Sekundärindex-Metadaten, ein globaler Legacy-
+`VectorIndexManager`, ANN-Probing und Readiness-Schätzung sind keine Quelle.
 
 ### Gruppe 3: Plugin & LLM Management (Target: Q1 2027)
 

@@ -2132,12 +2132,23 @@ set(THEMIS_CORE_SOURCES
 
     ../src/metadata/schema_manager.cpp
     ../src/metadata/schema_read_operation.cpp
+    ../src/metadata/schema_diff_read_operation.cpp
+    ../src/metadata/schema_validation_operation.cpp
     ../src/metadata/metadata_stats_read_operation.cpp
     ../src/index/index_list_read_operation.cpp
+    ../src/index/vector_index_inventory_operation.cpp
+    ../src/index/vector_index_list_read_operation.cpp
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/metadata/endpoints/http_schema_read.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_schema_read.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_schema_diff.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_schema_validation.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_metadata_stats_read.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/index/endpoints/mcp_index_list_read.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/index/endpoints/mcp_vector_index_inventory.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/index/endpoints/mcp_vector_index_list.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/server/endpoints/mcp_entity_read.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/graph/endpoints/mcp_graph_node_read.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/query/endpoints/mcp_query_read.cpp>
     ../src/metadata/statistics_collector.cpp
     ../src/metadata/information_schema.cpp
     ../src/metadata/schema_constraints.cpp
@@ -2247,6 +2258,7 @@ set(THEMIS_CORE_SOURCES
     ../src/transaction/transaction_semantic_advisor.cpp
     
     ../src/query/query_engine.cpp
+    ../src/query/query_read_operation.cpp
     ../src/query/query_optimizer.cpp
     ../src/query/adaptive_optimizer.cpp
     ../src/query/adaptive_join.cpp

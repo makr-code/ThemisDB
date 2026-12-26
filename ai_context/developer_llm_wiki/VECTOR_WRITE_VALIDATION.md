@@ -253,6 +253,18 @@ hnswlib is unavailable. The Windows Debug HNSW-isolated build compiled the
 focused target with `THEMIS_HNSW_ENABLED`; the same CTest passed 1/1, including
 scoped-manager HNSW activation assertions.
 
+The same host-owned registry also defines Batch B8's administrative inventory
+provider. `inventorySnapshot()` is immutable and generation-bound; each
+successful register/unregister and clear advances the source generation.
+`VectorIndexInventoryOperation` is a separate MCP operation, not an extension
+of tenant `vector_index_list`: it requires network `admin` admission plus an
+AuthMiddleware `vector:index:inventory` fence before registry access, checks
+every exact manager binding, and reports complete/partial/failed source state.
+Its sole continuation cursor is opaque, expiring, principal/tenant/credential/
+generation-bound and owns a fixed server limit; caller offsets are rejected.
+Inventory publication never probes ANN readiness and never falls back to a
+legacy/global manager, secondary indexes or inferred scope.
+
 This enables gRPC `VectorSearch`, `FilteredVectorSearch`, and bounded dense
 `HybridSearch` through the exact configured scoped manager. Dense
 `HybridSearch` rejects document hydration and still does not select a client

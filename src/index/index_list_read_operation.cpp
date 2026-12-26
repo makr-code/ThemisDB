@@ -31,14 +31,12 @@ public:
   [[nodiscard]] IndexListReadOutcome
   read(const IndexListReadContext &) override {
     if (!database_ || !database_->isOpen()) {
-      return IndexListReadOutcome::failure(
-          IndexListReadErrorCode::unavailable,
-          "Database not attached or not open");
+      return IndexListReadOutcome::failure(IndexListReadErrorCode::unavailable,
+                                           "Database not attached or not open");
     }
     if (!schema_manager_ || !secondary_index_manager_) {
-      return IndexListReadOutcome::failure(
-          IndexListReadErrorCode::unavailable,
-          "Index manager not initialized");
+      return IndexListReadOutcome::failure(IndexListReadErrorCode::unavailable,
+                                           "Index manager not initialized");
     }
     try {
       nlohmann::json indexes = nlohmann::json::array();
@@ -70,14 +68,12 @@ private:
 
 } // namespace
 
-IndexListReadOutcome
-IndexListReadOutcome::success(IndexListReadResult value) {
+IndexListReadOutcome IndexListReadOutcome::success(IndexListReadResult value) {
   return {std::move(value), std::nullopt};
 }
 
-IndexListReadOutcome
-IndexListReadOutcome::failure(IndexListReadErrorCode code,
-                              std::string message) {
+IndexListReadOutcome IndexListReadOutcome::failure(IndexListReadErrorCode code,
+                                                   std::string message) {
   return {std::nullopt, IndexListReadError{code, std::move(message)}};
 }
 
@@ -98,8 +94,8 @@ IndexListReadOperation::read(const IndexListReadContext &context) const {
         "Trusted index read context is incomplete");
   }
   if (context.cancellation.stop_requested()) {
-    return IndexListReadOutcome::failure(
-        IndexListReadErrorCode::cancelled, "Index read was cancelled");
+    return IndexListReadOutcome::failure(IndexListReadErrorCode::cancelled,
+                                         "Index read was cancelled");
   }
   if (context.deadline &&
       std::chrono::steady_clock::now() >= *context.deadline) {
@@ -108,16 +104,15 @@ IndexListReadOperation::read(const IndexListReadContext &context) const {
         "Index read deadline exceeded");
   }
   if (!source_ || !security_) {
-    return IndexListReadOutcome::failure(
-        IndexListReadErrorCode::unavailable,
-        "Index read provider is unavailable");
+    return IndexListReadOutcome::failure(IndexListReadErrorCode::unavailable,
+                                         "Index read provider is unavailable");
   }
   try {
     security_->assertPermission(context.principal,
                                 metadata::MetadataOperation::READ_SCHEMA, "*");
   } catch (const metadata::MetadataAccessDeniedException &) {
     return IndexListReadOutcome::failure(IndexListReadErrorCode::forbidden,
-                                          "Metadata access denied");
+                                         "Metadata access denied");
   } catch (const std::exception &) {
     return IndexListReadOutcome::failure(
         IndexListReadErrorCode::backend_failure,
@@ -126,8 +121,8 @@ IndexListReadOperation::read(const IndexListReadContext &context) const {
 
   auto outcome = source_->read(context);
   if (context.cancellation.stop_requested()) {
-    return IndexListReadOutcome::failure(
-        IndexListReadErrorCode::cancelled, "Index read was cancelled");
+    return IndexListReadOutcome::failure(IndexListReadErrorCode::cancelled,
+                                         "Index read was cancelled");
   }
   if (context.deadline &&
       std::chrono::steady_clock::now() >= *context.deadline) {

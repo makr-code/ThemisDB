@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-24"
+Last Updated: "2026-12-26"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -25,10 +25,14 @@ Canonical_Sources:
   - "include/index/secondary_index.h"
   - "include/index/index_list_read_operation.h"
   - "include/index/index_list_read_endpoints.h"
+  - "include/index/vector_index_list_read_operation.h"
+  - "include/server/scoped_vector_writer_registry.h"
   - "include/index/inverted_index.h"
   - "src/index/secondary_index.cpp"
   - "src/index/index_list_read_operation.cpp"
+  - "src/index/vector_index_list_read_operation.cpp"
   - "src/index/endpoints/mcp_index_list_read.cpp"
+  - "src/index/endpoints/mcp_vector_index_list.cpp"
   - "src/index/inverted_index.cpp"
   - "tests/index/test_secondary_index_generation.cpp"
   - "tests/index/test_secondary_index_staged_writes.cpp"
@@ -200,6 +204,61 @@ ANN snapshot guarantee or higher-level backup orchestration. Scoped
 snapshot save/restore remain unsupported. gRPC `VectorSearch` uses only an
 exact host-configured scoped provider; filtered vector and dense hybrid remain
 `UNIMPLEMENTED`.
+
+## MCP scoped vector-index listing
+
+`VectorIndexListReadOperation` is the canonical `vector_index_list` MCP path.
+It retains the exact host-owned `ScopedVectorWriterRegistry`, `PolicyEngine`,
+authentication provider and configured database tenant. The registry exposes
+`listForTenant()` as a tenant-filtered snapshot, not as a global inventory.
+An explicit `collection` grant is checked before exact registry lookup; an
+omitted filter checks every returned tenant-local collection and publishes only
+authorized bindings. The operation then verifies the binding's tenant,
+collection and logical name against the real manager's
+`getNamespaceIdentity()`, `getObjectName()`, `getDimension()`, `getMetric()` and
+`getVectorCount()`. Credential and policy fences remain live through value
+construction.
+
+The result contains at most one entry per authorized scoped binding and reports
+truthful `initialized` state. Null registries, absent bindings, uninitialized or
+legacy/unscoped managers, manager/registry identity mismatch, stale
+authorization, stale credentials and inconsistent vector counts are typed
+failures rather than empty success. The legacy/global `VectorIndexManager`
+owned by `HttpServer` is not an enumeration fallback.
+
+The tenant-filtered registry snapshot is the implemented multi-index
+preparation for multiple configured scoped managers. A later administrator
+system-wide inventory is a separate feature: it requires a distinct
+`vector:index:inventory` capability, an explicit completeness/source-generation
+contract, and a reviewed global authorization policy. It must never be inferred
+from this tenant tool or from the legacy manager.
+
+## MCP global vector-index inventory
+
+`vector_index_inventory` is a distinct administrative MCP tool with capability
+owner `index`. Network MCP first applies its existing `admin` admission. The
+operation then requires a live `vector:index:inventory` AuthMiddleware
+credential fence before touching `ScopedVectorWriterRegistry`; no tenant
+collection policy is used as a substitute for this explicit global grant.
+
+`limit` is an optional positive initial page size capped by
+`server.mcp_vector_inventory_page_limit`. Continuations accept only the
+opaque `cursor`; the caller cannot supply an offset or replace the cursor's
+fixed limit. At most one continuation cursor exists in the operation and it
+expires after `server.mcp_vector_inventory_cursor_ttl_seconds` (default 60).
+Unknown, expired, identity-stale and source-stale cursors are explicit errors.
+
+Each result contains `completeness` (`complete` or `partial`), the exact
+`source_generation`, paged `indexes`, `issues` and `next_cursor`. A failure
+returns `completeness: failed`, a stable error code and no indexes. Every valid
+entry preserves registry `tenant_id`, `collection`, `logical_index_name` and
+manager object/namespace/dimension/metric/vector-count metadata. Missing or
+mismatched bindings are reported as partial issues. Source mutation after
+snapshot capture is `VECTOR_INDEX_INVENTORY_GENERATION_MISMATCH`.
+
+This operation uses no secondary-index metadata, legacy/global
+`VectorIndexManager`, ANN probe, readiness inference or fallback. Ordinary
+`vector_index_list` remains the unchanged tenant-scoped read.
 
 ## Offline legacy vector assessment tool
 

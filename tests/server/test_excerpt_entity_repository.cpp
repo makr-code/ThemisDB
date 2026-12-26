@@ -867,9 +867,10 @@ TEST_F(ExcerptEntityRepositoryTest, HttpRouteRequiresExplicitPolicyAndExecutesBo
     const auto authenticated = auth->authorize(token.token, "llm.skills.execute");
     ASSERT_TRUE(authenticated.authorized);
     ASSERT_FALSE(authenticated.credential_revision_handle.empty());
-    themis::server::TenantEntityOperationService server_operations(
-        transactions_, auth, server.getPolicyEngine(), &tenants_);
-    const auto direct_read = server_operations.read(
+    auto server_operations =
+        std::make_shared<themis::server::TenantEntityOperationService>(
+            transactions_, auth, server.getPolicyEngine(), &tenants_);
+    const auto direct_read = server_operations->read(
         {authenticated.user_id, authenticated.tenant_id,
          authenticated.credential_revision_handle},
         "excerpt_61", "one", 1024);
@@ -878,6 +879,7 @@ TEST_F(ExcerptEntityRepositoryTest, HttpRouteRequiresExplicitPolicyAndExecutesBo
     server.getKeyProvider()->createKeyFromBytes(
         "agent-skills-governance-test",
         std::vector<std::uint8_t>(32, 0x5a));
+    server.setTenantEntityOperationService(server_operations);
     EXPECT_THROW(
         server.setAgentSkillsExecutionHost(
             catalog_result.host, pack,
@@ -945,7 +947,7 @@ TEST_F(ExcerptEntityRepositoryTest, HttpRouteRequiresExplicitPolicyAndExecutesBo
     auto invalid_record = governance;
     invalid_record["execution_id"] = "invalid-extra-field";
     invalid_record["plaintext_prompt"] = "must never be persisted";
-    const auto invalid = server_operations.persistSkillExecutionRecord(
+    const auto invalid = server_operations->persistSkillExecutionRecord(
         {authenticated.user_id, authenticated.tenant_id,
          authenticated.credential_revision_handle},
         "skillrun_invalid-extra-field", invalid_record.dump(),
@@ -953,7 +955,7 @@ TEST_F(ExcerptEntityRepositoryTest, HttpRouteRequiresExplicitPolicyAndExecutesBo
     EXPECT_EQ(invalid.failure,
               TenantEntityOperationService::Failure::InvalidInput);
     auto wrong_key_record = governance;
-    const auto wrong_key = server_operations.persistSkillExecutionRecord(
+    const auto wrong_key = server_operations->persistSkillExecutionRecord(
         {authenticated.user_id, authenticated.tenant_id,
          authenticated.credential_revision_handle},
         "skillrun_" + governance["execution_id"].get<std::string>(),
@@ -962,7 +964,7 @@ TEST_F(ExcerptEntityRepositoryTest, HttpRouteRequiresExplicitPolicyAndExecutesBo
               TenantEntityOperationService::Failure::InvalidInput);
     auto malformed_id_record = governance;
     malformed_id_record["execution_id"] = "not-a-uuid";
-    const auto malformed_id = server_operations.persistSkillExecutionRecord(
+    const auto malformed_id = server_operations->persistSkillExecutionRecord(
         {authenticated.user_id, authenticated.tenant_id,
          authenticated.credential_revision_handle},
         "skillrun_not-a-uuid", malformed_id_record.dump(),
@@ -972,7 +974,7 @@ TEST_F(ExcerptEntityRepositoryTest, HttpRouteRequiresExplicitPolicyAndExecutesBo
     auto malformed_time_record = governance;
     malformed_time_record["created_at_unix_ms"] = 0;
     const auto malformed_time =
-        server_operations.persistSkillExecutionRecord(
+        server_operations->persistSkillExecutionRecord(
             {authenticated.user_id, authenticated.tenant_id,
              authenticated.credential_revision_handle},
             "skillrun_" + governance["execution_id"].get<std::string>(),
@@ -988,7 +990,7 @@ TEST_F(ExcerptEntityRepositoryTest, HttpRouteRequiresExplicitPolicyAndExecutesBo
             "read_tenant_entity");
     }
     const auto malformed_tools =
-        server_operations.persistSkillExecutionRecord(
+        server_operations->persistSkillExecutionRecord(
             {authenticated.user_id, authenticated.tenant_id,
              authenticated.credential_revision_handle},
             "skillrun_" + governance["execution_id"].get<std::string>(),
@@ -1003,7 +1005,7 @@ TEST_F(ExcerptEntityRepositoryTest, HttpRouteRequiresExplicitPolicyAndExecutesBo
     malformed_blob_record["response_encrypted"] =
         malformed_blob.toBase64();
     const auto invalid_blob =
-        server_operations.persistSkillExecutionRecord(
+        server_operations->persistSkillExecutionRecord(
             {authenticated.user_id, authenticated.tenant_id,
              authenticated.credential_revision_handle},
             "skillrun_" + governance["execution_id"].get<std::string>(),
@@ -1011,7 +1013,7 @@ TEST_F(ExcerptEntityRepositoryTest, HttpRouteRequiresExplicitPolicyAndExecutesBo
             "agent-skills-governance-test");
     EXPECT_EQ(invalid_blob.failure,
               TenantEntityOperationService::Failure::InvalidInput);
-    const auto duplicate = server_operations.persistSkillExecutionRecord(
+    const auto duplicate = server_operations->persistSkillExecutionRecord(
         {authenticated.user_id, authenticated.tenant_id,
          authenticated.credential_revision_handle},
         "skillrun_" + governance["execution_id"].get<std::string>(),

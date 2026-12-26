@@ -102,9 +102,11 @@
 #include "transaction/transaction_manager.h"
 #ifdef THEMIS_ENABLE_HTTP_SERVER
 #include "metadata/metadata_stats_read_operation.h"
+#include "metadata/schema_validation_operation.h"
 #include "metadata/schema_manager.h"
 #include "metadata/schema_read_endpoints.h"
 #include "metadata/schema_read_operation.h"
+#include "metadata/schema_version_manager.h"
 #include "index/index_list_read_operation.h"
 #include "server/http_server.h"
 #endif
@@ -4810,6 +4812,25 @@ int main(int argc, char* argv[]) {
             server_config.tls_require_client_cert = server.value("tls_require_client_cert", false);
             server_config.tls_min_version = server.value("tls_min_version", std::string("TLSv1.3"));
             server_config.tls_cipher_list = server.value("tls_cipher_list", std::string{});
+            server_config.mcp_vector_inventory_page_limit =
+                server.value("mcp_vector_inventory_page_limit",
+                             server_config.mcp_vector_inventory_page_limit);
+            server_config.mcp_vector_inventory_cursor_ttl_seconds =
+                server.value("mcp_vector_inventory_cursor_ttl_seconds",
+                             server_config
+                                 .mcp_vector_inventory_cursor_ttl_seconds);
+            if (server_config.mcp_vector_inventory_page_limit == 0 ||
+                server_config.mcp_vector_inventory_page_limit > 10000) {
+                throw std::runtime_error(
+                    "mcp_vector_inventory_page_limit must be in [1, 10000]");
+            }
+            if (server_config
+                    .mcp_vector_inventory_cursor_ttl_seconds == 0 ||
+                server_config
+                    .mcp_vector_inventory_cursor_ttl_seconds > 3600) {
+                throw std::runtime_error(
+                    "mcp_vector_inventory_cursor_ttl_seconds must be in [1, 3600]");
+            }
         }
         if (const char* cert = std::getenv("THEMIS_WAL_GRPC_CERT_PATH")) {
             server_config.shard_rpc_tls_cert_path = cert;
@@ -5375,10 +5396,32 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        std::shared_ptr<themis::server::TenantEntityOperationService>
+            host_entity_operations;
+
+        bool host_query_engine_required = false;
+#ifdef THEMIS_ENABLE_GRPC
+        host_query_engine_required = true;
+#endif
+#ifdef THEMIS_ENABLE_HTTP_SERVER
+        host_query_engine_required =
+            host_query_engine_required || server_config.enable_mcp;
+#endif
+        std::shared_ptr<themis::query::QueryEngine> host_query_engine;
+        if (host_query_engine_required) {
+            host_query_engine =
+                std::make_shared<themis::query::QueryEngine>(
+                    *db, *secondary_index, *graph_index,
+                    vector_index.get(), nullptr);
+        }
+
         // Create HttpServer with all components
 #ifdef THEMIS_ENABLE_HTTP_SERVER
         auto schema_manager = std::make_shared<themis::SchemaManager>(
             *db, secondary_index.get());
+        auto schema_version_manager =
+            std::make_shared<themis::SchemaVersionManager>(
+                *db, *schema_manager);
         auto schema_read_operation =
             themis::metadata::makeSchemaReadOperation(
                 schema_manager,
@@ -5387,15 +5430,22 @@ int main(int argc, char* argv[]) {
             themis::metadata::makeMetadataStatsReadOperation(
                 db, schema_manager,
                 server_config.metadata_security_provider);
+        auto schema_validation_operation =
+            themis::metadata::makeSchemaValidationOperation(
+                schema_read_operation);
         auto index_list_read_operation =
             themis::index::makeIndexListReadOperation(
                 db, schema_manager, secondary_index,
                 server_config.metadata_security_provider);
         server_config.schema_manager = schema_manager;
+        server_config.schema_version_manager = schema_version_manager;
         server_config.schema_read_operation = schema_read_operation;
         server_config.metadata_stats_read_operation =
             metadata_stats_read_operation;
+        server_config.schema_validation_operation =
+            schema_validation_operation;
         server_config.index_list_read_operation = index_list_read_operation;
+        server_config.query_engine = host_query_engine;
 
         g_server = std::make_shared<server::HttpServer>(
             server_config,
@@ -5414,6 +5464,13 @@ int main(int argc, char* argv[]) {
             shard_topology,
             g_entity_wal_outbox_relay
         );
+        host_entity_operations =
+            std::make_shared<themis::server::TenantEntityOperationService>(
+                tx_manager,
+                g_server->getAuthMiddleware(),
+                g_server->getPolicyEngine(),
+                &themis::TenantManager::instance());
+        g_server->setTenantEntityOperationService(host_entity_operations);
         themis::metadata::registerSchemaReadHttpEndpoint(
             *g_server,
             schema_read_operation,
@@ -5792,18 +5849,6 @@ int main(int argc, char* argv[]) {
         THEMIS_INFO("HTTP server disabled at build time (THEMIS_ENABLE_HTTP_SERVER=OFF)");
 #endif
 
-        bool host_query_engine_required = false;
-#ifdef THEMIS_ENABLE_GRPC
-        host_query_engine_required = true;
-#endif
-        std::shared_ptr<themis::query::QueryEngine> host_query_engine;
-        if (host_query_engine_required) {
-            host_query_engine =
-                std::make_shared<themis::query::QueryEngine>(
-                    *db, *secondary_index, *graph_index,
-                    vector_index.get(), nullptr);
-        }
-
 #ifdef THEMIS_ENABLE_POSTGRES_WIRE
         std::shared_ptr<themis::server::PostgresWireListener>
             postgres_wire_listener;
@@ -5812,8 +5857,6 @@ int main(int argc, char* argv[]) {
 #endif
 #ifdef THEMIS_ENABLE_RESP3
         std::shared_ptr<themis::network::RespServer> resp3_server;
-        std::shared_ptr<themis::server::TenantEntityOperationService>
-            resp3_entity_operations;
 #endif
 
 #ifdef THEMIS_ENABLE_GRPC
@@ -6049,12 +6092,6 @@ int main(int argc, char* argv[]) {
                 throw std::runtime_error(
                     "RESP3 requires host auth and policy providers");
             }
-            resp3_entity_operations =
-                std::make_shared<themis::server::TenantEntityOperationService>(
-                    tx_manager,
-                    g_server->getAuthMiddleware(),
-                    g_server->getPolicyEngine(),
-                    &themis::TenantManager::instance());
             themis::api::RespEndpointRegistry resp3_registry;
             if (const auto error =
                     themis::api::registerRespBuiltinEndpoints(
@@ -6066,7 +6103,7 @@ int main(int argc, char* argv[]) {
             if (const auto error =
                     themis::server::registerRespEntityReadEndpoint(
                         resp3_registry,
-                        resp3_entity_operations,
+                        host_entity_operations,
                         resp3_listen.max_result_bytes)) {
                 host_readiness->reportFailed(
                     "transport.resp3", *error);

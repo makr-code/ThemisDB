@@ -252,7 +252,9 @@ svm.rollbackToVersion("users", 1, "alice");
 auto valid = svm.validateMigration("users", proposed_schema);
 ```
 
-**Thread Safety:** NOT thread-safe. External synchronization required.
+**Thread Safety:** Thread-safe. Every public read/write call is serialized
+internally so the same host-owned instance can serve HTTP and MCP consumers;
+the operation mutex remains held through nested history and schema calls.
 
 ---
 

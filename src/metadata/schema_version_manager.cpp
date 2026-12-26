@@ -15,7 +15,9 @@
 #include "metadata/schema_version_manager.h"
 #include "storage/rocksdb_wrapper.h"
 #include <spdlog/spdlog.h>
+#include <charconv>
 #include <iomanip>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -83,6 +85,11 @@ SchemaVersionManager::SchemaVersionManager(
     , schema_mgr_(schema_mgr)
 {}
 
+void SchemaVersionManager::setAuditLog(SchemaAuditLog* audit_log) {
+    std::lock_guard<std::mutex> lock(operation_mutex_);
+    audit_log_ = audit_log;
+}
+
 // ----------------------------------------------------------------------------
 // Public API
 // ----------------------------------------------------------------------------
@@ -95,6 +102,15 @@ SchemaVersionManager::SchemaVersionManager(
  * @return Return value.
  */
 VersionResult<uint64_t> SchemaVersionManager::createSchemaVersion(
+    std::string_view table_name,
+    std::string_view author,
+    std::string_view description)
+{
+    std::lock_guard<std::mutex> lock(operation_mutex_);
+    return createSchemaVersionUnlocked(table_name, author, description);
+}
+
+VersionResult<uint64_t> SchemaVersionManager::createSchemaVersionUnlocked(
     std::string_view table_name,
     std::string_view author,
     std::string_view description)
@@ -112,7 +128,12 @@ VersionResult<uint64_t> SchemaVersionManager::createSchemaVersion(
             "Table '" + std::string(table_name) + "' not found in schema manager");
     }
 
-    uint64_t prev_version = readCurrentVersion(table_name);
+    auto current = readCurrentVersionUnlocked(table_name);
+    if (!current.ok) {
+        return VersionResult<uint64_t>::failure(
+            current.error, current.error_message);
+    }
+    const uint64_t prev_version = current.value;
     uint64_t new_version  = prev_version + 1;
 
     SchemaChange change;
@@ -144,22 +165,41 @@ VersionResult<uint64_t> SchemaVersionManager::createSchemaVersion(
 VersionResult<uint64_t> SchemaVersionManager::getCurrentVersion(
     std::string_view table_name) const
 {
+    std::lock_guard<std::mutex> lock(operation_mutex_);
+    return getCurrentVersionUnlocked(table_name);
+}
+
+VersionResult<uint64_t> SchemaVersionManager::getCurrentVersionUnlocked(
+    std::string_view table_name) const
+{
     if (table_name.empty()) {
         return VersionResult<uint64_t>::failure(
             VersionErrorCode::TABLE_NOT_FOUND, "Table name cannot be empty");
     }
 
-    uint64_t v = readCurrentVersion(table_name);
-    if (v == 0) {
+    auto current = readCurrentVersionUnlocked(table_name);
+    if (!current.ok) {
+        return VersionResult<uint64_t>::failure(
+            current.error, current.error_message);
+    }
+    if (current.value == 0) {
         return VersionResult<uint64_t>::failure(
             VersionErrorCode::TABLE_NOT_FOUND,
             "No version history found for table '" + std::string(table_name) + "'");
     }
 
-    return VersionResult<uint64_t>::success(v);
+    return VersionResult<uint64_t>::success(current.value);
 }
 
 VersionResult<std::vector<SchemaChange>> SchemaVersionManager::getChangeHistory(
+    std::string_view table_name) const
+{
+    std::lock_guard<std::mutex> lock(operation_mutex_);
+    return getChangeHistoryUnlocked(table_name);
+}
+
+VersionResult<std::vector<SchemaChange>>
+SchemaVersionManager::getChangeHistoryUnlocked(
     std::string_view table_name) const
 {
     if (table_name.empty()) {
@@ -167,26 +207,46 @@ VersionResult<std::vector<SchemaChange>> SchemaVersionManager::getChangeHistory(
             VersionErrorCode::TABLE_NOT_FOUND, "Table name cannot be empty");
     }
 
-    uint64_t current = readCurrentVersion(table_name);
-    if (current == 0) {
+    auto current = readCurrentVersionUnlocked(table_name);
+    if (!current.ok) {
+        return VersionResult<std::vector<SchemaChange>>::failure(
+            current.error, current.error_message);
+    }
+    if (current.value == 0) {
         // No history yet; return empty list (not an error)
         return VersionResult<std::vector<SchemaChange>>::success({});
     }
 
     std::vector<SchemaChange> history;
-    history.reserve(static_cast<size_t>(current));
+    history.reserve(static_cast<size_t>(current.value));
 
-    for (uint64_t v = 1; v <= current; ++v) {
-        auto maybe = loadChange(table_name, v);
-        if (maybe.has_value()) {
-            history.push_back(std::move(*maybe));
+    for (uint64_t v = 1; v <= current.value; ++v) {
+        auto loaded = loadChangeUnlocked(table_name, v);
+        if (!loaded.ok) {
+            return VersionResult<std::vector<SchemaChange>>::failure(
+                loaded.error, loaded.error_message);
         }
+        if (!loaded.value.has_value()) {
+            return VersionResult<std::vector<SchemaChange>>::failure(
+                VersionErrorCode::STORAGE_ERROR,
+                "Version " + std::to_string(v) +
+                    " is missing for table '" + std::string(table_name) + "'");
+        }
+        history.push_back(std::move(*loaded.value));
     }
 
     return VersionResult<std::vector<SchemaChange>>::success(std::move(history));
 }
 
 VersionResult<SchemaChange> SchemaVersionManager::getVersion(
+    std::string_view table_name,
+    uint64_t version) const
+{
+    std::lock_guard<std::mutex> lock(operation_mutex_);
+    return getVersionUnlocked(table_name, version);
+}
+
+VersionResult<SchemaChange> SchemaVersionManager::getVersionUnlocked(
     std::string_view table_name,
     uint64_t version) const
 {
@@ -199,15 +259,19 @@ VersionResult<SchemaChange> SchemaVersionManager::getVersion(
             VersionErrorCode::INVALID_VERSION, "Version must be >= 1");
     }
 
-    auto maybe = loadChange(table_name, version);
-    if (!maybe.has_value()) {
+    auto loaded = loadChangeUnlocked(table_name, version);
+    if (!loaded.ok) {
+        return VersionResult<SchemaChange>::failure(
+            loaded.error, loaded.error_message);
+    }
+    if (!loaded.value.has_value()) {
         return VersionResult<SchemaChange>::failure(
             VersionErrorCode::VERSION_NOT_FOUND,
             "Version " + std::to_string(version) +
             " not found for table '" + std::string(table_name) + "'");
     }
 
-    return VersionResult<SchemaChange>::success(std::move(*maybe));
+    return VersionResult<SchemaChange>::success(std::move(*loaded.value));
 }
 
 /**
@@ -222,6 +286,8 @@ VersionResult<bool> SchemaVersionManager::rollbackToVersion(
     uint64_t version,
     std::string_view author)
 {
+    std::lock_guard<std::mutex> lock(operation_mutex_);
+
     if (table_name.empty()) {
         return VersionResult<bool>::failure(
             VersionErrorCode::TABLE_NOT_FOUND, "Table name cannot be empty");
@@ -232,8 +298,12 @@ VersionResult<bool> SchemaVersionManager::rollbackToVersion(
     }
 
     // Load the target version
-    auto maybe_change = loadChange(table_name, version);
-    if (!maybe_change.has_value()) {
+    auto loaded = loadChangeUnlocked(table_name, version);
+    if (!loaded.ok) {
+        return VersionResult<bool>::failure(
+            loaded.error, loaded.error_message);
+    }
+    if (!loaded.value.has_value()) {
         return VersionResult<bool>::failure(
             VersionErrorCode::VERSION_NOT_FOUND,
             "Version " + std::to_string(version) +
@@ -241,7 +311,8 @@ VersionResult<bool> SchemaVersionManager::rollbackToVersion(
     }
 
     // Apply the historical snapshot via SchemaManager
-    bool applied = schema_mgr_.setTableSchema(table_name, maybe_change->snapshot);
+    bool applied =
+        schema_mgr_.setTableSchema(table_name, loaded.value->snapshot);
     if (!applied) {
         return VersionResult<bool>::failure(
             VersionErrorCode::STORAGE_ERROR,
@@ -252,7 +323,7 @@ VersionResult<bool> SchemaVersionManager::rollbackToVersion(
     // Record the rollback as a new version entry so history is preserved
     std::string rollback_desc =
         "Rollback to version " + std::to_string(version);
-    auto new_ver_result = createSchemaVersion(
+    auto new_ver_result = createSchemaVersionUnlocked(
         table_name, author, rollback_desc);
     if (!new_ver_result.ok) {
         spdlog::warn("SchemaVersionManager: Rollback applied but failed to record it: {}",
@@ -277,12 +348,21 @@ VersionResult<json> SchemaVersionManager::diffVersions(
     uint64_t version_a,
     uint64_t version_b) const
 {
-    auto r_a = getVersion(table_name, version_a);
+    std::lock_guard<std::mutex> lock(operation_mutex_);
+    return diffVersionsUnlocked(table_name, version_a, version_b);
+}
+
+VersionResult<json> SchemaVersionManager::diffVersionsUnlocked(
+    std::string_view table_name,
+    uint64_t version_a,
+    uint64_t version_b) const
+{
+    auto r_a = getVersionUnlocked(table_name, version_a);
     if (!r_a.ok) {
       return VersionResult<json>::failure(r_a.error, r_a.error_message);
     }
 
-    auto r_b = getVersion(table_name, version_b);
+    auto r_b = getVersionUnlocked(table_name, version_b);
     if (!r_b.ok) {
       return VersionResult<json>::failure(r_b.error, r_b.error_message);
     }
@@ -338,7 +418,8 @@ VersionResult<json> SchemaVersionManager::diffVersions(
 }
 
 json SchemaVersionManager::historyToJSON(std::string_view table_name) const {
-    auto r = getChangeHistory(table_name);
+    std::lock_guard<std::mutex> lock(operation_mutex_);
+    auto r = getChangeHistoryUnlocked(table_name);
     json arr = json::array();
     if (!r.ok) {
       return arr;
@@ -380,20 +461,38 @@ std::string SchemaVersionManager::currentVersionKey(std::string_view table_name)
     return "config:schema_version:" + std::string(table_name) + ":current";
 }
 
-uint64_t SchemaVersionManager::readCurrentVersion(std::string_view table_name) const {
+VersionResult<uint64_t> SchemaVersionManager::readCurrentVersionUnlocked(
+    std::string_view table_name) const {
     try {
         std::string key = currentVersionKey(table_name);
         auto result = db_.get(key);
         if (!result) {
-            throw std::runtime_error(result.error().message());
+            return VersionResult<uint64_t>::failure(
+                VersionErrorCode::STORAGE_ERROR,
+                "Failed to read current version for table '" +
+                    std::string(table_name) + "': " +
+                    result.error().message());
         }
         if (!result.value() || result.value()->empty()) {
-            return 0;
+            return VersionResult<uint64_t>::success(0);
         }
         std::string raw(result.value()->begin(), result.value()->end());
-        return static_cast<uint64_t>(std::stoull(raw));
-    } catch (...) {
-        return 0;
+        uint64_t version = 0;
+        const auto parsed = std::from_chars(
+            raw.data(), raw.data() + raw.size(), version);
+        if (parsed.ec != std::errc{} ||
+            parsed.ptr != raw.data() + raw.size()) {
+            return VersionResult<uint64_t>::failure(
+                VersionErrorCode::SERIALIZATION_ERROR,
+                "Stored current version is invalid for table '" +
+                    std::string(table_name) + "'");
+        }
+        return VersionResult<uint64_t>::success(version);
+    } catch (const std::exception& exception) {
+        return VersionResult<uint64_t>::failure(
+            VersionErrorCode::STORAGE_ERROR,
+            "Failed to read current version for table '" +
+                std::string(table_name) + "': " + exception.what());
     }
 }
 
@@ -432,7 +531,8 @@ bool SchemaVersionManager::persistChange(const SchemaChange& change) {
     }
 }
 
-std::optional<SchemaChange> SchemaVersionManager::loadChange(
+VersionResult<std::optional<SchemaChange>>
+SchemaVersionManager::loadChangeUnlocked(
     std::string_view table_name,
     uint64_t version) const
 {
@@ -440,20 +540,29 @@ std::optional<SchemaChange> SchemaVersionManager::loadChange(
         std::string key = versionKey(table_name, version);
         auto result = db_.get(key);
         if (!result) {
-            throw std::runtime_error(result.error().message());
+            return VersionResult<std::optional<SchemaChange>>::failure(
+                VersionErrorCode::STORAGE_ERROR,
+                "Failed to read version " + std::to_string(version) +
+                    " for table '" + std::string(table_name) + "': " +
+                    result.error().message());
         }
         if (!result.value() || result.value()->empty()) {
-            return std::nullopt;
+            return VersionResult<std::optional<SchemaChange>>::success(
+                std::nullopt);
         }
 
         std::string raw(result.value()->begin(), result.value()->end());
         json j = json::parse(raw);
-        return SchemaChange::fromJSON(j);
+        return VersionResult<std::optional<SchemaChange>>::success(
+            SchemaChange::fromJSON(j));
 
     } catch (const std::exception& e) {
         spdlog::warn("SchemaVersionManager: Failed to load version {} for '{}': {}",
                      version, table_name, e.what());
-        return std::nullopt;
+        return VersionResult<std::optional<SchemaChange>>::failure(
+            VersionErrorCode::SERIALIZATION_ERROR,
+            "Failed to decode version " + std::to_string(version) +
+                " for table '" + std::string(table_name) + "'");
     }
 }
 
@@ -465,6 +574,8 @@ VersionResult<bool> SchemaVersionManager::validateMigration(
     std::string_view table_name,
     const SchemaManager::TableSchema& new_schema) const
 {
+    std::lock_guard<std::mutex> lock(operation_mutex_);
+
     // 1. Schema must have a non-empty name
     if (new_schema.name.empty()) {
         return VersionResult<bool>::failure(
@@ -496,11 +607,20 @@ VersionResult<bool> SchemaVersionManager::validateMigration(
     }
 
     // 4. If a current version exists, the new schema must differ from it
-    uint64_t current_ver = readCurrentVersion(table_name);
-    if (current_ver > 0) {
-        auto current_change = loadChange(table_name, current_ver);
-        if (current_change.has_value()) {
-            const auto& existing = current_change->snapshot;
+    auto current = readCurrentVersionUnlocked(table_name);
+    if (!current.ok) {
+        return VersionResult<bool>::failure(
+            current.error, current.error_message);
+    }
+    if (current.value > 0) {
+        auto current_change =
+            loadChangeUnlocked(table_name, current.value);
+        if (!current_change.ok) {
+            return VersionResult<bool>::failure(
+                current_change.error, current_change.error_message);
+        }
+        if (current_change.value.has_value()) {
+            const auto& existing = current_change.value->snapshot;
             if (existing.name == new_schema.name &&
                 existing.properties.size() == new_schema.properties.size())
             {
@@ -515,7 +635,7 @@ VersionResult<bool> SchemaVersionManager::validateMigration(
                     return VersionResult<bool>::failure(
                         VersionErrorCode::INVALID_VERSION,
                         "Migration validation failed: new schema is identical to current version "
-                        + std::to_string(current_ver));
+                        + std::to_string(current.value));
                 }
             }
         }
@@ -563,7 +683,9 @@ VersionResult<std::string> SchemaVersionManager::generateMigrationScript(
     uint64_t version_from,
     uint64_t version_to) const
 {
-    auto diff_result = diffVersions(table_name, version_from, version_to);
+    std::lock_guard<std::mutex> lock(operation_mutex_);
+    auto diff_result =
+        diffVersionsUnlocked(table_name, version_from, version_to);
     if (!diff_result.ok) {
         return VersionResult<std::string>::failure(
             diff_result.error, diff_result.error_message);

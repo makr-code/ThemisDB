@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-09"
-Last Updated: "2026-12-24"
+Last Updated: "2026-12-26"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -49,6 +49,37 @@ index manager, empty-list fallback, or alternate registration is present.
 The explicit registration is contributed before startup. Effective network
 availability still remains an open E2E gate and is not inferred from
 registration alone.
+
+Batch B7 extends the explicit index-owned MCP boundary to
+`vector_index_list`. The network host composes `VectorIndexListReadOperation`
+from its exact `ScopedVectorWriterRegistry`, policy, authentication and tenant
+identity. `ScopedVectorWriterRegistry::listForTenant()` returns only copies for
+the verified tenant; it has no global snapshot method. Explicit filters are
+authorized before lookup, and omitted-filter enumeration authorizes every
+returned collection before any manager getter is used. The operation compares
+the registry binding with the real scoped manager identity and publishes
+dimension, metric and count; denied or cross-tenant bindings are never
+disclosed. The legacy host vector manager is not a fallback provider.
+
+Batch B8 adds the separate `VectorIndexInventoryOperation`. It is composed only
+from the same host-owned registry and the credential provider, with
+`ScopedVectorWriterRegistry::inventorySnapshot()` as the sole global source.
+Register, successful unregister and clear advance its monotonic generation.
+The operation requires the exact `vector:index:inventory` AuthMiddleware
+commit-fence capability after MCP's existing administrative network admission
+and before registry access. It validates every binding against the exact
+manager namespace/object metadata and reports one generation-bound
+`complete`/`partial`/`failed` result. Missing or inconsistent manager bindings
+are explicit issues in a partial page; a source mutation is a failed
+generation-mismatch outcome, never a best-effort list.
+
+Inventory pagination is operation-owned: one opaque in-memory continuation
+cursor, one immutable server-bounded page limit, principal/tenant/credential/
+generation binding and bounded expiry. No offset is accepted. Audit records
+contain scope, principal, source generation and completeness but not enumerated
+cross-tenant entries. `vector_index_list` remains tenant-scoped and unchanged.
+ANN probing/readiness, secondary-index inference, legacy/global manager
+fallback and retrieval fallback are not inventory providers.
 
 **Target:** Expose only explicit domain operations to transport consumers and
 retain storage/index ownership without per-operation passthrough wrappers. See

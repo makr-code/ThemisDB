@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-29"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-26"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -31,6 +31,7 @@ Datum: 2026-10-29
 | `rebuild()` | `themis::index::IIndex` | Optional: progress callback | void (index rebalanced, order optimized) | RebuildTimeout (default 60s), CheckpointError | ⚠️ Blocks all ops until complete | Callback borrowed; called per batch | P2 (maintenance); can run async |
 | `getStats()` | `themis::index::IIndex` | N/A | IndexStats (node count, height, memory usage MB) | None | ✅ Lock-free snapshot | Stats value-owned; immutable | P2; utility |
 | `estimateCost()` | `themis::index` | Query predicate (SELECT WHERE clause) | Cost (IO, CPU, cardinality estimate) | None | ✅ Lock-free (heuristic-based) | Cost value-owned | P1 (planning); not gated |
+| `vector_index_inventory` | `themis::index::VectorIndexInventoryOperation` | Trusted principal/tenant/revision; optional bounded `limit` or opaque `cursor` | Generation-bound `complete`/`partial`/`failed` inventory page with exact registry/manager metadata | Typed forbidden, stale credential/source/cursor, provider and cancellation failures | ✅ One operation-owned cursor; synchronized internal state; registry snapshot is value-owned | Host retains registry/auth; cursor state is in-memory and expiring | Administrative MCP only; requires network `admin` and `vector:index:inventory`; no fallback or ANN probe |
 
 ## Index Type Contracts
 
@@ -140,6 +141,15 @@ remain fail-closed (`UNIMPLEMENTED`) until the remaining authorization,
 writer coordination, generation, migration, backup/restore, and backend gates
 are proven.
 
+The administrative `vector_index_inventory` contract is separate from the
+tenant-scoped `vector_index_list` operation. It snapshots only the host-owned
+`ScopedVectorWriterRegistry`, requires the dedicated credential scope before
+provider access and holds that fence through publication. Registry mutation
+advances the source generation; missing or inconsistent bindings are partial
+issues, while a changed generation is a failed result. Its one opaque cursor
+is bound to principal, tenant, credential revision, source generation and a
+fixed server-owned page limit.
+
 ---
 
-**Zuletzt geprueft (Index contracts):** 2026-12-11
+**Zuletzt geprueft (Index contracts):** 2026-12-26

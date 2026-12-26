@@ -153,6 +153,11 @@ class DevdbReleaseTests(unittest.TestCase):
         ):
             self.assertIn(command, build_commands)
         self.assertNotIn("publish --oidc", build_commands)
+        publish_setup = next(
+            step for step in publish["steps"]
+            if step.get("uses") == "./.github/actions/setup-devdb-vsix"
+        )
+        self.assertEqual(publish_setup["with"]["ignore-scripts"], "true")
         self.assertIn("sha256sum --check", publish_commands)
         self.assertIn("publish --oidc --packagePath", publish_commands)
         self.assertNotIn("npm install --prefix", publish_commands)

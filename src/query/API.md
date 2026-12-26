@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 Source level: 1
 SOT domain: api-contract
-Canonical references: `include/query/aql_parser.h`, `include/query/query_engine.h`, `include/query/mutation_execution_plan.h`, `include/query/mutation_executor.h`, `include/query/mutation_transaction.h`, `src/query/aql_parser.cpp`, `src/query/aql_mutation_translator.cpp`, `src/query/mutation_executor.cpp`, `src/query/aql_runner.cpp`, `tests/query/test_aql_parser_service.cpp`
+Canonical references: `include/query/aql_parser.h`, `include/query/query_engine.h`, `include/query/query_read_operation.h`, `include/query/query_read_endpoints.h`, `include/query/mutation_execution_plan.h`, `include/query/mutation_executor.h`, `include/query/mutation_transaction.h`, `src/query/aql_parser.cpp`, `src/query/query_read_operation.cpp`, `src/query/endpoints/mcp_query_read.cpp`, `src/query/aql_mutation_translator.cpp`, `src/query/mutation_executor.cpp`, `src/query/aql_runner.cpp`, `tests/query/test_aql_parser_service.cpp`
 Additional relational-SQL references: `include/query/sql_parser.h`,
 `src/query/sql_parser.cpp`, `include/query/relational_sql_executor.h`,
 `src/query/relational_sql_executor.cpp`
@@ -83,6 +83,18 @@ This page is for callers and maintainers integrating the AQL parser and query ex
   transport; the transport must ignore later statements until rollback.
 
 - `AQLParser::parse(const std::string&)` returns `Result<std::shared_ptr<Query>>`. The header also declares transaction-block, DDL, mutation, and schema-DDL parse methods with typed results.
+- `QueryReadOperation` is the canonical bounded MCP read-query operation. It
+  retains the exact host-owned `QueryEngine`, `PolicyEngine` and database tenant;
+  normalizes `aql`/`sql`/`cypher`/`auto`; transpiles SQL and Cypher to AQL;
+  extracts every explicit collection; holds the matching policy fence through
+  execution; and uses the request-aware `executeAql` overload. Bind variables,
+  caller-selected identity, DML, traversal/vector/content-disjunctive shapes and
+  incomplete limits fail explicitly. The operation publishes no partial result
+  on cancellation, deadline, row-cap or serialized-result-cap failure.
+- `registerQueryReadMcpEndpoint()` preserves the public `query` input schema and
+  successful response envelope. Principal, tenant and credential revision are
+  copied only from `McpServer::currentMcpTrustedContext()`. The endpoint owns no
+  provider lookup, policy check, parser or engine fallback.
 - `AQLParser::parse()` is query-only; mutation AST parsing and transaction-block parsing are separate paths. Parser acceptance does not imply executable or production-ready DML.
 - `ParserScopeContext` registers collections, tracks scopes, and exposes `validateCollectionAccess()` as `Result<bool>`.
 - `QueryEngine` exposes typed `Result<T>` execution methods for query forms including traversal, conjunction/disjunction, joins, grouping, and vector/geospatial operations. Consult the declaration for the exact method and result type.

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-16"
+Last Updated: "2026-12-25"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -36,6 +36,14 @@ execution, GPU-assisted traversal, and tensor-fingerprint graph utilities.
 Public declarations are under [`include/graph/`](../../include/graph/);
 implementations are under [`src/graph/`](../../src/graph/). The module does not
 by itself establish ownership of graph storage or client visualization.
+
+The bounded MCP `kg_node_properties` read is an exception to pure algorithmic
+ownership: the graph module explicitly owns the endpoint adapter in
+`mcp_graph_node_read_endpoint.h` / `mcp_graph_node_read.cpp`. `HttpServer`
+supplies the same host-owned `TenantEntityOperationService` used by
+`get_entity`; the endpoint derives identity only from MCP trusted context and
+does not create a provider or add a raw/AQL fallback. `kg_neighbours` and
+`kg_shortest_path` remain transport-local.
 
 Useful entry points:
 

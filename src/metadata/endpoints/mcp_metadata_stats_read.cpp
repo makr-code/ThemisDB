@@ -17,10 +17,15 @@ void registerMetadataStatsReadMcpEndpoints(
     server::McpServer &server,
     std::shared_ptr<MetadataStatsReadOperation> operation) {
   server.registerMcpToolEndpoint(
-      {"metadata", "statistics.read.database", "v1", "get_stats",
+      {"metadata",
+       "statistics.read.database",
+       "v1",
+       "get_stats",
        "Get database statistics",
        {{"type", "object"}, {"properties", nlohmann::json::object()}},
-       "statistics:read", "*", true,
+       "statistics:read",
+       "*",
+       true,
        [&server, operation](const nlohmann::json &) {
          const auto identity = server.currentMcpTrustedContext();
          if (!identity || !operation) {
@@ -47,17 +52,15 @@ void registerMetadataStatsReadMcpEndpoints(
                                  {"capabilities", value["capabilities"]}};
          }
          const bool unavailable =
-             outcome.error->code ==
-             MetadataStatsReadErrorCode::unavailable;
+             outcome.error->code == MetadataStatsReadErrorCode::unavailable;
          auto response = nlohmann::json{
              {"status", "error"},
              {"database_connected", !unavailable},
              {"integration_level", unavailable ? "minimal" : "full"}};
-         response["message"] =
-             unavailable
-                 ? outcome.error->message
-                 : std::string("Failed to retrieve stats: ") +
-                       outcome.error->message;
+         response["message"] = unavailable
+                                   ? outcome.error->message
+                                   : std::string("Failed to retrieve stats: ") +
+                                         outcome.error->message;
          if (unavailable) {
            response["node_count"] = 0;
            response["edge_count"] = 0;
@@ -91,8 +94,7 @@ void registerMetadataStatsReadMcpEndpoints(
                                  {"capabilities", value["capabilities"]},
                                  {"last_refresh", value["last_refresh"]}};
          }
-         if (outcome.error->code ==
-             MetadataStatsReadErrorCode::unavailable) {
+         if (outcome.error->code == MetadataStatsReadErrorCode::unavailable) {
            return nlohmann::json{
                {"status", "disconnected"},
                {"database_open", false},

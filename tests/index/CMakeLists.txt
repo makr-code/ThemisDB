@@ -91,6 +91,18 @@ foreach(_src IN LISTS INDEX_MODULE_TEST_SOURCES)
             spdlog::spdlog
             Threads::Threads
         )
+    elseif(_stem STREQUAL "test_vector_index_inventory_operation" AND WIN32)
+        # Keep RUN_ALL_TESTS and registrations in the same GoogleTest DLL.
+        target_sources(${_target} PRIVATE
+            "${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp")
+        set(_inventory_test_libs ${TEST_LIBS})
+        list(REMOVE_ITEM _inventory_test_libs GTest::gtest_main ${TEST_GMOCK_LIB})
+        target_link_libraries(${_target} PRIVATE
+            ${_inventory_test_libs}
+            themis_core
+            spdlog::spdlog
+            Threads::Threads
+        )
     else()
         if(_stem STREQUAL "test_secondary_index_staged_writes")
             target_sources(${_target} PRIVATE
@@ -202,7 +214,8 @@ foreach(_src IN LISTS INDEX_MODULE_TEST_SOURCES)
     if(_stem STREQUAL "test_graph_legacy_assessment" OR
        _stem STREQUAL "test_vector_legacy_assessment" OR
        _stem STREQUAL "test_vector_batch_encryption" OR
-       _stem STREQUAL "test_vector_write_validation")
+       _stem STREQUAL "test_vector_write_validation" OR
+       _stem STREQUAL "test_vector_index_inventory_operation")
         list(APPEND _test_args --gtest_fail_if_no_test_linked)
     endif()
     set(_test_timeout 120)
@@ -224,7 +237,8 @@ foreach(_src IN LISTS INDEX_MODULE_TEST_SOURCES)
     )
     if(_stem STREQUAL "test_graph_legacy_assessment" OR
        _stem STREQUAL "test_vector_legacy_assessment" OR
-       _stem STREQUAL "test_vector_batch_encryption")
+       _stem STREQUAL "test_vector_batch_encryption" OR
+       _stem STREQUAL "test_vector_index_inventory_operation")
         set_tests_properties(${_ctest} PROPERTIES
             FAIL_REGULAR_EXPRESSION "registered no test cases")
     endif()

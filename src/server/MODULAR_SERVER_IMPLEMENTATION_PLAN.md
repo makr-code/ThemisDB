@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-30"
-Last Updated: "2026-12-24"
+Last Updated: "2026-12-25"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -244,38 +244,47 @@ identified provider, and the cited MCP audit test file is absent. Track this wor
 
 ### Current MCP graph-tool behavior
 
-The default set registers `kg_neighbours`, `kg_shortest_path` and
-`kg_node_properties`; the planned `kg_subgraph` has no registration or
-handler. The graph handlers compose AQL strings and call `toolQuery`, which
-returns the query result in its MCP JSON envelope. `kg_neighbours` truncates
-while mapping that returned result, not before query execution. The
+The default set registers `kg_neighbours` and `kg_shortest_path`; the graph
+module explicitly contributes `kg_node_properties`, and the planned
+`kg_subgraph` has no registration or handler. The traversal handlers compose
+AQL strings and execute them through the attached host engine directly.
+`kg_neighbours` truncates while mapping that returned result, not before query
+execution. The
 `kg_shortest_path` query is unbounded; `max_hops` is checked only for negative
 input and later affects `found`, without suppressing an over-limit path.
-Neither setting establishes a backend work or memory bound. These are
-tool-to-tool dependencies rather than a typed graph operation provider, so
-graph result mapping also depends on the query tool's response contract.
+Neither setting establishes a backend work or memory bound. They remain
+transport-local traversal paths rather than typed graph operation providers
+and are intentionally outside the canonical read-query endpoint migration.
 
 `test_mcp_kg_tools.cpp` has three missing-argument/no-database cases.
 `AttachedQueryEngineRetainsGraphBackend` in
 [`test_mcp_graph_query.cpp`](../../tests/server/test_mcp_graph_query.cpp)
-covers a direct AQL traversal, plus invalid graph-tool inputs and negative
-`max_hops`; it does not assert a successful graph-tool result mapping or
-positive execution limits. The raw initial read in `kg_node_properties` is
-tracked separately in the [entity-read inventory](#entity-read-inventory).
+covers host-engine retention, absence of a local public `query` handler,
+invalid graph-tool inputs and negative `max_hops`; it does not assert a
+successful graph-tool result mapping or positive execution limits.
+`kg_node_properties` is covered separately in the
+[entity-read inventory](#entity-read-inventory) and calls only the canonical
+tenant entity service.
 Track graph-provider, actual work-bound and ingress acceptance in
 [SVR-MCP-GRAPH-01](ROADMAP.md#short-term-3-6-months).
 
 ### Current MCP vector and RAG behavior
 
 The four Group 2 tools are registered, but the default handlers do not provide
-a successful retrieval path. `toolSemanticSearch` embeds the query and passes
-the vector, threshold and `top_k` as nonempty `bind_vars`; `toolQuery` rejects
-nonempty bindings. Without `THEMIS_ENABLE_LLM`, semantic search fails earlier
+a successful retrieval path. `toolSemanticSearch` embeds the query but its bind-variable-dependent AQL path
+returns the explicit `BIND_VARIABLES_UNSUPPORTED` outcome. Without
+`THEMIS_ENABLE_LLM`, semantic search fails earlier
 because no embedding backend is available. `toolHybridSearch` and
 `toolRagRetrieve` call semantic search first and propagate that failure.
-`attachDatabase` creates a `QueryEngine` with storage, secondary indexes and
-graph indexes, but no `VectorIndexManager`; the semantic AQL path therefore
-does not call an ANN provider. It also ignores `filter`, interpolates the
+Batch B5 replaces this local ownership: `main_server` creates the host
+`QueryEngine` and `HttpServer::Config` passes the exact identity into MCP.
+Batch B6 publishes only the canonical `query` tool through the query-owned
+`QueryReadOperation` and endpoint; `McpServer` retains no public `toolQuery`
+registration or generic query authorizer. The operation, not transport state,
+owns parsing, exact collection policy, read-only/bound checks and execution.
+The remaining traversal/vector/RAG handlers stay outside that migration and
+retain their separate, explicitly incomplete contracts.
+The semantic AQL path still does not call an ANN provider. It also ignores `filter`, interpolates the
 caller-supplied collection into AQL, reports returned rows after `LIMIT` as
 `total_candidates_scanned`, and labels the embedding model `"default"`.
 
@@ -296,18 +305,25 @@ authorization, bounds and real-ingress acceptance.
 
 ### Current MCP schema-tool behavior
 
-The three Group 7 tools are registered, but their current data contracts are
-partial. `schema_diff` always returns `diff_available=false`, empty deltas and
-does not consume `version_a`/`version_b`; `SchemaVersionManager::diffVersions`
-and `SchemaDiffEngine` are separate providers. The MCP registration accepts
-version strings while the version manager takes numeric versions.
-`schema_validate` checks required/non-null properties only and ignores the
-declared property type. `explain_query` returns empty nodes and zero cost
-without using a planner, although a separate AQL explain API exists. The
-schema/explain tests in `test_mcp_search_tools.cpp` build expected JSON
-fixtures; actual `invokeTool` coverage in `test_mcp_graph_query.cpp` checks
-missing schema and required/null fields only. Track provider wiring, output
-truthfulness and real handler tests in
+The Group 7 schema tools are split between explicit metadata contributions and
+the remaining transport-local explain path. `schema_diff` is registered by
+metadata over the exact host-owned `SchemaVersionManager`; the version manager
+is internally synchronized for the shared HTTP/MCP ownership model. The
+adapter preserves optional string version inputs, strictly parses positive
+decimal values, resolves omissions to current and publishes the real manager
+diff. Exact collection `READ_SCHEMA` and credential currentness are checked
+before manager access. `SchemaDiffEngine` remains a separate schema-structure
+comparison utility and is not a second history provider.
+Batch B4 moved `schema_validate` into a metadata-owned operation and explicit
+endpoint contribution. It reads the exact active table through the host-owned
+canonical schema operation, requires collection-specific `READ_SCHEMA`, checks
+required/nullability and supported declared JSON types, and returns an
+explicit unsupported-type error for unknown declarations. `explain_query`
+still returns empty nodes and zero cost without using a planner, although a
+separate AQL explain API exists. The schema/explain fixtures in
+`test_mcp_search_tools.cpp` do not establish provider behavior; focused Batch
+B4/B9 operation, endpoint and real HTTP/WebSocket tests cover validation and
+diff publication. Track the remaining explain provider wiring in
 [SVR-MCP-SCHEMA-01](ROADMAP.md#short-term-3-6-months) and the
 [MCP extension plan](../../docs/de/apis/MCP_TOOL_EXTENSION_PLAN.md).
 
@@ -327,22 +343,21 @@ invalid-params errors and handler-not-invoked tests in
 
 ### Current MCP query execution and output behavior
 
-The registered `query` handler calls `toolQuery`, which invokes
-`executeAql()` without a request context or `QueryResourceLimits` and embeds
-the complete query result in its success object. `handleToolsCall` then calls
-`result.dump()` to produce tool text before serializing the outer JSON-RPC
-response. No MCP-specific response-byte ceiling was found.
-
-The query module exposes `executeAqlWithLimits()` for row count, serialized
-result size and wall-clock checks, but its documented checks occur only after
-the underlying execution returns. Applying that helper alone would not
-constrain backend work or peak memory while materializing a large result.
-Distinguish provider-side work/deadline/cancellation budgets from the
-dispatcher-level serialized-output budget; over-budget output must be an
-explicit tool error, not a success-shaped truncation. Existing MCP tests
-exercise query errors and transport dispatch but do not assert row/byte limits
-for successful large results. See
-[SVR-MCP-QUERY-01](ROADMAP.md#short-term-3-6-months).
+The explicit query-owned endpoint delegates to `QueryReadOperation` and
+`McpServer` retains neither a public registration nor a generic `toolQuery`
+handler. `HttpServer` composes the operation from the exact host engine and
+policy owners plus the configured database tenant. The operation normalizes
+language, transpiles SQL/Cypher, extracts every explicit collection, acquires
+the exact read-policy fence, and calls the request-aware `executeAql()` with
+one deadline and stop probe plus a fallback full-scan entry cap. AQL shapes
+without a complete supported cooperative path are rejected before execution.
+The operation validates row count and serialized result size before
+publication and returns explicit failures rather than truncating success.
+This result/output ceiling is not a peak-memory claim; the underlying
+request-aware scan budget and the post-materialization publication limits have
+separate contracts. Focused operation and real HTTP/WebSocket tests cover
+those typed outcomes. See
+[SVR-MCP-B6-01](ROADMAP.md#batch-b6-canonical-mcp-query-endpoint).
 
 ### Current MCP prompt argument behavior
 
@@ -438,14 +453,19 @@ unsupported-request response or that no slot is consumed.
   route enum/dispatch. The entity handler also accesses storage and indexes
   directly; see [server architecture](ARCHITECTURE.md).
 - [`McpServer`](mcp_server.cpp) retains centrally defaulted tools for unrelated
-  slices. `attachDatabase` constructs its local graph/query dependencies but
+  slices. Batch B5 removes MCP-local graph/query construction; the exact
+  host-owned query engine is injected, and database attachment constructs
   no longer constructs a `SecondaryIndexManager`; the host injects the shared
-  manager. Its current
+  manager. Batch B6 removes the local `query` registration/handler and moves
+  its normalization, authorization, safety and bounded execution into the
+  query-owned operation. Its current
   [`ToolHandler`](../../include/server/mcp_server.h) receives JSON arguments,
   not a verified principal or tenant. Its `stop()` does not join in-flight
   handlers.
-- HTTP-hosted network MCP explicitly removes `put_entity`, `get_entity`,
-  `delete_entity`, `create_index`, `drop_index`, and `vector_index_list`.
+- HTTP-hosted network MCP explicitly removes `put_entity`, `delete_entity`,
+  `create_index`, `drop_index`, and `vector_index_list`. Canonical
+  `get_entity` is an explicit host-service contribution instead of a
+  transport-local default.
   Do not re-enable the mutation candidates
   while canonical operation and trusted tenant/collection authorization are
   absent. Standalone MCP is a separate exposure and must be inventoried too.
@@ -513,7 +533,7 @@ the first shared operation. No test below is claimed to have been run here.
 | Semantics and gaps | [`docs/openapi.yaml`](../../docs/openapi.yaml) describes top-level fields, not the handler's nested shape. `/api/openapi.json` instead builds from `RouteRegistry`; its [monitoring registration](monitoring_api_routes.cpp) describes a 200 response without a body schema. The inspected [HTTP integration tests](../../tests/server/test_api_integration.cpp) check the two sections, not full compatibility. | `total_rows` sums schema estimates, not an exact transactional count. [`getDatabaseMetadata`](../metadata/schema_manager.cpp) has a stale-cache lock-scope race risk tracked by the [metadata roadmap](../metadata/ROADMAP.md). [MCP integration tests](../../tests/test_mcp_integration.cpp) check connected and disconnected status; [network SDK tests](../../tests/server/test_mcp_sdk_interop.py) check successful content, not field parity. |
 | Guard and lifecycle | No operation-specific AI approval call appears in the inspected stats handler. The server owns the handler and its counter/storage dependencies. Request cancellation and shutdown behavior for this call remain to be verified. | The inspected tool itself does not call the AI operation guard. The handler captures the MCP server; `stop()` does not drain in-flight calls. Cancellation, database reattachment and teardown synchronization remain to be verified. |
 
-**Batch B1 update (implementation compiled; E2E pending):** metadata now owns a
+**Batch B1 update (focused E2E passed):** metadata now owns a
 typed `MetadataStatsReadOperation` and explicitly contributes MCP `get_stats`
 and `stats://database`. The host provides one database, `SchemaManager`, and
 security provider. Exact `READ_STATISTICS`, typed unavailable/denied/backend
@@ -526,8 +546,10 @@ Index also now owns a typed `IndexListReadOperation` and explicit
 `list_indexes` contribution over the host-owned database, `SchemaManager`, and
 `SecondaryIndexManager`. It requires exact `READ_SCHEMA`; `attachDatabase()`
 does not construct a local secondary-index manager. Graph/query manager
-ownership is outside this batch. Registration exists, but E2E/network
-availability remains pending until retained focused results arrive.
+ownership is outside this batch. On 2026-12-24, the clean isolated B1 run
+passed `MetadataStatsReadOperationBatchB1FocusedTests`,
+`IndexListReadOperationBatchB1FocusedTests`, and
+`McpBatchB1E2EFocusedTests`, including effective network discovery/call.
 
 These are different aggregates and disclosure boundaries, even though both
 are called statistics. Do not equate fields or route either transport through
@@ -544,7 +566,7 @@ implementation and focused end-to-end acceptance are present.
 
 | Property | HTTP `GET /api/v1/schema` | MCP `get_schema` |
 |---|---|---|
-| Current path / owner | `main_server` constructs one host-owned `SchemaManager` and `metadata::SchemaReadOperation`. `registerSchemaReadHttpEndpoint()` contributes exactly `GET /api/v1/schema` to the frozen explicit HTTP registry. | `HttpServer::start()` explicitly contributes `get_schema` and `schema://database`; MCP defaults no longer construct or contribute this schema path. `attachDatabase()` retains local graph/query dependencies, but neither schema nor secondary-index managers. |
+| Current path / owner | `main_server` constructs one host-owned `SchemaManager` and `metadata::SchemaReadOperation`. `registerSchemaReadHttpEndpoint()` contributes exactly `GET /api/v1/schema` to the frozen explicit HTTP registry. | `HttpServer::start()` explicitly contributes `get_schema` and `schema://database`; MCP defaults no longer construct or contribute this schema path. `attachDatabase()` retains no manager construction; `HttpServer::Config` passes the exact host-owned query engine. |
 | Policy | The adapter derives identity from authenticated bearer state, enforces the configured database tenant, and passes trusted principal/tenant/revision plus an HTTP deadline to the canonical operation. The operation requires exact `READ_SCHEMA` on `*` and both providers before source access. | The adapter receives only MCP trusted invocation identity; JSON arguments cannot supply it. Network admission/currentness remains at the MCP edge before the operation. The same canonical operation performs the exact metadata grant. |
 | Result / errors | Success returns the canonical value-owned schema JSON. Missing provider/source is 503; denied grant or tenant mismatch is 403; deadline expiry is 408; invalid auth is 401. Credential and deadline post-checks suppress late publication. | Success preserves the existing `get_schema` connection fields and the resource's JSON content. Missing provider or denied operation is explicit MCP error content, never local construction or an empty-schema success. |
 | Consistency / lifetime | Both transports share one `SchemaManager` and operation identity. `toJSON()` returns one manager-cache generation, not a RocksDB-wide snapshot. The synchronous call cannot be interrupted; deadline/cancellation are checked before and after it. HTTP owns the external request deadline and post-operation credential check. | MCP uses the same manager and operation. This adapter supplies no deadline or stop token. Registration occurs before MCP start, with collisions/late registration rejected. `stop()` does not generally drain in-flight MCP handlers. |
@@ -586,18 +608,16 @@ deployed data formats and enabled ingress remain to be verified.
 | Surface | Addressing and result | Current boundary |
 |---|---|---|
 | HTTP `GET /entities/{key}` | Requires `table:pk`, maps it via `KeySchema` to `rel:table:pk` and returns `key`/`blob`; optional decryption returns an entity-shaped response and logs some field/schema failures without failing the request. The optional storage read maps backend errors as well as misses to 404. | [`EntityApiHandler`](entity_api_handler.cpp) calls `requireAccess` for `data:read` when auth is enabled. Per-resource policy and deployment settings need separate evidence. |
-| MCP `get_entity` | [`toolGetEntity`](mcp_server.cpp) reads the supplied key directly, parses a found value as JSON, and returns success with null value on a miss. Network MCP removes this tool, but standalone registration and protections differ. | Network MCP's existing admin/peer gate is not tenant/collection authorization. Removal by tool name does not remove other calls to the helper. |
-| MCP `kg_node_properties` | The default graph tool remains registered after the five named network removals and first passes `node_id` to `toolGetEntity` as a raw key; identifiers are limited to 1024 bytes without control characters, but the optional `collection` does not scope that read. It tries AQL only after a null result and returns a helper error without fallback. | Follow the [server P0](ROADMAP.md) for per-resource authorization and real-ingress tests. Do not claim unprotected external reachability. |
+| MCP `get_entity` | The explicit [entity endpoint](endpoints/mcp_entity_read.cpp) preserves the `get_entity` schema and result/error JSON while calling the host-owned `TenantEntityOperationService::read()`. Principal, tenant and credential revision come only from authenticated MCP context. | `McpServer` no longer registers or implements a local read. Missing providers fail explicitly; raw mutations/index tools remain network-suppressed. Focused HTTP/WebSocket and endpoint evidence is recorded in [ROADMAP.md](ROADMAP.md). |
+| MCP `kg_node_properties` | The explicit graph endpoint preserves the tool schema and response/error JSON while calling the same host-owned `TenantEntityOperationService::read()` as `get_entity`. Principal, tenant and credential revision come only from trusted MCP context. | Graph owns the registration and response adapter; `McpServer` has no local registration or implementation. Network publication is explicit. There is no service construction, raw/global-key, graph-manager, AQL, compatibility or fallback path. `kg_neighbours` and `kg_shortest_path` remain transport-local. |
 | JSON wire `GET` | [`Session::handleGet`](../network/wire_protocol_server.cpp) reads `collection:key` directly; a missing optional becomes `found=false`, and non-JSON data is returned as a string. | Shared-token session check does not establish trusted per-collection authorization. See the [network roadmap](../network/ROADMAP.md). |
 | Protobuf wire `GET` | [`handle_get`](../themis/wire_protocol_server.cpp) validates collection/UUID but returns 503 for disconnected storage instead of reading an entity. | The separate session authentication gap is tracked in the [themis roadmap](../themis/ROADMAP.md); this row does not imply a running listener. |
 | JSON RPC `get` | [`handleGetInternal`](rpc/rpc_service_impl.cpp) forms `collection:model:uuid`, parses JSON and returns `found=false` for an unsuccessful boolean read. | `dispatch` assigns `rpc:read`; absent or disabled auth middleware permits access on its local path. Direct handler and host publication must be considered separately. |
 | Built-in gRPC `GetDocument` | [`GetDocument`](../api/themisdb_grpc_service.cpp) uses namespaced `entity:collection:key` inside a transaction. Outside a transaction it first tries `collection/key`, then `entity:collection:key`; the former wins if both exist. | `ServerContext` is unused in the inspected handler; host-level authentication/authorization must be verified separately. Returned errors and gRPC status are not equivalent to HTTP status. |
 
-Existing source tests are not cross-ingress evidence: the MCP
-[`EntityDelete` test](../../tests/test_mcp_integration.cpp) expects an error
-after a delete even though the current missing-key helper returns success/null;
-the network [tool-removal test](../../tests/server/test_mcp_network.cpp)
-checks the five removed names, not indirect graph reads. The
+Existing source tests are not universal cross-ingress evidence: focused MCP
+network coverage verifies canonical `get_entity` and `kg_node_properties`
+publication plus raw mutation/index suppression. The
 [gRPC direct-service tests](../../tests/legacy/themisdb/test_themisdb_grpc_service.cpp)
 exercise transaction behavior but are not proof of live listener policy.
 Test fixture/data generation and actual registered build targets must be
@@ -901,7 +921,7 @@ HTTP/MCP schema response and cache-consistency comparison.
 | Configuration input -> validation/resolution -> CDC, policy or ingestion consumer | Resolver precedence, file validation, live CDC state, policy reload and ingestion settings have distinct application paths. The ingestion loader had only test callers in the inspected source scope; registration alone does not establish deployed activation. | Validated-file/application identity, unused policy fields and mtime-based reload need explicit contracts. CDC startup/API updates and ingestion application can have partial effects; YAML numeric representation also differs from consumer expectations. [CFG-EFF-01–04](../config/ROADMAP.md) own validated-content binding, effective settings, failure/restart behavior and checked application, not a promise of universal live reload. |
 | Canonical entity keys -> schema discovery -> HTTP/MCP metadata | Entity PUT writes `rel:users:42`, but discovery takes the prefix before the first colon and samples/counts `rel:*`. Other `doc:`/`vec:` families similarly collapse at their storage-kind prefix. | Logical tables can be merged into storage-kind metadata and index lookup can target `rel` rather than `users`. Successful-deserialization sampling does not bound visited entries, and counts scan the prefix. [META-CONTRACT-01](../metadata/ROADMAP.md) owns keyspace-aware discovery and observable work bounds. |
 | Explicit schema PUT/PATCH/DELETE -> override state -> persistence/restart | Overrides use `config:schema:<table>` JSON; constraints and explicit schema-version snapshots have separate keys. PUT/PATCH are not automatically versioned writer generations. | Persistence logs failures without returning status; PATCH mutates live state before validation and DELETE can acknowledge before durable removal. Restart can restore an override whose deletion was reported successful. [META-CONTRACT-02](../metadata/ROADMAP.md) owns validated, checked publication and relationship/reload consistency. |
-| Descriptors / constraints -> entity writers, indexes and validation endpoints | Custom descriptors can replace discovered records, including declared index/count fields. Actual index authority remains `idxmeta:<table>:<column>` and its own cache; HTTP entity writes do not consult `SchemaManager`/`SchemaConstraints`. MCP `schema_validate` explicitly reports required-field-only validation. | Schema publication does not install indexes, apply defaults or enforce UNIQUE/FK constraints. The optional learning-loop call is not a schema-bound reindex acknowledgement. [META-CONTRACT-03](../metadata/ROADMAP.md) owns descriptor authority and actual write enforcement, preserving explicit differences between descriptive and enforced schema. |
+| Descriptors / constraints -> entity writers, indexes and validation endpoints | Custom descriptors can replace discovered records, including declared index/count fields. Actual index authority remains `idxmeta:<table>:<column>` and its own cache; HTTP entity writes do not consult `SchemaManager`/`SchemaConstraints`. MCP `schema_validate` checks active-descriptor required/nullability and supported declared JSON types only. | Schema publication does not install indexes, apply defaults or enforce UNIQUE/FK constraints. The optional learning-loop call is not a schema-bound reindex acknowledgement. [META-CONTRACT-03](../metadata/ROADMAP.md) owns descriptor authority and actual write enforcement, preserving explicit differences between descriptive and enforced schema. |
 
 The [configuration architecture](../config/ARCHITECTURE.md) and
 [metadata architecture](../metadata/ARCHITECTURE.md) retain detailed traces

@@ -186,7 +186,10 @@ class ContinuousAggregateManager;
 class AdaptiveIndexManager;
 class PITRManager;
 class TaskScheduler;
-namespace query { class QueryEngine; }
+namespace query {
+class QueryEngine;
+class QueryReadOperation;
+}
 using QueryEngine = query::QueryEngine;
 class MVCCStore;
 
@@ -247,11 +250,15 @@ class TensorIndexManager;
 namespace metadata {
 class IMetadataSecurityProvider;
 class MetadataStatsReadOperation;
+class SchemaDiffReadOperation;
+class SchemaValidationOperation;
 class SchemaReadOperation;
 }
 
 namespace index {
 class IndexListReadOperation;
+class VectorIndexInventoryOperation;
+class VectorIndexListReadOperation;
 }
 
 namespace server {
@@ -319,6 +326,10 @@ public:
         bool feature_timeseries = false;
         /** @brief Enable the authenticated, stateless MCP network endpoint. */
         bool enable_mcp = false;
+        /** @brief Maximum initial page for global vector-index inventory. */
+        std::size_t mcp_vector_inventory_page_limit = 100;
+        /** @brief Lifetime of the sole in-memory inventory continuation cursor. */
+        std::uint32_t mcp_vector_inventory_cursor_ttl_seconds = 60;
         /** @brief Local shard ID used to acknowledge only persisted local MIRROR writes. */
         std::string raid_local_shard_id;
         /** @brief Client certificate for inter-shard mTLS. */
@@ -359,6 +370,12 @@ public:
         std::shared_ptr<SchemaManager> schema_manager;
 
         /**
+         * @brief Single host-owned version manager shared by HTTP and MCP.
+         * @note Null makes persisted schema history explicitly unavailable.
+         */
+        std::shared_ptr<SchemaVersionManager> schema_version_manager;
+
+        /**
          * @brief Canonical metadata-owned full schema read operation.
          * @note HTTP and MCP receive this same shared identity from the composition root.
          */
@@ -368,8 +385,20 @@ public:
         std::shared_ptr<themis::metadata::MetadataStatsReadOperation>
             metadata_stats_read_operation;
 
+        /** @brief Canonical metadata-owned MCP schema validation operation. */
+        std::shared_ptr<themis::metadata::SchemaValidationOperation>
+            schema_validation_operation;
+
         std::shared_ptr<themis::index::IndexListReadOperation>
             index_list_read_operation;
+
+        /**
+         * @brief Exact host-owned query engine shared by MCP and other process consumers.
+         * @note Null leaves MCP query execution explicitly unavailable. The
+         *       composition root must keep the engine's borrowed storage, index,
+         *       graph and vector owners alive for the server lifetime.
+         */
+        std::shared_ptr<QueryEngine> query_engine;
         
         // TLS/SSL Configuration
         bool enable_tls = false; // Enable HTTPS (TLS)
@@ -753,6 +782,18 @@ public:
      * @param[in] mcp_server Input parameter.
      */
     void setMcpServer(std::shared_ptr<themis::server::McpServer> mcp_server);
+
+    /**
+     * @brief Inject the single host-owned tenant entity operation service.
+     * @param service Shared provider composed by the process host. Null leaves
+     *        canonical entity endpoints explicitly unavailable.
+     * @throws std::logic_error if called after the HTTP listener starts.
+     * @note HttpServer does not construct or discover this provider. It retains
+     *       the same identity for MCP injection and endpoint contribution
+     *       throughout the listener lifetime.
+     */
+    void setTenantEntityOperationService(
+        std::shared_ptr<TenantEntityOperationService> service);
 
     /**
      * @brief Attach or detach the runtime used by Agent Skills HTTP routes.
@@ -2021,7 +2062,7 @@ private:
     rocksdb::ColumnFamilyHandle* ts_cf_handle_ = nullptr;
     std::shared_ptr<ContinuousAggregateManager> ts_agg_manager_;
     // Governance Policy Engine
-    std::unique_ptr<themis::PolicyEngine> policy_engine_;
+    std::shared_ptr<themis::PolicyEngine> policy_engine_;
     std::unique_ptr<themis::OpaAdapter> opa_adapter_;
     std::unique_ptr<themis::server::RangerClient> ranger_client_;
     
@@ -2086,6 +2127,15 @@ private:
     std::shared_ptr<themis::server::McpServer> mcp_server_;
     bool mcp_schema_read_registered_{false};
     bool mcp_batch_b1_registered_{false};
+    bool mcp_batch_b2_registered_{false};
+    bool mcp_batch_b3_registered_{false};
+    bool mcp_batch_b4_registered_{false};
+    bool mcp_batch_b6_registered_{false};
+    bool mcp_batch_b7_registered_{false};
+    bool mcp_batch_b8_registered_{false};
+    bool mcp_batch_b9_registered_{false};
+    std::shared_ptr<TenantEntityOperationService>
+        tenant_entity_operation_service_;
     std::shared_ptr<themis::server::detail::McpSubscriptionManager> mcp_subscriptions_;
     // Policy API Handler
     std::unique_ptr<themis::server::PolicyApiHandler> policy_api_;
@@ -2200,8 +2250,18 @@ private:
         schema_read_operation_;
     std::shared_ptr<themis::metadata::MetadataStatsReadOperation>
         metadata_stats_read_operation_;
+    std::shared_ptr<themis::metadata::SchemaDiffReadOperation>
+        schema_diff_read_operation_;
+    std::shared_ptr<themis::metadata::SchemaValidationOperation>
+        schema_validation_operation_;
     std::shared_ptr<themis::index::IndexListReadOperation>
         index_list_read_operation_;
+    std::shared_ptr<themis::index::VectorIndexListReadOperation>
+        vector_index_list_read_operation_;
+    std::shared_ptr<themis::index::VectorIndexInventoryOperation>
+        vector_index_inventory_operation_;
+    std::shared_ptr<themis::query::QueryReadOperation>
+        query_read_operation_;
     themis::api::HttpEndpointRegistry http_endpoint_registry_;
 
     // GraphQL API Handler
@@ -2257,7 +2317,7 @@ private:
     // Metadata sub-components owned alongside SchemaApiHandler
     std::unique_ptr<StatisticsCollector>      stats_collector_;
     std::unique_ptr<SchemaConstraints>        schema_constraints_;
-    std::unique_ptr<SchemaVersionManager>     schema_version_mgr_;
+    std::shared_ptr<SchemaVersionManager>      schema_version_mgr_;
     std::unique_ptr<themis::metadata::IndexRecommender>       index_recommender_;
     std::unique_ptr<SchemaAuditLog>           schema_audit_log_;
     std::unique_ptr<SchemaConsistencyChecker> schema_consistency_checker_;

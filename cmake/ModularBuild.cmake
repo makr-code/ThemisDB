@@ -514,6 +514,7 @@ set(THEMIS_STORAGE_SOURCES
     # Metadata management
     ../src/metadata/schema_manager.cpp
     ../src/metadata/schema_read_operation.cpp
+    ../src/metadata/schema_validation_operation.cpp
     ../src/metadata/metadata_stats_read_operation.cpp
     ../src/index/index_list_read_operation.cpp
     ../src/metadata/statistics_collector.cpp
@@ -690,6 +691,7 @@ set(THEMIS_QUERY_SOURCES
     ../src/rag/rag_provider.cpp
     # Query engine
     ../src/query/query_engine.cpp
+    ../src/query/query_read_operation.cpp
     ../src/query/query_executor.cpp
     ../src/search/hybrid_search.cpp
     ../src/search/query_expander.cpp
@@ -1910,6 +1912,9 @@ set(THEMIS_INGESTION_SOURCES
 )
 
 set(THEMIS_NETWORK_SOURCES
+    ../src/index/vector_index_inventory_operation.cpp
+    ../src/index/vector_index_list_read_operation.cpp
+    ../src/metadata/schema_diff_read_operation.cpp
     # Execution module implementation required by HttpServer wiring.
     ../src/execution/query_scheduler.cpp
     ../src/execution/thread_pool_manager.cpp
@@ -2019,8 +2024,12 @@ set(THEMIS_NETWORK_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/api/http_endpoint_registration.cpp>
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/metadata/endpoints/http_schema_read.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_schema_read.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_schema_diff.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_schema_validation.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_metadata_stats_read.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/index/endpoints/mcp_index_list_read.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/index/endpoints/mcp_vector_index_inventory.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/index/endpoints/mcp_vector_index_list.cpp>
     ../src/server/ranger_adapter.cpp
     ../src/security/query_masking_policy.cpp
     ../src/server/rate_limiter.cpp
@@ -2179,6 +2188,13 @@ set(THEMIS_NETWORK_SOURCES
     # RPC service implementation (handleGet/handlePut/handleQuery/handleVectorSearch)
     ../src/server/rpc/rpc_service_impl.cpp
 )
+
+if(THEMIS_ENABLE_MCP)
+    list(APPEND THEMIS_NETWORK_SOURCES
+        ../src/server/endpoints/mcp_entity_read.cpp
+        ../src/graph/endpoints/mcp_graph_node_read.cpp
+        ../src/query/endpoints/mcp_query_read.cpp)
+endif()
 
 if(NOT MessagePack_FOUND)
     list(REMOVE_ITEM THEMIS_NETWORK_SOURCES
@@ -3098,6 +3114,11 @@ function(themis_build_modular)
                 themis_security
                 themis_query
         )
+        # Query registration calls into LLM; declare both static archive edges
+        # so CMake repeats them for one-pass linkers.
+        if(TARGET themis_query)
+            target_link_libraries(themis_query PUBLIC themis_llm)
+        endif()
         target_link_libraries(themis_llm PUBLIC themis_agent_skills)
         if(THEMIS_MODULE_LLM_SPLIT AND THEMIS_LLM_EXT_SOURCES)
             themis_add_module(llm_ext

@@ -3,7 +3,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-30
-**Last Updated:** 2026-12-24
+**Last Updated:** 2026-12-25
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -37,13 +37,13 @@ release or security claim has been verified.
 
 ## Generated Module Roadmap Status
 
-> Generated: 2026-12-24 · Source SHA: `c6508804e6e6904b02200089a62425587f90ffc9`
+> Generated: 2026-12-25 · Source SHA: `75f15623094cc0e44491c43b54653bb6693fdfcc`
 
 This managed section consolidates current checkbox posture from `src/*/ROADMAP.md`. Detailed implementation state and acceptance criteria remain in each module roadmap.
 
 - Modules scanned: **75**
-- Extracted `ROADMAP.md` entries: **3157**
-- Open: **2319** · in progress: **731** · uncertain/blocked: **101**
+- Extracted `ROADMAP.md` entries: **3154**
+- Open: **2315** · in progress: **732** · uncertain/blocked: **101**
 
 Counts describe checkbox state in module-owned documents. They do not prove implementation, execution, acceptance, or release readiness.
 
@@ -60,25 +60,25 @@ Counts describe checkbox state in module-owned documents. They do not prove impl
 | `training` | 66 | 4 | 0 | **70** | [ROADMAP.md](training/ROADMAP.md) |
 | `importers` | 65 | 0 | 0 | **65** | [ROADMAP.md](importers/ROADMAP.md) |
 | `config` | 60 | 0 | 0 | **60** | [ROADMAP.md](config/ROADMAP.md) |
-| `acceleration` | 26 | 33 | 4 | **59** | [ROADMAP.md](acceleration/ROADMAP.md) |
+| `acceleration` | 25 | 33 | 4 | **58** | [ROADMAP.md](acceleration/ROADMAP.md) |
 | `analytics` | 48 | 10 | 0 | **58** | [ROADMAP.md](analytics/ROADMAP.md) |
 | `gpu` | 36 | 22 | 0 | **58** | [ROADMAP.md](gpu/ROADMAP.md) |
 | `llm_streaming` | 55 | 3 | 0 | **58** | [ROADMAP.md](llm_streaming/ROADMAP.md) |
 | `image_analysis` | 55 | 2 | 0 | **57** | [ROADMAP.md](image_analysis/ROADMAP.md) |
 | `storage` | 24 | 31 | 1 | **55** | [ROADMAP.md](storage/ROADMAP.md) |
-| `access_model` | 35 | 16 | 0 | **51** | [ROADMAP.md](access_model/ROADMAP.md) |
 | `distributed_tensor` | 23 | 28 | 3 | **51** | [ROADMAP.md](distributed_tensor/ROADMAP.md) |
 | `projects` | 50 | 1 | 0 | **51** | [ROADMAP.md](projects/ROADMAP.md) |
 | `content` | 50 | 0 | 0 | **50** | [ROADMAP.md](content/ROADMAP.md) |
 | `stable_diffusion` | 43 | 7 | 4 | **50** | [ROADMAP.md](stable_diffusion/ROADMAP.md) |
+| `access_model` | 33 | 16 | 0 | **49** | [ROADMAP.md](access_model/ROADMAP.md) |
 | `ethics_ai` | 37 | 12 | 0 | **49** | [ROADMAP.md](ethics_ai/ROADMAP.md) |
 | `geo` | 42 | 7 | 0 | **49** | [ROADMAP.md](geo/ROADMAP.md) |
 | `sharding` | 25 | 22 | 7 | **47** | [ROADMAP.md](sharding/ROADMAP.md) |
-| `api` | 33 | 12 | 6 | **45** | [ROADMAP.md](api/ROADMAP.md) |
+| `api` | 33 | 13 | 6 | **46** | [ROADMAP.md](api/ROADMAP.md) |
 | `whisper` | 43 | 2 | 4 | **45** | [ROADMAP.md](whisper/ROADMAP.md) |
-| `cdc` | 32 | 12 | 0 | **44** | [ROADMAP.md](cdc/ROADMAP.md) |
 | `search` | 26 | 18 | 0 | **44** | [ROADMAP.md](search/ROADMAP.md) |
 | `vector_search` | 36 | 8 | 0 | **44** | [ROADMAP.md](vector_search/ROADMAP.md) |
+| `cdc` | 31 | 12 | 0 | **43** | [ROADMAP.md](cdc/ROADMAP.md) |
 | `execution` | 41 | 0 | 0 | **41** | [ROADMAP.md](execution/ROADMAP.md) |
 | `updates` | 39 | 2 | 0 | **41** | [ROADMAP.md](updates/ROADMAP.md) |
 | `llm_l_wiki` | 40 | 0 | 0 | **40** | [ROADMAP.md](llm_l_wiki/ROADMAP.md) |
@@ -140,7 +140,7 @@ This ranking is calculated from explicit open plus in-progress checkboxes in `sr
 9. `training` — **70 active** (66 open, 4 in progress)
 10. `importers` — **65 active** (65 open, 0 in progress)
 11. `config` — **60 active** (60 open, 0 in progress)
-12. `acceleration` — **59 active** (26 open, 33 in progress)
+12. `acceleration` — **58 active** (25 open, 33 in progress)
 13. `analytics` — **58 active** (48 open, 10 in progress)
 14. `gpu` — **58 active** (36 open, 22 in progress)
 15. `llm_streaming` — **58 active** (55 open, 3 in progress)

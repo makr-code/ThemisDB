@@ -102,7 +102,10 @@ void WebSocketSession::run(http::request<http::string_body> req) {
                 ? server_->consumer_group_manager_.get()
                 : nullptr;
         cdc_stream_handler_ = std::make_unique<cdc::CdcWebSocketHandler>(
-            cdc::CdcWebSocketHandler::kMaxPendingAck, cgm);
+            cdc::CdcWebSocketHandler::kMaxPendingAck,
+            cgm,
+            cdc::CdcWebSocketHandler::makeIdentityScope(
+                authenticated_tenant_id_, authenticated_user_id_));
     }
 
     // Set suggested timeout settings for the websocket
@@ -911,6 +914,9 @@ bool WebSocketSession::authorizeCDCCollection(const std::string& collection) con
         collection.empty()) {
         return false;
     }
+    if (authenticated_tenant_id_ != server_->getEntityTenantId()) {
+        return false;
+    }
 
     const auto credential =
         AuthMiddleware::extractAuthorizationCredential(authorization_header_);
@@ -921,7 +927,8 @@ bool WebSocketSession::authorizeCDCCollection(const std::string& collection) con
         credential->scheme, credential->value, "cdc:subscribe");
     if (!authorization.authorized ||
         authorization.user_id != authenticated_user_id_ ||
-        authorization.tenant_id != authenticated_tenant_id_) {
+        authorization.tenant_id != authenticated_tenant_id_ ||
+        authorization.tenant_id != server_->getEntityTenantId()) {
         return false;
     }
 

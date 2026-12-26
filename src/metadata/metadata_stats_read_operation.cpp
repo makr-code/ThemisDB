@@ -17,8 +17,7 @@
 namespace themis::metadata {
 namespace {
 
-class SchemaManagerStatsReadSource final
-    : public IMetadataStatsReadSource {
+class SchemaManagerStatsReadSource final : public IMetadataStatsReadSource {
 public:
   SchemaManagerStatsReadSource(std::shared_ptr<RocksDBWrapper> database,
                                std::shared_ptr<SchemaManager> schema_manager)
@@ -58,8 +57,9 @@ MetadataStatsReadOutcome::success(MetadataStatsReadResult value) {
   return {std::move(value), std::nullopt};
 }
 
-MetadataStatsReadOutcome MetadataStatsReadOutcome::failure(
-    MetadataStatsReadErrorCode code, std::string message) {
+MetadataStatsReadOutcome
+MetadataStatsReadOutcome::failure(MetadataStatsReadErrorCode code,
+                                  std::string message) {
   return {std::nullopt, MetadataStatsReadError{code, std::move(message)}};
 }
 
@@ -81,8 +81,7 @@ MetadataStatsReadOutcome MetadataStatsReadOperation::read(
   }
   if (context.cancellation.stop_requested()) {
     return MetadataStatsReadOutcome::failure(
-        MetadataStatsReadErrorCode::cancelled,
-        "Statistics read was cancelled");
+        MetadataStatsReadErrorCode::cancelled, "Statistics read was cancelled");
   }
   if (context.deadline &&
       std::chrono::steady_clock::now() >= *context.deadline) {
@@ -110,8 +109,7 @@ MetadataStatsReadOutcome MetadataStatsReadOperation::read(
   auto outcome = source_->read(context);
   if (context.cancellation.stop_requested()) {
     return MetadataStatsReadOutcome::failure(
-        MetadataStatsReadErrorCode::cancelled,
-        "Statistics read was cancelled");
+        MetadataStatsReadErrorCode::cancelled, "Statistics read was cancelled");
   }
   if (context.deadline &&
       std::chrono::steady_clock::now() >= *context.deadline) {
@@ -127,8 +125,8 @@ std::shared_ptr<MetadataStatsReadOperation> makeMetadataStatsReadOperation(
     std::shared_ptr<SchemaManager> schema_manager,
     std::shared_ptr<const IMetadataSecurityProvider> security) {
   return std::make_shared<MetadataStatsReadOperation>(
-      std::make_shared<SchemaManagerStatsReadSource>(
-          std::move(database), std::move(schema_manager)),
+      std::make_shared<SchemaManagerStatsReadSource>(std::move(database),
+                                                     std::move(schema_manager)),
       std::move(security));
 }
 

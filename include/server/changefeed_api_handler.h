@@ -45,8 +45,10 @@ struct AsyncSSEStreamConfig {
     size_t max_output_bytes = 8 * 1024 * 1024;
     uint64_t from_sequence = 0;
     uint32_t heartbeat_interval_ms = 15000;
+    uint32_t max_events_per_second = 0;
     uint32_t max_duration_seconds = 300;
     std::set<uint64_t> already_emitted_sequences;
+    size_t initial_rate_window_events = 0;
 };
 
 class AsyncSSEStream {
@@ -126,6 +128,9 @@ private:
 
     std::chrono::steady_clock::time_point last_heartbeat_time_;
     std::chrono::steady_clock::time_point stream_start_time_;
+    std::chrono::steady_clock::time_point rate_window_start_{
+        std::chrono::steady_clock::now()};
+    size_t rate_window_events_{0};
     DeliveryAuthorizer delivery_authorizer_;
 };
 
@@ -143,6 +148,8 @@ public:
      *        when authentication is enabled.
      * @param policy_engine Exact tenant/collection policy provider, borrowed
      *        for the handler lifetime.
+     * @param sse_max_events_per_second Startup-configured per-connection SSE
+     *        delivery limit; zero means unlimited.
      */
     ChangefeedApiHandler(
         std::shared_ptr<RocksDBWrapper> storage,
@@ -151,7 +158,8 @@ public:
         bool feature_cdc,
         std::string tenant_id,
         bool trusted_single_tenant_mode,
-        themis::PolicyEngine* policy_engine
+        themis::PolicyEngine* policy_engine,
+        uint32_t sse_max_events_per_second = 0
     );
 
     /**
@@ -225,6 +233,7 @@ private:
     std::string tenant_id_;
     bool trusted_single_tenant_mode_;
     themis::PolicyEngine* policy_engine_;
+    uint32_t sse_max_events_per_second_{0};
 
     cdc::DeliveryTracker delivery_tracker_;
 
