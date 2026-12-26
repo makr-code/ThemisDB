@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-26"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -72,9 +72,9 @@ contract:
 - `guardrail_patterns.h` and the plugin's local `containsUnsafePattern`
   helper are separate matching implementations. Do not assume the former's
   complete pattern set is applied by the latter without tracing the call path.
-- `WorkspaceStateManager` calls its checksum SHA-256, but its implementation
-  uses a 64-bit FNV-1a hash formatted with a `sha256:` prefix. Treat that as a
-  known integrity limitation.
+- `WorkspaceStateManager` persists a 64-bit FNV-1a checksum using the
+  historical `sha256:` prefix. State-file and recovery-log records are checked
+  against it, but this is not cryptographic integrity protection.
 
 These are documentation of source behavior and integration risks, not a
 recommendation to expand or rely on fallback behavior. See
@@ -85,10 +85,11 @@ recommendation to expand or rely on fallback behavior. See
 
 Focused source coverage is under [`../../tests/llm_wiki/`](../../tests/llm_wiki/)
 and wiki integration/provenance tests under [`../../tests/llm/`](../../tests/llm/).
-The local state manager tests use temporary directories and cover successful
-round trips, missing/corrupt state, checksum failure, and recovery. Update
-focused tests for behavior changes; do not treat an integration or soak test
-as a substitute for an edge-case assertion.
+The state manager tests use temporary directories and cover successful
+round trips, missing/corrupt state, checksum failure, recovery, and rejection
+of checksum-invalid recovery-log entries. Update focused tests for behavior
+changes; do not treat an integration or soak test as a substitute for an
+edge-case assertion.
 
 ## Related documents
 

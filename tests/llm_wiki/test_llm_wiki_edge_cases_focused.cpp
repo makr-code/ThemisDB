@@ -9,6 +9,7 @@
 #include <fstream>
 #include <string>
 #include <chrono>
+#include <nlohmann/json.hpp>
 
 namespace fs = std::filesystem;
 using namespace themis::llm_wiki;
@@ -147,7 +148,7 @@ TEST_F(LlmWikiEdgeCaseTest, WE7_ChecksumCorruptionRecoversLatestValidLogEntry) {
     {
         std::ofstream state_file(tmp_dir_ / "wiki" / "state.json", std::ios::trunc);
         ASSERT_TRUE(state_file.is_open());
-        state_file << R"({"version":"corrupt","created_at":"","last_updated":"","workspace_root":"bad","checksum":"deadbeef"})";
+        state_file << R"({"version":"corrupt","checksum":"deadbeef"})";
     }
 
     WorkspaceState recovered;
@@ -157,4 +158,75 @@ TEST_F(LlmWikiEdgeCaseTest, WE7_ChecksumCorruptionRecoversLatestValidLogEntry) {
     EXPECT_EQ(recovered.version, "3.4.5");
     ASSERT_EQ(recovered.links.count("source"), 1U);
     EXPECT_EQ(recovered.links.at("source"), (std::vector<std::string>{"reference"}));
+}
+
+TEST_F(LlmWikiEdgeCaseTest, WE8_RecoverySkipsLogEntryWithInvalidChecksum) {
+    WorkspaceStateManager mgr(tmp_dir_);
+    WorkspaceState first;
+    first.workspace_root = tmp_dir_.string();
+    first.version = "3.4.5";
+    ASSERT_TRUE(mgr.save(first).ok());
+
+    WorkspaceState second = first;
+    second.version = "3.4.6";
+    ASSERT_TRUE(mgr.save(second).ok());
+
+    const auto log_file = tmp_dir_ / "wiki" / "state.log";
+    std::ifstream log_input(log_file);
+    ASSERT_TRUE(log_input.is_open());
+    std::string first_entry;
+    std::string last_entry;
+    ASSERT_TRUE(static_cast<bool>(std::getline(log_input, first_entry)));
+    ASSERT_TRUE(static_cast<bool>(std::getline(log_input, last_entry)));
+    log_input.close();
+    auto tampered = nlohmann::json::parse(last_entry);
+    tampered["version"] = "tampered";
+    {
+        std::ofstream log_output(log_file, std::ios::trunc);
+        ASSERT_TRUE(log_output.is_open());
+        log_output << first_entry << '\n' << tampered.dump() << '\n';
+    }
+
+    {
+        std::ofstream state_file(tmp_dir_ / "wiki" / "state.json", std::ios::trunc);
+        ASSERT_TRUE(state_file.is_open());
+        state_file << R"({"version":"corrupt","checksum":"deadbeef"})";
+    }
+
+    WorkspaceState recovered;
+    const auto status = mgr.load(recovered);
+    EXPECT_EQ(status.code, WorkspaceStatus::Code::CorruptState);
+    EXPECT_EQ(recovered.version, first.version);
+}
+
+TEST_F(LlmWikiEdgeCaseTest, WE9_RecoveryFailsWhenEveryLogChecksumIsInvalid) {
+    WorkspaceStateManager mgr(tmp_dir_);
+    WorkspaceState saved;
+    saved.workspace_root = tmp_dir_.string();
+    saved.version = "3.4.5";
+    ASSERT_TRUE(mgr.save(saved).ok());
+
+    const auto log_file = tmp_dir_ / "wiki" / "state.log";
+    std::ifstream log_input(log_file);
+    ASSERT_TRUE(log_input.is_open());
+    std::string entry;
+    ASSERT_TRUE(static_cast<bool>(std::getline(log_input, entry)));
+    log_input.close();
+    auto tampered = nlohmann::json::parse(entry);
+    tampered["version"] = "tampered";
+    {
+        std::ofstream log_output(log_file, std::ios::trunc);
+        ASSERT_TRUE(log_output.is_open());
+        log_output << tampered.dump() << '\n';
+    }
+    {
+        std::ofstream state_file(tmp_dir_ / "wiki" / "state.json", std::ios::trunc);
+        ASSERT_TRUE(state_file.is_open());
+        state_file << R"({"version":"corrupt","checksum":"deadbeef"})";
+    }
+
+    WorkspaceState recovered;
+    const auto status = mgr.load(recovered);
+    EXPECT_EQ(status.code, WorkspaceStatus::Code::ChecksumMismatch);
+    EXPECT_NE(recovered.version, "tampered");
 }

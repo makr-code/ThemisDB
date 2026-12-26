@@ -119,8 +119,18 @@ jobs:
       has-changes: ${{ steps.check.outputs.has-changes }}
       last-nightly-tag: ${{ steps.check.outputs.last-nightly-tag }}
       commit-count: ${{ steps.check.outputs.commit-count }}
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'schedule')
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'schedule'
     steps:
+      - name: Require successful scheduled Mainline producer
+        if: github.event_name == 'workflow_run'
+        env:
+          UPSTREAM_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          UPSTREAM_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          if [ "$UPSTREAM_CONCLUSION" != "success" ]; then
+            echo "::error::Scheduled Mainline did not succeed; Nightly package/publication is blocked: $UPSTREAM_URL"
+            exit 1
+          fi
       - name: Checkout
         uses: actions/checkout@v5
         with:

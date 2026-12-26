@@ -36,7 +36,7 @@ def sanitizer_selection(mode, *paths):
 
 
 class WALCrashWorkflowTests(unittest.TestCase):
-    def test_pr_storage_gate_runs_sanitizer_and_nightly_stress(self):
+    def test_pr_storage_gate_and_nightly_sanitizer_contracts_are_separate(self):
         document = workflow("gate-pr-core.yml")
         trigger = document.get("on", document.get(True))["pull_request"]
         self.assertIn("develop", trigger["branches"])
@@ -48,12 +48,8 @@ class WALCrashWorkflowTests(unittest.TestCase):
 
         sanitizer = workflow("build-sanitizer-nightly.yml")
         sanitizer_events = sanitizer.get("on", sanitizer.get(True))
-        self.assertIn("pull_request", sanitizer_events)
-        sanitizer_pr = sanitizer_events["pull_request"]
-        self.assertIn("develop", sanitizer_pr["branches"])
-        self.assertIn("src/storage/**", sanitizer_pr["paths"])
-        self.assertIn("include/storage/**", sanitizer_pr["paths"])
-        self.assertIn("tests/storage/**", sanitizer_pr["paths"])
+        self.assertNotIn("pull_request", sanitizer_events)
+        self.assertIn("workflow_dispatch", sanitizer_events)
         settings = sanitizer["jobs"]["sanitizer-build"]["with"]
         self.assertIn("--iterations 1000", settings["validation_command"])
         self.assertTrue(sanitizer_events["schedule"])

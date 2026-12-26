@@ -118,29 +118,33 @@ class DevdbReleaseTests(unittest.TestCase):
         self.assertEqual(set(triggers), {"schedule", "workflow_dispatch"})
         self.assertEqual(triggers["schedule"], [{"cron": "5 6 * * *"}])
         build, publish = (workflow["jobs"][name] for name in ("build", "publish"))
-        self.assertEqual(publish["needs"], ["build"])
         self.assertEqual(build["timeout-minutes"], 20)
         self.assertEqual(publish["timeout-minutes"], 15)
+        self.assertEqual(publish["needs"], ["build"])
         self.assertNotIn("id-token", build["permissions"])
         self.assertEqual(build["permissions"]["actions"], "read")
-        self.assertEqual(build["outputs"]["publish"], "${{ steps.changes.outputs.publish }}")
+        self.assertEqual(build["outputs"]["changed"], "${{ steps.changes.outputs.changed }}")
         self.assertEqual(publish["permissions"]["id-token"], "write")
         self.assertIn("needs.build.result == 'success'", publish["if"])
-        self.assertIn("needs.build.outputs.publish == 'true'", publish["if"])
+        self.assertIn("needs.build.outputs.changed == 'true'", publish["if"])
         self.assertEqual(publish["environment"], "devdb-marketplace-production")
         self.assertFalse(any("continue-on-error" in step for step in build["steps"]))
+        setup_steps = [
+            step for step in build["steps"]
+            if step.get("uses") == "./.github/actions/setup-devdb-vsix"
+        ]
+        self.assertEqual(len(setup_steps), 1)
         changes = next(step for step in build["steps"] if step.get("id") == "changes")
-        self.assertIn("status=success", changes["run"])
-        self.assertIn("tools/themisdb-devdb-vscode", changes["run"])
-        self.assertIn(".github/scripts/devdb_vscode_release.py", changes["run"])
+        self.assertIn('.name == "publish" and .conclusion == "success"', changes["run"])
         self.assertIn("git diff --quiet", changes["run"])
+        self.assertIn("tools/themisdb-devdb-vscode", changes["run"])
         for name in (
             "Install, build and test VSIX",
             "Prepare unique Marketplace version",
             "Package and validate VSIX",
         ):
             step = next(step for step in build["steps"] if step.get("name") == name)
-            self.assertEqual(step["if"], "steps.changes.outputs.publish == 'true'")
+            self.assertIn("steps.changes.outputs.changed == 'true'", step["if"])
         build_commands = "\n".join(step.get("run", "") for step in build["steps"])
         publish_commands = "\n".join(step.get("run", "") for step in publish["steps"])
         for command in (
@@ -149,12 +153,33 @@ class DevdbReleaseTests(unittest.TestCase):
         ):
             self.assertIn(command, build_commands)
         self.assertNotIn("publish --oidc", build_commands)
-        self.assertIn("npm ci --ignore-scripts", publish_commands)
+        publish_setup = next(
+            step for step in publish["steps"]
+            if step.get("uses") == "./.github/actions/setup-devdb-vsix"
+        )
+        self.assertEqual(publish_setup["with"]["ignore-scripts"], "true")
         self.assertIn("sha256sum --check", publish_commands)
         self.assertIn("publish --oidc --packagePath", publish_commands)
         self.assertNotIn("npm install --prefix", publish_commands)
+        self.assertIn(
+            "./.github/actions/setup-devdb-vsix",
+            {step.get("uses") for step in publish["steps"]},
+        )
         self.assertNotIn("--pre-release", build_commands + publish_commands)
         self.assertNotIn("--skip-duplicate", publish_commands)
+
+    def test_shared_vsix_setup_validates_composite_input_without_shell_interpolation(self):
+        setup = yaml.safe_load(
+            (ROOT / ".github/actions/setup-devdb-vsix/action.yml").read_text()
+        )
+        install = next(
+            step for step in setup["runs"]["steps"]
+            if step.get("name") == "Install locked DevDB dependencies"
+        )
+        self.assertEqual(install["env"]["IGNORE_SCRIPTS"], "${{ inputs.ignore-scripts }}")
+        self.assertNotIn("inputs.ignore-scripts", install["run"])
+        self.assertIn('case "$IGNORE_SCRIPTS"', install["run"])
+        self.assertIn("ignore-scripts must be true or false", install["run"])
 
 
 if __name__ == "__main__":
