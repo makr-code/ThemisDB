@@ -654,7 +654,10 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertEqual(jobs["scan"]["steps"][0]["with"]["ref"], "develop")
         self.assertEqual(
             jobs["copilot-summary"]["permissions"],
-            {"actions": "read", "copilot-requests": "write"},
+            {
+                "actions": "read",
+                "copilot-requests": "write",
+            },
         )
         self.assertEqual(jobs["copilot-summary"]["needs"], ["scan"])
         copilot_command = "\n".join(step.get("run", "") for step in jobs["copilot-summary"]["steps"])
@@ -806,6 +809,20 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                 for step in steps
             )
         )
+        submodule_step = next(
+            step
+            for step in steps
+            if "Initialize pinned development toolchains" == step.get("name")
+        )
+        for submodule in (
+            "vcpkg",
+            "llama.cpp",
+            "whisper.cpp",
+            "stable-diffusion.cpp",
+            "ffmpeg",
+            "external/GIUF",
+        ):
+            self.assertIn(submodule, submodule_step["run"])
 
         agent = yaml.safe_load(
             (

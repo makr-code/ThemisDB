@@ -43,6 +43,7 @@ def issue(number: int, **kwargs):
         "labels": [{"name": queue.QUEUE_LABEL}],
         "assignees": [],
         "createdAt": f"2026-01-{number:02d}T00:00:00Z",
+        "state": "OPEN",
         "url": f"https://example.test/issues/{number}",
     }
     result.update(kwargs)
@@ -53,6 +54,16 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.root = Path(self.temp_dir.name)
+        self.pull_files_patcher = patch.object(
+            queue,
+            "_pull_request_files",
+            return_value=[
+                ".github/workflows/example.yml",
+                "docs/example.md",
+                "tests/example.py",
+            ],
+        )
+        self.pull_files_patcher.start()
         self.comment_contract_patcher = patch.object(
             queue,
             "_copilot_comment_contract",
@@ -69,6 +80,7 @@ class CopilotRoadmapQueueTests(unittest.TestCase):
     def tearDown(self):
         self.pull_comments_patcher.stop()
         self.comment_contract_patcher.stop()
+        self.pull_files_patcher.stop()
         self.temp_dir.cleanup()
 
     def test_dispatches_oldest_candidate_only(self):
@@ -269,6 +281,38 @@ Developer diary source key: diary:test
         self.assertIn("Scope: tests/acceleration/regression.cpp", work_order)
         self.assertIn("1. verify retry exhaustion", work_order)
         self.assertIn("Run the smallest focused build and test target.", work_order)
+
+    def test_work_order_uses_refined_issue_sections(self):
+        queued = issue(
+            7,
+            body="""\
+## Task Packet
+- Objective: prove retry exhaustion
+- Scope: tests/acceleration/regression.cpp
+
+## Non-goals
+- No production retry policy change.
+
+## External blockers
+- Representative timeout hardware is not available.
+
+## Validation
+- Run the focused retry exhaustion CTest.
+- Record the exact commit and result.
+
+## Acceptance criteria
+- [ ] A retry cap prevents an extra attempt.
+- [ ] The final timeout error is preserved.
+""",
+        )
+
+        work_order = queue._work_order(queued)
+
+        self.assertIn("1. A retry cap prevents an extra attempt.", work_order)
+        self.assertIn("2. The final timeout error is preserved.", work_order)
+        self.assertIn("Run the focused retry exhaustion CTest.", work_order)
+        self.assertIn("Representative timeout hardware is not available.", work_order)
+        self.assertIn("No production retry policy change.", work_order)
 
     def test_copilot_comment_with_inline_summary_is_recoverable(self):
         body = (
@@ -486,9 +530,45 @@ Reuse the existing dispatcher.
         with patch.object(queue, "_json", return_value=[]) as json_call:
             self.assertEqual(queue._list_queue(self.root, "owner/repo"), [])
 
-        fields = json_call.call_args.args[1][-1].split(",")
+        fields = json_call.call_args_list[0].args[1][-1].split(",")
         self.assertIn("author", fields)
+        self.assertIn("state", fields)
         self.assertNotIn("authorAssociation", fields)
+        self.assertEqual(
+            [
+                call.args[1][call.args[1].index("--state") + 1]
+                for call in json_call.call_args_list
+            ],
+            ["open", "closed", "closed", "closed"],
+        )
+        self.assertEqual(
+            [
+                call.args[1][call.args[1].index("--limit") + 1]
+                for call in json_call.call_args_list
+            ],
+            [str(queue.MAX_QUEUE_ISSUES + 1), "2", "2", "2"],
+        )
+
+    def test_closed_nondelegated_queue_items_are_not_loaded(self):
+        open_issue = issue(1)
+        closed_plain = issue(2, state="CLOSED")
+        closed_active = issue(
+            3,
+            state="CLOSED",
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        with patch.object(
+            queue,
+            "_json",
+            side_effect=[[open_issue], [closed_active], [], []],
+        ):
+            result = queue._list_queue(self.root, "owner/repo")
+
+        self.assertEqual({item["number"] for item in result}, {1, 3})
+        self.assertNotIn(closed_plain["number"], {item["number"] for item in result})
 
     def test_repository_owner_can_enter_queue(self):
         owner = issue(
@@ -715,8 +795,20 @@ Reuse the existing dispatcher.
         ):
             result = queue.process_queue(self.root, "owner/repo")
 
-        self.assertEqual(result["action"], "waiting_for_completion")
+        self.assertEqual(result["action"], "would_request_completion_recovery")
         self.assertIn("open checkboxes", " ".join(result["missing"]))
+
+    def test_bold_task_summary_is_parsed_for_completion(self):
+        summary = """\
+## Copilot Task Summary
+
+- **Research:** inspected implementation and tests.
+- **Plan:** add one focused regression.
+- **TODOs:** [x] inspect, [x] implement, [x] verify
+- **Execution:** all TODOs completed.
+"""
+
+        self.assertEqual(queue._pr_contract_issues(summary), [])
 
     def test_pr_without_changed_files_is_not_complete(self):
         active = issue(
@@ -1190,6 +1282,148 @@ Reuse the existing dispatcher.
         with patch.object(queue, "_json", return_value=[]):
             self.assertEqual(queue._checks(self.root, "owner/repo", 9), [])
 
+    def test_checks_keep_only_latest_run_for_each_name(self):
+        checks = [
+            {
+                "name": "Validate",
+                "workflow": "Gate: PR Core",
+                "bucket": "fail",
+                "startedAt": "2026-12-25T05:00:00Z",
+                "completedAt": "2026-12-25T05:01:00Z",
+            },
+            {
+                "name": "Validate",
+                "workflow": "Gate: PR Core",
+                "bucket": "pass",
+                "startedAt": "2026-12-25T05:02:00Z",
+                "completedAt": "2026-12-25T05:03:00Z",
+            },
+            {
+                "name": "Analyze",
+                "workflow": "CodeQL",
+                "bucket": "pass",
+                "startedAt": "2026-12-25T05:00:00Z",
+                "completedAt": "2026-12-25T05:04:00Z",
+            },
+        ]
+        with patch.object(queue, "_json", return_value=checks):
+            result = queue._checks(self.root, "owner/repo", 9)
+
+        self.assertEqual(len(result), 2)
+        latest = next(check for check in result if check["name"] == "Validate")
+        self.assertEqual(latest["bucket"], "pass")
+
+    def test_required_workflows_are_path_scoped(self):
+        self.assertEqual(
+            queue._required_review_workflows(
+                ["tests/ai/test_eval.cpp", "src/ai/ROADMAP.md"]
+            ),
+            {
+                "Gate: PR File Size",
+                "Gate: PR Core",
+                "CodeQL",
+            },
+        )
+        self.assertEqual(
+            queue._required_review_workflows(
+                [
+                    ".github/workflows/example.yml",
+                    "docs/operations/example.md",
+                    "tests/example.py",
+                ]
+            ),
+            {
+                "Gate: PR File Size",
+                "Gate: PR Core",
+                "Gate: PR Doc Metadata",
+                "Gate: Workflow Guidelines Compliance",
+                "CodeQL",
+            },
+        )
+
+    def test_pull_request_files_fail_closed_when_empty(self):
+        self.pull_files_patcher.stop()
+        try:
+            with patch.object(queue, "_json", return_value=[]):
+                with self.assertRaisesRegex(RuntimeError, "no changed-file inventory"):
+                    queue._pull_request_files(self.root, "owner/repo", 9)
+        finally:
+            self.pull_files_patcher.start()
+
+    def test_incomplete_non_draft_pr_is_returned_to_draft_and_resumed(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        pull = {
+            "state": "open",
+            "draft": False,
+            "body": CONTRACT_BODY.replace(
+                "- TODOs: [x] inspect, [x] implement, [x] verify",
+                "- TODOs: [x] inspect, [ ] implement, [ ] verify",
+            ),
+            "changed_files": 1,
+            "mergeable_state": "clean",
+            "head": {"sha": "head-sha"},
+        }
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(
+                queue,
+                "_request_pr_completion_recovery",
+                return_value=True,
+            ) as recover,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "requested_completion_recovery")
+        self.assertTrue(result["returned_to_draft"])
+        recover.assert_called_once_with(
+            self.root,
+            "owner/repo",
+            active,
+            9,
+            pull,
+            ["TODOs contain open checkboxes"],
+            apply=True,
+        )
+
+    def test_completion_recovery_undoes_ready_state_before_steering(self):
+        pull = {
+            "draft": False,
+            "head": {"sha": "head-sha"},
+        }
+        with (
+            patch.object(queue, "_pull_request_comments", return_value=[]),
+            patch.object(queue, "_run") as run,
+            patch.object(queue, "_api") as api,
+        ):
+            self.assertTrue(
+                queue._request_pr_completion_recovery(
+                    self.root,
+                    "owner/repo",
+                    issue(7),
+                    9,
+                    pull,
+                    ["TODOs contain open checkboxes"],
+                    apply=True,
+                )
+            )
+
+        run.assert_called_once_with(
+            self.root,
+            ["pr", "ready", "--undo", "9", "--repo", "owner/repo"],
+        )
+        self.assertIn(
+            "@copilot Continue this existing pull request through completion",
+            api.call_args.kwargs["fields"]["body"],
+        )
+
     def test_draft_pr_with_passing_required_checks_becomes_ready(self):
         active = issue(
             1,
@@ -1242,6 +1476,55 @@ Reuse the existing dispatcher.
         self.assertIn(queue.DELEGATED_LABEL, replace.call_args.args[4])
         self.assertEqual(result["next"]["action"], "idle")
 
+    def test_draft_code_only_pr_does_not_wait_for_inapplicable_doc_workflows(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        pull = {
+            "state": "open",
+            "draft": True,
+            "body": CONTRACT_BODY,
+            "changed_files": 1,
+            "mergeable_state": "clean",
+        }
+        applicable = {
+            "Gate: PR File Size",
+            "Gate: PR Core",
+            "CodeQL",
+        }
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(
+                queue,
+                "_pull_request_files",
+                return_value=["tests/ai/test_eval.cpp"],
+            ),
+            patch.object(
+                queue,
+                "_checks",
+                return_value=[
+                    {
+                        "name": workflow,
+                        "workflow": workflow,
+                        "bucket": "pass",
+                    }
+                    for workflow in sorted(applicable)
+                ],
+            ),
+            patch.object(queue, "_run"),
+            patch.object(queue, "_replace_labels"),
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "marked_ready")
+        self.assertEqual(result["next"]["action"], "idle")
+
     def test_closed_unmerged_pr_requires_human(self):
         active = issue(
             1,
@@ -1269,6 +1552,26 @@ Reuse the existing dispatcher.
         self.assertEqual(result["action"], "needs_human")
         self.assertIn(queue.NEEDS_HUMAN_LABEL, replace.call_args.args[3])
         self.assertIn(queue.QUEUE_LABEL, replace.call_args.args[4])
+
+    def test_closed_issue_without_linked_pr_requires_human(self):
+        active = issue(
+            1,
+            state="CLOSED",
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[]),
+            patch.object(queue, "_replace_labels") as replace,
+        ):
+            result = queue.process_queue(self.root, "owner/repo", apply=True)
+
+        self.assertEqual(result["action"], "needs_human")
+        self.assertEqual(result["reason"], "closed_issue_without_linked_pr")
+        self.assertIn(queue.NEEDS_HUMAN_LABEL, replace.call_args.args[3])
 
     def test_merged_pr_releases_slot_without_merge_operation(self):
         active = issue(

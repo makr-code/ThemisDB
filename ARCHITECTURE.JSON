@@ -139,6 +139,18 @@
       "type": "design"
     },
     {
+      "name": "CDC_SSE_SINGLE_OWNER_PLAN.md",
+      "sha256_prefix": "a77e04a8d1f29c73",
+      "size_bytes": "1107",
+      "type": "design"
+    },
+    {
+      "name": "CDC_STRICT_REPLAY_RECOVERY_PLAN.md",
+      "sha256_prefix": "f39f27123faf56a7",
+      "size_bytes": "1085",
+      "type": "design"
+    },
+    {
       "name": "CDC_TRANSPORT_COMPLETION_HARDENING_PLAN.md",
       "sha256_prefix": "6d00d5ee6b322914",
       "size_bytes": "1077",
@@ -3281,12 +3293,12 @@
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "928f91f7158b6ad1"
+      "sha256_prefix": "5e92cbe480994cb1"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "066ffe986b7313d4"
+      "sha256_prefix": "367dcffa33e8569f"
     },
     {
       "category": "governance",
@@ -5251,7 +5263,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "b00345ea2c498953"
+      "sha256_prefix": "249ad136f05d5388"
     },
     {
       "category": "docs",
@@ -9794,7 +9806,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-24T12:05:10.195604+00:00",
+  "generated_at": "2026-12-25T06:56:11.997781+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -11701,18 +11713,18 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "928f91f7158b6ad1",
+    "ARCHITECTURE.md": "5e92cbe480994cb1",
     "FUTURE_ENHANCEMENTS.md": "8490a071159a1e89",
-    "ROADMAP.md": "066ffe986b7313d4",
+    "ROADMAP.md": "367dcffa33e8569f",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
     "ai_context/api_contracts/": "df5b558bdf67b67c",
-    "ai_context/developer_llm_wiki/": "73eb92906822308a",
-    "ai_working/": "050fd3abf2d1e18f",
-    "docs/": "af2e298e27f4890c"
+    "ai_context/developer_llm_wiki/": "5a7eccc073514105",
+    "ai_working/": "be9f202df04ff14c",
+    "docs/": "7a11b654a776772d"
   },
   "statistics": {
-    "ai_working_artifact_count": 454,
+    "ai_working_artifact_count": 456,
     "documentation_source_count": 1303,
     "isolated_module_count": 31,
     "modules_with_api_contracts": 6,

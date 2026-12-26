@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-24"
+Last Updated: "2026-12-25"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -96,17 +96,23 @@ preview, the generated region includes issue match/status evidence only for
 candidates actually checked; omitted candidates are labelled as unevaluated
 rather than being assigned an issue state.
 
-## Copilot summaries
+## Copilot issue proposals
 
 Copilot is optional and is invoked through the documented Copilot CLI in
 GitHub Actions, not through a self-hosted model or the separate GitHub Agentic
-Workflows (`gh aw`) framework. The workflow gives the CLI only
-`copilot-requests: write`; it receives a prompt containing at most 150
-truncated task records and is launched with no available tools, no built-in
-MCPs, and no repository checkout in its working directory. Repository text is
-serialized as untrusted data and cannot grant tools or alter workflow
-permissions. Output is accepted only as bounded JSON whose modules and source
-keys match the scan. Invalid output is not presented as a Copilot summary.
+Workflows (`gh aw`) framework. The deterministic scanner embeds at most 20
+source-keyed task records plus bounded source snippets and existing relative
+file paths into the prompt. The Copilot CLI has no available tools and cannot
+use shell, edit, network, MCP, custom instructions, or repository execution.
+Repository text remains untrusted data
+and cannot grant tools or alter workflow permissions.
+
+Copilot returns bounded JSON containing module summaries and one proposal per
+selected source key. A proposal has a title, observable outcome, exact affected
+files, non-goals, acceptance criteria, validation, external blockers and split
+recommendations. The parser rejects malformed, omitted, duplicated, invented,
+unreferenced or non-existent-path proposals as a unit. Invalid output is never
+used to create or update an issue.
 
 To enable the integration, set repository variable
 `DEVELOPER_DIARY_COPILOT_ENABLED` to `true` and ensure the organization allows
@@ -119,13 +125,14 @@ AI analysis. The deterministic preview remains available in all cases.
 
 The current job uses the pinned npm package `@github/copilot@1.0.117`. Updating
 that version requires checking the package advisory database and verifying the
-CLI’s no-tools invocation and output contract again.
+CLI’s read-only tool restriction and output contract again.
 
 ## Issue preview and synchronization
 
 Manual dispatch defaults to no issue writes and no documentation PR. Issue
-preview reads managed issues bearing either `queue/roadmap-copilot` or
-`status:needs-info`, then reports only the first 50 candidates in explicit
+preview reads managed issues bearing `queue/roadmap-copilot`,
+`status:needs-review`, or `status:needs-info`, then reports only the first 50
+candidates in explicit
 priority/source order plus the omitted-candidate count. It
 checks explicit source issue references first, then matches the stable
 synchronizer marker locally, and performs a targeted exact-title search only
@@ -155,7 +162,19 @@ are checked per source point, and unrelated issues are never rewritten.
 
 New issues include a stable source-key marker and generated managed block.
 Every new issue receives the repository labels `type:enhancement`,
-`status:open`, and `automation`. Packets with explicit historical, research,
+`status:open`, and `automation`. A valid Copilot proposal that is ready for
+implementation is created with `status:needs-review`, not the coding-queue
+label. A maintainer must review the affected files, acceptance criteria,
+validation and external-blocker statements, then explicitly replace
+`status:needs-review` with `queue/roadmap-copilot`. Existing human-approved
+queue labels are preserved by later synchronization. Split-required or
+externally blocked proposals receive `status:needs-info`.
+
+Packets without an accepted proposal receive the previous deterministic
+classification only when Copilot issue refinement is not configured. If
+Copilot refinement is enabled but output is failed, invalid, empty, or omitted
+for a candidate, the candidate fails closed to human scoping rather than
+entering the coding queue. Packets with explicit historical, research,
 gap-analysis, investigation, decision, approval, or representative-hardware
 and named-topology/release-policy blockers receive `status:needs-info` and are
 not admitted to the coding queue. Specification and evidence verbs such as
@@ -164,7 +183,8 @@ human-scoping work; a Copilot coding issue must request a concrete production
 change with a code/test deliverable. The checkbox text itself must contain an
 implementation verb such as `add`, `implement`, `fix`, `verify`, `test`, or
 `harden`; section titles and noun-only roadmap labels are not executable tasks.
-Other packets receive `queue/roadmap-copilot`. The synchronizer adds the matching `area:<module>` and explicit
+Other deterministic packets receive `queue/roadmap-copilot` only in the
+non-refined mode. The synchronizer adds the matching `area:<module>` and explicit
 `priority:<level>` labels when those labels exist in the repository. A task
 with exactly one active milestone named in its text is assigned to that
 milestone; all other tasks use the `Backlog` milestone. Missing required labels
@@ -241,17 +261,27 @@ The queue additionally requires a non-empty changed-file set, completed TODO
 checkboxes, actionable Research/Plan/Execution fields, and every configured
 workflow family before a non-Draft PR can release the slot. This prevents an
 agent from reporting a completed task while the implementation or checks remain
-incomplete.
+incomplete. If a Copilot task marks a PR Ready for review before that contract
+is complete, the queue returns it to Draft and posts one SHA-keyed `@copilot`
+completion-recovery comment with the exact missing fields. The next Coding
+Agent session continues the same branch; it does not wait for a human to reopen
+the task or create another PR.
 Human-scoped issues instead carry a `## Human Scoping Gate`: they must not be
 assigned to Copilot and must be split into single-checkbox implementation
 issues before entering `queue/roadmap-copilot`.
 
 The queue promotes a Draft PR to ready-for-review only when every required
 check reports `pass` or an explicitly expected `skip`, the PR exposes evidence
-from the Core, File-Size, Docs-Metadata, Workflow-Guidelines, and CodeQL
-workflow families, and no merge conflict is present. This explicit workflow
-contract is used because GitHub reports no classic required checks for
-`develop`. It never approves or merges a PR. Multiple delegated queue issues,
+from the applicable Core, File-Size, Docs-Metadata, Workflow-Guidelines, and
+CodeQL workflow families, and no merge conflict is present. Applicability is
+derived from the complete PR changed-file inventory: File Size is universal;
+Core, Docs Metadata, Workflow Guidelines and CodeQL are required only for
+matching path classes. A path-scoped workflow that did not start is therefore
+not a missing gate. This explicit workflow contract is used because GitHub
+reports no classic required checks for `develop`. Check suites are evaluated
+by the latest run for each workflow/name; an older failed attempt does not
+override a later successful rerun. It never approves or merges a PR. Multiple
+delegated queue issues,
 missing required checks, ambiguous linked PRs, or closed-unmerged PRs fail
 closed or route to human intervention. A timeline cross-reference is accepted
 only when the PR also has a closing keyword, the Copilot branch contains the
@@ -316,6 +346,10 @@ setup contract. It is recognized only at that exact path and must remain on the
 default branch. Its single `copilot-setup-steps` job prepares Python validation
 tools, bootstraps the pinned vcpkg submodule, publishes vcpkg environment
 variables, and restores dependency/download caches before Copilot begins work.
+It also initializes the pinned `llama.cpp`, `whisper.cpp`,
+`stable-diffusion.cpp`, `ffmpeg`, and `external/GIUF` submodules so modular and
+monolithic validation can run without treating missing repository content as an
+external blocker.
 The setup workflow is intentionally limited to shared prerequisites; source
 changes still use the smallest module-specific build and CTest targets.
 
