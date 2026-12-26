@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-12-26"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -57,10 +57,13 @@ logs as a first response.
 
 ## Workspace state recovery
 
-`WorkspaceStateManager::load()` attempts reconstruction from the last valid
-JSON entry in `wiki/state.log` after checksum mismatch or a state
-deserialization failure. A JSON parse error returns `InvalidJson` directly and
-does not automatically invoke log recovery. Before recovery:
+`WorkspaceStateManager::load()` attempts reconstruction from the latest
+structurally valid state entry in `wiki/state.log` whose FNV-1a checksum
+validates, after checksum mismatch or a state deserialization failure.
+Malformed, incomplete, or checksum-invalid log entries are skipped; if no
+valid checksummed entry remains, recovery fails. A JSON parse error returns
+`InvalidJson` directly and does not automatically invoke log recovery. Before
+recovery:
 
 1. Stop or quiesce writers so the state file and log are not changing.
 2. Take a filesystem-level backup of the complete `wiki/` directory.

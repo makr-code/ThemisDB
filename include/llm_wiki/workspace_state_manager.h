@@ -8,8 +8,8 @@
  * Provides:
  *  - JSON-based state persistence (state.json)
  *  - Atomic write-replace semantics (write to temp, rename on success)
- *  - SHA-256 checksum validation on load
- *  - Fallback recovery via append-only transaction log (state.log)
+ *  - 64-bit FNV-1a checksum validation on load (non-cryptographic)
+ *  - Recovery from the latest checksum-valid entry in state.log
  *
  * ## State Schema
  *
@@ -18,7 +18,7 @@
  *   "version": "1.0.0",
  *   "created_at": "2026-08-01T12:00:00Z",
  *   "last_updated": "2026-08-01T12:00:00Z",
- *   "checksum": "sha256:abc123...",
+ *   "checksum": "sha256:<16-hex-digit FNV-1a value>",
  *   "workspace_root": "/path/to/workspace",
  *   "links": {
  *     "page_a": ["page_b", "page_c"],
@@ -36,6 +36,9 @@
  * @endcode
  *
  * @version 1.0.0 (Phase 3 hardening)
+ *
+ * @note The current `sha256:` checksum prefix is historical and does not
+ *       indicate SHA-256 or cryptographic integrity.
  */
 
 #pragma once
@@ -62,11 +65,11 @@ struct WorkspaceStatus {
     enum class Code {
         Ok,                     ///< Operation succeeded
         Error,                  ///< Generic failure
-        CorruptState,          ///< State file is corrupted (checksum mismatch)
+        CorruptState,          ///< State file was corrupted and log recovery succeeded
         InvalidJson,           ///< JSON parse error
         FileNotFound,          ///< State file doesn't exist
         WriteFailure,          ///< Failed to write state
-        ChecksumMismatch,      ///< SHA-256 checksum validation failed
+        ChecksumMismatch,      ///< FNV-1a checksum validation failed
     };
 
     Code        code = Code::Ok;
@@ -118,7 +121,7 @@ struct WorkspaceState {
     /// Last update timestamp
     std::string last_updated;
     
-    /// SHA-256 checksum of the JSON (computed at save time)
+    /// FNV-1a checksum of the JSON; the persisted `sha256:` prefix is historical.
     std::string checksum;
     
     /// Root directory of the workspace
@@ -164,11 +167,19 @@ public:
      * @brief Load workspace state from disk.
      *
      * 1. Read state.json
-     * 2. Validate SHA-256 checksum embedded in the file
-     * 3. On checksum failure, attempt recovery from state.log
-     * 4. Return error if both fail
+     * 2. Validate the FNV-1a checksum embedded in the file
+     * 3. On checksum or state-deserialization failure, attempt recovery from
+     *    the latest structurally valid state.log entry whose checksum also
+     *    validates
+     * 4. Return `InvalidJson` directly for a JSON parse failure; otherwise
+     *    return an error if loading and recovery fail
      *
-     * @return OK if state loaded successfully, or error code otherwise.
+     * @param[out] out_state Receives the loaded or recovered state. Its
+     *                       contents may be partial if deserialization and
+     *                       log recovery both fail.
+     * @return `Ok` when the primary file loads or recovery follows a state
+     *         deserialization failure; `CorruptState` when recovery follows
+     *         a checksum failure; otherwise a specific failure status.
      */
     [[nodiscard]] WorkspaceStatus load(WorkspaceState& out_state) noexcept;
 
@@ -176,7 +187,7 @@ public:
      * @brief Save workspace state to disk atomically.
      *
      * 1. Serialize state to JSON
-     * 2. Compute SHA-256 checksum
+     * 2. Compute the FNV-1a checksum
      * 3. Write to temporary file
      * 4. Rename temp file to state.json (atomic on POSIX)
      * 5. Append to state.log for durability
@@ -189,11 +200,15 @@ public:
     /**
      * @brief Validate the checksum of a state file.
      *
-     * Reads the SHA-256 field from the JSON and compares it to the
-     * computed hash of the file contents (excluding the checksum field itself).
+     * Reads the persisted checksum from JSON and compares it with the 64-bit
+     * FNV-1a value of the file contents (excluding the checksum field itself).
+     * This detects accidental changes but is not cryptographic integrity
+     * protection.
      *
      * @param file_path  Path to state.json.
-     * @return           OK if checksum matches, ChecksumMismatch otherwise.
+     * @return           `Ok` if the checksum matches or is absent;
+     *                   `ChecksumMismatch` when it differs; another failure
+     *                   status if the file cannot be read or parsed.
      */
     [[nodiscard]] static WorkspaceStatus validateChecksum(
         const std::filesystem::path& file_path) noexcept;
@@ -201,11 +216,16 @@ public:
     /**
      * @brief Attempt recovery from the append-only transaction log.
      *
-     * If state.json is corrupted, try to reconstruct the state from
-     * state.log (which has one JSON object per line).
+     * If state.json is corrupted, reconstruct state from the latest
+     * structurally valid, checksum-valid JSON object in state.log. Entries
+     * without a valid checksum or required state fields are skipped; recovery
+     * fails if no valid entry remains.
      *
-     * @param out_state  Reconstructed state (best-effort).
-     * @return           OK if recovery succeeds, error otherwise.
+     * @param[out] out_state Receives the latest valid recovered state and is
+     *                       unchanged if no valid log entry is found.
+     * @return `Ok` if recovery succeeds; an error status if the log is absent,
+     *         unreadable, or contains no structurally valid checksum-valid
+     *         entry.
      */
     [[nodiscard]] WorkspaceStatus recoverFromLog(WorkspaceState& out_state) noexcept;
 

@@ -1,9 +1,9 @@
 /**
  * @file workspace_state_manager.cpp
- * @brief Implementation of persistent workspace state management with checksum validation.
+ * @brief Persistent workspace state management with FNV-1a checksum validation.
  *
  * Provides:
- *  - SHA-256 checksum validation on state load
+ *  - 64-bit FNV-1a checksum validation on state load and log recovery
  *  - Atomic write-replace semantics (write temp, rename on success)
  *  - Append-only transaction log for recovery
  *  - JSON serialization/deserialization with nlohmann/json
@@ -40,15 +40,10 @@ namespace llm_wiki {
 using json = nlohmann::json;
 
 // ============================================================================
-// Checksum computation (SHA-256)
+// Checksum computation (64-bit FNV-1a)
 // ============================================================================
 
-static std::string computeSHA256(const std::string& data) noexcept {
-    // For Phase 3, use a simplified hash that's deterministic.
-    // In production, replace with actual SHA-256 (OpenSSL).
-
-    // Placeholder: use a simple FNV-1a variant for determinism
-    // Real implementation would use EVP_sha256 from OpenSSL
+static std::string computeFnv1a64(const std::string& data) noexcept {
     std::uint64_t hash = UINT64_C(14695981039346656037);  // FNV offset basis
     constexpr std::uint64_t prime = UINT64_C(1099511628211);
 
@@ -61,6 +56,20 @@ static std::string computeSHA256(const std::string& data) noexcept {
     std::ostringstream oss = {};
     oss << "sha256:" << std::hex << std::setfill('0') << std::setw(16) << hash;
     return oss.str();
+}
+
+static bool hasValidChecksum(json value) noexcept {
+    try {
+        if (!value.is_object() || !value.contains("checksum") || !value.at("checksum").is_string()) {
+            return false;
+        }
+
+        const auto stored_checksum = value.at("checksum").get<std::string>();
+        value.erase("checksum");
+        return stored_checksum == computeFnv1a64(value.dump());
+    } catch (...) {
+        return false;
+    }
 }
 
 // ============================================================================
@@ -247,7 +256,7 @@ WorkspaceStatus WorkspaceStateManager::save(const WorkspaceState& state) noexcep
         // round-trip format used by validateChecksum() (which calls j.dump()
         // after parsing the written file).
         std::string json_str = state_j.dump();
-        std::string checksum = computeSHA256(json_str);
+        std::string checksum = computeFnv1a64(json_str);
         
         // Add checksum to JSON
         state_j["checksum"] = checksum;
@@ -340,7 +349,7 @@ WorkspaceStatus WorkspaceStateManager::validateChecksum(
         // Remove checksum field and recompute
         j.erase("checksum");
         std::string json_str = j.dump();
-        std::string computed_checksum = computeSHA256(json_str);
+        std::string computed_checksum = computeFnv1a64(json_str);
         
         if (stored_checksum != computed_checksum) {
             return WorkspaceStatus::ChecksumMismatch(stored_checksum, computed_checksum);
@@ -371,19 +380,31 @@ WorkspaceStatus WorkspaceStateManager::recoverFromLog(
             return WorkspaceStatus::Error("Failed to open transaction log");
         }
         
-        // Read all lines and use the last valid JSON object
+        // Read all lines and use the last structurally valid, checksummed state.
         std::string line = {};
-        json last_valid_j = nullptr;
+        WorkspaceState last_valid_state;
         int valid_entries = 0;
         
         while (std::getline(ifs, line)) {
             if (line.empty()) {
-              continue;
+                continue;
             }
             
             try {
                 json j = json::parse(line);
-                last_valid_j = j;
+                if (!hasValidChecksum(j)) {
+                    SPDLOG_WARN("Skipping state log entry with invalid checksum");
+                    continue;
+                }
+
+                WorkspaceState candidate;
+                const auto deser_status = deserializeJsonToState(j, candidate);
+                if (!deser_status.ok()) {
+                    SPDLOG_WARN("Skipping invalid state log entry: {}", deser_status.message);
+                    continue;
+                }
+
+                last_valid_state = std::move(candidate);
                 ++valid_entries;
             } catch (const std::exception& e) {
                 SPDLOG_WARN("Skipping invalid log entry: {}", e.what());
@@ -392,16 +413,11 @@ WorkspaceStatus WorkspaceStateManager::recoverFromLog(
         }
         ifs.close();
         
-        if (last_valid_j == nullptr || valid_entries == 0) {
-            return WorkspaceStatus::Error("No valid entries in transaction log");
+        if (valid_entries == 0) {
+            return WorkspaceStatus::Error("No valid checksummed entries in transaction log");
         }
         
-        // Deserialize from last valid entry
-        auto deser_status = deserializeJsonToState(last_valid_j, out_state);
-        if (!deser_status.ok()) {
-            return deser_status;
-        }
-        
+        out_state = std::move(last_valid_state);
         SPDLOG_INFO("Recovered state from log (valid_entries={})", valid_entries);
         return WorkspaceStatus::Ok();
         
