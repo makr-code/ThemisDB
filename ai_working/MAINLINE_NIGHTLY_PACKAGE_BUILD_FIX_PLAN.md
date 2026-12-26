@@ -21,6 +21,8 @@ Human_Author: "ThemisDB Team"
   archive ordering leaves `themis_demo` with unresolved symbols.
 - `release-nightly.yml` skips `check-changes` after a failed scheduled Mainline
   run, allowing the workflow to finish successfully with only skipped jobs.
+- `release-devdb-vscode.yml` publishes on every schedule without checking
+  whether the extension payload changed.
 
 ## Acceptance Criteria
 
@@ -30,6 +32,9 @@ Human_Author: "ThemisDB Team"
   query does not create a static-library cycle back to LLM.
 - A failed scheduled Mainline run makes Nightly fail visibly; successful push
   Mainline completions remain ineligible for Nightly publication.
+- DevDB Marketplace publication is skipped when
+  `tools/themisdb-devdb-vscode` is unchanged since the last successful publish
+  job; manual dry-runs still validate the VSIX.
 - Focused CMake/workflow contract tests and actionlint pass.
 
 ## Validation

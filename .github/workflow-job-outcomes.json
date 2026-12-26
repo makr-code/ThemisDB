@@ -1216,11 +1216,11 @@
     "release-devdb-vscode.yml": {
       "build": {
         "class": "error-issue",
-        "signature": "b69edd26d9fd1d21"
+        "signature": "396e64791d809bdb"
       },
       "publish": {
         "class": "error-summary",
-        "signature": "9c3dc9dc58ef94fa"
+        "signature": "d0fd98c94dbf90de"
       }
     },
     "release-docker-image.yml": {

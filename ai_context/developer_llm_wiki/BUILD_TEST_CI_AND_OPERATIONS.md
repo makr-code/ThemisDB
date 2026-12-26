@@ -252,6 +252,11 @@ Status: Active
 - `.github/workflows/release-devdb-vscode.yml` runs at 06:00 UTC nightly for
   `develop` and supports manual dispatch on `develop`. Ordinary extension
   pushes no longer publish, avoiding Marketplace version/queue churn.
+- Before packaging, the workflow locates the latest successful `publish` job
+  and compares its source revision with current `HEAD` only below
+  `tools/themisdb-devdb-vscode/`. Unchanged scheduled runs and unchanged live
+  manual runs skip Node setup, VSIX packaging, artifact upload and Marketplace
+  publication. A manual dry-run still builds, tests and validates the package.
 - Every successful run executes `npm ci`, `npm run build`, `npm test`, derives a
   runner-local unique Marketplace version, packages and verifies the VSIX, and
   then starts a downstream OIDC stable publication.

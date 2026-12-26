@@ -180,8 +180,14 @@ Every successful scheduled/manual build is followed by Marketplace publication. 
 3. packages and validates the VSIX identity/digest; and
 4. uploads the exact artifact for the publication job.
 
+Scheduled and live manual publication is conditional on a real change below
+`tools/themisdb-devdb-vscode/` since the last run whose `publish` job succeeded.
+Unchanged schedules still validate the request metadata, but skip Node setup,
+packaging, artifact creation, and Marketplace/OIDC publication. A manual dry-run
+continues to build and validate the VSIX even when unchanged, but never publishes.
+
 The version mutation exists only in the runner workspace; it does not commit
-or tag the repository. Publication uses the exact artifact and SHA-256 from
+or tag the repository. When a payload change is present, publication uses the exact artifact and SHA-256 from
 the build job and calls `vsce publish --oidc`. A failed build or
 test cannot reach publication. `--skip-duplicate` is forbidden so Marketplace
 failures remain visible rather than being converted to success.
