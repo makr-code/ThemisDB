@@ -457,7 +457,7 @@ jobs:
 
           cache_signature="${{ inputs.build_mode }}-${{ inputs.preset }}-${{ inputs.vcpkg_triplet }}-${{ inputs.cache_compiler }}-${{ inputs.configure_flags }}"
           cache_signature="$(printf '%s' "${cache_signature}" | tr ':/ ' '__' | tr -cd 'A-Za-z0-9_.-')"
-          cache_generation="$(date -u +%Y-%m-%d)"
+          cache_generation="$(date -u +%Y-%m-%dT%H-%M-%S)"
 
           # Keep the build-tree cache stable across equivalent same-lane configure variants.
           # The full configure-signature is still recorded for diagnostics, but the restore key
@@ -502,7 +502,7 @@ jobs:
             ${{ env.THEMIS_SCCACHE_DIR }}
             ${{ env.THEMIS_VCPKG_DOWNLOADS_DIR }}
             ${{ env.THEMIS_VCPKG_CACHE_DIR }}
-          key: ${{ inputs.dependency_cache_key || (inputs.windows_dependency_mode == 'off' && inputs.enable_sccache_gha && format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-gha-{6}-run-{7}-{8}', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE, env.THEMIS_CACHE_GENERATION, github.run_id, github.run_attempt) || format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-{6}{7}-run-{8}-{9}', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE, env.THEMIS_CACHE_GENERATION, inputs.windows_dependency_mode != 'off' && '-prepare' || '', github.run_id, github.run_attempt)) }}
+          key: ${{ inputs.dependency_cache_key || (inputs.windows_dependency_mode == 'off' && inputs.enable_sccache_gha && format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-gha-{6}', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE, env.THEMIS_CACHE_GENERATION) || format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-{6}{7}', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE, env.THEMIS_CACHE_GENERATION, inputs.windows_dependency_mode != 'off' && '-prepare' || '')) }}
           restore-keys: |
             ${{ inputs.windows_dependency_mode == 'off' && inputs.enable_sccache_gha && format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-gha-', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE) || '' }}
             ${{ inputs.windows_dependency_mode != 'consume' && format('cmake-cache-{0}-{1}-', runner.os, env.THEMIS_CACHE_TAG) || '' }}
@@ -1161,14 +1161,14 @@ jobs:
           echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
 
       - name: Save updated compiler and dependency cache
-        if: ${{ inputs.cache_write_enabled && !cancelled() && steps.cache_after.outcome == 'success' && steps.cache_after.outputs.fingerprint != steps.cache_before.outputs.fingerprint }}
+        if: ${{ inputs.cache_write_enabled && !cancelled() && steps.cache_after.outcome == 'success' && steps.cache_after.outputs.fingerprint != steps.cache_before.outputs.fingerprint && steps.restore_cmake_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: |
             ${{ env.THEMIS_SCCACHE_DIR }}
             ${{ env.THEMIS_VCPKG_DOWNLOADS_DIR }}
             ${{ env.THEMIS_VCPKG_CACHE_DIR }}
-          key: ${{ inputs.windows_dependency_mode == 'consume' && format('{0}-compile-{1}-run-{2}-{3}', inputs.dependency_cache_key, env.THEMIS_CACHE_GENERATION, github.run_id, github.run_attempt) || steps.restore_cmake_cache.outputs.cache-primary-key }}
+          key: ${{ inputs.windows_dependency_mode == 'consume' && format('{0}-compile-{1}', inputs.dependency_cache_key, env.THEMIS_CACHE_GENERATION) || steps.restore_cmake_cache.outputs.cache-primary-key }}
           enableCrossOsArchive: false
 
       - name: Validation

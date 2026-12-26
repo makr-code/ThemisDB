@@ -485,17 +485,21 @@ class PreflightReleasePolicyRegressionTests(unittest.TestCase):
         restore = next(
             step for step in steps if step.get("name") == "Restore CMake build caches"
         )
+        initialize = next(
+            step for step in steps
+            if step.get("name") == "Initialize compiler and dependency cache environment"
+        )
         save = next(
             step for step in steps
             if step.get("name") == "Save updated compiler and dependency cache"
         )
 
-        self.assertIn("github.run_id", restore["with"]["key"])
-        self.assertIn("github.run_attempt", restore["with"]["key"])
+        self.assertIn("date -u +%Y-%m-%dT%H-%M-%S", initialize["run"])
+        self.assertIn("THEMIS_CACHE_GENERATION", restore["with"]["key"])
         self.assertIn("!cancelled()", save["if"])
         self.assertIn("steps.cache_after.outcome == 'success'", save["if"])
-        self.assertNotIn("cache-hit", save["if"])
-        self.assertIn("github.run_id", save["with"]["key"])
+        self.assertIn("cache-hit != 'true'", save["if"])
+        self.assertIn("cache-primary-key", save["with"]["key"])
 
     def test_mainline_publishes_validated_platform_artifacts_after_upstream_failure(self) -> None:
         workflow_text = RELEASE_MAINLINE_WORKFLOW.read_text(encoding="utf-8")
