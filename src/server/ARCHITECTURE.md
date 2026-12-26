@@ -404,10 +404,14 @@ collection-specific `READ_SCHEMA`; schema diff also retains an MCP
 administrative credential fence through synchronous history access. Its string
 versions are strictly positive decimal integers, omitted versions resolve to
 current, and same-version output is a real empty manager diff.
-`explain_query` still returns an empty plan with cost `0` without calling a
-planner; the separate AQL explain API is not connected. Track the remaining
-explain provider wiring and real-ingress tests in
-[SVR-MCP-SCHEMA-01](ROADMAP.md#short-term-3-6-months).
+Batch B10 now contributes `explain_query` from the query module through
+`QueryExplainOperation`. It retains the exact host `QueryEngine`, `PolicyEngine`,
+credential and tenant identities, shares strict AQL/SQL/Cypher preparation with
+`QueryReadOperation`, authorizes every exact collection before the sole
+`explainAql(..., false)` call, and bounds input and serialized-plan bytes.
+Cancellation/deadline are checked immediately before and after synchronous
+planning; the planner is not claimed interruptible, and `EXPLAIN ANALYZE` is
+not exposed.
 
 The Group 1 graph tools are also incomplete: the default set registers
 `kg_neighbours` and `kg_shortest_path`, while the graph module explicitly

@@ -41,6 +41,62 @@ struct LlamaLoadLogCaptureState {
     void* passthrough_user_data = nullptr;
 };
 
+InferencePlacementRequest decodePlacementRequest(const json& config,
+                                                  const fs::path& model_path) {
+    const auto& raw = config.at("placement_request");
+    if (!raw.is_object()) {
+        throw std::invalid_argument("placement_request must be an object");
+    }
+    InferencePlacementRequest result;
+    result.profile_id = raw.at("profile_id").get<std::string>();
+    result.model_id = raw.at("model_id").get<std::string>();
+    result.artifact_sha256 = raw.at("artifact_sha256").get<std::string>();
+    result.gguf_path = model_path;
+    result.quantization = raw.at("quantization").get<std::string>();
+    result.attention = raw.at("attention").get<std::string>();
+    result.draft_strategy = raw.value("draft_strategy", std::string{"none"});
+    const auto profile = raw.at("placement_profile").get<std::string>();
+    if (profile == "exact") result.placement_profile = InferencePlacementProfile::Exact;
+    else if (profile == "preferred") result.placement_profile = InferencePlacementProfile::Preferred;
+    else if (profile == "reduced-context") result.placement_profile = InferencePlacementProfile::ReducedContext;
+    else if (profile == "cpu-dominant") result.placement_profile = InferencePlacementProfile::CpuDominant;
+    else throw std::invalid_argument("unknown placement_profile");
+    const auto& host = raw.at("host");
+    result.host.schema_version = host.at("schema_version").get<std::uint32_t>();
+    result.host.generation = host.at("generation").get<std::uint64_t>();
+    result.host.available_ram_bytes = host.at("available_ram_bytes").get<std::uint64_t>();
+    result.host.available_vram_bytes = host.at("available_vram_bytes").get<std::uint64_t>();
+    result.host.disk_io_budget_bytes = host.at("disk_io_budget_bytes").get<std::uint64_t>();
+    result.host.available_backends = host.at("available_backends").get<std::vector<std::string>>();
+    result.host.devices = host.at("devices").get<std::vector<std::string>>();
+    for (const auto& device : host.at("device_capacity")) {
+        result.host.device_capacity.push_back({
+            device.at("name").get<std::string>(),
+            device.at("backend").get<std::string>(),
+            device.at("available_vram_bytes").get<std::uint64_t>()});
+    }
+    result.context_tokens = raw.at("context_tokens").get<std::uint32_t>();
+    result.output_tokens = raw.at("output_tokens").get<std::uint32_t>();
+    result.batch_size = raw.at("batch_size").get<std::uint32_t>();
+    result.sequence_count = raw.at("sequence_count").get<std::uint32_t>();
+    result.reduced_context_tokens = raw.value("reduced_context_tokens", 0U);
+    result.safety_reserve_bytes = raw.value("safety_reserve_bytes", std::uint64_t{0});
+    result.draft_model_bytes = raw.value("draft_model_bytes", std::uint64_t{0});
+    result.lookup_table_bytes = raw.value("lookup_table_bytes", std::uint64_t{0});
+    result.moe_resident_bytes = raw.value("moe_resident_bytes", std::uint64_t{0});
+    result.resident_moe_experts = raw.value("resident_moe_experts", 0U);
+    result.kv_cache_precision = raw.at("kv_cache_precision").get<std::string>();
+    result.use_mmap = raw.at("use_mmap").get<bool>();
+    result.use_mlock = raw.at("use_mlock").get<bool>();
+    for (const auto& device : raw.at("devices")) {
+        result.devices.push_back({
+            device.at("device").get<std::string>(),
+            device.at("backend").get<std::string>(),
+            device.at("gpu_layers").get<std::uint32_t>()});
+    }
+    return result;
+}
+
 /**
  * @brief Llama Load Log Capture Callback.
  * @param[in] level Input parameter.
@@ -238,8 +294,6 @@ LazyModelLoader::LazyModelLoader(const Config& config)
     spdlog::info("  Max models: {}", config_.max_models);
     spdlog::info("  Model TTL: {} seconds", config_.model_ttl.count());
     spdlog::info("  Lazy loading: {}", config_.enable_lazy_load ? "enabled" : "disabled");
-    spdlog::info("  Default GPU layers: {}", config_.default_n_gpu_layers);
-    spdlog::info("  Default context: {} tokens", config_.default_n_ctx);
 }
 
 LazyModelLoader::~LazyModelLoader() noexcept {
@@ -926,184 +980,93 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
 
     size_t size_bytes = static_cast<size_t>(fs::file_size(model_file_path));
 
-    // Initialize llama.cpp model parameters
-    llama_model_params model_params = llama_model_default_params();
-    
-    // Configure GPU layers from config and normalize to prevent negative values
-    int n_gpu_layers_raw = config_obj.value("n_gpu_layers", config_.default_n_gpu_layers);
-    const int requested_gpu_layers = std::max(0, n_gpu_layers_raw);  // Clamp to 0 minimum
-    int applied_gpu_layers = requested_gpu_layers;
-    
-    // GPU/VRAM handling with CPU fallback
-    // Check if GPU is available by attempting to use it
-    if (requested_gpu_layers > 0) {
-        spdlog::info("GPU offloading requested: {} layers", requested_gpu_layers);
-        
-        // Set GPU layers - llama.cpp will handle fallback internally
-        // If no GPU is available, it will automatically use CPU
-        model_params.n_gpu_layers = requested_gpu_layers;
-        
-        // Log GPU configuration
-        spdlog::info("GPU offload configuration:");
-        spdlog::info("  Requested GPU layers: {}", requested_gpu_layers);
-        spdlog::info("  VRAM limit: {} MB", config_.max_vram_mb);
-        spdlog::info("  Note: llama.cpp will auto-fallback to CPU if GPU unavailable");
-    } else {
-        spdlog::info("CPU-only inference configured (n_gpu_layers={})", requested_gpu_layers);
-        model_params.n_gpu_layers = 0;
-    }
-    
-    // Enable Flash Attention if available and configured
-    bool use_flash_attn = config_obj.value("use_flash_attn", false);
-    #ifdef LLAMA_FLASH_ATTN
-    if (use_flash_attn) {
-        model_params.flash_attn = true;
-        spdlog::info("Flash Attention enabled for model: {}", model_id);
-    }
-    #else
-    if (use_flash_attn) {
-        spdlog::warn("Flash Attention requested but not available in this llama.cpp build");
-    }
-    #endif
-    
-    // Preserve the existing configuration contract using llama.cpp's load-mode API.
-    const bool use_mmap = config_obj.value("use_mmap", true);
-    const bool use_mlock = config_obj.value("use_mlock", false);
-    model_params.load_mode = use_mmap
-        ? (use_mlock ? LLAMA_LOAD_MODE_MMAP_MLOCK : LLAMA_LOAD_MODE_MMAP)
-        : (use_mlock ? LLAMA_LOAD_MODE_MLOCK : LLAMA_LOAD_MODE_NONE);
-
-    // Compatibility shim for Gemma GGUF variants that omit
-    // `gemma3.attention.layer_norm_rms_epsilon` in metadata. Newer llama.cpp
-    // paths can accept the key via model KV overrides.
-    std::array<llama_model_kv_override, 2> kv_overrides{};
-    {
-        std::string model_path_lc = model_path;
-        std::transform(model_path_lc.begin(), model_path_lc.end(), model_path_lc.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-
-        if (model_path_lc.find("gemma") != std::string::npos) {
-            auto& ovrd = kv_overrides[0];
-            ovrd.tag = LLAMA_KV_OVERRIDE_TYPE_FLOAT;
-            std::strncpy(ovrd.key,
-                         "gemma3.attention.layer_norm_rms_epsilon",
-                         sizeof(ovrd.key) - 1);
-            ovrd.key[sizeof(ovrd.key) - 1] = '\0';
-            ovrd.val_f64 = 1.0e-6;
-            model_params.kv_overrides = kv_overrides.data();
-            spdlog::info("Applying Gemma compatibility KV override: {}={}",
-                         ovrd.key,
-                         ovrd.val_f64);
+    InferencePlacementRequest placement_request;
+    InferencePlacementPlan placement_plan;
+    InferenceLlamaParameters llama_parameters;
+    std::optional<ModelLease> model_lease;
+    try {
+        placement_request = decodePlacementRequest(config_obj, model_file_path);
+        if (placement_request.model_id != model_id) {
+            return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
+                "Placement model identity does not match the requested model_id");
         }
+        placement_plan = InferencePlacementPlanner::plan(placement_request);
+        llama_parameters =
+            InferencePlacementPlanner::toLlamaParameters(placement_plan, placement_request);
+        if (!lease_registry_) {
+            lease_registry_ =
+                std::make_shared<ModelLeaseRegistry>(placement_request.host);
+        } else if (lease_registry_->snapshot().generation != placement_request.host.generation) {
+            lease_registry_->replaceInventory(placement_request.host);
+        }
+        model_lease.emplace(lease_registry_->acquire(
+            ModelLeaseRegistry::forModelLoad(placement_plan, "model:" + model_id)));
+    } catch (const std::exception& error) {
+        return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
+            error.what());
     }
+
+    llama_model_params model_params = llama_model_default_params();
+    model_params.n_gpu_layers = llama_parameters.n_gpu_layers;
+    std::vector<ggml_backend_dev_t> selected_devices;
+    ggml_backend_load_all();
+    selected_devices.reserve(placement_request.devices.size());
+    for (const auto& requested : placement_request.devices) {
+        ggml_backend_dev_t matched = nullptr;
+        for (std::size_t index = 0; index < ggml_backend_dev_count(); ++index) {
+            const auto device = ggml_backend_dev_get(index);
+            if (device &&
+                std::string(ggml_backend_dev_name(device)) == requested.device) {
+                const auto* backend =
+                    ggml_backend_reg_name(ggml_backend_dev_backend_reg(device));
+                std::string actual_backend = backend ? backend : "";
+                std::string requested_backend = requested.backend;
+                std::transform(actual_backend.begin(), actual_backend.end(),
+                               actual_backend.begin(), [](unsigned char c) {
+                                   return static_cast<char>(std::tolower(c));
+                               });
+                std::transform(requested_backend.begin(), requested_backend.end(),
+                               requested_backend.begin(), [](unsigned char c) {
+                                   return static_cast<char>(std::tolower(c));
+                               });
+                if (actual_backend.empty() ||
+                    actual_backend.find(requested_backend) == std::string::npos) {
+                    return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
+                        "Exact planned device changed backend");
+                }
+                matched = device;
+                break;
+            }
+        }
+        if (!matched) {
+            return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
+                "Exact planned device is unavailable: " + requested.device);
+        }
+        selected_devices.push_back(matched);
+    }
+    model_params.devices =
+        selected_devices.empty() ? nullptr : selected_devices.data();
+    model_params.tensor_split =
+        llama_parameters.tensor_split.empty() ? nullptr
+                                              : llama_parameters.tensor_split.data();
+    model_params.load_mode = llama_parameters.use_mmap
+        ? (llama_parameters.use_mlock ? LLAMA_LOAD_MODE_MMAP_MLOCK : LLAMA_LOAD_MODE_MMAP)
+        : (llama_parameters.use_mlock ? LLAMA_LOAD_MODE_MLOCK : LLAMA_LOAD_MODE_NONE);
 
     llama_model* lmodel = nullptr;
-    bool custom_loader_success = false;
-    std::vector<int> attempted_gpu_layers;
-
-    auto loadModelWithGpuFallback = [&](const char* stage) -> llama_model* {
-        std::vector<int> candidates = {};
-
-        if (requested_gpu_layers > 0) {
-            candidates.push_back(requested_gpu_layers);
-            int probe = requested_gpu_layers;
-            while (probe > 1) {
-                probe /= 2;
-                if (probe > 0 && probe != candidates.back()) {
-                    candidates.push_back(probe);
-                }
-            }
-            if (candidates.back() != 0) {
-                candidates.push_back(0);
-            }
-        } else {
-            candidates.push_back(0);
-        }
-
-        for (const int layers : candidates) {
-            auto load_params = model_params;
-            load_params.n_gpu_layers = layers;
-            attempted_gpu_layers.push_back(layers);
-            spdlog::info("{}: trying llama_model_load_from_file with n_gpu_layers={}", stage, layers);
-            auto* loaded = llama_model_load_from_file(model_file_path.string().c_str(), load_params);
-            if (loaded != nullptr) {
-                applied_gpu_layers = layers;
-                if (requested_gpu_layers > 0 && applied_gpu_layers != requested_gpu_layers) {
-                    spdlog::warn(
-                        "Model loaded with reduced GPU layers (requested={}, applied={})",
-                        requested_gpu_layers,
-                        applied_gpu_layers);
-                }
-                return loaded;
-            }
-        }
-        return nullptr;
-    };
 
     // Capture llama.cpp backend/device assignment logs during model load to
     // determine whether requested GPU offload became effective at runtime.
     ScopedLlamaLogCapture log_capture;
     
-    // Try custom GGUF loader first if preferred (security - embedded safetensor)
-    if (config_.prefer_custom_gguf_loader) {
-        spdlog::info("Attempting to load model with custom GGUFLoader (security: embedded safetensor)");
-        
-        try {
-            // Create GGUF loader instance
-            GGUFLoader gguf_loader;
-            
-            // Parse the GGUF file
-            if (gguf_loader.parseFile(model_file_path.string())) {
-                spdlog::info("✓ Custom GGUFLoader: GGUF file parsed successfully");
-                
-                // Get metadata for validation
-                const auto& metadata = gguf_loader.getMetadata();
-                spdlog::info("  Model metadata: architecture={}, version={}, tensors={}",
-                            metadata.architecture, metadata.version,metadata.tensors.size());
-                
-                // After parsing with custom loader, still use llama.cpp's native loader
-                // for actual model initialization (custom loader validated the file)
-                // This provides security validation + native performance
-                lmodel = loadModelWithGpuFallback("Custom GGUF validation path");
-                
-                if (lmodel) {
-                    spdlog::info("✓ Model loaded successfully with custom GGUF validation");
-                    custom_loader_success = true;
-                } else {
-                    spdlog::warn("Custom GGUF validation succeeded, but llama.cpp load failed");
-                }
-            } else {
-                spdlog::warn("Custom GGUFLoader: Failed to parse GGUF file");
-            }
-        } catch (const std::exception& e) {
-            spdlog::warn("Custom GGUFLoader exception: {}", e.what());
-        }
-    }
-    
-    // Fallback to native llama.cpp loader
-    if (!lmodel && config_.fallback_to_native) {
-        spdlog::info("Falling back to native llama_model_load_from_file()");
-        lmodel = loadModelWithGpuFallback("Native fallback path");
-        
-        if (lmodel) {
-            spdlog::info("✓ Model loaded successfully with native llama.cpp loader");
-        }
-    }
+    lmodel = llama_model_load_from_file(model_file_path.string().c_str(), model_params);
     
     if (!lmodel) {
         errors::logError(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED, model_path);
-        spdlog::error("Failed to load model with both custom and native loaders");
-        std::ostringstream attempts = {};
-        for (size_t i = 0; i < attempted_gpu_layers.size(); ++i) {
-            if (i > 0) {
-                attempts << ',';
-            }
-            attempts << attempted_gpu_layers[i];
-        }
+        spdlog::error("Failed to load planned model");
         return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
-            fmt::format("{} (attempted n_gpu_layers=[{}])",
-                        model_path,
-                        attempts.str()));
+            fmt::format("{} (planned n_gpu_layers={})",
+                        model_path, llama_parameters.n_gpu_layers));
     }
 
     // resource_leaked_in_exception: wrap lmodel in a RAII guard so it is
@@ -1112,37 +1075,24 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
     auto lmodel_guard = std::unique_ptr<llama_model, decltype(&llama_model_free)>(
         lmodel, llama_model_free);
     
-    // Log which loader was used
-    if (custom_loader_success) {
-        spdlog::info("Model loading strategy: Custom GGUF validation + native llama.cpp");
-    } else {
-        spdlog::info("Model loading strategy: Native llama.cpp only");
-    }
-    
     // Initialize context parameters
     llama_context_params ctx_params = llama_context_default_params();
-    const int requested_n_ctx =
-        config_obj.value("n_ctx", config_.default_n_ctx);
-    const uint32_t trained_n_ctx =
-        std::max<uint32_t>(1, llama_model_n_ctx_train(lmodel));
-    ctx_params.n_ctx =
-        std::min<uint32_t>(static_cast<uint32_t>(requested_n_ctx), trained_n_ctx);
-    if (ctx_params.n_ctx != static_cast<uint32_t>(requested_n_ctx)) {
-        spdlog::warn(
-            "Clamping llama context from {} to the model training limit {}",
-            requested_n_ctx, trained_n_ctx);
+    ctx_params.n_ctx = llama_parameters.n_ctx;
+    if (llama_model_n_ctx_train(lmodel) < static_cast<int>(ctx_params.n_ctx)) {
+        return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
+            "llama.cpp model training context is below the exact planned context");
     }
-    ctx_params.n_batch = config_obj.value("n_batch", 512);
+    ctx_params.n_batch = llama_parameters.n_batch;
     ctx_params.n_threads = config_obj.value("n_threads", 8);
 #ifdef LLAMA_FLASH_ATTN
     ctx_params.flash_attn_type =
-        config_obj.value("use_flash_attn", false)
+        llama_parameters.flash_attention
             ? LLAMA_FLASH_ATTN_TYPE_ENABLED
             : LLAMA_FLASH_ATTN_TYPE_DISABLED;
 #else
-    if (config_obj.value("use_flash_attn", false)) {
-        spdlog::warn(
-            "Forcing Flash Attention off: this llama.cpp build cannot use it");
+    if (llama_parameters.flash_attention) {
+        return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
+            "planned Flash Attention is unavailable in this llama.cpp build");
     }
     ctx_params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
 #endif
@@ -1218,6 +1168,10 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
         return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_CONTEXT_CREATION_FAILED,
             fmt::format("Failed to create context for model: {}", model_id));
     }
+    if (llama_n_ctx(lctx_guard.get()) != ctx_params.n_ctx) {
+        return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
+            "llama.cpp changed the exact planned context");
+    }
 
     const std::string loaded_model_fingerprint =
         ::themis::utils::calculateSHA256(model_file_path.string());
@@ -1243,6 +1197,17 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
     model->vram_mb = vram_mb;
     model->ram_mb = ram_mb;
 
+    const bool gpu_offload_requested = llama_parameters.n_gpu_layers > 0;
+    const bool gpu_offload_effective =
+        log_capture.state().assigned_non_cpu && !log_capture.state().backend_cpu_only_hint;
+    if (gpu_offload_requested != gpu_offload_effective) {
+        return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
+            "llama.cpp runtime device assignment differs from the exact placement plan");
+    }
+
+    model->placement_plan = std::move(placement_plan);
+    model->model_lease = std::move(model_lease);
+
     // Transfer ownership to model's opaque handle fields.
     // Safety: reinterpret_cast safe for type-erasure of C API handles.
     // release() is called only after all potentially-throwing operations above
@@ -1250,13 +1215,10 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
     model->model_handle   = reinterpret_cast<void*>(lmodel_guard.release());
     model->context_handle = reinterpret_cast<void*>(lctx_guard.release());
 
-    const bool gpu_offload_requested = requested_gpu_layers > 0;
-    const bool gpu_offload_effective = gpu_offload_requested && log_capture.state().assigned_non_cpu;
-
     model->info.metadata["runtime_gpu_offload_requested"] = gpu_offload_requested;
     model->info.metadata["runtime_gpu_offload_effective"] = gpu_offload_effective;
-    model->info.metadata["runtime_gpu_layers_requested"] = requested_gpu_layers;
-    model->info.metadata["runtime_gpu_layers_applied"] = applied_gpu_layers;
+    model->info.metadata["runtime_gpu_layers_requested"] = llama_parameters.n_gpu_layers;
+    model->info.metadata["runtime_gpu_layers_applied"] = llama_parameters.n_gpu_layers;
     model->info.metadata["runtime_llama_assigned_cpu_tensors"] = log_capture.state().assigned_cpu;
     model->info.metadata["runtime_llama_assigned_non_cpu_tensors"] = log_capture.state().assigned_non_cpu;
     model->info.metadata["runtime_llama_backend_cpu_only_hint"] = log_capture.state().backend_cpu_only_hint;
@@ -1272,28 +1234,16 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
     // Log successful load with GPU configuration details
     spdlog::info("✓ Model loaded successfully: {}", model_id);
     spdlog::info("  Size: {} MB", vram_mb);
-    spdlog::info("  GPU layers: {} {}", applied_gpu_layers,
-                 applied_gpu_layers > 0 ? "(GPU acceleration enabled)" : "(CPU-only mode)");
-    if (requested_gpu_layers != applied_gpu_layers) {
-        spdlog::info("  GPU layers requested: {}", requested_gpu_layers);
-    }
+    spdlog::info("  GPU layers: {}", llama_parameters.n_gpu_layers);
     spdlog::info("  Context length: {} tokens", ctx_params.n_ctx);
-    spdlog::info("  Flash Attention: {}", use_flash_attn ? "ON" : "OFF");
-    spdlog::info("  Memory-mapped: {}", use_mmap ? "yes" : "no");
+    spdlog::info("  Flash Attention: {}", llama_parameters.flash_attention ? "ON" : "OFF");
+    spdlog::info("  Memory-mapped: {}", llama_parameters.use_mmap ? "yes" : "no");
     if (gpu_offload_requested) {
         spdlog::info("  GPU offload runtime effective: {}",
                      gpu_offload_effective ? "yes" : "no (CPU assignment observed)");
     }
     
     return result;
-}
-
-bool LazyModelLoader::hasCapacity(size_t vram_mb, size_t ram_mb) const {
-    // Respect both memory budgets and max_models when set (0 means unlimited)
-    const bool vram_ok = (config_.max_vram_mb == 0) || (total_vram_mb_ + vram_mb <= config_.max_vram_mb);
-    const bool ram_ok = (config_.max_ram_mb == 0) || (total_ram_mb_ + ram_mb <= config_.max_ram_mb);
-    const bool count_ok = models_.size() + 1 <= config_.max_models;
-    return vram_ok && ram_ok && count_ok;
 }
 
 /**

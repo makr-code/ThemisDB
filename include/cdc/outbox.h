@@ -251,6 +251,15 @@ struct OutboxRelayConfig {
     size_t batch_size{100};
 
     int max_relay_attempts{5};
+
+    /// @brief Durable ownership TTL. Expiry permits a different relay to fence
+    ///        this instance and resume pending publication.
+    std::chrono::milliseconds publication_lease_ms{5000};
+
+    /// @brief Stable owner identity for this process instance. Empty selects a
+    ///        generated UUID; callers that supply a value must keep it unique
+    ///        across concurrently running relay instances.
+    std::string instance_id;
 };
 
 // ============================================================
@@ -275,6 +284,16 @@ public:
         static void resumeFailurePersistence() noexcept;
         /// @brief Clear and release any pending failure-persistence pause.
         static void clearFailurePersistencePause() noexcept;
+        /// @brief Pause the next publication immediately before its durable
+        ///        lease-fencing check.
+        static void pauseNextPublicationBeforeLeaseFence() noexcept;
+        /// @brief Wait until publication reaches the lease-fence pause.
+        static bool waitForPublicationLeaseFencePause(
+            std::chrono::milliseconds timeout) noexcept;
+        /// @brief Resume a publication paused before lease fencing.
+        static void resumePublicationLeaseFence() noexcept;
+        /// @brief Clear and release any publication lease-fence pause.
+        static void clearPublicationLeaseFencePause() noexcept;
     };
 #endif
 
@@ -310,8 +329,11 @@ public:
     /**
      * @brief Relay one bounded batch of pending records.
      * @return Number of records durably transitioned to PUBLISHED.
-     * @note Each publication atomically commits the Changefeed event,
-     *       cdc_outbox_publish:<envelope> marker, and outbox state.
+     * @note The relay first claims a durable, expiring publication lease.
+     *       Another live owner causes this method to publish nothing. Each
+     *       publication revalidates the owner and fencing epoch atomically
+     *       with the Changefeed event, cdc_outbox_publish:<envelope> marker,
+     *       and outbox outcome. Delivery remains at-least-once.
      */
     size_t relayOnce();
 
@@ -368,12 +390,16 @@ private:
 
     std::atomic<uint64_t>   total_relayed_{0};
     std::atomic<uint64_t>   total_failed_{0};
+    std::string             instance_id_;
+    uint64_t                lease_epoch_{0};
 
     static constexpr const char* KEY_PREFIX   = "cdc_outbox:";
     static constexpr const char* PENDING_KEY_PREFIX = "cdc_outbox_pending:";
     static constexpr const char* PUBLISH_KEY_PREFIX = "cdc_outbox_publish:";
     static constexpr const char* MIGRATION_CURSOR_KEY =
         "cdc_outbox_relay_migration_cursor";
+    static constexpr const char* PUBLICATION_LEASE_KEY =
+        "cdc_outbox_relay_publication_lease";
 
     /**
      * @brief Make Key.
@@ -395,6 +421,9 @@ private:
     bool relayRecord(uint64_t outbox_sequence);
     bool persistFailure(uint64_t outbox_sequence,
                         const std::string& failure_reason);
+    bool acquirePublicationLease();
+    bool fencePublicationTransaction(rocksdb::Transaction& transaction,
+                                     bool& lease_lost);
     /**
      * @brief Scan Records.
      * @param[in] limit Input parameter.

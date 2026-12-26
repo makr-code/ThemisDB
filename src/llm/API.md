@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-26"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,6 +15,14 @@ Human_Author: "ThemisDB Team"
 AI provenance note: Exact model backend not verifiable from final document text alone.
 
 This page summarizes the module-level API contract visible in the public LLM headers and the concrete implementation files under `src/llm`.
+
+`ILLMPlugin::loadModel()` requires an exact `config["placement_request"]`.
+The request is measured once by `InferencePlacementPlanner`, reserved
+atomically through `ModelLeaseRegistry`, and passed to llama.cpp without
+resource, backend, context, layer, or attention fallbacks. Continuous-batch
+admission requires an exact tokenizer callback and acquires a KV/lookup lease
+before queue insertion; terminal completion, failure, and cancellation release
+the lease.
 
 `LoRAOrchestrator::updateAdapter` rejects incremental warm-start requests:
 the backend has no warm-start input. Non-incremental updates use the real
@@ -37,9 +45,56 @@ production mutator is unavailable.
 The canonical public interfaces are defined in:
 
 - `include/llm/embedded_llm.h`
+- `include/llm/model_capability_manifest.h`
+- `include/llm/model_selection_profile.h`
+- `include/llm/inference_placement_plan.h`
 - `include/llm/model_router.h`
 - `include/llm/prompt_policy.h`
 - `include/llm/llm_plugin_manager.h`
+
+### Capability-driven model selection
+
+Phase 1 exposes strict v1 `ModelCapabilityManifest`,
+`ModelSelectionProfile`, `InferencePlacementPlan` and
+`ModelSelectionPolicy::select()` value contracts. JSON parsing rejects unknown
+fields, duplicate set members, malformed or negative bounds, unsupported schema
+versions, inconsistent dense/MoE topology, invalid SHA-256 strings, stale
+manifests (router registration uses current time by default), out-of-range
+[0,1] quality evidence, and incompatible memory or
+layer-loop declarations. `ModelRouter::registerCapabilityManifest()` additionally
+rejects duplicate/conflicting model IDs and an observed artifact-digest
+mismatch.
+
+The selection path uses only the profile's pinned candidate IDs plus registered
+manifests. It validates task quality, immutable model/tokenizer identity,
+license/edition/locality, egress, context, feature capability, quantization,
+backend and resource/latency budgets. A profile deadline requires corresponding
+latency evidence. A failed rule target, unsupported
+candidate or infeasible host is a typed failure; it is never replaced with a
+name/rank fallback. `fallback_profile_id` is a documented reference only.
+For an identical profile, host inventory and manifest, the plan and lowercase
+SHA-256 `decision_digest` are deterministic.
+
+`InferenceEngineEnhanced` and `FinalLayerOrchestrator` consume
+`ModelRouter::select()` when a request supplies both a pinned profile and host
+inventory. Missing/failed selection is reported as a typed fail-closed outcome;
+matched but unavailable runtime models and package targets are never silently
+replaced. `LLMPluginManager` owns plugin capability-manifest registration and
+replacement atomically with plugin lifecycle state and removes ownership on
+unregister.
+
+Phase 1 plans are selection records, not execution authorization. The zero GPU
+layer counts and unspecified KV/compute reservations must not be converted
+into backend load parameters. A production placement planner in Phase 2 must
+supply and verify exact residency before loading or admission.
+
+`LLMCapabilities` and the existing `ILLMPlugin` vtable remain unchanged.
+Plugins that publish model-specific capability data implement the separate
+`ILLMPluginCapabilityExtensionV1` interface and are rebuilt with that source
+boundary. `parsePluginCapabilityManifestV1()` dynamically detects that
+extension. Absence is unsupported for profile-aware selection; no synthetic
+legacy capability is generated. This is a source-safe v1 extension, not a new
+binary-compatible method appended to the v2 `ILLMPlugin` vtable.
 
 ### Query LoRA orchestrator provider
 

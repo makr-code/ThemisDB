@@ -562,8 +562,25 @@ jobs:
                       "set -euo pipefail\ncmake -DTHEMIS_REQUIRE_NATIVE_RUNTIME_TEST=ON -P tests/cmake/test_windows_runtime_packaging.cmake\n",
                       1,
                   )
+              command = entry["validation_command"]
+              package_marker = '\nBUILD_DIR="${GITHUB_WORKSPACE}/'
+              if package_marker in command:
+                  validation_command, package_command = command.split(
+                      package_marker, 1
+                  )
+                  entry["validation_command"] = validation_command.rstrip() + "\n"
+                  entry["package_command"] = (
+                      "set -euo pipefail\n"
+                      + package_marker.lstrip("\n")
+                      + package_command
+                  )
+              else:
+                  entry["package_command"] = ""
               entry["validation_command"] = add_release_stage_metrics(
                   entry["validation_command"]
+              )
+              entry["package_command"] = add_release_stage_metrics(
+                  entry["package_command"]
               )
               entry["validation_continue_on_error"] = False
 
@@ -660,6 +677,7 @@ jobs:
       dis10_serializability_test: ${{ matrix.dis10_serializability_test || false }}
       build_command: ${{ matrix.build_command }}
       validation_command: ${{ matrix.validation_command }}
+      package_command: ${{ matrix.package_command }}
       build_continue_on_error: ${{ matrix.build_continue_on_error || false }}
       validation_continue_on_error: ${{ matrix.validation_continue_on_error || false }}
       artifact_name: ${{ matrix.artifact_name }}

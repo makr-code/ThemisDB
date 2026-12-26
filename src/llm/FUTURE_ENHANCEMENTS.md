@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2025-02-21"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-26"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -55,6 +55,191 @@ This document covers forward-looking hardening and capability expansion for the 
 - Specify optional, version-pinned provider adapters with explicit authentication, timeout, cancellation, tool-call, streaming, and unsupported-capability behavior.
 - Keep third-party framework dependencies outside core inference; distinguish
   bounded native intelligence control from optional long-lived orchestration.
+
+## Architecture-Aware Inference Efficiency (Proposed)
+
+### Scope
+
+- Evaluate model/backend-specific multi-token prediction, speculative draft
+  reuse, MoE expert residency, attention variants and looped-layer execution
+  without adding universal production fallbacks.
+- Extend the existing prompt n-gram lookup decoder to bounded RAM/SSD-resident
+  tables only if integrity, compatibility and target-model verification remain
+  explicit.
+
+### Design Constraints
+
+- Treat `ILLMPlugin`, `ModelInfo`, `InferenceRequest` and the llama.cpp adapter
+  as the capability boundary. A model-catalog entry or upstream backend flag
+  is not proof that ThemisDB can execute a feature.
+- Keep exact draft/verify semantics for speculative proposals. Native
+  multi-token prediction, sparse/linear attention, layer looping and MoE expert
+  offload require backend/model support reported in a versioned manifest.
+- Never implement sparse/linear attention or looped layers by silently
+  approximating the model in host code. Unsupported or incompatible requests
+  fail closed with an explicit capability result.
+- Lookup tables must bind tokenizer and model identity, verify table format and
+  content digest, enforce entry/byte/tenant admission and distinguish RAM
+  residency from asynchronous SSD I/O. Table hits propose tokens only;
+  accepted output remains subject to target-model verification/policy.
+- Preserve ordinary database availability when advanced inference is disabled,
+  unsupported, out of memory or under I/O pressure.
+
+### Required Interfaces
+
+- Capability metadata for draft/verify, native multi-token prediction,
+  full/flash/sparse/linear attention, MoE expert topology/residency/offload,
+  layer-loop count and lookup-table formats.
+- Typed performance/resource telemetry for proposal count, acceptance and
+  rejection, active experts, expert-cache hit/eviction/offload bytes, attention
+  mode, lookup hit rate/I/O, TTFT/TPOT, tokens/s, RAM/VRAM and KV bytes.
+- A versioned lookup-table store API with model/tokenizer identity, format,
+  digest, maximum bytes/entries, residency and invalidation; no unversioned
+  production file path.
+- A versioned `ModelSelectionProfile` for task/quality/latency/locality/license
+  constraints and a typed `PlacementPlan` for exact GPU/CPU/KV/expert/offload
+  residency, including reason codes for hard-limit, unsupported and explicit
+  degraded placement.
+
+Phase 1 (2026-12-26) supplies strict versioned
+`ModelCapabilityManifest`, `ModelSelectionProfile` and
+`InferencePlacementPlan` contracts plus deterministic model selection. It uses
+the unchanged `ILLMPlugin` vtable and a separately versioned
+`ILLMPluginCapabilityExtensionV1` source boundary. Phase 1 plans are selection
+records, not load authorization; the exact residency planner, lease and
+runtime-placement verification remain Phase 2.
+
+### Implementation Notes
+
+- Keep current speculative decoding and `LookupDecoder` as separate paths.
+  Multi-token prediction is a backend capability, not a rename of existing
+  draft/verify.
+- Use open leaderboards as candidate-discovery feeds, not as runtime routing
+  authority. Snapshot the source URL, retrieval date, benchmark/version and
+  ranking inputs; production admission still requires a pinned ThemisDB
+  artifact and same-profile execution evidence.
+- Create three target paths:
+  1. **Local primary (27B–35B):** one verified general/document model per
+     supported small-hardware profile.
+  2. **Local specialist:** narrowly qualified coding/reasoning/multilingual
+     or RAG models selected only when their task profile and placement fit.
+  3. **Large/cluster provider:** models that exceed local residency, reached
+     through an explicit provider/cluster contract with locality, cost and
+     egress policy; never an implicit fallback from path 1 or 2.
+- Bootstrap qualification from the existing 27B/31B/32B catalog artifacts.
+  Treat additional leaderboard models as discovery-only and do not copy rank,
+  score or parameter labels into runtime metadata. Promotion requires an
+  immutable model entry, supported GGUF artifact, verified license, digest,
+  capability/conformance evidence and pinned performance/quality run.
+- Make a placement planner the one authority for GPU-layer count, CPU/mmap
+  residency, KV precision/context, expert residency, offload tier and
+  concurrency. The current per-plugin `n_gpu_layers` and rough full-model
+  memory checks are configuration inputs, not a complete placement contract.
+- Keep task-model selection deterministic for identical request requirements,
+  policy, host inventory and pinned artifacts. Record the reason, model digest,
+  placement, quality tier and any approved fallback in response metadata and
+  audit data without recording prompt content.
+- Keep benchmark, capability and catalog state versioned but separate:
+  leaderboard ingestion proposes candidates; the catalog names distributable
+  artifacts; the capability manifest authorizes runtime features; the release
+  evidence bundle qualifies one artifact/backend/hardware combination.
+- Define a 27B–35B "small hardware" matrix rather than a single parameter
+  threshold:
+  1. 48 GB unified-memory laptop, 4-bit weights, mmap and supported long
+     context, with resident model plus KV/compute headroom measured.
+  2. 24 GB discrete GPU plus 48–64 GB RAM, primarily GPU-resident
+     weights/layers with CPU overflow and explicit layer placement.
+  3. 8–16 GB discrete GPU plus 32–64 GB RAM, partial GPU offload and
+     CPU/mmap-backed remainder; classify expected lower token throughput and
+     higher PCIe/memory-bandwidth pressure instead of labeling it equivalent.
+- Preflight model size, GPU layer placement, KV cache, working buffers and MoE
+  resident/offload expert bytes separately. The current 19–20 GB Q4_K_M entries
+  for several 31B/32B models are artifact-size observations, not complete
+  memory-fit or 256K-context guarantees.
+- For MoE, account for total parameters, active parameters, expert count,
+  experts activated per token, resident tensors, eviction and
+  CPU/accelerator/SSD offload bandwidth. Model metadata alone cannot replace
+  measured residency.
+- Qualify sparse/linear attention only against a full-attention model/backend
+  baseline with fixed prompts, seeds, tokenizer and generation settings.
+- Looping must be declared by the model artifact/backend; ThemisDB must not
+  repeat arbitrary transformer layers as an ad hoc mode.
+- Lookup-table candidates may start as an external, immutable test artifact.
+  Production admission requires bounded synchronous/deadline-aware access,
+  corruption detection, atomic replacement and tenant/model cache isolation.
+
+### Test Strategy
+
+- Add capability-negative tests for unsupported model/backend combinations,
+  malformed manifests, incompatible tokenizer hashes and invalid lookup-table
+  formats; no silent downgrade.
+- Add deterministic draft/verify tests covering proposal limits, all-rejected,
+  partially accepted and fully accepted multi-token steps, cancellation and
+  deadline boundaries.
+- Add MoE fault tests for expert-cache eviction, unavailable offload tiers,
+  missing experts, restart, OOM and mixed CPU/accelerator placement.
+- Run the 27B–35B hardware matrix with 8K, 32K and 256K contexts where the
+  model/backend supports them. Exercise cold load, warm reopen, mmap page
+  faults, mlock on/off, partial GPU-layer placement, KV quantization,
+  concurrent requests and fixed 30-minute mixed prompt/output workloads.
+- Compare full/flash/sparse/linear attention at 8K/32K/128K supported context,
+  including Unicode, code, RAG-heavy prompts, max-context rejection and output
+  quality drift.
+- Validate looped models against declared loop counts and reject undeclared or
+  incompatible layer configuration.
+- Verify RAM/SSD lookup corruption, stale model identity, eviction, concurrent
+  replacement, p99 latency and cross-tenant/content isolation; target-model
+  verification must reject invalid proposals.
+- Verify deterministic portfolio selection, stale leaderboard metadata,
+  missing artifact hashes, unsupported licenses/architectures, unavailable
+  preferred placement, denied locality/egress and explicit fallback visibility.
+  Leaderboard changes alone must not alter a deployed model selection.
+
+### Performance Targets
+
+- Proposed portfolio gate: at least 20% aggregate output-token throughput
+  improvement at matched concurrency, with p99 TTFT/TPOT within the approved
+  Wave 1 SLO and no more than 0.5 percentage-point degradation on the
+  human-reviewed quality set.
+- For every 27B–35B profile, publish Q4 weight bytes, resident RAM/VRAM,
+  KV-cache bytes per context, peak RSS/private bytes, page-in bytes, GPU-layer
+  count, output tokens/s, TTFT, TPOT and OOM/rejection rate. A successful model
+  load is insufficient; the configured context and mixed workload must complete.
+- For 48 GB unified-memory profiles, retain at least the measured peak runtime
+  headroom plus a safety reserve; do not consume the full capacity with a model
+  selected only from its nominal parameter count.
+- Selection gates must compare task-specific quality, not only an aggregate
+  rank: code, factual recall, instruction following, RAG grounding, STEM
+  reasoning, multilingual support and context retention have separate
+  thresholds where the target workload requires them.
+- Report exact output equivalence where the execution path is intended to be
+  distribution-preserving; otherwise establish an approved quality bound
+  before enabling it.
+- For RAM/SSD lookup, publish hit rate, accepted proposal yield, rejected
+  proposal work, p50/p95/p99 lookup latency and bytes per request. A cache hit
+  that adds latency or lowers accepted-token yield is not a success.
+- For MoE, report active versus total parameters, expert residency, offload
+  bytes, misses, and peak RAM/VRAM/SSD I/O alongside latency; do not compare
+  total-parameter labels as if they were active compute.
+
+### Security / Reliability
+
+- Bind capability and lookup artifacts to model/tokenizer/content digests.
+  Reject changed, corrupt, expired or untrusted tables and manifests.
+- Keep tenant and prompt-derived lookup state isolated; no cross-request table
+  mutation or prompt-content logging.
+- Bound proposal, expert-cache, attention/KV, lookup I/O and offload resources
+  under the existing non-queueing admission policy.
+- Fail closed on unsupported attention/MoE/looping capabilities, unavailable
+  offload storage, read corruption and deadline exhaustion. Do not silently
+  substitute full attention, dense execution, an unverified draft, or RAM-only
+  behavior.
+- Fail closed on missing/stale capability evidence, unapproved artifacts,
+  license/locality violations, placement mismatch and unavailable explicit
+  fallback. Leaderboard rank may prioritize evaluation but must never grant
+  deployment authority.
+- Record target: v3.0.0 research / Q2 2027 proposal; no release commitment
+  until Wave 1 baselines and backend capability evidence exist.
 
 ### Wave B B3: Multi-Task LoRA Fine-Tuning
 **Priority:** High

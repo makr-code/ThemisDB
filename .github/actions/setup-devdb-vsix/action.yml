@@ -1,0 +1,31 @@
+name: Setup DevDB VSIX
+description: Configure Node.js and install the DevDB VSIX dependency graph from the committed lockfile.
+
+inputs:
+  ignore-scripts:
+    description: Pass --ignore-scripts to npm ci.
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v6
+      with:
+        node-version: "22"
+        cache: npm
+        cache-dependency-path: tools/themisdb-devdb-vscode/package-lock.json
+    - name: Install locked DevDB dependencies
+      shell: bash
+      working-directory: tools/themisdb-devdb-vscode
+      env:
+        IGNORE_SCRIPTS: ${{ inputs.ignore-scripts }}
+      run: |
+        set -euo pipefail
+        args=(--no-audit --no-fund)
+        case "$IGNORE_SCRIPTS" in
+          true) args+=(--ignore-scripts) ;;
+          false) ;;
+          *) echo "::error::ignore-scripts must be true or false"; exit 1 ;;
+        esac
+        npm ci "${args[@]}"

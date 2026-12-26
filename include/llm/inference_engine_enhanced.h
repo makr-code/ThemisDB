@@ -56,7 +56,6 @@ public:
         size_t max_batch_size = 256;
         size_t batch_timeout_ms = 100;  // Wait up to 100ms to form batch
         size_t max_tokens_per_batch = 8192;
-        bool enable_adaptive_batch_retry = false;
         
         // Request queuing
         size_t max_queue_size = 1000;
@@ -152,6 +151,8 @@ public:
         std::chrono::milliseconds timeout{30000};
         bool allow_caching = true;
         std::string preferred_model_id;  // Optional model preference
+        std::optional<ModelSelectionProfile> selection_profile;
+        std::optional<ModelHostInventory> host_inventory;
         // RAID-sharding orchestration hints (optional, see src/llm/FUTURE_ENHANCEMENTS.md):
         // - shard_routing_key: deterministic placement hint for shard routers.
         // - target_instance_ids: explicit shard/instance fan-out subset.
@@ -489,6 +490,7 @@ private:
     
     // Model registry for load balancing
     std::unordered_map<std::string, ModelInfo> models_;
+    std::unordered_map<std::string, std::string> registered_capability_model_ids_;
     // Prevents exact adapter-cache entries from matching a same-ID replacement plugin.
     std::unordered_map<std::string, std::uint64_t> model_cache_generations_;
     std::uint64_t next_model_cache_generation_ = 1;

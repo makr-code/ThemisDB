@@ -32,43 +32,13 @@ namespace llamacpp {
 namespace {
 constexpr size_t kDefaultDraftFallbackVocabSize = 32000;
 constexpr size_t kMaxDraftFallbackVocabSize = 65536;
-constexpr size_t kMinContextLength = 128;
-constexpr size_t kMaxContextLength = 131072;
-
-template <typename T>
-bool readBoundedInteger(const json& config, const char* key, T minimum, T maximum,
-                        T& value) {
-    if (!config.contains(key)) {
-        return true;
-    }
-    const auto& entry = config[key];
-    if (!entry.is_number_integer()) {
-        return false;
-    }
-    const auto raw = entry.get<int64_t>();
-    if (raw < static_cast<int64_t>(minimum) ||
-        raw > static_cast<int64_t>(maximum)) {
-        return false;
-    }
-    value = static_cast<T>(raw);
-    return true;
-}
-
 bool validateRuntimeConfig(const json& config) {
     try {
-        int ignored_int = 0;
-        size_t ignored_size = 0;
-        return readBoundedInteger(config, "context_length", kMinContextLength,
-                                  kMaxContextLength, ignored_size) &&
-               readBoundedInteger(
-                   config, "n_ctx", static_cast<int>(kMinContextLength),
-                   static_cast<int>(kMaxContextLength), ignored_int) &&
-               readBoundedInteger(config, "n_batch", int{1}, int{16384},
-                                  ignored_int) &&
-               readBoundedInteger(config, "n_threads", int{1}, int{256},
-                                  ignored_int) &&
-               readBoundedInteger(config, "n_gpu_layers", int{-1}, int{10000},
-                                  ignored_int) &&
+        return !config.contains("context_length") &&
+               !config.contains("n_ctx") &&
+               !config.contains("n_batch") &&
+               !config.contains("n_gpu_layers") &&
+               !config.contains("use_flash_attn") &&
                (!config.value("verify_model_digest", false) ||
                 !config.value("expected_model_digest", std::string{}).empty());
     } catch (const nlohmann::json::exception&) {
@@ -93,12 +63,15 @@ bool LlamaCppPlugin::loadModel(const std::string& model_path, const json& config
     if (!config.is_object() || !validateRuntimeConfig(config)) {
         return false;
     }
-#ifndef THEMIS_LLAMA_CPP_STUB_MODE
     if (model_path.empty()) {
+#ifndef THEMIS_LLAMA_CPP_STUB_MODE
+        return false;
+#endif
+    }
+    model_loaded_ = false;
+    if (!model_path.empty() && !config.contains("placement_request")) {
         return false;
     }
-#endif
-    model_loaded_ = false;
     model_path_   = model_path;
     model_id_     = model_path.empty() ? "stub" : model_path;
     gpu_accelerated_ = !config.contains("n_gpu_layers") ||
@@ -123,16 +96,11 @@ bool LlamaCppPlugin::loadModel(const std::string& model_path, const json& config
     if (!model_path.empty()) {
         try {
             llm::LlamaWrapper::Config wrapper_cfg;
-            if (config.contains("n_gpu_layers") && config["n_gpu_layers"].is_number())
-                wrapper_cfg.n_gpu_layers = config["n_gpu_layers"].get<int>();
-            if (config.contains("n_ctx") && config["n_ctx"].is_number())
-                wrapper_cfg.n_ctx = config["n_ctx"].get<int>();
-            else if (config.contains("context_length") && config["context_length"].is_number())
-                wrapper_cfg.n_ctx = static_cast<int>(config["context_length"].get<size_t>());
-            if (config.contains("n_batch") && config["n_batch"].is_number())
-                wrapper_cfg.n_batch = config["n_batch"].get<int>();
-            if (config.contains("n_threads") && config["n_threads"].is_number())
-                wrapper_cfg.n_threads = config["n_threads"].get<int>();
+            const auto& placement =
+                config.contains("placement_request") ? config["placement_request"] : json::object();
+            if (!placement.is_object()) return false;
+            wrapper_cfg.n_ctx = placement.value("context_tokens", 0);
+            wrapper_cfg.n_batch = placement.value("batch_size", 0);
             wrapper_cfg.inference_vram_device_id =
                 config.value("inference_vram_device_id", std::string{});
             const auto readVramMegabytes = [&config](const char* key) -> size_t {

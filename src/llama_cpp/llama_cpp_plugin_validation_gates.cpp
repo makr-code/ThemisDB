@@ -23,12 +23,6 @@ namespace {
     
     constexpr int INFERENCE_TIMEOUT_SECONDS = 300;  // 5 minutes max
     
-    constexpr size_t GPU_MEMORY_LIMIT_GB = 8;
-    
-    constexpr int CUDA_CHECK_COOLDOWN_MS = 1000;
-    
-    thread_local auto last_cuda_check = std::chrono::steady_clock::now();
-    thread_local bool cuda_available_cached = false;
 }
 
 /**
@@ -36,50 +30,6 @@ namespace {
  * @return True when the operation succeeds.
  * @details Calls: std::getenv(), std::string(), THEMIS_INFO(), std::chrono::steady_clock::now(), count(), THEMIS_DEBUG(), THEMIS_WARN().
  */
-
-bool detectCudaAvailable() {
-    // Check environment override
-    if (const char* disabled = std::getenv("THEMIS_CUDA_DISABLED")) {
-        if (std::string(disabled) == "1") {
-            THEMIS_INFO("LlamaCppPlugin: CUDA disabled via THEMIS_CUDA_DISABLED");
-            return false;
-        }
-    }
-    
-    // Check cache (cooldown to reduce syscalls)
-    auto now = std::chrono::steady_clock::now();
-    auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-        now - last_cuda_check).count();
-    
-    if (elapsed_ms < CUDA_CHECK_COOLDOWN_MS) {
-        THEMIS_DEBUG("LlamaCppPlugin: Using cached CUDA availability ({}ms since last check)", 
-                     elapsed_ms);
-        return cuda_available_cached;
-    }
-    
-    // Perform actual CUDA check
-    bool cuda_ok = false;
-    
-#ifdef THEMIS_HAVE_CUDA
-    try {
-        // Try to initialize CUDA runtime
-        // (Real implementation would call cudaGetDeviceCount() or similar)
-        cuda_ok = true;
-        THEMIS_INFO("LlamaCppPlugin: CUDA device detected and available");
-    } catch (...) {
-        cuda_ok = false;
-        THEMIS_WARN("LlamaCppPlugin: CUDA device detection failed, will use CPU");
-    }
-#else
-    cuda_ok = false;
-    THEMIS_DEBUG("LlamaCppPlugin: CUDA support not compiled in (THEMIS_HAVE_CUDA not defined)");
-#endif
-    
-    last_cuda_check = now;
-    cuda_available_cached = cuda_ok;
-    
-    return cuda_ok;
-}
 
 /**
  * @brief ============================================================================ SECTION 3: Token Limit Validation ============================================================================
@@ -110,12 +60,11 @@ bool validateTokenLimits(
         return false;
     }
     
-    if (request.max_tokens > static_cast<int>(context_length / 2)) {
-        // Allow up to 50% of context for generation
+    if (request.max_tokens > static_cast<int>(context_length)) {
         error_msg = "max_tokens " + std::to_string(request.max_tokens) +
-                   " exceeds 50% of context length " + std::to_string(context_length);
+                   " exceeds context length " + std::to_string(context_length);
         THEMIS_WARN("LlamaCppPlugin: {}", error_msg);
-        // Don't fail; allow generation with capped max_tokens
+        return false;
     }
     
     // GUARD 3: Validate temperature (sampling parameter)
@@ -123,14 +72,14 @@ bool validateTokenLimits(
         error_msg = "temperature out of range [0.0, 2.0]: " + 
                    std::to_string(request.temperature);
         THEMIS_WARN("LlamaCppPlugin: {}", error_msg);
-        // Don't fail; clamp to valid range
+        return false;
     }
     
     // GUARD 4: Validate top_p (nucleus sampling)
     if (request.top_p < 0.0f || request.top_p > 1.0f) {
         error_msg = "top_p out of range [0.0, 1.0]: " + std::to_string(request.top_p);
         THEMIS_WARN("LlamaCppPlugin: {}", error_msg);
-        // Don't fail; clamp to valid range
+        return false;
     }
     
     THEMIS_DEBUG("LlamaCppPlugin: Token limits validated: max_tokens={}, context={}, temp={}",
@@ -228,45 +177,6 @@ bool validateModelInitialization(
  * @return True when the operation succeeds.
  */
 
-bool validateMemoryAllocation(
-    size_t model_size,
-    int gpu_layers,
-    std::string& error_msg)
-{
-    if (gpu_layers <= 0) {
-        // CPU-only mode, skip GPU memory check
-        THEMIS_DEBUG("LlamaCppPlugin: CPU-only mode selected (gpu_layers={})", gpu_layers);
-        return true;
-    }
-    
-    bool cuda_ok = detectCudaAvailable();
-    
-    if (!cuda_ok) {
-        // CUDA not available but GPU layers requested → warn and fall back to CPU
-        error_msg = "CUDA not available but gpu_layers > 0 was requested; will use CPU";
-        THEMIS_WARN("LlamaCppPlugin: {}", error_msg);
-        return true;  // Allow fallback to CPU mode
-    }
-    
-    // Estimate GPU memory needed
-    // Rough estimate: 1.5x model size for working buffers
-    size_t estimated_gpu_memory = (model_size * 3) / 2;
-    constexpr size_t GPU_MEM_LIMIT = GPU_MEMORY_LIMIT_GB * 1024 * 1024 * 1024;
-    
-    if (estimated_gpu_memory > GPU_MEM_LIMIT) {
-        error_msg = "Estimated GPU memory " + std::to_string(estimated_gpu_memory / 1024 / 1024 / 1024) +
-                   "GB exceeds limit of " + std::to_string(GPU_MEMORY_LIMIT_GB) + "GB";
-        THEMIS_WARN("LlamaCppPlugin: {}", error_msg);
-        return false;  // Fail-closed: can't fit on GPU
-    }
-    
-    THEMIS_INFO("LlamaCppPlugin: Memory allocation validated: model={}GB, estimated GPU={}GB",
-                model_size / 1024 / 1024 / 1024,
-                estimated_gpu_memory / 1024 / 1024 / 1024);
-    
-    return true;
-}
-
 // ============================================================================
 // SECTION 6: Resource Guard (RAII Pattern)
 // ============================================================================
@@ -333,28 +243,11 @@ LlamaPluginValidator getLlamaPluginValidator() {
             return false;
         }
         
-        // Gate 2: Memory allocation validation
-        size_t model_size = 0;
-        if (config.contains("model_size") && config["model_size"].is_number()) {
-            model_size = config["model_size"].get<size_t>();
-        }
-        
-        int gpu_layers = 0;
-        if (config.contains("n_gpu_layers") && config["n_gpu_layers"].is_number()) {
-            gpu_layers = config["n_gpu_layers"].get<int>();
-        }
-        
-        if (!validateMemoryAllocation(model_size, gpu_layers, error_msg)) {
-            THEMIS_ERROR("LlamaCppPlugin: Validator gate 2 failed: {}", error_msg);
+        if (!model_path.empty() &&
+            (!config.contains("placement_request") ||
+             !config["placement_request"].is_object())) {
+            error_msg = "Exact placement_request is required";
             return false;
-        }
-        
-        // Gate 3: CUDA capability check (informational)
-        if (gpu_layers > 0) {
-            bool cuda_ok = detectCudaAvailable();
-            if (!cuda_ok) {
-                THEMIS_WARN("LlamaCppPlugin: CUDA requested but not available, will use CPU");
-            }
         }
         
         THEMIS_INFO("LlamaCppPlugin: All validator gates passed");

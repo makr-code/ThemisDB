@@ -498,7 +498,12 @@ TEST_F(ConsumerGroupTest, PartitionOwnerCollisionAcrossManagersIsRejected) {
     std::string owner;
     ASSERT_TRUE(db_->getDB()->Get(
         read_opts, "cdc_group:owner-collision:owner:1:0", &owner).ok());
-    EXPECT_EQ(owner, first_claimed ? "worker-a" : "worker-b");
+    const auto lease = nlohmann::json::parse(owner);
+    EXPECT_EQ(
+        lease.at("consumer_id").get<std::string>(),
+        first_claimed ? "worker-a" : "worker-b");
+    EXPECT_GT(lease.at("epoch").get<uint64_t>(), 0u);
+    EXPECT_FALSE(lease.at("instance_id").get<std::string>().empty());
 }
 
 TEST_F(ConsumerGroupTest, PartitionOwnerLockFailureDoesNotFallBack) {
@@ -597,7 +602,7 @@ TEST_F(ConsumerGroupTest,
         std::launch::async, acknowledge, second_manager.get(), 20);
 
     bool higher_ack_holds_owner = false;
-    for (int attempt = 0; attempt < 200; ++attempt) {
+    for (int attempt = 0; attempt < 2000; ++attempt) {
         std::unique_ptr<rocksdb::Transaction> probe(
             db_->getDB()->BeginTransaction(write_opts));
         ASSERT_NE(probe, nullptr);
@@ -611,7 +616,7 @@ TEST_F(ConsumerGroupTest,
         }
         ASSERT_TRUE(owner_status.ok()) << owner_status.ToString();
         ASSERT_TRUE(probe->Rollback().ok());
-        std::this_thread::yield();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     ASSERT_TRUE(higher_ack_holds_owner);
 
@@ -634,11 +639,177 @@ TEST_F(ConsumerGroupTest,
         manager_->getCommittedOffset("overlapping-stale-ack", "worker-0"),
         20u);
     EXPECT_EQ(
-        manager_->getInFlightCount("overlapping-stale-ack", "worker-0"), 1u);
+        manager_->getInFlightCount("overlapping-stale-ack", "worker-0"), 0u);
     EXPECT_EQ(
         second_manager->getInFlightCount(
             "overlapping-stale-ack", "worker-0"),
         0u);
+}
+
+TEST_F(ConsumerGroupTest, SameConsumerOverlappingManagerFencesStaleOwner) {
+    ConsumerGroupConfig cfg;
+    cfg.group_id = "same-consumer-fence";
+    cfg.consumer_count = 1;
+    manager_->createGroup(cfg);
+    auto replacement =
+        std::make_unique<ConsumerGroupManager>(db_->getDB(), nullptr);
+
+    addEvents(2, "fenced");
+    const auto events = changefeed_->listEvents({});
+    ASSERT_EQ(events.size(), 2u);
+    manager_->recordDelivery(cfg.group_id, "worker-0", events[0]);
+
+    replacement->recordDelivery(cfg.group_id, "worker-0", events[1]);
+    EXPECT_THROW(
+        manager_->acknowledgeEvents(
+            cfg.group_id, "worker-0", events[0].sequence),
+        CDCException);
+
+    EXPECT_EQ(
+        replacement->getInFlightCount(cfg.group_id, "worker-0"), 2u);
+    EXPECT_NO_THROW(replacement->acknowledgeEvents(
+        cfg.group_id, "worker-0", events[1].sequence));
+    EXPECT_EQ(
+        manager_->getCommittedOffset(cfg.group_id, "worker-0"),
+        events[1].sequence);
+}
+
+TEST_F(ConsumerGroupTest, ExpiredLeaseCanMoveToAnotherConsumer) {
+    ConsumerGroupConfig cfg;
+    cfg.group_id = "expired-owner-lease";
+    cfg.consumer_count = 1;
+    manager_->createGroup(cfg);
+    auto short_lease =
+        std::make_unique<ConsumerGroupManager>(
+            db_->getDB(), nullptr, std::chrono::seconds(5));
+    auto contender =
+        std::make_unique<ConsumerGroupManager>(
+            db_->getDB(), nullptr, std::chrono::seconds(5));
+
+    Changefeed::ChangeEvent event;
+    event.sequence = 31;
+    event.key = "lease-expiry-key";
+    ASSERT_NO_THROW(
+        short_lease->recordDelivery(cfg.group_id, "worker-a", event));
+    EXPECT_THROW(
+        contender->recordDelivery(cfg.group_id, "worker-b", event),
+        CDCException);
+
+    std::this_thread::sleep_for(std::chrono::seconds(6));
+    EXPECT_NO_THROW(
+        contender->recordDelivery(cfg.group_id, "worker-b", event));
+    EXPECT_THROW(
+        short_lease->acknowledgeEvents(
+            cfg.group_id, "worker-a", event.sequence),
+        CDCException);
+    EXPECT_NO_THROW(
+        contender->acknowledgeEvents(
+            cfg.group_id, "worker-b", event.sequence));
+}
+
+TEST_F(ConsumerGroupTest, ExpiredLeaseRenewsForPendingAcknowledgement) {
+    ConsumerGroupConfig cfg;
+    cfg.group_id = "expired-owner-renewal";
+    cfg.consumer_count = 1;
+    manager_->createGroup(cfg);
+    auto short_lease =
+        std::make_unique<ConsumerGroupManager>(
+            db_->getDB(), nullptr, std::chrono::seconds(5));
+
+    Changefeed::ChangeEvent event;
+    event.sequence = 37;
+    event.key = "lease-renewal-key";
+    ASSERT_NO_THROW(
+        short_lease->recordDelivery(cfg.group_id, "worker-a", event));
+
+    std::this_thread::sleep_for(std::chrono::seconds(6));
+    EXPECT_NO_THROW(
+        short_lease->acknowledgeEvents(
+            cfg.group_id, "worker-a", event.sequence));
+    EXPECT_EQ(
+        manager_->getCommittedOffset(cfg.group_id, "worker-a"),
+        event.sequence);
+}
+
+TEST_F(ConsumerGroupTest, IdempotentCreatePreservesActiveFence) {
+    ConsumerGroupConfig cfg;
+    cfg.group_id = "idempotent-owner";
+    cfg.consumer_count = 1;
+    manager_->createGroup(cfg);
+
+    Changefeed::ChangeEvent event;
+    event.sequence = 41;
+    event.key = "idempotent-owner-key";
+    ASSERT_NO_THROW(
+        manager_->recordDelivery(cfg.group_id, "worker-a", event));
+
+    EXPECT_NO_THROW(manager_->createGroup(cfg));
+    EXPECT_NO_THROW(
+        manager_->acknowledgeEvents(
+            cfg.group_id, "worker-a", event.sequence));
+}
+
+TEST_F(ConsumerGroupTest, ParseableLegacyOwnerValuesMigrateOnClaim) {
+    const std::vector<std::string> legacy_values{
+        "123", "true", "null", "[]", "{}"};
+
+    for (size_t index = 0; index < legacy_values.size(); ++index) {
+        ConsumerGroupConfig cfg;
+        cfg.group_id = "legacy-json-owner-" + std::to_string(index);
+        cfg.consumer_count = 1;
+        manager_->createGroup(cfg);
+
+        const auto owner_key =
+            "cdc_group:" + cfg.group_id + ":owner:1:0";
+        ASSERT_TRUE(db_->getDB()->Put(
+            rocksdb::WriteOptions{}, owner_key, legacy_values[index]).ok());
+
+        Changefeed::ChangeEvent event;
+        event.sequence = 101 + index;
+        event.key = "legacy-owner-" + std::to_string(index);
+        EXPECT_NO_THROW(
+            manager_->recordDelivery(
+                cfg.group_id, legacy_values[index], event));
+
+        std::string persisted;
+        ASSERT_TRUE(db_->getDB()->Get(
+            rocksdb::ReadOptions{}, owner_key, &persisted).ok());
+        const auto lease = nlohmann::json::parse(persisted);
+        EXPECT_EQ(
+            lease.at("consumer_id").get<std::string>(),
+            legacy_values[index]);
+        EXPECT_GT(lease.at("epoch").get<uint64_t>(), 0u);
+        EXPECT_FALSE(
+            lease.at("instance_id").get<std::string>().empty());
+    }
+}
+
+TEST_F(ConsumerGroupTest, InFlightRecoverySurvivesRocksDbRestart) {
+    ConsumerGroupConfig cfg;
+    cfg.group_id = "inflight-restart";
+    cfg.consumer_count = 1;
+    manager_->createGroup(cfg);
+    addEvents(3, "restart-inflight");
+
+    const auto delivered = manager_->fetchEventsAtLeastOnce(
+        cfg.group_id, "worker-0", *changefeed_, 10, 60000);
+    ASSERT_EQ(delivered.size(), 3u);
+
+    reopenDatabase();
+    EXPECT_EQ(manager_->getInFlightCount(cfg.group_id, "worker-0"), 3u);
+    EXPECT_EQ(
+        manager_->getInFlightStats(
+            cfg.group_id, "worker-0", 0).oldest_inflight_sequence,
+        delivered.front().sequence);
+
+    const auto recovered = manager_->fetchEventsAtLeastOnce(
+        cfg.group_id, "worker-0", *changefeed_, 10, 0);
+    EXPECT_TRUE(recovered.empty());
+    manager_->recordDelivery(
+        cfg.group_id, "worker-0", delivered.back());
+    EXPECT_NO_THROW(manager_->acknowledgeEvents(
+        cfg.group_id, "worker-0", delivered.back().sequence));
+    EXPECT_EQ(manager_->getInFlightCount(cfg.group_id, "worker-0"), 0u);
 }
 
 // ============================================================

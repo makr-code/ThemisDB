@@ -77,6 +77,59 @@ uint64_t parseOutboxSequence(std::string_view value) {
     return sequence;
 }
 
+struct OutboxPublicationLease {
+    std::string owner_id;
+    uint64_t epoch{0};
+    int64_t expires_at_ms{0};
+};
+
+OutboxPublicationLease parsePublicationLease(const std::string& value) {
+    try {
+        const auto json = nlohmann::json::parse(value);
+        if (!json.is_object() ||
+            !json.contains("version") ||
+            !json["version"].is_number_integer() ||
+            json["version"].get<int64_t>() != 1 ||
+            !json.contains("owner_id") ||
+            !json["owner_id"].is_string() ||
+            json["owner_id"].get_ref<const std::string&>().empty() ||
+            !json.contains("epoch") ||
+            !json["epoch"].is_number_unsigned() ||
+            json["epoch"].get<uint64_t>() == 0 ||
+            !json.contains("expires_at_ms") ||
+            !json["expires_at_ms"].is_number_integer() ||
+            json["expires_at_ms"].get<int64_t>() <= 0) {
+            throw std::invalid_argument("unsupported or incomplete lease schema");
+        }
+        return OutboxPublicationLease{
+            json["owner_id"].get<std::string>(),
+            json["epoch"].get<uint64_t>(),
+            json["expires_at_ms"].get<int64_t>()};
+    } catch (const CDCException&) {
+        throw;
+    } catch (const std::exception& error) {
+        throw CDCException(
+            ErrorCode::EVENT_DESERIALIZATION_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay: malformed durable publication lease",
+            error.what());
+    }
+}
+
+std::string serializePublicationLease(const OutboxPublicationLease& lease) {
+    return nlohmann::json{
+        {"version", 1},
+        {"owner_id", lease.owner_id},
+        {"epoch", lease.epoch},
+        {"expires_at_ms", lease.expires_at_ms}}.dump();
+}
+
+int64_t wallClockMilliseconds() {
+    return static_cast<int64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+}
+
 } // namespace
 
 // ============================================================
@@ -527,9 +580,16 @@ void OutboxWriter::publishSequence(
 
 OutboxRelay::OutboxRelay(rocksdb::TransactionDB *db, rocksdb::ColumnFamilyHandle *cf, Changefeed &changefeed,
                          OutboxRelayConfig config)
-    : db_(db), cf_(cf), changefeed_(changefeed), config_(std::move(config)) {
+    : db_(db), cf_(cf), changefeed_(changefeed), config_(std::move(config)),
+      instance_id_(config_.instance_id.empty()
+                       ? ::utils::generate_uuid_v4()
+                       : std::move(config_.instance_id)) {
     if (!db_) {
         throw error::invalidArgument("OutboxRelay: db cannot be null");
+    }
+    if (config_.publication_lease_ms <= std::chrono::milliseconds::zero()) {
+        throw error::invalidArgument(
+            "OutboxRelay: publication lease duration must be positive");
     }
 }
 
@@ -564,6 +624,9 @@ std::atomic<bool> g_fail_next_outbox_outcome_write{false};
 std::atomic<bool> g_pause_next_outbox_failure_persistence{false};
 std::atomic<bool> g_outbox_failure_persistence_paused{false};
 std::atomic<bool> g_resume_outbox_failure_persistence{true};
+std::atomic<bool> g_pause_next_outbox_publication_lease_fence{false};
+std::atomic<bool> g_outbox_publication_lease_fence_paused{false};
+std::atomic<bool> g_resume_outbox_publication_lease_fence{true};
 }
 
 void OutboxRelay::TestHooks::failNextOutcomeWrite() noexcept {
@@ -609,7 +672,179 @@ void OutboxRelay::TestHooks::clearFailurePersistencePause() noexcept {
     g_outbox_failure_persistence_paused.store(
         false, std::memory_order_release);
 }
+
+void OutboxRelay::TestHooks::pauseNextPublicationBeforeLeaseFence() noexcept {
+    g_outbox_publication_lease_fence_paused.store(
+        false, std::memory_order_release);
+    g_resume_outbox_publication_lease_fence.store(
+        false, std::memory_order_release);
+    g_pause_next_outbox_publication_lease_fence.store(
+        true, std::memory_order_release);
+}
+
+bool OutboxRelay::TestHooks::waitForPublicationLeaseFencePause(
+    std::chrono::milliseconds timeout) noexcept {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!g_outbox_publication_lease_fence_paused.load(
+        std::memory_order_acquire)) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::yield();
+    }
+    return true;
+}
+
+void OutboxRelay::TestHooks::resumePublicationLeaseFence() noexcept {
+    g_resume_outbox_publication_lease_fence.store(
+        true, std::memory_order_release);
+}
+
+void OutboxRelay::TestHooks::clearPublicationLeaseFencePause() noexcept {
+    g_pause_next_outbox_publication_lease_fence.store(
+        false, std::memory_order_release);
+    g_resume_outbox_publication_lease_fence.store(
+        true, std::memory_order_release);
+    g_outbox_publication_lease_fence_paused.store(
+        false, std::memory_order_release);
+}
 #endif
+
+bool OutboxRelay::acquirePublicationLease() {
+    rocksdb::WriteOptions write_options;
+    write_options.sync = true;
+    write_options.disableWAL = false;
+    std::unique_ptr<rocksdb::Transaction> transaction(
+        db_->BeginTransaction(write_options));
+    if (!transaction) {
+        return false;
+    }
+
+    rocksdb::ReadOptions read_options;
+    std::string persisted;
+    const rocksdb::Status status = cf_
+        ? transaction->GetForUpdate(
+              read_options, cf_, PUBLICATION_LEASE_KEY, &persisted)
+        : transaction->GetForUpdate(
+              read_options, PUBLICATION_LEASE_KEY, &persisted);
+    if (!status.ok() && !status.IsNotFound()) {
+        return false;
+    }
+
+    const auto now_ms = wallClockMilliseconds();
+    const auto duration_ms = static_cast<int64_t>(
+        config_.publication_lease_ms.count());
+    if (duration_ms > 0 &&
+        now_ms > std::numeric_limits<int64_t>::max() - duration_ms) {
+        throw CDCException(
+            ErrorCode::DB_OPERATION_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay: publication lease expiry overflow",
+            "clock plus lease duration is outside int64 range");
+    }
+
+    OutboxPublicationLease next;
+    if (status.ok()) {
+        const auto current = parsePublicationLease(persisted);
+        if (current.owner_id != instance_id_ &&
+            current.expires_at_ms > now_ms) {
+            return false;
+        }
+        if (current.owner_id == instance_id_) {
+            next.epoch = current.epoch;
+        } else {
+            if (current.epoch == std::numeric_limits<uint64_t>::max()) {
+                throw CDCException(
+                    ErrorCode::DB_OPERATION_FAILED,
+                    ErrorSeverity::FAILURE,
+                    "OutboxRelay: publication lease epoch exhausted",
+                    "fencing epoch overflow");
+            }
+            next.epoch = current.epoch + 1;
+        }
+    } else {
+        next.epoch = 1;
+    }
+    next.owner_id = instance_id_;
+    next.expires_at_ms = now_ms + duration_ms;
+
+    const rocksdb::Status put_status = cf_
+        ? transaction->Put(
+              cf_, PUBLICATION_LEASE_KEY, serializePublicationLease(next))
+        : transaction->Put(
+              PUBLICATION_LEASE_KEY, serializePublicationLease(next));
+    if (!put_status.ok()) {
+        throw CDCException(
+            ErrorCode::DB_WRITE_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay: failed to stage durable publication lease",
+            put_status.ToString());
+    }
+    const auto commit_status = transaction->Commit();
+    if (!commit_status.ok()) {
+        return false;
+    }
+    lease_epoch_ = next.epoch;
+    return true;
+}
+
+bool OutboxRelay::fencePublicationTransaction(
+    rocksdb::Transaction& transaction,
+    bool& lease_lost) {
+    rocksdb::ReadOptions read_options;
+    std::string persisted;
+    const auto status = cf_
+        ? transaction.GetForUpdate(
+              read_options, cf_, PUBLICATION_LEASE_KEY, &persisted)
+        : transaction.GetForUpdate(
+              read_options, PUBLICATION_LEASE_KEY, &persisted);
+    if (status.IsNotFound()) {
+        lease_lost = true;
+        return false;
+    }
+    if (!status.ok()) {
+        throw CDCException(
+            ErrorCode::DB_READ_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay: failed to fence durable publication lease",
+            status.ToString());
+    }
+
+    const auto current = parsePublicationLease(persisted);
+    const auto now_ms = wallClockMilliseconds();
+    if (current.owner_id != instance_id_ ||
+        current.epoch != lease_epoch_ ||
+        current.expires_at_ms <= now_ms) {
+        lease_lost = true;
+        return false;
+    }
+    const auto duration_ms = static_cast<int64_t>(
+        config_.publication_lease_ms.count());
+    if (now_ms > std::numeric_limits<int64_t>::max() - duration_ms) {
+        throw CDCException(
+            ErrorCode::DB_OPERATION_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay: publication lease renewal overflow",
+            "clock plus lease duration is outside int64 range");
+    }
+    OutboxPublicationLease renewed = current;
+    renewed.expires_at_ms = now_ms + duration_ms;
+    const auto put_status = cf_
+        ? transaction.Put(
+              cf_, PUBLICATION_LEASE_KEY,
+              serializePublicationLease(renewed))
+        : transaction.Put(
+              PUBLICATION_LEASE_KEY,
+              serializePublicationLease(renewed));
+    if (!put_status.ok()) {
+        throw CDCException(
+            ErrorCode::DB_WRITE_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay: failed to renew fenced publication lease",
+            put_status.ToString());
+    }
+    return true;
+}
 
 bool OutboxRelay::loadRecord(
     uint64_t outbox_sequence,
@@ -936,6 +1171,11 @@ bool OutboxRelay::persistFailure(
     }
 #endif
 
+    bool lease_lost = false;
+    if (!fencePublicationTransaction(*transaction, lease_lost)) {
+        return false;
+    }
+
     // Publication locks the marker before updating the outbox record. Use
     // the same order so a failed relay cannot race a concurrent publication
     // and overwrite its committed PUBLISHED state.
@@ -1140,11 +1380,27 @@ bool OutboxRelay::relayRecord(uint64_t outbox_sequence) {
     event.metadata["_cdc_outbox_envelope_id"] = rec.envelope_id;
     event.timestamp_ms = rec.created_at_ms;
 
+#ifdef THEMIS_TEST_BUILD
+    if (g_pause_next_outbox_publication_lease_fence.exchange(
+            false, std::memory_order_acq_rel)) {
+        g_outbox_publication_lease_fence_paused.store(
+            true, std::memory_order_release);
+        while (!g_resume_outbox_publication_lease_fence.load(
+            std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        g_outbox_publication_lease_fence_paused.store(
+            false, std::memory_order_release);
+    }
+#endif
+
     bool marker_observed_during_publish = false;
+    bool lease_lost_during_publish = false;
     try {
         (void)changefeed_.recordEventAtomically(
             event,
-            [this, &rec, &marker_observed_during_publish](
+            [this, &rec, &marker_observed_during_publish,
+             &lease_lost_during_publish](
                 rocksdb::Transaction& transaction,
                 const Changefeed::ChangeEvent& committed_event) {
 #ifdef THEMIS_TEST_BUILD
@@ -1153,6 +1409,11 @@ bool OutboxRelay::relayRecord(uint64_t outbox_sequence) {
                     return false;
                 }
 #endif
+                bool lease_lost = false;
+                if (!fencePublicationTransaction(transaction, lease_lost)) {
+                    lease_lost_during_publish = lease_lost;
+                    return false;
+                }
                 const auto publish_key = makePublishKey(rec.envelope_id);
                 std::string marker_value;
                 rocksdb::ReadOptions read_options;
@@ -1198,6 +1459,9 @@ bool OutboxRelay::relayRecord(uint64_t outbox_sequence) {
             },
             /*synchronous_request=*/true);
     } catch (...) {
+        if (lease_lost_during_publish) {
+            return false;
+        }
         if (!marker_observed_during_publish) {
             throw;
         }
@@ -1211,6 +1475,9 @@ bool OutboxRelay::relayRecord(uint64_t outbox_sequence) {
 
 size_t OutboxRelay::relayOnce() {
     std::lock_guard<std::mutex> relay_lock(relay_mutex_);
+    if (!acquirePublicationLease()) {
+        return 0;
+    }
     const size_t batch_limit =
         std::max<size_t>(config_.batch_size, size_t{1});
 
@@ -1218,11 +1485,17 @@ size_t OutboxRelay::relayOnce() {
     // keeps relay I/O bounded even when upgrading a database with a large
     // retained outbox history.
     (void)migrateLegacyRecords(batch_limit);
+    if (!acquirePublicationLease()) {
+        return 0;
+    }
 
     const auto pending_sequences =
         scanPendingSequences(batch_limit);
     size_t published = 0;
     for (const uint64_t sequence : pending_sequences) {
+        if (!acquirePublicationLease()) {
+            break;
+        }
         try {
             if (relayRecord(sequence)) {
                 ++published;

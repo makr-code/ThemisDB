@@ -524,7 +524,7 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             NAME ${_ctest}
             TARGET ${_target}
             TIER integration
-            TIMEOUT 180
+            TIMEOUT 360
             LABELS release_critical server cdc websocket authorization network
         )
     elseif(_stem STREQUAL "test_mcp_kg_tools")

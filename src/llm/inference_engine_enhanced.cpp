@@ -286,7 +286,6 @@ InferenceEngineEnhanced::InferenceEngineEnhanced(const Config& config)
         sched_config.max_batch_size = config_.max_batch_size;
         sched_config.max_tokens_per_batch = config_.max_tokens_per_batch;
         sched_config.enable_priority_scheduling = config_.enable_priority_scheduling;
-        sched_config.enable_adaptive_batch_retry = config_.enable_adaptive_batch_retry;
         
         batch_scheduler_ = std::make_unique<ContinuousBatchScheduler>(
             sched_config, kv_cache_.get());
@@ -469,10 +468,28 @@ void InferenceEngineEnhanced::registerModel(
         return;
     }
 
+    std::optional<ModelCapabilityManifest> capability_manifest;
+    if (plugin) {
+        capability_manifest = parsePluginCapabilityManifestV1(*plugin);
+    }
     bool replacing_model = false;
     {
         std::lock_guard<std::mutex> models_lock(models_mutex_);
         replacing_model = models_.contains(model_id);
+        const auto old_manifest = registered_capability_model_ids_.find(model_id);
+        if (capability_manifest) {
+            if (old_manifest != registered_capability_model_ids_.end()) {
+                model_router_.replaceCapabilityManifest(
+                    old_manifest->second, capability_manifest->toJson());
+            } else {
+                model_router_.registerCapabilityManifest(capability_manifest->toJson());
+            }
+            registered_capability_model_ids_[model_id] =
+                capability_manifest->model_id;
+        } else if (old_manifest != registered_capability_model_ids_.end()) {
+            model_router_.unregisterCapabilityManifest(old_manifest->second);
+            registered_capability_model_ids_.erase(old_manifest);
+        }
         {
             std::lock_guard<std::mutex> adapters_lock(lora_adapters_mutex_);
             for (auto& [adapter_id, entry] : lora_adapters_) {
@@ -529,6 +546,11 @@ void InferenceEngineEnhanced::unregisterModel(const std::string& model_id) {
         removed_model = models_.erase(model_id) > 0;
         if (removed_model) {
             model_cache_generations_.erase(model_id);
+            const auto manifest = registered_capability_model_ids_.find(model_id);
+            if (manifest != registered_capability_model_ids_.end()) {
+                model_router_.unregisterCapabilityManifest(manifest->second);
+                registered_capability_model_ids_.erase(manifest);
+            }
         }
     }
     if (removed_model) {
@@ -571,11 +593,27 @@ void InferenceEngineEnhanced::swapModel(
     if (!new_plugin) {
         throw std::invalid_argument("New plugin cannot be null");
     }
+    const auto capability_manifest =
+        parsePluginCapabilityManifestV1(*new_plugin);
     {
         std::lock_guard<std::mutex> models_lock(models_mutex_);
         const auto it = models_.find(model_id);
         if (it == models_.end()) {
             throw std::invalid_argument("Model not registered: " + model_id);
+        }
+        const auto old_manifest = registered_capability_model_ids_.find(model_id);
+        if (capability_manifest) {
+            if (old_manifest != registered_capability_model_ids_.end()) {
+                model_router_.replaceCapabilityManifest(
+                    old_manifest->second, capability_manifest->toJson());
+            } else {
+                model_router_.registerCapabilityManifest(capability_manifest->toJson());
+            }
+            registered_capability_model_ids_[model_id] =
+                capability_manifest->model_id;
+        } else if (old_manifest != registered_capability_model_ids_.end()) {
+            model_router_.unregisterCapabilityManifest(old_manifest->second);
+            registered_capability_model_ids_.erase(old_manifest);
         }
         {
             std::lock_guard<std::mutex> adapters_lock(lora_adapters_mutex_);
@@ -1192,9 +1230,6 @@ json InferenceEngineEnhanced::getDetailedMetrics() const {
     metrics["batch"]["avg_size"] = stats.avg_batch_size;
     metrics["batch"]["max_size"] = stats.max_batch_size_seen;
     metrics["batch"]["throughput_improvement"] = stats.throughput_improvement;
-    metrics["batch"]["batch_retry_count"] = batch_scheduler_
-        ? batch_scheduler_->getStats().batch_retry_count
-        : 0;
     
     // Queue metrics
     metrics["queue"]["total_requests"] = stats.total_requests;
@@ -1224,7 +1259,6 @@ json InferenceEngineEnhanced::getDetailedMetrics() const {
     metrics["speculative"]["accept_rate"] = stats.speculative_avg_acceptance_rate;
     metrics["speculative"]["steps"]              = stats.speculative_steps;
     metrics["feature_flags"]["lookup_decoding"] = config_.enable_lookup_decoding;
-    metrics["feature_flags"]["adaptive_batch_retry"] = config_.enable_adaptive_batch_retry;
 
     // Lookup decoder statistics (if enabled)
     if (lookup_decoder_) {
@@ -2056,6 +2090,22 @@ void InferenceEngineEnhanced::processBatch(
                                     static_cast<size_t>(response.tokens_generated));
             updateModelStats(model_id, latency, !response.text.empty());
             
+        } catch (const ModelSelectionFailure& e) {
+            spdlog::error("Model selection failed for request {}: {} ({})",
+                          req.request_id, e.what(), toString(e.code()));
+            try {
+                tracked->promise.set_exception(std::make_exception_ptr(e));
+            } catch (...) {
+                THEMIS_WARN("inference_engine_enhanced: unhandled exception caught");
+            }
+            if (tracked->callback) {
+                InferenceResponse error_response;
+                error_response.text = "Error: " + std::string(e.what());
+                error_response.metadata = {
+                    {"model_selection_reason_code", toString(e.code())}
+                };
+                try { tracked->callback(error_response); } catch (...) {}
+            }
         } catch (const std::exception& e) {
             spdlog::error("Failed to process request {}: {}", req.request_id, e.what());
             
@@ -2330,6 +2380,31 @@ std::vector<int> InferenceEngineEnhanced::estimateTokenSequence(const std::strin
 std::string InferenceEngineEnhanced::selectModel(const EnhancedInferenceRequest& request) {
     std::lock_guard<std::mutex> lock(models_mutex_);
 
+    if (request.selection_profile.has_value() != request.host_inventory.has_value()) {
+        throw ModelSelectionFailure(
+            ModelSelectionReasonCode::Unsupported,
+            "Pinned profile and host inventory must be supplied together");
+    }
+    if (request.selection_profile && request.host_inventory) {
+        const auto decision = model_router_.select(
+            *request.selection_profile, *request.host_inventory,
+            request.base_request.prompt, request.base_request.metadata);
+        if (!decision.selected || !decision.plan) {
+            throw ModelSelectionFailure(decision.reason_code, decision.reason);
+        }
+        const auto it = models_.find(decision.plan->model_id);
+        if (it == models_.end() || !it->second.is_available ||
+            (it->second.quota.max_concurrent_requests > 0 &&
+             it->second.active_requests >=
+                 it->second.quota.max_concurrent_requests)) {
+            throw ModelSelectionFailure(
+                ModelSelectionReasonCode::ModelUnavailable,
+                "Selected model '" + decision.plan->model_id +
+                    "' is registered for routing but unavailable for inference");
+        }
+        return decision.plan->model_id;
+    }
+
     // ── Step 1: Content-based / metadata-tag routing ────────────────────────
     // Evaluate ModelRouter rules before load-balancing strategies.
     // model_router_ uses its own internal mutex; it is safe to call while
@@ -2350,10 +2425,10 @@ std::string InferenceEngineEnhanced::selectModel(const EnhancedInferenceRequest&
                     return routed.model_id;
                 }
             }
-            // Matched model unavailable – fall through to load balancing.
-            spdlog::debug("InferenceEngineEnhanced: content-routing rule '{}' target '{}' "
-                          "unavailable, falling back to load balancer",
-                          routed.rule_id, routed.model_id);
+            throw ModelSelectionFailure(
+                ModelSelectionReasonCode::ModelUnavailable,
+                "Matched routing rule '" + routed.rule_id + "' selected unavailable model '" +
+                    routed.model_id + "'");
         }
     }
 
@@ -2368,6 +2443,10 @@ std::string InferenceEngineEnhanced::selectModel(const EnhancedInferenceRequest&
                 return request.preferred_model_id;
             }
         }
+        throw ModelSelectionFailure(
+            ModelSelectionReasonCode::ModelUnavailable,
+            "Preferred model '" + request.preferred_model_id +
+                "' is unavailable for inference");
     }
     
     // Get available models (is_available and within concurrency quota)
@@ -2425,7 +2504,9 @@ std::string InferenceEngineEnhanced::selectModel(const EnhancedInferenceRequest&
         }
     }
     
-    return available[0];
+    throw ModelSelectionFailure(
+        ModelSelectionReasonCode::Unsupported,
+        "Unknown load-balancing strategy");
 }
 
 /**

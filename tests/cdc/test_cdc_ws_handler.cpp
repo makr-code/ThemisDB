@@ -655,6 +655,121 @@ TEST_F(CdcWsGroupIntegrationTest, AckByGroupIdAdvancesCommittedOffset) {
     EXPECT_EQ(group_mgr_->getCommittedOffset("etl-workers"), last_seq);
 }
 
+TEST_F(CdcWsGroupIntegrationTest,
+       DelimiterCollidingGroupIdentitiesRemainIndependent) {
+    for (const auto* group_id : {"a", "a:b"}) {
+        ConsumerGroupConfig cfg;
+        cfg.group_id = group_id;
+        cfg.consumer_count = 1;
+        group_mgr_->createGroup(cfg);
+    }
+
+    addOrderEvents(1);
+    CdcWebSocketHandler handler(
+        CdcWebSocketHandler::kMaxPendingAck, group_mgr_.get());
+    ASSERT_EQ(handler.handleFrame({
+        {"action", "subscribe"},
+        {"group_id", "a"},
+        {"consumer_id", "b:c"},
+        {"collection", "orders"}
+    })[0]["action"], "subscribed");
+    ASSERT_EQ(handler.handleFrame({
+        {"action", "subscribe"},
+        {"group_id", "a:b"},
+        {"consumer_id", "c"},
+        {"collection", "orders"}
+    })[0]["action"], "subscribed");
+
+    const auto frames = handler.pollEvents(*changefeed_);
+    ASSERT_EQ(frames.size(), 2u);
+    const auto sequence = frames.front()["sequence"].get<uint64_t>();
+    EXPECT_TRUE(handler.handleFrame({
+        {"action", "ack"},
+        {"group_id", "a"},
+        {"consumer_id", "b:c"},
+        {"sequence", sequence}
+    }).empty());
+    EXPECT_EQ(group_mgr_->getCommittedOffset("a"), sequence);
+    EXPECT_EQ(group_mgr_->getCommittedOffset("a:b"), 0u);
+}
+
+TEST_F(CdcWsGroupIntegrationTest,
+       ExplicitSubscriptionIdCannotCollideWithGroupIdentity) {
+    ConsumerGroupConfig cfg;
+    cfg.group_id = "a";
+    cfg.consumer_count = 1;
+    group_mgr_->createGroup(cfg);
+
+    CdcWebSocketHandler handler(
+        CdcWebSocketHandler::kMaxPendingAck, group_mgr_.get());
+    ASSERT_EQ(handler.handleFrame({
+        {"action", "subscribe"},
+        {"group_id", "a"},
+        {"consumer_id", "b:c"},
+        {"collection", "orders"}
+    })[0]["action"], "subscribed");
+    ASSERT_EQ(handler.handleFrame({
+        {"action", "subscribe"},
+        {"id", "a:b:c"},
+        {"collection", "orders"}
+    })[0]["action"], "subscribed");
+
+    ASSERT_EQ(handler.handleFrame({
+        {"action", "unsubscribe"},
+        {"id", "a:b:c"}
+    })[0]["action"], "unsubscribed");
+    EXPECT_TRUE(handler.hasSubscriptions());
+    ASSERT_EQ(handler.handleFrame({
+        {"action", "unsubscribe"},
+        {"group_id", "a"},
+        {"consumer_id", "b:c"}
+    })[0]["action"], "unsubscribed");
+    EXPECT_FALSE(handler.hasSubscriptions());
+}
+
+TEST_F(CdcWsGroupIntegrationTest,
+       AckIdRemainsAuthoritativeForAuthorizationAndMutation) {
+    ConsumerGroupConfig cfg;
+    cfg.group_id = "target-group";
+    cfg.consumer_count = 1;
+    group_mgr_->createGroup(cfg);
+
+    themis::Changefeed::ChangeEvent ev;
+    ev.type = themis::Changefeed::ChangeEventType::EVENT_PUT;
+    ev.key = "users:user-1";
+    ev.value = "{}";
+    const auto sequence = changefeed_->recordEvent(ev).sequence;
+
+    CdcWebSocketHandler handler(
+        CdcWebSocketHandler::kMaxPendingAck, group_mgr_.get());
+    ASSERT_EQ(handler.handleFrame({
+        {"action", "subscribe"},
+        {"id", "allowed"},
+        {"collection", "orders"}
+    })[0]["action"], "subscribed");
+    ASSERT_EQ(handler.handleFrame({
+        {"action", "subscribe"},
+        {"id", "target"},
+        {"group_id", "target-group"},
+        {"consumer_id", "worker-0"},
+        {"collection", "users"}
+    })[0]["action"], "subscribed");
+    ASSERT_EQ(handler.pollEvents(*changefeed_).size(), 1u);
+
+    const json mixed_ack = {
+        {"action", "ack"},
+        {"id", "allowed"},
+        {"group_id", "target-group"},
+        {"consumer_id", "worker-0"},
+        {"sequence", sequence}
+    };
+    EXPECT_EQ(handler.subscriptionCollection(mixed_ack), "orders");
+    const auto responses = handler.handleFrame(mixed_ack);
+    ASSERT_EQ(responses.size(), 1u);
+    EXPECT_EQ(responses[0]["action"], "error");
+    EXPECT_EQ(group_mgr_->getCommittedOffset("target-group"), 0u);
+}
+
 TEST_F(CdcWsGroupIntegrationTest, MissingGroupSubscriptionFailsClosed) {
     CdcWebSocketHandler handler(
         CdcWebSocketHandler::kMaxPendingAck, group_mgr_.get());

@@ -12,6 +12,8 @@ import textwrap
 import unittest
 from pathlib import Path
 
+import yaml
+
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BUILD_MAINLINE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "build-mainline.yml"
@@ -445,6 +447,60 @@ class PreflightReleasePolicyRegressionTests(unittest.TestCase):
         self.assertIn("runtime_gate_result: ${{ steps.release_gate.outputs.runtime_gate_result }}", run_summary)
         self.assertIn("RUNTIME_GATE_RESULT: ${{ needs.runtime-artifact-gate.result }}", run_summary)
 
+    def test_release_package_phase_survives_later_validation_failure(self) -> None:
+        reusable = yaml.safe_load(
+            REUSABLE_CMAKE_WORKFLOW.read_text(encoding="utf-8")
+        )
+        jobs = reusable["jobs"]["build"]
+        package_step = next(
+            step for step in jobs["steps"] if step.get("name") == "Package"
+        )
+        upload = next(
+            step for step in jobs["steps"] if step.get("name") == "Upload secondary artifacts"
+        )
+        inputs = reusable.get(True, reusable.get("on"))["workflow_call"]["inputs"]
+
+        self.assertIn("package_command", inputs)
+        self.assertIn("steps.build.outcome == 'success'", package_step["if"])
+        self.assertIn("always()", package_step["if"])
+        self.assertIn("always()", upload["if"])
+        self.assertIn("if-no-files-found", upload["with"])
+
+        matrix = yaml.safe_load(
+            RELEASE_BUILD_MATRIX_WORKFLOW.read_text(encoding="utf-8")
+        )
+        release_call = matrix["jobs"]["release-platform-matrix"]["with"]
+        self.assertIn("package_command", release_call)
+        matrix_text = RELEASE_BUILD_MATRIX_WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn(
+            "entry[\"package_command\"] =",
+            matrix_text,
+        )
+
+    def test_incremental_cache_progress_survives_exact_restore_and_build_failure(self) -> None:
+        reusable = yaml.safe_load(
+            REUSABLE_CMAKE_WORKFLOW.read_text(encoding="utf-8")
+        )
+        steps = reusable["jobs"]["build"]["steps"]
+        restore = next(
+            step for step in steps if step.get("name") == "Restore CMake build caches"
+        )
+        initialize = next(
+            step for step in steps
+            if step.get("name") == "Initialize compiler and dependency cache environment"
+        )
+        save = next(
+            step for step in steps
+            if step.get("name") == "Save updated compiler and dependency cache"
+        )
+
+        self.assertIn("date -u +%Y-%m-%dT%H-%M-%S", initialize["run"])
+        self.assertIn("THEMIS_CACHE_GENERATION", restore["with"]["key"])
+        self.assertIn("!cancelled()", save["if"])
+        self.assertIn("steps.cache_after.outcome == 'success'", save["if"])
+        self.assertIn("cache-hit != 'true'", save["if"])
+        self.assertIn("cache-primary-key", save["with"]["key"])
+
     def test_mainline_publishes_validated_platform_artifacts_after_upstream_failure(self) -> None:
         workflow_text = RELEASE_MAINLINE_WORKFLOW.read_text(encoding="utf-8")
         pending_job = extract_yaml_job_block(workflow_text, "mark-release-pending")
@@ -465,14 +521,18 @@ class PreflightReleasePolicyRegressionTests(unittest.TestCase):
         release_job = extract_yaml_job_block(workflow_text, "publish-release")
         docker_manifest_job = extract_yaml_job_block(workflow_text, "publish-docker-manifest")
 
-        self.assertIn("github.event.workflow_run.conclusion == 'failure'", change_job)
+        self.assertIn("Require successful scheduled Mainline producer", change_job)
+        self.assertIn('"$UPSTREAM_CONCLUSION" != "success"', change_job)
         for job_block in (metadata_job, release_job):
             self.assertIn("needs.build-matrix.result == 'failure'", job_block)
             self.assertIn("needs.build-matrix.outputs.runtime_gate_result == 'success'", job_block)
         self.assertIn("actions/github-script@", release_job)
         self.assertIn("artifact.name.startsWith('packages-')", release_job)
         self.assertIn("No successful OS lane produced a distributable package.", release_job)
-        self.assertIn("needs: [generate-metadata, publish-docker]", docker_manifest_job)
+        self.assertIn(
+            "needs: [generate-metadata, publish-docker, publish-release]",
+            docker_manifest_job,
+        )
         self.assertIn("for arch in amd64 arm64", docker_manifest_job)
 
     def test_release_build_matrix_community_only_excludes_experimental_macos_lane(self) -> None:

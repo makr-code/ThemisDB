@@ -1698,14 +1698,16 @@ and storage closes exactly once.
   `schema_validate` provider, authorization and supported-type slice; its
   operation validates the exact active table schema and rejects unsupported
   declared types explicitly.
-  `explain_query` returns empty nodes and cost `0` without invoking a planner;
-  connect the real AQL explain path and explicitly reject unsupported
-  languages rather than emitting a plan-shaped placeholder. Existing
-  `test_mcp_search_tools.cpp` schema/explain cases still construct expected
-  JSON fixtures, while focused Batch B4/B9 tests exercise canonical
-  validation/diff operations and real HTTP/WebSocket ingress. Add real MCP
-  invocation tests for valid plans and invalid/unsupported query types. The
-  AQL explain API exists separately and remains unwired into its MCP handler.
+  Batch B10 closed `explain_query` with a query-owned operation and explicit
+  endpoint. It shares strict AQL/SQL/Cypher preparation with the canonical
+  read operation, authorizes every exact collection before the sole
+  `explainAql(..., false)` call, revalidates credentials at transport and
+  operation boundaries, bounds input/serialized-plan bytes, and publishes the
+  real visualizer JSON. Stop/deadline are pre/post checks only because the
+  synchronous planner is not interruptible; no `EXPLAIN ANALYZE` route exists.
+  Existing `test_mcp_search_tools.cpp` fixtures still do not establish
+  provider behavior, while focused B10 operation/endpoint and real
+  HTTP/WebSocket ingress cover valid, denied, stale and unavailable cases.
 
 - [~] **SVR-MCP-TOOL-01: Enforce registered MCP tool schemas before dispatch**
   (Target: Q1 2027). `registerTool` stores each `input_schema` and

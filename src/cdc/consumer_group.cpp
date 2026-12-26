@@ -10,10 +10,14 @@
 #include "cdc/consumer_group.h"
 
 #include <algorithm>
+#include <cinttypes>
+#include <iomanip>
 #include <limits>
 #include <memory>
+#include <random>
 #include <rocksdb/write_batch.h>
 #include <rocksdb/utilities/transaction_db.h>
+#include <sstream>
 #include <stdexcept>
 
 #include "utils/logger.h"
@@ -52,6 +56,28 @@ uint64_t parseDecimalOffset(const std::string& value,
             "Parse group offset",
             "invalid decimal " + description + ": " + e.what());
     }
+}
+
+std::string generateLeaseInstanceId() {
+    std::random_device entropy;
+    std::ostringstream stream;
+    stream << std::hex << std::setfill('0');
+    for (int index = 0; index < 4; ++index) {
+        stream << std::setw(8) << entropy();
+    }
+    return stream.str();
+}
+
+uint64_t millisecondsSinceEpoch(
+    std::chrono::system_clock::time_point time) {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            time.time_since_epoch()).count());
+}
+
+std::chrono::system_clock::time_point fromMilliseconds(uint64_t value) {
+    return std::chrono::system_clock::time_point(
+        std::chrono::milliseconds(value));
 }
 
 } // namespace
@@ -108,10 +134,17 @@ uint32_t ConsumerGroupManager::partitionForConsumer(const std::string &consumer_
 // Construction
 // ============================================================
 
-ConsumerGroupManager::ConsumerGroupManager(rocksdb::TransactionDB *db, rocksdb::ColumnFamilyHandle *cf)
-    : db_(db), cf_(cf) {
+ConsumerGroupManager::ConsumerGroupManager(
+    rocksdb::TransactionDB *db, rocksdb::ColumnFamilyHandle *cf,
+    std::chrono::milliseconds ownership_lease_duration)
+    : db_(db), cf_(cf), instance_id_(generateLeaseInstanceId()),
+      ownership_lease_duration_(ownership_lease_duration) {
     if (!db_) {
         throw error::invalidArgument("ConsumerGroupManager: db cannot be null");
+    }
+    if (ownership_lease_duration_.count() <= 0) {
+        throw error::invalidArgument(
+            "ownership_lease_duration", "must be positive");
     }
 }
 
@@ -140,6 +173,21 @@ std::string ConsumerGroupManager::makeOwnerKey(const std::string &group_id,
                                                 uint32_t partition) const {
     return std::string(GROUP_KEY_PREFIX) + group_id + OWNER_SUFFIX + ":" +
            std::to_string(generation) + ":" + std::to_string(partition);
+}
+
+std::string ConsumerGroupManager::makeInFlightPrefix(
+    const ConsumerGroupConfig &config, uint32_t partition) const {
+    return std::string(GROUP_KEY_PREFIX) + config.group_id + INFLIGHT_SUFFIX +
+           ":" + std::to_string(config.assignment_generation) + ":" +
+           std::to_string(partition) + ":";
+}
+
+std::string ConsumerGroupManager::makeInFlightKey(
+    const ConsumerGroupConfig &config, uint32_t partition,
+    uint64_t sequence) const {
+    std::ostringstream suffix;
+    suffix << std::setfill('0') << std::setw(20) << sequence;
+    return makeInFlightPrefix(config, partition) + suffix.str();
 }
 
 // ============================================================
@@ -227,11 +275,126 @@ std::string ConsumerGroupManager::readOwnerLocked(
         throw error::dbOperationFailed("Get group partition owner",
                                        status.ToString());
     }
-    if (value.empty()) {
+    return readOwnershipLease(value, config.group_id).consumer_id;
+}
+
+ConsumerGroupManager::OwnershipLease
+ConsumerGroupManager::readOwnershipLease(
+    const std::string& encoded, const std::string& group_id) const {
+    if (encoded.empty()) {
         throw error::internalError(
-            "Empty group partition owner for '" + config.group_id + "'");
+            "Empty group partition owner for '" + group_id + "'");
     }
-    return value;
+
+    nlohmann::json json;
+    try {
+        json = nlohmann::json::parse(encoded);
+    } catch (const nlohmann::json::exception&) {
+        // State written before lease introduction contains the bare consumer
+        // ID. Treat it as an expired generation-zero lease so a claimant
+        // atomically upgrades it to the fenced representation.
+        return {
+            encoded,
+            {},
+            0,
+            std::chrono::system_clock::time_point{}};
+    }
+
+    if (!json.is_object() ||
+        (!json.contains("consumer_id") &&
+         !json.contains("instance_id") &&
+         !json.contains("epoch") &&
+         !json.contains("expires_at_ms"))) {
+        return {
+            encoded,
+            {},
+            0,
+            std::chrono::system_clock::time_point{}};
+    }
+
+    try {
+        OwnershipLease lease;
+        lease.consumer_id = json.at("consumer_id").get<std::string>();
+        lease.instance_id = json.at("instance_id").get<std::string>();
+        lease.epoch = json.at("epoch").get<uint64_t>();
+        lease.expires_at =
+            fromMilliseconds(json.at("expires_at_ms").get<uint64_t>());
+        if (lease.consumer_id.empty() || lease.instance_id.empty() ||
+            lease.epoch == 0) {
+            throw error::internalError(
+                "Invalid group ownership lease for '" + group_id + "'");
+        }
+        return lease;
+    } catch (const CDCException&) {
+        throw;
+    } catch (const nlohmann::json::exception&) {
+        throw error::internalError(
+            "Invalid group ownership lease for '" + group_id + "'");
+    } catch (const std::exception& e) {
+        throw error::internalError(
+            "Failed to parse group ownership lease for '" + group_id +
+            "': " + e.what());
+    }
+}
+
+std::string ConsumerGroupManager::encodeOwnershipLease(
+    const OwnershipLease& lease) const {
+    return nlohmann::json{
+        {"consumer_id", lease.consumer_id},
+        {"instance_id", lease.instance_id},
+        {"epoch", lease.epoch},
+        {"expires_at_ms", millisecondsSinceEpoch(lease.expires_at)}}
+        .dump();
+}
+
+void ConsumerGroupManager::loadInFlightLocked(
+    const ConsumerGroupConfig& config, uint32_t partition,
+    const std::string& consumer_id) const {
+    auto& records = inflight_[config.group_id][consumer_id];
+    records.clear();
+
+    rocksdb::ReadOptions read_opts;
+    std::unique_ptr<rocksdb::Iterator> iterator(
+        cf_ ? db_->NewIterator(read_opts, cf_)
+            : db_->NewIterator(read_opts));
+    const auto prefix = makeInFlightPrefix(config, partition);
+    for (iterator->Seek(prefix); iterator->Valid(); iterator->Next()) {
+        const auto key = iterator->key().ToString();
+        if (key.rfind(prefix, 0) != 0) {
+            break;
+        }
+        try {
+            const auto json = nlohmann::json::parse(iterator->value().ToString());
+            if (json.at("consumer_id").get<std::string>() != consumer_id) {
+                continue;
+            }
+            InFlightRecord record;
+            record.sequence = parseDecimalOffset(
+                key.substr(prefix.size()), "in-flight key sequence");
+            record.assignment_generation = config.assignment_generation;
+            record.partition = partition;
+            record.delivered_at = fromMilliseconds(
+                json.at("delivered_at_ms").get<uint64_t>());
+            record.delivery_count =
+                json.at("delivery_count").get<uint32_t>();
+            if (record.sequence == 0 || record.delivery_count == 0) {
+                throw error::internalError(
+                    "Invalid group in-flight record for '" +
+                    config.group_id + "'");
+            }
+            records.push_back(record);
+        } catch (const CDCException&) {
+            throw;
+        } catch (const std::exception& e) {
+            throw error::internalError(
+                "Failed to parse group in-flight record for '" +
+                config.group_id + "': " + e.what());
+        }
+    }
+    if (!iterator->status().ok()) {
+        throw error::dbOperationFailed(
+            "Scan group in-flight state", iterator->status().ToString());
+    }
 }
 
 void ConsumerGroupManager::migrateLegacyOffsetLocked(
@@ -375,22 +538,53 @@ void ConsumerGroupManager::claimOwnerLocked(
             "Failed to acquire group partition owner lock",
             lock_status.ToString());
     }
+    OwnershipLease next;
+    const auto now = std::chrono::system_clock::now();
     if (lock_status.ok()) {
-        if (owner.empty()) {
+        const auto current = readOwnershipLease(owner, config.group_id);
+        const bool expired = current.expires_at <= now;
+        auto local_group = local_lease_epochs_.find(config.group_id);
+        bool has_local_lease = false;
+        if (local_group != local_lease_epochs_.end()) {
+            has_local_lease =
+                local_group->second.find(partition) != local_group->second.end();
+        }
+
+        if (current.consumer_id == consumer_id &&
+            current.instance_id == instance_id_) {
+            next = current;
+        } else if (current.consumer_id != consumer_id) {
+            if (!expired) {
+                throw error::invalidArgument(
+                    "consumer_id",
+                    "partition lease is owned by another consumer");
+            }
+        } else {
+            // A fresh manager may immediately supersede a valid lease held by
+            // the same logical consumer (restart/reconnect). A manager that
+            // previously held this lease is fenced and cannot reclaim it.
+            if (has_local_lease && !expired) {
+                throw error::invalidArgument(
+                    "consumer_id",
+                    "consumer-group lease is stale for this manager");
+            }
+        }
+        next.epoch = current.epoch + 1;
+        if (next.epoch == 0) {
             throw error::internalError(
-                "Empty group partition owner for '" + config.group_id + "'");
+                "Consumer-group ownership lease epoch exhausted");
         }
-        if (owner != consumer_id) {
-            throw error::invalidArgument(
-                "consumer_id",
-                "partition is owned by another consumer");
-        }
-        return;
+    } else {
+        next.epoch = 1;
     }
 
+    next.consumer_id = consumer_id;
+    next.instance_id = instance_id_;
+    next.expires_at = now + ownership_lease_duration_;
+    const auto encoded = encodeOwnershipLease(next);
     const auto put_status =
-        cf_ ? claim->Put(cf_, key, consumer_id)
-            : claim->Put(key, consumer_id);
+        cf_ ? claim->Put(cf_, key, encoded)
+            : claim->Put(key, encoded);
     if (!put_status.ok()) {
         throw CDCException(
             ErrorCode::DB_WRITE_FAILED, ErrorSeverity::FAILURE,
@@ -404,6 +598,7 @@ void ConsumerGroupManager::claimOwnerLocked(
             "Group partition owner claim commit unconfirmed",
             commit_status.ToString());
     }
+    local_lease_epochs_[config.group_id][partition] = next.epoch;
 }
 
 // ============================================================
@@ -426,6 +621,7 @@ void ConsumerGroupManager::createGroup(const ConsumerGroupConfig &config) {
 
     std::lock_guard<std::mutex> lock(mutex_);
     auto persisted = config;
+    bool assignment_changed = true;
     rocksdb::ReadOptions read_opts;
     std::string existing_json;
     const auto existing_status = cf_
@@ -449,6 +645,9 @@ void ConsumerGroupManager::createGroup(const ConsumerGroupConfig &config) {
                 existing.consumer_count == config.consumer_count
                     ? existing.assignment_generation
                     : existing.assignment_generation + 1;
+            assignment_changed =
+                persisted.assignment_generation !=
+                existing.assignment_generation;
             if (persisted.assignment_generation == 0) {
                 throw error::invalidArgument(
                     "assignment_generation", "exhausted");
@@ -468,7 +667,10 @@ void ConsumerGroupManager::createGroup(const ConsumerGroupConfig &config) {
     }
 
     writeConfigLocked(persisted);
-    inflight_.erase(persisted.group_id);
+    if (assignment_changed) {
+        inflight_.erase(persisted.group_id);
+        local_lease_epochs_.erase(persisted.group_id);
+    }
     THEMIS_INFO("CDC ConsumerGroup created: group={} partitions={}", config.group_id, config.consumer_count);
 }
 
@@ -521,6 +723,7 @@ void ConsumerGroupManager::deleteGroup(const std::string &group_id) {
     // Also clear any in-flight state for this group so stale records don't
     // surface if the group is recreated with the same ID.
     inflight_.erase(group_id);
+    local_lease_epochs_.erase(group_id);
 
     THEMIS_INFO("CDC ConsumerGroup deleted: group={}", group_id);
 }
@@ -698,24 +901,127 @@ void ConsumerGroupManager::recordDelivery(
             "event.key", "event does not belong to this consumer partition");
     }
     claimOwnerLocked(config, partition, consumer_id);
-    if (event.sequence <= readOffsetLocked(config, partition)) {
+
+    rocksdb::WriteOptions write_opts;
+    write_opts.sync = true;
+    write_opts.disableWAL = false;
+    std::unique_ptr<rocksdb::Transaction> delivery(
+        db_->BeginTransaction(write_opts));
+    if (!delivery) {
+        throw CDCException(
+            ErrorCode::DB_OPERATION_FAILED, ErrorSeverity::FAILURE,
+            "Failed to begin group delivery transaction");
+    }
+
+    rocksdb::ReadOptions read_opts;
+    std::string config_value;
+    const auto config_key = makeConfigKey(group_id);
+    const auto config_status =
+        cf_ ? delivery->GetForUpdate(
+                  read_opts, cf_, config_key, &config_value, true)
+            : delivery->GetForUpdate(
+                  read_opts, config_key, &config_value, true);
+    if (!config_status.ok()) {
+        throw config_status.IsNotFound()
+            ? error::invalidArgument("Consumer group not found: " + group_id)
+            : error::dbOperationFailed(
+                  "Lock group config for delivery", config_status.ToString());
+    }
+    const auto current_config =
+        ConsumerGroupConfig::fromJson(nlohmann::json::parse(config_value));
+    if (current_config.assignment_generation != config.assignment_generation ||
+        current_config.consumer_count != config.consumer_count ||
+        current_config.group_id != group_id) {
+        throw error::invalidArgument(
+            "event.sequence", "group assignment changed during delivery");
+    }
+
+    const auto owner_key =
+        makeOwnerKey(group_id, config.assignment_generation, partition);
+    std::string owner_value;
+    const auto owner_status =
+        cf_ ? delivery->GetForUpdate(
+                  read_opts, cf_, owner_key, &owner_value, true)
+            : delivery->GetForUpdate(
+                  read_opts, owner_key, &owner_value, true);
+    if (!owner_status.ok()) {
+        throw owner_status.IsNotFound()
+            ? error::invalidArgument(
+                  "consumer_id", "consumer does not own the partition")
+            : error::dbOperationFailed(
+                  "Lock group lease for delivery", owner_status.ToString());
+    }
+    const auto lease = readOwnershipLease(owner_value, group_id);
+    if (lease.consumer_id != consumer_id ||
+        lease.instance_id != instance_id_ ||
+        local_lease_epochs_[group_id][partition] != lease.epoch ||
+        lease.expires_at <= std::chrono::system_clock::now()) {
+        throw error::invalidArgument(
+            "consumer_id", "consumer-group lease is stale");
+    }
+
+    const auto offset_key =
+        makeOffsetKey(group_id, config.assignment_generation, partition);
+    std::string offset_value;
+    const auto offset_status =
+        cf_ ? delivery->GetForUpdate(
+                  read_opts, cf_, offset_key, &offset_value, true)
+            : delivery->GetForUpdate(
+                  read_opts, offset_key, &offset_value, true);
+    if (!offset_status.ok() && !offset_status.IsNotFound()) {
+        throw error::dbOperationFailed(
+            "Lock group offset for delivery", offset_status.ToString());
+    }
+    const auto committed = offset_status.ok()
+        ? parseDecimalOffset(
+              offset_value,
+              "partition offset for group '" + group_id + "'")
+        : 0;
+    if (event.sequence <= committed) {
         throw error::invalidArgument(
             "event.sequence", "event is already committed");
     }
 
-    auto& records = inflight_[group_id][consumer_id];
-    const auto found = std::find_if(
-        records.begin(), records.end(),
-        [sequence = event.sequence](const InFlightRecord& record) {
-            return record.sequence == sequence;
-        });
-    if (found == records.end()) {
-        records.push_back({
-            event.sequence,
-            config.assignment_generation,
-            partition,
-            std::chrono::steady_clock::now(),
-            1});
+    const auto inflight_key =
+        makeInFlightKey(config, partition, event.sequence);
+    std::string inflight_value;
+    const auto inflight_status =
+        cf_ ? delivery->GetForUpdate(
+                  read_opts, cf_, inflight_key, &inflight_value, true)
+            : delivery->GetForUpdate(
+                  read_opts, inflight_key, &inflight_value, true);
+    if (!inflight_status.ok() && !inflight_status.IsNotFound()) {
+        throw error::dbOperationFailed(
+            "Lock group in-flight delivery", inflight_status.ToString());
+    }
+    uint32_t delivery_count = 1;
+    if (inflight_status.ok()) {
+        const auto existing = nlohmann::json::parse(inflight_value);
+        delivery_count =
+            existing.at("delivery_count").get<uint32_t>() + 1;
+        if (delivery_count == 0) {
+            throw error::internalError(
+                "Group in-flight delivery count exhausted");
+        }
+    }
+    const auto encoded_inflight = nlohmann::json{
+        {"consumer_id", consumer_id},
+        {"delivered_at_ms",
+         millisecondsSinceEpoch(std::chrono::system_clock::now())},
+        {"delivery_count", delivery_count}}
+        .dump();
+    const auto put_status =
+        cf_ ? delivery->Put(cf_, inflight_key, encoded_inflight)
+            : delivery->Put(inflight_key, encoded_inflight);
+    if (!put_status.ok()) {
+        throw error::dbOperationFailed(
+            "Stage group in-flight delivery", put_status.ToString());
+    }
+    const auto commit_status = delivery->Commit();
+    if (!commit_status.ok()) {
+        throw CDCException(
+            ErrorCode::DB_WRITE_FAILED, ErrorSeverity::FAILURE,
+            "Group delivery commit unconfirmed", commit_status.ToString());
     }
 }
 
@@ -848,7 +1154,7 @@ ConsumerGroupManager::fetchEventsAtLeastOnce(const std::string &group_id, const 
 
     const size_t effective_limit = (limit == 0) ? 100 : limit;
     const auto timeout           = std::chrono::milliseconds(ack_timeout_ms);
-    const auto now               = std::chrono::steady_clock::now();
+    const auto now               = std::chrono::system_clock::now();
 
     // Step 1: Read group config, committed offset, and in-flight state.
     ConsumerGroupConfig cfg;
@@ -868,17 +1174,13 @@ ConsumerGroupManager::fetchEventsAtLeastOnce(const std::string &group_id, const 
             partitionForConsumer(consumer_id, cfg.consumer_count);
         claimOwnerLocked(cfg, partition, consumer_id);
         committed = readOffsetLocked(cfg, partition);
+        loadInFlightLocked(cfg, partition, consumer_id);
 
-        auto git = inflight_.find(group_id);
-        if (git != inflight_.end()) {
-            auto cit = git->second.find(consumer_id);
-            if (cit != git->second.end()) {
-                for (const auto &rec : cit->second) {
-                    highest_inflight = (std::max)(highest_inflight, rec.sequence);
-                    if (ack_timeout_ms > 0 && (now - rec.delivered_at) >= timeout) {
-                        overdue_seqs.push_back(rec.sequence);
-                    }
-                }
+        const auto& records = inflight_[group_id][consumer_id];
+        for (const auto& rec : records) {
+            highest_inflight = (std::max)(highest_inflight, rec.sequence);
+            if (ack_timeout_ms > 0 && (now - rec.delivered_at) >= timeout) {
+                overdue_seqs.push_back(rec.sequence);
             }
         }
     }
@@ -904,8 +1206,6 @@ ConsumerGroupManager::fetchEventsAtLeastOnce(const std::string &group_id, const 
     }
 
     // Step 3: Fetch new events beyond the current in-flight range.
-    std::vector<InFlightRecord> new_records;
-
     if (result.size() < effective_limit) {
         // Start after the highest in-flight sequence (or committed, whichever is
         // larger) to avoid duplicating events already tracked as in-flight.
@@ -925,43 +1225,18 @@ ConsumerGroupManager::fetchEventsAtLeastOnce(const std::string &group_id, const 
             if (partitionForKey(ev.key, cfg.consumer_count) != consumer_partition) {
                 continue;
             }
-            new_records.push_back({
-                ev.sequence,
-                cfg.assignment_generation,
-                consumer_partition,
-                now,
-                1});
             result.push_back(std::move(ev));
         }
     }
 
-    // Step 4: Persist updated in-flight state.
-    if (!overdue_seqs.empty() || !new_records.empty()) {
-        /**
-         * @brief Lock.
-         * @param[in] mutex_ Input parameter.
-         * @return Return value.
-         */
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto &consumer_inflight = inflight_[group_id][consumer_id];
-
-        // Update delivery timestamps and counts for redelivered events.
-        if (!overdue_seqs.empty()) {
-            for (auto &rec : consumer_inflight) {
-                if (std::find(overdue_seqs.begin(), overdue_seqs.end(), rec.sequence) != overdue_seqs.end()) {
-                    rec.delivered_at = now;
-                    rec.delivery_count++;
-                }
-            }
-            THEMIS_DEBUG("fetchEventsAtLeastOnce: redelivered {} overdue events "
-                         "for group={} consumer={}",
-                         overdue_seqs.size(), group_id, consumer_id);
-        }
-
-        // Append newly delivered records.
-        for (auto &rec : new_records) {
-            consumer_inflight.push_back(std::move(rec));
-        }
+    // Step 4: Atomically fence ownership and durably authorize every result.
+    for (const auto& event : result) {
+        recordDelivery(group_id, consumer_id, event);
+    }
+    if (!overdue_seqs.empty()) {
+        THEMIS_DEBUG("fetchEventsAtLeastOnce: redelivered {} overdue events "
+                     "for group={} consumer={}",
+                     overdue_seqs.size(), group_id, consumer_id);
     }
 
     return result;
@@ -987,17 +1262,14 @@ void ConsumerGroupManager::acknowledgeEvents(const std::string &group_id, const 
 
     std::lock_guard<std::mutex> lock(mutex_);
 
-    auto git = inflight_.find(group_id);
-    if (git == inflight_.end()) {
-        throw error::invalidArgument(
-            "up_to_sequence", "sequence was not delivered");
-    }
-    auto cit = git->second.find(consumer_id);
-    if (cit == git->second.end()) {
-        throw error::invalidArgument(
-            "up_to_sequence", "sequence was not delivered");
-    }
-    auto& records = cit->second;
+    const auto preliminary_config = readConfigLocked(group_id);
+    const auto preliminary_partition =
+        partitionForConsumer(consumer_id, preliminary_config.consumer_count);
+    claimOwnerLocked(
+        preliminary_config, preliminary_partition, consumer_id);
+    loadInFlightLocked(
+        preliminary_config, preliminary_partition, consumer_id);
+    auto& records = inflight_[group_id][consumer_id];
     const auto exact = std::find_if(
         records.begin(), records.end(),
         [up_to_sequence](const InFlightRecord& record) {
@@ -1088,9 +1360,17 @@ void ConsumerGroupManager::acknowledgeEvents(const std::string &group_id, const 
         throw error::internalError(
             "Empty group partition owner for '" + group_id + "'");
     }
-    if (owner != consumer_id) {
+    const auto owner_lease = readOwnershipLease(owner, group_id);
+    const auto local_group = local_lease_epochs_.find(group_id);
+    const bool has_local_lease =
+        local_group != local_lease_epochs_.end() &&
+        local_group->second.find(partition) != local_group->second.end();
+    if (owner_lease.consumer_id != consumer_id ||
+        owner_lease.instance_id != instance_id_ || !has_local_lease ||
+        local_group->second.at(partition) != owner_lease.epoch ||
+        owner_lease.expires_at <= std::chrono::system_clock::now()) {
         throw error::invalidArgument(
-            "consumer_id", "partition is owned by another consumer");
+            "consumer_id", "consumer-group ownership lease is stale");
     }
 
     const auto offset_key =
@@ -1117,6 +1397,44 @@ void ConsumerGroupManager::acknowledgeEvents(const std::string &group_id, const 
     if (up_to_sequence <= current) {
         throw error::invalidArgument(
             "up_to_sequence", "duplicate or backward acknowledgement");
+    }
+
+    for (const auto& record : records) {
+        if (record.assignment_generation != config.assignment_generation ||
+            record.partition != partition ||
+            record.sequence > up_to_sequence) {
+            continue;
+        }
+        const auto inflight_key =
+            makeInFlightKey(config, partition, record.sequence);
+        std::string inflight_value;
+        const auto inflight_status =
+            cf_ ? acknowledgement->GetForUpdate(
+                      read_opts, cf_, inflight_key, &inflight_value, true)
+                : acknowledgement->GetForUpdate(
+                      read_opts, inflight_key, &inflight_value, true);
+        if (inflight_status.IsNotFound()) {
+            continue;
+        }
+        if (!inflight_status.ok()) {
+            throw error::dbOperationFailed(
+                "Lock delivered group event for acknowledgement",
+                inflight_status.ToString());
+        }
+        const auto inflight_json =
+            nlohmann::json::parse(inflight_value);
+        if (inflight_json.at("consumer_id").get<std::string>() != consumer_id) {
+            throw error::internalError(
+                "Group in-flight delivery changed consumer");
+        }
+        const auto delete_status =
+            cf_ ? acknowledgement->Delete(cf_, inflight_key)
+                : acknowledgement->Delete(inflight_key);
+        if (!delete_status.ok()) {
+            throw error::dbOperationFailed(
+                "Stage group in-flight acknowledgement",
+                delete_status.ToString());
+        }
     }
 
     const auto put_status =
@@ -1148,12 +1466,6 @@ void ConsumerGroupManager::acknowledgeEvents(const std::string &group_id, const 
                        record.sequence <= up_to_sequence;
             }),
         records.end());
-    if (records.empty()) {
-        git->second.erase(cit);
-        if (git->second.empty()) {
-            inflight_.erase(git);
-        }
-    }
     THEMIS_DEBUG("acknowledgeEvents: group={} consumer={} partition={} acked up_to={}",
                  group_id, consumer_id, partition, up_to_sequence);
 }
@@ -1165,6 +1477,26 @@ size_t ConsumerGroupManager::getInFlightCount(const std::string &group_id, const
      * @return Return value.
      */
     std::lock_guard<std::mutex> lock(mutex_);
+    rocksdb::ReadOptions existence_opts;
+    std::string config_value;
+    const auto config_status =
+        cf_ ? db_->Get(existence_opts, cf_, makeConfigKey(group_id),
+                       &config_value)
+            : db_->Get(existence_opts, makeConfigKey(group_id),
+                       &config_value);
+    if (config_status.IsNotFound()) {
+        inflight_[group_id].erase(consumer_id);
+        return 0;
+    }
+    if (!config_status.ok()) {
+        throw error::dbOperationFailed(
+            "Get group config for in-flight count",
+            config_status.ToString());
+    }
+    const auto config = readConfigLocked(group_id);
+    const auto partition =
+        partitionForConsumer(consumer_id, config.consumer_count);
+    loadInFlightLocked(config, partition, consumer_id);
     auto git = inflight_.find(group_id);
     if (git == inflight_.end()) {
         return 0;
@@ -1182,7 +1514,7 @@ InFlightStats ConsumerGroupManager::getInFlightStats(const std::string &group_id
     stats.group_id    = group_id;
     stats.consumer_id = consumer_id;
 
-    const auto now     = std::chrono::steady_clock::now();
+    const auto now     = std::chrono::system_clock::now();
     const auto timeout = std::chrono::milliseconds(ack_timeout_ms);
 
     /**
@@ -1191,6 +1523,26 @@ InFlightStats ConsumerGroupManager::getInFlightStats(const std::string &group_id
      * @return Return value.
      */
     std::lock_guard<std::mutex> lock(mutex_);
+    rocksdb::ReadOptions existence_opts;
+    std::string config_value;
+    const auto config_status =
+        cf_ ? db_->Get(existence_opts, cf_, makeConfigKey(group_id),
+                       &config_value)
+            : db_->Get(existence_opts, makeConfigKey(group_id),
+                       &config_value);
+    if (config_status.IsNotFound()) {
+        inflight_[group_id].erase(consumer_id);
+        return stats;
+    }
+    if (!config_status.ok()) {
+        throw error::dbOperationFailed(
+            "Get group config for in-flight stats",
+            config_status.ToString());
+    }
+    const auto config = readConfigLocked(group_id);
+    const auto partition =
+        partitionForConsumer(consumer_id, config.consumer_count);
+    loadInFlightLocked(config, partition, consumer_id);
     auto git = inflight_.find(group_id);
     if (git == inflight_.end()) {
         return stats;

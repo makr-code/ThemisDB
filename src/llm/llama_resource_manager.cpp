@@ -69,11 +69,13 @@ void LlamaModelHandle::ModelDeleter::operator()(llama_model* model) const {
 }
 
 size_t LlamaModelHandle::n_vocab() const {
-    return model_ ? 32000 : 0;  // Default vocab size for llama models
+    return model_
+        ? llama_vocab_n_tokens(llama_model_get_vocab(model_.get()))
+        : 0;
 }
 
 size_t LlamaModelHandle::n_embd() const {
-    return model_ ? llama_n_embd(model_.get()) : 0;
+    return model_ ? llama_model_n_embd(model_.get()) : 0;
 }
 
 std::string LlamaModelHandle::model_type() const {
@@ -163,7 +165,7 @@ BackendAwareLlamaModelHandle::BackendAwareLlamaModelHandle(
     const GPUBackendConfig& gpu_config) {
     
     // 1. Backend Selection (Vulkan prioritized)
-    active_backend_ = selectBestBackend(gpu_config);
+    active_backend_ = selectBackend(gpu_config);
     
     // Cache backend pointer for logging to avoid redundant lookups
     auto* selected_backend = acceleration::BackendRegistry::instance().getBackend(active_backend_);
@@ -184,27 +186,9 @@ BackendAwareLlamaModelHandle::BackendAwareLlamaModelHandle(
         gpu_devices_ = mem_config.gpu_devices;
     }
     
-    // 3. Optimal GPU Layers determination
+    // 3. Exact planner-supplied GPU layer count.
     llama_model_params adjusted_params = params;
-    
-    if (gpu_config.auto_detect_optimal_layers) {
-        /**
-         * @brief Model file.
-         * @param[in] model_path Path to the model.
-         * @return Return value.
-         */
-        std::filesystem::path model_file(model_path);
-        if (std::filesystem::exists(model_file)) {
-            size_t model_size = std::filesystem::file_size(model_file);
-            int optimal_layers = determineOptimalGPULayers(gpu_config, model_size);
-            adjusted_params.n_gpu_layers = optimal_layers;
-            
-            spdlog::info("Auto-detected optimal GPU layers: {} (model size: {:.2f} GB)",
-                        optimal_layers, model_size / (1024.0 * 1024.0 * 1024.0));
-        }
-    } else {
-        adjusted_params.n_gpu_layers = gpu_config.n_gpu_layers;
-    }
+    adjusted_params.n_gpu_layers = gpu_config.n_gpu_layers;
     
     // 4. Backend-specific configuration
     adjusted_params.main_gpu = gpu_config.primary_gpu_id;
@@ -300,36 +284,12 @@ void BackendAwareLlamaModelHandle::ModelDeleter::operator()(llama_model* model) 
  * @return Return value.
  * @details Calls: acceleration::BackendRegistry::instance(), getBackend(), isAvailable(), spdlog::info(), name(), spdlog::warn(), spdlog::error().
  */
-acceleration::BackendType BackendAwareLlamaModelHandle::selectBestBackend(
+acceleration::BackendType BackendAwareLlamaModelHandle::selectBackend(
     const GPUBackendConfig& config) {
     
     auto& registry = acceleration::BackendRegistry::instance();
-    
-    // Vulkan PRIORITIZED (as specified)
-    if (config.preferred_backend == acceleration::BackendType::AUTO ||
-        config.preferred_backend == acceleration::BackendType::VULKAN) {
-        
-        // Priority list for LLM Inference (Vulkan first)
-        std::vector<acceleration::BackendType> priority = {
-            acceleration::BackendType::VULKAN,  // PRIORITIZED: Cross-platform
-            acceleration::BackendType::CUDA,    // NVIDIA
-            acceleration::BackendType::HIP,     // AMD
-            acceleration::BackendType::METAL,   // Apple
-            acceleration::BackendType::DIRECTX, // Windows
-            acceleration::BackendType::OPENCL,  // Generic
-            acceleration::BackendType::CPU      // Fallback
-        };
-        
-        for (auto backend_type : priority) {
-            auto* backend = registry.getBackend(backend_type);
-            if (backend && backend->isAvailable()) {
-                spdlog::info("Auto-selected backend: {}", backend->name());
-                return backend_type;
-            }
-        }
-        
-        spdlog::warn("No GPU backend available, falling back to CPU");
-        return acceleration::BackendType::CPU;
+    if (config.preferred_backend == acceleration::BackendType::AUTO) {
+        throw std::invalid_argument("An exact planner-selected backend is required");
     }
     
     // Check preferred backend
@@ -338,93 +298,7 @@ acceleration::BackendType BackendAwareLlamaModelHandle::selectBestBackend(
         return config.preferred_backend;
     }
     
-    // Try fallback backends
-    for (auto fallback : config.fallback_backends) {
-        backend = registry.getBackend(fallback);
-        if (backend && backend->isAvailable()) {
-            spdlog::warn("Preferred backend not available, using fallback: {}",
-                        backend->name());
-            return fallback;
-        }
-    }
-    
-    spdlog::error("No suitable GPU backend found, falling back to CPU");
-    return acceleration::BackendType::CPU;
-}
-
-/**
- * @brief Determine Optimal GPULayers.
- * @param[in] config Input parameter.
- * @param[in] model_size Input parameter.
- * @return Return value.
- * @details Calls: spdlog::warn(), getFreeVRAM(), spdlog::info().
- */
-int BackendAwareLlamaModelHandle::determineOptimalGPULayers(
-    const GPUBackendConfig& config,
-    size_t model_size) {
-    
-    // Constants for GPU layer estimation
-    const size_t ESTIMATED_LAYERS_PER_MODEL = 40;  // Heuristic: typical models have ~40 layers
-    const int MAX_REASONABLE_LAYERS = 100;          // Threshold for "use all layers"
-    const size_t VRAM_MULTIPLIER_FOR_ALL_LAYERS = 2; // If VRAM > 2x model size, use all layers
-    
-    // If explicitly set, use that value
-    if (config.n_gpu_layers >= 0 && !config.auto_detect_optimal_layers) {
-        return config.n_gpu_layers;
-    }
-    
-    // Validate configuration - ensure we have some VRAM available
-    if (config.reserved_vram > config.max_vram_per_gpu) {
-        spdlog::warn("Reserved VRAM ({} bytes) > Max VRAM ({} bytes), using CPU only",
-                     config.reserved_vram, config.max_vram_per_gpu);
-        return 0;
-    }
-    
-    // Get available VRAM
-    size_t available_vram = config.max_vram_per_gpu - config.reserved_vram;
-    
-    if (gpu_memory_manager_) {
-        size_t free_vram = gpu_memory_manager_->getFreeVRAM();
-        // Prevent underflow: ensure free_vram is greater than or equal to reserved_vram
-        if (free_vram >= config.reserved_vram) {
-            available_vram = free_vram - config.reserved_vram;
-        } else {
-            spdlog::warn("Free VRAM ({} bytes) < Reserved VRAM ({} bytes), using CPU only",
-                         free_vram, config.reserved_vram);
-            return 0;
-        }
-    }
-    
-    // Estimate layers based on model size and available VRAM
-    // Rough estimate: each layer takes about model_size / ESTIMATED_LAYERS_PER_MODEL bytes
-    // This is a heuristic and may need tuning for specific model architectures
-    const size_t estimated_layer_size = model_size / ESTIMATED_LAYERS_PER_MODEL;
-    
-    if (estimated_layer_size == 0) {
-        spdlog::warn("Cannot estimate layer size, using all layers");
-        return -1;  // Use all layers
-    }
-    
-    int optimal_layers = static_cast<int>(available_vram / estimated_layer_size);
-    
-    // Sanity checks
-    if (optimal_layers < 0) {
-        optimal_layers = 0;
-    }
-    
-    // If we have plenty of VRAM, use all layers
-    if (optimal_layers > MAX_REASONABLE_LAYERS || 
-        available_vram > model_size * VRAM_MULTIPLIER_FOR_ALL_LAYERS) {
-        spdlog::info("Sufficient VRAM available, offloading all layers to GPU");
-        return -1;  // -1 means all layers
-    }
-    
-    spdlog::info("Determined optimal GPU layers: {} (available VRAM: {:.2f} GB, model size: {:.2f} GB)",
-                 optimal_layers,
-                 available_vram / (1024.0 * 1024.0 * 1024.0),
-                 model_size / (1024.0 * 1024.0 * 1024.0));
-    
-    return optimal_layers;
+    throw std::runtime_error("Requested GPU backend is unavailable");
 }
 
 /**

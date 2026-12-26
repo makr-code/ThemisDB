@@ -2588,7 +2588,7 @@ TEST_F(McpNetworkTest, StreamableHttpSseDiscoversServerAndRejectsMismatchedMetad
             EXPECT_EQ(
                 names,
                 (std::set<std::string>{
-                    "get_entity", "get_schema", "get_stats",
+                    "explain_query", "get_entity", "get_schema", "get_stats",
                     "kg_node_properties", "list_indexes", "query",
                     "schema_diff", "schema_validate", "vector_index_list",
                     "vector_index_inventory"}))
@@ -2937,6 +2937,14 @@ TEST_F(McpNetworkTest, McpSchemaAndQueryRejectRemovedAndReplacedRevision) {
                         {"query", "FOR x IN orders RETURN x"},
                         {"language", "aql"}}}}}
     };
+    const json explain_request = {
+        {"jsonrpc", "2.0"}, {"id", "explain-revision"},
+        {"method", "tools/call"},
+        {"params", {{"_meta", metadata}, {"name", "explain_query"},
+                    {"arguments", {
+                        {"query", "FOR x IN orders RETURN x"},
+                        {"language", "aql"}}}}}
+    };
     const auto dispatch = [&](const json& request) {
         return themis::server::McpHttpTestAccess::dispatchAuthenticated(
             *server_, request, "mcp-tenant-admin", "tenant-a", {}, revision);
@@ -2945,11 +2953,13 @@ TEST_F(McpNetworkTest, McpSchemaAndQueryRejectRemovedAndReplacedRevision) {
     EXPECT_TRUE(dispatch(schema_request).contains("result"));
     EXPECT_TRUE(dispatch(schema_resource_request).contains("result"));
     EXPECT_TRUE(dispatch(query_request).contains("result"));
+    EXPECT_TRUE(dispatch(explain_request).contains("result"));
 
     metadata_provider_->access_count.store(0);
     themis::server::McpHttpTestAccess::revokeTenant(*server_);
     for (const auto* request :
-         {&schema_request, &schema_resource_request, &query_request}) {
+         {&schema_request, &schema_resource_request, &query_request,
+          &explain_request}) {
         const auto denied = dispatch(*request);
         ASSERT_TRUE(denied.contains("error")) << denied.dump();
         EXPECT_EQ(denied["error"]["data"]["error_code"],
@@ -2961,7 +2971,8 @@ TEST_F(McpNetworkTest, McpSchemaAndQueryRejectRemovedAndReplacedRevision) {
 
     themis::server::McpHttpTestAccess::replaceTenant(*server_);
     for (const auto* request :
-         {&schema_request, &schema_resource_request, &query_request}) {
+         {&schema_request, &schema_resource_request, &query_request,
+          &explain_request}) {
         const auto denied = dispatch(*request);
         ASSERT_TRUE(denied.contains("error")) << denied.dump();
         EXPECT_EQ(denied["error"]["data"]["error_code"],
@@ -3418,6 +3429,35 @@ TEST_F(MissingQueryProviderNetworkTest,
         websocket_message["result"]["content"][0]["text"]
             .get<std::string>());
     EXPECT_EQ(websocket_content["error_code"], "QUERY_PROVIDER_UNAVAILABLE");
+    buffer.consume(buffer.size());
+
+    network_request["id"] = "missing-explain-provider-http";
+    network_request["params"]["name"] = "explain_query";
+    const auto explain_http_response = postMcp(
+        network_request, std::string(kProtocolVersion), std::string(kOrigin),
+        "Bearer mcp-network-tenant-token");
+    ASSERT_EQ(explain_http_response.result(), http::status::ok)
+        << explain_http_response.body();
+    const auto explain_http_end =
+        explain_http_response.body().find("\r\n\r\n");
+    ASSERT_NE(explain_http_end, std::string::npos);
+    const auto explain_http_event =
+        json::parse(explain_http_response.body().substr(
+            prefix.size(), explain_http_end - prefix.size()));
+    EXPECT_EQ(
+        json::parse(explain_http_event["result"]["content"][0]["text"]
+                        .get<std::string>())["error_code"],
+        "QUERY_EXPLAIN_PROVIDER_UNAVAILABLE");
+
+    network_request["id"] = "missing-explain-provider-websocket";
+    stream.write(asio::buffer(network_request.dump()));
+    stream.read(buffer);
+    const auto explain_websocket_message =
+        json::parse(beast::buffers_to_string(buffer.data()));
+    EXPECT_EQ(
+        json::parse(explain_websocket_message["result"]["content"][0]["text"]
+                        .get<std::string>())["error_code"],
+        "QUERY_EXPLAIN_PROVIDER_UNAVAILABLE");
     beast::error_code close_error;
     stream.close(websocket::close_code::normal, close_error);
     EXPECT_FALSE(close_error) << close_error.message();
@@ -3453,7 +3493,47 @@ TEST_F(McpNetworkTest,
     EXPECT_EQ(query_result["message"], "AQL query executed successfully");
     EXPECT_EQ(query_result["results"]["results"].size(), 1u);
 
+    request["id"] = "canonical-explain-http";
+    request["params"]["name"] = "explain_query";
+    const auto explain_http_response = postMcp(
+        request, std::string(kProtocolVersion), std::string(kOrigin),
+        "Bearer mcp-network-tenant-token");
+    ASSERT_EQ(explain_http_response.result(), http::status::ok)
+        << explain_http_response.body();
+    const auto explain_end =
+        explain_http_response.body().find("\r\n\r\n");
+    ASSERT_NE(explain_end, std::string::npos);
+    const auto explain_event =
+        json::parse(explain_http_response.body().substr(
+            prefix.size(), explain_end - prefix.size()));
+    const auto explain_result = json::parse(
+        explain_event["result"]["content"][0]["text"].get<std::string>());
+    EXPECT_EQ(explain_result["status"], "success");
+    EXPECT_EQ(explain_result["language"], "aql");
+    EXPECT_EQ(explain_result["plan"]["mode"], "EXPLAIN");
+    EXPECT_TRUE(explain_result["plan"].contains("plan"));
+
+    request["id"] = "canonical-explain-denied";
+    request["params"]["arguments"]["query"] =
+        "FOR x IN protected RETURN x";
+    const auto explain_denied_response = postMcp(
+        request, std::string(kProtocolVersion), std::string(kOrigin),
+        "Bearer mcp-network-tenant-token");
+    ASSERT_EQ(explain_denied_response.result(), http::status::ok)
+        << explain_denied_response.body();
+    const auto explain_denied_end =
+        explain_denied_response.body().find("\r\n\r\n");
+    ASSERT_NE(explain_denied_end, std::string::npos);
+    const auto explain_denied_event =
+        json::parse(explain_denied_response.body().substr(
+            prefix.size(), explain_denied_end - prefix.size()));
+    EXPECT_EQ(
+        json::parse(explain_denied_event["result"]["content"][0]["text"]
+                        .get<std::string>())["error_code"],
+        "MCP_QUERY_EXPLAIN_ACCESS_DENIED");
+
     request["id"] = "canonical-query-denied";
+    request["params"]["name"] = "query";
     request["params"]["arguments"]["query"] =
         "FOR x IN protected RETURN x";
     const auto denied_response = postMcp(
@@ -3496,6 +3576,21 @@ TEST_F(McpNetworkTest,
     EXPECT_EQ(websocket_result["status"], "success");
     EXPECT_EQ(websocket_result["results"]["results"].size(), 1u);
     EXPECT_FALSE(websocket_message["result"]["isError"].get<bool>());
+    buffer.consume(buffer.size());
+
+    request["id"] = "canonical-explain-websocket";
+    request["params"]["name"] = "explain_query";
+    request["params"]["arguments"]["query"] = "FOR x IN orders RETURN x";
+    stream.write(asio::buffer(request.dump()));
+    stream.read(buffer);
+    const auto explain_websocket_message =
+        json::parse(beast::buffers_to_string(buffer.data()));
+    const auto explain_websocket_result = json::parse(
+        explain_websocket_message["result"]["content"][0]["text"]
+            .get<std::string>());
+    EXPECT_EQ(explain_websocket_result["plan"]["mode"], "EXPLAIN");
+    EXPECT_FALSE(
+        explain_websocket_message["result"]["isError"].get<bool>());
     beast::error_code close_error;
     stream.close(websocket::close_code::normal, close_error);
     EXPECT_FALSE(close_error) << close_error.message();
@@ -4556,7 +4651,7 @@ TEST_F(McpNetworkTest, NetworkGateStillDeniesReplacedHandlerBindings) {
             const auto* collection = std::string_view(method) == "tools/list" ? "tools" :
                 (std::string_view(method) == "resources/list" ? "resources" : "prompts");
             if (std::string_view(method) == "tools/list") {
-                ASSERT_EQ(response["result"][collection].size(), 10) << response.dump();
+                ASSERT_EQ(response["result"][collection].size(), 11) << response.dump();
                 std::unordered_set<std::string> names;
                 for (const auto& tool : response["result"][collection]) {
                     names.insert(tool["name"].get<std::string>());
@@ -4569,6 +4664,7 @@ TEST_F(McpNetworkTest, NetworkGateStillDeniesReplacedHandlerBindings) {
                 EXPECT_TRUE(names.contains("schema_diff"));
                 EXPECT_TRUE(names.contains("schema_validate"));
                 EXPECT_TRUE(names.contains("query"));
+                EXPECT_TRUE(names.contains("explain_query"));
                 EXPECT_TRUE(names.contains("vector_index_list"));
                 EXPECT_TRUE(names.contains("vector_index_inventory"));
             } else if (std::string_view(method) == "resources/list") {
@@ -5022,7 +5118,7 @@ TEST_F(McpNetworkTest, CustomWebSocketTransportsJsonRpcWithoutLegacyWelcomeFrame
             EXPECT_EQ(
                 names,
                 (std::set<std::string>{
-                    "get_entity", "get_schema", "get_stats",
+                    "explain_query", "get_entity", "get_schema", "get_stats",
                     "kg_node_properties", "list_indexes", "query",
                     "schema_diff", "schema_validate", "vector_index_list",
                     "vector_index_inventory"}))

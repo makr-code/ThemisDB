@@ -10,6 +10,8 @@
 #include <nlohmann/json.hpp>
 
 #include "cdc/changefeed.h"
+#include "cdc/cdc_ws_handler.h"
+#include "cdc/consumer_group.h"
 #include "index/graph_index.h"
 #include "index/secondary_index.h"
 #include "index/vector_index.h"
@@ -31,6 +33,13 @@ namespace themis::server {
 struct ServerAuthorizationTestAccess {
     static uint16_t boundPort(const HttpServer& server) {
         return server.acceptor_.local_endpoint().port();
+    }
+
+    static cdc::ConsumerGroupManager& consumerGroupManager(HttpServer& server) {
+        if (!server.consumer_group_manager_) {
+            throw std::runtime_error("consumer group manager is unavailable");
+        }
+        return *server.consumer_group_manager_;
     }
 };
 } // namespace themis::server
@@ -246,11 +255,98 @@ TEST_F(CdcWebSocketNetworkTest,
     EXPECT_TRUE(waitForSessionCount(0));
 }
 
-TEST_F(CdcWebSocketNetworkTest, NormalCloseRemovesManagerSession) {
+TEST_F(CdcWebSocketNetworkTest,
+       TenantScopedGroupAckSurvivesDisconnectAndReconnect) {
+    const auto append = [](std::string& target, const std::string& value) {
+        target += std::to_string(value.size());
+        target.push_back(':');
+        target += value;
+    };
+    const auto scopedGroup =
+        [&append](const std::string& tenant, const std::string& principal) {
+            const auto scope =
+                themis::cdc::CdcWebSocketHandler::makeIdentityScope(
+                    tenant, principal);
+            std::string result = "cdc-ws-group:v1:";
+            append(result, scope);
+            append(result, "orders");
+            append(result, "shared-group");
+            return result;
+        };
+    const auto scopedConsumer =
+        [&append](const std::string& tenant, const std::string& principal) {
+            const auto scope =
+                themis::cdc::CdcWebSocketHandler::makeIdentityScope(
+                    tenant, principal);
+            std::string result = "cdc-ws-consumer:v1:";
+            append(result, scope);
+            append(result, "worker-0");
+            return result;
+        };
+
+    auto& groups = themis::server::ServerAuthorizationTestAccess::
+        consumerGroupManager(*server_);
+    const std::string tenant_a_group =
+        scopedGroup("tenant-a", "principal-a");
+    const std::string tenant_b_group =
+        scopedGroup("tenant-b", "principal-b");
+    for (const auto& group_id : {tenant_a_group, tenant_b_group}) {
+        themis::cdc::ConsumerGroupConfig config;
+        config.group_id = group_id;
+        config.consumer_count = 1;
+        groups.createGroup(config);
+    }
+
+    const std::string tenant_a_consumer =
+        scopedConsumer("tenant-a", "principal-a");
+    const std::string tenant_b_consumer =
+        scopedConsumer("tenant-b", "principal-b");
+
     auto stream = connect("/v2/cdc/stream", "cdc-a-token");
     EXPECT_EQ(readJson(*stream).value("type", ""), "welcome");
-    EXPECT_TRUE(waitForSessionCount(1));
+    stream->write(asio::buffer(json{
+        {"action", "subscribe"},
+        {"group_id", "shared-group"},
+        {"consumer_id", "worker-0"},
+        {"collection", "orders"}
+    }.dump()));
+    EXPECT_EQ(readJson(*stream).value("action", ""), "subscribed");
+
+    record("orders:before-reconnect");
+    const auto first = readJson(*stream);
+    const auto first_sequence = first.at("sequence").get<uint64_t>();
+    EXPECT_EQ(first.value("key", ""), "orders:before-reconnect");
+    stream->write(asio::buffer(json{
+        {"action", "ack"},
+        {"group_id", "shared-group"},
+        {"consumer_id", "worker-0"},
+        {"sequence", first_sequence}
+    }.dump()));
+
     stream->close(websocket::close_code::normal);
+    ASSERT_TRUE(waitForSessionCount(0));
+    EXPECT_EQ(groups.getCommittedOffset(
+                  tenant_a_group, tenant_a_consumer),
+              first_sequence);
+    EXPECT_EQ(groups.getCommittedOffset(
+                  tenant_b_group, tenant_b_consumer),
+              0u);
+
+    auto reconnected = connect("/v2/cdc/stream", "cdc-a-token");
+    EXPECT_EQ(readJson(*reconnected).value("type", ""), "welcome");
+    reconnected->write(asio::buffer(json{
+        {"action", "subscribe"},
+        {"group_id", "shared-group"},
+        {"consumer_id", "worker-0"},
+        {"collection", "orders"}
+    }.dump()));
+    EXPECT_EQ(readJson(*reconnected).value("action", ""), "subscribed");
+
+    record("orders:after-reconnect");
+    const auto resumed = readJson(*reconnected);
+    EXPECT_EQ(resumed.value("key", ""), "orders:after-reconnect");
+    EXPECT_GT(resumed.at("sequence").get<uint64_t>(), first_sequence);
+    reconnected->close(websocket::close_code::normal);
     EXPECT_TRUE(waitForSessionCount(0));
 }
 

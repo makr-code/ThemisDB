@@ -318,11 +318,15 @@ Batch B4 moved `schema_validate` into a metadata-owned operation and explicit
 endpoint contribution. It reads the exact active table through the host-owned
 canonical schema operation, requires collection-specific `READ_SCHEMA`, checks
 required/nullability and supported declared JSON types, and returns an
-explicit unsupported-type error for unknown declarations. `explain_query`
-still returns empty nodes and zero cost without using a planner, although a
-separate AQL explain API exists. The schema/explain fixtures in
+explicit unsupported-type error for unknown declarations. Batch B10 replaces
+the transport-local `explain_query` placeholder with a query-owned operation
+and explicit endpoint over the exact host engine, policy, credential and tenant
+providers. It shares strict query preparation with `QueryReadOperation`,
+authorizes all collections before the sole AQL planner call, bounds input/plan
+bytes, and exposes only pre/post stop checks around the non-interruptible
+synchronous planner. The old schema/explain fixtures in
 `test_mcp_search_tools.cpp` do not establish provider behavior; focused Batch
-B4/B9 operation, endpoint and real HTTP/WebSocket tests cover validation and
+B4/B9/B10 operation, endpoint and real HTTP/WebSocket tests cover validation and
 diff publication. Track the remaining explain provider wiring in
 [SVR-MCP-SCHEMA-01](ROADMAP.md#short-term-3-6-months) and the
 [MCP extension plan](../../docs/de/apis/MCP_TOOL_EXTENSION_PLAN.md).

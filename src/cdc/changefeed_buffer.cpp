@@ -19,6 +19,32 @@
 namespace themis {
 using namespace themis::cdc;
 
+namespace {
+
+class LockedScopedTimer {
+public:
+    LockedScopedTimer(std::mutex& mutex, cdc::LatencyHistogram& histogram)
+        : mutex_(mutex), histogram_(histogram),
+          start_(std::chrono::steady_clock::now()) {}
+
+    ~LockedScopedTimer() {
+        const auto duration = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - start_);
+        std::lock_guard<std::mutex> lock(mutex_);
+        histogram_.record(static_cast<uint64_t>(duration.count()));
+    }
+
+    LockedScopedTimer(const LockedScopedTimer&) = delete;
+    LockedScopedTimer& operator=(const LockedScopedTimer&) = delete;
+
+private:
+    std::mutex& mutex_;
+    cdc::LatencyHistogram& histogram_;
+    std::chrono::steady_clock::time_point start_;
+};
+
+} // namespace
+
 #ifdef THEMIS_TEST_BUILD
 std::atomic<bool> ChangefeedBuffer::test_fail_feed_writes_{false};
 std::atomic<bool> ChangefeedBuffer::test_fail_dlq_enqueue_{false};
@@ -183,7 +209,7 @@ std::string ChangefeedBuffer::makeBufferKey(const Changefeed::ChangeEvent& event
  */
 Changefeed::ChangeEvent ChangefeedBuffer::recordEvent(Changefeed::ChangeEvent event) {
     RecordOperationGuard operation_guard(*this);
-    CDC_MEASURE_LATENCY(metrics_.record_event_latency);
+    LockedScopedTimer latency_timer(metrics_mutex_, metrics_.record_event_latency);
     
     auto span = Tracer::startSpan("ChangefeedBuffer.recordEvent");
     span.setAttribute("key", event.key);
@@ -191,7 +217,10 @@ Changefeed::ChangeEvent ChangefeedBuffer::recordEvent(Changefeed::ChangeEvent ev
 
     if (event.key.empty()) {
         THEMIS_WARN("ChangefeedBuffer: Event key cannot be empty");
-        metrics_.errors++;
+        {
+            std::lock_guard<std::mutex> metrics_lock(metrics_mutex_);
+            metrics_.errors++;
+        }
         return event;  // Return as-is
     }
     
@@ -213,7 +242,8 @@ Changefeed::ChangeEvent ChangefeedBuffer::recordEvent(Changefeed::ChangeEvent ev
     if (config.compress_payloads && event.value.has_value()) {
         size_t payload_size = event.value->size();
         if (payload_size > config.compression_threshold_bytes) {
-            CDC_MEASURE_LATENCY(metrics_.compression_latency);
+            LockedScopedTimer compression_timer(
+                metrics_mutex_, metrics_.compression_latency);
             try {
                 auto compressed_data = utils::zstd_compress(*event.value, 3);
                 if (!compressed_data.empty() && compressed_data.size() < payload_size) {
@@ -226,7 +256,10 @@ Changefeed::ChangeEvent ChangefeedBuffer::recordEvent(Changefeed::ChangeEvent ev
             } catch (const std::exception& e) {
                 THEMIS_WARN("Compression failed for event (key={}): {}. Storing uncompressed.",
                            event.key, e.what());
-                metrics_.errors++;
+                {
+                    std::lock_guard<std::mutex> metrics_lock(metrics_mutex_);
+                    metrics_.errors++;
+                }
                 // Continue with uncompressed payload
             }
         }
@@ -248,20 +281,29 @@ Changefeed::ChangeEvent ChangefeedBuffer::recordEvent(Changefeed::ChangeEvent ev
 
         if (count_limit_exceeded) {
             stats_.buffer_overflow_count++;
-            metrics_.errors++;
+            {
+                std::lock_guard<std::mutex> metrics_lock(metrics_mutex_);
+                metrics_.errors++;
+            }
             throw error::bufferOverflow(stats_.current_buffer_size + 1,
                                         config.max_total_events);
         }
         if (memory_limit_exceeded) {
             stats_.buffer_overflow_count++;
-            metrics_.errors++;
+            {
+                std::lock_guard<std::mutex> metrics_lock(metrics_mutex_);
+                metrics_.errors++;
+            }
             throw error::bufferOverflow(stats_.current_buffer_memory,
                                         config.max_memory_bytes);
         }
 
         if (compressed_payload) {
             stats_.compressed_payloads++;
-            metrics_.compression_count++;
+            {
+                std::lock_guard<std::mutex> metrics_lock(metrics_mutex_);
+                metrics_.compression_count++;
+            }
             const double ratio =
                 static_cast<double>(original_payload_size) / compressed_payload_size;
             const auto compressed_count = stats_.compressed_payloads.load();
@@ -280,8 +322,11 @@ Changefeed::ChangeEvent ChangefeedBuffer::recordEvent(Changefeed::ChangeEvent ev
 
         // Track throughput only for admitted events.
         size_t event_size = event.value.has_value() ? event.value->size() : 0;
-        metrics_.throughput.recordEvent(event_size);
-        metrics_.events_recorded++;
+        {
+            std::lock_guard<std::mutex> metrics_lock(metrics_mutex_);
+            metrics_.throughput.recordEvent(event_size);
+            metrics_.events_recorded++;
+        }
 
         if (config.max_events_per_buffer > 0 &&
             buffer.events.size() >= config.max_events_per_buffer) {
@@ -308,7 +353,19 @@ Changefeed::ChangeEvent ChangefeedBuffer::recordEvent(Changefeed::ChangeEvent ev
             return event;
         }
     }
-    flush();
+    try {
+        flush();
+    } catch (const CDCException& error) {
+        THEMIS_WARN(
+            "ChangefeedBuffer: threshold flush failed after event acceptance "
+            "(key='{}', code={}): {}",
+            event.key,
+            static_cast<int>(error.code()),
+            error.what());
+        event.sequence = 0;
+        event.metadata["_cdc_flush_pending"] = true;
+        return event;
+    }
 
     event.sequence = 0;
     return event;
@@ -473,7 +530,7 @@ ChangefeedBuffer::FlushResult ChangefeedBuffer::flushBuffer(
     EventTypeBuffer& buffer,
     const ChangefeedBufferConfig& config,
     cdc::DeadLetterQueue* dlq) {
-    CDC_MEASURE_LATENCY(metrics_.flush_latency);
+    LockedScopedTimer latency_timer(metrics_mutex_, metrics_.flush_latency);
     
     if (buffer.events.empty()) {
         return {};
@@ -506,7 +563,8 @@ ChangefeedBuffer::FlushResult ChangefeedBuffer::flushBuffer(
                 canonical_payload = false;
                 last_error = "compressed event has no payload";
             } else {
-                CDC_MEASURE_LATENCY(metrics_.decompression_latency);
+                LockedScopedTimer decompression_timer(
+                    metrics_mutex_, metrics_.decompression_latency);
                 try {
                     const std::vector<uint8_t> compressed_data(
                         delivery_event.value->begin(), delivery_event.value->end());
@@ -518,7 +576,10 @@ ChangefeedBuffer::FlushResult ChangefeedBuffer::flushBuffer(
                         delivery_event.value =
                             std::string(decompressed.begin(), decompressed.end());
                         delivery_event.metadata.erase("_compressed");
-                        metrics_.decompression_count++;
+                        {
+                            std::lock_guard<std::mutex> metrics_lock(metrics_mutex_);
+                            metrics_.decompression_count++;
+                        }
                     }
                 } catch (const std::exception& e) {
                     canonical_payload = false;
@@ -526,8 +587,14 @@ ChangefeedBuffer::FlushResult ChangefeedBuffer::flushBuffer(
                 }
             }
             if (!canonical_payload) {
-                stats_.flush_errors++;
-                metrics_.errors++;
+                {
+                    std::lock_guard<std::mutex> lock(buffers_mutex_);
+                    stats_.flush_errors++;
+                }
+                {
+                    std::lock_guard<std::mutex> metrics_lock(metrics_mutex_);
+                    metrics_.errors++;
+                }
                 THEMIS_ERROR("Decompression failed for event key={}: {}",
                              delivery_event.key, last_error);
             }
@@ -546,17 +613,32 @@ ChangefeedBuffer::FlushResult ChangefeedBuffer::flushBuffer(
                 result.flushed++;
                 result.memory_flushed += buffered_event.memory_bytes;
                 recorded = true;
-                metrics_.events_flushed++;
+                {
+                    std::lock_guard<std::mutex> metrics_lock(metrics_mutex_);
+                    metrics_.events_flushed++;
+                }
                 
                 if (retry_count > 0) {
-                    stats_.retry_successes++;
-                    metrics_.retries++;
+                    {
+                        std::lock_guard<std::mutex> lock(buffers_mutex_);
+                        stats_.retry_successes++;
+                    }
+                    {
+                        std::lock_guard<std::mutex> metrics_lock(metrics_mutex_);
+                        metrics_.retries++;
+                    }
                     THEMIS_DEBUG("Successfully recorded event after {} retries", retry_count);
                 }
             } catch (const std::exception& e) {
                 retry_count++;
-                stats_.retry_attempts++;
-                metrics_.retries++;
+                {
+                    std::lock_guard<std::mutex> lock(buffers_mutex_);
+                    stats_.retry_attempts++;
+                }
+                {
+                    std::lock_guard<std::mutex> metrics_lock(metrics_mutex_);
+                    metrics_.retries++;
+                }
                 last_error = e.what();
                 
                 if (retry_count <= config.max_retry_attempts) {
@@ -577,9 +659,15 @@ ChangefeedBuffer::FlushResult ChangefeedBuffer::flushBuffer(
                     std::this_thread::sleep_for(backoff);
                 } else {
                     THEMIS_ERROR("Failed to record event after {} attempts: {}", retry_count, e.what());
-                    stats_.retry_failures++;
-                    stats_.flush_errors++;
-                    metrics_.errors++;
+                    {
+                        std::lock_guard<std::mutex> lock(buffers_mutex_);
+                        stats_.retry_failures++;
+                        stats_.flush_errors++;
+                    }
+                    {
+                        std::lock_guard<std::mutex> metrics_lock(metrics_mutex_);
+                        metrics_.errors++;
+                    }
                     // Note: failed++ will be done below if !recorded
                 }
             }
@@ -699,8 +787,11 @@ void ChangefeedBuffer::flushThread() {
             try {
                 size_t flushed = flushInternal();
                 if (flushed > 0) {
-                    stats_.auto_flush_count++;
-                    stats_.time_triggered_flush++;
+                    {
+                        std::lock_guard<std::mutex> lock(buffers_mutex_);
+                        stats_.auto_flush_count++;
+                        stats_.time_triggered_flush++;
+                    }
                     THEMIS_DEBUG("Auto-flushed {} events", flushed);
                 }
             } catch (const std::exception& e) {
@@ -723,8 +814,13 @@ ChangefeedBufferConfig ChangefeedBuffer::getConfig() const {
 }
 
 nlohmann::json ChangefeedBuffer::getMetricsSnapshot() const {
-    std::lock_guard<std::mutex> lock(buffers_mutex_);
+    std::lock_guard<std::mutex> lock(metrics_mutex_);
     return metrics_.toJson();
+}
+
+void ChangefeedBuffer::resetMetrics() {
+    std::lock_guard<std::mutex> lock(metrics_mutex_);
+    metrics_.reset();
 }
 
 void ChangefeedBuffer::setDeadLetterQueue(cdc::DeadLetterQueue* dlq) {
@@ -826,7 +922,10 @@ bool ChangefeedBuffer::checkRateLimit() {
     // Check if we're within the limit
     size_t current_count = events_in_current_window_.load();
     if (current_count >= config.max_events_per_second) {
-        stats_.rate_limited_events++;
+        {
+            std::lock_guard<std::mutex> lock(buffers_mutex_);
+            stats_.rate_limited_events++;
+        }
         
         // Calculate how long to wait
         auto wait_time = config.rate_limit_window - elapsed;

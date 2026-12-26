@@ -11,6 +11,7 @@
  */
 
 #include "llm/llm_plugin_interface.h"
+#include "llm/inference_placement_plan.h"
 
 #include <regex>
 #include <shared_mutex>
@@ -89,6 +90,60 @@ public:
                         const nlohmann::json& metadata) const;
 
     /**
+     * @brief Register one immutable capability manifest.
+     * @param manifest_json Strict v1 manifest JSON.
+     * @param expected_artifact_sha256 Exact observed artifact digest, when available.
+     * @param now_unix_ms Registration time for stale-manifest validation; zero uses the current system time.
+     * @throws ModelContractError for malformed, stale, mismatched or duplicate/conflicting data.
+     * @thread_safety Serialized with other routing mutations.
+     */
+    void registerCapabilityManifest(
+        const nlohmann::json& manifest_json,
+        const std::string& expected_artifact_sha256 = {},
+        std::uint64_t now_unix_ms = 0);
+
+    /**
+     * @brief Atomically replace the manifest owned by one registration.
+     * @param previous_model_id Manifest model ID currently owned by the caller.
+     * @param manifest_json New strict v1 manifest JSON.
+     * @param expected_artifact_sha256 Exact observed digest, when available.
+     * @param now_unix_ms Registration time; zero uses the current system time.
+     * @throws ModelContractError if replacement validation or ownership fails.
+     */
+    void replaceCapabilityManifest(
+        const std::string& previous_model_id,
+        const nlohmann::json& manifest_json,
+        const std::string& expected_artifact_sha256 = {},
+        std::uint64_t now_unix_ms = 0);
+
+    /// @return True when the owned manifest was present and removed.
+    bool unregisterCapabilityManifest(const std::string& model_id);
+
+    /**
+     * @brief Register a manifest supplied through a plugin's v1 extension.
+     * @param plugin Source-safe v1 capability provider.
+     * @param expected_artifact_sha256 Exact observed digest, when known.
+     * @throws ModelContractError if the extension is absent, malformed, stale or conflicts.
+     * @param now_unix_ms Registration time; zero uses the current system time.
+     */
+    void registerPluginCapabilityManifest(
+        const ILLMPlugin& plugin,
+        const std::string& expected_artifact_sha256 = {},
+        std::uint64_t now_unix_ms = 0);
+
+    /**
+     * @brief Select using a pinned profile and registered immutable manifests.
+     * @return Typed success or explicit unsupported/infeasible decision.
+     * @note Matching rule routing is only a candidate constraint. A failed rule
+     *       target never falls through to another model.
+     */
+    [[nodiscard]] ModelSelectionDecision select(
+        const ModelSelectionProfile& profile,
+        const ModelHostInventory& inventory,
+        const std::string& prompt,
+        const nlohmann::json& metadata) const;
+
+    /**
      * @brief Rule Count.
      * @return Return value.
      */
@@ -120,6 +175,7 @@ private:
 
     mutable std::mutex mutex_;
     std::vector<CompiledRule> rules_;
+    std::vector<ModelCapabilityManifest> capability_manifests_;
 };
 
 } // namespace llm

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-21"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-26"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -11,6 +11,16 @@ Human_Author: "ThemisDB Team"
 ---
 
 Exact model backend not verifiable from final document text alone.
+
+## Phase 1 capability and selection baseline (implemented 2026-12-26)
+
+- [x] Versioned strict model manifest/profile/placement-plan contracts, immutable
+  artifact/tokenizer identity, typed fail-closed policy, plugin extension v1 and
+  deterministic decision digest (Target: v2.5.0).
+- [x] Focused malformed schema, digest mismatch, stale/duplicate/conflict,
+  tokenizer/task/license/locality/capability and deterministic tie tests.
+- [ ] Phase 2 exact host inventory, residency planner, lease and runtime
+  placement verification (Target: v3.0.0).
 
 # LLM Module Roadmap
 
@@ -157,6 +167,31 @@ envelope or silently emulate unsupported provider capabilities.
 
 - **Serving systems:** Orca's iteration-level scheduling motivates measuring request-level latency as well as aggregate throughput; PagedAttention motivates measuring KV-cache utilization and fragmentation alongside scheduler performance. KIVI demonstrates that low-bit KV-cache methods can be effective in its evaluated settings, but its reported gains are not transferable guarantees for ThemisDB. [Orca (OSDI 2022)](https://www.usenix.org/conference/osdi22/presentation/yu), [PagedAttention (SOSP 2023)](https://arxiv.org/abs/2309.06180), [KIVI (2024)](https://arxiv.org/abs/2402.02750).
 - **Interactive performance:** MLPerf Inference v5.0's interactive LLM track treats TTFT and time-per-output-token as responsiveness measures. Adopt TTFT, TPOT, end-to-end latency, queue wait and output-token throughput together; a tokens/second-only result can hide poor interactive latency. [MLPerf Inference v5.0 (2025)](https://mlcommons.org/2025/04/mlperf-inference-v5-0-results/).
+- **Architecture-aware decoding and attention:** draft/verify speculation and
+  the in-memory `LookupDecoder` already provide bounded multi-token proposal
+  paths, while the model catalog contains MoE model entries. That is not
+  evidence of production support for native multi-token-prediction heads,
+  expert residency/offload, sparse or linear attention, or looped model layers.
+  Evaluate these only as explicit backend/model capabilities; do not emulate
+  them through generic C++ fallback logic.
+- **Laptop-sized open models under 40B:** Epoch AI's December 2026 analysis
+  measured open-weight models below 40B as practical on a 48 GB laptop and
+  found that this class matched the frontier capability trend on average 11.2
+  months later (90% CI 9.8–12.2 months). The same source reports task-skewed
+  gaps: roughly 5–7 months for coding/science and substantially longer for
+  factual recall. Treat this as workload-quality context, not a ThemisDB SLO.
+  For local deployment, 4-bit weight size is only the first term; KV cache,
+  compute buffers, expert residency, context length, model overhead and page
+  I/O can dominate. [Epoch AI analysis](https://epoch.ai/data-insights/laptop-open-models-eci-gap).
+- **Leaderboard use and target portfolios:** Onyx's October 2026 open-weight
+  ranking exposes useful candidates across overall knowledge, coding, STEM,
+  agentic software engineering and long context, but many scores are `N/A`
+  and the underlying results come from model reports rather than one pinned
+  hardware/runtime profile. Use leaderboard rank only to refresh candidate
+  discovery. Admission into a ThemisDB portfolio requires a pinned artifact,
+  declared task, license, context, architecture, placement plan, quality
+  delta, TTFT/TPOT and memory evidence on a supported profile.
+  [Onyx open LLM leaderboard](https://onyx.app/open-llm-leaderboard).
 - **RAG evaluation:** ARES evaluates context relevance, answer faithfulness and answer relevance, and calibrates automated judges using human labels. Retrieval Recall@k alone does not demonstrate grounded answer quality. [ARES (NAACL 2024)](https://aclanthology.org/2024.naacl-long.20/); [CRAG (2024)](https://arxiv.org/abs/2406.04744).
 - **Risk and observability:** OWASP's LLM application risks and NIST's GenAI Profile provide risk-control taxonomies, not certifications. OpenTelemetry GenAI semantic conventions are marked Development; pin the adopted version and expect schema evolution. [OWASP LLM/GenAI Top 10](https://genai.owasp.org/initiatives/top-10-for-llm-and-genai/), [NIST AI 600-1](https://doi.org/10.6028/NIST.AI.600-1), [OpenTelemetry GenAI conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/client-inference.md).
 
@@ -205,7 +240,8 @@ envelope or silently emulate unsupported provider capabilities.
 
 - **Goal:** make backend differences explicit and make model/plugin compatibility testable.
 - **Tasks:**
-  - [ ] Specify versioned capability and model manifests for tokenizer, streaming, cancellation/deadlines, context limits, embeddings, KV-cache modes and supported quantization; map every maintained plugin to the contract (Target: v3.0.0).
+  - [ ] Specify versioned capability and model manifests for tokenizer, streaming, cancellation/deadlines, context limits, embeddings, KV-cache modes and supported quantization; include draft/verify and native multi-token prediction, MoE expert topology/residency/offload, attention kernels (full/sparse/linear/flash), layer-looping support and lookup-table residency; map every maintained plugin to the contract (Target: v3.0.0).
+  - [ ] Extend the model manifest with immutable artifact digest, source/license, task profile, benchmark snapshot/version, total/active parameter counts, supported quantizations, hardware-tier eligibility, residency/offload requirements and locality/egress class. A leaderboard tier or model name must not be executable capability evidence (Target: v3.0.0).
   - [ ] Define compatibility, deprecation and migration rules for any breaking inference/plugin API changes; keep old and new paths from silently diverging (Target: v3.0.0).
   - [ ] Add contract conformance tests for success, unsupported capability, malformed metadata and backend failure across supported plugins (Target: v3.0.0).
 - **Dependencies:** v2.5.0 Wave 2 behavior and supported-backend inventory; explicit maintainer approval for any breaking change.
@@ -217,11 +253,46 @@ envelope or silently emulate unsupported provider capabilities.
 - **Goal:** improve useful throughput and memory capacity without violating latency or answer-quality limits.
 - **Tasks:**
   - [ ] Evaluate continuous-batching/preemption policies, prefix reuse and supported KV-cache precision modes against the Wave 1 workload and quality sets; ship only capability-supported configurations (Target: v3.0.0).
+  - [ ] Qualify a bounded 27B–35B class on three explicit small-hardware profiles: (A) 48 GB unified memory, 4-bit dense/MoE, mmap enabled and 8K/32K/256K context where supported; (B) 24 GB discrete GPU plus 48–64 GB RAM with partial/full layer offload; (C) 8–16 GB GPU plus 32–64 GB RAM with CPU/offload residency. Record exact GGUF quantization/file digest, model architecture, total/active parameters, mmap/mlock state, GPU layers, residency split, SSD paging, KV precision/bytes, prompt/output distribution, TTFT/TPOT, output tokens/s, OOM/rejection and quality/task scores (Target: v3.0.0).
+  - [ ] Define three deterministic portfolio paths instead of one global "best model":
+    **local primary** (27B–35B general/document workload),
+    **local specialist** (coding/reasoning/multilingual or RAG task model with
+    pinned narrow qualifications), and
+    **large/cluster provider** (explicit remote or multi-node execution for
+    models whose total/active residency exceeds the host). Selection must
+    optimize a request's task, quality floor, hardware budget, deadline,
+    locality/egress policy and license; ranking order is an advisory input
+    only (Target: v3.0.0).
+  - [ ] Bootstrap the local-primary reference set from artifacts already
+    represented in `config/llm_open_weight_library.yaml` (including Gemma 4
+    31B, Qwen 27B/32B-class entries and existing 32B reasoning/code models).
+    Treat newer Onyx candidates such as Muse Glimmer 30B, Nemotron Nano 30B,
+    Qwen3.6 27B and Qwen3.6 35B-A3B as discovery-only until source
+    model/architecture, GGUF quantization, digest, license and llama.cpp
+    compatibility are added to the catalog and the same ThemisDB acceptance
+    suite passes (Target: v3.0.0).
+  - [ ] Add a placement planner and decision trace that turns manifest and
+    host inventory into one canonical placement: GPU layers, CPU/mmap
+    residency, KV precision/length, expert residency, offload tier and
+    concurrency. Return a typed hard limit or a separate, explicitly selected
+    fallback profile; prohibit silent cloud escalation, silent CPU fallback
+    or swapping between model/quantization identities (Target: v3.0.0).
+  - [ ] Establish quarterly model-candidate refresh from maintained open
+    leaderboards, with no automatic production promotion. Candidate closure
+    requires artifact availability, license review, conformance tests,
+    same-task/same-hardware benchmark parity, quality and security evaluation,
+    operational runbook and an approved rollback model (Target: v3.0.0).
+  - [ ] Add a preflight memory plan for 27B–35B models that separates weight storage, GPU layer residency, KV cache, runtime buffers and expert-cache/offload tier before model loading. Return a typed hard limit or explicit degraded placement result; never describe mmap or SSD page-in as resident RAM/VRAM and never silently fall back from requested GPU placement to CPU execution (Target: v3.0.0).
+  - [ ] Qualify multi-token generation as two distinct paths: the existing exact draft/verify path and, only for backends that advertise it, native multi-token prediction. Publish acceptance rate, rejected-token work, output-distribution/quality delta, TTFT/TPOT and peak VRAM/RAM for prompt/output classes where both paths are supported (Target: v3.0.0).
+  - [ ] Define an MoE execution matrix for total versus active parameters, expert count/activation, CPU/GPU residency, expert-cache eviction and offload I/O. Require explicit `UNSUPPORTED`/memory-pressure outcomes; never treat the catalog label alone as a runtime guarantee (Target: v3.0.0).
+  - [ ] Evaluate full, flash, sparse and linear attention separately for long-context correctness, retrieval/quality, allocator fragmentation, TTFT, TPOT, peak KV memory and p99 at 8K/32K/128K tokens where the backend/model supports those lengths (Target: v3.0.0).
+  - [ ] Evaluate architecture-native layer looping only through a model/backend capability and immutable model manifest. Reject incompatible weights/configuration and quantify loop count, result drift, latency and peak working memory; do not repeat generic model layers in ThemisDB as a synthetic approximation (Target: v3.0.0).
+  - [ ] Extend the existing bounded n-gram `LookupDecoder` with an explicitly versioned RAM/SSD-resident table format only after documenting tokenization/model compatibility, integrity, admission/eviction, I/O latency, tenant/content isolation and fallback. Measure hit rate, proposal yield, accepted tokens, p99 lookup latency and memory/SSD bytes; prompt/output correctness must remain governed by target-model verification (Target: v3.0.0).
   - [ ] Benchmark at least two representative hardware classes and mixed prompt/output lengths under concurrency; report TTFT/TPOT, output tokens/s, peak KV memory, OOM and quality deltas (Target: v3.0.0).
   - [ ] Add distributed/tenant saturation and recovery tests before enabling cross-node policy changes by default (Target: v3.0.0).
 - **Dependencies:** Waves 1, 2 and 4; working representative hardware and model artifacts.
 - **Risk / trade-off:** quantization may reduce memory while changing model quality; preemption may increase tail latency; GPU-specific tuning can fragment support.
-- **Success metric / validation:** proposed target of ≥20% aggregate output-token throughput gain at matched concurrency with p99 TTFT/TPOT within the approved SLO and ≤0.5 percentage-point change on human-reviewed quality metrics; otherwise retain the baseline. Re-run the same-profile benchmark, quality, fault-injection and sanitizer suites.
+- **Success metric / validation:** proposed target of ≥20% aggregate output-token throughput gain at matched concurrency with p99 TTFT/TPOT within the approved SLO and ≤0.5 percentage-point change on human-reviewed quality metrics; otherwise retain the baseline. Long-context candidates must report exact output equivalence or a separately approved quality bound, bounded memory, and no cross-tenant cache/lookup leakage. Each 27B–35B hardware profile must complete a fixed 30-minute mixed-workload run with no unreported OOM, swap storm or placement mismatch; a 4-bit weight file alone is insufficient evidence that the configured context and latency profile fit. Portfolio routing must reproduce the same selected model/placement for identical policy, hardware and artifact inputs, and any fallback must appear in the response metadata/audit event. RAM/SSD lookup is accepted only when verified-token yield exceeds baseline draft/lookup overhead on the approved workload. Re-run the same-profile benchmark, quality, fault-injection and sanitizer suites.
 
 #### Wave 6 — Auditable operation and release qualification (P1; estimate: 4–6 engineer-weeks)
 

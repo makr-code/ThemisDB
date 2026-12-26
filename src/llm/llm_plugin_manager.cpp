@@ -10,6 +10,7 @@
 
 
 #include "llm/llm_plugin_manager.h"
+#include "llm/model_capability_manifest.h"
 #include "llm/grafana_metrics.h"
 #include "llm/context_window_budget.h"
 #include "llm/inference_input_limits.h"
@@ -27,6 +28,7 @@
 #include <cstdlib>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 
@@ -76,19 +78,44 @@ void LLMPluginManager::registerPlugin(
     const std::string& name,
     std::unique_ptr<ILLMPlugin> plugin
 ) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    
     if (!plugin) {
         throw std::invalid_argument("Cannot register null plugin");
     }
-    
-    if (plugins_.find(name) != plugins_.end()) {
+
+    // Plugins that opt into the source-safe v1 capability boundary are
+    // validated before publication. Legacy plugins remain usable on the
+    // ordinary interface, but cannot participate in profile-aware selection.
+    const auto now_unix_ms = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+    const auto capability_manifest =
+        parsePluginCapabilityManifestV1(*plugin, now_unix_ms);
+
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    const auto existing = plugins_.find(name);
+    if (existing != plugins_.end()) {
         spdlog::warn("Plugin '{}' already registered, replacing", name);
     }
-    
+
+    if (capability_manifest) {
+        if (existing != plugins_.end() && existing->second.capability_manifest) {
+            capability_router_.replaceCapabilityManifest(
+                existing->second.capability_manifest->model_id,
+                capability_manifest->toJson(), {}, now_unix_ms);
+        } else {
+            capability_router_.registerCapabilityManifest(
+                capability_manifest->toJson(), {}, now_unix_ms);
+        }
+    } else if (existing != plugins_.end() && existing->second.capability_manifest) {
+        capability_router_.unregisterCapabilityManifest(
+            existing->second.capability_manifest->model_id);
+    }
+
     PluginEntry entry;
     entry.name = name;
     entry.plugin = std::shared_ptr<ILLMPlugin>(std::move(plugin));
+    entry.capability_manifest = capability_manifest;
     
     plugins_[name] = std::move(entry);
 
@@ -137,6 +164,10 @@ void LLMPluginManager::unregisterPlugin(const std::string& name) {
             }
         }
 
+        if (it->second.capability_manifest) {
+            capability_router_.unregisterCapabilityManifest(
+                it->second.capability_manifest->model_id);
+        }
         plugin_to_destroy = std::move(it->second.plugin);
         plugins_.erase(it);
     }
@@ -249,6 +280,15 @@ bool LLMPluginManager::hasPlugin(const std::string& name) const {
     return plugins_.find(name) != plugins_.end();
 }
 
+ModelSelectionDecision LLMPluginManager::selectCapabilityModel(
+    const ModelSelectionProfile& profile,
+    const ModelHostInventory& inventory,
+    const std::string& prompt,
+    const json& metadata) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return capability_router_.select(profile, inventory, prompt, metadata);
+}
+
 json LLMPluginManager::getAggregatedCapabilities() const {
     /**
      * @brief Lock.
@@ -296,6 +336,9 @@ json LLMPluginManager::getAggregatedCapabilities() const {
             {"supports_vulkan", caps.supports_vulkan},
             {"supports_zero_copy", caps.supports_zero_copy}
         };
+        if (const auto manifest = parsePluginCapabilityManifestV1(*entry.plugin)) {
+            plugin_caps["capability_manifest_v1"] = manifest->toJson();
+        }
         
         // Add model info if available
         if (auto model_info = entry.plugin->getModelInfo()) {

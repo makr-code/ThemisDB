@@ -2149,6 +2149,7 @@ set(THEMIS_CORE_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/server/endpoints/mcp_entity_read.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/graph/endpoints/mcp_graph_node_read.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/query/endpoints/mcp_query_read.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/query/endpoints/mcp_query_explain.cpp>
     ../src/metadata/statistics_collector.cpp
     ../src/metadata/information_schema.cpp
     ../src/metadata/schema_constraints.cpp
@@ -2258,7 +2259,9 @@ set(THEMIS_CORE_SOURCES
     ../src/transaction/transaction_semantic_advisor.cpp
     
     ../src/query/query_engine.cpp
+    ../src/query/query_operation_input.cpp
     ../src/query/query_read_operation.cpp
+    ../src/query/query_explain_operation.cpp
     ../src/query/query_optimizer.cpp
     ../src/query/adaptive_optimizer.cpp
     ../src/query/adaptive_join.cpp
@@ -3656,6 +3659,11 @@ if(THEMIS_ENABLE_LLM)
     ../src/llm/subagent_factory_impl.cpp
     ../src/llm/subagent_coordinator_impl.cpp
     ../src/llm/aql_train_parser.cpp
+    ../src/llm/model_capability_manifest.cpp
+    ../src/llm/model_selection_policy.cpp
+    ../src/llm/model_router.cpp
+    ../src/llm/inference_placement_planner.cpp
+    ../src/llm/model_lease.cpp
     # GPU VRAM Allocation (vLLM-inspired)
     ../src/llm/adaptive_vram_allocator.cpp
     ../src/llm/active_vram_allocator.cpp
@@ -5362,7 +5370,9 @@ if(THEMIS_ENABLE_LLM)
         ../src/llm/prompt_policy.cpp
         ../src/llm/llm_plugin_manager.cpp
         ../src/llm/llm_factory_stub.cpp      # Factory shims for create* entry points used by demos and query functions
-        ../src/llm/model_loader.cpp          # Ollama-style lazy loading
+        ../src/llm/model_loader.cpp          # Exact planned lazy loading
+        ../src/llm/inference_placement_planner.cpp
+        ../src/llm/model_lease.cpp
         ../src/llm/model_quantization_pipeline.cpp  # GGUF/AWQ/GPTQ quantization pipeline (Phase 3)
         ../src/llm/multi_lora_manager.cpp    # vLLM-style multi-LoRA
         ../src/llm/llama_lora_adapter.cpp    # GGUF metadata/read and base-model compatibility

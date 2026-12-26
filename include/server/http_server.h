@@ -188,6 +188,7 @@ class PITRManager;
 class TaskScheduler;
 namespace query {
 class QueryEngine;
+class QueryExplainOperation;
 class QueryReadOperation;
 }
 using QueryEngine = query::QueryEngine;
@@ -2134,6 +2135,7 @@ private:
     bool mcp_batch_b7_registered_{false};
     bool mcp_batch_b8_registered_{false};
     bool mcp_batch_b9_registered_{false};
+    bool mcp_batch_b10_registered_{false};
     std::shared_ptr<TenantEntityOperationService>
         tenant_entity_operation_service_;
     std::shared_ptr<themis::server::detail::McpSubscriptionManager> mcp_subscriptions_;
@@ -2262,6 +2264,8 @@ private:
         vector_index_inventory_operation_;
     std::shared_ptr<themis::query::QueryReadOperation>
         query_read_operation_;
+    std::shared_ptr<themis::query::QueryExplainOperation>
+        query_explain_operation_;
     themis::api::HttpEndpointRegistry http_endpoint_registry_;
 
     // GraphQL API Handler

@@ -14,15 +14,10 @@
 #include <algorithm>
 #include <shared_mutex>
 #include <chrono>
+#include <limits>
 
 namespace themis {
 namespace llm {
-
-// Rough estimate of characters per token.  This is model-dependent (e.g. ~3.5
-// for English prose in Llama-style tokenizers, 4 is a safe conservative
-// upper bound for ASCII text).  A future improvement is to expose this in
-// SchedulerConfig so operators can tune it per model.
-static constexpr size_t CHARS_PER_TOKEN_ESTIMATE = 4;
 
 /**
  * @brief Ensure Minimum Prefill Chunk Size.
@@ -79,8 +74,7 @@ ContinuousBatchScheduler::~ContinuousBatchScheduler() {
 std::string ContinuousBatchScheduler::submitRequest(
     const InferenceRequest& request,
     RequestPriority priority,
-    std::function<void(const InferenceResponse&)> callback,
-    size_t exact_prompt_tokens
+    std::function<void(const InferenceResponse&)> callback
 ) {
     /**
      * @brief Lock.
@@ -105,16 +99,51 @@ std::string ContinuousBatchScheduler::submitRequest(
         }
     }
 
-    // Per-user / per-model token quota check.  Estimated prompt tokens are
+    if (!config_.exact_tokenizer || !config_.lease_registry ||
+        config_.host_inventory_generation == 0 ||
+        config_.kv_bytes_per_token == 0) {
+        stats_.rejected_requests++;
+        return {};
+    }
+    size_t exact_prompt_tokens = 0;
+    try {
+        exact_prompt_tokens = config_.exact_tokenizer(request.prompt);
+    } catch (...) {
+        stats_.rejected_requests++;
+        return {};
+    }
+    std::optional<ModelLease> admission_lease;
+    try {
+        if (request.max_tokens <= 0) {
+            stats_.rejected_requests++;
+            return {};
+        }
+        const auto total_tokens = exact_prompt_tokens +
+            static_cast<std::uint64_t>(request.max_tokens);
+        if (total_tokens == 0 || total_tokens < exact_prompt_tokens ||
+            config_.kv_bytes_per_token > std::numeric_limits<std::uint64_t>::max() / total_tokens) {
+            stats_.rejected_requests++;
+            return {};
+        }
+        admission_lease.emplace(config_.lease_registry->acquire(
+            ModelLeaseRegistry::forAdmission(
+                config_.host_inventory_generation,
+                "admission:" + generateRequestId(),
+                total_tokens * config_.kv_bytes_per_token,
+                config_.lookup_table_bytes_per_request)));
+    } catch (const ModelLeaseError&) {
+        stats_.rejected_requests++;
+        return {};
+    }
+
+    // Per-user / per-model token quota check. Exact prompt tokens are
     // charged here (conservative pre-charge); actual tokens should also be
     // consumed via quota_manager_->consume() after the response is ready.
     if (quota_manager_) {
         const std::string& user_id  = request.request_id;  // best available key at ingestion
         const std::string& model_id = request.model_id;
-        const size_t prompt_estimate = exact_prompt_tokens > 0
-            ? exact_prompt_tokens
-            : request.prompt.length() / CHARS_PER_TOKEN_ESTIMATE;
-        const size_t estimated = prompt_estimate + request.max_tokens;
+        const size_t estimated = exact_prompt_tokens +
+            static_cast<size_t>(std::max(0, request.max_tokens));
         auto qr = quota_manager_->check(user_id, model_id, estimated);
         if (!qr.allowed) {
             stats_.rejected_requests++;
@@ -134,12 +163,8 @@ std::string ContinuousBatchScheduler::submitRequest(
     scheduled->submitted_at = std::chrono::system_clock::now();
     scheduled->callback = callback;
     scheduled->sequence_id = next_sequence_id_.fetch_add(1, std::memory_order_relaxed);
-    
-    // Exact token count when the caller tokenized the prompt (executor path),
-    // otherwise the legacy character-based estimate.
-    scheduled->total_prompt_tokens = exact_prompt_tokens > 0
-        ? exact_prompt_tokens
-        : request.prompt.length() / CHARS_PER_TOKEN_ESTIMATE;
+    scheduled->total_prompt_tokens = exact_prompt_tokens;
+    scheduled->admission_lease = std::move(admission_lease);
     
     // Add to queue and lookup
     waiting_queue_.push(scheduled);
@@ -188,6 +213,9 @@ bool ContinuousBatchScheduler::cancelRequest(const std::string& request_id) {
     
     // Free KV cache (also drops an empty block table left by a failed allocation)
     freeKVCacheBlocks(request.get());
+    if (request->admission_lease) {
+        (void)request->admission_lease->release();
+    }
     
     // FAILED marks the entry as dead: scheduleNextBatch() drops it lazily from
     // the waiting queue (std::priority_queue has no erase).
@@ -457,25 +485,16 @@ void ContinuousBatchScheduler::processBatchResults(
         return;
     }
     
-    bool saw_decode_error = false;
-    std::vector<ScheduledRequest*> to_retry;
-
     for (size_t i = 0; i < batch.size(); ++i) {
         auto* req = batch[i];
         const auto& resp = responses[i];
         const bool decode_failed = !resp.error_message.empty();
         if (decode_failed) {
-            saw_decode_error = true;
-            if (config_.enable_adaptive_batch_retry) {
-                freeKVCacheBlocks(req);
-                req->state = RequestState::WAITING;
-                req->tokens_generated = 0;
-                to_retry.push_back(req);
-                continue;
-            }
-
             req->state = RequestState::FAILED;
             freeKVCacheBlocks(req);
+            if (req->admission_lease) {
+                (void)req->admission_lease->release();
+            }
             active_requests_.erase(
                 std::remove_if(active_requests_.begin(), active_requests_.end(),
                               [req](const auto& r) { return r && r.get() == req; }),
@@ -504,6 +523,9 @@ void ContinuousBatchScheduler::processBatchResults(
             
             // Free KV cache
             freeKVCacheBlocks(req);
+            if (req->admission_lease) {
+                (void)req->admission_lease->release();
+            }
             
             // Remove from active
             active_requests_.erase(
@@ -532,40 +554,6 @@ void ContinuousBatchScheduler::processBatchResults(
         }
     }
 
-    for (auto* req : to_retry) {
-        active_requests_.erase(
-            std::remove_if(active_requests_.begin(), active_requests_.end(),
-                          [req](const auto& r) { return r && r.get() == req; }),
-            active_requests_.end()
-        );
-        auto it = all_requests_.find(req->request_id);
-        if (it != all_requests_.end()) {
-            waiting_queue_.push(it->second);
-        }
-    }
-
-    const size_t max_prefill_chunk = ensureMinimumPrefillChunkSize(config_.prefill_chunk_size);
-    if (saw_decode_error && config_.enable_adaptive_batch_retry) {
-        stats_.batch_retry_count++;
-        const size_t previous = effective_prefill_chunk_size_;
-        effective_prefill_chunk_size_ = std::max<size_t>(1, effective_prefill_chunk_size_ / 2);
-        if (effective_prefill_chunk_size_ < previous) {
-            spdlog::warn("Adaptive batch retry downshift: prefill chunk {} -> {}",
-                         previous, effective_prefill_chunk_size_);
-        } else {
-            spdlog::debug("Adaptive batch retry: prefill chunk already at minimum ({})",
-                          effective_prefill_chunk_size_);
-        }
-    } else if (!saw_decode_error && config_.enable_adaptive_batch_retry &&
-               effective_prefill_chunk_size_ < max_prefill_chunk) {
-        const size_t previous = effective_prefill_chunk_size_;
-        effective_prefill_chunk_size_ = std::min(max_prefill_chunk,
-                                                 effective_prefill_chunk_size_ * 2);
-        if (effective_prefill_chunk_size_ > previous) {
-            spdlog::info("Adaptive batch retry recovery: prefill chunk {} -> {}",
-                         previous, effective_prefill_chunk_size_);
-        }
-    }
     stats_.adaptive_prefill_chunk_size_tokens = effective_prefill_chunk_size_;
     
     updateStats();

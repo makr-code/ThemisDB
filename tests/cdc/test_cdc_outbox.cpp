@@ -28,6 +28,7 @@ protected:
     void SetUp() override {
         OutboxRelay::TestHooks::clearOutcomeWriteFailure();
         OutboxRelay::TestHooks::clearFailurePersistencePause();
+        OutboxRelay::TestHooks::clearPublicationLeaseFencePause();
         Changefeed::TestHooks::clearListIteratorStatusFailure();
         const auto suffix = std::to_string(
             std::chrono::steady_clock::now().time_since_epoch().count());
@@ -66,6 +67,7 @@ protected:
         relay_cfg.poll_interval     = std::chrono::milliseconds(50);
         relay_cfg.batch_size        = 50;
         relay_cfg.max_relay_attempts = 3;
+        relay_cfg.instance_id = "outbox-test-fixture";
         relay_ = std::make_unique<OutboxRelay>(raw_db_, nullptr, *changefeed_, relay_cfg);
     }
 
@@ -81,6 +83,7 @@ protected:
     void TearDown() override {
         OutboxRelay::TestHooks::clearOutcomeWriteFailure();
         OutboxRelay::TestHooks::clearFailurePersistencePause();
+        OutboxRelay::TestHooks::clearPublicationLeaseFencePause();
         Changefeed::TestHooks::clearListIteratorStatusFailure();
         relay_.reset();
         writer_.reset();
@@ -503,6 +506,189 @@ TEST_F(OutboxTest, TotalRelayedAndFailedCounters) {
     EXPECT_EQ(relay_->totalFailed(),  uint64_t(0));
 }
 
+TEST_F(OutboxTest, CrossInstanceContentionAllowsOnlyLeaseOwnerToPublish) {
+    auto* txn = raw_db_->BeginTransaction(rocksdb::WriteOptions{});
+    ASSERT_NE(txn, nullptr);
+    OutboxRecord rec = makeRecord("lease-contention:1");
+    writer_->writeToOutbox(txn, rec);
+    ASSERT_TRUE(txn->Commit().ok());
+    delete txn;
+
+    OutboxRelayConfig first_cfg;
+    first_cfg.instance_id = "contention-owner";
+    first_cfg.publication_lease_ms = std::chrono::seconds(5);
+    OutboxRelay first(raw_db_, nullptr, *changefeed_, first_cfg);
+    OutboxRelayConfig second_cfg = first_cfg;
+    second_cfg.instance_id = "contention-contender";
+    OutboxRelay second(raw_db_, nullptr, *changefeed_, second_cfg);
+
+    OutboxRelay::TestHooks::pauseNextPublicationBeforeLeaseFence();
+    size_t first_result = 0;
+    std::exception_ptr first_error;
+    std::thread first_thread([&] {
+        try {
+            first_result = first.relayOnce();
+        } catch (...) {
+            first_error = std::current_exception();
+        }
+    });
+    const bool paused =
+        OutboxRelay::TestHooks::waitForPublicationLeaseFencePause(
+            std::chrono::seconds(5));
+    const size_t second_result = paused ? second.relayOnce() : size_t{999};
+    OutboxRelay::TestHooks::resumePublicationLeaseFence();
+    first_thread.join();
+    OutboxRelay::TestHooks::clearPublicationLeaseFencePause();
+
+    ASSERT_TRUE(paused);
+    if (first_error) {
+        std::rethrow_exception(first_error);
+    }
+    EXPECT_EQ(first_result, 1u);
+    EXPECT_EQ(second_result, 0u);
+    EXPECT_EQ(changefeed_->listEvents().size(), 1u);
+    EXPECT_EQ(relay_->listRecords(OutboxState::PUBLISHED).size(), 1u);
+}
+
+TEST_F(OutboxTest, ExpiredPublicationLeasePermitsFencedTakeover) {
+    OutboxRelayConfig first_cfg;
+    first_cfg.instance_id = "expiring-owner";
+    first_cfg.publication_lease_ms = std::chrono::milliseconds(500);
+    OutboxRelay first(raw_db_, nullptr, *changefeed_, first_cfg);
+    ASSERT_EQ(first.relayOnce(), 0u);
+
+    auto* txn = raw_db_->BeginTransaction(rocksdb::WriteOptions{});
+    ASSERT_NE(txn, nullptr);
+    OutboxRecord rec = makeRecord("lease-expired:1");
+    writer_->writeToOutbox(txn, rec);
+    ASSERT_TRUE(txn->Commit().ok());
+    delete txn;
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    OutboxRelayConfig second_cfg = first_cfg;
+    second_cfg.instance_id = "takeover-owner";
+    OutboxRelay second(raw_db_, nullptr, *changefeed_, second_cfg);
+    EXPECT_EQ(second.relayOnce(), 1u);
+    EXPECT_EQ(first.relayOnce(), 0u);
+    EXPECT_EQ(changefeed_->listEvents().size(), 1u);
+}
+
+TEST_F(OutboxTest, FencedTakeoverPreventsStaleInstancePublication) {
+    auto* txn = raw_db_->BeginTransaction(rocksdb::WriteOptions{});
+    ASSERT_NE(txn, nullptr);
+    OutboxRecord rec = makeRecord("stale-owner:1");
+    writer_->writeToOutbox(txn, rec);
+    ASSERT_TRUE(txn->Commit().ok());
+    delete txn;
+
+    OutboxRelayConfig stale_cfg;
+    stale_cfg.instance_id = "stale-owner";
+    stale_cfg.publication_lease_ms = std::chrono::seconds(1);
+    OutboxRelay stale(raw_db_, nullptr, *changefeed_, stale_cfg);
+    OutboxRelayConfig takeover_cfg = stale_cfg;
+    takeover_cfg.instance_id = "new-owner";
+    OutboxRelay takeover(raw_db_, nullptr, *changefeed_, takeover_cfg);
+
+    OutboxRelay::TestHooks::pauseNextPublicationBeforeLeaseFence();
+    size_t stale_result = 0;
+    std::exception_ptr stale_error;
+    std::thread stale_thread([&] {
+        try {
+            stale_result = stale.relayOnce();
+        } catch (...) {
+            stale_error = std::current_exception();
+        }
+    });
+    const bool paused =
+        OutboxRelay::TestHooks::waitForPublicationLeaseFencePause(
+            std::chrono::seconds(5));
+    if (paused) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    }
+    const size_t takeover_result = paused ? takeover.relayOnce() : size_t{999};
+    OutboxRelay::TestHooks::resumePublicationLeaseFence();
+    stale_thread.join();
+    OutboxRelay::TestHooks::clearPublicationLeaseFencePause();
+
+    ASSERT_TRUE(paused);
+    if (stale_error) {
+        std::rethrow_exception(stale_error);
+    }
+    EXPECT_EQ(takeover_result, 1u);
+    EXPECT_EQ(stale_result, 0u);
+    EXPECT_EQ(changefeed_->listEvents().size(), 1u);
+    EXPECT_EQ(relay_->listRecords(OutboxState::PUBLISHED).size(), 1u);
+}
+
+TEST_F(OutboxTest, RestartReclaimsExpiredCrashLeaseAndRetriesPendingRecord) {
+    auto* txn = raw_db_->BeginTransaction(rocksdb::WriteOptions{});
+    ASSERT_NE(txn, nullptr);
+    OutboxRecord rec = makeRecord("crash-reclaim:1");
+    writer_->writeToOutbox(txn, rec);
+    ASSERT_TRUE(txn->Commit().ok());
+    delete txn;
+
+    {
+        OutboxRelayConfig crashed_cfg;
+        crashed_cfg.instance_id = "crashed-owner";
+        crashed_cfg.publication_lease_ms = std::chrono::seconds(1);
+        OutboxRelay crashed(raw_db_, nullptr, *changefeed_, crashed_cfg);
+        OutboxRelay::TestHooks::failNextOutcomeWrite();
+        EXPECT_EQ(crashed.relayOnce(), 0u);
+        ASSERT_TRUE(changefeed_->listEvents().empty());
+        ASSERT_EQ(relay_->listRecords(OutboxState::PENDING).size(), 1u);
+    }
+
+    reopenDatabaseAndComponents();
+
+    OutboxRelayConfig restarted_cfg;
+    restarted_cfg.instance_id = "restarted-owner";
+    restarted_cfg.publication_lease_ms = std::chrono::seconds(1);
+    OutboxRelay restarted(raw_db_, nullptr, *changefeed_, restarted_cfg);
+    std::string crashed_lease_value;
+    ASSERT_TRUE(raw_db_->Get(
+        rocksdb::ReadOptions{},
+        "cdc_outbox_relay_publication_lease",
+        &crashed_lease_value).ok());
+    const auto crashed_lease = nlohmann::json::parse(crashed_lease_value);
+    EXPECT_EQ(crashed_lease.value("owner_id", std::string{}), "crashed-owner");
+    const auto now_ms = static_cast<int64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+    const auto expiry_ms = crashed_lease.value("expires_at_ms", int64_t{0});
+    if (expiry_ms >= now_ms) {
+        std::this_thread::sleep_for(
+            std::chrono::milliseconds(expiry_ms - now_ms + 20));
+    }
+    EXPECT_TRUE(relay_->listRecords(OutboxState::PENDING).size() == 1u);
+    EXPECT_EQ(restarted.relayOnce(), 1u);
+    EXPECT_EQ(restarted.relayOnce(), 0u);
+    EXPECT_EQ(changefeed_->listEvents().size(), 1u);
+    EXPECT_EQ(relay_->listRecords(OutboxState::PUBLISHED).size(), 1u);
+}
+
+TEST_F(OutboxTest, LegacyAndMalformedPublicationLeaseStateFailClosed) {
+    auto* txn = raw_db_->BeginTransaction(rocksdb::WriteOptions{});
+    ASSERT_NE(txn, nullptr);
+    OutboxRecord rec = makeRecord("malformed-lease:1");
+    writer_->writeToOutbox(txn, rec);
+    ASSERT_TRUE(txn->Commit().ok());
+    delete txn;
+
+    for (const std::string malformed :
+         {"", R"({"owner_id":"legacy-process","epoch":1})",
+          R"({"version":0,"owner_id":"old-format","epoch":1,"expires_at_ms":1})"}) {
+        SCOPED_TRACE(malformed);
+        ASSERT_TRUE(raw_db_->Put(
+            rocksdb::WriteOptions{},
+            "cdc_outbox_relay_publication_lease",
+            malformed).ok());
+        EXPECT_THROW(relay_->relayOnce(), CDCException);
+        EXPECT_TRUE(changefeed_->listEvents().empty());
+        EXPECT_EQ(relay_->listRecords(OutboxState::PENDING).size(), 1u);
+    }
+}
+
 TEST_F(OutboxTest, PendingRecordRecoversAfterDatabaseRestart) {
     rocksdb::WriteOptions wo;
     auto* txn = raw_db_->BeginTransaction(wo);
@@ -653,7 +839,11 @@ TEST_F(OutboxTest, PublicationMarkerPreventsDuplicateAfterRetentionAndRestart) {
         changefeed_->deleteOldEvents(
             changefeed_->getLatestSequence() + 1),
         1u);
-    ASSERT_EQ(changefeed_->listEvents().size(), 0u);
+    std::string retained_event_value;
+    ASSERT_TRUE(raw_db_->Get(
+        rocksdb::ReadOptions{},
+        "changefeed:00000000000000000001",
+        &retained_event_value).IsNotFound());
     EXPECT_EQ(relay_->purgePublished(), 1u);
 
     reopenDatabaseAndComponents();
@@ -667,7 +857,10 @@ TEST_F(OutboxTest, PublicationMarkerPreventsDuplicateAfterRetentionAndRestart) {
     delete transaction;
 
     EXPECT_EQ(relay_->relayOnce(), 1u);
-    EXPECT_TRUE(changefeed_->listEvents().empty());
+    EXPECT_TRUE(raw_db_->Get(
+        rocksdb::ReadOptions{},
+        "changefeed:00000000000000000002",
+        &retained_event_value).IsNotFound());
     const auto published = relay_->listRecords(OutboxState::PUBLISHED);
     ASSERT_EQ(published.size(), 1u);
     EXPECT_EQ(published.front().key, retry.key);
@@ -805,8 +998,10 @@ TEST_F(
                 repaired.toJson().dump()).ok();
         if (repair_staged) {
             try {
+                OutboxRelayConfig concurrent_cfg;
+                concurrent_cfg.instance_id = "outbox-test-fixture";
                 OutboxRelay concurrent_relay(
-                    raw_db_, nullptr, *changefeed_);
+                    raw_db_, nullptr, *changefeed_, concurrent_cfg);
                 concurrent_relay_result =
                     concurrent_relay.relayOnce();
             } catch (...) {

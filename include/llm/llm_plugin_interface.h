@@ -1,5 +1,8 @@
 #pragma once
 
+#include "llm/inference_placement_planner.h"
+#include "llm/model_lease.h"
+
 /**
  * @file llm_plugin_interface.h
  * @brief Canonical Doxygen file header for ThemisDB-generated maturity metadata.
@@ -406,7 +409,7 @@ public:
     [[nodiscard]] virtual bool loadModel(
         const std::string& model_path,
         const json& config = {}
-    ) = 0;
+    ) = 0; ///< `config["placement_request"]` is the only authorized load input.
     
     /**
      * @brief Unload Model.

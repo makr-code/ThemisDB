@@ -11,6 +11,8 @@
  */
 
 #include "llm/llm_plugin_interface.h"
+#include "llm/inference_placement_planner.h"
+#include "llm/model_lease.h"
 #include "utils/expected.h"
 
 #include <atomic>
@@ -87,28 +89,24 @@ struct CachedModel {
     
     bool is_loading = false;            // Prevent concurrent loads
     bool keep_loaded = false;           // Pin in memory (don't evict)
+    std::optional<InferencePlacementPlan> placement_plan;
+    std::optional<ModelLease> model_lease;
 };
 
 class LazyModelLoader {
 public:
     struct Config {
-        // Memory limits
-        size_t max_vram_mb = 24576;      // 24 GB total VRAM budget
-        size_t max_ram_mb = 65536;       // 64 GB total RAM budget
-        
+        // Loaded-model accounting limits (diagnostics only; admission uses leases).
+        size_t max_vram_mb = 24576;
+        size_t max_ram_mb = 65536;
+
         // Cache policy
         size_t max_models = 3;           // Max models in memory
         std::chrono::seconds model_ttl{3600};  // 1 hour TTL
         bool enable_lazy_load = true;
         
         // Loading behavior
-        int default_n_gpu_layers = 32;
-        int default_n_ctx = 4096;
         bool use_mmap = true;
-        
-        // GGUF Loader preference (security - embedded safetensor)
-        bool prefer_custom_gguf_loader = true;  // Prefer custom GGUFLoader over native llama.cpp
-        bool fallback_to_native = true;          // Fallback to llama_model_load_from_file() on error
         
         // Security: Model integrity verification
         bool require_model_integrity = false;   // Require SHA-256 checksum for model loading
@@ -223,6 +221,9 @@ public:
      * @return Access control statistics.
      */
     Stats getStatistics() const;
+    [[nodiscard]] std::shared_ptr<ModelLeaseRegistry> leaseRegistry() const {
+        return lease_registry_;
+    }
     
 private:
     Config config_;
@@ -244,6 +245,7 @@ private:
     std::atomic<size_t> cache_misses_{0};
     std::atomic<size_t> evictions_{0};
     std::atomic<size_t> models_loaded_{0};
+    std::shared_ptr<ModelLeaseRegistry> lease_registry_;
     
     // Internal helpers
     /**
@@ -270,10 +272,7 @@ private:
      * @param[in] ram_mb Input parameter.
      * @return True when the operation succeeds.
      */
-    bool hasCapacity(size_t vram_mb, size_t ram_mb) const;
-    /**
-     * @brief Update Memory Usage.
-     */
+    /** @brief Recompute cache usage statistics from loaded models. */
     void updateMemoryUsage();
     /**
      * @brief Unload Model Unlocked.

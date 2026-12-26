@@ -1130,8 +1130,17 @@ acceptance.
   registers, authorizes or implements `query`; the endpoint alone reads trusted
   principal, tenant and credential revision from
   `currentMcpTrustedContext()`. The discovery schema and successful AQL and
-  SQL/Cypher response JSON remain compatible. Explain, graph traversal,
-  semantic/vector/hybrid and RAG tools remain outside this cutover.
+  SQL/Cypher response JSON remain compatible. Batch B10 separately publishes
+  `explain_query` through `registerQueryExplainMcpEndpoint()` over
+  `QueryExplainOperation`. It reuses the exact host engine, policy, credential
+  and tenant identities and the query-read language/transpilation path. Every
+  explicit collection is authorized before the sole
+  `explainAql(..., false)` planner call; input and serialized-plan bytes are
+  bounded. Cancellation/deadline are pre/post publication checks only because
+  the planner is synchronous and not interruptible. The existing
+  `query`/optional `language` input schema is preserved and no analyze path is
+  published. Graph traversal execution, semantic/vector/hybrid and RAG remain
+  outside these cutovers.
   `/mcp/ws` accepts text JSON-RPC frames only. A binary frame receives
   WebSocket close code 1003 using an asynchronous close handshake; the
   connection read loop is not restarted while that handshake is in progress,

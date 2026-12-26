@@ -301,6 +301,8 @@ public:
     static std::string calculateModelChecksum(const std::string& file_path);
     
     std::optional<ModelInfo> getModelInfo() const override;
+    [[nodiscard]] std::optional<InferencePlacementPlan>
+    getActivePlacementPlan() const;
     
     bool isModelLoaded() const override;
 
@@ -621,6 +623,7 @@ private:
     std::string current_model_path_;
     std::string configured_model_id_;
     std::string configured_model_path_;
+    std::optional<InferencePlacementPlan> active_placement_plan_;
     
     // Statistics
     struct Stats {
