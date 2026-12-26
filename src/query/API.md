@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 Source level: 1
 SOT domain: api-contract
-Canonical references: `include/query/aql_parser.h`, `include/query/query_engine.h`, `include/query/query_read_operation.h`, `include/query/query_read_endpoints.h`, `include/query/mutation_execution_plan.h`, `include/query/mutation_executor.h`, `include/query/mutation_transaction.h`, `src/query/aql_parser.cpp`, `src/query/query_read_operation.cpp`, `src/query/endpoints/mcp_query_read.cpp`, `src/query/aql_mutation_translator.cpp`, `src/query/mutation_executor.cpp`, `src/query/aql_runner.cpp`, `tests/query/test_aql_parser_service.cpp`
+Canonical references: `include/query/aql_parser.h`, `include/query/query_engine.h`, `include/query/query_read_operation.h`, `include/query/query_read_endpoints.h`, `include/query/query_explain_operation.h`, `include/query/query_explain_endpoints.h`, `include/query/mutation_execution_plan.h`, `include/query/mutation_executor.h`, `include/query/mutation_transaction.h`, `src/query/aql_parser.cpp`, `src/query/query_read_operation.cpp`, `src/query/query_explain_operation.cpp`, `src/query/endpoints/mcp_query_read.cpp`, `src/query/endpoints/mcp_query_explain.cpp`, `src/query/aql_mutation_translator.cpp`, `src/query/mutation_executor.cpp`, `src/query/aql_runner.cpp`, `tests/query/test_aql_parser_service.cpp`
 Additional relational-SQL references: `include/query/sql_parser.h`,
 `src/query/sql_parser.cpp`, `include/query/relational_sql_executor.h`,
 `src/query/relational_sql_executor.cpp`
@@ -95,6 +95,17 @@ This page is for callers and maintainers integrating the AQL parser and query ex
   successful response envelope. Principal, tenant and credential revision are
   copied only from `McpServer::currentMcpTrustedContext()`. The endpoint owns no
   provider lookup, policy check, parser or engine fallback.
+- `QueryExplainOperation` is the canonical MCP `explain_query` owner. It shares
+  the exact language normalization/transpilation and explicit-collection
+  extraction path used by `QueryReadOperation`, retains the one host-owned
+  `QueryEngine`, `PolicyEngine`, credential provider and database tenant, and
+  authorizes/fences every exact collection before its sole planner call:
+  `explainAql(effective_aql, engine, false)`. The synchronous planner is checked
+  for cancellation and deadline only immediately before and after the call and
+  is explicitly not claimed as interruptible. Query input and serialized plan
+  bytes are server-bounded. The endpoint preserves `query` plus optional
+  `language`; success publishes the exact planner JSON with normalized language
+  and SQL/Cypher `transpiled_aql`. No `EXPLAIN ANALYZE` path exists.
 - `AQLParser::parse()` is query-only; mutation AST parsing and transaction-block parsing are separate paths. Parser acceptance does not imply executable or production-ready DML.
 - `ParserScopeContext` registers collections, tracks scopes, and exposes `validateCollectionAccess()` as `Result<bool>`.
 - `QueryEngine` exposes typed `Result<T>` execution methods for query forms including traversal, conjunction/disjunction, joins, grouping, and vector/geospatial operations. Consult the declaration for the exact method and result type.

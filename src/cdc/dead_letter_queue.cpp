@@ -106,7 +106,20 @@ DLQEntry DLQEntry::fromJson(const nlohmann::json& j) {
     entry.attempt_count   = j.value("attempt_count",  0);
     entry.enqueued_at_ms  = j.value("enqueued_at_ms", int64_t(0));
     if (j.contains("event")) {
-        entry.event = Changefeed::ChangeEvent::fromJson(j["event"]);
+        auto encoded_event = j["event"];
+        const bool unpublished =
+            encoded_event.value("sequence", uint64_t(0)) == 0;
+        if (unpublished) {
+            // Buffers transfer pre-publication events to the DLQ with sequence
+            // zero. Decode the canonical event shape without weakening the
+            // Changefeed's published-event invariant, then retain the
+            // unpublished marker for replay.
+            encoded_event["sequence"] = uint64_t(1);
+        }
+        entry.event = Changefeed::ChangeEvent::fromJson(encoded_event);
+        if (unpublished) {
+            entry.event.sequence = 0;
+        }
         if (entry.event.metadata.is_object() &&
             entry.event.metadata.value("_dlq_value_encoding", "") == "hex") {
             if (!entry.event.value.has_value()) {

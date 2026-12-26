@@ -144,6 +144,14 @@ private:
         const std::string& collection) const;
     [[nodiscard]] std::string scopeConsumerId(
         const std::string& consumer_id) const;
+    /**
+     * @brief Resolve the internal key for a control frame.
+     * @param frame Subscribe, unsubscribe, or acknowledgement frame.
+     * @return Tagged, length-delimited key, or an empty value when no complete
+     *         explicit/group identity is present. Explicit `id` is authoritative
+     *         when `group_id` fields are also supplied.
+     */
+    static std::string subscriptionKey(const nlohmann::json& frame);
     static void appendIdentityComponent(
         std::string& target, const std::string& value);
 

@@ -137,6 +137,8 @@
 #include "server/http_type_adapter.h"  // TECHNICAL DEBT: cpp-httplib migration in progress; adapter required until complete (see HTTP_SERVER_REFACTORING_ACTION_PLAN.md)
 #include "server/mcp_server.h"
 #include "server/lora_api_handler.h"
+#include "query/query_explain_endpoints.h"
+#include "query/query_explain_operation.h"
 #include "query/query_read_endpoints.h"
 #include "query/query_read_operation.h"
 #include "index/vector_index_inventory_operation.h"
@@ -2862,6 +2864,25 @@ HttpServer::HttpServer(
     query_read_operation_ = themis::query::makeQueryReadOperation(
         config_.query_engine, policy_engine_, config_.entity_tenant_id,
         query_read_limits);
+    themis::query::QueryExplainLimits query_explain_limits;
+    constexpr std::size_t kMiB = 1024 * 1024;
+    if (config_.max_request_size_mb > 0 &&
+        config_.max_request_size_mb <=
+            std::numeric_limits<std::size_t>::max() / kMiB) {
+        query_explain_limits.max_query_input_bytes =
+            config_.max_request_size_mb * kMiB;
+    }
+    if (config_.aql_max_memory_bytes > 0) {
+        query_explain_limits.max_serialized_plan_bytes =
+            config_.aql_max_memory_bytes;
+    }
+    if (config_.request_timeout_ms > 0) {
+        query_explain_limits.timeout =
+            std::chrono::milliseconds(config_.request_timeout_ms);
+    }
+    query_explain_operation_ = themis::query::makeQueryExplainOperation(
+        config_.query_engine, policy_engine_, auth_, config_.entity_tenant_id,
+        query_explain_limits);
     // Initialize OPA REST evaluation (optional); enabled when
     // THEMIS_OPA_ENDPOINT_URL is set. OpaAdapter::Config defaults to REST here;
     // this server path does not opt into local WASM mode. If REST is unreachable
@@ -3681,6 +3702,11 @@ void HttpServer::start() {
             query::registerQueryReadMcpEndpoint(
                 *mcp_server_, query_read_operation_);
             mcp_batch_b6_registered_ = true;
+        }
+        if (!mcp_batch_b10_registered_) {
+            query::registerQueryExplainMcpEndpoint(
+                *mcp_server_, query_explain_operation_);
+            mcp_batch_b10_registered_ = true;
         }
         if (!mcp_batch_b7_registered_) {
             vector_index_list_read_operation_ =

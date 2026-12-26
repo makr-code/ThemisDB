@@ -134,11 +134,10 @@ struct VersionResult {
 ///   svm.rollbackToVersion("users", 1, "admin");
 ///
 /**
- * @thread_safety Thread-safe. All public operations are serialized internally
- *                by one mutex, including nested version/diff/migration reads.
- *                Synchronous RocksDB and SchemaManager calls complete before
- *                the operation mutex is released; no external caller lock is
- *                required.
+ * @note Thread safety: all public operations are serialized internally by one
+ *       mutex, including nested version/diff/migration reads. Synchronous
+ *       RocksDB and SchemaManager calls complete before the operation mutex is
+ *       released; no external caller lock is required.
  */
 class SchemaVersionManager {
 public:

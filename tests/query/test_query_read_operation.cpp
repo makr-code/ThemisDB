@@ -3,22 +3,30 @@
 #include "index/graph_index.h"
 #include "index/secondary_index.h"
 #include "index/vector_index.h"
+#include "query/query_explain_operation.h"
 #include "query/query_read_operation.h"
 #include "query/query_engine.h"
+#include "server/auth_middleware.h"
 #include "server/policy_engine.h"
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <memory>
 #include <stop_token>
 #include <string>
+#include <utility>
 
 namespace {
 
 using themis::PolicyEngine;
+using themis::query::QueryExplainContext;
+using themis::query::QueryExplainErrorCode;
+using themis::query::QueryExplainLimits;
+using themis::query::QueryExplainOperation;
 using themis::query::QueryReadContext;
 using themis::query::QueryReadErrorCode;
 using themis::query::QueryReadLimits;
@@ -47,6 +55,17 @@ protected:
         *database_, *secondary_, *graph_, vector_.get(), nullptr);
     policy_ = std::make_shared<PolicyEngine>();
     grant("orders");
+    auth_ = std::make_shared<themis::AuthMiddleware>();
+    themis::AuthMiddleware::TokenConfig token;
+    token.token = "query-explain-operation-token";
+    token.user_id = "alice";
+    token.tenant_id = "tenant-a";
+    token.scopes = {"admin", "data:read"};
+    auth_->addToken(std::move(token));
+    const auto authorization =
+        auth_->authorize("query-explain-operation-token", "admin");
+    ASSERT_TRUE(authorization.authorized) << authorization.reason;
+    credential_revision_ = authorization.credential_revision_handle;
     ASSERT_TRUE(secondary_->put(
         "orders",
         themis::BaseEntity::fromFields(
@@ -58,6 +77,7 @@ protected:
   }
 
   void TearDown() override {
+    auth_.reset();
     engine_.reset();
     vector_.reset();
     graph_.reset();
@@ -94,6 +114,17 @@ protected:
         engine_, policy_, "tenant-a", limits);
   }
 
+  [[nodiscard]] QueryExplainContext explainContext() const {
+    return {"alice", "tenant-a", credential_revision_, "trace", std::nullopt,
+            std::stop_token{}};
+  }
+
+  [[nodiscard]] std::shared_ptr<QueryExplainOperation>
+  explainOperation(QueryExplainLimits limits = {}) const {
+    return std::make_shared<QueryExplainOperation>(
+        engine_, policy_, auth_, "tenant-a", limits);
+  }
+
   std::filesystem::path path_;
   std::shared_ptr<themis::RocksDBWrapper> database_;
   std::shared_ptr<themis::SecondaryIndexManager> secondary_;
@@ -101,6 +132,8 @@ protected:
   std::shared_ptr<themis::VectorIndexManager> vector_;
   std::shared_ptr<themis::query::QueryEngine> engine_;
   std::shared_ptr<PolicyEngine> policy_;
+  std::shared_ptr<themis::AuthMiddleware> auth_;
+  std::string credential_revision_;
 };
 
 TEST_F(QueryReadOperationTest, ExecutesAqlSqlAndCypherWithCompatibleResults) {
@@ -234,6 +267,141 @@ TEST_F(QueryReadOperationTest, RejectsUnsupportedBoundedExecutionShapes) {
   ASSERT_TRUE(traversal.error);
   EXPECT_EQ(traversal.error->code,
             QueryReadErrorCode::bounded_execution_unsupported);
+}
+
+TEST_F(QueryReadOperationTest, ExplainUsesRealPlannerForAqlSqlAndCypher) {
+  const std::array<std::pair<std::string, std::string>, 3> cases{{
+      {"FOR x IN orders RETURN x", "AQL"},
+      {"SELECT * FROM orders", "sql"},
+      {"MATCH (n:orders) RETURN n", "cypher"}}};
+  for (const auto &[query, language] : cases) {
+    const auto outcome = explainOperation()->execute(
+        explainContext(),
+        {{"query", query}, {"language", language},
+         {"analyze", true}});
+    ASSERT_TRUE(outcome.succeeded())
+        << (outcome.error ? outcome.error->message : std::string{});
+    ASSERT_TRUE(outcome.result->plan.is_object());
+    EXPECT_EQ(outcome.result->plan["mode"], "EXPLAIN");
+    EXPECT_TRUE(outcome.result->plan.contains("plan"));
+    EXPECT_FALSE(outcome.result->plan["plan"].empty());
+    EXPECT_EQ(outcome.result->query, query);
+    if (outcome.result->language == "aql") {
+      EXPECT_FALSE(outcome.result->transpiled_aql);
+    } else {
+      EXPECT_TRUE(outcome.result->transpiled_aql);
+    }
+  }
+
+  const auto automatic = explainOperation()->execute(
+      explainContext(),
+      {{"query", "SELECT * FROM orders"}, {"language", " auto "}});
+  ASSERT_TRUE(automatic.succeeded());
+  EXPECT_EQ(automatic.result->language, "sql");
+}
+
+TEST_F(QueryReadOperationTest, ExplainRejectsInvalidAndUnauthorizedInput) {
+  EXPECT_EQ(
+      explainOperation()
+          ->execute(explainContext(), {{"query", "nonsense"}})
+          .error->code,
+      QueryExplainErrorCode::invalid_query);
+  EXPECT_EQ(
+      explainOperation()
+          ->execute(explainContext(),
+                    {{"query", "FOR x IN orders RETURN x"},
+                     {"language", "sparql"}})
+          .error->code,
+      QueryExplainErrorCode::invalid_language);
+  EXPECT_EQ(
+      explainOperation()
+          ->execute(explainContext(),
+                    {{"query", "FOR x IN orders RETURN x"},
+                     {"bind_vars", json::object()}})
+          .error->code,
+      QueryExplainErrorCode::bind_variables_unsupported);
+
+  const auto denied = explainOperation()->execute(
+      explainContext(),
+      {{"query",
+        "FOR x IN orders FOR y IN protected RETURN {x:x,y:y}"}});
+  ASSERT_TRUE(denied.error);
+  EXPECT_EQ(denied.error->code, QueryExplainErrorCode::forbidden);
+
+  auto mismatch = explainContext();
+  mismatch.tenant_id = "tenant-b";
+  EXPECT_EQ(
+      explainOperation()
+          ->execute(mismatch, {{"query", "FOR x IN orders RETURN x"}})
+          .error->code,
+      QueryExplainErrorCode::tenant_mismatch);
+}
+
+TEST_F(QueryReadOperationTest, ExplainFailsForMissingAndStaleProviders) {
+  QueryExplainOperation missing_engine(
+      nullptr, policy_, auth_, "tenant-a", QueryExplainLimits{});
+  EXPECT_EQ(
+      missing_engine
+          .execute(explainContext(),
+                   {{"query", "FOR x IN orders RETURN x"}})
+          .error->code,
+      QueryExplainErrorCode::provider_unavailable);
+
+  QueryExplainOperation missing_auth(
+      engine_, policy_, nullptr, "tenant-a", QueryExplainLimits{});
+  EXPECT_EQ(
+      missing_auth
+          .execute(explainContext(),
+                   {{"query", "FOR x IN orders RETURN x"}})
+          .error->code,
+      QueryExplainErrorCode::provider_unavailable);
+
+  auth_->removeToken("query-explain-operation-token");
+  const auto stale = explainOperation()->execute(
+      explainContext(), {{"query", "FOR x IN orders RETURN x"}});
+  ASSERT_TRUE(stale.error);
+  EXPECT_EQ(stale.error->code, QueryExplainErrorCode::credential_stale);
+}
+
+TEST_F(QueryReadOperationTest, ExplainEnforcesStopAndByteBounds) {
+  std::stop_source cancellation;
+  auto cancelled_context = explainContext();
+  cancelled_context.cancellation = cancellation.get_token();
+  cancellation.request_stop();
+  EXPECT_EQ(
+      explainOperation()
+          ->execute(cancelled_context,
+                    {{"query", "FOR x IN orders RETURN x"}})
+          .error->code,
+      QueryExplainErrorCode::cancelled);
+
+  auto deadline_context = explainContext();
+  deadline_context.deadline =
+      std::chrono::steady_clock::now() - std::chrono::milliseconds{1};
+  EXPECT_EQ(
+      explainOperation()
+          ->execute(deadline_context,
+                    {{"query", "FOR x IN orders RETURN x"}})
+          .error->code,
+      QueryExplainErrorCode::deadline_exceeded);
+
+  QueryExplainLimits input_limits;
+  input_limits.max_query_input_bytes = 1;
+  EXPECT_EQ(
+      explainOperation(input_limits)
+          ->execute(explainContext(),
+                    {{"query", "FOR x IN orders RETURN x"}})
+          .error->code,
+      QueryExplainErrorCode::query_input_limit_exceeded);
+
+  QueryExplainLimits plan_limits;
+  plan_limits.max_serialized_plan_bytes = 1;
+  EXPECT_EQ(
+      explainOperation(plan_limits)
+          ->execute(explainContext(),
+                    {{"query", "FOR x IN orders RETURN x"}})
+          .error->code,
+      QueryExplainErrorCode::serialized_plan_limit_exceeded);
 }
 
 } // namespace

@@ -551,13 +551,6 @@ private:
      * @return Return value.
      */
     json toolRagRetrieve(const json& args);
-    /**
-     * @brief Tool Explain Query.
-     * @param[in] args Input parameter.
-     * @return Return value.
-     */
-    json toolExplainQuery(const json& args);
-
     // Default resource handlers
     /**
      * @brief Register Default Resources.

@@ -35,8 +35,14 @@ engine and database tenant; normalizes and transpiles the accepted languages;
 authorizes every explicit collection before engine access; blocks DML and
 unsupported bounded query shapes; and returns typed cancellation, deadline,
 row, serialized-result, policy and provider outcomes. Successful MCP JSON and
-the public tool schema remain unchanged. Explain, traversal and vector/RAG
-tools are intentionally not migrated by this operation.
+the public tool schema remain unchanged. Batch B10 now gives `explain_query`
+the same canonical language and collection-preparation path through
+`QueryExplainOperation`. It uses the exact host engine/policy/tenant
+identities, revalidates the MCP credential, calls only
+`explainAql(..., false)`, bounds query and serialized-plan bytes, and checks
+stop/deadline before and after the synchronous planner without claiming
+interruptibility. Traversal execution and vector/RAG tools remain outside the
+query-read migration.
 
 The canonical `SQLParser` and the RocksDB-backed `RelationalSqlExecutor` now
 provide the bounded PostgreSQL/BenchBase slice: persisted table/index

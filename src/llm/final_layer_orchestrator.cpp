@@ -263,7 +263,62 @@ FinalLayerResolution FinalLayerOrchestrator::resolve(const FinalLayerRequest& re
     };
 
     const FinalLayerPackage* package = nullptr;
-    if (!request.requested_package_id.empty()) {
+    if (request.selection_profile.has_value() != request.host_inventory.has_value()) {
+        resolution.routing_reason_code = std::string(observability::reason_codes::final_layer::kPackageUnresolved);
+        resolution.fallback_mode = std::string(observability::reason_codes::fallback_mode::kFailClosed);
+        resolution.fallback_reason_code = std::string(observability::reason_codes::final_layer::kFallbackPackageSelectionFailed);
+        resolution.errors.push_back("Pinned profile and host inventory must be supplied together");
+        resolution.model_selection = ModelSelectionDecision{
+            false, ModelSelectionReasonCode::Unsupported, resolution.errors.back(), std::nullopt};
+        emit_resolution();
+        return resolution;
+    }
+    if (request.selection_profile && request.host_inventory) {
+        if (!model_router_) {
+            resolution.routing_reason_code = std::string(observability::reason_codes::final_layer::kPackageUnresolved);
+            resolution.fallback_mode = std::string(observability::reason_codes::fallback_mode::kFailClosed);
+            resolution.fallback_reason_code = std::string(observability::reason_codes::final_layer::kFallbackPackageSelectionFailed);
+            resolution.errors.push_back("Profile-aware model router is unavailable");
+            resolution.model_selection = ModelSelectionDecision{
+                false, ModelSelectionReasonCode::ModelUnavailable,
+                resolution.errors.back(), std::nullopt};
+            emit_resolution();
+            return resolution;
+        }
+        const auto decision = model_router_->select(
+            *request.selection_profile, *request.host_inventory,
+            request.prompt, request.metadata);
+        resolution.model_selection = decision;
+        if (!decision.selected || !decision.plan) {
+            resolution.routing_reason_code = std::string(observability::reason_codes::final_layer::kPackageUnresolved);
+            resolution.fallback_mode = std::string(observability::reason_codes::fallback_mode::kFailClosed);
+            resolution.fallback_reason_code = std::string(observability::reason_codes::final_layer::kFallbackPackageSelectionFailed);
+            resolution.errors.push_back(decision.reason);
+            emit_resolution();
+            return resolution;
+        }
+        package = findActivePackageForModel(decision.plan->model_id);
+        if (!package) {
+            resolution.routing_reason_code = std::string(observability::reason_codes::final_layer::kPackageUnresolved);
+            resolution.fallback_mode = std::string(observability::reason_codes::fallback_mode::kFailClosed);
+            resolution.fallback_reason_code = std::string(observability::reason_codes::final_layer::kFallbackPackageSelectionFailed);
+            resolution.errors.push_back(
+                "No active final-layer package owns selected model '" +
+                decision.plan->model_id + "'");
+            emit_resolution();
+            return resolution;
+        }
+        if (!request.requested_package_id.empty() &&
+            package->package_id != request.requested_package_id) {
+            resolution.routing_reason_code = std::string(observability::reason_codes::final_layer::kPackageUnresolved);
+            resolution.fallback_mode = std::string(observability::reason_codes::fallback_mode::kFailClosed);
+            resolution.fallback_reason_code = std::string(observability::reason_codes::final_layer::kFallbackPackageSelectionFailed);
+            resolution.errors.push_back(
+                "Requested package does not own the profile-selected model");
+            emit_resolution();
+            return resolution;
+        }
+    } else if (!request.requested_package_id.empty()) {
         package = findPackageById(request.requested_package_id);
         if (!package) {
             resolution.routing_reason_code = std::string(observability::reason_codes::final_layer::kPackageNotFound);
@@ -280,6 +335,19 @@ FinalLayerResolution FinalLayerOrchestrator::resolve(const FinalLayerRequest& re
             resolution.routing_reason = "model router matched rule '" + routed.rule_id + "'";
             resolution.routing_reason_code = std::string(observability::reason_codes::final_layer::kRoutedByModelRule);
             resolution.model_id = routed.model_id;
+            if (!package) {
+                resolution.routing_reason_code = std::string(observability::reason_codes::final_layer::kPackageUnresolved);
+                resolution.fallback_mode = std::string(observability::reason_codes::fallback_mode::kFailClosed);
+                resolution.fallback_reason_code = std::string(observability::reason_codes::final_layer::kFallbackPackageSelectionFailed);
+                resolution.errors.push_back(
+                    "Matched model '" + routed.model_id +
+                    "' has no active final-layer package");
+                resolution.model_selection = ModelSelectionDecision{
+                    false, ModelSelectionReasonCode::ModelUnavailable,
+                    resolution.errors.back(), std::nullopt};
+                emit_resolution();
+                return resolution;
+            }
         }
     }
 

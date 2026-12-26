@@ -8,98 +8,20 @@
 
 #include "query/query_read_operation.h"
 
-#include "query/aql_parser.h"
+#include "query_operation_input.h"
+
 #include "query/aql_runner.h"
-#include "query/aql_safety_validator.h"
-#include "query/aql_translator.h"
-#include "query/cypher_parser.h"
 #include "query/query_engine.h"
 #include "query/request_context.h"
-#include "query/sql_parser.h"
 #include "server/policy_engine.h"
 #include "utils/error_registry.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cstdint>
-#include <set>
-#include <string_view>
 #include <utility>
 
 namespace themis::query {
 namespace {
-
-[[nodiscard]] std::string trimLower(std::string value) {
-  const auto is_space = [](unsigned char ch) {
-    return std::isspace(ch) != 0;
-  };
-  const auto first =
-      std::find_if_not(value.begin(), value.end(), is_space);
-  const auto last = std::find_if_not(value.rbegin(), value.rend(), is_space)
-                        .base();
-  if (first >= last) {
-    return {};
-  }
-  value.assign(first, last);
-  std::transform(value.begin(), value.end(), value.begin(),
-                 [](unsigned char ch) {
-                   return static_cast<char>(std::tolower(ch));
-                 });
-  return value;
-}
-
-[[nodiscard]] std::string upper(std::string_view value) {
-  std::string result(value);
-  std::transform(result.begin(), result.end(), result.begin(),
-                 [](unsigned char ch) {
-                   return static_cast<char>(std::toupper(ch));
-                 });
-  return result;
-}
-
-[[nodiscard]] std::string normalizedLanguage(std::string language,
-                                             const std::string &query) {
-  language = trimLower(std::move(language));
-  if (language != "auto") {
-    return language;
-  }
-  const auto upper_query = upper(query);
-  if (upper_query.find("FOR ") != std::string::npos &&
-      upper_query.find("RETURN") != std::string::npos) {
-    return "aql";
-  }
-  if (upper_query.find("SELECT") != std::string::npos) {
-    return "sql";
-  }
-  if (upper_query.find("MATCH") != std::string::npos) {
-    return "cypher";
-  }
-  return "aql";
-}
-
-void collectCollections(const nlohmann::json &value,
-                        std::set<std::string> &collections) {
-  if (value.is_object()) {
-    if (value.contains("type") && value["type"].is_string() &&
-        value["type"] == "for") {
-      if (value.contains("collection") && value["collection"].is_string()) {
-        const auto collection = value["collection"].get<std::string>();
-        if (!collection.empty()) {
-          collections.insert(collection);
-        }
-      }
-    }
-    for (const auto &child : value) {
-      collectCollections(child, collections);
-    }
-    return;
-  }
-  if (value.is_array()) {
-    for (const auto &child : value) {
-      collectCollections(child, collections);
-    }
-  }
-}
 
 [[nodiscard]] bool stopTokenRequested(const void *state) noexcept {
   const auto *token = static_cast<const std::stop_token *>(state);
@@ -204,98 +126,24 @@ QueryReadOperation::execute(const QueryReadContext &context,
     return stopped;
   }
 
-  const auto raw_query =
-      arguments["query"].get_ref<const std::string &>();
-  const auto requested_language =
-      arguments.contains("language") && arguments["language"].is_string()
-          ? arguments["language"].get<std::string>()
-          : std::string{"aql"};
-  const auto language = normalizedLanguage(requested_language, raw_query);
-  if (language != "aql" && language != "sql" && language != "cypher") {
-    return QueryReadOutcome::failure(
-        QueryReadErrorCode::invalid_language,
-        "Unsupported query language: " + language);
-  }
-  if (arguments.contains("language") &&
-      !arguments["language"].is_string()) {
-    return QueryReadOutcome::failure(
-        QueryReadErrorCode::invalid_language,
-        "Query language must be a string");
-  }
-
-  std::string effective_aql = raw_query;
-  if (language == "sql") {
-    SQLParser parser;
-    const auto parsed = parser.parse(raw_query);
-    if (!parsed) {
-      return QueryReadOutcome::failure(
-          QueryReadErrorCode::invalid_query,
-          "SQL query cannot be parsed: " + parsed.error().message());
+  const auto prepared =
+      detail::prepareQueryOperationInput(arguments, true);
+  if (!prepared.succeeded()) {
+    auto code = QueryReadErrorCode::invalid_query;
+    if (prepared.error_code ==
+        detail::QueryOperationInputErrorCode::invalid_language) {
+      code = QueryReadErrorCode::invalid_language;
+    } else if (prepared.error_code ==
+               detail::QueryOperationInputErrorCode::read_only_violation) {
+      code = QueryReadErrorCode::read_only_violation;
+    } else if (prepared.error_code ==
+               detail::QueryOperationInputErrorCode::
+                   bounded_execution_unsupported) {
+      code = QueryReadErrorCode::bounded_execution_unsupported;
     }
-    SQLToAQLTranspiler transpiler;
-    const auto transpiled = transpiler.transpile(*parsed);
-    if (!transpiled) {
-      return QueryReadOutcome::failure(
-          QueryReadErrorCode::invalid_query,
-          "SQL query cannot be translated to AQL: " +
-              transpiled.error().message());
-    }
-    effective_aql = *transpiled;
-  } else if (language == "cypher") {
-    CypherParser parser;
-    const auto parsed = parser.parse(raw_query);
-    if (!parsed) {
-      return QueryReadOutcome::failure(
-          QueryReadErrorCode::invalid_query,
-          "Cypher query cannot be parsed: " + parsed.error().message());
-    }
-    CypherToAQLTranspiler transpiler;
-    const auto transpiled = transpiler.transpile(*parsed);
-    if (!transpiled) {
-      return QueryReadOutcome::failure(
-          QueryReadErrorCode::invalid_query,
-          "Cypher query cannot be translated to AQL: " +
-              transpiled.error().message());
-    }
-    effective_aql = *transpiled;
+    return QueryReadOutcome::failure(code, prepared.error_message);
   }
-
-  const AqlSafetyValidator validator;
-  if (const auto violation = validator.validate(effective_aql)) {
-    return QueryReadOutcome::failure(
-        QueryReadErrorCode::read_only_violation, violation->message);
-  }
-
-  AQLParser parser;
-  const auto parsed_aql = parser.parse(effective_aql);
-  if (!parsed_aql || !*parsed_aql) {
-    return QueryReadOutcome::failure(
-        QueryReadErrorCode::invalid_query,
-        parsed_aql ? "AQL query cannot be parsed"
-                   : "AQL query cannot be parsed: " +
-                         parsed_aql.error().message());
-  }
-  const auto translation = AQLTranslator::translate(*parsed_aql);
-  if (!translation.success) {
-    return QueryReadOutcome::failure(
-        QueryReadErrorCode::invalid_query,
-        "AQL query cannot be translated: " + translation.error_message);
-  }
-  if (translation.traversal || translation.vector_geo ||
-      translation.content_geo || translation.disjunctive) {
-    return QueryReadOutcome::failure(
-        QueryReadErrorCode::bounded_execution_unsupported,
-        "The requested AQL execution shape does not expose complete "
-        "cooperative cancellation and bounded-work behavior");
-  }
-
-  std::set<std::string> collections;
-  collectCollections((*parsed_aql)->toJSON(), collections);
-  if (collections.empty()) {
-    return QueryReadOutcome::failure(
-        QueryReadErrorCode::invalid_query,
-        "Query must address at least one explicit collection");
-  }
+  const auto &input = *prepared.value;
 
   stopped = stopFailure(context, deadline);
   if (!stopped.succeeded()) {
@@ -303,9 +151,9 @@ QueryReadOperation::execute(const QueryReadContext &context,
   }
 
   std::vector<PolicyEngine::TenantCollectionGrant> grants;
-  grants.reserve(collections.size());
+  grants.reserve(input.collections.size());
   try {
-    for (const auto &collection : collections) {
+    for (const auto &collection : input.collections) {
       const auto decision = policy_engine_->authorizeTenantCollection(
           context.principal, context.tenant_id, collection, "read");
       if (!decision.allowed || !decision.grant ||
@@ -343,7 +191,7 @@ QueryReadOperation::execute(const QueryReadContext &context,
   request = request.withFullScanEntryLimit(limits_.full_scan_entry_limit);
   StopReason stop_reason = StopReason::None;
   const auto execution = executeAql(
-      effective_aql, *query_engine_, request, &stop_reason);
+      input.effective_aql, *query_engine_, request, &stop_reason);
   if (!execution) {
     if (stop_reason == StopReason::Cancelled ||
         execution.error().code() == errors::ErrorCode::ERR_QUERY_CANCELLED) {
@@ -405,10 +253,7 @@ QueryReadOperation::execute(const QueryReadContext &context,
   }
 
   return QueryReadOutcome::success(
-      {raw_query, language,
-       language == "aql"
-           ? std::optional<std::string>{}
-           : std::optional<std::string>{effective_aql},
+      {input.query, input.language, input.transpiled_aql,
        results});
 }
 

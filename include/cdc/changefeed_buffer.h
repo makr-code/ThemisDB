@@ -154,9 +154,13 @@ public:
      * @param[in] event Event to accept. Its key must be non-empty and the
      *        admission must fit the configured count and byte bounds.
      * @return The accepted event with sequence zero. Sequence zero means the
-     *         event has not yet been published to the Changefeed.
+     *         event has not yet been published to the Changefeed. If an
+     *         in-admission threshold flush fails, `_cdc_flush_pending=true`
+     *         explicitly marks the retained event as pending.
      * @throws CDCException with BUFFER_NOT_RUNNING outside the started
-     *         lifecycle or BUFFER_OVERFLOW when admission fails.
+     *         lifecycle or BUFFER_OVERFLOW when admission fails. A post-admission
+     *         threshold-flush failure is not an admission rejection and is
+     *         returned as pending metadata.
      * @note Acceptance alone is not an at-least-once guarantee. The buffer
      *       retains ownership until feed publication or durable DLQ transfer.
      * @thread_safety Concurrent calls are admitted in one serialized order.
@@ -197,7 +201,7 @@ public:
      * @brief Reset Metrics.
      * @details Calls: reset().
      */
-    void resetMetrics() { metrics_.reset(); }
+    void resetMetrics();
     
     ChangefeedBufferConfig getConfig() const;
     
@@ -318,6 +322,7 @@ private:
     
     // Enhanced metrics (P1 feature)
     CDCMetrics metrics_;
+    mutable std::mutex metrics_mutex_;
     
     // Helper functions
     /**

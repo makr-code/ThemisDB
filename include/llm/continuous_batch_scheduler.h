@@ -15,6 +15,7 @@
 #include "llm/paged_kv_cache.h"
 #include "llm/grafana_metrics.h"
 #include "llm/token_quota_manager.h"
+#include "llm/model_lease.h"
 #include <vector>
 #include <queue>
 #include <mutex>
@@ -42,7 +43,6 @@ public:
         bool enable_preemption = true;
         bool enable_chunked_prefill = true;    // Chunk large prefills
         size_t prefill_chunk_size = 512;       // Tokens per prefill chunk
-        bool enable_adaptive_batch_retry = false; // Retry decode failures with downshift
         
         // Priority scheduling
         bool enable_priority_scheduling = true;
@@ -62,6 +62,12 @@ public:
         // ContinuousBatchExecutor: one llama sequence id per admitted request.
         // 0 means unlimited (legacy behaviour; only max_batch_size applies).
         size_t max_active_sequences = 0;
+
+        std::function<size_t(const std::string&)> exact_tokenizer;
+        std::shared_ptr<ModelLeaseRegistry> lease_registry;
+        std::uint64_t host_inventory_generation = 0;
+        std::uint64_t kv_bytes_per_token = 0;
+        std::uint64_t lookup_table_bytes_per_request = 0;
     };
     // Backwards-compatibility alias: older callers used `ContinuousBatchScheduler::Config`
     using Config = SchedulerConfig;
@@ -116,6 +122,7 @@ public:
         // and are kept alive by the scheduler even when cancelled meanwhile, so the
         // raw pointer handed to the executor stays valid for the whole step.
         bool in_flight = false;
+        std::optional<ModelLease> admission_lease;
     };
 
     /**
@@ -191,18 +198,13 @@ public:
      * @param[in] callback Invoked under the scheduler lock with the final response
      *            when the request completes or fails; must not call back into the
      *            scheduler.  May be empty.
-     * @param[in] exact_prompt_tokens Exact prompt length in model tokens when the
-     *            caller already tokenized the prompt (executor path).  0 keeps the
-     *            legacy character-based estimate (prompt.length() / 4).
-     * @return Scheduler request id, or an empty string when the request was rejected
-     *         by backpressure (max_queue_depth) or by the token quota manager.
+     * @return Scheduler request id, or an empty string when admission rejects.
      * @note Thread-safe.
      */
     std::string submitRequest(
         const InferenceRequest& request,
         RequestPriority priority = RequestPriority::NORMAL,
-        std::function<void(const InferenceResponse&)> callback = nullptr,
-        size_t exact_prompt_tokens = 0
+        std::function<void(const InferenceResponse&)> callback = nullptr
     );
     
     // Request management
@@ -316,7 +318,6 @@ public:
         
         size_t current_batch_size = 0;
         size_t max_batch_size_seen = 0;
-        size_t batch_retry_count = 0;
         size_t adaptive_prefill_chunk_size_tokens = 0;
         // Current combined depth of waiting + active requests
         size_t current_queue_depth = 0;

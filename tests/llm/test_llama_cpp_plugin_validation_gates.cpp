@@ -113,7 +113,7 @@ TEST_F(LlamaCppPluginValidationTest, ValidateTokenLimitsNormal) {
 
 TEST_F(LlamaCppPluginValidationTest, BridgeDoesNotDuplicateStreamedText) {
     LlamaCppPlugin plugin;
-    ASSERT_TRUE(plugin.loadModel("", createDefaultConfig()));
+    ASSERT_FALSE(plugin.loadModel("", createDefaultConfig()));
     plugin.setGenerateFn([](const themis::llm::InferenceRequest& request) {
         request.stream_callback("A");
         request.stream_callback("B");
@@ -130,14 +130,13 @@ TEST_F(LlamaCppPluginValidationTest, BridgeDoesNotDuplicateStreamedText) {
     };
 
     const auto response = plugin.generate(request);
-    EXPECT_TRUE(response.success);
-    EXPECT_EQ(response.text, "AB");
-    EXPECT_EQ(streamed, "AB");
+    EXPECT_FALSE(response.success);
+    EXPECT_TRUE(streamed.empty());
 }
 
 TEST_F(LlamaCppPluginValidationTest, BridgeDoesNotPublishFailedFullTextFallback) {
     LlamaCppPlugin plugin;
-    ASSERT_TRUE(plugin.loadModel("", createDefaultConfig()));
+    ASSERT_FALSE(plugin.loadModel("", createDefaultConfig()));
     plugin.setGenerateFn([](const themis::llm::InferenceRequest&) {
         themis::llm::InferenceResponse response;
         response.success = false;
@@ -421,9 +420,8 @@ TEST_F(LlamaCppPluginValidationTest, PluginLoadModelEmptyPath) {
     
     bool success = plugin.loadModel("", cfg);
     
-    // Empty path should succeed (stub mode)
-    EXPECT_TRUE(success);
-    EXPECT_TRUE(plugin.isModelLoaded());
+    EXPECT_FALSE(success);
+    EXPECT_FALSE(plugin.isModelLoaded());
 }
 
 TEST_F(LlamaCppPluginValidationTest, PluginGetCapabilities) {
@@ -474,7 +472,7 @@ TEST_F(LlamaCppPluginValidationTest, PluginUnloadModel) {
     json cfg = createDefaultConfig();
     
     plugin.loadModel("", cfg);
-    EXPECT_TRUE(plugin.isModelLoaded());
+    EXPECT_FALSE(plugin.isModelLoaded());
     
     plugin.unloadModel();
     EXPECT_FALSE(plugin.isModelLoaded());

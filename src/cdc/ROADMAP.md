@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-06"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-26"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -139,7 +139,28 @@ The maturity gap is primarily consistency across process failure, source integra
   Last-Event-ID resume, bounded `max_events` live drains and the exported
   `vccdb_sse_dropped_events_total` counter after queue overflow. TLS,
   reconnect races, sanitizer evidence and durable consumer/group ownership
-  remain open.
+  remain open. On 2026-12-26, WebSocket consumer-group persistence switched
+  to versioned, length-delimited tenant/principal scopes with exact collection
+  and group/consumer boundaries, preventing delimiter-based identity
+  collisions. Plain and TLS upgrades now reject a foreign credential tenant
+  before the handshake even when that credential has a valid policy in its own
+  tenant. Evidence: `module_cdc_test_cdc_ws_handler_focused` and
+  `module_server_test_cdc_websocket_network_focused` built with 8 parallel
+  jobs from the warm F:-hosted sccache; the registered handler and real
+  network CTests both passed. The final handler suite additionally proves
+  delimiter-colliding group/consumer pairs and explicit IDs remain independent,
+  and that explicit `id` is used consistently by authorization and ACK
+  mutation. The real TCP network suite now also provisions tenant-scoped
+  groups, subscribes as the authenticated principal, durably ACKs an event,
+  disconnects, reconnects and resumes from the committed sequence while a
+  second tenant's offset remains zero. The isolated focused build passed both
+  `test_cdc_ws_handler_cdc_FocusedTests` and
+  `test_cdc_websocket_network_server_FocusedTests` (2/2, warm sccache hit
+  rate 98.03%). Keep this item open for sustained reconnect races, sanitizer
+  coverage and bounded-clock qualification of durable ownership. Final
+  isolation from unrelated LLM changes used a no-LLM Windows Debug build and
+  passed the handler, consumer-group and real WebSocket network CTests together
+  (3/3).
 
 - [x] **P1: Bound CDC HTTP replay and event polling**
   (Target: v2.5.0). Apply shared, documented bounds to `limit`,
@@ -272,8 +293,19 @@ The maturity gap is primarily consistency across process failure, source integra
   restart, strict delivery/ACK ranges, write failure, overlapping-manager
   stale ACK rejection and monotonic partition progress. ACK owner/config/offset
   validation and advancement now share one synchronous RocksDB transaction.
-  Reassignment with complete in-flight recovery, including a
-  separate-process ownership lease policy, remains open before closure.
+  On 2026-12-26 the owner record became a durable expiring lease with manager
+  instance identity and fencing epoch. Durable in-flight records survive
+  manager/reopen recovery; stale owners are rejected, expired leases move only
+  to an explicitly claiming consumer, and ACK renews its own expired lease
+  before committing. Idempotent group creation preserves the current fencing
+  token, and legacy bare owner values migrate even when they are valid JSON
+  primitives/arrays/objects. The isolated
+  `module_cdc_test_cdc_consumer_group_focused` target and registered CTest
+  passed with the 54 focused cases, including expiry takeover/renewal,
+  overlapping managers, restart recovery and parseable legacy ownership.
+  This remains `[~]` until separate-process clock-skew behavior is qualified
+  beyond the documented bounded-clock assumption and sanitizer/reassignment
+  evidence is retained.
 - [~] **P0: Make outbox identity and relay outcome durable**
   (Target: v2.5.0). The raw `rocksdb::Transaction*` overload uses
   `OutboxWriter::nextSequence`, which reserves under a RocksDB counter lock

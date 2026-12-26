@@ -691,7 +691,9 @@ set(THEMIS_QUERY_SOURCES
     ../src/rag/rag_provider.cpp
     # Query engine
     ../src/query/query_engine.cpp
+    ../src/query/query_operation_input.cpp
     ../src/query/query_read_operation.cpp
+    ../src/query/query_explain_operation.cpp
     ../src/query/query_executor.cpp
     ../src/search/hybrid_search.cpp
     ../src/search/query_expander.cpp
@@ -1330,6 +1332,7 @@ set(THEMIS_LLM_SOURCES
     ../src/llm/paged_kv_cache_manager.cpp
     ../src/llm/llm_plugin_manager.cpp
     ../src/llm/model_loader.cpp
+    ../src/llm/llama_resource_manager.cpp
     ../src/llm/model_quantization_pipeline.cpp
     ../src/llm/model_downloader.cpp
     ../src/llm/aql_train_parser.cpp
@@ -1346,6 +1349,10 @@ set(THEMIS_LLM_SOURCES
     ../src/llm/kv_prefix_transfer_manager.cpp
     ../src/llm/lookup_decoder.cpp
     ../src/llm/model_router.cpp
+    ../src/llm/model_capability_manifest.cpp
+    ../src/llm/model_selection_policy.cpp
+    ../src/llm/inference_placement_planner.cpp
+    ../src/llm/model_lease.cpp
     ../src/llm/adapter_registry.cpp
     ../src/llm/final_layer_orchestrator.cpp
     ../src/llm/inference_engine_enhanced.cpp
@@ -2189,7 +2196,8 @@ if(THEMIS_ENABLE_MCP)
     list(APPEND THEMIS_NETWORK_SOURCES
         ../src/server/endpoints/mcp_entity_read.cpp
         ../src/graph/endpoints/mcp_graph_node_read.cpp
-        ../src/query/endpoints/mcp_query_read.cpp)
+        ../src/query/endpoints/mcp_query_read.cpp
+        ../src/query/endpoints/mcp_query_explain.cpp)
 endif()
 
 if(NOT MessagePack_FOUND)

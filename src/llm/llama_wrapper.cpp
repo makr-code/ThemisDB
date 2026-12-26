@@ -630,7 +630,6 @@ bool LlamaWrapper::verifyModelIntegrity(
         spdlog::error("Unknown checksum type: {} for model {}", checksum_type, file_path);
         return false;
     }
-    
     if (calculated_checksum.empty()) {
         spdlog::error("Failed to calculate {} checksum for model: {}", checksum_type, file_path);
         return false;
@@ -711,32 +710,14 @@ bool LlamaWrapper::loadModel(
         return false;
     }
     
-    // Use lazy model loader (Ollama-style)
-    // Model loads on-demand during first inference
+    if (!config_obj.contains("placement_request")) {
+        transitionToState(WrapperState::ERROR_STATE,
+                          "An exact placement_request is required");
+        return false;
+    }
+
+    // Pass the single exact request unchanged to the placement planner.
     json load_config = config_obj;
-    if (!config_obj.contains("n_gpu_layers")) {
-        load_config["n_gpu_layers"] = config_.n_gpu_layers;
-    }
-    if (!config_obj.contains("n_ctx")) {
-        load_config["n_ctx"] = config_.n_ctx;
-    }
-    if (!config_obj.contains("n_batch")) {
-        load_config["n_batch"] = config_.n_batch;
-    }
-    if (!config_obj.contains("n_threads")) {
-        load_config["n_threads"] = config_.n_threads;
-    }
-    
-    // Pass performance optimization flags
-    if (!config_obj.contains("use_flash_attn")) {
-        load_config["use_flash_attn"] = config_.use_flash_attn;
-    }
-    if (!config_obj.contains("use_mmap")) {
-        load_config["use_mmap"] = config_.use_mmap;
-    }
-    if (!config_obj.contains("use_mlock")) {
-        load_config["use_mlock"] = config_.use_mlock;
-    }
     if (!config_obj.contains("enable_embeddings")) {
         load_config["enable_embeddings"] = config_.enable_embeddings;
     }
@@ -812,6 +793,13 @@ bool LlamaWrapper::loadModel(
         
         return false;
     }
+
+    if (!model->placement_plan) {
+        transitionToState(WrapperState::ERROR_STATE,
+                          "Loaded model has no exact placement plan");
+        return false;
+    }
+    active_placement_plan_ = model->placement_plan;
 
     const auto model_fingerprint =
         model->info.metadata.value("themis.base_model.sha256", std::string{});
@@ -1140,11 +1128,17 @@ void LlamaWrapper::unloadModel() {
     
     current_model_id_.clear();
     current_model_path_.clear();
+    active_placement_plan_.reset();
     
     // Transition to UNINITIALIZED state
     transitionToState(WrapperState::UNINITIALIZED, "Model unloaded");
     
     spdlog::info("Model unloaded");
+}
+
+std::optional<InferencePlacementPlan> LlamaWrapper::getActivePlacementPlan() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return active_placement_plan_;
 }
 
 /**
@@ -3578,6 +3572,25 @@ void LlamaWrapper::startBatchMode() {
         sched_config.enable_priority_scheduling = (config_.scheduler_policy == "priority");
         sched_config.enable_continuous_batching = true;
         
+        auto cached = model_loader_->getOrLoadModelShared(
+            current_model_id_, current_model_path_);
+        if (!cached || !cached->placement_plan) {
+            throw std::runtime_error("Batch mode requires an exact placement plan");
+        }
+        sched_config.exact_tokenizer = [this](const std::string& text) {
+            return tokenizeForBridge(text, true).size();
+        };
+        sched_config.lease_registry = model_loader_->leaseRegistry();
+        sched_config.host_inventory_generation =
+            cached->placement_plan->host_inventory_generation;
+        sched_config.kv_bytes_per_token =
+            cached->placement_plan->maximum_kv_tokens == 0
+                ? 0
+                : cached->placement_plan->maximum_kv_bytes /
+                  cached->placement_plan->maximum_kv_tokens;
+        sched_config.lookup_table_bytes_per_request =
+            cached->placement_plan->lookup_table_bytes;
+
         batch_scheduler_ = std::make_unique<ContinuousBatchScheduler>(
             sched_config,
             paged_kv_cache_.get()
@@ -3607,7 +3620,6 @@ void LlamaWrapper::startBatchMode() {
  */
 void LlamaWrapper::stopBatchMode() {
     std::lock_guard<std::mutex> lock(mutex_);
-    
     if (!batch_mode_active_) {
         spdlog::warn("Batch mode not active");
         return;
@@ -3642,7 +3654,7 @@ std::string LlamaWrapper::submitBatchRequest(
      * @param[in] mutex_ Input parameter.
      * @return Return value.
      */
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::unique_lock<std::mutex> lock(mutex_);
     
     if (!batch_mode_active_) {
         throw std::runtime_error("Batch mode not active. Call startBatchMode() first.");
@@ -3652,7 +3664,8 @@ std::string LlamaWrapper::submitBatchRequest(
     if (!batch_scheduler) {
         throw std::runtime_error("Batch scheduler not initialized");
     }
-    
+    lock.unlock();
+
     // Submit request to scheduler
     std::string request_id = batch_scheduler->submitRequest(request, priority, callback);
     

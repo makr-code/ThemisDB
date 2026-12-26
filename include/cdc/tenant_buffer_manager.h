@@ -40,6 +40,7 @@
 #include <string>
 #include <optional>
 #include <functional>
+#include <set>
 
 namespace themis {
 namespace cdc {
@@ -228,6 +229,7 @@ private:
         TenantStats stats;
         std::chrono::steady_clock::time_point last_event_time;
         std::atomic<bool> enabled{true};
+        std::atomic<bool> admission_open{true};
     };
     
     Changefeed* changefeed_;
@@ -235,6 +237,7 @@ private:
     
     // Tenant buffers: tenant_id -> buffer state
     std::map<std::string, std::shared_ptr<TenantBufferState>> tenant_buffers_;
+    std::set<std::string> removed_tenants_;
     mutable std::mutex buffers_mutex_;
     
     // Manager state

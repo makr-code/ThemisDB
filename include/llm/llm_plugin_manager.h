@@ -15,6 +15,7 @@
 #include "llm/grafana_metrics.h"
 #include "llm/llm_plugin_interface.h"
 #include "llm/llm_api_contract.h"
+#include "llm/model_router.h"
 #include "llm/ssm_state_store.h"
 
 #include <atomic>
@@ -111,6 +112,18 @@ public:
      * @return True when the operation succeeds.
      */
     bool hasPlugin(const std::string& name) const;
+
+    /**
+     * @brief Select from capability manifests owned by registered plugins.
+     * @return Exact selected plan or an explicit typed rejection.
+     * @note Plugin replacement and unregister update manifest ownership under
+     *       the same manager lock used by this selection snapshot.
+     */
+    [[nodiscard]] ModelSelectionDecision selectCapabilityModel(
+        const ModelSelectionProfile& profile,
+        const ModelHostInventory& inventory,
+        const std::string& prompt,
+        const json& metadata = json::object()) const;
     
     /**
      * @brief Get Aggregated Capabilities.
@@ -411,11 +424,13 @@ private:
     struct PluginEntry {
         std::string name;
         std::shared_ptr<ILLMPlugin> plugin;
+        std::optional<ModelCapabilityManifest> capability_manifest;
     };
     
     std::unordered_map<std::string, PluginEntry> plugins_;
     std::string default_plugin_name_;
     mutable std::mutex mutex_;
+    ModelRouter capability_router_;
 
     // Wave-B L7: thread-safety audit — added std::atomic/mutex for concurrent access
     // plugin_operation_count_ tracks total registerPlugin() calls atomically so that

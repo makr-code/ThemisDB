@@ -5,6 +5,8 @@
 #include "index/vector_index.h"
 #include "mcp_test_access.h"
 #include "query/query_engine.h"
+#include "query/query_explain_endpoints.h"
+#include "query/query_explain_operation.h"
 #include "query/query_read_endpoints.h"
 #include "query/query_read_operation.h"
 #include "server/auth_middleware.h"
@@ -80,6 +82,8 @@ protected:
     server_->attachDatabase(database_);
     operation_ = themis::query::makeQueryReadOperation(
         engine_, policy_, "tenant-a");
+    explain_operation_ = themis::query::makeQueryExplainOperation(
+        engine_, policy_, auth_, "tenant-a");
   }
 
   void TearDown() override {
@@ -88,6 +92,7 @@ protected:
     }
     server_.reset();
     operation_.reset();
+    explain_operation_.reset();
     engine_.reset();
     vector_.reset();
     graph_.reset();
@@ -104,6 +109,13 @@ protected:
   void startEndpoint(
       const std::shared_ptr<themis::query::QueryReadOperation> &operation) {
     themis::query::registerQueryReadMcpEndpoint(*server_, operation);
+    server_->setAuthorizationProviders(auth_, nullptr, "tenant-a");
+    server_->start();
+  }
+
+  void startExplainEndpoint(
+      const std::shared_ptr<themis::query::QueryExplainOperation> &operation) {
+    themis::query::registerQueryExplainMcpEndpoint(*server_, operation);
     server_->setAuthorizationProviders(auth_, nullptr, "tenant-a");
     server_->start();
   }
@@ -126,11 +138,17 @@ protected:
 
   [[nodiscard]] json callArguments(const json &arguments,
                                    std::string id = "call") const {
+    return callTool("query", arguments, std::move(id));
+  }
+
+  [[nodiscard]] json callTool(std::string name, const json &arguments,
+                              std::string id = "call") const {
     return dispatch({
         {"jsonrpc", "2.0"},
         {"id", std::move(id)},
         {"method", "tools/call"},
-        {"params", {{"name", "query"}, {"arguments", arguments}}}});
+        {"params",
+         {{"name", std::move(name)}, {"arguments", arguments}}}});
   }
 
   boost::asio::io_context io_context_;
@@ -143,6 +161,7 @@ protected:
   std::shared_ptr<themis::PolicyEngine> policy_;
   std::shared_ptr<themis::AuthMiddleware> auth_;
   std::shared_ptr<themis::query::QueryReadOperation> operation_;
+  std::shared_ptr<themis::query::QueryExplainOperation> explain_operation_;
   std::shared_ptr<themis::server::McpServer> server_;
 };
 
@@ -202,6 +221,58 @@ TEST_F(McpQueryReadEndpointTest, MissingOperationFailsExplicitly) {
   EXPECT_EQ(body["status"], "error");
   EXPECT_EQ(body["error_code"], "QUERY_PROVIDER_UNAVAILABLE");
   EXPECT_TRUE(response["result"]["isError"].get<bool>());
+}
+
+TEST_F(McpQueryReadEndpointTest,
+       ExplainRegistersCompatibleSchemaAndPublishesRealPlan) {
+  startExplainEndpoint(explain_operation_);
+  const auto listed = dispatch(
+      {{"jsonrpc", "2.0"}, {"id", "list-explain"}, {"method", "tools/list"}});
+  ASSERT_TRUE(listed.contains("result")) << listed.dump();
+  ASSERT_EQ(listed["result"]["tools"].size(), 1u);
+  const auto &tool = listed["result"]["tools"][0];
+  EXPECT_EQ(tool["name"], "explain_query");
+  EXPECT_EQ(tool["inputSchema"]["required"], json::array({"query"}));
+  EXPECT_EQ(tool["inputSchema"]["properties"]["language"]["enum"],
+            json::array({"aql", "cypher", "sql"}));
+
+  const auto response = callTool(
+      "explain_query",
+      {{"query", "SELECT * FROM orders"}, {"language", "sql"}});
+  ASSERT_TRUE(response.contains("result")) << response.dump();
+  EXPECT_FALSE(response["result"]["isError"].get<bool>());
+  const auto body = json::parse(
+      response["result"]["content"][0]["text"].get<std::string>());
+  EXPECT_EQ(body["status"], "success");
+  EXPECT_EQ(body["query"], "SELECT * FROM orders");
+  EXPECT_EQ(body["language"], "sql");
+  EXPECT_TRUE(body.contains("transpiled_aql"));
+  EXPECT_EQ(body["plan"]["mode"], "EXPLAIN");
+  EXPECT_TRUE(body["plan"].contains("plan"));
+}
+
+TEST_F(McpQueryReadEndpointTest, ExplainDenialAndMissingProviderAreTyped) {
+  startExplainEndpoint(explain_operation_);
+  const auto denied = callTool(
+      "explain_query",
+      {{"query", "FOR x IN protected RETURN x"}, {"language", "aql"}});
+  ASSERT_TRUE(denied.contains("result")) << denied.dump();
+  EXPECT_TRUE(denied["result"]["isError"].get<bool>());
+  EXPECT_EQ(json::parse(denied["result"]["content"][0]["text"]
+                            .get<std::string>())["error_code"],
+            "MCP_QUERY_EXPLAIN_ACCESS_DENIED");
+}
+
+TEST_F(McpQueryReadEndpointTest, MissingExplainOperationFailsExplicitly) {
+  startExplainEndpoint(nullptr);
+  const auto response = callTool(
+      "explain_query",
+      {{"query", "FOR x IN orders RETURN x"}, {"language", "aql"}});
+  ASSERT_TRUE(response.contains("result")) << response.dump();
+  EXPECT_TRUE(response["result"]["isError"].get<bool>());
+  const auto body = json::parse(
+      response["result"]["content"][0]["text"].get<std::string>());
+  EXPECT_EQ(body["error_code"], "QUERY_EXPLAIN_PROVIDER_UNAVAILABLE");
 }
 
 } // namespace

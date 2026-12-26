@@ -128,6 +128,24 @@ Status: Active
   and missing-provider network coverage establish the cutover; sustained-load
   qualification is outside that evidence.
 
+## Batch B10 canonical MCP query explain (2026-12-26)
+
+- `explain_query` is now a query-owned explicit endpoint over
+  `QueryExplainOperation`; `McpServer` no longer registers or implements a
+  local placeholder. The operation retains the exact host `QueryEngine`,
+  `PolicyEngine`, credential provider and database tenant.
+- AQL, SQL and Cypher use the same strict normalization/transpilation and exact
+  collection extraction as `QueryReadOperation`. Every collection is
+  authorized and policy-fenced before the operation's sole
+  `explainAql(..., false)` planner call. The MCP credential is revalidated at
+  transport and operation boundaries.
+- The endpoint preserves `query` and optional `language` and publishes the
+  real plan plus normalized language and applicable `transpiled_aql`.
+  Query-input and serialized-plan byte limits and typed invalid, denied,
+  unavailable/stale, stop, deadline and backend failures replace the empty
+  zero-cost response. The synchronous planner is checked only before and after
+  dispatch and is not claimed interruptible; `EXPLAIN ANALYZE` is absent.
+
 ## Curated module contexts
 
 - [Provider/Consumer Wiring Gaps](../../src/PROVIDER_CONSUMER_WIRING_GAPS.md) — 16 source-backed cross-module wiring gaps with issue-ready acceptance packets.
@@ -483,10 +501,13 @@ Status: Active
   context. The proposed MCP audit test file and a `security_scan_status`
   provider are absent. See
   [SVR-MCP-SEC-01](../../src/server/ROADMAP.md#mid-term-6-12-months).
-- Group 7 schema tools are registered but partial: schema diff returns empty
-  deltas, validation checks required/null fields only, and explain returns an
-  empty zero-cost plan. The separate schema-version/diff and AQL explain APIs
-  are not connected. See
+- Group 7 schema/query-plan tools are registered but schema diff and validation
+  remain bounded implementation slices: diff is persisted-history based rather
+  than a universal schema-comparison engine, and validation admits the supported
+  declared JSON types. MCP `explain_query` is a real query-owned AQL planner
+  contribution with SQL/Cypher transpilation, exact collection authorization,
+  credential revalidation and bounded publication; it is not an execution or
+  EXPLAIN ANALYZE path. See
   [SVR-MCP-SCHEMA-01](../../src/server/ROADMAP.md#short-term-3-6-months).
 
 

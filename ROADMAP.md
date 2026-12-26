@@ -294,6 +294,15 @@ repository-wide class-hierarchy census or a measured performance report.
   `themis_server`; focused query/graph CTests and the complete MCP network
   CTest passed.
 
+  Batch B10 moves `explain_query` out of `McpServer` into a query-owned
+  operation and explicit endpoint. It shares strict AQL/SQL/Cypher preparation
+  with `QueryReadOperation`, retains the exact host engine/policy/credential/
+  tenant identities, authorizes every collection before the sole
+  `explainAql(..., false)` planner call and publishes the real visualizer plan.
+  Query and serialized-plan bytes are bounded; stop/deadline are pre/post
+  checks around the non-interruptible synchronous planner. The old input schema
+  remains intact and no EXPLAIN ANALYZE path exists.
+
   Batch B8 adds `vector_index_inventory`, a distinct index-owned administrative
   MCP capability. It uses only the host-owned
   `ScopedVectorWriterRegistry`, requires the existing MCP network `admin`

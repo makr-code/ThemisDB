@@ -14,6 +14,8 @@ if(THEMIS_ENABLE_LLM)
         # Model conversion and management
         ../src/llm/lora_framework/gguf_converter.cpp
         ../src/llm/llama_resource_manager.cpp
+        ../src/llm/inference_placement_planner.cpp
+        ../src/llm/model_lease.cpp
         
         # Process analysis using LLM
         ../src/analytics/llm_process_analyzer.cpp

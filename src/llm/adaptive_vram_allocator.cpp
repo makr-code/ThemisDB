@@ -313,13 +313,14 @@ AdaptiveVRAMAllocator::calculateDualModelAllocation(
     const HardwareInfo&   hw,
     const InferenceConfig& config
 ) {
-    // INT4 precision: 0.5 bytes per parameter.
-    // A precision_bytes value of 0 in the draft config signals "use INT4 default".
-    constexpr float kInt4Bytes = 0.5f;
-    const float draft_precision =
-        (draft_config.precision_bytes > 0)
-            ? static_cast<float>(draft_config.precision_bytes)
-            : kInt4Bytes;
+    const float draft_precision = static_cast<float>(draft_config.precision_bytes);
+    if (!std::isfinite(draft_precision) || draft_precision <= 0.0f) {
+        DualModelAllocationPlan invalid_plan{};
+        invalid_plan.fits_in_vram = false;
+        invalid_plan.recommendation =
+            "Exact draft precision is required for dual-model allocation.";
+        return invalid_plan;
+    }
 
     // --- Draft model weight footprint -----------------------------------------
     const size_t draft_weights =
@@ -343,8 +344,7 @@ AdaptiveVRAMAllocator::calculateDualModelAllocation(
 
     // Add draft model weight footprint on top of the target model weights.
     plan.draft_model_weights  = draft_weights;
-    plan.draft_precision_bytes =
-        (draft_config.precision_bytes > 0) ? draft_config.precision_bytes : 0;
+    plan.draft_precision_bytes = draft_config.precision_bytes;
     if (!checked_add(plan.model_weights, draft_weights, plan.model_weights) ||
         !checked_add(plan.total, draft_weights, plan.total)) {
         plan.fits_in_vram = false;

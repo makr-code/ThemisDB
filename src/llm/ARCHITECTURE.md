@@ -72,6 +72,29 @@ Exact model backend not verifiable from final document text alone.
   base for unrelated providers; the [roadmap](ROADMAP.md) tracks independent
   compilation, backend contracts, fault tests and representative measurements.
 
+### Versioned model capability and selection boundary
+
+`ModelRouter` has a second, authoritative selection entry point based on a
+pinned `ModelSelectionProfile`, one host-inventory generation and validated
+`ModelCapabilityManifest` values. The existing rule router remains an input
+that constrains the candidate set; it cannot select a model outside the pinned
+profile or fall through after a matched target fails. Selection emits a
+deterministic `InferencePlacementPlan` decision digest.
+
+The production plugin ABI remains the existing `ILLMPlugin` vtable and
+`LLMCapabilities` layout. Model-specific phase-1 capability data crosses a
+separate source-safe versioned interface,
+`ILLMPluginCapabilityExtensionV1`. Hosts must recompile plugins that implement
+the extension. A plugin without it is not admitted to profile-aware selection.
+This avoids appending fields or virtual methods to the existing public plugin
+boundary; it does not claim binary compatibility for new v1 extension
+implementations.
+
+Phase 1 owns manifest/profile parsing and selection only. It does not infer
+runtime residency or change llama.cpp parameters. The plan's selection-only
+residency fields must be replaced by the Phase 2 exact planner before model
+loading.
+
 ### Tensor dtype conversion boundary
 
 `GPUTensor::to_dtype()` keeps CPU conversion in-process and, for CUDA tensors,

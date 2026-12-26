@@ -65,6 +65,24 @@ The existing `ILLMPlugin` vtable and `RAGContext` layout are unchanged.
 | `contextManager()` | `themis::llm::IInferenceEngine` | N/A (accessor) | IContextManager* (borrowed) | None | ✅ Provides ref to context controller | Borrowed ref; valid for engine lifetime | Internal; context is stateful |
 | `cancel()` | `themis::llm::IInferenceEngine` | CancellationToken (or call without param) | void (inference aborted, partial result may be available) | None | ✅ Thread-safe (signal-based) | N/A (cancellation only) | P0 (interrupt path) |
 
+### Versioned model capability selection
+
+`ModelCapabilityManifest::fromJson()` and `ModelSelectionProfile::fromJson()`
+are strict v1 parsers. Unknown fields, malformed digests, schema mismatch,
+invalid resource topology, duplicate set values and stale manifests are
+rejected. `ModelRouter::select()` uses a pinned candidate set and host
+generation; a matched rule only constrains policy and never authorizes an
+out-of-profile target or fallback. Unsupported model, tokenizer, license,
+locality and resource/deadline requirements return a typed `ModelSelectionDecision`.
+Identical validated inputs produce the same plan and SHA-256 decision digest.
+
+The existing `ILLMPlugin` vtable and `LLMCapabilities` layout are unchanged.
+`ILLMPluginCapabilityExtensionV1` is a separately versioned, source-recompiled
+extension interface. Plugin implementations lacking it remain outside
+profile-aware selection, without synthetic legacy capability values or alias
+behavior. Phase 1 plans are decisions only and must not be used to load models
+until the exact Phase 2 placement/reservation contract is implemented.
+
 ### Optional Agent Skill package API
 
 `themis::llm::SkillRegistry` is an opt-in, read-only filesystem catalog. Call

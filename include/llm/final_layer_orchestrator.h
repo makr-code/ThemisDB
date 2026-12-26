@@ -69,6 +69,8 @@ struct FinalLayerRequest {
     std::string upstream_routing_reason_code;
     std::string escalation_source_layer;
     bool allow_draft_adapter = true;
+    std::optional<ModelSelectionProfile> selection_profile;
+    std::optional<ModelHostInventory> host_inventory;
 };
 
 struct FinalLayerCompatibilityRow {
@@ -95,6 +97,7 @@ struct FinalLayerResolution {
     std::string escalation_source_layer;
     std::vector<std::string> errors;
     std::vector<std::string> warnings;
+    std::optional<ModelSelectionDecision> model_selection;
 };
 
 class FinalLayerOrchestrator {

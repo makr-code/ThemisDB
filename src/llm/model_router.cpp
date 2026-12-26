@@ -11,6 +11,7 @@
 
 #include "llm/model_router.h"
 #include <algorithm>
+#include <chrono>
 #include <stdexcept>
 #include <spdlog/spdlog.h>
 
@@ -259,6 +260,124 @@ RoutingResult ModelRouter::route(const std::string& prompt,
         }
     }
     return {};  // no match
+}
+
+void ModelRouter::registerCapabilityManifest(
+    const nlohmann::json& manifest_json,
+    const std::string& expected_artifact_sha256,
+    std::uint64_t now_unix_ms) {
+    if (now_unix_ms == 0) {
+        now_unix_ms = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count());
+    }
+    auto manifest =
+        ModelCapabilityManifest::fromJson(manifest_json, now_unix_ms);
+    if (!expected_artifact_sha256.empty() &&
+        expected_artifact_sha256 != manifest.artifact_sha256) {
+        throw ModelContractError(ModelContractErrorCode::DigestMismatch,
+                                 "Registered model artifact digest does not match the manifest");
+    }
+
+    std::lock_guard<std::mutex> lk(mutex_);
+    for (const auto& existing : capability_manifests_) {
+        if (existing.model_id == manifest.model_id) {
+            const auto same = existing.toJson() == manifest.toJson();
+            throw ModelContractError(
+                same ? ModelContractErrorCode::DuplicateModelId
+                     : ModelContractErrorCode::ConflictingManifest,
+                same ? "Duplicate capability manifest model ID"
+                     : "Conflicting capability manifests for model ID '" +
+                           manifest.model_id + "'");
+        }
+    }
+    capability_manifests_.push_back(std::move(manifest));
+}
+
+void ModelRouter::replaceCapabilityManifest(
+    const std::string& previous_model_id,
+    const nlohmann::json& manifest_json,
+    const std::string& expected_artifact_sha256,
+    std::uint64_t now_unix_ms) {
+    if (now_unix_ms == 0) {
+        now_unix_ms = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count());
+    }
+    auto replacement =
+        ModelCapabilityManifest::fromJson(manifest_json, now_unix_ms);
+    if (!expected_artifact_sha256.empty() &&
+        expected_artifact_sha256 != replacement.artifact_sha256) {
+        throw ModelContractError(ModelContractErrorCode::DigestMismatch,
+                                 "Registered model artifact digest does not match the manifest");
+    }
+
+    std::lock_guard<std::mutex> lk(mutex_);
+    const auto previous = std::find_if(
+        capability_manifests_.begin(), capability_manifests_.end(),
+        [&](const auto& manifest) { return manifest.model_id == previous_model_id; });
+    if (previous == capability_manifests_.end()) {
+        throw ModelContractError(ModelContractErrorCode::UnsupportedCapability,
+                                 "Previous capability manifest is not registered");
+    }
+    for (const auto& existing : capability_manifests_) {
+        if (&existing == &*previous) continue;
+        if (existing.model_id == replacement.model_id) {
+            throw ModelContractError(
+                ModelContractErrorCode::ConflictingManifest,
+                "Conflicting capability manifests for model ID '" +
+                    replacement.model_id + "'");
+        }
+    }
+    *previous = std::move(replacement);
+}
+
+bool ModelRouter::unregisterCapabilityManifest(const std::string& model_id) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    const auto it = std::find_if(
+        capability_manifests_.begin(), capability_manifests_.end(),
+        [&](const auto& manifest) { return manifest.model_id == model_id; });
+    if (it == capability_manifests_.end()) return false;
+    capability_manifests_.erase(it);
+    return true;
+}
+
+void ModelRouter::registerPluginCapabilityManifest(
+    const ILLMPlugin& plugin,
+    const std::string& expected_artifact_sha256,
+    std::uint64_t now_unix_ms) {
+    if (now_unix_ms == 0) {
+        now_unix_ms = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count());
+    }
+    const auto extension = parsePluginCapabilityManifestV1(plugin, now_unix_ms);
+    if (!extension) {
+        throw ModelContractError(
+            ModelContractErrorCode::UnsupportedCapability,
+            "Plugin does not implement ILLMPluginCapabilityExtensionV1");
+    }
+    registerCapabilityManifest(
+        extension->toJson(), expected_artifact_sha256, now_unix_ms);
+}
+
+ModelSelectionDecision ModelRouter::select(
+    const ModelSelectionProfile& profile,
+    const ModelHostInventory& inventory,
+    const std::string& prompt,
+    const nlohmann::json& metadata) const {
+    const auto rule = route(prompt, metadata);
+    std::optional<std::string> rule_model_id;
+    if (rule.matched) {
+        rule_model_id = rule.model_id;
+    }
+
+    std::vector<ModelCapabilityManifest> manifests;
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        manifests = capability_manifests_;
+    }
+    return ModelSelectionPolicy::select(profile, inventory, manifests, rule_model_id);
 }
 
 } // namespace llm

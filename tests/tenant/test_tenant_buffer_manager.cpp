@@ -452,6 +452,112 @@ TEST_F(TenantBufferManagerTest, ConcurrentMultiTenantAccess) {
     manager.stop();
 }
 
+TEST_F(TenantBufferManagerTest, ConcurrentTenantQuotaPreservesExactReservation) {
+    constexpr size_t kQuota = 12;
+    constexpr size_t kProducers = 6;
+    constexpr size_t kAttempts = 20;
+
+    ChangefeedBufferConfig default_config;
+    default_config.async_flush = false;
+    default_config.max_events_per_buffer = 1000;
+    TenantBufferManager manager(changefeed_.get(), default_config);
+
+    TenantConfig tenant;
+    tenant.tenant_id = "bounded";
+    tenant.enable_quotas = true;
+    tenant.max_buffered_events = kQuota;
+    tenant.max_memory_bytes = 4 * 1024 * 1024;
+    tenant.buffer_config = default_config;
+    manager.configureTenant(tenant);
+    manager.start();
+
+    std::atomic<size_t> admitted{0};
+    std::atomic<size_t> rejected{0};
+    std::vector<std::thread> producers;
+    for (size_t producer = 0; producer < kProducers; ++producer) {
+        producers.emplace_back([&, producer] {
+            for (size_t i = 0; i < kAttempts; ++i) {
+                try {
+                    manager.recordEvent(
+                        "bounded",
+                        make_event("bounded_" + std::to_string(producer) + "_" +
+                                   std::to_string(i)));
+                    ++admitted;
+                } catch (const CDCException& ex) {
+                    if (ex.code() == ErrorCode::BUFFER_OVERFLOW ||
+                        ex.code() == ErrorCode::TENANT_QUOTA_EXCEEDED) {
+                        ++rejected;
+                    } else {
+                        throw;
+                    }
+                }
+            }
+        });
+    }
+    for (auto& producer : producers) {
+        producer.join();
+    }
+
+    EXPECT_EQ(admitted.load(), kQuota);
+    EXPECT_EQ(rejected.load(), kProducers * kAttempts - kQuota);
+    const auto stats = manager.getTenantStats("bounded");
+    ASSERT_TRUE(stats.has_value());
+    EXPECT_EQ(stats->current_buffer_size, kQuota);
+    EXPECT_EQ(stats->events_recorded, kQuota);
+}
+
+TEST_F(TenantBufferManagerTest,
+       FlushAllCompletesIndependentTenantWhileAnotherCallbackIsBlocked) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 1000;
+    TenantBufferManager manager(changefeed_.get(), cfg);
+    manager.start();
+    manager.recordEvent("slow", make_event("slow_callback"));
+    manager.recordEvent("fast", make_event("fast_callback"));
+
+    std::promise<void> slow_entered;
+    std::promise<void> release_slow;
+    std::promise<void> fast_completed;
+    auto slow_entered_future = slow_entered.get_future();
+    auto release_slow_future = release_slow.get_future();
+    auto fast_completed_future = fast_completed.get_future();
+    auto subscription = changefeed_->subscribe(
+        {},
+        [&](const Changefeed::ChangeEvent& event) {
+            if (event.key == "slow_callback") {
+                slow_entered.set_value();
+                release_slow_future.wait();
+            } else if (event.key == "fast_callback") {
+                fast_completed.set_value();
+            }
+        });
+
+    auto completion = std::async(std::launch::async, [&] {
+        return manager.flushAll();
+    });
+    const bool slow_started =
+        slow_entered_future.wait_for(std::chrono::seconds(2)) ==
+        std::future_status::ready;
+    const bool fast_finished =
+        fast_completed_future.wait_for(std::chrono::milliseconds(250)) ==
+        std::future_status::ready;
+    release_slow.set_value();
+
+    EXPECT_TRUE(slow_started);
+    EXPECT_TRUE(fast_finished);
+    EXPECT_EQ(completion.get(), 2u);
+
+    const auto slow_stats = manager.getTenantStats("slow");
+    const auto fast_stats = manager.getTenantStats("fast");
+    ASSERT_TRUE(slow_stats.has_value());
+    ASSERT_TRUE(fast_stats.has_value());
+    EXPECT_EQ(slow_stats->events_flushed, 1u);
+    EXPECT_EQ(fast_stats->events_flushed, 1u);
+    EXPECT_EQ(slow_stats->current_buffer_size, 0u);
+    EXPECT_EQ(fast_stats->current_buffer_size, 0u);
+}
+
 TEST_F(TenantBufferManagerTest, RetrySleepForOneTenantDoesNotBlockAnotherTenant) {
     ChangefeedBufferConfig default_config;
     default_config.async_flush = false;
@@ -523,8 +629,35 @@ TEST_F(TenantBufferManagerTest, RemoveTenantIsSafeAgainstConcurrentProducer) {
     manager.removeTenant("removing");
     producer.join();
 
+    EXPECT_FALSE(manager.hasTenant("removing"));
+    EXPECT_THROW(
+        manager.recordEvent("removing", make_event("late")),
+        CDCException);
     manager.stop();
-    SUCCEED();
+}
+
+TEST_F(TenantBufferManagerTest, TenantRateLimitOverridesBufferConfig) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.enable_rate_limiting = false;
+    cfg.rate_limit_window = std::chrono::milliseconds(100);
+    TenantBufferManager manager(changefeed_.get(), cfg);
+    manager.start();
+
+    TenantConfig tenant;
+    tenant.tenant_id = "rate-limited";
+    tenant.enable_quotas = true;
+    tenant.max_events_per_second = 1;
+    tenant.buffer_config = cfg;
+    manager.configureTenant(tenant);
+
+    EXPECT_NO_THROW(
+        manager.recordEvent(tenant.tenant_id, make_event("rate-1")));
+    const auto started = std::chrono::steady_clock::now();
+    EXPECT_NO_THROW(
+        manager.recordEvent(tenant.tenant_id, make_event("rate-2")));
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    EXPECT_GE(elapsed, std::chrono::milliseconds(80));
 }
 
 TEST_F(TenantBufferManagerTest, RemoveTenantPreservesStateWhenFinalFlushFails) {

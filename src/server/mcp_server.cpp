@@ -2190,22 +2190,6 @@ void McpServer::registerDefaultTools() {
         },
         [this](const json& args) { return toolRagRetrieve(args); });
 
-    // ========================================================================
-    // Group 7: Schema Extension Tools (Q4 2026)
-    // ========================================================================
-
-    registerTool("explain_query",
-        "Return the query execution plan and cost estimate",
-        {
-            {"type", "object"},
-            {"properties", {
-                {"query",    {{"type", "string"}, {"description", "Query string"}}},
-                {"language", {{"type", "string"}, {"enum", {"aql", "cypher", "sql"}}, {"default", "aql"}, {"description", "Query language"}}}
-            }},
-            {"required", {"query"}}
-        },
-        [this](const json& args) { return toolExplainQuery(args); });
-
 }
 
 /**
@@ -5393,37 +5377,6 @@ json McpServer::toolRagRetrieve(const json& args) {
             {"context_chunks",        chunks},
             {"total_tokens_estimate", total_tokens},
             {"retrieval_latency_ms",  static_cast<int>(latency_ms)}
-        };
-    } catch (const std::exception& e) {
-        return {{"error", e.what()}};
-    }
-}
-
-/**
- * @brief Tool Explain Query.
- * @param[in] args Input parameter.
- * @return Return value.
- * @details Calls: contains(), empty(), spdlog::warn(), value(), spdlog::info(), json::array(), fmt::format().
- */
-json McpServer::toolExplainQuery(const json& args) {
-    try {
-        if (!args.contains("query") || args["query"].get<std::string>().empty()) {
-            spdlog::warn("explain_query: missing required parameter query");
-            return {{"error", "missing parameter: query"}};
-        }
-
-        const std::string query_str = args["query"].get<std::string>();
-        const std::string language  = args.value("language", "aql");
-
-        // Return a minimal explain payload when the query planner API is not exposed.
-        spdlog::info("explain_query: returning minimal plan payload for language={}", language);
-        return {
-            {"plan", {
-                {"nodes",               json::array()},
-                {"estimated_total_cost", 0},
-                {"optimizations_applied", json::array()}
-            }},
-            {"note", fmt::format("explain not yet available for this query type (language={})", language)}
         };
     } catch (const std::exception& e) {
         return {{"error", e.what()}};

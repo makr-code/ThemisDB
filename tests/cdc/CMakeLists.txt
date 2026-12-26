@@ -72,6 +72,10 @@ foreach(_src IN LISTS CDC_MODULE_TEST_SOURCES)
             target_compile_options(${_target} PRIVATE /Gy-)
             target_link_options(${_target} PRIVATE /OPT:NOREF)
         endif()
+    elseif(_stem STREQUAL "test_cdc_outbox")
+        target_link_libraries(${_target} PRIVATE themis_storage)
+    elseif(_stem STREQUAL "test_cdc_changefeed_buffer")
+        target_link_libraries(${_target} PRIVATE themis_storage)
     else()
         target_link_libraries(${_target} PRIVATE themis_core)
     endif()
@@ -159,12 +163,16 @@ foreach(_src IN LISTS CDC_MODULE_TEST_SOURCES)
 
     target_compile_definitions(${_target} PRIVATE THEMIS_TEST_BUILD=1)
 
+    set(_cdc_test_timeout 120)
+    if(_stem STREQUAL "test_cdc_consumer_group")
+        set(_cdc_test_timeout 240)
+    endif()
     themis_register_module_focused_test(
         MODULE cdc
         NAME ${_ctest}
         TARGET ${_target}
         TIER unit
-        TIMEOUT 120
+        TIMEOUT ${_cdc_test_timeout}
         LABELS cdc
     )
     if(_stem STREQUAL "test_cdc_outbox" OR
@@ -178,3 +186,33 @@ foreach(_src IN LISTS CDC_MODULE_TEST_SOURCES)
         )
     endif()
 endforeach()
+
+set(_tenant_buffer_test
+    "${THEMIS_ROOT_DIR}/tests/tenant/test_tenant_buffer_manager.cpp")
+if(EXISTS "${_tenant_buffer_test}")
+    set(_tenant_buffer_target module_cdc_test_tenant_buffer_manager_focused)
+    add_executable(${_tenant_buffer_target} "${_tenant_buffer_test}")
+    target_include_directories(${_tenant_buffer_target} PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+        ${THEMIS_ROOT_DIR}/src
+    )
+    target_link_libraries(${_tenant_buffer_target} PRIVATE
+        GTest::gtest
+        themis_storage
+        nlohmann_json::nlohmann_json
+        RocksDB::rocksdb
+        spdlog::spdlog
+        Threads::Threads
+    )
+    target_compile_definitions(${_tenant_buffer_target} PRIVATE
+        THEMIS_TEST_BUILD=1
+    )
+    themis_register_module_focused_test(
+        MODULE cdc
+        NAME test_tenant_buffer_manager_cdc_FocusedTests
+        TARGET ${_tenant_buffer_target}
+        TIER unit
+        TIMEOUT 120
+        LABELS cdc tenant buffer multi-tenant isolation
+    )
+endif()

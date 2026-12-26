@@ -334,6 +334,29 @@ TEST_F(ChangefeedBufferTest, FlushFailureReturnsExplicitErrorAndRollsBackAdmissi
     EXPECT_EQ(buf.getStats().current_buffer_size, 1u);
 }
 
+TEST_F(ChangefeedBufferTest,
+       ThresholdFlushFailureReturnsAcceptedEventAsPending) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 1;
+    cfg.max_retry_attempts = 0;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    buf.start();
+
+    ChangefeedBuffer::TestHooks::failFeedWrites(true);
+    Changefeed::ChangeEvent admitted;
+    EXPECT_NO_THROW(
+        admitted = buf.recordEvent(makePut("threshold_pending", "canonical")));
+    EXPECT_EQ(admitted.sequence, 0u);
+    EXPECT_EQ(admitted.metadata.value("_cdc_flush_pending", false), true);
+    const auto retained = buf.getStats();
+    EXPECT_EQ(retained.current_buffer_size, 1u);
+    EXPECT_GT(retained.current_buffer_memory, 0u);
+
+    ChangefeedBuffer::TestHooks::failFeedWrites(false);
+    buf.stop();
+}
+
 TEST_F(ChangefeedBufferTest, PartialFlushClearsOnlySuccessfulCountAndBytes) {
     ChangefeedBufferConfig cfg;
     cfg.async_flush = false;

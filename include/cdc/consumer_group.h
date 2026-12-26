@@ -24,7 +24,9 @@
  *   cdc_group:{group_id}:offset:{generation}:{partition}
  *                                 -> uint64 committed sequence (decimal string)
  *   cdc_group:{group_id}:owner:{generation}:{partition}
- *                                 -> durable consumer owner
+ *                                 -> JSON ownership lease and fencing epoch
+ *   cdc_group:{group_id}:inflight:{generation}:{partition}:{sequence}
+ *                                 -> durable in-flight delivery metadata
  *   cdc_group:{group_id}:offset   -> legacy group-wide sequence
  *
  * A legacy offset is migrated to every partition of the active generation in
@@ -116,8 +118,24 @@ struct InFlightStats {
 
 class ConsumerGroupManager {
 public:
+    /**
+     * @brief Construct a consumer-group coordinator with durable leases.
+     * @param db Open RocksDB TransactionDB used for group state.
+     * @param cf Optional column family; nullptr selects the default family.
+     * @param ownership_lease_duration Duration for which an inactive owner
+     *        fences a different consumer instance.
+     * @throws CDCException if @p db is null or the lease duration is not
+     *         positive.
+     * @note Every manager has a unique lease identity. A restarted or
+     *       overlapping same-consumer manager fences its predecessor; a
+     *       different consumer cannot take an unexpired lease. Expiry uses
+     *       persisted wall-clock time and therefore requires bounded host
+     *       clock skew across lease participants.
+     */
     explicit ConsumerGroupManager(rocksdb::TransactionDB* db,
-                                  rocksdb::ColumnFamilyHandle* cf = nullptr);
+                                  rocksdb::ColumnFamilyHandle* cf = nullptr,
+                                  std::chrono::milliseconds ownership_lease_duration =
+                                      std::chrono::seconds(30));
 
     ~ConsumerGroupManager() = default;
 
@@ -136,7 +154,8 @@ public:
      * @param config Group identity and consumer/partition count.
      * @throws CDCException if validation or synchronous persistence fails.
      * @note Changing the partition count starts a new durable assignment
-     *       generation with independent offset and owner keys.
+     *       generation with independent offset and owner keys. Reapplying the
+     *       same partition count preserves existing owner fencing tokens.
      */
     void createGroup(const ConsumerGroupConfig& config);
 
@@ -205,8 +224,8 @@ public:
      *         lock acquisition failures, non-owned events, duplicate/committed
      *         delivery, or failed sync.
      * @note This is the only production entry point that authorizes a later ACK.
-     *       Partition ownership is claimed with RocksDB GetForUpdate and a
-     *       synchronous-WAL transaction; there is no in-memory fallback.
+     *       The lease, fencing epoch, and exact in-flight event are persisted
+     *       together by one synchronous-WAL transaction.
      */
     void recordDelivery(const std::string& group_id,
                         const std::string& consumer_id,
@@ -267,8 +286,8 @@ public:
 
     /**
      * @brief Fetch new or overdue events for strict at-least-once ACK handling.
-     * @note This first claims the durable partition owner. Only events recorded
-     *       as delivered in this manager instance may later be acknowledged.
+     * @note This claims or renews the durable lease and recovers in-flight
+     *       records from RocksDB, including after manager or database restart.
      */
     std::vector<Changefeed::ChangeEvent> fetchEventsAtLeastOnce(
         const std::string& group_id,
@@ -283,9 +302,9 @@ public:
     /// @param up_to_sequence An exact sequence currently in flight.
     /// @throws CDCException for missing ownership, stale assignment, duplicate,
     ///         backward/out-of-range ACK, or synchronous persistence failure.
-    /// @note A single synchronous transaction locks and revalidates the
-    ///       assignment, owner, and offset. In-memory pending state is advanced
-    ///       only after that transaction commits.
+    /// @note A single synchronous transaction revalidates the assignment,
+    ///       current lease token, exact durable delivery, and offset. A stale
+    ///       manager instance is rejected by the fencing epoch.
     void acknowledgeEvents(const std::string& group_id,
                            const std::string& consumer_id,
                            uint64_t up_to_sequence);
@@ -338,6 +357,7 @@ private:
     static constexpr const char* CONFIG_SUFFIX     = ":config";
     static constexpr const char* OFFSET_SUFFIX     = ":offset";
     static constexpr const char* OWNER_SUFFIX      = ":owner";
+    static constexpr const char* INFLIGHT_SUFFIX   = ":inflight";
 
     /**
      * @brief Make Config Key.
@@ -352,6 +372,11 @@ private:
     std::string makeOwnerKey(const std::string& group_id,
                              uint64_t generation,
                              uint32_t partition) const;
+    std::string makeInFlightPrefix(const ConsumerGroupConfig& config,
+                                   uint32_t partition) const;
+    std::string makeInFlightKey(const ConsumerGroupConfig& config,
+                                uint32_t partition,
+                                uint64_t sequence) const;
 
     /**
      * @brief Internal helpers (caller must hold mutex_)
@@ -387,21 +412,41 @@ private:
                           const std::string& consumer_id);
 
     // --------------------------------------------------------
-    // In-flight tracking (in-memory; not persisted across restarts)
+    // Durable in-flight state. The collection below is a refreshed per-call
+    // cache, never an authority.
     // --------------------------------------------------------
 
     struct InFlightRecord {
         uint64_t sequence = 0;
         uint64_t assignment_generation{0};
         uint32_t partition{0};
-        std::chrono::steady_clock::time_point delivered_at;
+        std::chrono::system_clock::time_point delivered_at;
         uint32_t delivery_count{1};  ///< Times this event has been delivered
     };
 
     // group_id -> consumer_id -> in-flight records (protected by mutex_)
-    std::unordered_map<std::string,
+    mutable std::unordered_map<std::string,
         std::unordered_map<std::string,
             std::vector<InFlightRecord>>> inflight_;
+
+    struct OwnershipLease {
+        std::string consumer_id;
+        std::string instance_id;
+        uint64_t epoch{0};
+        std::chrono::system_clock::time_point expires_at;
+    };
+
+    const std::string instance_id_;
+    const std::chrono::milliseconds ownership_lease_duration_;
+    std::unordered_map<std::string,
+        std::unordered_map<uint32_t, uint64_t>> local_lease_epochs_;
+
+    OwnershipLease readOwnershipLease(const std::string& encoded,
+                                      const std::string& group_id) const;
+    std::string encodeOwnershipLease(const OwnershipLease& lease) const;
+    void loadInFlightLocked(const ConsumerGroupConfig& config,
+                            uint32_t partition,
+                            const std::string& consumer_id) const;
 };
 
 } // namespace cdc

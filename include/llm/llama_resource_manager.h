@@ -34,14 +34,6 @@ struct GPUBackendConfig {
     virtual ~GPUBackendConfig() = default;
     // Backend Selection (Vulkan prioritized)
     acceleration::BackendType preferred_backend = acceleration::BackendType::VULKAN;
-    std::vector<acceleration::BackendType> fallback_backends = {
-        acceleration::BackendType::VULKAN,
-        acceleration::BackendType::CUDA,
-        acceleration::BackendType::HIP,
-        acceleration::BackendType::METAL,
-        acceleration::BackendType::DIRECTX,
-        acceleration::BackendType::OPENCL
-    };
     
     // GPU Device Selection
     int primary_gpu_id = 0;
@@ -52,9 +44,8 @@ struct GPUBackendConfig {
     size_t max_vram_per_gpu = 24ULL * 1024 * 1024 * 1024;  // 24 GB
     size_t reserved_vram = 2ULL * 1024 * 1024 * 1024;      // 2 GB Reserve
     
-    // Layer Offloading Strategy
-    int n_gpu_layers = -1;  // -1 = all layers
-    bool auto_detect_optimal_layers = true;
+    // The planner supplies the exact layer count.
+    int n_gpu_layers = 0;
     
     // Advanced GPU Features
     bool enable_flash_attention = true;
@@ -252,14 +243,7 @@ private:
      * @param[in] config Input parameter.
      * @return Return value.
      */
-    acceleration::BackendType selectBestBackend(const GPUBackendConfig& config);
-    /**
-     * @brief Determine Optimal GPULayers.
-     * @param[in] config Input parameter.
-     * @param[in] model_size Input parameter.
-     * @return Return value.
-     */
-    int determineOptimalGPULayers(const GPUBackendConfig& config, size_t model_size);
+    acceleration::BackendType selectBackend(const GPUBackendConfig& config);
     /**
      * @brief Allocate GPUMemory.
      * @param[in] config Input parameter.
