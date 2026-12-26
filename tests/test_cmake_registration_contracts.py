@@ -644,7 +644,7 @@ endfunction()
                     for path in module_sources
                     if path.endswith("/test_shader_integrity.cpp")
                 ],
-                [str(ROOT / "tests" / "shader" / "test_shader_integrity.cpp")],
+                [(ROOT / "tests" / "shader" / "test_shader_integrity.cpp").as_posix()],
             )
 
     def test_module_dependencies_and_scraper_includes(self):
