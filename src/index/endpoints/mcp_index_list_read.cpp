@@ -17,10 +17,15 @@ void registerIndexListReadMcpEndpoint(
     server::McpServer &server,
     std::shared_ptr<IndexListReadOperation> operation) {
   server.registerMcpToolEndpoint(
-      {"index", "index.read.list", "v1", "list_indexes",
+      {"index",
+       "index.read.list",
+       "v1",
+       "list_indexes",
        "List all database indexes",
        {{"type", "object"}, {"properties", nlohmann::json::object()}},
-       "schema:read", "*", true,
+       "schema:read",
+       "*",
+       true,
        [&server, operation](const nlohmann::json &) {
          if (!operation) {
            return nlohmann::json{{"status", "error"},
@@ -39,10 +44,10 @@ void registerIndexListReadMcpEndpoint(
               identity->credential_revision_handle, identity->trace_context,
               std::nullopt, std::stop_token{}});
          if (outcome.succeeded()) {
-           return nlohmann::json{{"status", "success"},
-                                 {"indexes", outcome.result->indexes},
-                                 {"total_count",
-                                  outcome.result->indexes.size()}};
+           return nlohmann::json{
+               {"status", "success"},
+               {"indexes", outcome.result->indexes},
+               {"total_count", outcome.result->indexes.size()}};
          }
          return nlohmann::json{
              {"status", "error"},

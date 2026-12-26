@@ -296,6 +296,38 @@ TEST_F(
         "committed");
 }
 
+TEST_F(TransactionFinalizationTest, DefaultCDCContextOmitsIdentityAndBatch) {
+    manager_->setCDCOutboxEnabled(true);
+    Changefeed changefeed(db_->getRawDB(), nullptr);
+    cdc::OutboxRelay relay(db_->getRawDB(), nullptr, changefeed);
+
+    const auto put_id = manager_->beginTransaction();
+    auto put = manager_->getTransaction(put_id);
+    ASSERT_NE(put, nullptr);
+    BaseEntity entity("default-context");
+    ASSERT_TRUE(put->putEntity("users", entity).ok);
+    ASSERT_TRUE(manager_->commitTransaction(put_id).ok);
+
+    const auto erase_id = manager_->beginTransaction();
+    auto erase = manager_->getTransaction(erase_id);
+    ASSERT_NE(erase, nullptr);
+    ASSERT_TRUE(erase->eraseEntity("users", "default-context").ok);
+    ASSERT_TRUE(manager_->commitTransaction(erase_id).ok);
+
+    ASSERT_EQ(relay.relayOnce(), 2u);
+    const auto events = changefeed.listEvents();
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_EQ(events[0].metadata.value("cdc_operation", ""), "INSERT");
+    EXPECT_EQ(events[1].metadata.value("cdc_operation", ""), "DELETE");
+    for (const auto& event : events) {
+        EXPECT_FALSE(event.metadata.contains("tenant_id"));
+        EXPECT_FALSE(event.metadata.contains("principal_id"));
+        EXPECT_FALSE(event.metadata.contains("batch_id"));
+        EXPECT_FALSE(event.metadata.contains("batch_index"));
+        EXPECT_FALSE(event.metadata.contains("batch_size"));
+    }
+}
+
 TEST_F(
     TransactionFinalizationTest,
     MixedEntityGraphCDCCommitIsAtomicAndPreservesSnapshots) {

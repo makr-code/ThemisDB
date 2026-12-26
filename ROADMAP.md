@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-19"
-Last Updated: "2026-12-24"
+Last Updated: "2026-12-25"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,7 +15,7 @@ Human_Author: "ThemisDB Contributors"
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
 
 **Version:** 2.4.5-alpha
-**Last Updated:** 2026-12-24 (release-status authority synchronized to the canonical root `VERSION` and `RELEASE_TYPE`; provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, scoped vector single-node E2E/readiness evidence, search host/performance evidence, bounded WAL-U1 production ownership for Entity/Graph, HTTP distributed coordinator and LoRA Raft, CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence, local single-process WAL HTTPS/mTLS automatic retry through the production handler/applier/RocksDB, transaction-owned entity and bounded graph-v1 WAL outbox publication/recovery, exact readiness/authorization and transport preflights, source-aware ApplyWalBatch canonicalization of inter-shard entity/graph replication, production MVCC mutation/outbox fencing and fail-closed unsupported-domain routing, the LLM/RAG WikiIndexStore namespace boundary, source-wired pinned read-only Skill-to-RAG security gates, VSIX out-of-box GitHub metadata bootstrap/readiness gating, the 2026-12-19 REST/index/storage source reconciliation, the 2026-12-21 release/CI control reconciliation, and focused RESP3 Batch R0 execution evidence; the bounded production cutover remains gated, and focused tests plus remote publication evidence remain execution-gated)
+**Last Updated:** 2026-12-25 (release-status authority synchronized to the canonical root `VERSION` and `RELEASE_TYPE`; provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, scoped vector single-node E2E/readiness evidence, search host/performance evidence, bounded WAL-U1 production ownership for Entity/Graph, HTTP distributed coordinator and LoRA Raft, CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence, local single-process WAL HTTPS/mTLS automatic retry through the production handler/applier/RocksDB, transaction-owned entity and bounded graph-v1 WAL outbox publication/recovery, exact readiness/authorization and transport preflights, source-aware ApplyWalBatch canonicalization of inter-shard entity/graph replication, production MVCC mutation/outbox fencing and fail-closed unsupported-domain routing, the LLM/RAG WikiIndexStore namespace boundary, source-wired pinned read-only Skill-to-RAG security gates, VSIX out-of-box GitHub metadata bootstrap/readiness gating, the 2026-12-19 REST/index/storage source reconciliation, the 2026-12-21 release/CI control reconciliation, focused RESP3 Batch R0 execution evidence, and focused MCP Batch B2 entity-read composition evidence; the bounded production cutover remains gated, and focused tests plus remote publication evidence remain execution-gated)
 **Distributed knowledge evidence update (2026-11-19):** 110 test declarations exist in 9 module test sources, but execution remains unverified; graph synchronization, durable recovery, and representative-hardware p95/p99 evidence are not implemented or established. See `src/distributed_knowledge/ROADMAP.md`.
 **Scope:** Aggregated roadmap across tracked modules in `src/` (improved scanner pipeline Phase 1–6 complete; Phase 1–6 execution contract evidence closure COMPLETE). Wave C (Security Production Validation) remains open: the 2026-10-01 manifest records C1/C2 as successful, C3 sustained-load evidence as pending, C4 compliance sign-off as in progress, and `overall_status` as open. The latest `gate-wave-closure.yml` develop run [41036260560](https://github.com/makr-code/ThemisDB/actions/runs/41036260560) succeeded structural manifest validation only; artifact `12967483854` (digest `sha256:159a15db1d236c2b6992b5ca8ede4c6f01289752bc0f76bb3d93746822f8b33e`, expires 2026-11-29) is not C3/C4 evidence. See `audit/evidence/waves/manifests/security_wave_c_integrated_evidence_chain_2026-10-01.md`. GA promotion also remains gated by unresolved Wave-A/B evidence and final human sign-off at `docs/governance/GA_PROMOTION_SIGN_OFF.md` §9. **The Q3 quarterly pentest workflow run 36261285860 produced simulated results only, not an executed pentest/vendor assessment; PENTEST-Q3-001 remains HIGH OPEN and PENTEST-Q3-002/003/004 remain OPEN without verified dispositions. See `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`.**
 **Documentation reconciliation:** 2026-12-21; workflow and release-control
@@ -221,8 +221,8 @@ repository-wide class-hierarchy census or a measured performance report.
   status-bearing preimages before optimizing. See
   [server](src/server/ROADMAP.md) and
   [index](src/index/ROADMAP.md).
-- **MCP provider composition — canonical schema and Batch B1 read slices
-  implemented; E2E pending for B1:** Batch A gives HTTP and MCP schema reads
+- **MCP provider composition — canonical schema and Batch B1/B2/B3/B4 read slices
+  implemented and focused E2E passed:** Batch A gives HTTP and MCP schema reads
   one host-owned `SchemaManager` and `metadata::SchemaReadOperation`, reached
   through explicit registrations for `GET /api/v1/schema`, `get_schema`, and
   `schema://database`. The MCP-local construction and resource implementation
@@ -242,10 +242,69 @@ repository-wide class-hierarchy census or a measured performance report.
   `SecondaryIndexManager`. `McpServer::attachDatabase()` no longer creates a
   local secondary-index manager. Exact `READ_STATISTICS`/`READ_SCHEMA`,
   synchronous calls, revocation checks, and typed unavailable/denied behavior
-  are source-backed, with no fallback or dual path. Implementation units
-  compiled. Focused E2E and retained execution evidence are pending, so this
-  records source implementation rather than runtime acceptance.
+  are source-backed, with no fallback or dual path. On 2026-12-24, the clean
+  isolated B1 run passed the metadata/index operation CTests and
+  `McpBatchB1E2EFocusedTests`, including effective network discovery and call,
+  missing-provider, exact-grant and stale/denied zero-provider behavior.
   Graph/query manager migration remains out of scope.
+
+  Batch B2 moves `get_entity` out of the MCP transport implementation into an
+  explicit entity endpoint contribution over one `main_server`-owned
+  `TenantEntityOperationService`. `HttpServer` injects and publishes that exact
+  identity; the old local handler/default registration are removed. The
+  external schema and response JSON remain unchanged, and transport-trusted
+  principal/tenant/credential context is the only identity source. Raw entity
+  mutations and index mutations remain unpublished. On 2026-12-25, the clean
+  isolated F: build linked `themis_server`; endpoint/operation tests and
+  focused HTTP/WebSocket success, denial and missing-provider cases passed.
+  This is focused evidence only, not sustained-load or deployment qualification.
+
+  Batch B3 moves `kg_node_properties` out of `McpServer` into an explicit
+  graph-owned endpoint contribution. `HttpServer` passes the exact same
+  host-owned `TenantEntityOperationService` used by Batch B2; no second service
+  or discovery path is created. The endpoint preserves the existing tool schema
+  and JSON, obtains principal/tenant/credential revision only from authenticated
+  MCP trusted context, is explicitly network-published, and has no raw-key,
+  graph-manager, AQL or compatibility fallback. `kg_neighbours` and
+  `kg_shortest_path` remain transport-local and out of scope. The isolated F:
+  build linked `themis_server`; focused graph endpoint/shared-service CTests and
+  the 72-case MCP network CTest passed, including real HTTP/WebSocket
+  discovery, calls, denial and missing-provider behavior. This is focused
+  evidence only, not sustained-load or deployment qualification.
+
+  Batch B4 moves `schema_validate` out of `McpServer` into a metadata-owned
+  operation and explicit endpoint contribution. It reuses the one canonical
+  schema-read operation, so the host-owned `SchemaManager` and metadata
+  security provider identities are unchanged. The tool preserves its input
+  schema and completed `{valid,errors,validation_scope}` result while
+  requiring exact collection `READ_SCHEMA`, validating required/nullability and
+  supported declared JSON property types, and rejecting unknown declared types
+  explicitly. Invalid input, forbidden, stale, unavailable provider, missing
+  table and unsupported-type outcomes remain distinct. The isolated F: Debug
+  build linked `themis_server`; operation, endpoint-registry and full MCP
+  network CTests passed, including HTTP/WebSocket success and failure paths.
+  Batch B5 removes MCP-local graph/query construction. `main_server` creates
+  one shared `QueryEngine` only when gRPC or MCP needs it from the exact host
+  database and secondary/graph/vector owners. `HttpServer::Config` carries that
+  identity into `McpServer`; `attachDatabase()` retains database/prompt state,
+  while secondary attachment remains mutation-only. The obsolete two-argument
+  attachment overload is removed, reattachment invalidates the provider, and
+  missing providers are explicit. No fallback or second engine is added; query
+  endpoint/tool migration remains separate. The isolated F: debug build linked
+  `themis_server`; focused query/graph CTests and the complete MCP network
+  CTest passed.
+
+  Batch B8 adds `vector_index_inventory`, a distinct index-owned administrative
+  MCP capability. It uses only the host-owned
+  `ScopedVectorWriterRegistry`, requires the existing MCP network `admin`
+  admission and then an AuthMiddleware fence for `vector:index:inventory`
+  before registry access. Registry register/unregister/clear changes advance a
+  monotonic source generation; exact manager validation produces truthful
+  `complete`, `partial` or `failed` pages. One opaque in-memory cursor is bound
+  to principal, tenant, credential revision, generation, fixed page limit and
+  expiry; caller offsets are rejected. No secondary-index inference, legacy
+  global manager, ANN probe/readiness label or fallback participates. The
+  ordinary tenant-scoped `vector_index_list` behavior is unchanged.
 - **themisctl client boundary — HTTP-only, CLI/server contract drift:** The
   CLI uses the HTTP API rather than direct RocksDB/QueryEngine providers, but
   `config validate` calls an unregistered route and successful `get`/`schema`

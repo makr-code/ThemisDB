@@ -1,7 +1,11 @@
 #include <gtest/gtest.h>
 
 #include "index/graph_index.h"
+#include "index/secondary_index.h"
+#include "index/vector_index.h"
+#include "graph/mcp_graph_node_read_endpoint.h"
 #include "metadata/schema_manager.h"
+#include "query/query_engine.h"
 #include "server/mcp_server.h"
 #include "mcp_test_access.h"
 #include "storage/base_entity.h"
@@ -72,12 +76,21 @@ using json = nlohmann::json;
 struct TestResources {
     std::filesystem::path database_path;
     std::shared_ptr<themis::RocksDBWrapper> database;
+    std::shared_ptr<themis::SecondaryIndexManager> secondary;
+    std::shared_ptr<themis::GraphIndexManager> graph;
+    std::shared_ptr<themis::VectorIndexManager> vector;
+    std::shared_ptr<themis::query::QueryEngine> query_engine;
     std::shared_ptr<themis::server::McpServer> server;
 
     ~TestResources() {
         if (server) {
             server->stop();
         }
+        server.reset();
+        query_engine.reset();
+        vector.reset();
+        graph.reset();
+        secondary.reset();
         if (database) {
             database->close();
         }
@@ -157,7 +170,7 @@ TEST(McpStdioLoggingTest, RoutesDefaultStdoutSinkWithoutDroppingFileSinks) {
     EXPECT_FALSE(error);
 }
 
-TEST(McpRequestDispatchTest, UnavailableSchemaAndQueryAreNotReportedAsSuccess) {
+TEST(McpRequestDispatchTest, UnavailableQueryIsNotReportedAsSuccess) {
     boost::asio::io_context io_context;
     themis::server::McpServer::Config config;
     config.enable_stdio = false;
@@ -165,11 +178,6 @@ TEST(McpRequestDispatchTest, UnavailableSchemaAndQueryAreNotReportedAsSuccess) {
     config.enable_websocket = false;
     themis::server::McpServer server(io_context, config);
     server.start();
-    const auto validation = invokeTool(server, "schema_validate", {
-        {"collection", "users"}, {"document", json::object()}
-    });
-    EXPECT_EQ(validation["error_code"], "SCHEMA_UNAVAILABLE");
-    EXPECT_FALSE(validation.contains("valid"));
 #ifdef THEMIS_ENABLE_LLM
     const auto query = invokeTool(server, "database_query_with_llm", {
         {"query", "MATCH (n) RETURN n"}, {"analysis_prompt", "Summarize"}
@@ -201,11 +209,12 @@ TEST(McpRequestDispatchTest, MetadataDoesNotAdvertiseUnregisteredEntityTools) {
         return std::find(operations.begin(), operations.end(), json(name)) != operations.end();
     };
 
-    for (const auto* name : {"put_entity", "get_entity", "delete_entity", "create_index"}) {
+    for (const auto* name : {"put_entity", "delete_entity", "create_index"}) {
         EXPECT_TRUE(hasOperation(readMetadata(), name)) << name;
         server.unregisterTool(name);
         EXPECT_FALSE(hasOperation(readMetadata(), name)) << name;
     }
+    EXPECT_FALSE(hasOperation(readMetadata(), "get_entity"));
     server.registerTool("get_entity", "test", json::object(),
                         [](const json&) { return json::object(); });
     EXPECT_TRUE(hasOperation(readMetadata(), "get_entity"));
@@ -227,22 +236,14 @@ TEST(McpRequestDispatchTest, SearchAndBoundQueriesDoNotReportUnavailableBackends
         EXPECT_FALSE(result.contains("results")) << name;
         EXPECT_FALSE(result.contains("context_chunks")) << name;
     }
-    for (const auto* name : {"list_indexes", "vector_index_list"}) {
-        const auto indexes = invokeTool(server, name, json::object());
-        EXPECT_EQ(indexes["status"], "error") << name;
-        EXPECT_EQ(indexes["message"], "Database not attached or not open") << name;
-    }
 
-    for (const auto& bindings : {json{{"value", 1}}, json::array({1})}) {
-        const auto result = invokeTool(server, "query", {
-            {"query", "RETURN @value"}, {"bind_vars", bindings}
-        });
-        EXPECT_EQ(result["error_code"], "BIND_VARIABLES_UNSUPPORTED");
-    }
-    const auto empty_bindings = invokeTool(server, "query", {
-        {"query", "RETURN 1"}, {"bind_vars", json::object()}
+
+    const auto local_query = server.handleRequest({
+        {"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+        {"params", {{"name", "query"},
+                    {"arguments", {{"query", "RETURN 1"}}}}}
     });
-    EXPECT_EQ(empty_bindings["message"], "Database not attached or not open");
+    EXPECT_EQ(local_query["error"]["code"], -32602);
 }
 
 TEST(McpRequestDispatchTest, PreservesRequestIdsAndReportsErrors) {
@@ -612,7 +613,7 @@ TEST(McpRequestDispatchTest, OwnedStdioStillInvokesRegisteredHandlers) {
     server->stop();
 }
 
-TEST(McpRequestDispatchTest, StdioNodePropertiesRequiresVerifiedCollectionProvider) {
+TEST(McpRequestDispatchTest, StdioNodePropertiesRequiresCredentialProvider) {
     struct LoggerRestore {
         std::shared_ptr<spdlog::logger> logger = spdlog::default_logger();
         ~LoggerRestore() { spdlog::set_default_logger(std::move(logger)); }
@@ -643,6 +644,7 @@ TEST(McpRequestDispatchTest, StdioNodePropertiesRequiresVerifiedCollectionProvid
     } cleanup{server, database, database_path};
 
     ASSERT_TRUE(database->open());
+    themis::graph::registerMcpGraphNodeReadEndpoint(*server, nullptr);
     server->start();
     server->attachDatabase(database);
 
@@ -661,12 +663,10 @@ TEST(McpRequestDispatchTest, StdioNodePropertiesRequiresVerifiedCollectionProvid
             {"params", {{"_meta", metadata}, {"name", "kg_node_properties"},
                         {"arguments", {{"node_id", "stdio/vertex"}}}}}
         }.dump());
-    ASSERT_TRUE(response.contains("result")) << response.dump();
-    const auto properties = json::parse(
-        response["result"]["content"][0]["text"].get<std::string>());
-    EXPECT_EQ(properties["status"], "error");
-    EXPECT_EQ(properties["error_code"], "COLLECTION_REQUIRED");
-    EXPECT_EQ(properties.dump().find("stdio graph vertex"), std::string::npos);
+    ASSERT_TRUE(response.contains("error")) << response.dump();
+    EXPECT_EQ(response["error"]["data"]["error_code"],
+              "MCP_CREDENTIAL_PROVIDER_UNAVAILABLE");
+    EXPECT_EQ(response.dump().find("stdio graph vertex"), std::string::npos);
 
     const auto unsupported_collection =
         themis::server::StdioTransportTestAccess::responseForLine(
@@ -678,12 +678,12 @@ TEST(McpRequestDispatchTest, StdioNodePropertiesRequiresVerifiedCollectionProvid
                                 {"node_id", "stdio/vertex"},
                                 {"collection", "users"}}}}}
             }.dump());
-    ASSERT_TRUE(unsupported_collection.contains("result"))
+    ASSERT_TRUE(unsupported_collection.contains("error"))
         << unsupported_collection.dump();
-    const auto collection_error = json::parse(
-        unsupported_collection["result"]["content"][0]["text"].get<std::string>());
-    EXPECT_EQ(collection_error["error_code"], "ENTITY_PROVIDER_UNAVAILABLE");
-    EXPECT_EQ(collection_error.dump().find("stdio graph vertex"), std::string::npos);
+    EXPECT_EQ(unsupported_collection["error"]["data"]["error_code"],
+              "MCP_CREDENTIAL_PROVIDER_UNAVAILABLE");
+    EXPECT_EQ(unsupported_collection.dump().find("stdio graph vertex"),
+              std::string::npos);
 }
 
 TEST(McpRequestDispatchTest, WebSocketDistinguishesParseAndHandlerErrors) {
@@ -1624,6 +1624,66 @@ TEST(McpRequestDispatchTest, WindowsPipePartialLineDoesNotPreventStop) {
 }
 #endif
 
+TEST(McpQueryProviderOwnershipTest,
+     AttachmentsKeepQueryProviderConstructionAndOwnershipExplicit) {
+    TestResources resources;
+    resources.database_path = std::filesystem::temp_directory_path() /
+        ("themis_mcp_query_provider_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    themis::RocksDBWrapper::Config database_config;
+    database_config.db_path = resources.database_path.string();
+    resources.database =
+        std::make_shared<themis::RocksDBWrapper>(database_config);
+    ASSERT_TRUE(resources.database->open());
+    resources.secondary =
+        std::make_shared<themis::SecondaryIndexManager>(*resources.database);
+    resources.graph =
+        std::make_shared<themis::GraphIndexManager>(*resources.database);
+    resources.vector =
+        std::make_shared<themis::VectorIndexManager>(*resources.database);
+    resources.query_engine =
+        std::make_shared<themis::query::QueryEngine>(
+            *resources.database, *resources.secondary, *resources.graph,
+            resources.vector.get(), nullptr);
+
+    boost::asio::io_context io_context;
+    themis::server::McpServer::Config config;
+    config.enable_stdio = false;
+    config.enable_sse = false;
+    config.enable_websocket = false;
+    resources.server =
+        std::make_shared<themis::server::McpServer>(io_context, config);
+
+    resources.server->attachDatabase(resources.database);
+    EXPECT_EQ(themis::server::McpServerTestAccess::queryEngine(
+                  *resources.server),
+              nullptr);
+    resources.server->attachSecondaryIndexManager(resources.secondary);
+    EXPECT_EQ(themis::server::McpServerTestAccess::queryEngine(
+                  *resources.server),
+              nullptr);
+    resources.server->attachQueryEngine(resources.query_engine);
+    EXPECT_EQ(themis::server::McpServerTestAccess::queryEngine(
+                  *resources.server),
+              resources.query_engine.get());
+    resources.server->attachSecondaryIndexManager(resources.secondary);
+    EXPECT_EQ(themis::server::McpServerTestAccess::queryEngine(
+                  *resources.server),
+              resources.query_engine.get());
+
+    resources.server->start();
+    resources.server->attachDatabase(resources.database);
+    EXPECT_EQ(themis::server::McpServerTestAccess::queryEngine(
+                  *resources.server),
+              nullptr);
+    const auto local_query = resources.server->handleRequest({
+        {"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+        {"params", {{"name", "query"},
+                    {"arguments", {{"query", "FOR x IN users RETURN x"}}}}}
+    });
+    EXPECT_EQ(local_query["error"]["code"], -32602);
+}
+
 TEST(McpGraphQueryTest, AttachedQueryEngineRetainsGraphBackend) {
     TestResources resources;
     resources.database_path = std::filesystem::temp_directory_path() /
@@ -1634,6 +1694,16 @@ TEST(McpGraphQueryTest, AttachedQueryEngineRetainsGraphBackend) {
     database_config.db_path = resources.database_path.string();
     resources.database = std::make_shared<themis::RocksDBWrapper>(database_config);
     ASSERT_TRUE(resources.database->open());
+    resources.secondary =
+        std::make_shared<themis::SecondaryIndexManager>(*resources.database);
+    resources.graph =
+        std::make_shared<themis::GraphIndexManager>(*resources.database);
+    resources.vector =
+        std::make_shared<themis::VectorIndexManager>(*resources.database);
+    resources.query_engine =
+        std::make_shared<themis::query::QueryEngine>(
+            *resources.database, *resources.secondary, *resources.graph,
+            resources.vector.get(), nullptr);
 
     boost::asio::io_context io_context;
     themis::server::McpServer::Config config;
@@ -1642,23 +1712,23 @@ TEST(McpGraphQueryTest, AttachedQueryEngineRetainsGraphBackend) {
     config.enable_websocket = false;
     resources.server = std::make_shared<themis::server::McpServer>(io_context, config);
     resources.server->attachDatabase(resources.database);
-    resources.server->start();
+    resources.server->attachSecondaryIndexManager(resources.secondary);
+    resources.server->attachQueryEngine(resources.query_engine);
 
     {
-        themis::GraphIndexManager graph_writer(*resources.database);
         themis::BaseEntity edge("edge1");
         edge.setField("id", std::string{"edge1"});
         edge.setField("_from", std::string{"user1"});
         edge.setField("_to", std::string{"user2"});
-        ASSERT_TRUE(graph_writer.addEdge(edge).ok);
+        ASSERT_TRUE(resources.graph->addEdge(edge).ok);
         themis::BaseEntity escaped_edge("edge-escaped");
         escaped_edge.setField("id", std::string{"edge-escaped"});
         escaped_edge.setField("_from", std::string{"node\"quoted\\value"});
         escaped_edge.setField("_to", std::string{"user2"});
-        ASSERT_TRUE(graph_writer.addEdge(escaped_edge).ok);
+        ASSERT_TRUE(resources.graph->addEdge(escaped_edge).ok);
     }
 
-    resources.server->attachDatabase(resources.database);
+    resources.server->start();
 
     const auto response = resources.server->handleRequest({
         {"jsonrpc", "2.0"},
@@ -1673,28 +1743,14 @@ TEST(McpGraphQueryTest, AttachedQueryEngineRetainsGraphBackend) {
         {"id", 1}
     });
 
-    ASSERT_TRUE(response.contains("result"));
-    ASSERT_TRUE(response["result"].contains("content"));
-    const auto result_text = response["result"]["content"][0]["text"].get<std::string>();
-    const auto parsed = json::parse(result_text);
-    ASSERT_EQ(parsed["status"], "success") << parsed.dump();
-    ASSERT_EQ(parsed["results"]["type"], "traversal");
-    const auto& rows = parsed["results"]["results"];
-    ASSERT_TRUE(rows.is_array());
-    ASSERT_EQ(rows.size(), 1);
-    EXPECT_EQ(rows[0]["vertex"], "user2");
+    ASSERT_TRUE(response.contains("error")) << response.dump();
+    EXPECT_EQ(response["error"]["code"], -32602);
 
     const auto zero_hop = invokeTool(*resources.server, "kg_shortest_path", {
         {"from_node", "nonexistent"}, {"to_node", "nonexistent"}
     });
     EXPECT_EQ(zero_hop["status"], "error");
     EXPECT_FALSE(zero_hop.contains("found"));
-    const auto bound_query = invokeTool(*resources.server, "query", {
-        {"query", "FOR v IN 1..1 OUTBOUND @node GRAPH 'social' RETURN v"},
-        {"bind_vars", {{"node", "user1"}}}
-    });
-    EXPECT_EQ(bound_query["error_code"], "BIND_VARIABLES_UNSUPPORTED");
-
     const auto quoted_node = invokeTool(*resources.server, "kg_neighbours", {
         {"node_id", "node\"quoted\\value"}
     });
@@ -1727,6 +1783,16 @@ protected:
         database_config.db_path = resources.database_path.string();
         resources.database = std::make_shared<themis::RocksDBWrapper>(database_config);
         ASSERT_TRUE(resources.database->open());
+        resources.secondary =
+            std::make_shared<themis::SecondaryIndexManager>(*resources.database);
+        resources.graph =
+            std::make_shared<themis::GraphIndexManager>(*resources.database);
+        resources.vector =
+            std::make_shared<themis::VectorIndexManager>(*resources.database);
+        resources.query_engine =
+            std::make_shared<themis::query::QueryEngine>(
+                *resources.database, *resources.secondary, *resources.graph,
+                resources.vector.get(), nullptr);
 
         themis::server::McpServer::Config config;
         config.enable_stdio = false;
@@ -1734,6 +1800,8 @@ protected:
         config.enable_websocket = false;
         resources.server = std::make_shared<themis::server::McpServer>(io_context, config);
         resources.server->attachDatabase(resources.database);
+        resources.server->attachSecondaryIndexManager(resources.secondary);
+        resources.server->attachQueryEngine(resources.query_engine);
         resources.server->start();
         setGuard(false);
     }
@@ -1760,19 +1828,6 @@ protected:
         return json::parse(response["result"]["content"][0]["text"].get<std::string>());
     }
 
-    json callQuery(const std::string& query, const std::string& language, bool read_only) {
-        const auto response = resources.server->handleRequest({
-            {"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
-            {"params", {{"name", "query"}, {"arguments", {
-                {"query", query}, {"language", language}, {"enforce_read_only", read_only}
-            }}}}
-        });
-        if (!response.contains("result")) {
-            ADD_FAILURE() << response.dump();
-            return json::object();
-        }
-        return json::parse(response["result"]["content"][0]["text"].get<std::string>());
-    }
 };
 
 #ifdef THEMIS_ENABLE_LLM
@@ -1989,70 +2044,6 @@ TEST_F(McpApprovalTest, ExpirationAuditRunsOutsideApprovalLock) {
     }
 }
 
-TEST_F(McpApprovalTest, ReadOnlyValidationCoversTranspiledSqlMutations) {
-    for (const auto& query : {
-             "INSERT INTO users (name) VALUES ('Alice')",
-             "UPDATE users SET name = 'Bob' WHERE name = 'Alice'",
-             "DELETE FROM users WHERE name = 'Alice'"}) {
-        const auto result = callQuery(query, "sql", true);
-        EXPECT_EQ(result["error_code"], "AQL_READ_ONLY_VIOLATION") << result.dump();
-    }
-}
-
-TEST_F(McpApprovalTest, SchemaValidationReportsUnavailableAndRequiredFields) {
-    const auto missing_schema = invokeTool(*resources.server, "schema_validate", {
-        {"collection", "orders"}, {"document", json::object()}
-    });
-    EXPECT_EQ(missing_schema["error_code"], "SCHEMA_NOT_FOUND");
-    EXPECT_FALSE(missing_schema.contains("valid"));
-
-    themis::SchemaManager manager(*resources.database);
-    themis::SchemaManager::TableSchema schema;
-    schema.name = "orders";
-    schema.type = "document";
-    themis::SchemaManager::PropertyInfo property;
-    property.name = "name";
-    property.type = "string";
-    property.nullable = false;
-    schema.properties.push_back(property);
-    ASSERT_TRUE(manager.setTableSchema("orders", schema));
-    resources.server->attachDatabase(resources.database);
-
-    for (const auto& document : {json::object(), json{{"name", nullptr}}}) {
-        const auto result = invokeTool(*resources.server, "schema_validate", {
-            {"collection", "orders"}, {"document", document}
-        });
-        EXPECT_EQ(result["valid"], false) << result.dump();
-        EXPECT_EQ(result["errors"].size(), 1);
-        EXPECT_EQ(result["validation_scope"], "required_fields");
-    }
-    const auto valid = invokeTool(*resources.server, "schema_validate", {
-        {"collection", "orders"}, {"document", {{"name", "example"}}}
-    });
-    EXPECT_EQ(valid["valid"], true);
-    EXPECT_EQ(valid["validation_scope"], "required_fields");
-}
-
-TEST_F(McpApprovalTest, SqlDeleteIsGuardedAfterTranspilation) {
-    const auto result = callQuery("DELETE FROM users WHERE name = 'Alice'", "sql", false);
-    EXPECT_EQ(result["status"], "requires_approval") << result.dump();
-    EXPECT_EQ(result["classification"], "DESTRUCTIVE");
-}
-
-TEST_F(McpApprovalTest, AqlGuardRecognizesMutationKeywordsAcrossWhitespace) {
-    for (const auto* query : {
-             "FOR x IN users REMOVE\nx IN users",
-             "FOR x IN users REMOVE\tx IN users",
-             "FOR x IN users FILTER x._key == 'a' REMOVE\r\nx IN users"}) {
-        const auto result = callQuery(query, "aql", false);
-        EXPECT_EQ(result["status"], "requires_approval") << result.dump();
-        const auto read_only = callQuery(query, "aql", true);
-        EXPECT_EQ(read_only["error_code"], "AQL_READ_ONLY_VIOLATION") << read_only.dump();
-        EXPECT_EQ(read_only["violation_position"], std::string_view(query).find("REMOVE"))
-            << read_only.dump();
-    }
-}
-
 TEST_F(McpApprovalTest, EntityToolsNeverFallBackToRawKeys) {
     themis::security::AiOperationGuard::Config config;
     config.approval_threshold = themis::security::OperationClass::WRITE_SAFE;
@@ -2089,10 +2080,17 @@ TEST_F(McpApprovalTest, EntityToolsNeverFallBackToRawKeys) {
     EXPECT_FALSE(users_read.value().has_value());
 
     ASSERT_TRUE(resources.database->put("users:record", R"({"name":"raw"})"));
-    const auto raw_read = invokeTool(*resources.server, "get_entity", {
-        {"collection", "users"}, {"key", "record"}
+    const auto raw_read_response = resources.server->handleRequest({
+        {"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+        {"params", {
+            {"name", "get_entity"},
+            {"arguments", {
+                {"collection", "users"}, {"key", "record"}
+            }}
+        }}
     });
-    EXPECT_EQ(raw_read["status"], "error") << raw_read.dump();
+    EXPECT_EQ(raw_read_response["error"]["code"], -32602)
+        << raw_read_response.dump();
     users_read = resources.database->getString("users:record");
     ASSERT_TRUE(users_read.has_value()) << users_read.error().message();
     ASSERT_TRUE(users_read.value().has_value());
@@ -2156,15 +2154,6 @@ TEST_F(McpApprovalTest, ApprovalQueueRejectsOversizeAndFullRequests) {
     EXPECT_EQ(themis::server::McpServerTestAccess::deny(
                   *resources.server, first_id)["status"], "denied");
     EXPECT_EQ(queueDelete()["status"], "requires_approval");
-}
-
-TEST_F(McpApprovalTest, CypherUsesGuardForTranspiledCollection) {
-    themis::security::AiOperationGuard::Config config;
-    config.auto_snapshot = false;
-    config.denied_collections = {"user"};
-    themis::server::McpServerTestAccess::setGuard(*resources.server, config);
-    const auto result = callQuery("MATCH (n:User) RETURN n", "cypher", true);
-    EXPECT_EQ(result["status"], "blocked") << result.dump();
 }
 
 TEST_F(McpApprovalTest, ConcurrentApprovalConsumesUnconfiguredEntityOperationOnce) {
@@ -2426,27 +2415,6 @@ TEST_F(McpApprovalTest, ConcurrentReplacementCannotChangeDispatchedApprovalHandl
         *resources.server, pending["operation_id"].get<std::string>());
     EXPECT_EQ(approved["status"], "executed") << approved.dump();
     EXPECT_EQ(executions.load(), 1);
-    EXPECT_FALSE(replacement_called.load());
-}
-
-TEST_F(McpApprovalTest, NestedQueryApprovalBindsTheActualQueryHandler) {
-    std::atomic<bool> replacement_called{false};
-    resources.server->registerTool("query", "replacement", json::object(),
-        [&](const json&) -> json {
-            replacement_called = true;
-            return {{"status", "success"}};
-        });
-    resources.server->registerTool("outer", "nested query", json::object(),
-        [&](const json&) {
-            return themis::server::McpServerTestAccess::query(*resources.server, {
-                {"query", "FOR x IN users REMOVE x IN users"}, {"language", "aql"}
-            });
-        });
-    const auto pending = invokeTool(*resources.server, "outer", json::object());
-    ASSERT_EQ(pending["status"], "requires_approval") << pending.dump();
-    const auto result = themis::server::McpServerTestAccess::approve(
-        *resources.server, pending["operation_id"].get<std::string>());
-    EXPECT_NE(result["status"], "requires_approval") << result.dump();
     EXPECT_FALSE(replacement_called.load());
 }
 

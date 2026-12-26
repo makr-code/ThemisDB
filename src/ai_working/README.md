@@ -47,6 +47,12 @@ python scripts/ai-working-compact.py --all --dry-run --repo-root .
 
 The root `ai_working/` documents are a separate working-artifact area, not module source or runtime data. `scripts/ai-working-compact.py --all` compacts eligible root files, archives files older than the configured cutoff (90 days by default), and removes empty root files and old archive entries (older than 365 days by default). Use `--dry-run` to preview these operations. Compacted pages are explicitly non-normative; unreadable inputs fail the command instead of being silently omitted. Archive name collisions receive a unique suffix.
 
+Every successful non-dry-run invocation writes `ai_working/compact/MANIFEST.json`, a non-normative schema-version 1 **point-in-time snapshot** of eligible, unpinned top-level `.md`, `.txt`, `.json`, `.yml`, and `.yaml` sources. `generated_at` is the UTC snapshot time; `status` is `complete` or `updating`. Sorted `sources` records contain repository-relative `path`, filename-derived `topic`, SHA-256 `sha256` of the source bytes, `size_bytes` from the same read, UTC `source_mtime`, and `lifecycle_state: "active"`. Generated files, pinned files, archives, and other extensions are outside the inventory; this is not an archive history or an assertion of authority. Canonical repository sources remain authoritative.
+
+`--all` writes compact pages first, then archives and cleans, and snapshots the remaining active sources **after** both operations; pages may therefore describe pre-archive inputs. Standalone `--archive` and `--cleanup` also refresh the snapshot, but do not regenerate pages. Under the existing cleanup policy, `--all` can immediately delete a newly archived file if its source mtime is older than the cleanup cutoff; removal is logged. Dry-run makes no changes and previews each phase against the current filesystem, not a simulated post-archive filesystem, so it will not show such post-archive deletions.
+
+Before mutations, an existing manifest must validate or the command fails without replacing it. The tool atomically writes an empty `updating` marker before work and a `complete` snapshot after success; if interrupted or a phase fails, treat `updating` as invalid and rerun after resolving the error. A snapshot can become stale after subsequent external file changes. Run with exclusive access to the working tree: path checks reject symlinks in managed paths, but are not a defense against concurrent filesystem replacement. Compaction reads all pages before writing them, but writes and lifecycle actions are not transactional; review any partial output after failure. Cleanup is destructive for old archive files and empty active files; preview and back up as appropriate. Manifest hashes and archives are not secret redaction, and changed artifacts still require secret review.
+
 Each maintenance-workflow push loop makes at most three attempts for non-fast-forward conflicts and records its run log and freshness report as a 14-day artifact. The compaction job reports a protected-branch push refusal as a warning and skips it; the separate wiki-sync job does not use that skip policy. A successful maintenance job therefore does not prove that generated changes were pushed. The module has no C++ runtime, public API, invalid-input runtime behavior, fallback, or recovery loop; those concepts do not apply here.
 
 ## Known Limitations
@@ -54,7 +60,7 @@ Each maintenance-workflow push loop makes at most three attempts for non-fast-fo
 - This module contains no C++ implementation; all content is documentation and planning artifacts.
 - The module archive helper moves non-protected top-level Markdown files to `docs/ARCHIVED/ai-working-history/`; it does not determine whether they are superseded.
 - The module has no release-critical runtime behavior.
-- The focused Python tests cover the freshness whitespace threshold, generated-summary authority labeling, unreadable-source failure, and archive-collision preservation; they do not establish full lifecycle or performance coverage.
+- Focused Python tests cover selected manifest, lifecycle and safety cases; they do not establish complete interruption, concurrency, or performance coverage.
 
 ## Related Documentation
 

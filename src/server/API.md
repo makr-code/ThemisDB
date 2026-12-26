@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-24"
+Last Updated: "2026-12-25"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -20,6 +20,10 @@ Additional canonical references for PostgreSQL wire listener and framing: `inclu
 Additional canonical references for the bounded RESP3 pilot: `include/api/resp_endpoint.h`, `include/api/resp_endpoint_registry.h`, `include/network/resp_protocol.h`, `include/network/resp_server.h`, `src/api/resp_endpoint_registry.cpp`, `src/network/resp_server.cpp`, `src/server/endpoints/resp_entity_read.cpp`, `src/main_server.cpp`, `tests/network/test_resp3_server.cpp`
 Additional canonical references for Batch A schema reads: `include/metadata/schema_read_operation.h`, `include/metadata/schema_read_endpoints.h`, `include/api/http_endpoint_registration.h`, `include/api/mcp_endpoint_registration.h`, `src/metadata/schema_read_operation.cpp`, `src/metadata/endpoints/http_schema_read.cpp`, `src/metadata/endpoints/mcp_schema_read.cpp`
 Additional canonical references for Batch B1 MCP reads: `include/metadata/metadata_stats_read_operation.h`, `include/metadata/metadata_stats_read_endpoints.h`, `src/metadata/metadata_stats_read_operation.cpp`, `src/metadata/endpoints/mcp_metadata_stats_read.cpp`, `include/index/index_list_read_operation.h`, `include/index/index_list_read_endpoints.h`, `src/index/index_list_read_operation.cpp`, `src/index/endpoints/mcp_index_list_read.cpp`
+Additional canonical references for Batch B2 MCP entity reads: `include/server/mcp_entity_read_endpoint.h`, `include/server/tenant_entity_operation_service.h`, `src/server/endpoints/mcp_entity_read.cpp`, `src/main_server.cpp`, `tests/server/test_mcp_entity_read_endpoint.cpp`, `tests/server/test_mcp_network.cpp`
+Additional canonical references for Batch B3 MCP graph-node reads: `include/graph/mcp_graph_node_read_endpoint.h`, `src/graph/endpoints/mcp_graph_node_read.cpp`, `src/server/http_server.cpp`, `tests/server/test_mcp_kg_tools.cpp`, `tests/server/test_mcp_network.cpp`
+Additional canonical references for Batch B4 MCP schema validation: `include/metadata/schema_validation_operation.h`, `include/metadata/schema_validation_endpoints.h`, `src/metadata/schema_validation_operation.cpp`, `src/metadata/endpoints/mcp_schema_validation.cpp`, `tests/server/test_mcp_network.cpp`
+Additional canonical references for Batch B6 MCP query reads: `include/query/query_read_operation.h`, `include/query/query_read_endpoints.h`, `src/query/query_read_operation.cpp`, `src/query/endpoints/mcp_query_read.cpp`, `tests/query/test_query_read_operation.cpp`, `tests/server/test_mcp_query_read_endpoint.cpp`, `tests/server/test_mcp_network.cpp`
 Additional canonical references for provider-backed relational SQL:
 `include/query/sql_parser.h`, `src/query/sql_parser.cpp`,
 `include/query/relational_sql_executor.h`,
@@ -194,8 +198,9 @@ and confirmed rollback. Missing rows are distinct from invalid input,
 authorization, storage, corrupt-data and oversized-result failures. The oversized stored value is rejected before copying it into a returned byte
 allocation, although RocksDB may inspect the backing value to determine its
 size. JSON conversion may allocate up to the admitted limit. There is no
-timeout or cancellation and no fence covering subsequent response publication. This internal method is not an MCP, HTTP or
-skill endpoint.
+timeout or cancellation and no fence covering subsequent response publication.
+The operation itself is transport-neutral; MCP, RESP and skill adapters provide
+their own explicit identity and response contracts.
 
 `registerTenantEntityReadSkillTool` is a separate internal adapter over that
 service. It fixes principal, tenant, credential revision and result limit at
@@ -1050,13 +1055,20 @@ acceptance.
   `READ_STATISTICS`; the index-list operation asserts exact `READ_SCHEMA`.
   Both have typed unavailable/denied/backend outcomes, synchronous calls,
   operation authorization plus network credential revalidation, and no
-  fallback or dual registration. Compilation is recorded; E2E is pending, so
-  effective MCP network availability is not yet claimed.
-  The network-owned MCP registry removes the built-in `put_entity`,
-  `get_entity`, `delete_entity`, `create_index`, `drop_index`, and
-  `vector_index_list` tools at startup. This removal is an independent
-  network policy and remains in force; no removed tool is re-enabled by the
-  reviewed `query`/schema read admission.
+  fallback or dual registration.
+  Batch B2 moves MCP `get_entity` into
+  `registerMcpEntityReadEndpoint()` over the one process-host-owned
+  `TenantEntityOperationService`. `main_server` composes the shared service;
+  `HttpServer` only injects and publishes that exact identity into MCP.
+  `McpServer::registerDefaultTools()` no longer registers or implements
+  `get_entity`, and startup no longer unregisters the canonical read. The
+  network registry still suppresses raw `put_entity`, `delete_entity`,
+  `create_index`, `drop_index`, and `vector_index_list`.
+  Batch B3 moves `kg_node_properties` into
+  `graph::registerMcpGraphNodeReadEndpoint()` and registers it with that same
+  shared service identity. The graph endpoint is network-authorized
+  explicitly; `McpServer::registerDefaultTools()` no longer registers or
+  implements the tool.
   `get_entity` and `kg_node_properties` use only
   `TenantEntityOperationService::read` with a middleware-issued principal,
   tenant and credential revision plus the exact client-selected collection and
@@ -1069,8 +1081,57 @@ acceptance.
   returns `outcome=NOT_FOUND` and `found=false`; found values return the
   collection and properties/value. Authorization, authentication, tenant,
   result-limit, deserialization and storage failures remain distinct MCP error
-  codes. Network MCP continues to reject tool dispatch by the existing removal
-  and ingress policy rather than relying on the provider boundary.
+  codes. Network MCP admits the explicitly network-authorized `get_entity` and
+  `kg_node_properties` contributions and independently rejects the remaining
+  raw mutation/index tools; this is not a second local handler or compatibility
+  route.
+  Focused Batch B2/B3 evidence on 2026-12-25 passed endpoint registry/dispatch,
+  exact-collection operation, real HTTP/WebSocket success and denial, stale,
+  oversized and explicit missing-provider E2E. The focused `themis_server`
+  target also linked. This is not sustained-load or production-deployment
+  qualification.
+  Batch B4 moves `schema_validate` into
+  `registerSchemaValidationMcpEndpoint()` over the metadata-owned
+  `SchemaValidationOperation`. The operation reuses the host-owned canonical
+  schema read and metadata security identities, requires exact collection
+  `READ_SCHEMA` before schema access, and validates required/nullability plus
+  supported declared JSON property types. Unknown declared types are
+  `SCHEMA_UNSUPPORTED_TYPE`, while invalid input, denied, stale, unavailable
+  provider and missing-table outcomes remain explicit. The external input
+  schema and normal `{valid,errors,validation_scope}` payload are preserved.
+  `McpServer` no longer registers or implements this tool.
+  Batch B9 similarly moves `schema_diff` to
+  `registerSchemaDiffMcpEndpoint()` over `SchemaDiffReadOperation` and the
+  one shared `SchemaVersionManager`. Optional version inputs remain strings;
+  strict positive parsing, omitted-current resolution, exact `READ_SCHEMA`
+  and current-credential fencing happen before history access. The real
+  manager diff is published with `collection` and `diff_available=true`,
+  including an honest empty same-version result.
+  Batch B5 makes the MCP query provider host-owned. `main_server` creates at
+  most one `QueryEngine` when gRPC or MCP requires it, using the shared
+  database, secondary-index, graph-index and vector-index owners. The exact
+  shared identity travels through `HttpServer::Config::query_engine` and
+  `McpServer::attachQueryEngine()`. `attachDatabase()` retains only database
+  and prompt attachment and invalidates the provider on reattachment;
+  `attachSecondaryIndexManager()` retains its mutation dependency without
+  constructing or replacing a query engine. No local graph manager, fallback,
+  raw-AQL alternate provider, or compatibility overload exists. A missing
+  provider returns `QUERY_PROVIDER_UNAVAILABLE`.
+  Batch B6 publishes `query` through
+  `query::registerQueryReadMcpEndpoint()` over `QueryReadOperation`.
+  `HttpServer` composes that operation from the exact host query engine,
+  policy-engine identity and configured database tenant, with non-zero MCP
+  timeout, fallback scan, row and serialized-result limits. The operation owns
+  language normalization, SQL/Cypher transpilation, exact collection
+  extraction, read-only validation, per-collection exact policy checks and
+  request-aware `executeAql`. Its typed failures cover invalid language/query,
+  bind variables, tenant mismatch, denial, unavailable providers, DML, stop,
+  result limits and unsupported bounded query shapes. `McpServer` no longer
+  registers, authorizes or implements `query`; the endpoint alone reads trusted
+  principal, tenant and credential revision from
+  `currentMcpTrustedContext()`. The discovery schema and successful AQL and
+  SQL/Cypher response JSON remain compatible. Explain, graph traversal,
+  semantic/vector/hybrid and RAG tools remain outside this cutover.
   `/mcp/ws` accepts text JSON-RPC frames only. A binary frame receives
   WebSocket close code 1003 using an asynchronous close handshake; the
   connection read loop is not restarted while that handshake is in progress,
@@ -1284,17 +1345,35 @@ acceptance.
   guard recognizes whitespace-separated mutation keywords, but its string
   classification is not a parser-based security boundary. The caller-supplied
   read-only flag is not an authenticated policy.
-  `schema_validate` reports missing or unavailable schemas as errors. Its
-  `valid` result only covers required, non-null fields
-  (`validation_scope: required_fields`), not field types or other constraints.
+  `schema_validate` reports invalid input, missing or unavailable providers,
+  denied/stale access, missing tables and unsupported declared types as
+  errors. A completed valid/invalid result retains
+  `validation_scope: required_fields` for compatibility while now checking
+  required/nullability and supported declared `string`, `integer`, `double`,
+  `boolean`, `vector`, `binary`, and `null` JSON types.
+  `schema_diff` distinguishes invalid positive-integer input, denied access,
+  unavailable provider, missing history/version, stale credential,
+  cancellation, deadline and backend failure. Its successful payload contains
+  the manager's `table_name`, resolved `version_a`/`version_b`, and the real
+  `added`, `removed`, and `modified` arrays.
   `database_query_with_llm` propagates query failures and approval decisions
   without attempting LLM analysis.
+  Batch B8 contributes the distinct administrative
+  `vector_index_inventory` tool from the index module. MCP HTTP/WebSocket
+  network admission still requires `admin`; the operation additionally fences
+  `vector:index:inventory` before accessing the host-owned
+  `ScopedVectorWriterRegistry`. Responses are paged, generation-bound and
+  explicitly `complete`, `partial` or `failed`. The only pagination state is
+  one opaque operation-owned cursor; offsets and caller-selected continuation
+  limits are rejected.
+
   MCP `query` rejects nonempty or malformed `bind_vars` rather than silently
   ignoring them. Semantic, hybrid and RAG searches propagate unavailable
   backend and binding errors; semantic search no longer substitutes a
   fabricated text-search score. These search paths remain unavailable until
   safe parameter binding and real backend integration are implemented.
-  `vector_index_list` propagates index backend errors.
+  `vector_index_list` propagates index backend errors. It remains tenant-scoped;
+  the separate `vector_index_inventory` never changes or broadens that tool.
   `tools/call` marks handler errors and exceptions with `isError`; malformed
   requests remain JSON-RPC errors. The LLM bridge converts both kinds of
   failure to the orchestrator's string-valued `error` convention while

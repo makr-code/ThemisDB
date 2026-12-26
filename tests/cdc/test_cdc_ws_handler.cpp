@@ -263,6 +263,17 @@ TEST(CdcWsHandlerTest, EventTypesArrayParsed) {
     EXPECT_EQ(responses[0]["action"], "subscribed");
 }
 
+TEST(CdcWsHandlerTest, IdentityScopeIsDelimiterSafe) {
+    const auto left = CdcWebSocketHandler::makeIdentityScope(
+        "tenant", "a:b");
+    const auto right = CdcWebSocketHandler::makeIdentityScope(
+        "tenant:a", "b");
+
+    EXPECT_NE(left, right);
+    EXPECT_EQ(CdcWebSocketHandler::makeIdentityScope("tenant", "a:b"),
+              left);
+}
+
 // ============================================================================
 // from_sequence in subscribe frame
 // ============================================================================
@@ -928,4 +939,77 @@ TEST_F(CdcWsGroupIntegrationTest, PartitionFilterDeliverOnlyConsumerEvents) {
             << ") was incorrectly delivered to " << sub_id
             << " (partition " << consumer_part << ")";
     }
+}
+
+TEST_F(CdcWsGroupIntegrationTest,
+       IdentityScopeSeparatesGroupAndConsumerState) {
+    const auto append = [](std::string& target, const std::string& value) {
+        target += std::to_string(value.size());
+        target.push_back(':');
+        target += value;
+    };
+    const auto scoped_group =
+        [&append](const std::string& tenant,
+                  const std::string& principal) {
+            const auto scope =
+                CdcWebSocketHandler::makeIdentityScope(tenant, principal);
+            std::string result = "cdc-ws-group:v1:";
+            append(result, scope);
+            append(result, "orders");
+            append(result, "shared-group");
+            return result;
+        };
+    const auto scoped_consumer =
+        [&append](const std::string& tenant,
+                  const std::string& principal) {
+            const auto scope =
+                CdcWebSocketHandler::makeIdentityScope(tenant, principal);
+            std::string result = "cdc-ws-consumer:v1:";
+            append(result, scope);
+            append(result, "worker-0");
+            return result;
+        };
+
+    themis::cdc::ConsumerGroupConfig tenant_a_cfg;
+    tenant_a_cfg.group_id = scoped_group("tenant-a", "principal-a");
+    tenant_a_cfg.consumer_count = 1;
+    group_mgr_->createGroup(tenant_a_cfg);
+
+    themis::cdc::ConsumerGroupConfig tenant_b_cfg;
+    tenant_b_cfg.group_id = scoped_group("tenant-b", "principal-b");
+    tenant_b_cfg.consumer_count = 1;
+    group_mgr_->createGroup(tenant_b_cfg);
+
+    addOrderEvents(1);
+    CdcWebSocketHandler tenant_a(
+        CdcWebSocketHandler::kMaxPendingAck,
+        group_mgr_.get(),
+        CdcWebSocketHandler::makeIdentityScope(
+            "tenant-a", "principal-a"));
+    const auto subscription = tenant_a.handleFrame({
+        {"action", "subscribe"},
+        {"group_id", "shared-group"},
+        {"consumer_id", "worker-0"},
+        {"collection", "orders"}
+    });
+    ASSERT_EQ(subscription.size(), 1u);
+    ASSERT_EQ(subscription[0]["action"], "subscribed");
+    const auto frames = tenant_a.pollEvents(*changefeed_);
+    ASSERT_EQ(frames.size(), 1u);
+    const auto sequence = frames[0].at("sequence").get<uint64_t>();
+    EXPECT_TRUE(tenant_a.handleFrame({
+        {"action", "ack"},
+        {"group_id", "shared-group"},
+        {"consumer_id", "worker-0"},
+        {"sequence", sequence}
+    }).empty());
+
+    EXPECT_EQ(group_mgr_->getCommittedOffset(
+                  tenant_a_cfg.group_id,
+                  scoped_consumer("tenant-a", "principal-a")),
+              sequence);
+    EXPECT_EQ(group_mgr_->getCommittedOffset(
+                  tenant_b_cfg.group_id,
+                  scoped_consumer("tenant-b", "principal-b")),
+              0u);
 }

@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-19
+Last Updated: 2026-12-25
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -15,6 +15,7 @@ Canonical source references:
   - ../../include/graph/
   - ../../src/graph/
   - ../../tests/graph/
+  - ../../tests/server/
 Related issue: #7424 (research and wave-plan proposal)
 AI_Model_Note: Exact model backend not verifiable from final document text alone.
 ---
@@ -36,6 +37,24 @@ Current code includes optimizer, path constraints, local/parallel and device-awa
 registered shard executors, ontology/reasoning, RotatE, and graph utility sources. The focused
 test and benchmark source inventories are registered through their local CMake files. File
 presence does not establish feature parity, production readiness, or passing tests.
+
+### Batch B3 MCP graph-node read composition (2026-12-25)
+
+- [x] `kg_node_properties` is an explicit graph-owned MCP endpoint contribution
+  in `include/graph/mcp_graph_node_read_endpoint.h` and
+  `src/graph/endpoints/mcp_graph_node_read.cpp`.
+- The graph endpoint reuses the same host-owned
+  `TenantEntityOperationService` passed by `HttpServer` for Batch B2. It does
+  not construct, discover or wrap another service.
+- Principal, tenant and credential revision come only from authenticated MCP
+  trusted context. The existing schema and found/missing/error JSON are
+  preserved, network publication is explicit, and there is no raw key, graph
+  manager, AQL, compatibility or fallback route.
+- `kg_neighbours` and `kg_shortest_path` remain transport-local and are not
+  changed by this batch.
+- The isolated F: build linked `themis_server`; the focused graph endpoint and
+  MCP network CTests passed, including real HTTP/WebSocket discovery and calls.
+  This does not establish sustained-load or deployment qualification.
 
 ## L0 Verification Status (2026-06-25) — **0 REAL GAPS**
 

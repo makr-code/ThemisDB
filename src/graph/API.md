@@ -31,6 +31,7 @@ This page is a navigational summary. The declarations in `include/graph/` and `i
 | `DistributedGraphManager` | [distributed_graph.h](../../include/graph/distributed_graph.h) | Registers `ShardGraphExecutor`s and exposes shortest path, k-hop neighbors, plan optimization, and shard mapping. |
 | `OntologyManager` / `KnowledgeGraphReasoner` | [ontology_manager.h](../../include/graph/ontology_manager.h), [knowledge_graph_reasoner.h](../../include/graph/knowledge_graph_reasoner.h) | Loads/builds ontology concepts and axioms; stores facts/rules and exposes inference/explanation. |
 | `RotatEModel` / `KGCompletionEngine` | [rotate_completion.h](../../include/graph/rotate_completion.h) | Trains triple embeddings, scores triples, and ranks head/tail candidates. See [EMBEDDING.md](EMBEDDING.md) for evidence and limitations. |
+| `registerMcpGraphNodeReadEndpoint` | [mcp_graph_node_read_endpoint.h](../../include/graph/mcp_graph_node_read_endpoint.h) | Registers the graph-owned `kg_node_properties` MCP contribution with the existing host-owned tenant entity read service. The external schema/JSON contract is preserved, network publication is explicit, and principal/tenant/credential revision come only from `McpServer::currentMcpTrustedContext()`. |
 | Tensor graph/dedup | [tensor_fingerprint_graph.h](../../include/graph/tensor_fingerprint_graph.h), [tensor_deduplication_manager.h](../../include/graph/tensor_deduplication_manager.h) | Similarity graph, external persistence hooks, tensor store/retrieve, and snapshot/restore surfaces. |
 | Plan rewrite/explain | [graph_query_rewriter.h](../../include/graph/graph_query_rewriter.h), [explain_plan.h](../../include/graph/explain_plan.h) | Rewrites JSON plans and provides plan explanation/inspection surfaces. |
 
@@ -121,6 +122,16 @@ cached. The legacy `infer(subject, depth)` overload remains unbounded.
 The server's [GraphApiHandler](../../include/server/graph_api_handler.h) receives and stores an `AuthMiddleware` dependency. No handler method call to `auth_` appears in [graph_api_handler.cpp](../../src/server/graph_api_handler.cpp), so this wiring does not establish endpoint enforcement or a graph-module authorization policy. Verify effective authentication/authorization at the server/router boundary before exposing graph operations or metrics.
 
 The server routes `GET /api/v1/graph/metrics` and `GET /api/v1/graph/metrics/prometheus`; see [http_server.cpp](../../src/server/http_server.cpp) and [graph_api_handler.cpp](../../src/server/graph_api_handler.cpp). These are server endpoints, not graph-module C++ APIs.
+
+The MCP graph-node read is narrower and explicit:
+`registerMcpGraphNodeReadEndpoint()` owns `kg_node_properties` registration and
+response mapping. It calls only the host-owned
+`TenantEntityOperationService::read()` with a one-MiB result cap. The graph
+module does not create that service and does not read raw graph/entity keys or
+issue AQL. `McpServer` supplies the trusted principal, tenant and credential
+revision after network authentication/currentness admission. Missing provider,
+invalid identifier, denial, stale credential, absence, oversized value,
+deserialization and storage failures remain distinct outcomes.
 
 ## Canonical references
 

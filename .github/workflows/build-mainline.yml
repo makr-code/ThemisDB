@@ -57,7 +57,6 @@ permissions:
 concurrency:
   group: ci-build-mainline-${{ github.event_name == 'push' && 'push' || 'protected' }}-${{ github.ref }}-matrix.mainline
   cancel-in-progress: ${{ github.event_name == 'push' }}
-  queue: max
 
 jobs:
   mark-build-pending:

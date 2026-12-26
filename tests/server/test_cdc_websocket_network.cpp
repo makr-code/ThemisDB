@@ -97,6 +97,18 @@ protected:
         policy.effect_allow = true;
         policies->addPolicy(policy);
 
+        const auto foreign_resource =
+            themis::PolicyEngine::canonicalTenantCollectionResource(
+                "tenant-b", "orders");
+        ASSERT_TRUE(foreign_resource.has_value());
+        themis::PolicyEngine::Policy foreign_policy;
+        foreign_policy.id = "cdc-orders-tenant-b";
+        foreign_policy.subjects = {"principal-b"};
+        foreign_policy.actions = {"read"};
+        foreign_policy.resources = {*foreign_resource};
+        foreign_policy.effect_allow = true;
+        policies->addPolicy(foreign_policy);
+
         feed_ = std::make_unique<themis::Changefeed>(db_->getRawDB(), nullptr);
         server_->start();
         port_ = themis::server::ServerAuthorizationTestAccess::boundPort(*server_);
@@ -222,6 +234,14 @@ TEST_F(CdcWebSocketNetworkTest, DedicatedCrossTenantCollectionIsRejected) {
     record("orders:tenant-a-secret");
     EXPECT_EQ(rawUpgrade(
                   "/v2/changes?collection=orders", "cdc-b-token").result(),
+              http::status::forbidden);
+    EXPECT_TRUE(waitForSessionCount(0));
+}
+
+TEST_F(CdcWebSocketNetworkTest,
+       NamedStreamRejectsForeignTenantEvenWithValidCollectionPolicy) {
+    record("orders:tenant-a-secret");
+    EXPECT_EQ(rawUpgrade("/v2/cdc/stream", "cdc-b-token").result(),
               http::status::forbidden);
     EXPECT_TRUE(waitForSessionCount(0));
 }

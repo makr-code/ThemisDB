@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-21"
-Last Updated: "2026-12-24"
+Last Updated: "2026-12-25"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 # GitHub Actions Workflows Inventory
 
-**Generated:** 2026-12-24 12:18:43
+**Generated:** 2026-12-25 07:55:47
 
 **Total Workflows:** 116
 
@@ -2295,7 +2295,7 @@ Exact model backend not verifiable from final document text alone.
 **Jobs (7):**
 - `scan`: Analyze: Module Task Sources (runs-on: ubuntu-latest)
   - Timeout: `15` minutes
-- `copilot-summary`: Analyze: Optional Copilot Module Summaries (runs-on: ubuntu-latest)
+- `copilot-summary`: Analyze: Optional Copilot Issue Proposals (runs-on: ubuntu-latest)
   - Timeout: `10` minutes
 - `render`: Build: Source-backed Diary Preview (runs-on: ubuntu-latest)
   - Timeout: `10` minutes

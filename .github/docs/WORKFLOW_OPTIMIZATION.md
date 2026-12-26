@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-09"
-Last Updated: "2026-12-21"
+Last Updated: "2026-12-25"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -102,6 +102,10 @@ must be scoped to the missing platform, architecture, target, or test set.
 - `release-build-matrix.yml` and `reusable-cmake-build.yml` remain the
   parameterized build mechanisms unless a reviewed hardware exception applies.
 - Identical platform/edition/build-profile work is built once.
+- Push revisions cancel only superseded Mainline push evidence; protected
+  scheduled evidence uses a separate concurrency group and is not cancelled.
+- Serialized maintenance queues may cancel stale queued reconciliations when
+  the worker recomputes complete state idempotently.
 
 ### Layer 2: task-specific validation
 
@@ -115,6 +119,11 @@ must be scoped to the missing platform, architecture, target, or test set.
 ### Layer 3: packaging and publication
 
 - Nightly and packaging consumers first use compatible producer artifacts.
+- Independent Marketplace producers remain change-aware: a scheduled run may
+  validate source identity but must skip package/publication work after an
+  unchanged successful source revision.
+- Publisher CLIs and transitive tooling are installed from the committed
+  lockfile in the minimum-permission publication job.
 - Releases have one canonical manifest and package identity.
 - Docker, WinGet, Linux, and Windows delivery consume rather than rebuild the
   canonical package set.

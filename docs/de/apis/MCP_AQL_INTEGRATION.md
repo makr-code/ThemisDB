@@ -1,3 +1,15 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-02-16"
+Last Updated: "2026-12-25"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
 # MCP AQL Integration - Vollständige Dokumentation
 
 > **Status:** ✅ Production Ready  
@@ -17,13 +29,14 @@ Die MCP (Model Context Protocol) Integration von ThemisDB unterstützt jetzt vol
 ### 1. QueryEngine Integration in MCP Server
 
 **Änderungen in `mcp_server.h`:**
-- Hinzufügen von `QueryEngine` Forward-Declaration
-- Hinzufügen von `query_engine_` Member-Variable
+- Forward-Declaration des injizierten `QueryEngine`
+- `attachQueryEngine(std::shared_ptr<QueryEngine>)` als explizite Provider-API
 
 **Änderungen in `mcp_server.cpp`:**
-- Include von `query_engine.h`, `aql_runner.h`, `graph_index.h`
-- Initialisierung des QueryEngine in `attachDatabase()`
-- Integration mit RocksDB, SecondaryIndexManager, GraphIndexManager
+- `executeAql()` nutzt ausschließlich die exakte Host-Provider-Identität
+- `attachDatabase()` erstellt weder Graph- noch Query-Provider
+- Fehlt der injizierte Provider, endet die Abfrage mit
+  `QUERY_PROVIDER_UNAVAILABLE`; es gibt keinen lokalen Fallback
 
 ### 2. Erweiterte `toolQuery()` Implementierung
 

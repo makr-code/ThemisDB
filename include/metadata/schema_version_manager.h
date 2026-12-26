@@ -19,6 +19,9 @@
 #include <vector>
 #include <optional>
 #include <chrono>
+#include <cstdint>
+#include <mutex>
+#include <utility>
 #include <nlohmann/json.hpp>
 #include "metadata/schema_manager.h"
 #include "metadata/schema_audit_log.h"
@@ -130,7 +133,13 @@ struct VersionResult {
 ///   // Roll back
 ///   svm.rollbackToVersion("users", 1, "admin");
 ///
-/// Thread-safety: NOT thread-safe.  External synchronization required.
+/**
+ * @thread_safety Thread-safe. All public operations are serialized internally
+ *                by one mutex, including nested version/diff/migration reads.
+ *                Synchronous RocksDB and SchemaManager calls complete before
+ *                the operation mutex is released; no external caller lock is
+ *                required.
+ */
 class SchemaVersionManager {
 public:
     /// Constructor
@@ -265,9 +274,13 @@ public:
         const SchemaManager::TableSchema& new_schema
     ) const;
 
-    /// Attach an audit log.  If set, every schema change is also recorded there.
-    /// The pointer is non-owning; caller manages the lifetime.
-    void setAuditLog(SchemaAuditLog* audit_log) noexcept { audit_log_ = audit_log; }
+    /**
+     * @brief Attach or clear the optional audit sink.
+     * @param audit_log Non-owning audit-log pointer. The caller must keep it
+     *        alive while it remains attached and while operations are active.
+     * @note This update is synchronized with every version operation.
+     */
+    void setAuditLog(SchemaAuditLog* audit_log);
 
 private:
     // ========================================================================
@@ -280,17 +293,42 @@ private:
     /// Build the RocksDB key for the "current version" counter.
     static std::string currentVersionKey(std::string_view table_name);
 
+    /// @name Unlocked helpers
+    /// These helpers require operation_mutex_ to be held by the public caller.
+    ///@{
+    VersionResult<uint64_t> createSchemaVersionUnlocked(
+        std::string_view table_name,
+        std::string_view author,
+        std::string_view description);
+
+    VersionResult<uint64_t> getCurrentVersionUnlocked(
+        std::string_view table_name) const;
+
+    VersionResult<std::vector<SchemaChange>> getChangeHistoryUnlocked(
+        std::string_view table_name) const;
+
+    VersionResult<SchemaChange> getVersionUnlocked(
+        std::string_view table_name,
+        uint64_t version) const;
+
+    VersionResult<json> diffVersionsUnlocked(
+        std::string_view table_name,
+        uint64_t version_a,
+        uint64_t version_b) const;
+
     /// Read the raw "current version" counter from RocksDB (0 = none).
-    uint64_t readCurrentVersion(std::string_view table_name) const;
+    VersionResult<uint64_t> readCurrentVersionUnlocked(
+        std::string_view table_name) const;
 
     /// Persist a SchemaChange record to RocksDB.
     bool persistChange(const SchemaChange& change);
 
     /// Load a SchemaChange record from RocksDB by (table, version).
-    std::optional<SchemaChange> loadChange(
+    VersionResult<std::optional<SchemaChange>> loadChangeUnlocked(
         std::string_view table_name,
         uint64_t version
     ) const;
+    ///@}
 
     // ========================================================================
     // Members
@@ -299,6 +337,7 @@ private:
     RocksDBWrapper& db_;
     SchemaManager&  schema_mgr_;
     SchemaAuditLog* audit_log_ = nullptr;  ///< Optional audit log (non-owning)
+    mutable std::mutex operation_mutex_;
 };
 
 } // namespace themis

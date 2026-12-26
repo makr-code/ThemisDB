@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-24"
+Last Updated: "2026-12-25"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -107,9 +107,11 @@ Status: Active
   `status-flags-and-issues`.
 - All 112 workflows declare concurrency. Mainline validation uses
   `mainline-validation-${{ github.ref }}` with `cancel-in-progress: false`.
-- The Mainline producer uses `queue: max` to retain up to 100 pending runs.
-  Additional runs are cancelled when the queue is full, and queued builds can
-  delay validation of newer commits.
+- Mainline separates push and protected/scheduled concurrency groups. New push
+  revisions cancel superseded push runs, while protected scheduled evidence is
+  not cancelled. The producer does not combine push cancellation with
+  `queue: max`, which previously caused post-merge runs to fail before jobs
+  were created.
 - The RAG security and embedding-version test lanes now use the canonical
   `reusable-cmake-build.yml` while preserving target-help and CTest
   registration guards. `.github/workflows/cmake-reuse-audit.csv` is generated
@@ -138,6 +140,26 @@ Status: Active
   candidates as a count instead of serializing every skipped task. Human-scoped
   bodies carry an explicit scoping gate instead
   of a coding-PR contract and cannot retain a Copilot coding assignment.
+- The serialized Copilot Roadmap queue reconciles hourly and on trusted
+  `develop` pushes or completed required PR workflows. Stale queued
+  reconciliations are cancelled because every run derives the full current
+  queue state from GitHub and the implementation is idempotent. Bot-branch
+  `pull_request` and `issue_comment` triggers are intentionally not used because
+  they can remain `action_required` before any job starts.
+- When enabled, Copilot refines up to 20 ROADMAP candidates into source-keyed
+  issue proposals using deterministic bounded source snippets and existing
+  relative file paths; the CLI receives no tools. Proposals must
+  provide an outcome, exact existing affected files, non-goals, acceptance
+  criteria, validation and external blockers; ambiguous or multi-PR work must
+  set `split_required`. Deterministic validation rejects malformed,
+  unreferenced, duplicated or invented-path output as a unit.
+- Valid refined issues start with `status:needs-review` and do not enter the
+  coding queue automatically. Maintainers explicitly replace that label with
+  `queue/roadmap-copilot`; split-required, blocked or omitted proposals retain
+  `status:needs-info`. Existing approved queue labels survive idempotent scans.
+  The Coding Agent work order extracts the reviewed outcome, acceptance,
+  validation, non-goals and external blockers instead of repeating the raw
+  roadmap sentence.
 - The serialized Copilot Roadmap queue reconciles hourly and advances
   immediately on a coding-agent PR's `ready_for_review` or `closed` event.
   A trusted push to `develop` repeats the reconciliation because Copilot-branch
@@ -159,6 +181,11 @@ Status: Active
   recovers an existing linked Copilot PR and restores delegated labels, preventing
   duplicate sessions after a partial label-update failure. This split keeps
   hourly monitoring healthy when OAuth dispatch credentials fail.
+  Open queue issues remain bounded at 100. Closed recovery uses bounded
+  delegated-label/assignee queries, so historical closed non-agent issues
+  cannot exhaust the live inventory. A closed issue with retained delegated
+  state and no linked merged PR is moved to `status:needs-info` instead of
+  silently freeing or redispatching the slot.
   Its prompt starts with an exact mandatory PR-body template
   so the five summary fields and exact validation outcomes must be present
   before completion; queue validation remains independent and fail-closed.
@@ -174,8 +201,10 @@ Status: Active
   work order and PR contract use the same Research, Plan, TODOs, Execute/Verify,
   and Task Summary phases. Coding Agent status alone cannot release a slot:
   completion additionally requires changed files, no open TODO checkbox,
-  actionable Research/Plan/Execution text, and all configured check families,
-  including for PRs already marked Ready for review. A verified completion
+  actionable Research/Plan/Execution text, and all path-applicable check
+  families, including for PRs already marked Ready for review. File Size is
+  universal; Core, Docs Metadata, Workflow Guidelines and CodeQL are selected
+  from the PR changed-file inventory. A verified completion
   removes active queue labels and sets both `status/ready-to-merge` and
   `status:needs-review`; the queue never merges the PR automatically.
 - New queue tasks use the repository custom agent
@@ -193,7 +222,14 @@ Status: Active
 - Required workflow completions trigger immediate `workflow_run`
   reconciliation. Failures and merge conflicts receive one SHA-keyed
   `@copilot` recovery comment on the existing PR, while pending and skipped
-  checks remain wait states. Hourly reconciliation remains the fail-safe.
+  checks remain wait states. An incomplete PR-contract is also returned to
+  Draft and resumed on the existing branch with the exact missing evidence.
+  Check suites use only the latest run per workflow/name, so an older failed
+  attempt cannot override a successful rerun. Hourly reconciliation remains
+  the fail-safe.
+- Copilot setup initializes the pinned optional-development submodules in
+  addition to vcpkg. This keeps modular and monolithic validation reproducible
+  instead of stopping on missing repository toolchains.
 - GitHub supports unattended workflow-start approval through the repository
   Copilot Cloud agent policy **Require approval for workflow runs**. It is a
   separate privileged-workflow trust decision with a documented security
@@ -213,12 +249,17 @@ Status: Active
 ## Independent DevDB VSIX Marketplace pipeline
 
 - `.github/workflows/release-devdb-vscode.yml` runs at 06:00 UTC nightly for
-  `develop` and supports manual dispatch on `develop`. Ordinary extension
-  pushes no longer publish, avoiding Marketplace version/queue churn.
+  `develop` and supports manual dispatch on `develop`. Scheduled publication
+  compares the current revision with the latest successful scheduled run and
+  skips package/publication work when no relevant extension, workflow, or
+  validator source changed. Ordinary extension pushes do not publish.
 - Every successful run executes `npm ci`, `npm run build`, `npm test`, derives a
   runner-local unique Marketplace version, packages and verifies the VSIX, and
   then starts a downstream OIDC stable publication.
-- The publisher consumes the exact uploaded SHA-256 artifact. OIDC requires the
+- The publisher consumes the exact uploaded SHA-256 artifact and installs
+  `@vscode/vsce` from the committed `package-lock.json` with
+  `npm ci --ignore-scripts`; no unlocked `npm install` remains in the
+  publication job. OIDC requires the
   external `devdb-marketplace-production` Trusted Publishing policy; no token is
   stored in the repository. External environment review rules must not gate the
   job if publication after every successful build is required.

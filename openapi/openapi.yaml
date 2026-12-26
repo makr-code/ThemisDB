@@ -982,8 +982,14 @@ paths:
       operationId: getChangefeedStream
       tags: [cdc]
       description: |
-        Streamt Änderungen in Server‑Sent Events (SSE) Format. Jedes Event hat `data:` Zeile mit JSON.
-        Unterstützt Keep‑Alive Streaming mit optionalen Heartbeats.
+        Liefert ein begrenztes Delivery-Fenster im Server-Sent-Events-Format.
+        `keep_alive=true` pollt Backlog und neue Events bis `max_seconds` über
+        genau einen Cursor, flusht die HTTP-Antwort aber erst nach Abschluss
+        des Fensters; es ist kein inkrementell über TCP ausgespielter Stream.
+        Erfolgreiche Antworten tragen `X-CDC-Completion: window-complete`.
+        Unvollständige Rate-/Replay-/Byte-Fenster und Pending-Redelivery außerhalb
+        des Budgets werden als Fehler ohne success-shaped SSE-Teilantwort
+        behandelt.
       parameters:
         - in: query
           name: from_seq
@@ -995,7 +1001,7 @@ paths:
         - in: query
           name: keep_alive
           schema: { type: boolean, default: true }
-          description: Verbindung offen halten und neue Events fortlaufend senden
+          description: Mehrere Poll-Zyklen in einem begrenzten Response-Fenster ausführen; keine inkrementelle HTTP-Flush-Semantik
         - in: query
           name: max_seconds
           schema: { type: integer, minimum: 1, maximum: 60, default: 30 }
@@ -1019,6 +1025,8 @@ paths:
 
                   data: {"operation":"DELETE","key":"doc:2","sequence":43,"old_val":"{\"y\":2}","new_val":null}
         '400': { $ref: '#/components/responses/BadRequest' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '500': { $ref: '#/components/responses/InternalError' }
   /entities:
     post:

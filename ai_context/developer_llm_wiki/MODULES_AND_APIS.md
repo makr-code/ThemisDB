@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-24"
+Last Updated: "2026-12-25"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Modules and APIs
 
-Datum: 2026-12-24
+Datum: 2026-12-25
 Status: Active
 
 ## Batch B1 MCP read composition (2026-12-24)
@@ -29,9 +29,104 @@ Status: Active
   `READ_STATISTICS` or `READ_SCHEMA`, and preserve unavailable and denied
   outcomes. Network credential revalidation still runs before dispatch; no
   fallback, alternate handler, or local index-manager path is introduced.
-- Implementation units compiled, but B1 E2E is pending. Compilation establishes only
-  bounded source build evidence, not availability, revocation E2E, lifecycle or
-  production readiness.
+- On 2026-12-24, the clean isolated B1 run passed all three focused targets:
+  metadata operation, index-list operation, and MCP E2E. The E2E verified
+  shared host-manager identity, discovery, JSON compatibility, missing
+  providers, exact grants and stale/denied zero-provider invocation. This is
+  focused evidence, not sustained-load or deployment qualification.
+
+## Batch B2 MCP entity-read composition (2026-12-25)
+
+- `get_entity` is now an explicit server/entity endpoint contribution over the
+  one `main_server`-owned `TenantEntityOperationService`. `HttpServer` injects
+  and publishes the same service identity; `McpServer` no longer owns a
+  transport-local implementation or default registration.
+- The external tool schema and success/error JSON are preserved. The endpoint
+  accepts only collection/key arguments and obtains principal, tenant and
+  credential revision exclusively from authenticated MCP transport context.
+  Missing providers, denied/stale credentials, invalid input, absence, storage
+  failure and oversized results remain explicit; no raw RocksDB fallback,
+  compatibility route or dual handler exists.
+- Network MCP continues to suppress raw entity mutations and index mutations,
+  but no longer unregisters canonical `get_entity`.
+- On 2026-12-25, the clean isolated F: build linked `themis_server`; the new
+  endpoint registry/dispatch CTest and focused entity-operation CTest passed.
+  Direct real-network tests passed HTTP/WebSocket discovery, read success,
+  exact-collection denial and missing-provider behavior. This is focused
+  evidence, not sustained-load or deployment qualification.
+
+## Batch B3 MCP graph-node read composition (2026-12-25)
+
+- `kg_node_properties` is now an explicit graph-owned MCP endpoint contribution.
+  `HttpServer` publishes it with the exact same host-owned
+  `TenantEntityOperationService` used by Batch B2; no second service is
+  constructed.
+- The external tool schema and found/missing/error JSON are preserved.
+  Principal, tenant and credential revision come only from
+  `McpServer::currentMcpTrustedContext()`. Missing/invalid/denied/stale,
+  oversized and storage outcomes are explicit before any possible raw or query
+  fallback, and no fallback exists.
+- `kg_neighbours` and `kg_shortest_path` remain transport-local and outside the
+  batch. Network discovery and HTTP/WebSocket publication are explicitly
+  covered by focused tests. On 2026-12-25, the isolated F: build linked
+  `themis_server`; focused endpoint/shared-service CTests and the 72-case MCP
+  network CTest passed. This is focused evidence, not sustained-load or
+  deployment qualification.
+
+## Batch B4 MCP schema-validation composition (2026-12-25)
+
+- `schema_validate` is now an explicit metadata endpoint contribution over
+  `SchemaValidationOperation`. The operation composes over the one host-owned
+  canonical `SchemaReadOperation`, reusing the existing `SchemaManager` and
+  `IMetadataSecurityProvider` identities; `McpServer` no longer registers or
+  implements the tool.
+- The external input schema and completed `{valid,errors,validation_scope}`
+  result shape are preserved. Required/nullability plus declared `string`,
+  `integer`, `double`, `boolean`, `vector`, `binary`, and `null` JSON types are
+  checked. Unknown declarations fail as unsupported type; invalid input,
+  forbidden, stale, unavailable provider and missing-table outcomes remain
+  explicit.
+- Network publication is explicit. Exact `READ_SCHEMA` on the collection is
+  checked before schema access, and principal, tenant and credential revision
+  are copied only from authenticated MCP trusted context. In the 2026-12-25
+  isolated F: Debug build, production `themis_server` linked and the focused
+  operation, endpoint registry, and full MCP network CTests passed, including
+  real HTTP/WebSocket validation, denial/stale, missing-provider and
+  unsupported-type cases. This is focused evidence only.
+
+## Batch B5 MCP host-owned query provider (2026-12-25)
+
+- `main_server` creates one `QueryEngine` only when gRPC or MCP requires it,
+  using the exact process-owned database, secondary-index, graph-index and
+  vector-index managers. gRPC and MCP consume that same shared identity.
+- `HttpServer::Config::query_engine` carries the identity into
+  `McpServer::attachQueryEngine()`. `attachDatabase()` now performs only
+  database/prompt attachment and invalidates any prior provider;
+  `attachSecondaryIndexManager()` retains the mutation dependency only.
+- The obsolete graph-storage-selecting database overload and MCP-local graph
+  manager/query engine are removed. A missing provider is explicitly
+  `QUERY_PROVIDER_UNAVAILABLE`; there is no default, raw-AQL, compatibility
+  or second-provider path. The existing `query` tool implementation is not
+  migrated in this batch. The isolated F: debug production server build
+  succeeded; focused query/graph ownership tests and the complete MCP network
+  CTest passed.
+
+## Batch B6 canonical MCP query endpoint (2026-12-25)
+
+- The public `query` tool is now a query-module endpoint over
+  `QueryReadOperation`; `McpServer` neither registers nor implements it.
+  `HttpServer` composes the operation from the exact host `QueryEngine`,
+  `PolicyEngine` and database tenant identities.
+- The operation alone owns AQL/SQL/Cypher normalization and transpilation,
+  exact collection extraction and exact read grants, read-only safety,
+  cancellation/deadline propagation and row/serialized-result limits. Trusted
+  principal, tenant and credential revision are copied only from authenticated
+  MCP context. Bind variables, DML and unsupported bounded query shapes fail
+  explicitly; no alternate engine or empty-success path exists.
+- The public discovery schema and successful response JSON are preserved.
+  Focused operation and endpoint tests plus real HTTP/WebSocket success, denial
+  and missing-provider network coverage establish the cutover; sustained-load
+  qualification is outside that evidence.
 
 ## Curated module contexts
 
@@ -224,11 +319,11 @@ Status: Active
   configured database tenant, and other query, MCP, RPC, and direct-storage
   paths require separate review before claiming database-wide isolation.
 - The `HttpServer`-owned network MCP registry removes raw
-  `put_entity`/`get_entity`/`delete_entity` and `create_index`/`drop_index` at
+  `put_entity`/`delete_entity` and `create_index`/`drop_index` at
   startup because they lack trusted tenant/collection authorization. Keep them
   disabled on network transports until canonical operations and delayed
-  approval execution enforce trusted caller context; standalone MCP use is
-  unchanged.
+  approval execution enforce trusted caller context. Canonical `get_entity`
+  is separately contributed and uses the host-owned fenced entity operation.
 - Idle MCP SSE subscriptions recheck token and policy state every five seconds
   on a bounded eight-worker pool, off socket I/O threads. Authorizer dependencies
   must support concurrent calls. Callback execution is not preemptible, so the
@@ -306,13 +401,15 @@ Status: Active
 
 #### MCP tool-group implementation status (2026-12-01)
 
-- Group 1 registers `kg_neighbours`, `kg_shortest_path` and
-  `kg_node_properties`, but not the planned `kg_subgraph`. `max_nodes` is
+- Group 1 registers `kg_neighbours` and `kg_shortest_path` through the
+  transport default set; the graph module explicitly contributes
+  `kg_node_properties`. The planned `kg_subgraph` remains absent. `max_nodes` is
   applied after the full query result returns; `max_hops` does not bound
   shortest-path execution. Focused graph-tool tests lack successful mapped
   results and positive work-limit coverage. See
-  [SVR-MCP-GRAPH-01](../../src/server/ROADMAP.md#short-term-3-6-months);
-  raw-key access in `kg_node_properties` remains a separate P0.
+  [SVR-MCP-GRAPH-01](../../src/server/ROADMAP.md#short-term-3-6-months).
+  `kg_node_properties` has a separate graph-owned canonical read path and does
+  not use raw or AQL fallback.
 - Group 2 tools are registered but have no successful default retrieval path:
   semantic search passes bindings rejected by `toolQuery` (or fails without
   LLM support), so hybrid and RAG fail through their semantic dependency.
@@ -359,9 +456,10 @@ Status: Active
   [SVR-MCP-QUERY-01](../../src/server/ROADMAP.md#short-term-3-6-months).
 - Production MCP now shares the host-owned database, schema provider and
   secondary-index manager for the Batch A/B1 schema/statistics/index read
-  slices. MCP still creates local graph/query dependencies, supplies no
-  transaction/mutation context, and does not attach its supported audit
-  logger. Keep the network tool query-only with explicit DML rejection until
+  slices. Batch B5 also injects the one host query engine; MCP creates no local
+  graph/query dependency. It still supplies no transaction/mutation context
+  and does not attach its supported audit logger. Keep the network tool
+  query-only with explicit DML rejection until
   canonical mutation wiring exists; audit-dependent operations must report
   provider absence rather than silently dropping events. See the MCP
   composition, DML, and audit tasks in

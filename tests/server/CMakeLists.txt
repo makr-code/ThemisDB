@@ -165,7 +165,13 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         continue()
     endif()
 
-    if((_stem STREQUAL "test_mcp_graph_query" OR _stem STREQUAL "test_mcp_kg_tools" OR
+    if((_stem STREQUAL "test_mcp_graph_query" OR
+        _stem STREQUAL "test_mcp_entity_read_endpoint" OR
+        _stem STREQUAL "test_mcp_schema_diff_endpoint" OR
+        _stem STREQUAL "test_mcp_schema_validation_endpoint" OR
+        _stem STREQUAL "test_mcp_query_read_endpoint" OR
+        _stem STREQUAL "test_mcp_vector_index_list_endpoint" OR
+        _stem STREQUAL "test_mcp_kg_tools" OR
         _stem STREQUAL "test_mcp_http_approval" OR _stem STREQUAL "test_mcp_network")
        AND (NOT THEMIS_ENABLE_MCP OR NOT TARGET themis_network))
         message(STATUS "Skipping ${_target}: THEMIS_ENABLE_MCP or themis_network is unavailable")
@@ -284,7 +290,13 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     if(_stem STREQUAL "test_tensor_index_http_e2e" AND TARGET themis_tensor)
         target_link_libraries(${_target} PRIVATE themis_tensor)
     endif()
-    if(_stem STREQUAL "test_mcp_graph_query" OR _stem STREQUAL "test_mcp_kg_tools" OR
+    if(_stem STREQUAL "test_mcp_graph_query" OR
+       _stem STREQUAL "test_mcp_entity_read_endpoint" OR
+       _stem STREQUAL "test_mcp_schema_diff_endpoint" OR
+       _stem STREQUAL "test_mcp_schema_validation_endpoint" OR
+       _stem STREQUAL "test_mcp_query_read_endpoint" OR
+       _stem STREQUAL "test_mcp_vector_index_list_endpoint" OR
+       _stem STREQUAL "test_mcp_kg_tools" OR
        _stem STREQUAL "test_mcp_http_approval" OR _stem STREQUAL "test_mcp_network")
         target_compile_definitions(${_target} PRIVATE THEMIS_ENABLE_MCP=1)
         target_link_libraries(${_target} PRIVATE themis_network)
@@ -469,6 +481,43 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TIMEOUT 600
             LABELS server api mcp
         )
+    elseif(_stem STREQUAL "test_mcp_entity_read_endpoint")
+        themis_register_module_focused_test(
+            MODULE server
+            NAME ${_ctest}
+            TARGET ${_target}
+            TIER integration
+            TIMEOUT 120
+            LABELS wave_b release_critical server mcp entity
+        )
+    elseif(_stem STREQUAL "test_mcp_schema_diff_endpoint" OR
+           _stem STREQUAL "test_mcp_schema_validation_endpoint")
+        themis_register_module_focused_test(
+            MODULE server
+            NAME ${_ctest}
+            TARGET ${_target}
+            TIER integration
+            TIMEOUT 120
+            LABELS wave_b release_critical server mcp metadata schema
+        )
+    elseif(_stem STREQUAL "test_mcp_query_read_endpoint")
+        themis_register_module_focused_test(
+            MODULE server
+            NAME ${_ctest}
+            TARGET ${_target}
+            TIER integration
+            TIMEOUT 120
+            LABELS wave_b release_critical server mcp query
+        )
+    elseif(_stem STREQUAL "test_mcp_vector_index_list_endpoint")
+        themis_register_module_focused_test(
+            MODULE server
+            NAME ${_ctest}
+            TARGET ${_target}
+            TIER integration
+            TIMEOUT 120
+            LABELS wave_b release_critical server mcp index vector
+        )
     elseif(_stem STREQUAL "test_cdc_websocket_network")
         themis_register_module_focused_test(
             MODULE server
@@ -557,6 +606,17 @@ McpNetworkTest.BatchB1AttachDatabaseDoesNotConstructIndexManager"
         )
         set_tests_properties(McpBatchB1E2EFocusedTests PROPERTIES
             LABELS "module:server;server;mcp;http;metadata;index;batch_b1;focused;network"
+            TIMEOUT 180
+        )
+        add_test(
+            NAME McpBatchB6E2EFocusedTests
+            COMMAND $<TARGET_FILE:${_target}>
+                "--gtest_filter=\
+McpNetworkTest.CanonicalQuerySucceedsOverHttpAndWebSocketAndDeniesExactCollection:\
+MissingQueryProviderNetworkTest.NetworkQueryFailsExplicitlyWithoutHostProvider"
+        )
+        set_tests_properties(McpBatchB6E2EFocusedTests PROPERTIES
+            LABELS "module:server;server;mcp;http;query;batch_b6;focused;network"
             TIMEOUT 180
         )
     endif()

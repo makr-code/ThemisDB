@@ -749,6 +749,61 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_schema_api_metadata_security.cpp")
         LABELS "module:metadata;metadata;statistics;batch_b1;focused"
         TIMEOUT 60
     )
+
+    add_test(
+        NAME SchemaValidationOperationBatchB4FocusedTests
+        COMMAND $<TARGET_FILE:test_schema_api_metadata_security_focused>
+            --gtest_filter=SchemaValidationOperationBatchB4Test.*
+    )
+    set_tests_properties(SchemaValidationOperationBatchB4FocusedTests PROPERTIES
+        LABELS "module:metadata;metadata;schema;batch_b4;focused"
+        TIMEOUT 60
+    )
+endif()
+
+# Metadata - canonical MCP schema diff operation (Batch B9)
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_schema_diff_read_operation.cpp")
+    add_executable(test_schema_diff_read_operation_focused
+        test_schema_diff_read_operation.cpp
+    )
+
+    set(_schema_diff_operation_test_libs ${TEST_LIBS})
+    if(WIN32)
+        target_sources(test_schema_diff_read_operation_focused PRIVATE
+            ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
+        )
+        list(REMOVE_ITEM _schema_diff_operation_test_libs
+            GTest::gtest_main
+            ${TEST_GMOCK_LIB})
+        if(TARGET GTest::gtest)
+            list(APPEND _schema_diff_operation_test_libs GTest::gtest)
+        endif()
+    endif()
+
+    target_include_directories(test_schema_diff_read_operation_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+        ${THEMIS_ROOT_DIR}/src
+    )
+
+    target_link_libraries(test_schema_diff_read_operation_focused PRIVATE
+        ${_schema_diff_operation_test_libs}
+        themis_core
+        OpenSSL::Crypto
+        Threads::Threads
+    )
+
+    target_compile_definitions(test_schema_diff_read_operation_focused PRIVATE
+        THEMIS_TEST_BUILD=1
+    )
+
+    themis_register_module_focused_test(
+        MODULE metadata
+        NAME SchemaDiffReadOperationBatchB9FocusedTests
+        TARGET test_schema_diff_read_operation_focused
+        TIER unit
+        TIMEOUT 60
+        LABELS schema versioning diff mcp batch_b9
+    )
 endif()
 
 # Metadata - IMetadataChangeListener focused tests

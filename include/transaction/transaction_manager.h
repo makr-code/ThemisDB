@@ -301,6 +301,8 @@ public:
          * @param table Non-empty entity table name without ':'.
          * @param entity Entity to store; its primary key must be non-empty and
          *               must not contain ':'.
+         * @param cdc_context Optional CDC identity and batch metadata; the default
+         *        supplies no identity or batch.
          * @return OK after the entity, indexes, history and version marker are
          *         staged; an error if validation, storage, history or indexing
          *         fails. A malformed relational preimage detected before staging
@@ -313,11 +315,13 @@ public:
         Status putEntity(
             std::string_view table,
             const BaseEntity& entity,
-            const EntityCDCContext& cdc_context = {});
+            const EntityCDCContext& cdc_context = {{}, {}, {}, 0, 0});
         /**
          * @brief Deletes an entity and retains a monotonic OCC tombstone.
          * @param table Non-empty entity table name without ':'.
          * @param pk Non-empty entity primary key without ':'.
+         * @param cdc_context Optional CDC identity and batch metadata; the default
+         *        supplies no identity or batch.
          * @return OK after the entity, indexes, history and version marker are
          *         staged; an error if storage, history or indexing fails. A
          *         malformed relational preimage detected before staging leaves
@@ -330,7 +334,7 @@ public:
         Status eraseEntity(
             std::string_view table,
             std::string_view pk,
-            const EntityCDCContext& cdc_context = {});
+            const EntityCDCContext& cdc_context = {{}, {}, {}, 0, 0});
 
         /**
          * @brief Stages one internal entity logical-WAL outbox record.

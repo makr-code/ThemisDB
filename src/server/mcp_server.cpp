@@ -26,7 +26,6 @@
 #include "query/aql_runner.h"
 #include "query/aql_safety_validator.h"
 #include "query/cypher_parser.h"
-#include "index/graph_index.h"
 #include "llm/embedded_llm.h"
 #include "prompt_engineering/prompt_manager.h"
 #include "security/ai_operation_guard.h"
@@ -460,23 +459,6 @@ bool validGraphLiteral(const std::string& value) {
         std::none_of(value.begin(), value.end(), [](unsigned char ch) {
             return ch < 0x20 || ch == 0x7f;
         });
-}
-
-bool validGraphNodeId(const std::string& value) {
-    if (value.empty() || !validGraphLiteral(value) ||
-        value.find(':') != std::string::npos) {
-        return false;
-    }
-    for (std::size_t i = 0; i < value.size(); ++i) {
-        const auto ch = static_cast<unsigned char>(value[i]);
-        if (ch == 0xc2 && i + 1 < value.size()) {
-            const auto next = static_cast<unsigned char>(value[i + 1]);
-            if (next >= 0x80 && next <= 0x9f) {
-                return false;
-            }
-        }
-    }
-    return true;
 }
 
 struct ApprovalOperationBinding {
@@ -916,11 +898,6 @@ void McpServer::attachHttpServer(std::shared_ptr<HttpServer> http_server) {
  * @details Calls: isOpen(), get(), themis::config::ConfigPathResolver::mapLegacyToNew(), std::filesystem::exists(), loadFromYAML(), spdlog::info(), spdlog::warn().
  */
 void McpServer::attachDatabase(std::shared_ptr<RocksDBWrapper> db) {
-    attachDatabase(std::move(db), false);
-}
-
-void McpServer::attachDatabase(std::shared_ptr<RocksDBWrapper> db,
-                               bool fresh_v2_graph_storage) {
     std::unordered_map<std::string, PendingApprovalState> invalidated;
     {
         std::lock_guard<std::mutex> lock(pending_approvals_mutex_);
@@ -938,21 +915,14 @@ void McpServer::attachDatabase(std::shared_ptr<RocksDBWrapper> db,
                      invalidated.size());
     }
 
-    // Drop borrowers before replacing their backing database and indexes.
+    // Drop host-injected borrowers before replacing the backing database.
     query_engine_.reset();
-    graph_mgr_.reset();
     index_mgr_.reset();
     db_ = db;
     
-    // Initialize MCP-local query dependencies. Schema state is host-injected.
+    // Database attachment initializes prompt state only. All query and index
+    // providers are owned and injected by the process composition root.
     if (db && db->isOpen()) {
-        // Create GraphIndexManager for graph queries
-        graph_mgr_ = std::make_shared<GraphIndexManager>(
-            *db,
-            fresh_v2_graph_storage
-                ? GraphIndexManager::StorageMode::FreshV2
-                : GraphIndexManager::StorageMode::Legacy);
-        
         // Initialize PromptManager and load system prompts
         prompt_mgr_ = std::make_unique<themis::prompt_engineering::PromptManager>();
         
@@ -984,6 +954,14 @@ void McpServer::attachDatabase(std::shared_ptr<RocksDBWrapper> db,
     }
 }
 
+void McpServer::attachQueryEngine(std::shared_ptr<QueryEngine> engine) {
+    if (isRunning()) {
+        throw std::logic_error(
+            "Query engine must be attached before MCP transports start");
+    }
+    query_engine_ = std::move(engine);
+}
+
 void McpServer::attachSchemaManager(
     std::shared_ptr<SchemaManager> manager) {
     if (isRunning()) {
@@ -1003,12 +981,7 @@ void McpServer::attachSecondaryIndexManager(
         throw std::invalid_argument(
             "Secondary index manager is not bound to the attached database");
     }
-    query_engine_.reset();
     index_mgr_ = std::move(manager);
-    if (db_ && db_->isOpen() && graph_mgr_ && index_mgr_) {
-        query_engine_ =
-            std::make_unique<QueryEngine>(*db_, *index_mgr_, *graph_mgr_);
-    }
 }
 
 void McpServer::registerMcpToolEndpoint(
@@ -1113,7 +1086,6 @@ void McpServer::attachTenantEntityOperationService(
 void McpServer::setAuthorizationProviders(
     std::shared_ptr<AuthMiddleware> auth_middleware,
     std::shared_ptr<const metadata::IMetadataSecurityProvider> metadata_provider,
-    PolicyEngine* policy_engine,
     std::string database_tenant_id) {
     if (isRunning()) {
         throw std::logic_error(
@@ -1121,7 +1093,6 @@ void McpServer::setAuthorizationProviders(
     }
     auth_middleware_ = std::move(auth_middleware);
     metadata_security_provider_ = std::move(metadata_provider);
-    policy_engine_ = policy_engine;
     database_tenant_id_ = std::move(database_tenant_id);
 }
 
@@ -1597,7 +1568,7 @@ json McpServer::handleInitialize(const json& params) {
 }
 
 std::optional<json> McpServer::authorizeMetadataRead(
-    metadata::MetadataOperation operation) const {
+    metadata::MetadataOperation operation, std::string_view resource) const {
     if (!current_request_identity) {
         return std::nullopt;
     }
@@ -1624,7 +1595,7 @@ std::optional<json> McpServer::authorizeMetadataRead(
     }
     try {
         metadata_security_provider_->assertPermission(
-            identity.principal_id, operation, "*");
+            identity.principal_id, operation, resource);
     } catch (const metadata::MetadataAccessDeniedException&) {
         return authorizationError(
             "MCP_METADATA_ACCESS_DENIED",
@@ -1633,153 +1604,6 @@ std::optional<json> McpServer::authorizeMetadataRead(
         return authorizationError(
             "MCP_METADATA_PROVIDER_FAILED",
             "Metadata authorization provider failed");
-    }
-    return std::nullopt;
-}
-
-std::optional<json> McpServer::authorizeQueryExecution(
-    const json& args) const {
-    if (!current_request_identity) {
-        return std::nullopt;
-    }
-
-    for (const auto* identity_field :
-         {"principal", "principal_id", "tenant", "tenant_id",
-          "user_id", "credential_revision_handle", "groups"}) {
-        if (args.contains(identity_field)) {
-            return authorizationError(
-                "MCP_CALLER_IDENTITY_IN_ARGUMENTS",
-                "Caller identity must come from transport authentication");
-        }
-    }
-
-    const auto& identity = *current_request_identity;
-    if (identity.principal_id.empty() || identity.tenant_id.empty()) {
-        return authorizationError(
-            "MCP_VERIFIED_IDENTITY_REQUIRED",
-            "Query execution requires a verified principal and tenant");
-    }
-    if (!database_tenant_id_.empty() &&
-        identity.tenant_id != database_tenant_id_) {
-        return authorizationError(
-            "MCP_TENANT_MISMATCH",
-            "Verified tenant does not own this database");
-    }
-    if (const auto stale = revalidateNetworkCredential()) {
-        return stale;
-    }
-    if (!policy_engine_) {
-        return authorizationError(
-            "MCP_QUERY_POLICY_UNAVAILABLE",
-            "Tenant collection policy provider is not configured");
-    }
-    if (!args.contains("query") || !args["query"].is_string()) {
-        return authorizationError(
-            "MCP_QUERY_INVALID",
-            "A string query is required");
-    }
-
-    const std::string query = args["query"].get<std::string>();
-    std::string language = args.value("language", "aql");
-    if (language == "auto") {
-        std::string upper_query = query;
-        std::transform(
-            upper_query.begin(), upper_query.end(), upper_query.begin(),
-            [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
-        if (upper_query.find("FOR ") != std::string::npos &&
-            upper_query.find("RETURN") != std::string::npos) {
-            language = "aql";
-        } else if (upper_query.find("SELECT") != std::string::npos) {
-            language = "sql";
-        } else if (upper_query.find("MATCH") != std::string::npos) {
-            language = "cypher";
-        } else {
-            language = "aql";
-        }
-    }
-
-    std::string aql_query = query;
-    if (language == "sql") {
-        query::SQLParser parser;
-        const auto parsed = parser.parse(query);
-        if (!parsed) {
-            return authorizationError("MCP_QUERY_INVALID", "SQL query cannot be parsed");
-        }
-        query::SQLToAQLTranspiler transpiler;
-        const auto transpiled = transpiler.transpile(*parsed);
-        if (!transpiled) {
-            return authorizationError(
-                "MCP_QUERY_INVALID", "SQL query cannot be translated to AQL");
-        }
-        aql_query = *transpiled;
-    } else if (language == "cypher") {
-        query::CypherParser parser;
-        const auto parsed = parser.parse(query);
-        if (!parsed) {
-            return authorizationError("MCP_QUERY_INVALID", "Cypher query cannot be parsed");
-        }
-        query::CypherToAQLTranspiler transpiler;
-        const auto transpiled = transpiler.transpile(*parsed);
-        if (!transpiled) {
-            return authorizationError(
-                "MCP_QUERY_INVALID", "Cypher query cannot be translated to AQL");
-        }
-        aql_query = *transpiled;
-    } else if (language != "aql") {
-        return authorizationError("MCP_QUERY_INVALID", "Unsupported query language");
-    }
-
-    query::AQLParser parser;
-    const auto parsed = parser.parse(aql_query);
-    if (!parsed || !*parsed) {
-        return authorizationError("MCP_QUERY_INVALID", "AQL query cannot be parsed");
-    }
-
-    std::unordered_set<std::string> collections;
-    const auto collect_collections = [&collections](
-                                         const auto& self, const json& value) -> void {
-        if (value.is_object()) {
-            if (value.contains("type") && value["type"].is_string() &&
-                value["type"] == "for" &&
-                value.contains("collection") && value["collection"].is_string()) {
-                collections.insert(value["collection"].get<std::string>());
-            }
-            for (const auto& [unused, child] : value.items()) {
-                (void)unused;
-                self(self, child);
-            }
-        } else if (value.is_array()) {
-            for (const auto& child : value) {
-                self(self, child);
-            }
-        }
-    };
-    collect_collections(collect_collections, (*parsed)->toJSON());
-    collections.erase("");
-    if (collections.empty()) {
-        return authorizationError(
-            "MCP_QUERY_SCOPE_REQUIRED",
-            "Query must address at least one explicit collection");
-    }
-
-    try {
-        for (const auto& collection : collections) {
-            const auto decision = policy_engine_->authorizeTenantCollection(
-                identity.principal_id, identity.tenant_id, collection, "read");
-            if (!decision.allowed || !decision.grant ||
-                decision.grant->principal != identity.principal_id ||
-                decision.grant->tenant_id != identity.tenant_id ||
-                decision.grant->collection != collection ||
-                decision.grant->action != "read") {
-                return authorizationError(
-                    "MCP_QUERY_ACCESS_DENIED",
-                    "Exact tenant collection read permission denied");
-            }
-        }
-    } catch (const std::exception&) {
-        return authorizationError(
-            "MCP_QUERY_POLICY_FAILED",
-            "Tenant collection authorization failed");
     }
     return std::nullopt;
 }
@@ -1884,11 +1708,17 @@ json McpServer::handleToolsCall(const json& params) {
         if (name == "get_schema" || name == "list_indexes") {
             authorization_failure =
                 authorizeMetadataRead(metadata::MetadataOperation::READ_SCHEMA);
+        } else if (name == "schema_validate" || name == "schema_diff") {
+            if (args.contains("collection") &&
+                args["collection"].is_string() &&
+                !args["collection"].get_ref<const std::string&>().empty()) {
+                authorization_failure = authorizeMetadataRead(
+                    metadata::MetadataOperation::READ_SCHEMA,
+                    args["collection"].get_ref<const std::string&>());
+            }
         } else if (name == "get_stats") {
             authorization_failure = authorizeMetadataRead(
                 metadata::MetadataOperation::READ_STATISTICS);
-        } else if (name == "query") {
-            authorization_failure = authorizeQueryExecution(args);
         }
         if (authorization_failure) {
             return *authorization_failure;
@@ -2105,19 +1935,8 @@ json McpServer::handlePromptsGet(const json& params) {
  *          explicitly by the metadata module before start.
  */
 void McpServer::registerDefaultTools() {
-    // Query tool
-    registerTool("query", "Execute AQL, Cypher, or SQL query on ThemisDB",
-        {
-            {"type", "object"},
-            {"properties", {
-                {"query", {{"type", "string"}, {"description", "Query string"}}},
-                {"language", {{"type", "string"}, {"enum", {"aql", "cypher", "sql", "auto"}}, {"default", "aql"}, {"description", "Query language (aql=full support, others pending)"}}}
-            }},
-            {"required", {"query"}}
-        },
-        [this](const json& args) { return toolQuery(args); });
-
-    // Entity operations
+    // Raw entity mutations remain transport-local defaults. Network exposure is
+    // suppressed by HttpServer; get_entity is owned by an explicit endpoint.
     registerApprovalBoundTool("put_entity", "Create or update an entity",
         {
             {"type", "object"},
@@ -2131,18 +1950,6 @@ void McpServer::registerDefaultTools() {
             {"required", {"collection", "key", "value"}}
         },
         [this](const json& args) { return toolPutEntity(args); });
-
-    registerTool("get_entity", "Retrieve an entity by key",
-        {
-            {"type", "object"},
-            {"properties", {
-                {"collection", {{"type", "string"}}},
-                {"key", {{"type", "string"},
-                         {"description", "Unqualified entity primary key"}}}
-            }},
-            {"required", {"collection", "key"}}
-        },
-        [this](const json& args) { return toolGetEntity(args); });
 
     registerApprovalBoundTool("delete_entity", "Delete an entity by key",
         {
@@ -2332,21 +2139,6 @@ void McpServer::registerDefaultTools() {
         },
         [this](const json& args) { return toolKgShortestPath(args); });
 
-    registerTool("kg_node_properties",
-        "Get all properties of a graph node from one verified collection",
-        {
-            {"type", "object"},
-            {"properties", {
-                {"node_id",    {{"type", "string"}, {"minLength", 1}, {"maxLength", 1024},
-                                {"description", "Unqualified graph vertex primary key; no control characters or ':'"}}},
-                {"collection", {{"type", "string"},
-                                {"minLength", 1},
-                                {"description", "Exact tenant collection to read"}}}
-            }},
-            {"required", {"node_id", "collection"}}
-        },
-        [this](const json& args) { return toolKgNodeProperties(args); });
-
     // ========================================================================
     // Group 2: Vector / Hybrid / RAG Tools (Q4 2026)
     // ========================================================================
@@ -2398,44 +2190,9 @@ void McpServer::registerDefaultTools() {
         },
         [this](const json& args) { return toolRagRetrieve(args); });
 
-    registerTool("vector_index_list",
-        "List all vector indexes, optionally filtered by collection",
-        {
-            {"type", "object"},
-            {"properties", {
-                {"collection", {{"type", "string"}, {"description", "Filter by collection (optional)"}}}
-            }}
-        },
-        [this](const json& args) { return toolVectorIndexList(args); });
-
     // ========================================================================
     // Group 7: Schema Extension Tools (Q4 2026)
     // ========================================================================
-
-    registerTool("schema_diff",
-        "Compare schema versions for a collection and return added/removed/changed fields",
-        {
-            {"type", "object"},
-            {"properties", {
-                {"collection", {{"type", "string"}, {"description", "Collection name"}}},
-                {"version_a",  {{"type", "string"}, {"description", "Base version (default: current)"}}},
-                {"version_b",  {{"type", "string"}, {"description", "Target version (optional)"}}}
-            }},
-            {"required", {"collection"}}
-        },
-        [this](const json& args) { return toolSchemaDiff(args); });
-
-    registerTool("schema_validate",
-        "Validate a document against the collection schema",
-        {
-            {"type", "object"},
-            {"properties", {
-                {"collection", {{"type", "string"},  {"description", "Collection name"}}},
-                {"document",   {{"type", "object"},  {"description", "Document to validate"}}}
-            }},
-            {"required", {"collection", "document"}}
-        },
-        [this](const json& args) { return toolSchemaValidate(args); });
 
     registerTool("explain_query",
         "Return the query execution plan and cost estimate",
@@ -2449,234 +2206,6 @@ void McpServer::registerDefaultTools() {
         },
         [this](const json& args) { return toolExplainQuery(args); });
 
-    {
-        std::lock_guard<std::mutex> lock(registry_mutex_);
-        for (const auto* name : {"query"}) {
-            if (const auto it = tools_.find(name); it != tools_.end()) {
-                it->second.network_authorized = true;
-            }
-        }
-    }
-}
-
-/**
- * @brief Tool Query.
- * @param[in] args Input parameter.
- * @return Return value.
- * @details Calls: value(), spdlog::info(), isOpen(), std::transform(), begin(), end(), find(), validate().
- */
-json McpServer::toolQuery(const json& args) {
-    std::string query = args["query"];
-    std::string language = args.value("language", "aql");
-    if (args.contains("bind_vars") && (!args["bind_vars"].is_object() || !args["bind_vars"].empty())) {
-        return {{"status", "error"}, {"error_code", "BIND_VARIABLES_UNSUPPORTED"},
-                {"message", "MCP query execution does not support bind variables"}};
-    }
-    // AI Safety Layer (Schicht 3): enforce_read_only flag carried in args
-    // when this tool is called from the `agentic` mode with aql_execute.
-    // The flag is set by the MCP tool spec (enforce_read_only: true in YAML).
-    const bool enforce_read_only = args.value("enforce_read_only", false);
-    
-    spdlog::info("MCP Tool 'query' called: {} ({})", query, language);
-    
-    if (!db_ || !db_->isOpen()) {
-        return {
-            {"status", "error"},
-            {"message", "Database not attached or not open"},
-            {"query", query},
-            {"language", language}
-        };
-    }
-
-    try {
-        // Detect query language if set to "auto"
-        if (language == "auto") {
-            // Simple heuristic: if query contains "FOR", "FILTER", "RETURN" -> AQL
-            // if query contains "SELECT", "FROM" -> SQL
-            // if query contains "MATCH", "WHERE" -> Cypher
-            std::string upper_query = query;
-            std::transform(upper_query.begin(), upper_query.end(), upper_query.begin(), ::toupper);
-            
-            if (upper_query.find("FOR ") != std::string::npos && 
-                upper_query.find("RETURN") != std::string::npos) {
-                language = "aql";
-            } else if (upper_query.find("SELECT") != std::string::npos) {
-                language = "sql";
-            } else if (upper_query.find("MATCH") != std::string::npos) {
-                language = "cypher";
-            } else {
-                language = "aql"; // default
-            }
-        }
-        
-        const auto checkAqlSafety = [&](const std::string& effective_query,
-                                        const json& guard_args) -> std::optional<json> {
-            if (enforce_read_only) {
-                themis::query::AqlSafetyValidator aql_validator;
-                if (const auto violation = aql_validator.validate(effective_query)) {
-                    spdlog::warn("AI Safety Layer (ASL-3): AQL read-only violation "
-                                 "blocked: keyword='{}' pos={}",
-                                 violation->keyword, violation->position);
-                    return json{
-                        {"status", "error"},
-                        {"error_code", "AQL_READ_ONLY_VIOLATION"},
-                        {"message", violation->message},
-                        {"query", query},
-                        {"language", language},
-                        {"blocked_by", "AqlSafetyValidator"},
-                        {"violation_keyword", violation->keyword},
-                        {"violation_position", violation->position}
-                    };
-                }
-            }
-            return checkOperationGuard("query", guard_args,
-                                       /*ai_session_id=*/"", /*caller_role=*/"");
-        };
-
-        // Execute AQL queries using the query engine
-        if (language == "aql") {
-            if (!query_engine_) {
-                return {
-                    {"status", "error"},
-                    {"message", "Query engine not initialized"},
-                    {"query", query},
-                    {"language", language}
-                };
-            }
-
-            if (const auto safety_response = checkAqlSafety(query, args)) {
-                return *safety_response;
-            }
-
-            // Execute AQL query
-            auto result = executeAql(query, *query_engine_);
-            
-            if (!result) {
-                return {
-                    {"status", "error"},
-                    {"message", fmt::format("AQL execution failed: {}", result.error().message())},
-                    {"query", query},
-                    {"language", language}
-                };
-            }
-            
-            // Return successful result
-            return {
-                {"status", "success"},
-                {"message", "AQL query executed successfully"},
-                {"query", query},
-                {"language", language},
-                {"results", *result}
-            };
-        }
-        // SQL and Cypher: transpile to AQL, then execute through the AQL engine
-        else if (language == "sql" || language == "cypher") {
-            if (!query_engine_) {
-                return {
-                    {"status", "error"},
-                    {"message", "Query engine not initialized"},
-                    {"query", query},
-                    {"language", language}
-                };
-            }
-
-            // Transpile SQL/Cypher → AQL
-            std::string aql_query = {};
-            if (language == "sql") {
-                themis::query::SQLParser sql_parser;
-                auto parse_result = sql_parser.parse(query);
-                if (!parse_result) {
-                    return {
-                        {"status", "error"},
-                        {"message", fmt::format("SQL parse error: {}", parse_result.error().message())},
-                        {"query", query},
-                        {"language", language}
-                    };
-                }
-                themis::query::SQLToAQLTranspiler transpiler;
-                auto transpile_result = transpiler.transpile(*parse_result);
-                if (!transpile_result) {
-                    return {
-                        {"status", "error"},
-                        {"message", fmt::format("SQL→AQL transpilation failed: {}", transpile_result.error().message())},
-                        {"query", query},
-                        {"language", language}
-                    };
-                }
-                aql_query = *transpile_result;
-            } else {  // cypher
-                themis::query::CypherParser cypher_parser;
-                auto parse_result = cypher_parser.parse(query);
-                if (!parse_result) {
-                    return {
-                        {"status", "error"},
-                        {"message", fmt::format("Cypher parse error: {}", parse_result.error().message())},
-                        {"query", query},
-                        {"language", language}
-                    };
-                }
-                themis::query::CypherToAQLTranspiler transpiler;
-                auto transpile_result = transpiler.transpile(*parse_result);
-                if (!transpile_result) {
-                    return {
-                        {"status", "error"},
-                        {"message", fmt::format("Cypher→AQL transpilation failed: {}", transpile_result.error().message())},
-                        {"query", query},
-                        {"language", language}
-                    };
-                }
-                aql_query = *transpile_result;
-            }
-
-            json translated_args = args;
-            translated_args["query"] = aql_query;
-            translated_args["language"] = "aql";
-            if (const auto safety_response = checkAqlSafety(aql_query, translated_args)) {
-                return *safety_response;
-            }
-
-            // Execute the transpiled AQL query
-            auto result = executeAql(aql_query, *query_engine_);
-            if (!result) {
-                return {
-                    {"status", "error"},
-                    {"message", fmt::format("{} execution failed (via AQL transpilation): {}",
-                                           language == "sql" ? "SQL" : "Cypher",
-                                           result.error().message())},
-                    {"query", query},
-                    {"transpiled_aql", aql_query},
-                    {"language", language}
-                };
-            }
-
-            return {
-                {"status", "success"},
-                {"message", fmt::format("{} query executed successfully (via AQL transpilation)",
-                                        language == "sql" ? "SQL" : "Cypher")},
-                {"query", query},
-                {"transpiled_aql", aql_query},
-                {"language", language},
-                {"results", *result}
-            };
-        }
-        // Unknown language
-        else {
-            return {
-                {"status", "error"},
-                {"message", fmt::format("Unsupported query language: {}", language)},
-                {"query", query},
-                {"language", language},
-                {"supported_languages", json::array({"aql", "sql", "cypher"})}
-            };
-        }
-    } catch (const std::exception& e) {
-        return {
-            {"status", "error"},
-            {"message", fmt::format("Query execution failed: {}", e.what())},
-            {"query", query},
-            {"language", language}
-        };
-    }
 }
 
 /**
@@ -2729,97 +2258,6 @@ json McpServer::toolPutEntity(const json& args) {
         return {{"status", "error"},
                 {"message", std::string("Put operation failed: ") + e.what()}};
     }
-}
-
-/**
- * @brief Read one entity through the verified tenant collection provider.
- * @param[in] args Requires collection and an unqualified entity key.
- * @return Typed success, not-found, authorization, input, or storage outcome.
- * @note No raw or global RocksDB key is constructed by MCP code.
- */
-json McpServer::toolGetEntity(const json& args) {
-    if (!args.is_object()) {
-        return {{"status", "error"}, {"error_code", "INVALID_INPUT"},
-                {"message", "Tool arguments must be an object"}};
-    }
-    if (!args.contains("collection") ||
-        !args["collection"].is_string() ||
-        args["collection"].get_ref<const std::string&>().empty()) {
-        return {{"status", "error"}, {"error_code", "COLLECTION_REQUIRED"},
-                {"message", "An exact collection is required"}};
-    }
-    if (!args.contains("key") || !args["key"].is_string()) {
-        return {{"status", "error"}, {"error_code", "INVALID_ENTITY_KEY"},
-                {"message", "key must be an unqualified entity primary key"}};
-    }
-    if (!tenant_entity_service_) {
-        return {{"status", "error"}, {"error_code", "ENTITY_PROVIDER_UNAVAILABLE"},
-                {"message", "Tenant-aware entity provider is unavailable"}};
-    }
-    if (!current_request_identity) {
-        return {{"status", "error"}, {"error_code", "AUTHENTICATION_REQUIRED"},
-                {"message", "Verified tenant identity is required"}};
-    }
-
-    constexpr std::size_t kMaxEntityBytes = 1024 * 1024;
-    const auto collection = args["collection"].get<std::string>();
-    const auto key = args["key"].get<std::string>();
-    const TenantEntityOperationService::Identity identity{
-        current_request_identity->principal_id,
-        current_request_identity->tenant_id,
-        current_request_identity->credential_revision_handle};
-    TenantEntityOperationService::Result result;
-    try {
-        result = tenant_entity_service_->read(
-            identity, collection, key, kMaxEntityBytes);
-    } catch (const std::exception&) {
-        return {{"status", "error"}, {"error_code", "STORAGE_ERROR"},
-                {"message", "Entity storage read failed"}};
-    }
-    if (result.ok()) {
-        if (!result.entity_json) {
-            return {{"status", "success"}, {"outcome", "NOT_FOUND"},
-                    {"collection", collection}, {"key", key}, {"found", false}};
-        }
-        try {
-            return {{"status", "success"}, {"outcome", "FOUND"},
-                    {"collection", collection}, {"key", key},
-                    {"value", json::parse(*result.entity_json)},
-                    {"found", true}};
-        } catch (const std::exception&) {
-            return {{"status", "error"}, {"error_code", "DESERIALIZATION_ERROR"},
-                    {"message", "Entity data could not be decoded"}};
-        }
-    }
-
-    using Failure = TenantEntityOperationService::Failure;
-    switch (result.failure) {
-        case Failure::InvalidInput:
-            return {{"status", "error"}, {"error_code", "INVALID_INPUT"},
-                    {"message", result.message}};
-        case Failure::AuthenticationRequired:
-            return {{"status", "error"}, {"error_code", "AUTHENTICATION_REQUIRED"},
-                    {"message", result.message}};
-        case Failure::AuthorizationDenied:
-            return {{"status", "error"}, {"error_code", "ACCESS_DENIED"},
-                    {"message", result.message}};
-        case Failure::TenantUnavailable:
-            return {{"status", "error"}, {"error_code", "TENANT_UNAVAILABLE"},
-                    {"message", result.message}};
-        case Failure::NotFound:
-            return {{"status", "success"}, {"outcome", "NOT_FOUND"},
-                    {"collection", collection}, {"key", key}, {"found", false}};
-        case Failure::TransactionFailure:
-        case Failure::ResultTooLarge:
-            return {{"status", "error"},
-                    {"error_code", result.failure == Failure::ResultTooLarge
-                                       ? "ENTITY_TOO_LARGE" : "STORAGE_ERROR"},
-                    {"message", result.message}};
-        case Failure::None:
-            break;
-    }
-    return {{"status", "error"}, {"error_code", "STORAGE_ERROR"},
-            {"message", "Entity lookup failed"}};
 }
 
 /**
@@ -3226,7 +2664,8 @@ json McpServer::toolLLMChat(const json& args) {
  * @brief Tool Database Query With LLM.
  * @param[in] args Input parameter.
  * @return Return value.
- * @details Calls: spdlog::info(), at(), toolQuery(), dump(), THEMIS_LLM_GENERATE(), std::string(), what().
+ * @details Calls: spdlog::info(), Cypher parsing/transpilation, executeAql(),
+ *          dump(), THEMIS_LLM_GENERATE(), std::string(), what().
  */
 json McpServer::toolDatabaseQueryWithLLM(const json& args) {
     spdlog::info("MCP Tool 'database_query_with_llm' called");
@@ -3234,11 +2673,43 @@ json McpServer::toolDatabaseQueryWithLLM(const json& args) {
     try {
         std::string query = args.at("query");
         std::string analysis_prompt = args.at("analysis_prompt");
-        
-        json query_results = toolQuery({{"query", query}, {"language", "cypher"}});
-        if (query_results.value("status", "") != "success") {
-            return query_results;
+        if (!db_ || !db_->isOpen()) {
+            return {{"status", "error"},
+                    {"message", "Database not attached or not open"}};
         }
+        if (!query_engine_) {
+            return {{"status", "error"},
+                    {"error_code", "QUERY_PROVIDER_UNAVAILABLE"},
+                    {"message", "Query provider not attached"}};
+        }
+        themis::query::CypherParser parser;
+        const auto parsed = parser.parse(query);
+        if (!parsed) {
+            return {{"status", "error"},
+                    {"message", "Cypher parse error: " +
+                                    parsed.error().message()}};
+        }
+        themis::query::CypherToAQLTranspiler transpiler;
+        const auto transpiled = transpiler.transpile(*parsed);
+        if (!transpiled) {
+            return {{"status", "error"},
+                    {"message", "Cypher transpilation failed: " +
+                                    transpiled.error().message()}};
+        }
+        const auto executed = executeAql(*transpiled, *query_engine_);
+        if (!executed) {
+            return {{"status", "error"},
+                    {"message", "Cypher execution failed: " +
+                                    executed.error().message()}};
+        }
+        json query_results = {
+            {"status", "success"},
+            {"message",
+             "Cypher query executed successfully (via AQL transpilation)"},
+            {"query", query},
+            {"transpiled_aql", *transpiled},
+            {"language", "cypher"},
+            {"results", *executed}};
         
         // Analyze results with LLM
         std::string llm_prompt = analysis_prompt + "\n\nQuery Results:\n" + query_results.dump(2);
@@ -4014,9 +3485,6 @@ std::optional<json> McpServer::checkOperationGuard(
         handler = current_tool_dispatch->handler;
         handler_identity = current_tool_dispatch->handler_identity;
         approval_bound = current_tool_dispatch->approval_bound;
-    } else if (tool_name == "query" && current_tool_dispatch &&
-               current_tool_dispatch->server == this) {
-        handler = [this](const json& query_args) { return toolQuery(query_args); };
     } else {
         std::lock_guard<std::mutex> lock(registry_mutex_);
         const auto tool_it = tools_.find(tool_name);
@@ -5480,7 +4948,8 @@ void WebSocketTransport::schedulePing() {
  * @brief ============================================================================ Group 1: Knowledge Graph Tool Handlers (Q4 2026) ============================================================================
  * @param[in] args Input parameter.
  * @return Return value.
- * @details Calls: contains(), empty(), spdlog::warn(), std::min(), std::max(), value(), fmt::format(), toolQuery().
+ * @details Calls: contains(), empty(), spdlog::warn(), std::min(), std::max(),
+ *          value(), fmt::format(), the graph traversal query path.
  */
 
 json McpServer::toolKgNeighbours(const json& args) {
@@ -5505,11 +4974,24 @@ json McpServer::toolKgNeighbours(const json& args) {
             "FOR v, e IN 1..{} ANY {} {} RETURN {{v: v, e: e}}",
             depth, json(node_id).dump(), graph_clause);
 
-        json query_args = {{"query", aql}, {"language", "aql"}};
-        json qresult = toolQuery(query_args);
-        if (qresult.value("status", "") != "success") {
-            return qresult;
+        if (!db_ || !db_->isOpen()) {
+            return {{"status", "error"},
+                    {"message", "Database not attached or not open"}};
         }
+        if (!query_engine_) {
+            return {{"status", "error"},
+                    {"error_code", "QUERY_PROVIDER_UNAVAILABLE"},
+                    {"message", "Query provider not attached"}};
+        }
+        const auto executed = executeAql(aql, *query_engine_);
+        if (!executed) {
+            return {{"status", "error"},
+                    {"message", "AQL execution failed: " +
+                                    executed.error().message()}};
+        }
+        json qresult = {
+            {"status", "success"},
+            {"results", *executed}};
         if (!qresult.contains("results") || !qresult["results"].is_array()) {
             return {{"status", "error"}, {"message", "Invalid graph query result"}};
         }
@@ -5555,7 +5037,8 @@ json McpServer::toolKgNeighbours(const json& args) {
  * @brief Tool Kg Shortest Path.
  * @param[in] args Input parameter.
  * @return Return value.
- * @details Calls: contains(), empty(), spdlog::warn(), value(), json::array(), json::object(), fmt::format(), toolQuery().
+ * @details Calls: contains(), empty(), spdlog::warn(), value(), json::array(),
+ *          json::object(), fmt::format(), the shortest-path query path.
  */
 json McpServer::toolKgShortestPath(const json& args) {
     try {
@@ -5594,12 +5077,24 @@ json McpServer::toolKgShortestPath(const json& args) {
             "FOR v, e IN ANY SHORTEST_PATH {} TO {} {} RETURN {{v: v, e: e}}",
             json(from_node).dump(), json(to_node).dump(), graph_clause);
 
-        json query_args = {{"query", aql}, {"language", "aql"}};
-        json qresult = toolQuery(query_args);
-
-        if (qresult.value("status", "") != "success") {
-            return qresult;
+        if (!db_ || !db_->isOpen()) {
+            return {{"status", "error"},
+                    {"message", "Database not attached or not open"}};
         }
+        if (!query_engine_) {
+            return {{"status", "error"},
+                    {"error_code", "QUERY_PROVIDER_UNAVAILABLE"},
+                    {"message", "Query provider not attached"}};
+        }
+        const auto executed = executeAql(aql, *query_engine_);
+        if (!executed) {
+            return {{"status", "error"},
+                    {"message", "AQL execution failed: " +
+                                    executed.error().message()}};
+        }
+        json qresult = {
+            {"status", "success"},
+            {"results", *executed}};
         if (!qresult.contains("results") || !qresult["results"].is_array()) {
             return {{"status", "error"}, {"message", "Invalid graph query result"}};
         }
@@ -5635,102 +5130,6 @@ json McpServer::toolKgShortestPath(const json& args) {
     } catch (const std::exception& e) {
         return {{"error", e.what()}};
     }
-}
-
-/**
- * @brief Read graph-node properties through the exact tenant entity provider.
- * @param[in] args Requires collection and an unqualified node primary key.
- * @return Typed found, not-found, denied, input, or storage outcome.
- * @note The operation performs no global graph key read and has no fallback.
- */
-json McpServer::toolKgNodeProperties(const json& args) {
-    if (!args.is_object()) {
-        return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
-                {"message", "Tool arguments must be an object"}};
-    }
-    if (!args.contains("node_id") || !args["node_id"].is_string()) {
-        return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
-                {"message", "node_id must be an unqualified graph vertex primary key"}};
-    }
-    const auto node_id = args["node_id"].get<std::string>();
-    if (!validGraphNodeId(node_id)) {
-        return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
-                {"message", "node_id must be non-empty, at most 1024 bytes, unqualified, and contain no control characters"}};
-    }
-    if (!args.contains("collection") || !args["collection"].is_string() ||
-        args["collection"].get_ref<const std::string&>().empty()) {
-        return {{"status", "error"}, {"error_code", "COLLECTION_REQUIRED"},
-                {"message", "An exact collection is required"}};
-    }
-    if (!tenant_entity_service_) {
-        return {{"status", "error"}, {"error_code", "ENTITY_PROVIDER_UNAVAILABLE"},
-                {"message", "Tenant-aware entity provider is unavailable"}};
-    }
-    if (!current_request_identity) {
-        return {{"status", "error"}, {"error_code", "AUTHENTICATION_REQUIRED"},
-                {"message", "Verified tenant identity is required"}};
-    }
-
-    constexpr std::size_t kMaxEntityBytes = 1024 * 1024;
-    const auto collection = args["collection"].get<std::string>();
-    const TenantEntityOperationService::Identity identity{
-        current_request_identity->principal_id,
-        current_request_identity->tenant_id,
-        current_request_identity->credential_revision_handle};
-    TenantEntityOperationService::Result result;
-    try {
-        result = tenant_entity_service_->read(
-            identity, collection, node_id, kMaxEntityBytes);
-    } catch (const std::exception&) {
-        return {{"status", "error"}, {"error_code", "STORAGE_ERROR"},
-                {"message", "Graph node storage read failed"}};
-    }
-    if (result.ok()) {
-        if (!result.entity_json) {
-            return {{"status", "success"}, {"outcome", "NOT_FOUND"},
-                    {"collection", collection}, {"id", node_id},
-                    {"properties", json::object()}, {"found", false}};
-        }
-        try {
-            return {{"status", "success"}, {"outcome", "FOUND"},
-                    {"collection", collection}, {"id", node_id},
-                    {"properties", json::parse(*result.entity_json)},
-                    {"found", true}};
-        } catch (const std::exception&) {
-            return {{"status", "error"}, {"error_code", "DESERIALIZATION_ERROR"},
-                    {"message", "Graph node data could not be decoded"}};
-        }
-    }
-
-    using Failure = TenantEntityOperationService::Failure;
-    switch (result.failure) {
-        case Failure::InvalidInput:
-            return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
-                    {"message", result.message}};
-        case Failure::AuthenticationRequired:
-            return {{"status", "error"}, {"error_code", "AUTHENTICATION_REQUIRED"},
-                    {"message", result.message}};
-        case Failure::AuthorizationDenied:
-            return {{"status", "error"}, {"error_code", "ACCESS_DENIED"},
-                    {"message", result.message}};
-        case Failure::TenantUnavailable:
-            return {{"status", "error"}, {"error_code", "TENANT_UNAVAILABLE"},
-                    {"message", result.message}};
-        case Failure::NotFound:
-            return {{"status", "success"}, {"outcome", "NOT_FOUND"},
-                    {"collection", collection}, {"id", node_id},
-                    {"properties", json::object()}, {"found", false}};
-        case Failure::TransactionFailure:
-        case Failure::ResultTooLarge:
-            return {{"status", "error"},
-                    {"error_code", result.failure == Failure::ResultTooLarge
-                                       ? "ENTITY_TOO_LARGE" : "STORAGE_ERROR"},
-                    {"message", result.message}};
-        case Failure::None:
-            break;
-    }
-    return {{"status", "error"}, {"error_code", "STORAGE_ERROR"},
-            {"message", "Graph node lookup failed"}};
 }
 
 /**
@@ -5781,10 +5180,10 @@ json McpServer::toolSemanticSearch(const json& args) {
             "  LIMIT @k "
             "  RETURN {{id: doc._id, score: score, content: doc.content, metadata: doc.metadata}}",
             coll_name);
-        const json qresult = toolQuery({
-            {"query", aql}, {"language", "aql"},
-            {"bind_vars", {{"qvec", query_vec}, {"threshold", threshold}, {"k", top_k}}}
-        });
+        const json qresult = {
+            {"status", "error"},
+            {"error_code", "BIND_VARIABLES_UNSUPPORTED"},
+            {"message", "MCP query execution does not support bind variables"}};
         if (qresult.value("status", "") != "success") {
             return qresult;
         }
@@ -5843,10 +5242,10 @@ json McpServer::toolHybridSearch(const json& args) {
             "  LIMIT @k "
             "  RETURN {{id: doc._id, bm25_score: 0.5, content: doc.content, metadata: doc.metadata}}",
             coll_name);
-        json bm25_qresult = toolQuery({
-            {"query", bm25_aql}, {"language", "aql"},
-            {"bind_vars", {{"q", query_text}, {"k", top_k}}}
-        });
+        json bm25_qresult = {
+            {"status", "error"},
+            {"error_code", "BIND_VARIABLES_UNSUPPORTED"},
+            {"message", "MCP query execution does not support bind variables"}};
         if (bm25_qresult.value("status", "") != "success") {
             return bm25_qresult;
         }
@@ -5997,156 +5396,6 @@ json McpServer::toolRagRetrieve(const json& args) {
         };
     } catch (const std::exception& e) {
         return {{"error", e.what()}};
-    }
-}
-
-/**
- * @brief Tool Vector Index List.
- * @param[in] args Input parameter.
- * @return Return value.
- * @details Calls: value(), isOpen(), getAllTables(), getAllIndexStats(), push_back(), spdlog::info().
- */
-json McpServer::toolVectorIndexList(const json& args) {
-    try {
-        const std::string filter_collection = args.value("collection", "");
-
-        if (!db_ || !db_->isOpen()) {
-            return {{"status", "error"},
-                    {"message", "Database not attached or not open"},
-                    {"indexes", json::array()}};
-        }
-        if (!index_mgr_ || !schema_mgr_) {
-            return {{"status", "error"},
-                    {"message", "Index manager not initialized"},
-                    {"indexes", json::array()}};
-        }
-
-        json vector_indexes = json::array();
-        for (const auto& table : schema_mgr_->getAllTables()) {
-            for (const auto& stat : index_mgr_->getAllIndexStats(table.name)) {
-                const json idx = {
-                    {"table", stat.table},
-                    {"column", stat.column},
-                    {"type", stat.type},
-                    {"unique", stat.unique},
-                    {"estimated_size_bytes", stat.estimated_size_bytes},
-                    {"entry_count", stat.entry_count},
-                    {"additional_info", stat.additional_info}};
-                std::string idx_type = idx.value("type", "");
-                if (idx_type != "vector" && idx_type != "hnsw" && idx_type != "flat" && idx_type != "ivf") {
-                  continue;
-                }
-                if (!filter_collection.empty() && idx.value("table", "") != filter_collection) {
-                  continue;
-                }
-                vector_indexes.push_back({
-                    {"name",         idx.value("column", "")},
-                    {"collection",   idx.value("table", "")},
-                    {"dimension",    idx.value("additional_info", json::object()).value("dimension", 0)},
-                    {"metric",       idx.value("additional_info", json::object()).value("metric", "cosine")},
-                    {"vector_count", idx.value("entry_count", 0)},
-                    {"status",       "ready"}
-                });
-            }
-        }
-
-        spdlog::info("vector_index_list: collection='{}' count={}", filter_collection,vector_indexes.size());
-        return {{"indexes", vector_indexes}};
-    } catch (const std::exception& e) {
-        return {{"error", e.what()}};
-    }
-}
-
-/**
- * @brief ============================================================================ Group 7: Schema Extension Tool Handlers (Q4 2026) ============================================================================
- * @param[in] args Input parameter.
- * @return Return value.
- * @details Calls: contains(), empty(), spdlog::warn(), json::object(), toolGetSchema(), spdlog::info(), json::array(), what().
- */
-
-json McpServer::toolSchemaDiff(const json& args) {
-    try {
-        if (!args.contains("collection") || args["collection"].get<std::string>().empty()) {
-            spdlog::warn("schema_diff: missing required parameter collection");
-            return {{"error", "missing parameter: collection"}};
-        }
-
-        const std::string collection = args["collection"].get<std::string>();
-
-        if (!schema_mgr_) {
-            return {
-                {"diff_available",  false},
-                {"collection",      collection},
-                {"current_schema",  json::object()},
-                {"note",            "SchemaManager not initialized"}
-            };
-        }
-
-        // Version tracking not yet available — return current schema with diff_available=false
-        json current_schema = schema_mgr_->toJSON();
-
-        spdlog::info("schema_diff: collection={} diff_available=false", collection);
-        return {
-            {"diff_available",  false},
-            {"collection",      collection},
-            {"current_schema",  current_schema},
-            {"added",           json::array()},
-            {"removed",         json::array()},
-            {"changed",         json::array()},
-            {"note",            "Schema version history not yet tracked; returning current schema only"}
-        };
-    } catch (const std::exception& e) {
-        return {{"error", e.what()}};
-    }
-}
-
-/**
- * @brief Tool Schema Validate.
- * @param[in] args Input parameter.
- * @return Return value.
- * @details Calls: contains(), empty(), spdlog::warn(), is_object(), json::array(), getTable(), push_back(), fmt::format().
- */
-json McpServer::toolSchemaValidate(const json& args) {
-    try {
-        if (!args.contains("collection") || args["collection"].get<std::string>().empty()) {
-            spdlog::warn("schema_validate: missing required parameter collection");
-            return {{"error", "missing parameter: collection"}};
-        }
-        if (!args.contains("document") || !args["document"].is_object()) {
-            spdlog::warn("schema_validate: missing required parameter document");
-            return {{"error", "missing parameter: document"}};
-        }
-
-        const std::string collection = args["collection"].get<std::string>();
-        const json&       document   = args["document"];
-
-        json validation_errors = json::array();
-
-        if (!schema_mgr_) {
-            return {{"status", "error"}, {"error_code", "SCHEMA_UNAVAILABLE"},
-                    {"message", "SchemaManager not initialized; document not validated"}};
-        }
-        const auto table_info = schema_mgr_->getTable(collection);
-        if (!table_info) {
-            return {{"status", "error"}, {"error_code", "SCHEMA_NOT_FOUND"},
-                    {"message", fmt::format("Schema for collection '{}' not found", collection)}};
-        }
-        for (const auto& col : table_info->properties) {
-            if (!col.nullable && (!document.contains(col.name) || document[col.name].is_null())) {
-                validation_errors.push_back({
-                    {"field", col.name},
-                    {"message", fmt::format("Required field '{}' is missing or null", col.name)}
-                });
-            }
-        }
-
-        bool valid = validation_errors.empty();
-        spdlog::info("schema_validate: collection={} valid={} errors={}", collection, valid,validation_errors.size());
-        return {{"valid", valid}, {"errors", validation_errors}, {"validation_scope", "required_fields"}};
-    } catch (const std::exception& e) {
-        spdlog::error("schema_validate failed: {}", e.what());
-        return {{"status", "error"}, {"error_code", "SCHEMA_VALIDATION_FAILED"},
-                {"message", e.what()}};
     }
 }
 

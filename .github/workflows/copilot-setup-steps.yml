@@ -27,12 +27,15 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
-      - name: Initialize vcpkg toolchain
+      - name: Initialize pinned development toolchains
         run: |
           set -euo pipefail
-          git submodule sync -- vcpkg
-          git submodule update --init --depth 1 vcpkg
+          git submodule sync -- \
+            vcpkg llama.cpp whisper.cpp stable-diffusion.cpp ffmpeg external/GIUF
+          git submodule update --init --depth 1 \
+            vcpkg llama.cpp whisper.cpp stable-diffusion.cpp ffmpeg external/GIUF
           test -f vcpkg/scripts/buildsystems/vcpkg.cmake
+          test -f llama.cpp/CMakeLists.txt
           ./vcpkg/bootstrap-vcpkg.sh -disableMetrics
           {
             echo "VCPKG_ROOT=${GITHUB_WORKSPACE}/vcpkg"
@@ -69,8 +72,12 @@ jobs:
       - name: Verify Copilot setup contract
         run: |
           set -euo pipefail
-          cmake --version
-          ninja --version
+          cmake_path="$(command -v cmake)"
+          ninja_path="$(command -v ninja)"
+          test -x "$cmake_path"
+          test -x "$ninja_path"
+          "$cmake_path" --version
+          "$ninja_path" --version
           python3 -m pytest --version
           "${VCPKG_ROOT}/vcpkg" version
           test -f "${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
@@ -80,7 +87,7 @@ jobs:
           {
             echo "## Copilot Setup Steps"
             echo ""
-            echo "- vcpkg toolchain bootstrapped"
+            echo "- vcpkg and pinned optional-development submodules initialized"
             echo "- vcpkg dependency and download caches restored"
             echo "- CMake, Ninja, C/C++ toolchain, Python, pytest, and PyYAML verified"
           } >> "$GITHUB_STEP_SUMMARY"

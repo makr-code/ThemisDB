@@ -2,8 +2,12 @@
 // Copyright (c) 2026 ThemisDB Contributors
 
 #include <gtest/gtest.h>
+#include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <chrono>
+#include <mutex>
+#include <thread>
 
 #include "metadata/schema_version_manager.h"
 #include "metadata/schema_manager.h"
@@ -438,4 +442,84 @@ TEST_F(SchemaVersionManagerAuditTest, MultipleVersionsAllAppearInAuditLog) {
 
     auto history = audit_->getHistory("items");
     EXPECT_GE(history.size(), 3u) << "Each createSchemaVersion call must produce an audit entry";
+}
+
+TEST_F(SchemaVersionManagerTest,
+       ConcurrentWritersAndReadersUseOneSerializedVersionSequence) {
+    registerSchema("concurrent_versions");
+    SchemaVersionManager svm(*db_, *schema_);
+    constexpr int writer_count = 4;
+    constexpr int versions_per_writer = 8;
+    std::atomic<bool> start{false};
+    std::atomic<int> active_writers{writer_count};
+    std::atomic<int> failures{0};
+    std::mutex result_mutex;
+    std::vector<uint64_t> assigned;
+    std::vector<std::thread> threads;
+
+    for (int writer = 0; writer < writer_count; ++writer) {
+      threads.emplace_back([&, writer] {
+        while (!start.load(std::memory_order_acquire)) {
+          std::this_thread::yield();
+        }
+        for (int offset = 0; offset < versions_per_writer; ++offset) {
+          const auto result = svm.createSchemaVersion(
+              "concurrent_versions",
+              "writer-" + std::to_string(writer),
+              "version-" + std::to_string(offset));
+          if (!result.ok) {
+            failures.fetch_add(1, std::memory_order_relaxed);
+          } else {
+            std::lock_guard<std::mutex> lock(result_mutex);
+            assigned.push_back(result.value);
+          }
+        }
+        active_writers.fetch_sub(1, std::memory_order_release);
+      });
+    }
+
+    for (int reader = 0; reader < 3; ++reader) {
+      threads.emplace_back([&] {
+        while (!start.load(std::memory_order_acquire)) {
+          std::this_thread::yield();
+        }
+        for (int iteration = 0; iteration < 120; ++iteration) {
+          const auto current = svm.getCurrentVersion("concurrent_versions");
+          if (!current.ok || current.value == 0) {
+            if (active_writers.load(std::memory_order_acquire) == 0) {
+              failures.fetch_add(1, std::memory_order_relaxed);
+            }
+          } else {
+            const auto history = svm.getChangeHistory("concurrent_versions");
+            const auto diff =
+                svm.diffVersions("concurrent_versions", 1, current.value);
+            if (!history.ok || !diff.ok ||
+                history.value.size() != current.value) {
+              failures.fetch_add(1, std::memory_order_relaxed);
+            }
+          }
+        }
+      });
+    }
+
+    start.store(true, std::memory_order_release);
+    for (auto &thread : threads) {
+      thread.join();
+    }
+
+    ASSERT_EQ(failures.load(), 0);
+    std::sort(assigned.begin(), assigned.end());
+    ASSERT_EQ(assigned.size(),
+              static_cast<std::size_t>(
+                  writer_count * versions_per_writer));
+    for (std::size_t index = 0; index < assigned.size(); ++index) {
+      EXPECT_EQ(assigned[index], index + 1u);
+    }
+
+    const auto current = svm.getCurrentVersion("concurrent_versions");
+    ASSERT_TRUE(current.ok);
+    EXPECT_EQ(current.value, assigned.size());
+    const auto history = svm.getChangeHistory("concurrent_versions");
+    ASSERT_TRUE(history.ok);
+    EXPECT_EQ(history.value.size(), assigned.size());
 }

@@ -1,3 +1,18 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-12-25"
+Last Updated: "2026-12-25"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+---
+
+Exact model backend not verifiable from final document text alone.
+The Created date records metadata introduction; the original document creation date is unknown.
+
 # AI Module — Wave D Operability Hardening Roadmap
 
 <!-- Status: IN PROGRESS | target: Q1 2027 | D1✅ D3~ -->
@@ -83,7 +98,7 @@ production incidents on the AI module.
 
 **Target:** Q1 2027 (requires representative-hardware runner)  
 **Owner:** AI module + QA team  
-**Output:** `tests/ai/test_ai_generation_soak_60min.cpp`
+**Output:** `tests/ai/test_ai_generation_soak_60min.cpp`, `tests/ai/test_cai_evaluation_soak.cpp`, `tests/ai/test_ai_federated_round_stability_soak.cpp`
 
 ### Scope
 
@@ -96,8 +111,8 @@ production incidents on the AI module.
 ### Tasks
 
 - [x] Create `tests/ai/test_ai_generation_soak_60min.cpp` (label: `wave_d;soak;not_release_critical`) (Target: 2026-12)
-- [ ] Add CAI 10-minute sustained evaluation test (Target: 2026-12)
-- [ ] Add federated 30-minute round-stability test (Target: Q1 2027)
+- [x] Add CAI 10-minute sustained evaluation test with deterministic provider callback (Target: 2026-12); live-provider and representative-hardware evidence remain pending
+- [x] Add federated 30-minute round-stability test using the production coordinator at 10 rounds/minute; focused contract and dimension-failure checks run separately from the 30-minute CTest soak (`tests/ai/test_ai_federated_round_stability_soak.cpp`) (Target: Q1 2027)
 - [x] Add retry-budget exhaustion soak scenario (Target: Q1 2027)
 - [ ] Execute full soak suite on representative hardware (Target: Q1 2027)
 - [ ] Publish soak results as Wave D evidence artefact (Target: Q1 2027)

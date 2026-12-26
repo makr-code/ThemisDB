@@ -654,7 +654,10 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertEqual(jobs["scan"]["steps"][0]["with"]["ref"], "develop")
         self.assertEqual(
             jobs["copilot-summary"]["permissions"],
-            {"actions": "read", "copilot-requests": "write"},
+            {
+                "actions": "read",
+                "copilot-requests": "write",
+            },
         )
         self.assertEqual(jobs["copilot-summary"]["needs"], ["scan"])
         copilot_command = "\n".join(step.get("run", "") for step in jobs["copilot-summary"]["steps"])
@@ -720,14 +723,8 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             triggers["workflow_dispatch"]["inputs"]["dry_run"]["default"],
             True,
         )
-        self.assertEqual(
-            triggers["pull_request"],
-            {
-                "types": ["ready_for_review", "closed"],
-                "branches": ["develop"],
-            },
-        )
-        self.assertEqual(triggers["issue_comment"], {"types": ["created"]})
+        self.assertNotIn("pull_request", triggers)
+        self.assertNotIn("issue_comment", triggers)
         self.assertEqual(triggers["push"], {"branches": ["develop"]})
         self.assertEqual(
             triggers["workflow_run"],
@@ -743,7 +740,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             },
         )
         self.assertEqual(workflow["concurrency"]["group"], "copilot-roadmap-queue")
-        self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
+        self.assertTrue(workflow["concurrency"]["cancel-in-progress"])
 
         job = workflow["jobs"]["queue"]
         self.assertEqual(job["steps"][0]["with"]["ref"], "develop")
@@ -760,7 +757,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             step for step in job["steps"]
             if step.get("name") == "Inspect or advance serialized queue"
         )
-        self.assertIn("github.event_name == 'pull_request'", advance["run"])
+        self.assertNotIn("github.event_name == 'pull_request'", advance["run"])
         self.assertIn("github.event_name == 'push'", advance["run"])
         self.assertIn("github.event_name == 'workflow_run'", advance["run"])
         self.assertIn("inputs.dry_run == false", advance["run"])
@@ -771,16 +768,11 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             "${{ secrets.THEMIS_TOKEN }}",
         )
         self.assertIn("COPILOT_ROADMAP_QUEUE_ENABLED", job["if"])
-        self.assertIn("github.event_name == 'issue_comment'", job["if"])
         self.assertIn("github.event_name == 'push'", job["if"])
-        self.assertIn("github.event.comment.user.login", job["if"])
-        self.assertIn("github.event_name == 'issue_comment'", advance["run"])
         self.assertIn(
-            "github.event.pull_request.head.repo.full_name == github.repository",
+            "github.event.workflow_run.pull_requests[0].head.repo.full_name == github.repository",
             job["if"],
         )
-        self.assertIn("START COPILOT CODING AGENT SUFFIX", job["if"])
-        self.assertIn("Fixes #", job["if"])
 
     def test_copilot_setup_steps_follow_github_cloud_agent_contract(self) -> None:
         workflow = load_workflow("copilot-setup-steps.yml")
@@ -817,6 +809,20 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                 for step in steps
             )
         )
+        submodule_step = next(
+            step
+            for step in steps
+            if "Initialize pinned development toolchains" == step.get("name")
+        )
+        for submodule in (
+            "vcpkg",
+            "llama.cpp",
+            "whisper.cpp",
+            "stable-diffusion.cpp",
+            "ffmpeg",
+            "external/GIUF",
+        ):
+            self.assertIn(submodule, submodule_step["run"])
 
         agent = yaml.safe_load(
             (
