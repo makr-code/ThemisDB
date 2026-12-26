@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-25"
+Last Updated: "2026-12-26"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -67,6 +67,15 @@ Status: Active
   revision does not provide an `x-gha` binary source. CMake summaries report
   compiler backend, requests/hits/misses/rate, dependency state and restored
   vcpkg archive count.
+- Mainline modular query no longer owns
+  `src/aql/docs_assistant_functions.cpp`. The AQL registration and
+  `src/llm/docs_assistant.cpp` implementation are owned by `themis_llm` core,
+  avoiding a GNU static-library link cycle where query references concrete
+  `DocsAssistant` symbols but the final archive order cannot resolve them.
+- Mainline push and protected/scheduled runs use separate concurrency groups
+  without unsupported `queue: max`. A failed scheduled Mainline producer makes
+  `release-nightly.yml` fail explicitly; skipped-only Nightly runs cannot report
+  successful publication after a failed upstream build.
 - On 2026-12-21 the GitHub cache reached 8.86 GB: 5.94 GB belonged to 63
   BuildKit entries, 1.32 GB to Windows vcpkg, and no reusable CMake compiler
   snapshot survived LRU eviction. The measured Mainline compiler hit rates

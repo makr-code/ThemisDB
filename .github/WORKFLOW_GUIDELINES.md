@@ -532,6 +532,10 @@ Kurzbeispiele:
   führt diesen Scan nach dem geänderten-Dateien-Grenzcheck aus; positive und negative
   Regressionen liegen in `tools/tests/test_check_workflow_boundaries.py`.
 - `Build: Mainline` baut Runtime und Plattformpakete auf jedem `develop`-Push sowie nach Zeitplan/manuell; es übergibt `run_ctest: false` an `release-build-matrix.yml`, damit die Plattform-Builds keine Tests ausführen. Linux CTest, Benchmark-Ausführung und macOS-kqueue-Tests laufen über `reusable-mainline-validation-gates.yml`. Der CTest-Gate baut registrierte Testziele vor dem Lauf. `THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1` macht fehlende Executables zu einem eindeutigen Fehler statt zu einem parallelen Build. Andere Aufrufer behalten den Standard `run_ctest: true`.
+- Mainline verwendet für Push- und geschützte/Scheduled-Läufe getrennte
+  Concurrency-Gruppen. Nur Push-Läufe dürfen supersedierte Push-Läufe
+  abbrechen; `queue: max` ist kein gültiger GitHub-Actions-Schlüssel und darf
+  nicht mit der Group kombiniert werden.
 - Linux-Mainline-CTest baut und prueft weiterhin das vollstaendige Label-Inventar.
   Windows baut bei Push-/Manual-Mainline-Laeufen nur
   `themis_release_critical_tests` und filtert CTest auf `release_critical`;
@@ -541,6 +545,12 @@ Kurzbeispiele:
   Inventar; fehlende, fehlgeschlagene oder uebersprungene Tests sind kein Pass.
   Commit-keyed Windows- und Linux-Artefakte haben 90 Tage Retention.
 - `maintenance-ctest-evidence-monitor.yml` prueft taeglich beide Plattformartefakte des aktuellen `develop`-Commits und schlaegt fehl, wenn dafuer kein erfolgreicher Mainline-Lauf oder ein fehlendes/abgelaufenes Artefakt vorliegt. Er setzt keine neue Frischefrist. Kryptografische Signierung bleibt bis zur Freigabe eines Trust-/Key-Management-Modells offen (EVD-01).
+- `release-nightly.yml` darf nur nach einem erfolgreichen geplanten
+  Mainline-Lauf publizieren. Ein fehlgeschlagener oder abgebrochener
+  geplanter Producer macht den Nightly-Lauf selbst fehlgeschlagen; ein
+  Push-Triggered `workflow_run` bleibt hingegen für Nightly nicht zulässig
+  und wird übersprungen. Dadurch kann ein Skipped-Only-Lauf keinen erfolgreichen
+  Nightly-Status erzeugen.
 - **Push-vs-PR-Doppelfeuer vermeiden**: Wenn ein Workflow sowohl `push:` (auf Branches) als auch `pull_request:` hat,
   feuert er doppelt für denselben Commit. Entweder `push:` oder `pull_request:` verwenden, nicht beide für Branch-Events.
 - **Concurrency-Pflicht (Sprint 9)**: Jeder Workflow MUSS einen `concurrency:`-Block haben.

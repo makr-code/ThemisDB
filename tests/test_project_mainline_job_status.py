@@ -13,16 +13,20 @@ assert SPEC.loader is not None
 SPEC.loader.exec_module(PROJECTOR)
 
 
-def test_mainline_queues_pending_runs_without_cancelling_running_evidence() -> None:
+def test_mainline_separates_push_cancellation_from_protected_evidence() -> None:
     workflow = yaml.load(
         (ROOT / ".github/workflows/build-mainline.yml").read_text(encoding="utf-8"),
         Loader=yaml.BaseLoader,
     )
     assert workflow["concurrency"] == {
-        "group": "ci-build-mainline-${{ github.ref }}-matrix.mainline",
-        "cancel-in-progress": "false",
-        "queue": "max",
+        "group": (
+            "ci-build-mainline-"
+            "${{ github.event_name == 'push' && 'push' || 'protected' }}-"
+            "${{ github.ref }}-matrix.mainline"
+        ),
+        "cancel-in-progress": "${{ github.event_name == 'push' }}",
     }
+    assert "queue" not in workflow["concurrency"]
 
 
 def test_mainline_projector_accepts_exact_successful_jobs() -> None:

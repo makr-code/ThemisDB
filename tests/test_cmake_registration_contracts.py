@@ -194,6 +194,32 @@ class CMakeRegistrationContracts(unittest.TestCase):
                     )
                     subprocess.run([str(build / "demo")], check=True)
 
+    def test_docs_assistant_aql_integration_is_owned_by_llm_core(self):
+        modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(
+            encoding="utf-8"
+        )
+        query_sources = modular.split("set(THEMIS_QUERY_SOURCES", 1)[1].split(
+            "set(THEMIS_SECURITY_SOURCES", 1
+        )[0]
+        llm_ownership = modular.split(
+            "# Keep the documentation assistant implementation in the core library",
+            1,
+        )[1].split("endif()", 1)[0]
+
+        self.assertNotIn(
+            "../src/aql/docs_assistant_functions.cpp",
+            query_sources,
+        )
+        self.assertIn(
+            "list(APPEND THEMIS_LLM_CORE_SOURCES "
+            "../src/aql/docs_assistant_functions.cpp)",
+            llm_ownership,
+        )
+        self.assertIn(
+            "list(APPEND THEMIS_LLM_CORE_SOURCES ../src/llm/docs_assistant.cpp)",
+            llm_ownership,
+        )
+
     def test_optional_openmp_dependency_is_quiet_when_unavailable(self):
         dependencies = (ROOT / "cmake" / "Dependencies.cmake").read_text(encoding="utf-8")
 

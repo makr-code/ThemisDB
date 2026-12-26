@@ -1364,7 +1364,7 @@
       },
       "check-changes": {
         "class": "error-summary",
-        "signature": "71390468e42dc4b7"
+        "signature": "e524051e821bf8f9"
       },
       "finalize-release-status": {
         "class": "info-summary",
