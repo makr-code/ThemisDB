@@ -23,7 +23,7 @@ jobs:
   build:
     if: github.repository == 'makr-code/ThemisDB' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: read
@@ -84,17 +84,14 @@ jobs:
         run: |
           python3 .github/scripts/devdb_vscode_release.py request
           python3 .github/scripts/devdb_vscode_release.py source
-      - uses: actions/setup-node@v6
+      - uses: ./.github/actions/setup-devdb-vsix
         if: steps.changes.outputs.changed == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
         with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: tools/themisdb-devdb-vscode/package-lock.json
+          ignore-scripts: "false"
       - name: Install, build and test VSIX
         if: steps.changes.outputs.changed == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
         working-directory: tools/themisdb-devdb-vscode
         run: |
-          npm ci
           npm run build
           npm test
       - name: Prepare unique Marketplace version
@@ -141,27 +138,35 @@ jobs:
     needs:
       - build
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 15
     environment: devdb-marketplace-production
     permissions:
       contents: read
       id-token: write
     steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/setup-devdb-vsix
+            tools/themisdb-devdb-vscode/package.json
+            tools/themisdb-devdb-vscode/package-lock.json
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v5
         with:
           name: devdb-vsix-${{ needs.build.outputs.version }}
           path: ${{ runner.temp }}/devdb-artifact
-      - uses: actions/setup-node@v6
+      - uses: ./.github/actions/setup-devdb-vsix
         with:
-          node-version: "22"
+          ignore-scripts: "true"
       - name: Publish the exact tested VSIX with Marketplace OIDC
         env:
           EXPECTED_SHA: ${{ needs.build.outputs.sha256 }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          npm install --prefix "$RUNNER_TEMP/vsce" --ignore-scripts --no-save @vscode/vsce@4.1.1
           printf '%s  %s\n' "$EXPECTED_SHA" "$RUNNER_TEMP/devdb-artifact/devdb.vsix" | sha256sum --check
-          "$RUNNER_TEMP/vsce/node_modules/.bin/vsce" publish --oidc --packagePath "$RUNNER_TEMP/devdb-artifact/devdb.vsix"
+          tools/themisdb-devdb-vscode/node_modules/.bin/vsce publish --oidc --packagePath "$RUNNER_TEMP/devdb-artifact/devdb.vsix"
           echo "Published DevDB nightly stable release $VERSION"
       - name: Write publication summary
         if: always()

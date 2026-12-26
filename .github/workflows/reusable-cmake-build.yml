@@ -103,6 +103,11 @@ on:
         required: false
         default: ''
         type: string
+      package_command:
+        description: "Optional package command. It runs after a successful build even when validation fails, so successful package outputs remain available."
+        required: false
+        default: ''
+        type: string
       build_mode:
         description: "Build behavior profile selected by the reusable workflow."
         required: false
@@ -264,6 +269,9 @@ on:
       validation-outcome:
         description: Outcome of Validation step (success|failure|skipped)
         value: ${{ jobs.build.outputs.validation-outcome }}
+      package-outcome:
+        description: Outcome of Package step (success|failure|skipped)
+        value: ${{ jobs.build.outputs.package-outcome }}
 
 permissions:
   contents: read
@@ -288,6 +296,7 @@ jobs:
       configure-outcome: ${{ steps.configure.outcome }}
       build-outcome: ${{ steps.build.outcome }}
       validation-outcome: ${{ steps.validation.outcome || 'skipped' }}
+      package-outcome: ${{ steps.package.outcome || 'skipped' }}
 
     steps:
       - name: Validate dependency mode and start job budget
@@ -1246,8 +1255,35 @@ jobs:
               raise SystemExit("DIS-10 release-platform history evidence is incomplete")
           PY
 
+      - name: Package
+        id: package
+        if: ${{ always() && !cancelled() && inputs.package_command != '' && steps.build.outcome == 'success' && steps.reuse_validate.outcome != 'success' }}
+        shell: bash
+        env:
+          WORKING_DIRECTORY: ${{ inputs.working_directory }}
+          PACKAGE_COMMAND: ${{ inputs.package_command }}
+        run: |
+          package_start_epoch="$(date +%s)"
+          cd "$WORKING_DIRECTORY"
+          script_path="$RUNNER_TEMP/cmake-build-package.sh"
+          printf '%s\n' "$PACKAGE_COMMAND" > "$script_path"
+          LOG_FILE="$RUNNER_TEMP/cmake-package.log"
+          rm -f "$LOG_FILE"
+          set +e
+          bash "$script_path" 2>&1 | tee "$LOG_FILE"
+          PACKAGE_EXIT=${PIPESTATUS[0]}
+          set -e
+          echo "package_exit=${PACKAGE_EXIT}" >> "$GITHUB_OUTPUT"
+          echo "duration_seconds=$(( $(date +%s) - package_start_epoch ))" >> "$GITHUB_OUTPUT"
+          while IFS='=' read -r metric value; do
+            case "$metric" in
+              THEMIS_METRIC_PACKAGING_SECONDS) echo "packaging_duration_seconds=$value" >> "$GITHUB_OUTPUT" ;;
+            esac
+          done < <(grep -E '^THEMIS_METRIC_PACKAGING_SECONDS=' "$LOG_FILE" || true)
+          exit "$PACKAGE_EXIT"
+
       - name: Write validated release package identity
-        if: inputs.release_manifest_json != '' && steps.reuse_validate.outcome != 'success'
+        if: ${{ always() && !cancelled() && inputs.release_manifest_json != '' && steps.reuse_validate.outcome != 'success' && (inputs.package_command == '' || steps.package.outcome == 'success') }}
         shell: bash
         env:
           RELEASE_BUILD_MANIFEST: ${{ inputs.release_manifest_json }}
@@ -1305,7 +1341,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload secondary artifacts
-        if: ${{ !cancelled() && inputs.artifact_name_secondary != '' && inputs.artifact_paths_secondary != '' }}
+        if: ${{ always() && !cancelled() && inputs.artifact_name_secondary != '' && inputs.artifact_paths_secondary != '' }}
         uses: actions/upload-artifact@v5
         with:
           name: ${{ inputs.artifact_name_secondary }}
@@ -1342,8 +1378,9 @@ jobs:
               printf '%s\n' "- Validation: ${{ steps.validation.outcome }}"
               printf '%s\n' "- Validation/package duration (seconds): ${{ steps.validation.outputs.duration_seconds || 'unavailable' }}"
               printf '%s\n' "- CTest duration (seconds): ${{ steps.validation.outputs.ctest_duration_seconds || 'not reported' }}"
-              printf '%s\n' "- Packaging duration (seconds): ${{ steps.validation.outputs.packaging_duration_seconds || 'not reported' }}"
             fi
+            printf '%s\n' "- Package: ${{ steps.package.outcome }}"
+            printf '%s\n' "- Packaging duration (seconds): ${{ steps.package.outputs.duration_seconds || 'not reported' }}"
             if [ "${{ steps.vcpkg_metrics.outcome }}" = "success" ]; then
               printf '%s\n' "- vcpkg packages restored (configure log): ${{ steps.vcpkg_metrics.outputs.vcpkg_restored_packages || '0' }}"
               printf '%s\n' "- vcpkg ports with new local build logs: ${{ steps.vcpkg_metrics.outputs.vcpkg_local_build_log_ports || '0' }}"

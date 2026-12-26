@@ -2,7 +2,7 @@ name: "Maintenance: Copilot Roadmap Queue"
 
 on:
   schedule:
-    - cron: "15 * * * *"
+    - cron: "0 */2 * * *"
   push:
     branches: [develop]
   pull_request:

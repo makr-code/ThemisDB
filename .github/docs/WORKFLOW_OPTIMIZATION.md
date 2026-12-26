@@ -115,6 +115,10 @@ must be scoped to the missing platform, architecture, target, or test set.
 ### Layer 3: packaging and publication
 
 - Nightly and packaging consumers first use compatible producer artifacts.
+- The reusable build contract separates Build, Validation and Package phases.
+  A failed validation cannot suppress packaging or the upload of an already
+  successful platform package; consumers still require package identity and
+  runtime evidence before publication.
 - Releases have one canonical manifest and package identity.
 - Docker, WinGet, Linux, and Windows delivery consume rather than rebuild the
   canonical package set.
@@ -223,9 +227,16 @@ Each optimization change must prove:
 - All 112 workflows now have an explicit concurrency contract. The Mainline
   validation and status-projector reusables use source-run/ref-stable grouping
   with cancellation disabled to preserve running evidence.
-- The Mainline producer serializes runs with `queue: max`: up to 100 runs can
-  wait rather than replacing an older pending run. A full queue still cancels
-  additional runs; long build times can delay newer commits.
+- Mainline push and protected/scheduled runs use separate concurrency groups;
+  push runs cancel superseded work while protected evidence remains queued with
+  supported concurrency semantics.
+- Documentation maintenance uses one reusable Python toolchain action. Daily
+  schedule runs execute only lightweight context/hygiene checks; full scans,
+  mutation preparation and Doxygen extraction are weekly or explicitly
+  dispatched.
+- DevDB build and publication share `setup-devdb-vsix`, but remain separate jobs.
+  Publication is limited to a changed VSIX payload and reuses the committed
+  npm lockfile in the minimum-permission OIDC job.
 - All manually dispatchable workflows with repository/external side effects
   now default to `dry_run: true`: governance, supply-chain, developer diary
   publication, and DevDB Marketplace joins the existing side-effect entry

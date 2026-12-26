@@ -118,6 +118,8 @@ class DevdbReleaseTests(unittest.TestCase):
         self.assertEqual(set(triggers), {"schedule", "workflow_dispatch"})
         self.assertEqual(triggers["schedule"], [{"cron": "5 6 * * *"}])
         build, publish = (workflow["jobs"][name] for name in ("build", "publish"))
+        self.assertEqual(build["timeout-minutes"], 20)
+        self.assertEqual(publish["timeout-minutes"], 15)
         self.assertEqual(publish["needs"], ["build"])
         self.assertNotIn("id-token", build["permissions"])
         self.assertEqual(build["permissions"]["actions"], "read")
@@ -127,6 +129,11 @@ class DevdbReleaseTests(unittest.TestCase):
         self.assertIn("needs.build.outputs.changed == 'true'", publish["if"])
         self.assertEqual(publish["environment"], "devdb-marketplace-production")
         self.assertFalse(any("continue-on-error" in step for step in build["steps"]))
+        setup_steps = [
+            step for step in build["steps"]
+            if step.get("uses") == "./.github/actions/setup-devdb-vsix"
+        ]
+        self.assertEqual(len(setup_steps), 1)
         changes = next(step for step in build["steps"] if step.get("id") == "changes")
         self.assertIn('.name == "publish" and .conclusion == "success"', changes["run"])
         self.assertIn("git diff --quiet", changes["run"])
@@ -148,6 +155,11 @@ class DevdbReleaseTests(unittest.TestCase):
         self.assertNotIn("publish --oidc", build_commands)
         self.assertIn("sha256sum --check", publish_commands)
         self.assertIn("publish --oidc --packagePath", publish_commands)
+        self.assertNotIn("npm install --prefix", publish_commands)
+        self.assertIn(
+            "./.github/actions/setup-devdb-vsix",
+            {step.get("uses") for step in publish["steps"]},
+        )
         self.assertNotIn("--pre-release", build_commands + publish_commands)
         self.assertNotIn("--skip-duplicate", publish_commands)
 

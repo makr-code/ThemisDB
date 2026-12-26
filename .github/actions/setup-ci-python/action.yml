@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-action.json
+name: 'Setup CI Python'
+description: 'Install the requested Python version through the centrally pinned setup-python action.'
+
+inputs:
+  python-version:
+    description: 'Python version to install'
+    required: true
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+      with:
+        python-version: ${{ inputs.python-version }}

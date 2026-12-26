@@ -35,11 +35,21 @@ Human_Author: "ThemisDB Team"
 - DevDB Marketplace publication is skipped when
   `tools/themisdb-devdb-vscode` is unchanged since the last successful publish
   job; manual dry-runs still validate the VSIX.
+- Compiler/vcpkg caches and per-platform package artifacts survive later
+  validation failures. Package commands are a distinct reusable phase and
+  successful package output is always uploaded.
+- Documentation setup is centralized in a local Python composite action and the
+  daily/weekly work is separated by schedule.
+- DevDB build/publish jobs share one lockfile-based setup action while retaining
+  separate OIDC and artifact trust boundaries.
+- Copilot queue uses immediate events with a two-hour fallback instead of hourly
+  polling.
 - Focused CMake/workflow contract tests and actionlint pass.
 
 ## Validation
 
 - focused Python workflow/CMake contract tests;
+- package-phase artifact preservation tests;
 - generated workflow outcome policy;
 - local actionlint;
 - exact reproduction targets are scheduled Mainline Linux AMD64/ARM64 builds.

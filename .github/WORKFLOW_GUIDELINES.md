@@ -618,6 +618,11 @@ Siehe `.github/ACTION_PIN_POLICY.md` fuer vollstaendige Dokumentation und Allowl
 
 ## Composite Actions
 - `.github/actions/setup-cpp-build/`  — C++ Build-Setup (sccache, toolchain, deps)
+- `.github/actions/setup-ci-python/` — zentrale Python-Runtime für wiederholte
+  CI-Jobs; die Action übernimmt nur Toolchain-Setup, nicht Checkout oder
+  fachliche Job-Logik.
+- `.github/actions/setup-devdb-vsix/` — installierter Node-/npm-Vertrag aus dem
+  DevDB-Lockfile; Build/Test und OIDC-Publish bleiben getrennte Jobs.
 - `.github/actions/status-flags-and-issues/`  — Kanonische Schnittstelle für Issue-/PR-Kommentare, Labels und Status-Tracker; ersetzt direkte `github.rest.issues.*`/`createComment`-Blöcke in Workflows.
 - Ungenutzte lokale Actions werden entfernt, statt als parallele API- oder
   Setup-Vertraege fortzupflegen. Die verbindlichen Tracker-Operationen liegen
@@ -685,6 +690,15 @@ Manifest Source-SHA, Edition, Build-Profil, Plattform, Architektur, Compiler,
 Triplet, Runner-Konfiguration und Konfigurationsdigest exakt bestätigt; die
 SHA-256-Prüfung validiert die Paketbytes. Fehlende oder inkompatible Artefakte
 fallen auf einen eigenen Matrix-Build zurück.
+
+Der kanonische CMake-Reusable trennt Build, Validation und Package in eigene
+Phasen. Nach einem erfolgreichen Compile läuft Packaging auch, wenn CTest oder
+eine spätere Runtime-Prüfung fehlschlägt. Das Secondary-Artifact wird je
+Plattform mit `always()` hochgeladen, wenn irgendein Paket erzeugt wurde;
+ein fehlgeschlagenes sibling lane darf bereits erfolgreiche Pakete nicht
+verwerfen. Release-Identity wird nur nach erfolgreicher Package-Phase erzeugt.
+Compiler-/vcpkg-Caches werden weiterhin unmittelbar nach Build und vor
+Validation/Packaging gespeichert.
 
 Die Mainline-Artefakte enthalten außerdem die Benchmark-Binaries für die
 Benchmark-CTest-Discovery. Die Release-Build-Summary trennt Configure-, Compile-,

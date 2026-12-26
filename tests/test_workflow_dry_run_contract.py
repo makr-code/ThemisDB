@@ -727,7 +727,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         triggers = workflow.get(True, workflow.get("on", {}))
         self.assertEqual(
             triggers["schedule"],
-            [{"cron": "15 * * * *"}],
+            [{"cron": "0 */2 * * *"}],
         )
         self.assertIs(
             triggers["workflow_dispatch"]["inputs"]["dry_run"]["default"],
@@ -2666,6 +2666,79 @@ async function exercise(operation, existing, allowMissing = false, existingState
         self.assertIn(mutation_guard, commit["if"])
         self.assertIn("Manual dry-run", next(step for step in doxygen_job["steps"] if step.get("name") == "Write job summary")["run"])
         self.assertIn("persist-credentials", next(step for step in doxygen_job["steps"] if step.get("name") == "Checkout repository")["with"])
+
+    def test_maintenance_docs_splits_daily_light_and_weekly_heavy_lanes(self) -> None:
+        workflow = load_workflow("maintenance-docs.yml")
+        triggers = workflow.get(True, workflow.get("on"))
+        self.assertIn(
+            ".github/actions/setup-ci-python/action.yml",
+            triggers["push"]["paths"],
+        )
+        crons = {entry["cron"] for entry in triggers["schedule"]}
+        self.assertEqual(crons, {"5 7 * * *", "10 5 * * 1"})
+
+        jobs = workflow["jobs"]
+        self.assertEqual(
+            {name for name, job in jobs.items() if "if" not in job},
+            {"ai-context-sync", "ai-working-hygiene"},
+        )
+
+        weekly_gate = (
+            "github.event_name != 'schedule' || "
+            "github.event.schedule == '10 5 * * 1'"
+        )
+        for job_name in (
+            "developer-llm-wiki",
+            "code-maturity",
+            "code-maturity-commit",
+            "docs-orphan-check",
+            "root-docs-hygiene",
+            "src-docs-alignment",
+            "doxygen-api-extraction",
+        ):
+            with self.subTest(job=job_name):
+                self.assertIn(weekly_gate, jobs[job_name]["if"])
+
+        self.assertEqual(
+            jobs["docs-audit-issue-seed"]["if"],
+            "github.event_name == 'workflow_dispatch' && inputs.seed_docs_audit_issues == true",
+        )
+        for job_name in ("roadmap-status-drift", "docs-reconciliation"):
+            self.assertEqual(
+                jobs[job_name]["if"],
+                "github.event_name == 'workflow_dispatch' || github.event.schedule == '10 5 * * 1'",
+            )
+
+    def test_maintenance_docs_reuses_local_setup_ci_python_action(self) -> None:
+        workflow_text = (
+            WORKFLOWS / "maintenance-docs.yml"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("uses: actions/setup-python@", workflow_text)
+
+        action_path = ROOT / ".github" / "actions" / "setup-ci-python" / "action.yml"
+        action = yaml.safe_load(action_path.read_text(encoding="utf-8"))
+        self.assertEqual(action["runs"]["using"], "composite")
+        self.assertTrue(action["inputs"]["python-version"]["required"])
+        self.assertEqual(len(action["runs"]["steps"]), 1)
+        setup_step = action["runs"]["steps"][0]
+        self.assertEqual(
+            setup_step["uses"],
+            "actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c",
+        )
+        self.assertEqual(
+            setup_step["with"]["python-version"],
+            "${{ inputs.python-version }}",
+        )
+
+        local_setup_steps = [
+            step
+            for job in load_workflow("maintenance-docs.yml")["jobs"].values()
+            for step in job.get("steps", [])
+            if step.get("uses") == "./.github/actions/setup-ci-python"
+        ]
+        self.assertEqual(len(local_setup_steps), 12)
+        for step in local_setup_steps:
+            self.assertEqual(step["with"]["python-version"], "3.11")
 
     def test_maintenance_docs_tracker_mutations_require_successful_scan_outputs(self) -> None:
         jobs = load_workflow("maintenance-docs.yml")["jobs"]
