@@ -3,11 +3,12 @@
 
 /**
  * @file test_schema_version_manager_lock_contract_focused.cpp
- * @brief Phase A2: External-lock contract tests for SchemaVersionManager.
+ * @brief Internal locking contract tests for SchemaVersionManager.
  * @note Test IDs: MCH-L01..MCH-L04
  *
- * SchemaVersionManager is explicitly NOT thread-safe (documented contract).
- * These tests verify the sequential API contract and documented error paths:
+ * SchemaVersionManager is internally synchronized. These focused header-level
+ * tests verify result/error invariants; the concurrent real-RocksDB regression
+ * is covered by SchemaVersionManagerFocusedTests.
  *
  *   MCH-L01  VersionResult<T>::failure() carries correct error code and message
  *   MCH-L02  VersionResult<T>::ok flag is false when constructed via failure()
@@ -18,7 +19,7 @@
  * Canonical PRNG seed: kLockContractSeed = 42 (declared; not required here).
  *
  * @see include/metadata/schema_version_manager.h
- * @see src/metadata/ROADMAP.md — Phase A external-lock contract
+ * @see src/metadata/ROADMAP.md — internally synchronized schema versioning
  */
 
 #include <gtest/gtest.h>

@@ -7,6 +7,7 @@
 #include "server/scoped_vector_reader_resolver.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -14,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace themis {
 
@@ -21,11 +23,66 @@ class VectorIndexManager;
 
 namespace server {
 
+/// @brief One exact configured tenant/collection/logical-index manager binding.
 struct ScopedVectorWriterBinding final {
-    std::string tenant_id;
-    std::string collection;
-    std::string logical_index_name;
-    std::shared_ptr<VectorIndexManager> manager;
+    std::string tenant_id; ///< Exact configured tenant identity.
+    std::string collection; ///< Exact configured logical collection.
+    std::string logical_index_name; ///< Exact configured manager index name.
+    std::shared_ptr<VectorIndexManager> manager; ///< Retained configured manager.
+};
+
+/// @brief Publication completeness for one generation-bound registry snapshot.
+enum class ScopedVectorWriterInventoryCompleteness {
+    complete,
+    partial,
+    failed
+};
+
+/**
+ * @brief Immutable, value-owned global inventory source snapshot.
+ *
+ * The snapshot never exposes registry storage. It retains copied bindings and
+ * the source generation under which those bindings were captured. `partial`
+ * means that one or more configured map entries could not be represented as a
+ * valid binding; `failed` means that a trustworthy snapshot could not be
+ * constructed.
+ */
+class ScopedVectorWriterInventorySnapshot final {
+public:
+    /**
+     * @brief Construct an immutable inventory snapshot.
+     * @param generation Registry mutation generation captured by the provider.
+     * @param expected_binding_count Map binding count captured at the source.
+     * @param bindings Value-owned binding copies in deterministic order.
+     * @param completeness Complete, partial or failed snapshot state.
+     * @param issue_count Number of source-level representation issues.
+     */
+    ScopedVectorWriterInventorySnapshot(
+        std::uint64_t generation,
+        std::size_t expected_binding_count,
+        std::vector<ScopedVectorWriterBinding> bindings,
+        ScopedVectorWriterInventoryCompleteness completeness,
+        std::size_t issue_count = 0);
+
+    /// @brief Return the captured source generation.
+    [[nodiscard]] std::uint64_t generation() const noexcept;
+    /// @brief Return the source binding count before value publication.
+    [[nodiscard]] std::size_t expectedBindingCount() const noexcept;
+    /// @brief Return immutable access to copied registry bindings.
+    [[nodiscard]] const std::vector<ScopedVectorWriterBinding>&
+    bindings() const noexcept;
+    /// @brief Return the source completeness captured with this generation.
+    [[nodiscard]] ScopedVectorWriterInventoryCompleteness
+    completeness() const noexcept;
+    /// @brief Return the number of source-level consistency issues.
+    [[nodiscard]] std::size_t issueCount() const noexcept;
+
+private:
+    std::uint64_t generation_;
+    std::size_t expected_binding_count_;
+    std::vector<ScopedVectorWriterBinding> bindings_;
+    ScopedVectorWriterInventoryCompleteness completeness_;
+    std::size_t issue_count_;
 };
 
 /**
@@ -90,6 +147,36 @@ public:
         std::string_view logical_index_name = {}) const;
 
     /**
+     * @brief Snapshot every configured binding for one exact tenant only.
+     * @param tenant_id Non-empty provider-verified tenant identity.
+     * @return Value-owned binding copies for that tenant, ordered by collection.
+     *         Empty or unknown tenants return an empty snapshot.
+     * @note This is not a global inventory API. No cross-tenant collection,
+     *       manager or logical index name is returned. Copied bindings retain
+     *       each manager through the synchronous caller's operation.
+     */
+    [[nodiscard]] virtual std::vector<ScopedVectorWriterBinding>
+    listForTenant(std::string_view tenant_id) const;
+
+    /**
+     * @brief Capture one immutable, generation-bound global registry snapshot.
+     * @return Value-owned bindings in tenant/collection order and the exact
+     *         completeness of the captured source state.
+     * @note This administrative provider API is distinct from
+     *       `listForTenant()` and is enabled only for the explicitly authorized
+     *       global inventory operation.
+     */
+    [[nodiscard]] virtual ScopedVectorWriterInventorySnapshot
+    inventorySnapshot() const;
+
+    /**
+     * @brief Read the current source generation for mutation detection.
+     * @return Monotonic registry mutation generation. Successful register,
+     *         unregister and every clear advance it.
+     */
+    [[nodiscard]] virtual std::uint64_t inventoryGeneration() const noexcept;
+
+    /**
      * @brief Resolve the provider for an exact authorized tenant/collection.
      * @param tenant_id Provider-verified, server-configured tenant identity.
      * @param collection Exact logical collection covered by the caller grant.
@@ -121,6 +208,7 @@ private:
                                    std::less<>>;
     mutable std::mutex mutex_;
     std::map<std::string, CollectionMap, std::less<>> writers_;
+    std::uint64_t inventory_generation_ = 0;
 };
 
 } // namespace server

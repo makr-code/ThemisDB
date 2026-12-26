@@ -77,9 +77,13 @@ std::vector<json> CdcWebSocketHandler::handleFrame(const json &frame) {
 
         Subscription sub;
         sub.id          = sub_key;
-        sub.group_id    = group_id;
-        sub.consumer_id = consumer_id;
         sub.collection  = frame["collection"].get<std::string>();
+        sub.group_id = group_id.empty()
+            ? std::string{}
+            : scopeGroupId(group_id, sub.collection);
+        sub.consumer_id = consumer_id.empty()
+            ? std::string{}
+            : scopeConsumerId(consumer_id);
 
         // "collection" maps to key_prefix as "collection:" (convention used
         // across all CDC endpoints to scope events to a document collection).
@@ -110,7 +114,8 @@ std::vector<json> CdcWebSocketHandler::handleFrame(const json &frame) {
         if (!group_id.empty() && group_manager_ != nullptr) {
             try {
                 const uint64_t committed =
-                    group_manager_->getCommittedOffset(group_id, consumer_id);
+                    group_manager_->getCommittedOffset(
+                        sub.group_id, sub.consumer_id);
                 sub.last_acked_sequence  = committed;
                 sub.last_sent_sequence   = committed;
                 sub.last_scanned_sequence = committed;
@@ -233,6 +238,44 @@ std::vector<json> CdcWebSocketHandler::handleFrame(const json &frame) {
     }
 
     return responses;
+}
+
+std::string CdcWebSocketHandler::scopeGroupId(
+    const std::string& group_id,
+    const std::string& collection) const {
+    std::string result = "cdc-ws-group:v1:";
+    if (!identity_scope_.empty()) {
+        appendIdentityComponent(result, identity_scope_);
+    }
+    appendIdentityComponent(result, collection);
+    appendIdentityComponent(result, group_id);
+    return result;
+}
+
+std::string CdcWebSocketHandler::scopeConsumerId(
+    const std::string& consumer_id) const {
+    std::string result = "cdc-ws-consumer:v1:";
+    if (!identity_scope_.empty()) {
+        appendIdentityComponent(result, identity_scope_);
+    }
+    appendIdentityComponent(result, consumer_id);
+    return result;
+}
+
+void CdcWebSocketHandler::appendIdentityComponent(
+    std::string& target, const std::string& value) {
+    target += std::to_string(value.size());
+    target.push_back(':');
+    target += value;
+}
+
+std::string CdcWebSocketHandler::makeIdentityScope(
+    const std::string& tenant_id,
+    const std::string& principal_id) {
+    std::string result = "cdc-ws-identity:v1:";
+    appendIdentityComponent(result, tenant_id);
+    appendIdentityComponent(result, principal_id);
+    return result;
 }
 
 // ---------------------------------------------------------------------------

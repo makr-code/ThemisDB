@@ -119,6 +119,8 @@ class DevdbReleaseTests(unittest.TestCase):
         self.assertEqual(triggers["schedule"], [{"cron": "5 6 * * *"}])
         build, publish = (workflow["jobs"][name] for name in ("build", "publish"))
         self.assertEqual(publish["needs"], ["build"])
+        self.assertEqual(build["timeout-minutes"], 20)
+        self.assertEqual(publish["timeout-minutes"], 15)
         self.assertNotIn("id-token", build["permissions"])
         self.assertEqual(build["permissions"]["actions"], "read")
         self.assertEqual(build["outputs"]["changed"], "${{ steps.changes.outputs.changed }}")
@@ -146,8 +148,10 @@ class DevdbReleaseTests(unittest.TestCase):
         ):
             self.assertIn(command, build_commands)
         self.assertNotIn("publish --oidc", build_commands)
+        self.assertIn("npm ci --ignore-scripts", publish_commands)
         self.assertIn("sha256sum --check", publish_commands)
         self.assertIn("publish --oidc --packagePath", publish_commands)
+        self.assertNotIn("npm install --prefix", publish_commands)
         self.assertNotIn("--pre-release", build_commands + publish_commands)
         self.assertNotIn("--skip-duplicate", publish_commands)
 

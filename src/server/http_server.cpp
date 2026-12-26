@@ -137,6 +137,10 @@
 #include "server/http_type_adapter.h"  // TECHNICAL DEBT: cpp-httplib migration in progress; adapter required until complete (see HTTP_SERVER_REFACTORING_ACTION_PLAN.md)
 #include "server/mcp_server.h"
 #include "server/lora_api_handler.h"
+#include "query/query_read_endpoints.h"
+#include "query/query_read_operation.h"
+#include "index/vector_index_inventory_operation.h"
+#include "index/vector_index_list_read_operation.h"
 
 #ifdef THEMIS_ENABLE_MCP
 #include "mcp_subscription_stream.h"
@@ -215,8 +219,15 @@ static inline void portable_gmtime_r_impl(const time_t* t, std::tm* out) {
 #include "server/serverless_function_api_handler.h"
 #include "metadata/schema_manager.h"
 #include "metadata/metadata_stats_read_endpoints.h"
+#include "metadata/schema_diff_endpoints.h"
+#include "metadata/schema_diff_read_operation.h"
+#include "metadata/schema_validation_endpoints.h"
+#include "graph/mcp_graph_node_read_endpoint.h"
 #include "index/index_list_read_endpoints.h"
 #include "metadata/schema_read_endpoints.h"
+#ifdef THEMIS_ENABLE_MCP
+#include "server/mcp_entity_read_endpoint.h"
+#endif
 
 #ifdef THEMIS_ENABLE_HTTP2
 #include "server/http2_session.h"
@@ -312,7 +323,8 @@ void HttpServer::setAgentSkillsExecutionHost(
     std::size_t max_result_bytes,
     std::string governance_key_id) {
     if (!catalog || !catalog->diagnostics().ready() ||
-        !tx_manager_ || !auth_ || !policy_engine_ || !plugin_provider ||
+        !tenant_entity_operation_service_ || !auth_ ||
+        !policy_engine_ || !plugin_provider ||
         max_result_bytes == 0 || max_result_bytes > 1024 * 1024 ||
         governance_key_id.empty() || !key_provider_ || !field_encryption_ ||
         !key_provider_->hasKey(governance_key_id)) {
@@ -329,11 +341,10 @@ void HttpServer::setAgentSkillsExecutionHost(
             "Agent Skills HTTP mode does not admit read_tenant_entity");
     }
 
-    auto operations = std::make_shared<TenantEntityOperationService>(
-        tx_manager_, auth_, policy_engine_.get(), &TenantManager::instance());
     agent_skills_http_ = std::make_unique<AgentSkillsHttpRuntime>(
         AgentSkillsHttpRuntime{
-            std::move(catalog), std::move(mode_pack), std::move(operations),
+            std::move(catalog), std::move(mode_pack),
+            tenant_entity_operation_service_,
             std::move(plugin_provider), max_result_bytes,
             std::move(governance_key_id)});
 }
@@ -1030,12 +1041,14 @@ HttpServer::HttpServer(
     , schema_manager_(config.schema_manager)
     , schema_read_operation_(config.schema_read_operation)
     , metadata_stats_read_operation_(config.metadata_stats_read_operation)
+    , schema_validation_operation_(config.schema_validation_operation)
     , index_list_read_operation_(config.index_list_read_operation)
     , request_timeout_ms_live_(config.request_timeout_ms)
     , ioc_(static_cast<int>(config_.num_threads))
     , acceptor_(ioc_)
     , start_time_(std::chrono::steady_clock::now())
 {
+    schema_version_mgr_ = config.schema_version_manager;
     if (tx_manager_) {
         tx_manager_->setCDCOutboxEnabled(config_.feature_cdc);
     }
@@ -2092,7 +2105,7 @@ HttpServer::HttpServer(
     // Initialize Entity API Handler
     // Create the shared engine before constructing handlers that retain a borrowed reference.
     if (!policy_engine_) {
-        policy_engine_ = std::make_unique<themis::PolicyEngine>();
+        policy_engine_ = std::make_shared<themis::PolicyEngine>();
     }
     server::EntityApiConfig entity_config;
     entity_config.feature_geo = true; // Enable geo if spatial_index exists
@@ -2177,7 +2190,8 @@ HttpServer::HttpServer(
         changefeed_api_ = std::make_unique<themis::server::ChangefeedApiHandler>(
             storage_, changefeed_,
             auth_, config_.feature_cdc, config_.entity_tenant_id,
-            config_.trusted_single_tenant_entity_crud, policy_engine_.get()
+            config_.trusted_single_tenant_entity_crud, policy_engine_.get(),
+            config_.sse_max_events_per_second
         );
         THEMIS_INFO("Changefeed API Handler initialized");
     }
@@ -2485,16 +2499,18 @@ HttpServer::HttpServer(
             stats_collector_    = std::make_unique<StatisticsCollector>(*storage_);
             schema_constraints_ = std::make_unique<SchemaConstraints>();
             schema_constraints_->loadFrom(*storage_);  // Reload persisted constraints
-            schema_version_mgr_ = std::make_unique<SchemaVersionManager>(*storage_, *schema_manager_);
             index_recommender_  = std::make_unique<metadata::IndexRecommender>();
             schema_audit_log_   = std::make_unique<SchemaAuditLog>(*storage_);
 
             // Connect audit log to version manager so every version is audited
-            schema_version_mgr_->setAuditLog(schema_audit_log_.get());
+            if (schema_version_mgr_) {
+                schema_version_mgr_->setAuditLog(schema_audit_log_.get());
+            }
 
             schema_api_handler_->setStatisticsCollector(stats_collector_.get());
             schema_api_handler_->setSchemaConstraints(schema_constraints_.get());
-            schema_api_handler_->setSchemaVersionManager(schema_version_mgr_.get());
+            schema_api_handler_->setSchemaVersionManager(
+                schema_version_mgr_.get());
             schema_api_handler_->setIndexRecommender(index_recommender_.get());
             schema_api_handler_->setAuditLog(schema_audit_log_.get());
 
@@ -2515,6 +2531,12 @@ HttpServer::HttpServer(
                 schema_constraints_.get()
             );
             schema_consistency_checker_->startBackgroundCheck(std::chrono::hours(6));
+
+            schema_diff_read_operation_ =
+                metadata::makeSchemaDiffReadOperation(
+                    schema_version_mgr_,
+                    config_.metadata_security_provider,
+                    auth_);
 
             // Wire changefeed for real-time schema change notifications (if CDC is enabled)
             if (changefeed_) {
@@ -2757,7 +2779,7 @@ HttpServer::HttpServer(
 
     // Initialize Policy Engine (Governance)
     if (!policy_engine_) {
-        policy_engine_ = std::make_unique<themis::PolicyEngine>();
+        policy_engine_ = std::make_shared<themis::PolicyEngine>();
     }
     try {
         // Allow overriding the policies path via env `THEMIS_POLICIES_PATH` (useful for tests)
@@ -2821,7 +2843,25 @@ HttpServer::HttpServer(
         policy_engine_->setAuditLogger(audit_logger_.get());
         THEMIS_INFO("AuditLogger wired into PolicyEngine");
     }
-
+    themis::query::QueryReadLimits query_read_limits;
+    if (config_.aql_max_rows > 0) {
+        query_read_limits.max_rows = config_.aql_max_rows;
+    }
+    if (config_.aql_max_memory_bytes > 0) {
+        query_read_limits.max_serialized_result_bytes =
+            config_.aql_max_memory_bytes;
+    }
+    if (config_.aql_full_scan_entry_limit > 0) {
+        query_read_limits.full_scan_entry_limit =
+            config_.aql_full_scan_entry_limit;
+    }
+    if (config_.request_timeout_ms > 0) {
+        query_read_limits.timeout =
+            std::chrono::milliseconds(config_.request_timeout_ms);
+    }
+    query_read_operation_ = themis::query::makeQueryReadOperation(
+        config_.query_engine, policy_engine_, config_.entity_tenant_id,
+        query_read_limits);
     // Initialize OPA REST evaluation (optional); enabled when
     // THEMIS_OPA_ENDPOINT_URL is set. OpaAdapter::Config defaults to REST here;
     // this server path does not opt into local WASM mode. If REST is unreachable
@@ -3601,16 +3641,15 @@ void HttpServer::start() {
             mcp_config.enable_sse = false;
             mcp_config.enable_websocket = false;
             mcp_server_ = std::make_shared<McpServer>(ioc_, mcp_config);
-            mcp_server_->attachDatabase(
-                storage_,
-                graph_index_ &&
-                    graph_index_->storageMode() ==
-                        GraphIndexManager::StorageMode::FreshV2);
+            mcp_server_->attachDatabase(storage_);
         }
         if (schema_manager_) {
             mcp_server_->attachSchemaManager(schema_manager_);
         }
         mcp_server_->attachSecondaryIndexManager(secondary_index_);
+        mcp_server_->attachQueryEngine(config_.query_engine);
+        mcp_server_->attachTenantEntityOperationService(
+            tenant_entity_operation_service_);
         if (!mcp_schema_read_registered_) {
             metadata::registerSchemaReadMcpEndpoint(
                 *mcp_server_, schema_read_operation_);
@@ -3623,10 +3662,56 @@ void HttpServer::start() {
                 *mcp_server_, index_list_read_operation_);
             mcp_batch_b1_registered_ = true;
         }
+        if (!mcp_batch_b2_registered_) {
+            registerMcpEntityReadEndpoint(
+                *mcp_server_, tenant_entity_operation_service_);
+            mcp_batch_b2_registered_ = true;
+        }
+        if (!mcp_batch_b3_registered_) {
+            graph::registerMcpGraphNodeReadEndpoint(
+                *mcp_server_, tenant_entity_operation_service_);
+            mcp_batch_b3_registered_ = true;
+        }
+        if (!mcp_batch_b4_registered_) {
+            metadata::registerSchemaValidationMcpEndpoint(
+                *mcp_server_, schema_validation_operation_);
+            mcp_batch_b4_registered_ = true;
+        }
+        if (!mcp_batch_b6_registered_) {
+            query::registerQueryReadMcpEndpoint(
+                *mcp_server_, query_read_operation_);
+            mcp_batch_b6_registered_ = true;
+        }
+        if (!mcp_batch_b7_registered_) {
+            vector_index_list_read_operation_ =
+                themis::index::makeVectorIndexListReadOperation(
+                    scoped_vector_writer_registry_, policy_engine_, auth_,
+                    config_.entity_tenant_id);
+            index::registerVectorIndexListMcpEndpoint(
+                *mcp_server_, vector_index_list_read_operation_);
+            mcp_batch_b7_registered_ = true;
+        }
+        if (!mcp_batch_b8_registered_) {
+            vector_index_inventory_operation_ =
+                themis::index::makeVectorIndexInventoryOperation(
+                    scoped_vector_writer_registry_,
+                    auth_,
+                    audit_logger_,
+                    config_.mcp_vector_inventory_page_limit,
+                    std::chrono::seconds(
+                        config_.mcp_vector_inventory_cursor_ttl_seconds));
+            index::registerVectorIndexInventoryMcpEndpoint(
+                *mcp_server_, vector_index_inventory_operation_);
+            mcp_batch_b8_registered_ = true;
+        }
+        if (!mcp_batch_b9_registered_) {
+            metadata::registerSchemaDiffMcpEndpoint(
+                *mcp_server_, schema_diff_read_operation_);
+            mcp_batch_b9_registered_ = true;
+        }
         mcp_server_->setAuthorizationProviders(
             auth_,
             config_.metadata_security_provider,
-            policy_engine_.get(),
             config_.entity_tenant_id);
         THEMIS_WARN("MCP tenant entity mutations remain disabled: entity side-effect and tenant isolation parity is not established");
     }
@@ -3647,15 +3732,13 @@ void HttpServer::start() {
     if (config_.enable_mcp && mcp_server_) {
         try {
             mcp_server_->start();
-            // These built-ins bypass the canonical entity/index path and do
-            // not carry tenant or collection policy context. Keep them out of
-            // every network-exposed MCP registry until that contract exists.
+            // Raw entity mutations and index mutations remain suppressed on
+            // network transports. Canonical get_entity and kg_node_properties
+            // are explicitly contributed over the host-owned tenant service.
             mcp_server_->unregisterTool("put_entity");
-            mcp_server_->unregisterTool("get_entity");
             mcp_server_->unregisterTool("delete_entity");
             mcp_server_->unregisterTool("create_index");
             mcp_server_->unregisterTool("drop_index");
-            mcp_server_->unregisterTool("vector_index_list");
         } catch (...) {
             beast::error_code close_error;
             acceptor_.close(close_error);
@@ -7052,7 +7135,8 @@ void HttpServer::setExcerptDisclosureMaterializer(
 void HttpServer::configureExcerptDisclosure(
     std::shared_ptr<themis::excerpt::SourceProvider> source_provider,
     std::uint64_t rights_max_age_ms) {
-    if (!source_provider || !auth_ || !policy_engine_ || !tx_manager_ ||
+    if (!source_provider || !tenant_entity_operation_service_ || !auth_ ||
+        !policy_engine_ || !tx_manager_ ||
         rights_max_age_ms == 0) {
         setExcerptDisclosureRevalidator(nullptr);
         setExcerptDisclosureMaterializer(nullptr);
@@ -7060,10 +7144,7 @@ void HttpServer::configureExcerptDisclosure(
     }
 
     excerpt_source_provider_ = std::move(source_provider);
-    excerpt_entity_operations_ =
-        std::make_shared<TenantEntityOperationService>(
-            tx_manager_, auth_, policy_engine_.get(),
-            &themis::TenantManager::instance());
+    excerpt_entity_operations_ = tenant_entity_operation_service_;
     excerpt_binding_store_ =
         std::make_unique<ExcerptBindingStore>(*excerpt_entity_operations_);
     excerpt_rights_store_ =
@@ -18469,6 +18550,17 @@ void HttpServer::Session::processRequest() {
                     doWrite();
                     return;
                 }
+                if (decision.tenant_id != server_->config_.entity_tenant_id) {
+                    response_.result(http::status::forbidden);
+                    response_.set(
+                        http::field::content_type, "application/json");
+                    response_.keep_alive(false);
+                    response_.body() =
+                        R"({"error":"Authenticated tenant does not own this CDC database"})";
+                    response_.prepare_payload();
+                    doWrite();
+                    return;
+                }
                 THEMIS_INFO("WebSocket /v2/changes upgrade accepted "
                             "(user={}, from_seq={}, prefix='{}')",
                             decision.user_id, decision.from_sequence,
@@ -18921,6 +19013,17 @@ void HttpServer::SslSession::processRequest() {
                             ? "Upgrade authorization identity changed"
                             : decision.reject_reason}};
                     response_.body() = err.dump();
+                    response_.prepare_payload();
+                    doWrite();
+                    return;
+                }
+                if (decision.tenant_id != server_->config_.entity_tenant_id) {
+                    response_.result(http::status::forbidden);
+                    response_.set(
+                        http::field::content_type, "application/json");
+                    response_.keep_alive(false);
+                    response_.body() =
+                        R"({"error":"Authenticated tenant does not own this CDC database"})";
                     response_.prepare_payload();
                     doWrite();
                     return;
@@ -20936,13 +21039,28 @@ void HttpServer::setMcpServer(
     mcp_server_ = std::move(mcp_server);
     mcp_schema_read_registered_ = false;
     mcp_batch_b1_registered_ = false;
+    mcp_batch_b2_registered_ = false;
+    mcp_batch_b3_registered_ = false;
+    mcp_batch_b4_registered_ = false;
+    mcp_batch_b6_registered_ = false;
+    mcp_batch_b9_registered_ = false;
     if (mcp_server_) {
         THEMIS_INFO("McpServer wired — AI Safety Layer HILG endpoints active at /v1/ai/*");
     } else {
         THEMIS_INFO("McpServer removed — AI Safety Layer HILG endpoints disabled");
     }
 }
+
 #endif
+
+void HttpServer::setTenantEntityOperationService(
+    std::shared_ptr<TenantEntityOperationService> service) {
+    if (running_) {
+        throw std::logic_error(
+            "Tenant entity operation service must be attached before start");
+    }
+    tenant_entity_operation_service_ = std::move(service);
+}
 
 void HttpServer::setAgentSkillsHostRuntime(
     std::shared_ptr<themis::llm::AgentSkillsHostRuntime> runtime) {

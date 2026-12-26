@@ -53,7 +53,7 @@ explicit validation is not DML enforcement. See
 
 ### Batch B1: canonical MCP statistics read
 
-- [~] **P0: Retain module-owned MCP statistics reads over the host-owned
+- [x] **P0: Retain module-owned MCP statistics reads over the host-owned
   provider** (Target: DOC-WEEKLY-2026-W52). Source compilation is recorded for
   the B1 implementation units. `main_server` composes
   `MetadataStatsReadOperation` with the shared database, one host-owned
@@ -63,8 +63,45 @@ explicit validation is not DML enforcement. See
   exact `READ_STATISTICS`, with typed unavailable, denied, deadline,
   cancellation and backend outcomes. The synchronous manager call cannot be
   interrupted, and the MCP adapter supplies no deadline/stop token. No
-  fallback or duplicate registration is present. B1 E2E is pending; compilation
-  is not treated as ingress, authorization or lifecycle acceptance.
+  fallback or duplicate registration is present. On 2026-12-24, the clean
+  isolated B1 build passed `MetadataStatsReadOperationBatchB1FocusedTests`
+  and `McpBatchB1E2EFocusedTests`; the E2E exercises shared provider identity,
+  discovery, exact authorization, missing providers and revocation.
+
+### Batch B4: canonical MCP schema validation
+
+- [x] **P0: Publish `schema_validate` as a metadata-owned operation and
+  endpoint contribution** (Target: 2026-12-25). Metadata composes
+  `SchemaValidationOperation` over the one host-owned
+  `SchemaReadOperation`, reusing its `SchemaManager` and metadata security
+  identities. The explicit MCP adapter preserves the existing tool name,
+  input schema and `{valid,errors,validation_scope}` success envelope.
+  Collection-specific `READ_SCHEMA` is required before table-schema access.
+  Required/nullability and declared `string`, `integer`, `double`, `boolean`,
+  `vector`, `binary` and `null` JSON types are checked; an unknown declared
+  type is a typed `unsupported_type` operation error rather than an empty
+  successful validation. Invalid input, denied access, unavailable provider,
+  missing table and backend failures remain explicit. The old `McpServer`
+  registration/helper was removed. The isolated F: Debug build linked
+  `themis_server`; the operation, endpoint-registry, and full MCP network
+  CTests passed, including real HTTP/WebSocket success, invalid documents,
+  exact denial, stale credential, missing provider and unsupported type.
+
+### Batch B9: canonical MCP schema diff
+
+- [x] **P0: Publish `schema_diff` through one metadata-owned version-history
+  operation** (Target: 2026-12-26). Metadata owns the explicit endpoint and
+  `SchemaDiffReadOperation`; `McpServer` no longer registers or implements the
+  tool. The operation retains the exact shared `SchemaVersionManager`,
+  metadata security provider and `AuthMiddleware`. Exact collection
+  `READ_SCHEMA` and a current administrative credential fence precede every
+  manager call. The preserved input shape accepts optional string versions;
+  strict positive decimal parsing and omitted-version current resolution are
+  enforced. Successful publication augments the real manager diff with
+  `collection` and `diff_available=true`, including a truthful empty same-
+  version diff. No history parser, synthetic current schema or second manager
+  exists. `SchemaVersionManager` now serializes all public reads and writes
+  internally to support concurrent HTTP/MCP ownership without caller locks.
 
 ## In Progress
 
@@ -249,13 +286,16 @@ performance result is implied.
     `include/metadata/schema_manager.h`, `src/metadata/schema_manager.cpp`,
     `src/metadata/information_schema.cpp`,
     `src/metadata/schema_constraints.cpp`,
-    `src/server/schema_api_handler.cpp`, `src/server/mcp_server.cpp`,
+    `src/server/schema_api_handler.cpp`,
+    `src/metadata/schema_validation_operation.cpp`,
     `src/server/entity_api_handler.cpp`, and owning integration tests.
   - **Violated invariant / evidence:** descriptive metadata must not be
     presented as an installed index, migration or enforced row contract.
     [`custom override merge`](schema_manager.cpp#L1135) replaces live index
-    observations with declarations; [`schema_validate`](../server/mcp_server.cpp#L5420)
-    checks required fields only; the
+    observations with declarations; metadata-owned
+    [`schema_validate`](endpoints/mcp_schema_validation.cpp) validates the
+    active descriptor's supported required/nullability and declared JSON
+    types, but this does not make the descriptor a writer-enforced contract; the
     [`HTTP entity writer`](../server/entity_api_handler.cpp#L528) delegates
     writes to `SecondaryIndexManager::put` and does not read these
     `SchemaManager` declarations or invoke `SchemaConstraints`.

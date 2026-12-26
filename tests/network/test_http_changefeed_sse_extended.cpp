@@ -34,13 +34,15 @@ struct ServerAuthorizationTestAccess {
 class HttpChangefeedSseExtendedTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        const std::string db_path = "data/themis_http_changefeed_sse_ext_test";
-        if (std::filesystem::exists(db_path)) {
-            std::filesystem::remove_all(db_path);
-        }
+        db_path_ =
+            (std::filesystem::temp_directory_path() /
+             ("themis_http_changefeed_sse_ext_test-" +
+              std::to_string(std::chrono::steady_clock::now()
+                                 .time_since_epoch()
+                                 .count()))).string();
 
         themis::RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path;
+        cfg.db_path = db_path_;
         cfg.memtable_size_mb = 64;
         cfg.block_cache_size_mb = 128;
         storage_ = std::make_shared<themis::RocksDBWrapper>(cfg);
@@ -67,8 +69,15 @@ protected:
         if (server_) {
           server_->stop();
         }
+        server_.reset();
+        tx_manager_.reset();
+        vector_index_.reset();
+        graph_index_.reset();
+        secondary_index_.reset();
         storage_->close();
-        std::filesystem::remove_all("data/themis_http_changefeed_sse_ext_test");
+        storage_.reset();
+        std::error_code ignored;
+        std::filesystem::remove_all(db_path_, ignored);
     }
 
     // Basic HTTP helpers
@@ -155,6 +164,7 @@ protected:
     std::shared_ptr<themis::GraphIndexManager> graph_index_;
     std::shared_ptr<themis::VectorIndexManager> vector_index_;
     std::shared_ptr<themis::TransactionManager> tx_manager_;
+    std::string db_path_;
 };
 
 TEST_F(HttpChangefeedSseExtendedTest, LastEventId_Resume) {

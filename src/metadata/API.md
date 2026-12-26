@@ -26,6 +26,7 @@ definition of signatures.
 |---|---|---|
 | `SchemaManager` | Discover tables/relationships; read JSON; refresh cache; validate, set, patch, or delete custom schemas. | Unknown `getTable()` returns `std::nullopt`; schema parser can throw on malformed JSON; setters return explicit boolean outcomes. Full JSON export is one cache-generation snapshot, not a RocksDB-wide transaction. |
 | `SchemaReadOperation` | Perform the canonical authorized full-database or table schema read. | Requires trusted principal/tenant, exact `READ_SCHEMA` on the request resource, and both source/security providers. Returns typed success or failure; synchronous source execution is not preemptible. |
+| `SchemaValidationOperation` | Validate one JSON document against the exact active table schema. | Composes over the host-owned `SchemaReadOperation`; requires trusted principal/tenant/revision and exact collection `READ_SCHEMA`. Completed valid/invalid results retain the MCP validation envelope. Unknown declared property types and invalid/provider/not-found/denied states are typed failures. |
 | `MetadataStatsReadOperation` | Read database metadata statistics for MCP. | Requires trusted principal/tenant, exact `READ_STATISTICS` on `*`, an open host database and the shared `SchemaManager`; synchronous source execution is not preemptible. |
 | AQL schema adapter | `themis::aql::fromTableSchema()` copies a `SchemaManager::TableSchema` into `CollectionMetadata`. | The adapter accepts an empty property list; the metadata header does not declare an AQL field-resolution API. |
 | `StatisticsCollector` | Collect, read, update, and clear table/index statistics; set refresh interval. | Operations return typed `StatsResult`; reads may load persisted data; refresh thread is stopped by `stopRefresh()` or destruction. |
@@ -73,6 +74,48 @@ also rechecks the credential commit fence after the operation.
 There is no alternate, shim, local MCP schema-construction, or dual-route path.
 The external names are preserved and errors remain explicit rather than
 falling back to a cached authorization or empty success result.
+
+## Canonical schema-validation contract
+
+`makeSchemaValidationOperation()` retains the host-owned canonical
+`SchemaReadOperation`; it does not construct a second `SchemaManager` or
+metadata security provider. The operation selects the exact active table with
+`READ_SCHEMA` checked on the requested collection before source access, then
+validates required/nullability and the declared JSON types `string`, `integer`,
+`double`, `boolean`, `vector`, `binary`, and `null`. JSON vectors are numeric
+arrays representable as finite `float` values; binary values are JSON byte
+arrays or native binary JSON values. A value that violates a supported
+declaration is a completed validation with `valid=false`; an unknown declared
+type is an explicit unsupported-type operation error and is never treated as
+an empty successful validation.
+
+Metadata explicitly contributes the preserved MCP `schema_validate` name and
+input schema. Network callbacks copy principal, tenant and credential revision
+only from `currentMcpTrustedContext()`. Invalid input, forbidden access,
+unavailable provider, missing table and unsupported declarations remain typed
+errors. Normal valid/invalid results preserve `{valid,errors,validation_scope}`
+with the existing `required_fields` compatibility label.
+
+## Canonical schema-diff contract
+
+`makeSchemaDiffReadOperation()` retains the one shared host-owned
+`SchemaVersionManager`, metadata security provider and `AuthMiddleware`. The
+manager itself owns the same `SchemaManager` used by HTTP schema APIs. No MCP
+local manager, raw history reader, synthetic snapshot or second provider is
+created.
+
+The explicit `schema_diff` contribution preserves `collection` as the only
+required property and accepts optional string `version_a`/`version_b`. They are
+parsed as strict positive decimal integers; omission resolves to the persisted
+current version. The operation asserts exact `READ_SCHEMA` on `collection` and
+revalidates the MCP administrative credential fence before any history or
+snapshot read. A same-version comparison publishes the real manager's empty
+arrays with `collection` and `diff_available=true`.
+
+Invalid input, denial, unavailable provider, missing history, missing version,
+stale credential, cancellation, deadline and backend failure are distinct.
+`SchemaVersionManager` serializes every public read/write call internally, so
+HTTP and MCP share the manager without an external transport lock.
 
 ## Canonical statistics-read contract
 

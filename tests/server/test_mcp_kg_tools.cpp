@@ -8,9 +8,11 @@
 
 #include "index/secondary_index.h"
 #include "index/vector_index.h"
+#include "graph/mcp_graph_node_read_endpoint.h"
 #include "mcp_test_access.h"
 #include "index/graph_index.h"
 #include "server/mcp_server.h"
+#include "server/mcp_entity_read_endpoint.h"
 #include "server/policy_engine.h"
 #include "server/tenant_entity_operation_service.h"
 #include "server/tenant_manager.h"
@@ -18,9 +20,11 @@
 #include "storage/rocksdb_wrapper.h"
 #include "transaction/transaction_manager.h"
 #include <boost/asio/io_context.hpp>
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -44,6 +48,7 @@ protected:
     std::shared_ptr<themis::RocksDBWrapper> database;
 
     void SetUp() override {
+        themis::graph::registerMcpGraphNodeReadEndpoint(server, nullptr);
         server.start();
     }
 
@@ -205,7 +210,7 @@ protected:
         token.token = "mcp-graph-reader";
         token.user_id = "graph-reader";
         token.tenant_id = tenant_id;
-        token.scopes = {"data:read", "data:write"};
+        token.scopes = {"admin", "data:read", "data:write"};
         auth->addToken(token);
         const auto authorization = auth->authorize(token.token, "data:read");
         ASSERT_TRUE(authorization.authorized);
@@ -226,6 +231,10 @@ protected:
         server = std::make_shared<themis::server::McpServer>(io, config);
         server->attachDatabase(database);
         server->attachTenantEntityOperationService(entities);
+        server->setAuthorizationProviders(
+            auth, nullptr, tenant_id);
+        themis::server::registerMcpEntityReadEndpoint(*server, entities);
+        themis::graph::registerMcpGraphNodeReadEndpoint(*server, entities);
         server->start();
     }
 
@@ -264,18 +273,19 @@ protected:
     }
 
     json callAuthenticated(const std::string& tool, const json& arguments) {
+        const json request{
+            {"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+            {"params", {
+                {"_meta", {
+                    {"io.modelcontextprotocol/protocolVersion", "2026-07-28"},
+                    {"io.modelcontextprotocol/clientCapabilities", json::object()}
+                }},
+                {"name", tool}, {"arguments", arguments}
+            }}
+        };
         const auto response =
-            themis::server::McpServerTestAccess::dispatchAuthenticatedLocal(
-                *server, {
-                    {"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
-                    {"params", {
-                        {"_meta", {
-                            {"io.modelcontextprotocol/protocolVersion", "2026-07-28"},
-                            {"io.modelcontextprotocol/clientCapabilities", json::object()}
-                        }},
-                        {"name", tool}, {"arguments", arguments}
-                    }}
-                }, identity.principal, identity.tenant_id, {},
+            themis::server::McpServerTestAccess::dispatchAuthenticated(
+                *server, request, identity.principal, identity.tenant_id, {},
                 identity.credential_revision_handle);
         if (!response.contains("result")) {
             ADD_FAILURE() << response.dump();
@@ -326,6 +336,47 @@ TEST_F(McpKgScopedEntityTest, NodePropertiesReturnTypedDeniedAndStorageOutcomes)
     EXPECT_FALSE(storage.contains("properties"));
 }
 
+TEST_F(McpKgScopedEntityTest, NodePropertiesRejectOversizedValues) {
+    ASSERT_TRUE(
+        entities
+            ->put(identity, "graph-a", "oversized",
+                  json{{"blob", std::string(1024 * 1024, 'x')}}.dump())
+            .ok());
+    const auto oversized = callAuthenticated("kg_node_properties", {
+        {"collection", "graph-a"}, {"node_id", "oversized"}
+    });
+    EXPECT_EQ(oversized["status"], "error");
+    EXPECT_EQ(oversized["error_code"], "ENTITY_TOO_LARGE");
+    EXPECT_FALSE(oversized.contains("properties"));
+    EXPECT_EQ(oversized.dump().find(std::string(64, 'x')), std::string::npos);
+}
+
+TEST_F(McpKgScopedEntityTest, NodePropertiesRejectStaleCredentialBeforeRead) {
+    ASSERT_TRUE(entities->put(
+        identity, "graph-a", "stale-node", R"({"source":"graph-a"})").ok());
+    auth->removeToken("mcp-graph-reader");
+    const json request{
+        {"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+        {"params", {
+            {"_meta", {
+                {"io.modelcontextprotocol/protocolVersion", "2026-07-28"},
+                {"io.modelcontextprotocol/clientCapabilities", json::object()}
+            }},
+            {"name", "kg_node_properties"},
+            {"arguments",
+             {{"collection", "graph-a"}, {"node_id", "stale-node"}}}
+        }}
+    };
+    const auto response =
+        themis::server::McpServerTestAccess::dispatchAuthenticated(
+            *server, request, identity.principal, identity.tenant_id, {},
+            identity.credential_revision_handle);
+    ASSERT_TRUE(response.contains("error")) << response.dump();
+    EXPECT_EQ(response.at("error").at("data").at("error_code"),
+              "MCP_CREDENTIAL_STALE");
+    EXPECT_FALSE(response.contains("result"));
+}
+
 TEST_F(McpKgScopedEntityTest, EntityReadUsesTheSameVerifiedCollectionBoundary) {
     ASSERT_TRUE(entities->put(
         identity, "graph-a", "entity", R"({"kind":"vertex"})").ok());
@@ -344,6 +395,51 @@ TEST_F(McpKgScopedEntityTest, EntityReadUsesTheSameVerifiedCollectionBoundary) {
     const auto missing_collection = callAuthenticated(
         "get_entity", {{"key", "entity"}});
     EXPECT_EQ(missing_collection["error_code"], "COLLECTION_REQUIRED");
+}
+
+TEST(McpGraphNodeReadRegistryTest, PreservesDiscoveryAndRejectsDuplicates) {
+    boost::asio::io_context io;
+    themis::server::McpServer::Config config;
+    config.enable_stdio = false;
+    config.enable_sse = false;
+    config.enable_websocket = false;
+    themis::server::McpServer server(io, config);
+    themis::graph::registerMcpGraphNodeReadEndpoint(server, nullptr);
+    EXPECT_THROW(
+        themis::graph::registerMcpGraphNodeReadEndpoint(server, nullptr),
+        std::invalid_argument);
+    server.start();
+
+    const auto response = server.handleRequest(
+        {{"jsonrpc", "2.0"},
+         {"id", 1},
+         {"method", "tools/list"},
+         {"params", json::object()}});
+    ASSERT_TRUE(response.contains("result")) << response.dump();
+    const auto endpoint = std::find_if(
+        response["result"]["tools"].begin(),
+        response["result"]["tools"].end(), [](const json &tool) {
+          return tool.at("name") == "kg_node_properties";
+        });
+    ASSERT_NE(endpoint, response["result"]["tools"].end());
+    EXPECT_EQ(endpoint->at("description"),
+              "Get all properties of a graph node from one verified collection");
+    EXPECT_EQ(
+        endpoint->at("inputSchema"),
+        json({{"type", "object"},
+              {"properties",
+               {{"node_id",
+                 {{"type", "string"},
+                  {"minLength", 1},
+                  {"maxLength", 1024},
+                  {"description",
+                   "Unqualified graph vertex primary key; no control "
+                   "characters or ':'"}}},
+                {"collection",
+                 {{"type", "string"},
+                  {"minLength", 1},
+                  {"description", "Exact tenant collection to read"}}}}},
+              {"required", {"node_id", "collection"}}}));
 }
 
 } // namespace

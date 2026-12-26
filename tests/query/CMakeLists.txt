@@ -1,5 +1,25 @@
 # Query module test registration (pilot extraction from root tests/CMakeLists.txt)
 
+add_executable(module_query_test_query_read_operation_focused
+    test_query_read_operation.cpp)
+target_include_directories(module_query_test_query_read_operation_focused PRIVATE
+    ${THEMIS_ROOT_DIR}/include
+    ${THEMIS_ROOT_DIR}/src)
+target_link_libraries(module_query_test_query_read_operation_focused PRIVATE
+    ${TEST_LIBS}
+    themis_core
+    spdlog::spdlog
+    Threads::Threads)
+target_compile_definitions(module_query_test_query_read_operation_focused PRIVATE
+    THEMIS_TEST_BUILD=1)
+themis_register_module_focused_test(
+    MODULE query
+    NAME QueryReadOperationFocusedTests
+    TARGET module_query_test_query_read_operation_focused
+    TIER integration
+    TIMEOUT 120
+    LABELS query mcp authorization limits focused)
+
 add_executable(module_query_test_query_engine_di_focused
     test_query_engine_di.cpp
     ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp)

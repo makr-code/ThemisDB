@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-25"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -275,7 +275,7 @@ service locator, or a new message bus. Reuse existing seams where they fit.
 | RAG adapter | Existing modular RAG pipeline | Direct `retrieve_fn` injection; borrowed reader outlives calls, in-flight work finishes/cancels before teardown. Production host wiring remains to be demonstrated. |
 | `agent_skills` module and admitted packages | Trusted host / LLM orchestration | Explicitly selected procedural guidance; package identity/revision validation is proposed. Registry loading neither invokes tools nor grants entity access. |
 | `excerpt` module | Trusted host / authorized RAG adapter | Entity-scoped evidence and citations; handlers enforce resource rights and current policy. Existing RAG does not inherit this enforcement automatically. |
-| [`PolicyEngine`](../../include/server/policy_engine.h), `AuthMiddleware`, `TenantManager` and [`TransactionManager`](../../include/transaction/transaction_manager.h) | [`TenantEntityOperationService`](../../src/server/tenant_entity_operation_service.cpp), conditionally called by [`McpServer`](../../src/server/mcp_server.cpp) | Source implements exact tenant/collection grants and policy, credential and tenant-directory fences through `commitTransactionWithFence`. The service operates on logical collections, not Excerpt entity/profile/source-rights contracts. `McpServer` calls it only when injected; the attachment call is present in a test fixture but no production host attachment was found in this checkout. `get_entity` remains disabled and the HTTP entity handler is not wired. Treat this as a candidate host seam, not an active Excerpt provider or runtime authorization guarantee. |
+| [`PolicyEngine`](../../include/server/policy_engine.h), `AuthMiddleware`, `TenantManager` and [`TransactionManager`](../../include/transaction/transaction_manager.h) | [`TenantEntityOperationService`](../../src/server/tenant_entity_operation_service.cpp), called by the explicit MCP read endpoint and retained host adapters | Source implements exact tenant/collection grants and policy, credential and tenant-directory fences through `commitTransactionWithFence`. `main_server` composes one service and injects the same identity into `HttpServer`; network MCP `get_entity` uses it, while raw entity mutations remain suppressed. The service operates on logical collections, not Excerpt entity/profile/source-rights contracts, and the HTTP entity handler is still not wired. Treat it as an available fenced host seam, not automatically an active Excerpt provider or runtime rights guarantee. |
 | Host workflow adapter | Both modules | Resolves an entity's skill reference, checks current grants and shared budgets, and coordinates calls without creating a direct module dependency. |
 | Developer Wiki generator | Coding agents and architecture tooling | Repository-derived operational context, independent of the runtime plugin and runtime user data. |
 

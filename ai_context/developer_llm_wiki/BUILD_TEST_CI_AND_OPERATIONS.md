@@ -116,9 +116,11 @@ Status: Active
   `status-flags-and-issues`.
 - All 112 workflows declare concurrency. Mainline validation uses
   `mainline-validation-${{ github.ref }}` with `cancel-in-progress: false`.
-- The Mainline producer uses `queue: max` to retain up to 100 pending runs.
-  Additional runs are cancelled when the queue is full, and queued builds can
-  delay validation of newer commits.
+- Mainline separates push and protected/scheduled concurrency groups. New push
+  revisions cancel superseded push runs, while protected scheduled evidence is
+  not cancelled. The producer does not combine push cancellation with
+  `queue: max`, which previously caused post-merge runs to fail before jobs
+  were created.
 - The RAG security and embedding-version test lanes now use the canonical
   `reusable-cmake-build.yml` while preserving target-help and CTest
   registration guards. `.github/workflows/cmake-reuse-audit.csv` is generated
@@ -147,6 +149,12 @@ Status: Active
   candidates as a count instead of serializing every skipped task. Human-scoped
   bodies carry an explicit scoping gate instead
   of a coding-PR contract and cannot retain a Copilot coding assignment.
+- The serialized Copilot Roadmap queue reconciles hourly and on trusted
+  `develop` pushes or completed required PR workflows. Stale queued
+  reconciliations are cancelled because every run derives the full current
+  queue state from GitHub and the implementation is idempotent. Bot-branch
+  `pull_request` and `issue_comment` triggers are intentionally not used because
+  they can remain `action_required` before any job starts.
 - When enabled, Copilot refines up to 20 ROADMAP candidates into source-keyed
   issue proposals using deterministic bounded source snippets and existing
   relative file paths; the CLI receives no tools. Proposals must
@@ -260,7 +268,10 @@ Status: Active
 - Every successful run executes `npm ci`, `npm run build`, `npm test`, derives a
   runner-local unique Marketplace version, packages and verifies the VSIX, and
   then starts a downstream OIDC stable publication.
-- The publisher consumes the exact uploaded SHA-256 artifact. OIDC requires the
+- The publisher consumes the exact uploaded SHA-256 artifact and installs
+  `@vscode/vsce` from the committed `package-lock.json` with
+  `npm ci --ignore-scripts`; no unlocked `npm install` remains in the
+  publication job. OIDC requires the
   external `devdb-marketplace-production` Trusted Publishing policy; no token is
   stored in the repository. External environment review rules must not gate the
   job if publication after every successful build is required.

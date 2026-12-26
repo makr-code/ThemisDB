@@ -183,6 +183,7 @@ AsyncSSEStream::AsyncSSEStream(
     , config_(config)
     , already_emitted_sequences_(config.already_emitted_sequences)
     , last_scanned_sequence_(config.from_sequence)
+    , rate_window_events_(config.initial_rate_window_events)
     , last_heartbeat_time_(std::chrono::steady_clock::now())
     , stream_start_time_(std::chrono::steady_clock::now())
 {
@@ -212,23 +213,40 @@ bool AsyncSSEStream::outputLimitExceeded() const noexcept {
 bool AsyncSSEStream::pollAndDeliver(
     const std::string& key_prefix,
     const std::set<Changefeed::ChangeEventType>& event_types) {
+    const auto now = std::chrono::steady_clock::now();
+    if (now - rate_window_start_ >= std::chrono::seconds(1)) {
+        rate_window_start_ = now;
+        rate_window_events_ = 0;
+    }
+    const size_t poll_limit = config_.max_events_per_drain;
+
+    const uint64_t poll_high_watermark =
+        changefeed_->getLatestSequence();
     Changefeed::ListOptions options;
     options.from_sequence = last_scanned_sequence_;
-    options.limit = config_.max_events_per_drain;
+    options.to_sequence = poll_high_watermark;
+    options.limit = poll_limit;
+    if (!key_prefix.empty()) {
+        options.key_prefix = key_prefix;
+    }
+    if (!event_types.empty()) {
+        options.event_types = event_types;
+    }
     const auto events = changefeed_->listEvents(options);
+    bool stopped_for_rate_limit = false;
 
     for (const auto& event : events) {
-        last_scanned_sequence_ = event.sequence;
-        if (!key_prefix.empty() &&
-            event.key.rfind(key_prefix, 0) != 0) {
-            continue;
-        }
-        if (!event_types.empty() && !event_types.contains(event.type)) {
-            continue;
-        }
         if (already_emitted_sequences_.contains(event.sequence)) {
+            last_scanned_sequence_ = event.sequence;
             continue;
         }
+        if (config_.max_events_per_second > 0 &&
+            rate_window_events_ >=
+                config_.max_events_per_second) {
+            stopped_for_rate_limit = true;
+            break;
+        }
+        last_scanned_sequence_ = event.sequence;
         if (event_count_.load(std::memory_order_relaxed) >=
             config_.max_tracked_events) {
             dropped_events_.fetch_add(1, std::memory_order_relaxed);
@@ -269,9 +287,14 @@ bool AsyncSSEStream::pollAndDeliver(
         }
 
         event_count_.fetch_add(1, std::memory_order_relaxed);
+        ++rate_window_events_;
         already_emitted_sequences_.insert(event.sequence);
         std::lock_guard<std::mutex> lock(delivered_mutex_);
         delivered_events_.push_back(event);
+    }
+    if (!stopped_for_rate_limit && events.size() < poll_limit) {
+        last_scanned_sequence_ =
+            std::max(last_scanned_sequence_, poll_high_watermark);
     }
     return true;
 }
@@ -385,7 +408,8 @@ ChangefeedApiHandler::ChangefeedApiHandler(
     bool feature_cdc,
     std::string tenant_id,
     bool trusted_single_tenant_mode,
-    themis::PolicyEngine* policy_engine
+    themis::PolicyEngine* policy_engine,
+    uint32_t sse_max_events_per_second
 )
     : storage_(std::move(storage))
     , changefeed_(std::move(changefeed))
@@ -394,6 +418,7 @@ ChangefeedApiHandler::ChangefeedApiHandler(
     , tenant_id_(std::move(tenant_id))
     , trusted_single_tenant_mode_(trusted_single_tenant_mode)
     , policy_engine_(policy_engine)
+    , sse_max_events_per_second_(sse_max_events_per_second)
     , delivery_tracker_(cdc::DeliveryTrackerConfig{}, nullptr,
                        storage_ ? storage_->getRawDB() : nullptr)
 {
@@ -881,17 +906,55 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
                 stream_config.max_tracked_events = 1000;
                 stream_config.max_events_per_drain = max_events_per_drain;
                 stream_config.from_sequence = from_seq;
+                stream_config.max_events_per_second =
+                    sse_max_events_per_second_;
                 stream_config.heartbeat_interval_ms = heartbeat_ms_override > 0
                     ? heartbeat_ms_override : 15000;
                 stream_config.max_duration_seconds = max_seconds;
                 stream_config.max_output_bytes = kMaxCdcResponseBytes;
 
                 if (!consumer_id.empty()) {
-                    const auto pending = delivery_tracker_.getPendingRedelivery(
-                        scoped_consumer_id, ack_timeout_override);
+                    for (const auto sequence :
+                         delivery_tracker_.getPendingSequences(
+                             scoped_consumer_id)) {
+                        stream_config.already_emitted_sequences.insert(
+                            sequence);
+                    }
+                    size_t pending_budget =
+                        stream_config.max_tracked_events;
+                    if (stream_config.max_events_per_second > 0) {
+                        pending_budget = std::min(
+                            pending_budget,
+                            static_cast<size_t>(
+                                stream_config.max_events_per_second));
+                    }
+                    const size_t pending_byte_budget =
+                        body.str().size() >= kMaxCdcResponseBytes
+                            ? 0
+                            : kMaxCdcResponseBytes - body.str().size();
+                    if (!delivery_tracker_.pendingRedeliveryFits(
+                            scoped_consumer_id,
+                            ack_timeout_override,
+                            pending_budget,
+                            pending_byte_budget)) {
+                        return makeErrorResponse(
+                            http::status::service_unavailable,
+                            "CDC SSE redelivery window is incomplete",
+                            req);
+                    }
+                    const auto pending =
+                        delivery_tracker_.getPendingRedelivery(
+                            scoped_consumer_id,
+                            ack_timeout_override,
+                            pending_budget,
+                            pending_byte_budget);
+                    pending_budget = pending.size();
                     const bool authorized =
                         delivery_authorizer([&] {
-                            for (const auto& ev : pending) {
+                            for (size_t index = 0;
+                                 index < pending_budget;
+                                 ++index) {
+                                const auto& ev = pending[index];
                                 const std::string frame =
                                     "id: " + std::to_string(ev.sequence) +
                                     "\ndata: " + ev.toJson().dump() + "\n\n";
@@ -911,6 +974,7 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
                             http::status::unauthorized,
                             "CDC credential or policy is no longer current", req);
                     }
+                    stream_config.initial_rate_window_events = pending_budget;
                 }
 
                 stream_config.initial_output_bytes = body.str().size();
@@ -985,9 +1049,15 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
             // At-least-once delivery: when a consumer_id is provided, unacknowledged
             // events from the previous delivery window are redelivered first, then
             // new events are fetched and tracked as in-flight.
+            size_t finite_event_budget = batch_limit;
+            if (sse_max_events_per_second_ > 0) {
+                finite_event_budget = std::min(
+                    finite_event_budget,
+                    static_cast<size_t>(sse_max_events_per_second_));
+            }
             Changefeed::ListOptions options;
             options.from_sequence = from_seq;
-            options.limit = batch_limit;
+            options.limit = finite_event_budget;
             
             if (!key_prefix.empty()) {
                 options.key_prefix = key_prefix;
@@ -1001,14 +1071,33 @@ http::response<http::string_body> ChangefeedApiHandler::handleStreamSse(
             std::vector<Changefeed::ChangeEvent> redelivery_events = {};
 
             if (!consumer_id.empty()) {
+                const size_t pending_byte_budget =
+                    body.str().size() >= kMaxCdcResponseBytes
+                        ? 0
+                        : kMaxCdcResponseBytes - body.str().size();
+                    if (!delivery_tracker_.pendingRedeliveryFits(
+                        scoped_consumer_id,
+                        ack_timeout_override,
+                        finite_event_budget,
+                        pending_byte_budget)) {
+                        return makeErrorResponse(
+                        http::status::service_unavailable,
+                        "CDC SSE redelivery window is incomplete",
+                        req);
+                    }
                 redelivery_events = delivery_tracker_.getPendingRedelivery(
-                    scoped_consumer_id, ack_timeout_override);
+                    scoped_consumer_id,
+                    ack_timeout_override,
+                    std::min<size_t>(finite_event_budget, 1000),
+                    pending_byte_budget);
                 for (const auto& ev : redelivery_events) {
                     body << "id: " << ev.sequence << "\n";
                     body << "data: " << ev.toJson().dump() << "\n\n";
                 }
             }
 
+            options.limit =
+                finite_event_budget - redelivery_events.size();
             auto events = changefeed_->listEvents(options);
             
             for (const auto& ev : events) {

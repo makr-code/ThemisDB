@@ -1,3 +1,15 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-02-16"
+Last Updated: "2026-12-25"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
 # 🎯 MCP Server Full Integration
 
 > **Kategorie:** Enterprise Feature  
@@ -213,8 +225,13 @@ config.enable_websocket = true;   // Real-time apps
 
 auto rocks_db = std::make_shared<RocksDBWrapper>(db_config);
 
-// Attach database - automatically initializes SchemaManager and IndexManager
+// Database attachment initializes prompt state only.
 mcp_server->attachDatabase(rocks_db);
+
+// Query-capable hosts inject one provider created by their composition root.
+mcp_server->attachQueryEngine(host_query_engine);
+// Index mutation handlers keep the host-owned secondary-index identity.
+mcp_server->attachSecondaryIndexManager(secondary_index);
 
 // Optional: Attach HTTP server for SSE/WebSocket transports
 mcp_server->attachHttpServer(http_server);

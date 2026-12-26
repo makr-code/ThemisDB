@@ -33,7 +33,7 @@ Datum: 2026-12-01
 | **aql** | `themis::aql` | **T1** | Query language, parser, optimizer | [ROADMAP](../src/aql/ROADMAP.md) | — |
 | **cache** | `themis::cache` | **T1** | Query/semantic/plan caching | [ROADMAP](../src/cache/ROADMAP.md) | — |
 | **execution** | `themis::execution` | **T1** | Bounded deadline scheduling and fixed-worker task dispatch | [ROADMAP](../src/execution/ROADMAP.md) | — |
-| **index** | `themis::index` | **T1** | Index structures (HNSW, B-tree, R-tree) | [ROADMAP](../src/index/ROADMAP.md) | — |
+| **index** | `themis::index` | **T1** | Index structures plus scoped/global administrative vector-index publication | [ROADMAP](../src/index/ROADMAP.md) | — |
 | **metadata** | `themis::metadata` | **T1** | Schema registry, catalog | [ROADMAP](../src/metadata/ROADMAP.md) | — |
 | **query** | `themis::query` | **T1** | Query planning, optimization | [ROADMAP](../src/query/ROADMAP.md) | — |
 | **storage** | `themis::storage` | **T1** | RocksDB backend, K-V layer | [ROADMAP](../src/storage/ROADMAP.md) | — |

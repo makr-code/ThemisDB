@@ -18,6 +18,17 @@ namespace themis::metadata {
 
 class MetadataStatsReadOperation;
 
+/**
+ * @brief Register MCP statistics tool and resource contributions.
+ * @param server Borrowed MCP registry in pre-start composition phase.
+ * @param operation Shared canonical operation; null registers explicit
+ *        unavailable behavior without provider fallback.
+ * @throws std::invalid_argument or std::logic_error for invalid/duplicate or
+ *         late registration.
+ * @note The module supplies no authentication provider and never
+ * auto-publishes. MCP transports remain responsible for trusted identity and
+ * revocation.
+ */
 void registerMetadataStatsReadMcpEndpoints(
     server::McpServer &server,
     std::shared_ptr<MetadataStatsReadOperation> operation);

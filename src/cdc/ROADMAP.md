@@ -61,7 +61,7 @@ The maturity gap is primarily consistency across process failure, source integra
 
 ### HTTP, SSE and tenant-bound delivery contract
 
-- [ ] **P0: Reconcile SSE replay, subscription, and acknowledged cursors**
+- [x] **P0: Reconcile SSE replay, subscription, and acknowledged cursors**
   (Target: v2.5.0). The HTTP async SSE path registers an event subscription
   but does not replay the requested `from_seq` backlog; background polling
   and async callback delivery have separate cursor and buffer ownership.
@@ -96,6 +96,22 @@ The maturity gap is primarily consistency across process failure, source integra
   concurrent connections. Cover backlog, live handoff, overflow, disconnect,
   heartbeat and teardown, and retain logs or artifacts for the exact test
   profile.
+  Evidence (2026-12-24, `F:\CopilotSessionBuilds\ThemisDB`): SSE is explicitly
+  defined as a bounded SSE-formatted response window, not an incrementally
+  flushed network stream. The obsolete `SseConnectionManager` polling/queue API,
+  implementation, build registration, install surface and writer-bridge tests
+  were removed. `AsyncSSEStream` now owns one strict polling cursor for backlog
+  and live events; `from_seq`/`Last-Event-ID` use the same replay watermark,
+  filtered scans advance only to a captured snapshot, pending retries share the
+  event/byte/rate budget with fresh delivery, and an incomplete tail or a
+  pending batch that cannot fit returns 503/413 before exposing a partial
+  success-shaped SSE body. Delivery tracking records only actually emitted
+  events. Exact focused targets passed: polling contract, delivery tracker,
+  subscription authorization, callback lifetime, and real basic/extended HTTP
+  SSE (including resume, ACK, overflow, sparse filtering and per-window caps).
+  REST/OpenAPI docs now state the finite-response semantics and completion
+  header. Remaining sustained multi-connection load evidence stays in the
+  separate performance/readiness gate.
 
 - [~] **P0: Bind CDC HTTP/SSE/WebSocket identity to tenant and consumer**
   (Target: v2.5.0). Inspect `ChangefeedApiHandler`, `CdcWebSocketHandler`,

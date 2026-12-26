@@ -990,6 +990,10 @@ protected:
                     {1, "source-2", "revision-2",
                      std::string(64, 'b'), "origin", 100, "rights-2"}},
                 std::vector<themis::excerpt::SourceRightsSnapshot>{});
+        operations_ =
+            std::make_shared<themis::server::TenantEntityOperationService>(
+                tx_manager_, auth, policy, &tenants);
+        server_->setTenantEntityOperationService(operations_);
         server_->configureExcerptDisclosure(provider_, 60000);
 
         auto reviewer_auth =
@@ -1005,9 +1009,6 @@ protected:
             approver_auth.user_id, approver_auth.tenant_id,
             approver_auth.credential_revision_handle};
 
-        operations_ =
-            std::make_unique<themis::server::TenantEntityOperationService>(
-                tx_manager_, auth, policy, &tenants);
         repository_ =
             std::make_unique<themis::server::TrustedExcerptEntityRepository>(
                 *operations_);
@@ -1083,7 +1084,7 @@ protected:
     std::shared_ptr<themis::excerpt::SourceProvider> provider_;
     themis::server::TenantEntityOperationService::Identity identity_;
     themis::server::TenantEntityOperationService::Identity approver_identity_;
-    std::unique_ptr<themis::server::TenantEntityOperationService> operations_;
+    std::shared_ptr<themis::server::TenantEntityOperationService> operations_;
     std::unique_ptr<themis::server::TrustedExcerptEntityRepository> repository_;
     std::unique_ptr<themis::server::ExcerptBindingStore> bindings_;
     std::unique_ptr<themis::server::ExcerptRightsStore> rights_;

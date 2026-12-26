@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-15"
-Last Updated: "2026-12-24"
+Last Updated: "2026-12-25"
 Status: "active"
 AI_Used: false
 AI_Models: "unknown"
@@ -17,14 +17,14 @@ Automatically refreshed from module roadmaps and explicitly supported task docum
 <!-- developer-diary-managed:start -->
 
 Scan inventory: 75 module directories, 1691 Markdown files, 239 supported task sources.
-Tasks: 2831 open, 738 in progress, 101 uncertain/blocked, 14 issue/PR-linked.
+Tasks: 2827 open, 739 in progress, 101 uncertain/blocked, 14 issue/PR-linked.
 
 Priority order is explicit source priority only (critical, high, medium, low); unspecified items remain unranked.
 This is a derived index, not a module contract or completion/status assertion. Module-local sources remain authoritative.
 
 ### `acceleration`
 
-Explicit open/in-progress entries: 107; all extracted entries: 111.
+Explicit open/in-progress entries: 106; all extracted entries: 110.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** lock backend capability matrix and fallback semantics under degraded device states \(Target: v2\.5\.0\) — Context: Acceleration Module \- Future Enhancements &gt; Acceleration v2\.5\.0 / v3\.0\.0 research plan &gt; Implementation Notes &gt; v2\.5\.0 — `src/acceleration/FUTURE_ENHANCEMENTS.md:41`
@@ -33,7 +33,7 @@ Explicit open/in-progress entries: 107; all extracted entries: 111.
 
 ### `access_model`
 
-Explicit open/in-progress entries: 51; all extracted entries: 51.
+Explicit open/in-progress entries: 49; all extracted entries: 49.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [~] **unranked** keep module\-level roadmap/checklist claims synchronized with source\-verified wave gates and representative\-hardware evidence updates \(Target: Q4 2026\) — Context: Access Model Module \- Roadmap &gt; In Progress — `src/access_model/ROADMAP.md:36`
@@ -45,9 +45,9 @@ Explicit open/in-progress entries: 51; all extracted entries: 51.
 Explicit open/in-progress entries: 12; all extracted entries: 12.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
-- [~] **unranked** \*\*Status / owner / scope:\*\* partial implementation; Agent Skills core maintainer, host — Context: Agent Skills roadmap &gt; Priority action packets &gt; SKILL\-FUNC\-01 — Selected metadata versus content identity — `src/agent_skills/ROADMAP.md:185`
-- [~] **unranked** \*\*Status / owner / scope:\*\* partial; Agent Skills core/performance maintainer\. — Context: Agent Skills roadmap &gt; Priority action packets &gt; SKILL\-FUNC\-02 — Bounded discovery and read cost — `src/agent_skills/ROADMAP.md:229`
-- [~] **unranked** \*\*Status / owner / scope:\*\* partial; Agent Skills build owner with LLM — Context: Agent Skills roadmap &gt; Priority action packets &gt; SKILL\-FUNC\-04 — Direct composition and explicit host handoff — `src/agent_skills/ROADMAP.md:323`
+- [~] **unranked** \*\*Status / owner / scope:\*\* partial implementation; Agent Skills core maintainer, host — Context: Agent Skills roadmap &gt; Priority action packets &gt; SKILL\-FUNC\-01 — Selected metadata versus content identity — `src/agent_skills/ROADMAP.md:210`
+- [~] **unranked** \*\*Status / owner / scope:\*\* partial; Agent Skills core/performance maintainer\. — Context: Agent Skills roadmap &gt; Priority action packets &gt; SKILL\-FUNC\-02 — Bounded discovery and read cost — `src/agent_skills/ROADMAP.md:254`
+- [~] **unranked** \*\*Status / owner / scope:\*\* partial; Agent Skills build owner with LLM — Context: Agent Skills roadmap &gt; Priority action packets &gt; SKILL\-FUNC\-04 — Direct composition and explicit host handoff — `src/agent_skills/ROADMAP.md:348`
 
 ### `ai`
 
@@ -78,12 +78,12 @@ Explicit open/in-progress entries: 59; all extracted entries: 59.
 
 ### `api`
 
-Explicit open/in-progress entries: 45; all extracted entries: 51.
+Explicit open/in-progress entries: 46; all extracted entries: 52.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
-- [ ] **unranked** \*\*P1: Align transport adapters with the modular server migration\*\* — Context: API Module Roadmap &gt; In Progress — `src/api/ROADMAP.md:35`
-- [ ] **unranked** \*\*P1: Make GraphQL AQL provider, schema/runtime contract, and result semantics explicit \(API\-FUNC\-01\)\*\* — Context: API Module Roadmap &gt; In Progress — `src/api/ROADMAP.md:122`
-- [ ] **unranked** An absent engine cannot silently satisfy \`aql\` or \`aqlMutation\` — Context: API Module Roadmap &gt; In Progress — `src/api/ROADMAP.md:155`
+- [~] **unranked** \*\*P0: Verify Batch B1 module\-owned MCP registrations\*\* — Context: API Module Roadmap &gt; In Progress — `src/api/ROADMAP.md:35`
+- [ ] **unranked** \*\*P1: Align transport adapters with the modular server migration\*\* — Context: API Module Roadmap &gt; In Progress — `src/api/ROADMAP.md:45`
+- [ ] **unranked** \*\*P1: Make GraphQL AQL provider, schema/runtime contract, and result semantics explicit \(API\-FUNC\-01\)\*\* — Context: API Module Roadmap &gt; In Progress — `src/api/ROADMAP.md:132`
 
 ### `aql`
 
@@ -123,12 +123,12 @@ Explicit open/in-progress entries: 32; all extracted entries: 32.
 
 ### `cdc`
 
-Explicit open/in-progress entries: 44; all extracted entries: 44.
+Explicit open/in-progress entries: 43; all extracted entries: 43.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
-- [ ] **unranked** \*\*P0: Reconcile SSE replay, subscription, and acknowledged cursors\*\* — Context: CDC Module Roadmap &gt; In Progress &gt; HTTP, SSE and tenant\-bound delivery contract — `src/cdc/ROADMAP.md:64`
-- [~] **unranked** \*\*P0: Bind CDC HTTP/SSE/WebSocket identity to tenant and consumer\*\* — Context: CDC Module Roadmap &gt; In Progress &gt; HTTP, SSE and tenant\-bound delivery contract — `src/cdc/ROADMAP.md:100`
-- [ ] **unranked** \*\*P0: Complete source capture coverage matrix\*\* — Context: CDC Module Roadmap &gt; In Progress &gt; HTTP, SSE and tenant\-bound delivery contract — `src/cdc/ROADMAP.md:164`
+- [~] **unranked** \*\*P0: Bind CDC HTTP/SSE/WebSocket identity to tenant and consumer\*\* — Context: CDC Module Roadmap &gt; In Progress &gt; HTTP, SSE and tenant\-bound delivery contract — `src/cdc/ROADMAP.md:116`
+- [ ] **unranked** \*\*P0: Complete source capture coverage matrix\*\* — Context: CDC Module Roadmap &gt; In Progress &gt; HTTP, SSE and tenant\-bound delivery contract — `src/cdc/ROADMAP.md:180`
+- [~] **unranked** \*\*P0: Scope group acknowledgement to delivered partitions\*\* — Context: CDC Module Roadmap &gt; In Progress &gt; RocksDB\-to\-stream correctness \(source review 2026\-11\-30\) — `src/cdc/ROADMAP.md:260`
 
 ### `chaos`
 
@@ -290,7 +290,7 @@ Explicit open/in-progress entries: 39; all extracted entries: 39.
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** mrr ≥ 0\.35 and hits@10 ≥ 0\.55 on a documented evaluation fixture — Context: Graph Module \- Future Enhancements &gt; Wave B Acceptance Gates \(B2\) — `src/graph/FUTURE_ENHANCEMENTS.md:132`
 - [ ] **unranked** inference latency ≤ 50 ms for top\-20 predictions under a separately documented evaluation — Context: Graph Module \- Future Enhancements &gt; Wave B Acceptance Gates \(B2\) — `src/graph/FUTURE_ENHANCEMENTS.md:133`
-- [~] **unranked** \*\*Phase 2\-6 Tasks\*\* \(Target: Q3\-Q4 2026\) — Context: Graph Module Roadmap &gt; In Progress — `src/graph/ROADMAP.md:95`
+- [~] **unranked** \*\*Phase 2\-6 Tasks\*\* \(Target: Q3\-Q4 2026\) — Context: Graph Module Roadmap &gt; In Progress — `src/graph/ROADMAP.md:114`
 
 ### `image_analysis`
 
@@ -315,9 +315,9 @@ Explicit open/in-progress entries: 67; all extracted entries: 67.
 Explicit open/in-progress entries: 82; all extracted entries: 83.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
-- [ ] **high** Compare periodic rebuild/consolidation with candidate incremental graph — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1248`
-- [ ] **high** Specify atomic publication, retention, recovery, and rollback semantics — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1251`
-- [ ] **high** Add crash/fault tests at acknowledged\-write, compaction, and snapshot — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1253`
+- [ ] **high** Compare periodic rebuild/consolidation with candidate incremental graph — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1263`
+- [ ] **high** Specify atomic publication, retention, recovery, and rollback semantics — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1266`
+- [ ] **high** Add crash/fault tests at acknowledged\-write, compaction, and snapshot — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1268`
 
 ### `ingestion`
 
@@ -387,9 +387,9 @@ Explicit open/in-progress entries: 36; all extracted entries: 40.
 Explicit open/in-progress entries: 29; all extracted entries: 35.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
-- [~] **unranked** re\-baseline p95/p99 envelopes for metadata access and cache operations \(Target: Q1 2027\) — independent\-process p50/p95/p99 plus peak\-RSS runner delivered; representative hardware and approved thresholds pending — Context: Metadata Module Roadmap &gt; In Progress — `src/metadata/ROADMAP.md:79`
-- [~] **unranked** broaden benchmark depth beyond cache\-centric metadata hot paths \(Target: Q1 2027\) — Context: Metadata Module Roadmap &gt; In Progress — `src/metadata/ROADMAP.md:80`
-- [~] **unranked** harden long\-running reliability under sustained schema mutation pressure \(Target: Q1 2027\) — Context: Metadata Module Roadmap &gt; In Progress — `src/metadata/ROADMAP.md:81`
+- [~] **unranked** re\-baseline p95/p99 envelopes for metadata access and cache operations \(Target: Q1 2027\) — independent\-process p50/p95/p99 plus peak\-RSS runner delivered; representative hardware and approved thresholds pending — Context: Metadata Module Roadmap &gt; In Progress — `src/metadata/ROADMAP.md:115`
+- [~] **unranked** broaden benchmark depth beyond cache\-centric metadata hot paths \(Target: Q1 2027\) — Context: Metadata Module Roadmap &gt; In Progress — `src/metadata/ROADMAP.md:116`
+- [~] **unranked** harden long\-running reliability under sustained schema mutation pressure \(Target: Q1 2027\) — Context: Metadata Module Roadmap &gt; In Progress — `src/metadata/ROADMAP.md:117`
 
 ### `network`
 

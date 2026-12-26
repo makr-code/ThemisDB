@@ -74,6 +74,28 @@ TEST_F(ScopedVectorWriterRegistryTest, ReaderResolverUsesExactBindingWithoutInde
     EXPECT_FALSE(registry.resolve("tenant-a", "docs-b"));
 }
 
+TEST_F(ScopedVectorWriterRegistryTest,
+       ListsOnlyValueOwnedBindingsForTheExactTenant) {
+    themis::server::ScopedVectorWriterRegistry registry;
+    ASSERT_TRUE(registry.registerWriter({
+        "tenant-a", "zeta", "vectors-z", first_}));
+    ASSERT_TRUE(registry.registerWriter({
+        "tenant-b", "secret", "vectors-secret", second_}));
+    ASSERT_TRUE(registry.registerWriter({
+        "tenant-a", "alpha", "vectors-a", second_}));
+
+    const auto bindings = registry.listForTenant("tenant-a");
+    ASSERT_EQ(bindings.size(), 2u);
+    EXPECT_EQ(bindings[0].collection, "alpha");
+    EXPECT_EQ(bindings[1].collection, "zeta");
+    for (const auto &binding : bindings) {
+        EXPECT_EQ(binding.tenant_id, "tenant-a");
+        ASSERT_TRUE(binding.manager);
+    }
+    EXPECT_TRUE(registry.listForTenant("tenant-c").empty());
+    EXPECT_TRUE(registry.listForTenant("").empty());
+}
+
 TEST_F(ScopedVectorWriterRegistryTest, RejectsDuplicateAndAmbiguousBindings) {
     themis::server::ScopedVectorWriterRegistry registry;
     ASSERT_TRUE(registry.registerWriter({
@@ -105,6 +127,35 @@ TEST_F(ScopedVectorWriterRegistryTest, RejectsIncompleteBindingsAndUnregisters) 
     EXPECT_FALSE(registry.lookup("tenant", "docs", "vectors"));
     EXPECT_FALSE(registry.unregister("tenant", "docs"));
     EXPECT_EQ(registry.size(), 0u);
+}
+
+TEST_F(ScopedVectorWriterRegistryTest,
+       InventorySnapshotIsValueOwnedAndGenerationBound) {
+    themis::server::ScopedVectorWriterRegistry registry;
+    EXPECT_EQ(registry.inventoryGeneration(), 0u);
+    ASSERT_TRUE(registry.registerWriter({
+        "tenant-a", "docs", "vectors-a", first_}));
+    const auto registered_generation = registry.inventoryGeneration();
+    EXPECT_GT(registered_generation, 0u);
+    EXPECT_FALSE(registry.registerWriter({
+        "tenant-a", "docs", "other", second_}));
+    EXPECT_EQ(registry.inventoryGeneration(), registered_generation);
+
+    const auto snapshot = registry.inventorySnapshot();
+    EXPECT_EQ(snapshot.generation(), registered_generation);
+    EXPECT_EQ(snapshot.completeness(),
+              themis::server::ScopedVectorWriterInventoryCompleteness::complete);
+    EXPECT_EQ(snapshot.expectedBindingCount(), 1u);
+    EXPECT_EQ(snapshot.bindings().size(), 1u);
+    EXPECT_EQ(snapshot.bindings()[0].manager, first_);
+
+    ASSERT_TRUE(registry.unregister("tenant-a", "docs"));
+    EXPECT_GT(registry.inventoryGeneration(), registered_generation);
+    ASSERT_EQ(snapshot.bindings().size(), 1u);
+    EXPECT_EQ(snapshot.bindings()[0].logical_index_name, "vectors-a");
+    const auto before_clear = registry.inventoryGeneration();
+    registry.clear();
+    EXPECT_GT(registry.inventoryGeneration(), before_clear);
 }
 
 } // namespace

@@ -10,6 +10,9 @@
 #include "storage/rocksdb_wrapper.h"
 #include "metadata/schema_manager.h"
 #include "index/secondary_index.h"
+#include "index/graph_index.h"
+#include "index/vector_index.h"
+#include "query/query_engine.h"
 #include <nlohmann/json.hpp>
 #include <string>
 #include <filesystem>
@@ -27,6 +30,11 @@ protected:
         // Create database
         db_ = std::make_shared<themis::RocksDBWrapper>(test_db_path_);
         ASSERT_TRUE(db_->open());
+        secondary_ = std::make_shared<themis::SecondaryIndexManager>(*db_);
+        graph_ = std::make_shared<themis::GraphIndexManager>(*db_);
+        vector_ = std::make_shared<themis::VectorIndexManager>(*db_);
+        query_engine_ = std::make_shared<themis::query::QueryEngine>(
+            *db_, *secondary_, *graph_, vector_.get(), nullptr);
         
         // Create MCP server
         McpServer::Config config;
@@ -36,6 +44,8 @@ protected:
         
         server_ = std::make_shared<McpServer>(io_context_, config);
         server_->attachDatabase(db_);
+        server_->attachSecondaryIndexManager(secondary_);
+        server_->attachQueryEngine(query_engine_);
         server_->start();
     }
     
@@ -43,6 +53,11 @@ protected:
         if (server_) {
             server_->stop();
         }
+        server_.reset();
+        query_engine_.reset();
+        vector_.reset();
+        graph_.reset();
+        secondary_.reset();
         
         if (db_) {
             db_->close();
@@ -71,6 +86,10 @@ protected:
 protected:
     boost::asio::io_context io_context_;
     std::shared_ptr<themis::RocksDBWrapper> db_;
+    std::shared_ptr<themis::SecondaryIndexManager> secondary_;
+    std::shared_ptr<themis::GraphIndexManager> graph_;
+    std::shared_ptr<themis::VectorIndexManager> vector_;
+    std::shared_ptr<themis::query::QueryEngine> query_engine_;
     std::shared_ptr<McpServer> server_;
     std::string test_db_path_;
 };

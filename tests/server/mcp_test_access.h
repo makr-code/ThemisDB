@@ -118,10 +118,6 @@ struct McpServerTestAccess {
         return server.checkOperationGuard(tool, args);
     }
 
-    static json query(McpServer& server, const json& args) {
-        return server.toolQuery(args);
-    }
-
     static void setGuard(McpServer& server, const security::AiOperationGuard::Config& config) {
         server.operation_guard_ = std::make_unique<security::AiOperationGuard>(config);
     }
@@ -132,7 +128,6 @@ struct McpServerTestAccess {
 
     static void clearAuthorizationProviders(McpServer& server) {
         server.metadata_security_provider_.reset();
-        server.policy_engine_ = nullptr;
         server.database_tenant_id_.clear();
     }
 
@@ -147,6 +142,10 @@ struct McpServerTestAccess {
     static SecondaryIndexManager* secondaryIndexManager(
         const McpServer& server) {
         return server.index_mgr_.get();
+    }
+
+    static QueryEngine* queryEngine(const McpServer& server) {
+        return server.query_engine_.get();
     }
 };
 
