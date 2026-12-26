@@ -79,6 +79,18 @@
       "type": "session_summary"
     },
     {
+      "name": "BATCH_B11_MCP_GRAPH_TRAVERSAL_PLAN.md",
+      "sha256_prefix": "4f342eff6ddff18d",
+      "size_bytes": "2465",
+      "type": "wave_report"
+    },
+    {
+      "name": "BATCH_B12_BOUNDED_GRAPH_PROVIDER_PLAN.md",
+      "sha256_prefix": "0f7c341a8e346e6f",
+      "size_bytes": "2471",
+      "type": "wave_report"
+    },
+    {
       "name": "BATCH_B2_MCP_ENTITY_READ_PLAN.md",
       "sha256_prefix": "e891107233f97982",
       "size_bytes": "2129",
@@ -175,6 +187,12 @@
       "type": "design"
     },
     {
+      "name": "CDC_IDENTITY_RECONNECT_AND_GROUP_OWNERSHIP_PLAN.md",
+      "sha256_prefix": "e2bd538001eacf0b",
+      "size_bytes": "1427",
+      "type": "design"
+    },
+    {
       "name": "CDC_INCREMENTAL_VIEW_REPLAY_CONTRACT_PLAN.md",
       "sha256_prefix": "0294eb7410a85369",
       "size_bytes": "1458",
@@ -184,6 +202,12 @@
       "name": "CDC_KAFKA_TRANSPORT_CHECKPOINT_IMPLEMENTATION_PLAN.md",
       "sha256_prefix": "1f085026b77a68a3",
       "size_bytes": "1116",
+      "type": "design"
+    },
+    {
+      "name": "CDC_OUTBOX_AND_TENANT_BUFFER_BLOCK_PLAN.md",
+      "sha256_prefix": "3b035bb5699678c1",
+      "size_bytes": "1898",
       "type": "design"
     },
     {
@@ -611,6 +635,18 @@
       "sha256_prefix": "cd4fba0bf35ca41e",
       "size_bytes": "10392",
       "type": "session_summary"
+    },
+    {
+      "name": "LLM_EFFICIENT_INFERENCE_ARCHITECTURE_IMPLEMENTATION_PLAN.md",
+      "sha256_prefix": "a0b0ea2473aa4fd1",
+      "size_bytes": "21624",
+      "type": "design"
+    },
+    {
+      "name": "MAINLINE_NIGHTLY_PACKAGE_BUILD_FIX_PLAN.md",
+      "sha256_prefix": "c990ceb0f0060ea1",
+      "size_bytes": "2390",
+      "type": "design"
     },
     {
       "name": "MASTER_MANIFEST.md",
@@ -3353,12 +3389,12 @@
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "fb60031042fc1f4e"
+      "sha256_prefix": "845f802229eb7d6b"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "37b68f29df903342"
+      "sha256_prefix": "df5bc7908a5ec443"
     },
     {
       "category": "governance",
@@ -5323,7 +5359,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "836f17bc10cb4195"
+      "sha256_prefix": "f1493cbabd650bb7"
     },
     {
       "category": "docs",
@@ -9866,7 +9902,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-26T10:51:43.469108+00:00",
+  "generated_at": "2026-12-26T17:56:15.065174+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -11773,18 +11809,18 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "fb60031042fc1f4e",
+    "ARCHITECTURE.md": "845f802229eb7d6b",
     "FUTURE_ENHANCEMENTS.md": "8490a071159a1e89",
-    "ROADMAP.md": "37b68f29df903342",
+    "ROADMAP.md": "df5bc7908a5ec443",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "1a2927624982591a",
-    "ai_context/api_contracts/": "493a66d770285a5c",
-    "ai_context/developer_llm_wiki/": "5a2e612c0a063641",
-    "ai_working/": "47e93561c8316a31",
-    "docs/": "58294e5fff045115"
+    "ai_context/api_contracts/": "575cace3a94de55a",
+    "ai_context/developer_llm_wiki/": "b3846ee5a35a3412",
+    "ai_working/": "b3e6d95d12fe77f5",
+    "docs/": "a090dfb7cd5a4433"
   },
   "statistics": {
-    "ai_working_artifact_count": 466,
+    "ai_working_artifact_count": 472,
     "documentation_source_count": 1303,
     "isolated_module_count": 31,
     "modules_with_api_contracts": 6,
