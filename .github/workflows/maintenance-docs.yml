@@ -47,10 +47,11 @@ on:
       - 'tools/ci/module_docs_issue_reporter.py'
       - '.github/scripts/code_maturity_header_writer.py'
       - '.github/ISSUE_TEMPLATE/docs_audit.md'
+      - '.github/actions/setup-ci-python/action.yml'
       - '.github/workflows/maintenance-docs.yml'
   schedule:
-    - cron: '5 7 * * *'   # Daily 07:05 UTC — all daily doc checks (maturity, orphan, hygiene)
-    - cron: '10 5 * * 1'  # Monday 05:10 UTC — src/include alignment and reconciliation
+    - cron: '5 7 * * *'   # Daily 07:05 UTC — lightweight context and working-tree hygiene
+    - cron: '10 5 * * 1'  # Monday 05:10 UTC — full docs-maintenance lane
   workflow_dispatch:
     inputs:
       dry_run:
@@ -137,7 +138,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Python
-        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        uses: ./.github/actions/setup-ci-python
         with:
           python-version: '3.11'
 
@@ -186,6 +187,7 @@ jobs:
     name: "Validate: Developer LLM Wiki sync"
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    if: github.event_name != 'schedule' || github.event.schedule == '10 5 * * 1'
     permissions:
       contents: read
       issues: write
@@ -196,7 +198,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        uses: ./.github/actions/setup-ci-python
         with:
           python-version: '3.11'
 
@@ -301,6 +303,7 @@ jobs:
     name: "Validate: Code Maturity Analysis"
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    if: github.event_name != 'schedule' || github.event.schedule == '10 5 * * 1'
     permissions:
       contents: read
     outputs:
@@ -321,7 +324,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        uses: ./.github/actions/setup-ci-python
         with:
           python-version: '3.11'
 
@@ -434,7 +437,7 @@ jobs:
   code-maturity-commit:
     name: "Build: Commit Code Maturity Artifacts"
     needs: code-maturity
-    if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+    if: (github.event_name != 'schedule' || github.event.schedule == '10 5 * * 1') && github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -447,7 +450,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        uses: ./.github/actions/setup-ci-python
         with:
           python-version: '3.11'
 
@@ -571,6 +574,7 @@ jobs:
     name: "Validate: docs/de + docs/en Orphan Check"
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    if: github.event_name != 'schedule' || github.event.schedule == '10 5 * * 1'
     permissions:
       contents: read
       issues: write
@@ -579,7 +583,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        uses: ./.github/actions/setup-ci-python
         with:
           python-version: '3.11'
 
@@ -666,6 +670,7 @@ jobs:
     name: "Validate: Repo root markdown hygiene"
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    if: github.event_name != 'schedule' || github.event.schedule == '10 5 * * 1'
     permissions:
       contents: read
       issues: write
@@ -674,7 +679,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        uses: ./.github/actions/setup-ci-python
         with:
           python-version: '3.11'
 
@@ -763,6 +768,7 @@ jobs:
     name: "Validate: src/include ↔ docs/de Alignment"
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    if: github.event_name != 'schedule' || github.event.schedule == '10 5 * * 1'
     permissions:
       contents: read
       issues: write
@@ -771,7 +777,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        uses: ./.github/actions/setup-ci-python
         with:
           python-version: '3.11'
 
@@ -934,7 +940,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        uses: ./.github/actions/setup-ci-python
         with:
           python-version: '3.11'
 
@@ -971,7 +977,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        uses: ./.github/actions/setup-ci-python
         with:
           python-version: '3.11'
 
@@ -1097,7 +1103,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        uses: ./.github/actions/setup-ci-python
         with:
           python-version: '3.11'
 
@@ -1236,7 +1242,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        uses: ./.github/actions/setup-ci-python
         with:
           python-version: '3.11'
 
@@ -1419,12 +1425,8 @@ jobs:
     name: "Build: Doxygen XML → API Reference wiki pages"
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Run only on schedule or explicit workflow_dispatch to keep costs low.
-    # Push triggers are excluded: Doxygen XML generation is heavy and the
-    # output changes only when public API headers change.
-    if: |
-      github.event_name == 'schedule' ||
-      github.event_name == 'workflow_dispatch'
+    # Keep the heavy scheduled lane weekly; push and manual runs remain possible.
+    if: github.event_name != 'schedule' || github.event.schedule == '10 5 * * 1'
     permissions:
       contents: write
     steps:
@@ -1436,7 +1438,7 @@ jobs:
           persist-credentials: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run != true }}
 
       - name: Set up Python
-        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        uses: ./.github/actions/setup-ci-python
         with:
           python-version: '3.11'
 

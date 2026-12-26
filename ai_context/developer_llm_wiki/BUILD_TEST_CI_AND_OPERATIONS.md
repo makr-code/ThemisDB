@@ -76,6 +76,20 @@ Status: Active
   without unsupported `queue: max`. A failed scheduled Mainline producer makes
   `release-nightly.yml` fail explicitly; skipped-only Nightly runs cannot report
   successful publication after a failed upstream build.
+- The reusable CMake producer persists compiler/dependency caches after Build
+  and before Validation. Build, Validation and Package are separate phases:
+  Package runs after a successful Build even if Validation fails, and each
+  platform's produced package artifact is uploaded with `always()`. A consumer
+  still requires package identity and runtime evidence before publication.
+- Documentation maintenance is split by schedule: the daily lane runs only
+  AI-context and working-tree hygiene; the weekly lane runs full wiki,
+  maturity, alignment, Doxygen and reconciliation work. Repeated Python setup
+  is owned by `.github/actions/setup-ci-python`.
+- DevDB VSIX build and OIDC publication use the shared
+  `.github/actions/setup-devdb-vsix` dependency installer while retaining
+  separate build/test/package and publication jobs. The Marketplace publisher
+  runs only when the extension payload differs from the last successful
+  publication.
 - On 2026-12-21 the GitHub cache reached 8.86 GB: 5.94 GB belonged to 63
   BuildKit entries, 1.32 GB to Windows vcpkg, and no reusable CMake compiler
   snapshot survived LRU eviction. The measured Mainline compiler hit rates
