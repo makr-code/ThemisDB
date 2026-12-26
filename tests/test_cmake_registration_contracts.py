@@ -134,7 +134,7 @@ class CMakeRegistrationContracts(unittest.TestCase):
             "target_link_libraries(themis_query PUBLIC themis_llm_api)",
             modular_lines,
         )
-        self.assertNotIn(
+        self.assertIn(
             "target_link_libraries(themis_query PUBLIC themis_llm)", modular_lines
         )
         self.assertNotIn(
@@ -219,6 +219,73 @@ class CMakeRegistrationContracts(unittest.TestCase):
             "list(APPEND THEMIS_LLM_CORE_SOURCES ../src/llm/docs_assistant.cpp)",
             llm_ownership,
         )
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux") and shutil.which("g++") and shutil.which("ld.bfd"),
+        "GNU C++ and GNU bfd linker are required",
+    )
+    def test_docs_assistant_query_llm_archive_cycle(self):
+        modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(encoding="utf-8")
+        llm = modular.split("        themis_add_module(llm\n", 1)[1]
+        llm = llm.split("        target_link_libraries(themis_llm PUBLIC themis_agent_skills)", 1)[0]
+        edge = "target_link_libraries(themis_query PUBLIC themis_llm)"
+        self.assertIn(edge, llm)
+        self.assertIn("themis_query", llm.split("        )", 1)[0])
+
+        with temporary_directory("themis-docs-link-") as directory:
+            source = Path(directory)
+            (source / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.20)\n"
+                "project(DocsLinkOrder CXX)\n"
+                "add_library(themis_query STATIC query.cpp bridge.cpp)\n"
+                "add_library(themis_llm STATIC anchor.cpp docs.cpp assistant.cpp)\n"
+                "target_link_libraries(themis_llm PUBLIC themis_query)\n"
+                "if(FIXED)\n"
+                f"  {edge}\n"
+                "endif()\n"
+                "if(SPLIT_LLM)\n"
+                "  add_library(themis_llm_ext STATIC ext.cpp)\n"
+                "  target_link_libraries(themis_llm_ext PUBLIC themis_llm themis_query)\n"
+                "endif()\n"
+                "add_executable(demo main.cpp)\n"
+                "target_link_libraries(demo PRIVATE themis_llm themis_query)\n"
+                "if(SPLIT_LLM)\n"
+                "  target_link_libraries(demo PRIVATE themis_llm_ext)\n"
+                "endif()\n",
+                encoding="utf-8",
+            )
+            for name, contents in {
+                "main.cpp": "int anchor(); int registration(); int main() { return anchor() + registration(); }\n",
+                "anchor.cpp": "int anchor() { return 0; }\n",
+                "query.cpp": "int registerBridge(); int registration() { return registerBridge(); }\n",
+                "bridge.cpp": "int getDocs(); int setClassifier(); int registerBridge() { return getDocs() + setClassifier(); }\n",
+                "docs.cpp": "int assistant(); int getDocs() { return assistant(); } int setClassifier() { return 0; }\n",
+                "assistant.cpp": "int assistant() { return 0; }\n",
+                "ext.cpp": "int extension() { return 0; }\n",
+            }.items():
+                (source / name).write_text(contents, encoding="utf-8")
+            for split in (False, True):
+                for fixed in ((False, True) if not split else (True,)):
+                    with self.subTest(split=split, fixed=fixed):
+                        build = source / f"build-{split}-{fixed}"
+                        subprocess.run(
+                            ["cmake", "-S", str(source), "-B", str(build), "-G", "Ninja",
+                             f"-DSPLIT_LLM={'ON' if split else 'OFF'}",
+                             f"-DFIXED={'ON' if fixed else 'OFF'}",
+                             f"-DCMAKE_CXX_COMPILER={shutil.which('g++')}",
+                             "-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=bfd"],
+                            check=True, text=True, capture_output=True,
+                        )
+                        result = subprocess.run(
+                            ["cmake", "--build", str(build)],
+                            text=True, capture_output=True,
+                        )
+                        if fixed:
+                            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                            subprocess.run([str(build / "demo")], check=True)
+                        else:
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertIn("undefined reference", result.stdout + result.stderr)
 
     def test_optional_openmp_dependency_is_quiet_when_unavailable(self):
         dependencies = (ROOT / "cmake" / "Dependencies.cmake").read_text(encoding="utf-8")
