@@ -2,7 +2,7 @@
 
 > **Auto-generated** — do not edit manually.
 > Source: `tools/architecture-generator/generate_architecture.py`
-> Generated: `2026-12-25T06:56:11.997781+00:00`
+> Generated: `2026-12-26T10:51:43.469108+00:00`
 
 ## Statistics
 
@@ -17,7 +17,7 @@
 | Developer Wiki source files | 9728 |
 | Developer Wiki module/API entries | 80 |
 | Developer Wiki generated | `2026-12-21T10:40:56+00:00` |
-| ai_working artifacts | 456 |
+| ai_working artifacts | 466 |
 
 ## Module Architecture Diagram
 
@@ -305,20 +305,6 @@ Top modules by incoming dependency count:
 | `rag` | 1 | `llm_wiki` |
 | `security` | 1 | `auth` |
 
-## Administrative Vector Index Inventory
-
-The `index` module contributes a distinct `vector_index_inventory` MCP
-operation to the `server` host. The server's existing administrative network
-admission is followed by an index-owned `vector:index:inventory` credential
-fence before access to the host-owned `ScopedVectorWriterRegistry`. Immutable
-generation-bound snapshots preserve exact tenant, collection, logical index and
-manager metadata. The publication contract is explicitly complete/partial or
-failed; one opaque, expiring in-memory continuation cursor is bound to the
-authenticated principal, tenant, credential revision, source generation and
-fixed page limit. No secondary-index inference, legacy global manager, ANN
-probe/readiness invention or fallback participates. The tenant-scoped
-`vector_index_list` dependency is unchanged.
-
 ## Dependency Evaluation
 
 Inter-tier dependency flow counts:
@@ -370,7 +356,7 @@ Isolated modules (no incoming/outgoing dependency): 31
 - Module/API entries indexed: 80
 
 ### ai_working Artifacts
-Wave/batch reports: 21
+Wave/batch reports: 29
 JSON analysis artifacts: 42
 
 ### Documentation Sources
@@ -380,12 +366,12 @@ JSON analysis artifacts: 42
 
 | Source | SHA-256 prefix |
 |--------|----------------|
-| `ARCHITECTURE.md` | `5e92cbe480994cb1` |
+| `ARCHITECTURE.md` | `fb60031042fc1f4e` |
 | `FUTURE_ENHANCEMENTS.md` | `8490a071159a1e89` |
-| `ROADMAP.md` | `367dcffa33e8569f` |
+| `ROADMAP.md` | `37b68f29df903342` |
 | `ai_context/ARCHITECTURE_CLASSIFICATION.md` | `57a7f2182a1193c8` |
-| `ai_context/MODULES_AND_NAMESPACES.md` | `b76a31687665bacf` |
-| `ai_context/api_contracts/` | `df5b558bdf67b67c` |
-| `ai_context/developer_llm_wiki/` | `5a7eccc073514105` |
-| `ai_working/` | `be9f202df04ff14c` |
-| `docs/` | `7a11b654a776772d` |
+| `ai_context/MODULES_AND_NAMESPACES.md` | `1a2927624982591a` |
+| `ai_context/api_contracts/` | `493a66d770285a5c` |
+| `ai_context/developer_llm_wiki/` | `5a2e612c0a063641` |
+| `ai_working/` | `47e93561c8316a31` |
+| `docs/` | `58294e5fff045115` |
