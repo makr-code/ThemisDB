@@ -1275,11 +1275,14 @@ jobs:
           set -e
           echo "package_exit=${PACKAGE_EXIT}" >> "$GITHUB_OUTPUT"
           echo "duration_seconds=$(( $(date +%s) - package_start_epoch ))" >> "$GITHUB_OUTPUT"
-          while IFS='=' read -r metric value; do
-            case "$metric" in
-              THEMIS_METRIC_PACKAGING_SECONDS) echo "packaging_duration_seconds=$value" >> "$GITHUB_OUTPUT" ;;
-            esac
-          done < <(grep -E '^THEMIS_METRIC_PACKAGING_SECONDS=' "$LOG_FILE" || true)
+          metrics_file="$RUNNER_TEMP/cmake-package-metrics.txt"
+          if grep -E '^THEMIS_METRIC_PACKAGING_SECONDS=' "$LOG_FILE" > "$metrics_file"; then
+            while IFS='=' read -r metric value; do
+              case "$metric" in
+                THEMIS_METRIC_PACKAGING_SECONDS) echo "packaging_duration_seconds=$value" >> "$GITHUB_OUTPUT" ;;
+              esac
+            done < "$metrics_file"
+          fi
           exit "$PACKAGE_EXIT"
 
       - name: Write validated release package identity
