@@ -552,12 +552,6 @@ private:
      */
     json toolRagRetrieve(const json& args);
     /**
-     * @brief Tool Schema Diff.
-     * @param[in] args Input parameter.
-     * @return Return value.
-     */
-    json toolSchemaDiff(const json& args);
-    /**
      * @brief Tool Explain Query.
      * @param[in] args Input parameter.
      * @return Return value.

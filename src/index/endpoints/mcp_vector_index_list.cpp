@@ -65,7 +65,7 @@ void registerVectorIndexListMcpEndpoint(
        "index.vector.read.list",
        "v1",
        "vector_index_list",
-       "List the authorized scoped host vector index",
+       "List authorized scoped host vector indexes",
        {{"type", "object"},
         {"properties",
          {{"collection",

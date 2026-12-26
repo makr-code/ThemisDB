@@ -90,6 +90,13 @@ requires exact collection `READ_SCHEMA`, validates required/nullability and
 supported declared JSON types, and reports unknown declared types as errors.
 `McpServer` no longer contains the registration or implementation.
 
+Batch B9 adds the metadata-owned `SchemaDiffReadOperation` and explicit MCP
+`schema_diff` endpoint over the same host-owned `SchemaVersionManager`. The
+manager's public read/write calls are internally serialized, so HTTP schema
+version operations and MCP diffs share one concurrency-safe identity. Omitted
+versions resolve to current, strings are parsed as strict positive integers,
+and equal versions publish a real empty diff rather than a synthetic fallback.
+
 ## Integration Overview
 
 ```mermaid
@@ -101,6 +108,9 @@ flowchart LR
     OP --> MCP["get_schema + schema://database"]
     OP --> VAL[SchemaValidationOperation]
     VAL --> MCPVAL["schema_validate"]
+    HOST --> DIFF[SchemaDiffReadOperation]
+    DB --> DIFF
+    DIFF --> MCPDIFF["schema_diff"]
     HOST --> STATSOP[MetadataStatsReadOperation]
     SM --> STATSOP
     STATSOP --> MCPSTATS["get_stats + stats://database"]

@@ -139,6 +139,7 @@
 #include "server/lora_api_handler.h"
 #include "query/query_read_endpoints.h"
 #include "query/query_read_operation.h"
+#include "index/vector_index_inventory_operation.h"
 #include "index/vector_index_list_read_operation.h"
 
 #ifdef THEMIS_ENABLE_MCP
@@ -218,6 +219,8 @@ static inline void portable_gmtime_r_impl(const time_t* t, std::tm* out) {
 #include "server/serverless_function_api_handler.h"
 #include "metadata/schema_manager.h"
 #include "metadata/metadata_stats_read_endpoints.h"
+#include "metadata/schema_diff_endpoints.h"
+#include "metadata/schema_diff_read_operation.h"
 #include "metadata/schema_validation_endpoints.h"
 #include "graph/mcp_graph_node_read_endpoint.h"
 #include "index/index_list_read_endpoints.h"
@@ -1045,6 +1048,7 @@ HttpServer::HttpServer(
     , acceptor_(ioc_)
     , start_time_(std::chrono::steady_clock::now())
 {
+    schema_version_mgr_ = config.schema_version_manager;
     if (tx_manager_) {
         tx_manager_->setCDCOutboxEnabled(config_.feature_cdc);
     }
@@ -2495,16 +2499,18 @@ HttpServer::HttpServer(
             stats_collector_    = std::make_unique<StatisticsCollector>(*storage_);
             schema_constraints_ = std::make_unique<SchemaConstraints>();
             schema_constraints_->loadFrom(*storage_);  // Reload persisted constraints
-            schema_version_mgr_ = std::make_unique<SchemaVersionManager>(*storage_, *schema_manager_);
             index_recommender_  = std::make_unique<metadata::IndexRecommender>();
             schema_audit_log_   = std::make_unique<SchemaAuditLog>(*storage_);
 
             // Connect audit log to version manager so every version is audited
-            schema_version_mgr_->setAuditLog(schema_audit_log_.get());
+            if (schema_version_mgr_) {
+                schema_version_mgr_->setAuditLog(schema_audit_log_.get());
+            }
 
             schema_api_handler_->setStatisticsCollector(stats_collector_.get());
             schema_api_handler_->setSchemaConstraints(schema_constraints_.get());
-            schema_api_handler_->setSchemaVersionManager(schema_version_mgr_.get());
+            schema_api_handler_->setSchemaVersionManager(
+                schema_version_mgr_.get());
             schema_api_handler_->setIndexRecommender(index_recommender_.get());
             schema_api_handler_->setAuditLog(schema_audit_log_.get());
 
@@ -2525,6 +2531,12 @@ HttpServer::HttpServer(
                 schema_constraints_.get()
             );
             schema_consistency_checker_->startBackgroundCheck(std::chrono::hours(6));
+
+            schema_diff_read_operation_ =
+                metadata::makeSchemaDiffReadOperation(
+                    schema_version_mgr_,
+                    config_.metadata_security_provider,
+                    auth_);
 
             // Wire changefeed for real-time schema change notifications (if CDC is enabled)
             if (changefeed_) {
@@ -2850,10 +2862,6 @@ HttpServer::HttpServer(
     query_read_operation_ = themis::query::makeQueryReadOperation(
         config_.query_engine, policy_engine_, config_.entity_tenant_id,
         query_read_limits);
-    vector_index_list_read_operation_ =
-        themis::index::makeVectorIndexListReadOperation(
-            vector_index_, policy_engine_, auth_, config_.entity_tenant_id);
-
     // Initialize OPA REST evaluation (optional); enabled when
     // THEMIS_OPA_ENDPOINT_URL is set. OpaAdapter::Config defaults to REST here;
     // this server path does not opt into local WASM mode. If REST is unreachable
@@ -3675,9 +3683,31 @@ void HttpServer::start() {
             mcp_batch_b6_registered_ = true;
         }
         if (!mcp_batch_b7_registered_) {
+            vector_index_list_read_operation_ =
+                themis::index::makeVectorIndexListReadOperation(
+                    scoped_vector_writer_registry_, policy_engine_, auth_,
+                    config_.entity_tenant_id);
             index::registerVectorIndexListMcpEndpoint(
                 *mcp_server_, vector_index_list_read_operation_);
             mcp_batch_b7_registered_ = true;
+        }
+        if (!mcp_batch_b8_registered_) {
+            vector_index_inventory_operation_ =
+                themis::index::makeVectorIndexInventoryOperation(
+                    scoped_vector_writer_registry_,
+                    auth_,
+                    audit_logger_,
+                    config_.mcp_vector_inventory_page_limit,
+                    std::chrono::seconds(
+                        config_.mcp_vector_inventory_cursor_ttl_seconds));
+            index::registerVectorIndexInventoryMcpEndpoint(
+                *mcp_server_, vector_index_inventory_operation_);
+            mcp_batch_b8_registered_ = true;
+        }
+        if (!mcp_batch_b9_registered_) {
+            metadata::registerSchemaDiffMcpEndpoint(
+                *mcp_server_, schema_diff_read_operation_);
+            mcp_batch_b9_registered_ = true;
         }
         mcp_server_->setAuthorizationProviders(
             auth_,
@@ -18520,6 +18550,17 @@ void HttpServer::Session::processRequest() {
                     doWrite();
                     return;
                 }
+                if (decision.tenant_id != server_->config_.entity_tenant_id) {
+                    response_.result(http::status::forbidden);
+                    response_.set(
+                        http::field::content_type, "application/json");
+                    response_.keep_alive(false);
+                    response_.body() =
+                        R"({"error":"Authenticated tenant does not own this CDC database"})";
+                    response_.prepare_payload();
+                    doWrite();
+                    return;
+                }
                 THEMIS_INFO("WebSocket /v2/changes upgrade accepted "
                             "(user={}, from_seq={}, prefix='{}')",
                             decision.user_id, decision.from_sequence,
@@ -18972,6 +19013,17 @@ void HttpServer::SslSession::processRequest() {
                             ? "Upgrade authorization identity changed"
                             : decision.reject_reason}};
                     response_.body() = err.dump();
+                    response_.prepare_payload();
+                    doWrite();
+                    return;
+                }
+                if (decision.tenant_id != server_->config_.entity_tenant_id) {
+                    response_.result(http::status::forbidden);
+                    response_.set(
+                        http::field::content_type, "application/json");
+                    response_.keep_alive(false);
+                    response_.body() =
+                        R"({"error":"Authenticated tenant does not own this CDC database"})";
                     response_.prepare_payload();
                     doWrite();
                     return;
@@ -20991,6 +21043,7 @@ void HttpServer::setMcpServer(
     mcp_batch_b3_registered_ = false;
     mcp_batch_b4_registered_ = false;
     mcp_batch_b6_registered_ = false;
+    mcp_batch_b9_registered_ = false;
     if (mcp_server_) {
         THEMIS_INFO("McpServer wired — AI Safety Layer HILG endpoints active at /v1/ai/*");
     } else {

@@ -5,6 +5,7 @@
 #include "index/vector_index.h"
 #include "server/auth_middleware.h"
 #include "server/policy_engine.h"
+#include "server/scoped_vector_writer_registry.h"
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
 
@@ -58,6 +59,8 @@ protected:
     database_ = std::make_shared<themis::RocksDBWrapper>(config);
     ASSERT_TRUE(database_->open());
     manager_ = std::make_shared<VectorIndexManager>(*database_);
+    registry_ =
+        std::make_shared<themis::server::ScopedVectorWriterRegistry>();
     policy_ = std::make_shared<PolicyEngine>();
     auth_ = std::make_shared<AuthMiddleware>();
     AuthMiddleware::TokenConfig token;
@@ -70,6 +73,10 @@ protected:
   }
 
   void TearDown() override {
+    if (registry_) {
+      registry_->clear();
+    }
+    registry_.reset();
     manager_.reset();
     if (database_) {
       database_->close();
@@ -98,6 +105,8 @@ protected:
         themis::VectorNamespaceIdentity{"tenant-a", "docs"},
         "docs-vectors", 3, VectorIndexManager::Metric::L2);
     ASSERT_TRUE(initialized.ok) << initialized.message;
+    ASSERT_TRUE(registry_->registerWriter(
+        {"tenant-a", "docs", "docs-vectors", manager_}));
   }
 
   [[nodiscard]] VectorIndexListReadContext context() const {
@@ -111,12 +120,13 @@ protected:
   [[nodiscard]] std::shared_ptr<VectorIndexListReadOperation>
   operation() const {
     return std::make_shared<VectorIndexListReadOperation>(
-        manager_, policy_, auth_, "tenant-a");
+        registry_, policy_, auth_, "tenant-a");
   }
 
   std::filesystem::path path_;
   std::shared_ptr<themis::RocksDBWrapper> database_;
   std::shared_ptr<VectorIndexManager> manager_;
+  std::shared_ptr<themis::server::ScopedVectorWriterRegistry> registry_;
   std::shared_ptr<PolicyEngine> policy_;
   std::shared_ptr<AuthMiddleware> auth_;
 };
@@ -153,6 +163,8 @@ TEST_F(VectorIndexListReadOperationTest,
   EXPECT_EQ(denied.error->code, VectorIndexListReadErrorCode::forbidden);
 
   grant("docs");
+  ASSERT_TRUE(registry_->registerWriter(
+      {"tenant-a", "docs", "docs-vectors", manager_}));
   const auto uninitialized =
       operation()->read(context(), {{"collection", "docs"}});
   ASSERT_TRUE(uninitialized.error);
@@ -161,9 +173,11 @@ TEST_F(VectorIndexListReadOperationTest,
 }
 
 TEST_F(VectorIndexListReadOperationTest,
-       RejectsLegacyManagerAndReturnsEmptyOnlyForExactAuthorizedNoMatch) {
+       RejectsLegacyManagerAndMissingBindingWithoutFallback) {
   ASSERT_TRUE(manager_->init(
                   "legacy", 3, VectorIndexManager::Metric::COSINE).ok);
+  ASSERT_TRUE(registry_->registerWriter(
+      {"tenant-a", "docs", "legacy", manager_}));
   const auto unscoped =
       operation()->read(context(), {{"collection", "docs"}});
   ASSERT_TRUE(unscoped.error);
@@ -171,13 +185,63 @@ TEST_F(VectorIndexListReadOperationTest,
 
   manager_.reset();
   manager_ = std::make_shared<VectorIndexManager>(*database_);
+  registry_->unregister("tenant-a", "docs");
   initializeManager();
   grant("other");
   const auto no_match =
       operation()->read(context(), {{"collection", "other"}});
-  ASSERT_TRUE(no_match.succeeded());
-  EXPECT_TRUE(no_match.result->indexes.is_array());
-  EXPECT_TRUE(no_match.result->indexes.empty());
+  ASSERT_TRUE(no_match.error);
+  EXPECT_EQ(no_match.error->code,
+            VectorIndexListReadErrorCode::provider_unavailable);
+}
+
+TEST_F(VectorIndexListReadOperationTest,
+       EnumeratesOnlyAuthorizedBindingsFromTheVerifiedTenant) {
+  initializeManager();
+  auto orders =
+      std::make_shared<VectorIndexManager>(*database_);
+  ASSERT_TRUE(orders->initScoped(
+                  themis::VectorNamespaceIdentity{"tenant-a", "orders"},
+                  "orders-vectors", 2,
+                  VectorIndexManager::Metric::COSINE).ok);
+  ASSERT_TRUE(registry_->registerWriter(
+      {"tenant-a", "orders", "orders-vectors", orders}));
+  auto protected_index =
+      std::make_shared<VectorIndexManager>(*database_);
+  ASSERT_TRUE(protected_index->initScoped(
+                  themis::VectorNamespaceIdentity{"tenant-a", "protected"},
+                  "protected-vectors", 1,
+                  VectorIndexManager::Metric::DOT).ok);
+  ASSERT_TRUE(registry_->registerWriter(
+      {"tenant-a", "protected", "protected-vectors",
+       protected_index}));
+  auto other_tenant =
+      std::make_shared<VectorIndexManager>(*database_);
+  ASSERT_TRUE(other_tenant->initScoped(
+                  themis::VectorNamespaceIdentity{"tenant-b", "secret"},
+                  "secret-vectors", 4,
+                  VectorIndexManager::Metric::COSINE).ok);
+  ASSERT_TRUE(registry_->registerWriter(
+      {"tenant-b", "secret", "secret-vectors", other_tenant}));
+  grant("orders");
+
+  const auto listed =
+      operation()->read(context(), nlohmann::json::object());
+  ASSERT_TRUE(listed.succeeded())
+      << (listed.error ? listed.error->message : std::string{});
+  ASSERT_EQ(listed.result->indexes.size(), 2u);
+  EXPECT_EQ(listed.result->indexes[0]["collection"], "docs");
+  EXPECT_EQ(listed.result->indexes[1]["collection"], "orders");
+  for (const auto &entry : listed.result->indexes) {
+    EXPECT_NE(entry["collection"], "protected");
+    EXPECT_NE(entry["collection"], "secret");
+  }
+
+  const auto filtered =
+      operation()->read(context(), {{"collection", "orders"}});
+  ASSERT_TRUE(filtered.succeeded());
+  ASSERT_EQ(filtered.result->indexes.size(), 1u);
+  EXPECT_EQ(filtered.result->indexes[0]["name"], "orders-vectors");
 }
 
 TEST_F(VectorIndexListReadOperationTest,
@@ -227,6 +291,7 @@ TEST_F(VectorIndexListReadOperationTest,
         return false;
       }));
   ASSERT_FALSE(scoped_key.empty());
+  ASSERT_TRUE(registry_->unregister("tenant-a", "docs"));
   manager_.reset();
   ASSERT_TRUE(database_->put(
       scoped_key, std::vector<std::uint8_t>{0xff, 0x00, 0x01}));
@@ -236,6 +301,8 @@ TEST_F(VectorIndexListReadOperationTest,
       themis::VectorNamespaceIdentity{"tenant-a", "docs"},
       "docs-vectors", 3, VectorIndexManager::Metric::L2);
   ASSERT_FALSE(recovery.ok);
+  ASSERT_TRUE(registry_->registerWriter(
+      {"tenant-a", "docs", "docs-vectors", manager_}));
 
   const auto outcome =
       operation()->read(context(), {{"collection", "docs"}});
@@ -253,7 +320,7 @@ TEST_F(VectorIndexListReadOperationTest,
                 .error->code,
             VectorIndexListReadErrorCode::provider_unavailable);
   VectorIndexListReadOperation missing_policy(
-      manager_, nullptr, auth_, "tenant-a");
+      registry_, nullptr, auth_, "tenant-a");
   EXPECT_EQ(missing_policy.read(context(), nlohmann::json::object())
                 .error->code,
             VectorIndexListReadErrorCode::provider_unavailable);

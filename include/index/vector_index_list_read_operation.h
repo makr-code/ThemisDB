@@ -1,6 +1,6 @@
 /**
  * @file vector_index_list_read_operation.h
- * @brief Authorized MCP publication of one host-owned vector index identity.
+ * @brief Authorized MCP publication of tenant-visible scoped vector identities.
  */
 
 // SPDX-License-Identifier: Apache-2.0
@@ -22,6 +22,10 @@ class AuthMiddleware;
 class PolicyEngine;
 class VectorIndexManager;
 
+namespace server {
+class ScopedVectorWriterRegistry;
+}
+
 namespace index {
 
 /// @brief Authenticated identity and cancellation state for one list request.
@@ -42,7 +46,7 @@ struct VectorIndexListReadContext {
 
 /// @brief Value-owned successful vector-index list.
 struct VectorIndexListReadResult {
-  /// @brief Zero or one exact manager identity entries.
+  /// @brief Exact authorized manager identity entries visible to the tenant.
   nlohmann::json indexes;
 };
 
@@ -79,7 +83,7 @@ struct VectorIndexListReadOutcome {
 
   /**
    * @brief Construct a valid list success.
-   * @param value Value-owned zero-or-one manager result.
+   * @param value Value-owned authorized manager results.
    * @return Outcome containing only the result.
    */
   [[nodiscard]] static VectorIndexListReadOutcome
@@ -100,23 +104,24 @@ struct VectorIndexListReadOutcome {
 };
 
 /**
- * @brief Publishes metadata from one exact host-owned `VectorIndexManager`.
+ * @brief Publishes authorized scoped vector identities from the host registry.
  *
- * The operation performs no provider discovery or authentication. An explicit
- * collection is policy-authorized before the manager is inspected. If no
- * collection is supplied, the manager must first expose a known scoped
- * tenant/collection identity, and that exact identity is authorized. Legacy or
- * unscoped manager identities are never published through this network path.
+ * The operation performs no provider discovery or authentication. The host
+ * registry supplies only bindings for the verified tenant. An explicit
+ * collection is policy-authorized before lookup and manager access. Without a
+ * filter, each tenant-local binding is authorized before its manager is
+ * inspected, and denied collections are omitted without cross-tenant
+ * disclosure. Legacy or unscoped managers are never used as fallback.
  *
  * @note Policy and credential fences remain held through value construction.
- *       The retained manager must remain host-owned and configuration-stable
- *       for the operation lifetime. No registry or fallback manager is used.
+ *       Retained managers must remain host-owned and configuration-stable for
+ *       the operation lifetime.
  */
 class VectorIndexListReadOperation {
 public:
   /**
    * @brief Construct one canonical operation from exact host-owned providers.
-   * @param vector_index Exact shared manager identity; null fails closed.
+   * @param registry Exact host-owned scoped manager registry; null fails closed.
    * @param policy_engine Exact shared tenant/collection policy identity;
    *        null fails closed.
    * @param auth Exact shared credential-currentness provider; null fails closed.
@@ -124,29 +129,30 @@ public:
    * @note All shared dependencies must outlive the operation and returned work.
    */
   VectorIndexListReadOperation(
-      std::shared_ptr<VectorIndexManager> vector_index,
+      std::shared_ptr<server::ScopedVectorWriterRegistry> registry,
       std::shared_ptr<PolicyEngine> policy_engine,
       std::shared_ptr<AuthMiddleware> auth,
       std::string database_tenant_id);
 
   /**
-   * @brief Read the one exact manager identity when it is authorized.
+   * @brief Read exact authorized manager identities.
    * @param context Authenticated principal, tenant, credential revision and
    *        optional cancellation/deadline state.
    * @param arguments Public MCP arguments. Only an optional string collection
    *        is accepted; identity-bearing arguments are rejected.
-   * @return At most one exact initialized manager identity, or an explicit
+   * @return Authorized initialized manager identities, or an explicit
    *         invalid, mismatch, denied, stale, unavailable, uninitialized,
    *         unscoped, inconsistent, cancelled or backend failure.
-   * @note A manager for another authorized collection produces an empty array;
-   *       unavailable or uninitialized managers never produce empty success.
+   * @note An unavailable or empty registry and inconsistent manager state
+   *       never produce empty success. Denied bindings are omitted from an
+   *       omitted-filter tenant snapshot; an explicit denied filter fails.
    */
   [[nodiscard]] VectorIndexListReadOutcome
   read(const VectorIndexListReadContext &context,
        const nlohmann::json &arguments) const;
 
 private:
-  std::shared_ptr<VectorIndexManager> vector_index_;
+  std::shared_ptr<server::ScopedVectorWriterRegistry> registry_;
   std::shared_ptr<PolicyEngine> policy_engine_;
   std::shared_ptr<AuthMiddleware> auth_;
   std::string database_tenant_id_;
@@ -154,7 +160,7 @@ private:
 
 /**
  * @brief Compose the canonical vector-index list operation.
- * @param vector_index Exact host-owned manager; no registry lookup is performed.
+ * @param registry Exact host-owned scoped manager registry.
  * @param policy_engine Exact host-owned policy provider.
  * @param auth Exact host-owned credential provider.
  * @param database_tenant_id Sole tenant configured for the host database.
@@ -162,7 +168,7 @@ private:
  */
 [[nodiscard]] std::shared_ptr<VectorIndexListReadOperation>
 makeVectorIndexListReadOperation(
-    std::shared_ptr<VectorIndexManager> vector_index,
+    std::shared_ptr<server::ScopedVectorWriterRegistry> registry,
     std::shared_ptr<PolicyEngine> policy_engine,
     std::shared_ptr<AuthMiddleware> auth,
     std::string database_tenant_id);

@@ -106,6 +106,7 @@
 #include "metadata/schema_manager.h"
 #include "metadata/schema_read_endpoints.h"
 #include "metadata/schema_read_operation.h"
+#include "metadata/schema_version_manager.h"
 #include "index/index_list_read_operation.h"
 #include "server/http_server.h"
 #endif
@@ -4811,6 +4812,25 @@ int main(int argc, char* argv[]) {
             server_config.tls_require_client_cert = server.value("tls_require_client_cert", false);
             server_config.tls_min_version = server.value("tls_min_version", std::string("TLSv1.3"));
             server_config.tls_cipher_list = server.value("tls_cipher_list", std::string{});
+            server_config.mcp_vector_inventory_page_limit =
+                server.value("mcp_vector_inventory_page_limit",
+                             server_config.mcp_vector_inventory_page_limit);
+            server_config.mcp_vector_inventory_cursor_ttl_seconds =
+                server.value("mcp_vector_inventory_cursor_ttl_seconds",
+                             server_config
+                                 .mcp_vector_inventory_cursor_ttl_seconds);
+            if (server_config.mcp_vector_inventory_page_limit == 0 ||
+                server_config.mcp_vector_inventory_page_limit > 10000) {
+                throw std::runtime_error(
+                    "mcp_vector_inventory_page_limit must be in [1, 10000]");
+            }
+            if (server_config
+                    .mcp_vector_inventory_cursor_ttl_seconds == 0 ||
+                server_config
+                    .mcp_vector_inventory_cursor_ttl_seconds > 3600) {
+                throw std::runtime_error(
+                    "mcp_vector_inventory_cursor_ttl_seconds must be in [1, 3600]");
+            }
         }
         if (const char* cert = std::getenv("THEMIS_WAL_GRPC_CERT_PATH")) {
             server_config.shard_rpc_tls_cert_path = cert;
@@ -5399,6 +5419,9 @@ int main(int argc, char* argv[]) {
 #ifdef THEMIS_ENABLE_HTTP_SERVER
         auto schema_manager = std::make_shared<themis::SchemaManager>(
             *db, secondary_index.get());
+        auto schema_version_manager =
+            std::make_shared<themis::SchemaVersionManager>(
+                *db, *schema_manager);
         auto schema_read_operation =
             themis::metadata::makeSchemaReadOperation(
                 schema_manager,
@@ -5415,6 +5438,7 @@ int main(int argc, char* argv[]) {
                 db, schema_manager, secondary_index,
                 server_config.metadata_security_provider);
         server_config.schema_manager = schema_manager;
+        server_config.schema_version_manager = schema_version_manager;
         server_config.schema_read_operation = schema_read_operation;
         server_config.metadata_stats_read_operation =
             metadata_stats_read_operation;

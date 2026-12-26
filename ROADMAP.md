@@ -293,6 +293,18 @@ repository-wide class-hierarchy census or a measured performance report.
   endpoint/tool migration remains separate. The isolated F: debug build linked
   `themis_server`; focused query/graph CTests and the complete MCP network
   CTest passed.
+
+  Batch B8 adds `vector_index_inventory`, a distinct index-owned administrative
+  MCP capability. It uses only the host-owned
+  `ScopedVectorWriterRegistry`, requires the existing MCP network `admin`
+  admission and then an AuthMiddleware fence for `vector:index:inventory`
+  before registry access. Registry register/unregister/clear changes advance a
+  monotonic source generation; exact manager validation produces truthful
+  `complete`, `partial` or `failed` pages. One opaque in-memory cursor is bound
+  to principal, tenant, credential revision, generation, fixed page limit and
+  expiry; caller offsets are rejected. No secondary-index inference, legacy
+  global manager, ANN probe/readiness label or fallback participates. The
+  ordinary tenant-scoped `vector_index_list` behavior is unchanged.
 - **themisctl client boundary — HTTP-only, CLI/server contract drift:** The
   CLI uses the HTTP API rather than direct RocksDB/QueryEngine providers, but
   `config validate` calls an unregistered route and successful `get`/`schema`

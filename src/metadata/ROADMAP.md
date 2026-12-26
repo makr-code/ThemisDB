@@ -87,6 +87,22 @@ explicit validation is not DML enforcement. See
   CTests passed, including real HTTP/WebSocket success, invalid documents,
   exact denial, stale credential, missing provider and unsupported type.
 
+### Batch B9: canonical MCP schema diff
+
+- [x] **P0: Publish `schema_diff` through one metadata-owned version-history
+  operation** (Target: 2026-12-26). Metadata owns the explicit endpoint and
+  `SchemaDiffReadOperation`; `McpServer` no longer registers or implements the
+  tool. The operation retains the exact shared `SchemaVersionManager`,
+  metadata security provider and `AuthMiddleware`. Exact collection
+  `READ_SCHEMA` and a current administrative credential fence precede every
+  manager call. The preserved input shape accepts optional string versions;
+  strict positive decimal parsing and omitted-version current resolution are
+  enforced. Successful publication augments the real manager diff with
+  `collection` and `diff_available=true`, including a truthful empty same-
+  version diff. No history parser, synthetic current schema or second manager
+  exists. `SchemaVersionManager` now serializes all public reads and writes
+  internally to support concurrent HTTP/MCP ownership without caller locks.
+
 ## In Progress
 
 - [x] **P0: Hold the cache lock through stale-cache reads**

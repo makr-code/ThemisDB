@@ -761,6 +761,51 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_schema_api_metadata_security.cpp")
     )
 endif()
 
+# Metadata - canonical MCP schema diff operation (Batch B9)
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_schema_diff_read_operation.cpp")
+    add_executable(test_schema_diff_read_operation_focused
+        test_schema_diff_read_operation.cpp
+    )
+
+    set(_schema_diff_operation_test_libs ${TEST_LIBS})
+    if(WIN32)
+        target_sources(test_schema_diff_read_operation_focused PRIVATE
+            ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
+        )
+        list(REMOVE_ITEM _schema_diff_operation_test_libs
+            GTest::gtest_main
+            ${TEST_GMOCK_LIB})
+        if(TARGET GTest::gtest)
+            list(APPEND _schema_diff_operation_test_libs GTest::gtest)
+        endif()
+    endif()
+
+    target_include_directories(test_schema_diff_read_operation_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+        ${THEMIS_ROOT_DIR}/src
+    )
+
+    target_link_libraries(test_schema_diff_read_operation_focused PRIVATE
+        ${_schema_diff_operation_test_libs}
+        themis_core
+        OpenSSL::Crypto
+        Threads::Threads
+    )
+
+    target_compile_definitions(test_schema_diff_read_operation_focused PRIVATE
+        THEMIS_TEST_BUILD=1
+    )
+
+    themis_register_module_focused_test(
+        MODULE metadata
+        NAME SchemaDiffReadOperationBatchB9FocusedTests
+        TARGET test_schema_diff_read_operation_focused
+        TIER unit
+        TIMEOUT 60
+        LABELS schema versioning diff mcp batch_b9
+    )
+endif()
+
 # Metadata - IMetadataChangeListener focused tests
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_metadata_change_listener.cpp")
     message(STATUS "Adding Metadata ChangeListener focused tests")

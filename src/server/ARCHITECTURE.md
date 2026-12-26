@@ -397,16 +397,16 @@ route status and ingress evidence are tracked by
 [SVR-SAGA-AUDIT-01](ROADMAP.md#in-progress). See the
 [SAGA audit API contract](API.md#saga-audit-batch-api).
 
-The Group 7 schema tools are registered, with `schema_validate` now
-contributed by metadata over the canonical schema-read operation. It validates
-the exact active table, requires collection-specific `READ_SCHEMA`, checks
-required/nullability and supported declared JSON types, and fails explicitly
-for unsupported declarations. `schema_diff` still returns
-`diff_available=false` with empty deltas and ignores its version inputs despite
-separate schema-version/diff APIs. `explain_query` returns an empty plan with
-cost `0` without calling a planner; the separate AQL explain API is not
-connected. Track the remaining provider wiring, truthful output and real-ingress
-tests in
+The Group 7 schema tools are now split by ownership. Metadata explicitly
+contributes `schema_validate` over the canonical schema read and
+`schema_diff` over the exact host-owned `SchemaVersionManager`. Both require
+collection-specific `READ_SCHEMA`; schema diff also retains an MCP
+administrative credential fence through synchronous history access. Its string
+versions are strictly positive decimal integers, omitted versions resolve to
+current, and same-version output is a real empty manager diff.
+`explain_query` still returns an empty plan with cost `0` without calling a
+planner; the separate AQL explain API is not connected. Track the remaining
+explain provider wiring and real-ingress tests in
 [SVR-MCP-SCHEMA-01](ROADMAP.md#short-term-3-6-months).
 
 The Group 1 graph tools are also incomplete: the default set registers
@@ -428,8 +428,13 @@ fail before query execution. Hybrid and RAG depend on that same failing path;
 the hybrid lexical leg is `CONTAINS` with a constant score, and the RAG
 `rerank` option only re-sorts existing scores. The host query engine retains
 the configured vector-index owner, but these handlers do not invoke an ANN
-provider; `vector_index_list` reports generic index metadata as `"ready"`
-without checking runtime state. The search unit
+provider. Batch B8's separate `vector_index_inventory` is an administrative
+index-owned operation over the exact host registry: MCP network `admin`
+admission and an operation `vector:index:inventory` credential fence are
+required before registry access. Its generation-bound snapshots publish
+complete/partial state and retain no caller-visible offset; at most one
+principal/credential-bound opaque continuation cursor is active. Tenant-scoped
+`vector_index_list` is unchanged. The search unit
 file's JSON/math fixtures do not invoke these handlers. See
 [SVR-MCP-VECTOR-01](ROADMAP.md#short-term-3-6-months).
 

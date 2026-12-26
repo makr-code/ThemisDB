@@ -1708,7 +1708,7 @@ json McpServer::handleToolsCall(const json& params) {
         if (name == "get_schema" || name == "list_indexes") {
             authorization_failure =
                 authorizeMetadataRead(metadata::MetadataOperation::READ_SCHEMA);
-        } else if (name == "schema_validate") {
+        } else if (name == "schema_validate" || name == "schema_diff") {
             if (args.contains("collection") &&
                 args["collection"].is_string() &&
                 !args["collection"].get_ref<const std::string&>().empty()) {
@@ -2193,19 +2193,6 @@ void McpServer::registerDefaultTools() {
     // ========================================================================
     // Group 7: Schema Extension Tools (Q4 2026)
     // ========================================================================
-
-    registerTool("schema_diff",
-        "Compare schema versions for a collection and return added/removed/changed fields",
-        {
-            {"type", "object"},
-            {"properties", {
-                {"collection", {{"type", "string"}, {"description", "Collection name"}}},
-                {"version_a",  {{"type", "string"}, {"description", "Base version (default: current)"}}},
-                {"version_b",  {{"type", "string"}, {"description", "Target version (optional)"}}}
-            }},
-            {"required", {"collection"}}
-        },
-        [this](const json& args) { return toolSchemaDiff(args); });
 
     registerTool("explain_query",
         "Return the query execution plan and cost estimate",
@@ -5406,49 +5393,6 @@ json McpServer::toolRagRetrieve(const json& args) {
             {"context_chunks",        chunks},
             {"total_tokens_estimate", total_tokens},
             {"retrieval_latency_ms",  static_cast<int>(latency_ms)}
-        };
-    } catch (const std::exception& e) {
-        return {{"error", e.what()}};
-    }
-}
-
-/**
- * @brief ============================================================================ Group 7: Schema Extension Tool Handlers (Q4 2026) ============================================================================
- * @param[in] args Input parameter.
- * @return Return value.
- * @details Calls: contains(), empty(), spdlog::warn(), json::object(), toolGetSchema(), spdlog::info(), json::array(), what().
- */
-
-json McpServer::toolSchemaDiff(const json& args) {
-    try {
-        if (!args.contains("collection") || args["collection"].get<std::string>().empty()) {
-            spdlog::warn("schema_diff: missing required parameter collection");
-            return {{"error", "missing parameter: collection"}};
-        }
-
-        const std::string collection = args["collection"].get<std::string>();
-
-        if (!schema_mgr_) {
-            return {
-                {"diff_available",  false},
-                {"collection",      collection},
-                {"current_schema",  json::object()},
-                {"note",            "SchemaManager not initialized"}
-            };
-        }
-
-        // Version tracking not yet available — return current schema with diff_available=false
-        json current_schema = schema_mgr_->toJSON();
-
-        spdlog::info("schema_diff: collection={} diff_available=false", collection);
-        return {
-            {"diff_available",  false},
-            {"collection",      collection},
-            {"current_schema",  current_schema},
-            {"added",           json::array()},
-            {"removed",         json::array()},
-            {"changed",         json::array()},
-            {"note",            "Schema version history not yet tracked; returning current schema only"}
         };
     } catch (const std::exception& e) {
         return {{"error", e.what()}};

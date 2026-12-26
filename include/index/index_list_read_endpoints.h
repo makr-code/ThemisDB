@@ -17,6 +17,7 @@ class McpServer;
 namespace themis::index {
 
 class IndexListReadOperation;
+class VectorIndexInventoryOperation;
 class VectorIndexListReadOperation;
 
 /**
@@ -46,5 +47,17 @@ void registerIndexListReadMcpEndpoint(
 void registerVectorIndexListMcpEndpoint(
     server::McpServer &server,
     std::shared_ptr<VectorIndexListReadOperation> operation);
+
+/**
+ * @brief Register the administrative MCP `vector_index_inventory` tool.
+ * @param server Borrowed MCP registry; registration must occur before start.
+ * @param operation Shared canonical global operation from the host-owned registry.
+ * @throws std::invalid_argument or std::logic_error for invalid registration.
+ * @note The operation performs the `vector:index:inventory` credential fence;
+ *       MCP network administrative admission remains transport-owned.
+ */
+void registerVectorIndexInventoryMcpEndpoint(
+    server::McpServer &server,
+    std::shared_ptr<VectorIndexInventoryOperation> operation);
 
 } // namespace themis::index

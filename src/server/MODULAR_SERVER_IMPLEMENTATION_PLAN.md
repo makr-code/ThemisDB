@@ -305,11 +305,15 @@ authorization, bounds and real-ingress acceptance.
 
 ### Current MCP schema-tool behavior
 
-The three Group 7 tools are registered, but their current data contracts are
-partially complete. `schema_diff` always returns `diff_available=false`, empty deltas and
-does not consume `version_a`/`version_b`; `SchemaVersionManager::diffVersions`
-and `SchemaDiffEngine` are separate providers. The MCP registration accepts
-version strings while the version manager takes numeric versions.
+The Group 7 schema tools are split between explicit metadata contributions and
+the remaining transport-local explain path. `schema_diff` is registered by
+metadata over the exact host-owned `SchemaVersionManager`; the version manager
+is internally synchronized for the shared HTTP/MCP ownership model. The
+adapter preserves optional string version inputs, strictly parses positive
+decimal values, resolves omissions to current and publishes the real manager
+diff. Exact collection `READ_SCHEMA` and credential currentness are checked
+before manager access. `SchemaDiffEngine` remains a separate schema-structure
+comparison utility and is not a second history provider.
 Batch B4 moved `schema_validate` into a metadata-owned operation and explicit
 endpoint contribution. It reads the exact active table through the host-owned
 canonical schema operation, requires collection-specific `READ_SCHEMA`, checks
@@ -318,8 +322,8 @@ explicit unsupported-type error for unknown declarations. `explain_query`
 still returns empty nodes and zero cost without using a planner, although a
 separate AQL explain API exists. The schema/explain fixtures in
 `test_mcp_search_tools.cpp` do not establish provider behavior; focused Batch
-B4 operation/registry and real HTTP/WebSocket tests cover validation. Track
-the remaining diff and explain provider wiring in
+B4/B9 operation, endpoint and real HTTP/WebSocket tests cover validation and
+diff publication. Track the remaining explain provider wiring in
 [SVR-MCP-SCHEMA-01](ROADMAP.md#short-term-3-6-months) and the
 [MCP extension plan](../../docs/de/apis/MCP_TOOL_EXTENSION_PLAN.md).
 

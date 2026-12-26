@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-12-25"
-Last Updated: "2026-12-25"
+Last Updated: "2026-12-26"
 Status: "draft"
 AI_Used: true
 AI_Models: "MAI Code 2"
@@ -32,9 +32,10 @@ Exact model backend not verifiable from final document text alone.
 - An uninitialized/unavailable manager is explicit, not an empty success.
 - `collection` filter is exact and validated. Every non-empty filter requires
   exact tenant collection read authorization before vector provider access.
-- Missing filter semantics preserve the existing list behavior only when the
-  manager has a known namespace and the caller is authorized for that exact
-  collection; global unscoped enumeration is not allowed.
+- Omitted collection uses the exact host-owned `ScopedVectorWriterRegistry`
+  tenant snapshot and publishes only bindings with exact tenant/collection
+  read authorization. This is multi-index tenant listing, not global
+  enumeration.
 - Principal, tenant and credential revision come only from authenticated MCP
   context. Missing/stale/denied/provider/backend outcomes are typed.
 - Preserve tool name and basic input schema/output `indexes` array.
@@ -42,8 +43,9 @@ Exact model backend not verifiable from final document text alone.
 ## Out of scope
 
 - Semantic search, hybrid search and RAG provider wiring.
-- Enumerating multiple dynamically created vector indexes; the current host
-  owns one `VectorIndexManager` identity and no truthful registry exists.
+- Global or administrative cross-tenant inventory. That is a separate B8
+  capability requiring `vector:index:inventory`, a real completeness provider
+  and a source-generation contract.
 - Index mutation, readiness probes for unavailable ANN backends, or fallback
   labels.
 
@@ -61,3 +63,16 @@ Exact model backend not verifiable from final document text alone.
   statistics.
 - Do not enumerate global manager state without tenant/collection authorization.
 - Do not create another vector manager or a compatibility adapter.
+
+## Scope amendment (2026-12-26)
+
+The original single-manager inventory assumption was superseded after confirming
+that the host already owns `ScopedVectorWriterRegistry` with exact configured
+scoped managers. Batch B7 therefore reads that registry, supports real
+multi-index listing only within the authenticated tenant, and never uses the
+legacy/global manager as fallback. Administrative system-wide inventory is
+planned separately in `BATCH_B8_GLOBAL_VECTOR_INDEX_INVENTORY_PLAN.md`.
+
+ANN fallback remains a retrieval-execution concern. The list endpoint does not
+probe an ANN backend, claim readiness, or describe completeness; any future
+fallback requires its own backend/partial-result/failure contract.

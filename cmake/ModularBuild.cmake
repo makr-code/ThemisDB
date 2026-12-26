@@ -517,7 +517,6 @@ set(THEMIS_STORAGE_SOURCES
     ../src/metadata/schema_validation_operation.cpp
     ../src/metadata/metadata_stats_read_operation.cpp
     ../src/index/index_list_read_operation.cpp
-    ../src/index/vector_index_list_read_operation.cpp
     ../src/metadata/statistics_collector.cpp
     ../src/metadata/information_schema.cpp
     ../src/metadata/schema_constraints.cpp
@@ -1909,6 +1908,9 @@ set(THEMIS_INGESTION_SOURCES
 )
 
 set(THEMIS_NETWORK_SOURCES
+    ../src/index/vector_index_inventory_operation.cpp
+    ../src/index/vector_index_list_read_operation.cpp
+    ../src/metadata/schema_diff_read_operation.cpp
     # Execution module implementation required by HttpServer wiring.
     ../src/execution/query_scheduler.cpp
     ../src/execution/thread_pool_manager.cpp
@@ -2018,9 +2020,11 @@ set(THEMIS_NETWORK_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/api/http_endpoint_registration.cpp>
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/metadata/endpoints/http_schema_read.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_schema_read.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_schema_diff.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_schema_validation.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/metadata/endpoints/mcp_metadata_stats_read.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/index/endpoints/mcp_index_list_read.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/index/endpoints/mcp_vector_index_inventory.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/index/endpoints/mcp_vector_index_list.cpp>
     ../src/server/ranger_adapter.cpp
     ../src/security/query_masking_policy.cpp

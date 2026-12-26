@@ -305,6 +305,20 @@ Top modules by incoming dependency count:
 | `rag` | 1 | `llm_wiki` |
 | `security` | 1 | `auth` |
 
+## Administrative Vector Index Inventory
+
+The `index` module contributes a distinct `vector_index_inventory` MCP
+operation to the `server` host. The server's existing administrative network
+admission is followed by an index-owned `vector:index:inventory` credential
+fence before access to the host-owned `ScopedVectorWriterRegistry`. Immutable
+generation-bound snapshots preserve exact tenant, collection, logical index and
+manager metadata. The publication contract is explicitly complete/partial or
+failed; one opaque, expiring in-memory continuation cursor is bound to the
+authenticated principal, tenant, credential revision, source generation and
+fixed page limit. No secondary-index inference, legacy global manager, ANN
+probe/readiness invention or fallback participates. The tenant-scoped
+`vector_index_list` dependency is unchanged.
+
 ## Dependency Evaluation
 
 Inter-tier dependency flow counts:

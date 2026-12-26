@@ -96,6 +96,21 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   production server build succeeded, and operation, registry and the complete
   MCP network CTest passed over HTTP/WebSocket.
 
+### Batch B9: canonical MCP schema diff
+
+- [x] **SVR-MCP-B9-01: Publish the persisted schema diff through metadata
+  ownership** (Target: 2026-12-26). `McpServer` no longer registers or
+  implements `schema_diff`. `HttpServer` composes the explicit metadata
+  endpoint from the exact host-owned `SchemaVersionManager`, metadata
+  authorization provider and `AuthMiddleware`. The public `collection`
+  requirement and optional string versions are preserved. Positive decimal
+  parsing, omitted-version current resolution, exact collection `READ_SCHEMA`,
+  current-credential fencing and typed input/history/version/stale/backend
+  outcomes are enforced before publication. Equal versions return the real
+  empty manager diff. The shared manager serializes its public calls internally
+  for concurrent HTTP/MCP consumers. No history parser or second provider is
+  introduced.
+
 ### Batch B5: host-owned MCP query provider
 
 - [x] **SVR-MCP-B5-01: Share the process query engine with MCP without a
@@ -1656,8 +1671,11 @@ and storage closes exactly once.
   using the same score, source data contains only ID/collection, and
   `max_chunk_tokens` is neither validated nor measured with a tokenizer
   (content length is estimated as characters divided by four). `vector_index_list`
-  delegates to generic index metadata and labels returned entries `"ready"`
-  without checking backend readiness.
+  is now the truthful tenant-scoped registry operation, while the separate
+  Batch B8 `vector_index_inventory` is the only administrator-wide inventory.
+  It requires MCP `admin` network admission plus the exact
+  `vector:index:inventory` fence, a generation-bound registry snapshot and
+  complete/partial/failed publication; it does not probe retrieval readiness.
   The 19 Group 2 cases in `test_mcp_search_tools.cpp` construct argument
   calculations or JSON fixtures instead of invoking handlers.
   `SearchAndBoundQueriesDoNotReportUnavailableBackendsAsEmptyResults` in
@@ -1674,10 +1692,9 @@ and storage closes exactly once.
   behavior, against a configuration-matched baseline.
 - [~] **SVR-MCP-SCHEMA-01: Complete schema tools against canonical providers**
   (Target: Q1 2027). The tools are registered, but their current handlers are
-  partially wired: `schema_diff` always reports `diff_available=false`, returns empty
-  deltas and does not use `version_a`/`version_b`; wire it to
-  `SchemaVersionManager::diffVersions`/`SchemaDiffEngine` and align the
-  version input type with the provider contract. Batch B4 closed the
+  partially wired. Batch B9 closed the schema-diff provider and version-input
+  slice through the metadata-owned endpoint and internally synchronized
+  host version manager. Batch B4 closed the
   `schema_validate` provider, authorization and supported-type slice; its
   operation validates the exact active table schema and rejects unsupported
   declared types explicitly.
@@ -1685,11 +1702,10 @@ and storage closes exactly once.
   connect the real AQL explain path and explicitly reject unsupported
   languages rather than emitting a plan-shaped placeholder. Existing
   `test_mcp_search_tools.cpp` schema/explain cases still construct expected
-  JSON fixtures, while focused Batch B4 tests exercise the canonical
-  validation operation and real HTTP/WebSocket ingress. Add real MCP
-  invocation tests for versioned diffs, valid plans and invalid/unsupported
-  query types. The schema history, diff and AQL explain APIs exist separately
-  and remain unwired into those MCP handlers.
+  JSON fixtures, while focused Batch B4/B9 tests exercise canonical
+  validation/diff operations and real HTTP/WebSocket ingress. Add real MCP
+  invocation tests for valid plans and invalid/unsupported query types. The
+  AQL explain API exists separately and remains unwired into its MCP handler.
 
 - [~] **SVR-MCP-TOOL-01: Enforce registered MCP tool schemas before dispatch**
   (Target: Q1 2027). `registerTool` stores each `input_schema` and

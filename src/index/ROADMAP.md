@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-24"
+Last Updated: "2026-12-26"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -39,6 +39,42 @@ Production index runtime exists across vector/secondary/spatial/graph indexing, 
   `McpBatchB1E2EFocusedTests`, including effective network discovery/call,
   shared manager identity, denial and stale-credential non-invocation.
   Graph/query manager migration is outside this batch.
+
+  ### Batch B7: canonical MCP scoped vector-index listing
+
+  - [x] **P0: Replace the MCP-local `vector_index_list` handler with an
+    index-owned typed operation and endpoint.** The operation reads the exact
+    host-owned `ScopedVectorWriterRegistry`, supplies a tenant-only binding
+    snapshot, authorizes every exact collection and fences policy/credential
+    state before manager access. It publishes real manager identity, dimension,
+    metric, vector count and truthful `initialized` state. It never enumerates
+    secondary-index metadata and never uses the legacy/global manager as a
+    fallback. Null, missing, uninitialized, unscoped and inconsistent states are
+    terminal typed outcomes.
+  - [x] **P0: Support configured multi-index tenant visibility.** Multiple
+    scoped bindings for one tenant are listed only where exact read grants
+    exist; explicit filters use exact lookup. Cross-tenant and denied bindings
+    are non-disclosed. Operation, endpoint and real HTTP/WebSocket coverage
+    exercise multiple bindings, filtering, missing providers and no fallback.
+  ### Batch B8: authorized global vector-index inventory
+
+  - [x] **P0: Add a distinct administrative MCP inventory.** The index module
+    owns `vector_index_inventory` and composes it only from the host
+    `ScopedVectorWriterRegistry`. Existing MCP network `admin` admission is
+    followed by an AuthMiddleware commit fence for the exact
+    `vector:index:inventory` scope before any registry snapshot.
+  - [x] **P0: Define source generation and truthful completeness.**
+    Registration, successful unregister and clear advance the registry
+    generation. Immutable snapshots retain copied bindings and classify
+    complete/partial/failed source state; manager inconsistency is explicit
+    partial output and mutation is a failed generation mismatch.
+  - [x] **P0: Add operation-owned pagination.** The tool has one opaque,
+    expiring in-memory continuation cursor bound to principal, tenant,
+    credential revision, source generation and the server-owned page limit.
+    Offset is unsupported; stale, unknown and expired cursors fail explicitly.
+  - [x] **P0: Preserve ANN and tenant-list boundaries.** No legacy manager,
+    secondary index, ANN probe, readiness label or fallback participates.
+    `vector_index_list` remains tenant-scoped and unchanged.
 
 **Wave Alignment (see root ROADMAP.md § Program Execution Model):**
 - **Wave B (Q3–Q4 2026):** AnnFrontdoor+vector integration gates, GPU backend validation (CUDA/HIP), hybrid retrieval Phase B (buffer lifecycle RAII, concurrency ThreadSanitizer)

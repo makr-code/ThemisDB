@@ -96,6 +96,27 @@ unavailable provider, missing table and unsupported declarations remain typed
 errors. Normal valid/invalid results preserve `{valid,errors,validation_scope}`
 with the existing `required_fields` compatibility label.
 
+## Canonical schema-diff contract
+
+`makeSchemaDiffReadOperation()` retains the one shared host-owned
+`SchemaVersionManager`, metadata security provider and `AuthMiddleware`. The
+manager itself owns the same `SchemaManager` used by HTTP schema APIs. No MCP
+local manager, raw history reader, synthetic snapshot or second provider is
+created.
+
+The explicit `schema_diff` contribution preserves `collection` as the only
+required property and accepts optional string `version_a`/`version_b`. They are
+parsed as strict positive decimal integers; omission resolves to the persisted
+current version. The operation asserts exact `READ_SCHEMA` on `collection` and
+revalidates the MCP administrative credential fence before any history or
+snapshot read. A same-version comparison publishes the real manager's empty
+arrays with `collection` and `diff_available=true`.
+
+Invalid input, denial, unavailable provider, missing history, missing version,
+stale credential, cancellation, deadline and backend failure are distinct.
+`SchemaVersionManager` serializes every public read/write call internally, so
+HTTP and MCP share the manager without an external transport lock.
+
 ## Canonical statistics-read contract
 
 `makeMetadataStatsReadOperation()` binds the host-owned database and

@@ -34,8 +34,23 @@ public:
     static constexpr int64_t kRedeliveryTimeoutMs = 5000;
 
     explicit CdcWebSocketHandler(size_t max_pending_ack = kMaxPendingAck,
-                                  ConsumerGroupManager* group_manager = nullptr)
-        : max_pending_ack_(max_pending_ack), group_manager_(group_manager) {}
+                                  ConsumerGroupManager* group_manager = nullptr,
+                                  std::string identity_scope = "")
+        : max_pending_ack_(max_pending_ack)
+        , group_manager_(group_manager)
+        , identity_scope_(std::move(identity_scope)) {}
+
+    /**
+     * @brief Build an unambiguous persistent identity scope.
+     * @param tenant_id Verified database tenant identifier.
+     * @param principal_id Authenticated principal identifier.
+     * @return Length-delimited, versioned scope safe for persistent CDC IDs.
+     * @note Identifiers may contain delimiter characters; callers must pass the
+     *       authenticated values without normalizing away significant bytes.
+     */
+    [[nodiscard]] static std::string makeIdentityScope(
+        const std::string& tenant_id,
+        const std::string& principal_id);
 
     /**
      * @brief Apply a subscribe, unsubscribe, or acknowledgement control frame.
@@ -124,12 +139,20 @@ private:
      */
     static nlohmann::json buildEventFrame(const Changefeed::ChangeEvent& ev,
                                           const std::string& sub_id);
+    [[nodiscard]] std::string scopeGroupId(
+        const std::string& group_id,
+        const std::string& collection) const;
+    [[nodiscard]] std::string scopeConsumerId(
+        const std::string& consumer_id) const;
+    static void appendIdentityComponent(
+        std::string& target, const std::string& value);
 
     std::unordered_map<std::string, Subscription> subscriptions_;
     mutable std::mutex mu_;
     std::atomic<uint64_t> ws_overflow_total_{0};
     size_t max_pending_ack_{kMaxPendingAck};
     ConsumerGroupManager* group_manager_{nullptr};  ///< Not owned; may be nullptr
+    std::string identity_scope_;
 };
 
 } // namespace cdc

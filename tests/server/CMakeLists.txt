@@ -167,6 +167,7 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
 
     if((_stem STREQUAL "test_mcp_graph_query" OR
         _stem STREQUAL "test_mcp_entity_read_endpoint" OR
+        _stem STREQUAL "test_mcp_schema_diff_endpoint" OR
         _stem STREQUAL "test_mcp_schema_validation_endpoint" OR
         _stem STREQUAL "test_mcp_query_read_endpoint" OR
         _stem STREQUAL "test_mcp_vector_index_list_endpoint" OR
@@ -291,6 +292,7 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     endif()
     if(_stem STREQUAL "test_mcp_graph_query" OR
        _stem STREQUAL "test_mcp_entity_read_endpoint" OR
+       _stem STREQUAL "test_mcp_schema_diff_endpoint" OR
        _stem STREQUAL "test_mcp_schema_validation_endpoint" OR
        _stem STREQUAL "test_mcp_query_read_endpoint" OR
        _stem STREQUAL "test_mcp_vector_index_list_endpoint" OR
@@ -488,7 +490,8 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TIMEOUT 120
             LABELS wave_b release_critical server mcp entity
         )
-    elseif(_stem STREQUAL "test_mcp_schema_validation_endpoint")
+    elseif(_stem STREQUAL "test_mcp_schema_diff_endpoint" OR
+           _stem STREQUAL "test_mcp_schema_validation_endpoint")
         themis_register_module_focused_test(
             MODULE server
             NAME ${_ctest}

@@ -312,7 +312,8 @@ Die Arbeit ist offen als
 
 **Wave:** B (Q4 2026)  
 **Priorität:** Hoch  
-**Implementierungsaufwand:** Noch zu bestimmen; die Handler sind registriert, aber Schema-Versionen und Query-Pläne sind nicht angebunden.
+**Implementierungsaufwand:** Für `explain_query` noch offen; Schema-Diff und
+Schema-Validierung sind als explizite Metadata-Beiträge kanonisch verdrahtet.
 
 | Tool-Name | Beschreibung | Ziel |
 |---|---|---|
@@ -320,14 +321,16 @@ Die Arbeit ist offen als
 | `schema_validate` | Schema gegen bekannte Constraints validieren | Q4 2026 |
 | `explain_query` | Query-Execution-Plan ohne Ausführung abrufen | Q4 2026 |
 
-**Quellstatus (2026-12-25):** Die drei Tools sind registriert, aber nur
-`schema_validate` ist im Batch B4 kanonisch verdrahtet.
-[`toolSchemaDiff`](../../../src/server/mcp_server.cpp)
-liefert immer `diff_available=false` mit leeren Deltas, ignoriert
-`version_a`/`version_b` und ruft `toolGetSchema` ohne
-collection-spezifische Argumente auf. [`SchemaVersionManager::diffVersions`](../../../include/metadata/schema_version_manager.h)
-und [`SchemaDiffEngine`](../../../include/metadata/schema_diff.h) existieren
-separat; der MCP-Vertrag verwendet Versionsstrings, der Manager `uint64_t`.
+**Quellstatus (2026-12-26):** `schema_diff` ist im Batch B9 als
+`registerSchemaDiffMcpEndpoint()` der Metadata-Schicht publiziert. Die
+Operation verwendet genau den hosteigenen
+[`SchemaVersionManager`](../../../include/metadata/schema_version_manager.h),
+nicht den unabhängigen statischen
+[`SchemaDiffEngine`](../../../include/metadata/schema_diff.h). Die
+Versionsstrings werden streng als positive Dezimalzahlen gelesen; fehlende
+Versionen werden auf `current` aufgelöst, und gleiche Versionen ergeben einen
+echten leeren Diff. Exaktes `READ_SCHEMA` und die aktuelle MCP-
+Credential-Bindung werden vor jedem History-Zugriff geprüft.
 `schema_validate` wird durch die Metadata-Schicht über den hosteigenen
 kanonischen Schema-Read publiziert. Die Operation prüft vor dem Provider-Zugriff
 exaktes `READ_SCHEMA` für die Collection, validiert Pflicht/Nullability und
@@ -340,8 +343,8 @@ existiert in [`aql_runner.h`](../../../include/query/aql_runner.h), ist aber
 nicht angebunden; andere deklarierte Sprachen benötigen einen echten Planner
 oder eine explizite Unsupported-Antwort. Die Tests in
 `test_mcp_search_tools.cpp` prüfen für Schema/Explain JSON-Fixtures statt der
-Handler. Batch-B4-spezifische Operation-, Registry- sowie reale HTTP/WS-Tests
-decken dagegen `schema_validate`. Siehe
+Handler. Batch-B4/B9-spezifische Operation-, Registry- sowie reale HTTP/WS-Tests
+decken `schema_validate` und `schema_diff`. Siehe
 [SVR-MCP-SCHEMA-01](../../../src/server/ROADMAP.md#short-term-3-6-months).
 
 ---
@@ -359,7 +362,7 @@ decken dagegen `schema_validate`. Siehe
 
 - [x] Initiale Handler für `kg_neighbours`, `kg_shortest_path` und `kg_node_properties` registriert (2026-08-26); begrenzte Provider-Ausführung und Ergebnisverträge bleiben offen, `kg_subgraph` ist nicht registriert: [SVR-MCP-GRAPH-01](../../../src/server/ROADMAP.md#short-term-3-6-months)
 - [x] Initiale Registrierungen für `semantic_search`, `hybrid_search`, `rag_retrieve` und `vector_index_list` angelegt (2026-08-26); reale Provider-Ausführung und Ergebnisverträge bleiben offen: [SVR-MCP-VECTOR-01](../../../src/server/ROADMAP.md#short-term-3-6-months)
-- [x] Initiale Registrierungen für `schema_diff`, `schema_validate`, `explain_query` angelegt (2026-08-26); `schema_validate` ist im Batch B4 auf einen kanonischen Metadata-Provider migriert, während Diff-/Explain-Provider-Verträge unter [SVR-MCP-SCHEMA-01](../../../src/server/ROADMAP.md#short-term-3-6-months) offen bleiben.
+- [x] Initiale Registrierungen für `schema_diff`, `schema_validate`, `explain_query` angelegt (2026-08-26); `schema_validate` und `schema_diff` sind in den Batches B4/B9 auf kanonische Metadata-Provider migriert, der Explain-Provider-Vertrag bleibt unter [SVR-MCP-SCHEMA-01](../../../src/server/ROADMAP.md#short-term-3-6-months) offen.
 - [ ] `plugin_list`, `llm_model_list`, `llm_model_status` implementieren
 
 ### Phase 3: Fehlerbehandlung & Edge Cases (Q4 2026)
@@ -615,10 +618,8 @@ json toolTokenValidate(const json& args);
 json toolSecurityScanStatus(const json& args);
 
 // Gruppe 7: Schema (Ergänzungen)
-json toolSchemaDiff(const json& args);
 json toolExplainQuery(const json& args);
-// schema_validate: expliziter Beitrag aus
-// metadata/registerSchemaValidationMcpEndpoint()
+// schema_diff/schema_validate: explizite Metadata-Beiträge
 ```
 
 **Backend-Abhängigkeiten:**
@@ -632,7 +633,8 @@ json toolExplainQuery(const json& args);
 | Schema-Validierung | Host-eigene `SchemaReadOperation` und `IMetadataSecurityProvider` über `SchemaValidationOperation`; kein zweiter SchemaManager |
 | Updates-Tools | `update_api_handler.h` |
 | Audit-Tools | Vorhandene Kandidaten `audit_api_handler.h`, `auth_middleware.h`; kein MCP-Provider oder vertrauenswürdiger Caller-Kontext |
-| Schema-Tools | `SchemaManager` ist angebunden; `SchemaVersionManager`/`SchemaDiffEngine` und Query-/AQL-Explain-Provider sind noch nicht mit den MCP-Handlern verbunden |
+| Schema-Diff | Ein hosteigener, intern synchronisierter `SchemaVersionManager`, Metadata-RBAC und `AuthMiddleware`; kein zweiter History-Provider |
+| Schema-Explain | Query-/AQL-Explain-Provider ist noch nicht mit dem MCP-Handler verbunden |
 
 ---
 
@@ -644,7 +646,7 @@ json toolExplainQuery(const json& args);
 |---|---|
 | [`tests/server/test_mcp_kg_tools.cpp`](../../../tests/server/test_mcp_kg_tools.cpp) | Drei Tests: fehlende Pflichtfelder, Datenbank nicht angebunden und gleicher Start-/Zielknoten ohne Datenbank; keine Backend-Ergebnis-, Zyklus-, Limit- oder `kg_subgraph`-Abdeckung |
 | `tests/server/test_mcp_search_tools.cpp` | 19 Group-2-Tests mit lokalen Argumentberechnungen und JSON-Fixtures; keine MCP-Handleraufrufe. Die sieben Group-7-Fälle sind ebenfalls Fixture-/Formtests |
-| [`tests/server/test_mcp_graph_query.cpp`](../../../tests/server/test_mcp_graph_query.cpp) | Direkte AQL-Traversierung; Graph-Tool-Fehlerfälle inklusive negativer `max_hops`, aber keine erfolgreiche Graph-Ergebnisabbildung oder positive Ausführungsgrenzen; Search-Handler werden nur bei nicht angebundener Datenbank auf Fehler geprüft. Der Dispatcher-Test weist nur Nicht-Objekt-Argumente zurück, nicht Verletzungen des registrierten Schemas. `schema_validate` wird stattdessen durch Batch-B4-spezifische Operation-, Registry- und Netzwerk-Tests abgedeckt; `schema_diff`/`explain_query` bleiben ohne Handlerabdeckung |
+| [`tests/server/test_mcp_graph_query.cpp`](../../../tests/server/test_mcp_graph_query.cpp) | Direkte AQL-Traversierung; Graph-Tool-Fehlerfälle inklusive negativer `max_hops`, aber keine erfolgreiche Graph-Ergebnisabbildung oder positive Ausführungsgrenzen; Search-Handler werden nur bei nicht angebundener Datenbank auf Fehler geprüft. Der Dispatcher-Test weist nur Nicht-Objekt-Argumente zurück, nicht Verletzungen des registrierten Schemas. `schema_validate`/`schema_diff` werden durch B4/B9-Operation-, Registry- und Netzwerk-Tests abgedeckt; `explain_query` bleibt ohne Handlerabdeckung |
 | `tests/server/test_mcp_network.cpp` | Prüft die HTTP-Umwandlung eines registrierten Prompt-Schemas in Argumentdeskriptoren; kein Transport-Paritätstest für stdio/SSE/Standalone-WebSocket und keine Ausführung der typisierten Standardargumente |
 | `tests/server/test_mcp_sdk_interop.py` | Ruft `simple_query` mit `node_type` auf; prüft weder das als Integer deklarierte `limit` noch die Argumentverwendung der anderen Standard-Prompts |
 | `tests/server/test_mcp_plugin_tools.cpp` | Geplant, derzeit nicht vorhanden: plugin_list, plugin_load (Signatur OK/NOK), plugin_unload |

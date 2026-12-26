@@ -10039,6 +10039,13 @@
           "input_contract": "N/A",
           "namespace": "delete() ≤3 µs",
           "output_contract": "1 writer + 32 readers"
+        },
+        {
+          "api": "`vector_index_inventory`",
+          "errors": "Typed forbidden, stale credential/source/cursor, provider and cancellation failures",
+          "input_contract": "Trusted principal/tenant/revision; optional bounded limit or opaque cursor",
+          "namespace": "`themis::index::VectorIndexInventoryOperation`",
+          "output_contract": "Generation-bound complete/partial/failed inventory with exact registry and manager metadata"
         }
       ],
       "consumed_by": [
@@ -10052,7 +10059,7 @@
       "has_public_plugin": false,
       "name": "index",
       "namespace": "themis::index",
-      "purpose": "Index structures (HNSW, B-tree, R-tree)",
+      "purpose": "Index structures plus scoped/global administrative vector-index publication",
       "src_path": "src/index/",
       "tier": "T1"
     },

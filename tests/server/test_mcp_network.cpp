@@ -20,6 +20,7 @@
 #include "metadata/schema_manager.h"
 #include "metadata/schema_read_endpoints.h"
 #include "metadata/schema_read_operation.h"
+#include "metadata/schema_version_manager.h"
 #include "metadata/schema_validation_operation.h"
 #include "mcp_test_access.h"
 #include "query/query_engine.h"
@@ -27,6 +28,7 @@
 #include "server/mcp_server.h"
 #include "server/mcp_subscription_stream.h"
 #include "server/policy_engine.h"
+#include "server/scoped_vector_writer_registry.h"
 #include "server/shard_repair_api_handler.h"
 #include "server/tenant_entity_operation_service.h"
 #include "server/tenant_manager.h"
@@ -76,7 +78,8 @@ struct McpHttpTestAccess {
         tenant.token = "mcp-network-tenant-token";
         tenant.user_id = "mcp-tenant-admin";
         tenant.tenant_id = "tenant-a";
-        tenant.scopes = {"admin", "schema:read", "data:read", "data:write"};
+        tenant.scopes = {"admin", "schema:read", "data:read", "data:write",
+                         "vector:index:inventory"};
         server.auth_->addToken(std::move(tenant));
         themis::AuthMiddleware::TokenConfig denied;
         denied.token = "mcp-network-denied-token";
@@ -767,6 +770,7 @@ protected:
     virtual bool useCountingBatchB1Sources() const { return false; }
     virtual bool makeBatchB1OperationsAvailable() const { return true; }
     virtual bool makeSchemaValidationOperationAvailable() const { return true; }
+    virtual bool makeSchemaDiffOperationAvailable() const { return true; }
     virtual bool useUnsupportedSchemaValidationType() const { return false; }
     virtual bool makeEntityOperationAvailable() const { return true; }
     virtual bool initializeScopedVectorManager() const { return false; }
@@ -817,6 +821,35 @@ protected:
             entity.setField("vector_ownership", *encoded);
             const auto added = vector_->addEntity(entity);
             ASSERT_TRUE(added.ok) << added.message;
+            scoped_vector_registry_ =
+                std::make_shared<
+                    themis::server::ScopedVectorWriterRegistry>();
+            ASSERT_TRUE(scoped_vector_registry_->registerWriter(
+                {"tenant-a", "orders", "orders-vectors", vector_}));
+            archive_vector_ =
+                std::make_shared<themis::VectorIndexManager>(*db_);
+            const auto archive_initialized = archive_vector_->initScoped(
+                themis::VectorNamespaceIdentity{"tenant-a", "archive"},
+                "archive-vectors", 2,
+                themis::VectorIndexManager::Metric::L2);
+            ASSERT_TRUE(archive_initialized.ok)
+                << archive_initialized.message;
+            ASSERT_TRUE(scoped_vector_registry_->registerWriter(
+                {"tenant-a", "archive", "archive-vectors",
+                 archive_vector_}));
+            cross_tenant_vector_ =
+                std::make_shared<themis::VectorIndexManager>(*db_);
+            const auto cross_tenant_initialized =
+                cross_tenant_vector_->initScoped(
+                    themis::VectorNamespaceIdentity{
+                        "tenant-b", "secret"},
+                    "secret-vectors", 1,
+                    themis::VectorIndexManager::Metric::DOT);
+            ASSERT_TRUE(cross_tenant_initialized.ok)
+                << cross_tenant_initialized.message;
+            ASSERT_TRUE(scoped_vector_registry_->registerWriter(
+                {"tenant-b", "secret", "secret-vectors",
+                 cross_tenant_vector_}));
         }
         query_engine_ = std::make_shared<themis::query::QueryEngine>(
             *db_, *secondary_, *graph_, vector_.get(), nullptr);
@@ -824,6 +857,9 @@ protected:
             *db_, *secondary_, *graph_, *vector_);
         schema_manager_ = std::make_shared<themis::SchemaManager>(
             *db_, secondary_.get());
+        schema_version_manager_ =
+            std::make_shared<themis::SchemaVersionManager>(
+                *db_, *schema_manager_);
 
         themis::server::HttpServer::Config config;
         config.host = "127.0.0.1";
@@ -843,6 +879,10 @@ protected:
             themis::metadata::MetadataOperation::READ_STATISTICS,
             "*");
         config.schema_manager = schema_manager_;
+        config.schema_version_manager =
+            makeSchemaDiffOperationAvailable()
+                ? schema_version_manager_
+                : nullptr;
         config.schema_read_operation =
             themis::metadata::makeSchemaReadOperation(
                 schema_manager_,
@@ -919,6 +959,10 @@ protected:
         config.graceful_shutdown_timeout_ms = 250;
         server_ = std::make_unique<themis::server::HttpServer>(
             config, db_, secondary_, graph_, vector_, tx_);
+        if (scoped_vector_registry_) {
+            server_->setScopedVectorWriterRegistry(
+                scoped_vector_registry_);
+        }
         themis::server::McpHttpTestAccess::setAuth(*server_);
         if (makeEntityOperationAvailable()) {
             themis::TenantConfig tenant;
@@ -952,10 +996,17 @@ protected:
             server_.reset();
         }
         entity_operations_.reset();
+        if (scoped_vector_registry_) {
+            scoped_vector_registry_->clear();
+        }
+        scoped_vector_registry_.reset();
+        cross_tenant_vector_.reset();
+        archive_vector_.reset();
         tx_.reset();
         query_engine_.reset();
         vector_.reset();
         graph_.reset();
+        schema_version_manager_.reset();
         schema_manager_.reset();
         secondary_.reset();
         if (db_) {
@@ -1226,9 +1277,14 @@ protected:
     std::shared_ptr<themis::SecondaryIndexManager> secondary_;
     std::shared_ptr<themis::GraphIndexManager> graph_;
     std::shared_ptr<themis::VectorIndexManager> vector_;
+    std::shared_ptr<themis::VectorIndexManager> archive_vector_;
+    std::shared_ptr<themis::VectorIndexManager> cross_tenant_vector_;
+    std::shared_ptr<themis::server::ScopedVectorWriterRegistry>
+        scoped_vector_registry_;
     std::shared_ptr<themis::query::QueryEngine> query_engine_;
     std::shared_ptr<themis::TransactionManager> tx_;
     std::shared_ptr<themis::SchemaManager> schema_manager_;
+    std::shared_ptr<themis::SchemaVersionManager> schema_version_manager_;
     std::shared_ptr<CountingMetadataSecurityProvider> metadata_provider_;
     std::shared_ptr<themis::server::TenantEntityOperationService>
         entity_operations_;
@@ -2534,7 +2590,8 @@ TEST_F(McpNetworkTest, StreamableHttpSseDiscoversServerAndRejectsMismatchedMetad
                 (std::set<std::string>{
                     "get_entity", "get_schema", "get_stats",
                     "kg_node_properties", "list_indexes", "query",
-                    "schema_validate"}))
+                    "schema_diff", "schema_validate", "vector_index_list",
+                    "vector_index_inventory"}))
                 << method << ": " << result.dump();
         } else if (std::string_view(method) == "resources/list") {
             std::set<std::string> uris;
@@ -3462,6 +3519,7 @@ TEST_F(McpNetworkTest, NetworkMcpExposesCanonicalEntityReadOnly) {
     bool get_entity_present = false;
     bool graph_node_present = false;
     bool vector_index_list_present = false;
+    bool vector_index_inventory_present = false;
     for (const auto& tool : message["result"]["tools"]) {
         if (tool["name"] == "list_indexes") {
             list_indexes_present = true;
@@ -3484,10 +3542,17 @@ TEST_F(McpNetworkTest, NetworkMcpExposesCanonicalEntityReadOnly) {
             vector_index_list_present = true;
             EXPECT_EQ(
                 tool["description"],
-                "List the authorized scoped host vector index");
+                "List authorized scoped host vector indexes");
             EXPECT_EQ(
                 tool["inputSchema"]["properties"]["collection"]["type"],
                 "string");
+        }
+        if (tool["name"] == "vector_index_inventory") {
+            vector_index_inventory_present = true;
+            EXPECT_EQ(
+                tool["description"],
+                "Inventory all host-owned scoped vector indexes for authorized administration");
+            EXPECT_TRUE(tool["inputSchema"]["properties"].contains("cursor"));
         }
     }
 
@@ -3495,6 +3560,7 @@ TEST_F(McpNetworkTest, NetworkMcpExposesCanonicalEntityReadOnly) {
     EXPECT_TRUE(get_entity_present);
     EXPECT_TRUE(graph_node_present);
     EXPECT_TRUE(vector_index_list_present);
+    EXPECT_TRUE(vector_index_inventory_present);
     for (const auto& tool : message["result"]["tools"]) {
         for (const auto name : unscoped_tools) {
             EXPECT_NE(tool["name"], std::string(name)) << tool.dump();
@@ -3539,7 +3605,7 @@ TEST_F(McpNetworkTest, NetworkMcpExposesCanonicalEntityReadOnly) {
 }
 
 TEST_F(McpNetworkTest,
-       VectorIndexListReportsUninitializedHostProviderExplicitly) {
+       VectorIndexListReportsMissingScopedRegistryWithoutLegacyFallback) {
     auto request = discoverRequest("vector-index-list-uninitialized");
     request["method"] = "tools/call";
     request["params"]["name"] = "vector_index_list";
@@ -3555,13 +3621,21 @@ TEST_F(McpNetworkTest,
         prefix.size(), event_end - prefix.size()));
     const auto body = json::parse(
         event["result"]["content"][0]["text"].get<std::string>());
-    EXPECT_EQ(body["error_code"], "VECTOR_INDEX_UNINITIALIZED");
+    EXPECT_EQ(body["error_code"], "VECTOR_INDEX_PROVIDER_UNAVAILABLE");
     EXPECT_TRUE(body["indexes"].is_array());
     EXPECT_TRUE(event["result"]["isError"].get<bool>());
 }
 
 TEST_F(McpScopedVectorNetworkTest,
        VectorIndexListPublishesExactHostProviderOverHttpAndWebSocket) {
+    const auto archive_resource =
+        themis::PolicyEngine::canonicalTenantCollectionResource(
+            "tenant-a", "archive");
+    ASSERT_TRUE(archive_resource);
+    themis::server::McpHttpTestAccess::addAllowPolicy(
+        *server_, "mcp-network-archive-read", "mcp-tenant-admin",
+        "read", *archive_resource);
+
     auto request = discoverRequest("vector-index-list-discovery");
     request["method"] = "tools/list";
     const auto listed = postMcp(
@@ -3632,7 +3706,12 @@ TEST_F(McpScopedVectorNetworkTest,
     const auto websocket_result = json::parse(
         websocket_message["result"]["content"][0]["text"]
             .get<std::string>());
-    EXPECT_EQ(websocket_result["indexes"], http_result["indexes"]);
+    ASSERT_EQ(websocket_result["indexes"].size(), 2u);
+    EXPECT_EQ(websocket_result["indexes"][0]["collection"], "archive");
+    EXPECT_EQ(websocket_result["indexes"][1]["collection"], "orders");
+    for (const auto &entry : websocket_result["indexes"]) {
+        EXPECT_NE(entry["collection"], "secret");
+    }
     EXPECT_FALSE(websocket_message["result"]["isError"].get<bool>());
     beast::error_code close_error;
     stream.close(websocket::close_code::normal, close_error);
@@ -3740,6 +3819,66 @@ TEST_F(McpNetworkTest, CanonicalEntityReadSucceedsOverHttpAndWebSocketAndDeniesU
         websocket_message["result"]["content"][0]["text"].get<std::string>());
     EXPECT_EQ(websocket_entity["outcome"], "FOUND");
     EXPECT_EQ(websocket_entity["value"]["status"], "open");
+    beast::error_code close_error;
+    stream.close(websocket::close_code::normal, close_error);
+    EXPECT_FALSE(close_error) << close_error.message();
+}
+
+TEST_F(McpScopedVectorNetworkTest,
+       VectorIndexInventoryUsesAuthenticatedAdminScopeOverHttpAndWebSocket) {
+    auto request = discoverRequest("vector-index-inventory-http");
+    request["method"] = "tools/call";
+    request["params"]["name"] = "vector_index_inventory";
+    request["params"]["arguments"] = {{"limit", 1}};
+    const auto http_response = postMcp(
+        request, std::string(kProtocolVersion), std::string(kOrigin),
+        "Bearer mcp-network-tenant-token");
+    ASSERT_EQ(http_response.result(), http::status::ok)
+        << http_response.body();
+    constexpr std::string_view prefix = "data: ";
+    const auto http_end = http_response.body().find("\r\n\r\n");
+    ASSERT_NE(http_end, std::string::npos);
+    const auto http_message = json::parse(http_response.body().substr(
+        prefix.size(), http_end - prefix.size()));
+    const auto http_result = json::parse(
+        http_message["result"]["content"][0]["text"].get<std::string>());
+    EXPECT_EQ(http_result["completeness"], "complete");
+    ASSERT_EQ(http_result["indexes"].size(), 1u);
+    EXPECT_EQ(http_result["indexes"][0]["tenant_id"], "tenant-a");
+    const std::string cursor =
+        http_result["next_cursor"].get<std::string>();
+    ASSERT_FALSE(cursor.empty());
+
+    request["id"] = "vector-index-inventory-websocket";
+    request["params"]["arguments"] = {{"cursor", cursor}};
+    asio::io_context io;
+    websocket::stream<beast::tcp_stream> stream(io);
+    stream.set_option(websocket::stream_base::decorator(
+        [](websocket::request_type& ws_request) {
+          ws_request.set(
+              http::field::authorization,
+              "Bearer mcp-network-tenant-token");
+          ws_request.set(http::field::origin, std::string(kOrigin));
+        }));
+    stream.next_layer().connect(
+        tcp::resolver(io).resolve("127.0.0.1", std::to_string(port_)));
+    websocket::response_type handshake;
+    stream.handshake(
+        handshake, "127.0.0.1:" + std::to_string(port_), "/mcp/ws");
+    stream.write(asio::buffer(request.dump()));
+    beast::flat_buffer buffer;
+    stream.read(buffer);
+    const auto websocket_message =
+        json::parse(beast::buffers_to_string(buffer.data()));
+    const auto websocket_result = json::parse(
+        websocket_message["result"]["content"][0]["text"]
+            .get<std::string>());
+    EXPECT_EQ(websocket_result["completeness"], "complete");
+    EXPECT_EQ(websocket_result["source_generation"],
+              http_result["source_generation"]);
+    ASSERT_EQ(websocket_result["indexes"].size(), 1u);
+    EXPECT_EQ(websocket_result["indexes"][0]["tenant_id"], "tenant-a");
+    EXPECT_FALSE(websocket_message["result"]["isError"].get<bool>());
     beast::error_code close_error;
     stream.close(websocket::close_code::normal, close_error);
     EXPECT_FALSE(close_error) << close_error.message();
@@ -3944,6 +4083,138 @@ TEST_F(McpNetworkTest,
             .get<std::string>());
     EXPECT_EQ(websocket_result["valid"], true);
     EXPECT_FALSE(websocket_message["result"]["isError"].get<bool>());
+    beast::error_code close_error;
+    stream.close(websocket::close_code::normal, close_error);
+    EXPECT_FALSE(close_error) << close_error.message();
+}
+
+TEST_F(McpNetworkTest,
+       CanonicalSchemaDiffSucceedsAndDeniesOverHttpAndWebSocket) {
+    themis::SchemaManager::TableSchema first;
+    first.name = "orders";
+    first.type = "document";
+    themis::SchemaManager::PropertyInfo id;
+    id.name = "id";
+    id.type = "integer";
+    id.nullable = false;
+    themis::SchemaManager::PropertyInfo legacy;
+    legacy.name = "legacy";
+    legacy.type = "string";
+    first.properties = {id, legacy};
+    ASSERT_TRUE(schema_manager_->setTableSchema("orders", first));
+    ASSERT_TRUE(schema_version_manager_->createSchemaVersion(
+        "orders", "network", "first").ok);
+
+    themis::SchemaManager::TableSchema second = first;
+    second.properties.erase(
+        second.properties.begin() + 1,
+        second.properties.end());
+    themis::SchemaManager::PropertyInfo added;
+    added.name = "created_at";
+    added.type = "double";
+    added.nullable = true;
+    second.properties.push_back(added);
+    ASSERT_TRUE(schema_manager_->setTableSchema("orders", second));
+    ASSERT_TRUE(schema_version_manager_->createSchemaVersion(
+        "orders", "network", "second").ok);
+
+    metadata_provider_->revoke(
+        "mcp-tenant-admin",
+        themis::metadata::MetadataOperation::READ_SCHEMA,
+        "*");
+    metadata_provider_->grant(
+        "mcp-tenant-admin",
+        themis::metadata::MetadataOperation::READ_SCHEMA,
+        "orders");
+
+    auto request = discoverRequest("schema-diff-http");
+    request["method"] = "tools/call";
+    request["params"]["name"] = "schema_diff";
+    request["params"]["arguments"] = {
+        {"collection", "orders"},
+        {"version_a", "1"},
+        {"version_b", "2"}};
+    const auto decode_sse =
+        [](const http::response<http::string_body> &response) {
+      constexpr std::string_view prefix = "data: ";
+      EXPECT_EQ(response.result(), http::status::ok) << response.body();
+      EXPECT_EQ(response.body().rfind(prefix, 0), 0);
+      const auto end = response.body().find("\r\n\r\n");
+      EXPECT_NE(end, std::string::npos);
+      if (end == std::string::npos) {
+        return json::object();
+      }
+      return json::parse(
+          response.body().substr(prefix.size(), end - prefix.size()));
+    };
+
+    const auto http_message = decode_sse(postMcp(
+        request, std::string(kProtocolVersion), std::string(kOrigin),
+        "Bearer mcp-network-tenant-token"));
+    ASSERT_TRUE(http_message.contains("result")) << http_message.dump();
+    EXPECT_FALSE(http_message["result"]["isError"].get<bool>());
+    const auto http_result = json::parse(
+        http_message["result"]["content"][0]["text"].get<std::string>());
+    EXPECT_TRUE(http_result["diff_available"].get<bool>());
+    EXPECT_EQ(http_result["collection"], "orders");
+    EXPECT_EQ(http_result["added"].size(), 1u);
+    EXPECT_EQ(http_result["removed"].size(), 1u);
+    EXPECT_TRUE(http_result["modified"].empty());
+
+    request["id"] = "schema-diff-denied-http";
+    request["params"]["arguments"] = {{"collection", "private"}};
+    const auto denied_http = decode_sse(postMcp(
+        request, std::string(kProtocolVersion), std::string(kOrigin),
+        "Bearer mcp-network-tenant-token"));
+    ASSERT_TRUE(denied_http.contains("error")) << denied_http.dump();
+    EXPECT_EQ(denied_http["error"]["data"]["error_code"],
+              "MCP_METADATA_ACCESS_DENIED");
+
+    request["id"] = "schema-diff-websocket";
+    request["params"]["arguments"] = {
+        {"collection", "orders"},
+        {"version_a", "1"},
+        {"version_b", "2"}};
+    asio::io_context io;
+    websocket::stream<beast::tcp_stream> stream(io);
+    stream.set_option(websocket::stream_base::decorator(
+        [](websocket::request_type &ws_request) {
+          ws_request.set(
+              http::field::authorization,
+              "Bearer mcp-network-tenant-token");
+          ws_request.set(http::field::origin, std::string(kOrigin));
+        }));
+    tcp::resolver resolver(io);
+    stream.next_layer().connect(
+        resolver.resolve("127.0.0.1", std::to_string(port_)));
+    stream.handshake(
+        "127.0.0.1:" + std::to_string(port_), "/mcp/ws");
+    stream.write(asio::buffer(request.dump()));
+    beast::flat_buffer buffer;
+    stream.read(buffer);
+    const auto websocket_message =
+        json::parse(beast::buffers_to_string(buffer.data()));
+    ASSERT_TRUE(websocket_message.contains("result"))
+        << websocket_message.dump();
+    const auto websocket_result = json::parse(
+        websocket_message["result"]["content"][0]["text"]
+            .get<std::string>());
+    EXPECT_TRUE(websocket_result["diff_available"].get<bool>());
+    EXPECT_EQ(websocket_result["added"].size(), 1u);
+    EXPECT_FALSE(websocket_message["result"]["isError"].get<bool>());
+
+    buffer.consume(buffer.size());
+    request["id"] = "schema-diff-denied-websocket";
+    request["params"]["arguments"] = {{"collection", "private"}};
+    stream.write(asio::buffer(request.dump()));
+    stream.read(buffer);
+    const auto denied_websocket =
+        json::parse(beast::buffers_to_string(buffer.data()));
+    ASSERT_TRUE(denied_websocket.contains("error"))
+        << denied_websocket.dump();
+    EXPECT_EQ(denied_websocket["error"]["data"]["error_code"],
+              "MCP_METADATA_ACCESS_DENIED");
+
     beast::error_code close_error;
     stream.close(websocket::close_code::normal, close_error);
     EXPECT_FALSE(close_error) << close_error.message();
@@ -4176,11 +4447,12 @@ TEST_F(McpNetworkTest,
 TEST_F(McpNetworkTest, NetworkToolGateDeniesUnreviewedAndScopedRegistrations) {
     const std::array<std::string, 24> denied = {
         "put_entity", "get_entity", "delete_entity", "create_index", "drop_index",
-        "list_indexes", "vector_index_list", "batch_entities", "approve_operation",
+        "list_indexes", "vector_index_list", "vector_index_inventory",
+        "batch_entities", "approve_operation",
         "unreviewed_custom_tool", "kg_node_properties", "query", "get_schema",
         "get_stats", "database_query_with_llm", "kg_neighbours", "kg_shortest_path",
-        "semantic_search", "hybrid_search", "rag_retrieve", "schema_diff",
-        "explain_query", "llm_orchestrate", "llm_complete"};
+        "semantic_search", "hybrid_search", "rag_retrieve", "explain_query",
+        "llm_orchestrate", "llm_complete"};
     auto calls = std::make_shared<std::atomic<int>>(0);
     for (const auto& name : denied) {
         themis::server::McpHttpTestAccess::registerGateProbe(*server_, name, calls);
@@ -4194,8 +4466,13 @@ TEST_F(McpNetworkTest, NetworkToolGateDeniesUnreviewedAndScopedRegistrations) {
         const auto name = tool["name"].get<std::string>();
         EXPECT_EQ(std::find(denied.begin(), denied.end(), name), denied.end());
     }
-    ASSERT_EQ(list["result"]["tools"].size(), 1u) << list.dump();
-    EXPECT_EQ(list["result"]["tools"][0]["name"], "schema_validate");
+    ASSERT_EQ(list["result"]["tools"].size(), 2u) << list.dump();
+    std::unordered_set<std::string> listed_names;
+    for (const auto &tool : list["result"]["tools"]) {
+      listed_names.insert(tool["name"].get<std::string>());
+    }
+    EXPECT_TRUE(listed_names.contains("schema_diff"));
+    EXPECT_TRUE(listed_names.contains("schema_validate"));
     const auto http_list = postMcp(request);
     ASSERT_EQ(http_list.result(), http::status::ok) << http_list.body();
     constexpr std::string_view prefix = "data: ";
@@ -4208,8 +4485,7 @@ TEST_F(McpNetworkTest, NetworkToolGateDeniesUnreviewedAndScopedRegistrations) {
         const auto name = tool["name"].get<std::string>();
         EXPECT_EQ(std::find(denied.begin(), denied.end(), name), denied.end());
     }
-    ASSERT_EQ(http_message["result"]["tools"].size(), 1u);
-    EXPECT_EQ(http_message["result"]["tools"][0]["name"], "schema_validate");
+    ASSERT_EQ(http_message["result"]["tools"].size(), 2u);
     for (const auto& name : denied) {
         request["method"] = "tools/call";
         request["params"]["name"] = name;
@@ -4240,8 +4516,13 @@ TEST_F(McpNetworkTest, NetworkToolGateDeniesUnreviewedAndScopedRegistrations) {
              {"", ""}, {"admin", "tenant-a"}}}) {
         const auto scoped = themis::server::McpHttpTestAccess::dispatchAuthenticated(
             *server_, request, principal, tenant, {});
-        ASSERT_EQ(scoped["result"]["tools"].size(), 1u) << scoped.dump();
-        EXPECT_EQ(scoped["result"]["tools"][0]["name"], "schema_validate");
+        ASSERT_EQ(scoped["result"]["tools"].size(), 2u) << scoped.dump();
+        std::unordered_set<std::string> scoped_names;
+        for (const auto &tool : scoped["result"]["tools"]) {
+          scoped_names.insert(tool["name"].get<std::string>());
+        }
+        EXPECT_TRUE(scoped_names.contains("schema_diff"));
+        EXPECT_TRUE(scoped_names.contains("schema_validate"));
     }
 }
 
@@ -4275,7 +4556,7 @@ TEST_F(McpNetworkTest, NetworkGateStillDeniesReplacedHandlerBindings) {
             const auto* collection = std::string_view(method) == "tools/list" ? "tools" :
                 (std::string_view(method) == "resources/list" ? "resources" : "prompts");
             if (std::string_view(method) == "tools/list") {
-                ASSERT_EQ(response["result"][collection].size(), 7) << response.dump();
+                ASSERT_EQ(response["result"][collection].size(), 10) << response.dump();
                 std::unordered_set<std::string> names;
                 for (const auto& tool : response["result"][collection]) {
                     names.insert(tool["name"].get<std::string>());
@@ -4285,8 +4566,11 @@ TEST_F(McpNetworkTest, NetworkGateStillDeniesReplacedHandlerBindings) {
                 EXPECT_TRUE(names.contains("list_indexes"));
                 EXPECT_TRUE(names.contains("get_entity"));
                 EXPECT_TRUE(names.contains("kg_node_properties"));
+                EXPECT_TRUE(names.contains("schema_diff"));
                 EXPECT_TRUE(names.contains("schema_validate"));
                 EXPECT_TRUE(names.contains("query"));
+                EXPECT_TRUE(names.contains("vector_index_list"));
+                EXPECT_TRUE(names.contains("vector_index_inventory"));
             } else if (std::string_view(method) == "resources/list") {
                 ASSERT_EQ(response["result"][collection].size(), 2) << response.dump();
                 std::unordered_set<std::string> uris;
@@ -4356,7 +4640,7 @@ TEST_F(McpNetworkTest, NetworkGateBlocksIndirectHandlersOverHttpAndWebSocket) {
     }
     for (const auto* tool : {"database_query_with_llm", "semantic_search", "hybrid_search",
                              "rag_retrieve", "kg_neighbours", "kg_shortest_path",
-                             "schema_diff", "llm_orchestrate"}) {
+                             "llm_orchestrate"}) {
         auto request = discoverRequest(tool);
         request["method"] = "tools/call";
         request["params"]["name"] = tool;
@@ -4740,7 +5024,8 @@ TEST_F(McpNetworkTest, CustomWebSocketTransportsJsonRpcWithoutLegacyWelcomeFrame
                 (std::set<std::string>{
                     "get_entity", "get_schema", "get_stats",
                     "kg_node_properties", "list_indexes", "query",
-                    "schema_validate"}))
+                    "schema_diff", "schema_validate", "vector_index_list",
+                    "vector_index_inventory"}))
                 << listed.dump();
         } else if (method == "resources/list") {
             std::set<std::string> uris;

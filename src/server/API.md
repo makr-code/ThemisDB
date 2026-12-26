@@ -1100,6 +1100,13 @@ acceptance.
   provider and missing-table outcomes remain explicit. The external input
   schema and normal `{valid,errors,validation_scope}` payload are preserved.
   `McpServer` no longer registers or implements this tool.
+  Batch B9 similarly moves `schema_diff` to
+  `registerSchemaDiffMcpEndpoint()` over `SchemaDiffReadOperation` and the
+  one shared `SchemaVersionManager`. Optional version inputs remain strings;
+  strict positive parsing, omitted-current resolution, exact `READ_SCHEMA`
+  and current-credential fencing happen before history access. The real
+  manager diff is published with `collection` and `diff_available=true`,
+  including an honest empty same-version result.
   Batch B5 makes the MCP query provider host-owned. `main_server` creates at
   most one `QueryEngine` when gRPC or MCP requires it, using the shared
   database, secondary-index, graph-index and vector-index owners. The exact
@@ -1344,14 +1351,29 @@ acceptance.
   `validation_scope: required_fields` for compatibility while now checking
   required/nullability and supported declared `string`, `integer`, `double`,
   `boolean`, `vector`, `binary`, and `null` JSON types.
+  `schema_diff` distinguishes invalid positive-integer input, denied access,
+  unavailable provider, missing history/version, stale credential,
+  cancellation, deadline and backend failure. Its successful payload contains
+  the manager's `table_name`, resolved `version_a`/`version_b`, and the real
+  `added`, `removed`, and `modified` arrays.
   `database_query_with_llm` propagates query failures and approval decisions
   without attempting LLM analysis.
+  Batch B8 contributes the distinct administrative
+  `vector_index_inventory` tool from the index module. MCP HTTP/WebSocket
+  network admission still requires `admin`; the operation additionally fences
+  `vector:index:inventory` before accessing the host-owned
+  `ScopedVectorWriterRegistry`. Responses are paged, generation-bound and
+  explicitly `complete`, `partial` or `failed`. The only pagination state is
+  one opaque operation-owned cursor; offsets and caller-selected continuation
+  limits are rejected.
+
   MCP `query` rejects nonempty or malformed `bind_vars` rather than silently
   ignoring them. Semantic, hybrid and RAG searches propagate unavailable
   backend and binding errors; semantic search no longer substitutes a
   fabricated text-search score. These search paths remain unavailable until
   safe parameter binding and real backend integration are implemented.
-  `vector_index_list` propagates index backend errors.
+  `vector_index_list` propagates index backend errors. It remains tenant-scoped;
+  the separate `vector_index_inventory` never changes or broadens that tool.
   `tools/call` marks handler errors and exceptions with `isError`; malformed
   requests remain JSON-RPC errors. The LLM bridge converts both kinds of
   failure to the orchestrator's string-valued `error` convention while
