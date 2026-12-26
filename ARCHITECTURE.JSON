@@ -79,6 +79,54 @@
       "type": "session_summary"
     },
     {
+      "name": "BATCH_B2_MCP_ENTITY_READ_PLAN.md",
+      "sha256_prefix": "e891107233f97982",
+      "size_bytes": "2129",
+      "type": "wave_report"
+    },
+    {
+      "name": "BATCH_B3_MCP_GRAPH_NODE_READ_PLAN.md",
+      "sha256_prefix": "9f0cbb2db657300f",
+      "size_bytes": "2076",
+      "type": "wave_report"
+    },
+    {
+      "name": "BATCH_B4_MCP_SCHEMA_VALIDATION_PLAN.md",
+      "sha256_prefix": "89da17aa2dad71dd",
+      "size_bytes": "2223",
+      "type": "wave_report"
+    },
+    {
+      "name": "BATCH_B5_MCP_QUERY_PROVIDER_OWNERSHIP_PLAN.md",
+      "sha256_prefix": "b96d9a286346e896",
+      "size_bytes": "3078",
+      "type": "wave_report"
+    },
+    {
+      "name": "BATCH_B6_MCP_QUERY_ENDPOINT_PLAN.md",
+      "sha256_prefix": "f531f49c81bebb9d",
+      "size_bytes": "3248",
+      "type": "wave_report"
+    },
+    {
+      "name": "BATCH_B7_MCP_VECTOR_INDEX_LIST_PLAN.md",
+      "sha256_prefix": "e55569151a012c57",
+      "size_bytes": "3347",
+      "type": "wave_report"
+    },
+    {
+      "name": "BATCH_B8_GLOBAL_VECTOR_INDEX_INVENTORY_PLAN.md",
+      "sha256_prefix": "8b813136cc9565bd",
+      "size_bytes": "5896",
+      "type": "wave_report"
+    },
+    {
+      "name": "BATCH_B9_MCP_SCHEMA_DIFF_PLAN.md",
+      "sha256_prefix": "574475aa4fe4a51c",
+      "size_bytes": "2886",
+      "type": "wave_report"
+    },
+    {
       "name": "BATCH_COMPLETION_REPORT_2026-06-10.md",
       "sha256_prefix": "f9461fc83724968a",
       "size_bytes": "9311",
@@ -161,6 +209,12 @@
       "sha256_prefix": "8aec75a76ec2f725",
       "size_bytes": "10517",
       "type": "report"
+    },
+    {
+      "name": "CI_CD_MARKETPLACE_OPTIMIZATION_PLAN.md",
+      "sha256_prefix": "08059dc8495552b6",
+      "size_bytes": "1718",
+      "type": "design"
     },
     {
       "name": "CI_CD_P0_REMEDIATION_PLAN.md",
@@ -929,6 +983,12 @@
       "sha256_prefix": "4590bf74dec356c6",
       "size_bytes": "8018",
       "type": "wave_report"
+    },
+    {
+      "name": "ROADMAP_COPILOT_ISSUE_REFINEMENT_PLAN.md",
+      "sha256_prefix": "49a3e8cbc4eb4c56",
+      "size_bytes": "1642",
+      "type": "design"
     },
     {
       "name": "ROOTCAUSE_ANALYSIS_FP_CATEGORIES.json",
@@ -3293,12 +3353,12 @@
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "5e92cbe480994cb1"
+      "sha256_prefix": "fb60031042fc1f4e"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "367dcffa33e8569f"
+      "sha256_prefix": "37b68f29df903342"
     },
     {
       "category": "governance",
@@ -3913,7 +3973,7 @@
     {
       "category": "docs",
       "path": "docs/ThemisDB/API.md",
-      "sha256_prefix": "88198eaa27697a4c"
+      "sha256_prefix": "e81b6596d7d9acb1"
     },
     {
       "category": "docs",
@@ -4248,7 +4308,7 @@
     {
       "category": "docs",
       "path": "docs/api/REST_API_REFERENCE.md",
-      "sha256_prefix": "24b0c752c02ef1d0"
+      "sha256_prefix": "d7ee922525e93a85"
     },
     {
       "category": "docs",
@@ -4328,7 +4388,7 @@
     {
       "category": "docs",
       "path": "docs/architecture/ADR-excerpt-knowledge-entities.md",
-      "sha256_prefix": "b891bd9929826a6a"
+      "sha256_prefix": "3da804b850bdacf8"
     },
     {
       "category": "docs",
@@ -5258,12 +5318,12 @@
     {
       "category": "docs",
       "path": "docs/ci-cd/workflows-inventory.md",
-      "sha256_prefix": "498624e70ef144a4"
+      "sha256_prefix": "ca6c0ee61d354686"
     },
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "249ad136f05d5388"
+      "sha256_prefix": "836f17bc10cb4195"
     },
     {
       "category": "docs",
@@ -8023,7 +8083,7 @@
     {
       "category": "docs",
       "path": "docs/operations/DEVELOPER_DIARY_SYNC.md",
-      "sha256_prefix": "172a85c705958e42"
+      "sha256_prefix": "e58c756306b04d34"
     },
     {
       "category": "docs",
@@ -9806,7 +9866,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-25T06:56:11.997781+00:00",
+  "generated_at": "2026-12-26T10:51:43.469108+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -9990,6 +10050,13 @@
           "output_contract": "Cost (IO, CPU, cardinality estimate)"
         },
         {
+          "api": "`vector_index_inventory`",
+          "errors": "Typed forbidden, stale credential/source/cursor, provider and cancellation failures",
+          "input_contract": "Trusted principal/tenant/revision; optional bounded `limit` or opaque `cursor`",
+          "namespace": "`themis::index::VectorIndexInventoryOperation`",
+          "output_contract": "Generation-bound `complete`/`partial`/`failed` inventory page with exact registry/manager metadata"
+        },
+        {
           "api": "Type",
           "errors": "Delete",
           "input_contract": "Search",
@@ -10051,13 +10118,6 @@
           "input_contract": "N/A",
           "namespace": "delete() ≤3 µs",
           "output_contract": "1 writer + 32 readers"
-        },
-        {
-          "api": "`vector_index_inventory`",
-          "errors": "Typed forbidden, stale credential/source/cursor, provider and cancellation failures",
-          "input_contract": "Trusted principal/tenant/revision; optional bounded limit or opaque cursor",
-          "namespace": "`themis::index::VectorIndexInventoryOperation`",
-          "output_contract": "Generation-bound complete/partial/failed inventory with exact registry and manager metadata"
         }
       ],
       "consumed_by": [
@@ -11713,18 +11773,18 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "5e92cbe480994cb1",
+    "ARCHITECTURE.md": "fb60031042fc1f4e",
     "FUTURE_ENHANCEMENTS.md": "8490a071159a1e89",
-    "ROADMAP.md": "367dcffa33e8569f",
+    "ROADMAP.md": "37b68f29df903342",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
-    "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
-    "ai_context/api_contracts/": "df5b558bdf67b67c",
-    "ai_context/developer_llm_wiki/": "5a7eccc073514105",
-    "ai_working/": "be9f202df04ff14c",
-    "docs/": "7a11b654a776772d"
+    "ai_context/MODULES_AND_NAMESPACES.md": "1a2927624982591a",
+    "ai_context/api_contracts/": "493a66d770285a5c",
+    "ai_context/developer_llm_wiki/": "5a2e612c0a063641",
+    "ai_working/": "47e93561c8316a31",
+    "docs/": "58294e5fff045115"
   },
   "statistics": {
-    "ai_working_artifact_count": 456,
+    "ai_working_artifact_count": 466,
     "documentation_source_count": 1303,
     "isolated_module_count": 31,
     "modules_with_api_contracts": 6,

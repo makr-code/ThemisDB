@@ -277,10 +277,10 @@
   },
   "devDependencies": {
     "@types/yauzl": "3.4.0",
-    "@types/node": "20.17.10",
-    "@types/vscode": "1.150.0",
+    "@types/node": "26.6.12",
+    "@types/vscode": "1.120.0",
     "@vscode/vsce": "4.1.1",
-    "typescript": "5.9.3",
+    "typescript": "7.1.2",
     "esbuild": "0.28.2"
   },
   "dependencies": {
