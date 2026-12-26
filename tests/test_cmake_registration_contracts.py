@@ -210,6 +210,15 @@ class CMakeRegistrationContracts(unittest.TestCase):
             "../src/aql/docs_assistant_functions.cpp",
             query_sources,
         )
+        self.assertNotIn(
+            "../src/aql/classify_bridge.cpp",
+            query_sources,
+        )
+        self.assertIn(
+            "list(APPEND THEMIS_LLM_CORE_SOURCES "
+            "../src/aql/classify_bridge.cpp)",
+            llm_ownership,
+        )
         self.assertIn(
             "list(APPEND THEMIS_LLM_CORE_SOURCES "
             "../src/aql/docs_assistant_functions.cpp)",

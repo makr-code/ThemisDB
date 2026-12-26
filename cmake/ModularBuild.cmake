@@ -863,7 +863,6 @@ set(THEMIS_QUERY_SOURCES
     ../src/aql/aql_conversation_context.cpp
     $<$<NOT:$<BOOL:${THEMIS_MODULE_LLM}>>:../src/aql/aql_schema_provider.cpp>
     ../src/aql/aql_migration_assistant.cpp
-    $<$<BOOL:${THEMIS_ENABLE_LLM}>:../src/aql/classify_bridge.cpp>
     ../src/query/scope_enforcer.cpp
 
     # Security: AQL injection detection (uses AQLParser)
@@ -1717,6 +1716,9 @@ if(THEMIS_BUILD_MODULAR AND THEMIS_MODULE_LLM)
     list(REMOVE_ITEM THEMIS_LLM_CORE_SOURCES ../src/llm/docs_assistant.cpp)
     list(REMOVE_ITEM THEMIS_LLM_EXT_SOURCES ../src/llm/docs_assistant.cpp)
     list(APPEND THEMIS_LLM_CORE_SOURCES ../src/llm/docs_assistant.cpp)
+    list(REMOVE_ITEM THEMIS_LLM_CORE_SOURCES ../src/aql/classify_bridge.cpp)
+    list(REMOVE_ITEM THEMIS_LLM_EXT_SOURCES ../src/aql/classify_bridge.cpp)
+    list(APPEND THEMIS_LLM_CORE_SOURCES ../src/aql/classify_bridge.cpp)
     list(REMOVE_ITEM THEMIS_LLM_CORE_SOURCES ../src/aql/docs_assistant_functions.cpp)
     list(REMOVE_ITEM THEMIS_LLM_EXT_SOURCES ../src/aql/docs_assistant_functions.cpp)
     list(APPEND THEMIS_LLM_CORE_SOURCES ../src/aql/docs_assistant_functions.cpp)

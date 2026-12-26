@@ -69,9 +69,11 @@ Status: Active
   vcpkg archive count.
 - Mainline modular query no longer owns
   `src/aql/docs_assistant_functions.cpp`. The AQL registration and
+  `src/aql/classify_bridge.cpp` registrations plus the
   `src/llm/docs_assistant.cpp` implementation are owned by `themis_llm` core,
-  avoiding a GNU static-library link cycle where query references concrete
-  `DocsAssistant` symbols but the final archive order cannot resolve them.
+  avoiding a bidirectional GNU static-library link cycle between query and
+  LLM where archive scan order cannot resolve either registration or concrete
+  provider symbols.
 - Mainline push and protected/scheduled runs use separate concurrency groups
   without unsupported `queue: max`. A failed scheduled Mainline producer makes
   `release-nightly.yml` fail explicitly; skipped-only Nightly runs cannot report
