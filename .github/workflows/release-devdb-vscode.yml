@@ -84,17 +84,14 @@ jobs:
         run: |
           python3 .github/scripts/devdb_vscode_release.py request
           python3 .github/scripts/devdb_vscode_release.py source
-      - uses: actions/setup-node@v6
+      - uses: ./.github/actions/setup-devdb-vsix
         if: steps.changes.outputs.changed == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
         with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: tools/themisdb-devdb-vscode/package-lock.json
+          ignore-scripts: "false"
       - name: Install, build and test VSIX
         if: steps.changes.outputs.changed == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
         working-directory: tools/themisdb-devdb-vscode
         run: |
-          npm ci
           npm run build
           npm test
       - name: Prepare unique Marketplace version
@@ -152,6 +149,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
           sparse-checkout: |
+            .github/actions/setup-devdb-vsix
             tools/themisdb-devdb-vscode/package.json
             tools/themisdb-devdb-vscode/package-lock.json
           sparse-checkout-cone-mode: false
@@ -159,16 +157,9 @@ jobs:
         with:
           name: devdb-vsix-${{ needs.build.outputs.version }}
           path: ${{ runner.temp }}/devdb-artifact
-      - uses: actions/setup-node@v6
+      - uses: ./.github/actions/setup-devdb-vsix
         with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: tools/themisdb-devdb-vscode/package-lock.json
-      - name: Install locked Marketplace publisher
-        working-directory: tools/themisdb-devdb-vscode
-        run: |
-          npm ci --ignore-scripts
-          test -x node_modules/.bin/vsce
+          ignore-scripts: "true"
       - name: Publish the exact tested VSIX with Marketplace OIDC
         env:
           EXPECTED_SHA: ${{ needs.build.outputs.sha256 }}

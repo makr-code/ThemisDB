@@ -422,7 +422,7 @@
       },
       "sbom": {
         "class": "error-summary",
-        "signature": "57ac69044740fae3"
+        "signature": "76e49b6326873df2"
       },
       "soc2-evidence": {
         "class": "error-summary",
@@ -1008,51 +1008,51 @@
     "maintenance-docs.yml": {
       "ai-context-sync": {
         "class": "error-summary",
-        "signature": "9c62ba5b98ff28de"
+        "signature": "084dbeadc98c853a"
       },
       "ai-working-hygiene": {
         "class": "error-summary",
-        "signature": "57a745173dab1139"
+        "signature": "286c8ac955377db3"
       },
       "code-maturity": {
         "class": "error-summary",
-        "signature": "97467d39fc372d38"
+        "signature": "cb787992f1f73513"
       },
       "code-maturity-commit": {
         "class": "error-summary",
-        "signature": "eb702e570bc2aa49"
+        "signature": "6e86b3214055273e"
       },
       "developer-llm-wiki": {
         "class": "error-summary",
-        "signature": "4f768beb7896cb0d"
+        "signature": "56ac6b9e4ac1c411"
       },
       "docs-audit-issue-seed": {
         "class": "error-summary",
-        "signature": "557c88691f81564e"
+        "signature": "56988b0e4ef3b556"
       },
       "docs-orphan-check": {
         "class": "error-summary",
-        "signature": "fcc717a1a4003250"
+        "signature": "7e44148149a9d88b"
       },
       "docs-reconciliation": {
         "class": "error-summary",
-        "signature": "96232cc56f5563b4"
+        "signature": "3358715e86724037"
       },
       "doxygen-api-extraction": {
         "class": "error-summary",
-        "signature": "f3c7e03ad05fe3ca"
+        "signature": "addfa261c85d0805"
       },
       "roadmap-status-drift": {
         "class": "error-summary",
-        "signature": "66b83a8e8b86cc9e"
+        "signature": "f19bf789834a6a78"
       },
       "root-docs-hygiene": {
         "class": "error-summary",
-        "signature": "fd3dccd1f4995c4c"
+        "signature": "287b821892533f64"
       },
       "src-docs-alignment": {
         "class": "error-summary",
-        "signature": "d134d6a3e8b5d65d"
+        "signature": "6d3a1bd5905ea8dc"
       }
     },
     "maintenance-housekeeping.yml": {
@@ -1180,11 +1180,11 @@
       },
       "prepare-release-matrix": {
         "class": "error-summary",
-        "signature": "a40ea1b3e42e642d"
+        "signature": "6ae9c259d8ca63da"
       },
       "release-platform-matrix": {
         "class": "error-summary",
-        "signature": "1a22827b8c1a320d"
+        "signature": "f30c17b2ac2e45ef"
       },
       "run-summary": {
         "class": "info-summary",
@@ -1216,11 +1216,11 @@
     "release-devdb-vscode.yml": {
       "build": {
         "class": "error-issue",
-        "signature": "396e64791d809bdb"
+        "signature": "a239c2d95d7d904d"
       },
       "publish": {
         "class": "error-summary",
-        "signature": "d0fd98c94dbf90de"
+        "signature": "1ae465b0244535b9"
       }
     },
     "release-docker-image.yml": {
@@ -1242,7 +1242,7 @@
       },
       "merge-image-manifest": {
         "class": "error-summary",
-        "signature": "ccbebe4770e81eac"
+        "signature": "38181fdbfe1c577d"
       },
       "prepare-release-context": {
         "class": "error-summary",
@@ -1334,7 +1334,7 @@
       },
       "package": {
         "class": "error-issue",
-        "signature": "05cbf68d219abef1"
+        "signature": "45543173cfacd7a0"
       },
       "preflight-release-policy": {
         "class": "error-summary",
@@ -1606,7 +1606,7 @@
     "reusable-cmake-build.yml": {
       "build": {
         "class": "error-summary",
-        "signature": "08bf5151e5c83ac6"
+        "signature": "0e7177131e7e3a78"
       }
     },
     "reusable-docker-image-platform.yml": {
@@ -1750,15 +1750,15 @@
     "security-codeql.yml": {
       "analyze": {
         "class": "error-summary",
-        "signature": "6c67f538d4f56156"
+        "signature": "afc943ec0723a0e4"
       },
       "analyze-csharp": {
         "class": "error-summary",
-        "signature": "e8370b18f58de9a7"
+        "signature": "71107f5fb46f2815"
       },
       "analyze-rust": {
         "class": "error-summary",
-        "signature": "973748a0183ef5b2"
+        "signature": "8ca43c698649961b"
       },
       "codeql-gate": {
         "class": "error-summary",
@@ -1806,7 +1806,7 @@
       },
       "zap-baseline": {
         "class": "error-summary",
-        "signature": "43ad04a8cc8b683d"
+        "signature": "fcb7724ba1a0d49b"
       },
       "zap-full-scan": {
         "class": "error-issue",
