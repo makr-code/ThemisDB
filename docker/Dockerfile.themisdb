@@ -9,7 +9,7 @@
 # ============================================================================
 # Stage 1: Base - Build tools and vcpkg setup
 # ============================================================================
-FROM ubuntu:22.04 AS base
+FROM ubuntu:22.10 AS base
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV VCPKG_ROOT=/opt/vcpkg
@@ -138,7 +138,7 @@ RUN if [ "${BUILD_BENCHMARKS}" = "ON" ]; then \
 # ============================================================================
 # Stage 4: Runtime - Final minimal image
 # ============================================================================
-FROM ubuntu:22.04 AS runtime
+FROM ubuntu:22.10 AS runtime
 
 # Install runtime dependencies only
 RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-recommends \
