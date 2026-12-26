@@ -184,11 +184,15 @@ Every successful scheduled/manual build is followed by Marketplace publication. 
 3. packages and validates the VSIX identity/digest; and
 4. uploads the exact artifact for the publication job.
 
+Scheduled and live manual publication is conditional on a real change below
+`tools/themisdb-devdb-vscode/` since the last run whose `publish` job succeeded.
+Unchanged schedules still validate the request metadata, but skip Node setup,
+packaging, artifact creation, and Marketplace/OIDC publication. A manual dry-run
+continues to build and validate the VSIX even when unchanged, but never publishes.
+
 The version mutation exists only in the runner workspace; it does not commit
-or tag the repository. Publication uses the exact artifact and SHA-256 from
-the build job and calls the committed-lockfile copy of `vsce publish --oidc`.
-The OIDC job installs dependencies with `npm ci --ignore-scripts`; an unlocked
-publisher install is forbidden. A failed build or
+or tag the repository. When a payload change is present, publication uses the exact artifact and SHA-256 from
+the build job and calls `vsce publish --oidc`. A failed build or
 test cannot reach publication. `--skip-duplicate` is forbidden so Marketplace
 failures remain visible rather than being converted to success.
 
@@ -229,11 +233,10 @@ setting.
   `include/storage/` und am Python-Harness. Der PR-Pfad nutzt die zentrale
   Release-Critical-Suite; CMake-Registrierungs- und WAL-Berichtsverträge laufen
   zusätzlich als schnelle Python-Checks im Preflight.
-- `build-sanitizer-nightly.yml` führt bei passenden Storage-PR-Änderungen
-  Linux-ASan/UBSan aus; der Pfadfilter wählt beide WAL-Crash-Szenarien mit je
-  1.000 Iterationen sowie die Tail-Grenzkampagne. Zeitplan und manueller Start
-  wählen alle konfigurierten Module; der Nightly-/manuelle Pfad führt zusätzlich
-  TSan für Transaction, Sharding und LLM aus. Ein Fehler stoppt die Validierung.
+- `build-sanitizer-nightly.yml` läuft planmäßig und manuell, nicht auf PRs.
+  Die Linux-ASan/UBSan-Lane wählt beide WAL-Crash-Szenarien mit je 1.000
+  Iterationen sowie die Tail-Grenzkampagne; sie führt zusätzlich TSan für
+  Transaction, Sharding und LLM aus. Ein Fehler stoppt die Validierung.
   Beide Linux-Sanitizer-Setups installieren `spirv-headers`, das die
   Vulkan-Konfiguration benötigt.
   Beide Sanitizer-Modi setzen fuer C und C++ `-fno-sanitize-recover=all`,
@@ -388,12 +391,10 @@ jobs:
 - [ ] **Lokale Vorprüfung dokumentiert**: mindestens `pwsh -NoProfile -File ./scripts/test-github-actions-local.ps1 -Mode lint`.
 
 ### Sanitizer- und Parser-Fuzz-Gates
-- `build-sanitizer-nightly.yml` führt für Änderungen an Storage, Transaction,
-  Network, Query oder Auth eine pfadgefilterte ASan+UBSan-PR-Lane mit höchstens
-  45 Minuten Laufzeit aus. Der vollständige ASan+UBSan-Lauf und TSan für
-  Transaction, Sharding und LLM bleiben nightly; manuelle Läufe bleiben
-  verfügbar. Ein erfolgreicher lokaler oder PR-Lauf belegt keine
-  Branch-Protection-Konfiguration.
+- `build-sanitizer-nightly.yml` führt den vollständigen ASan+UBSan-Lauf und TSan
+  für Transaction, Sharding und LLM nur planmäßig oder per manueller Ausführung
+  aus. PR-Gates behalten fokussierte, lightweight Verträge; ein erfolgreicher
+  lokaler Lauf belegt keine Branch-Protection-Konfiguration.
 - Der Sanitizer-Run-Beleg enthält URL, getesteten SHA, Ziele, Laufzeit und rohes
   Job-Ergebnis. Fehlgeschlagene oder abgebrochene Läufe sind kein PASS; mögliche
   Runner-/Infrastrukturfehler müssen anhand der Logs separat klassifiziert werden.
@@ -538,6 +539,10 @@ Kurzbeispiele:
   führt diesen Scan nach dem geänderten-Dateien-Grenzcheck aus; positive und negative
   Regressionen liegen in `tools/tests/test_check_workflow_boundaries.py`.
 - `Build: Mainline` baut Runtime und Plattformpakete auf jedem `develop`-Push sowie nach Zeitplan/manuell; es übergibt `run_ctest: false` an `release-build-matrix.yml`, damit die Plattform-Builds keine Tests ausführen. Linux CTest, Benchmark-Ausführung und macOS-kqueue-Tests laufen über `reusable-mainline-validation-gates.yml`. Der CTest-Gate baut registrierte Testziele vor dem Lauf. `THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1` macht fehlende Executables zu einem eindeutigen Fehler statt zu einem parallelen Build. Andere Aufrufer behalten den Standard `run_ctest: true`.
+- Mainline verwendet für Push- und geschützte/Scheduled-Läufe getrennte
+  Concurrency-Gruppen. Nur Push-Läufe dürfen supersedierte Push-Läufe
+  abbrechen; `queue: max` ist kein gültiger GitHub-Actions-Schlüssel und darf
+  nicht mit der Group kombiniert werden.
 - Linux-Mainline-CTest baut und prueft weiterhin das vollstaendige Label-Inventar.
   Windows baut bei Push-/Manual-Mainline-Laeufen nur
   `themis_release_critical_tests` und filtert CTest auf `release_critical`;
@@ -547,6 +552,12 @@ Kurzbeispiele:
   Inventar; fehlende, fehlgeschlagene oder uebersprungene Tests sind kein Pass.
   Commit-keyed Windows- und Linux-Artefakte haben 90 Tage Retention.
 - `maintenance-ctest-evidence-monitor.yml` prueft taeglich beide Plattformartefakte des aktuellen `develop`-Commits und schlaegt fehl, wenn dafuer kein erfolgreicher Mainline-Lauf oder ein fehlendes/abgelaufenes Artefakt vorliegt. Er setzt keine neue Frischefrist. Kryptografische Signierung bleibt bis zur Freigabe eines Trust-/Key-Management-Modells offen (EVD-01).
+- `release-nightly.yml` darf nur nach einem erfolgreichen geplanten
+  Mainline-Lauf publizieren. Ein fehlgeschlagener oder abgebrochener
+  geplanter Producer macht den Nightly-Lauf selbst fehlgeschlagen; ein
+  Push-Triggered `workflow_run` bleibt hingegen für Nightly nicht zulässig
+  und wird übersprungen. Dadurch kann ein Skipped-Only-Lauf keinen erfolgreichen
+  Nightly-Status erzeugen.
 - **Push-vs-PR-Doppelfeuer vermeiden**: Wenn ein Workflow sowohl `push:` (auf Branches) als auch `pull_request:` hat,
   feuert er doppelt für denselben Commit. Entweder `push:` oder `pull_request:` verwenden, nicht beide für Branch-Events.
 - **Concurrency-Pflicht (Sprint 9)**: Jeder Workflow MUSS einen `concurrency:`-Block haben.
@@ -1030,8 +1041,8 @@ Implementierungshinweis:
   `gate-pr-core.yml` führt genau eine verpflichtende Release-Critical-Suite aus,
   weil `RELEASE_STRATEGY.md` sie als Entry-Gate verlangt. Ein zweiter identischer
   Build oder eine zweite Final-Runtime-API-Ausführung ist nicht zulässig.
-  `build-sanitizer-nightly.yml` ist eine weitere eng begrenzte Ausnahme: nur
-  betroffene Core-Module triggern ASan+UBSan, mit 45 Minuten PR-Limit.
+  `build-sanitizer-nightly.yml` bleibt vom PR-Pfad getrennt und produziert
+  Sanitizer-Evidenz nur geplant oder manuell.
 - **Übrige PR-Gates** (Policy, Lint, Sicherheits-/Governance-Prüfungen und
   fokussierte Modultests) triggern auf `pull_request`.
 - Jeder PR-Workflow muss `concurrency` mit `cancel-in-progress: true` setzen.

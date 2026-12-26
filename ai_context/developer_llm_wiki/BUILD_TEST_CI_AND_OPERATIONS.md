@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-25"
+Last Updated: "2026-12-26"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -67,6 +67,15 @@ Status: Active
   revision does not provide an `x-gha` binary source. CMake summaries report
   compiler backend, requests/hits/misses/rate, dependency state and restored
   vcpkg archive count.
+- Mainline modular query no longer owns
+  `src/aql/docs_assistant_functions.cpp`. The AQL registration and
+  `src/llm/docs_assistant.cpp` implementation are owned by `themis_llm` core.
+  Query registration calls back into LLM, so the static query and LLM targets
+  declare both dependency edges and CMake repeats the archives for GNU linking.
+- Mainline push and protected/scheduled runs use separate concurrency groups
+  without unsupported `queue: max`. A failed scheduled Mainline producer makes
+  `release-nightly.yml` fail explicitly; skipped-only Nightly runs cannot report
+  successful publication after a failed upstream build.
 - On 2026-12-21 the GitHub cache reached 8.86 GB: 5.94 GB belonged to 63
   BuildKit entries, 1.32 GB to Windows vcpkg, and no reusable CMake compiler
   snapshot survived LRU eviction. The measured Mainline compiler hit rates
@@ -249,10 +258,13 @@ Status: Active
 ## Independent DevDB VSIX Marketplace pipeline
 
 - `.github/workflows/release-devdb-vscode.yml` runs at 06:00 UTC nightly for
-  `develop` and supports manual dispatch on `develop`. Scheduled publication
-  compares the current revision with the latest successful scheduled run and
-  skips package/publication work when no relevant extension, workflow, or
-  validator source changed. Ordinary extension pushes do not publish.
+  `develop` and supports manual dispatch on `develop`. Ordinary extension
+  pushes no longer publish, avoiding Marketplace version/queue churn.
+- Before packaging, the workflow locates the latest successful `publish` job
+  and compares its source revision with current `HEAD` only below
+  `tools/themisdb-devdb-vscode/`. Unchanged scheduled runs and unchanged live
+  manual runs skip Node setup, VSIX packaging, artifact upload and Marketplace
+  publication. A manual dry-run still builds, tests and validates the package.
 - Every successful run executes `npm ci`, `npm run build`, `npm test`, derives a
   runner-local unique Marketplace version, packages and verifies the VSIX, and
   then starts a downstream OIDC stable publication.

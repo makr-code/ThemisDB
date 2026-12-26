@@ -288,8 +288,18 @@ class WorkflowDryRunContractTests(unittest.TestCase):
     def test_nightly_release_requires_successful_scheduled_mainline(self) -> None:
         nightly = load_workflow("release-nightly.yml")
         condition = nightly["jobs"]["check-changes"]["if"]
-        self.assertIn("conclusion == 'success'", condition)
-        self.assertNotIn("conclusion == 'failure'", condition)
+        self.assertIn("workflow_run.event == 'schedule'", condition)
+        guard = nightly["jobs"]["check-changes"]["steps"][0]
+        self.assertEqual(
+            guard["name"],
+            "Require successful scheduled Mainline producer",
+        )
+        self.assertIn(
+            "github.event.workflow_run.conclusion",
+            guard["env"]["UPSTREAM_CONCLUSION"],
+        )
+        self.assertIn("exit 1", guard["run"])
+        self.assertIn('!= "success"', guard["run"])
         mainline = load_workflow("release-mainline.yml")
         triggers = mainline.get(True, mainline.get("on", {}))
         self.assertNotIn("workflow_run", triggers)

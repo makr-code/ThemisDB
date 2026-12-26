@@ -30,43 +30,52 @@ jobs:
     outputs:
       sha256: ${{ steps.package.outputs.sha256 }}
       version: ${{ steps.version.outputs.version }}
-      publish: ${{ steps.changes.outputs.publish }}
+      changed: ${{ steps.changes.outputs.changed }}
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Detect relevant Marketplace source changes
+      - name: Detect VSIX payload changes
         id: changes
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
           RUN_ID: ${{ github.run_id }}
         shell: bash
         run: |
           set -euo pipefail
-          publish=true
-          if [ "$EVENT_NAME" = "schedule" ]; then
-            previous_sha="$(gh api \
+          published_sha=""
+          mapfile -t completed_runs < <(
+            gh api \
               --method GET \
-              "repos/${GITHUB_REPOSITORY}/actions/workflows/release-devdb-vscode.yml/runs?status=success&event=schedule&branch=develop&per_page=20" \
-              --jq "[.workflow_runs[] | select((.id | tostring) != \"${RUN_ID}\")][0].head_sha // empty")"
-            if [ -n "$previous_sha" ] && git cat-file -e "${previous_sha}^{commit}" 2>/dev/null &&
-              git diff --quiet "$previous_sha" HEAD -- \
-                tools/themisdb-devdb-vscode \
-                .github/workflows/release-devdb-vscode.yml \
-                .github/scripts/devdb_vscode_release.py; then
-              publish=false
-              echo "::notice::No relevant DevDB Marketplace source changed since $previous_sha"
-            elif [ -n "$previous_sha" ]; then
-              echo "::notice::Relevant DevDB Marketplace source changed since $previous_sha"
-            else
-              echo "::notice::No previous successful scheduled publication; building and publishing"
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/release-devdb-vscode.yml/runs?status=success&per_page=30" \
+              --jq '.workflow_runs[].id'
+          )
+          for run_id in "${completed_runs[@]}"; do
+            [ "$run_id" != "$RUN_ID" ] || continue
+            published="$(gh api \
+              --method GET \
+              "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.name == "publish" and .conclusion == "success")] | length')"
+            if [ "$published" -gt 0 ]; then
+              published_sha="$(gh api \
+                --method GET \
+                "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" \
+                --jq '.head_sha')"
+              break
             fi
+          done
+          changed=true
+          if [ -n "$published_sha" ] && git cat-file -e "${published_sha}^{commit}" 2>/dev/null &&
+            git diff --quiet "$published_sha" HEAD -- tools/themisdb-devdb-vscode; then
+            changed=false
+            echo "::notice::DevDB VSIX payload unchanged since published SHA $published_sha"
+          elif [ -n "$published_sha" ]; then
+            echo "::notice::DevDB VSIX payload changed since published SHA $published_sha"
           else
-            echo "::notice::Manual dispatch always validates the extension"
+            echo "::notice::No successful Marketplace publication found; treating payload as changed"
           fi
-          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
       - name: Validate automatic release request and source
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -76,20 +85,20 @@ jobs:
           python3 .github/scripts/devdb_vscode_release.py request
           python3 .github/scripts/devdb_vscode_release.py source
       - uses: actions/setup-node@v6
-        if: steps.changes.outputs.publish == 'true'
+        if: steps.changes.outputs.changed == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: tools/themisdb-devdb-vscode/package-lock.json
       - name: Install, build and test VSIX
-        if: steps.changes.outputs.publish == 'true'
+        if: steps.changes.outputs.changed == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
         working-directory: tools/themisdb-devdb-vscode
         run: |
           npm ci
           npm run build
           npm test
       - name: Prepare unique Marketplace version
-        if: steps.changes.outputs.publish == 'true'
+        if: steps.changes.outputs.changed == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
         id: version
         env:
           RUN_NUMBER: ${{ github.run_number }}
@@ -99,7 +108,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Prepared automatic Marketplace version $version"
       - name: Package and validate VSIX
-        if: steps.changes.outputs.publish == 'true'
+        if: steps.changes.outputs.changed == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
         id: package
         working-directory: tools/themisdb-devdb-vscode
         run: |
@@ -107,7 +116,7 @@ jobs:
           python3 "$GITHUB_WORKSPACE/.github/scripts/devdb_vscode_release.py" artifact "$RUNNER_TEMP/devdb.vsix"
           echo "sha256=$(sha256sum "$RUNNER_TEMP/devdb.vsix" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v5
-        if: steps.changes.outputs.publish == 'true'
+        if: steps.changes.outputs.changed == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
         with:
           name: devdb-vsix-${{ steps.version.outputs.version }}
           path: ${{ runner.temp }}/devdb.vsix
@@ -118,17 +127,17 @@ jobs:
         env:
           RESULT: ${{ job.status }}
           VERSION: ${{ steps.version.outputs.version }}
-          PUBLISH: ${{ steps.changes.outputs.publish }}
+          CHANGED: ${{ steps.changes.outputs.changed }}
         run: |
           {
             echo "## DevDB VS Code extension build"
             echo "- Result: ${RESULT}"
-            echo "- Relevant publication change: ${PUBLISH}"
+            echo "- VSIX payload changed since last publication: ${CHANGED}"
             echo "- Automatic Marketplace version: ${VERSION}"
           } >> "$GITHUB_STEP_SUMMARY"
 
   publish:
-    if: needs.build.result == 'success' && needs.build.outputs.publish == 'true' && (github.event_name == 'schedule' || inputs.dry_run != true)
+    if: needs.build.result == 'success' && needs.build.outputs.changed == 'true' && (github.event_name == 'schedule' || inputs.dry_run != true)
     needs:
       - build
     runs-on: ubuntu-latest
