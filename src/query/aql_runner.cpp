@@ -12,7 +12,6 @@
 #include "query/aql_runner.h"
 #include <stdexcept>
 #include "query/query_compiler.h"
-#include "query/query_optimizer.h"
 #include "query/query_plan_visualizer.h"
 #include "query/runtime_reoptimizer.h"
 #include "query/mutation_transaction.h"
@@ -636,11 +635,6 @@ static Result<nlohmann::json> executeAqlImpl(
                 res = tl_jit_engine->executeAndEntitiesWithFallback(
                     conj_query, active_dispatch.optimize,
                     *tl_jit_request, stop);
-            } else if (tl_jit_request && active_dispatch.optimize) {
-                query::QueryOptimizer optimizer;  // replaced below when concrete index is configured
-                (void)optimizer;
-                res = tl_jit_engine->executeAndEntities(
-                    conj_query, *tl_jit_request, stop);
             } else if (tl_jit_request) {
                 res = tl_jit_engine->executeAndEntities(
                     conj_query, *tl_jit_request, stop);
