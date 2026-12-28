@@ -854,8 +854,10 @@ jobs:
           cached_source="$(sed -n 's/^CMAKE_HOME_DIRECTORY:[^=]*=//p' "$cache_file" | tail -n 1)"
           toolchain_file="$(sed -n 's/^CMAKE_TOOLCHAIN_FILE:[^=]*=//p' "$cache_file" | tail -n 1)"
           invalid_reason=""
-          if [ -n "$cached_source" ] &&
-             [ "$(readlink -f "$cached_source" 2>/dev/null || true)" != "$(readlink -f "$GITHUB_WORKSPACE")" ]; then
+          if [ -n "$cached_source" ] && [ ! -e "$cached_source" ]; then
+            invalid_reason="cached source directory is unavailable"
+          elif [ -n "$cached_source" ] &&
+               [ "$(readlink -f "$cached_source")" != "$(readlink -f "$GITHUB_WORKSPACE")" ]; then
             invalid_reason="source directory changed"
           elif [ -n "$toolchain_file" ] && [ ! -f "$toolchain_file" ]; then
             invalid_reason="cached toolchain is unavailable"
