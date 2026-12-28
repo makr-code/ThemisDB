@@ -94,7 +94,7 @@ public:
     static std::pair<LookupTableStatus, std::unique_ptr<LookupTable>>
     open(const std::filesystem::path& path,
          const LookupScope& scope,
-         const Limits& limits = {});
+         const Limits& limits = {1024ULL * 1024 * 1024, 4 * 1024 * 1024, 64, 4096});
 
     /**
      * Serialize, fsync and atomically replace path. The staged file is never
@@ -104,7 +104,7 @@ public:
         const std::filesystem::path& path,
         const LookupScope& scope,
         const std::vector<LookupTableEntry>& entries,
-        const Limits& limits = {});
+        const Limits& limits = {1024ULL * 1024 * 1024, 4 * 1024 * 1024, 64, 4096});
 
     [[nodiscard]] LookupTableProbe probe(
         const LookupScope& scope,
