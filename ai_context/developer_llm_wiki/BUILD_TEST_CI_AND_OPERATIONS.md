@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-21
+Datum: 2026-12-28
 Status: Active
 
 ## CI/CD topology audit (2026-12-21)
@@ -943,7 +943,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/build-benchmarks.yml
 - Kategorie: build_test_ci
-- Hash: `542e0cf4da468cda`
+- Hash: `df1c712625af39a8`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-clang-fast.yml
@@ -958,17 +958,17 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/build-llama-submodule.yml
 - Kategorie: build_test_ci
-- Hash: `d9f40556a7cc2507`
+- Hash: `6ab0a958a6cd8f09`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-llm-inference.yml
 - Kategorie: build_test_ci
-- Hash: `80cfee7a2f846c04`
+- Hash: `f146e22f64ba1900`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-mainline.yml
 - Kategorie: build_test_ci
-- Hash: `2690854c599b9e99`
+- Hash: `d10df3705caa442e`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-ollama-router.yml
@@ -978,7 +978,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/build-sanitizer-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `568825235d187d19`
+- Hash: `ad354b4161daebae`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-wave-a-gpu.yml
@@ -1003,27 +1003,27 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/compliance-governance-gates.yml
 - Kategorie: build_test_ci
-- Hash: `c64e560c791a16b3`
+- Hash: `aa69f0f34ade3881`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/compliance-supply-chain.yml
 - Kategorie: build_test_ci
-- Hash: `a4c98d9a1bc43698`
+- Hash: `f6542078fc4b11cb`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/copilot-setup-steps.yml
 - Kategorie: build_test_ci
-- Hash: `6891719d327c907d`
-- Titel: Copilot Setup Steps
+- Hash: `8df7fce34e79cbf9`
+- Titel: (binary or unreadable)
 
 ## .github/workflows/coverage-report-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `ad8e708400f91a8f`
+- Hash: `d239f9704626a7b0`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/crda.yml
 - Kategorie: build_test_ci
-- Hash: `b01f236b6ab51947`
+- Hash: `eba291462f928202`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/edition-hyperscaler-ci.yml
@@ -1058,7 +1058,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/gate-pr-core.yml
 - Kategorie: build_test_ci
-- Hash: `bcee950f1e7b6f7d`
+- Hash: `b9e4666dcf68b5ac`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-doc-metadata.yml
@@ -1083,7 +1083,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/gate-pr-final-runtime-api.yml
 - Kategorie: build_test_ci
-- Hash: `f50447bac8036d73`
+- Hash: `1e8b44f9e14cca31`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-hash-sbom.yml
@@ -1163,7 +1163,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/gate-workflow-guidelines.yml
 - Kategorie: build_test_ci
-- Hash: `a227c67ebbbd9a68`
+- Hash: `cd87aad3ffe50aad`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-ai-working.yml
@@ -1191,6 +1191,11 @@ wiring is not a substitute for a green workflow run on the target commit.
 - Hash: `58cf92928cee0de6`
 - Titel: (binary or unreadable)
 
+## .github/workflows/maintenance-copilot-roadmap-queue.yml
+- Kategorie: build_test_ci
+- Hash: `a9b4b258594a6136`
+- Titel: (binary or unreadable)
+
 ## .github/workflows/maintenance-ctest-evidence-monitor.yml
 - Kategorie: build_test_ci
 - Hash: `6b3c98ad3762868f`
@@ -1198,7 +1203,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/maintenance-developer-diaries.yml
 - Kategorie: build_test_ci
-- Hash: `5d20fc59d9fba507`
+- Hash: `f6d1a6a96b8b22f5`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-docs-db-build.yml
@@ -1208,17 +1213,32 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/maintenance-docs.yml
 - Kategorie: build_test_ci
-- Hash: `23e81d5d73a01249`
+- Hash: `8a7daea6b20bcab0`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-housekeeping.yml
 - Kategorie: build_test_ci
-- Hash: `f031f19d63322078`
+- Hash: `6dea7e8e8f495a56`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-issues.yml
 - Kategorie: build_test_ci
 - Hash: `1d22506bf696239e`
+- Titel: (binary or unreadable)
+
+## .github/workflows/maintenance-label-aliases.yml
+- Kategorie: build_test_ci
+- Hash: `ac57cb1dca090445`
+- Titel: (binary or unreadable)
+
+## .github/workflows/maintenance-labels-canonical.yml
+- Kategorie: build_test_ci
+- Hash: `e2093120c4bbbaee`
+- Titel: (binary or unreadable)
+
+## .github/workflows/maintenance-milestones-canonical.yml
+- Kategorie: build_test_ci
+- Hash: `8db65160a91c08c9`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-pr-failure-diagnosis.yml
@@ -1233,7 +1253,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/maintenance-source-audit.yml
 - Kategorie: build_test_ci
-- Hash: `90f5e748f3b924ad`
+- Hash: `66820cb5922b27c0`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-workflow-guardrails-observe.yml
@@ -1243,7 +1263,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/msvc.yml
 - Kategorie: build_test_ci
-- Hash: `872b58e818015e3c`
+- Hash: `f0a0d9a5521d9f71`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/nightly-governance-audit.yml
@@ -1258,12 +1278,12 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/publish-wiki.yml
 - Kategorie: build_test_ci
-- Hash: `286479eec5b4465a`
+- Hash: `3d5ff867ae658bc8`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-build-matrix.yml
 - Kategorie: build_test_ci
-- Hash: `08005f07df3e0bcf`
+- Hash: `47631917a7229e9b`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-changelog.yml
@@ -1273,12 +1293,12 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/release-devdb-vscode.yml
 - Kategorie: build_test_ci
-- Hash: `0dc2072461bdf6d7`
+- Hash: `c8398f281b7ecb66`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-docker-image.yml
 - Kategorie: build_test_ci
-- Hash: `77b600e8a6d1cb0d`
+- Hash: `acf7cb873054c93a`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-evidence-chain.yml
@@ -1298,30 +1318,10 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/release-mainline.yml
 - Kategorie: build_test_ci
-- Hash: `e7d596079df5e536`
+- Hash: `2f6256d9bc5ee12b`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `d621be4a8c8d6d0b`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-promote.yml
-- Kategorie: build_test_ci
-- Hash: `3fb6137102d2a286`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-publication-approval.yml
-- Kategorie: build_test_ci
-- Hash: `74d1e6771d25a67e`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-rollback.yml
-- Kategorie: build_test_ci
-- Hash: `a468f1e1280b071d`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-windows-distribution.yml
-- Kategorie: build_test_ci
-- Hash: `142800e60728dfcb`
+- Hash: `27665a1a75575882`
 - Titel: (binary or unreadable)

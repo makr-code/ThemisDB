@@ -1,6 +1,6 @@
 # Developer LLM Wiki — Governance and Roadmap
 
-Datum: 2026-12-21
+Datum: 2026-12-28
 Status: Active
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
@@ -41,7 +41,7 @@ Status: Active
 
 ## FUTURE_ENHANCEMENTS.md
 - Kategorie: governance_and_docs
-- Hash: `8490a071159a1e89`
+- Hash: `4871a78dde9d6355`
 - Titel: ThemisDB Future Enhancements (Root Index)
 - Auszug:
   - ---
@@ -59,7 +59,7 @@ Status: Active
 
 ## RELEASE_STRATEGY.md
 - Kategorie: governance_and_docs
-- Hash: `108b1d3f76bfe087`
+- Hash: `961f0614b9559143`
 - Titel: ThemisDB Release Strategy
 - Auszug:
   - ---
@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `1fe2069a1607a3d3`
+- Hash: `df5bc7908a5ec443`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -230,7 +230,7 @@ Status: Active
 
 ## ai_context/MODULES_AND_NAMESPACES.md
 - Kategorie: governance_and_docs
-- Hash: `b76a31687665bacf`
+- Hash: `1a2927624982591a`
 - Titel: Modules & Namespaces Overview
 - Auszug:
   - ---
@@ -320,7 +320,7 @@ Status: Active
 
 ## ai_context/api_contracts/auth.md
 - Kategorie: governance_and_docs
-- Hash: `c50ebcb8e1e1ef61`
+- Hash: `e673219b9015c388`
 - Titel: Auth Module Contract
 - Auszug:
   - ---
@@ -338,7 +338,7 @@ Status: Active
 
 ## ai_context/api_contracts/index.md
 - Kategorie: governance_and_docs
-- Hash: `bc8757b5f3e7b5b9`
+- Hash: `78464c19a1db18b3`
 - Titel: Index Module Contract
 - Auszug:
   - ---
@@ -347,7 +347,7 @@ Status: Active
 
 ## ai_context/api_contracts/llm.md
 - Kategorie: governance_and_docs
-- Hash: `4bafdd3e052779b1`
+- Hash: `1e837cab9a98f433`
 - Titel: LLM Module Contract
 - Auszug:
   - ---
@@ -365,7 +365,7 @@ Status: Active
 
 ## ai_context/api_contracts/transaction.md
 - Kategorie: governance_and_docs
-- Hash: `494e937ebd7fc181`
+- Hash: `875520c8ec848b27`
 - Titel: Transaction Module Contract
 - Auszug:
   - ---
@@ -383,7 +383,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/AI_WORKING.md
 - Kategorie: governance_and_docs
-- Hash: `7523242d05bf6e08`
+- Hash: `758e69b0058279d3`
 - Titel: ai_working — Developer LLM Wiki
 - Auszug:
   - ---
@@ -446,7 +446,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/EXCERPT.md
 - Kategorie: governance_and_docs
-- Hash: `fcfd1cee783c1659`
+- Hash: `bf9e0544e23af61a`
 - Titel: Excerpt module context
 - Auszug:
   - ---
@@ -464,7 +464,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/GRAPH.md
 - Kategorie: governance_and_docs
-- Hash: `6556e4fc4387134c`
+- Hash: `97476b61b2773772`
 - Titel: Graph — Developer LLM Wiki
 - Auszug:
   - ---
@@ -473,7 +473,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/IMPORTERS.md
 - Kategorie: governance_and_docs
-- Hash: `8021c43cd875b3fc`
+- Hash: `d8cd227b0a43a773`
 - Titel: Importers — Developer LLM Wiki
 - Auszug:
   - ---
@@ -527,7 +527,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/METADATA.md
 - Kategorie: governance_and_docs
-- Hash: `ed5f34a20ba83e4c`
+- Hash: `d65f2a2cf6f67557`
 - Titel: Metadata module context
 - Auszug:
   - ---
@@ -671,7 +671,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/STORAGE.md
 - Kategorie: governance_and_docs
-- Hash: `ea3f1b6ae7ebacd9`
+- Hash: `67f8f34474f7a1d1`
 - Titel: Storage — Developer LLM Wiki
 - Auszug:
   - ---
