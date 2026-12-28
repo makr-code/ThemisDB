@@ -5,7 +5,8 @@
 > Status: active
 > Last Updated: 2026-12-28
 
-**Analyzed Files:** 11296**Average Maturity Score:** 96.7/100
+**Analyzed Files:** 11296  
+**Average Maturity Score:** 96.7/100
 ## 🧭 Repository Context
 
 **Repository:** makr-code/ThemisDB  
@@ -34072,17 +34073,6 @@
 ### `src/llm/api/docs_assistant_adapter.cpp` (v0.0.14)
 
 **Maturity Level:** 🟢 PRODUCTION-READY (100.0/100)
-
----
-
-### `src/llm/api/embedded_llm_adapter.cpp` (v0.0.522)
-
-**Maturity Level:** 🟢 PRODUCTION-READY (100.0/100)
-
-**Issues Found:**
-
-**🔴 STUB/PLACEHOLDER** (1 occurrences):
-  - Line 163: `// No-op in API shim; forwarders may ignore overrides.`
 
 ---
 

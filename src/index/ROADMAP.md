@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-26"
+Last Updated: "2026-12-28"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -357,6 +357,11 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   mixed batch/transaction waiting. Raw-storage writers, multiple wrapper
   instances over the same database and injected iterator/staging/commit fault
   evidence remain outside this bounded closure.
+  Progress (2026-12-28): the exact index-focused CTest passed 43/43 cases,
+  refreshing bounded staged-write, uniqueness, failure-poisoning and reopen
+  evidence. The item remains `[~]` because raw-storage writers, multiple
+  wrapper instances, sanitizer/power-loss, cross-process/deployment and full
+  release-hardware gates are not closed by this focused run.
 - [~] **P0: Fail closed on unique-index scan errors** (Target: v2.5.0).
   `updateIndexesForPut_` previously used an unchecked prefix-scan outcome in
   both batch and transaction overloads when checking regular, composite,

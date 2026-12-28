@@ -24,6 +24,7 @@
 #include <chrono>
 #include <nlohmann/json.hpp>
 #include "utils/expected.h"
+#include "query/query_resource_limits.h"
 #include "query/request_context.h"
 #include "themis/base/interfaces/storage_interface.h"
 #include "themis/base/interfaces/index_interface.h"
@@ -314,6 +315,31 @@ public:
         const std::string& model_id,
         const std::string& immutable_version,
         const nlohmann::json& numeric_features)>;
+
+    /**
+     * Request-local controls consumed by the canonical AQL dispatcher.
+     *
+     * QueryEngine instances are synchronous execution hosts. Keeping these
+     * controls on the local engine avoids introducing a second dispatch
+     * implementation in transport adapters while preserving the public AQL
+     * runner entry points.
+     */
+    struct AqlDispatchOptions {
+        bool optimize = true;
+        bool allow_full_scan = true;
+        QueryResourceLimits limits;
+        AutoMLPredictor automl_predictor;
+    };
+
+    /**
+     * Set options for the next synchronous AQL dispatch on this engine.
+     */
+    void setAqlDispatchOptions(AqlDispatchOptions options);
+
+    /**
+     * Return a consistent snapshot of the current AQL dispatch options.
+     */
+    [[nodiscard]] AqlDispatchOptions aqlDispatchOptions() const;
 
     // DEPRECATED: Legacy Status struct - use Result<T> instead
     // Kept temporarily for backward compatibility during migration
@@ -1043,6 +1069,7 @@ private:
     VectorIndexManager* vectorIdx_ = nullptr;  // Optional for Vector+Geo optimization
     SpatialIndexManager* spatialIdx_ = nullptr;  // Optional for Spatial pre-filtering
     StatisticsCollector* stats_collector_ = nullptr;  ///< Optional; for cardinality-based optimisation
+    AqlDispatchOptions aql_dispatch_options_;
     ::themis::utils::AuditLogger* audit_logger_ = nullptr;  ///< Optional non-owning audit sink for query phase telemetry
     struct AuditConfigSnapshot {
         ::themis::utils::AuditLogger* audit_logger;

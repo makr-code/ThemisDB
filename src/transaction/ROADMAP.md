@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-22"
+Last Updated: "2026-12-28"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -51,7 +51,7 @@ recovery gates below.
   (Target: v3.0.0). Resolve the local crash-recovery ownership problem below
   before migrating the helper; preserve coordinator decision and participant
   recovery guarantees through any explicit cutover.
-- [~] **P0: Fence MVCC entity and bounded graph commits behind canonical outbox coverage**
+- [x] **P0: Fence MVCC entity and bounded graph commits behind canonical outbox coverage**
   (Target: v2.5.0). Implemented 2026-12-19 when the production entity relay
   is composed, including a local single-node host with no remote coordinator.
   Every transaction snapshots that startup policy. Each successful entity
@@ -81,6 +81,11 @@ recovery gates below.
   and byte limits before primary commit. After a confirmed primary commit,
   relay/publication failures must be returned as
   `locally_committed_indeterminate`, not reclassified as rollback.
+  Evidence (2026-12-28): the exact transaction CDC fence CTest passed. This
+  closes the bounded entity/graph coverage fence only; downstream relay
+  semantics, 24/72-hour soak, sanitizer, cross-process/deployment and broader
+  release qualification remain governed by the transaction, CDC and release
+  gates rather than implied by this item.
 
 ### Coordinator WAL history safety (2026-11-30)
 

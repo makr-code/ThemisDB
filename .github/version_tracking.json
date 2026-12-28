@@ -63567,14 +63567,6 @@
     "score": 94.0,
     "recent_commits": 0
   },
-  "src/llm/api/embedded_llm_adapter.cpp": {
-    "version": "0.0.522",
-    "last_update": "2026-12-28 11:41:00 UTC",
-    "author": "github-actions[bot]",
-    "maturity_level": "🟢 PRODUCTION-READY",
-    "score": 100.0,
-    "recent_commits": 0
-  },
   "src/llm/api/themis_help_lora_adapter.cpp": {
     "version": "0.0.522",
     "last_update": "2026-12-28 11:41:00 UTC",

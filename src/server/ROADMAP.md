@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-25"
+Last Updated: "2026-12-28"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -631,11 +631,15 @@ and [server API contract](API.md).
   after restart, active count moved from 1 to 0, committed-entity readback and
   private cleanup passed. This establishes the combined idle retention worker
   plus active HTTP-transaction path, not an active retention callback or an
-  in-flight repair callback. Remaining
-  acceptance work is
+  in-flight repair callback. Progress (2026-12-28): the exact server lifecycle
+  focused CTest passed 1/1, and the production CMake four-profile matrix
+  passed. This is now retained lifecycle evidence for the bounded host
+  composition and test slice, not deployment or long-duration qualification.
+  Remaining acceptance work is
   an active retention callback, a process shutdown during an in-flight parallel
   repair scan, concurrent HTTP requests, truthful failure/timeout reporting,
-  and a demonstrably bounded close policy. Keep
+  24/72-hour soak, sanitizer/power-loss, cross-process/deployment evidence and
+  a demonstrably bounded close policy. Keep
   `main_server.cpp` as the composition root; do not introduce
   a generic registry or wrapper layer. Coordinate repair-worker semantics with
   [SH-REPAIR-01](../sharding/ROADMAP.md#repair-worker-lifetime-and-inventory).

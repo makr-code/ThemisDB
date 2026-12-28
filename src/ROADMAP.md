@@ -3,7 +3,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-30
-**Last Updated:** 2026-12-27
+**Last Updated:** 2026-12-28
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -37,22 +37,22 @@ release or security claim has been verified.
 
 ## Generated Module Roadmap Status
 
-> Generated: 2026-12-27 · Source SHA: `0e7f6bf684af06d8e02977e79264f77ea4e0a572`
+> Generated: 2026-12-28 · Source SHA: `374b021b19a81bf15dca7c51f44b39c1ea67ae80`
 
 This managed section consolidates current checkbox posture from `src/*/ROADMAP.md`. Detailed implementation state and acceptance criteria remain in each module roadmap.
 
 - Modules scanned: **75**
-- Extracted `ROADMAP.md` entries: **3166**
-- Open: **2322** · in progress: **737** · uncertain/blocked: **101**
+- Extracted `ROADMAP.md` entries: **3168**
+- Open: **2322** · in progress: **740** · uncertain/blocked: **101**
 
 Counts describe checkbox state in module-owned documents. They do not prove implementation, execution, acceptance, or release readiness.
 
 | Module | Open | In progress | Uncertain/blocked | Active total | Source |
 |---|---:|---:|---:|---:|---|
-| `query` | 60 | 47 | 4 | **107** | [ROADMAP.md](query/ROADMAP.md) |
-| `transaction` | 55 | 47 | 7 | **102** | [ROADMAP.md](transaction/ROADMAP.md) |
+| `query` | 60 | 46 | 4 | **106** | [ROADMAP.md](query/ROADMAP.md) |
+| `transaction` | 55 | 46 | 7 | **101** | [ROADMAP.md](transaction/ROADMAP.md) |
 | `rag` | 53 | 47 | 0 | **100** | [ROADMAP.md](rag/ROADMAP.md) |
-| `llm` | 49 | 42 | 1 | **91** | [ROADMAP.md](llm/ROADMAP.md) |
+| `llm` | 51 | 42 | 1 | **93** | [ROADMAP.md](llm/ROADMAP.md) |
 | `llm_wiki` | 66 | 14 | 1 | **80** | [ROADMAP.md](llm_wiki/ROADMAP.md) |
 | `server` | 40 | 40 | 0 | **80** | [ROADMAP.md](server/ROADMAP.md) |
 | `index` | 41 | 36 | 1 | **77** | [ROADMAP.md](index/ROADMAP.md) |
@@ -75,10 +75,10 @@ Counts describe checkbox state in module-owned documents. They do not prove impl
 | `geo` | 42 | 7 | 0 | **49** | [ROADMAP.md](geo/ROADMAP.md) |
 | `sharding` | 25 | 22 | 7 | **47** | [ROADMAP.md](sharding/ROADMAP.md) |
 | `api` | 33 | 13 | 6 | **46** | [ROADMAP.md](api/ROADMAP.md) |
+| `cdc` | 28 | 18 | 0 | **46** | [ROADMAP.md](cdc/ROADMAP.md) |
 | `whisper` | 43 | 2 | 4 | **45** | [ROADMAP.md](whisper/ROADMAP.md) |
 | `search` | 26 | 18 | 0 | **44** | [ROADMAP.md](search/ROADMAP.md) |
 | `vector_search` | 36 | 8 | 0 | **44** | [ROADMAP.md](vector_search/ROADMAP.md) |
-| `cdc` | 30 | 13 | 0 | **43** | [ROADMAP.md](cdc/ROADMAP.md) |
 | `execution` | 41 | 0 | 0 | **41** | [ROADMAP.md](execution/ROADMAP.md) |
 | `updates` | 39 | 2 | 0 | **41** | [ROADMAP.md](updates/ROADMAP.md) |
 | `llm_l_wiki` | 40 | 0 | 0 | **40** | [ROADMAP.md](llm_l_wiki/ROADMAP.md) |
@@ -129,10 +129,10 @@ Counts describe checkbox state in module-owned documents. They do not prove impl
 
 This ranking is calculated from explicit open plus in-progress checkboxes in `src/*/ROADMAP.md` only.
 
-1. `query` — **107 active** (60 open, 47 in progress)
-2. `transaction` — **102 active** (55 open, 47 in progress)
+1. `query` — **106 active** (60 open, 46 in progress)
+2. `transaction` — **101 active** (55 open, 46 in progress)
 3. `rag` — **100 active** (53 open, 47 in progress)
-4. `llm` — **91 active** (49 open, 42 in progress)
+4. `llm` — **93 active** (51 open, 42 in progress)
 5. `llm_wiki` — **80 active** (66 open, 14 in progress)
 6. `server` — **80 active** (40 open, 40 in progress)
 7. `index` — **77 active** (41 open, 36 in progress)

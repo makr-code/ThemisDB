@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-19"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-28"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -83,10 +83,12 @@ Exact model backend not verifiable from final document text alone.
   exact focused target is `RocksDBWrapperProcessCrashTests`.
 - **Process/filesystem evidence limit:** the harness is designed to exercise
   process-crash recovery, outcome classification, and acknowledged-value
-  visibility on one local filesystem; it remains unverified until its build
-  and execution results are retained. Even a passing run would not establish
-  power loss, storage/cache writeback, corruption, network/FUSE filesystems,
-  emulated storage, kill-inside-an-active fsync/syscall, or other platforms.
+  visibility on one local filesystem. Fresh restore/process-crash protocol
+  execution passed 3/3 on 2026-12-28, and the final reviewer reported no
+  findings. This does not establish power loss, storage/cache writeback,
+  corruption, network/FUSE filesystems, emulated storage, kill-inside-an-active
+  fsync/syscall, representative-hardware release behavior, 24/72-hour soak,
+  sanitizer, cross-process/deployment qualification, or other platforms.
 
 The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and integrity components listed below. Their presence does not establish a combined transaction path, deployment configuration, or blanket production-readiness claim. `StorageEngine` production-mode dependency checks are implemented in `storage_engine.cpp`; other status claims require matching current execution evidence.
 
@@ -106,7 +108,7 @@ roadmap until executed host evidence exists.
   - Build: `cmake --build /tmp/themis-sto10-min-build --target module_storage_test_streaming_ingest_rocksdb_failure_focused module_storage_test_streaming_ingest_retry_queue_focused -j4`
   - Test: `ctest --test-dir /tmp/themis-sto10-min-build -R 'test_streaming_ingest_(rocksdb_failure|retry_queue)_StorageFocusedTests' --output-on-failure`
   The WAL-append fault test sets `sync_wal=false` and reopens RocksDB before retrying. This does not verify same-writer in-process recovery, fsync/crash durability, other platforms, or release workflows; those gates remain open.
-- **Evidence gates:** The sanitizer workflow is configured for storage-changing PRs and scheduled/manual runs; each requests 1,000 iterations per WAL crash scenario and declares JSON/failure artifacts. Scheduled run `46341243007` failed during configure because `SPIRV-Headers` was unavailable; this change adds that package to both Linux sanitizer setups, but validation and secondary WAL-report upload still require a successful rerun. In-syscall and backup/index coverage, the ≤5% replay benchmark against a recorded baseline, and actual process-crash CTest execution remain open. The RocksDB primary-store test is source coverage only until executed. A local Linux configure attempt on 2026-11-30 also stopped because RocksDB was unavailable; no Linux CTest result is claimed.
+- **Evidence gates:** The sanitizer workflow is configured for storage-changing PRs and scheduled/manual runs; each requests 1,000 iterations per WAL crash scenario and declares JSON/failure artifacts. Scheduled run `46341243007` failed during configure because `SPIRV-Headers` was unavailable; this change adds that package to both Linux sanitizer setups, but validation and secondary WAL-report upload still require a successful rerun. The bounded `RocksDBWrapperProcessCrashTests` restore/process-crash protocols now have fresh 3/3 execution evidence, while POSIX checkpoint-boundary, in-syscall, backup/index coverage, the ≤5% replay benchmark against a recorded baseline, power-loss and 24/72-hour release evidence remain open. The historical RocksDB primary-store evidence is separate from this 2026-12-28 bounded run. A local Linux configure attempt on 2026-11-30 also stopped because RocksDB was unavailable; no Linux CTest result is claimed.
 
 ## In Progress
 
@@ -339,6 +341,11 @@ roadmap until executed host evidence exists.
   concurrent users and process termination at each cutover boundary, asserting
   both old and restored primary/index data after reopen. Do not equate an
   error return with preservation of the old database.
+  Progress (2026-12-28): the fresh restore crash-protocol CTest set passed 3/3
+  and the final review found no findings for that bounded slice. Keep the item
+  `[~]`: full cutover-window fault injection, power loss, sanitizer,
+  cross-process/deployment, 24/72-hour, representative-hardware and reversible
+  production-operation gates remain open.
 - [~] **P0: Establish backup-chain and integrity guarantees**
   (Target: v2.5.0). The manager's manifest sequence is a wall-clock count,
   not the RocksDB sequence; `copyWALFiles` logs but does not apply its minimum

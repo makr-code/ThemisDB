@@ -1591,7 +1591,6 @@ set(THEMIS_LLM_SOURCES
     ../src/rag/claim_extractor.cpp
     ../src/rag/coherence_evaluator.cpp
     ../src/rag/completeness_evaluator.cpp
-    ../src/rag/continuous_learning_client.cpp
     ../src/rag/cot_evaluator.cpp
     ../src/rag/faithfulness_evaluator.cpp
     ../src/rag/hallucination_dashboard.cpp
@@ -1825,9 +1824,6 @@ endforeach()
 themis_assert_source_count(
     0 "../src/content/tts_processor.cpp" themis_llm
     "${THEMIS_LLM_CORE_SOURCES};${THEMIS_LLM_EXT_SOURCES}")
-themis_assert_source_count(
-    0 "../src/llm/api/embedded_llm_adapter.cpp" production-modules
-    "${THEMIS_LLM_API_SOURCES};${THEMIS_LLM_CORE_SOURCES};${THEMIS_LLM_EXT_SOURCES}")
 if(THEMIS_ENABLE_LLM)
     themis_assert_source_count(
         1 "../src/llm/embedded_llm.cpp" themis_llm

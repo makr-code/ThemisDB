@@ -6,9 +6,11 @@
 #include <gtest/gtest.h>
 
 #include "index/secondary_index.h"
+#include "query/aql_runner.h"
 #include "query/query_engine.h"
 #include "query/query_optimizer.h"
 #include "query/request_context.h"
+#include "query/terminal_outcome.h"
 #include "server/query_api_handler.h"
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
@@ -124,6 +126,52 @@ protected:
     std::shared_ptr<themis::SecondaryIndexManager> index_;
     std::unique_ptr<themis::server::QueryApiHandler> handler_;
 };
+
+TEST_F(AqlFulltextDeadlineTest, RunnerAndHttpShareLimitsAndRejectDmlBeforeMutation) {
+    const std::string query =
+        "FOR d IN articles FILTER d.category == \"even\" RETURN d";
+    themis::query::QueryEngine engine(*db_, *index_);
+    themis::query::QueryEngine::AqlDispatchOptions dispatch;
+    dispatch.optimize = true;
+    dispatch.allow_full_scan = false;
+    dispatch.limits.max_rows = 1;
+    engine.setAqlDispatchOptions(dispatch);
+
+    const auto direct = themis::executeAql(
+        query, engine, themis::query::RequestContext{});
+    ASSERT_FALSE(direct);
+    EXPECT_EQ(direct.error().code(),
+              themis::errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED);
+    EXPECT_EQ(themis::query::terminalOutcomeFromError(direct.error()),
+              themis::query::TerminalOutcome::TruncatedByCap);
+
+    auto request = makeRequest(query);
+    auto request_body = nlohmann::json::parse(request.body());
+    request_body["max_rows"] = 1;
+    request_body["allow_full_scan"] = false;
+    request.body() = request_body.dump();
+    request.prepare_payload();
+    const auto http_result = handler_->handleQueryAql(request);
+    ASSERT_EQ(http_result.result(), http::status::payload_too_large)
+        << http_result.body();
+    const auto http_body = nlohmann::json::parse(http_result.body());
+    EXPECT_EQ(http_body.at("terminal_outcome"), "truncated_by_cap");
+    EXPECT_TRUE(http_body.at("truncated").get<bool>());
+    EXPECT_FALSE(http_body.contains("entities"));
+
+    const auto before = db_->get(
+        themis::KeySchema::makeRelationalKey("articles", "article-0"));
+    ASSERT_TRUE(before);
+    ASSERT_TRUE(before->has_value());
+    const auto dml = handler_->handleQueryAql(
+        makeRequest("INSERT {name: \"mutated\"} INTO articles"));
+    EXPECT_EQ(dml.result(), http::status::bad_request);
+    const auto after = db_->get(
+        themis::KeySchema::makeRelationalKey("articles", "article-0"));
+    ASSERT_TRUE(after);
+    ASSERT_TRUE(after->has_value());
+    EXPECT_EQ(*after, *before);
+}
 
 TEST_F(AqlFulltextDeadlineTest, JoinCapsMaskedBodyAndHonorsLateCancellation) {
     const std::string email = "long-sensitive-address-for-testing@example.com";

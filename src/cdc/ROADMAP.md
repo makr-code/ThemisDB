@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-06"
-Last Updated: "2026-12-26"
+Last Updated: "2026-12-28"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -421,6 +421,13 @@ The maturity gap is primarily consistency across process failure, source integra
   downstream effects remain open; delivery is still at-least-once, not
   exactly-once. Configured wall-clock lease expiry requires bounded host-clock
   skew and trusted NTP endpoint/network policy.
+  Progress (2026-12-28): the real focused buffer, DLQ, and outbox CTests passed
+  together 3/3. The bounded direct-legacy entity publication removal also
+  passed the production CMake four-profile matrix, and the final reviewer
+  reported no findings. This verifies the direct transaction-owned publication
+  path and the focused failure/ordering/reopen cases only. It does not close
+  representative-hardware baselines, 24/72-hour soak, sanitizer, cross-process
+  ownership/deployment, or exactly-once downstream-effect gates.
 - [x] **P0: Preserve buffered events and their ordering on failure**
   (Target: v2.5.0). `recordEvent` now explicitly rejects pre-start/post-stop
   admission and sequence zero means volatile acceptance, not durable
@@ -672,7 +679,7 @@ The maturity gap is primarily consistency across process failure, source integra
   corruption and Debezium tests. Production host construction/start/stop and
   a real-broker crash/restart/failure matrix remain open; a broker
   acknowledgement is not proof of an exactly-once downstream effect.
-- [ ] **P1: Measure real CDC costs and bounded fan-out**
+- [~] **P1: Measure real CDC costs and bounded fan-out**
   (Target: v3.0.0). Benchmark `recordEvent`, replay, outbox relay and
   group/stream consumers on isolated real RocksDB with 1/8/32 writers,
   growing feed/retention sizes, payload and consumer counts recorded.
@@ -680,6 +687,13 @@ The maturity gap is primarily consistency across process failure, source integra
   against repeated representative-hardware baselines before optimization.
   Preserve the selected durability, ordering and backpressure guarantees.
   Follow [`BENCHMARK_RUNBOOK.md`](../../docs/performance/BENCHMARK_RUNBOOK.md).
+  Progress (2026-12-28): the exact real CDC benchmark targets built, and all
+  five registered CTests passed. The retained benchmark output contained 99
+  benchmark rows and 44 aggregate entries with no benchmark errors. Separate
+  monolithic CDC target validation remains blocked during configure by the
+  unrelated `tools/vector_legacy_assessment` target. This run does not
+  establish representative-hardware, release-profile, repeated-baseline,
+  variance, capacity, or 24/72-hour acceptance evidence.
 
 - [~] validate transport/replay and outbox recovery semantics under process failure (Target: v2.5.0)
 - [~] establish representative CDC benchmark baselines; do not treat source thresholds as run results (Target: v2.5.0)
@@ -722,7 +736,7 @@ Scope: harden the current at-least-once contract without silently changing publi
 #### Wave 3 — Release-profile benchmark and acceptance gate (P1; 3–5 person-weeks)
 - **Goal:** replace benchmark-presence claims with reproducible release evidence for capture, listing, delivery, replay, and fan-out.
 - **Tasks:**
-  - [ ] Run all three registered CDC benchmark targets and record build/run success separately (Target: v2.5.0 Wave 3).
+  - [x] Run all three registered CDC benchmark targets and record build/run success separately (Target: v2.5.0 Wave 3). Evidence (2026-12-28): exact targets built and 5/5 registered CTests passed; benchmark output contained 99 rows and 44 aggregate entries without benchmark errors. Monolithic validation is separately blocked by unrelated `tools/vector_legacy_assessment`.
   - [ ] Add missing record/list cases if needed and a true concurrent-consumer case (Target: v2.5.0 Wave 3).
   - [ ] Report workload size, payload, hardware, RocksDB configuration, build profile, repetitions, p50/p95/p99, throughput, and variance; freeze the baseline only after repeatable runs (Target: v2.5.0 Wave 3).
 - **Dependencies:** Wave 1–2 semantics are stable; `THEMIS_BUILD_BENCHMARKS=ON`; representative runner and retained benchmark artifacts.
@@ -780,7 +794,7 @@ The following work informs design choices; it does not demonstrate that the cite
 | The outbox pattern atomically records intent with application data, while downstream publication still requires retries and idempotent handling. | `OutboxWriter` accepts the caller's RocksDB transaction; `OutboxRelay` forwards to `Changefeed` and updates the outbox record separately. | Wave 1 addresses publish/state crash windows; delivery remains at-least-once unless an end-to-end transactional sink is present. |
 | Delivery guarantees are boundary-specific: Kafka idempotence/transactions do not make an arbitrary external sink exactly-once. | `cdc_delivery_contract.h` states at-least-once delivery and explicit ack; application-level side effects are outside that contract. | Keep exactly-once effect claims out of v2.5. Define scope, event identity, and sink idempotency in v3.0. |
 | A CDC service is useful for downstream synchronization, caches/search/indexes, analytics and event-driven services, but deployment integration and operational controls determine usability. | Current APIs cover record/list, replay, groups, optional transports, outbox, schema interfaces, admin and redaction. Host applications currently initiate event recording. | Wave 2 improves operator and tenant usability; Waves 4–6 close source-integration, protocol, and operations gaps. |
-| Performance comparisons require fixed workload and environment metadata, repeated runs, and tail-latency distributions; a benchmark source or threshold is not performance evidence. | Three CDC benchmark sources exist; only measured run artifacts can prove gate status. | Wave 3 captures reproducible release-profile results before adopting or changing thresholds. |
+| Performance comparisons require fixed workload and environment metadata, repeated runs, and tail-latency distributions; a benchmark source or threshold is not performance evidence. | Three CDC benchmark sources now have fresh bounded build/run evidence, but no accepted representative-hardware release baseline. | Wave 3 retains repeated same-runner, release-profile and variance acceptance before thresholds are adopted. |
 
 ### Research references
 
@@ -793,7 +807,8 @@ The following work informs design choices; it does not demonstrate that the cite
 ## Open Assumptions and Evidence Gaps
 
 - Release dates and approved feature scope for v2.5.0 and v3.0.0 are not specified; the person-week estimates are planning ranges, not commitments.
-- No current representative-hardware CDC benchmark run artifact or production workload profile was verified for this review. Existing p99 thresholds are declared gates only.
+- A fresh real CDC benchmark run completed without benchmark errors, but no accepted representative-hardware, production-workload, repeated-run or release-profile baseline was verified. Existing p99 thresholds remain declared gates.
+- Monolithic CDC target validation remains blocked by the unrelated `tools/vector_legacy_assessment` configure dependency; exact focused targets are not evidence that the monolithic target is available.
 - The scope of transaction/storage integration, available commit hooks, and host mutation coverage must be confirmed with those module owners before Wave 4 is scheduled.
 - It is unknown whether deployments rely on relay duplicates, exact ordering across transports, or retention/redaction of already-exported events; migration and compliance requirements need operator input.
 - Kafka and WebSocket are optional build features; CI must test both enabled and disabled configurations where supported.
@@ -808,7 +823,7 @@ The following work informs design choices; it does not demonstrate that the cite
 
 ### Phase 2: Core Implementation
 - [~] harden capture buffer, transport, and consumer-group internals (Target: Q4 2026)
-  - Existing source evidence: TRD-01..08 in `tests/cdc/test_cdc_transport_degradation.cpp` cover selected `DeliveryTracker` and `ConsumerGroupManager` degraded conditions. These declarations do not establish buffer failure handoff, global ordering, bounds or a current passing run; the P0 tasks above remain open.
+  - Fresh focused buffer, DLQ, and outbox execution passed 3/3 on 2026-12-28. Sustained multi-tenant/transport load, sanitizer, 24/72-hour soak, cross-process deployment and representative-hardware evidence remain open.
 - [ ] align DLQ/outbox behavior to bounded runtime contracts across feature flags (Target: Q4 2026)
 
 ### Phase 3: Error Handling and Edge Cases
@@ -826,13 +841,13 @@ The following work informs design choices; it does not demonstrate that the cite
 ### Phase 5: Performance and Hardening
 - [x] lock benchmark-backed release gates for CDC capture/delivery hot paths (Target: Q4 2026)
   - Evidence: `benchmarks/cdc/bench_cdc_delivery_gates.cpp` defines GATE-CDC-01..06 with documented p99 thresholds: CDG-01 trackDelivery ≤500 µs, CDG-02 acknowledge ≤10 µs, CDG-03 acknowledgeUpTo ≤200 µs, CDG-04 createGroup/deleteGroup ≤1 ms, CDG-05 fetchEventsAtLeastOnce ≤5 ms, CDG-06 replay drain ≤5 ms.
-- [x] validate p95/p99 and throughput behavior against release baselines (Target: Q4 2026) — Release-gate benchmarks validated against documented thresholds (2026-08-07)
+- [~] validate p95/p99 and throughput behavior against release baselines (Target: Q4 2026) — Fresh bounded execution passed on 2026-12-28, but representative-hardware and approved release baselines remain open.
 
 ### Phase 6: Documentation and Acceptance
 - [x] core CDC module docs aligned to source-verifiable behavior
 - [x] roadmap/future planning separated from historical changelog entries
 - [x] release-gate benchmark thresholds documented in PERFORMANCE_EXPECTATIONS.md (2026-08-07)
-- [x] production readiness checklist complete with Phase 1-6 deliverables (2026-08-07)
+- [~] production-readiness evidence checklist — bounded implementation, test and benchmark deliverables exist; representative-hardware, sustained, sanitizer, cross-process/deployment and release gates remain open.
 
 ## Production Readiness Checklist
 
@@ -843,9 +858,9 @@ The following work informs design choices; it does not demonstrate that the cite
 - [x] Phase 1 (API contract) — complete: contract header + error taxonomy delivered
 - [x] Phase 3 (Error handling) — complete: fail-closed predicate + diagnostics tests delivered
 - [x] Phase 4 (Tests) — complete: TRD-01..08 + RAH-01..08 + DGH-01..08 focused tests delivered
-- [x] Phase 5 (Benchmarks) — complete: GATE-CDC-01..06 release-gate benchmarks delivered with p95/p99 validation (2026-08-07)
+- [~] Phase 5 (Benchmarks) — GATE-CDC-01..06 sources and fresh bounded execution delivered; representative-hardware release-baseline acceptance remains open.
 - [ ] Phase 2 DLQ/outbox hardening (bounded runtime contracts) pending
-- [x] Phase 5 p95/p99 release baseline validation against measured gate results — executed and documented (2026-08-07)
+- [~] Phase 5 p95/p99 release-baseline validation — historical and 2026-12-28 bounded runs exist, but the approved representative-hardware release baseline remains open.
 
 ## Module Evidence & Validation (2026-07-27)
 

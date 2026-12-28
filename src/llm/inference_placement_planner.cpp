@@ -498,13 +498,13 @@ AdapterMeasurement measurePlacement(
     std::uint32_t n_ctx,
     std::int32_t n_gpu_layers,
     bool offload_kqv) {
-    constexpr std::uint32_t kMaxDirectProbeContext = 8 * 1024;
+    constexpr std::uint32_t kMaxDirectProbeContext = 6 * 1024;
     if (n_ctx <= kMaxDirectProbeContext) {
         return measure(request, n_ctx, n_gpu_layers, offload_kqv);
     }
 
     constexpr std::array<std::uint32_t, 3> probe_contexts{
-        2 * 1024, 4 * 1024, 8 * 1024};
+        2 * 1024, 4 * 1024, 6 * 1024};
     std::array<AdapterMeasurement, 3> probes;
     for (std::size_t index = 0; index < probes.size(); ++index) {
         probes[index] = measure(

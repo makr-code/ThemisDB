@@ -44,6 +44,10 @@ struct QueryResult {
 
     size_t rows_examined = 0;
 
+    uint64_t bytes_examined = 0;
+
+    uint64_t bytes_returned = 0;
+
     bool used_compiled_path = false;
 
     uint64_t execution_time_us = 0;
@@ -221,7 +225,7 @@ public:
      * @return Return value.
      * @note Exception safety: noexcept.
      */
-    const Stats& stats() const noexcept;
+    Stats stats() const noexcept;
 
     /**
      * @brief Reset Stats.

@@ -295,6 +295,16 @@ void QueryEngine::setStorage(IStorageEnginePtr storage) {
     storage_ = std::move(storage);
 }
 
+void QueryEngine::setAqlDispatchOptions(AqlDispatchOptions options) {
+    std::lock_guard<std::mutex> lock(config_mutex_);
+    aql_dispatch_options_ = std::move(options);
+}
+
+QueryEngine::AqlDispatchOptions QueryEngine::aqlDispatchOptions() const {
+    std::lock_guard<std::mutex> lock(config_mutex_);
+    return aql_dispatch_options_;
+}
+
 std::shared_ptr<QueryEngine> QueryEngine::createDefault() {
     auto storage = StorageEngine::createDefault();
     auto index_manager = IndexManager::createDefault();
@@ -4310,7 +4320,7 @@ Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 		}
 		if (deserialization_failed) {
 			return Err<std::vector<std::string>>(
-				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
 				"Full scan incomplete: entity deserialization failed");
 		}
 		if (shouldStop()) {
@@ -4417,7 +4427,7 @@ Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 		}
 		if (deserialization_failed.load(std::memory_order_relaxed)) {
 			return Err<std::vector<std::string>>(
-				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
 				"Full scan incomplete: entity deserialization failed");
 		}
 
@@ -5585,6 +5595,14 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 ) const {
 	auto span = Tracer::startSpan("QueryEngine.executeJoin");
 	span.setAttribute("join.for_count", static_cast<int64_t>(for_nodes.size()));
+	if (!db_) {
+		return Err<std::vector<nlohmann::json>>(
+			storage_ ? errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED
+			         : errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+			storage_
+				? "JOIN execution requires the concrete index provider"
+				: "JOIN execution requires an available storage provider");
+	}
 	if (stop_reason) {
 		*stop_reason = StopReason::None;
 	}
@@ -5623,6 +5641,8 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 	}
 	
 	std::vector<nlohmann::json> results;
+	bool join_corruption_observed = false;
+	std::string join_corruption_pk;
 	std::function<bool(const nlohmann::json&)> contains_automl_call;
 	contains_automl_call = [&](const nlohmann::json& node) {
 		if (node.is_object()) {
@@ -5830,7 +5850,11 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 							auto [bucket_it, inserted] = hash_table.try_emplace(std::move(join_key));
 							bucket_it->second.push_back(doc);
 						}
-					} catch (...) {}
+					} catch (const std::exception&) {
+						join_corruption_observed = true;
+						join_corruption_pk = std::move(pk);
+						return false;
+					}
 					return true;
 				});
 				if (!build_scan) {
@@ -5839,6 +5863,12 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				}
 				if (shouldStopJoin()) {
 					return stopped(observed_join_stop);
+				}
+				if (join_corruption_observed) {
+					return Err<std::vector<nlohmann::json>>(
+						errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+						"Cannot deserialize JOIN build row '" +
+							join_corruption_pk + "'");
 				}
 			}
 			
@@ -6000,7 +6030,11 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 						nlohmann::json doc = nlohmann::json::parse(entity.toJson());
 						doc["_key"] = pk;
 						ordered_probe_docs.emplace_back(std::move(doc));
-					} catch (...) {}
+					} catch (const std::exception&) {
+						join_corruption_observed = true;
+						join_corruption_pk = std::move(pk);
+						return false;
+					}
 					return true;
 				});
 				if (!probe_scan) {
@@ -6009,6 +6043,12 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				}
 				if (shouldStopJoin()) {
 					return stopped(observed_join_stop);
+				}
+				if (join_corruption_observed) {
+					return Err<std::vector<nlohmann::json>>(
+						errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+						"Cannot deserialize JOIN probe row '" +
+							join_corruption_pk + "'");
 				}
 				std::sort(ordered_probe_docs.begin(), ordered_probe_docs.end(), stableJsonLess);
 				for (const auto& doc : ordered_probe_docs) {
@@ -6192,9 +6232,10 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 					}
 
 					ordered_scan_docs.emplace_back(std::move(doc));
-				} catch (...) {
-        THEMIS_WARN("query_engine: unhandled exception caught");
-					// Skip malformed entities
+				} catch (const std::exception&) {
+					join_corruption_observed = true;
+					join_corruption_pk = std::move(pk);
+					return false;
 				}
 				return true; // Continue iteration
 			});
@@ -6203,6 +6244,13 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				nested_scan_failed = true;
 				nested_scan_code = nested_scan.error().code();
 				nested_scan_context = nested_scan.error().context();
+			} else if (join_corruption_observed) {
+				join_stopped = true;
+				nested_scan_failed = true;
+				nested_scan_code = errors::ErrorCode::ERR_STORAGE_CORRUPTION;
+				nested_scan_context =
+					"Cannot deserialize JOIN nested-loop row '" +
+					join_corruption_pk + "'";
 			} else if (automl_scan_limit_exceeded) {
 				join_stopped = true;
 				nested_scan_failed = true;
