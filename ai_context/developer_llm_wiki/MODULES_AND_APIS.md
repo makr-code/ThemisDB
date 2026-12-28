@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-27"
+Last Updated: "2026-12-28"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,154 +14,8 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Modules and APIs
 
-Datum: 2026-12-27
+Datum: 2026-12-28
 Status: Active
-
-## LLM partial-offload evidence boundary (2026-12-27)
-
-- The retained
-  [`LLM_EFFICIENT_INFERENCE_12GB_VULKAN_EVIDENCE.md`](../../ai_working/LLM_EFFICIENT_INFERENCE_12GB_VULKAN_EVIDENCE.md)
-  establishes a measured, pinned llama.cpp/Vulkan backend result for the
-  8–16 GB partial-offload profile only: a Qwen3 Coder 30B A3B Instruct Q4_K_M
-  artifact, 20 GPU layers on an RTX 3060 12 GiB, successful 8K/32K smoke runs
-  and a 30-minute mixed 8K run with 137/137 HTTP 200 responses and no
-  OOM/error matches.
-- This is backend evidence, not product-complete or release-qualified ThemisDB
-  behavior. The `LLMPluginManager`/server E2E, quality, production placement
-  verification remains open. On 12 GB Vulkan, 256K is operational only with
-  explicitly configured host KV and is not performance-qualified; GPU-only KV
-  is infeasible. Clean CMake build gates remain open.
-- The 24 GB discrete-GPU and 48 GB unified-memory profiles remain open; do not
-  transfer the 12 GB Vulkan measurement to either profile.
-
-## Batch B1 MCP read composition (2026-12-24)
-
-- Metadata now owns explicit MCP contributions for `get_stats` and
-  `stats://database` through `MetadataStatsReadOperation`; index owns
-  `list_indexes` through `IndexListReadOperation`.
-- The composition root shares one database, `SchemaManager`, and
-  `SecondaryIndexManager`. MCP attachment no longer constructs a secondary
-  index manager. Graph/query manager ownership is outside B1.
-- The operations are typed and synchronous, require exact
-  `READ_STATISTICS` or `READ_SCHEMA`, and preserve unavailable and denied
-  outcomes. Network credential revalidation still runs before dispatch; no
-  fallback, alternate handler, or local index-manager path is introduced.
-- On 2026-12-24, the clean isolated B1 run passed all three focused targets:
-  metadata operation, index-list operation, and MCP E2E. The E2E verified
-  shared host-manager identity, discovery, JSON compatibility, missing
-  providers, exact grants and stale/denied zero-provider invocation. This is
-  focused evidence, not sustained-load or deployment qualification.
-
-## Batch B2 MCP entity-read composition (2026-12-25)
-
-- `get_entity` is now an explicit server/entity endpoint contribution over the
-  one `main_server`-owned `TenantEntityOperationService`. `HttpServer` injects
-  and publishes the same service identity; `McpServer` no longer owns a
-  transport-local implementation or default registration.
-- The external tool schema and success/error JSON are preserved. The endpoint
-  accepts only collection/key arguments and obtains principal, tenant and
-  credential revision exclusively from authenticated MCP transport context.
-  Missing providers, denied/stale credentials, invalid input, absence, storage
-  failure and oversized results remain explicit; no raw RocksDB fallback,
-  compatibility route or dual handler exists.
-- Network MCP continues to suppress raw entity mutations and index mutations,
-  but no longer unregisters canonical `get_entity`.
-- On 2026-12-25, the clean isolated F: build linked `themis_server`; the new
-  endpoint registry/dispatch CTest and focused entity-operation CTest passed.
-  Direct real-network tests passed HTTP/WebSocket discovery, read success,
-  exact-collection denial and missing-provider behavior. This is focused
-  evidence, not sustained-load or deployment qualification.
-
-## Batch B3 MCP graph-node read composition (2026-12-25)
-
-- `kg_node_properties` is now an explicit graph-owned MCP endpoint contribution.
-  `HttpServer` publishes it with the exact same host-owned
-  `TenantEntityOperationService` used by Batch B2; no second service is
-  constructed.
-- The external tool schema and found/missing/error JSON are preserved.
-  Principal, tenant and credential revision come only from
-  `McpServer::currentMcpTrustedContext()`. Missing/invalid/denied/stale,
-  oversized and storage outcomes are explicit before any possible raw or query
-  fallback, and no fallback exists.
-- `kg_neighbours` and `kg_shortest_path` remain transport-local and outside the
-  batch. Network discovery and HTTP/WebSocket publication are explicitly
-  covered by focused tests. On 2026-12-25, the isolated F: build linked
-  `themis_server`; focused endpoint/shared-service CTests and the 72-case MCP
-  network CTest passed. This is focused evidence, not sustained-load or
-  deployment qualification.
-
-## Batch B4 MCP schema-validation composition (2026-12-25)
-
-- `schema_validate` is now an explicit metadata endpoint contribution over
-  `SchemaValidationOperation`. The operation composes over the one host-owned
-  canonical `SchemaReadOperation`, reusing the existing `SchemaManager` and
-  `IMetadataSecurityProvider` identities; `McpServer` no longer registers or
-  implements the tool.
-- The external input schema and completed `{valid,errors,validation_scope}`
-  result shape are preserved. Required/nullability plus declared `string`,
-  `integer`, `double`, `boolean`, `vector`, `binary`, and `null` JSON types are
-  checked. Unknown declarations fail as unsupported type; invalid input,
-  forbidden, stale, unavailable provider and missing-table outcomes remain
-  explicit.
-- Network publication is explicit. Exact `READ_SCHEMA` on the collection is
-  checked before schema access, and principal, tenant and credential revision
-  are copied only from authenticated MCP trusted context. In the 2026-12-25
-  isolated F: Debug build, production `themis_server` linked and the focused
-  operation, endpoint registry, and full MCP network CTests passed, including
-  real HTTP/WebSocket validation, denial/stale, missing-provider and
-  unsupported-type cases. This is focused evidence only.
-
-## Batch B5 MCP host-owned query provider (2026-12-25)
-
-- `main_server` creates one `QueryEngine` only when gRPC or MCP requires it,
-  using the exact process-owned database, secondary-index, graph-index and
-  vector-index managers. gRPC and MCP consume that same shared identity.
-- `HttpServer::Config::query_engine` carries the identity into
-  `McpServer::attachQueryEngine()`. `attachDatabase()` now performs only
-  database/prompt attachment and invalidates any prior provider;
-  `attachSecondaryIndexManager()` retains the mutation dependency only.
-- The obsolete graph-storage-selecting database overload and MCP-local graph
-  manager/query engine are removed. A missing provider is explicitly
-  `QUERY_PROVIDER_UNAVAILABLE`; there is no default, raw-AQL, compatibility
-  or second-provider path. The existing `query` tool implementation is not
-  migrated in this batch. The isolated F: debug production server build
-  succeeded; focused query/graph ownership tests and the complete MCP network
-  CTest passed.
-
-## Batch B6 canonical MCP query endpoint (2026-12-25)
-
-- The public `query` tool is now a query-module endpoint over
-  `QueryReadOperation`; `McpServer` neither registers nor implements it.
-  `HttpServer` composes the operation from the exact host `QueryEngine`,
-  `PolicyEngine` and database tenant identities.
-- The operation alone owns AQL/SQL/Cypher normalization and transpilation,
-  exact collection extraction and exact read grants, read-only safety,
-  cancellation/deadline propagation and row/serialized-result limits. Trusted
-  principal, tenant and credential revision are copied only from authenticated
-  MCP context. Bind variables, DML and unsupported bounded query shapes fail
-  explicitly; no alternate engine or empty-success path exists.
-- The public discovery schema and successful response JSON are preserved.
-  Focused operation and endpoint tests plus real HTTP/WebSocket success, denial
-  and missing-provider network coverage establish the cutover; sustained-load
-  qualification is outside that evidence.
-
-## Batch B10 canonical MCP query explain (2026-12-26)
-
-- `explain_query` is now a query-owned explicit endpoint over
-  `QueryExplainOperation`; `McpServer` no longer registers or implements a
-  local placeholder. The operation retains the exact host `QueryEngine`,
-  `PolicyEngine`, credential provider and database tenant.
-- AQL, SQL and Cypher use the same strict normalization/transpilation and exact
-  collection extraction as `QueryReadOperation`. Every collection is
-  authorized and policy-fenced before the operation's sole
-  `explainAql(..., false)` planner call. The MCP credential is revalidated at
-  transport and operation boundaries.
-- The endpoint preserves `query` and optional `language` and publishes the
-  real plan plus normalized language and applicable `transpiled_aql`.
-  Query-input and serialized-plan byte limits and typed invalid, denied,
-  unavailable/stale, stop, deadline and backend failures replace the empty
-  zero-cost response. The synchronous planner is checked only before and after
-  dispatch and is not claimed interruptible; `EXPLAIN ANALYZE` is absent.
 
 ## Curated module contexts
 
@@ -256,28 +110,6 @@ Status: Active
 - This listener test does not establish tenant-isolated storage or TLS/mTLS.
   See the source-of-truth [API contract](../../src/api/API.md) and
   [API roadmap](../../src/api/ROADMAP.md).
-
-### RESP3 architecture pilot
-
-- The opt-in `RespServer` is a loopback-only RESP3 TCP pilot, not a
-  Redis-compatible database mode. Its exact command inventory is `HELLO`,
-  `AUTH`, `PING`, `GET`, and `QUIT`; unsupported commands fail without
-  fallback to another transport.
-- `main_server` composes one host-owned `TenantEntityOperationService` and an
-  immutable exact command registry. `GET collection key` consumes only the
-  middleware-issued principal, tenant and credential revision, then calls the
-  canonical tenant-bound read; client arguments cannot select identity.
-- The 2026-12-24 isolated RESP3 profile built
-  `module_network_test_resp3_server_focused` and linked `themis_server`.
-  `test_resp3_server_network_FocusedTests` passed 1/1, covering a real
-  RocksDB-backed read, missing/denied outcomes, framing, pipelining,
-  backpressure and shutdown. This is focused pilot evidence, not remote
-  transport, TLS, Redis compatibility or production deployment evidence.
-- The registered benchmark CTest and expectation postprocessor passed 3/3 on
-  2026-12-24. All five mapped thresholds passed: parser 400 ns, registry
-  36.6 ns, 64/4096-byte encoding 191/265 ns and loopback `PING` 88.150 µs.
-  This is a focused single-process mean-time baseline, not p99, sustained-load,
-  multi-client, remote/TLS or peak-memory evidence.
 
 ### MCP runtime and interoperability
 
@@ -545,7 +377,7 @@ Status: Active
 
 ## include/acceleration/compute_backend.h
 - Kategorie: modules_and_api
-- Hash: `5ff2ba20ae8a3aed`
+- Hash: `d7ddb5a81fc2d687`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/compute_future.h
@@ -655,12 +487,12 @@ Status: Active
 
 ## include/acceleration/plugin_loader.h
 - Kategorie: modules_and_api
-- Hash: `8d21c5b6d7d0baa2`
+- Hash: `1e1e0b5f4473b9b8`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/plugin_security.h
 - Kategorie: modules_and_api
-- Hash: `4d826abe959e5ef4`
+- Hash: `ed38100355cf3c10`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/quantized_backend.h
@@ -695,7 +527,7 @@ Status: Active
 
 ## include/acceleration/shader_integrity.h
 - Kategorie: modules_and_api
-- Hash: `3af1ff3d9ee801a8`
+- Hash: `1b2ce3c2281f0c0b`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/tensor_core_matmul.h
@@ -870,7 +702,7 @@ Status: Active
 
 ## include/analytics/incremental_view.h
 - Kategorie: modules_and_api
-- Hash: `65cce7e6e2821602`
+- Hash: `bd9521d571edfb32`
 - Titel: (binary or unreadable)
 
 ## include/analytics/jit_aggregation.h
