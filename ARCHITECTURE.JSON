@@ -3389,7 +3389,7 @@
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "845f802229eb7d6b"
+      "sha256_prefix": "924a3c2b41ced01d"
     },
     {
       "category": "governance",
@@ -5359,7 +5359,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "f1493cbabd650bb7"
+      "sha256_prefix": "92bc79f7bcd5ba54"
     },
     {
       "category": "docs",
@@ -9902,7 +9902,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-26T17:56:15.065174+00:00",
+  "generated_at": "2026-12-28T06:48:51.971215+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -11809,7 +11809,7 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "845f802229eb7d6b",
+    "ARCHITECTURE.md": "924a3c2b41ced01d",
     "FUTURE_ENHANCEMENTS.md": "8490a071159a1e89",
     "ROADMAP.md": "df5bc7908a5ec443",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
@@ -11817,7 +11817,7 @@
     "ai_context/api_contracts/": "575cace3a94de55a",
     "ai_context/developer_llm_wiki/": "b3846ee5a35a3412",
     "ai_working/": "b3e6d95d12fe77f5",
-    "docs/": "a090dfb7cd5a4433"
+    "docs/": "8fd4805fee79d8ac"
   },
   "statistics": {
     "ai_working_artifact_count": 472,
