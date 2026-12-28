@@ -1,14 +1,14 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-11-23
-Last Updated: 2026-12-20
+Last Updated: 2026-12-28
 Source Level: 1
 SOT Domain: module-behavior
 Canonical Sources: benchmarks/BENCHMARK_STANDARDS.md; benchmarks/MEASUREMENT_HYGIENE.md; tools/ci/audit_benchmark_coverage.py
 Related Milestone: DOC-WEEKLY-2026-48
 Status: review
 AI_Used: true
-AI_Models: unknown
+AI_Models: MAI Code 2
 AI_Contributor: GitHub Copilot
 Human_Review: false
 Human_Author: unknown
@@ -161,6 +161,7 @@ Current source-backed examples and triage:
 | `benchmarks/standard_benchmarks_integration.py` and `benchmarks/ycsb/README.md` | E2E, YCSB-inspired only; outside the 389 C++ source denominator | Real local HTTP Entity operations and readback are documented, but concurrency is serial, workload semantics differ from upstream YCSB, and `external_comparison_ready` is false. |
 | `benchmarks/core_http_mix.py` | E2E: `themisdb:e2e/core-http-crud-mix@1`; outside the C++ denominator | Equal disjoint-key CRUD, bounded closed-loop concurrency, final-state checks and owned cleanup. No transaction or durability claim. |
 | `benchmarks/core_http_aql_index.py` | E2E: `themisdb:e2e/core-http-aql-index-equality@1`; outside the C++ denominator | Serial indexed equality lookups and validated results; the reported plan is not a physical I/O trace. |
+| `benchmarks/llm_http_e2e.py` | E2E: `themisdb:e2e/llm-http-chat-completions@1`; outside the C++ denominator | Real ThemisDB `/v1/chat/completions` route with validated model identity, request/source/server provenance, client E2E latency and server TTFT/TPOT/E2E telemetry. It is release-qualified only with clean source, model digest, hardware manifest and server-binary hash. |
 | `benchmarks/chimera/bench_chimera_dedicated_gates.cpp` | Stub/simulation; diagnostic quality concern | `RouterStub` and `stubMerge` measure in-process stand-ins, not production router/adapter paths. Thresholds in comments are not evidence of production behavior. |
 | `benchmarks/acceleration/bench_acceleration_dedicated_gates.cpp` | Stub/simulation; diagnostic quality concern | Source explicitly says in-process stubs and no GPU/CUDA/HIP runtime; labels state gate values but do not validate production GPU paths. |
 | `benchmarks/analytics/bench_analytics_release_gates.cpp` | Mixed component/synthetic cases; weak gate | ARG-06 is explicitly a forecast-inference stub with no model I/O. `SetLabel` text alone does not enforce the displayed latency limits. |

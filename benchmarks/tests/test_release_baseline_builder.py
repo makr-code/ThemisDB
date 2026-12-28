@@ -5,6 +5,7 @@ from pathlib import Path
 
 from benchmarks.release_baseline_builder import (
     aggregate_results,
+    load_llm_e2e_identities,
     load_inputs_metadata,
     load_manifest,
     render_markdown_report,
@@ -189,6 +190,59 @@ class ReleaseBaselineBuilderTest(unittest.TestCase):
                 self.assertIsNotNone(manifest)
                 self.assertTrue(manifest["included_benchmarks"])
                 self.assertTrue(manifest["comparison_metrics"])
+
+    def test_llm_e2e_aggregation_rejects_heterogeneous_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            def write(path: Path, prompt_sha: str) -> None:
+                path.write_text(json.dumps({
+                    "themisdb_llm_e2e": {
+                        "kind": "themisdb.llm-http-e2e",
+                        "workload_id": "workload",
+                        "release_evidence_ready": True,
+                        "source": {"commit": "a" * 40, "dirty": False},
+                        "server": {"binary_sha256": "b" * 64},
+                        "model_file_sha256": "c" * 64,
+                        "model_manifest": {"model_id": "m", "sha256": "c" * 64},
+                        "hardware_manifest": {
+                            "name": "host",
+                            "platform": "test",
+                            "cpu": "cpu",
+                            "gpu": "gpu",
+                            "ram_bytes": 1,
+                        },
+                        "request": {
+                            "sha256": prompt_sha,
+                            "prompt_sha256": prompt_sha,
+                            "model": "m",
+                            "max_tokens": 32,
+                            "temperature": 0.0,
+                            "top_p": 1.0,
+                            "route": "/api/v1/llm/inference",
+                            "measured_requests": 20,
+                            "concurrency": 1,
+                        },
+                        "summary": {},
+                    },
+                }), encoding="utf-8")
+
+            first = root / "first.json"
+            second = root / "second.json"
+            write(first, "d" * 64)
+            write(second, "e" * 64)
+            with self.assertRaisesRegex(ValueError, "identity mismatch"):
+                load_llm_e2e_identities([first, second])
+
+    def test_llm_e2e_aggregation_rejects_unqualified_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "run.json"
+            path.write_text(json.dumps({
+                "themisdb_llm_e2e": {
+                    "release_evidence_ready": False,
+                },
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "not qualified"):
+                load_llm_e2e_identities([path])
 
     def test_wordpress_package_contract_and_example_are_consistent(self):
         baselines = Path(__file__).parents[1] / "baselines"

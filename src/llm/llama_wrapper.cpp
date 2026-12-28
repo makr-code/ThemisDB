@@ -26,6 +26,7 @@
 #include "utils/error_registry.h"
 #include "themis/module_hash_verifier.h"
 #include <spdlog/spdlog.h>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
@@ -45,7 +46,6 @@
 #endif
 #include <llama.h>
 #include "../../llama.cpp/src/llama-ext.h"
-#include "../../llama.cpp/src/llama-vocab.h"
 
 // LoRA serving uses the pinned llama.cpp adapter-set API from <llama.h> via
 // MultiLoRAManager (llama_adapter_lora_init / llama_set_adapters_lora).
@@ -359,8 +359,12 @@ private:
 }
 
 [[nodiscard]] std::string fingerprintVocabulary(
-    const llama_model* model, const llama_vocab* vocab) {
-    if (!model || !vocab) {
+    const llama_model* model,
+    const llama_vocab* vocab) {
+    if (!model) {
+        throw std::runtime_error("Tokenizer model is unavailable");
+    }
+    if (!vocab) {
         throw std::runtime_error("Tokenizer vocabulary is unavailable");
     }
     const int32_t count = llama_vocab_n_tokens(vocab);
