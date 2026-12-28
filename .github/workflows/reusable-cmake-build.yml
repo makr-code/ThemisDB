@@ -343,9 +343,11 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/scripts/cache-directory-fingerprint.sh
+            .github/source-provenance-policy.json
             .github/actions/build-telemetry/action.yml
             tools/ci/install_build_telemetry_wrappers.py
             tools/ci/build_telemetry_wrapper.py
+            scripts/ci/release_provenance.py
             scripts/ci/release_build_artifact.py
             scripts/prepare-windows-dependencies.py
             triplets/x64-windows.cmake
@@ -368,8 +370,8 @@ jobs:
         continue-on-error: true
         shell: bash
         env:
-          RELEASE_BUILD_MANIFEST: ${{ inputs.release_manifest_json }}
           PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
+          RELEASE_BUILD_MANIFEST: ${{ inputs.release_manifest_json }}
         run: |
           set -euo pipefail
           expected_path="$RUNNER_TEMP/release-build-expected.json"
@@ -1289,14 +1291,27 @@ jobs:
         if: ${{ always() && !cancelled() && inputs.release_manifest_json != '' && steps.reuse_validate.outcome != 'success' && (inputs.package_command == '' || steps.package.outcome == 'success') }}
         shell: bash
         env:
+          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
           RELEASE_BUILD_MANIFEST: ${{ inputs.release_manifest_json }}
         run: |
           set -euo pipefail
           rm -rf packages/_CPack_Packages
           identity_path="${RUNNER_TEMP}/release-build-identity.json"
+          source_manifest_path="${RUNNER_TEMP}/source-provenance.json"
           printf '%s\n' "$RELEASE_BUILD_MANIFEST" > "$identity_path"
-          python3 "${GITHUB_WORKSPACE}/${THEMIS_CACHE_TOOLS_PREFIX}scripts/ci/release_build_artifact.py" \
-            create --packages-dir packages --identity-json "$identity_path"
+          "$PYTHON" "${GITHUB_WORKSPACE}/${THEMIS_CACHE_TOOLS_PREFIX}scripts/ci/release_provenance.py" \
+            generate-source \
+            --repo-root "${GITHUB_WORKSPACE}" \
+            --policy "${GITHUB_WORKSPACE}/${THEMIS_CACHE_TOOLS_PREFIX}.github/source-provenance-policy.json" \
+            --output "${source_manifest_path}"
+          "$PYTHON" "${GITHUB_WORKSPACE}/${THEMIS_CACHE_TOOLS_PREFIX}scripts/ci/release_build_artifact.py" \
+            create \
+            --packages-dir packages \
+            --identity-json "$identity_path" \
+            --source-manifest "$source_manifest_path" \
+            --binary-root "${{ inputs.build_directory }}/install"
+          cp packages/release-build-manifest.json \
+            "packages/release-build-manifest-${{ inputs.release_platform }}.json"
 
       - name: Validate and summarize full CTest evidence
         if: always() && inputs.ctest_junit_path != ''

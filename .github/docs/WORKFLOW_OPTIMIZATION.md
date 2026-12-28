@@ -1,10 +1,10 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-09"
-Last Updated: "2026-12-25"
+Last Updated: "2026-12-27"
 Status: "active"
 AI_Used: true
-AI_Models: "unknown"
+AI_Models: "MAI Code 2"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Team"
@@ -260,6 +260,10 @@ Each optimization change must prove:
   producers remain cache writers.
 - Canonical release packages receive SLSA build-provenance attestations and
   `gh attestation verify` succeeds before publication.
+- Release lanes emit source/binary identities for Windows PE, Linux ELF, and
+  macOS Mach-O outputs. Packaging signs the consolidated provenance and
+  checksum files with GitHub OIDC Sigstore and verifies them before
+  publication, independent of platform-native signing credentials.
 - All 49 scheduled entries now use non-zero start minutes in addition to
   unique cron expressions, avoiding GitHub's documented top-of-hour load.
 - Workflow-level permissions are read-only repository-wide; publish, scan,

@@ -63,11 +63,28 @@ class ReleaseBuildArtifactTests(unittest.TestCase):
         self.expected_identity = {
             key: value for key, value in self.identity.items() if key != "configuration"
         }
+        self.source_manifest_path = self.root / "source-provenance.json"
+        self.source_manifest_path.write_text(json.dumps({
+            "format_version": 1,
+            "kind": "themisdb.source-provenance-manifest",
+            "manufacturer_guid": "233aa3cb-63f5-5c42-a6e9-deebd6e69529",
+            "commit_sha": self.source_sha,
+            "source_count": 1,
+            "sources": [],
+        }), encoding="utf-8")
+        self.binary_root = self.root / "install"
+        (self.binary_root / "bin").mkdir(parents=True)
+        (self.binary_root / "bin" / "themis").write_bytes(b"\x7fELF" + b"\0" * 124)
 
     def create_package(self, directory: Path, payload: bytes = b"package") -> None:
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "themisdb-linux-amd64.tar.gz").write_bytes(payload)
-        create_manifest(directory, self.identity)
+        create_manifest(
+            directory,
+            self.identity,
+            self.source_manifest_path,
+            [self.binary_root],
+        )
 
     def test_manifest_binds_packages_to_build_identity_and_toolchain(self) -> None:
         package_dir = self.root / "packages"
@@ -125,7 +142,12 @@ class ReleaseBuildArtifactTests(unittest.TestCase):
             package_dir = artifact_root / f"packages-{platform_id}"
             package_dir.mkdir(parents=True)
             (package_dir / f"themisdb-{platform_id}.tar.gz").write_bytes(platform_id.encode())
-            create_manifest(package_dir, identity)
+            create_manifest(
+                package_dir,
+                identity,
+                self.source_manifest_path,
+                [self.binary_root],
+            )
 
         output_dir = self.root / "release"
         validate_set(

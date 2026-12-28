@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "kind": "themisdb.source-provenance-policy",
+  "manufacturer_guid": "233aa3cb-63f5-5c42-a6e9-deebd6e69529",
+  "repository": "makr-code/ThemisDB",
+  "source_roots": [
+    ".github/actions",
+    ".github/scripts",
+    ".github/workflows",
+    "benchmarks",
+    "cmake",
+    "examples",
+    "fuzz",
+    "include",
+    "plugins",
+    "scripts",
+    "src",
+    "tests",
+    "tools"
+  ],
+  "source_suffixes": [
+    ".bat",
+    ".c",
+    ".cc",
+    ".cmake",
+    ".cpp",
+    ".cs",
+    ".cxx",
+    ".go",
+    ".h",
+    ".hh",
+    ".hpp",
+    ".hxx",
+    ".ipp",
+    ".java",
+    ".js",
+    ".jsx",
+    ".kt",
+    ".m",
+    ".mm",
+    ".ps1",
+    ".py",
+    ".rs",
+    ".sh",
+    ".sql",
+    ".swift",
+    ".tpp",
+    ".ts",
+    ".tsx",
+    ".yaml",
+    ".yml"
+  ],
+  "source_filenames": [
+    "CMakeLists.txt",
+    "Dockerfile",
+    "Makefile"
+  ],
+  "exclude_prefixes": [
+    "plugins/private/",
+    "third_party/",
+    "external/"
+  ]
+}
