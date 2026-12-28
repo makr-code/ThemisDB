@@ -415,7 +415,7 @@
       "status": "source-described",
       "workload_class": "e2e",
       "semantics": {
-        "operation": "OpenAI-compatible non-streaming chat completion through ThemisDB /v1/chat/completions, including routing, adapter, plugin, model execution and response serialization",
+        "operation": "Non-streaming text inference through ThemisDB /api/v1/llm/inference, including routing, plugin, model execution and response serialization",
         "phases": ["warmup", "measurement"],
         "production_path": true,
         "external_comparison_ready": false

@@ -19,7 +19,7 @@ Exact model backend: MAI Code 2 (`mai-code-2`).
 Diese Dokumentation trennt modellnahe Backend-Smokes, direkte
 `LLMPluginManager`-Benchmarks und den produktionsrelevanten HTTP-End-to-End-Pfad.
 Nur `benchmarks/llm_http_e2e.py` gilt für die reale
-`POST /v1/chat/completions`-Messkette.
+`POST /api/v1/llm/inference`-Messkette.
 
 ## 🎯 Ziel
 
@@ -62,7 +62,7 @@ Aliasse beschreiben nur bekannte Laufzeitnamen desselben Artifacts:
 
 Der Runner validiert:
 
-- HTTP 200 und nichtleeren OpenAI-kompatiblen Completion-Inhalt;
+- HTTP 200 und nichtleeren nativen `text`-Completion-Inhalt;
 - Modellname und Artifact-SHA-256 gegen das Model-Manifest;
 - direkte SHA-256 des lokalen GGUF-Modells gegen Manifest und Server-Telemetrie;
 - positive Prompt-/Completion-Tokenwerte;
@@ -72,11 +72,16 @@ Der Runner validiert:
 Im Evidenz-JSON bleibt nur der Prompt-/Request-Hash; der Prompt-Inhalt selbst
 wird nicht in Benchmark-Artefakte kopiert.
 
-Der aktuelle Server puffert `stream=true` vollständig. Daher wird TTFT nie aus
-dem ersten Netzwerkbyte abgeleitet, sondern nur aus `themis.telemetry.ttft_ms`
-übernommen. Repeated Runs müssen dieselbe Build-/Modell-/Hardwareidentität
-verwenden und können anschließend mit dem bestehenden Baseline-Builder
-aggregiert werden:
+Der Server muss den nativen Non-Streaming-Pfad mit einem exakten
+`llm.runtime_slots`-Eintrag starten. `plugin_config` bindet zusätzlich die
+validierte Capability-Manifestation, Quantisierung und Placement-Request
+dieses Slots. Dadurch wird dieselbe Modellidentität für Startup, Auswahl,
+Admission und Antwort-Telemetrie verwendet.
+
+TTFT wird als serverseitige `themis.telemetry.ttft_ms` übernommen, nicht aus
+dem ersten Netzwerkbyte abgeleitet. Repeated Runs müssen dieselbe
+Build-/Modell-/Hardwareidentität verwenden und können anschließend mit dem
+bestehenden Baseline-Builder aggregiert werden:
 
 ```powershell
 python benchmarks/release_baseline_builder.py `

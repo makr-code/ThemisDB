@@ -38,18 +38,12 @@ HARDWARE_MANIFEST = {
 def response_payload(index: int = 0, **overrides):
     payload = {
         "model": "runtime-model",
-        "choices": [{
-            "index": 0,
-            "message": {"role": "assistant", "content": f"response-{index}"},
-            "finish_reason": "stop",
-        }],
-        "usage": {
-            "prompt_tokens": 12,
-            "completion_tokens": 8,
-            "total_tokens": 20,
-        },
+        "text": f"response-{index}",
+        "prompt_tokens": 12,
+        "tokens_generated": 8,
+        "inference_time_ms": 0.1,
+        "hit_max_tokens_limit": False,
         "themis": {
-            "artifact_sha256": MODEL_SHA,
             "telemetry": {
                 "model": "runtime-model",
                 "artifact_sha256": MODEL_SHA,
@@ -97,7 +91,7 @@ class LlmHttpE2EBenchmarkTests(unittest.TestCase):
     def test_runs_over_real_loopback_http_transport(self):
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
-                if self.path != "/v1/chat/completions":
+                if self.path != "/api/v1/llm/inference":
                     self.send_error(404)
                     return
                 length = int(self.headers.get("Content-Length", "0"))
@@ -118,7 +112,7 @@ class LlmHttpE2EBenchmarkTests(unittest.TestCase):
 
         def assert_route_request(request):
             testcase.assertEqual(request["model"], "benchmark-model")
-            testcase.assertFalse(request["stream"])
+            testcase.assertEqual(request["prompt"], "Explain ThemisDB indexing.")
 
         Handler.assert_route_request = staticmethod(assert_route_request)
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -163,7 +157,7 @@ class LlmHttpE2EBenchmarkTests(unittest.TestCase):
 
         def handler(request):
             nonlocal call_count, active, maximum_active
-            self.assertEqual(request.url.path, "/v1/chat/completions")
+            self.assertEqual(request.url.path, "/api/v1/llm/inference")
             with lock:
                 call_count += 1
                 index = call_count
@@ -174,14 +168,10 @@ class LlmHttpE2EBenchmarkTests(unittest.TestCase):
                 json.loads(request.content),
                 {
                     "model": "benchmark-model",
-                    "messages": [{
-                        "role": "user",
-                        "content": "Explain ThemisDB indexing in one sentence.",
-                    }],
+                    "prompt": "Explain ThemisDB indexing in one sentence.",
                     "max_tokens": 32,
                     "temperature": 0.0,
                     "top_p": 1.0,
-                    "stream": False,
                 },
             )
             return httpx.Response(200, json=response_payload(index))
@@ -224,7 +214,6 @@ class LlmHttpE2EBenchmarkTests(unittest.TestCase):
         def handler(request):
             payload = response_payload()
             payload["themis"]["telemetry"]["artifact_sha256"] = "f" * 64
-            payload["themis"]["artifact_sha256"] = "f" * 64
             return httpx.Response(200, json=payload)
 
         benchmark = make_benchmark(handler, requests=1, warmup=0, concurrency=1)
@@ -290,7 +279,7 @@ class LlmHttpE2EBenchmarkTests(unittest.TestCase):
         del missing["themis"]["telemetry"]
         cases.append((missing, "no ThemisDB telemetry"))
         empty = response_payload()
-        empty["choices"][0]["message"]["content"] = ""
+        empty["text"] = ""
         cases.append((empty, "no completion content"))
 
         for payload, message in cases:

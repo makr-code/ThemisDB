@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run a model-backed ThemisDB OpenAI-compatible HTTP E2E benchmark."""
+"""Run a model-backed benchmark over ThemisDB's native HTTP inference route."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 
 
-WORKLOAD_ID = "themisdb:e2e/llm-chat-completions@1"
+WORKLOAD_ID = "themisdb:e2e/llm-http-chat-completions@1"
 MAX_CONCURRENCY = 64
 SHA256_LENGTH = 64
 
@@ -231,11 +231,10 @@ class LlmHttpE2EBenchmark:
         self.owns_client = client is None
         self.request_payload = {
             "model": self.model_id,
-            "messages": [{"role": "user", "content": prompt}],
+            "prompt": prompt,
             "max_tokens": max_tokens,
             "temperature": 0.0,
             "top_p": 1.0,
-            "stream": False,
         }
         self.request_sha256 = sha256_bytes(canonical_json(self.request_payload))
 
@@ -246,7 +245,9 @@ class LlmHttpE2EBenchmark:
     def _request(self, request_index: int, *, warmup: bool) -> dict[str, Any]:
         started = time.perf_counter()
         try:
-            response = self.client.post("/v1/chat/completions", json=self.request_payload)
+            response = self.client.post(
+                "/api/v1/llm/inference", json=self.request_payload
+            )
         except httpx.HTTPError as exc:
             raise BenchmarkError(
                 f"Request {request_index} failed before receiving a response: {exc}"
@@ -266,15 +267,8 @@ class LlmHttpE2EBenchmark:
         if not isinstance(payload, dict):
             raise BenchmarkError(f"Request {request_index} returned non-object JSON")
 
-        choices = payload.get("choices")
-        if (
-            not isinstance(choices, list)
-            or not choices
-            or not isinstance(choices[0], dict)
-            or not isinstance(choices[0].get("message"), dict)
-            or not isinstance(choices[0]["message"].get("content"), str)
-            or not choices[0]["message"]["content"].strip()
-        ):
+        text = payload.get("text")
+        if not isinstance(text, str) or not text.strip():
             raise BenchmarkError(
                 f"Request {request_index} returned no completion content"
             )
@@ -287,11 +281,8 @@ class LlmHttpE2EBenchmark:
                 f"expected one of {sorted(self.model_ids)}"
             )
 
-        usage = payload.get("usage")
-        if not isinstance(usage, dict):
-            raise BenchmarkError(f"Request {request_index} returned no usage object")
-        prompt_tokens = usage.get("prompt_tokens")
-        completion_tokens = usage.get("completion_tokens")
+        prompt_tokens = payload.get("prompt_tokens")
+        completion_tokens = payload.get("tokens_generated")
         if (
             isinstance(prompt_tokens, bool)
             or not isinstance(prompt_tokens, int)
@@ -328,20 +319,21 @@ class LlmHttpE2EBenchmark:
             raise BenchmarkError(
                 f"Request {request_index} telemetry token count does not match usage"
             )
-        backend_sha = (
-            telemetry.get("artifact_sha256")
-            or telemetry.get("artifact_digest")
-            or (themis.get("artifact_sha256") if isinstance(themis, dict) else None)
+        backend_sha = telemetry.get("artifact_sha256") or telemetry.get(
+            "artifact_digest"
         )
-        if backend_sha is not None:
-            backend_sha = normalize_sha256(
-                backend_sha, "artifact_sha256", owner="response telemetry"
+        if backend_sha is None:
+            raise BenchmarkError(
+                f"Request {request_index} telemetry omitted artifact SHA-256"
             )
-            if backend_sha != self.model_sha256:
-                raise BenchmarkError(
-                    f"Request {request_index} used model SHA-256 {backend_sha}, "
-                    f"expected {self.model_sha256}"
-                )
+        backend_sha = normalize_sha256(
+            backend_sha, "artifact_sha256", owner="response telemetry"
+        )
+        if backend_sha != self.model_sha256:
+            raise BenchmarkError(
+                f"Request {request_index} used model SHA-256 {backend_sha}, "
+                f"expected {self.model_sha256}"
+            )
 
         output_tokens_per_second = finite_number(
             telemetry.get(
@@ -365,7 +357,9 @@ class LlmHttpE2EBenchmark:
             "server": response.headers.get("server"),
             "response_model": response_model,
             "artifact_sha256_observed": backend_sha,
-            "finish_reason": choices[0].get("finish_reason"),
+            "finish_reason": (
+                "length" if payload.get("hit_max_tokens_limit") else "stop"
+            ),
             "telemetry": telemetry,
         }
         if wall_ms < backend_e2e_ms:
@@ -412,7 +406,7 @@ def build_report(
     repo_root: Path,
 ) -> dict[str, Any]:
     case_name = (
-        "ThemisLLMHttpE2E/ChatCompletions/"
+        "ThemisLLMHttpE2E/NativeInference/"
         f"concurrency_{benchmark.concurrency}/max_tokens_{benchmark.max_tokens}"
     )
     rows = []
@@ -524,7 +518,7 @@ def build_report(
             "max_tokens": benchmark.max_tokens,
             "temperature": benchmark.request_payload["temperature"],
             "top_p": benchmark.request_payload["top_p"],
-            "message_count": len(benchmark.request_payload["messages"]),
+            "route": "/api/v1/llm/inference",
             "warmup_requests": benchmark.warmup,
             "measured_requests": benchmark.requests,
             "concurrency": benchmark.concurrency,

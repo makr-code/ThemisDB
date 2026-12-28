@@ -84,6 +84,7 @@
 // Sprint A features - include BEFORE http_server.h to have complete types
 #include "llm/llm_interaction_store.h"
 #include "llm/llm_plugin_manager.h"
+#include "llm/openai_compat_adapter.h"
 #include "llm/detail/default_model_path.h"
 #include "llm/docs_assistant.h"
 #include "llm/rag_helpers.h"
@@ -8701,6 +8702,7 @@ http::response<http::string_body> HttpServer::routeRequest(
                     llm_request.model_id = payload.value("model", std::string{"default"});
                     llm_request.max_tokens = payload.value("max_tokens", 256);
                     llm_request.temperature = static_cast<float>(payload.value("temperature", 0.7));
+                    llm_request.top_p = static_cast<float>(payload.value("top_p", 0.9));
 
                     themis::llm::InferenceResponse llm_response;
                     try {
@@ -8718,25 +8720,49 @@ http::response<http::string_body> HttpServer::routeRequest(
                         applyGovernanceHeaders(req, response);
                         return response;
                     }
+                    if (!llm_response.success) {
+                        auto response = makeErrorResponse(
+                            http::status::bad_gateway,
+                            llm_response.error_message.empty()
+                                ? "LLM provider inference failed"
+                                : llm_response.error_message,
+                            req);
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    }
                     const std::string resolved_model =
                         llm_response.model_id.empty() ? llm_request.model_id : llm_response.model_id;
                     const int tokens_generated = llm_response.tokens_generated;
                     const double inference_time_ms = llm_response.inference_time_ms;
-                    const int safe_tokens_generated = tokens_generated > 0 ? tokens_generated : 1;
-                    const double safe_inference_time_ms = inference_time_ms > 0.0 ? inference_time_ms : 1.0;
                     const double tokens_per_second =
-                        static_cast<double>(tokens_generated) * 1000.0 / safe_inference_time_ms;
+                        inference_time_ms > 0.0
+                            ? static_cast<double>(tokens_generated) * 1000.0 / inference_time_ms
+                            : 0.0;
                     const double ms_per_token =
-                        static_cast<double>(inference_time_ms) / static_cast<double>(safe_tokens_generated);
+                        tokens_generated > 0
+                            ? inference_time_ms / static_cast<double>(tokens_generated)
+                            : 0.0;
                     const int max_tokens_requested = llm_request.max_tokens;
                     const bool hit_max_tokens_limit =
                         max_tokens_requested > 0 && tokens_generated >= max_tokens_requested;
                     const bool non_empty_text = !llm_response.text.empty();
+                    if (!non_empty_text || tokens_generated <= 0 || inference_time_ms <= 0.0) {
+                        auto response = makeErrorResponse(
+                            http::status::bad_gateway,
+                            "LLM provider returned an incomplete inference result", req);
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    }
+
+                    json telemetry =
+                        themis::llm::OpenAICompatAdapter::buildTelemetry(llm_response);
+                    telemetry["model"] = resolved_model;
 
                     json body = {
                         {"text", llm_response.text},
                         {"model", resolved_model},
                         {"tokens_generated", tokens_generated},
+                        {"prompt_tokens", llm_response.tokens_prompt},
                         {"inference_time_ms", inference_time_ms},
                         {"max_tokens_requested", max_tokens_requested},
                         {"hit_max_tokens_limit", hit_max_tokens_limit},
@@ -8744,7 +8770,8 @@ http::response<http::string_body> HttpServer::routeRequest(
                         {"prompt_length", prompt.size()},
                         {"generated_length", llm_response.text.size()},
                         {"tokens_per_second", tokens_per_second},
-                        {"ms_per_token", ms_per_token}
+                        {"ms_per_token", ms_per_token},
+                        {"themis", {{"telemetry", telemetry}}}
                     };
 
                     http::response<http::string_body> response = makeResponse(http::status::ok, body.dump(), req);
