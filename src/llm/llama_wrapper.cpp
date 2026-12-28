@@ -3627,7 +3627,7 @@ bool LlamaWrapper::loadDraftModel(const std::string& draft_path) {
     // Initialize llama.cpp model parameters for draft
     llama_model_params draft_params = llama_model_default_params();
     draft_params.n_gpu_layers = config_.draft_n_gpu_layers;
-    draft_params.use_mmap = config_.use_mmap;
+    draft_params.load_mode = config_.use_mmap ? LLAMA_LOAD_MODE_MMAP : LLAMA_LOAD_MODE_NONE;
     
     // Load draft model
     draft_model_ = llama_model_load_from_file(draft_path.c_str(), draft_params);
