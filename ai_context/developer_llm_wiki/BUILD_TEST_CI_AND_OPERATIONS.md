@@ -1,10 +1,10 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-26"
+Last Updated: "2026-12-27"
 Status: "active"
 AI_Used: true
-AI_Models: "unknown"
+AI_Models: "MAI Code 2"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Team"
@@ -120,6 +120,14 @@ Status: Active
 - Final release packages are attested with build provenance and verified before
   publication. All 49 scheduled entries now use non-zero start minutes to
   avoid GitHub's top-of-hour queue contention.
+- Release provenance is cross-platform: tracked first-party source files are
+  inventoried with stable manufacturer-bound UUIDv5 IDs and raw/LF-normalized
+  SHA-256; each lane records native PE/ELF/Mach-O binaries from its install
+  tree; and `release-mainline.yml` aggregates and Sigstore-signs the exact
+  source commit's source, binary, package, and checksum identities. The
+  manufacturer GUID is public metadata, never a signing key. Validation checks
+  the GitHub Actions OIDC certificate and the GitHub SLSA attestations before
+  publication.
 - The deprecated CodeQL no-op workflow `codeql.yml` was removed.
   `security-codeql.yml` is the sole local CodeQL producer and remains
   unchanged as the active policy.
