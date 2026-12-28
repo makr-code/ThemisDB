@@ -499,7 +499,7 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
-          ref: ${{ needs.preflight-release-policy.outputs.source_sha }}
+          ref: ${{ github.sha }}
 
       - name: Download release packages
         uses: actions/download-artifact@87c55149d96e628cc2ef7e6fc2aab372015aec85  # v4.1.3
