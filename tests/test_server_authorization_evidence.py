@@ -1,6 +1,7 @@
 """Regression tests for complete static transport inventory and strict coverage evidence."""
 import importlib.util
 from pathlib import Path
+import re
 import unittest
 import tempfile
 
@@ -84,9 +85,13 @@ class ServerAuthorizationEvidenceTests(unittest.TestCase):
 
     def test_shared_ingress_is_wired_for_http_and_both_upgrade_sessions(self):
         server = (ROOT / "src/server/http_server.cpp").read_text(encoding="utf-8")
-        self.assertEqual(server.count("server_->requireRegisteredAccess(request_, true)"), 2)
+        self.assertEqual(len(re.findall(
+            r"server_->requireRegisteredAccess\(\s*request_,\s*true,"
+            r"\s*&upgrade_auth\s*\)",
+            server,
+        )), 2)
         dispatch = server.split("HttpServer::routeRequest(", 1)[1]
-        self.assertLess(dispatch.index("requireRegisteredAccess(req)"),
+        self.assertLess(dispatch.index("requireRegisteredAccess("),
                         dispatch.index("// Early routing for Ethics"))
         for source in ("http2_session.cpp", "http3_session.cpp"):
             self.assertIn("server_->routeRequest(req)",
