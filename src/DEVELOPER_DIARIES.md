@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-15"
-Last Updated: "2026-12-26"
+Last Updated: "2026-12-27"
 Status: "active"
 AI_Used: false
 AI_Models: "unknown"
@@ -17,7 +17,7 @@ Automatically refreshed from module roadmaps and explicitly supported task docum
 <!-- developer-diary-managed:start -->
 
 Scan inventory: 75 module directories, 1691 Markdown files, 239 supported task sources.
-Tasks: 2835 open, 740 in progress, 101 uncertain/blocked, 14 issue/PR-linked.
+Tasks: 2834 open, 744 in progress, 101 uncertain/blocked, 14 issue/PR-linked.
 
 Priority order is explicit source priority only (critical, high, medium, low); unspecified items remain unranked.
 This is a derived index, not a module contract or completion/status assertion. Module-local sources remain authoritative.
@@ -285,12 +285,12 @@ Explicit open/in-progress entries: 58; all extracted entries: 58.
 
 ### `graph`
 
-Explicit open/in-progress entries: 39; all extracted entries: 39.
+Explicit open/in-progress entries: 40; all extracted entries: 40.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** mrr ≥ 0\.35 and hits@10 ≥ 0\.55 on a documented evaluation fixture — Context: Graph Module \- Future Enhancements &gt; Wave B Acceptance Gates \(B2\) — `src/graph/FUTURE_ENHANCEMENTS.md:132`
 - [ ] **unranked** inference latency ≤ 50 ms for top\-20 predictions under a separately documented evaluation — Context: Graph Module \- Future Enhancements &gt; Wave B Acceptance Gates \(B2\) — `src/graph/FUTURE_ENHANCEMENTS.md:133`
-- [~] **unranked** \*\*Phase 2\-6 Tasks\*\* \(Target: Q3\-Q4 2026\) — Context: Graph Module Roadmap &gt; In Progress — `src/graph/ROADMAP.md:114`
+- [~] **unranked** The 18\-case focused MCP graph suite and production \`themis\_graph\` target — Context: Graph Module Roadmap &gt; Current source inventory \(2026\-10\-31\) &gt; Batch B11 MCP bounded graph traversal \(2026\-12\-26\) — `src/graph/ROADMAP.md:70`
 
 ### `image_analysis`
 
@@ -339,7 +339,7 @@ Explicit open/in-progress entries: 24; all extracted entries: 24.
 
 ### `llm`
 
-Explicit open/in-progress entries: 154; all extracted entries: 156.
+Explicit open/in-progress entries: 156; all extracted entries: 158.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** Embedding\- und Query\-Cache Version Governance vereinheitlichen \(Target: Q4 2026\) — Context: LLM Module \- Future Enhancements &gt; RAG\-Readiness Audit Backlog \(2026\-09\-23\) — `src/llm/FUTURE_ENHANCEMENTS.md:895`

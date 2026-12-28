@@ -18,6 +18,7 @@
 #include <stdexcept>
 #include <filesystem>
 #include <llama.h>
+#include "../../llama.cpp/src/llama-ext.h"
 
 namespace themis {
 namespace llm {
@@ -113,6 +114,10 @@ LlamaContextHandle::LlamaContextHandle(llama_model* model,
     }
     
     context_.reset(raw_ctx);
+    if (!llama_graph_reserve(raw_ctx, 1, 1, 1)) {
+        throw std::runtime_error(
+            "llama.cpp could not reserve the requested post-create context graph");
+    }
     spdlog::info("Context created with {} tokens capacity", params.n_ctx);
 }
 
@@ -342,7 +347,7 @@ void BackendAwareLlamaModelHandle::configureBackendSpecificFeatures() {
     if (active_backend_ == acceleration::BackendType::VULKAN) {
         spdlog::debug("Vulkan backend configured with compute pipelines");
     } else if (active_backend_ == acceleration::BackendType::CUDA) {
-        spdlog::debug("CUDA backend configured with Flash Attention support");
+        spdlog::debug("CUDA backend selected by the exact placement plan");
     } else if (active_backend_ == acceleration::BackendType::METAL) {
         spdlog::debug("Metal backend configured with MPS acceleration");
     }

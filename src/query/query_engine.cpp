@@ -201,6 +201,25 @@ std::string canonicalPredicateValue(std::string_view value) {
 } // namespace
 namespace query {
 
+namespace {
+
+template <typename T>
+Result<T> fulltextStatusError(const SecondaryIndexManager::Status& status,
+                              std::string operation) {
+    if (status.storage_error) {
+        return Err<T>(status.storage_error->code(),
+                      operation + ": " + status.storage_error->context());
+    }
+    if (status.outcome == SecondaryIndexManager::Status::Outcome::Unavailable) {
+        return Err<T>(errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
+                      operation + ": " + status.message);
+    }
+    return Err<T>(errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                  operation + ": " + status.message);
+}
+
+} // namespace
+
 using errors::ErrorCode;  // Make ErrorCode directly accessible
 
 namespace utils {
@@ -652,7 +671,7 @@ QueryEngine::executeAndKeys(const ConjunctiveQuery& q) const {
 	}
 	if (!db_) {
 		return Err<std::vector<std::string>>(
-			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+			errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
 			"Storage backend not available"
 		);
 	}
@@ -712,10 +731,8 @@ QueryEngine::executeAndKeys(const ConjunctiveQuery& q) const {
 		auto [st, results] = secIdx_->scanFulltextPhrase(q.table, ph.column, ph.phrase, ph.limit);
 		if (!st.ok) {
 			child.setStatus(false, st.message);
-			return Err<std::vector<std::string>>(
-				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
-				fmt::format("Phrase search failed: {}", st.message)
-			);
+			return fulltextStatusError<std::vector<std::string>>(
+				st, "Phrase search failed");
 		}
 		
 		// Extract PKs from results
@@ -780,7 +797,8 @@ QueryEngine::executeAndKeys(const ConjunctiveQuery& q) const {
 		auto [st, results] = secIdx_->scanFulltextFuzzy(q.table, fz.column, fz.query, fz.maxDistance, fz.limit);
 		if (!st.ok) {
 			child.setStatus(false, st.message);
-			return Err<std::vector<std::string>>(errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, fmt::format("Fuzzy search failed: {}", st.message));
+			return fulltextStatusError<std::vector<std::string>>(
+				st, "Fuzzy search failed");
 		}
 		
 		// Extract PKs from results
@@ -844,7 +862,8 @@ QueryEngine::executeAndKeys(const ConjunctiveQuery& q) const {
 		auto [st, results] = secIdx_->scanFulltextWithScores(q.table, ft.column, ft.query, ft.limit);
 		if (!st.ok) {
 			child.setStatus(false, st.message);
-			return Err<std::vector<std::string>>(errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, fmt::format("Fulltext search failed: {}", st.message));
+			return fulltextStatusError<std::vector<std::string>>(
+				st, "Fulltext search failed");
 		}
 		
 		// Extract PKs from results
@@ -1114,7 +1133,8 @@ QueryEngine::executeAndKeysWithScores(const ConjunctiveQuery& q) const {
 	auto [st, results] = secIdx_->scanFulltextWithScores(q.table, ft.column, ft.query, ft.limit);
 	if (!st.ok) {
 		child.setStatus(false, st.message);
-		return Err<KeysWithScores>(errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, st.message);
+		return fulltextStatusError<KeysWithScores>(
+			st, "Fulltext score search failed");
 	}
 	
 	// Build score map and key list
@@ -1207,7 +1227,7 @@ QueryEngine::executeAndEntities(const ConjunctiveQuery& q) const {
 	}
 	if (!db_) {
 		return Err<std::vector<BaseEntity>>(
-			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+			errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
 			"Storage backend not available"
 		);
 	}
@@ -1450,7 +1470,7 @@ QueryEngine::executeAndKeys(
 	}
 	if (!db_) {
 		return Err<std::vector<std::string>>(
-			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+			errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
 			"Storage backend not available");
 	}
 	if (q.table.empty()) {
@@ -1476,9 +1496,8 @@ QueryEngine::executeAndKeys(
 		return stopped(request.stopReason());
 	}
 	if (!status.ok) {
-		return Err<std::vector<std::string>>(
-			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
-			fmt::format("Fulltext search failed: {}", status.message));
+		return fulltextStatusError<std::vector<std::string>>(
+			status, "Fulltext search failed");
 	}
 
 	std::vector<std::string> fulltext_keys;
@@ -1575,7 +1594,7 @@ QueryEngine::executeAndEntities(
 			(!q.rangePredicates.empty() || q.orderBy.has_value())) {
 			if (!db_) {
 				return Err<std::vector<BaseEntity>>(
-					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+					errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
 					"Storage backend not available");
 			}
 			if (q.table.empty()) {
@@ -1883,6 +1902,7 @@ QueryEngine::executeOrEntitiesWithFallback(const DisjunctiveQuery& q, bool optim
 	if (!result) {
 		return Err<std::vector<BaseEntity>>(result.error().code(), result.error().message());
 	}
+
 	auto keys = std::move(*result);
 
 	// Parallel entity loading (analog zu executeOrEntities)
@@ -2023,6 +2043,117 @@ QueryEngine::executeOrEntitiesWithFallback(const DisjunctiveQuery& q, bool optim
 	span.setAttribute("query.entities_count", static_cast<int64_t>(out.size()));
 	span.setStatus(true);
 	return Ok(std::move(out));
+}
+
+Result<std::vector<std::string>>
+QueryEngine::executeOrKeysWithFallback(
+	const DisjunctiveQuery& q,
+	bool optimize,
+	const RequestContext& request,
+	StopReason* stop_reason
+) const {
+	if (stop_reason) {
+		*stop_reason = StopReason::None;
+	}
+	const auto stopped = [&](StopReason reason) {
+		if (stop_reason) *stop_reason = reason;
+		return Err<std::vector<std::string>>(
+			reason == StopReason::Cancelled
+				? errors::ErrorCode::ERR_QUERY_CANCELLED
+				: errors::ErrorCode::ERR_QUERY_TIMEOUT,
+			reason == StopReason::Cancelled
+				? "OR query cancelled"
+				: "OR query deadline exceeded");
+	};
+	if (q.disjuncts.empty()) {
+		return Err<std::vector<std::string>>(
+			errors::ErrorCode::ERR_QUERY_INVALID_INPUT,
+			"executeOrKeysWithFallback: no disjuncts");
+	}
+	if (request.shouldStop()) {
+		return stopped(request.stopReason());
+	}
+	std::vector<std::vector<std::string>> lists;
+	lists.reserve(q.disjuncts.size());
+	for (const auto& disjunct : q.disjuncts) {
+		StopReason disjunct_stop = StopReason::None;
+		auto result = executeAndKeysWithFallback(
+			disjunct, optimize, request, &disjunct_stop);
+		if (disjunct_stop != StopReason::None) {
+			return stopped(disjunct_stop);
+		}
+		if (request.shouldStop()) {
+			return stopped(request.stopReason());
+		}
+		if (!result) {
+			return Err<std::vector<std::string>>(
+				result.error().code(),
+				"executeOrKeysWithFallback: " + result.error().context());
+		}
+		std::sort(result->begin(), result->end());
+		lists.emplace_back(std::move(*result));
+	}
+	auto keys = unionSortedLists_(std::move(lists));
+	constexpr size_t kMaxResultSetSize = 1'000'000;
+	if (keys.size() > kMaxResultSetSize) {
+		return Err<std::vector<std::string>>(
+			errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
+			"Query result exceeded the maximum of " +
+				std::to_string(kMaxResultSetSize) + " keys");
+	}
+	return Ok(std::move(keys));
+}
+
+Result<std::vector<BaseEntity>>
+QueryEngine::executeOrEntitiesWithFallback(
+	const DisjunctiveQuery& q,
+	bool optimize,
+	const RequestContext& request,
+	StopReason* stop_reason
+) const {
+	StopReason keys_stop = StopReason::None;
+	auto keys_result = executeOrKeysWithFallback(
+		q, optimize, request, &keys_stop);
+	if (stop_reason) {
+		*stop_reason = keys_stop;
+	}
+	if (keys_stop != StopReason::None) {
+		return Err<std::vector<BaseEntity>>(
+			keys_stop == StopReason::Cancelled
+				? errors::ErrorCode::ERR_QUERY_CANCELLED
+				: errors::ErrorCode::ERR_QUERY_TIMEOUT,
+			keys_stop == StopReason::Cancelled
+				? "OR query cancelled"
+				: "OR query deadline exceeded");
+	}
+	if (!keys_result) {
+		return Err<std::vector<BaseEntity>>(
+			keys_result.error().code(), keys_result.error().context());
+	}
+
+	std::vector<BaseEntity> entities;
+	entities.reserve(keys_result->size());
+	for (const auto& key : *keys_result) {
+		ConjunctiveQuery key_query;
+		key_query.table = q.table;
+		key_query.pk_eq = key;
+		StopReason entity_stop = StopReason::None;
+		auto entity = executeAndEntities(key_query, request, &entity_stop);
+		if (entity_stop != StopReason::None) {
+			if (stop_reason) *stop_reason = entity_stop;
+		}
+		if (!entity) {
+			return Err<std::vector<BaseEntity>>(
+				entity.error().code(), entity.error().context());
+		}
+		if (entity->empty()) {
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				"Indexed OR primary key is absent from storage: " + key);
+		}
+		entities.emplace_back(std::move(entity->front()));
+	}
+	return Ok(std::move(entities));
 }
 
 Result<std::vector<BaseEntity>>
@@ -3957,6 +4088,17 @@ bool parseRangeNumber(std::string_view value, ParsedRangeNumber& parsed) {
 }
 
 int compareRangeValues(std::string_view left, std::string_view right) {
+	const auto unwrap_index_scalar = [](std::string_view value) {
+		if (value.size() >= 2 && value[1] == ':' &&
+			(value[0] == 's' || value[0] == 'i' ||
+			 value[0] == 'd' || value[0] == 'b')) {
+			return value.substr(2);
+		}
+		return value;
+	};
+	left = unwrap_index_scalar(left);
+	right = unwrap_index_scalar(right);
+
 	// Bounded decimal literals compare exactly; ordinary text follows numbers.
 	ParsedRangeNumber left_number;
 	ParsedRangeNumber right_number;
@@ -4915,7 +5057,8 @@ QueryEngine::executeAndKeysRangeAware_(
 			return stopped();
 		}
 		if (!st.ok) {
-		  return Err<std::vector<std::string>>(errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, st.message);
+		  return fulltextStatusError<std::vector<std::string>>(
+			  st, "Equality index scan failed");
 		}
 		tbb::parallel_sort(keys.begin(), keys.end());
 		if (shouldStop()) {
@@ -4966,7 +5109,8 @@ QueryEngine::executeAndKeysRangeAware_(
 			return stopped();
 		}
 		if (!st.ok) {
-		  return Err<std::vector<std::string>>(errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, st.message);
+		  return fulltextStatusError<std::vector<std::string>>(
+			  st, "Range index scan failed");
 		}
 		tbb::parallel_sort(keys.begin(), keys.end());
 		if (shouldStop()) {
@@ -5073,7 +5217,8 @@ QueryEngine::executeAndKeysRangeAware_(
 			return stopped();
 		}
 		if (!st.ok) {
-		  return Err<std::vector<std::string>>(errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, st.message);
+		  return fulltextStatusError<std::vector<std::string>>(
+			  st, "Anchored range index scan failed");
 		}
 		size_t scanned = 0;
 		for (auto& k : scan) {
@@ -8227,7 +8372,12 @@ QueryEngine::executeContentGeoQuery(const ContentGeoQuery& q) const {
 		// Phase 1: Fulltext search
 		auto child1 = Tracer::startSpan("phase1.fulltext_search");
 		auto [st, ftResults] = secIdx_->scanFulltextWithScores(q.table, q.text_field, q.fulltext_query, q.limit);
-		if (!st.ok) { child1.setStatus(false, st.message); span.setStatus(false, st.message); return Err<std::vector<ContentGeoResult>>(errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, st.message); }
+		if (!st.ok) {
+			child1.setStatus(false, st.message);
+			span.setStatus(false, st.message);
+			return fulltextStatusError<std::vector<ContentGeoResult>>(
+				st, "Content/fulltext search failed");
+		}
 		child1.setAttribute("fulltext_results", static_cast<int64_t>(ftResults.size())); child1.setStatus(true);
 		if (ftResults.empty()) { span.setAttribute("result_count", static_cast<int64_t>(0)); span.setStatus(true); return Ok(std::vector<ContentGeoResult>{}); }
 		results.reserve(ftResults.size());

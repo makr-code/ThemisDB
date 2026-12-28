@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <rocksdb/env.h>
+#include <rocksdb/utilities/transaction_db.h>
 
 #include <atomic>
 #include <chrono>
@@ -15,6 +16,8 @@
 #include <vector>
 
 #include "index/secondary_index.h"
+#include "index/graph_index.h"
+#include "index/detail/graph_key_codec.h"
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
@@ -157,6 +160,8 @@ public:
         }
         cv_.notify_all();
     }
+
+    void onIteration(std::string_view) { blockIfArmed(); }
 
 private:
     void blockIfArmed() {
@@ -302,7 +307,9 @@ protected:
         return "ridx:v1:" + std::string(table) + ":value:";
     }
 
-    void reopen(rocksdb::Env* env = nullptr) {
+    void reopen(
+        rocksdb::Env* env = nullptr,
+        std::function<void(std::string_view)> scan_iteration_hook = {}) {
         index_.reset();
         ASSERT_NE(db_, nullptr);
         db_->close();
@@ -312,6 +319,11 @@ protected:
         config.enable_blobdb = false;
         config.enable_statistics = false;
         config.env = env;
+        config.block_cache_size_mb = 0;
+        config.bloom_bits_per_key = 0;
+        config.cache_index_and_filter_blocks = false;
+        config.pin_l0_filter_and_index_blocks_in_cache = false;
+        config.scan_iteration_hook = std::move(scan_iteration_hook);
         db_ = std::make_unique<RocksDBWrapper>(config);
         ASSERT_TRUE(db_->open());
         index_ = std::make_unique<SecondaryIndexManager>(*db_);
@@ -341,7 +353,9 @@ TEST_F(SecondaryIndexStagedWritesTest,
     db_->flush();
 
     blocking_read_env_ = std::make_unique<BlockingIndexReadEnv>();
-    reopen(blocking_read_env_.get());
+    reopen(nullptr, [this](std::string_view key) {
+        blocking_read_env_->onIteration(key);
+    });
 
     for (const auto& kind : kinds) {
         const std::string table = "create_fence_" + kind;
@@ -484,6 +498,514 @@ TEST_F(SecondaryIndexStagedWritesTest, SameKeyMutationsObserveTheBatchOverlay) {
     ASSERT_TRUE(u2);
     EXPECT_FALSE(u2.value());
     EXPECT_EQ(countPrefix("idx:users:value:s%3Apending:"), 0u);
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       OpenTransactionInsertIsVisibleToSecondaryIndexRead) {
+    ASSERT_TRUE(index_->createIndex("visibility_insert", "value").ok);
+    auto txn = db_->beginTransaction();
+    ASSERT_TRUE(txn && txn->isActive());
+
+    ASSERT_TRUE(index_->put(
+        "visibility_insert", entity("inserted", "staged"), *txn).ok);
+
+    auto [status, keys] = index_->scanKeysEqual(
+        "visibility_insert", "value", "staged", *txn);
+    ASSERT_TRUE(status.ok) << status.message;
+    EXPECT_EQ(keys, std::vector<std::string>{"inserted"});
+    auto [entity_status, entities] = index_->scanEntitiesEqual(
+        "visibility_insert", "value", "staged", *txn);
+    ASSERT_TRUE(entity_status.ok) << entity_status.message;
+    ASSERT_EQ(entities.size(), 1u);
+    EXPECT_EQ(entities.front().getPrimaryKey(), "inserted");
+    EXPECT_EQ(countPrefix(
+        "idx:visibility_insert:value:s%3Astaged:"), 0u);
+
+    ASSERT_TRUE(txn->commit());
+    EXPECT_EQ(countPrefix(
+        "idx:visibility_insert:value:s%3Astaged:"), 1u);
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       OpenTransactionUpdateIsVisibleToSecondaryIndexRead) {
+    ASSERT_TRUE(index_->createIndex("visibility_update", "value").ok);
+    ASSERT_TRUE(index_->put(
+        "visibility_update", entity("updated", "old")).ok);
+    auto txn = db_->beginTransaction();
+    ASSERT_TRUE(txn && txn->isActive());
+
+    ASSERT_TRUE(index_->put(
+        "visibility_update", entity("updated", "new"), *txn).ok);
+
+    auto [old_status, old_keys] = index_->scanKeysEqual(
+        "visibility_update", "value", "old", *txn);
+    ASSERT_TRUE(old_status.ok) << old_status.message;
+    EXPECT_TRUE(old_keys.empty());
+    auto [new_status, new_keys] = index_->scanKeysEqual(
+        "visibility_update", "value", "new", *txn);
+    ASSERT_TRUE(new_status.ok) << new_status.message;
+    EXPECT_EQ(new_keys, std::vector<std::string>{"updated"});
+    EXPECT_EQ(countPrefix(
+        "idx:visibility_update:value:s%3Aold:"), 1u);
+    EXPECT_EQ(countPrefix(
+        "idx:visibility_update:value:s%3Anew:"), 0u);
+
+    ASSERT_TRUE(txn->commit());
+    EXPECT_EQ(countPrefix(
+        "idx:visibility_update:value:s%3Aold:"), 0u);
+    EXPECT_EQ(countPrefix(
+        "idx:visibility_update:value:s%3Anew:"), 1u);
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       OpenTransactionDeleteIsVisibleToSecondaryIndexRead) {
+    ASSERT_TRUE(index_->createIndex("visibility_delete", "value").ok);
+    ASSERT_TRUE(index_->put(
+        "visibility_delete", entity("deleted", "staged-delete")).ok);
+    auto txn = db_->beginTransaction();
+    ASSERT_TRUE(txn && txn->isActive());
+
+    ASSERT_TRUE(index_->erase(
+        "visibility_delete", "deleted", *txn).ok);
+
+    auto [status, keys] = index_->scanKeysEqual(
+        "visibility_delete", "value", "staged-delete", *txn);
+    ASSERT_TRUE(status.ok) << status.message;
+    EXPECT_TRUE(keys.empty());
+    EXPECT_EQ(countPrefix(
+        "idx:visibility_delete:value:s%3Astaged-delete:"), 1u);
+
+    ASSERT_TRUE(txn->commit());
+    EXPECT_EQ(countPrefix(
+        "idx:visibility_delete:value:s%3Astaged-delete:"), 0u);
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       GraphDeleteNodeHonorsEdgesDeletedInSameTransaction) {
+    GraphIndexManager graph(*db_);
+    BaseEntity from("from");
+    BaseEntity to("to");
+    ASSERT_TRUE(graph.putNode(from).ok);
+    ASSERT_TRUE(graph.putNode(to).ok);
+    BaseEntity edge("edge");
+    edge.setField("id", std::string("edge"));
+    edge.setField("_from", std::string("from"));
+    edge.setField("_to", std::string("to"));
+    ASSERT_TRUE(graph.addEdge(edge).ok);
+
+    auto txn = db_->beginTransaction();
+    ASSERT_TRUE(txn && txn->isActive());
+    ASSERT_TRUE(graph.deleteEdge("edge", *txn).ok);
+    const auto deleted = graph.deleteNode("from", *txn);
+    EXPECT_TRUE(deleted.ok) << deleted.message;
+    ASSERT_TRUE(txn->commit());
+
+    const auto node =
+        db_->get(KeySchema::makeGraphNodeKey("from"));
+    ASSERT_TRUE(node);
+    EXPECT_FALSE(node.value());
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       FreshV2BoundedBfsIgnoresForeignGraphBeforeBudgetAndValidation) {
+    GraphIndexManager graph(
+        *db_, GraphIndexManager::StorageMode::FreshV2);
+    const auto edge = [](std::string id, std::string graph_id) {
+        BaseEntity value(id);
+        value.setField("id", id);
+        value.setField("_from", std::string("foreign-root"));
+        value.setField("_to", "target-" + id);
+        value.setField("_graph", std::move(graph_id));
+        value.setField("_type", std::string("LINK"));
+        return value;
+    };
+    ASSERT_TRUE(graph.addEdge(edge("foreign", "foreign")).ok);
+    using namespace themis::index::detail;
+    const std::string malformed_source(1025, 'x');
+    const auto incoming = graphKey(
+        GraphKeyFamily::index, GraphKeyKind::in,
+        {"target-foreign", "foreign"});
+    ASSERT_TRUE(db_->getRawDB()
+        ->Put(
+            rocksdb::WriteOptions{},
+            rocksdb::Slice(incoming.data(), incoming.size()),
+            rocksdb::Slice(malformed_source))
+        .ok());
+
+    size_t candidates = 0;
+    const auto [status, result] = graph.boundedBfs(
+        "root", "assets", 1, 4, 1, 2s, {},
+        [&candidates](std::size_t count, std::size_t) {
+            candidates += count;
+            return true;
+        });
+    ASSERT_TRUE(status.ok) << status.message;
+    EXPECT_EQ(result.nodes.size(), 1u);
+    EXPECT_EQ(candidates, 0u);
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       SnapshotTransactionIgnoresLaterCommittedIndexEntries) {
+    ASSERT_TRUE(index_->createIndex("visibility_snapshot", "value").ok);
+    auto txn = db_->beginTransaction(
+        RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    ASSERT_TRUE(txn && txn->isActive());
+
+    ASSERT_TRUE(index_->put(
+        "visibility_snapshot", entity("later", "visible-later")).ok);
+
+    auto [status, keys] = index_->scanKeysEqual(
+        "visibility_snapshot", "value", "visible-later", *txn);
+    ASSERT_TRUE(status.ok) << status.message;
+    EXPECT_TRUE(keys.empty());
+    txn->rollback();
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       SnapshotTransactionUsesSnapshotIndexMetadata) {
+    auto txn = db_->beginTransaction(
+        RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    ASSERT_TRUE(txn && txn->isActive());
+
+    ASSERT_TRUE(index_->createIndex("snapshot_metadata", "value").ok);
+    ASSERT_TRUE(index_->put(
+        "snapshot_metadata", entity("later", "visible-later")).ok);
+
+    auto [status, keys] = index_->scanKeysEqual(
+        "snapshot_metadata", "value", "visible-later", *txn);
+    EXPECT_FALSE(status.ok);
+    EXPECT_TRUE(keys.empty());
+    EXPECT_NE(status.message.find("kein Index"), std::string::npos);
+    txn->rollback();
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       DirectEqualityRejectsMalformedEmptyPrimaryKey) {
+    ASSERT_TRUE(index_->createIndex(
+        "direct_malformed_match", "value").ok);
+    ASSERT_TRUE(db_->put(
+        "idx:direct_malformed_match:value:s%3Abad:",
+        std::vector<uint8_t>{'x'}));
+
+    auto [status, keys] = index_->scanKeysEqual(
+        "direct_malformed_match", "value", "bad");
+    EXPECT_FALSE(status.ok);
+    EXPECT_TRUE(keys.empty());
+    ASSERT_TRUE(status.storage_error);
+    EXPECT_EQ(status.storage_error->code(),
+              errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       MalformedCommittedMatchingIndexKeyFailsWithTypedCorruption) {
+    ASSERT_TRUE(index_->createIndex("malformed_match", "value").ok);
+    auto txn = db_->beginTransaction();
+    ASSERT_TRUE(txn && txn->isActive());
+    const std::string malformed =
+        "idx:malformed_match:value:s%3Abad:";
+    ASSERT_TRUE(db_->put(malformed, std::vector<uint8_t>{'x'}));
+
+    auto [status, keys] = index_->scanKeysEqual(
+        "malformed_match", "value", "bad", *txn);
+    EXPECT_FALSE(status.ok);
+    EXPECT_TRUE(keys.empty());
+    ASSERT_TRUE(status.storage_error);
+    EXPECT_EQ(status.storage_error->code(),
+              errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+    txn->rollback();
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       StagedUniqueConflictPreservesErrorAndPublishesNothing) {
+    ASSERT_TRUE(index_->createIndex(
+        "visibility_unique", "value", true).ok);
+    auto txn = db_->beginTransaction();
+    ASSERT_TRUE(txn && txn->isActive());
+
+    ASSERT_TRUE(index_->put(
+        "visibility_unique", entity("first", "conflict"), *txn).ok);
+    const auto conflict = index_->put(
+        "visibility_unique", entity("second", "conflict"), *txn);
+    ASSERT_FALSE(conflict.ok);
+    EXPECT_EQ(
+        conflict.message,
+        "Unique constraint violation: visibility_unique.value = s:conflict");
+    EXPECT_FALSE(txn->commit());
+    txn->rollback();
+
+    auto [status, keys] = index_->scanKeysEqual(
+        "visibility_unique", "value", "conflict");
+    ASSERT_TRUE(status.ok) << status.message;
+    EXPECT_TRUE(keys.empty());
+    for (const auto& pk : {"first", "second"}) {
+        const auto stored = db_->get(
+            KeySchema::makeRelationalKey("visibility_unique", pk));
+        ASSERT_TRUE(stored);
+        EXPECT_FALSE(stored.value());
+    }
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       RollbackHidesAllStagedSecondaryIndexState) {
+    ASSERT_TRUE(index_->createIndex("visibility_rollback", "value").ok);
+    ASSERT_TRUE(index_->put(
+        "visibility_rollback", entity("kept", "committed")).ok);
+    auto txn = db_->beginTransaction();
+    ASSERT_TRUE(txn && txn->isActive());
+
+    ASSERT_TRUE(index_->put(
+        "visibility_rollback", entity("inserted", "staged"), *txn).ok);
+    ASSERT_TRUE(index_->put(
+        "visibility_rollback", entity("kept", "updated"), *txn).ok);
+    ASSERT_TRUE(index_->erase(
+        "visibility_rollback", "kept", *txn).ok);
+    txn->rollback();
+
+    auto [committed_status, committed_keys] = index_->scanKeysEqual(
+        "visibility_rollback", "value", "committed");
+    ASSERT_TRUE(committed_status.ok) << committed_status.message;
+    EXPECT_EQ(committed_keys, std::vector<std::string>{"kept"});
+    auto [staged_status, staged_keys] = index_->scanKeysEqual(
+        "visibility_rollback", "value", "staged");
+    ASSERT_TRUE(staged_status.ok) << staged_status.message;
+    EXPECT_TRUE(staged_keys.empty());
+    auto [updated_status, updated_keys] = index_->scanKeysEqual(
+        "visibility_rollback", "value", "updated");
+    ASSERT_TRUE(updated_status.ok) << updated_status.message;
+    EXPECT_TRUE(updated_keys.empty());
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       ConcurrentCommittedUniqueConflictUsesLatestIndexState) {
+    ASSERT_TRUE(index_->createIndex(
+        "visibility_concurrent", "value", true).ok);
+    auto first = db_->beginTransaction();
+    ASSERT_TRUE(first && first->isActive());
+    ASSERT_TRUE(index_->put(
+        "visibility_concurrent", entity("first", "taken"), *first).ok);
+
+    std::promise<void> second_started;
+    auto started = second_started.get_future();
+    std::promise<SecondaryIndexManager::Status> second_result;
+    auto result = second_result.get_future();
+    auto competing = std::async(std::launch::async, [&] {
+        auto second = db_->beginTransaction();
+        second_started.set_value();
+        auto status = index_->put(
+            "visibility_concurrent", entity("second", "taken"), *second);
+        second_result.set_value(status);
+        if (status.ok) {
+            if (!second->commit()) {
+                ADD_FAILURE() << "second transaction did not commit";
+            }
+        } else {
+            second->rollback();
+        }
+    });
+
+    started.wait();
+    EXPECT_EQ(result.wait_for(50ms), std::future_status::timeout);
+    ASSERT_TRUE(first->commit());
+    ASSERT_EQ(result.wait_for(2s), std::future_status::ready);
+    const auto conflict = result.get();
+    EXPECT_FALSE(conflict.ok);
+    EXPECT_EQ(
+        conflict.message,
+        "Unique constraint violation: visibility_concurrent.value = s:taken");
+    competing.get();
+
+    auto [status, keys] = index_->scanKeysEqual(
+        "visibility_concurrent", "value", "taken");
+    ASSERT_TRUE(status.ok) << status.message;
+    EXPECT_EQ(keys, std::vector<std::string>{"first"});
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       TransactionSavepointRestoresStagedIndexOverlay) {
+    ASSERT_TRUE(index_->createIndex("savepoint_overlay", "value").ok);
+    auto txn = db_->beginTransaction();
+    ASSERT_TRUE(txn && txn->isActive());
+
+    ASSERT_TRUE(index_->put(
+        "savepoint_overlay", entity("saved", "before"), *txn).ok);
+    txn->setSavePoint();
+    ASSERT_TRUE(index_->put(
+        "savepoint_overlay", entity("saved", "after"), *txn).ok);
+    ASSERT_TRUE(txn->rollbackToSavePoint());
+
+    auto [before_status, before_keys] = index_->scanKeysEqual(
+        "savepoint_overlay", "value", "before", *txn);
+    ASSERT_TRUE(before_status.ok) << before_status.message;
+    EXPECT_EQ(before_keys, std::vector<std::string>{"saved"});
+    auto [after_status, after_keys] = index_->scanKeysEqual(
+        "savepoint_overlay", "value", "after", *txn);
+    ASSERT_TRUE(after_status.ok) << after_status.message;
+    EXPECT_TRUE(after_keys.empty());
+
+    ASSERT_TRUE(txn->commit());
+    auto [committed_status, committed_keys] = index_->scanKeysEqual(
+        "savepoint_overlay", "value", "before");
+    ASSERT_TRUE(committed_status.ok) << committed_status.message;
+    EXPECT_EQ(committed_keys, std::vector<std::string>{"saved"});
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       TransactionScansPreserveDelimiterPrimaryKeys) {
+    ASSERT_TRUE(index_->createIndex("delimiter_pk", "value", true).ok);
+    auto txn = db_->beginTransaction();
+    ASSERT_TRUE(txn && txn->isActive());
+    const std::string pk = "left:middle%right";
+
+    ASSERT_TRUE(index_->put(
+        "delimiter_pk", entity(pk, "delimiter"), *txn).ok);
+    auto [status, keys] = index_->scanKeysEqual(
+        "delimiter_pk", "value", "delimiter", *txn);
+    ASSERT_TRUE(status.ok) << status.message;
+    EXPECT_EQ(keys, std::vector<std::string>{pk});
+    auto [entity_status, entities] = index_->scanEntitiesEqual(
+        "delimiter_pk", "value", "delimiter", *txn);
+    ASSERT_TRUE(entity_status.ok) << entity_status.message;
+    ASSERT_EQ(entities.size(), 1u);
+    EXPECT_EQ(entities.front().getPrimaryKey(), pk);
+
+    const auto conflict = index_->put(
+        "delimiter_pk", entity("other:key%tail", "delimiter"), *txn);
+    EXPECT_FALSE(conflict.ok);
+    EXPECT_NE(conflict.message.find("constraint violation"),
+              std::string::npos);
+    EXPECT_FALSE(txn->commit());
+    txn->rollback();
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       TTLTransactionUpdateAndDeleteRemoveStagedEntries) {
+    ASSERT_TRUE(index_->createTTLIndex(
+        "ttl_transaction", "value", 60).ok);
+    auto txn = db_->beginTransaction();
+    ASSERT_TRUE(txn && txn->isActive());
+    const std::string pk = "ttl:left%right";
+
+    ASSERT_TRUE(index_->put(
+        "ttl_transaction", entity(pk, "first"), *txn).ok);
+    std::this_thread::sleep_for(1100ms);
+    ASSERT_TRUE(index_->put(
+        "ttl_transaction", entity(pk, "second"), *txn).ok);
+    ASSERT_TRUE(index_->erase(
+        "ttl_transaction", pk, *txn).ok);
+    ASSERT_TRUE(txn->commit());
+
+    EXPECT_EQ(countPrefix("ttlidx:ttl_transaction:value:"), 0u);
+    const auto stored = db_->get(
+        KeySchema::makeRelationalKey("ttl_transaction", pk));
+    ASSERT_TRUE(stored);
+    EXPECT_FALSE(stored.value());
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       TTLTransactionDeletePropagatesScanErrors) {
+    ASSERT_TRUE(index_->createTTLIndex(
+        "ttl_read_failure", "value", 60).ok);
+    ASSERT_TRUE(index_->put(
+        "ttl_read_failure", entity("expired", "value")).ok);
+    ASSERT_TRUE(db_->put(
+        "ttlidx:ttl_read_failure:value:malformed",
+        std::vector<uint8_t>{'x'}));
+
+    auto txn = db_->beginTransaction();
+    ASSERT_TRUE(txn && txn->isActive());
+    const auto status =
+        index_->erase("ttl_read_failure", "expired", *txn);
+    EXPECT_FALSE(status.ok);
+    ASSERT_TRUE(status.storage_error) << status.message;
+    EXPECT_EQ(status.storage_error->code(),
+              errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+    EXPECT_FALSE(txn->commit());
+    txn->rollback();
+
+    const auto stored = db_->get(
+        KeySchema::makeRelationalKey("ttl_read_failure", "expired"));
+    ASSERT_TRUE(stored);
+    EXPECT_TRUE(stored.value());
+    EXPECT_EQ(countPrefix("ttlidx:ttl_read_failure:value:"), 2u);
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       TTLCleanupRejectsInvalidTimestampBeforeDeletingExpiredData) {
+    ASSERT_TRUE(index_->createTTLIndex(
+        "ttl_cleanup_corruption", "value", 60).ok);
+    ASSERT_TRUE(index_->put(
+        "ttl_cleanup_corruption", entity("expired", "value")).ok);
+    ASSERT_TRUE(db_->put(
+        "ttlidx:ttl_cleanup_corruption:value:"
+        "00000000000000000001:expired",
+        std::vector<uint8_t>{'x'}));
+
+    const std::string malformed_keys[] = {
+        "ttlidx:ttl_cleanup_corruption:value:"
+        "0000000000000000000x:bad-digits",
+        "ttlidx:ttl_cleanup_corruption:value:"
+        "9223372036854775808:overflow"};
+    for (const auto& malformed : malformed_keys) {
+        ASSERT_TRUE(db_->put(malformed, std::vector<uint8_t>{'x'}));
+        EXPECT_EQ(countPrefix(
+            "ttlidx:ttl_cleanup_corruption:value:"), 3u);
+        const auto [status, deleted] =
+            index_->cleanupExpiredEntities(
+                "ttl_cleanup_corruption", "value");
+        EXPECT_FALSE(status.ok);
+        EXPECT_EQ(deleted, 0u);
+        ASSERT_TRUE(status.storage_error);
+        EXPECT_EQ(status.storage_error->code(),
+                  errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+        const auto stored = db_->get(KeySchema::makeRelationalKey(
+            "ttl_cleanup_corruption", "expired"));
+        ASSERT_TRUE(stored);
+        EXPECT_TRUE(stored.value());
+        EXPECT_TRUE(db_->get(malformed).value());
+        ASSERT_TRUE(db_->del(malformed));
+    }
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       TTLCleanupSerializesConcurrentRefresh) {
+    blocking_read_env_ = std::make_unique<BlockingIndexReadEnv>();
+    reopen(nullptr, [this](std::string_view key) {
+        blocking_read_env_->onIteration(key);
+    });
+    ASSERT_TRUE(index_->createTTLIndex(
+        "ttl_cleanup_race", "value", 60).ok);
+    ASSERT_TRUE(index_->put(
+        "ttl_cleanup_race", entity("refresh", "old")).ok);
+    ASSERT_TRUE(db_->del(
+        "ttlidx:ttl_cleanup_race:value:00000000000000000001:refresh"));
+    ASSERT_TRUE(db_->put(
+        "ttlidx:ttl_cleanup_race:value:00000000000000000001:refresh",
+        std::vector<uint8_t>{'x'}));
+
+    blocking_read_env_->arm();
+    auto cleanup = std::async(std::launch::async, [this] {
+        return index_->cleanupExpiredEntities(
+            "ttl_cleanup_race", "value");
+    });
+    ASSERT_TRUE(blocking_read_env_->waitUntilBlocked());
+    auto refresh = std::async(std::launch::async, [this] {
+        return index_->put(
+            "ttl_cleanup_race", entity("refresh", "new"));
+    });
+    EXPECT_EQ(refresh.wait_for(50ms), std::future_status::timeout);
+    blocking_read_env_->release();
+
+    const auto [cleanup_status, deleted] = cleanup.get();
+    ASSERT_TRUE(cleanup_status.ok) << cleanup_status.message;
+    EXPECT_EQ(deleted, 1u);
+    ASSERT_TRUE(refresh.get().ok);
+    const auto stored = db_->get(KeySchema::makeRelationalKey(
+        "ttl_cleanup_race", "refresh"));
+    ASSERT_TRUE(stored && stored.value());
+    EXPECT_EQ(
+        BaseEntity::deserialize("refresh", *stored.value())
+            .extractField("value"),
+        std::optional<std::string>("s:new"));
 }
 
 TEST_F(SecondaryIndexStagedWritesTest,
@@ -979,6 +1501,37 @@ TEST_F(SecondaryIndexStagedWritesTest,
 }
 
 TEST_F(SecondaryIndexStagedWritesTest,
+       MultiTokenBM25KeepsDocumentFrequenciesPairedWithTokens) {
+    ASSERT_TRUE(index_->createFulltextIndex(
+        "bm25_pairing", "body").ok);
+    ASSERT_TRUE(index_->put(
+        "bm25_pairing",
+        BaseEntity::fromFields(
+            "both", {{"body", "alpha beta"}})).ok);
+    ASSERT_TRUE(index_->put(
+        "bm25_pairing",
+        BaseEntity::fromFields(
+            "alpha-only", {{"body", "alpha"}})).ok);
+
+    auto [status, results] = index_->scanFulltextWithScores(
+        "bm25_pairing", "body", "alpha beta", 10);
+    ASSERT_TRUE(status.ok) << status.message;
+    ASSERT_EQ(results.size(), 1u);
+    EXPECT_EQ(results.front().pk, "both");
+
+    constexpr double k1 = 1.2;
+    constexpr double b = 0.75;
+    const double denominator =
+        1.0 + k1 * (1.0 - b + b * (2.0 / 1.5));
+    const double expected =
+        std::log((2.0 - 2.0 + 0.5) / (2.0 + 0.5) + 1.0) *
+            ((1.0 * (k1 + 1.0)) / denominator) +
+        std::log((2.0 - 1.0 + 0.5) / (1.0 + 0.5) + 1.0) *
+            ((1.0 * (k1 + 1.0)) / denominator);
+    EXPECT_DOUBLE_EQ(results.front().score, expected);
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
        OfflineRebuildCorruptEntityPreservesPublishedIndex) {
     ASSERT_TRUE(index_->createIndex("parse_failure", "value").ok);
     ASSERT_TRUE(index_->put(
@@ -1031,10 +1584,26 @@ TEST_F(SecondaryIndexStagedWritesTest,
     ASSERT_TRUE(index_->createSparseIndex("sparse", "value").ok);
     ASSERT_TRUE(index_->createPartialIndex(
                     "partial", "value", "active = 'yes'").ok);
+    ASSERT_TRUE(index_->createRangeIndex("range", "value").ok);
+    ASSERT_TRUE(index_->createGeoIndex("geo", "location").ok);
+    SecondaryIndexManager::FulltextConfig fulltext_config;
+    ASSERT_TRUE(index_->createFulltextIndex(
+                    "fulltext", "body", fulltext_config).ok);
     ASSERT_TRUE(index_->put("regular", entity("regular-one")).ok);
     ASSERT_TRUE(index_->put("composite", entity("composite-one")).ok);
     ASSERT_TRUE(index_->put("sparse", entity("sparse-one")).ok);
     ASSERT_TRUE(index_->put("partial", entity("partial-one")).ok);
+    ASSERT_TRUE(index_->put("range", entity("range-one", "duplicate")).ok);
+    ASSERT_TRUE(index_->put(
+                    "geo",
+                    BaseEntity::fromFields(
+                        "geo-one",
+                        {{"location_lat", "52.5200"},
+                         {"location_lon", "13.4050"}})).ok);
+    ASSERT_TRUE(index_->put(
+                    "fulltext",
+                    BaseEntity::fromFields(
+                        "fulltext-one", {{"body", "archive alpha"}})).ok);
     db_->flush();
     ASSERT_TRUE(db_->close());
     ASSERT_TRUE(db_->open());
@@ -1042,12 +1611,23 @@ TEST_F(SecondaryIndexStagedWritesTest,
     read_failure_->store(true, std::memory_order_release);
 
     const auto expectStorageFailure =
-        [](const std::pair<SecondaryIndexManager::Status,
-                           std::vector<std::string>>& result) {
+        [](const auto& result) {
             EXPECT_FALSE(result.first.ok);
             EXPECT_TRUE(result.second.empty());
-            EXPECT_NE(result.first.message.find("storage read failed"),
-                      std::string::npos);
+            ASSERT_TRUE(result.first.storage_error);
+            EXPECT_EQ(result.first.storage_error->code(),
+                      errors::ErrorCode::ERR_STORAGE_IO_ERROR);
+            EXPECT_EQ(result.first.outcome,
+                      SecondaryIndexManager::Status::Outcome::Unavailable);
+            EXPECT_TRUE(
+                result.first.message.find("storage read failed") !=
+                    std::string::npos ||
+                result.first.message.find("storage failure") !=
+                    std::string::npos);
+            EXPECT_NE(
+                result.first.storage_error->context().find(
+                    "injected secondary-index read failure"),
+                std::string::npos);
         };
     expectStorageFailure(
         index_->scanKeysEqual("regular", "value", "duplicate"));
@@ -1056,12 +1636,83 @@ TEST_F(SecondaryIndexStagedWritesTest,
         "composite", {"first", "second"}, {"a", "b"}));
     expectStorageFailure(index_->scanKeysEqualPartial(
         "partial", "value", "duplicate"));
+    expectStorageFailure(index_->scanKeysRange(
+        "range", "value", "a", "z", true, true, 10, false));
+    expectStorageFailure(index_->scanKeysRangeAnchored(
+        "range", "value", "a", "z", true, true, 10, false,
+        std::make_pair(std::string("a"), std::string("anchor"))));
+    expectStorageFailure(index_->scanGeoBox(
+        "geo", "location", 52.0, 53.0, 13.0, 14.0, 10));
+    expectStorageFailure(index_->scanGeoRadius(
+        "geo", "location", 52.52, 13.405, 10.0, 10));
+    expectStorageFailure(index_->scanFulltextWithScores(
+        "fulltext", "body", "alpha", 10));
+    expectStorageFailure(index_->scanFulltextPhrase(
+        "fulltext", "body", "archive alpha", 10));
+    expectStorageFailure(index_->scanFulltextFuzzy(
+        "fulltext", "body", "alpha", 1, 10));
 
     read_failure_->store(false, std::memory_order_release);
     const auto [status, keys] =
         index_->scanKeysEqual("regular", "value", "duplicate");
     EXPECT_TRUE(status.ok) << status.message;
     EXPECT_EQ(keys, std::vector<std::string>{"regular-one"});
+
+    ASSERT_TRUE(db_->close());
+    const auto unavailable =
+        index_->scanKeysEqual("regular", "value", "duplicate");
+    EXPECT_FALSE(unavailable.first.ok);
+    EXPECT_TRUE(unavailable.second.empty());
+    ASSERT_TRUE(unavailable.first.storage_error);
+    EXPECT_EQ(unavailable.first.storage_error->code(),
+              errors::ErrorCode::ERR_STORAGE_NOT_OPEN);
+    EXPECT_EQ(unavailable.first.outcome,
+              SecondaryIndexManager::Status::Outcome::Unavailable);
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       TransactionReadPreservesTypedInjectedStorageError) {
+    index_.reset();
+    db_->close();
+    db_.reset();
+
+    read_failure_ = std::make_shared<std::atomic<bool>>(false);
+    read_failure_env_ =
+        std::make_unique<IndexReadFailureEnv>(read_failure_);
+    RocksDBWrapper::Config config;
+    config.db_path = db_path_.string();
+    config.env = read_failure_env_.get();
+    config.enable_high_parallel_tuning = false;
+    config.block_cache_size_mb = 0;
+    config.bloom_bits_per_key = 0;
+    config.cache_index_and_filter_blocks = false;
+    config.pin_l0_filter_and_index_blocks_in_cache = false;
+    config.enable_blobdb = false;
+    config.enable_statistics = false;
+    db_ = std::make_unique<RocksDBWrapper>(config);
+    ASSERT_TRUE(db_->open());
+    index_ = std::make_unique<SecondaryIndexManager>(*db_);
+    ASSERT_TRUE(index_->createIndex("typed_mvcc_read", "value").ok);
+    ASSERT_TRUE(index_->put(
+        "typed_mvcc_read", entity("one", "match")).ok);
+    db_->flush();
+    ASSERT_TRUE(db_->close());
+    ASSERT_TRUE(db_->open());
+
+    auto txn = db_->beginTransaction();
+    ASSERT_TRUE(txn && txn->isActive());
+    read_failure_->store(true, std::memory_order_release);
+    auto [status, keys] = index_->scanKeysEqual(
+        "typed_mvcc_read", "value", "match", *txn);
+    read_failure_->store(false, std::memory_order_release);
+    EXPECT_FALSE(status.ok);
+    EXPECT_TRUE(keys.empty());
+    ASSERT_TRUE(status.storage_error);
+    EXPECT_EQ(status.storage_error->code(),
+              errors::ErrorCode::ERR_STORAGE_IO_ERROR);
+    EXPECT_EQ(status.outcome,
+              SecondaryIndexManager::Status::Outcome::Unavailable);
+    txn->rollback();
 }
 
 TEST_F(SecondaryIndexStagedWritesTest,
@@ -1252,41 +1903,53 @@ TEST_F(SecondaryIndexStagedWritesTest,
          {"regular", "composite", "sparse", "partial"}) {
         SCOPED_TRACE(kind);
         const std::string batch_pk = "batch-" + kind;
-        const std::string staged_batch_pk = "staged-" + batch_pk;
         auto batch = db_->createWriteBatch();
         ASSERT_TRUE(batch);
-        batch->put(KeySchema::makeRelationalKey(kind, staged_batch_pk),
-                   entity(staged_batch_pk, "old").serialize());
+        batch->put(KeySchema::makeRelationalKey(kind, batch_pk),
+                   entity(batch_pk, "candidate-old").serialize());
 
         read_failure_->store(true, std::memory_order_release);
         const auto batch_status =
             index_->put(kind, uniqueEntity(batch_pk, "existing"), *batch);
         EXPECT_FALSE(batch_status.ok);
-        EXPECT_TRUE(
-            batch_status.message.find("injected secondary-index read failure") !=
-                std::string::npos ||
-            batch_status.message.find("constraint violation") !=
-                std::string::npos) << batch_status.message;
+        if (batch_status.storage_error) {
+            EXPECT_EQ(batch_status.storage_error->code(),
+                      errors::ErrorCode::ERR_STORAGE_IO_ERROR);
+            EXPECT_EQ(batch_status.outcome,
+                      SecondaryIndexManager::Status::Outcome::Unavailable);
+            EXPECT_NE(batch_status.storage_error->context().find(
+                          "injected secondary-index read failure"),
+                      std::string::npos);
+        } else {
+            EXPECT_NE(batch_status.message.find("constraint violation"),
+                      std::string::npos) << batch_status.message;
+        }
         EXPECT_FALSE(batch->commit())
             << "a failed uniqueness scan must poison the batch";
         batch->rollback();
 
         const std::string txn_pk = "transaction-" + kind;
-        const std::string staged_txn_pk = "staged-" + txn_pk;
         auto txn = db_->beginTransaction();
         ASSERT_TRUE(txn && txn->isActive());
         ASSERT_TRUE(txn->put(
-            KeySchema::makeRelationalKey(kind, staged_txn_pk),
-            entity(staged_txn_pk, "old").serialize()));
+            KeySchema::makeRelationalKey(kind, txn_pk),
+            entity(txn_pk, "candidate-old").serialize()));
 
         const auto txn_status =
             index_->put(kind, uniqueEntity(txn_pk, "existing"), *txn);
         EXPECT_FALSE(txn_status.ok);
-        EXPECT_TRUE(
-            txn_status.message.find("injected secondary-index read failure") !=
-                std::string::npos ||
-            txn_status.message.find("constraint violation") !=
-                std::string::npos) << txn_status.message;
+        if (txn_status.storage_error) {
+            EXPECT_EQ(txn_status.storage_error->code(),
+                      errors::ErrorCode::ERR_STORAGE_IO_ERROR);
+            EXPECT_EQ(txn_status.outcome,
+                      SecondaryIndexManager::Status::Outcome::Unavailable);
+            EXPECT_NE(txn_status.storage_error->context().find(
+                          "injected secondary-index read failure"),
+                      std::string::npos);
+        } else {
+            EXPECT_NE(txn_status.message.find("constraint violation"),
+                      std::string::npos) << txn_status.message;
+        }
         EXPECT_FALSE(txn->commit())
             << "a failed uniqueness scan must poison the transaction";
         txn->rollback();
@@ -1300,14 +1963,6 @@ TEST_F(SecondaryIndexStagedWritesTest,
             EXPECT_FALSE(stored.value());
         }
         EXPECT_EQ(countPrefix(prefix(kind, "existing")), 1u);
-        for (const std::string_view pk :
-             {std::string_view(staged_batch_pk),
-              std::string_view(staged_txn_pk)}) {
-            const auto stored =
-                db_->get(KeySchema::makeRelationalKey(kind, pk));
-            ASSERT_TRUE(stored) << stored.error().message();
-            EXPECT_FALSE(stored.value());
-        }
     }
 }
 

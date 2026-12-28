@@ -53,15 +53,34 @@ public:
             Success,
             InProgress,
             Unsupported,
-            Failure
+            Failure,
+            Unavailable
         };
 
         bool ok = true;
         std::string message;
         Outcome outcome = Outcome::Success;
+        /// Original typed storage error, when this status wraps a storage failure.
+        std::optional<::themis::Error> storage_error;
         static Status OK() { return {}; }
         static Status Error(std::string msg) {
             return Status{false, std::move(msg), Outcome::Failure};
+        }
+        static Status StorageError(
+            std::string operation, ::themis::Error storage_error) {
+            const auto code = storage_error.code();
+            const bool unavailable =
+                code == errors::ErrorCode::ERR_STORAGE_NOT_OPEN ||
+                code == errors::ErrorCode::ERR_STORAGE_IO_ERROR ||
+                code == errors::ErrorCode::ERR_STORAGE_TIMEOUT ||
+                code == errors::ErrorCode::ERR_STORAGE_BACKEND_ERROR;
+            auto message = operation + ": storage failure: " +
+                           storage_error.message();
+            return Status{
+                false,
+                std::move(message),
+                unavailable ? Outcome::Unavailable : Outcome::Failure,
+                std::move(storage_error)};
         }
         static Status InProgress(std::string msg) {
             return Status{false, std::move(msg), Outcome::InProgress};
@@ -505,6 +524,16 @@ public:
         std::string_view value
     ) const;
     /**
+     * @brief Finds equality-index keys in the committed state plus an open
+     *        caller-owned transaction's staged puts and deletes.
+     */
+    std::pair<Status, std::vector<std::string>> scanKeysEqual(
+        std::string_view table,
+        std::string_view column,
+        std::string_view value,
+        RocksDBWrapper::TransactionWrapper& txn
+    ) const;
+    /**
      * @brief Scans an equality index while cooperatively observing request stops.
      * @param table Indexed table name.
      * @param column Indexed column name.
@@ -543,6 +572,16 @@ public:
         std::string_view table,
         std::string_view column,
         std::string_view value
+    ) const;
+    /**
+     * @brief Reads entities matching an equality index through an open
+     *        transaction, including its staged index and entity state.
+     */
+    std::pair<Status, std::vector<BaseEntity>> scanEntitiesEqual(
+        std::string_view table,
+        std::string_view column,
+        std::string_view value,
+        RocksDBWrapper::TransactionWrapper& txn
     ) const;
     
     std::pair<Status, std::vector<BaseEntity>> scanEntitiesEqualComposite(
@@ -773,6 +812,14 @@ private:
         std::string_view prefix,
         std::string_view pk,
         RocksDBWrapper::TransactionWrapper& txn) const;
+    std::pair<Status, std::vector<std::string>> scanKeysEqualVisible_(
+        std::string_view table,
+        std::string_view column,
+        std::string_view value,
+        RocksDBWrapper::TransactionWrapper& transaction,
+        const std::unordered_map<
+            std::string,
+            std::optional<std::vector<uint8_t>>>& staged_values) const;
     
     Result<std::unordered_set<std::string>>
     loadIndexedColumns_(std::string_view table) const;

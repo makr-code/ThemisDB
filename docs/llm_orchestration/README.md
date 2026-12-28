@@ -119,7 +119,9 @@ if (!res) {
 
 // Build the orchestrator
 AIOrchestrator orch(pack);
-orch.setLLMPlugin(my_llm_plugin);
+orch.setRuntimeSlotManager(runtime_slot_manager);
+// Host-owned selected execution may additionally pin one exact ready slot:
+// orch.setRuntimeSlotManager(runtime_slot_manager, runtime_slot_id);
 
 // Preferred internal knowledge path: retain an existing, policy-configured engine.
 orch.setQueryEngine(query_engine);
@@ -259,7 +261,7 @@ Content-Type: application/json
 | `ask`        | Plain Q&A, fast direct answers            | ✗         | none           |
 | `edit`       | Instruction-following / text editing      | ✗         | none           |
 | `rag`        | Retrieval-Augmented Generation            | ✓         | docs_search    |
-| `agentic`    | Single-agent with ReAct tool use          | ✓         | docs_search, aql_execute, schema_inspect |
+| `agentic`    | Bounded single-agent tool continuation    | ✓         | docs_search, aql_execute, schema_inspect |
 | `multi_agent`| Multi-agent coordination (extensible)    | ✗         | docs_search    |
 | `ethics`     | Constitutional AI / ethics guardrails     | ✓         | docs_search    |
 
@@ -270,7 +272,7 @@ Content-Type: application/json
 | Module              | Integration point                                                |
 |---------------------|------------------------------------------------------------------|
 | DocsAssistant       | RAG retrieval via `docs_search` tool                            |
-| EmbeddedLLM         | Provides `ILLMPlugin` to `AIOrchestrator::setLLMPlugin`         |
+| RuntimeSlotManager  | Exact model/slot generation, RAG and embedding provider          |
 | EthicalGuidelinesManager | Invoked by `ethics` mode system-prompt injection          |
 | RAG Judge           | Enabled per-mode via `judge.enabled = true`                     |
 | **McpServer**       | **Bidirectional bridge (see below)**                            |
@@ -318,7 +320,7 @@ in **both directions**:
 
 auto pack = ModeSpecLoader::loadFromFile("config/ai_ml/llm/modes/default.yaml");
 auto orch = std::make_shared<AIOrchestrator>(pack);
-orch->setLLMPlugin(my_plugin);
+orch->setRuntimeSlotManager(runtime_slot_manager);
 
 McpServer mcp(io_context);
 mcp.attachOrchestrator(orch);   // registers llm_orchestrate + llm_list_modes

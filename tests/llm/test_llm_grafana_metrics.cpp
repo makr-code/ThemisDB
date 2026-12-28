@@ -331,6 +331,97 @@ TEST_F(LLMGrafanaMetricsTest, MetricsReset) {
                 metrics_after.size() < metrics_before.size());
 }
 
+TEST_F(LLMGrafanaMetricsTest, PortfolioTelemetryCoversOperationalDimensions) {
+    metrics_collector_->recordPortfolioTelemetry({
+        {"model", "model-a"},
+        {"artifact_digest", "artifact-sha256-secret-cardinality"},
+        {"quantization", "Q4_K_M"},
+        {"quantization_digest", "quant-sha256-secret-cardinality"},
+        {"decision_digest", "decision-sha256-secret-cardinality"},
+        {"placement_reason", "selected"},
+        {"fallback_reason", "none"},
+        {"ttft_ms", 12.5},
+        {"tpot_ms", 2.5},
+        {"e2e_ms", 45.0},
+        {"output_tokens_per_second", 400.0},
+        {"prompt_tokens", 23},
+        {"output_tokens", 8},
+        {"model_bytes", uint64_t{1000}},
+        {"quantization_bytes", uint64_t{900}},
+        {"ram_bytes", uint64_t{800}},
+        {"vram_bytes", uint64_t{700}},
+        {"kv_bytes", uint64_t{600}},
+        {"compute_bytes", uint64_t{500}},
+        {"ssd_bytes", uint64_t{400}},
+        {"gpu_layers", uint64_t{32}},
+        {"gpu_layers_per_device", {{"cuda:0", uint64_t{32}}}},
+        {"attention", "flash"},
+        {"draft_strategy", "draft-model"},
+        {"proposal_count", uint64_t{10}},
+        {"accepted_count", uint64_t{7}},
+        {"rejected_count", uint64_t{3}},
+        {"net_yield", 4},
+        {"active_experts", uint64_t{8}},
+        {"expert_hits", uint64_t{6}},
+        {"expert_misses", uint64_t{2}},
+        {"moe_cache_bytes", uint64_t{300}},
+        {"moe_offload_bytes", uint64_t{200}},
+        {"oom", false},
+        {"infeasible", true},
+        {"unsupported", false},
+        {"mismatch", false},
+        {"page_in_bytes", uint64_t{64}},
+        {"failure_reason", "BACKEND_ERROR"}
+    });
+
+    const std::string metrics = exporter_->exportMetrics();
+    EXPECT_NE(metrics.find("llm_portfolio_ttft_ms"), std::string::npos);
+    EXPECT_NE(metrics.find("llm_portfolio_tpot_ms"), std::string::npos);
+    EXPECT_NE(metrics.find("llm_portfolio_e2e_ms"), std::string::npos);
+    EXPECT_NE(metrics.find("llm_portfolio_ram_bytes"), std::string::npos);
+    EXPECT_NE(metrics.find("llm_portfolio_vram_bytes"), std::string::npos);
+    EXPECT_NE(metrics.find("llm_portfolio_kv_bytes"), std::string::npos);
+    EXPECT_NE(metrics.find("llm_portfolio_compute_bytes"), std::string::npos);
+    EXPECT_NE(metrics.find("llm_portfolio_moe_cache_bytes"), std::string::npos);
+    EXPECT_NE(metrics.find("event=\"infeasible\""), std::string::npos);
+    EXPECT_NE(metrics.find("event=\"page_in\""), std::string::npos);
+    EXPECT_NE(metrics.find("failure_reason=\"BACKEND_ERROR\""), std::string::npos);
+    EXPECT_EQ(metrics.find("artifact-sha256-secret-cardinality"), std::string::npos);
+    EXPECT_EQ(metrics.find("quant-sha256-secret-cardinality"), std::string::npos);
+    EXPECT_EQ(metrics.find("decision-sha256-secret-cardinality"), std::string::npos);
+}
+
+TEST_F(LLMGrafanaMetricsTest, PortfolioTelemetryDoesNotExportContent) {
+    metrics_collector_->recordPortfolioTelemetry({
+        {"model", "safe-model"},
+        {"prompt", "private prompt"},
+        {"completion", "private completion"},
+        {"retrieved_content", "private retrieval"},
+        {"credentials", "private credential"}
+    });
+    const std::string metrics = exporter_->exportMetrics();
+    EXPECT_EQ(metrics.find("private prompt"), std::string::npos);
+    EXPECT_EQ(metrics.find("private completion"), std::string::npos);
+    EXPECT_EQ(metrics.find("private retrieval"), std::string::npos);
+    EXPECT_EQ(metrics.find("private credential"), std::string::npos);
+}
+
+TEST_F(LLMGrafanaMetricsTest, PortfolioTelemetryBucketsUnboundedReasonLabels) {
+    metrics_collector_->recordPortfolioTelemetry({
+        {"model", "safe-model"},
+        {"placement_reason", "secret-placement-identifier"},
+        {"fallback_reason", "secret-fallback-identifier"},
+        {"failure_reason", "secret-failure-identifier"}
+    });
+    const std::string metrics = exporter_->exportMetrics();
+    EXPECT_EQ(metrics.find("secret-placement-identifier"), std::string::npos);
+    EXPECT_EQ(metrics.find("secret-fallback-identifier"), std::string::npos);
+    EXPECT_EQ(metrics.find("secret-failure-identifier"), std::string::npos);
+    EXPECT_NE(metrics.find("placement_reason=\"OTHER\""), std::string::npos);
+    EXPECT_NE(metrics.find("fallback_reason=\"OTHER\""), std::string::npos);
+    EXPECT_NE(metrics.find("failure_reason=\"OTHER\""), std::string::npos);
+}
+
 // ═══════════════════════════════════════════════════════════
 // MetricsServer health/ready endpoint tests (Q1 implementation)
 // ═══════════════════════════════════════════════════════════

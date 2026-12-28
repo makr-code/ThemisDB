@@ -124,6 +124,33 @@ class RocksDBWrapper {
 
 public:
     /**
+     * Checkpoint restore phases used for fail-closed diagnostics.
+     *
+     * On failure, `phase` identifies the operation that did not complete.
+     * `Complete` is used only when the restored database has been reopened
+     * successfully and the restore transaction is committed.
+     */
+    enum class CheckpointRestorePhase {
+        Preflight,
+        Staging,
+        Validation,
+        Lifecycle,
+        Publication,
+        Reopen,
+        Rollback,
+        Cleanup,
+        Complete
+    };
+
+    struct CheckpointRestoreResult {
+        bool ok = false;
+        CheckpointRestorePhase phase = CheckpointRestorePhase::Preflight;
+        std::string message;
+
+        explicit operator bool() const noexcept { return ok; }
+    };
+
+    /**
      * Effective durability of a successful local write.
      *
      * AsyncWal only means that the process writes the RocksDB WAL; it does
@@ -339,6 +366,9 @@ public:
          *       Null uses RocksDB's default environment.
          */
         rocksdb::Env* env = nullptr;
+        /// Optional synchronous callback invoked for each prefix-scan iteration.
+        /// Intended for deterministic iterator/fault-injection tests and diagnostics.
+        std::function<void(std::string_view)> scan_iteration_hook;
     };
 
     explicit RocksDBWrapper(const Config& config);
@@ -349,6 +379,9 @@ public:
     RocksDBWrapper& operator=(const RocksDBWrapper&) = delete;
     RocksDBWrapper(RocksDBWrapper&&) noexcept;
     RocksDBWrapper& operator=(RocksDBWrapper&&) noexcept;
+
+    using ScanCallback =
+        std::function<bool(std::string_view key, std::string_view value)>;
 
     /// @brief Serialize and perform an open or reopen transition.
     /// @return true on success; false for unsupported read_only, an active
@@ -660,6 +693,10 @@ public:
      */
     class TransactionWrapper {
     public:
+        /// @brief Scan keys visible under this transaction's isolation model.
+        [[nodiscard]] Result<void> scanPrefix(
+            std::string_view prefix, ScanCallback callback);
+
         /// Transaction state enum for better lifecycle management
         enum class State {
             NotStarted,      // Never attempted to start (db_ was null)
@@ -865,6 +902,10 @@ public:
         std::vector<std::string> mutation_keys_;
         // Last staged state for secondary-index visibility and conflict checks.
         std::unordered_map<std::string, std::optional<std::vector<uint8_t>>> staged_values_;
+        std::vector<
+            std::unordered_map<
+                std::string, std::optional<std::vector<uint8_t>>>>
+            staged_values_savepoints_;
         bool secondary_index_write_locked_ = false;
         CommitFailureType last_commit_failure_type_ = CommitFailureType::None;
         LocalWriteDurability durability_ = LocalWriteDurability::AsyncWal;
@@ -1040,7 +1081,6 @@ public:
         const SnapshotHandle& snapshot
     );
 
-    using ScanCallback = std::function<bool(std::string_view key, std::string_view value)>;
     /// @brief Scan entries that share a prefix.
     /// @param prefix Prefix to match.
     /// @param callback Invoked synchronously for each matching entry; return
@@ -1191,6 +1231,12 @@ public:
     ///       wal_dir or db_paths; on failure those settings and the original
     ///       database remain in force.
     bool restoreFromCheckpoint(const std::string& checkpoint_dir);
+
+    /// @brief Restore from a checkpoint with an explicit completion/failure phase.
+    /// @return Detailed status. A failure always means no partial restored state
+    ///         was published; the pre-restore store is retained or reopened.
+    CheckpointRestoreResult restoreFromCheckpointDetailed(
+        const std::string& checkpoint_dir);
 
     // ===== v1.1.0: Advanced RocksDB Features =====
 
@@ -1393,6 +1439,10 @@ private:
 
     Config config_;
     std::unique_ptr<RocksDBDatabaseLock> ownership_lock_;
+    // Stable sibling lock retained across close/reopen publication transitions.
+    // Unlike the lock file inside db_path, this remains addressable while the
+    // database directory is renamed.
+    std::unique_ptr<RocksDBDatabaseLock> restore_ownership_lock_;
     std::unique_ptr<rocksdb::TransactionDB> db_;
     std::unique_ptr<rocksdb::Options> options_;
     std::unique_ptr<rocksdb::TransactionDBOptions> txn_db_options_;
@@ -1456,8 +1506,9 @@ private:
     #endif
 
     void configureOptions();
-    bool openLocked();
-    [[nodiscard]] Result<void> closeLocked();
+    bool openLocked(bool recover_restore_transaction = true);
+    [[nodiscard]] Result<void> closeLocked(
+        bool retain_restore_ownership = false);
     bool commitBatch(rocksdb::WriteBatch* batch);
     bool commitBatch(
         rocksdb::WriteBatch* batch, rocksdb::TransactionDB* guarded_db);

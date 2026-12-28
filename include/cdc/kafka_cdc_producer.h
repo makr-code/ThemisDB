@@ -21,6 +21,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <chrono>
 
 namespace themis {
 namespace cdc {
@@ -33,6 +34,9 @@ struct KafkaProducerConfig {
     bool enable_idempotence{true};
     uint32_t poll_interval_ms{500};
     uint32_t broker_startup_timeout_ms{5000};
+    /// @brief Maximum wait for one accepted automatic delivery to receive a
+    ///        provider callback. Zero is invalid.
+    uint32_t delivery_timeout_ms{10000};
     uint32_t retry_backoff_ms{100};
     uint32_t max_delivery_retries{3};
     uint32_t max_queue_messages{1024};
@@ -137,6 +141,12 @@ public:
     [[nodiscard]] bool isReady() const noexcept override;
     [[nodiscard]] uint64_t deliveryFailureCount() const noexcept override;
     [[nodiscard]] KafkaProducerStats getStats() const;
+    /**
+     * @brief Install a lifecycle status observer owned by the host.
+     * @note Observer calls are made outside transport lifecycle locks.
+     */
+    void setStatusCallback(
+        std::function<void(const KafkaProducerStats&)> callback);
 
 private:
     [[nodiscard]] std::string topicForEvent(
@@ -172,9 +182,12 @@ private:
     std::mutex backend_mutex_;
     std::mutex pending_delivery_mutex_;
     uint64_t pending_delivery_sequence_{0};
+    std::chrono::steady_clock::time_point pending_delivery_deadline_{};
     bool backend_started_{false};
     mutable std::mutex status_mutex_;
     std::string last_error_;
+    std::mutex status_callback_mutex_;
+    std::function<void(const KafkaProducerStats&)> status_callback_;
 };
 
 } // namespace cdc

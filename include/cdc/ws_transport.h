@@ -62,15 +62,23 @@ namespace cdc {
 class WsTransport {
 public:
     /**
-     * @brief Sends or enqueues one serialized frame.
+     * @brief Sends or enqueues one serialized frame for one session generation.
+     * @param session_id Stable external session identifier.
+     * @param session_generation Monotonic transport generation; providers must
+     *        reject a frame if the live connection for @p session_id no longer
+     *        has this generation.
+     * @param message Serialized CDC frame.
      * @return Explicit provider status. Accepted is not treated as delivery;
      *         callers must return Delivered only after the provider confirms
      *         the write.
      */
     using SendFn = std::function<CdcDeliveryResult(
-        const std::string& session_id, const std::string& message)>;
+        const std::string& session_id,
+        uint64_t session_generation,
+        const std::string& message)>;
 
-    using CloseFn = std::function<void(const std::string& session_id)>;
+    using CloseFn = std::function<void(
+        const std::string& session_id, uint64_t session_generation)>;
 
     struct SubscriptionFilter {
         std::string key_prefix;                          ///< Key prefix filter (empty = all)
@@ -116,7 +124,13 @@ public:
      * @param[in] session_id Identifier of the session.
      */
 
-    void addSession(const std::string& session_id);
+    /**
+     * @brief Register a session and return its monotonic connection generation.
+     * @return Existing generation on idempotent registration, otherwise a new
+     *         generation. Providers must retain it as the authority for send
+     *         callbacks.
+     */
+    [[nodiscard]] uint64_t addSession(const std::string& session_id);
 
     /**
      * @brief Remove Session.
@@ -181,6 +195,7 @@ private:
 
     struct Session {
         std::string id = {};
+        uint64_t generation{0};
         std::unordered_map<std::string, Subscription> subscriptions; ///< sub_id → Subscription
         size_t pending_events = 0; ///< Back-pressure counter
     };
@@ -206,6 +221,7 @@ private:
     std::atomic<uint64_t> total_events_accepted_{0};
     std::atomic<uint64_t> total_overflow_closes_{0};
     std::atomic<uint64_t> total_poll_cycles_{0};
+    uint64_t next_session_generation_{1};
 
     /**
      * @brief Schedule Next Poll.

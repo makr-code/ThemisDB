@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/ts/module_ts_test_ts_auto_buffer_adaptive_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/ts/module_ts_test_ts_auto_buffer_adaptive_focused[1]_tests.cmake")
+else()
+  add_test(module_ts_test_ts_auto_buffer_adaptive_focused_NOT_BUILT module_ts_test_ts_auto_buffer_adaptive_focused_NOT_BUILT)
+endif()

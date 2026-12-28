@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/incremental/module_incremental_test_incremental_lora_trainer_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/incremental/module_incremental_test_incremental_lora_trainer_focused[1]_tests.cmake")
+else()
+  add_test(module_incremental_test_incremental_lora_trainer_focused_NOT_BUILT module_incremental_test_incremental_lora_trainer_focused_NOT_BUILT)
+endif()

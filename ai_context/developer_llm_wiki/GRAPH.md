@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-25"
+Last Updated: "2026-12-26"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -43,7 +43,10 @@ ownership: the graph module explicitly owns the endpoint adapter in
 supplies the same host-owned `TenantEntityOperationService` used by
 `get_entity`; the endpoint derives identity only from MCP trusted context and
 does not create a provider or add a raw/AQL fallback. `kg_neighbours` and
-`kg_shortest_path` remain transport-local.
+`kg_shortest_path` are separate graph-owned MCP contributions. Their operation
+retains the host-owned `GraphIndexManager`, `PolicyEngine`, `AuthMiddleware`
+and configured database tenant, calls `boundedBfs()` /
+`boundedShortestPath()` directly, and never calls another MCP tool or QueryEngine.
 
 Useful entry points:
 
@@ -51,15 +54,30 @@ Useful entry points:
   [`graph_query_rewriter.h`](../../include/graph/graph_query_rewriter.h),
   [`explain_plan.h`](../../include/graph/explain_plan.h).
 - [`GraphIndexManager::boundedBfs`](../../include/index/graph_index.h) supports
-  an optional synchronous work meter for adjacency candidates and serialized
-  edge-document bytes. Examined outgoing and matching incoming adjacency and edge
-  documents share a RocksDB snapshot. At nonzero depth, a bounded graph-wide
+  exact parent vertex/edge fields and exact decoded edge records in addition to
+  its existing vertex/depth fields. `boundedShortestPath()` directly performs a
+  hop-, vertex-, edge-, timeout- and work-meter-bounded search without calling
+  an unbounded traversal. It validates exact node documents, preserves edge IDs,
+  endpoints and graph scope, and stops immediately on target discovery.
+  `Status::boundedTraversalError()` exposes stable typed input, missing endpoint,
+  work-limit, deadline, cancellation, malformed-graph and storage-failure
+  categories without changing the existing Status fields. Both providers use an
+  optional synchronous work meter for adjacency candidates and serialized
+  document bytes. Examined adjacency and documents share a RocksDB snapshot.
+  For BFS at nonzero depth, a bounded graph-wide
   incoming preflight checks corresponding outgoing entries, even outside the
   reachable subgraph; both scans consume the same candidate budget. Missing or
   inconsistent incoming entries for examined outgoing edges fail even when
   filtered. An edge missing both indices remains undetectable. This does not resolve existing key
-  collisions or prove ownership or completeness. Meter denial returns an error without partial traversal;
-  it does not enforce caller authorization.
+  collisions or prove ownership or completeness. Meter denial and execution
+  limits return an error without partial traversal; they do not enforce caller
+  authorization. Legacy and FreshV2 remain mode-exact with no fallback.
+- [`GraphTraversalOperation`](../../include/graph/graph_traversal_operation.h)
+  owns authorization and request-aware control for the two traversal tools.
+  Requested node and hop ceilings enter the bounded provider directly; denial,
+  stale authorization, missing endpoint, cancellation, deadline, malformed
+  graph and storage outcomes remain typed, and no post-result truncation,
+  transport provider construction or AQL fallback exists.
 - GraphIndex's default legacy direct, batch and transaction edge writes reject
   colon-bearing IDs/endpoints, and deletes reject ambiguous or missing endpoints without
   enqueuing their removal. This is a narrow interim guard, not protection from

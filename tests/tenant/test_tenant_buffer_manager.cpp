@@ -660,6 +660,26 @@ TEST_F(TenantBufferManagerTest, TenantRateLimitOverridesBufferConfig) {
     EXPECT_GE(elapsed, std::chrono::milliseconds(80));
 }
 
+TEST_F(TenantBufferManagerTest, ConfigureTenantRestartsEnabledBuffer) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    TenantBufferManager manager(changefeed_.get(), cfg);
+    manager.start();
+
+    TenantConfig tenant;
+    tenant.tenant_id = "reconfigured";
+    tenant.enabled = true;
+    manager.configureTenant(tenant);
+    manager.disableTenant(tenant.tenant_id);
+    EXPECT_THROW(
+        manager.recordEvent(tenant.tenant_id, make_event("disabled")),
+        CDCException);
+
+    EXPECT_NO_THROW(manager.configureTenant(tenant));
+    EXPECT_NO_THROW(
+        manager.recordEvent(tenant.tenant_id, make_event("enabled-again")));
+}
+
 TEST_F(TenantBufferManagerTest, RemoveTenantPreservesStateWhenFinalFlushFails) {
     ChangefeedBufferConfig cfg;
     cfg.async_flush = false;

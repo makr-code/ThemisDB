@@ -643,6 +643,17 @@ TEST(AdaLoRATrainingPipelineTest, TrainsFromAqlAndServesTwoAdaptersWithoutImplic
         iterator, model, training_config);
     ASSERT_TRUE(result.success) << result.error_message;
     EXPECT_EQ(result.model_fingerprint, model.getLoadedModelFingerprint());
+    EXPECT_EQ(result.base_model_sha256, model.getLoadedModelFingerprint());
+    EXPECT_EQ(result.base_model_id,
+              std::filesystem::path(training_config.base_model_path).stem().string());
+    EXPECT_EQ(result.adapter_id, training_config.adapter_id);
+    EXPECT_EQ(result.artifact_sha256,
+              themis::llm::LlamaWrapper::calculateModelChecksum(adapter_path.string()));
+    EXPECT_EQ(result.artifact_bytes, std::filesystem::file_size(adapter_path));
+    EXPECT_EQ(result.signature_state,
+              themis::training::AdaLoRATrainingResult::SignatureState::UNSIGNED);
+    EXPECT_EQ(result.admission_state,
+              themis::training::AdaLoRATrainingResult::AdmissionState::NOT_REQUESTED);
     EXPECT_TRUE(themis::training::AdaLoRAAdapter::isCacheValid(
         checkpoint_path.string(), result.model_fingerprint));
     EXPECT_EQ(readGgufStringMetadata(adapter_path, "themis.base_model.sha256"),

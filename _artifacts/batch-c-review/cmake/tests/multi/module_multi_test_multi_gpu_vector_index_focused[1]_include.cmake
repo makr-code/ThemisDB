@@ -1,0 +1,1 @@
+include("C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/multi/module_multi_test_multi_gpu_vector_index_focused[1]_include-${CTEST_CONFIGURATION_TYPE}.cmake")

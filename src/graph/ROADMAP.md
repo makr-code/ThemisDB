@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-25
+Last Updated: 2026-12-26
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -55,6 +55,22 @@ presence does not establish feature parity, production readiness, or passing tes
 - The isolated F: build linked `themis_server`; the focused graph endpoint and
   MCP network CTests passed, including real HTTP/WebSocket discovery and calls.
   This does not establish sustained-load or deployment qualification.
+
+### Batch B11 MCP bounded graph traversal (2026-12-26)
+
+- [x] `kg_neighbours` and `kg_shortest_path` are explicit graph-owned MCP
+  contributions; `McpServer` no longer registers or implements either tool.
+- [x] `GraphTraversalOperation` reuses the exact host-owned graph, policy and
+  authentication providers and configured database tenant. Exact
+  tenant/collection policy and credential currentness are enforced before
+  provider access.
+- [x] Requested node and hop ceilings enter `boundedBfs()` and
+  `boundedShortestPath()` directly. No AQL, tool-to-tool call, fallback or
+  post-execution truncation exists.
+- [~] The 18-case focused MCP graph suite and production `themis_graph` target
+  pass on the feature worktree. Added real HTTP/WebSocket tests compile, but
+  full network/server execution remains separately blocked by unrelated
+  pre-existing LLM/CDC worktree link and dependency failures.
 
 ## L0 Verification Status (2026-06-25) — **0 REAL GAPS**
 

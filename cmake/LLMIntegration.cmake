@@ -3,6 +3,10 @@
 
 if(THEMIS_ENABLE_LLM)
     list(APPEND THEMIS_CORE_SOURCES
+        ../src/llm/runtime_slot.cpp
+        ../src/llm/runtime_slot_manager.cpp
+        ../src/llm/delegated_aql_tool.cpp
+
         # Model downloader for auto-download functionality
         ../src/llm/model_downloader.cpp
         
@@ -14,8 +18,6 @@ if(THEMIS_ENABLE_LLM)
         # Model conversion and management
         ../src/llm/lora_framework/gguf_converter.cpp
         ../src/llm/llama_resource_manager.cpp
-        ../src/llm/inference_placement_planner.cpp
-        ../src/llm/model_lease.cpp
         
         # Process analysis using LLM
         ../src/analytics/llm_process_analyzer.cpp

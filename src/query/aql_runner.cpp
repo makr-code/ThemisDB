@@ -41,6 +41,8 @@ static query::QueryCompiler& getJitCompiler() {
 // Updated at the start of each executeAql() call so that the stored ExecuteFn
 // in the static QueryCompiler always operates on the correct engine instance.
 static thread_local query::QueryEngine* tl_jit_engine = nullptr;
+static thread_local const query::RequestContext* tl_jit_request = nullptr;
+static thread_local query::StopReason* tl_jit_stop_reason = nullptr;
 
 /**
  * @brief Get Nlp Analyzer.
@@ -62,7 +64,7 @@ static RuntimeReoptimizer& getReoptimizer() {
     return instance;
 }
 
-static std::vector<std::pair<std::string, geo::GeometryInfo>>
+static Result<std::vector<std::pair<std::string, geo::GeometryInfo>>>
 collectGeometries(query::QueryEngine& engine,
                   const std::string& collection,
                   const std::string& field,
@@ -79,10 +81,11 @@ collectGeometries(query::QueryEngine& engine,
         ? engine.executeAndEntitiesWithFallback(
               scan_q, false, *request, effective_stop_reason)
         : engine.executeAndEntitiesWithFallback(scan_q, false);
-    std::vector<std::pair<std::string, geo::GeometryInfo>> out;
     if (!ents) {
-      return out;
+        return Err<std::vector<std::pair<std::string, geo::GeometryInfo>>>(
+            ents.error().code(), ents.error().context());
     }
+    std::vector<std::pair<std::string, geo::GeometryInfo>> out;
     out.reserve(ents.value().size());
     std::size_t skipped = 0;
     for (std::size_t i = 0; i < ents->size(); ++i) {
@@ -90,7 +93,13 @@ collectGeometries(query::QueryEngine& engine,
             const auto reason = request->stopReason();
             if (reason != query::StopReason::None) {
                 *effective_stop_reason = reason;
-                return {};
+                return Err<std::vector<std::pair<std::string, geo::GeometryInfo>>>(
+                    reason == query::StopReason::Cancelled
+                        ? errors::ErrorCode::ERR_QUERY_CANCELLED
+                        : errors::ErrorCode::ERR_QUERY_TIMEOUT,
+                    reason == query::StopReason::Cancelled
+                        ? "Geometry collection cancelled"
+                        : "Geometry collection deadline exceeded");
             }
         }
         const auto& e = (*ents)[i];
@@ -110,15 +119,22 @@ collectGeometries(query::QueryEngine& engine,
             out.emplace_back(e.getPrimaryKey(), std::move(geom));
         } catch (...) {
             THEMIS_WARN("aql_runner::getReoptimizer: unhandled exception caught");
-            ++skipped;
-            // Skip documents with unparseable geometry
+            return Err<std::vector<std::pair<std::string, geo::GeometryInfo>>>(
+                errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                "Cannot parse geometry for primary key '" + e.getPrimaryKey() + "'");
         }
     }
     if (request) {
         const auto reason = request->stopReason();
         if (reason != query::StopReason::None) {
             *effective_stop_reason = reason;
-            return {};
+            return Err<std::vector<std::pair<std::string, geo::GeometryInfo>>>(
+                reason == query::StopReason::Cancelled
+                    ? errors::ErrorCode::ERR_QUERY_CANCELLED
+                    : errors::ErrorCode::ERR_QUERY_TIMEOUT,
+                reason == query::StopReason::Cancelled
+                    ? "Geometry collection cancelled"
+                    : "Geometry collection deadline exceeded");
         }
     }
     if (skipped > 0) {
@@ -126,7 +142,7 @@ collectGeometries(query::QueryEngine& engine,
                      "collection '{}' with missing/unparseable field '{}'",
                      skipped, collection, field);
     }
-    return out;
+    return Ok(std::move(out));
 }
 
 /**
@@ -284,7 +300,7 @@ static Result<nlohmann::json> executeAqlImpl(
         }
         if (!result) {
             return Err<nlohmann::json>(
-                errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                result.error().code(),
                 result.error().message()
             );
         }
@@ -307,13 +323,21 @@ static Result<nlohmann::json> executeAqlImpl(
 
     // Disjunctive OR query
     if (tr.disjunctive.has_value()) {
-        auto result = engine.executeOrEntitiesWithFallback(*tr.disjunctive, true);
+        query::StopReason or_stop = query::StopReason::None;
+        auto result = request
+            ? engine.executeOrEntitiesWithFallback(
+                  *tr.disjunctive, true, *request, &or_stop)
+            : engine.executeOrEntitiesWithFallback(*tr.disjunctive, true);
+        if (or_stop != query::StopReason::None) {
+            *effective_stop_reason = or_stop;
+            return stopped();
+        }
         if (shouldStop()) {
             return stopped();
         }
         if (!result) {
             return Err<nlohmann::json>(
-                errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                result.error().code(),
                 result.error().message()
             );
         }
@@ -337,7 +361,7 @@ static Result<nlohmann::json> executeAqlImpl(
             }
             if (!result) {
                 return Err<nlohmann::json>(
-                    errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                    result.error().code(),
                     result.error().message()
                 );
             }
@@ -381,7 +405,7 @@ static Result<nlohmann::json> executeAqlImpl(
         
         if (!result) {
             return Err<nlohmann::json>(
-                errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                result.error().code(),
                 result.error().message()
             );
         }
@@ -411,6 +435,10 @@ static Result<nlohmann::json> executeAqlImpl(
         auto outer_geoms = collectGeometries(
             engine, sj.outer_collection, sj.outer_field, request,
             effective_stop_reason);
+        if (!outer_geoms) {
+            return Err<nlohmann::json>(
+                outer_geoms.error().code(), outer_geoms.error().context());
+        }
         if (shouldStop() ||
             *effective_stop_reason != query::StopReason::None) {
             return stopped();
@@ -418,6 +446,10 @@ static Result<nlohmann::json> executeAqlImpl(
         auto inner_geoms = collectGeometries(
             engine, sj.inner_collection, sj.inner_field, request,
             effective_stop_reason);
+        if (!inner_geoms) {
+            return Err<nlohmann::json>(
+                inner_geoms.error().code(), inner_geoms.error().context());
+        }
         if (shouldStop() ||
             *effective_stop_reason != query::StopReason::None) {
             return stopped();
@@ -426,7 +458,7 @@ static Result<nlohmann::json> executeAqlImpl(
         geo::SpatialJoinConfig cfg;
         cfg.max_pairs = sj.max_pairs;
 
-        geo::SpatialJoinIterator it(outer_geoms, inner_geoms, sj.threshold_m, cfg);
+        geo::SpatialJoinIterator it(*outer_geoms, *inner_geoms, sj.threshold_m, cfg);
 
         nlohmann::json arr = nlohmann::json::array();
         while (true) {
@@ -480,39 +512,6 @@ static Result<nlohmann::json> executeAqlImpl(
         return Ok(nlohmann::json({{"type","join"},{"results", rows}}));
     }
 
-    if (request) {
-        auto entities = engine.executeAndEntitiesWithFallback(
-            tr.conjunctive_query, true, *request, effective_stop_reason);
-        if (shouldStop()) {
-            return stopped();
-        }
-        if (!entities) {
-            if (*effective_stop_reason != query::StopReason::None) {
-                return stopped();
-            }
-            return Err<nlohmann::json>(
-                entities.error().code(), entities.error().message());
-        }
-
-        nlohmann::json arr = nlohmann::json::array();
-        arr.get_ref<nlohmann::json::array_t&>().reserve(entities->size());
-        for (size_t i = 0; i < entities->size(); ++i) {
-            if ((i & 63U) == 0U && shouldStop()) {
-                return stopped();
-            }
-            arr.push_back(entityToResultRow((*entities)[i]));
-        }
-        if (shouldStop()) {
-            return stopped();
-        }
-        reopt_guard.finish(entities->size());
-        THEMIS_INFO("[audit] {{\"event\":\"federation_result_merge\","
-                    "\"result_count\":{},\"truncated\":false,"
-                    "\"query_hash\":\"{}\"}}",
-                    entities->size(), query_hash);
-        return Ok(nlohmann::json({{"type", "and"}, {"results", arr}}));
-    }
-
     // Conjunctive (default) query — dispatch through the JIT hot-path compiler
     // (v1.8.0).  The interpreter ExecuteFn captures the translated query text and
     // accesses the current engine via the thread-local tl_jit_engine pointer,
@@ -528,7 +527,12 @@ static Result<nlohmann::json> executeAqlImpl(
             const std::string& /*q*/,
             const query::QueryParams& /*params*/)
         -> Result<query::QueryResult> {
-            auto res = tl_jit_engine->executeAndEntitiesWithFallback(conj_query, true);
+            query::StopReason local_stop = query::StopReason::None;
+            auto* stop = tl_jit_stop_reason ? tl_jit_stop_reason : &local_stop;
+            auto res = tl_jit_request
+                ? tl_jit_engine->executeAndEntitiesWithFallback(
+                      conj_query, true, *tl_jit_request, stop)
+                : tl_jit_engine->executeAndEntitiesWithFallback(conj_query, true);
             if (!res) {
                 return Err<query::QueryResult>(
                     res.error().code(), res.error().message());
@@ -539,12 +543,22 @@ static Result<nlohmann::json> executeAqlImpl(
                 qr.rows.push_back(entityToResultRow(e));
             }
             qr.rows_examined = qr.rows.size();
+            qr.terminal_outcome = qr.truncated
+                ? query::TerminalOutcome::TruncatedByCap
+                : query::TerminalOutcome::ExhaustedComplete;
             return Ok(std::move(qr));
         };
 
+    tl_jit_request = request;
+    tl_jit_stop_reason = stop_reason;
     auto compiled = jit.compile(aql, {}, exec_fn);
     auto jit_result = jit.execute(compiled, {});
+    tl_jit_request = nullptr;
+    tl_jit_stop_reason = nullptr;
     if (!jit_result) {
+        if (request && *effective_stop_reason != query::StopReason::None) {
+            return stopped();
+        }
         return Err<nlohmann::json>(
             jit_result.error().code(), jit_result.error().message());
     }
@@ -556,17 +570,28 @@ static Result<nlohmann::json> executeAqlImpl(
     reopt_guard.finish(jit_result.value().rows.size());
     // Q2: Structured audit — federated result merge (conjunctive path)
     THEMIS_INFO("[audit] {{\"event\":\"federation_result_merge\","
-                "\"result_count\":{},\"truncated\":false,"
+                "\"result_count\":{},\"truncated\":{},"
                 "\"query_hash\":\"{}\"}}",
-                (*jit_result).rows.size(), query_hash);
-    return Ok(nlohmann::json({{"type","and"},{"results", arr}}));
+                (*jit_result).rows.size(), (*jit_result).truncated, query_hash);
+    return Ok(nlohmann::json({
+        {"type","and"},
+        {"results", arr},
+        {"terminal_outcome",
+         query::terminalOutcomeName((*jit_result).terminal_outcome)},
+        {"truncated", (*jit_result).truncated}}));
 }
 
 Result<nlohmann::json> executeAql(
     const std::string& aql,
     query::QueryEngine& engine)
 {
-    return executeAqlImpl(aql, engine, nullptr, nullptr);
+    auto result = executeAqlImpl(aql, engine, nullptr, nullptr);
+    if (result && result->is_object() &&
+        !result->contains("terminal_outcome")) {
+        (*result)["terminal_outcome"] = "exhausted_complete";
+        (*result)["truncated"] = false;
+    }
+    return result;
 }
 
 Result<nlohmann::json> executeAql(
@@ -575,7 +600,13 @@ Result<nlohmann::json> executeAql(
     const query::RequestContext& request,
     query::StopReason* stop_reason)
 {
-    return executeAqlImpl(aql, engine, &request, stop_reason);
+    auto result = executeAqlImpl(aql, engine, &request, stop_reason);
+    if (result && result->is_object() &&
+        !result->contains("terminal_outcome")) {
+        (*result)["terminal_outcome"] = "exhausted_complete";
+        (*result)["truncated"] = false;
+    }
+    return result;
 }
 
 // ── Explain helpers ───────────────────────────────────────────────────────────
@@ -895,9 +926,21 @@ Result<nlohmann::json> executeMultiStatementAql(const std::string& aql, query::Q
         } else if (tr.spatial_join.has_value()) {
             const auto& sj = *tr.spatial_join;
             auto outer_g = collectGeometries(engine, sj.outer_collection, sj.outer_field);
+            if (!outer_g) {
+                return Err<nlohmann::json>(
+                    outer_g.error().code(),
+                    fmt::format("Execution error for statement {} in transaction block: {}",
+                                i + 1, outer_g.error().context()));
+            }
             auto inner_g = collectGeometries(engine, sj.inner_collection, sj.inner_field);
+            if (!inner_g) {
+                return Err<nlohmann::json>(
+                    inner_g.error().code(),
+                    fmt::format("Execution error for statement {} in transaction block: {}",
+                                i + 1, inner_g.error().context()));
+            }
             geo::SpatialJoinConfig cfg; cfg.max_pairs = sj.max_pairs;
-            geo::SpatialJoinIterator sit(outer_g, inner_g, sj.threshold_m, cfg);
+            geo::SpatialJoinIterator sit(*outer_g, *inner_g, sj.threshold_m, cfg);
             nlohmann::json arr = nlohmann::json::array();
             while (sit.advance()) {
                 const auto& p = sit.current();
@@ -1149,9 +1192,27 @@ Result<nlohmann::json> executeMultiStatementAql(const std::string&              
             } else if (tr.spatial_join.has_value()) {
                 const auto& sj = *tr.spatial_join;
                 auto outer_g = collectGeometries(engine, sj.outer_collection, sj.outer_field);
+                if (!outer_g) {
+                    if (txn_ctx) {
+                      txn_ctx->rollback();
+                    }
+                    return Err<nlohmann::json>(
+                        outer_g.error().code(),
+                        fmt::format("Execution error for statement {} in transaction block: {}",
+                                    i + 1, outer_g.error().context()));
+                }
                 auto inner_g = collectGeometries(engine, sj.inner_collection, sj.inner_field);
+                if (!inner_g) {
+                    if (txn_ctx) {
+                      txn_ctx->rollback();
+                    }
+                    return Err<nlohmann::json>(
+                        inner_g.error().code(),
+                        fmt::format("Execution error for statement {} in transaction block: {}",
+                                    i + 1, inner_g.error().context()));
+                }
                 geo::SpatialJoinConfig cfg; cfg.max_pairs = sj.max_pairs;
-                geo::SpatialJoinIterator sit(outer_g, inner_g, sj.threshold_m, cfg);
+                geo::SpatialJoinIterator sit(*outer_g, *inner_g, sj.threshold_m, cfg);
                 nlohmann::json arr = nlohmann::json::array();
                 while (sit.advance()) {
                     const auto& p = sit.current();

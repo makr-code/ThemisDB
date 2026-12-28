@@ -228,8 +228,6 @@ private:
         TenantConfig config;
         TenantStats stats;
         std::chrono::steady_clock::time_point last_event_time;
-        std::atomic<bool> enabled{true};
-        std::atomic<bool> admission_open{true};
     };
     
     Changefeed* changefeed_;

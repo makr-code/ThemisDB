@@ -1,0 +1,20 @@
+^C:\PROJECTS\THEMISDB\_ARTIFACTS\BATCH-C-REVIEW\CMAKEFILES\02E3AE0501F288DE905FDC878D64F253\SHARD_RPC.PB.CC.RULE
+setlocal
+C:\Projects\ThemisDB\vcpkg_installed\x64-windows\tools\protobuf\protoc.exe --cpp_out C:/Projects/ThemisDB/_artifacts/batch-c-review/proto_generated --grpc_out C:/Projects/ThemisDB/_artifacts/batch-c-review/proto_generated --plugin=protoc-gen-grpc=C:/Projects/ThemisDB/vcpkg_installed/x64-windows/tools/grpc/grpc_cpp_plugin.exe -I C:/Projects/ThemisDB/proto/sharding C:/Projects/ThemisDB/proto/sharding/shard_rpc.proto
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
+^C:\PROJECTS\THEMISDB\CMAKE\CMAKELISTS.TXT
+setlocal
+"C:\Program Files\CMake\bin\cmake.exe" -SC:/Projects/ThemisDB -BC:/Projects/ThemisDB/_artifacts/batch-c-review --check-stamp-file C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/CMakeFiles/generate.stamp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd

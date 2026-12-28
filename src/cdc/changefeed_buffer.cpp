@@ -119,13 +119,24 @@ ChangefeedBuffer::~ChangefeedBuffer() noexcept {
             stop();
         } else {
             // A prior stop() can have reported a partial final flush while
-            // retaining its unresolved tail. Make one best-effort retry before
-            // releasing the volatile owner; explicit stop()/flush() remain the
-            // reporting path for callers that need the result.
+            // retaining its unresolved tail. Retry even when a future disabled
+            // state was requested so accepted events do not become unreachable.
+            // setConfig() rejects disabling while events remain retained.
             flush();
         }
     } catch (...) {
-        // Destructors must not throw while draining the background flush thread.
+        // Stop/flush did not transfer every accepted event. Attempt the durable
+        // pre-destruction owner transfer before releasing volatile ownership.
+    }
+    if (getStats().current_buffer_size != 0) {
+        if (persistRetainedToDeadLetterQueue()) {
+            return;
+        }
+        THEMIS_ERROR(
+            "ChangefeedBuffer destruction rejected with unresolved accepted "
+            "events because publication and durable DLQ handoff both failed; "
+            "terminating to preserve fail-closed ownership");
+        std::terminate();
     }
 }
 
@@ -135,6 +146,12 @@ ChangefeedBuffer::~ChangefeedBuffer() noexcept {
  */
 void ChangefeedBuffer::start() {
     std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    if (!isEnabled()) {
+        throw CDCException(
+            ErrorCode::INVALID_CONFIGURATION,
+            ErrorSeverity::FAILURE,
+            "ChangefeedBuffer is disabled");
+    }
     if (running_.exchange(true)) {
         THEMIS_WARN("ChangefeedBuffer already running");
         return;
@@ -377,6 +394,12 @@ Changefeed::ChangeEvent ChangefeedBuffer::recordEvent(Changefeed::ChangeEvent ev
  * @details Calls: flushInternal().
  */
 size_t ChangefeedBuffer::flush() {
+    if (!isEnabled()) {
+        throw CDCException(
+            ErrorCode::INVALID_CONFIGURATION,
+            ErrorSeverity::FAILURE,
+            "ChangefeedBuffer is disabled");
+    }
     auto flushed = flushInternal();
     if (flushed > 0) {
         std::lock_guard<std::mutex> lock(buffers_mutex_);
@@ -393,6 +416,12 @@ size_t ChangefeedBuffer::flush() {
  */
 size_t ChangefeedBuffer::flushFor(Changefeed::ChangeEventType event_type) {
     std::lock_guard<std::recursive_mutex> flush_lock(flush_mutex_);
+    if (!isEnabled()) {
+        throw CDCException(
+            ErrorCode::INVALID_CONFIGURATION,
+            ErrorSeverity::FAILURE,
+            "ChangefeedBuffer is disabled");
+    }
 
     ChangefeedBufferConfig config;
     EventTypeBuffer pending;
@@ -825,6 +854,12 @@ void ChangefeedBuffer::resetMetrics() {
 
 void ChangefeedBuffer::setDeadLetterQueue(cdc::DeadLetterQueue* dlq) {
     std::lock_guard<std::mutex> lock(buffers_mutex_);
+    if (dlq && !config_.enabled) {
+        throw CDCException(
+            ErrorCode::INVALID_CONFIGURATION,
+            ErrorSeverity::FAILURE,
+            "Cannot attach a DLQ while ChangefeedBuffer is disabled");
+    }
     dlq_ = dlq;
 }
 
@@ -858,12 +893,107 @@ void ChangefeedBuffer::endRecordOperation() noexcept {
  * @details Calls: lock(), THEMIS_INFO(), count().
  */
 void ChangefeedBuffer::setConfig(const ChangefeedBufferConfig& config) {
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    std::lock_guard<std::recursive_mutex> flush_lock(flush_mutex_);
     std::lock_guard<std::mutex> lock(buffers_mutex_);
+    if (running_.load() && config.enabled != config_.enabled) {
+        throw CDCException(
+            ErrorCode::INVALID_CONFIGURATION,
+            ErrorSeverity::FAILURE,
+            "ChangefeedBuffer feature state cannot change while running");
+    }
+    if (!config.enabled && stats_.current_buffer_size != 0) {
+        throw CDCException(
+            ErrorCode::BUFFER_FLUSH_FAILED,
+            ErrorSeverity::FAILURE,
+            "Cannot disable ChangefeedBuffer with retained accepted events",
+            "events=" + std::to_string(stats_.current_buffer_size) +
+            "; bytes=" + std::to_string(stats_.current_buffer_memory));
+    }
     config_ = config;
+    if (!config_.enabled) {
+        dlq_ = nullptr;
+    }
     
     THEMIS_INFO("ChangefeedBuffer config updated: max_events={}, flush_interval={}ms",
                 config_.max_events_per_buffer,
                 config_.flush_interval.count());
+}
+
+bool ChangefeedBuffer::isEnabled() const {
+    std::lock_guard<std::mutex> lock(buffers_mutex_);
+    return config_.enabled;
+}
+
+bool ChangefeedBuffer::persistRetainedToDeadLetterQueue() noexcept {
+    try {
+        std::lock_guard<std::recursive_mutex> flush_lock(flush_mutex_);
+        std::vector<BufferedEvent> retained;
+        cdc::DeadLetterQueue* attached_dlq = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(buffers_mutex_);
+            attached_dlq = dlq_;
+            for (auto& [type, buffer] : buffers_) {
+                retained.insert(
+                    retained.end(),
+                    std::make_move_iterator(buffer.events.begin()),
+                    std::make_move_iterator(buffer.events.end()));
+            }
+        }
+        std::sort(
+            retained.begin(), retained.end(),
+            [](const BufferedEvent& lhs, const BufferedEvent& rhs) {
+                return lhs.admission_order < rhs.admission_order;
+            });
+
+        std::vector<Changefeed::ChangeEvent> events;
+        events.reserve(retained.size());
+        for (const auto& buffered : retained) {
+            Changefeed::ChangeEvent delivery_event = buffered.event;
+            delivery_event.sequence = 0;
+            events.push_back(std::move(delivery_event));
+        }
+        const auto persist_batch =
+            [&](cdc::DeadLetterQueue& queue) {
+                return queue.enqueueBatch(
+                    events,
+                    "buffer teardown before successful publication",
+                    0);
+            };
+        if (attached_dlq) {
+            try {
+                (void)persist_batch(*attached_dlq);
+            } catch (...) {
+                cdc::DeadLetterQueue emergency_dlq(
+                    changefeed_->db_, changefeed_->cf_);
+                (void)persist_batch(emergency_dlq);
+            }
+        } else {
+            cdc::DeadLetterQueue emergency_dlq(
+                changefeed_->db_, changefeed_->cf_);
+            (void)persist_batch(emergency_dlq);
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(buffers_mutex_);
+            for (auto& [type, buffer] : buffers_) {
+                buffer.clear();
+            }
+            stats_.events_dead_lettered += retained.size();
+            stats_.current_buffer_size = 0;
+            stats_.current_buffer_memory = 0;
+        }
+        return true;
+    } catch (const std::exception& error) {
+        THEMIS_ERROR(
+            "ChangefeedBuffer: pre-destruction DLQ ownership transfer failed: {}",
+            error.what());
+    } catch (...) {
+        THEMIS_ERROR(
+            "ChangefeedBuffer: pre-destruction DLQ ownership transfer failed "
+            "with an unknown error");
+    }
+    return false;
 }
 
 /**

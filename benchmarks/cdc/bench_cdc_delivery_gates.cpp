@@ -53,8 +53,10 @@
 #include "cdc/icdc_replay_controller.h"
 #include "storage/rocksdb_wrapper.h"
 #include "../benchmark_cleanup.h"
+#include "real_benchmark_support.h"
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -326,5 +328,66 @@ BENCHMARK_REGISTER_F(CdcDeliveryGateFixture, CDG06_ReplayFromSequenceDrain100)
     ->Repetitions(kRepetitions)
     ->Iterations(200)
     ->UseRealTime();
+
+// Isolated replay cost. Each measured iteration creates a real replay session,
+// scans the RocksDB-backed Changefeed, and drains every returned event.
+BENCHMARK_DEFINE_F(CdcDeliveryGateFixture, RealRocksDB_ReplayDrain)(
+        benchmark::State& state) {
+    constexpr int kReplayEvents = 512;
+    seedEvents(kReplayEvents);
+    InMemoryReplayController controller(changefeed_.get());
+
+    std::vector<double> samples_us;
+    uint64_t replayed_events = 0;
+    uint64_t replayed_payload_bytes = 0;
+    uint64_t replay_batches = 0;
+    double elapsed_seconds = 0.0;
+    for (auto _ : state) {
+        const auto start = std::chrono::steady_clock::now();
+        auto session = controller.replayFromSequence(0);
+        uint64_t iteration_events = 0;
+        uint64_t iteration_bytes = 0;
+        while (!session->done()) {
+            auto batch = session->nextBatch();
+            ++replay_batches;
+            iteration_events += batch.size();
+            for (const auto& event : batch) {
+                iteration_bytes +=
+                    event.key.size() + event.value.value_or("").size();
+            }
+        }
+        const auto end = std::chrono::steady_clock::now();
+        benchmark::DoNotOptimize(iteration_events);
+        benchmark::DoNotOptimize(iteration_bytes);
+        if (iteration_events != static_cast<uint64_t>(kReplayEvents)) {
+            state.SkipWithError("Replay did not drain the preloaded event set");
+            return;
+        }
+        const double seconds =
+            std::chrono::duration<double>(end - start).count();
+        elapsed_seconds += seconds;
+        samples_us.push_back(seconds * 1e6);
+        state.SetIterationTime(seconds);
+        replayed_events += iteration_events;
+        replayed_payload_bytes += iteration_bytes;
+    }
+
+    state.counters["replay_preloaded_events"] =
+        static_cast<double>(kReplayEvents);
+    state.counters["replay_batches"] =
+        static_cast<double>(replay_batches);
+    state.counters["scan_work_events_replayed"] =
+        static_cast<double>(replayed_events);
+    state.counters["scan_work_payload_bytes_replayed"] =
+        static_cast<double>(replayed_payload_bytes);
+    themis::bench::cdc_real::publishLatencyCounters(
+        state, samples_us, replayed_events, elapsed_seconds);
+    themis::bench::cdc_real::publishRocksDbMemoryCounters(state, *db_);
+}
+
+BENCHMARK_REGISTER_F(CdcDeliveryGateFixture, RealRocksDB_ReplayDrain)
+    ->Unit(benchmark::kMicrosecond)
+    ->UseManualTime()
+    ->Repetitions(kRepetitions);
 
 BENCHMARK_MAIN();

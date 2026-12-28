@@ -369,8 +369,8 @@ TEST_F(EnhancedBackupTest, PITRWalReplayFn_FailurePropagated) {
     EXPECT_FALSE(result) << "performPITR() must fail when WalReplayFn returns false";
 }
 
-// PITR-WAL-03: clearing fn (nullptr) reverts to stub (skip WAL replay, still succeed)
-TEST_F(EnhancedBackupTest, PITRWalReplayFn_ClearingRevertsToStub) {
+// PITR-WAL-03: clearing fn fails closed before base snapshot publication.
+TEST_F(EnhancedBackupTest, PITRWalReplayFn_ClearingFailsClosed) {
     std::vector<uint8_t> value{'v', '3'};
     ASSERT_TRUE(db_wrapper_->put("pitr_wal_key3", value));
 
@@ -389,7 +389,11 @@ TEST_F(EnhancedBackupTest, PITRWalReplayFn_ClearingRevertsToStub) {
     pitr_opts.target_time = std::chrono::system_clock::now() + std::chrono::seconds(1);
 
     themis::RecoveryStats stats;
-    ASSERT_TRUE(backup_manager_->performPITR(backup_path_, pitr_opts, ec, &stats))
-        << "performPITR() must still succeed after WalReplayFn is cleared (stub path)";
-    EXPECT_FALSE(ec);
+    EXPECT_FALSE(backup_manager_->performPITR(
+        backup_path_, pitr_opts, ec, &stats));
+    EXPECT_EQ(ec,
+              std::make_error_code(std::errc::operation_not_supported));
+    const auto value = db_wrapper_->get("pitr_wal_key3");
+    ASSERT_TRUE(value.has_value() && value->has_value());
+    EXPECT_EQ(value->value(), std::vector<uint8_t>({'v', '3'}));
 }

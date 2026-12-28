@@ -30,6 +30,56 @@ static size_t ensureMinimumPrefillChunkSize(size_t configured_size) {
     return std::max<size_t>(1, configured_size);
 }
 
+static bool plansBatchCompatible(
+    const std::optional<InferencePlacementPlan>& left,
+    const std::optional<InferencePlacementPlan>& right) {
+    if (!left || !right) return false;
+    return left->schema_version == right->schema_version &&
+           left->model_id == right->model_id &&
+           left->artifact_sha256 == right->artifact_sha256 &&
+           left->quantization == right->quantization &&
+           left->quantization_digest == right->quantization_digest &&
+           left->attention == right->attention &&
+           left->placement_profile == right->placement_profile &&
+           left->draft_strategy == right->draft_strategy &&
+           left->host_inventory_generation == right->host_inventory_generation &&
+           left->request_fingerprint == right->request_fingerprint &&
+           left->effective_backend == right->effective_backend &&
+           left->effective_devices == right->effective_devices &&
+           left->gpu_layers_per_device == right->gpu_layers_per_device &&
+           left->cpu_resident_bytes == right->cpu_resident_bytes &&
+           left->mmap_resident_bytes == right->mmap_resident_bytes &&
+           left->mlock_resident_bytes == right->mlock_resident_bytes &&
+           left->kv_cache_precision == right->kv_cache_precision &&
+           left->maximum_kv_tokens == right->maximum_kv_tokens &&
+           left->maximum_kv_bytes == right->maximum_kv_bytes &&
+           left->runtime_compute_buffer_bytes ==
+               right->runtime_compute_buffer_bytes &&
+           left->compute_bytes_host == right->compute_bytes_host &&
+           left->safety_reserve_bytes == right->safety_reserve_bytes &&
+           left->artifact_file_bytes == right->artifact_file_bytes &&
+           left->gguf_tensor_bytes == right->gguf_tensor_bytes &&
+           left->model_resident_ram_bytes == right->model_resident_ram_bytes &&
+           left->model_bytes_per_device == right->model_bytes_per_device &&
+           left->kv_residency == right->kv_residency &&
+           left->offload_kqv == right->offload_kqv &&
+           left->kv_placement_reason == right->kv_placement_reason &&
+           left->kv_host_fallback_used == right->kv_host_fallback_used &&
+           left->kv_bytes_host == right->kv_bytes_host &&
+           left->kv_bytes_per_device == right->kv_bytes_per_device &&
+           left->compute_bytes_per_device == right->compute_bytes_per_device &&
+           left->draft_resident_bytes == right->draft_resident_bytes &&
+           left->lookup_table_bytes == right->lookup_table_bytes &&
+           left->moe_resident_bytes == right->moe_resident_bytes &&
+           left->resident_moe_experts == right->resident_moe_experts &&
+           left->moe_offload_tier == right->moe_offload_tier &&
+           left->moe_cache_size_bytes == right->moe_cache_size_bytes &&
+           left->moe_cache_cpu_share == right->moe_cache_cpu_share &&
+           left->expected_model_file_io_bytes ==
+               right->expected_model_file_io_bytes &&
+           left->expected_page_io_bytes == right->expected_page_io_bytes;
+}
+
 ContinuousBatchScheduler::ContinuousBatchScheduler(
     const SchedulerConfig& config,
     PagedKVCache* kv_cache
@@ -105,9 +155,29 @@ std::string ContinuousBatchScheduler::submitRequest(
         stats_.rejected_requests++;
         return {};
     }
+    auto admitted_request = request;
+    if (!admitted_request.placement_plan ||
+        admitted_request.model_id != admitted_request.placement_plan->model_id ||
+        (config_.placement_plan &&
+         !plansBatchCompatible(
+             config_.placement_plan, admitted_request.placement_plan))) {
+        stats_.rejected_requests++;
+        return {};
+    }
+
     size_t exact_prompt_tokens = 0;
     try {
-        exact_prompt_tokens = config_.exact_tokenizer(request.prompt);
+        exact_prompt_tokens = config_.exact_tokenizer(admitted_request.prompt);
+        if (admitted_request.system_prompt) {
+            const auto system_tokens =
+                config_.exact_tokenizer(*admitted_request.system_prompt);
+            if (system_tokens > std::numeric_limits<std::size_t>::max() -
+                                    exact_prompt_tokens) {
+                stats_.rejected_requests++;
+                return {};
+            }
+            exact_prompt_tokens += system_tokens;
+        }
     } catch (...) {
         stats_.rejected_requests++;
         return {};
@@ -125,11 +195,34 @@ std::string ContinuousBatchScheduler::submitRequest(
             stats_.rejected_requests++;
             return {};
         }
+        std::uint64_t kv_bytes_per_token = config_.kv_bytes_per_token;
+        const auto& plan = *admitted_request.placement_plan;
+        if (plan.maximum_kv_tokens == 0 || plan.maximum_kv_bytes == 0 ||
+            plan.host_inventory_generation != config_.host_inventory_generation ||
+            total_tokens > plan.maximum_kv_tokens) {
+            stats_.rejected_requests++;
+            return {};
+        }
+        const auto quotient =
+            plan.maximum_kv_bytes / plan.maximum_kv_tokens;
+        if (quotient == 0 ||
+            quotient * plan.maximum_kv_tokens != plan.maximum_kv_bytes ||
+            quotient != config_.kv_bytes_per_token ||
+            plan.lookup_table_bytes !=
+                config_.lookup_table_bytes_per_request) {
+            stats_.rejected_requests++;
+            return {};
+        }
+        kv_bytes_per_token = quotient;
+        if (kv_bytes_per_token > std::numeric_limits<std::uint64_t>::max() / total_tokens) {
+            stats_.rejected_requests++;
+            return {};
+        }
         admission_lease.emplace(config_.lease_registry->acquire(
             ModelLeaseRegistry::forAdmission(
                 config_.host_inventory_generation,
                 "admission:" + generateRequestId(),
-                total_tokens * config_.kv_bytes_per_token,
+                total_tokens * kv_bytes_per_token,
                 config_.lookup_table_bytes_per_request)));
     } catch (const ModelLeaseError&) {
         stats_.rejected_requests++;
@@ -157,7 +250,8 @@ std::string ContinuousBatchScheduler::submitRequest(
     
     auto scheduled = std::make_shared<ScheduledRequest>();
     scheduled->request_id = generateRequestId();
-    scheduled->inference_request = request;
+    scheduled->inference_request = std::move(admitted_request);
+    scheduled->placement_plan = scheduled->inference_request.placement_plan;
     scheduled->priority = priority;
     scheduled->state = RequestState::WAITING;
     scheduled->submitted_at = std::chrono::system_clock::now();
@@ -356,10 +450,20 @@ ContinuousBatchScheduler::scheduleNextBatch() {
     std::vector<ScheduledRequest*> batch;
     size_t total_tokens = 0;
     size_t reserved_blocks_in_batch = 0;
+    std::optional<InferencePlacementPlan> batch_plan;
+
+    const auto acceptsPlan = [&](const ScheduledRequest& request) {
+        if (!batch_plan) {
+            batch_plan = request.placement_plan;
+            return true;
+        }
+        return plansBatchCompatible(batch_plan, request.placement_plan);
+    };
     
     // First, continue active decode requests
     for (auto& req : active_requests_) {
         if (req->state == RequestState::DECODE) {
+            if (!acceptsPlan(*req)) continue;
             // Phase 3 n_ctx / KV-budget guard: ensure at least one free block
             // is available before scheduling a decode step.  A fully exhausted
             // KV cache must not enter the decode loop — it would cause a
@@ -394,6 +498,7 @@ ContinuousBatchScheduler::scheduleNextBatch() {
         if (!req || req->in_flight || req->state != RequestState::PREFILL) {
             continue;
         }
+        if (!acceptsPlan(*req)) continue;
         const size_t step = stepTokens(req.get());
         if (canAddToBatch(req.get(), total_tokens, reserved_blocks_in_batch)) {
             req->in_flight = true;
@@ -414,6 +519,10 @@ ContinuousBatchScheduler::scheduleNextBatch() {
         // Bound concurrently admitted sequences (llama.cpp n_seq_max).
         if (config_.max_active_sequences > 0 &&
             active_requests_.size() >= config_.max_active_sequences) {
+            break;
+        }
+        if (!batch.empty() &&
+            !plansBatchCompatible(batch_plan, req->placement_plan)) {
             break;
         }
         waiting_queue_.pop();
@@ -501,7 +610,16 @@ void ContinuousBatchScheduler::processBatchResults(
                 active_requests_.end()
             );
             if (req->callback) {
-                req->callback(resp);
+                auto accounted = resp;
+                accounted.tokens_prompt =
+                    static_cast<int>(std::min<std::size_t>(
+                        req->total_prompt_tokens,
+                        static_cast<std::size_t>(std::numeric_limits<int>::max())));
+                accounted.tokens_generated =
+                    static_cast<int>(std::min<std::size_t>(
+                        req->tokens_generated,
+                        static_cast<std::size_t>(std::numeric_limits<int>::max())));
+                req->callback(accounted);
             }
             stats_.failed_requests++;
             continue;
@@ -539,7 +657,16 @@ void ContinuousBatchScheduler::processBatchResults(
             
             // Call callback if provided
             if (req->callback) {
-                req->callback(resp);
+                auto accounted = resp;
+                accounted.tokens_prompt =
+                    static_cast<int>(std::min<std::size_t>(
+                        req->total_prompt_tokens,
+                        static_cast<std::size_t>(std::numeric_limits<int>::max())));
+                accounted.tokens_generated =
+                    static_cast<int>(std::min<std::size_t>(
+                        req->tokens_generated,
+                        static_cast<std::size_t>(std::numeric_limits<int>::max())));
+                req->callback(accounted);
             }
             
             stats_.completed_requests++;

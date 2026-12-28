@@ -1,0 +1,1 @@
+include("C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/module/module_module_test_module_sandbox_wasm_injection_focused[1]_include-${CTEST_CONFIGURATION_TYPE}.cmake")

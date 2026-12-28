@@ -1,0 +1,1 @@
+C:/Projects/ThemisDB/_artifacts/batch-c-review/bin/tests_by_module/epic3_distributed_tensor/MinSizeRel/test_tensor_delta_log.exe

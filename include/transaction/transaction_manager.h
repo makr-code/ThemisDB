@@ -1018,9 +1018,9 @@ public:
     void setEntityWALOutboxRequired(bool required);
     /**
      * @brief Enable transaction-owned CDC outbox staging for future sessions.
-     * @param enabled True when the host owns a CDC relay; false suppresses all
-     *        transactional CDC outbox records and therefore avoids an orphaned
-     *        pending queue when the CDC feature is disabled.
+     * @param enabled True when the host owns a CDC relay. False rejects
+     *        entity and supported graph mutations before staging because
+     *        mutation success cannot be represented by canonical CDC intent.
      * @throws std::runtime_error while any managed transaction is active.
      */
     void setCDCOutboxEnabled(bool enabled);

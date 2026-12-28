@@ -22,6 +22,7 @@
 #include <boost/uuid/uuid_generators.hpp>
 #include <boost/uuid/uuid_io.hpp>
 #include <chrono>
+#include <future>
 #include <nlohmann/json.hpp>
 
 namespace themis {
@@ -815,6 +816,21 @@ void WebSocketSession::close() {
     }
 }
 
+void WebSocketSession::closeAndWait() {
+    close();
+    auto completed = std::make_shared<std::promise<void>>();
+    auto completed_future = completed->get_future();
+    auto notify = [done = completed]() mutable {
+        done->set_value();
+    };
+    if (is_tls_) {
+        net::post(ws_tls_->get_executor(), std::move(notify));
+    } else {
+        net::post(ws_plain_->get_executor(), std::move(notify));
+    }
+    completed_future.wait();
+}
+
 /**
  * @brief Do Close.
  * @details Calls: close(), THEMIS_ERROR(), message(), THEMIS_INFO().
@@ -1316,17 +1332,19 @@ size_t WebSocketManager::getActiveSessionCount() const {
  * @details Calls: lock(), THEMIS_INFO(), size(), isActive(), close(), clear().
  */
 void WebSocketManager::closeAll() {
-    std::lock_guard<std::mutex> lock(sessions_mutex_);
-    
-    THEMIS_INFO("Closing all WebSocket sessions ({} total)",sessions_.size());
-    
-    for (auto& [id, session] : sessions_) {
-        if (session->isActive()) {
-            session->close();
+    std::vector<std::shared_ptr<WebSocketSession>> sessions;
+    {
+        std::lock_guard<std::mutex> lock(sessions_mutex_);
+        THEMIS_INFO("Closing all WebSocket sessions ({} total)", sessions_.size());
+        sessions.reserve(sessions_.size());
+        for (auto& [id, session] : sessions_) {
+            sessions.push_back(std::move(session));
         }
+        sessions_.clear();
     }
-    
-    sessions_.clear();
+    for (const auto& session : sessions) {
+        session->closeAndWait();
+    }
 }
 
 } // namespace server

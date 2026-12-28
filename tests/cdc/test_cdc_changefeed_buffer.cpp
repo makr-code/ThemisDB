@@ -153,6 +153,7 @@ TEST_F(ChangefeedBufferTest, AdmissionFailsBeforeStartAndAfterStop) {
             buf.start();
             buf.stop();
         }
+
         try {
             buf.recordEvent(makePut(after_stop ? "after_stop" : "before_start"));
             FAIL() << "admission outside the running lifecycle succeeded";
@@ -161,6 +162,194 @@ TEST_F(ChangefeedBufferTest, AdmissionFailsBeforeStartAndAfterStop) {
         }
     }
     EXPECT_EQ(buf.getStats().current_buffer_size, 0u);
+}
+
+TEST_F(ChangefeedBufferTest, DisabledEnabledDisabledUsesCanonicalFeatureState) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.enabled = false;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    DeadLetterQueue dlq(db_.get(), nullptr);
+
+    EXPECT_FALSE(buf.isEnabled());
+    EXPECT_FALSE(buf.isRunning());
+    EXPECT_THROW(buf.setDeadLetterQueue(&dlq), CDCException);
+    EXPECT_THROW(buf.start(), CDCException);
+    EXPECT_THROW(buf.flush(), CDCException);
+    EXPECT_EQ(buf.getStats().current_buffer_size, 0u);
+    EXPECT_TRUE(changefeed_->listEvents().empty());
+
+    cfg.enabled = true;
+    buf.setConfig(cfg);
+    buf.start();
+    buf.setDeadLetterQueue(&dlq);
+    EXPECT_TRUE(buf.isEnabled());
+    EXPECT_TRUE(buf.isRunning());
+    EXPECT_EQ(buf.recordEvent(makePut("enabled")).sequence, 0u);
+    buf.stop();
+    EXPECT_FALSE(buf.isRunning());
+    ASSERT_EQ(changefeed_->listEvents().size(), 1u);
+
+    cfg.enabled = false;
+    buf.setConfig(cfg);
+    EXPECT_FALSE(buf.isEnabled());
+    EXPECT_EQ(buf.getDeadLetterQueue(), nullptr);
+    EXPECT_THROW(buf.start(), CDCException);
+    EXPECT_THROW(buf.recordEvent(makePut("disabled_again")), CDCException);
+    EXPECT_EQ(changefeed_->listEvents().size(), 1u);
+}
+
+TEST_F(ChangefeedBufferTest, FeatureStateCannotChangeWhileRunning) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    buf.start();
+
+    cfg.enabled = false;
+    EXPECT_THROW(buf.setConfig(cfg), CDCException);
+    EXPECT_TRUE(buf.isEnabled());
+    EXPECT_TRUE(buf.isRunning());
+    buf.stop();
+}
+
+TEST_F(ChangefeedBufferTest, DisableWithRetainedAcceptedEventFailsClosed) {
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 100;
+    cfg.max_retry_attempts = 0;
+    cfg.compress_payloads = false;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    buf.start();
+    buf.recordEvent(makePut("retained-before-disable", "durable"));
+
+    ChangefeedBuffer::TestHooks::failFeedWrites(true);
+    EXPECT_THROW(buf.stop(), CDCException);
+    ChangefeedBuffer::TestHooks::failFeedWrites(false);
+    const auto retained = buf.getStats();
+    ASSERT_EQ(retained.current_buffer_size, 1u);
+    ASSERT_GT(retained.current_buffer_memory, 0u);
+
+    cfg.enabled = false;
+    EXPECT_THROW(buf.setConfig(cfg), CDCException);
+    EXPECT_TRUE(buf.isEnabled());
+    EXPECT_EQ(buf.getStats().current_buffer_size, 1u);
+
+    buf.start();
+    buf.stop();
+    EXPECT_EQ(buf.getStats().current_buffer_size, 0u);
+    ASSERT_EQ(changefeed_->listEvents().size(), 1u);
+    EXPECT_EQ(changefeed_->listEvents().front().key, "retained-before-disable");
+}
+
+TEST_F(ChangefeedBufferTest, DestructionDurablyTransfersRetainedBatchInOrder) {
+    DeadLetterQueue dlq(db_.get(), nullptr);
+    {
+        ChangefeedBufferConfig cfg;
+        cfg.async_flush = false;
+        cfg.max_events_per_buffer = 100;
+        cfg.max_retry_attempts = 0;
+        cfg.compress_payloads = false;
+        ChangefeedBuffer buf(changefeed_.get(), cfg);
+        buf.start();
+        buf.recordEvent(makeDelete("teardown-first"));
+        buf.recordEvent(makePut("teardown-second", "second-value"));
+        ChangefeedBuffer::TestHooks::failFeedWrites(true);
+        EXPECT_THROW(buf.stop(), CDCException);
+    }
+    ChangefeedBuffer::TestHooks::failFeedWrites(false);
+
+    const auto entries = dlq.listEntries();
+    ASSERT_EQ(entries.size(), 2u);
+    EXPECT_EQ(entries[0].event.sequence, 0u);
+    EXPECT_EQ(entries[0].event.key, "teardown-first");
+    EXPECT_FALSE(entries[0].event.value.has_value());
+    EXPECT_EQ(entries[1].event.sequence, 0u);
+    EXPECT_EQ(entries[1].event.key, "teardown-second");
+    EXPECT_EQ(entries[1].event.value, std::optional<std::string>("second-value"));
+    EXPECT_TRUE(changefeed_->listEvents().empty());
+}
+
+TEST_F(ChangefeedBufferTest, DestructionRejectsWhenPublicationAndDlqBothFail) {
+    ASSERT_DEATH(
+        {
+            DeadLetterQueue dlq(db_.get(), nullptr);
+            ChangefeedBufferConfig cfg;
+            cfg.async_flush = false;
+            cfg.max_events_per_buffer = 100;
+            cfg.max_retry_attempts = 0;
+            cfg.compress_payloads = false;
+            ChangefeedBuffer buf(changefeed_.get(), cfg);
+            dlq.setEnabled(false);
+            buf.setDeadLetterQueue(&dlq);
+            buf.start();
+            buf.recordEvent(makePut("unresolved", "must-not-drop"));
+            ChangefeedBuffer::TestHooks::failFeedWrites(true);
+            DeadLetterQueue::TestHooks::failEnqueueBatches(true);
+            try {
+                buf.stop();
+            } catch (...) {
+            }
+        },
+        ".*");
+    ChangefeedBuffer::TestHooks::failFeedWrites(false);
+    DeadLetterQueue::TestHooks::failEnqueueBatches(false);
+}
+
+TEST_F(ChangefeedBufferTest, EmergencyDlqUsesChangefeedColumnFamily) {
+    rocksdb::ColumnFamilyHandle* cf = nullptr;
+    ASSERT_TRUE(db_->CreateColumnFamily(
+        rocksdb::ColumnFamilyOptions{}, "buffer-emergency-dlq", &cf).ok());
+    Changefeed cf_changefeed(db_.get(), cf);
+    {
+        ChangefeedBufferConfig cfg;
+        cfg.async_flush = false;
+        cfg.max_events_per_buffer = 100;
+        cfg.max_retry_attempts = 0;
+        cfg.compress_payloads = false;
+        ChangefeedBuffer buffer(&cf_changefeed, cfg);
+        buffer.start();
+        buffer.recordEvent(makePut("cf-owned", "cf-value"));
+        ChangefeedBuffer::TestHooks::failFeedWrites(true);
+        EXPECT_THROW(buffer.stop(), CDCException);
+    }
+    ChangefeedBuffer::TestHooks::failFeedWrites(false);
+
+    DeadLetterQueue cf_dlq(db_.get(), cf);
+    DeadLetterQueue default_dlq(db_.get(), nullptr);
+    ASSERT_EQ(cf_dlq.size(), 1u);
+    EXPECT_EQ(cf_dlq.getEntry(1).event.key, "cf-owned");
+    EXPECT_EQ(default_dlq.size(), 0u);
+    ASSERT_TRUE(db_->DestroyColumnFamilyHandle(cf).ok());
+}
+
+TEST_F(ChangefeedBufferTest, EmergencyDlqOwnershipSurvivesRestart) {
+    {
+        ChangefeedBufferConfig cfg;
+        cfg.async_flush = false;
+        cfg.max_events_per_buffer = 100;
+        cfg.max_retry_attempts = 0;
+        cfg.compress_payloads = false;
+        ChangefeedBuffer buffer(changefeed_.get(), cfg);
+        buffer.start();
+        buffer.recordEvent(makePut("restart-owned", "restart-value"));
+        ChangefeedBuffer::TestHooks::failFeedWrites(true);
+        EXPECT_THROW(buffer.stop(), CDCException);
+    }
+    ChangefeedBuffer::TestHooks::failFeedWrites(false);
+
+    changefeed_.reset();
+    db_.reset();
+    rocksdb::Options options;
+    options.create_if_missing = false;
+    rocksdb::TransactionDBOptions transaction_options;
+    rocksdb::TransactionDB* reopened = nullptr;
+    ASSERT_TRUE(rocksdb::TransactionDB::Open(
+        options, transaction_options, test_db_path_, &reopened).ok());
+    db_.reset(reopened);
+    DeadLetterQueue reopened_dlq(db_.get(), nullptr);
+    ASSERT_EQ(reopened_dlq.size(), 1u);
+    EXPECT_EQ(reopened_dlq.getEntry(1).event.key, "restart-owned");
+    EXPECT_EQ(reopened_dlq.getEntry(1).event.sequence, 0u);
 }
 
 TEST_F(ChangefeedBufferTest, EmptyKeyReturnsEventWithoutRecording) {
@@ -434,6 +623,52 @@ TEST_F(ChangefeedBufferTest, DlqEnqueueFailureStillRetainsExactReservation) {
     EXPECT_EQ(retained.events_flushed.load(), 0u);
 }
 
+TEST_F(ChangefeedBufferTest,
+       DlqHandoffFailureRetainsSequenceZeroTailInExactOrderAndBytes) {
+    DeadLetterQueue dlq(db_.get(), nullptr);
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 100;
+    cfg.max_retry_attempts = 0;
+    cfg.compress_payloads = false;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    buf.setDeadLetterQueue(&dlq);
+    buf.start();
+
+    const std::vector<std::string> keys = {
+        "handoff-put", "handoff-delete", "handoff-tail"};
+    const std::vector<std::string> values = {
+        std::string(7, 'a'), std::string(5, 'd'), std::string(11, 'z')};
+    EXPECT_EQ(buf.recordEvent(makePut(keys[0], values[0])).sequence, 0u);
+    EXPECT_EQ(buf.recordEvent(makeDelete(keys[1])).sequence, 0u);
+    EXPECT_EQ(buf.recordEvent(makePut(keys[2], values[2])).sequence, 0u);
+    const auto admitted = buf.getStats();
+    ASSERT_EQ(admitted.current_buffer_size, 3u);
+
+    ChangefeedBuffer::TestHooks::failFeedWrites(true);
+    ChangefeedBuffer::TestHooks::failDlqEnqueue(true);
+    EXPECT_THROW(buf.flush(), CDCException);
+    ChangefeedBuffer::TestHooks::failFeedWrites(false);
+    ChangefeedBuffer::TestHooks::failDlqEnqueue(false);
+
+    const auto retained = buf.getStats();
+    EXPECT_EQ(retained.current_buffer_size, admitted.current_buffer_size);
+    EXPECT_EQ(retained.current_buffer_memory, admitted.current_buffer_memory);
+    EXPECT_EQ(retained.events_flushed.load(), 0u);
+    EXPECT_EQ(retained.events_dead_lettered.load(), 0u);
+    EXPECT_EQ(dlq.size(), 0u);
+
+    ASSERT_EQ(buf.flush(), 3u);
+    const auto published = changefeed_->listEvents();
+    ASSERT_EQ(published.size(), keys.size());
+    for (size_t i = 0; i < published.size(); ++i) {
+        EXPECT_EQ(published[i].key, keys[i]);
+    }
+    EXPECT_EQ(*published[0].value, values[0]);
+    EXPECT_FALSE(published[1].value.has_value());
+    EXPECT_EQ(*published[2].value, values[2]);
+}
+
 TEST_F(ChangefeedBufferTest, DlqHandoffClearsBufferAndReconcilesOwnershipStats) {
     DeadLetterQueue dlq(db_.get(), nullptr);
     ChangefeedBufferConfig cfg;
@@ -463,6 +698,53 @@ TEST_F(ChangefeedBufferTest, DlqHandoffClearsBufferAndReconcilesOwnershipStats) 
               stats.events_dead_lettered.load() +
               stats.current_buffer_size);
     buf.stop();
+}
+
+TEST_F(ChangefeedBufferTest, DlqHandoffPreservesUnpublishedOrderAndBytes) {
+    DeadLetterQueue dlq(db_.get(), nullptr);
+    ChangefeedBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_events_per_buffer = 100;
+    cfg.max_retry_attempts = 0;
+    cfg.compress_payloads = false;
+    ChangefeedBuffer buf(changefeed_.get(), cfg);
+    buf.setDeadLetterQueue(&dlq);
+    buf.start();
+
+    auto first = makePut("dlq-order-1", "first-value");
+    first.metadata = {{"ordinal", 1}};
+    auto second = makeDelete("dlq-order-2");
+    second.metadata = {{"ordinal", 2}};
+    auto third = makePut("dlq-order-3", std::string(17, 'x'));
+    third.metadata = {{"ordinal", 3}};
+    EXPECT_EQ(buf.recordEvent(first).sequence, 0u);
+    EXPECT_EQ(buf.recordEvent(second).sequence, 0u);
+    EXPECT_EQ(buf.recordEvent(third).sequence, 0u);
+    const auto admitted = buf.getStats();
+
+    ChangefeedBuffer::TestHooks::failFeedWrites(true);
+    EXPECT_EQ(buf.flush(), 0u);
+    ChangefeedBuffer::TestHooks::failFeedWrites(false);
+
+    const auto entries = dlq.listEntries();
+    ASSERT_EQ(entries.size(), 3u);
+    const std::vector<std::string> keys = {
+        first.key, second.key, third.key};
+    for (size_t i = 0; i < entries.size(); ++i) {
+        EXPECT_EQ(entries[i].event.sequence, 0u);
+        EXPECT_EQ(entries[i].event.key, keys[i]);
+        EXPECT_EQ(entries[i].event.metadata.value("ordinal", 0), i + 1);
+    }
+    EXPECT_EQ(entries[0].event.value, first.value);
+    EXPECT_FALSE(entries[1].event.value.has_value());
+    EXPECT_EQ(entries[2].event.value, third.value);
+    const auto handed_off = buf.getStats();
+    EXPECT_EQ(handed_off.current_buffer_size, 0u);
+    EXPECT_EQ(handed_off.current_buffer_memory, 0u);
+    EXPECT_EQ(handed_off.events_dead_lettered.load(), 3u);
+    EXPECT_EQ(handed_off.events_buffered.load(),
+              admitted.events_buffered.load());
+    EXPECT_TRUE(changefeed_->listEvents().empty());
 }
 
 TEST_F(ChangefeedBufferTest, StatsSnapshotsRemainStableAfterMutation) {

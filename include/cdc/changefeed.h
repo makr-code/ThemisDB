@@ -408,6 +408,7 @@ public:
 
 private:
     friend class cdc::OutboxRelay;
+    friend class ChangefeedBuffer;
 
     rocksdb::TransactionDB* db_;
     rocksdb::ColumnFamilyHandle* cf_;

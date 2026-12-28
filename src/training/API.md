@@ -38,6 +38,17 @@ and their Doxygen comments are authoritative. Public types use the
 | `provenance_tracker.h` | `ProvenanceTracker` | provenance records and optional query engine; returns write stats and lineage |
 | `adapter_serving.h` | `ILLMRouter`, deployment helpers | adapter version and traffic weight; returns readiness/fingerprint or router result |
 
+## AdaLoRA artifact identity
+
+Successful `AdaLoRATrainingPipeline` calls return `AdaLoRATrainingResult` with
+the exact exported `artifact_sha256` and `artifact_bytes`, plus
+`base_model_id`, `base_model_path`, and `base_model_sha256`.
+`signature_state` is `UNSIGNED` and `admission_state` is `NOT_REQUESTED` after
+export. The GGUF embeds the base-model digest and the same initial lifecycle
+state. The training result is not a serving authorization: registration,
+signature verification, policy admission and exact runtime binding are owned by
+the LLM `AdapterLifecycleManager`.
+
 ## Integration requirements
 
 - Configure non-empty source/target/training collections where required; the

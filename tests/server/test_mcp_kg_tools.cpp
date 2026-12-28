@@ -8,9 +8,12 @@
 
 #include "index/secondary_index.h"
 #include "index/vector_index.h"
+#include "graph/graph_traversal_operation.h"
 #include "graph/mcp_graph_node_read_endpoint.h"
+#include "graph/mcp_graph_traversal_endpoint.h"
 #include "mcp_test_access.h"
 #include "index/graph_index.h"
+#include "index/property_graph.h"
 #include "server/mcp_server.h"
 #include "server/mcp_entity_read_endpoint.h"
 #include "server/policy_engine.h"
@@ -20,6 +23,8 @@
 #include "storage/rocksdb_wrapper.h"
 #include "transaction/transaction_manager.h"
 #include <boost/asio/io_context.hpp>
+#include <rocksdb/db.h>
+#include <rocksdb/utilities/transaction_db.h>
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -49,6 +54,7 @@ protected:
 
     void SetUp() override {
         themis::graph::registerMcpGraphNodeReadEndpoint(server, nullptr);
+        themis::graph::registerMcpGraphTraversalEndpoints(server, nullptr);
         server.start();
     }
 
@@ -96,12 +102,12 @@ private:
 };
 
 TEST_F(McpKgToolsTest, RejectsMissingRequiredParameters) {
-    EXPECT_EQ(callTool("kg_neighbours", json::object())["error"],
-              "missing parameter: node_id");
-    EXPECT_EQ(callTool("kg_shortest_path", {{"to_node", "n/2"}})["error"],
-              "missing parameter: from_node");
-    EXPECT_EQ(callTool("kg_shortest_path", {{"from_node", "n/1"}})["error"],
-              "missing parameter: to_node");
+    EXPECT_EQ(callTool("kg_neighbours", json::object())["error_code"],
+              "INVALID_GRAPH_IDENTIFIER");
+    EXPECT_EQ(callTool("kg_shortest_path", {{"to_node", "n/2"}})["error_code"],
+              "INVALID_GRAPH_IDENTIFIER");
+    EXPECT_EQ(callTool("kg_shortest_path", {{"from_node", "n/1"}})["error_code"],
+              "INVALID_GRAPH_IDENTIFIER");
     EXPECT_EQ(callTool("kg_node_properties", json::object())["error_code"],
               "INVALID_GRAPH_IDENTIFIER");
 }
@@ -113,11 +119,8 @@ TEST_F(McpKgToolsTest, MissingDatabaseIsAnErrorRatherThanAnEmptyResult) {
              callTool("kg_node_properties",
                       {{"node_id", "n/1"}, {"collection", "tenant-a"}})}) {
         EXPECT_EQ(result["status"], "error");
-        if (result.contains("error_code")) {
-            EXPECT_EQ(result["error_code"], "ENTITY_PROVIDER_UNAVAILABLE");
-        } else {
-            EXPECT_EQ(result["message"], "Database not attached or not open");
-        }
+        EXPECT_TRUE(result["error_code"] == "GRAPH_PROVIDER_UNAVAILABLE" ||
+                    result["error_code"] == "ENTITY_PROVIDER_UNAVAILABLE");
     }
 }
 
@@ -126,7 +129,7 @@ TEST_F(McpKgToolsTest, SameNodeWithoutDatabaseDoesNotInventAPath) {
         {"from_node", "n/1"}, {"to_node", "n/1"}
     });
     EXPECT_EQ(result["status"], "error");
-    EXPECT_EQ(result["message"], "Database not attached or not open");
+    EXPECT_EQ(result["error_code"], "GRAPH_PROVIDER_UNAVAILABLE");
     EXPECT_FALSE(result.contains("found"));
 }
 
@@ -174,11 +177,13 @@ protected:
     std::shared_ptr<themis::SecondaryIndexManager> secondary;
     std::shared_ptr<themis::GraphIndexManager> graph;
     std::shared_ptr<themis::VectorIndexManager> vector;
+    std::unique_ptr<themis::PropertyGraphManager> property_graph;
     std::shared_ptr<themis::TransactionManager> transactions;
     std::shared_ptr<themis::AuthMiddleware> auth;
-    std::unique_ptr<themis::PolicyEngine> policies;
+    std::shared_ptr<themis::PolicyEngine> policies;
     std::shared_ptr<themis::server::TenantEntityOperationService> entities;
     std::shared_ptr<themis::server::McpServer> server;
+    std::shared_ptr<themis::graph::GraphTraversalOperation> graph_operation;
     themis::TenantManager& tenants = themis::TenantManager::instance();
     std::string tenant_id;
     themis::server::TenantEntityOperationService::Identity identity;
@@ -201,6 +206,8 @@ protected:
         ASSERT_TRUE(database->open());
         secondary = std::make_shared<themis::SecondaryIndexManager>(*database);
         graph = std::make_shared<themis::GraphIndexManager>(*database);
+        property_graph =
+            std::make_unique<themis::PropertyGraphManager>(*database);
         vector = std::make_shared<themis::VectorIndexManager>(*database);
         transactions = std::make_shared<themis::TransactionManager>(
             *database, *secondary, *graph, *vector);
@@ -217,12 +224,14 @@ protected:
         identity = {authorization.user_id, authorization.tenant_id,
                     authorization.credential_revision_handle};
 
-        policies = std::make_unique<themis::PolicyEngine>();
+        policies = std::make_shared<themis::PolicyEngine>();
         grant("graph-a");
         grant("graph-empty");
         entities = std::make_shared<
             themis::server::TenantEntityOperationService>(
                 transactions, auth, policies.get(), &tenants);
+        graph_operation = themis::graph::makeGraphTraversalOperation(
+            graph, policies, auth, tenant_id);
 
         themis::server::McpServer::Config config;
         config.enable_stdio = false;
@@ -235,6 +244,8 @@ protected:
             auth, nullptr, tenant_id);
         themis::server::registerMcpEntityReadEndpoint(*server, entities);
         themis::graph::registerMcpGraphNodeReadEndpoint(*server, entities);
+        themis::graph::registerMcpGraphTraversalEndpoints(
+            *server, graph_operation);
         server->start();
     }
 
@@ -244,8 +255,10 @@ protected:
         }
         server.reset();
         entities.reset();
+        graph_operation.reset();
         transactions.reset();
         vector.reset();
+        property_graph.reset();
         graph.reset();
         secondary.reset();
         if (database) {
@@ -334,6 +347,217 @@ TEST_F(McpKgScopedEntityTest, NodePropertiesReturnTypedDeniedAndStorageOutcomes)
     EXPECT_EQ(storage["status"], "error");
     EXPECT_EQ(storage["error_code"], "STORAGE_ERROR");
     EXPECT_FALSE(storage.contains("properties"));
+}
+
+TEST_F(McpKgScopedEntityTest, TraversalsUseRealBoundedGraphBackend) {
+    themis::BaseEntity root("root");
+    root.setField("id", std::string{"root"});
+    root.setField("name", std::string{"Root"});
+    themis::BaseEntity middle("middle");
+    middle.setField("id", std::string{"middle"});
+    middle.setField("name", std::string{"Middle"});
+    themis::BaseEntity target("target");
+    target.setField("id", std::string{"target"});
+    target.setField("name", std::string{"Target"});
+    ASSERT_TRUE(property_graph->addNode(root, "graph-a").ok);
+    ASSERT_TRUE(property_graph->addNode(middle, "graph-a").ok);
+    ASSERT_TRUE(property_graph->addNode(target, "graph-a").ok);
+    themis::BaseEntity first("root-middle");
+    first.setField("id", std::string{"root-middle"});
+    first.setField("_from", std::string{"root"});
+    first.setField("_to", std::string{"middle"});
+    first.setField("_type", std::string{"LINK"});
+    first.setField("_weight", 2.5);
+    themis::BaseEntity second("middle-target");
+    second.setField("id", std::string{"middle-target"});
+    second.setField("_from", std::string{"middle"});
+    second.setField("_to", std::string{"target"});
+    second.setField("_type", std::string{"LINK"});
+    ASSERT_TRUE(property_graph->addEdge(first, "graph-a").ok);
+    ASSERT_TRUE(property_graph->addEdge(second, "graph-a").ok);
+
+    const auto neighbours = callAuthenticated("kg_neighbours", {
+        {"node_id", "root"},
+        {"collection", "graph-a"},
+        {"depth", 2},
+        {"edge_types", {"LINK"}},
+        {"max_nodes", 8}
+    });
+    EXPECT_EQ(neighbours,
+              json({{"node_id", "root"},
+                    {"depth_reached", 2},
+                    {"nodes",
+                     json::array({
+                         {{"id", "root"},
+                          {"properties", {{"id", "root"}, {"name", "Root"}}}},
+                         {{"id", "middle"},
+                          {"properties",
+                           {{"id", "middle"}, {"name", "Middle"}}}},
+                         {{"id", "target"},
+                          {"properties",
+                           {{"id", "target"}, {"name", "Target"}}}}})},
+                    {"edges",
+                     json::array({
+                         {{"from", "root"}, {"to", "middle"},
+                          {"type", "LINK"}, {"weight", 2.5}},
+                         {{"from", "middle"}, {"to", "target"},
+                          {"type", "LINK"}, {"weight", 1.0}}})},
+                    {"truncated", false}}));
+
+    const auto path = callAuthenticated("kg_shortest_path", {
+        {"from_node", "root"},
+        {"to_node", "target"},
+        {"collection", "graph-a"},
+        {"max_hops", 2}
+    });
+    EXPECT_EQ(path["found"], true);
+    EXPECT_EQ(path["hop_count"], 2);
+    ASSERT_EQ(path["path"].size(), 3u);
+    ASSERT_EQ(path["edges"].size(), 2u);
+    EXPECT_EQ(path["path"][1]["properties"]["name"], "Middle");
+    EXPECT_EQ(path["edges"][0]["from"], "root");
+    EXPECT_EQ(path["edges"][1]["to"], "target");
+
+    const auto zero_hop = callAuthenticated("kg_shortest_path", {
+        {"from_node", "root"},
+        {"to_node", "root"},
+        {"collection", "graph-a"},
+        {"max_hops", 0}
+    });
+    EXPECT_EQ(zero_hop["found"], true);
+    EXPECT_EQ(zero_hop["hop_count"], 0);
+    ASSERT_EQ(zero_hop["path"].size(), 1u);
+    EXPECT_TRUE(zero_hop["edges"].empty());
+}
+
+TEST_F(McpKgScopedEntityTest, TraversalsReturnTypedDenialMissingAndLimitOutcomes) {
+    themis::BaseEntity root("root");
+    root.setField("id", std::string{"root"});
+    themis::BaseEntity target("target");
+    target.setField("id", std::string{"target"});
+    themis::BaseEntity missing("missing-edge-target");
+    missing.setField("id", std::string{"missing-edge-target"});
+    ASSERT_TRUE(property_graph->addNode(root, "graph-a").ok);
+    ASSERT_TRUE(property_graph->addNode(target, "graph-a").ok);
+    ASSERT_TRUE(property_graph->addNode(missing, "graph-a").ok);
+    themis::BaseEntity edge("root-target");
+    edge.setField("id", std::string{"root-target"});
+    edge.setField("_from", std::string{"root"});
+    edge.setField("_to", std::string{"target"});
+    ASSERT_TRUE(property_graph->addEdge(edge, "graph-a").ok);
+
+    const auto denied = callAuthenticated("kg_neighbours", {
+        {"node_id", "root"}, {"collection", "graph-denied"}});
+    EXPECT_EQ(denied["error_code"], "ACCESS_DENIED");
+
+    const auto missing_start = callAuthenticated("kg_neighbours", {
+        {"node_id", "absent"}, {"collection", "graph-a"}});
+    EXPECT_EQ(missing_start["error_code"], "GRAPH_NODE_NOT_FOUND");
+
+    const auto missing_target = callAuthenticated("kg_shortest_path", {
+        {"from_node", "root"},
+        {"to_node", "absent"},
+        {"collection", "graph-a"},
+        {"max_hops", 1}});
+    EXPECT_EQ(missing_target["error_code"], "GRAPH_TARGET_NOT_FOUND");
+
+    const auto limited = callAuthenticated("kg_neighbours", {
+        {"node_id", "root"},
+        {"collection", "graph-a"},
+        {"depth", 1},
+        {"max_nodes", 1}});
+    EXPECT_EQ(limited["error_code"], "GRAPH_LIMIT_EXCEEDED");
+    EXPECT_FALSE(limited.contains("nodes"));
+
+    ASSERT_TRUE(database->close());
+    const auto denied_before_provider = callAuthenticated(
+        "kg_shortest_path",
+        {{"from_node", "root"},
+         {"to_node", "target"},
+         {"collection", "graph-denied"},
+         {"max_hops", 1}});
+    EXPECT_EQ(denied_before_provider["error_code"], "ACCESS_DENIED");
+}
+
+TEST_F(McpKgScopedEntityTest, OperationRejectsStaleCancelAndDeadlineBeforePublication) {
+    themis::BaseEntity root("root");
+    root.setField("id", std::string{"root"});
+    ASSERT_TRUE(property_graph->addNode(root, "graph-a").ok);
+    themis::graph::GraphNeighboursRequest request{"root", "graph-a", 1, {}, 8};
+
+    const auto context = themis::graph::GraphTraversalContext{
+        identity.principal, identity.tenant_id,
+        identity.credential_revision_handle, {}, std::nullopt,
+        std::stop_token{}};
+    std::stop_source cancellation;
+    cancellation.request_stop();
+    const auto cancelled = graph_operation->neighbours(
+        {context.principal, context.tenant_id,
+         context.credential_revision_handle, {}, std::nullopt,
+         cancellation.get_token()},
+        request);
+    ASSERT_TRUE(cancelled.error);
+    EXPECT_EQ(cancelled.error->code,
+              themis::graph::GraphTraversalErrorCode::cancelled);
+
+    const auto expired = graph_operation->neighbours(
+        {context.principal, context.tenant_id,
+         context.credential_revision_handle, {},
+         std::chrono::steady_clock::now() - std::chrono::milliseconds(1),
+         {}},
+        request);
+    ASSERT_TRUE(expired.error);
+    EXPECT_EQ(expired.error->code,
+              themis::graph::GraphTraversalErrorCode::deadline_exceeded);
+
+    auth->removeToken("mcp-graph-reader");
+    const auto stale = graph_operation->neighbours(context, request);
+    ASSERT_TRUE(stale.error);
+    EXPECT_EQ(stale.error->code,
+              themis::graph::GraphTraversalErrorCode::authorization_stale);
+}
+
+TEST_F(McpKgScopedEntityTest, OperationMapsStorageFailureWithoutFallback) {
+    themis::BaseEntity root("root");
+    root.setField("id", std::string{"root"});
+    ASSERT_TRUE(property_graph->addNode(root, "graph-a").ok);
+    ASSERT_TRUE(database->close());
+    const auto result = graph_operation->neighbours(
+        {identity.principal, identity.tenant_id,
+         identity.credential_revision_handle, {}, std::nullopt, {}},
+        {"root", "graph-a", 1, {}, 8});
+    ASSERT_TRUE(result.error);
+    EXPECT_EQ(result.error->code,
+              themis::graph::GraphTraversalErrorCode::backend_failure);
+}
+
+TEST_F(McpKgScopedEntityTest, TraversalMapsMalformedBackendWithoutPartialResult) {
+    themis::BaseEntity root("root");
+    root.setField("id", std::string{"root"});
+    themis::BaseEntity target("target");
+    target.setField("id", std::string{"target"});
+    themis::BaseEntity edge("link");
+    edge.setField("id", std::string{"link"});
+    edge.setField("_from", std::string{"root"});
+    edge.setField("_to", std::string{"target"});
+    ASSERT_TRUE(property_graph->addNode(root, "graph-a").ok);
+    ASSERT_TRUE(property_graph->addNode(target, "graph-a").ok);
+    ASSERT_TRUE(property_graph->addEdge(edge, "graph-a").ok);
+    ASSERT_TRUE(database->getRawDB()
+                    ->Delete(
+                        rocksdb::WriteOptions{},
+                        "graph:in:graph-a:target:link")
+                    .ok());
+
+    const auto result = callAuthenticated(
+        "kg_neighbours",
+        {{"node_id", "root"},
+         {"collection", "graph-a"},
+         {"depth", 1},
+         {"max_nodes", 4}});
+    EXPECT_EQ(result["status"], "error");
+    EXPECT_EQ(result["error_code"], "MALFORMED_GRAPH");
+    EXPECT_FALSE(result.contains("nodes"));
 }
 
 TEST_F(McpKgScopedEntityTest, NodePropertiesRejectOversizedValues) {
@@ -440,6 +664,52 @@ TEST(McpGraphNodeReadRegistryTest, PreservesDiscoveryAndRejectsDuplicates) {
                   {"minLength", 1},
                   {"description", "Exact tenant collection to read"}}}}},
               {"required", {"node_id", "collection"}}}));
+}
+
+TEST(McpGraphTraversalRegistryTest, PreservesSchemasAndRejectsDuplicates) {
+    boost::asio::io_context io;
+    themis::server::McpServer::Config config;
+    config.enable_stdio = false;
+    config.enable_sse = false;
+    config.enable_websocket = false;
+    themis::server::McpServer server(io, config);
+    themis::graph::registerMcpGraphTraversalEndpoints(server, nullptr);
+    EXPECT_THROW(
+        themis::graph::registerMcpGraphTraversalEndpoints(server, nullptr),
+        std::invalid_argument);
+    server.start();
+
+    const auto response = server.handleRequest(
+        {{"jsonrpc", "2.0"},
+         {"id", 1},
+         {"method", "tools/list"},
+         {"params", json::object()}});
+    ASSERT_TRUE(response.contains("result")) << response.dump();
+    const auto neighbours = std::find_if(
+        response["result"]["tools"].begin(),
+        response["result"]["tools"].end(),
+        [](const json &tool) { return tool.at("name") == "kg_neighbours"; });
+    const auto shortest = std::find_if(
+        response["result"]["tools"].begin(),
+        response["result"]["tools"].end(),
+        [](const json &tool) {
+          return tool.at("name") == "kg_shortest_path";
+        });
+    ASSERT_NE(neighbours, response["result"]["tools"].end());
+    ASSERT_NE(shortest, response["result"]["tools"].end());
+    EXPECT_EQ(neighbours->at("description"),
+              "Retrieve neighbours of a graph node with configurable depth "
+              "and edge-type filters");
+    EXPECT_EQ(neighbours->at("inputSchema").at("properties").at("max_nodes")
+                  .at("maximum"),
+              1000);
+    EXPECT_EQ(neighbours->at("inputSchema").at("required"),
+              json::array({"node_id"}));
+    EXPECT_EQ(shortest->at("inputSchema").at("properties").at("max_hops")
+                  .at("default"),
+              10);
+    EXPECT_EQ(shortest->at("inputSchema").at("required"),
+              json::array({"from_node", "to_node"}));
 }
 
 } // namespace

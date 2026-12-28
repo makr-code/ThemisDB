@@ -42,6 +42,8 @@
 
 #pragma once
 
+#include "llm/runtime_slot.h"
+
 #include <string>
 #include <vector>
 #include <optional>
@@ -61,7 +63,7 @@ enum class SubagentIsolationLevel {
 
     ADVISORY = 1,
 
-    STRICT = 2,
+    STRICT_ISOLATION = 2,
 
     STRICT_WITH_PREEMPTION = 3,
 };
@@ -125,9 +127,23 @@ struct SubagentConfig {
 
     std::string lora_adapter_id;
 
+    /// Exact provider-owned runtime slot assigned to this subagent.
+    std::string runtime_slot_id;
+
+    /// Immutable slot contract supplied to the runtime provider. The factory
+    /// validates this before acquiring a runtime plugin.
+    std::optional<RuntimeSlotConfig> runtime_slot;
+    /// Exact model artifact path handed to RuntimeSlotManager::load().
+    std::string runtime_model_path;
+    /// Exact adapter artifact path; required when runtime_slot binds one LoRA.
+    std::string runtime_lora_path;
+    /// Backend configuration for the one runtime-plugin instance.
+    nlohmann::json runtime_plugin_config = nlohmann::json::object();
+
     std::string description;
 
-    SubagentIsolationLevel isolation_level = SubagentIsolationLevel::STRICT;
+    SubagentIsolationLevel isolation_level =
+        SubagentIsolationLevel::STRICT_ISOLATION;
 
     SubagentBudgetConfig budget;
 

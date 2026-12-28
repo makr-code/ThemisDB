@@ -1,0 +1,1 @@
+C:/Projects/ThemisDB/_artifacts/batch-c-review/bin/tests_by_module/transaction/MinSizeRel/test_savepoints_focused.exe

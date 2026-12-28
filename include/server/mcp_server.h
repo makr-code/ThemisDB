@@ -521,19 +521,6 @@ private:
     #endif
 
     /**
-     * @brief Tool Kg Neighbours.
-     * @param[in] args Input parameter.
-     * @return Return value.
-     */
-    json toolKgNeighbours(const json& args);
-    /**
-     * @brief Tool Kg Shortest Path.
-     * @param[in] args Input parameter.
-     * @return Return value.
-     */
-    json toolKgShortestPath(const json& args);
-
-    /**
      * @brief Tool Semantic Search.
      * @param[in] args Input parameter.
      * @return Return value.

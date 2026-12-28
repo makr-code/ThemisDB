@@ -30,9 +30,13 @@
 #include <vector>
 #include <functional>
 #include <atomic>
+#include <condition_variable>
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <unordered_set>
+#include <stdexcept>
+#include <nlohmann/json.hpp>
 
 #include "content/content_manager.h"
 #include "content/content_processor.h"
@@ -69,6 +73,7 @@
 #include "server/bpmn_api_handler.h"
 #include "server/content_api_handler.h"
 #include "server/changefeed_api_handler.h"
+#include "cdc/kafka_cdc_producer.h"
 #include "cdc/consumer_group.h"
 #include "server/saga_api_handler.h"
 #include "server/geo_topology_api_handler.h"
@@ -102,6 +107,7 @@ namespace themis { namespace server { class FeedbackAPIHandler; } }
 // Forward declaration for AI Safety Layer HILG approval endpoints (ASL-6).
 // Docs: docs/de/security/ai_safety/AI_SAFETY_OPERATION_GUARD.md
 namespace themis { namespace server { class McpServer; } }
+namespace themis { namespace graph { class GraphTraversalOperation; } }
 namespace themis { namespace server { struct AgentSkillsHttpRuntime; } }
 namespace themis { namespace server { class ModelArtifactApiHandler; } }
 namespace themis { namespace server { class LoRAApiHandler; } }
@@ -168,6 +174,50 @@ namespace themis::observability { class IProvenanceStore; }
 #endif
 
 namespace themis {
+
+namespace server::detail {
+
+inline void validateKafkaCDCConfigKeys(const nlohmann::json& root) {
+    if (!root.contains("cdc")) {
+        return;
+    }
+    const auto& cdc = root["cdc"];
+    if (!cdc.is_object()) {
+        throw std::invalid_argument("cdc configuration must be an object");
+    }
+    for (auto it = cdc.begin(); it != cdc.end(); ++it) {
+        if (it.key() != "kafka") {
+            throw std::invalid_argument(
+                "cdc contains unknown field '" + it.key() + "'");
+        }
+    }
+    if (!cdc.contains("kafka")) {
+        return;
+    }
+    const auto& kafka = cdc["kafka"];
+    if (!kafka.is_object()) {
+        throw std::invalid_argument(
+            "cdc.kafka configuration must be an object");
+    }
+    static const std::unordered_set<std::string> allowed = {
+        "enabled", "brokers", "topic_prefix", "single_topic", "acks",
+        "enable_idempotence", "poll_interval_ms",
+        "broker_startup_timeout_ms", "delivery_timeout_ms",
+        "retry_backoff_ms", "max_delivery_retries",
+        "max_queue_messages", "linger_ms", "max_in_flight",
+        "flush_timeout_ms", "security_protocol", "sasl_mechanism",
+        "sasl_username", "sasl_password", "ssl_ca_location",
+        "use_debezium_format", "checkpoint_id"};
+    for (auto it = kafka.begin(); it != kafka.end(); ++it) {
+        if (!allowed.contains(it.key())) {
+            throw std::invalid_argument(
+                "cdc.kafka contains unknown field '" + it.key() + "'");
+        }
+    }
+}
+
+} // namespace server::detail
+
 namespace cdc {
 class OutboxRelay;
 }
@@ -288,9 +338,24 @@ using RequestHandler = std::function<http::response<http::string_body>(
  */
 class HttpServer {
     friend class AgentSkillsHttpTestAccess;
+    friend struct KafkaHttpTestAccess;
+    friend struct HttpServerLifecycleTestAccess;
     friend struct McpHttpTestAccess;
     friend struct ServerAuthorizationTestAccess;
 public:
+    enum class StartupPhase {
+        ConstructorWorkersStarted,
+        ConstructorComplete,
+        ListenerStarted,
+        KafkaStarted,
+        McpStarted,
+        OutboxRelayStarted,
+        WorkerThreadsStarted,
+        HealthServiceStarted,
+        Http3Started
+    };
+    enum class ShutdownPhase { BeforeIntakeStop, BeforeWorkerJoin };
+
     struct Config {
         std::string host = "0.0.0.0";
         uint16_t port = 8080;
@@ -318,12 +383,30 @@ public:
          */
         size_t aql_max_memory_bytes = 0;
         uint32_t graceful_shutdown_timeout_ms = 30000; // 30 second drain timeout
+        /**
+         * @brief Optional process-owned readiness inventory configured before construction.
+         * @note Declared and updated during construction/startup so constructor
+         *       failures cannot be reported as pending.
+         */
+        std::shared_ptr<HostReadiness> host_readiness;
         size_t max_connections = 0; // 0 = unlimited; enforce max concurrent TCP connections
         // Feature flags
         bool feature_semantic_cache = false;
         bool feature_llm_store = false;
         bool feature_llm_query_enhancement = false; // Enterprise: Include LLM context in queries
         bool feature_cdc = false;
+        /** @brief Explicitly enable the host-owned Kafka CDC transport. */
+        bool enable_kafka_cdc = false;
+        /** @brief Immutable Kafka CDC transport and checkpoint configuration. */
+        cdc::KafkaProducerConfig kafka_cdc;
+        /**
+         * @brief Optional deterministic backend factory for embedders and tests.
+         * @note Production leaves this empty and uses the compile-selected backend.
+         */
+        std::function<std::unique_ptr<cdc::KafkaCDCBackend>()>
+            kafka_cdc_backend_factory;
+        /** @brief Optional host-owned synchronized wall-clock provider for CDC leases. */
+        std::shared_ptr<utils::IWallClockProvider> wall_clock_provider;
         bool feature_timeseries = false;
         /** @brief Enable the authenticated, stateless MCP network endpoint. */
         bool enable_mcp = false;
@@ -512,6 +595,14 @@ public:
     void wait();
 
     bool isRunning() const { return running_; }
+
+    /**
+     * @brief Snapshot the host-owned Kafka CDC transport state.
+     * @return Empty when Kafka CDC was not explicitly enabled.
+     */
+    [[nodiscard]] std::optional<cdc::KafkaProducerStats>
+    kafkaCDCStatus() const;
+    [[nodiscard]] bool kafkaCDCReady() const;
 
     /**
      * @brief Reload TLS credentials and security settings for new connections.
@@ -867,6 +958,7 @@ private:
          * @brief Start.
          */
         void start();
+        void cancel();
 
     private:
         /**
@@ -921,6 +1013,7 @@ private:
          * @brief Start.
          */
         void start();
+        void cancel();
 
     private:
         /**
@@ -1974,6 +2067,24 @@ private:
      */
     void onAccept(beast::error_code ec, tcp::socket socket);
 
+    static std::mutex startup_fault_injector_mutex_;
+    static std::function<void(StartupPhase)> startup_fault_injector_;
+    static std::function<void(ShutdownPhase)> shutdown_fault_injector_;
+    static void invokeStartupCheckpoint(StartupPhase phase);
+    static void invokeShutdownCheckpoint(ShutdownPhase phase);
+    void markStartupFailure(const std::string& detail);
+    void stopInternal(StorageShutdownPolicy storage_policy);
+    struct SessionCancellation {
+        std::function<bool()> is_alive;
+        std::function<bool()> cancel;
+    };
+    [[nodiscard]] bool registerSessionCancellation(
+        std::function<bool()> is_alive,
+        std::function<bool()> cancel);
+    void openSessionRegistration();
+    void closeSessionRegistration();
+    void cancelActiveSessions();
+
     Config config_;
     
     // Database components
@@ -2026,6 +2137,8 @@ private:
     std::shared_ptr<Changefeed> changefeed_; // shared_ptr for SSE manager
     rocksdb::ColumnFamilyHandle* cdc_cf_handle_ = nullptr;
     std::unique_ptr<cdc::OutboxRelay> cdc_outbox_relay_;
+    std::unique_ptr<cdc::CDCMetrics> cdc_metrics_;
+    std::unique_ptr<cdc::KafkaCDCProducer> kafka_cdc_producer_;
     // Consumer group manager for /v2/cdc/stream group-protocol sessions
     std::unique_ptr<cdc::ConsumerGroupManager> consumer_group_manager_;
     
@@ -2136,8 +2249,11 @@ private:
     bool mcp_batch_b8_registered_{false};
     bool mcp_batch_b9_registered_{false};
     bool mcp_batch_b10_registered_{false};
+    bool mcp_batch_b11_registered_{false};
     std::shared_ptr<TenantEntityOperationService>
         tenant_entity_operation_service_;
+    std::shared_ptr<graph::GraphTraversalOperation>
+        graph_traversal_operation_;
     std::shared_ptr<themis::server::detail::McpSubscriptionManager> mcp_subscriptions_;
     // Policy API Handler
     std::unique_ptr<themis::server::PolicyApiHandler> policy_api_;
@@ -2394,6 +2510,10 @@ private:
     // Thread pool
     std::vector<std::thread> threads_;
     std::atomic<bool> running_{false};
+    enum class LifecycleState { New, Starting, Running, Stopping, Failed, Stopped };
+    mutable std::mutex lifecycle_mutex_;
+    std::condition_variable lifecycle_cv_;
+    LifecycleState lifecycle_state_{LifecycleState::New};
     
     // Metrics
     std::atomic<uint64_t> request_count_{0};
@@ -2404,6 +2524,10 @@ private:
     struct RagResourceLifetimeState;
     std::shared_ptr<RagResourceLifetimeState> rag_resource_lifetime_state_;
     std::atomic<uint64_t> active_connections_{0}; // Open TCP connections
+    std::mutex session_cancellation_mutex_;
+    bool accept_registration_open_{false};
+    static constexpr std::size_t kMaxSessionCancellations = 4096;
+    std::vector<SessionCancellation> session_cancellations_;
     std::chrono::steady_clock::time_point start_time_;
 
     // Audit rate limiting state

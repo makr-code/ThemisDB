@@ -156,6 +156,42 @@ int runRocksDbOwnershipProbe(const std::string& directory) {
     return 0;
 }
 
+int runRocksDbRestoreHolder(const std::string& directory,
+                            const std::string& checkpoint) {
+    themis::RocksDBWrapper::Config config;
+    config.db_path = directory;
+    themis::RocksDBWrapper db(config);
+    if (!db.open() ||
+        !db.put("restore-owner", std::string("active")) ||
+        !db.createCheckpoint(checkpoint)) {
+        return 2;
+    }
+    std::cout << "OWNED" << std::endl;
+    std::string command;
+    if (!std::getline(std::cin, command) || command != "close") {
+        return 3;
+    }
+    db.close();
+    std::cout << "CLOSED" << std::endl;
+    return 0;
+}
+
+int runRocksDbRestoreProbe(const std::string& directory,
+                           const std::string& checkpoint) {
+    themis::RocksDBWrapper::Config config;
+    config.db_path = directory;
+    themis::RocksDBWrapper db(config);
+    const auto result = db.restoreFromCheckpointDetailed(checkpoint);
+    if (!result.ok) {
+        std::cout << "RESTORE_BLOCKED " << static_cast<int>(result.phase)
+                  << " " << result.message << "\n";
+        return 10;
+    }
+    db.close();
+    std::cout << "RESTORE_OK\n";
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -166,13 +202,19 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    const std::string mode(argv[1]);
+    if (mode == "rocksdb-restore-hold") {
+        return runRocksDbRestoreHolder(argv[2], argv[3]);
+    }
+    if (mode == "rocksdb-restore-probe") {
+        return runRocksDbRestoreProbe(argv[2], argv[3]);
+    }
     uint64_t count = 0;
     if (!parseCount(argv[3], count)) {
         std::cerr << "Count must be a positive integer\n";
         return 1;
     }
 
-    const std::string mode(argv[1]);
     if (mode == "write") {
         return runWriter(argv[2], count);
     }

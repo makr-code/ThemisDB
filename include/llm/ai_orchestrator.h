@@ -33,6 +33,9 @@ class McpServer;
 namespace themis::llm {
 
 using json = nlohmann::json;
+class RuntimeSlotManager;
+class AdapterLifecycleManager;
+struct AdapterPromotionPolicy;
 
 // ============================================================================
 // Mode Spec – YAML schema types
@@ -450,6 +453,16 @@ struct OrchestratorContext {
 
     json extra;
 
+    /// Exact trusted runtime slot selected by the host. Generation and LoRA
+    /// application never infer a slot from model output or request JSON.
+    std::string runtime_slot_id;
+
+    struct AgentLoopBudget {
+        int max_iterations = 4;
+        int max_tool_calls = 4;
+        int max_tokens = 2048;
+    } agent_loop;
+
     /// Optional typed internal retrieval; omitted requests use vector search in
     /// extra.collection (default "default") when a QueryEngine is configured.
     std::optional<rag::RetrievalRequest> retrieval_request;
@@ -505,10 +518,6 @@ struct AdapterSwitchPolicy {
     int   min_top_k_under_budget = 1;           ///< Lower bound for budget-driven top_k reduction.
 };
 
-using AdapterPathResolverFn = std::function<std::optional<std::string>(
-    const std::string& adapter_id,
-    const std::string& tenant)>;
-
 class IAdapterCandidateProvider {
 public:
     /**
@@ -519,23 +528,6 @@ public:
 
     [[nodiscard]] virtual AdapterSelectionResult
     selectCandidates(const AdapterSelectionInput& input) const = 0;
-};
-
-class IAdapterApplyService {
-public:
-    /**
-     * @brief IAdapter Apply Service.
-     * @return Return value.
-     */
-    virtual ~IAdapterApplyService() = default;
-
-    [[nodiscard]] virtual bool applyAdapter(const std::string& adapter_id,
-                                            const std::string& tenant,
-                                            float              scale) = 0;
-
-    [[nodiscard]] virtual std::string currentAdapter() const = 0;
-
-    [[nodiscard]] virtual bool canSwitch() const = 0;
 };
 
 struct RagCostModelInput {
@@ -597,7 +589,10 @@ public:
      * @param[in] plugin Input parameter.
      */
 
-    void setLLMPlugin(std::shared_ptr<ILLMPlugin> plugin);
+    void setRuntimeSlotManager(std::shared_ptr<RuntimeSlotManager> runtime);
+    /// Bind a provider plus one exact default slot for host-owned executions.
+    void setRuntimeSlotManager(std::shared_ptr<RuntimeSlotManager> runtime,
+                               std::string runtime_slot_id);
 
     /**
      * @brief Attach the common knowledge-query dependency for YAML RAG modes.
@@ -613,23 +608,16 @@ public:
      */
     void setAdapterCandidateProvider(std::shared_ptr<IAdapterCandidateProvider> provider);
 
-    /**
-     * @brief Set Adapter Apply Service.
-     * @param[in] service Input parameter.
-     */
-    void setAdapterApplyService(std::shared_ptr<IAdapterApplyService> service);
+    /// Bind exact identity-checked promotion/application to the serving slot.
+    void setAdapterLifecycleManager(
+        std::shared_ptr<AdapterLifecycleManager> lifecycle,
+        const AdapterPromotionPolicy& promotion_policy);
 
     /**
      * @brief Set Adapter Switch Policy.
      * @param[in] policy Input parameter.
      */
     void setAdapterSwitchPolicy(const AdapterSwitchPolicy& policy);
-
-    /**
-     * @brief Set Adapter Path Resolver.
-     * @param[in] resolver Input parameter.
-     */
-    void setAdapterPathResolver(AdapterPathResolverFn resolver);
 
     /**
      * @brief Set Rag Cost Model Service.
@@ -646,7 +634,7 @@ public:
     /**
      * @brief ── Execution ────────────────────────────────────────────────────────────
      * @param[in] ctx Request context (query, mode id, optional overrides).
-     * @return Pipeline result. When no LLM plugin is attached (see setLLMPlugin()),
+     * @return Pipeline result. When no RuntimeSlotManager is attached,
      *         generating pipelines return `success == false`, an empty `text`, an
      *         `error` starting with `llm_not_configured` and
      *         `metadata.extra["generation_status"] == "llm_not_configured"`;

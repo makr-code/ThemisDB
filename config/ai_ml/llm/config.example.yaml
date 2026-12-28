@@ -14,7 +14,7 @@ llm:
   # Default plugin to use
   default_plugin: "llamacpp"
   
-  # Plugin discovery paths
+  # Plugin module loading paths only. They are not model-discovery authority.
   plugin_paths:
     - "/usr/local/lib/themis/plugins"
     - "./plugins"
@@ -22,6 +22,38 @@ llm:
   
   # Auto-load plugins at startup
   auto_load: true
+
+  # Runtime-slot mode is exact and fail-closed. These values are populated by
+  # deployment admission, not inferred from a shared/default plugin.
+  runtime_slots:
+    enabled: false
+    provider: "llama.cpp"
+    # When enabled, deployment admission must provide the exact host snapshot,
+    # active slot ID and one canonical RuntimeSlotConfig JSON object.
+    active_slot_id: ""
+    host_inventory: {}
+    # Each entry binds:
+    # config, model_path, plugin_config, and optional lora_artifacts.
+    slots: []
+
+  selection:
+    discovery_enabled: false
+    discovery_authority: false
+    # Populate with reviewed deployment artifacts and their measured evidence.
+    capability_manifest_files: []
+    profile_files: []
+    # Server-owned profile. Request bodies cannot replace it.
+    profile: {}
+    model_catalog_ref: "config/llm_open_weight_library.yaml"
+    model_catalog_authoritative: false
+    leaderboard_authoritative: false
+
+  telemetry:
+    prometheus_enabled: true
+    response_metadata_enabled: true
+    include_content: false
+    include_retrieved_content: false
+    include_digests_in_labels: false
 
 # ═══════════════════════════════════════════════════════════
 # llama.cpp Plugin Configuration

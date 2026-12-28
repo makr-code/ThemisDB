@@ -207,26 +207,12 @@ braces.
 **All 20 `braces_imbalance` CRITICAL entries are confirmed false positives.**
 CRITICAL count reduction: 155 − 20 = **135 residual** (20 scanner FPs closed).
 
-### W9-17: Speculative decode — wire `TokenizerFn` + update `TargetLogitsFn` notes
+### Batch C supersedes W9 callback bridges
 
-**STUB #263 — TokenizerFn bridge (remote draft path)**
-
-- Added `TokenizerFn = std::function<std::vector<int>(const std::string&, size_t)>`
-  to `InferenceEngineEnhanced` public API.
-- `setTokenizerFn(fn)` / `clearTokenizerFn()` added — mutex-guarded static
-  instance storage, same pattern as `TargetLogitsFn`.
-- `trySpeculativeGeneration()` remote-draft path now calls the injected fn
-  before the byte-modulo fallback; fail-closed on exception or empty return.
-- STUB note updated: "Removal Plan" → "Production Injection Point".
-
-**STUB #262 — TargetLogitsFn bridge (already wired; note updated)**
-
-- Confirmed fully wired in prior work: injected fn is called first,
-  peaked-distribution heuristic is the documented fallback.
-- STUB note updated: "Removal Plan" → "Production Injection Point".
-
-**Tests added**: `tests/llm/test_wave9_speculative_decode_bridges.cpp`
-(SD-BRG-01..SD-BRG-07)
+The tokenizer and target-logit callbacks were removed in favor of exact
+`IMultiTokenBackend` sessions. Remote-text synthesis and peaked distributions
+are no longer supported or tested. Unsupported requests return typed
+`MultiTokenStatus::UNSUPPORTED` without ordinary-generation fallback.
 
 ---
 
@@ -254,21 +240,13 @@ CRITICAL count reduction: 155 − 20 = **135 residual** (20 scanner FPs closed).
 
 ---
 
-## Wave 10-D — Local Draft Plugin Bridge (2026-08-27)
+## Batch C — Exact Multi-Token Session Contract (2026-12)
 
-**STUB #261 (LLM): ILLMPlugin::generateDraftTokens() local path — byte-modulo heuristic bridged**
+The global `generateDraftTokens` API, managed draft admission wrapper, and
+process-wide draft callback were deleted. Engine integration now opens
+fingerprint-checked draft/target sessions and uses `verifyAndCommit` for the
+accepted-prefix plus terminal-token transaction.
 
-- **Gap**: `InferenceEngineEnhanced::trySpeculativeGeneration()` called
-  `draft_plugin->generateDraftTokens()` without injecting the engine's
-  `TokenizerFn`, leaving the local draft path on the byte-modulo heuristic
-  even when a real tokenizer was registered.
-- **Fix (W10-D, 2026-08-27)**: Before the `generateDraftTokens()` call, the
-  engine's `TokenizerFn` (when set) is bridged into
-  `ILLMPlugin::setDefaultGenerateDraftTokensFn()` via a lambda that calls
-  `draft_plugin->generate()` then tokenizes the result with the real fn.
-  The injected fn is cleared after the call (`nullptr` reset) to prevent
-  process-wide state leakage.
-- **Files**: `src/llm/inference_engine_enhanced.cpp`;
-             `include/llm/llm_plugin_interface.h` (comment only)
-- **Tests**: `tests/llm/test_w10d_local_draft_bridge.cpp` (SD-LOCAL-01, SD-LOCAL-02)
-- **Status**: **RESOLVED 2026-08-27**
+Focused coverage lives in `test_multi_token_strategy.cpp` and
+`test_inference_engine_multi_token_integration.cpp`. Fallback-oriented bridge
+suites were deleted rather than converted into compatibility shims.

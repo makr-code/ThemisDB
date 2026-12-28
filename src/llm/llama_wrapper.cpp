@@ -18,6 +18,8 @@
 #include "llm/rag_helpers.h"
 #include "llm/llm_model_storage.h"
 #include "llm/json_schema_converter.h"
+#include "llm/multi_token_backend.h"
+#include "llm/speculative_decoder.h"
 #include "storage/blob_storage_manager.h"
 #include "security/encryption.h"
 #include "utils/checksum_utils.h"
@@ -33,11 +35,17 @@
 #include <filesystem>
 #include <optional>
 #include <limits>
+#include <random>
+#include <cstring>
+#include <iomanip>
+#include <openssl/sha.h>
 #include <fcntl.h>
 #if !defined(_WIN32)
 #include <unistd.h>
 #endif
 #include <llama.h>
+#include "../../llama.cpp/src/llama-ext.h"
+#include "../../llama.cpp/src/llama-vocab.h"
 
 // LoRA serving uses the pinned llama.cpp adapter-set API from <llama.h> via
 // MultiLoRAManager (llama_adapter_lora_init / llama_set_adapters_lora).
@@ -222,6 +230,221 @@ namespace llm {
 namespace {
 constexpr int DEFAULT_MAX_GENERATION_TOKENS = 512;
 
+[[nodiscard]] MultiTokenOutcome multiTokenInterrupt(const InferenceRequest& request) {
+    if (request.isCancellationRequested()) {
+        return {MultiTokenStatus::CANCELLED, "Request cancelled"};
+    }
+    if (request.isDeadlineExceeded()) {
+        return {MultiTokenStatus::DEADLINE_EXCEEDED, "Request deadline exceeded"};
+    }
+    return {};
+}
+
+class LlamaSamplerState {
+public:
+    LlamaSamplerState() = default;
+    LlamaSamplerState(llama_sampler* sampler, uint64_t seed)
+        : sampler_(sampler), rng_(static_cast<uint32_t>(seed)) {}
+    LlamaSamplerState(const LlamaSamplerState&) = delete;
+    LlamaSamplerState& operator=(const LlamaSamplerState&) = delete;
+    ~LlamaSamplerState() {
+        if (sampler_) llama_sampler_free(sampler_);
+    }
+
+    [[nodiscard]] llama_sampler* get() const noexcept { return sampler_; }
+
+    [[nodiscard]] std::unique_ptr<LlamaSamplerState> clone() const {
+        llama_sampler* cloned = sampler_ ? llama_sampler_clone(sampler_) : nullptr;
+        if (!cloned) {
+            throw std::runtime_error("Could not snapshot llama.cpp sampler state");
+        }
+        return std::unique_ptr<LlamaSamplerState>(
+            new LlamaSamplerState(cloned, rng_));
+    }
+
+    [[nodiscard]] std::vector<float> transform(
+        const float* logits, size_t vocab, llama_sampler* source = nullptr) {
+        source = source ? source : sampler_;
+        if (!source || !logits || vocab == 0) {
+            throw std::runtime_error("Invalid sampler transformation state");
+        }
+        llama_sampler* trial = llama_sampler_clone(source);
+        if (!trial) {
+            throw std::runtime_error("llama.cpp sampler cloning is unsupported");
+        }
+        std::vector<llama_token_data> candidates(vocab);
+        for (size_t token = 0; token < vocab; ++token) {
+            candidates[token] = {
+                static_cast<llama_token>(token), logits[token], 0.0f};
+        }
+        llama_token_data_array array{
+            candidates.data(), candidates.size(), -1, false};
+        llama_sampler_apply(trial, &array);
+        llama_sampler_free(trial);
+        std::vector<float> distribution(vocab, 0.0f);
+        double sum = 0.0;
+        for (size_t i = 0; i < array.size; ++i) {
+            const auto& candidate = array.data[i];
+            if (candidate.id >= 0 && static_cast<size_t>(candidate.id) < vocab) {
+                const float probability =
+                    std::isfinite(candidate.p) ? std::max(0.0f, candidate.p) : 0.0f;
+                distribution[static_cast<size_t>(candidate.id)] = probability;
+                sum += probability;
+            }
+        }
+        if (!(sum > 0.0) && array.selected >= 0 &&
+            static_cast<size_t>(array.selected) < array.size) {
+            const llama_token selected =
+                array.data[static_cast<size_t>(array.selected)].id;
+            if (selected >= 0 && static_cast<size_t>(selected) < vocab) {
+                distribution[static_cast<size_t>(selected)] = 1.0f;
+                return distribution;
+            }
+        }
+        if (!(sum > 0.0)) {
+            throw std::runtime_error("Sampler produced an empty distribution");
+        }
+        for (float& probability : distribution) {
+            probability = static_cast<float>(probability / sum);
+        }
+        return distribution;
+    }
+
+    [[nodiscard]] llama_token sample(const std::vector<float>& probabilities) {
+        std::uniform_real_distribution<double> distribution(0.0, 1.0);
+        const double draw = distribution(rng_);
+        double cumulative = 0.0;
+        for (size_t token = 0; token < probabilities.size(); ++token) {
+            cumulative += probabilities[token];
+            if (draw < cumulative) return static_cast<llama_token>(token);
+        }
+        for (size_t token = probabilities.size(); token > 0; --token) {
+            if (probabilities[token - 1] > 0.0f) {
+                return static_cast<llama_token>(token - 1);
+            }
+        }
+        throw std::runtime_error("Cannot sample an empty distribution");
+    }
+
+private:
+    LlamaSamplerState(llama_sampler* sampler, std::mt19937 rng)
+        : sampler_(sampler), rng_(rng) {}
+
+    llama_sampler* sampler_ = nullptr;
+    std::mt19937 rng_;
+};
+
+[[nodiscard]] llama_sampler* makeMultiTokenSampler(
+    const InferenceRequest& request, int32_t n_vocab, uint64_t seed) {
+    llama_sampler_chain_params chain_params{};
+    chain_params.no_perf = true;
+    llama_sampler* chain = llama_sampler_chain_init(chain_params);
+    if (!chain) return nullptr;
+    auto add = [chain](llama_sampler* sampler) {
+        if (sampler) llama_sampler_chain_add(chain, sampler);
+    };
+    if (request.repetition_penalty != 1.0f) {
+        add(llama_sampler_init_penalties(
+            n_vocab, std::max(1, request.top_k), request.repetition_penalty, 0.0f, 0.0f));
+    }
+    if (request.temperature <= 0.0f) {
+        add(llama_sampler_init_greedy());
+    } else {
+        add(llama_sampler_init_top_k(request.top_k));
+        add(llama_sampler_init_top_p(request.top_p, 1));
+        add(llama_sampler_init_temp(request.temperature));
+        add(llama_sampler_init_dist(static_cast<uint32_t>(seed)));
+    }
+    return chain;
+}
+
+[[nodiscard]] std::string fingerprintVocabulary(const llama_vocab* vocab) {
+    if (!vocab) {
+        throw std::runtime_error("Tokenizer vocabulary is unavailable");
+    }
+    const int32_t count = llama_vocab_n_tokens(vocab);
+    if (count <= 0) {
+        throw std::runtime_error("Tokenizer vocabulary is empty");
+    }
+    std::vector<unsigned char> serialized;
+    serialized.reserve(static_cast<size_t>(count) * 16);
+    const auto mixBytes = [&serialized](const void* bytes, size_t size) {
+        const auto* data = static_cast<const unsigned char*>(bytes);
+        serialized.insert(serialized.end(), data, data + size);
+    };
+    const auto mix = [&mixBytes](const auto& value) {
+        mixBytes(&value, sizeof(value));
+    };
+    const auto mixString = [&mix, &mixBytes](const std::string& value) {
+        const uint64_t length = value.size();
+        mix(length);
+        mixBytes(value.data(), value.size());
+    };
+    mix(llama_vocab_type(vocab));
+    mixString(vocab->get_tokenizer_model());
+    mixString(vocab->get_tokenizer_pre());
+    mix(count);
+    mix(llama_vocab_bos(vocab));
+    mix(llama_vocab_eos(vocab));
+    mix(llama_vocab_eot(vocab));
+    mix(llama_vocab_sep(vocab));
+    mix(llama_vocab_nl(vocab));
+    mix(llama_vocab_pad(vocab));
+    mix(llama_vocab_mask(vocab));
+    mix(llama_vocab_get_add_bos(vocab));
+    mix(llama_vocab_get_add_eos(vocab));
+    mix(llama_vocab_get_add_sep(vocab));
+    for (llama_token token = 0; token < count; ++token) {
+        const char* text = llama_vocab_get_text(vocab, token);
+        const uint64_t length = text ? std::strlen(text) : 0;
+        mix(length);
+        if (length > 0) mixBytes(text, static_cast<size_t>(length));
+        const float score = llama_vocab_get_score(vocab, token);
+        const auto attr = llama_vocab_get_attr(vocab, token);
+        const bool eog = llama_vocab_is_eog(vocab, token);
+        const bool control = llama_vocab_is_control(vocab, token);
+        mix(score);
+        mix(attr);
+        mix(eog);
+        mix(control);
+        mix(token);
+    }
+    int32_t suppress_count = 0;
+    const llama_token* suppress_tokens =
+        llama_vocab_get_suppress_tokens(vocab, &suppress_count);
+    mix(suppress_count);
+    if (suppress_tokens && suppress_count > 0) {
+        mixBytes(suppress_tokens,
+                 static_cast<size_t>(suppress_count) * sizeof(llama_token));
+    }
+    mix(llama_vocab_fim_pre(vocab));
+    mix(llama_vocab_fim_suf(vocab));
+    mix(llama_vocab_fim_mid(vocab));
+    mix(llama_vocab_fim_pad(vocab));
+    mix(llama_vocab_fim_rep(vocab));
+    mix(llama_vocab_fim_sep(vocab));
+
+    unsigned char digest[SHA256_DIGEST_LENGTH]{};
+    if (serialized.empty() ||
+        !SHA256(serialized.data(), serialized.size(), digest)) {
+        throw std::runtime_error("Could not fingerprint tokenizer vocabulary");
+    }
+    std::ostringstream stream;
+    stream << "sha256:";
+    for (const unsigned char byte : digest) {
+        stream << std::hex << std::setfill('0') << std::setw(2)
+               << static_cast<unsigned int>(byte);
+    }
+    return stream.str();
+}
+
+void applyPromptHistory(llama_sampler* sampler,
+                        const std::vector<llama_token>& prompt_tokens) {
+    for (const llama_token token : prompt_tokens) {
+        llama_sampler_accept(sampler, token);
+    }
+}
+
 /**
  * @brief ═══════════════════════════════════════════════════════════ Null-Safety Validation Helpers (Batch 1) ═══════════════════════════════════════════════════════════
  * @param[in] loader Input parameter.
@@ -343,6 +566,564 @@ int resolveMaxTokensWithContextCap(int requested_max_tokens, int context_limit, 
     return resolved;
 }
 }  // namespace
+
+class LlamaTargetVerificationSession final : public ITargetVerificationSession {
+public:
+    LlamaTargetVerificationSession(
+        std::shared_ptr<LlamaWrapper> wrapper,
+        InferenceRequest request, uint64_t seed)
+        : wrapper_(std::move(wrapper)),
+          request_(std::move(request)),
+          inference_lock_(wrapper_->inference_mutex_) {
+        if (request_.grammar_ebnf || request_.grammar_type || request_.json_schema ||
+            !request_.tools.empty()) {
+            throw std::invalid_argument(
+                "Exact multi-token verification does not yet support constrained sampling");
+        }
+        if (request_.lora_adapter_id && !request_.lora_adapter_id->empty()) {
+            throw std::invalid_argument(
+                "Exact multi-token verification does not yet support request LoRA");
+        }
+        auto cached = wrapper_->model_loader_->getOrLoadModelShared(
+            wrapper_->current_model_id_, wrapper_->current_model_path_);
+        if (!cached || !cached->model_handle || !cached->context_handle) {
+            throw std::runtime_error("Target model/context is unavailable");
+        }
+        model_ = reinterpret_cast<llama_model*>(cached->model_handle);
+        context_ = reinterpret_cast<llama_context*>(cached->context_handle);
+        throwIfInterrupted();
+        auto prompt_tokens =
+            wrapper_->tokenizeInternal(model_, request_.prompt, true);
+        throwIfInterrupted();
+        validatePromptTokenCount(prompt_tokens, context_);
+        auto memory = llama_get_memory(context_);
+        if (!memory || !llama_memory_seq_rm(memory, 0, -1, -1)) {
+            throw std::runtime_error("Could not reset target KV memory");
+        }
+        const size_t chunk_limit = std::max<size_t>(
+            1, static_cast<size_t>(llama_n_batch(context_)));
+        for (size_t offset = 0; offset < prompt_tokens.size();) {
+            throwIfInterrupted();
+            const size_t chunk = std::min(chunk_limit, prompt_tokens.size() - offset);
+            auto prompt_batch = llama_batch_get_one(
+                prompt_tokens.data() + offset, static_cast<int32_t>(chunk));
+            if (llama_decode(context_, prompt_batch) != 0) {
+                throw std::runtime_error("Could not evaluate target prompt");
+            }
+            throwIfInterrupted();
+            offset += chunk;
+        }
+        base_position_ = prompt_tokens.empty()
+            ? 0
+            : static_cast<size_t>(llama_memory_seq_pos_max(memory, 0) + 1);
+        const auto* vocab = llama_model_get_vocab(model_);
+        vocabulary_size_ = vocab ? static_cast<size_t>(llama_vocab_n_tokens(vocab)) : 0;
+        if (vocabulary_size_ == 0) {
+            throw std::runtime_error("Target vocabulary is unavailable");
+        }
+        llama_sampler* sampler = makeMultiTokenSampler(
+            request_, static_cast<int32_t>(vocabulary_size_), seed);
+        llama_sampler* clone = sampler ? llama_sampler_clone(sampler) : nullptr;
+        if (!sampler || !clone) {
+            if (clone) llama_sampler_free(clone);
+            if (sampler) llama_sampler_free(sampler);
+            throw std::runtime_error("Target sampler cannot be cloned");
+        }
+        llama_sampler_free(clone);
+        sampler_ = std::make_unique<LlamaSamplerState>(sampler, seed);
+        applyPromptHistory(sampler_->get(), prompt_tokens);
+        tokenizer_fingerprint_ = fingerprintVocabulary(vocab);
+    }
+
+    ~LlamaTargetVerificationSession() override {
+        if (!commit_succeeded_) {
+            const auto outcome = rollback();
+            if (!outcome.ok()) {
+                spdlog::error("Target session rollback failed: {}", outcome.error);
+            }
+        }
+    }
+
+    TargetVerification evaluate(const std::vector<int>& draft_tokens) override {
+        if (auto interrupted = multiTokenInterrupt(request_); !interrupted.ok()) {
+            return {std::move(interrupted), {}, vocabulary_size_,
+                    tokenizer_fingerprint_, identity_()};
+        }
+        TargetVerification result;
+        result.vocabulary_size = vocabulary_size_;
+        result.tokenizer_fingerprint = tokenizer_fingerprint_;
+        result.backend_identity = identity_();
+        try {
+            beginTransaction();
+            llama_sampler* trial = llama_sampler_clone(sampler_->get());
+            if (!trial) {
+                throw std::runtime_error("Could not clone target sampler");
+            }
+            struct TrialGuard {
+                llama_sampler* value;
+                ~TrialGuard() { if (value) llama_sampler_free(value); }
+            } trial_guard{trial};
+
+            result.distributions.reserve(draft_tokens.size() + 1);
+            for (size_t i = 0; i <= draft_tokens.size(); ++i) {
+                float* logits = llama_get_logits_ith(context_, -1);
+                if (!logits) {
+                    throw std::runtime_error("Target logits are unavailable");
+                }
+                result.distributions.push_back(
+                    sampler_->transform(logits, vocabulary_size_, trial));
+                if (i == draft_tokens.size()) break;
+                if (draft_tokens[i] < 0 ||
+                    static_cast<size_t>(draft_tokens[i]) >= vocabulary_size_) {
+                    throw std::invalid_argument("Draft token is outside target vocabulary");
+                }
+                llama_token token = static_cast<llama_token>(draft_tokens[i]);
+                auto batch = llama_batch_get_one(&token, 1);
+                if (llama_decode(context_, batch) != 0) {
+                    throw std::runtime_error("Target draft-token decode failed");
+                }
+                llama_sampler_accept(trial, token);
+                if (auto interrupted = multiTokenInterrupt(request_); !interrupted.ok()) {
+                    result.outcome =
+                        compensateCommitFailure(std::move(interrupted));
+                    return result;
+                }
+            }
+            evaluated_count_ = draft_tokens.size();
+            evaluated_tokens_ = draft_tokens;
+        } catch (const std::invalid_argument& error) {
+            result.outcome = compensateCommitFailure(
+                {MultiTokenStatus::INVALID_ARGUMENT, error.what()});
+        } catch (const std::exception& error) {
+            result.outcome = compensateCommitFailure(
+                {MultiTokenStatus::BACKEND_ERROR, error.what()});
+        }
+        return result;
+    }
+
+    MultiTokenOutcome commit(const MultiTokenCommit& commit) override {
+        if (auto interrupted = multiTokenInterrupt(request_); !interrupted.ok()) {
+            return compensateCommitFailure(std::move(interrupted));
+        }
+        if (commit.accepted_prefix > evaluated_count_ ||
+            commit.terminal_token < 0 ||
+            static_cast<size_t>(commit.terminal_token) >= vocabulary_size_) {
+            return compensateCommitFailure(
+                {MultiTokenStatus::INVALID_ARGUMENT, "Invalid target commit"});
+        }
+        auto memory = llama_get_memory(context_);
+        if (!memory || !llama_memory_seq_rm(
+                memory, 0,
+                static_cast<llama_pos>(base_position_ + commit.accepted_prefix), -1)) {
+            return compensateCommitFailure(
+                {MultiTokenStatus::BACKEND_ERROR, "Target KV rollback failed"});
+        }
+        const auto* vocab = llama_model_get_vocab(model_);
+        size_t accepted_count = 0;
+        std::vector<llama_token> committed_tokens;
+        committed_tokens.reserve(commit.accepted_prefix + 1);
+        bool end_of_generation = false;
+        bool terminal_decoded = false;
+        for (; accepted_count < commit.accepted_prefix; ++accepted_count) {
+            const auto token = static_cast<llama_token>(
+                evaluated_tokens_[accepted_count]);
+            llama_sampler_accept(
+                sampler_->get(), token);
+            if (llama_vocab_is_eog(vocab, token)) {
+                end_of_generation = true;
+                ++accepted_count;
+                break;
+            }
+            committed_tokens.push_back(token);
+        }
+        if (!end_of_generation) {
+            llama_token terminal = static_cast<llama_token>(commit.terminal_token);
+            auto batch = llama_batch_get_one(&terminal, 1);
+            if (llama_decode(context_, batch) != 0) {
+                return compensateCommitFailure(
+                    {MultiTokenStatus::BACKEND_ERROR,
+                     "Target terminal-token commit failed"});
+            }
+            terminal_decoded = true;
+            llama_sampler_accept(sampler_->get(), terminal);
+            if (llama_vocab_is_eog(vocab, terminal)) {
+                end_of_generation = true;
+            } else {
+                committed_tokens.push_back(terminal);
+            }
+        }
+        MultiTokenOutcome outcome;
+        outcome.committed_token_ids.assign(
+            committed_tokens.begin(), committed_tokens.end());
+        outcome.end_of_generation = end_of_generation;
+        try {
+            outcome.committed_text =
+                wrapper_->detokenizeInternal(context_, committed_tokens);
+        } catch (const std::exception& error) {
+            return compensateCommitFailure(
+                {MultiTokenStatus::BACKEND_ERROR,
+                 std::string("Committed-token detokenization failed: ") +
+                     error.what()});
+        }
+        transaction_active_ = true;
+        evaluated_count_ = 0;
+        evaluated_tokens_.clear();
+        base_position_ += accepted_count + (terminal_decoded ? 1u : 0u);
+        commit_succeeded_ = true;
+        return outcome;
+    }
+
+    MultiTokenOutcome rollback() noexcept override {
+        if (!transaction_active_) return {};
+        MultiTokenOutcome outcome;
+        auto memory = context_ ? llama_get_memory(context_) : nullptr;
+        if (!memory || !llama_memory_seq_rm(
+                memory, 0, static_cast<llama_pos>(transaction_position_), -1)) {
+            outcome = {MultiTokenStatus::BACKEND_ERROR,
+                       "Target KV compensation failed"};
+        }
+        base_position_ = transaction_position_;
+        try {
+            sampler_ = std::move(sampler_checkpoint_);
+        } catch (...) {
+            // Member destruction and move assignment for this type do not throw.
+        }
+        evaluated_count_ = 0;
+        evaluated_tokens_.clear();
+        transaction_active_ = false;
+        commit_succeeded_ = false;
+        return outcome;
+    }
+
+private:
+    void throwIfInterrupted() const {
+        if (request_.isCancellationRequested()) {
+            throw std::runtime_error("Request cancelled");
+        }
+        if (request_.isDeadlineExceeded()) {
+            throw std::runtime_error("Request deadline exceeded");
+        }
+    }
+
+    MultiTokenOutcome compensateCommitFailure(MultiTokenOutcome failure) noexcept {
+        auto compensation = rollback();
+        if (!compensation.ok()) {
+            failure.status = MultiTokenStatus::BACKEND_ERROR;
+            failure.error += "; " + compensation.error;
+        }
+        return failure;
+    }
+
+    void beginTransaction() {
+        commit_succeeded_ = false;
+        sampler_checkpoint_ = sampler_->clone();
+        transaction_position_ = base_position_;
+        transaction_active_ = true;
+    }
+
+    [[nodiscard]] std::string identity_() const {
+        return wrapper_->current_model_id_ + ":target";
+    }
+
+    std::shared_ptr<LlamaWrapper> wrapper_;
+    InferenceRequest request_;
+    std::unique_lock<std::recursive_mutex> inference_lock_;
+    llama_model* model_ = nullptr;
+    llama_context* context_ = nullptr;
+    std::unique_ptr<LlamaSamplerState> sampler_;
+    std::unique_ptr<LlamaSamplerState> sampler_checkpoint_;
+    size_t vocabulary_size_ = 0;
+    std::string tokenizer_fingerprint_;
+    size_t base_position_ = 0;
+    size_t transaction_position_ = 0;
+    size_t evaluated_count_ = 0;
+    std::vector<int> evaluated_tokens_;
+    bool transaction_active_ = false;
+    bool commit_succeeded_ = false;
+};
+
+class LlamaDraftGenerationSession final : public IDraftGenerationSession {
+public:
+    LlamaDraftGenerationSession(
+        std::shared_ptr<LlamaWrapper> wrapper,
+        InferenceRequest request, uint64_t seed)
+        : wrapper_(std::move(wrapper)),
+          request_(std::move(request)),
+          inference_lock_(wrapper_->inference_mutex_) {
+        if (!wrapper_->draft_model_ || !wrapper_->draft_context_) {
+            throw std::invalid_argument("No exact draft-model backend is configured");
+        }
+        if (request_.grammar_ebnf || request_.grammar_type || request_.json_schema ||
+            !request_.tools.empty() || request_.lora_adapter_id) {
+            throw std::invalid_argument(
+                "Exact draft generation does not support constrained or adapted sampling");
+        }
+        model_ = wrapper_->draft_model_;
+        context_ = wrapper_->draft_context_;
+        auto cached = wrapper_->model_loader_->getOrLoadModelShared(
+            wrapper_->current_model_id_, wrapper_->current_model_path_);
+        if (!cached || !cached->model_handle) {
+            throw std::runtime_error("Target tokenizer is unavailable");
+        }
+        auto target_model = reinterpret_cast<llama_model*>(cached->model_handle);
+        throwIfInterrupted();
+        auto target_prompt = wrapper_->tokenizeInternal(target_model, request_.prompt, true);
+        throwIfInterrupted();
+        auto draft_prompt = wrapper_->tokenizeInternal(model_, request_.prompt, true);
+        throwIfInterrupted();
+        if (target_prompt != draft_prompt) {
+            throw std::invalid_argument(
+                "Target and draft tokenizers do not produce the same prompt token IDs");
+        }
+        validatePromptTokenCount(draft_prompt, context_);
+        const auto* target_vocab = llama_model_get_vocab(target_model);
+        const auto* draft_vocab = llama_model_get_vocab(model_);
+        if (!target_vocab || !draft_vocab ||
+            llama_vocab_n_tokens(target_vocab) != llama_vocab_n_tokens(draft_vocab)) {
+            throw std::invalid_argument(
+                "Target and draft vocabularies are incompatible");
+        }
+        const std::string target_fingerprint = fingerprintVocabulary(target_vocab);
+        const std::string draft_fingerprint = fingerprintVocabulary(draft_vocab);
+        if (target_fingerprint != draft_fingerprint) {
+            throw std::invalid_argument(
+                "Target and draft tokenizer/vocabulary fingerprints are incompatible");
+        }
+        vocabulary_size_ = static_cast<size_t>(llama_vocab_n_tokens(draft_vocab));
+        auto memory = llama_get_memory(context_);
+        if (!memory || !llama_memory_seq_rm(memory, 0, -1, -1)) {
+            throw std::runtime_error("Could not reset draft KV memory");
+        }
+        const size_t chunk_limit = std::max<size_t>(
+            1, static_cast<size_t>(llama_n_batch(context_)));
+        for (size_t offset = 0; offset < draft_prompt.size();) {
+            throwIfInterrupted();
+            const size_t chunk = std::min(chunk_limit, draft_prompt.size() - offset);
+            auto prompt_batch = llama_batch_get_one(
+                draft_prompt.data() + offset, static_cast<int32_t>(chunk));
+            if (llama_decode(context_, prompt_batch) != 0) {
+                throw std::runtime_error("Could not evaluate draft prompt");
+            }
+            throwIfInterrupted();
+            offset += chunk;
+        }
+        base_position_ = draft_prompt.empty()
+            ? 0
+            : static_cast<size_t>(llama_memory_seq_pos_max(memory, 0) + 1);
+        llama_sampler* sampler = makeMultiTokenSampler(
+            request_, static_cast<int32_t>(vocabulary_size_), seed);
+        llama_sampler* clone = sampler ? llama_sampler_clone(sampler) : nullptr;
+        if (!sampler || !clone) {
+            if (clone) llama_sampler_free(clone);
+            if (sampler) llama_sampler_free(sampler);
+            throw std::runtime_error("Draft sampler cannot be cloned");
+        }
+        llama_sampler_free(clone);
+        sampler_ = std::make_unique<LlamaSamplerState>(sampler, seed);
+        applyPromptHistory(sampler_->get(), draft_prompt);
+        tokenizer_fingerprint_ = draft_fingerprint;
+    }
+
+    ~LlamaDraftGenerationSession() override {
+        if (!commit_succeeded_) {
+            const auto outcome = rollback();
+            if (!outcome.ok()) {
+                spdlog::error("Draft session rollback failed: {}", outcome.error);
+            }
+        }
+    }
+
+    DraftProposal propose(size_t proposal_count) override {
+        DraftProposal result;
+        result.vocabulary_size = vocabulary_size_;
+        result.tokenizer_fingerprint = tokenizer_fingerprint_;
+        result.backend_identity = identity_();
+        if (proposal_count >
+            static_cast<size_t>(std::max(0, wrapper_->config_.speculative_tokens))) {
+            result.outcome = {
+                MultiTokenStatus::INVALID_ARGUMENT,
+                "Proposal exceeds backend capability"};
+            return result;
+        }
+        if (auto interrupted = multiTokenInterrupt(request_); !interrupted.ok()) {
+            result.outcome = std::move(interrupted);
+            return result;
+        }
+        try {
+            beginTransaction();
+        } catch (const std::exception& error) {
+            result.outcome = compensateCommitFailure(
+                {MultiTokenStatus::BACKEND_ERROR, error.what()});
+            return result;
+        }
+        llama_sampler* trial = llama_sampler_clone(sampler_->get());
+        if (!trial) {
+            result.outcome = {
+                MultiTokenStatus::BACKEND_ERROR, "Could not clone draft sampler"};
+            result.outcome =
+                compensateCommitFailure(std::move(result.outcome));
+            return result;
+        }
+        struct TrialGuard {
+            llama_sampler* value;
+            ~TrialGuard() { if (value) llama_sampler_free(value); }
+        } trial_guard{trial};
+        try {
+            result.tokens.reserve(proposal_count);
+            result.distributions.reserve(proposal_count);
+            for (size_t i = 0; i < proposal_count; ++i) {
+                float* logits = llama_get_logits_ith(context_, -1);
+                if (!logits) {
+                    throw std::runtime_error("Draft logits are unavailable");
+                }
+                auto distribution =
+                    sampler_->transform(logits, vocabulary_size_, trial);
+                llama_token token = sampler_->sample(distribution);
+                result.tokens.push_back(token);
+                result.distributions.push_back(std::move(distribution));
+                llama_sampler_accept(trial, token);
+                auto batch = llama_batch_get_one(&token, 1);
+                if (llama_decode(context_, batch) != 0) {
+                    throw std::runtime_error("Draft token decode failed");
+                }
+                if (auto interrupted = multiTokenInterrupt(request_); !interrupted.ok()) {
+                    result.outcome =
+                        compensateCommitFailure(std::move(interrupted));
+                    return result;
+                }
+                if (llama_vocab_is_eog(
+                        llama_model_get_vocab(model_), token)) {
+                    break;
+                }
+            }
+            proposed_count_ = result.tokens.size();
+            proposed_tokens_ = result.tokens;
+        } catch (const std::exception& error) {
+            result.outcome = compensateCommitFailure(
+                {MultiTokenStatus::BACKEND_ERROR, error.what()});
+        }
+        return result;
+    }
+
+    MultiTokenOutcome commit(const MultiTokenCommit& commit) override {
+        if (auto interrupted = multiTokenInterrupt(request_); !interrupted.ok()) {
+            return compensateCommitFailure(std::move(interrupted));
+        }
+        if (commit.accepted_prefix > proposed_count_ ||
+            commit.terminal_token < 0 ||
+            static_cast<size_t>(commit.terminal_token) >= vocabulary_size_) {
+            return compensateCommitFailure(
+                {MultiTokenStatus::INVALID_ARGUMENT, "Invalid draft commit"});
+        }
+        auto memory = llama_get_memory(context_);
+        if (!memory || !llama_memory_seq_rm(
+                memory, 0,
+                static_cast<llama_pos>(base_position_ + commit.accepted_prefix), -1)) {
+            return compensateCommitFailure(
+                {MultiTokenStatus::BACKEND_ERROR, "Draft KV rollback failed"});
+        }
+        const auto* vocab = llama_model_get_vocab(model_);
+        size_t accepted_count = 0;
+        bool end_of_generation = false;
+        bool terminal_decoded = false;
+        for (; accepted_count < commit.accepted_prefix; ++accepted_count) {
+            const auto token = static_cast<llama_token>(
+                proposed_tokens_[accepted_count]);
+            llama_sampler_accept(
+                sampler_->get(), token);
+            if (llama_vocab_is_eog(vocab, token)) {
+                end_of_generation = true;
+                ++accepted_count;
+                break;
+            }
+        }
+        if (!end_of_generation) {
+            llama_token terminal = static_cast<llama_token>(commit.terminal_token);
+            auto batch = llama_batch_get_one(&terminal, 1);
+            if (llama_decode(context_, batch) != 0) {
+                return compensateCommitFailure(
+                    {MultiTokenStatus::BACKEND_ERROR,
+                     "Draft terminal-token commit failed"});
+            }
+            terminal_decoded = true;
+            llama_sampler_accept(sampler_->get(), terminal);
+            end_of_generation = llama_vocab_is_eog(vocab, terminal);
+        }
+        proposed_count_ = 0;
+        proposed_tokens_.clear();
+        base_position_ += accepted_count + (terminal_decoded ? 1u : 0u);
+        commit_succeeded_ = true;
+        return {MultiTokenStatus::OK, {}, {}, {}, end_of_generation};
+    }
+
+    MultiTokenOutcome rollback() noexcept override {
+        if (!transaction_active_) return {};
+        MultiTokenOutcome outcome;
+        auto memory = context_ ? llama_get_memory(context_) : nullptr;
+        if (!memory || !llama_memory_seq_rm(
+                memory, 0, static_cast<llama_pos>(transaction_position_), -1)) {
+            outcome = {MultiTokenStatus::BACKEND_ERROR,
+                       "Draft KV compensation failed"};
+        }
+        base_position_ = transaction_position_;
+        try {
+            sampler_ = std::move(sampler_checkpoint_);
+        } catch (...) {
+            // No-throw move.
+        }
+        proposed_count_ = 0;
+        proposed_tokens_.clear();
+        transaction_active_ = false;
+        commit_succeeded_ = false;
+        return outcome;
+    }
+
+private:
+    void throwIfInterrupted() const {
+        if (request_.isCancellationRequested()) {
+            throw std::runtime_error("Request cancelled");
+        }
+        if (request_.isDeadlineExceeded()) {
+            throw std::runtime_error("Request deadline exceeded");
+        }
+    }
+
+    MultiTokenOutcome compensateCommitFailure(MultiTokenOutcome failure) noexcept {
+        auto compensation = rollback();
+        if (!compensation.ok()) {
+            failure.status = MultiTokenStatus::BACKEND_ERROR;
+            failure.error += "; " + compensation.error;
+        }
+        return failure;
+    }
+
+    void beginTransaction() {
+        commit_succeeded_ = false;
+        sampler_checkpoint_ = sampler_->clone();
+        transaction_position_ = base_position_;
+        transaction_active_ = true;
+    }
+
+    [[nodiscard]] std::string identity_() const {
+        return wrapper_->draft_model_id_ + ":draft";
+    }
+
+    std::shared_ptr<LlamaWrapper> wrapper_;
+    InferenceRequest request_;
+    std::unique_lock<std::recursive_mutex> inference_lock_;
+    llama_model* model_ = nullptr;
+    llama_context* context_ = nullptr;
+    std::unique_ptr<LlamaSamplerState> sampler_;
+    std::unique_ptr<LlamaSamplerState> sampler_checkpoint_;
+    size_t vocabulary_size_ = 0;
+    std::string tokenizer_fingerprint_;
+    size_t base_position_ = 0;
+    size_t transaction_position_ = 0;
+    size_t proposed_count_ = 0;
+    std::vector<int> proposed_tokens_;
+    bool transaction_active_ = false;
+    bool commit_succeeded_ = false;
+};
 
 /**
  * @brief ═══════════════════════════════════════════════════════════ Configuration Validation ═══════════════════════════════════════════════════════════
@@ -491,7 +1272,7 @@ LlamaWrapper::LlamaWrapper(const Config& config)
         );
         spdlog::info("  KV-Cache Reuse: enabled (10-20x first-token speedup)");
     }
-    
+
     // Initialize grammar cache (Phase 3.2)
     if (config_.grammar_config.enabled) {
         GrammarCache::Config grammar_cache_config;
@@ -587,6 +1368,97 @@ LlamaWrapper::LlamaWrapper(const Config& config)
     spdlog::info("  Grammar constraints: {}", config_.grammar_config.enabled ? "enabled" : "disabled");
     spdlog::info("  Vision support: {}", vision_enabled_ ? "enabled" : "disabled");
     spdlog::info("  Output validation: {}", output_validator_ ? "enabled" : "disabled");
+}
+
+MultiTokenBackendCapabilities
+LlamaWrapper::multiTokenCapabilities() const noexcept {
+    MultiTokenBackendCapabilities capabilities;
+    std::lock_guard<std::mutex> lock(mutex_);
+    capabilities.exact_draft_generation =
+        config_.use_speculative_decoding && draft_model_ && draft_context_;
+    capabilities.exact_target_verification =
+        model_loader_ != nullptr && !current_model_id_.empty();
+    capabilities.kv_rollback = capabilities.exact_target_verification;
+    capabilities.sampler_clone_apply_accept =
+        capabilities.exact_target_verification;
+    capabilities.transformed_distributions =
+        capabilities.exact_target_verification;
+    capabilities.max_proposal_tokens =
+        capabilities.exact_draft_generation
+            ? static_cast<size_t>(std::max(0, config_.speculative_tokens))
+            : 0;
+    return capabilities;
+}
+
+MultiTokenSessionOpen<IDraftGenerationSession>
+LlamaWrapper::openDraftGenerationSession(
+    const InferenceRequest& request, uint64_t sampler_seed) {
+    if (auto interrupted = multiTokenInterrupt(request); !interrupted.ok()) {
+        return {interrupted, {}};
+    }
+    try {
+        auto capabilities = multiTokenCapabilities();
+        if (!capabilities.exact_draft_generation ||
+            capabilities.max_proposal_tokens == 0) {
+            return {{MultiTokenStatus::UNSUPPORTED,
+                     "Exact llama.cpp draft generation requires a loaded draft model"},
+                    {}};
+        }
+        auto owner = weak_from_this().lock();
+        if (!owner) {
+            return {{MultiTokenStatus::UNSUPPORTED,
+                     "Exact multi-token draft sessions require shared wrapper ownership"},
+                    {}};
+        }
+        return {{MultiTokenStatus::OK, {}},
+                std::make_unique<LlamaDraftGenerationSession>(
+                    std::move(owner), request, sampler_seed)};
+    } catch (const std::invalid_argument& error) {
+        if (auto interrupted = multiTokenInterrupt(request); !interrupted.ok()) {
+            return {interrupted, {}};
+        }
+        return {{MultiTokenStatus::UNSUPPORTED, error.what()}, {}};
+    } catch (const std::exception& error) {
+        if (auto interrupted = multiTokenInterrupt(request); !interrupted.ok()) {
+            return {interrupted, {}};
+        }
+        return {{MultiTokenStatus::BACKEND_ERROR, error.what()}, {}};
+    }
+}
+
+MultiTokenSessionOpen<ITargetVerificationSession>
+LlamaWrapper::openTargetVerificationSession(
+    const InferenceRequest& request, uint64_t sampler_seed) {
+    if (auto interrupted = multiTokenInterrupt(request); !interrupted.ok()) {
+        return {interrupted, {}};
+    }
+    try {
+        auto capabilities = multiTokenCapabilities();
+        if (!capabilities.exact_target_verification) {
+            return {{MultiTokenStatus::UNSUPPORTED,
+                     "Exact target verification requires a loaded llama.cpp model"},
+                    {}};
+        }
+        auto owner = weak_from_this().lock();
+        if (!owner) {
+            return {{MultiTokenStatus::UNSUPPORTED,
+                     "Exact multi-token target sessions require shared wrapper ownership"},
+                    {}};
+        }
+        return {{MultiTokenStatus::OK, {}},
+                std::make_unique<LlamaTargetVerificationSession>(
+                    std::move(owner), request, sampler_seed)};
+    } catch (const std::invalid_argument& error) {
+        if (auto interrupted = multiTokenInterrupt(request); !interrupted.ok()) {
+            return {interrupted, {}};
+        }
+        return {{MultiTokenStatus::UNSUPPORTED, error.what()}, {}};
+    } catch (const std::exception& error) {
+        if (auto interrupted = multiTokenInterrupt(request); !interrupted.ok()) {
+            return {interrupted, {}};
+        }
+        return {{MultiTokenStatus::BACKEND_ERROR, error.what()}, {}};
+    }
 }
 
 LlamaWrapper::~LlamaWrapper() {
@@ -799,6 +1671,21 @@ bool LlamaWrapper::loadModel(
                           "Loaded model has no exact placement plan");
         return false;
     }
+    const bool observed_offload =
+        model->info.metadata.value("runtime_offload_kqv", false);
+    const auto observed_residency =
+        model->info.metadata.value("runtime_kv_residency", std::string{});
+    const auto observed_host_kv =
+        model->info.metadata.value("runtime_kv_bytes_host",
+                                   std::uint64_t{0});
+    if (observed_offload != model->placement_plan->offload_kqv ||
+        observed_residency != model->placement_plan->kv_residency ||
+        observed_host_kv != model->placement_plan->kv_bytes_host) {
+        transitionToState(
+            WrapperState::ERROR_STATE,
+            "Observed llama.cpp KV placement differs from the exact plan");
+        return false;
+    }
     active_placement_plan_ = model->placement_plan;
 
     const auto model_fingerprint =
@@ -814,8 +1701,9 @@ bool LlamaWrapper::loadModel(
     // Load draft model if speculative decoding enabled
     if (config_.use_speculative_decoding && !config_.draft_model_path.empty()) {
         if (!loadDraftModel(config_.draft_model_path)) {
-            spdlog::warn("Failed to load draft model, speculative decoding disabled");
-            config_.use_speculative_decoding = false;
+            spdlog::warn(
+                "Failed to load configured exact draft model; multi-token generation "
+                "will return UNSUPPORTED");
         }
     }
     
@@ -1399,9 +2287,11 @@ InferenceResponse LlamaWrapper::generate(const InferenceRequest& request) {
 
             // TOCTOU guard: verify model identity didn't change during reload
             if (current_model_id_ != reload_model_id && !current_model_id_.empty()) {
-                spdlog::warn("Model identity changed during reload: expected {}, got {}. "
-                             "Proceeding with current model.",
-                             reload_model_id, current_model_id_);
+                const std::string mismatch =
+                    "Model identity changed during reload: expected " +
+                    reload_model_id + ", got " + current_model_id_;
+                spdlog::error("{}", mismatch);
+                throw std::runtime_error(mismatch);
             }
 
             if (!reload_ok) {
@@ -1426,12 +2316,28 @@ InferenceResponse LlamaWrapper::generate(const InferenceRequest& request) {
     if (current_model_id_.empty()) {
         throw std::runtime_error("No model loaded");
     }
+    if (safe_request.placement_plan) {
+        if (!active_placement_plan_) {
+            throw std::runtime_error(
+                "Inference request has an authorized plan but no active placement exists");
+        }
+        const auto& requested = *safe_request.placement_plan;
+        const auto& active = *active_placement_plan_;
+        if (requested.model_id != active.model_id ||
+            requested.artifact_sha256 != active.artifact_sha256 ||
+            requested.quantization_digest != active.quantization_digest ||
+            requested.attention != active.attention ||
+            requested.draft_strategy != active.draft_strategy) {
+            throw std::runtime_error(
+                "Inference request placement does not match the active model placement");
+        }
+    }
     
     spdlog::debug("Generating response for prompt (length: {}, max_tokens={})",
                   safe_request.prompt.length(), safe_request.max_tokens);
     
     // Check if speculative decoding is available and enabled
-    if (config_.use_speculative_decoding && draft_model_ && draft_context_) {
+    if (config_.use_speculative_decoding) {
         spdlog::debug("Using speculative decoding");
         lock.unlock();
         auto response = generateSpeculative(safe_request);
@@ -1485,127 +2391,6 @@ InferenceResponse LlamaWrapper::generate(const InferenceRequest& request) {
         throw;
     }
     return response;
-}
-
-/**
- * @brief Generate Draft Tokens.
- * @param[in] request Input parameter.
- * @param[in] k Input parameter.
- * @param[in] vocab_size_hint Input parameter.
- * @return Return value.
- * @throws std::invalid_argument if an error occurs.
- * @throws std::runtime_error if an error occurs.
- * @details Calls: lock(), empty(), get(), getOrLoadModelShared(), tokenizeInternal(), llama_get_memory(), llama_memory_seq_rm(), llama_batch_get_one().
- */
-ILLMPlugin::DraftTokensResult LlamaWrapper::generateDraftTokens(
-    const InferenceRequest& request,
-    size_t k,
-    size_t vocab_size_hint
-) {
-    if (k == 0) {
-        throw std::invalid_argument("generateDraftTokens requires k > 0");
-    }
-
-    std::lock_guard<std::recursive_mutex> inference_lock(inference_mutex_);
-    std::lock_guard<std::mutex> lock(mutex_);
-
-    if (current_model_id_.empty() && !configured_model_id_.empty()) {
-        current_model_id_ = configured_model_id_;
-    }
-    if (current_model_path_.empty() && !configured_model_path_.empty()) {
-        current_model_path_ = configured_model_path_;
-    }
-    if (current_model_id_.empty()) {
-        throw std::runtime_error("No model loaded for draft token generation");
-    }
-
-    auto* const model_loader = model_loader_.get();
-    if (!model_loader) {
-        throw std::runtime_error("Model loader is not initialized");
-    }
-
-    auto cached = model_loader->getOrLoadModelShared(current_model_id_, current_model_path_);
-    if (!cached) {
-        throw std::runtime_error("Model failed to load for draft token generation");
-    }
-
-    void* model_handle = cached->model_handle;
-    void* context_handle = cached->context_handle;
-    if (!model_handle || !context_handle) {
-        throw std::runtime_error("Model/context handle is null for draft token generation");
-    }
-    auto* lmodel = reinterpret_cast<llama_model*>(model_handle);
-    auto* lctx   = reinterpret_cast<llama_context*>(context_handle);
-    if (!lmodel || !lctx) {
-        throw std::runtime_error("Model/context not initialized for draft token generation");
-    }
-
-    auto prompt_tokens = tokenizeInternal(lmodel, request.prompt, true);
-    validatePromptTokenCount(prompt_tokens, lctx);
-
-    llama_memory_t mem = llama_get_memory(lctx);
-    if (mem) {
-        llama_memory_seq_rm(mem, 0, -1, -1);
-    }
-
-    llama_batch prompt_batch = llama_batch_get_one(prompt_tokens.data(), static_cast<int32_t>(prompt_tokens.size()));
-    if (llama_decode(lctx, prompt_batch) != 0) {
-        throw std::runtime_error("Failed to evaluate prompt for draft token generation");
-    }
-
-    const llama_vocab* vocab = llama_model_get_vocab(lmodel);
-    if (!vocab) {
-        throw std::runtime_error("Failed to get model vocabulary for draft generation");
-    }
-    const int32_t n_vocab = llama_vocab_n_tokens(vocab);
-    if (n_vocab <= 0) {
-        throw std::runtime_error("Model returned non-positive vocabulary size for draft generation");
-    }
-    const llama_token eos_token = llama_vocab_eos(vocab);
-    const size_t produced_vocab_size = static_cast<size_t>(n_vocab);
-    if (vocab_size_hint > 0 && vocab_size_hint != produced_vocab_size) {
-        spdlog::debug(
-            "generateDraftTokens: vocab_size_hint={} differs from model vocab={} (using model vocab)",
-            vocab_size_hint, produced_vocab_size);
-    }
-
-    const float temperature = request.temperature > 0.0f ? request.temperature : 0.7f;
-    const float top_p = request.top_p > 0.0f ? request.top_p : 0.9f;
-
-    ILLMPlugin::DraftTokensResult result;
-    result.vocab_size = produced_vocab_size;
-    result.tokens.reserve(k);
-    result.logits.reserve(k);
-
-    for (size_t i = 0; i < k; ++i) {
-        float* logits_ptr = llama_get_logits_ith(lctx, -1);
-        if (!logits_ptr) {
-            throw std::runtime_error("llama_get_logits_ith returned null");
-        }
-
-        std::vector<float> logit_row(produced_vocab_size, 0.0f);
-        for (size_t j = 0; j < produced_vocab_size; ++j) {
-            logit_row[j] = logits_ptr[j];
-        }
-
-        const llama_token next_token = sampleTokenInternal(
-            lctx, lmodel, logits_ptr, n_vocab, temperature, top_p, nullptr);
-
-        result.tokens.push_back(static_cast<int>(next_token));
-        result.logits.push_back(std::move(logit_row));
-
-        llama_token next_token_batch = next_token;
-        llama_batch next_batch = llama_batch_get_one(&next_token_batch, 1);
-        if (llama_decode(lctx, next_batch) != 0) {
-            throw std::runtime_error("Failed to decode draft token");
-        }
-
-        if (next_token == eos_token) {
-            break;
-        }
-    }
-
-    return result;
 }
 
 /**
@@ -1886,6 +2671,13 @@ std::vector<int> LlamaWrapper::tokenizeForBridge(
         result.push_back(static_cast<int>(token));
     }
     return result;
+}
+
+std::vector<int> LlamaWrapper::tokenizeForRequestV1(
+    const std::string& text,
+    bool add_special_tokens
+) {
+    return tokenizeForBridge(text, add_special_tokens);
 }
 
 /**
@@ -2852,6 +3644,10 @@ bool LlamaWrapper::loadDraftModel(const std::string& draft_path) {
     draft_ctx_params.n_ctx = config_.rope_scaling.enabled ? config_.rope_scaling.max_context : config_.n_ctx;
     draft_ctx_params.n_batch = config_.n_batch * 2;  // Draft can use larger batch
     draft_ctx_params.n_threads = config_.n_threads;
+    draft_ctx_params.flash_attn_type =
+        config_.use_flash_attn
+            ? LLAMA_FLASH_ATTN_TYPE_ENABLED
+            : LLAMA_FLASH_ATTN_TYPE_DISABLED;
     
     // Apply same RoPE scaling to draft model
     if (config_.rope_scaling.enabled) {
@@ -2896,6 +3692,15 @@ bool LlamaWrapper::loadDraftModel(const std::string& draft_path) {
     
     if (!draft_context_) {
         errors::logError(errors::ErrorCode::ERR_LLM_CONTEXT_CREATION_FAILED, "draft model");
+        llama_model_free(draft_model_);
+        draft_model_ = nullptr;
+        return false;
+    }
+    if (!llama_graph_reserve(draft_context_, 1, 1, 1)) {
+        spdlog::error(
+            "llama.cpp could not reserve the exact draft context graph");
+        llama_free(draft_context_);
+        draft_context_ = nullptr;
         llama_model_free(draft_model_);
         draft_model_ = nullptr;
         return false;
@@ -3031,6 +3836,97 @@ void LlamaWrapper::synchronizeDraftToTarget(const std::vector<llama_token>& acce
  * @details Calls: std::chrono::high_resolution_clock::now(), get(), getOrLoadModelShared(), spdlog::warn(), generateRegular(), empty(), spdlog::info(), isLoRALoaded().
  */
 InferenceResponse LlamaWrapper::generateSpeculative(const InferenceRequest& request) {
+    InferenceResponse response;
+    response.request_id = request.request_id;
+    response.trace_id = request.trace_id;
+    response.span_id = request.span_id;
+    response.model_used = current_model_id_ + " (exact speculative)";
+
+    auto target_open = openTargetVerificationSession(request, 0);
+    if (!target_open.ok()) {
+        response.success = false;
+        response.error_message =
+            multiTokenStatusName(target_open.outcome.status) +
+            std::string(": ") + target_open.outcome.error;
+        return response;
+    }
+    auto draft_open = openDraftGenerationSession(request, 0);
+    if (!draft_open.ok()) {
+        const auto compensation = target_open.session->rollback();
+        if (!compensation.ok()) {
+            response.success = false;
+            response.error_message =
+                multiTokenStatusName(draft_open.outcome.status) +
+                std::string(": ") + draft_open.outcome.error +
+                "; target compensation failed: " + compensation.error;
+            return response;
+        }
+        response.success = false;
+        response.error_message =
+            multiTokenStatusName(draft_open.outcome.status) +
+            std::string(": ") + draft_open.outcome.error;
+        return response;
+    }
+
+    bool max_tokens_capped = false;
+    const int max_tokens =
+        resolveMaxTokensWithContextCap(request.max_tokens, config_.n_ctx, max_tokens_capped);
+    SpeculativeDecoder::Config decoder_config;
+    decoder_config.k = static_cast<size_t>(
+        std::max(0, config_.speculative_tokens));
+    SpeculativeDecoder decoder(decoder_config);
+    const auto cached =
+        model_loader_->getOrLoadModelShared(current_model_id_, current_model_path_);
+    auto* output_context =
+        cached ? reinterpret_cast<llama_context*>(cached->context_handle) : nullptr;
+    std::vector<int> generated;
+    generated.reserve(static_cast<size_t>(std::max(0, max_tokens)));
+    MultiTokenOutcome final_outcome;
+    while (generated.size() < static_cast<size_t>(std::max(0, max_tokens))) {
+        const size_t remaining =
+            static_cast<size_t>(std::max(0, max_tokens)) - generated.size();
+        const size_t proposal_count =
+            std::min(decoder.getConfig().k,
+                     remaining > 0 ? remaining - 1 : 0);
+        auto [outcome, verified] = decoder.verifyAndCommit(
+            *draft_open.session, *target_open.session, proposal_count);
+        if (!outcome.ok()) {
+            response.success = false;
+            response.error_message =
+                multiTokenStatusName(outcome.status) +
+                std::string(": ") + outcome.error;
+            return response;
+        }
+        final_outcome = outcome;
+        for (const int token : outcome.committed_token_ids) {
+            if (generated.size() >= static_cast<size_t>(std::max(0, max_tokens))) break;
+            generated.push_back(token);
+        }
+        if (generated.size() == 0 && !outcome.end_of_generation) {
+            response.success = false;
+            response.error_message =
+                "Exact speculative backend committed no tokens";
+            return response;
+        }
+        if (outcome.end_of_generation) break;
+    }
+    response.text = detokenizeInternal(
+        output_context, generated);
+    response.multi_token_outcome = std::move(final_outcome);
+    response.tokens_generated = static_cast<int>(generated.size());
+    response.success = true;
+    response.metadata["speculative_decoding"] = true;
+    response.metadata["exact_multi_token"] = true;
+    if (request.stream_callback) {
+        for (const int token : generated) {
+            request.stream_callback(detokenizeInternal(
+                output_context, {token}));
+        }
+    }
+    return response;
+}
+
+#if 0
     auto start_time = std::chrono::high_resolution_clock::now();
     
     // Get target model with shared ownership for thread safety
@@ -3132,7 +4028,6 @@ InferenceResponse LlamaWrapper::generateSpeculative(const InferenceRequest& requ
         if (n_vocab <= 0) {
             throw std::runtime_error("Target model returned non-positive vocabulary size");
         }
-        llama_token eos_token = llama_vocab_eos(vocab);
         
         bool max_tokens_capped = false;
         int max_tokens = resolveMaxTokensWithContextCap(request.max_tokens, config_.n_ctx, max_tokens_capped);
@@ -3320,6 +4215,8 @@ InferenceResponse LlamaWrapper::generateSpeculative(const InferenceRequest& requ
  * @throws std::runtime_error if an error occurs.
  * @details Calls: std::chrono::high_resolution_clock::now(), get(), getOrLoadModelShared(), empty(), spdlog::info(), spdlog::warn(), isLoRALoaded(), applyLoRA().
  */
+#endif
+
 InferenceResponse LlamaWrapper::generateRegular(const InferenceRequest& request) {
     // This is the existing generate() implementation extracted
     // Fallback for when speculative decoding is not available
@@ -3466,7 +4363,7 @@ InferenceResponse LlamaWrapper::generateRegular(const InferenceRequest& request)
                 lctx, lmodel, logits, n_vocab, temperature, top_p, nullptr
             );
             
-            if (next_token == eos_token) {
+            if (llama_vocab_is_eog(vocab, next_token)) {
                 break;
             }
             
@@ -3590,6 +4487,7 @@ void LlamaWrapper::startBatchMode() {
                   cached->placement_plan->maximum_kv_tokens;
         sched_config.lookup_table_bytes_per_request =
             cached->placement_plan->lookup_table_bytes;
+        sched_config.placement_plan = cached->placement_plan;
 
         batch_scheduler_ = std::make_unique<ContinuousBatchScheduler>(
             sched_config,
@@ -3666,8 +4564,8 @@ std::string LlamaWrapper::submitBatchRequest(
     }
     lock.unlock();
 
-    // Submit request to scheduler
-    std::string request_id = batch_scheduler->submitRequest(request, priority, callback);
+    std::string request_id =
+        batch_scheduler->submitRequest(request, priority, callback);
     
     spdlog::debug("Batch request submitted: {} (priority: {})",
                   request_id, static_cast<int>(priority));

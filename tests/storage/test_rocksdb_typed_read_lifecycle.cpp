@@ -4,6 +4,7 @@
 #include "storage/storage_engine.h"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 #include <rocksdb/env.h>
 #include <rocksdb/utilities/checkpoint.h>
 #include <rocksdb/utilities/transaction_db.h>
@@ -18,6 +19,10 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 
 #if defined(__has_include)
 #if __has_include(<rocksdb/utilities/backup_engine.h>)
@@ -185,6 +190,22 @@ protected:
     void TearDown() override {
         std::error_code ignored;
         std::filesystem::remove_all(path_, ignored);
+        std::filesystem::remove(
+            path_.string() + ".themis-rocksdb-owner.lock", ignored);
+        std::filesystem::remove_all(
+            path_.string() + ".restore-staging", ignored);
+        std::filesystem::remove_all(
+            path_.string() + ".pre-restore", ignored);
+        std::filesystem::remove(
+            path_.string() + ".restore-transaction", ignored);
+        std::filesystem::remove_all(
+            path_.string() + ".backup-restore-materialized", ignored);
+        std::filesystem::remove_all(
+            path_.string() + ".pitr-pre-restore", ignored);
+        std::filesystem::remove_all(
+            path_.string() + ".pitr-failed-target", ignored);
+        std::filesystem::remove(
+            path_.string() + ".pitr-transaction", ignored);
         std::filesystem::remove_all(
             path_.string() + "-engine", ignored);
         std::filesystem::remove_all(
@@ -1061,7 +1082,11 @@ TEST_F(RocksDbTypedReadLifecycleTest,
         marker << "invalid staged restore";
     }
 
-    EXPECT_FALSE(db.restoreFromCheckpoint(invalid_checkpoint.string()));
+    const auto restore =
+        db.restoreFromCheckpointDetailed(invalid_checkpoint.string());
+    EXPECT_FALSE(restore.ok);
+    EXPECT_EQ(restore.phase,
+              RocksDBWrapper::CheckpointRestorePhase::Validation);
     EXPECT_TRUE(db.isOpen());
     const auto original = db.getString("original");
     ASSERT_TRUE(original);
@@ -1070,6 +1095,385 @@ TEST_F(RocksDbTypedReadLifecycleTest,
 
     std::error_code ignored;
     std::filesystem::remove_all(invalid_checkpoint, ignored);
+}
+
+#if defined(_WIN32)
+TEST_F(RocksDbTypedReadLifecycleTest,
+       CheckpointCopyFailurePreservesOpenStoreAndExplicitPhase) {
+    RocksDBWrapper db(config());
+    ASSERT_TRUE(db.open());
+    ASSERT_TRUE(db.put("copy-current", std::string("preserved")));
+    const auto checkpoint =
+        path_.parent_path() /
+        (path_.filename().string() + "-copy-failure-checkpoint");
+    ASSERT_TRUE(db.createCheckpoint(checkpoint.string()));
+
+    const auto locked_file = checkpoint / "locked-source-file";
+    {
+        std::ofstream output(locked_file, std::ios::binary);
+        output << "must fail while copying";
+    }
+    HANDLE locked_handle = CreateFileW(
+        locked_file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    ASSERT_NE(locked_handle, INVALID_HANDLE_VALUE);
+
+    const auto restore =
+        db.restoreFromCheckpointDetailed(checkpoint.string());
+    CloseHandle(locked_handle);
+
+    EXPECT_FALSE(restore.ok);
+    EXPECT_EQ(restore.phase,
+              RocksDBWrapper::CheckpointRestorePhase::Staging);
+    EXPECT_TRUE(db.isOpen());
+    const auto current = db.getString("copy-current");
+    ASSERT_TRUE(current);
+    EXPECT_EQ(current.value(), std::optional<std::string>{"preserved"});
+    EXPECT_FALSE(std::filesystem::exists(
+        std::filesystem::path(path_.string() + ".restore-staging")));
+    EXPECT_FALSE(std::filesystem::exists(
+        std::filesystem::path(path_.string() + ".pre-restore")));
+    EXPECT_FALSE(std::filesystem::exists(
+        std::filesystem::path(path_.string() + ".restore-transaction")));
+    ASSERT_TRUE(db.close());
+
+    RocksDBWrapper restarted(config());
+    ASSERT_TRUE(restarted.open());
+    const auto after_restart = restarted.getString("copy-current");
+    ASSERT_TRUE(after_restart);
+    EXPECT_EQ(after_restart.value(),
+              std::optional<std::string>{"preserved"});
+    ASSERT_TRUE(restarted.close());
+
+    std::error_code ignored;
+    std::filesystem::remove_all(checkpoint, ignored);
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       PrePromotionRenameFailurePreservesOriginalAcrossRestart) {
+    RocksDBWrapper db(config());
+    ASSERT_TRUE(db.open());
+    ASSERT_TRUE(db.put("promotion-current", std::string("preserved")));
+    const auto checkpoint =
+        path_.parent_path() /
+        (path_.filename().string() + "-promotion-failure-checkpoint");
+    ASSERT_TRUE(db.createCheckpoint(checkpoint.string()));
+
+    HANDLE target_handle = CreateFileW(
+        path_.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    ASSERT_NE(target_handle, INVALID_HANDLE_VALUE);
+
+    const auto restore =
+        db.restoreFromCheckpointDetailed(checkpoint.string());
+    CloseHandle(target_handle);
+
+    EXPECT_FALSE(restore.ok);
+    EXPECT_EQ(restore.phase,
+              RocksDBWrapper::CheckpointRestorePhase::Publication);
+    EXPECT_TRUE(db.isOpen());
+    const auto current = db.getString("promotion-current");
+    ASSERT_TRUE(current);
+    EXPECT_EQ(current.value(), std::optional<std::string>{"preserved"});
+    EXPECT_FALSE(std::filesystem::exists(
+        std::filesystem::path(path_.string() + ".restore-staging")));
+    EXPECT_FALSE(std::filesystem::exists(
+        std::filesystem::path(path_.string() + ".pre-restore")));
+    EXPECT_FALSE(std::filesystem::exists(
+        std::filesystem::path(path_.string() + ".restore-transaction")));
+    ASSERT_TRUE(db.close());
+
+    RocksDBWrapper restarted(config());
+    ASSERT_TRUE(restarted.open());
+    const auto after_restart = restarted.getString("promotion-current");
+    ASSERT_TRUE(after_restart);
+    EXPECT_EQ(after_restart.value(),
+              std::optional<std::string>{"preserved"});
+    ASSERT_TRUE(restarted.close());
+
+    std::error_code ignored;
+    std::filesystem::remove_all(checkpoint, ignored);
+}
+#endif
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       RestartRollsBackInterruptedPrePromotionRestore) {
+    RocksDBWrapper db(config());
+    ASSERT_TRUE(db.open());
+    ASSERT_TRUE(db.put("interrupted-current", std::string("preserved")));
+    const auto checkpoint =
+        path_.parent_path() /
+        (path_.filename().string() + "-interrupted-checkpoint");
+    ASSERT_TRUE(db.createCheckpoint(checkpoint.string()));
+    ASSERT_TRUE(db.close());
+
+    const auto original = std::filesystem::path(
+        path_.string() + ".pre-restore");
+    const auto staging = std::filesystem::path(
+        path_.string() + ".restore-staging");
+    const auto transaction = std::filesystem::path(
+        path_.string() + ".restore-transaction");
+    std::error_code ec;
+    std::filesystem::rename(path_, original, ec);
+    ASSERT_FALSE(ec);
+    std::filesystem::copy(
+        checkpoint, staging,
+        std::filesystem::copy_options::recursive, ec);
+    ASSERT_FALSE(ec);
+    {
+        std::ofstream state(transaction, std::ios::binary | std::ios::trunc);
+        state << "publishing";
+    }
+
+    RocksDBWrapper restarted(config());
+    ASSERT_TRUE(restarted.open());
+    const auto current = restarted.getString("interrupted-current");
+    ASSERT_TRUE(current);
+    EXPECT_EQ(current.value(), std::optional<std::string>{"preserved"});
+    ASSERT_TRUE(restarted.close());
+    EXPECT_FALSE(std::filesystem::exists(staging));
+    EXPECT_FALSE(std::filesystem::exists(original));
+    EXPECT_FALSE(std::filesystem::exists(transaction));
+
+    std::filesystem::remove_all(checkpoint, ec);
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       ActiveRestoreOwnerBlocksRecoveryBeforeMutation) {
+    RocksDBWrapper db(config());
+    ASSERT_TRUE(db.open());
+    ASSERT_TRUE(db.put("owner-lock", std::string("active")));
+
+    const auto transaction = std::filesystem::path(
+        path_.string() + ".restore-transaction");
+    const auto staging = std::filesystem::path(
+        path_.string() + ".restore-staging");
+    ASSERT_TRUE(std::filesystem::create_directories(staging));
+    {
+        std::ofstream output(transaction,
+                             std::ios::binary | std::ios::trunc);
+        output << "publishing";
+    }
+
+    RocksDBWrapper contender(config());
+    EXPECT_FALSE(contender.open());
+    EXPECT_TRUE(std::filesystem::exists(transaction));
+    EXPECT_TRUE(std::filesystem::exists(staging));
+
+    std::error_code ec;
+    std::filesystem::remove(transaction, ec);
+    ASSERT_FALSE(ec);
+    std::filesystem::remove_all(staging, ec);
+    ASSERT_FALSE(ec);
+    ASSERT_TRUE(db.close());
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       RestartCleansInterruptedBackupMaterializationWithoutMutation) {
+    RocksDBWrapper db(config());
+    ASSERT_TRUE(db.open());
+    ASSERT_TRUE(db.put("backup-materialize", std::string("active")));
+    ASSERT_TRUE(db.close());
+
+    const auto materialized = std::filesystem::path(
+        path_.string() + ".backup-restore-materialized");
+    ASSERT_TRUE(std::filesystem::create_directories(materialized));
+    {
+        std::ofstream output(materialized / "partial");
+        output << "incomplete";
+    }
+    const auto journal = std::filesystem::path(
+        path_.string() + ".backup-manager-restore-transaction");
+    {
+        std::ofstream output(journal, std::ios::binary | std::ios::trunc);
+        output << R"({"state":"materializing"})";
+    }
+
+    RocksDBWrapper restarted(config());
+    ASSERT_TRUE(restarted.open());
+    EXPECT_FALSE(std::filesystem::exists(materialized));
+    EXPECT_FALSE(std::filesystem::exists(journal));
+    const auto value = restarted.getString("backup-materialize");
+    ASSERT_TRUE(value);
+    EXPECT_EQ(value.value(), std::optional<std::string>{"active"});
+    ASSERT_TRUE(restarted.close());
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       RestartFinalizesCommittedCompressedPublicationJournal) {
+    RocksDBWrapper db(config());
+    ASSERT_TRUE(db.open());
+    ASSERT_TRUE(db.put("published", std::string("active")));
+    const auto materialized =
+        std::filesystem::path(path_.string() + ".backup-restore-materialized");
+    ASSERT_TRUE(db.createCheckpoint(materialized.string()));
+    ASSERT_TRUE(db.close());
+
+    const auto checkpoint_transaction =
+        std::filesystem::path(path_.string() + ".restore-transaction");
+    {
+        std::ofstream output(
+            checkpoint_transaction, std::ios::binary | std::ios::trunc);
+        output << "committed";
+    }
+    const auto journal =
+        std::filesystem::path(path_.string() +
+                              ".backup-manager-restore-transaction");
+    {
+        std::ofstream output(journal, std::ios::binary | std::ios::trunc);
+        output << R"({"state":"checkpoint-committed"})";
+    }
+
+    RocksDBWrapper restarted(config());
+    ASSERT_TRUE(restarted.open());
+    const auto value = restarted.getString("published");
+    ASSERT_TRUE(value);
+    EXPECT_EQ(value.value(), std::optional<std::string>{"active"});
+    EXPECT_FALSE(std::filesystem::exists(materialized));
+    EXPECT_FALSE(std::filesystem::exists(journal));
+    EXPECT_FALSE(std::filesystem::exists(checkpoint_transaction));
+    ASSERT_TRUE(restarted.close());
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       RestartRecoversArmedPitrToPreReplayState) {
+    RocksDBWrapper db(config());
+    ASSERT_TRUE(db.open());
+    ASSERT_TRUE(db.put("pitr-live", std::string("pre-replay")));
+    const auto pre_checkpoint =
+        std::filesystem::path(path_.string() + ".pitr-pre-restore");
+    ASSERT_TRUE(db.createCheckpoint(pre_checkpoint.string()));
+    ASSERT_TRUE(db.put("pitr-partial", std::string("must-roll-back")));
+    ASSERT_TRUE(db.close());
+
+    const auto journal =
+        std::filesystem::path(path_.string() + ".pitr-transaction");
+    {
+        std::ofstream output(journal, std::ios::binary | std::ios::trunc);
+        output << nlohmann::json{
+            {"state", "armed"},
+            {"checkpoint", pre_checkpoint.string()},
+            {"failed_target",
+             (path_.string() + ".pitr-failed-target")}}.dump();
+    }
+
+    RocksDBWrapper restarted(config());
+    ASSERT_TRUE(restarted.open());
+    const auto live = restarted.getString("pitr-live");
+    const auto partial = restarted.getString("pitr-partial");
+    ASSERT_TRUE(live);
+    ASSERT_TRUE(partial);
+    EXPECT_EQ(live.value(), std::optional<std::string>{"pre-replay"});
+    EXPECT_FALSE(partial.value());
+    EXPECT_FALSE(std::filesystem::exists(journal));
+    EXPECT_FALSE(std::filesystem::exists(pre_checkpoint));
+    ASSERT_TRUE(restarted.close());
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       RestartRemovesOrphanPitrCheckpointBeforeJournalPublication) {
+    RocksDBWrapper db(config());
+    ASSERT_TRUE(db.open());
+    ASSERT_TRUE(db.put("orphan", std::string("active")));
+    ASSERT_TRUE(db.close());
+
+    const auto orphan =
+        std::filesystem::path(path_.string() + ".pitr-pre-restore");
+    const auto orphan_temp =
+        std::filesystem::path(path_.string() + ".pitr-transaction.tmp");
+    ASSERT_TRUE(std::filesystem::create_directories(orphan));
+    {
+        std::ofstream output(orphan_temp, std::ios::binary | std::ios::trunc);
+        output << R"({"state":"armed"})";
+    }
+
+    RocksDBWrapper restarted(config());
+    ASSERT_TRUE(restarted.open());
+    EXPECT_FALSE(std::filesystem::exists(orphan));
+    EXPECT_FALSE(std::filesystem::exists(orphan_temp));
+    const auto value = restarted.getString("orphan");
+    ASSERT_TRUE(value);
+    EXPECT_EQ(value.value(), std::optional<std::string>{"active"});
+    ASSERT_TRUE(restarted.close());
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       ClosedWrapperRestoreRecoversStalePitrBeforeMutation) {
+    RocksDBWrapper db(config());
+    ASSERT_TRUE(db.open());
+    ASSERT_TRUE(db.put("direct-pitr", std::string("pre-replay")));
+    const auto requested =
+        path_.parent_path() /
+        (path_.filename().string() + "-direct-requested-checkpoint");
+    ASSERT_TRUE(db.createCheckpoint(requested.string()));
+    const auto pitr_checkpoint =
+        std::filesystem::path(path_.string() + ".pitr-pre-restore");
+    std::error_code copy_ec;
+    std::filesystem::copy(
+        requested, pitr_checkpoint,
+        std::filesystem::copy_options::recursive, copy_ec);
+    ASSERT_FALSE(copy_ec);
+    ASSERT_TRUE(db.put("direct-pitr-partial", std::string("discard")));
+    ASSERT_TRUE(db.close());
+
+    const auto journal =
+        std::filesystem::path(path_.string() + ".pitr-transaction");
+    {
+        std::ofstream output(journal, std::ios::binary | std::ios::trunc);
+        output << nlohmann::json{
+            {"state", "replaying"},
+            {"checkpoint", pitr_checkpoint.string()},
+            {"failed_target",
+             (path_.string() + ".pitr-failed-target")}}.dump();
+    }
+
+    RocksDBWrapper unopened(config());
+    const auto restored =
+        unopened.restoreFromCheckpointDetailed(requested.string());
+    ASSERT_TRUE(restored.ok) << restored.message;
+    EXPECT_FALSE(std::filesystem::exists(journal));
+    EXPECT_FALSE(std::filesystem::exists(pitr_checkpoint));
+    const auto value = unopened.getString("direct-pitr");
+    const auto partial = unopened.getString("direct-pitr-partial");
+    ASSERT_TRUE(value);
+    ASSERT_TRUE(partial);
+    EXPECT_EQ(value.value(), std::optional<std::string>{"pre-replay"});
+    EXPECT_FALSE(partial.value());
+    ASSERT_TRUE(unopened.close());
+
+    std::filesystem::remove_all(requested, copy_ec);
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       SuccessfulCheckpointRestoreSurvivesRestart) {
+    RocksDBWrapper db(config());
+    ASSERT_TRUE(db.open());
+    ASSERT_TRUE(db.put("restart", std::string("checkpoint")));
+    const auto checkpoint =
+        path_.parent_path() /
+        (path_.filename().string() + "-restart-checkpoint");
+    ASSERT_TRUE(db.createCheckpoint(checkpoint.string()));
+    ASSERT_TRUE(db.put("restart-later", std::string("discarded")));
+    const auto restore = db.restoreFromCheckpointDetailed(checkpoint.string());
+    ASSERT_TRUE(restore.ok);
+    ASSERT_EQ(restore.phase,
+              RocksDBWrapper::CheckpointRestorePhase::Complete);
+    ASSERT_TRUE(db.close());
+
+    RocksDBWrapper restarted(config());
+    ASSERT_TRUE(restarted.open());
+    const auto restored = restarted.getString("restart");
+    const auto later = restarted.getString("restart-later");
+    ASSERT_TRUE(restored);
+    ASSERT_TRUE(later);
+    EXPECT_EQ(restored.value(), std::optional<std::string>{"checkpoint"});
+    EXPECT_FALSE(later.value());
+    ASSERT_TRUE(restarted.close());
+
+    std::error_code ignored;
+    std::filesystem::remove_all(checkpoint, ignored);
 }
 
 TEST_F(RocksDbTypedReadLifecycleTest,
@@ -1127,6 +1531,7 @@ TEST_F(RocksDbTypedReadLifecycleTest,
     EXPECT_EQ(before.value(), std::optional<std::string>{"snapshot"});
     EXPECT_FALSE(after.value());
     ASSERT_TRUE(db.close());
+
     std::error_code ignored;
     std::filesystem::remove_all(checkpoint, ignored);
     std::filesystem::remove_all(wal_dir, ignored);
@@ -1191,6 +1596,22 @@ TEST_F(RocksDbTypedReadLifecycleTest,
     EXPECT_EQ(before.value(), std::optional<std::string>{"snapshot"});
     EXPECT_FALSE(after.value());
     ASSERT_TRUE(db.close());
+
+    EXPECT_TRUE(std::filesystem::is_regular_file(
+        path_ / ".themis-local-storage-layout-v1"));
+    RocksDBWrapper restarted(cfg);
+    ASSERT_TRUE(restarted.open());
+    const auto restarted_before =
+        restarted.getString("backup-before");
+    const auto restarted_after =
+        restarted.getString("backup-after");
+    ASSERT_TRUE(restarted_before);
+    ASSERT_TRUE(restarted_after);
+    EXPECT_EQ(restarted_before.value(),
+              std::optional<std::string>{"snapshot"});
+    EXPECT_FALSE(restarted_after.value());
+    ASSERT_TRUE(restarted.close());
+
     std::error_code ignored;
     std::filesystem::remove_all(backup_dir, ignored);
     std::filesystem::remove_all(wal_dir, ignored);

@@ -31,7 +31,7 @@ Check each header for its exact namespace, ownership, and API contract.
 | Authoring and validation | `aql_query_builder.h`, `aql_query_validator.h`, `aql_query_template_library.h`, `aql_query_diff_explainer.h`, `aql_rollback_suggester.h`, `aql_syntax_highlighter.h`, `aql_token_stream.h`, `aql_autocomplete.h` |
 | Translation and context | `llm_aql_handler.h`, `llm_query_context.h`, `aql_conversation_context.h`, `aql_fewshot_example_library.h`, `aql_confidence_scorer.h`, `llm_validation_pipeline.h`, `llm_semantic_validator.h` |
 | Provider and runtime support | `iasync_llm_backend.h`, `llm_aql_embedding_bridge.h`, `llm_error_codes.h`, `aql_error_types.h`, `llm_extractive_compressor.h`, `i_history_compressor.h`, `llm_metrics_collector.h`, `llm_timeout_manager.h`, `llm_token_estimator.h`, `multimodal_infer_request.h` |
-| Adapters and domain helpers | `aql_agent.h`, `aql_ingestion_bridge.h`, `aql_lora_finetuner.h`, `aql_migration_assistant.h`, `aql_model_router.h`, `aql_optimizer_advisor.h`, `aql_schema_provider.h`, `classify_bridge.h`, `docs_assistant_functions.h` |
+| Adapters and domain helpers | `aql_ingestion_bridge.h`, `aql_lora_finetuner.h`, `aql_migration_assistant.h`, `aql_model_router.h`, `aql_optimizer_advisor.h`, `aql_schema_provider.h`, `classify_bridge.h`, `docs_assistant_functions.h`; agent execution lives in `../llm/ai_orchestrator.h` and `../llm/delegated_aql_tool.h` |
 
 This list groups current header filenames; it does not assert that every type
 is used by every build or deployment.

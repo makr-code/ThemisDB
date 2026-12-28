@@ -132,6 +132,13 @@ public:
     /// @brief Borrow the retained host-owned selection issuer.
     [[nodiscard]] SkillSelectionIssuer& selectionIssuer() noexcept;
 
+    /// Bind the exact process runtime provider used by selected skills.
+    void setRuntimeSlotManager(
+        std::shared_ptr<RuntimeSlotManager> runtime,
+        std::string runtime_slot_id);
+    [[nodiscard]] std::shared_ptr<RuntimeSlotManager>
+    runtimeSlotManager() const noexcept;
+
     /** @brief Return the process-owned catalog host, which is never network-exposed. */
     [[nodiscard]] std::shared_ptr<AgentSkillsHost> catalogHost() const noexcept;
 
@@ -153,6 +160,8 @@ private:
     std::unique_ptr<AIOrchestrator> selected_orchestrator_;
     std::optional<SkillSelectionAssociation> selection_;
     std::unique_ptr<SkillSelectionIssuer> issuer_;
+    std::shared_ptr<RuntimeSlotManager> runtime_slot_manager_;
+    std::string runtime_slot_id_;
     mutable std::mutex mutex_;
     AgentSkillsHostRuntimeDiagnostics diagnostics_;
     bool stopped_ = false;

@@ -8,6 +8,7 @@
 #include "llm/training_data_iterator.h"
 #include "training/ada_lora_adapter.h"
 #include "training/docs_db_training_sample_provider.h"
+#include "utils/checksum_utils.h"
 
 #include <ggml.h>
 #include <gguf.h>
@@ -270,6 +271,8 @@ void writeAdapterGGUF(const std::vector<AdaLoRAExportLayer>& layers,
     gguf_set_val_str(gguf.get(), "adapter.type", "lora");
     gguf_set_val_f32(gguf.get(), "adapter.lora.alpha", export_alpha);
     gguf_set_val_str(gguf.get(), "themis.base_model.sha256", model_fingerprint.c_str());
+    gguf_set_val_str(gguf.get(), "themis.adapter.signature_state", "unsigned");
+    gguf_set_val_str(gguf.get(), "themis.adapter.admission_state", "not_requested");
     const std::string source_name(training_source);
     gguf_set_val_str(gguf.get(), "themis.training.source", source_name.c_str());
 
@@ -304,7 +307,12 @@ AdaLoRATrainingResult trainPreparedSamples(
     const AdaLoRATrainingConfig& config,
     std::string_view training_source) {
     AdaLoRATrainingResult result;
+    result.adapter_id = config.adapter_id;
     result.adapter_path = config.adapter_output_path;
+    result.base_model_path = config.base_model_path;
+    result.base_model_id =
+        std::filesystem::path(config.base_model_path).stem().string();
+    result.model_architecture = config.model_architecture;
     result.samples_read = samples.size();
     try {
         validateTrainingConfig(config);
@@ -333,6 +341,7 @@ AdaLoRATrainingResult trainPreparedSamples(
                 loaded_model->path + " != " + config.base_model_path);
         }
         result.model_fingerprint = loaded_fingerprint;
+        result.base_model_sha256 = loaded_fingerprint;
 
         std::vector<PreparedSample> prepared;
         prepared.reserve(samples.size());
@@ -522,6 +531,16 @@ AdaLoRATrainingResult trainPreparedSamples(
         const auto exported_layers = adapter.exportToLoRA(export_alpha);
         writeAdapterGGUF(exported_layers, config, hidden_size, vocabulary_size,
                          export_alpha, result.model_fingerprint, training_source);
+        result.artifact_sha256 = utils::calculateSHA256(config.adapter_output_path);
+        std::error_code artifact_size_error;
+        const auto artifact_size =
+            std::filesystem::file_size(config.adapter_output_path, artifact_size_error);
+        if (artifact_size_error || result.artifact_sha256.empty() ||
+            artifact_size > std::numeric_limits<std::uint64_t>::max()) {
+            throw std::runtime_error(
+                "AdaLoRA adapter export identity could not be measured");
+        }
+        result.artifact_bytes = static_cast<std::uint64_t>(artifact_size);
         result.success = true;
     } catch (const std::exception& exception) {
         result.error_message = exception.what();
@@ -544,7 +563,12 @@ AdaLoRATrainingResult AdaLoRATrainingPipeline::trainFromProvider(
     llm::LlamaWrapper& model,
     const AdaLoRATrainingConfig& config) {
     AdaLoRATrainingResult result;
+    result.adapter_id = config.adapter_id;
     result.adapter_path = config.adapter_output_path;
+    result.base_model_path = config.base_model_path;
+    result.base_model_id =
+        std::filesystem::path(config.base_model_path).stem().string();
+    result.model_architecture = config.model_architecture;
     std::vector<TrainingSampleRecord> samples;
     try {
         validateTrainingConfig(config);

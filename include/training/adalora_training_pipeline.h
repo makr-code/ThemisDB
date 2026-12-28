@@ -7,6 +7,7 @@
 #include "training/training_sample_provider.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
 namespace themis::llm {
@@ -39,16 +40,39 @@ struct AdaLoRATrainingConfig {
 };
 
 struct AdaLoRATrainingResult {
+    enum class SignatureState {
+        UNSIGNED,
+        SIGNED,
+        INVALID
+    };
+
+    enum class AdmissionState {
+        NOT_REQUESTED,
+        PENDING,
+        APPROVED,
+        REJECTED
+    };
+
     bool success = false;
     std::string error_message;
+    std::string adapter_id;
     std::string adapter_path;
+    std::string artifact_sha256;
+    std::uint64_t artifact_bytes = 0;
+    std::string base_model_path;
+    std::string base_model_id;
+    std::string base_model_sha256;
+    std::string model_architecture = "llama";
+    std::string format = "GGUF";
+    SignatureState signature_state = SignatureState::UNSIGNED;
+    AdmissionState admission_state = AdmissionState::NOT_REQUESTED;
     size_t samples_read = 0;
     size_t samples_trained = 0;
     size_t target_tokens_trained = 0;
     size_t optimizer_steps = 0;
     size_t final_rank = 0;
     float mean_loss = 0.0f;
-    std::string model_fingerprint;
+    std::string model_fingerprint; ///< Legacy alias of base_model_sha256.
 };
 
 /**

@@ -9,7 +9,12 @@
  */
 
 #include "llm/ai_orchestrator.h"
+
+#include <tbb/task_arena.h>
+#include <tbb/task_group.h>
+#include "llm/adapter_registry.h"
 #include "llm/rag_helpers.h"
+#include "llm/runtime_slot_manager.h"
 #include "query/adaptive_optimizer.h"
 #include <spdlog/spdlog.h>
 #include <algorithm>
@@ -27,11 +32,9 @@ namespace themis::llm {
 
 namespace {
 
-/// Stable error code reported when a pipeline reaches the generation step but
-/// no ILLMPlugin has been attached via AIOrchestrator::setLLMPlugin().
+/// Stable error code reported when no exact runtime slot manager is attached.
 constexpr const char* kLlmNotConfiguredError =
-    "llm_not_configured: no LLM generator plugin attached "
-    "(call AIOrchestrator::setLLMPlugin())";
+    "runtime_provider_unavailable: no RuntimeSlotManager is attached";
 
 [[nodiscard]] std::string classifyAdapterApplyError(const std::string& error_code) {
     if (error_code == "none") {
@@ -233,189 +236,6 @@ public:
         };
         return out;
     }
-};
-
-class PluginAdapterApplyService final : public IAdapterApplyService {
-public:
-    enum class ErrorCode {
-        None,
-        PluginUnavailable,
-        EmptyAdapterId,
-        ResolverReturnedEmpty,
-        UnloadFailed,
-        LoadFailed,
-        SwitchInFlight,
-    };
-
-    /**
-     * @brief Plugin Adapter Apply Service.
-     * @param[in] plugin Input parameter.
-     * @return Return value.
-     */
-    explicit PluginAdapterApplyService(std::shared_ptr<ILLMPlugin> plugin)
-        : plugin_(std::move(plugin)) {}
-
-    /**
-     * @brief Set Path Resolver.
-     * @param[in] resolver Input parameter.
-     * @details Calls: lock(), std::move().
-     */
-    void setPathResolver(AdapterPathResolverFn resolver) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        path_resolver_ = std::move(resolver);
-    }
-
-    [[nodiscard]] bool applyAdapter(const std::string& adapter_id,
-                                    const std::string& tenant,
-                                    float              scale) override {
-        bool expected = false;
-        if (!switch_in_flight_.compare_exchange_strong(
-                expected, true, std::memory_order_acq_rel)) {
-            std::lock_guard<std::mutex> lock(mutex_);
-            last_error_ = ErrorCode::SwitchInFlight;
-            return false;
-        }
-        struct SwitchGuard {
-            std::atomic<bool>& flag;
-            ~SwitchGuard() { flag.store(false, std::memory_order_release); }
-        } guard{switch_in_flight_};
-
-        auto plugin = plugin_.lock();
-        if (!plugin || adapter_id.empty()) {
-            /**
-             * @brief Lock.
-             * @param[in] mutex_ Input parameter.
-             * @return Return value.
-             */
-            std::lock_guard<std::mutex> lock(mutex_);
-            last_error_ = !plugin ? ErrorCode::PluginUnavailable : ErrorCode::EmptyAdapterId;
-            return false;
-        }
-
-        // [W3-SEC-03] Deadlock fix: capture shared state under lock, then release
-        // before invoking external plugin calls (unloadLoRA, path_resolver_,
-        // loadLoRA). Those calls may re-enter currentAdapter() or other methods
-        // that acquire mutex_, which would deadlock with a non-reentrant mutex.
-        std::string prev_adapter = {};
-        AdapterPathResolverFn path_resolver;
-        {
-            /**
-             * @brief Lock.
-             * @param[in] mutex_ Input parameter.
-             * @return Return value.
-             */
-            std::lock_guard<std::mutex> lock(mutex_);
-            last_error_ = ErrorCode::None;
-            prev_adapter = current_adapter_;
-            path_resolver = path_resolver_;
-        }
-
-        // Unload previously active adapter if different — called without lock.
-        if (!prev_adapter.empty() && prev_adapter != adapter_id) {
-            const bool unload_ok = plugin->unloadLoRA(prev_adapter);
-            if (!unload_ok) {
-                /**
-                 * @brief Lock.
-                 * @param[in] mutex_ Input parameter.
-                 * @return Return value.
-                 */
-                std::lock_guard<std::mutex> lock(mutex_);
-                last_error_ = ErrorCode::UnloadFailed;
-                return false;
-            }
-        }
-
-        // Best-effort path resolution: for now use adapter id as path.
-        // Optional path resolver can map logical adapter ids to artifact paths.
-        // Called without lock — user-supplied callback has no re-entrancy contract.
-        std::string lora_path = adapter_id;
-        if (path_resolver) {
-            const auto resolved = path_resolver(adapter_id, tenant);
-            if (!resolved.has_value() || resolved->empty()) {
-                spdlog::warn("[AIOrchestrator] Adapter path resolver returned empty for '{}'", adapter_id);
-                /**
-                 * @brief Lock.
-                 * @param[in] mutex_ Input parameter.
-                 * @return Return value.
-                 */
-                std::lock_guard<std::mutex> lock(mutex_);
-                last_error_ = ErrorCode::ResolverReturnedEmpty;
-                return false;
-            }
-            lora_path = *resolved;
-        }
-
-        // Load new adapter — called without lock.
-        const bool ok = plugin->loadLoRA(adapter_id, lora_path, scale);
-        {
-            /**
-             * @brief Lock.
-             * @param[in] mutex_ Input parameter.
-             * @return Return value.
-             */
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (ok) {
-                current_adapter_ = adapter_id;
-                last_error_ = ErrorCode::None;
-            } else {
-                last_error_ = ErrorCode::LoadFailed;
-            }
-        }
-        return ok;
-    }
-
-    [[nodiscard]] std::string currentAdapter() const override {
-        /**
-         * @brief Lock.
-         * @param[in] mutex_ Input parameter.
-         * @return Return value.
-         */
-        std::lock_guard<std::mutex> lock(mutex_);
-        return current_adapter_;
-    }
-
-    [[nodiscard]] bool canSwitch() const override {
-        auto plugin = plugin_.lock();
-        if (!plugin) {
-            return false;
-        }
-        return plugin->isModelLoaded();
-    }
-
-    [[nodiscard]] std::string lastErrorCodeString() const {
-        /**
-         * @brief Lock.
-         * @param[in] mutex_ Input parameter.
-         * @return Return value.
-         */
-        std::lock_guard<std::mutex> lock(mutex_);
-        switch (last_error_) {
-            case ErrorCode::None:
-                return "none";
-            case ErrorCode::PluginUnavailable:
-                return "plugin_unavailable";
-            case ErrorCode::EmptyAdapterId:
-                return "empty_adapter_id";
-            case ErrorCode::ResolverReturnedEmpty:
-                return "resolver_empty_path";
-            case ErrorCode::UnloadFailed:
-                return "unload_failed";
-            case ErrorCode::LoadFailed:
-                return "load_failed";
-            case ErrorCode::SwitchInFlight:
-                return "adapter_switch_in_flight";
-            default:
-                return "unknown";
-        }
-    }
-
-private:
-    std::weak_ptr<ILLMPlugin> plugin_;
-    mutable std::mutex        mutex_;
-    std::atomic<bool>         switch_in_flight_{false};
-    std::string               current_adapter_;
-    AdapterPathResolverFn     path_resolver_;
-    ErrorCode                 last_error_ = ErrorCode::None;
 };
 
 } // namespace
@@ -815,12 +635,13 @@ bool ToolRegistry::isPluginTool(const std::string& name) const {
 
 struct AIOrchestrator::Impl {
     ModePack pack;
-    std::shared_ptr<ILLMPlugin> plugin;
+    std::shared_ptr<RuntimeSlotManager> runtime;
+    std::string default_runtime_slot_id;
+    std::shared_ptr<AdapterLifecycleManager> adapter_lifecycle;
+    AdapterPromotionPolicy adapter_promotion_policy{};
     std::shared_ptr<query::QueryEngine> query_engine;
     std::shared_ptr<IAdapterCandidateProvider> adapter_candidate_provider;
-    std::shared_ptr<IAdapterApplyService> adapter_apply_service;
     std::shared_ptr<IRagCostModelService> rag_cost_model_service;
-    AdapterPathResolverFn adapter_path_resolver;
     AdapterSwitchPolicy adapter_switch_policy{};
     mutable std::shared_mutex provider_mutex;
     mutable std::mutex adapter_switch_mutex;
@@ -872,16 +693,33 @@ void AIOrchestrator::setQueryEngine(std::shared_ptr<query::QueryEngine> engine) 
  * @param[in] plugin Input parameter.
  * @details Calls: std::move(), lock(), setPathResolver().
  */
-void AIOrchestrator::setLLMPlugin(std::shared_ptr<ILLMPlugin> plugin) {
+void AIOrchestrator::setRuntimeSlotManager(
+    std::shared_ptr<RuntimeSlotManager> runtime) {
     std::unique_lock lock(impl_->provider_mutex);
-    impl_->plugin = std::move(plugin);
+    impl_->runtime = std::move(runtime);
+    impl_->default_runtime_slot_id.clear();
+}
 
-    // Install a default runtime adapter-apply bridge when none is configured.
-    if (!impl_->adapter_apply_service && impl_->plugin) {
-        auto bridge = std::make_shared<PluginAdapterApplyService>(impl_->plugin);
-        bridge->setPathResolver(impl_->adapter_path_resolver);
-        impl_->adapter_apply_service = std::move(bridge);
+void AIOrchestrator::setRuntimeSlotManager(
+    std::shared_ptr<RuntimeSlotManager> runtime,
+    std::string runtime_slot_id) {
+    const auto status = runtime ? runtime->getStatus(runtime_slot_id) : std::nullopt;
+    if (!runtime || runtime_slot_id.empty() || !status ||
+        status->lifecycle != RuntimeSlotLifecycle::Ready) {
+        throw std::invalid_argument(
+            "RuntimeSlotManager requires an exact ready runtime slot");
     }
+    std::unique_lock lock(impl_->provider_mutex);
+    impl_->runtime = std::move(runtime);
+    impl_->default_runtime_slot_id = std::move(runtime_slot_id);
+}
+
+void AIOrchestrator::setAdapterLifecycleManager(
+    std::shared_ptr<AdapterLifecycleManager> lifecycle,
+    const AdapterPromotionPolicy& promotion_policy) {
+    std::unique_lock lock(impl_->provider_mutex);
+    impl_->adapter_lifecycle = std::move(lifecycle);
+    impl_->adapter_promotion_policy = promotion_policy;
 }
 
 /**
@@ -896,17 +734,6 @@ void AIOrchestrator::setAdapterCandidateProvider(
 }
 
 /**
- * @brief Set Adapter Apply Service.
- * @param[in] service Input parameter.
- * @details Calls: lock(), std::move().
- */
-void AIOrchestrator::setAdapterApplyService(
-        std::shared_ptr<IAdapterApplyService> service) {
-    std::unique_lock lock(impl_->provider_mutex);
-    impl_->adapter_apply_service = std::move(service);
-}
-
-/**
  * @brief Set Adapter Switch Policy.
  * @param[in] policy Input parameter.
  * @details Calls: lock().
@@ -914,24 +741,6 @@ void AIOrchestrator::setAdapterApplyService(
 void AIOrchestrator::setAdapterSwitchPolicy(const AdapterSwitchPolicy& policy) {
     std::lock_guard<std::mutex> lock(impl_->adapter_switch_mutex);
     impl_->adapter_switch_policy = policy;
-}
-
-/**
- * @brief Set Adapter Path Resolver.
- * @param[in] resolver Input parameter.
- * @details Calls: lock(), std::move(), get(), setPathResolver().
- */
-void AIOrchestrator::setAdapterPathResolver(AdapterPathResolverFn resolver) {
-    std::unique_lock lock(impl_->provider_mutex);
-    impl_->adapter_path_resolver = std::move(resolver);
-
-    auto bridge = std::dynamic_pointer_cast<PluginAdapterApplyService>(
-        impl_->adapter_apply_service);
-    if (bridge) {
-        const auto resolver_copy = impl_->adapter_path_resolver;
-        lock.unlock();
-        bridge->setPathResolver(resolver_copy);
-    }
 }
 
 /**
@@ -1188,12 +997,16 @@ OrchestratorResult AIOrchestrator::runAsk(const OrchestratorContext& ctx,
 
     auto t_start = std::chrono::steady_clock::now();
 
-    std::shared_ptr<ILLMPlugin> plugin;
+    std::shared_ptr<RuntimeSlotManager> runtime;
+    std::string runtime_slot_id;
     {
         std::shared_lock lock(impl_->provider_mutex);
-        plugin = impl_->plugin;
+        runtime = impl_->runtime;
+        runtime_slot_id = ctx.runtime_slot_id.empty()
+            ? impl_->default_runtime_slot_id
+            : ctx.runtime_slot_id;
     }
-    if (!plugin) {
+    if (!runtime) {
         // No generator attached: report an explicit failure instead of a
         // fabricated answer so callers never mistake it for model output.
         result.success           = false;
@@ -1212,7 +1025,17 @@ OrchestratorResult AIOrchestrator::runAsk(const OrchestratorContext& ctx,
     req.prompt            = assemblePrompt(ctx.query, {}, mode);
 
     auto t_llm = std::chrono::steady_clock::now();
-    InferenceResponse resp = plugin->managedGenerate(req);
+    InferenceResponse resp;
+    try {
+        resp = runtime_slot_id.empty()
+            ? runtime->generate(mode.model_id, req)
+            : runtime->generateForSlot(runtime_slot_id, req);
+    } catch (const std::exception& error) {
+        result.success = false;
+        result.error = "runtime_provider_unavailable: " + std::string(error.what());
+        result.metadata.extra["generation_status"] = "runtime_unavailable";
+        return result;
+    }
     auto t_llm_end = std::chrono::steady_clock::now();
 
     if (!resp.success) {
@@ -1269,17 +1092,23 @@ OrchestratorResult AIOrchestrator::runRag(const OrchestratorContext& ctx,
     }
 
     std::shared_ptr<IAdapterCandidateProvider> provider;
-    std::shared_ptr<IAdapterApplyService> apply_service;
+    std::shared_ptr<AdapterLifecycleManager> adapter_lifecycle;
+    AdapterPromotionPolicy adapter_promotion_policy;
     std::shared_ptr<IRagCostModelService> cost_service;
     std::shared_ptr<query::QueryEngine> query_engine;
-    std::shared_ptr<ILLMPlugin> plugin;
+    std::shared_ptr<RuntimeSlotManager> runtime;
+    std::string runtime_slot_id;
     {
         std::shared_lock lock(impl_->provider_mutex);
         provider = impl_->adapter_candidate_provider;
-        apply_service = impl_->adapter_apply_service;
         cost_service = impl_->rag_cost_model_service;
         query_engine = impl_->query_engine;
-        plugin = impl_->plugin;
+        runtime = impl_->runtime;
+        runtime_slot_id = ctx.runtime_slot_id.empty()
+            ? impl_->default_runtime_slot_id
+            : ctx.runtime_slot_id;
+        adapter_lifecycle = impl_->adapter_lifecycle;
+        adapter_promotion_policy = impl_->adapter_promotion_policy;
     }
 
     AdapterSwitchPolicy policy_copy;
@@ -1390,13 +1219,18 @@ OrchestratorResult AIOrchestrator::runRag(const OrchestratorContext& ctx,
         if (ctx.retrieval_request) {
             retrieval_request = *ctx.retrieval_request;
         } else {
-            if (!plugin) {
+            if (!runtime) {
                 throw std::runtime_error(kLlmNotConfiguredError);
             }
             query::VectorGeoQuery vector_query;
             vector_query.table = ctx.extra.value("collection", std::string{"default"});
             vector_query.vector_field = ctx.extra.value("vector_field", std::string{"embedding"});
-            vector_query.query_vector = plugin->managedEmbed(ctx.query);
+            InferenceRequest embedding_request = buildRequest(ctx, mode);
+            embedding_request.prompt = ctx.query;
+            vector_query.query_vector = runtime_slot_id.empty()
+                ? runtime->embed(mode.model_id, embedding_request)
+                : runtime->embedForSlot(
+                    runtime_slot_id, embedding_request);
             retrieval_request.query = std::move(vector_query);
             retrieval_request.max_candidates = static_cast<std::size_t>(effective_top_k);
         }
@@ -1541,13 +1375,15 @@ OrchestratorResult AIOrchestrator::runRag(const OrchestratorContext& ctx,
     }
 
     // Optional PR-2 step: apply selected adapter under switch policy guardrails.
-    if (apply_service && selected_adapter_id.has_value() && !selected_adapter_id->empty()) {
+    if (adapter_lifecycle && selected_adapter_id.has_value() &&
+        !selected_adapter_id->empty()) {
         bool apply_allowed = true;
         std::string apply_block_reason = {};
 
         const auto now = std::chrono::steady_clock::now();
 
-        if (!apply_service->canSwitch()) {
+        if (runtime_slot_id.empty() || !runtime ||
+            !runtime->hasSlot(runtime_slot_id)) {
             apply_allowed = false;
             apply_block_reason = "service_rejected";
         }
@@ -1615,8 +1451,12 @@ OrchestratorResult AIOrchestrator::runRag(const OrchestratorContext& ctx,
             }
         }
 
-        const std::string current = apply_service->currentAdapter();
-        if (apply_allowed && current == *selected_adapter_id) {
+        const std::optional<std::string> current =
+            runtime_slot_id.empty()
+                ? std::nullopt
+                : adapter_lifecycle->activeAdapterForSlot(
+                    runtime_slot_id);
+        if (apply_allowed && current == selected_adapter_id) {
             apply_allowed = false;
             apply_block_reason = "same_adapter";
         }
@@ -1638,7 +1478,17 @@ OrchestratorResult AIOrchestrator::runRag(const OrchestratorContext& ctx,
 
             for (int attempt = 0; attempt < total_attempt_budget; ++attempt) {
                 const auto t_apply_start = std::chrono::steady_clock::now();
-                ok = apply_service->applyAdapter(*selected_adapter_id, tenant, 1.0f);
+                const auto binding = adapter_lifecycle->bindingForSlot(
+                    *selected_adapter_id, runtime_slot_id);
+                if (!binding.ok()) {
+                    error_code = toString(binding.code);
+                    error_class = "non_retryable";
+                    break;
+                }
+                const auto promoted = adapter_lifecycle->promote(
+                    *selected_adapter_id, *binding.value,
+                    adapter_promotion_policy, 1.0F);
+                ok = promoted.success;
                 const auto t_apply_end = std::chrono::steady_clock::now();
                 const auto apply_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                     t_apply_end - t_apply_start).count();
@@ -1652,10 +1502,9 @@ OrchestratorResult AIOrchestrator::runRag(const OrchestratorContext& ctx,
                     break;
                 }
 
-                error_code = "apply_failed";
-                if (auto* bridge = dynamic_cast<PluginAdapterApplyService*>(apply_service.get())) {
-                    error_code = bridge->lastErrorCodeString();
-                }
+                error_code = promoted.success
+                    ? "none"
+                    : (promoted.error.empty() ? "apply_failed" : promoted.error);
                 error_class = classifyAdapterApplyError(error_code);
 
                 const bool has_more_attempts = (attempt + 1) < total_attempt_budget;
@@ -1700,8 +1549,12 @@ OrchestratorResult AIOrchestrator::runRag(const OrchestratorContext& ctx,
                     ++impl_->request_switch_count[request_key];
                 }
 
-                if (force_rollback && !current.empty() && current != *selected_adapter_id) {
-                    const bool rollback_ok = apply_service->applyAdapter(current, tenant, 1.0f);
+                if (force_rollback && current.has_value()) {
+                    const auto rollback =
+                        adapter_lifecycle->rollback(
+                            runtime_slot_id,
+                            "forced orchestrator rollback");
+                    const bool rollback_ok = rollback.success;
                     result.metadata.extra["adapter_rollback_attempted"] = true;
                     result.metadata.extra["adapter_rollback_success"] = rollback_ok;
                     if (rollback_ok) {
@@ -1731,7 +1584,7 @@ OrchestratorResult AIOrchestrator::runRag(const OrchestratorContext& ctx,
     }
 
     // Step 2: LLM generation with assembled context
-    if (!plugin) {
+    if (!runtime) {
         // Retrieval/adapter metadata above stays populated for diagnostics, but
         // no answer text is produced without a real generator.
         result.success = false;
@@ -1757,7 +1610,10 @@ OrchestratorResult AIOrchestrator::runRag(const OrchestratorContext& ctx,
     rag_ctx.documents        = docs;
 
     auto t_llm = std::chrono::steady_clock::now();
-    InferenceResponse resp   = plugin->managedGenerateRAG(rag_ctx, req);
+    InferenceResponse resp = runtime_slot_id.empty()
+        ? runtime->generateRAG(mode.model_id, rag_ctx, req)
+        : runtime->generateRAGForSlot(
+            runtime_slot_id, rag_ctx, req);
     auto t_llm_end = std::chrono::steady_clock::now();
     if (!resp.success) {
         throw std::runtime_error("RAG generation failed: " + resp.error_message);
@@ -1857,99 +1713,134 @@ OrchestratorResult AIOrchestrator::runRag(const OrchestratorContext& ctx,
 
 OrchestratorResult AIOrchestrator::runAgentic(const OrchestratorContext& ctx,
                                                const ModeSpec&            mode) const {
-    OrchestratorResult result = mode.retrieval.enabled
-        ? runRag(ctx, mode)
-        : runAsk(ctx, mode);
-    result.metadata.mode_id = mode.id;
-    result.metadata.extra["agentic_tool_parse_attempted"] = true;
-    if (!result.success) {
-        result.metadata.extra["agentic_tool_dispatch"] = "skipped_upstream_failure";
-        return result;
-    }
+    constexpr int kMaxIterations = 8;
+    constexpr int kMaxToolCalls = 8;
+    constexpr int kMaxTokens = 8192;
+    constexpr std::size_t kMaxContinuationBytes = 128 * 1024;
+    const int iteration_limit = std::clamp(
+        ctx.agent_loop.max_iterations, 1, kMaxIterations);
+    const int tool_limit = std::clamp(
+        ctx.agent_loop.max_tool_calls, 0, kMaxToolCalls);
+    const int token_limit = std::clamp(
+        ctx.agent_loop.max_tokens, 1, kMaxTokens);
 
-    try {
-        json tool_call_json = json::parse(result.text);
-        if (!tool_call_json.is_object() || !tool_call_json.contains("name")) {
-            result.metadata.extra["agentic_tool_dispatch"] = "not_a_tool_call";
-            return result;
-        }
-
-        if (!tool_call_json["name"].is_string()) {
+    OrchestratorContext step_context = ctx;
+    OrchestratorResult result;
+    int tokens_used = 0;
+    int tool_calls = 0;
+    for (int iteration = 0; iteration < iteration_limit; ++iteration) {
+        if (SkillDelegationContext::Clock::now() >=
+            ctx.retrieval_execution.deadline) {
             result.success = false;
-            result.error = "agentic_tool_name_invalid: field 'name' must be a string";
-            result.metadata.extra["agentic_tool_dispatch"] = "invalid_tool_name";
+            result.error = "agent_loop_timeout: deadline exceeded";
+            result.metadata.extra["agentic_loop_terminal"] = "timeout";
             return result;
         }
-
-        std::string tool_name = tool_call_json["name"].get<std::string>();
-        json tool_args = tool_call_json.value("arguments", json::object());
-        if (!tool_args.is_object()) {
+        const int remaining_tokens = token_limit - tokens_used;
+        if (remaining_tokens <= 0) {
             result.success = false;
-            result.error = "agentic_tool_arguments_invalid: field 'arguments' must be an object";
-            result.metadata.extra["agentic_tool_dispatch"] = "invalid_tool_arguments";
+            result.error = "agent_loop_budget_exhausted: token budget";
+            result.metadata.extra["agentic_loop_terminal"] = "token_budget_exhausted";
+            return result;
+        }
+        step_context.max_tokens = std::min(
+            remaining_tokens, mode.budgets.max_tokens);
+        result = mode.retrieval.enabled && iteration == 0
+            ? runRag(step_context, mode)
+            : runAsk(step_context, mode);
+        result.metadata.mode_id = mode.id;
+        tokens_used += std::max(0, result.metadata.tokens_generated);
+        if (!result.success) {
+            result.metadata.extra["agentic_loop_terminal"] =
+                iteration == 0 ? "upstream_failure" : "generation_failure";
             return result;
         }
 
-        auto t_tool = std::chrono::steady_clock::now();
+        json tool_call;
         try {
-            json tool_result = ctx.skill_delegation_context
-                ? impl_->tool_registry.invokeTool(
-                      tool_name, tool_args, mode,
-                      *ctx.skill_delegation_context)
-                : impl_->tool_registry.invokeTool(tool_name, tool_args, mode);
-            auto t_tool_end = std::chrono::steady_clock::now();
-
-            const bool tool_error = tool_result.is_object() &&
-                                    tool_result.contains("error") &&
-                                    tool_result["error"].is_string() &&
-                                    !tool_result["error"].get<std::string>().empty();
-            if (tool_error) {
-                THEMIS_WARN(
-                    "[ToolRegistry] Delegated tool execution rejected: code={}",
-                    tool_result.value(
-                        "error_code",
-                        static_cast<int>(
-                            errors::ErrorCode::ERR_API_INTERNAL_ERROR)));
-                result.success = false;
-                result.error = std::string("agentic_tool_execution_failed: ") +
-                               tool_result["error"].get<std::string>();
-                result.metadata.extra["agentic_tool_dispatch"] = "tool_error";
-                result.metadata.extra["agentic_tool_name"] = tool_name;
-                result.raw_response["tool_name"] = tool_name;
-                result.raw_response["tool_result"] = tool_result;
-                result.raw_response["tool_dispatch_status"] = "error";
-                result.raw_response["tool_error"] = tool_result["error"].get<std::string>();
-                return result;
-            }
-
-            result.metadata.tool_calls_made.push_back(tool_name);
-            const auto tool_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                     t_tool_end - t_tool).count();
-            result.metadata.latency.tool_calls_ms += tool_ms;
-            result.metadata.latency.total_ms += tool_ms;
-            result.metadata.extra["agentic_tool_dispatch"] = "executed";
-
-            result.text = tool_result.dump();
-            result.raw_response["tool_name"] = tool_name;
-            result.raw_response["tool_result"] = tool_result;
-            result.raw_response["tool_dispatch_status"] = "executed";
-        } catch (const std::exception& e) {
-            result.success = false;
-            result.error = std::string("agentic_tool_execution_failed: ") + e.what();
-            result.metadata.extra["agentic_tool_dispatch"] = "tool_error";
-            result.metadata.extra["agentic_tool_name"] = tool_name;
-            result.raw_response["tool_dispatch_status"] = "error";
-            result.raw_response["tool_error"] = e.what();
+            tool_call = json::parse(result.text);
+        } catch (const json::parse_error&) {
+            result.metadata.extra["agentic_loop_terminal"] = "final";
+            result.metadata.extra["agentic_iterations"] = iteration + 1;
+            result.metadata.extra["agentic_tokens_used"] = tokens_used;
+            result.metadata.extra["agentic_tool_calls"] = tool_calls;
             return result;
         }
-    } catch (const json::parse_error&) {
-        result.metadata.extra["agentic_tool_dispatch"] = "non_json_response";
-    } catch (const std::exception& e) {
-        result.success = false;
-        result.error = std::string("agentic_tool_parse_failed: ") + e.what();
-        result.metadata.extra["agentic_tool_dispatch"] = "parse_failed";
+        if (!tool_call.is_object() || !tool_call.contains("name")) {
+            result.metadata.extra["agentic_loop_terminal"] = "final";
+            result.metadata.extra["agentic_iterations"] = iteration + 1;
+            result.metadata.extra["agentic_tokens_used"] = tokens_used;
+            result.metadata.extra["agentic_tool_calls"] = tool_calls;
+            return result;
+        }
+        if (!tool_call["name"].is_string() ||
+            (tool_call.contains("arguments") &&
+             !tool_call["arguments"].is_object())) {
+            result.success = false;
+            result.error = "agentic_tool_call_invalid: name/arguments shape";
+            result.metadata.extra["agentic_loop_terminal"] = "invalid_tool_call";
+            return result;
+        }
+        if (++tool_calls > tool_limit) {
+            result.success = false;
+            result.error = "agent_loop_budget_exhausted: tool call budget";
+            result.metadata.extra["agentic_loop_terminal"] =
+                "tool_budget_exhausted";
+            return result;
+        }
+
+        const auto tool_name = tool_call["name"].get<std::string>();
+        const json tool_args = tool_call.value("arguments", json::object());
+        const auto tool_started = std::chrono::steady_clock::now();
+        const json tool_result = ctx.skill_delegation_context
+            ? impl_->tool_registry.invokeTool(
+                  tool_name, tool_args, mode, *ctx.skill_delegation_context)
+            : impl_->tool_registry.invokeTool(tool_name, tool_args, mode);
+        result.metadata.latency.tool_calls_ms +=
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - tool_started).count();
+        result.metadata.tool_calls_made.push_back(tool_name);
+        if (SkillDelegationContext::Clock::now() >=
+            ctx.retrieval_execution.deadline) {
+            result.success = false;
+            result.error = "agent_loop_timeout: delegated tool deadline exceeded";
+            result.text.clear();
+            result.raw_response = nullptr;
+            result.metadata.extra["agentic_loop_terminal"] = "timeout";
+            return result;
+        }
+        if (tool_result.contains("error")) {
+            result.success = false;
+            result.error = "agentic_tool_execution_failed: " +
+                tool_result.value("error", std::string("tool denied"));
+            result.metadata.extra["agentic_loop_terminal"] = "tool_error";
+            result.metadata.extra["agentic_tool_name"] = tool_name;
+            result.raw_response = tool_result;
+            return result;
+        }
+
+        const std::string continuation =
+            "\nAssistant tool call:\n" + tool_call.dump() +
+            "\nTool result:\n" + tool_result.dump() +
+            "\nContinue and return a final answer, or another authorized tool call.";
+        if (continuation.size() > kMaxContinuationBytes ||
+            step_context.query.size() >
+                kMaxContinuationBytes - continuation.size()) {
+            result.success = false;
+            result.error = "agent_loop_budget_exhausted: continuation bytes";
+            result.text.clear();
+            result.raw_response = nullptr;
+            result.metadata.extra["agentic_loop_terminal"] =
+                "continuation_budget_exhausted";
+            return result;
+        }
+        step_context.query += continuation;
     }
 
+    result.success = false;
+    result.error = "agent_loop_budget_exhausted: iteration budget";
+    result.metadata.extra["agentic_loop_terminal"] =
+        "iteration_budget_exhausted";
     return result;
 }
 
@@ -2020,15 +1911,34 @@ OrchestratorResult AIOrchestrator::runMultiAgent(const OrchestratorContext& ctx,
         failure.metadata.mode_id = mode.id;
         return failure;
     }
-
-    std::vector<OrchestratorResult> branch_results;
-    branch_results.reserve(queries.size());
-    for (size_t i = 0; i < queries.size(); ++i) {
-        OrchestratorContext branch_ctx = ctx;
-        branch_ctx.query = queries[i];
-        branch_ctx.request_id = ctx.request_id + ".agent_" + std::to_string(i);
-        branch_results.push_back(runAsk(branch_ctx, mode));
+    constexpr std::size_t kMaxMultiAgentBranches = 64;
+    if (queries.size() > kMaxMultiAgentBranches) {
+        OrchestratorResult failure;
+        failure.success = false;
+        failure.error = "multi_agent_query_budget_exhausted";
+        failure.metadata.mode_id = mode.id;
+        failure.metadata.extra["multi_agent_requested_branches"] = queries.size();
+        return failure;
     }
+
+    std::vector<OrchestratorResult> branch_results(queries.size());
+    const int concurrency = static_cast<int>(
+        std::max<size_t>(1, std::min<size_t>(
+            queries.size(), std::thread::hardware_concurrency())));
+    oneapi::tbb::task_arena arena(concurrency);
+    arena.execute([&] {
+        oneapi::tbb::task_group tasks;
+        for (size_t i = 0; i < queries.size(); ++i) {
+            tasks.run([&, i] {
+                OrchestratorContext branch_ctx = ctx;
+                branch_ctx.query = queries[i];
+                branch_ctx.request_id =
+                    ctx.request_id + ".agent_" + std::to_string(i);
+                branch_results[i] = runAsk(branch_ctx, mode);
+            });
+        }
+        tasks.wait();
+    });
 
     OrchestratorResult result;
     result.metadata.mode_id = mode.id;
@@ -2057,22 +1967,29 @@ OrchestratorResult AIOrchestrator::runMultiAgent(const OrchestratorContext& ctx,
     result.metadata.extra["multi_agent_failures"] = failures;
     result.raw_response["multi_agent_branches"] = branch_meta;
 
-    auto best_it = std::find_if(branch_results.begin(), branch_results.end(),
-                                [](const OrchestratorResult& r) { return r.success; });
-    if (best_it == branch_results.end()) {
+    if (successes == 0) {
         result.success = false;
         result.error = "multi_agent_all_branches_failed";
         return result;
     }
 
     result.success = true;
-    result.text = best_it->text;
-    result.metadata.tokens_generated = best_it->metadata.tokens_generated;
-    result.metadata.tokens_prompt = best_it->metadata.tokens_prompt;
-    result.metadata.latency = best_it->metadata.latency;
-    result.metadata.extra["multi_agent_merge_strategy"] = "first_success";
-    result.metadata.extra["multi_agent_selected_branch"] =
-        static_cast<int>(std::distance(branch_results.begin(), best_it));
+    for (const auto& branch : branch_results) {
+        if (!branch.success) continue;
+        if (!result.text.empty()) result.text += "\n";
+        result.text += branch.text;
+        result.metadata.tokens_generated += branch.metadata.tokens_generated;
+        result.metadata.tokens_prompt += branch.metadata.tokens_prompt;
+    }
+    result.metadata.latency.total_ms =
+        static_cast<int64_t>(std::max_element(
+            branch_results.begin(), branch_results.end(),
+            [](const auto& left, const auto& right) {
+                return left.metadata.latency.total_ms <
+                       right.metadata.latency.total_ms;
+            })->metadata.latency.total_ms);
+    result.metadata.extra["multi_agent_merge_strategy"] = "parallel_all_successes";
+    result.metadata.extra["multi_agent_successful_branch_count"] = successes;
     return result;
 }
 

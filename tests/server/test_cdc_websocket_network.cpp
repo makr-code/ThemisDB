@@ -342,12 +342,45 @@ TEST_F(CdcWebSocketNetworkTest,
     }.dump()));
     EXPECT_EQ(readJson(*reconnected).value("action", ""), "subscribed");
 
-    record("orders:after-reconnect");
-    const auto resumed = readJson(*reconnected);
-    EXPECT_EQ(resumed.value("key", ""), "orders:after-reconnect");
-    EXPECT_GT(resumed.at("sequence").get<uint64_t>(), first_sequence);
-    reconnected->close(websocket::close_code::normal);
-    EXPECT_TRUE(waitForSessionCount(0));
+    uint64_t previous_sequence = first_sequence;
+    for (int cycle = 0; cycle < 8; ++cycle) {
+        const auto key =
+            "orders:after-reconnect-" + std::to_string(cycle);
+        record(key);
+        const auto resumed = readJson(*reconnected);
+        const auto sequence = resumed.at("sequence").get<uint64_t>();
+        EXPECT_EQ(resumed.value("key", ""), key);
+        EXPECT_GT(sequence, previous_sequence);
+        reconnected->write(asio::buffer(json{
+            {"action", "ack"},
+            {"group_id", "shared-group"},
+            {"consumer_id", "worker-0"},
+            {"sequence", sequence}
+        }.dump()));
+        previous_sequence = sequence;
+
+        reconnected->close(websocket::close_code::normal);
+        ASSERT_TRUE(waitForSessionCount(0));
+        EXPECT_EQ(groups.getCommittedOffset(
+                      tenant_a_group, tenant_a_consumer),
+                  sequence);
+        EXPECT_EQ(groups.getCommittedOffset(
+                      tenant_b_group, tenant_b_consumer),
+                  0u);
+        if (cycle + 1 < 8) {
+            reconnected = connect("/v2/cdc/stream", "cdc-a-token");
+            EXPECT_EQ(readJson(*reconnected).value("type", ""), "welcome");
+            reconnected->write(asio::buffer(json{
+                {"action", "subscribe"},
+                {"group_id", "shared-group"},
+                {"consumer_id", "worker-0"},
+                {"collection", "orders"}
+            }.dump()));
+            EXPECT_EQ(
+                readJson(*reconnected).value("action", ""),
+                "subscribed");
+        }
+    }
 }
 
 TEST_F(CdcWebSocketNetworkTest, GenericFrameWithoutScopeIsRejectedWithZeroEvents) {

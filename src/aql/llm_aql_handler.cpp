@@ -39,7 +39,6 @@
 #include "distributed_knowledge/adapter_capability_announcement.h"
 #include "index/vector_index.h"
 #include "llm/continuous_batch_scheduler.h"
-#include "llm/embedded_llm.h"
 #include "llm/kv_prefix_transfer_manager.h"
 #include "llm/llama_wrapper.h"
 #include "llm/llm_plugin_manager.h"
@@ -67,6 +66,65 @@ namespace aql {
 // ---------------------------------------------------------------------------
 
 namespace {
+
+class RuntimeSlotLLMClient final : public llm::LLMClient {
+public:
+    llm::GenerationResult generate(
+        const std::string& prompt,
+        const llm::GenerationOptions& options = {}) override {
+        try {
+            llm::InferenceRequest request;
+            request.prompt = prompt;
+            request.max_tokens = options.max_tokens;
+            request.temperature = options.temperature;
+            request.top_p = options.top_p;
+            request.top_k = options.top_k > 0 ? options.top_k : request.top_k;
+            request.stop_sequences = options.stop_sequences;
+            const auto response =
+                llm::LLMPluginManager::instance().generate(request);
+            return {
+                response.success,
+                response.text,
+                response.error_message,
+                estimateTokens(prompt),
+                estimateTokens(response.text),
+                response.success ? "stop" : "error"
+            };
+        } catch (const std::exception& error) {
+            return {
+                false, {}, error.what(),
+                estimateTokens(prompt), 0, "error"
+            };
+        }
+    }
+
+    llm::GenerationResult generateAQL(
+        const std::string& query,
+        const std::string& schema,
+        const llm::GenerationOptions& options = {}) override {
+        std::string prompt = "Generate a ThemisDB AQL query for: " + query;
+        if (!schema.empty()) prompt += "\n\nSchema:\n" + schema;
+        return generate(prompt, options);
+    }
+
+    std::size_t estimateTokens(const std::string& text) const override {
+        return (text.size() + 3) / 4;
+    }
+
+    std::string getProviderName() const override {
+        return "server_runtime_slot";
+    }
+
+    bool isReady() const override {
+        const auto slots =
+            llm::LLMPluginManager::instance().listRuntimeSlots();
+        return std::any_of(
+            slots.begin(), slots.end(),
+            [](const auto& status) {
+                return status.lifecycle == llm::RuntimeSlotLifecycle::Ready;
+            });
+    }
+};
 
 /**
  * @brief To Lower.
@@ -570,11 +628,9 @@ class LLMAQLHandler::Impl {
             llm_client_ = cfg.llm_client;
             spdlog::info("LLMAQLHandler: Custom LLM client injected");
         } else {
-            // Create the default client; it will prefer a real plugin and only
-            // fall back to the deterministic keyword path when no model-backed
-            // backend is available at runtime.
-            llm_client_ = themis::llm::createDefaultLLMClient();
-            spdlog::info("LLMAQLHandler: Default LLM client initialized (plugin bootstrap deferred until first inference)");
+            llm_client_ = std::make_shared<RuntimeSlotLLMClient>();
+            spdlog::info(
+                "LLMAQLHandler: server-owned runtime-slot client initialized");
         }
         
         // Wire the validation pipeline with parser + LLM client
@@ -1530,19 +1586,9 @@ std::vector<float> LLMAQLHandler::executeEmbed(const std::string &text, const st
             }
         }
 
-        // If model_id is specified, use plugin manager for model-specific embedding
-        if (!model_id.empty()) {
-            // Build request for specific model
-            llm::InferenceRequest request;
-            request.prompt   = text;
-            request.model_id = model_id;
-
-            // Note: Plugin manager would need an embedWithModel method
-            // For now, fall back to default embedding
-        }
-
-        // Use simplified EmbeddedLLM API for default embedding
-        auto embedding = THEMIS_LLM_EMBED(text);
+        // Model and runtime selection are server-owned by the manager.
+        (void)model_id;
+        auto embedding = impl_->getPluginManager().embed(text);
 
         impl_->getBreaker("embed").recordSuccess();
         return embedding;
@@ -2392,8 +2438,10 @@ std::string LLMAQLHandler::streamExplainAQL(const std::string &aql_query,
 
     try {
         const std::string prompt = buildAQLExplanationPrompt(aql_query, schema_context);
-        auto &llm                = llm::EmbeddedLLMManager::instance().get();
-        return llm.generateStreaming(prompt, std::move(stream_callback));
+        llm::InferenceRequest request;
+        request.prompt = prompt;
+        request.stream_callback = std::move(stream_callback);
+        return impl_->getPluginManager().generate(request).text;
 
     } catch (const LLMException &) {
         throw;
@@ -2411,7 +2459,6 @@ std::string LLMAQLHandler::streamExplainAQLAsSSE(const std::string &aql_query,
 
     try {
         const std::string prompt = buildAQLExplanationPrompt(aql_query, schema_context);
-        auto &llm                = llm::EmbeddedLLMManager::instance().get();
         auto sse_normalizing_callback = [stream_callback = std::move(stream_callback)](
                                             const std::string& chunk) mutable {
             if (chunk.rfind("data: ", 0) == 0) {
@@ -2420,7 +2467,11 @@ std::string LLMAQLHandler::streamExplainAQLAsSSE(const std::string &aql_query,
                 stream_callback("data: " + chunk);
             }
         };
-        return llm.generateStreamingSSE(prompt, std::move(sse_normalizing_callback), request_id);
+        llm::InferenceRequest request;
+        request.prompt = prompt;
+        request.request_id = request_id;
+        request.stream_callback = std::move(sse_normalizing_callback);
+        return impl_->getPluginManager().generate(request).text;
 
     } catch (const LLMException &) {
         throw;

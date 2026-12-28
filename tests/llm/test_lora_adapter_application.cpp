@@ -21,6 +21,7 @@
 
 #include <gtest/gtest.h>
 #include "llm/multi_lora_manager.h"
+#include "utils/checksum_utils.h"
 #include <filesystem>
 #include <chrono>
 #include <fstream>
@@ -101,6 +102,39 @@ TEST_F(LoraAdapterApplicationTest, LoadLoRASuccess) {
     
     EXPECT_TRUE(loaded);
     EXPECT_TRUE(manager_->isLoRALoaded("adapter1"));
+}
+
+TEST_F(LoraAdapterApplicationTest, RuntimeSlotBindingIsExactAndExclusive) {
+    RuntimeLoRABindingIdentity first;
+    first.adapter_id = "adapter1";
+    first.runtime_slot_id = "slot-a";
+    first.base_model_id = "test_model";
+    first.base_model_sha256 =
+        "1111111111111111111111111111111111111111111111111111111111111111";
+    first.artifact_sha256 =
+        themis::utils::calculateSHA256(adapter_paths_["adapter1"]);
+    first.adapter_bytes =
+        std::filesystem::file_size(adapter_paths_["adapter1"]);
+
+    ASSERT_TRUE(manager_->loadLoRAForRuntimeSlot(
+        first, adapter_paths_["adapter1"]));
+    ASSERT_NE(manager_->getLoRA("adapter1"), nullptr);
+    EXPECT_EQ(manager_->getLoRA("adapter1")->runtime_slot_id, "slot-a");
+
+    RuntimeLoRABindingIdentity second = first;
+    second.adapter_id = "adapter2";
+    second.artifact_sha256 =
+        themis::utils::calculateSHA256(adapter_paths_["adapter2"]);
+    second.adapter_bytes =
+        std::filesystem::file_size(adapter_paths_["adapter2"]);
+    ASSERT_TRUE(manager_->loadLoRAForRuntimeSlot(
+        second, adapter_paths_["adapter2"]));
+
+    manager_->setApplyAdapterFn([](const LoRASlot&) { return true; });
+    manager_->setRemoveAdapterFn([](const LoRASlot&) { return true; });
+    EXPECT_TRUE(manager_->applyLoRA("adapter1", nullptr));
+    EXPECT_FALSE(manager_->applyLoRA("adapter2", nullptr));
+    EXPECT_TRUE(manager_->removeLoRA("adapter1", nullptr));
 }
 
 TEST_F(LoraAdapterApplicationTest, LoadLoRAFailsWithInvalidPath) {

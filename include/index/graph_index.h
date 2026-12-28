@@ -75,21 +75,70 @@ public:
         std::string graphId; // multi-graph identifier
     };
 
+    /**
+     * @brief Stable error categories exposed by bounded graph providers.
+     */
+    enum class BoundedTraversalError {
+        None,             ///< The operation succeeded.
+        Input,            ///< Invalid identifiers or provider bounds.
+        MissingStart,     ///< The exact start-node document is absent.
+        MissingTarget,    ///< The exact target-node document is absent.
+        WorkLimit,        ///< A vertex or edge execution limit was reached.
+        Deadline,         ///< The cooperative traversal deadline expired.
+        Cancelled,        ///< The work meter denied or failed further execution.
+        MalformedGraph,   ///< A persisted graph record is missing or inconsistent.
+        StorageFailure    ///< RocksDB, snapshot, iterator or database failure.
+    };
+
+    /**
+     * @brief Operation status retaining the legacy fields consumed by callers.
+     */
     struct Status {
-        bool ok = true;
-        std::string message;
+        bool ok = true; ///< True when the operation completed successfully.
+        std::string message; ///< Human-readable diagnostic on failure.
         static Status OK() { return {}; }
         static Status Error(std::string msg) { return Status{false, std::move(msg)}; }
+
+        /**
+         * @brief Return the typed classification of a bounded traversal error.
+         * @return `None` for success, otherwise one of the stable bounded-provider
+         *         categories. For non-bounded operations the result is StorageFailure.
+         * @note This method preserves the Status ABI and source-compatible existing
+         *       `ok`/`message` fields while exposing a structured outcome to new
+         *       bounded-provider callers.
+         */
+        [[nodiscard]] BoundedTraversalError boundedTraversalError() const noexcept;
     };
 
+    /**
+     * @brief Exact edge selected as a bounded traversal parent edge.
+     */
+    struct BoundedTraversalEdge {
+        std::string edgeId; ///< Exact edge identifier decoded from the document.
+        std::string fromVertexId; ///< Exact source endpoint decoded from the document.
+        std::string toVertexId; ///< Exact target endpoint decoded from the document.
+        std::string graphId; ///< Exact selected graph scope for the decoded edge.
+        std::string type; ///< Exact optional `_type` decoded from the edge document.
+        double weight = 1.0; ///< Exact `_weight`/`weight`, or the legacy default.
+    };
+
+    /**
+     * @brief One vertex in a bounded traversal and its discovery parent.
+     */
     struct BoundedTraversalNode {
-        std::string vertexId;
-        std::size_t depth = 0;
+        std::string vertexId; ///< Exact canonical vertex identifier.
+        std::size_t depth = 0; ///< Minimum edge depth or final path hop position.
+        std::string parentVertexId; ///< Empty for the root; otherwise exact parent ID.
+        std::string parentEdgeId; ///< Empty for the root; otherwise exact discovery edge ID.
     };
 
+    /**
+     * @brief Complete bounded traversal result, never a truncated publication.
+     */
     struct BoundedTraversalResult {
-        std::vector<BoundedTraversalNode> nodes;
-        std::size_t edgesExamined = 0;
+        std::vector<BoundedTraversalNode> nodes; ///< BFS order or shortest-path order.
+        std::size_t edgesExamined = 0; ///< Adjacency candidates charged by the provider.
+        std::vector<BoundedTraversalEdge> edges; ///< BFS discovery or path edges in node order.
     };
 
     struct EdgeMutationResult {
@@ -154,6 +203,17 @@ public:
      */
     [[nodiscard]] std::optional<std::vector<uint8_t>>
     readNodeDocument(std::string_view vertexId) const;
+
+    /**
+     * @brief Read one graph-scoped node document through the selected mode.
+     * @param vertexId Canonical node identifier.
+     * @param graphId Exact legacy graph scope; validated in all modes.
+     * @return Status plus the exact serialized document, or OK plus nullopt
+     *         when absent. Legacy uses `node:<graph>:<vertex>`; FreshV2 uses
+     *         only its owner-selected node key. No fallback is performed.
+     */
+    [[nodiscard]] std::pair<Status, std::optional<std::vector<uint8_t>>>
+    readNodeDocument(std::string_view vertexId, std::string_view graphId) const;
 
     /**
      * @brief Read the staged edge after ownership-safe transaction writes.
@@ -489,10 +549,12 @@ public:
      * @param workMeter Optional synchronous callback charged before processing each
      *        scoped adjacency entry and before decoding each edge document.
      *        The callback is not retained and should be fast and non-blocking.
-     * @return Breadth-first ordered vertices with their minimum depth and examined-edge count,
-     *         or an error when validation, storage reads, iterator status, a work limit,
-     *         or the work meter denies further processing. The count includes
-     *         incoming preflight and outgoing traversal entries, not unique edges.
+     * @return Breadth-first ordered vertices with their minimum depth, exact parent-edge
+     *         records and examined-edge count, or an error when validation, storage reads,
+     *         iterator status, a work limit, or the work meter denies further processing.
+     *         The count includes incoming preflight and outgoing traversal entries, not
+     *         unique edges. Each non-root node identifies its parent vertex and edge, and
+     *         `edges` contains the corresponding exact decoded discovery records.
      * @note Limit and timeout failures return no partial result. The timeout is checked between
      *       storage operations and cannot interrupt an individual synchronous RocksDB read.
      *       At nonzero depth, incoming entries across the selected graph are first
@@ -513,6 +575,44 @@ public:
         std::string_view startPk,
         std::string_view graphId,
         int maxDepth,
+        std::size_t maxVertices,
+        std::size_t maxEdges,
+        std::chrono::milliseconds timeout,
+        std::string_view edgeType = {},
+        const BoundedTraversalWorkMeter& workMeter = {}
+    ) const;
+
+    /**
+     * @brief Find a direct, hop-bounded shortest path in one graph snapshot.
+     * @param startPk Exact canonical start-node ID; non-empty and at most 1024 bytes.
+     *        `:` is rejected by Legacy mode and preserved by FreshV2.
+     * @param targetPk Exact canonical target-node ID with the same constraints.
+     * @param graphId Exact graph scope; at most 1024 bytes. `:` is rejected by Legacy.
+     * @param maxHops Maximum number of path edges, from 0 through 10.
+     * @param maxVertices Maximum distinct discovered vertices including the start,
+     *        from 1 through 4096.
+     * @param maxEdges Maximum outgoing adjacency entries examined, from 1 through 65536.
+     * @param timeout Cooperative execution deadline, from 1 ms through 30 s.
+     * @param edgeType Optional exact `_type` filter; empty accepts every edge type.
+     * @param workMeter Optional synchronous callback charged for adjacency candidates
+     *        and serialized node/edge-document bytes before decode.
+     * @return A path whose nodes are ordered from start to target and whose `edges`
+     *         contain the exact decoded edge documents in path order. Both endpoints
+     *         are validated from exact node keys in the same RocksDB snapshot. If no
+     *         path exists within `maxHops`, the call succeeds with an empty path.
+     * @note Missing endpoints, invalid input, work-limit, deadline, cancellation,
+     *       malformed graph and storage failures are available through
+     *       `Status::boundedTraversalError()`. A failure never publishes a partial path.
+     *       Edge scanning stops immediately after the target is discovered. Limits and
+     *       cancellation are checked before document decoding and again before result
+     *       publication. No legacy/FreshV2 fallback and no unbounded traversal is used.
+     *       The timeout cannot interrupt one synchronous RocksDB read.
+     */
+    [[nodiscard]] std::pair<Status, BoundedTraversalResult> boundedShortestPath(
+        std::string_view startPk,
+        std::string_view targetPk,
+        std::string_view graphId,
+        int maxHops,
         std::size_t maxVertices,
         std::size_t maxEdges,
         std::chrono::milliseconds timeout,

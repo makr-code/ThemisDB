@@ -32,7 +32,10 @@
 #include <string>
 #include <vector>
 #include <mutex>
+#include <condition_variable>
 #include <atomic>
+#include <chrono>
+#include <cstddef>
 
 // Forward declarations for RocksDB types
 namespace rocksdb {
@@ -66,11 +69,17 @@ struct DLQEntry {
 class DeadLetterQueue {
 public:
     explicit DeadLetterQueue(rocksdb::TransactionDB* db,
-                             rocksdb::ColumnFamilyHandle* cf = nullptr);
+                             rocksdb::ColumnFamilyHandle* cf = nullptr,
+                             bool enabled = true);
 
 #ifdef THEMIS_TEST_BUILD
     struct TestHooks {
         static void failNextRemove() noexcept;
+        static void pauseNextEnqueue() noexcept;
+        static bool waitForEnqueuePause(
+            std::chrono::milliseconds timeout) noexcept;
+        static void resumeEnqueue() noexcept;
+        static void failEnqueueBatches(bool enabled) noexcept;
     };
 #endif
 
@@ -92,12 +101,28 @@ public:
      * @param[in] failure_reason Last publication failure.
      * @param[in] attempt_count Number of publication attempts already made.
      * @return Persisted DLQ entry with a durable sequence.
-     * @throws CDCException if the sequence, entry or durable write fails.
+     * @throws CDCException if the sequence is malformed/exhausted, the
+     *         database fence cannot be acquired, or the atomic durable write
+     *         fails.
+     * @note The counter and entry are fenced in one RocksDB transaction across
+     *       DeadLetterQueue instances sharing the database/column family.
      * @note Successful return transfers failure ownership to the DLQ.
      */
     DLQEntry enqueue(const Changefeed::ChangeEvent& event,
                      const std::string& failure_reason,
                      int attempt_count);
+
+    /**
+     * @brief Atomically transfer a bounded batch into one durable DLQ owner.
+     * @param events Events in exact ownership order; every sequence must be zero.
+     * @param failure_reason Shared transfer reason.
+     * @param attempt_count Attempts made for each event.
+     * @return Persisted entries in the same order.
+     */
+    std::vector<DLQEntry> enqueueBatch(
+        const std::vector<Changefeed::ChangeEvent>& events,
+        const std::string& failure_reason,
+        int attempt_count);
 
     /**
      * @brief Publish a DLQ entry and remove it only after publication.
@@ -144,17 +169,41 @@ public:
      */
     size_t size() const;
 
+    /// @brief Update the canonical feature state. Disabled queues reject
+    ///        enqueue/replay while retaining inspection access to durable data.
+    void setEnabled(bool enabled);
+    bool isEnabled() const;
+
 private:
+    class OperationGuard {
+    public:
+        explicit OperationGuard(DeadLetterQueue& queue);
+        ~OperationGuard();
+        OperationGuard(const OperationGuard&) = delete;
+        OperationGuard& operator=(const OperationGuard&) = delete;
+
+    private:
+        DeadLetterQueue& queue_;
+    };
+
     rocksdb::TransactionDB*     db_;
     rocksdb::ColumnFamilyHandle* cf_;
 
     static constexpr const char* KEY_PREFIX    = "dlq:";
     static constexpr const char* SEQUENCE_KEY  = "dlq_sequence";
 
-    mutable std::mutex sequence_mutex_;
+    std::mutex lifecycle_mutex_;
+    std::condition_variable operation_cv_;
+    size_t active_operations_{0};
+    std::atomic<bool> enabled_{true};
+    static thread_local size_t operation_depth_;
 
 #ifdef THEMIS_TEST_BUILD
     static std::atomic<bool> test_fail_next_remove_;
+    static std::atomic<bool> test_pause_next_enqueue_;
+    static std::atomic<bool> test_enqueue_paused_;
+    static std::atomic<bool> test_resume_enqueue_;
+    static std::atomic<bool> test_fail_enqueue_batches_;
 #endif
 
     /**
@@ -163,6 +212,8 @@ private:
      * @return Return value.
      */
     std::string makeKey(uint64_t dlq_sequence) const;
+    void beginOperation();
+    void endOperation() noexcept;
 };
 
 } // namespace cdc

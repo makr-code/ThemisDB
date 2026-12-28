@@ -2,6 +2,7 @@
 
 #include "llm/inference_placement_planner.h"
 #include "llm/model_lease.h"
+#include "llm/multi_token_backend.h"
 
 /**
  * @file llm_plugin_interface.h
@@ -219,6 +220,15 @@ struct InferenceRequest {
     
     // Metadata for tracking
     json metadata;
+
+    /// Optional fail-closed portfolio selection contract.
+    std::optional<ModelSelectionProfile> selection_profile;
+    std::optional<ModelHostInventory> selection_host_inventory;
+    /// Server-authorized runtime identity. Callers do not own this value.
+    std::string runtime_slot_id;
+    /// Exact plan authorized for this execution request, including Phase 2 data
+    /// when supplied by a placement-aware runtime.
+    std::optional<InferencePlacementPlan> placement_plan;
     
     // F2-3: Tenant identifier used for cache isolation.  Without this, two
     // tenants with identical prompts share a single cache entry, leaking
@@ -311,9 +321,16 @@ struct InferenceResponse {
     
     json metadata;
 
+    /// Present only when this response completed through a multi-token path.
+    std::optional<MultiTokenOutcome> multi_token_outcome;
+
     // Status
     bool success = false;          // true when inference completed without error
     std::string error_message;     // Non-empty on failure
+
+    /// Exact selection/execution plan propagated to response adapters.
+    std::optional<InferencePlacementPlan> placement_plan;
+    std::string fallback_reason;
 };
 
 struct RAGContext {
@@ -438,101 +455,6 @@ public:
     // Inference
     // ═══════════════════════════════════════════════════════════
 
-    struct DraftTokensResult {
-        std::vector<int> tokens;
-        std::vector<std::vector<float>> logits;
-        size_t vocab_size = 0;
-    };
-
-    // ─────────────────────────────────────────────────────────────────────
-    // STUB #261 — Production Injection Point (wired by
-    //   InferenceEngineEnhanced::trySpeculativeGeneration, 2026-08-27)
-    // ─────────────────────────────────────────────────────────────────────
-
-    using GenerateDraftTokensFn = std::function<
-        DraftTokensResult(const InferenceRequest& /*request*/,
-                          size_t                  /*k*/,
-                          size_t                  /*vocab_size_hint*/)>;
-
-    /**
-     * @brief Set Default Generate Draft Tokens Fn.
-     * @param[in] fn Input parameter.
-     * @details Calls: lk(), std::move().
-     */
-    static void setDefaultGenerateDraftTokensFn(GenerateDraftTokensFn fn) {
-        std::lock_guard<std::mutex> lk(s_draft_fn_mutex_);
-        s_default_draft_fn_ = std::move(fn);
-    }
-
-    [[nodiscard]] virtual DraftTokensResult generateDraftTokens(
-        const InferenceRequest& request,
-        size_t                  k,
-        size_t                  vocab_size_hint
-    ) {
-        // Check injected fn first (STUB #261 bridge).
-        GenerateDraftTokensFn fn_copy;
-        {
-            /**
-             * @brief Lk.
-             * @param[in] s_draft_fn_mutex_ Input parameter.
-             * @return Return value.
-             */
-            std::lock_guard<std::mutex> lk(s_draft_fn_mutex_);
-            fn_copy = s_default_draft_fn_;
-        }
-        if (fn_copy) {
-            return fn_copy(request, k, vocab_size_hint);
-        }
-
-        // Built-in text-heuristic fallback.
-        InferenceRequest draft_req = request;
-        draft_req.max_tokens      = static_cast<int>(k);
-        draft_req.stream_callback = nullptr;
-
-        const auto resp = generate(draft_req);
-
-        const size_t vocab         = (vocab_size_hint > 0) ? vocab_size_hint : 32000u;
-        constexpr float kPeak      =  5.0f;
-        constexpr float kBaseline  = -5.0f;
-
-        DraftTokensResult result;
-        result.vocab_size = vocab;
-        result.tokens.reserve(k);
-        result.logits.reserve(k);
-
-        const std::string& text = resp.text;
-        for (size_t i = 0; i < k; ++i) {
-            const int token_id = (i < text.size())
-                ? (static_cast<int>(static_cast<unsigned char>(text[i])) %
-                   static_cast<int>(vocab))
-                : 0;
-            result.tokens.push_back(token_id);
-
-            /**
-             * @brief Row.
-             * @param[in] vocab Input parameter.
-             * @param[in] kBaseline Input parameter.
-             * @return Return value.
-             */
-            std::vector<float> row(vocab, kBaseline);
-            row[static_cast<size_t>(token_id)] = kPeak;
-            result.logits.push_back(std::move(row));
-        }
-        return result;
-    }
-
-private:
-    // Inline static storage for the default generateDraftTokens() injection
-    // (STUB #261 — Production Injection Point, wired 2026-08-27).
-    // Using inline static avoids a separate .cpp TU.
-    // Placed in a private section between two public ones so that the injected
-    // state cannot be accessed directly; access is exclusively through the
-    // public static setter setDefaultGenerateDraftTokensFn().
-    inline static std::mutex              s_draft_fn_mutex_;
-    inline static GenerateDraftTokensFn   s_default_draft_fn_;
-
-public:
-
     [[nodiscard]] virtual InferenceResponse generate(const InferenceRequest& request) = 0;
     
     [[nodiscard]] virtual InferenceResponse generateRAG(
@@ -567,19 +489,6 @@ public:
      *         or a GPU backend cannot provide a valid estimate.
      */
     [[nodiscard]] InferenceResponse managedGenerate(const InferenceRequest& request);
-
-    /**
-     * @brief Dispatch speculative draft generation through shared admission.
-     * @param request Effective request used to produce draft tokens.
-     * @param k Maximum draft-token count.
-     * @param vocab_size_hint Optional vocabulary-size hint.
-     * @return Draft tokens and logits.
-     * @throws InferenceAdmissionRejected when shared count or GPU-memory capacity is full.
-     */
-    [[nodiscard]] DraftTokensResult managedGenerateDraftTokens(
-        const InferenceRequest& request,
-        size_t k,
-        size_t vocab_size_hint);
 
     /**
      * @brief Dispatch RAG generation through shared process/model/VRAM admission.
@@ -622,6 +531,40 @@ public:
         const std::string& lora_id,
         const std::vector<uint8_t>& data
     ) = 0;
+};
+
+/**
+ * @brief Versioned, source-recompiled tokenizer extension for LLM plugins.
+ *
+ * This optional interface intentionally does not modify ILLMPlugin's vtable
+ * or LLMCapabilities. Implementations must return token IDs from the exact
+ * vocabulary currently selected for the registered model; character-count
+ * approximations and synthetic IDs are not permitted.
+ *
+ * @note This is a source-safe extension boundary, not an ABI compatibility
+ *       promise. New extension versions must be introduced separately.
+ */
+class ILLMPluginTokenizerExtensionV1 {
+public:
+    static constexpr std::uint32_t kExtensionVersion = 1;
+    virtual ~ILLMPluginTokenizerExtensionV1() = default;
+
+    /// @return The version implemented by this extension interface.
+    [[nodiscard]] virtual std::uint32_t tokenizerExtensionVersion() const noexcept {
+        return kExtensionVersion;
+    }
+
+    /**
+     * @brief Tokenize text with the currently loaded model vocabulary.
+     * @param text Exact UTF-8 text to tokenize.
+     * @param add_special_tokens Whether tokenizer special tokens are requested.
+     * @return Model-vocabulary token IDs in tokenization order.
+     * @throws std::runtime_error when the selected model tokenizer is unavailable
+     *         or tokenization fails.
+     */
+    [[nodiscard]] virtual std::vector<int> tokenizeForRequestV1(
+        const std::string& text,
+        bool add_special_tokens) = 0;
 };
 
 class LLMPluginAdapter : public plugins::IThemisPlugin {

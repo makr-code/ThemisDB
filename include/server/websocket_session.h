@@ -101,6 +101,8 @@ public:
      * @brief Close.
      */
     void close();
+    /** @brief Close on the owning executor and wait for completion. */
+    void closeAndWait();
     
     bool isActive() const { return active_.load(std::memory_order_acquire); }
     

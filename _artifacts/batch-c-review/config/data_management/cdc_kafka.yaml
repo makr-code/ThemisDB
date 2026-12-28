@@ -1,0 +1,70 @@
+# CDC Kafka Producer Configuration
+# See include/cdc/kafka_cdc_producer.h (KafkaProducerConfig) for full field reference.
+#
+# Reference shape for the cdc.kafka section of the process configuration.
+# The server reads this transport from its main config; it does not
+# independently load this file. Keep enabled=false unless features.cdc=true and
+# a startup-verified Kafka broker is available.
+
+kafka:
+  enabled: false
+  # Comma-separated initial broker addresses.
+  brokers: "localhost:9092"
+
+  # Topic prefix applied when per-collection routing is used.
+  # A collection called "orders" will publish to "themis.cdc.orders".
+  topic_prefix: "themis.cdc."
+
+  # Set to a non-empty string to route all events to a single topic.
+  # When empty (default), per-collection topics are used.
+  single_topic: ""
+
+  # librdkafka producer acknowledgement mode.
+  # "all" provides the strongest durability guarantee (leader + all ISR replicas).
+  acks: "all"
+
+  # Enable idempotent producer for exactly-once delivery where broker supports it.
+  # Requires acks=all and max_in_flight=1 (or librdkafka >= 1.x handles this automatically).
+  enable_idempotence: true
+
+  # How often the delivery-report poll loop runs (milliseconds).
+  poll_interval_ms: 500
+
+  # Startup and delivery bounds. Invalid/unavailable configured transport
+  # aborts server startup rather than silently disabling Kafka.
+  broker_startup_timeout_ms: 5000
+  delivery_timeout_ms: 10000
+  retry_backoff_ms: 100
+  max_delivery_retries: 3
+  max_queue_messages: 1024
+
+  # Durable checkpoint namespace in the host's Changefeed RocksDB identity.
+  checkpoint_id: "kafka-cdc-primary"
+
+  # Maximum time a batch is held before being sent (milliseconds).
+  linger_ms: 5
+
+  # Maximum in-flight requests per connection.
+  # librdkafka enforces max_in_flight=5 automatically when idempotence is on.
+  max_in_flight: 5
+
+  # Flush timeout when the producer is stopped (milliseconds).
+  flush_timeout_ms: 10000
+
+  # Security / TLS / SASL
+  # Set security_protocol to "sasl_ssl" or "sasl_plaintext" and fill in the
+  # SASL fields to authenticate with the broker.
+  security_protocol: "plaintext"
+
+  # SASL mechanism: "PLAIN", "SCRAM-SHA-256", or "SCRAM-SHA-512".
+  # Leave empty when SASL is not used.
+  sasl_mechanism: ""
+
+  # SASL credentials — load from config/security/ via ConfigPathResolver.
+  # These values must never be hard-coded in source or committed to source control.
+  sasl_username: ""
+  sasl_password: ""
+
+  # Path to the CA certificate bundle for TLS verification.
+  # Empty string uses the system CA bundle.
+  ssl_ca_location: ""

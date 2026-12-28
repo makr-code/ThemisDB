@@ -47,6 +47,19 @@ constexpr int kPollChunkMs = 100;
         error = "Kafka broker list must not be empty";
         return false;
     }
+    if (config.single_topic.empty() && config.topic_prefix.empty()) {
+        error = "Kafka requires a single topic or non-empty topic prefix";
+        return false;
+    }
+    if (config.single_topic.find_first_of(" \t\r\n") != std::string::npos ||
+        config.topic_prefix.find_first_of(" \t\r\n") != std::string::npos) {
+        error = "Kafka topic configuration must not contain whitespace";
+        return false;
+    }
+    if (config.acks.empty()) {
+        error = "Kafka acknowledgement mode must not be empty";
+        return false;
+    }
     if (config.poll_interval_ms == 0 ||
         config.poll_interval_ms > kMaxConfigMilliseconds) {
         error = "Kafka poll interval must be in the range 1..INT_MAX";
@@ -55,6 +68,11 @@ constexpr int kPollChunkMs = 100;
     if (config.broker_startup_timeout_ms == 0 ||
         config.broker_startup_timeout_ms > kMaxConfigMilliseconds) {
         error = "Kafka broker startup timeout must be in the range 1..INT_MAX";
+        return false;
+    }
+    if (config.delivery_timeout_ms == 0 ||
+        config.delivery_timeout_ms > kMaxConfigMilliseconds) {
+        error = "Kafka delivery timeout must be in the range 1..INT_MAX";
         return false;
     }
     if (config.flush_timeout_ms > kMaxConfigMilliseconds) {
@@ -553,6 +571,12 @@ KafkaProducerStats KafkaCDCProducer::getStats() const {
     return stats;
 }
 
+void KafkaCDCProducer::setStatusCallback(
+    std::function<void(const KafkaProducerStats&)> callback) {
+    std::lock_guard lock(status_callback_mutex_);
+    status_callback_ = std::move(callback);
+}
+
 std::string KafkaCDCProducer::topicForEvent(
     const Changefeed::ChangeEvent& event) const {
     if (!config_.single_topic.empty()) {
@@ -673,22 +697,43 @@ bool KafkaCDCProducer::deliverAutomaticEvent(
     const Changefeed::ChangeEvent& event) {
     for (uint32_t attempt = 0; attempt <= config_.max_delivery_retries;
          ++attempt) {
+        bool enqueued = false;
         {
             std::lock_guard<std::mutex> pending_lock(
                 pending_delivery_mutex_);
             pending_delivery_sequence_ = event.sequence;
             pending_delivery_result_.store(0, std::memory_order_release);
+
+            enqueued = enqueue(event, true);
+            if (enqueued) {
+                pending_delivery_deadline_ =
+                    std::chrono::steady_clock::now() +
+                    std::chrono::milliseconds(config_.delivery_timeout_ms);
+            }
         }
 
-        if (!enqueue(event, true)) {
+        if (!enqueued) {
             pending_delivery_result_.store(-2, std::memory_order_release);
             setAvailability(KafkaProducerAvailability::Failed);
             running_.store(false, std::memory_order_release);
             return false;
         }
 
+        const auto delivery_deadline =
+            std::chrono::steady_clock::now() +
+            std::chrono::milliseconds(config_.delivery_timeout_ms);
         while (running_.load(std::memory_order_acquire) &&
                pending_delivery_result_.load(std::memory_order_acquire) == 0) {
+            if (std::chrono::steady_clock::now() >= delivery_deadline) {
+                pending_delivery_result_.store(
+                    -2, std::memory_order_release);
+                recordError(
+                    "Kafka delivery callback timed out for sequence " +
+                    std::to_string(event.sequence));
+                setAvailability(KafkaProducerAvailability::Failed);
+                running_.store(false, std::memory_order_release);
+                return false;
+            }
             try {
                 std::lock_guard<std::mutex> backend_lock(backend_mutex_);
                 backend_->poll(static_cast<int>(std::min<uint32_t>(
@@ -737,6 +782,15 @@ void KafkaCDCProducer::onDelivery(
         if (sequence != pending_delivery_sequence_ ||
             pending_delivery_result_.load(std::memory_order_acquire) != 0) {
             recordError("Kafka backend reported a stale delivery callback");
+            return;
+        }
+        if (std::chrono::steady_clock::now() >= pending_delivery_deadline_) {
+            pending_delivery_result_.store(-2, std::memory_order_release);
+            recordError(
+                "Kafka delivery callback timed out for sequence " +
+                std::to_string(sequence));
+            setAvailability(KafkaProducerAvailability::Failed);
+            running_.store(false, std::memory_order_release);
             return;
         }
         if (!delivery_error.empty()) {
@@ -804,6 +858,20 @@ void KafkaCDCProducer::setAvailability(
     if (!error.empty()) {
         std::lock_guard<std::mutex> lock(status_mutex_);
         last_error_ = std::move(error);
+    }
+    std::function<void(const KafkaProducerStats&)> callback;
+    {
+        std::lock_guard lock(status_callback_mutex_);
+        callback = status_callback_;
+    }
+    if (callback) {
+        try {
+            callback(getStats());
+        } catch (const std::exception& ex) {
+            THEMIS_ERROR("KafkaCDCProducer: status callback threw: {}", ex.what());
+        } catch (...) {
+            THEMIS_ERROR("KafkaCDCProducer: status callback threw");
+        }
     }
 }
 

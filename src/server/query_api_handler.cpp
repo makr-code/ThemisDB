@@ -39,6 +39,7 @@
 #include "query/aql_parser.h"
 #include "query/aql_translator.h"
 #include "query/query_resource_limits.h"
+#include "query/terminal_outcome.h"
 #include "analytics/automl.h"
 #include "analytics/model_artifact_store.h"
 #include "llm/llm_interaction_store.h"
@@ -217,6 +218,7 @@ private:
 struct QueryExecStatus {
     bool ok = 0;
     std::string message;
+    errors::ErrorCode code = errors::ErrorCode::ERR_UNKNOWN;
 
     /**
      * @brief OK.
@@ -224,9 +226,63 @@ struct QueryExecStatus {
      * @details Implements OK without additional internal calls.
      */
     static QueryExecStatus OK() {
-        return QueryExecStatus{true, ""};
+        return QueryExecStatus{true, "", errors::ErrorCode::ERR_UNKNOWN};
     }
 };
+
+static http::status queryErrorStatus(errors::ErrorCode code) {
+    switch (code) {
+        case errors::ErrorCode::ERR_QUERY_CANCELLED:
+        case errors::ErrorCode::ERR_STORAGE_CANCELLED:
+            return static_cast<http::status>(499);
+        case errors::ErrorCode::ERR_QUERY_TIMEOUT:
+        case errors::ErrorCode::ERR_STORAGE_TIMEOUT:
+            return http::status::request_timeout;
+        case errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED:
+        case errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED:
+            return http::status::payload_too_large;
+        case errors::ErrorCode::ERR_STORAGE_NOT_OPEN:
+        case errors::ErrorCode::ERR_STORAGE_CLOSING:
+        case errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED:
+        case errors::ErrorCode::ERR_STORAGE_PERMISSION_DENIED:
+        case errors::ErrorCode::ERR_STORAGE_DISK_FULL:
+        case errors::ErrorCode::ERR_STORAGE_IO_ERROR:
+        case errors::ErrorCode::ERR_STORAGE_BACKEND_ERROR:
+        case errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED:
+            return http::status::service_unavailable;
+        case errors::ErrorCode::ERR_STORAGE_CORRUPTION:
+            return http::status::internal_server_error;
+        default:
+            return http::status::bad_request;
+    }
+}
+
+static std::string queryErrorBody(const Error& error, http::status status) {
+    const auto outcome = query::terminalOutcomeFromError(error);
+    return nlohmann::json{
+        {"error", true},
+        {"message", error.context()},
+        {"status_code", static_cast<int>(status)},
+        {"error_code", static_cast<int>(error.code())},
+        {"terminal_outcome", query::terminalOutcomeName(outcome)},
+        {"truncated", outcome == query::TerminalOutcome::TruncatedByCap}
+    }.dump();
+}
+
+static Error fulltextQueryError(
+    const SecondaryIndexManager::Status& status,
+    std::string_view operation) {
+    if (status.storage_error) {
+        return Error(status.storage_error->code(),
+                     std::string(operation) + ": " +
+                         status.storage_error->context());
+    }
+    return Error(
+        status.outcome == SecondaryIndexManager::Status::Outcome::Unavailable
+            ? errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED
+            : errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+        std::string(operation) + ": " + status.message);
+}
 
 /**
  * @brief Portable time conversion helpers (static)
@@ -461,17 +517,24 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
         auto timeoutResponse = [&]() {
             if (timeout_source == TimeoutSource::Cancelled) {
                 span.setStatus(false, "query cancelled");
-                return makeErrorResponse(static_cast<http::status>(499),
-                    "query request was cancelled", req);
+                const Error error(errors::ErrorCode::ERR_QUERY_CANCELLED,
+                                  "query request was cancelled");
+                const auto status = static_cast<http::status>(499);
+                return makeResponse(status, queryErrorBody(error, status), req);
             }
             if (timeout_source == TimeoutSource::Server) {
                 span.setStatus(false, "query request deadline");
-                return makeErrorResponse(http::status::gateway_timeout,
-                    "query request deadline exceeded", req);
+                const Error error(errors::ErrorCode::ERR_QUERY_TIMEOUT,
+                                  "query request deadline exceeded");
+                const auto status = http::status::gateway_timeout;
+                return makeResponse(status, queryErrorBody(error, status), req);
             }
             span.setStatus(false, "query timeout");
-            return makeErrorResponse(http::status::request_timeout,
-                "query exceeded timeout of " + std::to_string(timeout_ms) + " ms", req);
+            const Error error(errors::ErrorCode::ERR_QUERY_TIMEOUT,
+                              "query exceeded timeout of " +
+                                  std::to_string(timeout_ms) + " ms");
+            const auto status = http::status::request_timeout;
+            return makeResponse(status, queryErrorBody(error, status), req);
         };
         auto stoppedResponse = [&](query::StopReason reason) {
             if (reason == query::StopReason::Cancelled) {
@@ -596,27 +659,8 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
         return QueryExecStatus{true, "", errors::ErrorCode::ERR_UNKNOWN};
     };
     auto make_error_status = [](const Error& error) -> QueryExecStatus {
-        return QueryExecStatus{false, error.message(), error.code()};
+        return QueryExecStatus{false, error.context(), error.code()};
     };
-    auto queryErrorStatus = [](errors::ErrorCode code) {
-        switch (code) {
-            case errors::ErrorCode::ERR_QUERY_CANCELLED:
-                return static_cast<http::status>(499);
-            case errors::ErrorCode::ERR_QUERY_TIMEOUT:
-                return http::status::request_timeout;
-            case errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED:
-                return http::status::payload_too_large;
-            case errors::ErrorCode::ERR_STORAGE_CORRUPTION:
-                return http::status::internal_server_error;
-            case errors::ErrorCode::ERR_STORAGE_NOT_OPEN:
-            case errors::ErrorCode::ERR_STORAGE_IO_ERROR:
-            case errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED:
-                return http::status::service_unavailable;
-            default:
-                return http::status::bad_request;
-        }
-    };
-
         themis::query::QueryEngine engine(*storage_, *secondary_index_);
         auto* stats_collector = stats_collector_.load(std::memory_order_acquire);
         if (stats_collector) {
@@ -724,14 +768,20 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
             }
             if (!res.first.ok) {
                 span.setStatus(false, res.first.message);
-                return makeErrorResponse(queryErrorStatus(res.first.code), res.first.message, req);
+                const Error error(res.first.code, res.first.message);
+                const auto status = queryErrorStatus(error.code());
+                return makeResponse(status, queryErrorBody(error, status), req);
             }
 
             span.setAttribute("query.exec_mode", exec_mode);
             span.setAttribute("query.result_count", static_cast<int64_t>(res.second));
             span.setStatus(true);
 
-            json j = {{"table", table}, {"count", res.second}};
+            json j = {
+                {"table", table}, {"count", res.second},
+                {"terminal_outcome", "exhausted_complete"},
+                {"truncated", false}
+            };
             if (explain && !plan_json.is_null()) {
               j["plan"] = plan_json;
             }
@@ -828,14 +878,21 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
             }
             if (!res.first.ok) {
                 span.setStatus(false, res.first.message);
-                return makeErrorResponse(queryErrorStatus(res.first.code), res.first.message, req);
+                const Error error(res.first.code, res.first.message);
+                const auto status = queryErrorStatus(error.code());
+                return makeResponse(status, queryErrorBody(error, status), req);
             }
             
             span.setAttribute("query.exec_mode", exec_mode);
             span.setAttribute("query.result_count", static_cast<int64_t>(res.second.size()));
             span.setStatus(true);
             
-            json j = {{"table", table}, {"count",res.second.size()}, {"keys", res.second}};
+            json j = {
+                {"table", table}, {"count",res.second.size()},
+                {"keys", res.second},
+                {"terminal_outcome", "exhausted_complete"},
+                {"truncated", false}
+            };
             if (explain && !plan_json.is_null()) {
               j["plan"] = plan_json;
             }
@@ -945,7 +1002,9 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
             }
             if (!res.first.ok) {
                 span.setStatus(false, res.first.message);
-                return makeErrorResponse(queryErrorStatus(res.first.code), res.first.message, req);
+                const Error error(res.first.code, res.first.message);
+                const auto status = queryErrorStatus(error.code());
+                return makeResponse(status, queryErrorBody(error, status), req);
             }
             
             span.setAttribute("query.exec_mode", exec_mode);
@@ -1176,7 +1235,12 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                     entities.push_back(obj);
                 }
             }
-            json j = {{"table", table}, {"count",res.second.size()}, {"entities", applyMasking(entities, req)}, {"decrypted", decrypt}};
+            json j = {
+                {"table", table}, {"count",res.second.size()},
+                {"entities", applyMasking(entities, req)}, {"decrypted", decrypt},
+                {"terminal_outcome", "exhausted_complete"},
+                {"truncated", false}
+            };
             if (explain && !plan_json.is_null()) {
               j["plan"] = plan_json;
             }
@@ -1320,44 +1384,55 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
         };
         const auto timeoutResponse = [&](query::StopReason observed =
                                              query::StopReason::None) {
-            if (request_context.shouldStop() ||
-                observed == query::StopReason::Cancelled) {
-                span.setStatus(false, "AQL request deadline or cancellation observed");
-                return makeErrorResponse(http::status::gateway_timeout,
-                    "AQL request deadline or cancellation observed", req);
+            if (observed == query::StopReason::Cancelled ||
+                request_context.stopReason() == query::StopReason::Cancelled) {
+                span.setStatus(false, "AQL request cancelled");
+                const Error error(errors::ErrorCode::ERR_QUERY_CANCELLED,
+                                  "AQL request cancelled");
+                const auto status = static_cast<http::status>(499);
+                return makeResponse(status, queryErrorBody(error, status), req);
+            }
+            const auto parent_deadline = request_context.deadline();
+            const bool external_deadline =
+                observed == query::StopReason::DeadlineExceeded &&
+                parent_deadline &&
+                (!timeout_deadline || *parent_deadline <= *timeout_deadline);
+            if (external_deadline ||
+                (observed == query::StopReason::None &&
+                 request_context.isDeadlineExceeded())) {
+                span.setStatus(false, "AQL request deadline observed");
+                const Error error(errors::ErrorCode::ERR_QUERY_TIMEOUT,
+                                  "AQL request deadline exceeded");
+                const auto status = http::status::gateway_timeout;
+                return makeResponse(status, queryErrorBody(error, status), req);
             }
             span.setStatus(false, "query timeout");
-            return makeErrorResponse(http::status::request_timeout,
+            const Error error(
+                errors::ErrorCode::ERR_QUERY_TIMEOUT,
                 "query exceeded timeout of " +
-                    std::to_string(resource_limits.timeout_ms) + " ms", req);
+                    std::to_string(resource_limits.timeout_ms) + " ms");
+            const auto status = http::status::request_timeout;
+            return makeResponse(status, queryErrorBody(error, status), req);
         };
-        // Keep the source observed at a JOIN checkpoint: cancellation probes
-        // need not remain true when the response is constructed.
-        const auto joinStop = [&]() -> std::optional<http::status> {
-            if (request_context.stopReason() != query::StopReason::None) {
-                return http::status::gateway_timeout;
+        // Preserve the observed stop cause at JOIN checkpoints because
+        // cancellation probes are not required to remain true while responding.
+        const auto joinStop = [&]() -> std::optional<query::StopReason> {
+            if (request_context.isCancelled()) {
+                return query::StopReason::Cancelled;
+            }
+            if (request_context.isDeadlineExceeded()) {
+                return query::StopReason::DeadlineExceeded;
             }
             if (timeout_deadline && std::chrono::steady_clock::now() >= *timeout_deadline) {
-                return http::status::request_timeout;
+                return query::StopReason::DeadlineExceeded;
             }
             return std::nullopt;
         };
-        const auto joinStopResponse = [&](http::status status) {
-            if (status == http::status::gateway_timeout) {
-                span.setStatus(false, "AQL request deadline or cancellation observed");
-                return makeErrorResponse(status,
-                    "AQL request deadline or cancellation observed", req);
-            }
-            span.setStatus(false, "query timeout");
-            return makeErrorResponse(status, "query exceeded timeout of " +
-                std::to_string(resource_limits.timeout_ms) + " ms", req);
+        const auto joinStopResponse = [&](query::StopReason reason) {
+            return timeoutResponse(reason);
         };
         const auto joinEngineStopResponse = [&](query::StopReason reason) {
-            const auto parent_deadline = request_context.deadline();
-            const bool request_stopped = reason == query::StopReason::Cancelled ||
-                (parent_deadline && (!timeout_deadline || *parent_deadline <= *timeout_deadline));
-            return joinStopResponse(request_stopped ? http::status::gateway_timeout
-                                                    : http::status::request_timeout);
+            return timeoutResponse(reason);
         };
         
         // Parse AQL query
@@ -1644,10 +1719,12 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
             StopReason join_stop1 = StopReason::None;
             auto result1 = allow_full_scan
                 ? engine.executeAndEntitiesWithFallback(q1, optimize, query_request, &join_stop1)
-                : engine.executeAndEntities(q1);
+                : engine.executeAndEntities(q1, query_request, &join_stop1);
             std::pair<QueryExecStatus, std::vector<themis::BaseEntity>> res1;
             if (!result1) {
-                res1 = {QueryExecStatus{false, result1.error().message()}, std::vector<themis::BaseEntity>{}};
+                res1 = {QueryExecStatus{false, result1.error().context(),
+                                        result1.error().code()},
+                        std::vector<themis::BaseEntity>{}};
             } else {
                 res1 = {QueryExecStatus::OK(), std::move(*result1)};
             }
@@ -1656,15 +1733,23 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                 return joinEngineStopResponse(join_stop1);
             }
             if (const auto stop = joinStop()) return joinStopResponse(*stop);
-            if (!res1.first.ok) { joinSpan.setStatus(false, res1.first.message); span.setStatus(false, "Left side execution failed"); return makeErrorResponse(http::status::bad_request, res1.first.message, req); }
+            if (!res1.first.ok) {
+                joinSpan.setStatus(false, res1.first.message);
+                span.setStatus(false, "Left side execution failed");
+                const Error error(res1.first.code, res1.first.message);
+                const auto status = queryErrorStatus(error.code());
+                return makeResponse(status, queryErrorBody(error, status), req);
+            }
             
             StopReason join_stop2 = StopReason::None;
             auto result2 = allow_full_scan
                 ? engine.executeAndEntitiesWithFallback(q2, optimize, query_request, &join_stop2)
-                : engine.executeAndEntities(q2);
+                : engine.executeAndEntities(q2, query_request, &join_stop2);
             std::pair<QueryExecStatus, std::vector<themis::BaseEntity>> res2;
             if (!result2) {
-                res2 = {QueryExecStatus{false, result2.error().message()}, std::vector<themis::BaseEntity>{}};
+                res2 = {QueryExecStatus{false, result2.error().context(),
+                                        result2.error().code()},
+                        std::vector<themis::BaseEntity>{}};
             } else {
                 res2 = {QueryExecStatus::OK(), std::move(*result2)};
             }
@@ -1673,7 +1758,13 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                 return joinEngineStopResponse(join_stop2);
             }
             if (const auto stop = joinStop()) return joinStopResponse(*stop);
-            if (!res2.first.ok) { joinSpan.setStatus(false, res2.first.message); span.setStatus(false, "Right side execution failed"); return makeErrorResponse(http::status::bad_request, res2.first.message, req); }
+            if (!res2.first.ok) {
+                joinSpan.setStatus(false, res2.first.message);
+                span.setStatus(false, "Right side execution failed");
+                const Error error(res2.first.code, res2.first.message);
+                const auto status = queryErrorStatus(error.code());
+                return makeResponse(status, queryErrorBody(error, status), req);
+            }
             const auto& leftVec = res1.second; const auto& rightVec = res2.second; bool buildLeft = leftVec.size() <= rightVec.size();
             const auto [colLeft, colRight] = *joinCols; std::unordered_multimap<std::string, themis::BaseEntity> hash;
             auto getFieldStr = [&](const themis::BaseEntity& e, const std::string& col)->std::optional<std::string> { auto v = e.getFieldAsString(col); if (v.has_value()) return v; auto d = e.getFieldAsDouble(col); if (d.has_value()) return std::to_string(*d); return std::nullopt; };
@@ -1725,11 +1816,14 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                 return joinStopResponse(*stop);
             }
             if (resource_limits.max_rows > 0 && out.size() > resource_limits.max_rows) {
-                return makeErrorResponse(http::status::bad_request,
+                const Error error(
+                    errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
                     "result row count " + std::to_string(out.size()) +
-                    " exceeds max_rows limit of " + std::to_string(resource_limits.max_rows), req);
+                    " exceeds max_rows limit of " + std::to_string(resource_limits.max_rows));
+                const auto status = http::status::payload_too_large;
+                return makeResponse(status, queryErrorBody(error, status), req);
             }
-            nlohmann::json entities = nlohmann::json::array(); for (const auto& e : out) entities.push_back(e.toJson()); nlohmann::json response_body = {{"table_left", table1}, {"table_right", table2}, {"count",out.size()}, {"entities", applyMasking(entities, req)}};
+            nlohmann::json entities = nlohmann::json::array(); for (const auto& e : out) entities.push_back(e.toJson()); nlohmann::json response_body = {{"table_left", table1}, {"table_right", table2}, {"count",out.size()}, {"entities", applyMasking(entities, req)}, {"terminal_outcome", "exhausted_complete"}, {"truncated", false}};
             if (explain) { response_body["query"] = aql_query; response_body["ast"] = (*parse_result)->toJSON(); nlohmann::json jp; jp["on_left"] = (*joinCols).first; jp["on_right"] = (*joinCols).second; response_body["join"] = jp; }
             if (const auto stop = joinStop()) {
                 return joinStopResponse(*stop);
@@ -1743,9 +1837,12 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                 if (const auto stop = joinStop()) {
                     return joinStopResponse(*stop);
                 }
-                return makeErrorResponse(http::status::bad_request,
+                const Error error(
+                    errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED,
                     "result exceeds max_memory_bytes limit of " +
-                    std::to_string(resource_limits.max_memory_bytes), req);
+                    std::to_string(resource_limits.max_memory_bytes));
+                const auto status = http::status::payload_too_large;
+                return makeResponse(status, queryErrorBody(error, status), req);
             }
             auto response_body_str = output.take();
             if (const auto stop = joinStop()) {
@@ -2792,30 +2889,54 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                           engine.setStatisticsCollector(stats_collector);
                         }
                         
-                        auto result1 = allow_full_scan ? engine.executeAndEntitiesWithFallback(q1, optimize) : engine.executeAndEntities(q1);
+                        StopReason join_stop1 = StopReason::None;
+                        auto result1 = allow_full_scan
+                            ? engine.executeAndEntitiesWithFallback(
+                                q1, optimize, query_request, &join_stop1)
+                            : engine.executeAndEntities(
+                                q1, query_request, &join_stop1);
+                        if (join_stop1 != StopReason::None) {
+                            return timeoutResponse(join_stop1);
+                        }
                         std::pair<QueryExecStatus, std::vector<themis::BaseEntity>> res1;
                         if (!result1) {
-                            res1 = {QueryExecStatus{false, result1.error().message()}, std::vector<themis::BaseEntity>{}};
+                            res1 = {QueryExecStatus{false, result1.error().context(),
+                                                    result1.error().code()},
+                                    std::vector<themis::BaseEntity>{}};
                         } else {
                             res1 = {QueryExecStatus::OK(), std::move(*result1)};
                         }
                         if (!res1.first.ok) {
                             joinSpan.setStatus(false, res1.first.message);
                             span.setStatus(false, "Left side execution failed");
-                            return makeErrorResponse(http::status::bad_request, res1.first.message, req);
+                            const Error error(res1.first.code, res1.first.message);
+                            const auto status = queryErrorStatus(error.code());
+                            return makeResponse(status, queryErrorBody(error, status), req);
                         }
                         
-                        auto result2 = allow_full_scan ? engine.executeAndEntitiesWithFallback(q2, optimize) : engine.executeAndEntities(q2);
+                        StopReason join_stop2 = StopReason::None;
+                        auto result2 = allow_full_scan
+                            ? engine.executeAndEntitiesWithFallback(
+                                q2, optimize, query_request, &join_stop2)
+                            : engine.executeAndEntities(
+                                q2, query_request, &join_stop2);
+                        if (join_stop2 != StopReason::None) {
+                            return timeoutResponse(join_stop2);
+                        }
                         std::pair<QueryExecStatus, std::vector<themis::BaseEntity>> res2;
                         if (!result2) {
-                            res2 = {QueryExecStatus{false, result2.error().message()}, std::vector<themis::BaseEntity>{}};
+                            res2 = {QueryExecStatus{false, result2.error().context(),
+                                                    result2.error().code()},
+                                    std::vector<themis::BaseEntity>{}};
                         } else {
                             res2 = {QueryExecStatus::OK(), std::move(*result2)};
                         }
                         if (!res2.first.ok) {
                             joinSpan.setStatus(false, res2.first.message);
                             span.setStatus(false, "Right side execution failed");
-                            return makeErrorResponse(http::status::bad_request, res2.first.message, req);
+                            const Error error(res2.first.code, res2.first.message);
+                            const auto status = queryErrorStatus(error.code());
+                            return makeResponse(status, queryErrorBody(error, status), req);
                         }
 
                         // Wähle kleinere Seite für Hash-Index
@@ -3348,43 +3469,57 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
             if (stats_collector) {
               engine.setStatisticsCollector(stats_collector);
             }
-            // Nutze Fallback-Variante, damit OR-Queries auch ohne passende Indizes funktionieren
-            auto result = engine.executeOrKeysWithFallback(dq, optimize);
-            std::pair<QueryExecStatus, std::vector<std::string>> statusKeys;
-            if (!result) {
-                statusKeys = {QueryExecStatus{false, result.error().message()}, std::vector<std::string>{}};
-            } else {
-                statusKeys = {QueryExecStatus::OK(), std::move(*result)};
+            // Fallback execution and hydration share one terminal contract.
+            query::StopReason or_stop = query::StopReason::None;
+            auto result = engine.executeOrEntitiesWithFallback(
+                dq, optimize, query_request, &or_stop);
+            if (or_stop != query::StopReason::None) {
+                return timeoutResponse(or_stop);
             }
-            auto [status, keys] = statusKeys;
+            std::pair<QueryExecStatus, std::vector<themis::BaseEntity>> statusEntities;
+            if (!result) {
+                statusEntities = {QueryExecStatus{false, result.error().context(),
+                                                  result.error().code()},
+                                  std::vector<themis::BaseEntity>{}};
+            } else {
+                statusEntities = {QueryExecStatus::OK(), std::move(*result)};
+            }
+            auto [status, result_entities] = statusEntities;
             
             if (!status.ok) {
                 orSpan.setStatus(false, status.message);
                 span.setStatus(false, "OR execution failed");
-                return makeErrorResponse(http::status::bad_request, status.message, req);
+                const Error error(status.code, status.message);
+                const auto http_status = queryErrorStatus(error.code());
+                return makeResponse(
+                    http_status, queryErrorBody(error, http_status), req);
             }
             
             // Fetch entities
             nlohmann::json entities = nlohmann::json::array();
-            for (const auto& key : keys) {
-                auto pk = themis::KeySchema::makeRelationalKey(dq.table, key);
-                auto blob = checkedQueryApiRead(*storage_, pk);
-                if (blob && !blob->empty()) {
-                    try {
-                        themis::BaseEntity::Blob entity_blob(blob->begin(), blob->end());
-                        auto entity = themis::BaseEntity::deserialize(key, entity_blob);
-                        entities.push_back(nlohmann::json::parse(entity.toJson()));
-                    } catch (...) {
-                        THEMIS_DEBUG("query_api_handler: unhandled exception caught");
-                        // Skip malformed entities
-                    }
+            for (const auto& entity : result_entities) {
+                if (timedOut()) {
+                    return timeoutResponse();
+                }
+                try {
+                    entities.push_back(nlohmann::json::parse(entity.toJson()));
+                } catch (const std::exception& ex) {
+                    const Error error(
+                        errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                        "Cannot serialize OR result for primary key '" +
+                            entity.getPrimaryKey() + "': " + ex.what());
+                    const auto http_status = queryErrorStatus(error.code());
+                    return makeResponse(
+                        http_status, queryErrorBody(error, http_status), req);
                 }
             }
             
             nlohmann::json response_body = {
                 {"table", dq.table},
                 {"count",entities.size()},
-                {"entities", applyMasking(entities, req)}
+                {"entities", applyMasking(entities, req)},
+                {"terminal_outcome", "exhausted_complete"},
+                {"truncated", false}
             };
             // Provide "result" alias for compatibility with older clients/tests
             try { response_body["result"] = response_body["entities"]; } catch (...) { /* ignore */ }
@@ -3506,7 +3641,8 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                 if (!res.has_value()) {
                     joinSpan.setStatus(false, res.error().message());
                     span.setStatus(false, "JOIN execution failed");
-                    return makeErrorResponse(http::status::bad_request, res.error().message(), req);
+                    const auto status = queryErrorStatus(res.error().code());
+                    return makeResponse(status, queryErrorBody(res.error(), status), req);
                 }
                 
                 nlohmann::json response_body;
@@ -3822,14 +3958,9 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                 return timeoutResponse();
             }
             if (!result) {
-                if (result.error().code() == errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED) {
-                    THEMIS_ERROR("AQL full-scan storage failure: {}", result.error().context());
-                    forSpan.setStatus(false, "Full-scan storage failure");
-                    span.setStatus(false, "Full-scan storage failure");
-                    return makeErrorResponse(http::status::internal_server_error,
-                                             "AQL full-scan storage failure", req);
-                }
-                res = std::make_pair(QueryExecStatus{false, result.error().message()}, std::vector<themis::BaseEntity>{});
+                res = std::make_pair(
+                    QueryExecStatus{false, result.error().context(), result.error().code()},
+                    std::vector<themis::BaseEntity>{});
             } else {
                 res = std::make_pair(QueryExecStatus::OK(), std::move(*result));
             }
@@ -3846,7 +3977,9 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                     return timeoutResponse();
                 }
                 if (!result) {
-                    res = std::make_pair(QueryExecStatus{false, result.error().message()}, std::vector<themis::BaseEntity>{});
+                    res = std::make_pair(
+                        QueryExecStatus{false, result.error().context(), result.error().code()},
+                        std::vector<themis::BaseEntity>{});
                 } else {
                     res = std::make_pair(QueryExecStatus::OK(), std::move(*result));
                 }
@@ -3864,7 +3997,9 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                     return timeoutResponse();
                 }
                 if (!result) {
-                    res = std::make_pair(QueryExecStatus{false, result.error().message()}, std::vector<themis::BaseEntity>{});
+                    res = std::make_pair(
+                        QueryExecStatus{false, result.error().context(), result.error().code()},
+                        std::vector<themis::BaseEntity>{});
                 } else {
                     res = std::make_pair(QueryExecStatus::OK(), std::move(*result));
                 }
@@ -3889,7 +4024,9 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                     return timeoutResponse();
                 }
                 if (!result) {
-                    res = std::make_pair(QueryExecStatus{false, result.error().message()}, std::vector<themis::BaseEntity>{});
+                    res = std::make_pair(
+                        QueryExecStatus{false, result.error().context(), result.error().code()},
+                        std::vector<themis::BaseEntity>{});
                 } else {
                     res = std::make_pair(QueryExecStatus::OK(), std::move(*result));
                 }
@@ -3920,7 +4057,9 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                     return timeoutResponse();
                 }
                 if (!result) {
-                    res = std::make_pair(QueryExecStatus{false, result.error().message()}, std::vector<themis::BaseEntity>{});
+                    res = std::make_pair(
+                        QueryExecStatus{false, result.error().context(), result.error().code()},
+                        std::vector<themis::BaseEntity>{});
                 } else {
                     res = std::make_pair(QueryExecStatus::OK(), std::move(*result));
                 }
@@ -3941,7 +4080,9 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
         if (!res.first.ok) {
             forSpan.setStatus(false, res.first.message);
             span.setStatus(false, "Query execution failed");
-            return makeErrorResponse(http::status::bad_request, res.first.message, req);
+            const Error error(res.first.code, res.first.message);
+            const auto status = queryErrorStatus(error.code());
+            return makeResponse(status, queryErrorBody(error, status), req);
         }
         
         forSpan.setAttribute("for.result_count", static_cast<int64_t>(res.second.size()));
@@ -3977,7 +4118,11 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
             }
             if (!st.ok) {
                 scoreSpan.setStatus(false, st.message);
-                return makeErrorResponse(http::status::internal_server_error, std::string("Failed to fetch fulltext scores: ") + st.message, req);
+                const auto error = fulltextQueryError(
+                    st, "Failed to fetch fulltext scores");
+                const auto error_status = queryErrorStatus(error.code());
+                return makeResponse(
+                    error_status, queryErrorBody(error, error_status), req);
             }
             fulltextScoreByPk.clear();
             fulltextScoreByPk.reserve(results.size());
@@ -4332,7 +4477,11 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
             }
             if (!st.ok) {
                 scoreSpan.setStatus(false, st.message);
-                return makeErrorResponse(http::status::internal_server_error, std::string("Failed to fetch fulltext scores: ") + st.message, req);
+                const auto error = fulltextQueryError(
+                    st, "Failed to fetch fulltext scores");
+                const auto error_status = queryErrorStatus(error.code());
+                return makeResponse(
+                    error_status, queryErrorBody(error, error_status), req);
             }
             for (const auto& r : results) {
               fulltextScoreByPk.emplace(r.pk, r.score);
@@ -4632,9 +4781,12 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
         }
         if (resource_limits.max_rows > 0 &&
             projected_row_count > resource_limits.max_rows) {
-            return makeErrorResponse(http::status::bad_request,
+            const Error error(
+                errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
                 "result row count " + std::to_string(projected_row_count) +
-                " exceeds max_rows limit of " + std::to_string(resource_limits.max_rows), req);
+                " exceeds max_rows limit of " + std::to_string(resource_limits.max_rows));
+            const auto status = http::status::payload_too_large;
+            return makeResponse(status, queryErrorBody(error, status), req);
         }
 
         json entities = json::array();
@@ -4705,12 +4857,17 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                 );
             }
             response_body = paged.toJSON();
+            response_body["terminal_outcome"] =
+                paged.has_more ? "row_limit" : "exhausted_complete";
+            response_body["truncated"] = paged.has_more;
         } else {
             // Traditional response format
             response_body = {
                 {"table", table},
                 {"count",sliced.size()},
-                {"entities", applyMasking(entities, req)}
+                {"entities", applyMasking(entities, req)},
+                {"terminal_outcome", "exhausted_complete"},
+                {"truncated", false}
             };
             // Provide "result" alias for compatibility
             try { response_body["result"] = response_body["entities"]; } catch (...) { /* ignore */ }
@@ -4744,9 +4901,12 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
             if (timedOut()) {
                 return timeoutResponse();
             }
-            return makeErrorResponse(http::status::bad_request,
+            const Error error(
+                errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED,
                 "result exceeds max_memory_bytes limit of " +
-                std::to_string(resource_limits.max_memory_bytes), req);
+                std::to_string(resource_limits.max_memory_bytes));
+            const auto status = http::status::payload_too_large;
+            return makeResponse(status, queryErrorBody(error, status), req);
         }
         std::string response_body_str = output.take();
         if (timedOut()) {

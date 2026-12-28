@@ -299,6 +299,41 @@ themis_register_module_test(
     LABELS transaction finalization rollback concurrency timeout http
 )
 
+add_executable(test_transaction_cdc_fence_focused
+    test_transaction_cdc_fence.cpp
+)
+
+target_include_directories(test_transaction_cdc_fence_focused PRIVATE
+    ${THEMIS_ROOT_DIR}/include
+    ${THEMIS_ROOT_DIR}/src
+)
+
+target_link_libraries(test_transaction_cdc_fence_focused PRIVATE
+    GTest::gtest
+    GTest::gtest_main
+    themis_transaction
+    themis_security
+    themis_storage
+    themis_base
+    RocksDB::rocksdb
+    spdlog::spdlog
+    Threads::Threads
+)
+
+target_compile_definitions(test_transaction_cdc_fence_focused PRIVATE
+    THEMIS_TEST_BUILD=1
+)
+
+themis_register_module_test(
+    MODULE transaction
+    NAME TransactionCDCOutboxFenceFocusedTests
+    TARGET test_transaction_cdc_fence_focused
+    TIER unit
+    KIND focused
+    TIMEOUT 120
+    LABELS transaction cdc outbox rollback atomicity
+)
+
 # Adaptive Deadlock Prevention Focused Tests (v1.9.0)
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_adaptive_deadlock_prevention.cpp")
     message(STATUS "Adding Adaptive Deadlock Prevention focused tests")

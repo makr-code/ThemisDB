@@ -23,6 +23,7 @@
 #include <nlohmann/json.hpp>
 
 #include "utils/expected.h"
+#include "query/terminal_outcome.h"
 
 namespace themis {
 namespace query {
@@ -46,6 +47,12 @@ struct QueryResult {
     bool used_compiled_path = false;
 
     uint64_t execution_time_us = 0;
+
+    /// Terminal classification is explicit so a delivered row set cannot be
+    /// mistaken for exhaustive success after a failed execution stage.
+    TerminalOutcome terminal_outcome = TerminalOutcome::ExhaustedComplete;
+
+    bool truncated = false;
 };
 
 // ============================================================================

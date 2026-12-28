@@ -13,6 +13,7 @@
 #include "llm/llm_plugin_interface.h"
 #include "llm/lora_security_validator.h"
 #include "llm/llama_lora_adapter.h"
+#include "llm/runtime_slot.h"
 
 #include <chrono>
 #include <functional>
@@ -233,9 +234,12 @@ struct LoRASlot {
     std::string lora_id;
     std::string path;
     std::string base_model_id;
+    std::string runtime_slot_id;
     /// Registration-time file identity; empty for slots not loaded from a file.
     std::string artifact_canonical_path;
     std::string artifact_sha256;
+    std::string runtime_base_model_sha256;
+    std::uint64_t runtime_adapter_bytes = 0;
     bool requested_quantization = false;
     LoRAQuantizationConfig registration_quantization;
     GPUPlacement requested_placement = GPUPlacement::SINGLE_GPU;
@@ -368,6 +372,18 @@ public:
         const std::string& base_model_id,
         float scale = 1.0f
     );
+
+    /**
+     * @brief Register an adapter with an exact immutable runtime-slot binding.
+     *
+     * File SHA-256 and byte size must match @p binding. Runtime bindings are
+     * never inferred from GPU-placement or base-model metadata.
+     */
+    [[nodiscard]] bool loadLoRAForRuntimeSlot(
+        const RuntimeLoRABindingIdentity& binding,
+        const std::string& lora_path,
+        bool quantize = false,
+        float scale = 1.0f);
     
     /**
      * @brief Load an adapter into a non-admitted staging state.

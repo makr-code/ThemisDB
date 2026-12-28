@@ -1,0 +1,147 @@
+{
+  "schema": "themisdb.llm.hardware-evidence.v1",
+  "status": "partial-pass",
+  "profile": "8-16-gb-discrete-vulkan-partial-offload",
+  "source": {
+    "themisdb_revision": "0e7f6bf684af06d8e02977e79264f77ea4e0a572",
+    "llama_cpp_revision": "5795cac5b0002c70e177dab685a0c979b82074c9"
+  },
+  "artifact": {
+    "path": "C:\\Projects\\ThemisDB\\models\\qwen3-coder_latest.gguf",
+    "sha256": "1194192CF2A187EB02722EDCC3F77B11D21F537048CE04B67CCF8BA78863006A",
+    "architecture": "qwen3moe",
+    "name": "Qwen3 Coder 30B A3B Instruct",
+    "parameters": 30532122624,
+    "quantization": "Q4_K_M",
+    "layers": 48,
+    "experts": 128,
+    "maximum_context_tokens": 262144
+  },
+  "hardware": {
+    "backend": "Vulkan",
+    "device": "Vulkan0",
+    "gpu": "NVIDIA GeForce RTX 3060",
+    "gpu_memory_mib": 12288,
+    "gpu_driver": "32.0.16.1088",
+    "cpu": "Intel(R) Core(TM) i9-10900K CPU @ 3.70GHz",
+    "host_ram_bytes": 68645400576,
+    "os": "Windows 11 Pro build 26100"
+  },
+  "placement": {
+    "gpu_layers": 20,
+    "context_tokens": 8192,
+    "batch": 128,
+    "micro_batch": 128,
+    "threads": 8,
+    "flash_attention": "unsupported-disabled",
+    "safety_reserve_mib": 3072
+  },
+  "tuning": [
+    {
+      "gpu_layers": 20,
+      "peak_vram_mib": 8417,
+      "minimum_free_vram_mib": 3697,
+      "prompt_tokens_per_second": 5.3,
+      "generation_tokens_per_second": 9.2,
+      "disposition": "retained"
+    },
+    {
+      "gpu_layers": 21,
+      "peak_vram_mib": 8769,
+      "minimum_free_vram_mib": 3345,
+      "prompt_tokens_per_second": 7.6,
+      "generation_tokens_per_second": 3.5,
+      "disposition": "rejected-lower-generation-rate"
+    },
+    {
+      "gpu_layers": 22,
+      "minimum_free_vram_mib": 2993,
+      "disposition": "rejected-below-safety-reserve"
+    },
+    {
+      "gpu_layers": 24,
+      "minimum_free_vram_mib": 2289,
+      "disposition": "rejected-below-safety-reserve"
+    },
+    {
+      "gpu_layers": 28,
+      "minimum_free_vram_mib": 881,
+      "disposition": "rejected-below-safety-reserve"
+    },
+    {
+      "gpu_layers": 32,
+      "disposition": "rejected-infeasible"
+    }
+  ],
+  "smoke": {
+    "context_8192": {
+      "prompt_tokens_per_second": 3.6,
+      "generation_tokens_per_second": 7.7,
+      "generated_tokens": 32,
+      "status": "pass"
+    },
+    "context_32768": {
+      "prompt_tokens_per_second": 4.5,
+      "generation_tokens_per_second": 1.3,
+      "generated_tokens": 32,
+      "status": "pass"
+    }
+  },
+  "mixed_30m": {
+    "started_at": "2026-12-27T08:50:45.2734286+01:00",
+    "finished_at": "2026-12-27T09:20:43.0769998+01:00",
+    "duration_seconds": 1797.803571,
+    "requests": 137,
+    "successful": 137,
+    "errors": 0,
+    "output_lengths": [16, 32, 64, 128],
+    "requested_output_tokens": 8176,
+    "latency_ms": {
+      "p50": 5861,
+      "p95": 32480,
+      "p99": 62809,
+      "mean": 10196.2
+    },
+    "approximate_output_tokens_per_second": 5.853,
+    "backend_decode_tokens_per_second_mean": 11.044,
+    "peak_gpu_memory_mib": 8449,
+    "minimum_free_gpu_memory_mib": 3665,
+    "peak_gpu_utilization_percent": 44,
+    "peak_server_rss_bytes": 16176386048,
+    "oom_count": 0
+  },
+  "measurements": [
+    {
+      "path": "F:\\CopilotSessionBuilds\\ThemisDB\\llama-batch-f-vulkan\\mixed-30m.csv",
+      "sha256": "FEF03270C35A80BE0185F31EA9BF1005666E27C10107EBC76CDCA541104BA0D2",
+      "rows": 137
+    },
+    {
+      "path": "F:\\CopilotSessionBuilds\\ThemisDB\\llama-batch-f-vulkan\\resources-30m.csv",
+      "sha256": "BEB6D7AA41CCAE3C911D5B60635EA4D3E976001BA0EEE56067573CA31FA22859",
+      "rows": 137
+    }
+  ],
+  "limitations": [
+    "direct llama.cpp Vulkan backend evidence, not ThemisDB end-to-end",
+    "24 GB discrete profile unqualified",
+    "48 GB unified profile unqualified",
+    "256K GPU-only KV infeasible; explicit host KV reaches completion but is not performance-qualified",
+    "quality and matched-baseline improvement unqualified",
+    "available-RAM counter unavailable on host"
+  ],
+  "context_262144_probe": {
+    "gpu_only": {
+      "status": "infeasible",
+      "failure": "Vulkan0 1 GiB KV buffer allocation failed with ErrorOutOfDeviceMemory",
+      "fallback_used": false
+    },
+    "host_only": {
+      "status": "reachable-not-performance-qualified",
+      "prompt_tokens_per_second": 0.4,
+      "displayed_generation_tokens_per_second": 0.0,
+      "generated_tokens": 1,
+      "fallback_explicitly_configured": true
+    }
+  }
+}

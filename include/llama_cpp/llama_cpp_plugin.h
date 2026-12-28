@@ -1,6 +1,7 @@
 #pragma once
 
 #include "llm/llm_plugin_interface.h"
+#include "llm/multi_token_backend.h"
 #include <string>
 #include <vector>
 #include <memory>
@@ -40,7 +41,9 @@ using json = nlohmann::json;
  * Batch inference:
  *   - generateBatch(requests) iterates over each request and calls generate().
  */
-class LlamaCppPlugin : public llm::ILLMPlugin {
+class LlamaCppPlugin : public llm::ILLMPlugin,
+                       public llm::ILLMPluginTokenizerExtensionV1,
+                       public llm::IMultiTokenBackend {
 public:
     LlamaCppPlugin();
     ~LlamaCppPlugin() override;
@@ -73,6 +76,22 @@ public:
     std::vector<llm::LoRAInfo> listLoRAs() const override;
 
     llm::InferenceResponse generate(const llm::InferenceRequest& request) override;
+
+    /// @copydoc llm::ILLMPluginTokenizerExtensionV1::tokenizeForRequestV1
+    [[nodiscard]] std::vector<int> tokenizeForRequestV1(
+        const std::string& text,
+        bool add_special_tokens) override;
+
+    [[nodiscard]] llm::MultiTokenBackendCapabilities
+    multiTokenCapabilities() const noexcept override;
+    [[nodiscard]] llm::MultiTokenSessionOpen<llm::IDraftGenerationSession>
+    openDraftGenerationSession(
+        const llm::InferenceRequest& request,
+        uint64_t sampler_seed) override;
+    [[nodiscard]] llm::MultiTokenSessionOpen<llm::ITargetVerificationSession>
+    openTargetVerificationSession(
+        const llm::InferenceRequest& request,
+        uint64_t sampler_seed) override;
     llm::InferenceResponse generateRAG(const llm::RAGContext& rag_context,
                                         const llm::InferenceRequest& request) override;
     /**
@@ -93,43 +112,11 @@ public:
      *       Model lifecycle operations and this call are serialized.
      */
     llm::IdentifiedEmbedding embedIdentified(const std::string& text);
-    
-    /**
-     * @brief Generate K draft tokens with per-token logit distributions.
-     *
-     * This API is intended for speculative-decoding verification flows when a
-     * real llama.cpp backend is available. It returns a token list and the
-     * corresponding logit rows used to validate the draft sequence.
-     *
-     * @param request        Inference request (prompt + generation parameters).
-     * @param k              Number of draft tokens to produce (0 is valid).
-     * @param vocab_size_hint Expected vocabulary size; this is used as a
-     *                       capacity hint when constructing the result object.
-     * @return DraftTokensResult with k tokens and k logit rows (empty when k==0).
-     */
-    llm::ILLMPlugin::DraftTokensResult generateDraftTokens(
-        const llm::InferenceRequest& request,
-        size_t                       k,
-        size_t                       vocab_size_hint) override;
 
-    /**
-     * @brief Compute exact target-model logits for supplied speculative draft tokens.
-     *
-     * Forwards to the live `LlamaWrapper` when a real llama.cpp model is loaded.
-     * The returned matrix contains exactly `draft_token_ids.size() + 1` rows and
-     * is directly compatible with `SpeculativeDecoder::verify()`.
-     *
-     * @param request Verification request whose prompt defines the current prefix.
-     * @param draft_token_ids Draft token IDs to evaluate in target-vocabulary space.
-     * @return `(K+1) x vocab_size` raw target-logit matrix.
-     *
-     * @throws std::runtime_error if no live llama.cpp wrapper/model is available.
-     * @throws std::invalid_argument if any supplied token is outside the loaded vocabulary range.
-     */
+    /// @deprecated Exact target verification must use ITargetVerificationSession.
     [[nodiscard]] std::vector<std::vector<float>> computeTargetLogitsForTokens(
         const llm::InferenceRequest& request,
-        const std::vector<int>& draft_token_ids
-    );
+        const std::vector<int>& draft_token_ids);
 
     llm::LLMCapabilities getCapabilities() const override;
     [[nodiscard]] std::optional<llm::InferenceMemoryEstimate>

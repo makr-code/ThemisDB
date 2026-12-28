@@ -1,0 +1,1 @@
+C:/Projects/ThemisDB/_artifacts/batch-c-review/bin/tests_by_module/query/RelWithDebInfo/module_query_test_query_engine_di_focused.exe

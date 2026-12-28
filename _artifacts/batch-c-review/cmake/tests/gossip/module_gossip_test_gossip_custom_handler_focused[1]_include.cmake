@@ -1,0 +1,1 @@
+include("C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/gossip/module_gossip_test_gossip_custom_handler_focused[1]_include-${CTEST_CONFIGURATION_TYPE}.cmake")

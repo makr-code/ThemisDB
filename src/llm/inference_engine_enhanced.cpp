@@ -11,10 +11,6 @@
 #include "llm/inference_engine_enhanced.h"
 #include "llm/inference_admission.h"
 #include <stdexcept>
-#if defined(THEMIS_ENABLE_LLM)
-#include "llama_cpp/llama_cpp_plugin.h"
-#include "llm/llama_wrapper.h"
-#endif
 #include "llm/lookup_decoder.h"
 #include "llm/model_router.h"
 #include "llm/prompt_safety_utils.h"
@@ -83,161 +79,18 @@ json makeSelfRAGMetadataObject() {
     return json::object();
 }
 
-/**
- * @brief Compute Exact Entropy From Logits.
- * @param[in] logits Input parameter.
- * @return Return value.
- * @details Calls: empty(), std::max_element(), begin(), end(), std::exp(), std::isfinite(), std::log().
- */
-float computeExactEntropyFromLogits(const std::vector<float>& logits) {
-    if (logits.empty()) {
-        return 0.0f;
-    }
-
-    const float max_v = *std::max_element(logits.begin(), logits.end());
-    double sum_exp = 0.0;
-    for (const float value : logits) {
-        sum_exp += std::exp(static_cast<double>(value - max_v));
-    }
-
-    if (!(sum_exp > 0.0) || !std::isfinite(sum_exp)) {
-        return 0.0f;
-    }
-
-    double entropy = 0.0;
-    for (const float value : logits) {
-        const double probability =
-            std::exp(static_cast<double>(value - max_v)) / sum_exp;
-        if (probability > 0.0) {
-            entropy -= probability * std::log(probability);
-        }
-    }
-
-    return static_cast<float>(entropy);
-}
-
-/**
- * @brief Make Speculative Entropy Bridge Fn.
- * @param[in] target_logit_matrix Input parameter.
- * @return Return value.
- * @details Calls: empty(), reserve(), size(), emplace_back(), computeExactEntropyFromLogits(), std::move(), std::equal(), begin().
- */
-themis::rag::TARGRetrieval::FullEntropyFn makeSpeculativeEntropyBridgeFn(
-    const std::vector<std::vector<float>>& target_logit_matrix
-) {
-    if (target_logit_matrix.empty()) {
-        return {};
-    }
-
-    std::vector<std::pair<std::vector<float>, float>> cached_rows;
-    cached_rows.reserve(target_logit_matrix.size());
-    for (const auto& row : target_logit_matrix) {
-        cached_rows.emplace_back(row, computeExactEntropyFromLogits(row));
-    }
-
-    return [cached_rows = std::move(cached_rows)](const std::vector<float>& logits) -> float {
-        for (const auto& cached : cached_rows) {
-            if (cached.first.size() == logits.size() &&
-                std::equal(cached.first.begin(), cached.first.end(), logits.begin())) {
-                return cached.second;
-            }
-        }
-        return computeExactEntropyFromLogits(logits);
-    };
-}
-
-/**
- * @brief Make Tokenizer Bridge For Plugin.
- * @param[in] plugin Input parameter.
- * @return Return value.
- * @details Calls: tokenizeForBridge(), empty(), reserve(), size(), std::min(), max(), push_back(), std::max().
- */
-InferenceEngineEnhanced::TokenizerFn makeTokenizerBridgeForPlugin(
-    const std::shared_ptr<ILLMPlugin>& plugin
-) {
-#if defined(THEMIS_ENABLE_LLM)
-    const auto llama_plugin = std::dynamic_pointer_cast<LlamaWrapper>(plugin);
-    if (!llama_plugin) {
-        return {};
-    }
-
-    return [llama_plugin](const std::string& text, size_t vocab_size) {
-        std::vector<int> tokens = llama_plugin->tokenizeForBridge(text, true);
-        if (tokens.empty()) {
-            return tokens;
-        }
-
-        if (vocab_size == 0) {
-            return tokens;
-        }
-
-        std::vector<int> clamped = {};
-
-        clamped.reserve(tokens.size());
-        const int max_token = static_cast<int>(
-            std::min(vocab_size - 1,
-                     static_cast<size_t>(std::numeric_limits<int>::max())));
-        for (const int token : tokens) {
-            clamped.push_back(std::max(0, std::min(token, max_token)));
-        }
-        return clamped;
-    };
-#else
-    (void)plugin;
-    return {};
-#endif
-}
-
-[[nodiscard]] bool supportsTokenizerlessNativeDraftTokens(
-    const std::shared_ptr<ILLMPlugin>& plugin
-) {
-    if (!plugin) {
-        return false;
-    }
-
-#if defined(THEMIS_ENABLE_LLM)
-    if (std::dynamic_pointer_cast<LlamaWrapper>(plugin)) {
-        return true;
-    }
-#endif
-
-    const auto info = plugin->getModelInfo();
-    return info.has_value() && info->architecture == "llama";
-}
-
-[[nodiscard]] bool tryComputeNativeTargetLogitsForPlugin(
+InferenceResponse multiTokenFailure(
     const InferenceRequest& request,
-    const std::vector<int>& draft_tokens,
-    const std::shared_ptr<ILLMPlugin>& plugin,
-    std::vector<std::vector<float>>& out_target_logits
-) {
-    if (!plugin) {
-        return false;
-    }
-
-    InferenceAdmissionLease lease(
-        *plugin, request, InferenceWorkload::TargetVerification);
-#if defined(THEMIS_ENABLE_LLM)
-    if (const auto llama_wrapper = std::dynamic_pointer_cast<LlamaWrapper>(plugin)) {
-        out_target_logits =
-            llama_wrapper->computeTargetLogitsForTokens(request, draft_tokens);
-        return true;
-    }
-
-    if (const auto llama_cpp =
-            std::dynamic_pointer_cast<llamacpp::LlamaCppPlugin>(plugin)) {
-        out_target_logits =
-            llama_cpp->computeTargetLogitsForTokens(request, draft_tokens);
-        return true;
-    }
-#else
-    (void)request;
-    (void)draft_tokens;
-    (void)out_target_logits;
-    (void)lease;
-#endif
-
-    return false;
+    MultiTokenOutcome outcome) {
+    InferenceResponse response;
+    response.request_id = request.request_id;
+    response.model_id = request.model_id;
+    response.success = false;
+    response.error_message = outcome.error.empty()
+        ? multiTokenStatusName(outcome.status)
+        : outcome.error;
+    response.multi_token_outcome = std::move(outcome);
+    return response;
 }
 
 } // namespace
@@ -423,35 +276,6 @@ void InferenceEngineEnhanced::setSelfRAGCriticCallback(SelfRAGCriticCallback cb)
 }
 
 /**
- * @brief ── setTargetLogitsFn ────────────────────────────────────────────────────────
- * @param[in] fn Input parameter.
- * @details Calls: lock(), std::move().
- */
-void InferenceEngineEnhanced::setTargetLogitsFn(TargetLogitsFn fn) {
-    std::lock_guard<std::mutex> lock(target_logits_fn_mutex_);
-    target_logits_fn_ = std::move(fn);
-}
-
-/**
- * @brief ── setTokenizerFn / clearTokenizerFn ────────────────────────────────────────
- * @param[in] fn Input parameter.
- * @details Calls: lock(), std::move().
- */
-void InferenceEngineEnhanced::setTokenizerFn(TokenizerFn fn) {
-    std::lock_guard<std::mutex> lock(tokenizer_fn_mutex_);
-    tokenizer_fn_ = std::move(fn);
-}
-
-/**
- * @brief Clear Tokenizer Fn.
- * @details Calls: lock().
- */
-void InferenceEngineEnhanced::clearTokenizerFn() {
-    std::lock_guard<std::mutex> lock(tokenizer_fn_mutex_);
-    tokenizer_fn_ = nullptr;
-}
-
-/**
  * @brief ═══════════════════════════════════════════════════════════ Model Management ═══════════════════════════════════════════════════════════
  * @param[in] model_id Identifier of the model.
  * @param[in] plugin Input parameter.
@@ -466,6 +290,17 @@ void InferenceEngineEnhanced::registerModel(
     if (model_id.empty()) {
         spdlog::error("InferenceEngineEnhanced::registerModel: model_id is empty");
         return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(models_mutex_);
+        const auto existing = models_.find(model_id);
+        if (existing != models_.end() &&
+            !existing->second.runtime_slot_id.empty()) {
+            spdlog::error(
+                "Cannot replace runtime-slot model '{}' with a raw shared plugin",
+                model_id);
+            return;
+        }
     }
 
     std::optional<ModelCapabilityManifest> capability_manifest;
@@ -528,6 +363,69 @@ void InferenceEngineEnhanced::registerModel(
     }
 }
 
+RuntimeSlotOutcome<RuntimeSlotStatus>
+InferenceEngineEnhanced::registerRuntimeSlot(
+    std::shared_ptr<RuntimeSlotManager> manager,
+    const RuntimeSlotConfig& slot,
+    const std::string& model_path,
+    const json& plugin_config) {
+    if (!manager || slot.identity.model_id.empty() ||
+        slot.identity.runtime_slot_id.empty()) {
+        return RuntimeSlotOutcome<RuntimeSlotStatus>::failure(
+            RuntimeSlotErrorCode::InvalidIdentity,
+            "runtime manager and complete slot identity are required");
+    }
+    {
+        std::lock_guard<std::mutex> lock(models_mutex_);
+        if (runtime_manager_ && runtime_manager_ != manager) {
+            return RuntimeSlotOutcome<RuntimeSlotStatus>::failure(
+                RuntimeSlotErrorCode::DuplicateSlot,
+                "engine is already bound to another runtime manager");
+        }
+        if (models_.contains(slot.identity.model_id)) {
+            return RuntimeSlotOutcome<RuntimeSlotStatus>::failure(
+                RuntimeSlotErrorCode::DuplicateSlot,
+                "model is already registered with this engine");
+        }
+        for (const auto& [model_id, model] : models_) {
+            (void)model_id;
+            if (model.runtime_slot_id == slot.identity.runtime_slot_id) {
+                return RuntimeSlotOutcome<RuntimeSlotStatus>::failure(
+                    RuntimeSlotErrorCode::DuplicateSlot,
+                    "runtime slot is already registered with this engine");
+            }
+        }
+    }
+    auto status = manager->load(slot, model_path, plugin_config);
+    if (!status.ok() || !status.value) return status;
+    auto use = manager->acquireForSlot(slot.identity.runtime_slot_id);
+    if (!use.active() ||
+        use.identity().model_id != slot.identity.model_id) {
+        (void)manager->unload(slot.identity.runtime_slot_id);
+        return RuntimeSlotOutcome<RuntimeSlotStatus>::failure(
+            RuntimeSlotErrorCode::DigestMismatch,
+            "loaded runtime slot identity does not match registration");
+    }
+    const auto manifest = parsePluginCapabilityManifestV1(*use.plugin());
+    {
+        std::lock_guard<std::mutex> lock(models_mutex_);
+        runtime_manager_ = std::move(manager);
+        ModelInfo info;
+        info.model_id = slot.identity.model_id;
+        info.runtime_slot_id = slot.identity.runtime_slot_id;
+        info.is_available = true;
+        models_[info.model_id] = std::move(info);
+        model_cache_generations_[slot.identity.model_id] =
+            next_model_cache_generation_++;
+        if (manifest) {
+            registered_capability_model_ids_[slot.identity.model_id] =
+                manifest->model_id;
+            model_router_.registerCapabilityManifest(manifest->toJson());
+        }
+    }
+    return status;
+}
+
 /**
  * @brief Unregister Model.
  * @param[in] model_id Identifier of the model.
@@ -535,6 +433,8 @@ void InferenceEngineEnhanced::registerModel(
  */
 void InferenceEngineEnhanced::unregisterModel(const std::string& model_id) {
     bool removed_model = false;
+    std::string runtime_slot_id;
+    std::shared_ptr<RuntimeSlotManager> runtime_manager;
     {
         std::lock_guard<std::mutex> models_lock(models_mutex_);
         {
@@ -542,6 +442,11 @@ void InferenceEngineEnhanced::unregisterModel(const std::string& model_id) {
             for (auto& [adapter_id, entry] : lora_adapters_) {
                 entry.loaded_model_ids.erase(model_id);
             }
+        }
+        const auto model = models_.find(model_id);
+        if (model != models_.end()) {
+            runtime_slot_id = model->second.runtime_slot_id;
+            runtime_manager = runtime_manager_;
         }
         removed_model = models_.erase(model_id) > 0;
         if (removed_model) {
@@ -554,6 +459,14 @@ void InferenceEngineEnhanced::unregisterModel(const std::string& model_id) {
         }
     }
     if (removed_model) {
+        if (runtime_manager && !runtime_slot_id.empty()) {
+            const auto result = runtime_manager->unload(runtime_slot_id);
+            if (!result.ok()) {
+                spdlog::error(
+                    "Runtime slot '{}' could not be unloaded: {}",
+                    runtime_slot_id, result.detail);
+            }
+        }
         clearCache();
     }
     
@@ -600,6 +513,10 @@ void InferenceEngineEnhanced::swapModel(
         const auto it = models_.find(model_id);
         if (it == models_.end()) {
             throw std::invalid_argument("Model not registered: " + model_id);
+        }
+        if (!it->second.runtime_slot_id.empty()) {
+            throw std::invalid_argument(
+                "Runtime-slot models cannot use a raw shared plugin");
         }
         const auto old_manifest = registered_capability_model_ids_.find(model_id);
         if (capability_manifest) {
@@ -660,6 +577,7 @@ void InferenceEngineEnhanced::loadLoRAAdapter(
     if (adapter_id.empty()) {
         throw std::invalid_argument("adapter_id must not be empty");
     }
+
     if (path.empty()) {
         throw std::invalid_argument("path must not be empty");
     }
@@ -714,6 +632,49 @@ void InferenceEngineEnhanced::loadLoRAAdapter(
         spdlog::info("Hot-loaded LoRA adapter '{}' (no matching models registered "
                      "yet; will be applied when a model is registered)", adapter_id);
     }
+}
+
+RuntimeSlotOutcome<RuntimeSlotStatus>
+InferenceEngineEnhanced::loadLoRAAdapterForSlot(
+    const RuntimeLoRABindingIdentity& binding,
+    const std::string& path,
+    float scale) {
+    std::shared_ptr<RuntimeSlotManager> manager;
+    std::string model_id;
+    {
+        std::lock_guard<std::mutex> lock(models_mutex_);
+        manager = runtime_manager_;
+        const auto model = std::find_if(
+            models_.begin(), models_.end(),
+            [&](const auto& entry) {
+                return entry.second.runtime_slot_id ==
+                    binding.runtime_slot_id;
+            });
+        if (model == models_.end()) {
+            return RuntimeSlotOutcome<RuntimeSlotStatus>::failure(
+                RuntimeSlotErrorCode::InvalidIdentity,
+                "runtime slot is not registered with this engine");
+        }
+        model_id = model->first;
+    }
+    if (!manager) {
+        return RuntimeSlotOutcome<RuntimeSlotStatus>::failure(
+            RuntimeSlotErrorCode::ProviderUnavailable,
+            "runtime slot manager is unavailable");
+    }
+    const auto result = manager->loadLoRAForSlot(binding, path, scale);
+    if (!result.ok()) return result;
+    {
+        std::lock_guard<std::mutex> lock(lora_adapters_mutex_);
+        LoRAAdapterEntry entry;
+        entry.path = path;
+        entry.scale = scale;
+        entry.model_id = model_id;
+        entry.artifact_digest = binding.artifact_sha256;
+        entry.loaded_model_ids.insert(model_id);
+        lora_adapters_[binding.adapter_id] = std::move(entry);
+    }
+    return result;
 }
 
 void InferenceEngineEnhanced::markLoRAAdapterActiveOnModel(
@@ -866,10 +827,120 @@ InferenceEngineEnhanced::ModelResourceQuota InferenceEngineEnhanced::getModelQuo
  * @details Calls: std::chrono::steady_clock::now(), get_future(), share(), lock(), size(), stats_lock(), push(), req_lock().
  */
 
+void InferenceEngineEnhanced::admitRequest(
+    const EnhancedInferenceRequest& request,
+    const std::shared_ptr<TrackedRequest>& tracked
+) {
+    try {
+        tracked->request = request;
+        tracked->deadline = std::chrono::steady_clock::now() + request.timeout;
+        tracked->selected_model_id =
+            selectModel(request, tracked->selected_plan);
+
+        {
+            std::lock_guard<std::mutex> lock(models_mutex_);
+            const auto model = models_.find(tracked->selected_model_id);
+            if (model == models_.end() || !model->second.is_available ||
+                (!model->second.plugin &&
+                 model->second.runtime_slot_id.empty())) {
+                throw InferenceAdmissionRejected(
+                    "Selected model is unavailable before queue admission");
+            }
+            const bool is_runtime = !model->second.runtime_slot_id.empty();
+            if (is_runtime) {
+                if (request.runtime_slot_id.empty() ||
+                    request.runtime_slot_id != model->second.runtime_slot_id) {
+                    throw InferenceAdmissionRejected(
+                        "Runtime slot is absent or mismatches the selected model");
+                }
+                tracked->selected_runtime_slot_id =
+                    model->second.runtime_slot_id;
+            } else if (!request.runtime_slot_id.empty()) {
+                throw InferenceAdmissionRejected(
+                    "Runtime slot was supplied for a non-runtime model");
+            }
+            tracked->selected_plugin = model->second.plugin;
+            const auto generation = model_cache_generations_.find(
+                tracked->selected_model_id);
+            if (generation == model_cache_generations_.end()) {
+                throw InferenceAdmissionRejected(
+                    "Selected model generation is unavailable");
+            }
+            tracked->selected_model_generation = generation->second;
+        }
+
+        ILLMPlugin* tokenizer_plugin = tracked->selected_plugin.get();
+        RuntimeSlotUse token_use;
+        if (!tracked->selected_runtime_slot_id.empty()) {
+            if (!runtime_manager_) {
+                throw InferenceAdmissionRejected(
+                    "Runtime slot manager is unavailable");
+            }
+            token_use = runtime_manager_->acquireForSlot(
+                tracked->selected_runtime_slot_id);
+            if (!token_use.active() ||
+                token_use.identity().runtime_slot_id !=
+                    tracked->selected_runtime_slot_id ||
+                token_use.identity().model_id != tracked->selected_model_id) {
+                throw InferenceAdmissionRejected(
+                    "Runtime slot is absent or identity-mismatched at admission");
+            }
+            tokenizer_plugin = token_use.plugin();
+        }
+        auto* tokenizer =
+            dynamic_cast<ILLMPluginTokenizerExtensionV1*>(tokenizer_plugin);
+        if (!tokenizer ||
+            tokenizer->tokenizerExtensionVersion() !=
+                ILLMPluginTokenizerExtensionV1::kExtensionVersion) {
+            throw InferenceAdmissionRejected(
+                "Selected model plugin does not provide tokenizer extension v1");
+        }
+
+        tracked->prompt_token_ids =
+            tokenizer->tokenizeForRequestV1(request.base_request.prompt, false);
+        if (request.base_request.system_prompt) {
+            tracked->system_prompt_token_ids =
+                tokenizer->tokenizeForRequestV1(
+                    *request.base_request.system_prompt, false);
+        }
+
+        if (tracked->system_prompt_token_ids.size() >
+            std::numeric_limits<size_t>::max() -
+                tracked->prompt_token_ids.size()) {
+            throw InferenceAdmissionRejected(
+                "Exact request token count overflow");
+        }
+        tracked->admitted_token_count =
+            tracked->prompt_token_ids.size() +
+            tracked->system_prompt_token_ids.size();
+        if (tracked->admitted_token_count >
+            config_.max_tokens_per_batch) {
+            throw InferenceAdmissionRejected(
+                "Exact request token count exceeds max_tokens_per_batch: " +
+                std::to_string(tracked->admitted_token_count) + " > " +
+                std::to_string(config_.max_tokens_per_batch));
+        }
+    } catch (const ModelSelectionFailure&) {
+        std::lock_guard<std::mutex> lock(stats_mutex_);
+        ++stats_.rejected_requests;
+        throw;
+    } catch (const InferenceAdmissionRejected&) {
+        std::lock_guard<std::mutex> lock(stats_mutex_);
+        ++stats_.rejected_requests;
+        throw;
+    } catch (const std::exception& e) {
+        {
+            std::lock_guard<std::mutex> lock(stats_mutex_);
+            ++stats_.rejected_requests;
+        }
+        throw InferenceAdmissionRejected(
+            "Exact request tokenization failed: " + std::string(e.what()));
+    }
+}
+
 InferenceHandle InferenceEngineEnhanced::submit(const EnhancedInferenceRequest& request) {
     auto tracked = std::make_shared<TrackedRequest>();
-    tracked->request = request;
-    tracked->deadline = std::chrono::steady_clock::now() + request.timeout;
+    admitRequest(request, tracked);
     // cancel_token is default-initialised to false in TrackedRequest
     
     auto future = tracked->promise.get_future().share();
@@ -913,8 +984,7 @@ std::string InferenceEngineEnhanced::submitAsync(
     std::function<void(const InferenceResponse&)> callback
 ) {
     auto tracked = std::make_shared<TrackedRequest>();
-    tracked->request = request;
-    tracked->deadline = std::chrono::steady_clock::now() + request.timeout;
+    admitRequest(request, tracked);
     tracked->callback = callback;
     
     {
@@ -980,8 +1050,7 @@ InferenceHandle InferenceEngineEnhanced::submitStreaming(
     TokenCallback                   callback
 ) {
     auto tracked     = std::make_shared<TrackedRequest>();
-    tracked->request = request;
-    tracked->deadline = std::chrono::steady_clock::now() + request.timeout;
+    admitRequest(request, tracked);
     // cancel_token is default-initialised to false in TrackedRequest
 
     // Wrap the TokenCallback so each decoded token is delivered with
@@ -1120,7 +1189,8 @@ void InferenceEngineEnhanced::clearCache() {
 /**
  * @brief Prewarm Cache.
  * @param[in] common_prompts Input parameter.
- * @details Calls: get(), spdlog::info(), size(), computeEmbeddingForCache(), estimateTokenSequence(), put(), spdlog::debug(), length().
+ * @details Prewarm entries use no fabricated token IDs; they remain
+ *          exact-key-only because no generated response is stored.
  */
 void InferenceEngineEnhanced::prewarmCache(const std::vector<std::string>& common_prompts) {
     auto* cache = prefix_cache_.get();
@@ -1135,16 +1205,14 @@ void InferenceEngineEnhanced::prewarmCache(const std::vector<std::string>& commo
         // Compute real embedding for embedding-based similarity lookup
         std::vector<float> embedding = computeEmbeddingForCache(prompt);
 
-        std::vector<int> tokens = estimateTokenSequence(prompt);
-
-        // Use the prompt text as the cache key so that HNSW fuzzy matching can
-        // locate this entry when a semantically similar (but not identical) prompt
-        // is seen later.  No generated response is available at prewarm time.
-        cache->put(prompt, tokens, embedding, {});
+        // No selected runtime is available during prewarm, so do not fabricate
+        // token IDs. No generated response is available either; the entry is
+        // useful only for exact-key prefix-cache state.
+        cache->put(prompt, {}, embedding, {});
         ++warmed;
 
-        spdlog::debug("  Prewarmed prompt (length: {}, {} estimated tokens, embedding dim={})",
-                      prompt.length(),tokens.size(),embedding.size());
+        spdlog::debug("  Prewarmed prompt (length: {}, embedding dim={})",
+                      prompt.length(), embedding.size());
     }
 
     spdlog::info("Cache prewarming complete: {}/{} prompts stored", warmed,common_prompts.size());
@@ -1573,19 +1641,50 @@ void InferenceEngineEnhanced::processBatch(
 
             auto req_start = std::chrono::steady_clock::now();
 
-            // Resolve the actual model before cache lookup so cache entries
-            // cannot be reused across models selected by routing/load balancing.
-            const std::string model_id = selectModel(req);
-            std::uint64_t model_generation = 0;
-            {
-                std::lock_guard<std::mutex> lock(models_mutex_);
-                const auto generation_it = model_cache_generations_.find(model_id);
-                if (generation_it != model_cache_generations_.end()) {
-                    model_generation = generation_it->second;
+            // Selection, placement and tokenizer identity were resolved before
+            // queue insertion. Re-resolving here could admit different models
+            // and invalidate the exact token budget.
+            const std::optional<InferencePlacementPlan> selected_plan =
+                tracked->selected_plan;
+            const std::string model_id = tracked->selected_model_id;
+            const std::uint64_t model_generation =
+                tracked->selected_model_generation;
+            RuntimeSlotUse runtime_use;
+            if (!tracked->selected_runtime_slot_id.empty()) {
+                {
+                    std::lock_guard<std::mutex> lock(models_mutex_);
+                    const auto model = models_.find(model_id);
+                    const auto generation =
+                        model_cache_generations_.find(model_id);
+                    if (model == models_.end() || !model->second.is_available ||
+                        model->second.runtime_slot_id !=
+                            tracked->selected_runtime_slot_id ||
+                        generation == model_cache_generations_.end() ||
+                        generation->second != model_generation) {
+                        throw std::runtime_error(
+                            "Selected runtime model changed after queue admission");
+                    }
+                }
+                if (!runtime_manager_) {
+                    throw std::runtime_error(
+                        "Runtime slot manager is unavailable");
+                }
+                runtime_use = runtime_manager_->acquireForSlot(
+                    tracked->selected_runtime_slot_id);
+                if (!runtime_use.active() ||
+                    runtime_use.identity().runtime_slot_id !=
+                        tracked->selected_runtime_slot_id ||
+                    runtime_use.identity().model_id != model_id) {
+                    throw std::runtime_error(
+                        "Runtime slot is absent or identity-mismatched");
                 }
             }
             InferenceRequest cache_request = req.base_request;
-            cache_request.model_id = model_id;
+            cache_request.model_id = selected_plan
+                ? selected_plan->model_id : model_id;
+            if (selected_plan) {
+                cache_request.placement_plan = selected_plan;
+            }
             
             // Check cache first
             std::optional<std::string> cache_key;
@@ -1614,30 +1713,39 @@ void InferenceEngineEnhanced::processBatch(
             }
             
             // Get model plugin
-            std::shared_ptr<ILLMPlugin> plugin;
+            std::shared_ptr<ILLMPlugin> plugin = tracked->selected_plugin;
             {
                 std::lock_guard<std::mutex> lock(models_mutex_);
                 auto it = models_.find(model_id);
-                if (it != models_.end()) {
-                    plugin = it->second.plugin;
-                    it->second.active_requests++;
-                    const auto generation_it = model_cache_generations_.find(model_id);
-                    if (generation_it != model_cache_generations_.end()) {
-                        model_generation = generation_it->second;
-                    }
+                const auto generation_it =
+                    model_cache_generations_.find(model_id);
+                if (it == models_.end() || !it->second.is_available ||
+                    it->second.runtime_slot_id !=
+                        tracked->selected_runtime_slot_id ||
+                    (!tracked->selected_runtime_slot_id.empty()
+                        ? false
+                        : it->second.plugin != plugin) ||
+                    generation_it == model_cache_generations_.end() ||
+                    generation_it->second != model_generation) {
+                    throw std::runtime_error(
+                        "Selected model changed after queue admission");
                 }
+                ++it->second.active_requests;
             }
-            // RAII guard: decrement active_requests when this scope exits,
-            // regardless of normal return, continue, or exception.
-            // Wave-B L2: replaced shared_ptr<void> hack with ScopedDbConnection.
+            // Installed immediately after accounting the active request, so
+            // runtime acquisition failures cannot leak the quota slot.
             ScopedDbConnection active_guard([this, model_id]() noexcept {
                 std::lock_guard<std::mutex> lock(models_mutex_);
-                auto it = models_.find(model_id);
-                if (it != models_.end() && it->second.active_requests > 0) {
-                    it->second.active_requests--;
+                auto active = models_.find(model_id);
+                if (active != models_.end() &&
+                    active->second.active_requests > 0) {
+                    active->second.active_requests--;
                 }
             });
-            
+            if (!tracked->selected_runtime_slot_id.empty()) {
+                plugin = std::shared_ptr<ILLMPlugin>(
+                    runtime_use.plugin(), [](ILLMPlugin*) {});
+            }
             if (!plugin) {
                 throw std::runtime_error("No available model for request");
             }
@@ -1668,6 +1776,11 @@ void InferenceEngineEnhanced::processBatch(
             // Build an effective request that wraps the stream_callback so
             // cancellation is propagated at every token boundary.
             InferenceRequest effective_request = req.base_request;
+            effective_request.model_id = selected_plan
+                ? selected_plan->model_id : model_id;
+            if (selected_plan) {
+                effective_request.placement_plan = selected_plan;
+            }
             if (!effective_request.metadata.is_object()) {
                 effective_request.metadata = json::object();
             }
@@ -1683,6 +1796,12 @@ void InferenceEngineEnhanced::processBatch(
             raid_sharding["allow_cross_instance_batching"] = req.allow_cross_instance_batching;
             effective_request.metadata["raid_sharding"] = std::move(raid_sharding);
             auto deadline = tracked->deadline;
+            if (effective_request.deadline < deadline) {
+                deadline = effective_request.deadline;
+            }
+            effective_request.deadline = deadline;
+            effective_request.additional_cancellation_tokens.push_back(
+                tracked->cancel_token);
             if (effective_request.stream_callback) {
                 auto original_cb = std::move(effective_request.stream_callback);
                 effective_request.stream_callback =
@@ -1951,9 +2070,16 @@ void InferenceEngineEnhanced::processBatch(
                               "(grammar constraints active)", req.request_id);
             }
 
-            if (speculative_decoder_ && !grammar_active) {
+            if (speculative_decoder_) {
                 // speculative_decoder_ is non-null only when
                 // enable_speculative_decoding == true.
+                if (grammar_active) {
+                    response = multiTokenFailure(
+                        effective_request,
+                        {MultiTokenStatus::UNSUPPORTED,
+                         "Exact speculative decoding does not support constrained generation"});
+                    used_speculative = true;
+                } else {
                 // Resolve the draft model ID dynamically: use the explicit
                 // config value when set, otherwise auto-discover via the
                 // adapter registry (DRAFT role, matching model family).
@@ -1971,58 +2097,25 @@ void InferenceEngineEnhanced::processBatch(
                     }
                 }
 
-                if (draft_plugin) {
-                    used_speculative = trySpeculativeGeneration(
-                        effective_request, plugin, draft_plugin, response);
-                } else {
-                    spdlog::debug("Draft model '{}' not available; falling back to "
-                                  "standard generation for request {}",
-                                  draft_model_id.empty() ? "(none resolved)" : draft_model_id,
-                                  req.request_id);
+                    const auto outcome = trySpeculativeGeneration(
+                        effective_request, plugin, std::move(draft_plugin), response);
+                    used_speculative = true;
+                    if (!outcome.ok()) {
+                        response = multiTokenFailure(effective_request, outcome);
+                    }
                 }
             }
 
-            // Lookup decoder (n-gram based, draft-model-free).
-            // Active when enable_lookup_decoding == true and neither grammar
-            // constraints nor draft-model speculative decoding are engaged.
-            if (!used_speculative && lookup_decoder_ && !grammar_active) {
-                // Sanitize prompt to prevent injection attacks
-                std::string sanitized_prompt = effective_request.prompt;
-                std::string blocked_rule, blocked_reason;
-                if (!themis::llm::prompt_safety::sanitizePromptWithSharedPolicy(
-                            sanitized_prompt, sanitized_prompt, &blocked_rule, &blocked_reason)) {
-                    spdlog::warn("Prompt sanitization failed for lookup decoder: rule={}, reason={}",
-                               blocked_rule, blocked_reason);
-                }
-                const auto& prompt = sanitized_prompt;
-                // Build the prompt n-gram index for this request.
-                // Note: estimateTokenSequence() uses a 4-chars-per-token heuristic
-                // (the ILLMPlugin interface does not expose a standalone tokenize()
-                // method).  The draft proposals are informational hints only;
-                // the plugin may accept or ignore them, and standard generation
-                // is always used as the fallback.  Accuracy improves when actual
-                // tokenization is available through plugin-level integration.
-                const auto prompt_tokens = estimateTokenSequence(prompt);
-                lookup_decoder_->buildFromPrompt(prompt_tokens);
-
-                // Propose draft tokens from the prompt context.
-                const auto max_draft = (config_.lookup_max_draft_tokens > 0)
-                                           ? config_.lookup_max_draft_tokens
-                                           : config_.lookup_ngram_max;
-                const auto drafts = lookup_decoder_->proposeDraftTokens(prompt_tokens, max_draft);
-
-                if (!drafts.empty()) {
-                    spdlog::debug("Lookup decoder proposed {} draft tokens for request {}",
-                                  drafts.size(), req.request_id);
-                    // Attach draft hints into the request metadata for the plugin.
-                    // The plugin may or may not use them; standard generation
-                    // is used as fallback regardless.
-                    auto lookup_decoding =
-                        effective_request.metadata.value("lookup_decoding", json::object());
-                    lookup_decoding["draft_tokens"] = drafts;
-                    lookup_decoding["ngram_hit"] = true;
-                    effective_request.metadata["lookup_decoding"] = std::move(lookup_decoding);
-                }
+            // Lookup proposals require exact tokenization and transactional
+            // target verification. The current backend session contract does
+            // not expose a tokenizer or a lookup-draft distribution provider,
+            // so fail closed rather than attaching unverified metadata.
+            if (!used_speculative && lookup_decoder_) {
+                response = multiTokenFailure(
+                    effective_request,
+                    {MultiTokenStatus::UNSUPPORTED,
+                     "Lookup decoding requires an exact tokenizer and draft session"});
+                used_speculative = true;
             }
 
             if (!used_speculative) {
@@ -2034,6 +2127,17 @@ void InferenceEngineEnhanced::processBatch(
             }
 
             fan_out_done: // Label for fan-out path (skips local inference)
+
+            if (selected_plan) {
+                response.placement_plan = selected_plan;
+                response.model_id = selected_plan->model_id;
+                response.model_used = selected_plan->model_id;
+                response.fallback_reason = selected_plan->fallback_reason;
+                if (!response.metadata.is_object()) {
+                    response.metadata = json::object();
+                }
+                response.metadata["model_selection"] = selected_plan->toJson();
+            }
 
             if (self_rag.enabled) {
                 json self_rag_meta = makeSelfRAGMetadataObject();
@@ -2068,7 +2172,8 @@ void InferenceEngineEnhanced::processBatch(
             // Update cache
             if (config_.enable_context_caching && req.allow_caching &&
                 cache_key && !response.text.empty()) {
-                updateCache(cache_request, response, *cache_key);
+                updateCache(cache_request, response, *cache_key,
+                            tracked->prompt_token_ids);
             }
             
             // Deliver response
@@ -2088,7 +2193,7 @@ void InferenceEngineEnhanced::processBatch(
             
             recordRequestCompletion(latency, model_id,
                                     static_cast<size_t>(response.tokens_generated));
-            updateModelStats(model_id, latency, !response.text.empty());
+            updateModelStats(model_id, latency, response.success);
             
         } catch (const ModelSelectionFailure& e) {
             spdlog::error("Model selection failed for request {}: {} ({})",
@@ -2162,8 +2267,7 @@ InferenceEngineEnhanced::formBatch() {
         request_queue_.pop();
         batch.push_back(req);
         
-        // Estimate tokens (rough estimate based on prompt length)
-        batch_tokens += req->request.base_request.prompt.length() / 4;  // ~4 chars per token
+        batch_tokens += req->admitted_token_count;
     }
     
     return batch;
@@ -2180,10 +2284,9 @@ bool InferenceEngineEnhanced::canAddToBatch(
     const std::shared_ptr<TrackedRequest>& req,
     size_t current_batch_tokens
 ) {
-    // Estimate tokens for this request
-    size_t req_tokens = req->request.base_request.prompt.length() / 4;
-    
-    return (current_batch_tokens + req_tokens) <= config_.max_tokens_per_batch;
+    return req->admitted_token_count <=
+           config_.max_tokens_per_batch - std::min(
+               current_batch_tokens, config_.max_tokens_per_batch);
 }
 
 /**
@@ -2245,7 +2348,9 @@ std::optional<std::string> InferenceEngineEnhanced::makeAdapterCacheKey(
             ? *request.json_schema : json(nullptr)},
         {"tools", std::move(tools)},
         {"stop_sequences", request.stop_sequences},
-        {"metadata", request.metadata}
+        {"metadata", request.metadata},
+        {"placement_plan", request.placement_plan
+            ? json(request.placement_plan->toJson()) : json(nullptr)}
     }.dump();
 }
 
@@ -2292,26 +2397,28 @@ std::optional<InferenceResponse> InferenceEngineEnhanced::checkCache(
  * @brief Update Cache.
  * @param[in] request Input parameter.
  * @param[in] response Input parameter.
- * @details Calls: get(), empty(), computeEmbeddingForCache(), size(), spdlog::warn(), clear(), estimateTokenSequence(), put().
+ * @param[in] cache_key Exact cache identity captured before execution.
+ * @param[in] prompt_token_ids Exact selected-model token IDs captured at admission.
+ * @details Stores the exact prompt token IDs captured during request admission.
  */
 void InferenceEngineEnhanced::updateCache(
     const InferenceRequest& request,
     const InferenceResponse& response,
-    const std::string& cache_key
+    const std::string& cache_key,
+    const std::vector<int>& prompt_token_ids
 ) {
+    (void)request;
     auto* cache = prefix_cache_.get();
     if (!cache || response.text.empty()) {
         return;
     }
-
-    std::vector<int> tokens = estimateTokenSequence(request.prompt);
 
     // KV cache tensors would be extracted from the model state in a full implementation
     std::vector<float> kv_cache;
 
     // Response-bearing entries have no embedding and cannot be retrieved by
     // approximate similarity; checkCache also performs exact-key lookup only.
-    cache->put(cache_key, tokens, {}, kv_cache, response.text);
+    cache->put(cache_key, prompt_token_ids, {}, kv_cache, response.text);
 }
 
 /**
@@ -2352,24 +2459,6 @@ std::vector<float> InferenceEngineEnhanced::computeEmbeddingForCache(const std::
 }
 
 /**
- * @brief static
- * @param[in] text Input parameter.
- * @return Return value.
- * @details Calls: size(), tokens(), std::iota(), begin(), end().
- */
-std::vector<int> InferenceEngineEnhanced::estimateTokenSequence(const std::string& text) {
-    // Lightweight approximation: ~4 UTF-8 characters per token (BPE heuristic).
-    // The ILLMPlugin interface does not expose a standalone tokenize() method
-    // at this abstraction level, so an exact token count is not available here.
-    // Sequential IDs (0, 1, 2, …) are used as placeholder token identifiers;
-    // the prefix cache uses them only for the token_ids.size() field.
-    const size_t estimated_count = std::max<size_t>(1,text.size() / 4);
-    std::vector<int> tokens(estimated_count);
-    std::iota(tokens.begin(), tokens.end(), 0);
-    return tokens;
-}
-
-/**
  * @brief ═══════════════════════════════════════════════════════════ Internal Methods - Load Balancing ═══════════════════════════════════════════════════════════
  * @param[in] request Input parameter.
  * @return Return value.
@@ -2377,7 +2466,10 @@ std::vector<int> InferenceEngineEnhanced::estimateTokenSequence(const std::strin
  * @details Calls: lock(), route(), find(), end(), spdlog::debug(), empty(), push_back(), fetch_add().
  */
 
-std::string InferenceEngineEnhanced::selectModel(const EnhancedInferenceRequest& request) {
+std::string InferenceEngineEnhanced::selectModel(
+    const EnhancedInferenceRequest& request,
+    std::optional<InferencePlacementPlan>& selected_plan) {
+    selected_plan.reset();
     std::lock_guard<std::mutex> lock(models_mutex_);
 
     if (request.selection_profile.has_value() != request.host_inventory.has_value()) {
@@ -2392,8 +2484,22 @@ std::string InferenceEngineEnhanced::selectModel(const EnhancedInferenceRequest&
         if (!decision.selected || !decision.plan) {
             throw ModelSelectionFailure(decision.reason_code, decision.reason);
         }
-        const auto it = models_.find(decision.plan->model_id);
-        if (it == models_.end() || !it->second.is_available ||
+        std::string runtime_model_id;
+        for (const auto& [registered_id, capability_id] :
+             registered_capability_model_ids_) {
+            if (capability_id != decision.plan->model_id) {
+                continue;
+            }
+            if (!runtime_model_id.empty()) {
+                throw ModelSelectionFailure(
+                    ModelSelectionReasonCode::ModelUnavailable,
+                    "Selected capability artifact has multiple registered runtimes");
+            }
+            runtime_model_id = registered_id;
+        }
+        const auto it = models_.find(runtime_model_id);
+        if (runtime_model_id.empty() || it == models_.end() ||
+            !it->second.is_available ||
             (it->second.quota.max_concurrent_requests > 0 &&
              it->second.active_requests >=
                  it->second.quota.max_concurrent_requests)) {
@@ -2402,7 +2508,8 @@ std::string InferenceEngineEnhanced::selectModel(const EnhancedInferenceRequest&
                 "Selected model '" + decision.plan->model_id +
                     "' is registered for routing but unavailable for inference");
         }
-        return decision.plan->model_id;
+        selected_plan = decision.plan;
+        return runtime_model_id;
     }
 
     // ── Step 1: Content-based / metadata-tag routing ────────────────────────
@@ -2638,9 +2745,10 @@ void InferenceEngineEnhanced::recordRequestTimeout() {
  * @details Calls: lock().
  */
 void InferenceEngineEnhanced::recordSpeculativeStep(
-    const SpeculativeDecoder::VerifyResult& result
+    const SpeculativeDecoder::VerifyResult& result,
+    size_t proposal_count
 ) {
-    const size_t K = config_.speculative_draft_tokens;
+    const size_t K = proposal_count;
     std::lock_guard<std::mutex> lock(stats_mutex_);
     stats_.speculative_draft_tokens_total += K;
     stats_.speculative_accepted_tokens    += result.num_accepted;
@@ -2666,410 +2774,174 @@ void InferenceEngineEnhanced::recordSpeculativeStep(
  * @details Calls: spdlog::warn(), getModelInfo(), max(), lk(), getConfig(), empty(), post(), contains().
  */
 
-bool InferenceEngineEnhanced::trySpeculativeGeneration(
+MultiTokenOutcome InferenceEngineEnhanced::trySpeculativeGeneration(
     const InferenceRequest&     request,
     std::shared_ptr<ILLMPlugin> target_plugin,
     std::shared_ptr<ILLMPlugin> draft_plugin,
     InferenceResponse&          response
 ) {
     if (!target_plugin || !draft_plugin || !speculative_decoder_) {
-        spdlog::warn("Speculative decoding prerequisites not met (null plugin/decoder)");
-        return false;
+        return {MultiTokenStatus::UNSUPPORTED,
+                "Exact speculative decoding requires target and draft backends"};
     }
 
-    const size_t K = config_.speculative_draft_tokens;
+    const size_t response_budget = request.max_tokens > 0
+        ? static_cast<size_t>(request.max_tokens)
+        : 512;
+    const size_t K = std::min(
+        config_.speculative_draft_tokens,
+        response_budget > 0 ? response_budget - 1 : 0);
+    if (response_budget == 0) {
+        return {MultiTokenStatus::INVALID_ARGUMENT,
+                "Exact speculative response budget must be positive"};
+    }
+    if (request.isCancellationRequested()) {
+        return {MultiTokenStatus::CANCELLED, "Request cancelled"};
+    }
+    if (request.isDeadlineExceeded()) {
+        return {MultiTokenStatus::DEADLINE_EXCEEDED,
+                "Request deadline exceeded"};
+    }
+    if (!config_.speculative_remote_draft_shard_id.empty() ||
+        !speculative_decoder_->getConfig().remote_draft_shard_id.empty()) {
+        return {MultiTokenStatus::UNSUPPORTED,
+                "Remote draft transport does not implement multi-token sessions"};
+    }
 
-    // Use the actual vocab size reported by the target model when available;
-    // fall back to a common LLaMA-family default to keep logit vectors finite.
-    size_t vocab_size = 32000;
-    {
-        auto model_info = target_plugin->getModelInfo();
-        if (model_info && model_info->vocab_size > 0) {
-            vocab_size = model_info->vocab_size;
+    const auto target_backend =
+        std::dynamic_pointer_cast<IMultiTokenBackend>(target_plugin);
+    const auto draft_backend =
+        std::dynamic_pointer_cast<IMultiTokenBackend>(draft_plugin);
+    if (!target_backend || !draft_backend) {
+        return {MultiTokenStatus::UNSUPPORTED,
+                "Registered model does not implement IMultiTokenBackend"};
+    }
+
+    const auto target_capabilities = target_backend->multiTokenCapabilities();
+    const auto draft_capabilities = draft_backend->multiTokenCapabilities();
+    if (!target_capabilities.exact_target_verification ||
+        !target_capabilities.kv_rollback ||
+        !target_capabilities.sampler_clone_apply_accept ||
+        !target_capabilities.transformed_distributions ||
+        !draft_capabilities.exact_draft_generation ||
+        draft_capabilities.max_proposal_tokens < K) {
+        return {MultiTokenStatus::UNSUPPORTED,
+                "Exact speculative backend capabilities are insufficient"};
+    }
+
+    try {
+        InferenceAdmissionLease draft_lease(
+            *draft_plugin, request, InferenceWorkload::DraftGeneration);
+        InferenceAdmissionLease target_lease(
+            *target_plugin, request, InferenceWorkload::TargetVerification);
+        const uint64_t sampler_seed =
+            speculative_decoder_->getConfig().rng_seed;
+        auto draft_open =
+            draft_backend->openDraftGenerationSession(request, sampler_seed);
+        if (!draft_open.ok()) {
+            return draft_open.outcome;
         }
-    }
-    if (vocab_size > static_cast<size_t>(std::numeric_limits<int>::max())) {
-        spdlog::warn("Speculative decoding vocab size {} exceeds int range; using fallback 32000",
-                     vocab_size);
-        vocab_size = 32000;
-    }
+        auto target_open =
+            target_backend->openTargetVerificationSession(request, sampler_seed);
+        if (!target_open.ok()) {
+            return target_open.outcome;
+        }
 
-    // ── Remote draft path ─────────────────────────────────────────────────
-    // When a remote draft shard is configured and a RemoteExecutor is injected,
-    // attempt to fetch draft tokens from the remote shard first.  On any
-    // failure (network error, circuit-breaker open, empty response) we fall
-    // through to the local draft model below.
-    sharding::RemoteExecutor* remote_exec = nullptr;
-    sharding::ShardInfo        remote_shard;
-    {
-        std::lock_guard<std::mutex> lk(stats_mutex_);
-        remote_exec  = remote_executor_;
-        remote_shard = remote_draft_shard_info_;
-    }
-    const bool use_remote =
-        remote_exec != nullptr &&
-        speculative_decoder_ &&
-        !speculative_decoder_->getConfig().remote_draft_shard_id.empty();
-
-    // draft_result holds the token IDs + logit distributions obtained from the
-    // draft model (either remote text or local generateDraftTokens()).
-    ILLMPlugin::DraftTokensResult draft_result;
-
-    if (use_remote) {
-        // Fetch draft text from the remote shard and convert it through a real
-        // tokenizer bridge when available; otherwise retry locally.
-        std::string remote_text;
-        try {
-            const nlohmann::json body = {
-                {"prompt",     request.prompt},
-                {"max_tokens", static_cast<int>(K)},
-                {"model_id",   config_.speculative_draft_model_id}
+        auto rollback_open_sessions =
+            [&draft_open, &target_open](MultiTokenOutcome result) {
+                const auto draft = draft_open.session->rollback();
+                const auto target = target_open.session->rollback();
+                const auto append = [&result](const char* source,
+                                             const MultiTokenOutcome& outcome) {
+                    if (outcome.ok()) return;
+                    if (!result.error.empty()) result.error += "; ";
+                    result.error += source;
+                    result.error += " compensation failed: ";
+                    result.error += outcome.error.empty()
+                        ? multiTokenStatusName(outcome.status)
+                        : outcome.error;
+                    result.status = MultiTokenStatus::BACKEND_ERROR;
+                };
+                append("draft", draft);
+                append("target", target);
+                result.committed_token_ids.clear();
+                result.committed_text.clear();
+                result.end_of_generation = false;
+                return result;
             };
-            const auto result = remote_exec->post(
-                remote_shard,
-                "/api/v1/llm/speculative/draft",
-                body
-            );
-            if (result.success && result.data.contains("text") &&
-                !result.data["text"].get<std::string>().empty())
-            {
-                remote_text = result.data["text"].get<std::string>();
-                spdlog::debug("Remote draft tokens fetched from shard '{}' ({} chars)",
-                              remote_shard.shard_id,remote_text.size());
-            } else {
-                spdlog::debug("Remote draft shard '{}' returned no tokens — "
-                              "falling back to local draft model",
-                              remote_shard.shard_id);
-            }
-        } catch (const std::exception& e) {
-            spdlog::warn("Remote draft dispatch to shard '{}' failed: {} — "
-                         "falling back to local draft model",
-                         remote_shard.shard_id, e.what());
-        }
 
-        if (!remote_text.empty()) {
-            // Convert remote text to token IDs + logit distributions.
-            // ── Primary path: use the injected TokenizerFn when available ────
-            // ── Fallback:     retry the local draft model when no tokenizer
-            //                   bridge is available for the remote text ─────────
-            TokenizerFn tok_fn_copy;
-            {
-                std::lock_guard<std::mutex> lk(tokenizer_fn_mutex_);
-                tok_fn_copy = tokenizer_fn_;
+        MultiTokenOutcome aggregate_outcome;
+        size_t aggregate_accepted = 0;
+        bool aggregate_all_accepted = true;
+        float acceptance_sum = 0.0F;
+        size_t verification_steps = 0;
+        while (aggregate_outcome.committed_token_ids.size() < response_budget) {
+            if (request.isCancellationRequested()) {
+                return rollback_open_sessions(
+                    {MultiTokenStatus::CANCELLED, "Request cancelled"});
             }
-            if (!tok_fn_copy) {
-                tok_fn_copy = makeTokenizerBridgeForPlugin(draft_plugin);
+            if (request.isDeadlineExceeded()) {
+                return rollback_open_sessions(
+                    {MultiTokenStatus::DEADLINE_EXCEEDED,
+                     "Request deadline exceeded"});
             }
-            if (!tok_fn_copy) {
-                tok_fn_copy = makeTokenizerBridgeForPlugin(target_plugin);
+            const size_t remaining =
+                response_budget - aggregate_outcome.committed_token_ids.size();
+            const size_t proposal_count = std::min(
+                K, remaining > 0 ? remaining - 1 : 0);
+            auto [outcome, verified] = speculative_decoder_->verifyAndCommit(
+                *draft_open.session, *target_open.session, proposal_count);
+            if (!outcome.ok()) {
+                return outcome;
+            }
+            if (outcome.committed_token_ids.empty() &&
+                !outcome.end_of_generation) {
+                return rollback_open_sessions(
+                    {MultiTokenStatus::BACKEND_ERROR,
+                     "Exact speculative transaction committed no output"});
             }
 
-            constexpr float kPeak     =  5.0f;
-            constexpr float kBaseline = -5.0f;
-            draft_result.vocab_size = vocab_size;
-
-            if (!tok_fn_copy) {
-                spdlog::info("Remote draft shard '{}' returned text but no tokenizer bridge "
-                             "is available; retrying with the local draft model",
-                             remote_shard.shard_id);
-            } else {
-                try {
-                    const std::vector<int> tok_ids =
-                        tok_fn_copy(remote_text, vocab_size);
-                    if (!tok_ids.empty()) {
-                        for (size_t i = 0; i < K; ++i) {
-                            const int tid = (i < tok_ids.size())
-                                ? tok_ids[i] : 0;
-                            draft_result.tokens.push_back(tid);
-                            std::vector<float> row(vocab_size, kBaseline);
-                            const size_t idx = static_cast<size_t>(
-                                std::max(0, std::min(tid,
-                                    static_cast<int>(vocab_size) - 1)));
-                            row[idx] = kPeak;
-                            draft_result.logits.push_back(std::move(row));
-                        }
-                        spdlog::debug("Remote draft: TokenizerFn produced {} "
-                                      "token IDs",tok_ids.size());
-                    } else {
-                        spdlog::warn("TokenizerFn returned empty token list for remote draft "
-                                     "text — retrying with the local draft model");
-                    }
-                } catch (const std::exception& e) {
-                    spdlog::warn("TokenizerFn threw for remote draft text: {} — retrying "
-                                 "with the local draft model", e.what());
-                }
+            aggregate_outcome.committed_token_ids.insert(
+                aggregate_outcome.committed_token_ids.end(),
+                outcome.committed_token_ids.begin(),
+                outcome.committed_token_ids.end());
+            aggregate_outcome.committed_text += outcome.committed_text;
+            aggregate_outcome.end_of_generation |= outcome.end_of_generation;
+            aggregate_accepted += verified.num_accepted;
+            aggregate_all_accepted = aggregate_all_accepted &&
+                                     verified.all_accepted;
+            acceptance_sum += verified.acceptance_rate;
+            ++verification_steps;
+            recordSpeculativeStep(verified, proposal_count);
+            if (outcome.end_of_generation) {
+                break;
             }
         }
-    }
 
-    // ── Local draft path (fallback or primary) ────────────────────────────
-    // BRIDGE_REF #261 — Production Injection Point (wired by
-    //   InferenceEngineEnhanced::trySpeculativeGeneration, 2026-08-27)
-    //
-    // When a TokenizerFn is registered on this engine, it is bridged into
-    // ILLMPlugin::setDefaultGenerateDraftTokensFn() so that the plugin's
-    // generateDraftTokens() calls the real tokenizer instead of the byte-modulo
-    // heuristic.  The bridge lambda:
-    //   1. Captures draft_plugin by value (shared_ptr copy) — safe across threads.
-    //   2. Calls draft_plugin->generate() to obtain draft text.
-    //   3. Runs the TokenizerFn over that text to produce real token IDs.
-    //   4. Returns an empty draft result if the TokenizerFn throws or returns
-    //      empty, causing the caller to fall back to the target model path
-    //      instead of fabricating byte-modulo token IDs.
-    // After the call the injected fn is cleared to avoid global-state pollution
-    // (ILLMPlugin::s_default_draft_fn_ is process-wide).
-    if (draft_result.tokens.empty()) {
-        InferenceRequest draft_request = request;
-        draft_request.stream_callback  = nullptr;
-
-        // ── Bridge: inject TokenizerFn into ILLMPlugin when available ────
-        TokenizerFn tok_fn_copy;
-        {
-            std::lock_guard<std::mutex> lk(tokenizer_fn_mutex_);
-            tok_fn_copy = tokenizer_fn_;
-        }
-        if (!tok_fn_copy) {
-            tok_fn_copy = makeTokenizerBridgeForPlugin(draft_plugin);
-        }
-        if (!tok_fn_copy) {
-            tok_fn_copy = makeTokenizerBridgeForPlugin(target_plugin);
-        }
-
-        const bool allow_native_draft_tokens =
-            supportsTokenizerlessNativeDraftTokens(draft_plugin);
-
-        if (!tok_fn_copy && !allow_native_draft_tokens) {
-            const auto draft_info = draft_plugin ? draft_plugin->getModelInfo() : std::nullopt;
-            const std::string draft_model_id = (draft_info && !draft_info->model_id.empty())
-                ? draft_info->model_id : "(unknown draft model)";
-            spdlog::info("Speculative draft model '{}' has no tokenizer bridge or "
-                         "known native draft-token implementation; falling back "
-                         "to target generation",
-                         config_.speculative_draft_model_id);
-            return false;
-        }
-
-        if (tok_fn_copy) {
-            // Capture draft_plugin by value so the lambda is self-contained and
-            // safe even if this method returns before the fn is cleared.
-            auto local_draft_plugin   = draft_plugin;
-            const size_t vocab_cap    = vocab_size;
-            constexpr float kPeak     =  5.0f;
-            constexpr float kBaseline = -5.0f;
-
-            ILLMPlugin::setDefaultGenerateDraftTokensFn(
-                [local_draft_plugin, tok_fn_copy, vocab_cap,
-                 kPeak, kBaseline](
-                    const InferenceRequest& req,
-                    size_t k,
-                    size_t vocab_size_hint) -> ILLMPlugin::DraftTokensResult
-                {
-                    const size_t vocab = (vocab_size_hint > 0)
-                        ? vocab_size_hint : vocab_cap;
-
-                    // Step 1: obtain draft text from the plugin.
-                    InferenceRequest gen_req = req;
-                    gen_req.max_tokens      = static_cast<int>(k);
-                    gen_req.stream_callback = nullptr;
-                    // The enclosing managedGenerateDraftTokens lease covers
-                    // this nested draft generation dispatch.
-                    const auto resp = local_draft_plugin->generate(gen_req);
-
-                    // Step 2: tokenize draft text.
-                    ILLMPlugin::DraftTokensResult result;
-                    result.vocab_size = vocab;
-                    bool used_real_tokenizer = false;
-
-                    try {
-                        const auto ids = tok_fn_copy(resp.text, vocab);
-                        if (!ids.empty()) {
-                            result.tokens.reserve(k);
-                            result.logits.reserve(k);
-                            for (size_t i = 0; i < k; ++i) {
-                                const int tid = (i < ids.size()) ? ids[i] : 0;
-                                result.tokens.push_back(tid);
-                                std::vector<float> row(vocab, kBaseline);
-                                const size_t idx = static_cast<size_t>(
-                                    std::max(0, std::min(tid,
-                                        static_cast<int>(vocab) - 1)));
-                                row[idx] = kPeak;
-                                result.logits.push_back(std::move(row));
-                            }
-                            used_real_tokenizer = true;
-                            spdlog::debug("Local draft (BRIDGE_REF #261 bridge): "
-                                          "TokenizerFn produced {} token IDs",
-                                          ids.size());
-                        } else {
-                            spdlog::warn("Local draft (BRIDGE_REF #261 bridge): "
-                                         "TokenizerFn returned empty list — "
-                                         "falling back to target generation");
-                        }
-                    } catch (const std::exception& ex) {
-                        spdlog::warn("Local draft (BRIDGE_REF #261 bridge): "
-                                     "TokenizerFn threw: {} — falling back to "
-                                     "target generation", ex.what());
-                    }
-
-                    if (!used_real_tokenizer) {
-                        result.tokens.clear();
-                        result.logits.clear();
-                    }
-                    return result;
-                });
-        }
-
-        try {
-            draft_result = draft_plugin->managedGenerateDraftTokens(
-                draft_request, K, vocab_size);
-        } catch (const std::exception& e) {
-            // Always clear the injected fn even on failure.
-            if (tok_fn_copy) {
-                ILLMPlugin::setDefaultGenerateDraftTokensFn(nullptr);
-            }
-            spdlog::warn("Draft model generateDraftTokens failed: {} — "
-                         "falling back to target", e.what());
-            return false;
-        }
-
-        // Clear the injected fn to prevent global state pollution.
-        if (tok_fn_copy) {
-            ILLMPlugin::setDefaultGenerateDraftTokensFn(nullptr);
-        }
-    }
-
-    if (draft_result.tokens.empty()) {
-        spdlog::debug("Draft model returned no tokens — falling back to target");
-        return false;
-    }
-
-    // ── Target logit estimation ───────────────────────────────────────────
-    // Prefer an injected TargetLogitsFn. When none is available (or it returns
-    // invalid output), auto-use a native llama-backed target-logit bridge when
-    // the target plugin exposes one. Unsupported generic plugins fail closed
-    // back to the normal target-generation path instead of fabricating logits.
-    TargetLogitsFn target_logits_fn_copy;
-    {
-        std::lock_guard<std::mutex> lk(target_logits_fn_mutex_);
-        target_logits_fn_copy = target_logits_fn_;
-    }
-
-    std::vector<std::vector<float>> target_logit_matrix;
-    bool used_injected_logits = false;
-    bool used_global_target_logits_fn = false;
-    bool used_native_target_logits_bridge = false;
-    if (target_logits_fn_copy) {
-        try {
-            target_logit_matrix = target_logits_fn_copy(request, K, vocab_size, target_plugin);
-            // Validate output size: must be exactly K+1 rows of vocab_size columns.
-            if (target_logit_matrix.size() == K + 1) {
-                bool valid = true;
-                for (const auto& row : target_logit_matrix) {
-                    if (row.size() != vocab_size) { valid = false; break; }
-                }
-                used_injected_logits = valid;
-                used_global_target_logits_fn = valid;
-                if (!valid) {
-                    target_logit_matrix.clear();
-                    spdlog::warn("TargetLogitsFn returned wrong shape — "
-                                 "trying native target-logit bridge");
-                }
-            } else {
-                const size_t actual_rows = target_logit_matrix.size();
-                target_logit_matrix.clear();
-                spdlog::warn("TargetLogitsFn returned {} rows (expected {}) — "
-                             "trying native target-logit bridge",
-                             actual_rows, K + 1);
-            }
-        } catch (const std::exception& e) {
-            target_logit_matrix.clear();
-            spdlog::warn("TargetLogitsFn threw: {} — trying native target-logit bridge",
-                         e.what());
-        }
-    }
-
-    if (!used_injected_logits) {
-        try {
-            used_native_target_logits_bridge = tryComputeNativeTargetLogitsForPlugin(
-                request,
-                draft_result.tokens,
-                target_plugin,
-                target_logit_matrix);
-            used_injected_logits = used_native_target_logits_bridge;
-        } catch (const std::exception& e) {
-            target_logit_matrix.clear();
-            spdlog::warn("Native target-logit bridge failed: {} — falling back "
-                         "to target generation",
-                         e.what());
-        }
-    }
-
-    if (!used_injected_logits) {
-        spdlog::info("Speculative target model has no usable target-logit bridge; "
-                     "falling back to target generation");
-        return false;
-    }
-
-    if (target_logit_matrix.size() != K + 1) {
-        spdlog::warn("Target-logit bridge returned {} rows (expected {}) — "
-                     "falling back to target generation",
-                     target_logit_matrix.size(),
-                     K + 1);
-        return false;
-    }
-    for (const auto& row : target_logit_matrix) {
-        if (row.size() != vocab_size) {
-            spdlog::warn("Target-logit bridge returned vocab row size {} (expected {}) "
-                         "— falling back to target generation",
-                         row.size(),
-                         vocab_size);
-            return false;
-        }
-    }
-
-    // ── Acceptance / rejection loop ───────────────────────────────────────
-    SpeculativeDecoder::VerifyResult verify_result;
-    try {
-        verify_result = speculative_decoder_->verify(
-            draft_result.tokens, draft_result.logits, target_logit_matrix);
-    } catch (const std::exception& e) {
-        spdlog::warn("SpeculativeDecoder::verify failed: {} — falling back to target",
-                     e.what());
-        return false;
-    }
-
-    recordSpeculativeStep(verify_result);
-
-    auto speculative_entropy_bridge_fn =
-        makeSpeculativeEntropyBridgeFn(target_logit_matrix);
-    themis::rag::TARGRetrieval::ScopedFullEntropyFnOverride
-        speculative_entropy_bridge_scope(std::move(speculative_entropy_bridge_fn));
-
-    // Run the target model to produce the actual output.
-    // In a production llama.cpp integration this would re-use the KV cache
-    // built during draft verification; here we generate from scratch.
-    try {
-        response = target_plugin->managedGenerate(request);
+        response.request_id = request.request_id;
+        response.model_id = request.model_id;
+        response.model_used = request.model_id;
+        response.success = true;
+        response.multi_token_outcome = aggregate_outcome;
+        response.text = aggregate_outcome.committed_text;
+        response.tokens_generated =
+            static_cast<int>(aggregate_outcome.committed_token_ids.size());
+        auto committed_tokens = aggregate_outcome.committed_token_ids;
+        response.metadata["multi_token_output_token_ids"] =
+            std::move(committed_tokens);
         response.metadata["speculative_accepted"] =
-            static_cast<uint64_t>(verify_result.num_accepted);
-        response.metadata["speculative_all_accepted"] = verify_result.all_accepted;
-        response.metadata["speculative_acceptance_rate"] = verify_result.acceptance_rate;
-        response.metadata["speculative_targ_entropy_bridge"] = {
-            {"active", true},
-            {"cached_rows", static_cast<uint64_t>(target_logit_matrix.size())},
-            {"source", used_native_target_logits_bridge
-                ? "native_target_logits"
-                : (used_global_target_logits_fn
-                    ? "injected_target_logits"
-                    : "unknown")},
-        };
+            static_cast<uint64_t>(aggregate_accepted);
+        response.metadata["speculative_all_accepted"] =
+            aggregate_all_accepted;
+        response.metadata["speculative_acceptance_rate"] =
+            verification_steps == 0 ? 0.0F
+                : acceptance_sum / static_cast<float>(verification_steps);
+        return {};
+    } catch (const InferenceAdmissionRejected& error) {
+        return {MultiTokenStatus::BACKEND_ERROR, error.what()};
     } catch (const std::exception& e) {
-        spdlog::warn("Target model generation failed in speculative path: {}", e.what());
-        return false;
+        return {MultiTokenStatus::BACKEND_ERROR, e.what()};
     }
-
-    spdlog::debug("Speculative generation: accepted={}/{}, all_accepted={}",
-                  verify_result.num_accepted, K, verify_result.all_accepted);
-    return true;
 }
 
 /**

@@ -584,6 +584,65 @@ bool MultiLoRAManager::loadLoRA(
     return true;
 }
 
+bool MultiLoRAManager::loadLoRAForRuntimeSlot(
+    const RuntimeLoRABindingIdentity& binding,
+    const std::string& lora_path,
+    bool quantize,
+    float scale) {
+    const auto valid_sha256 = [](const std::string& value) {
+        return value.size() == 64 &&
+            std::all_of(value.begin(), value.end(), [](const char ch) {
+                return (ch >= '0' && ch <= '9') ||
+                       (ch >= 'a' && ch <= 'f');
+            });
+    };
+    if (binding.adapter_id.empty() || binding.runtime_slot_id.empty() ||
+        binding.base_model_id.empty() || binding.adapter_bytes == 0 ||
+        !valid_sha256(binding.artifact_sha256) ||
+        !valid_sha256(binding.base_model_sha256)) {
+        spdlog::error("runtime-slot LoRA binding identity is incomplete");
+        return false;
+    }
+
+    std::error_code size_ec;
+    const auto file_bytes = std::filesystem::file_size(lora_path, size_ec);
+    const auto artifact_digest = utils::calculateSHA256(lora_path);
+    if (size_ec || artifact_digest.empty() || file_bytes != binding.adapter_bytes ||
+        artifact_digest != binding.artifact_sha256) {
+        spdlog::error(
+            "LoRA '{}' does not match its exact runtime-slot artifact binding",
+            binding.adapter_id);
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto existing = loras_.find(binding.adapter_id);
+    if (existing != loras_.end() && existing->second &&
+        ((!existing->second->runtime_slot_id.empty() &&
+          existing->second->runtime_slot_id != binding.runtime_slot_id) ||
+         (!existing->second->runtime_base_model_sha256.empty() &&
+          existing->second->runtime_base_model_sha256 !=
+              binding.base_model_sha256))) {
+        spdlog::error("LoRA '{}' conflicts with an existing runtime-slot binding",
+                      binding.adapter_id);
+        return false;
+    }
+
+    if (!loadLoRALocked(
+            binding.adapter_id, lora_path, binding.base_model_id,
+            quantize, GPUPlacement::SINGLE_GPU, scale)) {
+        return false;
+    }
+    auto it = loras_.find(binding.adapter_id);
+    if (it == loras_.end() || !it->second) {
+        return false;
+    }
+    it->second->runtime_slot_id = binding.runtime_slot_id;
+    it->second->runtime_base_model_sha256 = binding.base_model_sha256;
+    it->second->runtime_adapter_bytes = binding.adapter_bytes;
+    return true;
+}
+
 bool MultiLoRAManager::loadLoRAStaged(
     const std::string& lora_id,
     const std::string& lora_path,
@@ -1118,6 +1177,14 @@ bool MultiLoRAManager::initializeLoRAWithModel(const std::string& lora_id,
         spdlog::error("LoRA {} artifact changed or is unreadable since registration", lora_id);
         return false;
     }
+    if (!lora->runtime_base_model_sha256.empty() &&
+        (identity.sha256.empty() ||
+         lora->runtime_base_model_sha256 != identity.sha256)) {
+        spdlog::error(
+            "LoRA {} runtime-slot base-model SHA-256 does not match the loaded model",
+            lora_id);
+        return false;
+    }
 
     // Idempotent per (adapter, model instance).
     if (lora->adapter_handle && lora->bound_model == model &&
@@ -1259,6 +1326,20 @@ bool MultiLoRAManager::applyLoRA(const std::string& lora_id, llama_context* cont
         if (!slot) {
             spdlog::error("applyLoRA: LoRA {} is stored in an empty slot", lora_id);
             return false;
+        }
+        if (!slot->runtime_slot_id.empty()) {
+            for (const auto& [active_id, candidate] : loras_) {
+                if (active_id == lora_id || !candidate ||
+                    candidate->runtime_slot_id != slot->runtime_slot_id) {
+                    continue;
+                }
+                if (candidate->is_active) {
+                    spdlog::error(
+                        "Runtime slot '{}' cannot activate adapters '{}' and '{}' simultaneously",
+                        slot->runtime_slot_id, active_id, lora_id);
+                    return false;
+                }
+            }
         }
         slot->last_used = std::chrono::system_clock::now();
         slot->use_count++;
@@ -3212,23 +3293,10 @@ bool MultiLoRAManager::loadLoRAOnGPU(LoRASlot* lora, int gpu_id) {
         return false;
     }
     
-    spdlog::debug("Loading LoRA {} on GPU {}", lora->lora_id, gpu_id);
-    
-    // The llama.cpp adapter handle is initialized lazily in initializeLoRAWithModel()
-    // once the base llama_model* is available (called from LlamaWrapper::generate()).
-    // Here we only update GPU placement tracking so VRAM accounting is correct.
-    
-    // Update tracking
-    lora->primary_gpu = gpu_id;
-    lora->assigned_gpus = {gpu_id};
-    lora->gpu_placement = GPUPlacement::SINGLE_GPU;
-    gpu_vram_usage_[gpu_id] += lora->vram_bytes;
-    
-    // FIND-015: Use named constant for byte to MB conversion
-    spdlog::info("LoRA {} assigned to GPU {} ({} MB)", 
-                 lora->lora_id, gpu_id, lora->vram_bytes / BYTES_PER_MB);
-    
-    return true;
+    spdlog::error(
+        "Cannot place LoRA {} on GPU {}: runtime device-movement interface is unavailable",
+        lora->lora_id, gpu_id);
+    return false;
 }
 
 /**
@@ -3248,7 +3316,10 @@ bool MultiLoRAManager::loadLoRAMultiGPU(LoRASlot* lora) {
         return false;
     }
     
-    spdlog::info("Loading LoRA {} across multiple GPUs", lora->lora_id);
+    spdlog::error(
+        "Cannot place LoRA {} across GPUs: runtime device-movement interface is unavailable",
+        lora->lora_id);
+    return false;
     
     switch (config_.multi_gpu.strategy) {
         case MultiGPUStrategy::ROUND_ROBIN: {
@@ -3620,47 +3691,25 @@ LoRASlot* MultiLoRAManager::loadLoRAInternal(
         }
     }
     
-    // Handle GPU placement
-    if (placement == GPUPlacement::MULTI_GPU && config_.multi_gpu.enabled) {
-        if (!loadLoRAMultiGPU(lora.get())) {
-            spdlog::error("Failed to load LoRA on multiple GPUs");
-            return nullptr;
-        }
-    } else {
-        // Single GPU placement
-        int gpu_id = selectGPUForLoRA(lora->vram_bytes);
-        if (gpu_id < 0) {
-            spdlog::error("Failed to select GPU for LoRA {}", lora_id);
-            return nullptr;
-        }
-        if (!loadLoRAOnGPU(lora.get(), gpu_id)) {
-            spdlog::error("Failed to load LoRA on GPU {}", gpu_id);
-            return nullptr;
-        }
+    // Adapter registration cannot move llama.cpp adapter tensors between
+    // devices. Do not report bookkeeping as actual device placement.
+    if (config_.multi_gpu.enabled || placement == GPUPlacement::MULTI_GPU) {
+        spdlog::error(
+            "LoRA GPU placement requested but no runtime owns device movement for '{}'",
+            lora_id);
+        return nullptr;
     }
+    lora->assigned_gpus.clear();
+    lora->gpu_placement = GPUPlacement::SINGLE_GPU;
 
-    // F1-4: Charge the correct aggregate VRAM for the chosen placement.
-    // DATA_PARALLEL replicates the adapter on every GPU, so the actual total
-    // memory consumed is vram_bytes * num_gpus — not just vram_bytes.
-    // Other strategies (MODEL_PARALLEL, SINGLE_GPU) consume vram_bytes once.
-    {
-        size_t vram_charge = lora->vram_bytes;
-        if (placement == GPUPlacement::MULTI_GPU && config_.multi_gpu.enabled &&
-            config_.multi_gpu.strategy == MultiGPUStrategy::DATA_PARALLEL &&
-            !config_.multi_gpu.devices.empty()) {
-            vram_charge = lora->vram_bytes * config_.multi_gpu.devices.size();
-        }
-        total_vram_bytes_ += vram_charge;
-    }
+    // Aggregate adapter-residency accounting is valid; no per-GPU placement
+    // exists until a runtime reports actual device movement.
+    total_vram_bytes_ += lora->vram_bytes;
     
     auto* result = lora.get();
     loras_[lora_id] = std::move(lora);
     
-    // Log load event
-    logGPUTransferEvent("load", lora_id, -1, result->primary_gpu,
-                       result->vram_bytes, "LoRA registered; native attachment deferred");
-    
-    spdlog::info("LoRA registered: {} ({} MB estimate, GPU placement: {}, "
+    spdlog::info("LoRA registered: {} ({} MB estimate, explicit GPU placements: {}, "
                  "native attachment deferred until model binding)",
                  lora_id, result->vram_bytes / (1024 * 1024),
                  result->assigned_gpus.size());

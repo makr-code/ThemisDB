@@ -1,237 +1,256 @@
-/*
- * ThemisDB | File: test_lookup_decoder.cpp | Version: 0.0.1
- * Maturity: 🟢 PRODUCTION-READY | Score: 100/100
- * Gap Summary: total=3; TODO=1, Stub=1, Unimpl=0, Mock=1, Sim=0, Debt=0, C=n/a, H=n/a, M=n/a, L=n/a
- * Status: Production Ready
- * (Automatisch generiert, Änderungen werden überschrieben)
- */
-
 /**
  * @file test_lookup_decoder.cpp
- * @brief Unit tests for LookupDecoder (n-gram based prompt lookup decoding).
- *
- * Test IDs: LKD-01 … LKD-18
+ * @brief Batch C.1 qualified in-memory prompt-lookup contract tests.
  */
 
 #include "llm/lookup_decoder.h"
+
 #include <gtest/gtest.h>
+
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 using themis::llm::LookupDecoder;
+using themis::llm::LookupScope;
 
 namespace {
 
-LookupDecoder::Config defaultConfig() {
-    LookupDecoder::Config cfg;
-    cfg.ngram_min       = 2;
-    cfg.ngram_max       = 4;
-    cfg.max_draft_tokens = 8;
-    cfg.max_index_entries = 256;
-    return cfg;
+LookupDecoder::Config config() {
+    LookupDecoder::Config value;
+    value.ngram_min = 2;
+    value.ngram_max = 4;
+    value.max_draft_tokens = 4;
+    value.max_index_entries = 64;
+    value.max_index_bytes = 64 * 1024;
+    return value;
 }
 
-// ── LKD-01: Default construction ────────────────────────────────────────────
-TEST(LookupDecoderTest, LKD01_DefaultConstruction) {
-    EXPECT_NO_THROW(LookupDecoder{});
+LookupScope scope(std::string tenant = "tenant-a",
+                  std::string model = "model-a",
+                  std::string tokenizer = "tokenizer-a") {
+    return {std::move(tenant), std::move(model), std::move(tokenizer)};
 }
 
-// ── LKD-02: Custom config construction ──────────────────────────────────────
-TEST(LookupDecoderTest, LKD02_ConfigConstruction) {
-    EXPECT_NO_THROW(LookupDecoder{defaultConfig()});
+TEST(LookupDecoderContract, InvalidBoundsAreRejected) {
+    auto invalid = config();
+    invalid.max_index_entries = 0;
+    EXPECT_THROW(LookupDecoder{invalid}, std::invalid_argument);
+
+    invalid = config();
+    invalid.max_index_bytes = 0;
+    EXPECT_THROW(LookupDecoder{invalid}, std::invalid_argument);
+
+    invalid = config();
+    invalid.max_draft_tokens = 0;
+    EXPECT_THROW(LookupDecoder{invalid}, std::invalid_argument);
 }
 
-// ── LKD-03: Invalid config — ngram_min > ngram_max ──────────────────────────
-TEST(LookupDecoderTest, LKD03_InvalidConfigNgramOrder) {
-    LookupDecoder::Config bad;
-    bad.ngram_min = 5;
-    bad.ngram_max = 2;
-    EXPECT_THROW(LookupDecoder{bad}, std::invalid_argument);
+TEST(LookupDecoderContract, InvalidQualificationFailsClosed) {
+    LookupDecoder decoder{config()};
+    decoder.buildFromPrompt(LookupScope{"", "model", "tokenizer"},
+                            {1, 2, 3, 4});
+
+    const auto result =
+        decoder.probe(LookupScope{"", "model", "tokenizer"}, {1, 2});
+    EXPECT_EQ(result.outcome,
+              LookupDecoder::ProbeOutcome::CAPABILITY_UNAVAILABLE);
+    EXPECT_TRUE(result.proposed_token_ids.empty());
+    EXPECT_EQ(decoder.getStats().index_entries, 0u);
 }
 
-// ── LKD-04: Invalid config — max_draft_tokens == 0 ──────────────────────────
-TEST(LookupDecoderTest, LKD04_InvalidConfigZeroDraft) {
-    LookupDecoder::Config bad = defaultConfig();
-    bad.max_draft_tokens = 0;
-    EXPECT_THROW(LookupDecoder{bad}, std::invalid_argument);
+TEST(LookupDecoderContract, HitIsAnExactTokenProposalRequiringVerification) {
+    LookupDecoder decoder{config()};
+    decoder.buildFromPrompt(scope(), {10, 20, 30, 40, 50});
+
+    const auto result = decoder.probe(scope(), {99, 10, 20});
+    ASSERT_EQ(result.outcome,
+              LookupDecoder::ProbeOutcome::VERIFICATION_REQUIRED);
+    EXPECT_TRUE(result.requiresVerification());
+    EXPECT_EQ(result.proposed_token_ids, (std::vector<int>{30, 40, 50}));
+    EXPECT_EQ(result.proposal_count, 3u);
+    EXPECT_EQ(result.proposal_bytes, 3u * sizeof(int));
+    EXPECT_EQ(result.accepted_tokens, 0u);
+    EXPECT_EQ(result.rejected_tokens, 0u);
+    EXPECT_EQ(result.net_yield_tokens, 0);
 }
 
-// ── LKD-05: Empty context → no draft ────────────────────────────────────────
-TEST(LookupDecoderTest, LKD05_EmptyContextNoDraft) {
-    LookupDecoder dec{defaultConfig()};
-    dec.buildFromPrompt({1, 2, 3, 4, 5});
-    auto draft = dec.proposeDraftTokens({});
-    EXPECT_TRUE(draft.empty());
+TEST(LookupDecoderContract, ProposalCountIsCappedByRequestAndConfiguration) {
+    auto cfg = config();
+    cfg.max_draft_tokens = 3;
+    LookupDecoder decoder{cfg};
+    decoder.buildFromPrompt(scope(), {1, 2, 3, 4, 5, 6, 7});
+
+    EXPECT_EQ(decoder.probe(scope(), {1, 2}, 2).proposal_count, 2u);
+    EXPECT_EQ(decoder.probe(scope(), {1, 2}, 99).proposal_count, 3u);
 }
 
-// ── LKD-06: Empty index → no draft ──────────────────────────────────────────
-TEST(LookupDecoderTest, LKD06_EmptyIndexNoDraft) {
-    LookupDecoder dec{defaultConfig()};
-    auto draft = dec.proposeDraftTokens({10, 20, 30});
-    EXPECT_TRUE(draft.empty());
+TEST(LookupDecoderContract, LookupIsTenantIsolated) {
+    LookupDecoder decoder{config()};
+    decoder.buildFromPrompt(scope("tenant-a"), {1, 2, 30, 40});
+
+    EXPECT_EQ(decoder.probe(scope("tenant-a"), {1, 2}).outcome,
+              LookupDecoder::ProbeOutcome::VERIFICATION_REQUIRED);
+    EXPECT_EQ(decoder.probe(scope("tenant-b"), {1, 2}).outcome,
+              LookupDecoder::ProbeOutcome::MISS);
 }
 
-// ── LKD-07: buildFromPrompt — known n-gram produces draft ───────────────────
-TEST(LookupDecoderTest, LKD07_BuildFromPromptHit) {
-    LookupDecoder dec{defaultConfig()};
-    // Tokens: [1,2,3,4,5]  →  bigram [2,3] → continuation [4,5]
-    dec.buildFromPrompt({1, 2, 3, 4, 5});
+TEST(LookupDecoderContract, LookupIsModelAndTokenizerIsolated) {
+    LookupDecoder decoder{config()};
+    decoder.buildFromPrompt(scope("tenant-a", "model-a", "tokenizer-a"),
+                            {1, 2, 30});
 
-    std::vector<int> ctx = {10, 2, 3};  // ends in bigram [2,3]
-    auto draft = dec.proposeDraftTokens(ctx);
-    ASSERT_FALSE(draft.empty());
-    EXPECT_EQ(draft[0], 4);
+    EXPECT_EQ(
+        decoder.probe(scope("tenant-a", "model-b", "tokenizer-a"), {1, 2})
+            .outcome,
+        LookupDecoder::ProbeOutcome::MISS);
+    EXPECT_EQ(
+        decoder.probe(scope("tenant-a", "model-a", "tokenizer-b"), {1, 2})
+            .outcome,
+        LookupDecoder::ProbeOutcome::MISS);
 }
 
-// ── LKD-08: Longest n-gram match preferred ──────────────────────────────────
-TEST(LookupDecoderTest, LKD08_LongestMatchPreferred) {
-    LookupDecoder dec{defaultConfig()};
-    // [1,2,3,4,5] → bigram [2,3]→[4,5] AND trigram [1,2,3]→[4,5]
-    dec.buildFromPrompt({1, 2, 3, 4, 5});
+TEST(LookupDecoderContract, QualifiedBuildReplacementDoesNotEraseOtherScopes) {
+    LookupDecoder decoder{config()};
+    const auto a = scope("tenant-a");
+    const auto b = scope("tenant-b");
+    decoder.buildFromPrompt(a, {1, 2, 3, 4});
+    decoder.buildFromPrompt(b, {1, 2, 8, 9});
 
-    // Context ends in trigram [1,2,3] — trigram lookup must win.
-    std::vector<int> ctx = {99, 1, 2, 3};
-    auto draft = dec.proposeDraftTokens(ctx);
-    ASSERT_FALSE(draft.empty());
-    EXPECT_EQ(draft[0], 4);
+    decoder.buildFromPrompt(a, {10, 11, 12});
+
+    EXPECT_EQ(decoder.probe(a, {1, 2}).outcome,
+              LookupDecoder::ProbeOutcome::MISS);
+    EXPECT_EQ(decoder.probe(b, {1, 2}).outcome,
+              LookupDecoder::ProbeOutcome::VERIFICATION_REQUIRED);
 }
 
-// ── LKD-09: Draft length capped by max_draft argument ───────────────────────
-TEST(LookupDecoderTest, LKD09_MaxDraftCap) {
-    LookupDecoder::Config cfg = defaultConfig();
-    cfg.max_draft_tokens = 4;
-    LookupDecoder dec{cfg};
-    dec.buildFromPrompt({1, 2, 3, 4, 5, 6, 7, 8});
+TEST(LookupDecoderContract, RepeatedReplacementKeepsQueueMemoryBounded) {
+    auto cfg = config();
+    cfg.ngram_min = 2;
+    cfg.ngram_max = 2;
+    cfg.max_index_entries = 4;
+    LookupDecoder decoder{cfg};
+    for (int i = 0; i < 1000; ++i) {
+        std::unordered_map<std::vector<int>, std::vector<int>,
+                           LookupDecoder::VectorHash> table;
+        table[{1, 2}] = {i};
+        decoder.loadStaticNgrams(scope(), table);
+    }
 
-    auto draft = dec.proposeDraftTokens({1, 2}, 2);
-    EXPECT_LE(draft.size(), 2u);
+    const auto stats = decoder.getStats();
+    EXPECT_EQ(stats.index_entries, 1u);
+    EXPECT_EQ(decoder.probe(scope(), {1, 2}).proposed_token_ids,
+              (std::vector<int>{999}));
 }
 
-// ── LKD-10: updateFromTokens updates index for later lookup ─────────────────
-TEST(LookupDecoderTest, LKD10_DynamicUpdate) {
-    LookupDecoder dec{defaultConfig()};
-    dec.buildFromPrompt({1, 2});  // minimal seed
+TEST(LookupDecoderContract, UpdateAndStaticLoadUseQualification) {
+    LookupDecoder decoder{config()};
+    const auto selected = scope();
+    decoder.updateFromTokens(selected, {5, 6, 7, 8});
 
-    // Add [10, 20, 30, 40] dynamically
-    dec.updateFromTokens({10, 20, 30, 40});
+    std::unordered_map<std::vector<int>, std::vector<int>,
+                       LookupDecoder::VectorHash> table;
+    table[{20, 21}] = {22, 23};
+    decoder.loadStaticNgrams(selected, table);
 
-    // Context ending in [10,20] should produce [30, 40]
-    std::vector<int> ctx = {99, 10, 20};
-    auto draft = dec.proposeDraftTokens(ctx);
-    ASSERT_FALSE(draft.empty());
-    EXPECT_EQ(draft[0], 30);
+    EXPECT_EQ(decoder.probe(selected, {5, 6}).proposed_token_ids,
+              (std::vector<int>{7, 8}));
+    EXPECT_EQ(decoder.probe(selected, {20, 21}).proposed_token_ids,
+              (std::vector<int>{22, 23}));
 }
 
-// ── LKD-11: loadStaticNgrams merges into index ───────────────────────────────
-TEST(LookupDecoderTest, LKD11_LoadStaticNgrams) {
-    LookupDecoder dec{defaultConfig()};
-
-    LookupDecoder::VectorHash h;
-    (void)h; // compiler silence
-
-    std::unordered_map<std::vector<int>, std::vector<int>, LookupDecoder::VectorHash> table;
-    table[{50, 51}] = {52, 53};
-
-    dec.loadStaticNgrams(table);
-
-    auto draft = dec.proposeDraftTokens({10, 50, 51});
-    ASSERT_FALSE(draft.empty());
-    EXPECT_EQ(draft[0], 52);
-}
-
-// ── LKD-12: clear() removes all entries ─────────────────────────────────────
-TEST(LookupDecoderTest, LKD12_Clear) {
-    LookupDecoder dec{defaultConfig()};
-    dec.buildFromPrompt({1, 2, 3, 4});
-
-    dec.clear();
-
-    auto draft = dec.proposeDraftTokens({1, 2});
-    EXPECT_TRUE(draft.empty());
-}
-
-// ── LKD-13: Statistics — hit tracking ───────────────────────────────────────
-TEST(LookupDecoderTest, LKD13_StatsHitTracking) {
-    LookupDecoder dec{defaultConfig()};
-    dec.buildFromPrompt({1, 2, 3, 4, 5});
-
-    // First call: context [1,2] matches bigram key [1,2] → hit.
-    dec.proposeDraftTokens({1, 2});
-    // Second call: context ends in [1,2] with a prefix token → also a hit.
-    dec.proposeDraftTokens({99, 1, 2});
-
-    auto s = dec.getStats();
-    EXPECT_EQ(s.total_probe_calls, 2u);
-    EXPECT_GE(s.total_hits, 1u);
-    EXPECT_GT(s.hit_rate(), 0.0);
-}
-
-// ── LKD-14: Statistics — reset ──────────────────────────────────────────────
-TEST(LookupDecoderTest, LKD14_StatsReset) {
-    LookupDecoder dec{defaultConfig()};
-    dec.buildFromPrompt({1, 2, 3});
-    dec.proposeDraftTokens({1, 2});
-
-    dec.resetStats();
-    auto s = dec.getStats();
-    EXPECT_EQ(s.total_probe_calls, 0u);
-    EXPECT_EQ(s.total_hits, 0u);
-}
-
-// ── LKD-15: Eviction respects max_index_entries ──────────────────────────────
-TEST(LookupDecoderTest, LKD15_EvictionUnderCapacity) {
-    LookupDecoder::Config cfg = defaultConfig();
-    cfg.max_index_entries = 4;  // very small limit
+TEST(LookupDecoderContract, EntryBudgetIsHardBounded) {
+    auto cfg = config();
     cfg.ngram_min = 1;
     cfg.ngram_max = 1;
-    LookupDecoder dec{cfg};
+    cfg.max_index_entries = 2;
+    LookupDecoder decoder{cfg};
+    decoder.buildFromPrompt(scope(), {1, 2, 3, 4, 5});
 
-    // Insert 6 unigrams — only the last 4 should survive.
-    dec.buildFromPrompt({10, 20, 30, 40, 50, 60, 70});
-
-    // Index should not grow beyond max_index_entries.
-    // We can't directly query the count, but proposeDraftTokens should not crash.
-    EXPECT_NO_THROW(dec.proposeDraftTokens({10}));
-    EXPECT_NO_THROW(dec.proposeDraftTokens({60}));
+    const auto stats = decoder.getStats();
+    EXPECT_LE(stats.index_entries, cfg.max_index_entries);
+    EXPECT_LE(stats.index_bytes, cfg.max_index_bytes);
 }
 
-// ── LKD-16: updateFromTokens with empty vector ───────────────────────────────
-TEST(LookupDecoderTest, LKD16_UpdateEmptyNoop) {
-    LookupDecoder dec{defaultConfig()};
-    EXPECT_NO_THROW(dec.updateFromTokens({}));
+TEST(LookupDecoderContract, ByteBudgetIsHardBounded) {
+    auto cfg = config();
+    cfg.ngram_min = 1;
+    cfg.ngram_max = 1;
+    cfg.max_index_bytes =
+        scope().tenant_id.size() + scope().model_id.size() +
+        scope().tokenizer_id.size() + 2 * sizeof(int);
+    cfg.max_index_entries = 100;
+    LookupDecoder decoder{cfg};
+    decoder.buildFromPrompt(scope(), {1, 2, 3, 4, 5});
+
+    const auto stats = decoder.getStats();
+    EXPECT_EQ(stats.index_entries, 1u);
+    EXPECT_LE(stats.index_bytes, cfg.max_index_bytes);
+    EXPECT_EQ(decoder.probe(scope(), {4}).outcome,
+              LookupDecoder::ProbeOutcome::VERIFICATION_REQUIRED);
 }
 
-// ── LKD-17: proposeDraftTokens with very short context (< ngram_min) ─────────
-TEST(LookupDecoderTest, LKD17_ContextShorterThanNgramMin) {
-    LookupDecoder dec{defaultConfig()};  // ngram_min = 2
-    dec.buildFromPrompt({1, 2, 3, 4});
+TEST(LookupDecoderContract, LongestExactTokenSuffixWins) {
+    LookupDecoder decoder{config()};
+    decoder.buildFromPrompt(scope(), {1, 2, 3, 4, 5});
 
-    // Context of length 1 < ngram_min(2) → no match possible
-    auto draft = dec.proposeDraftTokens({1});
-    EXPECT_TRUE(draft.empty());
+    const auto result = decoder.probe(scope(), {90, 1, 2, 3});
+    ASSERT_EQ(result.outcome,
+              LookupDecoder::ProbeOutcome::VERIFICATION_REQUIRED);
+    EXPECT_EQ(result.proposed_token_ids, (std::vector<int>{4, 5}));
 }
 
-// ── LKD-18: Thread safety — concurrent build and propose ─────────────────────
-TEST(LookupDecoderTest, LKD18_ConcurrentAccess) {
-    auto dec = std::make_shared<LookupDecoder>(defaultConfig());
-    dec->buildFromPrompt({1, 2, 3, 4, 5, 6, 7, 8});
+TEST(LookupDecoderContract, TelemetryDistinguishesHitsAndVerificationState) {
+    LookupDecoder decoder{config()};
+    decoder.buildFromPrompt(scope(), {1, 2, 3, 4});
+    (void)decoder.probe(scope(), {1, 2});
+    (void)decoder.probe(scope(), {7, 8});
 
-    constexpr int kIter = 100;
-    std::vector<std::thread> threads;
-    threads.reserve(4);
+    const auto stats = decoder.getStats();
+    EXPECT_EQ(stats.total_probe_calls, 2u);
+    EXPECT_EQ(stats.total_hits, 1u);
+    EXPECT_EQ(stats.total_draft_tokens_proposed, 2u);
+    EXPECT_EQ(stats.total_proposal_bytes, 2u * sizeof(int));
+    EXPECT_EQ(stats.total_accepted_tokens, 0u);
+    EXPECT_EQ(stats.total_rejected_tokens, 0u);
+    EXPECT_EQ(stats.net_yield_tokens(), 0);
+    EXPECT_DOUBLE_EQ(stats.hit_rate(), 0.5);
+}
 
-    for (int t = 0; t < 4; ++t) {
-        threads.emplace_back([&dec, kIter]() {
-            for (int i = 0; i < kIter; ++i) {
-                dec->proposeDraftTokens({1, 2, 3});
-                dec->updateFromTokens({i, i + 1, i + 2});
+TEST(LookupDecoderContract, ClearIsScoped) {
+    LookupDecoder decoder{config()};
+    const auto a = scope("tenant-a");
+    const auto b = scope("tenant-b");
+    decoder.buildFromPrompt(a, {1, 2, 3});
+    decoder.buildFromPrompt(b, {1, 2, 4});
+
+    decoder.clear(a);
+    EXPECT_EQ(decoder.probe(a, {1, 2}).outcome,
+              LookupDecoder::ProbeOutcome::MISS);
+    EXPECT_EQ(decoder.probe(b, {1, 2}).outcome,
+              LookupDecoder::ProbeOutcome::VERIFICATION_REQUIRED);
+}
+
+TEST(LookupDecoderContract, ConcurrentQualifiedAccessIsSerialized) {
+    LookupDecoder decoder{config()};
+    decoder.buildFromPrompt(scope(), {1, 2, 3, 4, 5});
+
+    std::vector<std::thread> workers;
+    for (int i = 0; i < 4; ++i) {
+        workers.emplace_back([&decoder, i] {
+            for (int n = 0; n < 50; ++n) {
+                (void)decoder.probe(scope(), {1, 2});
+                decoder.updateFromTokens(scope(), {i + 10, i + 20, i + 30});
             }
         });
     }
-    for (auto& th : threads) th.join();
+    for (auto& worker : workers) {
+        worker.join();
+    }
 
-    // No crash / deadlock → pass
-    SUCCEED();
+    EXPECT_LE(decoder.getStats().index_entries, config().max_index_entries);
+    EXPECT_LE(decoder.getStats().index_bytes, config().max_index_bytes);
 }
 
-}  // namespace
+} // namespace

@@ -68,6 +68,9 @@ public:
         std::uint64_t host_inventory_generation = 0;
         std::uint64_t kv_bytes_per_token = 0;
         std::uint64_t lookup_table_bytes_per_request = 0;
+        /// Exact active runtime placement. Requests that carry a plan must match
+        /// every batching-compatibility field before they can enter the queue.
+        std::optional<InferencePlacementPlan> placement_plan;
     };
     // Backwards-compatibility alias: older callers used `ContinuousBatchScheduler::Config`
     using Config = SchedulerConfig;
@@ -123,6 +126,7 @@ public:
         // raw pointer handed to the executor stays valid for the whole step.
         bool in_flight = false;
         std::optional<ModelLease> admission_lease;
+        std::optional<InferencePlacementPlan> placement_plan;
     };
 
     /**

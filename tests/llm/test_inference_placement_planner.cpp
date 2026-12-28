@@ -1,6 +1,7 @@
 #include "llm/inference_placement_planner.h"
 
 #include "ggml.h"
+#include "ggml-backend.h"
 #include "gguf.h"
 
 #include <gtest/gtest.h>
@@ -13,8 +14,10 @@
 #include <iomanip>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <openssl/evp.h>
@@ -24,7 +27,9 @@ namespace {
 
 class GgufFixture {
 public:
-    GgufFixture() {
+    explicit GgufFixture(std::uint32_t block_count = 1,
+                         std::int64_t width = 8,
+                         std::uint32_t context_length = 64) {
         path_ = std::filesystem::temp_directory_path() /
             ("themis-placement-" + std::to_string(
                 reinterpret_cast<std::uintptr_t>(this)) + ".gguf");
@@ -32,14 +37,18 @@ public:
         if (!ctx) throw std::runtime_error("gguf_init_empty failed");
         gguf_set_val_str(ctx, "general.architecture", "llama");
         gguf_set_val_str(ctx, "general.name", "placement-test");
-        gguf_set_val_u32(ctx, "llama.context_length", 64);
-        gguf_set_val_u32(ctx, "llama.embedding_length", 8);
-        gguf_set_val_u32(ctx, "llama.block_count", 1);
-        gguf_set_val_u32(ctx, "llama.feed_forward_length", 8);
+        gguf_set_val_u32(ctx, "llama.context_length", context_length);
+        gguf_set_val_u32(ctx, "llama.embedding_length",
+                         static_cast<std::uint32_t>(width));
+        gguf_set_val_u32(ctx, "llama.block_count", block_count);
+        gguf_set_val_u32(
+            ctx, "llama.feed_forward_length",
+            static_cast<std::uint32_t>(width));
         gguf_set_val_u32(ctx, "llama.attention.head_count", 1);
         gguf_set_val_u32(ctx, "llama.attention.head_count_kv", 1);
         gguf_set_val_f32(ctx, "llama.attention.layer_norm_rms_epsilon", 1.0e-5F);
-        gguf_set_val_u32(ctx, "llama.rope.dimension_count", 8);
+        gguf_set_val_u32(ctx, "llama.rope.dimension_count",
+                         static_cast<std::uint32_t>(width));
         gguf_set_val_str(ctx, "tokenizer.ggml.model", "llama");
         gguf_set_val_str(ctx, "tokenizer.ggml.pre", "default");
         const std::vector<std::string> tokens =
@@ -75,18 +84,22 @@ public:
             ggml_set_name(tensor, name);
             gguf_add_tensor(ctx, tensor);
         };
-        add("token_embd.weight", 8, tokens.size());
-        add("output_norm.weight", 8);
-        add("blk.0.attn_norm.weight", 8);
-        add("blk.0.attn_q.weight", 8, 8);
-        add("blk.0.attn_k.weight", 8, 8);
-        add("blk.0.attn_v.weight", 8, 8);
-        add("blk.0.attn_output.weight", 8, 8);
-        add("blk.0.ffn_norm.weight", 8);
-        add("blk.0.ffn_gate.weight", 8, 8);
-        add("blk.0.ffn_down.weight", 8, 8);
-        add("blk.0.ffn_up.weight", 8, 8);
-        add("output.weight", 8, tokens.size());
+        add("token_embd.weight", width, tokens.size());
+        add("output_norm.weight", width);
+        for (std::uint32_t layer = 0; layer < block_count; ++layer) {
+            const auto prefix =
+                "blk." + std::to_string(layer) + ".";
+            add((prefix + "attn_norm.weight").c_str(), width);
+            add((prefix + "attn_q.weight").c_str(), width, width);
+            add((prefix + "attn_k.weight").c_str(), width, width);
+            add((prefix + "attn_v.weight").c_str(), width, width);
+            add((prefix + "attn_output.weight").c_str(), width, width);
+            add((prefix + "ffn_norm.weight").c_str(), width);
+            add((prefix + "ffn_gate.weight").c_str(), width, width);
+            add((prefix + "ffn_down.weight").c_str(), width, width);
+            add((prefix + "ffn_up.weight").c_str(), width, width);
+        }
+        add("output.weight", width, tokens.size());
         if (!gguf_write_to_file(ctx, path_.string().c_str(), false)) {
             ggml_free(tensors);
             gguf_free(ctx);
@@ -140,6 +153,7 @@ InferencePlacementRequest cpuRequest(const GgufFixture& fixture) {
     request.quantization = "F32";
     request.attention = "full";
     request.placement_profile = InferencePlacementProfile::CpuDominant;
+    request.kv_residency = InferenceKvResidency::HostOnly;
     request.host = {1, 11, 64 * 1024 * 1024, 0, 0, {"cpu"}, {} , {}};
     request.context_tokens = 248;
     request.output_tokens = 8;
@@ -149,12 +163,116 @@ InferencePlacementRequest cpuRequest(const GgufFixture& fixture) {
     return request;
 }
 
+std::optional<InferenceDevicePlacement> firstAccelerator() {
+    ggml_backend_load_all();
+    for (std::size_t index = 0; index < ggml_backend_dev_count(); ++index) {
+        auto* device = ggml_backend_dev_get(index);
+        if (!device ||
+            ggml_backend_dev_type(device) == GGML_BACKEND_DEVICE_TYPE_CPU) {
+            continue;
+        }
+        const auto* backend =
+            ggml_backend_reg_name(ggml_backend_dev_backend_reg(device));
+        if (backend && ggml_backend_dev_name(device)) {
+            return InferenceDevicePlacement{
+                ggml_backend_dev_name(device), backend, 20};
+        }
+    }
+    return std::nullopt;
+}
+
+std::vector<InferenceDevicePlacement> sameBackendAccelerators(
+    std::size_t count) {
+    ggml_backend_load_all();
+    std::unordered_map<std::string, std::vector<InferenceDevicePlacement>>
+        by_backend;
+    for (std::size_t index = 0; index < ggml_backend_dev_count(); ++index) {
+        auto* device = ggml_backend_dev_get(index);
+        if (!device ||
+            ggml_backend_dev_type(device) == GGML_BACKEND_DEVICE_TYPE_CPU) {
+            continue;
+        }
+        const auto* backend_name =
+            ggml_backend_reg_name(ggml_backend_dev_backend_reg(device));
+        const auto* device_name = ggml_backend_dev_name(device);
+        if (!backend_name || !device_name) continue;
+        by_backend[backend_name].push_back(
+            {device_name, backend_name, 1});
+    }
+    for (const auto& [backend, devices] : by_backend) {
+        (void)backend;
+        if (devices.size() >= count) {
+            return std::vector<InferenceDevicePlacement>(
+                devices.begin(), devices.begin() + count);
+        }
+    }
+    return {};
+}
+
+InferencePlacementRequest gpu256KRequest(
+    const GgufFixture& fixture,
+    const InferenceDevicePlacement& device) {
+    InferencePlacementRequest request;
+    request.profile_id = "vulkan-256k-20-layer";
+    request.model_id = "synthetic-256k";
+    request.artifact_sha256 = fixture.digest();
+    request.gguf_path = fixture.path();
+    request.quantization = "F32";
+    request.attention = "full";
+    request.placement_profile = InferencePlacementProfile::Exact;
+    request.kv_residency = InferenceKvResidency::GpuOnly;
+    request.host = {
+        1, 42, 64ULL * 1024 * 1024 * 1024,
+        12ULL * 1024 * 1024 * 1024, 0, {device.backend}, {device.device},
+        {{device.device, device.backend,
+          12ULL * 1024 * 1024 * 1024}}};
+    request.context_tokens = 256 * 1024;
+    request.output_tokens = 0;
+    request.batch_size = 1;
+    request.sequence_count = 1;
+    request.kv_cache_precision = "f16";
+    request.devices = {device};
+    request.use_mmap = false;
+    return request;
+}
+
+InferencePlacementRequest multiGpuRequest(
+    const GgufFixture& fixture,
+    const std::vector<InferenceDevicePlacement>& devices) {
+    InferencePlacementRequest request = cpuRequest(fixture);
+    request.profile_id = "exact-two-gpu";
+    request.placement_profile = InferencePlacementProfile::Exact;
+    request.kv_residency = InferenceKvResidency::GpuOnly;
+    request.context_tokens = 248;
+    request.host.available_backends.clear();
+    request.host.devices.clear();
+    request.host.device_capacity.clear();
+    request.host.available_vram_bytes = 0;
+    request.devices = devices;
+    request.use_mmap = false;
+    for (const auto& device : devices) {
+        if (std::find(request.host.available_backends.begin(),
+                      request.host.available_backends.end(),
+                      device.backend) ==
+            request.host.available_backends.end()) {
+            request.host.available_backends.push_back(device.backend);
+        }
+        request.host.devices.push_back(device.device);
+        constexpr auto capacity =
+            2ULL * 1024 * 1024 * 1024;
+        request.host.device_capacity.push_back(
+            {device.device, device.backend, capacity});
+        request.host.available_vram_bytes += capacity;
+    }
+    return request;
+}
+
 TEST(InferencePlacementPlannerTest, CpuDominantUsesExactGgufAndNoAllocBytes) {
     GgufFixture fixture;
     const auto request = cpuRequest(fixture);
     const auto first = InferencePlacementPlanner::plan(request);
     const auto second = InferencePlacementPlanner::plan(request);
-    EXPECT_EQ(first.schema_version, 2);
+    EXPECT_EQ(first.schema_version, 4);
     EXPECT_EQ(first.artifact_sha256, fixture.digest());
     EXPECT_EQ(first.placement_profile, "cpu-dominant");
     EXPECT_GT(first.gguf_tensor_bytes, 0);
@@ -166,6 +284,10 @@ TEST(InferencePlacementPlannerTest, CpuDominantUsesExactGgufAndNoAllocBytes) {
     EXPECT_EQ(params.n_gpu_layers, 0);
     EXPECT_EQ(params.n_ctx, 256);
     EXPECT_FALSE(params.flash_attention);
+    EXPECT_FALSE(params.offload_kqv);
+    EXPECT_GT(first.kv_bytes_host, 0);
+    EXPECT_TRUE(first.kv_bytes_per_device.empty());
+    EXPECT_FALSE(first.runtime_slot_id.empty());
 }
 
 TEST(InferencePlacementPlannerTest, RejectsArtifactIdentityMismatchBeforeLoading) {
@@ -212,6 +334,121 @@ TEST(InferencePlacementPlannerTest, RejectsIncompleteGpuInventory) {
     request.host.available_backends = {"cpu"};
     EXPECT_THROW((void)InferencePlacementPlanner::plan(request),
                  InferencePlacementError);
+}
+
+TEST(InferencePlacementPlannerTest, ExactTwoGpuSplitProducesPinnedReservations) {
+    const auto devices = sameBackendAccelerators(2);
+    if (devices.size() != 2) GTEST_SKIP() << "two same-backend accelerators unavailable";
+    GgufFixture fixture(4);
+    const auto request = multiGpuRequest(fixture, devices);
+    const auto plan = InferencePlacementPlanner::plan(request);
+    const auto parameters =
+        InferencePlacementPlanner::toLlamaParameters(plan, request);
+
+    EXPECT_EQ(plan.effective_devices, (std::vector<std::string>{
+        devices[0].device, devices[1].device}));
+    EXPECT_EQ(plan.device_reservations.size(), 2);
+    EXPECT_EQ(plan.gpu_layers_per_device.at(devices[0].device), 1);
+    EXPECT_EQ(plan.gpu_layers_per_device.at(devices[1].device), 1);
+    EXPECT_EQ(parameters.devices, (std::vector<std::string>{
+        devices[0].device, devices[1].device}));
+    EXPECT_EQ(parameters.n_gpu_layers, 2);
+    EXPECT_EQ(parameters.split_mode, "layer");
+    EXPECT_GE(parameters.tensor_split.size(), 2);
+}
+
+TEST(InferencePlacementPlannerTest, MultiGpuTensorSplitSumsExactlyToOne) {
+    const auto devices = sameBackendAccelerators(2);
+    if (devices.size() != 2) GTEST_SKIP() << "two same-backend accelerators unavailable";
+    GgufFixture fixture(4);
+    const auto request = multiGpuRequest(fixture, devices);
+    const auto plan = InferencePlacementPlanner::plan(request);
+    const auto parameters =
+        InferencePlacementPlanner::toLlamaParameters(plan, request);
+    double split_sum = 0.0;
+    for (const float value : parameters.tensor_split) split_sum += value;
+    EXPECT_DOUBLE_EQ(split_sum, 1.0);
+    EXPECT_FLOAT_EQ(parameters.tensor_split[0], 0.5F);
+    EXPECT_FLOAT_EQ(parameters.tensor_split[1], 0.5F);
+}
+
+TEST(InferencePlacementPlannerTest, RejectsDeviceBackendIdentityMismatch) {
+    const auto device = firstAccelerator();
+    if (!device) GTEST_SKIP() << "no real accelerator available";
+    GgufFixture fixture(2);
+    auto request = multiGpuRequest(fixture, {*device});
+    request.host.available_backends = {"not-" + device->backend};
+    request.devices.front().backend = "not-" + device->backend;
+    request.host.device_capacity.front().backend = device->backend;
+    EXPECT_THROW(
+        {
+            try {
+                (void)InferencePlacementPlanner::plan(request);
+            } catch (const InferencePlacementError& error) {
+                EXPECT_EQ(error.code(),
+                          InferencePlacementErrorCode::BackendUnavailable);
+                throw;
+            }
+        },
+        InferencePlacementError);
+}
+
+TEST(InferencePlacementPlannerTest, RejectsExactDeviceOvercommit) {
+    const auto device = firstAccelerator();
+    if (!device) GTEST_SKIP() << "no real accelerator available";
+    GgufFixture fixture(2);
+    auto request = multiGpuRequest(fixture, {*device});
+    request.host.available_vram_bytes = 1;
+    request.host.device_capacity.front().available_vram_bytes = 1;
+    EXPECT_THROW(
+        (void)InferencePlacementPlanner::plan(request),
+        InferencePlacementError);
+}
+
+TEST(InferencePlacementPlannerTest, MultiGpuHostAndGpuKvPlacementAreExact) {
+    const auto devices = sameBackendAccelerators(2);
+    if (devices.size() != 2) GTEST_SKIP() << "two same-backend accelerators unavailable";
+    GgufFixture fixture(4);
+    auto request = multiGpuRequest(fixture, devices);
+
+    const auto gpu = InferencePlacementPlanner::plan(request);
+    EXPECT_TRUE(gpu.offload_kqv);
+    EXPECT_GT(gpu.maximum_kv_bytes, 0);
+    EXPECT_EQ(gpu.kv_bytes_host, 0);
+    EXPECT_EQ(gpu.kv_bytes_per_device.size(), 2);
+
+    request.kv_residency = InferenceKvResidency::HostOnly;
+    const auto host = InferencePlacementPlanner::plan(request);
+    EXPECT_FALSE(host.offload_kqv);
+    EXPECT_GT(host.kv_bytes_host, 0);
+    EXPECT_TRUE(host.kv_bytes_per_device.empty());
+    EXPECT_EQ(host.maximum_kv_bytes, host.kv_bytes_host);
+}
+
+TEST(InferencePlacementPlannerTest,
+     MultiGpuReservationsMatchModelAndComputeBreakdown) {
+    const auto devices = sameBackendAccelerators(2);
+    if (devices.size() != 2) GTEST_SKIP() << "two same-backend accelerators unavailable";
+    GgufFixture fixture(4);
+    const auto request = multiGpuRequest(fixture, devices);
+    const auto plan = InferencePlacementPlanner::plan(request);
+    ASSERT_EQ(plan.device_reservations.size(), 2);
+    for (const auto& reservation : plan.device_reservations) {
+        EXPECT_EQ(reservation.backend,
+                  std::find_if(request.devices.begin(), request.devices.end(),
+                               [&](const auto& item) {
+                                   return item.device == reservation.device;
+                               })->backend);
+        EXPECT_EQ(reservation.model_bytes,
+                  plan.model_bytes_per_device.at(reservation.device));
+        EXPECT_EQ(reservation.context_bytes,
+                  plan.kv_bytes_per_device.at(reservation.device));
+        EXPECT_EQ(reservation.compute_bytes,
+                  plan.compute_bytes_per_device.at(reservation.device));
+        EXPECT_GT(reservation.model_bytes + reservation.context_bytes +
+                      reservation.compute_bytes,
+                  0);
+    }
 }
 
 TEST(InferencePlacementPlannerTest, MmapAndMlockAccountingAreSeparateAndNotDoubleCounted) {
@@ -299,6 +536,10 @@ TEST(InferencePlacementPlannerTest, RejectsEveryLoadAffectingRequestMutation) {
         [](auto& r) { ++r.moe_resident_bytes; },
         [](auto& r) { ++r.resident_moe_experts; },
         [](auto& r) { r.kv_cache_precision = "q8_0"; },
+        [](auto& r) {
+            r.kv_residency =
+                InferenceKvResidency::PreferGpuWithHostIfInfeasible;
+        },
         [](auto& r) { r.devices.push_back({"changed", "cpu", 1}); },
         [](auto& r) { r.use_mmap = !r.use_mmap; },
         [](auto& r) { r.use_mlock = !r.use_mlock; }
@@ -349,7 +590,45 @@ TEST(InferencePlacementPlannerTest, RejectsClosedDraftAndMoeInconsistencies) {
     request.lookup_table_bytes = 32;
     request.moe_resident_bytes = 32;
     request.resident_moe_experts = 1;
-    EXPECT_NO_THROW((void)InferencePlacementPlanner::plan(request));
+    EXPECT_THROW(
+        {
+            try {
+                (void)InferencePlacementPlanner::plan(request);
+            } catch (const InferencePlacementError& error) {
+                EXPECT_EQ(error.code(),
+                          InferencePlacementErrorCode::UnsupportedCapability);
+                throw;
+            }
+        },
+        InferencePlacementError);
+}
+
+TEST(InferencePlacementPlannerTest, RejectsUnverifiedNativeMtpModel) {
+    GgufFixture fixture;
+    auto request = cpuRequest(fixture);
+    request.draft_strategy = "native-multi-token";
+    EXPECT_THROW(
+        {
+            try {
+                (void)InferencePlacementPlanner::plan(request);
+            } catch (const InferencePlacementError& error) {
+                EXPECT_EQ(error.code(),
+                          InferencePlacementErrorCode::UnsupportedCapability);
+                throw;
+            }
+        },
+        InferencePlacementError);
+}
+
+TEST(InferencePlacementPlannerTest, FlashUsesLlamaContextParameterAndVerifiedGraph) {
+    GgufFixture fixture;
+    auto request = cpuRequest(fixture);
+    request.attention = "flash";
+    const auto plan = InferencePlacementPlanner::plan(request);
+    const auto params =
+        InferencePlacementPlanner::toLlamaParameters(plan, request);
+    EXPECT_TRUE(params.flash_attention);
+    EXPECT_EQ(plan.attention, "flash");
 }
 
 TEST(InferencePlacementPlannerTest, ArithmeticOverflowRemainsTyped) {
@@ -367,6 +646,71 @@ TEST(InferencePlacementPlannerTest, ArithmeticOverflowRemainsTyped) {
                 throw;
             }
         },
+        InferencePlacementError);
+}
+
+TEST(InferencePlacementPlannerTest,
+     KvPoliciesAreExactFor256KTwentyLayer12GiBDeviceAnd64GiBRam) {
+    const auto device = firstAccelerator();
+    if (!device) GTEST_SKIP() << "no real accelerator available";
+
+    GgufFixture fixture(20, 512, 256 * 1024);
+    auto request = gpu256KRequest(fixture, *device);
+    constexpr auto reserve = 3ULL * 1024 * 1024 * 1024;
+    request.safety_reserve_bytes = reserve;
+
+    EXPECT_THROW(
+        {
+            try {
+                (void)InferencePlacementPlanner::plan(request);
+            } catch (const InferencePlacementError& error) {
+                EXPECT_EQ(error.code(),
+                          InferencePlacementErrorCode::PlacementInfeasible);
+                throw;
+            }
+        },
+        InferencePlacementError);
+
+    request.kv_residency = InferenceKvResidency::HostOnly;
+    const auto host = InferencePlacementPlanner::plan(request);
+    EXPECT_FALSE(host.offload_kqv);
+    EXPECT_EQ(host.kv_residency, "host-only");
+    EXPECT_EQ(host.kv_placement_reason,
+              InferenceKvPlacementReasonCode::ExplicitHost);
+    EXPECT_FALSE(host.kv_host_fallback_used);
+    EXPECT_GT(host.kv_bytes_host, 0);
+    EXPECT_TRUE(host.kv_bytes_per_device.empty());
+    EXPECT_LT(host.compute_bytes_host + host.kv_bytes_host + reserve,
+              request.host.available_ram_bytes);
+
+    request.kv_residency =
+        InferenceKvResidency::PreferGpuWithHostIfInfeasible;
+    const auto fallback = InferencePlacementPlanner::plan(request);
+    EXPECT_FALSE(fallback.offload_kqv);
+    EXPECT_TRUE(fallback.kv_host_fallback_used);
+    EXPECT_EQ(fallback.kv_placement_reason,
+              InferenceKvPlacementReasonCode::AuthorizedHostFallback);
+}
+
+TEST(InferencePlacementPlannerTest, HostReserveViolationIsFailClosed) {
+    GgufFixture fixture;
+    auto request = cpuRequest(fixture);
+    const auto baseline = InferencePlacementPlanner::plan(request);
+    request.safety_reserve_bytes = request.host.available_ram_bytes -
+        baseline.cpu_resident_bytes - baseline.mlock_resident_bytes -
+        baseline.compute_bytes_host - baseline.kv_bytes_host + 1;
+    EXPECT_THROW(
+        (void)InferencePlacementPlanner::plan(request),
+        InferencePlacementError);
+}
+
+TEST(InferencePlacementPlannerTest, RejectsTamperedKvPlacementObservation) {
+    GgufFixture fixture;
+    auto request = cpuRequest(fixture);
+    auto plan = InferencePlacementPlanner::plan(request);
+    plan.offload_kqv = true;
+    EXPECT_THROW(
+        (void)InferencePlacementPlanner::toLlamaParameters(plan, request),
         InferencePlacementError);
 }
 

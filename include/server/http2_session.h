@@ -49,6 +49,8 @@ public:
      * @brief Start.
      */
     void start();
+    /** @brief Cancel pending TLS I/O and release the transport. */
+    void cancel();
 
 private:
     /**

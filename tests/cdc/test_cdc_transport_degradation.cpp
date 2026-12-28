@@ -307,7 +307,7 @@ TEST_F(TransportDegradationTest,
     transport.subscribe("session", "subscription", filter);
 
     const auto result = transport.pollAndDeliver(
-        [](const std::string&, const std::string&) {
+        [](const std::string&, uint64_t, const std::string&) {
             return CdcDeliveryResult::delivered();
         });
 
@@ -328,7 +328,7 @@ TEST_F(TransportDegradationTest,
 
     int send_calls = 0;
     const auto result = transport.pollAndDeliver(
-        [&send_calls](const std::string&, const std::string&) {
+        [&send_calls](const std::string&, uint64_t, const std::string&) {
             ++send_calls;
             return CdcDeliveryResult::failed(
                 CdcTransportFailureClass::InternalError);
@@ -341,8 +341,8 @@ TEST_F(TransportDegradationTest,
     EXPECT_EQ(metrics.transport_events_accepted.load(), 1u);
     EXPECT_EQ(metrics.transport_events_delivered.load(), 0u);
 
-    transport.pollAndDeliver(
-        [&send_calls](const std::string&, const std::string&) {
+    (void)transport.pollAndDeliver(
+        [&send_calls](const std::string&, uint64_t, const std::string&) {
             ++send_calls;
             return CdcDeliveryResult::failed(
                 CdcTransportFailureClass::InternalError);
@@ -362,7 +362,7 @@ TEST_F(TransportDegradationTest,
     transport.subscribe("session", "subscription", filter);
 
     const auto result = transport.pollAndDeliver(
-        [](const std::string&, const std::string&) {
+        [](const std::string&, uint64_t, const std::string&) {
             return CdcDeliveryResult::delivered();
         });
 
@@ -372,5 +372,146 @@ TEST_F(TransportDegradationTest,
     EXPECT_EQ(result.delivered, 0u);
     EXPECT_EQ(transport.getStats().total_overflow_closes, 1u);
     EXPECT_EQ(transport.getStats().active_sessions, 0u);
+}
+
+TEST_F(TransportDegradationTest,
+       TRD12_ReconnectChurnPreservesExplicitDeliveryCursor) {
+    constexpr int kCycles = 32;
+    CDCMetrics metrics;
+    WsTransport transport(changefeed.get(), 0, &metrics);
+
+    uint64_t committed = 0;
+    for (int cycle = 0; cycle < kCycles; ++cycle) {
+        seedEvents(1, "cycle-" + std::to_string(cycle));
+        const std::string session =
+            "session-" + std::to_string(cycle);
+        transport.addSession(session);
+        WsTransport::SubscriptionFilter filter;
+        filter.from_sequence = committed;
+        transport.subscribe(session, "subscription", filter);
+
+        const auto failed = transport.pollAndDeliver(
+            [](const std::string&, uint64_t, const std::string&) {
+                return CdcDeliveryResult::failed(
+                    CdcTransportFailureClass::Transient);
+            });
+        EXPECT_FALSE(failed.complete);
+        EXPECT_EQ(failed.delivered, 0u);
+        EXPECT_EQ(failed.failure_class,
+                  CdcTransportFailureClass::Transient);
+
+        std::vector<std::uint64_t> sent_sequences;
+        const auto delivered = transport.pollAndDeliver(
+            [&sent_sequences](
+                const std::string&, uint64_t, const std::string& frame) {
+                const auto json = nlohmann::json::parse(frame);
+                sent_sequences.push_back(
+                    json.at("sequence").get<std::uint64_t>());
+                return CdcDeliveryResult::delivered();
+            });
+        ASSERT_TRUE(delivered.complete);
+        ASSERT_FALSE(sent_sequences.empty());
+        committed = sent_sequences.back();
+        EXPECT_EQ(sent_sequences.front(), cycle + 1u);
+
+        transport.removeSession(session);
+        EXPECT_EQ(transport.getStats().active_sessions, 0u);
+    }
+
+    EXPECT_EQ(committed, static_cast<uint64_t>(kCycles));
+    EXPECT_EQ(metrics.transport_events_accepted.load(),
+              static_cast<uint64_t>(kCycles * 2));
+    EXPECT_EQ(metrics.transport_events_delivered.load(),
+              static_cast<uint64_t>(kCycles));
+}
+
+TEST_F(TransportDegradationTest,
+       TRD13_ReusedSessionIdCannotAdoptStaleGenerationState) {
+    seedEvents(1);
+    WsTransport transport(changefeed.get());
+    const auto initial_generation = transport.addSession("reused");
+    EXPECT_NE(initial_generation, 0u);
+    WsTransport::SubscriptionFilter filter;
+    transport.subscribe("reused", "subscription", filter);
+
+    uint64_t stale_generation = 0;
+    uint64_t replacement_generation = 0;
+    const auto stale = transport.pollAndDeliver(
+        [&](const std::string&, uint64_t generation, const std::string&) {
+            stale_generation = generation;
+            transport.removeSession("reused");
+            const auto readded_generation =
+                transport.addSession("reused");
+            EXPECT_GT(readded_generation, stale_generation);
+            transport.subscribe("reused", "subscription", filter);
+            return CdcDeliveryResult::failed(
+                CdcTransportFailureClass::Transient);
+        });
+    EXPECT_FALSE(stale.complete);
+
+    const auto delivered = transport.pollAndDeliver(
+        [&](const std::string&,
+            uint64_t generation,
+            const std::string& frame) {
+            replacement_generation = generation;
+            EXPECT_EQ(
+                nlohmann::json::parse(frame).at("sequence").get<uint64_t>(),
+                1u);
+            return CdcDeliveryResult::delivered();
+        });
+    EXPECT_TRUE(delivered.complete);
+    EXPECT_NE(stale_generation, 0u);
+    EXPECT_GT(replacement_generation, stale_generation);
+}
+
+TEST_F(TransportDegradationTest,
+       TRD14_OverflowCleanupPreservesSynchronousReplacementGeneration) {
+    seedEvents(2);
+    WsTransport transport(
+        changefeed.get(),
+        WsTransport::kDefaultPollIntervalMs,
+        nullptr,
+        /*max_pending_events=*/1);
+    const auto overflow_generation_expected =
+        transport.addSession("replace");
+    WsTransport::SubscriptionFilter filter;
+    transport.subscribe("replace", "old-subscription", filter);
+
+    uint64_t overflow_generation = 0;
+    const auto result = transport.pollAndDeliver(
+        [](const std::string&, uint64_t, const std::string&) {
+            return CdcDeliveryResult::delivered();
+        },
+        [&](const std::string& session,
+            uint64_t generation) {
+            overflow_generation = generation;
+            transport.removeSession(session);
+            const auto replacement_generation =
+                transport.addSession(session);
+            EXPECT_GT(replacement_generation, generation);
+            auto replacement_filter = filter;
+            replacement_filter.from_sequence = 2;
+            transport.subscribe(
+                session, "replacement-subscription", replacement_filter);
+        });
+
+    EXPECT_FALSE(result.complete);
+    EXPECT_EQ(result.failure_class,
+              CdcTransportFailureClass::BackpressureRequired);
+    EXPECT_NE(overflow_generation, 0u);
+    EXPECT_EQ(transport.getStats().active_sessions, 1u);
+    EXPECT_EQ(transport.getStats().total_subscriptions, 1u);
+
+    seedEvents(1, "replacement-event");
+    uint64_t replacement_generation = 0;
+    const auto replacement = transport.pollAndDeliver(
+        [&](const std::string&,
+            uint64_t generation,
+            const std::string&) {
+            replacement_generation = generation;
+            return CdcDeliveryResult::delivered();
+        });
+    EXPECT_TRUE(replacement.complete);
+    EXPECT_GT(replacement_generation, overflow_generation);
 }
 #endif

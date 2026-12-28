@@ -1,0 +1,1 @@
+C:/Projects/ThemisDB/_artifacts/batch-c-review/bin/tests_by_module/transaction/Debug/test_cross_coordinator_wal_recovery_focused.exe

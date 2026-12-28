@@ -21,6 +21,33 @@
 namespace themis {
 namespace llm {
 
+namespace {
+
+MultiTokenOutcome compensate(
+    MultiTokenOutcome failure,
+    IDraftGenerationSession& draft_session,
+    ITargetVerificationSession& target_session) {
+    failure.committed_token_ids.clear();
+    failure.committed_text.clear();
+    failure.end_of_generation = false;
+    auto append_failure = [&failure](std::string_view source,
+                                    const MultiTokenOutcome& outcome) {
+        if (outcome.ok()) return;
+        if (!failure.error.empty()) failure.error += "; ";
+        failure.error += source;
+        failure.error += " compensation failed: ";
+        failure.error += outcome.error.empty()
+            ? multiTokenStatusName(outcome.status)
+            : outcome.error;
+        failure.status = MultiTokenStatus::BACKEND_ERROR;
+    };
+    append_failure("draft", draft_session.rollback());
+    append_failure("target", target_session.rollback());
+    return failure;
+}
+
+} // namespace
+
 // ═══════════════════════════════════════════════════════════
 // Constructor
 // ═══════════════════════════════════════════════════════════
@@ -43,8 +70,7 @@ SpeculativeDecoder::SpeculativeDecoder(const Config& config)
         std::seed_seq seq{lo, hi};
         rng_.seed(seq);
     }
-    spdlog::debug("SpeculativeDecoder initialised: k={}, min_threshold={:.3f}",
-                  config_.k, config_.min_acceptance_threshold);
+    spdlog::debug("SpeculativeDecoder initialised: k={}", config_.k);
 }
 
 /**
@@ -59,43 +85,56 @@ SpeculativeDecoder::SpeculativeDecoder(const Config& config)
 
 SpeculativeDecoder::VerifyResult SpeculativeDecoder::verify(
     const std::vector<int>&                      draft_tokens,
-    const std::vector<std::vector<float>>&       draft_logits,
-    const std::vector<std::vector<float>>&       target_logits
+    const std::vector<std::vector<float>>&       draft_distributions,
+    const std::vector<std::vector<float>>&       target_distributions
 ) {
     // ── Pre-condition checks ─────────────────────────────────────────
-    if (draft_tokens.size() != draft_logits.size()) {
+    if (draft_tokens.size() != draft_distributions.size()) {
         throw std::invalid_argument(
-            "draft_tokens.size() must equal draft_logits.size()");
+            "draft_tokens.size() must equal draft_distributions.size()");
     }
-    if (target_logits.size() != draft_tokens.size() + 1) {
+    if (target_distributions.size() != draft_tokens.size() + 1) {
         std::ostringstream msg = {};
-        msg << "target_logits.size() (" <<target_logits.size()
+        msg << "target_distributions.size() (" << target_distributions.size()
             << ") must be draft_tokens.size() + 1 ("
             << (draft_tokens.size() + 1) << ")";
         throw std::invalid_argument(msg.str());
     }
-    if (draft_tokens.empty()) {
-        throw std::invalid_argument("draft_tokens must not be empty");
-    }
-
     const size_t K = draft_tokens.size();
 
     // All logit rows must share the same vocab size.
-    const size_t vocab_size = target_logits[0].size();
+    const size_t vocab_size = target_distributions[0].size();
     if (vocab_size == 0) {
         throw std::invalid_argument("vocab_size must be > 0");
     }
     for (size_t i = 0; i < K; ++i) {
-        if (draft_logits[i].size() != vocab_size) {
+        if (draft_distributions[i].size() != vocab_size) {
             throw std::invalid_argument("All logit rows must have the same vocab_size");
         }
-        if (target_logits[i].size() != vocab_size) {
+        if (target_distributions[i].size() != vocab_size) {
             throw std::invalid_argument("All logit rows must have the same vocab_size");
         }
     }
-    if (target_logits[K].size() != vocab_size) {
+    if (target_distributions[K].size() != vocab_size) {
         throw std::invalid_argument("All logit rows must have the same vocab_size");
     }
+
+    const auto validate_distribution = [](const std::vector<float>& row) {
+        double sum = 0.0;
+        for (const float value : row) {
+            if (!std::isfinite(value) || value < 0.0f) {
+                throw std::invalid_argument(
+                    "Speculative distributions must contain finite, non-negative values");
+            }
+            sum += value;
+        }
+        if (!(sum > 0.0) || std::abs(sum - 1.0) > 1.0e-3) {
+            throw std::invalid_argument(
+                "Speculative distributions must be normalized");
+        }
+    };
+    for (const auto& row : draft_distributions) validate_distribution(row);
+    for (const auto& row : target_distributions) validate_distribution(row);
 
     // ── Acceptance / rejection loop ──────────────────────────────────
     // Acquire the lock covering both rng_ and stats_ for the entire loop.
@@ -116,19 +155,12 @@ SpeculativeDecoder::VerifyResult SpeculativeDecoder::verify(
 
         // Guard against out-of-range token ids.
         if (t_draft < 0 || static_cast<size_t>(t_draft) >= vocab_size) {
-            spdlog::warn("SpeculativeDecoder: draft token {} out of vocab range {}, "
-                         "rejecting", t_draft, vocab_size);
-            // Treat as rejection: sample correction from target at this position.
-            auto target_probs = softmax(target_logits[i]);
-            auto draft_probs  = softmax(draft_logits[i]);
-            auto adjusted     = adjustedDistribution(target_probs, draft_probs);
-            result.bonus_token = sampleToken(adjusted, rng_);
-            rejected = true;
-            break;
+            throw std::invalid_argument(
+                "Speculative draft token is outside the probability distribution");
         }
 
-        auto target_probs = softmax(target_logits[i]);
-        auto draft_probs  = softmax(draft_logits[i]);
+        const auto& target_probs = target_distributions[i];
+        const auto& draft_probs = draft_distributions[i];
 
         const float p_t = target_probs[static_cast<size_t>(t_draft)];
         const float q_t = draft_probs [static_cast<size_t>(t_draft)];
@@ -139,15 +171,9 @@ SpeculativeDecoder::VerifyResult SpeculativeDecoder::verify(
         if (q_t > 0.0f) {
             acceptance_prob = std::min(1.0f, p_t / q_t);
         }
-        // Apply optional hard-floor threshold.
-        if (config_.min_acceptance_threshold > 0.0f) {
-            acceptance_prob = std::max(acceptance_prob,
-                                       config_.min_acceptance_threshold);
-        }
-
         const float r = uniform(rng_);
 
-        if (r <= acceptance_prob) {
+        if (r < acceptance_prob) {
             // Accept this draft token.
             result.accepted_tokens.push_back(t_draft);
             ++accepted_count;
@@ -163,8 +189,7 @@ SpeculativeDecoder::VerifyResult SpeculativeDecoder::verify(
     // If all K draft tokens were accepted, sample one bonus token from target.
     if (!rejected) {
         result.all_accepted = true;
-        auto bonus_probs = softmax(target_logits[K]);
-        result.bonus_token = sampleToken(bonus_probs, rng_);
+        result.bonus_token = sampleToken(target_distributions[K], rng_);
     }
 
     result.num_accepted   = accepted_count;
@@ -192,6 +217,81 @@ SpeculativeDecoder::VerifyResult SpeculativeDecoder::verify(
     }
 
     return result;
+}
+
+std::pair<MultiTokenOutcome, SpeculativeDecoder::VerifyResult>
+SpeculativeDecoder::verifyAndCommit(
+    IDraftGenerationSession& draft_session,
+    ITargetVerificationSession& target_session,
+    size_t proposal_count) {
+    auto proposal = draft_session.propose(proposal_count);
+    if (!proposal.outcome.ok()) {
+        return {compensate(std::move(proposal.outcome),
+                           draft_session, target_session), {}};
+    }
+    auto target = target_session.evaluate(proposal.tokens);
+    if (!target.outcome.ok()) {
+        return {compensate(std::move(target.outcome),
+                           draft_session, target_session), {}};
+    }
+    if (proposal.tokens.empty() && proposal_count != 0) {
+        return {compensate(
+                    {MultiTokenStatus::BACKEND_ERROR,
+                     "Draft backend returned no proposals"},
+                    draft_session, target_session), {}};
+    }
+    if (proposal.tokens.size() > proposal_count ||
+        proposal.distributions.size() != proposal.tokens.size() ||
+        proposal.vocabulary_size == 0 ||
+        proposal.tokenizer_fingerprint.empty() ||
+        proposal.vocabulary_size != target.vocabulary_size ||
+        proposal.tokenizer_fingerprint != target.tokenizer_fingerprint ||
+        target.distributions.size() != proposal.tokens.size() + 1) {
+        return {compensate(
+                    {MultiTokenStatus::INVALID_ARGUMENT,
+                     "Draft and target tokenizer/vocabulary distributions are incompatible"},
+                    draft_session, target_session), {}};
+    }
+
+    VerifyResult verified;
+    try {
+        verified = verify(
+            proposal.tokens, proposal.distributions, target.distributions);
+    } catch (const std::invalid_argument& error) {
+        return {compensate({MultiTokenStatus::INVALID_ARGUMENT, error.what()},
+                           draft_session, target_session), {}};
+    } catch (const std::exception& error) {
+        return {compensate({MultiTokenStatus::BACKEND_ERROR, error.what()},
+                           draft_session, target_session), {}};
+    }
+
+    if (verified.bonus_token < 0) {
+        return {compensate(
+                    {MultiTokenStatus::BACKEND_ERROR,
+                     "Exact verifier did not produce a correction or bonus token"},
+                    draft_session, target_session), {}};
+    }
+
+    const MultiTokenCommit commit{
+        verified.num_accepted, verified.bonus_token};
+    auto target_commit = target_session.commit(commit);
+    if (!target_commit.ok()) {
+        return {compensate(std::move(target_commit),
+                           draft_session, target_session), {}};
+    }
+    if (target_commit.committed_token_ids.size() >
+        proposal.tokens.size() + 1) {
+        return {compensate(
+                    {MultiTokenStatus::BACKEND_ERROR,
+                     "Target backend committed more tokens than the verified proposal"},
+                    draft_session, target_session), {}};
+    }
+    auto draft_commit = draft_session.commit(commit);
+    if (!draft_commit.ok()) {
+        return {compensate(std::move(draft_commit),
+                           draft_session, target_session), {}};
+    }
+    return {std::move(target_commit), std::move(verified)};
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -255,12 +355,17 @@ std::vector<float> SpeculativeDecoder::adjustedDistribution(
     const std::vector<float>& target_probs,
     const std::vector<float>& draft_probs
 ) {
+    if (target_probs.size() != draft_probs.size() ||
+        target_probs.empty()) {
+        throw std::invalid_argument(
+            "target and draft distributions must have equal non-zero vocabulary size");
+    }
     const size_t n = target_probs.size();
     std::vector<float> adjusted(n);
 
     float sum = 0.0f;
     for (size_t i = 0; i < n; ++i) {
-        const float dp = (i < draft_probs.size()) ? draft_probs[i] : 0.0f;
+        const float dp = draft_probs[i];
         adjusted[i] = std::max(0.0f, target_probs[i] - dp);
         sum += adjusted[i];
     }
@@ -271,10 +376,8 @@ std::vector<float> SpeculativeDecoder::adjustedDistribution(
           v /= sum;
         }
     } else {
-        // Edge case: target and draft are identical distributions; fall back
-        // to uniform to avoid a zero distribution.
-        const float uniform_val = 1.0f / static_cast<float>(n);
-        std::fill(adjusted.begin(), adjusted.end(), uniform_val);
+        throw std::runtime_error(
+            "Cannot normalize an exact correction distribution with zero mass");
     }
 
     return adjusted;
@@ -301,12 +404,12 @@ int SpeculativeDecoder::sampleToken(
     float cumulative = 0.0f;
     for (size_t i = 0; i < probs.size(); ++i) {
         cumulative += probs[i];
-        if (r <= cumulative) {
+        if (r < cumulative) {
             return static_cast<int>(i);
         }
     }
     // Fallback: return last token (handles floating-point rounding).
-    return probs.size() - 1;
+    return static_cast<int>(probs.size() - 1);
 }
 
 } // namespace llm

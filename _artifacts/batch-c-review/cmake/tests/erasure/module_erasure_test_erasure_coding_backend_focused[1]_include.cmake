@@ -1,0 +1,1 @@
+include("C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/erasure/module_erasure_test_erasure_coding_backend_focused[1]_include-${CTEST_CONFIGURATION_TYPE}.cmake")

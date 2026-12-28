@@ -1,0 +1,1 @@
+C:/Projects/ThemisDB/_artifacts/batch-c-review/bin/tests_by_module/utils/MinSizeRel/module_utils_test_ner_detection_engine_focused.exe

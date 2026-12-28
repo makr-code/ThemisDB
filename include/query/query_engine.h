@@ -612,10 +612,24 @@ public:
         const DisjunctiveQuery& q,
         bool optimize = true
     ) const;
+
+    Result<std::vector<std::string>> executeOrKeysWithFallback(
+        const DisjunctiveQuery& q,
+        bool optimize,
+        const RequestContext& request,
+        StopReason* stop_reason = nullptr
+    ) const;
     
     Result<std::vector<BaseEntity>> executeOrEntitiesWithFallback(
         const DisjunctiveQuery& q,
         bool optimize = true
+    ) const;
+
+    Result<std::vector<BaseEntity>> executeOrEntitiesWithFallback(
+        const DisjunctiveQuery& q,
+        bool optimize,
+        const RequestContext& request,
+        StopReason* stop_reason = nullptr
     ) const;
 
     /**

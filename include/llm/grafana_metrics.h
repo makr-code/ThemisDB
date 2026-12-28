@@ -20,6 +20,7 @@
 #include <memory>
 #include <functional>
 #include <thread>
+#include <nlohmann/json.hpp>
 
 namespace themis {
 namespace llm {
@@ -442,6 +443,15 @@ public:
      * @param[in] depth Input parameter.
      */
     void recordEngineQueueDepth(const std::string& engine_type, size_t depth);
+
+    /**
+     * Record the allowlisted Batch E execution telemetry snapshot.
+     *
+     * Digests and request identifiers are intentionally not used as metric
+     * labels. The supplied JSON must contain only operational counters and
+     * bounded categorical values; content is ignored by this recorder.
+     */
+    void recordPortfolioTelemetry(const nlohmann::json& telemetry);
 
 private:
     PrometheusExporter* exporter_;

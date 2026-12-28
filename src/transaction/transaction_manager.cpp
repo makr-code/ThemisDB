@@ -1800,6 +1800,10 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(
     if (read_only_) {
         return Status::Error("putEntity: transaction is read-only");
     }
+    if (!cdc_outbox_enabled_) {
+        return Status::Error(
+            "putEntity: transactional CDC outbox capture is disabled");
+    }
 
     const std::string pk = entity.getPrimaryKey();
     if (!validEntityKeyComponents(tenant_id_, table, pk)) {
@@ -1897,6 +1901,10 @@ TransactionManager::Status TransactionManager::Transaction::eraseEntity(
     }
     if (read_only_) {
         return Status::Error("eraseEntity: transaction is read-only");
+    }
+    if (!cdc_outbox_enabled_) {
+        return Status::Error(
+            "eraseEntity: transactional CDC outbox capture is disabled");
     }
     if (!validEntityKeyComponents(tenant_id_, table, pk)) {
         return Status::Error("eraseEntity: invalid tenant, table, or primary key");
@@ -2596,28 +2604,30 @@ TransactionManager::Status TransactionManager::Transaction::addEdge(
     if (read_only_) {
       return Status::Error("addEdge: transaction is read-only");
     }
+    if (!cdc_outbox_enabled_) {
+        return Status::Error(
+            "addEdge: transactional CDC outbox capture is disabled");
+    }
     const auto edge_id = edgeEntity.getFieldAsString("id");
     if (!edge_id || edge_id->empty()) {
         return Status::Error("addEdge: edge ID is required");
     }
     std::optional<std::string> before_snapshot;
-    if (cdc_outbox_enabled_) {
-        const auto preimage =
-            graphIdx_.readEdgeDocument(*edge_id, *mvcc_txn_);
-        if (!preimage.first.ok) {
+    const auto preimage =
+        graphIdx_.readEdgeDocument(*edge_id, *mvcc_txn_);
+    if (!preimage.first.ok) {
+        return Status::Error(
+            "addEdge: canonical graph preimage read failed: " +
+            preimage.first.message);
+    }
+    if (preimage.second) {
+        const auto previous =
+            BaseEntity::deserialize(*edge_id, *preimage.second);
+        if (!previous.isParseSuccessful()) {
             return Status::Error(
-                "addEdge: canonical graph preimage read failed: " +
-                preimage.first.message);
+                "addEdge: stored edge cannot be decoded for CDC");
         }
-        if (preimage.second) {
-            const auto previous =
-                BaseEntity::deserialize(*edge_id, *preimage.second);
-            if (!previous.isParseSuccessful()) {
-                return Status::Error(
-                    "addEdge: stored edge cannot be decoded for CDC");
-            }
-            before_snapshot = previous.toJson();
-        }
+        before_snapshot = previous.toJson();
     }
     GraphIndexManager::EdgeMutationResult graph_outcome;
     const auto status =
@@ -2649,24 +2659,22 @@ TransactionManager::Status TransactionManager::Transaction::addEdge(
             edgeEntity.getFieldAsString("_graph").value_or("default");
         const auto graph_id =
             raw_graph_id.empty() ? std::string{"default"} : raw_graph_id;
-        if (cdc_outbox_enabled_) {
-            cdc::OutboxRecord outbox;
-            outbox.collection =
-                "graph-v1/" + graph_id + "/edges";
-            outbox.key = outbox.collection + ":" + *edge_id;
-            outbox.event_type = Changefeed::ChangeEventType::EVENT_PUT;
-            outbox.value = canonical.toJson();
-            outbox.before_snapshot = std::move(before_snapshot);
-            outbox.after_snapshot = outbox.value;
-            outbox.metadata = {
-                {"tx_id", id_},
-                {"collection", outbox.collection},
-                {"pk", *edge_id},
-                {"cdc_operation",
-                 outbox.before_snapshot ? "UPDATE" : "INSERT"},
-            };
-            pending_outbox_records_.push_back(std::move(outbox));
-        }
+        cdc::OutboxRecord outbox;
+        outbox.collection =
+            "graph-v1/" + graph_id + "/edges";
+        outbox.key = outbox.collection + ":" + *edge_id;
+        outbox.event_type = Changefeed::ChangeEventType::EVENT_PUT;
+        outbox.value = canonical.toJson();
+        outbox.before_snapshot = std::move(before_snapshot);
+        outbox.after_snapshot = outbox.value;
+        outbox.metadata = {
+            {"tx_id", id_},
+            {"collection", outbox.collection},
+            {"pk", *edge_id},
+            {"cdc_operation",
+             outbox.before_snapshot ? "UPDATE" : "INSERT"},
+        };
+        pending_outbox_records_.push_back(std::move(outbox));
         graph_wal_mutations_.push_back(GraphWALMutation{
             outcome.previous_from ? "UPDATE" : "INSERT",
             "edge",
@@ -2698,6 +2706,10 @@ TransactionManager::Transaction::putNode(const BaseEntity& node) {
     if (read_only_) {
         return Status::Error("putNode: transaction is read-only");
     }
+    if (!cdc_outbox_enabled_) {
+        return Status::Error(
+            "putNode: transactional CDC outbox capture is disabled");
+    }
     const auto vertex_id = node.getPrimaryKey();
     if (vertex_id.empty()) {
         return Status::Error("putNode: node primary key is required");
@@ -2710,7 +2722,7 @@ TransactionManager::Transaction::putNode(const BaseEntity& node) {
             preimage.first.message);
     }
     std::optional<std::string> before_snapshot;
-    if (cdc_outbox_enabled_ && preimage.second) {
+    if (preimage.second) {
         const auto previous =
             BaseEntity::deserialize(vertex_id, *preimage.second);
         if (!previous.isParseSuccessful()) {
@@ -2736,23 +2748,21 @@ TransactionManager::Transaction::putNode(const BaseEntity& node) {
         if (!canonical.isParseSuccessful()) {
             throw std::runtime_error("stored node cannot be decoded");
         }
-        if (cdc_outbox_enabled_) {
-            cdc::OutboxRecord outbox;
-            outbox.collection = "graph-v1/default/nodes";
-            outbox.key = outbox.collection + ":" + vertex_id;
-            outbox.event_type = Changefeed::ChangeEventType::EVENT_PUT;
-            outbox.value = canonical.toJson();
-            outbox.before_snapshot = std::move(before_snapshot);
-            outbox.after_snapshot = outbox.value;
-            outbox.metadata = {
-                {"tx_id", id_},
-                {"collection", outbox.collection},
-                {"pk", vertex_id},
-                {"cdc_operation",
-                 outbox.before_snapshot ? "UPDATE" : "INSERT"},
-            };
-            pending_outbox_records_.push_back(std::move(outbox));
-        }
+        cdc::OutboxRecord outbox;
+        outbox.collection = "graph-v1/default/nodes";
+        outbox.key = outbox.collection + ":" + vertex_id;
+        outbox.event_type = Changefeed::ChangeEventType::EVENT_PUT;
+        outbox.value = canonical.toJson();
+        outbox.before_snapshot = std::move(before_snapshot);
+        outbox.after_snapshot = outbox.value;
+        outbox.metadata = {
+            {"tx_id", id_},
+            {"collection", outbox.collection},
+            {"pk", vertex_id},
+            {"cdc_operation",
+             outbox.before_snapshot ? "UPDATE" : "INSERT"},
+        };
+        pending_outbox_records_.push_back(std::move(outbox));
         graph_wal_mutations_.push_back(GraphWALMutation{
             preimage.second ? "UPDATE" : "INSERT",
             "node",
@@ -2791,24 +2801,29 @@ TransactionManager::Status TransactionManager::Transaction::deleteEdge(
     if (read_only_) {
       return Status::Error("deleteEdge: transaction is read-only");
     }
+    if (!cdc_outbox_enabled_) {
+        return Status::Error(
+            "deleteEdge: transactional CDC outbox capture is disabled");
+    }
     std::optional<std::string> before_snapshot;
-    if (cdc_outbox_enabled_) {
-        const auto preimage =
-            graphIdx_.readEdgeDocument(edgeId, *mvcc_txn_);
-        if (!preimage.first.ok) {
+    const auto preimage =
+        graphIdx_.readEdgeDocument(edgeId, *mvcc_txn_);
+    if (!preimage.first.ok) {
+        return Status::Error(
+            "deleteEdge: canonical graph preimage read failed: " +
+            preimage.first.message);
+    }
+    if (preimage.second) {
+        const auto previous =
+            BaseEntity::deserialize(edgeId, *preimage.second);
+        if (!previous.isParseSuccessful()) {
             return Status::Error(
-                "deleteEdge: canonical graph preimage read failed: " +
-                preimage.first.message);
+                "deleteEdge: stored edge cannot be decoded for CDC");
         }
-        if (preimage.second) {
-            const auto previous =
-                BaseEntity::deserialize(edgeId, *preimage.second);
-            if (!previous.isParseSuccessful()) {
-                return Status::Error(
-                    "deleteEdge: stored edge cannot be decoded for CDC");
-            }
-            before_snapshot = previous.toJson();
-        }
+        before_snapshot = previous.toJson();
+    } else {
+        outcome.edge_id = std::string(edgeId);
+        return Status::OK();
     }
     GraphIndexManager::EdgeMutationResult graph_outcome;
     const auto status =
@@ -2822,8 +2837,9 @@ TransactionManager::Status TransactionManager::Transaction::deleteEdge(
     outcome.previous_graph_id = std::move(graph_outcome.previousGraphId);
     const auto graph_id =
         outcome.previous_graph_id.value_or(std::string{"default"});
+    const bool had_preimage = before_snapshot.has_value();
     try {
-        if (cdc_outbox_enabled_ && before_snapshot) {
+        if (had_preimage) {
             cdc::OutboxRecord outbox;
             outbox.collection = "graph-v1/" + graph_id + "/edges";
             outbox.key = outbox.collection + ":" + std::string(edgeId);
@@ -2845,10 +2861,12 @@ TransactionManager::Status TransactionManager::Transaction::deleteEdge(
             std::string(exception.what()),
             cleanup);
     }
-    graph_wal_mutations_.push_back(GraphWALMutation{
-        "DELETE", "edge", std::string(edgeId), graph_id,
-        std::nullopt, false});
-    ++graph_mutation_count_;
+    if (had_preimage) {
+        graph_wal_mutations_.push_back(GraphWALMutation{
+            "DELETE", "edge", std::string(edgeId), graph_id,
+            std::nullopt, false});
+        ++graph_mutation_count_;
+    }
     return Status::OK();
 }
 
@@ -2864,32 +2882,37 @@ TransactionManager::Transaction::deleteNode(std::string_view vertexId) {
     if (read_only_) {
         return Status::Error("deleteNode: transaction is read-only");
     }
+    if (!cdc_outbox_enabled_) {
+        return Status::Error(
+            "deleteNode: transactional CDC outbox capture is disabled");
+    }
     std::optional<std::string> before_snapshot;
-    if (cdc_outbox_enabled_) {
-        const auto preimage =
-            graphIdx_.readNodeDocument(vertexId, *mvcc_txn_);
-        if (!preimage.first.ok) {
+    const auto preimage =
+        graphIdx_.readNodeDocument(vertexId, *mvcc_txn_);
+    if (!preimage.first.ok) {
+        return Status::Error(
+            "deleteNode: canonical node preimage read failed: " +
+            preimage.first.message);
+    }
+    if (preimage.second) {
+        const auto previous =
+            BaseEntity::deserialize(vertexId, *preimage.second);
+        if (!previous.isParseSuccessful()) {
             return Status::Error(
-                "deleteNode: canonical node preimage read failed: " +
-                preimage.first.message);
+                "deleteNode: stored node cannot be decoded for CDC");
         }
-        if (preimage.second) {
-            const auto previous =
-                BaseEntity::deserialize(vertexId, *preimage.second);
-            if (!previous.isParseSuccessful()) {
-                return Status::Error(
-                    "deleteNode: stored node cannot be decoded for CDC");
-            }
-            before_snapshot = previous.toJson();
-        }
+        before_snapshot = previous.toJson();
+    } else {
+        return Status::OK();
     }
     const auto status =
         graphIdx_.deleteNode(vertexId, *mvcc_txn_);
     if (!status.ok) {
         return Status::Error("deleteNode: " + status.message);
     }
+    const bool had_preimage = before_snapshot.has_value();
     try {
-        if (cdc_outbox_enabled_ && before_snapshot) {
+        if (had_preimage) {
             cdc::OutboxRecord outbox;
             outbox.collection = "graph-v1/default/nodes";
             outbox.key = outbox.collection + ":" + std::string(vertexId);
@@ -2911,10 +2934,12 @@ TransactionManager::Transaction::deleteNode(std::string_view vertexId) {
             std::string(exception.what()),
             cleanup);
     }
-    graph_wal_mutations_.push_back(GraphWALMutation{
-        "DELETE", "node", std::string(vertexId), "default",
-        std::nullopt, false});
-    ++graph_mutation_count_;
+    if (had_preimage) {
+        graph_wal_mutations_.push_back(GraphWALMutation{
+            "DELETE", "node", std::string(vertexId), "default",
+            std::nullopt, false});
+        ++graph_mutation_count_;
+    }
     return Status::OK();
 }
 
@@ -3083,7 +3108,7 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
             cleanup);
     }
 
-    if (cdc_outbox_enabled_) {
+    {
         try {
             cdc::OutboxRecord outbox;
             outbox.collection = std::string(table);
@@ -3162,6 +3187,9 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
         !BaseEntity::deserialize(pk, *preimage.value()).isParseSuccessful()) {
         return Status::Error("eraseEntity: malformed entity preimage");
     }
+    if (!preimage.value()) {
+        return Status::OK();
+    }
 
     const std::string ver_key =
         makeNamespacedKey(storage::makeEntityOCCVersionKey(table, pk));
@@ -3211,7 +3239,7 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
             cleanup);
     }
 
-    if (cdc_outbox_enabled_ && preimage.value()) {
+    if (preimage.value()) {
         try {
             cdc::OutboxRecord outbox;
             outbox.collection = std::string(table);
@@ -3254,15 +3282,17 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
     }
 
     trackWrite(relational_key, "delete");
-    ++entity_mutation_count_;
-    entity_wal_mutations_.push_back(EntityWALMutation{
-        "DELETE",
-        std::string(table),
-        std::string(pk),
-        new_version,
-        std::nullopt,
-        false,
-    });
+    if (preimage.value()) {
+        ++entity_mutation_count_;
+        entity_wal_mutations_.push_back(EntityWALMutation{
+            "DELETE",
+            std::string(table),
+            std::string(pk),
+            new_version,
+            std::nullopt,
+            false,
+        });
+    }
     return Status::OK();
 }
 
@@ -3347,6 +3377,9 @@ TransactionManager::Status TransactionManager::Transaction::optimisticPut(
         return Status::Error("optimisticPut: transaction timed out");
     if (read_only_)
         return Status::Error("optimisticPut: transaction is read-only");
+    if (!cdc_outbox_enabled_)
+        return Status::Error(
+            "optimisticPut: transactional CDC outbox capture is disabled");
 
     const std::string pk = entity.getPrimaryKey();
     if (!validEntityKeyComponents(tenant_id_, table, pk)) {
@@ -3452,6 +3485,9 @@ TransactionManager::Status TransactionManager::Transaction::optimisticErase(
         return Status::Error("optimisticErase: transaction timed out");
     if (read_only_)
         return Status::Error("optimisticErase: transaction is read-only");
+    if (!cdc_outbox_enabled_)
+        return Status::Error(
+            "optimisticErase: transactional CDC outbox capture is disabled");
 
     if (!validEntityKeyComponents(tenant_id_, table, pk)) {
         return Status::Error("optimisticErase: invalid tenant, table, or primary key");
@@ -3557,6 +3593,9 @@ TransactionManager::Status TransactionManager::Transaction::bulkPutEntities(
         return Status::Error("bulkPutEntities: transaction timed out");
     if (read_only_)
         return Status::Error("bulkPutEntities: transaction is read-only");
+    if (!cdc_outbox_enabled_)
+        return Status::Error(
+            "bulkPutEntities: transactional CDC outbox capture is disabled");
     if (entities.empty())
         return Status::OK();
 
@@ -3965,9 +4004,11 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
 
     if (entity_wal_outbox_required_ &&
         entity_mutation_count_ != entity_wal_outbox_count_) {
+        rollback_cleanup_pending_ = true;
         const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
         const auto compensation = saga_->compensate();
         if (cleanup_ok) {
+            rollback_cleanup_pending_ = false;
             mvcc_txn_.reset();
             if (lock_manager_) {
                 lock_manager_->releasePredicateLocks(id_);
@@ -3997,9 +4038,11 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
     }
     if (entity_wal_outbox_required_ &&
         graph_mutation_count_ != graph_wal_outbox_count_) {
+        rollback_cleanup_pending_ = true;
         const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
         const auto compensation = saga_->compensate();
         if (cleanup_ok) {
+            rollback_cleanup_pending_ = false;
             mvcc_txn_.reset();
             if (lock_manager_) {
                 lock_manager_->releasePredicateLocks(id_);
@@ -4025,6 +4068,40 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
             record_publication_state_ =
                 RecordPublicationState::AwaitingAttempt;
         }
+        return status;
+    }
+
+    const auto pending_cdc_count = pending_outbox_records_.size();
+    if (pending_cdc_count !=
+        entity_mutation_count_ + graph_mutation_count_) {
+        rollback_cleanup_pending_ = true;
+        const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+        const auto compensation = saga_->compensate();
+        if (cleanup_ok) {
+            pending_outbox_records_.clear();
+            rollback_cleanup_pending_ = false;
+            mvcc_txn_.reset();
+            if (lock_manager_) {
+                lock_manager_->releasePredicateLocks(id_);
+            }
+            confirmed_storage_outcome_ = FinalizationOutcome::RolledBack;
+            record_publication_state_ = RecordPublicationState::AwaitingAttempt;
+        }
+        auto status = Status::Error(
+            cleanup_ok
+                ? "commit: canonical CDC outbox coverage mismatch; rollback confirmed"
+                : "commit: canonical CDC outbox coverage mismatch; rollback cleanup failed or is unknown");
+        status.message += " (entity mutations=" +
+            std::to_string(entity_mutation_count_) +
+            ", graph mutations=" +
+            std::to_string(graph_mutation_count_) +
+            ", CDC outbox records=" +
+            std::to_string(pending_cdc_count) + ")";
+        status.finalization_outcome = cleanup_ok
+            ? compensation == Saga::CompensationOutcome::Complete
+                ? FinalizationOutcome::RolledBack
+                : FinalizationOutcome::RolledBackCompensationPending
+            : FinalizationOutcome::CleanupFailedOrUnknown;
         return status;
     }
 

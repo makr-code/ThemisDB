@@ -26,6 +26,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <memory>
 #include <unordered_set>
 #include <unordered_map>
@@ -54,9 +55,8 @@ std::optional<std::vector<uint8_t>> checkedSecondaryRead(
 
 SecondaryIndexManager::Status secondaryStorageReadFailure(
 	std::string_view operation, const StorageReadException& error) {
-	return SecondaryIndexManager::Status::Error(
-		std::string(operation) + ": storage read failed: " +
-		error.error().message());
+	return SecondaryIndexManager::Status::StorageError(
+		std::string(operation) + ": storage read failed", error.error());
 }
 
 std::optional<int64_t> checkedExpiry(int64_t now, int64_t ttl_seconds) {
@@ -83,6 +83,45 @@ std::string canonicalScalarIndexLookupValue(std::string_view value) {
 		return std::string(value);
 	}
 	return "s:" + std::string(value);
+}
+
+std::optional<std::string> decodeIndexPrimaryKeySuffix(
+	std::string_view prefix, std::string_view key) {
+	if (!key.starts_with(prefix) || key.size() == prefix.size()) {
+		return std::nullopt;
+	}
+	return std::string(key.substr(prefix.size()));
+}
+
+std::optional<std::string> decodeTTLPrimaryKeySuffix(
+	std::string_view prefix, std::string_view key) {
+	constexpr std::size_t kTimestampWidth = 20;
+	if (!key.starts_with(prefix) ||
+		key.size() <= prefix.size() + kTimestampWidth ||
+		key[prefix.size() + kTimestampWidth] != ':') {
+		return std::nullopt;
+	}
+	const auto timestamp = key.substr(prefix.size(), kTimestampWidth);
+	uint64_t parsed = 0;
+	const auto parse = std::from_chars(
+		timestamp.data(), timestamp.data() + timestamp.size(), parsed);
+	if (parse.ec != std::errc{} ||
+		parse.ptr != timestamp.data() + timestamp.size() ||
+		parsed > static_cast<uint64_t>(
+			std::numeric_limits<int64_t>::max()) ||
+		!std::all_of(timestamp.begin(), timestamp.end(),
+			[](unsigned char ch) { return ch >= '0' && ch <= '9'; })) {
+		return std::nullopt;
+	}
+	return std::string(
+		key.substr(prefix.size() + kTimestampWidth + 1));
+}
+
+bool indexKeyEndsWithPrimaryKey(std::string_view key, std::string_view pk) {
+	return !pk.empty() &&
+		key.size() > pk.size() &&
+		key[key.size() - pk.size() - 1] == ':' &&
+		key.substr(key.size() - pk.size()) == pk;
 }
 
 std::string scalarIndexText(std::string_view value) {
@@ -164,7 +203,7 @@ SecondaryDefinitionCheck checkSecondaryIndexDefinition(
 	const std::vector<uint8_t>& expected_metadata) {
 	bool exact = false;
 	bool mismatch = false;
-	std::string read_error;
+	std::optional<Error> read_error;
 	const auto inspect = [&](std::string_view active_type,
 							 std::string_view encoded_columns,
 							 std::string_view state) {
@@ -177,11 +216,13 @@ SecondaryDefinitionCheck checkSecondaryIndexDefinition(
 		const auto metadata_read = db.get(secondaryDefinitionMetadataKey(
 			active_type, table, encoded_columns));
 		if (!metadata_read) {
-			read_error = metadata_read.error().message();
+			read_error = metadata_read.error();
 			return false;
 		}
 		if (!metadata_read.value()) {
-			read_error = "active state is missing its index definition";
+			read_error = Error(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"active state is missing its index definition");
 			return false;
 		}
 		if (active_type == expected_type &&
@@ -198,22 +239,25 @@ SecondaryDefinitionCheck checkSecondaryIndexDefinition(
 		const std::string prefix =
 			"idxstate:" + std::string(type) + ":" + std::string(table) + ":";
 		return db.scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
-			if (read_error.empty()) {
+			if (!read_error) {
 				inspect(type, key.substr(prefix.size()), value);
 			}
-			return read_error.empty();
+			return !read_error;
 		});
 	};
 
 	for (const std::string_view type :
 		 {"regular", "sparse", "geo", "ttl", "fulltext", "partial"}) {
 		const auto scan = scanStateFamily(type);
-		if (!scan || !read_error.empty()) {
+		if (!scan || read_error) {
 			return {
-				SecondaryIndexManager::Status::Error(
-					std::string(operation) +
-					": active definition check failed: " +
-					(read_error.empty() ? scan.error().context() : read_error)),
+				read_error
+					? SecondaryIndexManager::Status::StorageError(
+						std::string(operation) + ": active definition check failed",
+						*read_error)
+					: SecondaryIndexManager::Status::StorageError(
+						std::string(operation) + ": active definition scan failed",
+						scan.error()),
 				false
 			};
 		}
@@ -221,17 +265,20 @@ SecondaryDefinitionCheck checkSecondaryIndexDefinition(
 	const std::string range_prefix = "ridxstate:" + std::string(table) + ":";
 	const auto range_scan = db.scanPrefix(
 		range_prefix, [&](std::string_view key, std::string_view value) {
-			if (read_error.empty()) {
+			if (!read_error) {
 				inspect("range", key.substr(range_prefix.size()), value);
 			}
-			return read_error.empty();
+			return !read_error;
 		});
-	if (!range_scan || !read_error.empty()) {
+	if (!range_scan || read_error) {
 		return {
-			SecondaryIndexManager::Status::Error(
-				std::string(operation) +
-				": active definition check failed: " +
-				(read_error.empty() ? range_scan.error().context() : read_error)),
+			read_error
+				? SecondaryIndexManager::Status::StorageError(
+					std::string(operation) + ": active definition check failed",
+					*read_error)
+				: SecondaryIndexManager::Status::StorageError(
+					std::string(operation) + ": active definition scan failed",
+					range_scan.error()),
 			false
 		};
 	}
@@ -1245,8 +1292,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::createIndex(std::string_vie
 		});
 	if (!oldIndexScan) {
 		batch->rollback();
-		return Status::Error("createIndex: Bestehender Index-Scan fehlgeschlagen: " +
-							 oldIndexScan.error().context());
+		return Status::StorageError(
+			"createIndex: existing index scan failed",
+			oldIndexScan.error());
 	}
 	std::unordered_set<std::string> indexed_values;
 	bool duplicate = false;
@@ -1279,15 +1327,29 @@ SecondaryIndexManager::Status SecondaryIndexManager::createIndex(std::string_vie
 	});
 	if (!scan || malformed) {
 		batch->rollback();
-		return Status::Error("createIndex: Entity-Scan unvollständig" +
-							 (scan ? std::string() : std::string(": ") + scan.error().context()));
+		return scan
+			? Status::StorageError(
+				"createIndex: entity scan encountered malformed data",
+				Error(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"entity could not be deserialized during index creation"))
+			: Status::StorageError(
+				"createIndex: entity scan failed", scan.error());
 	}
 	if (duplicate) {
 		batch->rollback();
 		return Status::Error("createIndex: Unique-Index würde bestehende Duplikate enthalten");
 	}
 	uint64_t ddl_generation = 1;
-	if (const auto current = checkedSecondaryRead(db_, "idxddl:generation")) {
+	std::optional<std::vector<uint8_t>> current;
+	try {
+		current = checkedSecondaryRead(db_, "idxddl:generation");
+	} catch (const StorageReadException& error) {
+		batch->rollback();
+		return secondaryStorageReadFailure(
+			"createIndex: DDL generation read", error);
+	}
+	if (current) {
 		try {
 			ddl_generation = std::stoull(
 				std::string(current->begin(), current->end())) + 1;
@@ -3127,16 +3189,27 @@ SecondaryIndexManager::scanKeysEqualPartial(std::string_view table,
 	const std::string prefix = makePartialIndexPrefix(
 		table, column, canonicalScalarIndexLookupValue(value));
 	std::vector<std::string> pks;
-	auto scan = db_.scanPrefix(prefix, [&pks](std::string_view key,
+	bool malformed = false;
+	auto scan = db_.scanPrefix(prefix, [&pks, &prefix, &malformed](std::string_view key,
 											 [[maybe_unused]] std::string_view val) {
-		size_t lastColon = key.rfind(':');
-		if (lastColon != std::string_view::npos)
-			pks.emplace_back(key.substr(lastColon + 1));
+		const auto pk = decodeIndexPrimaryKeySuffix(prefix, key);
+		if (!pk) {
+			malformed = true;
+			return false;
+		}
+		pks.emplace_back(*pk);
 		return true;
 	});
 	if (!scan) {
-		return {Status::Error("scanKeysEqualPartial: Index-Scan fehlgeschlagen: " +
-							  scan.error().context()), {}};
+		return {Status::StorageError(
+			"scanKeysEqualPartial: index scan failed", scan.error()), {}};
+	}
+	if (malformed) {
+		return {Status::StorageError(
+			"scanKeysEqualPartial: matching index key is malformed",
+			Error(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"matching key is missing its primary-key suffix")), {}};
 	}
 	return {Status::OK(), std::move(pks)};
 }
@@ -3238,8 +3311,8 @@ SecondaryIndexManager::Status SecondaryIndexManager::put(std::string_view table,
 	const auto metadata = validatedMetadata_(table);
 	if (!metadata) {
 		batch.rejectSecondaryIndexWrite();
-		return Status::Error("put(batch): invalid index metadata: " +
-			metadata.error().message());
+		return Status::StorageError(
+			"put(batch): invalid index metadata", metadata.error());
 	}
 
 	const std::string relKey = KeySchema::makeRelationalKey(table, pk);
@@ -3251,6 +3324,10 @@ SecondaryIndexManager::Status SecondaryIndexManager::put(std::string_view table,
 		} else {
 			oldBlob = checkedSecondaryRead(db_, relKey);
 		}
+	} catch (const StorageReadException& error) {
+		batch.rejectSecondaryIndexWrite();
+		return secondaryStorageReadFailure(
+			"put(batch): existing entity read", error);
 	} catch (const std::exception& error) {
 		batch.rejectSecondaryIndexWrite();
 		return Status::Error("put(batch): failed to read existing entity: " +
@@ -3330,8 +3407,8 @@ SecondaryIndexManager::Status SecondaryIndexManager::erase(std::string_view tabl
 	const auto metadata = validatedMetadata_(table);
 	if (!metadata) {
 		batch.rejectSecondaryIndexWrite();
-		return Status::Error("erase(batch): invalid index metadata: " +
-			metadata.error().message());
+		return Status::StorageError(
+			"erase(batch): invalid index metadata", metadata.error());
 	}
 
 	const std::string relKey = KeySchema::makeRelationalKey(table, pk);
@@ -3343,6 +3420,10 @@ SecondaryIndexManager::Status SecondaryIndexManager::erase(std::string_view tabl
 		} else {
 			oldBlob = checkedSecondaryRead(db_, relKey);
 		}
+	} catch (const StorageReadException& error) {
+		batch.rejectSecondaryIndexWrite();
+		return secondaryStorageReadFailure(
+			"erase(batch): existing entity read", error);
 	} catch (const std::exception& error) {
 		batch.rejectSecondaryIndexWrite();
 		return Status::Error("erase(batch): failed to read existing entity: " +
@@ -3436,12 +3517,12 @@ Result<bool> SecondaryIndexManager::hasVisibleUniqueConflict_(
 	bool conflict = false;
 	bool malformed = false;
 	const auto inspect = [&](std::string_view key) {
-		const size_t last_colon = key.rfind(':');
-		if (last_colon == std::string_view::npos) {
+		const auto index_pk = decodeIndexPrimaryKeySuffix(prefix, key);
+		if (!index_pk) {
 			malformed = true;
 			return false;
 		}
-		if (key.substr(last_colon + 1) != pk) {
+		if (*index_pk != pk) {
 			conflict = true;
 			return false;
 		}
@@ -3456,9 +3537,7 @@ Result<bool> SecondaryIndexManager::hasVisibleUniqueConflict_(
 			return inspect(key);
 		});
 	if (!scan) {
-		return Err<bool>(scan.error().code(),
-						 "unique-index visibility scan failed: " +
-							 scan.error().message());
+		return tl::unexpected(scan.error());
 	}
 	if (malformed) {
 		return Err<bool>(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
@@ -3480,12 +3559,12 @@ Result<bool> SecondaryIndexManager::hasVisibleUniqueConflict_(
 	bool conflict = false;
 	bool malformed = false;
 	const auto inspect = [&](std::string_view key) {
-		const size_t last_colon = key.rfind(':');
-		if (last_colon == std::string_view::npos) {
+		const auto index_pk = decodeIndexPrimaryKeySuffix(prefix, key);
+		if (!index_pk) {
 			malformed = true;
 			return false;
 		}
-		if (key.substr(last_colon + 1) != pk) {
+		if (*index_pk != pk) {
 			conflict = true;
 			return false;
 		}
@@ -3500,9 +3579,7 @@ Result<bool> SecondaryIndexManager::hasVisibleUniqueConflict_(
 			return inspect(key);
 		});
 	if (!scan) {
-		return Err<bool>(scan.error().code(),
-						 "unique-index visibility scan failed: " +
-							 scan.error().message());
+		return tl::unexpected(scan.error());
 	}
 	if (malformed) {
 		return Err<bool>(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
@@ -3536,8 +3613,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(std::s
 	if (!cachedMetadata || !cachedMetadata->strictly_validated) {
 		auto validated = validatedMetadata_(table);
 		if (!validated) {
-			return Status::Error("updateIndexesForPut_: invalid index metadata: " +
-				validated.error().message());
+			return Status::StorageError(
+				"updateIndexesForPut_: invalid index metadata",
+				validated.error());
 		}
 		cachedMetadata = std::move(validated.value());
 	}
@@ -3729,9 +3807,10 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(std::s
 				const auto conflict_result =
 					hasVisibleUniqueConflict_(prefix, pk, batch);
 				if (!conflict_result) {
-					return Status::Error("Unique constraint scan failed for " +
-					                     std::string(table) + "." + col + ": " +
-					                     conflict_result.error().message());
+					return Status::StorageError(
+						"Unique constraint scan failed for " +
+							std::string(table) + "." + col,
+						conflict_result.error());
 				}
 				if (*conflict_result) {
 					return Status::Error("Unique constraint violation: " + std::string(table) + "." + col + " = " + *maybe);
@@ -3793,9 +3872,10 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(std::s
 				const auto conflict_result =
 					hasVisibleUniqueConflict_(prefix, pk, batch);
 				if (!conflict_result) {
-					return Status::Error("Composite unique constraint scan failed for " +
-					                     std::string(table) + ": " +
-					                     conflict_result.error().message());
+					return Status::StorageError(
+						"Composite unique constraint scan failed for " +
+							std::string(table),
+						conflict_result.error());
 				}
 				if (*conflict_result) {
 					std::string valueStr = {};
@@ -3851,9 +3931,10 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(std::s
 			const auto conflict_result =
 				hasVisibleUniqueConflict_(prefix, pk, batch);
 			if (!conflict_result) {
-				return Status::Error("Sparse unique constraint scan failed for " +
-				                     std::string(table) + "." + scol + ": " +
-				                     conflict_result.error().message());
+				return Status::StorageError(
+					"Sparse unique constraint scan failed for " +
+						std::string(table) + "." + scol,
+					conflict_result.error());
 			}
 			if (*conflict_result) {
 				return Status::Error("Sparse unique constraint violation: " + std::string(table) + "." + scol + " = " + *maybe);
@@ -4013,9 +4094,10 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(std::s
 				const auto conflict_result =
 					hasVisibleUniqueConflict_(checkPrefix, pk, batch);
 				if (!conflict_result) {
-					return Status::Error("Partial unique constraint scan failed for " +
-					                     std::string(table) + "." + pcol + ": " +
-					                     conflict_result.error().message());
+					return Status::StorageError(
+						"Partial unique constraint scan failed for " +
+							std::string(table) + "." + pcol,
+						conflict_result.error());
 				}
 				if (*conflict_result)
 					return Status::Error("Partial index unique constraint violation: " +
@@ -4048,8 +4130,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(std
 	if (!cachedMetadata || !cachedMetadata->strictly_validated) {
 		auto validated = validatedMetadata_(table);
 		if (!validated) {
-			return Status::Error("updateIndexesForDelete_: invalid index metadata: " +
-				validated.error().message());
+			return Status::StorageError(
+				"updateIndexesForDelete_: invalid index metadata",
+				validated.error());
 		}
 		cachedMetadata = std::move(validated.value());
 	}
@@ -4301,18 +4384,60 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(std
 			// We need to find the TTL index entry, but we don't know the exact timestamp
 			// Scan the TTL index prefix and delete matching PKs
 			std::string prefix = makeTTLIndexPrefix(table, tcol);
-			db_.scanPrefix(prefix, [&pk, &batch](std::string_view key, [[maybe_unused]] std::string_view val) {
-				// Extract PK from ttlidx:table:column:timestamp:PK
-				size_t lastColon = key.rfind(':');
-				if (lastColon != std::string_view::npos) {
-					std::string_view extractedPK = key.substr(lastColon + 1);
-					if (extractedPK == pk) {
-						batch.del(std::string(key));
-						return false; // Stop after finding the matching entry
-					}
+			bool malformed = false;
+			const auto scan = db_.scanPrefix(
+				prefix, [&pk, &batch, &malformed, &prefix](
+					std::string_view key, std::string_view) {
+				const auto staged = batch.staged_values_.find(std::string(key));
+				if (staged != batch.staged_values_.end() && !staged->second) {
+					return true;
+				}
+				const auto extracted_pk =
+					decodeTTLPrimaryKeySuffix(prefix, key);
+				if (!extracted_pk) {
+					malformed = true;
+					return false;
+				}
+				if (*extracted_pk == pk) {
+					batch.del(std::string(key));
 				}
 				return true;
 			});
+			if (!scan) {
+				return Status::StorageError(
+					"updateIndexesForDelete_: TTL index scan failed",
+					scan.error());
+			}
+			if (malformed) {
+				return Status::StorageError(
+					"updateIndexesForDelete_: TTL index key is malformed",
+					Error(
+						errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+						"TTL key is missing its primary-key suffix"));
+			}
+			std::vector<std::string> matching_staged_keys;
+			for (const auto& [staged_key, staged_value] :
+				 batch.staged_values_) {
+				if (!staged_value ||
+					!std::string_view(staged_key).starts_with(prefix)) {
+					continue;
+				}
+				const auto extracted_pk =
+					decodeTTLPrimaryKeySuffix(prefix, staged_key);
+				if (!extracted_pk) {
+					return Status::StorageError(
+						"updateIndexesForDelete_: staged TTL index key is malformed",
+						Error(
+							errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+							"TTL key is missing its primary-key suffix"));
+				}
+				if (*extracted_pk == pk) {
+					matching_staged_keys.emplace_back(staged_key);
+				}
+			}
+			for (const auto& staged_key : matching_staged_keys) {
+				batch.del(staged_key);
+			}
 		}
 	}
 
@@ -4388,6 +4513,146 @@ SecondaryIndexManager::scanKeysEqual(std::string_view table,
 }
 
 std::pair<SecondaryIndexManager::Status, std::vector<std::string>>
+SecondaryIndexManager::scanKeysEqualVisible_(
+	std::string_view table,
+	std::string_view column,
+	std::string_view value,
+	RocksDBWrapper::TransactionWrapper& transaction,
+	const std::unordered_map<
+		std::string,
+		std::optional<std::vector<uint8_t>>>& staged_values) const {
+	const auto has_index_at_snapshot =
+		[&](std::string_view meta_key, std::string_view state_key)
+			-> Result<bool> {
+			const auto meta = transaction.get(meta_key);
+			if (!meta) return tl::unexpected(meta.error());
+			if (!meta.value()) return Ok(false);
+			const auto state = transaction.get(state_key);
+			if (!state) return tl::unexpected(state.error());
+			if (!state.value() || std::string_view(
+					reinterpret_cast<const char*>(state.value()->data()),
+					state.value()->size()) != "active") {
+				return Err<bool>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"active index metadata is missing an active state");
+			}
+			return Ok(true);
+		};
+	const auto regular_index = has_index_at_snapshot(
+		makeIndexMetaKey(table, column),
+		makeSecondaryIndexStateKey("regular", table, column));
+	if (!regular_index) {
+		return {
+			Status::StorageError(
+				"scanKeysEqual(transaction): regular metadata read",
+				regular_index.error()),
+			{}};
+	}
+	const auto sparse_index = has_index_at_snapshot(
+		makeSparseIndexMetaKey(table, column),
+		makeSecondaryIndexStateKey("sparse", table, column));
+	if (!sparse_index) {
+		return {
+			Status::StorageError(
+				"scanKeysEqual(transaction): sparse metadata read",
+				sparse_index.error()),
+			{}};
+	}
+	const bool has_regular_index = *regular_index;
+	const bool has_sparse_index = *sparse_index;
+	if (!has_regular_index && !has_sparse_index) {
+		return {
+			Status::Error(
+				"scanKeysEqual: kein Index für " + std::string(table) +
+				"." + std::string(column)),
+			{}};
+	}
+
+	const std::string canonical_value =
+		canonicalScalarIndexLookupValue(value);
+	const bool sparse = !has_regular_index && has_sparse_index;
+	const std::string prefix = sparse
+		? makeSparseIndexKey(table, column, canonical_value, "")
+		: KeySchema::makeSecondaryIndexKey(
+			  table, column, encodeKeyComponent(canonical_value), "");
+
+	std::unordered_set<std::string> visible_keys;
+	bool malformed = false;
+	const auto add_key = [&](std::string_view key) {
+		const auto index_pk = decodeIndexPrimaryKeySuffix(prefix, key);
+		if (!index_pk) {
+			malformed = true;
+			return false;
+		}
+		visible_keys.emplace(std::move(*index_pk));
+		return true;
+	};
+	const auto scan = transaction.scanPrefix(prefix, [&](std::string_view key,
+														  std::string_view) {
+		const auto staged = staged_values.find(std::string(key));
+		if (staged != staged_values.end() && !staged->second) {
+			return true;
+		}
+		add_key(key);
+		return !malformed;
+	});
+	if (!scan) {
+		return {
+			Status::StorageError(
+				"scanKeysEqual: index scan failed", scan.error()),
+			{}};
+	}
+	if (malformed) {
+		return {
+			Status::StorageError(
+				"scanKeysEqual: committed index key is malformed",
+				Error(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"matching key is missing its primary-key suffix")),
+			{}};
+	}
+	for (const auto& [key, staged] : staged_values) {
+		if (staged && std::string_view(key).starts_with(prefix) &&
+			!add_key(key)) {
+			return {
+				Status::StorageError(
+					"scanKeysEqual: staged index key is malformed",
+					Error(
+						errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+						"matching staged key is missing its primary-key suffix")),
+				{}};
+		}
+	}
+
+	std::vector<std::string> pks(
+		visible_keys.begin(), visible_keys.end());
+	std::sort(pks.begin(), pks.end());
+	return {Status::OK(), std::move(pks)};
+}
+
+std::pair<SecondaryIndexManager::Status, std::vector<std::string>>
+SecondaryIndexManager::scanKeysEqual(
+	std::string_view table,
+	std::string_view column,
+	std::string_view value,
+	RocksDBWrapper::TransactionWrapper& txn) const {
+	if (txn.db_ != &db_) {
+		return {
+			Status::Error(
+				"scanKeysEqual(transaction): transaction belongs to a different database"),
+			{}};
+	}
+	if (!txn.isActive()) {
+		return {
+			Status::Error(
+				"scanKeysEqual(transaction): transaction is not active"),
+			{}};
+	}
+	return scanKeysEqualVisible_(
+		table, column, value, txn, txn.staged_values_);
+}
+
+std::pair<SecondaryIndexManager::Status, std::vector<std::string>>
 SecondaryIndexManager::scanKeysEqual(
 	std::string_view table,
 	std::string_view column,
@@ -4446,33 +4711,32 @@ SecondaryIndexManager::scanKeysEqual(
 	std::vector<std::string> pks;
 	size_t scanned = 0;
 	bool cancelled_during_scan = false;
-	const auto onEntry = [&](std::string_view key, bool sparse) {
+	bool malformed = false;
+	const auto onEntry = [&](std::string_view key,
+							 std::string_view expected_prefix) {
 		if ((scanned++ & 63U) == 0U && shouldStop()) {
 			cancelled_during_scan = true;
 			return false;
 		}
-		if (sparse) {
-			// Extract PK from sidx:table:column:value:PK
-			const size_t lastColon = key.rfind(':');
-			if (lastColon != std::string_view::npos) {
-				pks.emplace_back(key.substr(lastColon + 1));
-			}
-		} else {
-			pks.emplace_back(KeySchema::extractPrimaryKey(key));
+		const auto pk = decodeIndexPrimaryKeySuffix(expected_prefix, key);
+		if (!pk) {
+			malformed = true;
+			return false;
 		}
+		pks.emplace_back(*pk);
 		return true;
 	};
 	
 	// Scan regular index if exists
 	if (hasRegularIndex) {
 		const std::string prefix = KeySchema::makeSecondaryIndexKey(table, column, encodedVal, "");
-		auto scan = db_.scanPrefix(prefix, [&onEntry](std::string_view key,
+		auto scan = db_.scanPrefix(prefix, [&onEntry, &prefix](std::string_view key,
 														[[maybe_unused]] std::string_view val) {
-			return onEntry(key, false);
+			return onEntry(key, prefix);
 		});
 		if (!scan) {
-			return {Status::Error("scanKeysEqual: Index-Scan fehlgeschlagen: " +
-								  scan.error().context()), {}};
+			return {Status::StorageError(
+				"scanKeysEqual: index scan failed", scan.error()), {}};
 		}
 	}
 	
@@ -4480,19 +4744,28 @@ SecondaryIndexManager::scanKeysEqual(
 	if (hasSparse && !hasRegularIndex) {
 		const std::string prefix =
 			makeSparseIndexKey(table, column, canonical_value, "");
-		auto scan = db_.scanPrefix(prefix, [&onEntry](std::string_view key,
+		auto scan = db_.scanPrefix(prefix, [&onEntry, &prefix](std::string_view key,
 														[[maybe_unused]] std::string_view val) {
-			return onEntry(key, true);
+			return onEntry(key, prefix);
 		});
 		if (!scan) {
-			return {Status::Error("scanKeysEqual: Sparse-Index-Scan fehlgeschlagen: " +
-								  scan.error().context()), {}};
+			return {Status::StorageError(
+				"scanKeysEqual: sparse-index scan failed", scan.error()), {}};
 		}
 	}
 
 	if (cancelled_during_scan || shouldStop()) {
 		pks.clear();
 		return stopped();
+	}
+	if (malformed) {
+		return {
+			Status::StorageError(
+				"scanKeysEqual: matching index key is malformed",
+				Error(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"matching key is missing its primary-key suffix")),
+			{}};
 	}
 	
 	return {Status::OK(), std::move(pks)};
@@ -4510,7 +4783,13 @@ SecondaryIndexManager::scanEntitiesEqual(std::string_view table,
 	out.reserve(keys.size());
 	for (const auto& pk : keys) {
 		const std::string relKey = KeySchema::makeRelationalKey(table, pk);
-		auto blob = checkedSecondaryRead(db_, relKey);
+		std::optional<std::vector<uint8_t>> blob;
+		try {
+			blob = checkedSecondaryRead(db_, relKey);
+		} catch (const StorageReadException& error) {
+			return {secondaryStorageReadFailure(
+				"scanEntitiesEqual: entity read", error), {}};
+		}
 		if (!blob) {
 			return {Status::Error("scanEntitiesEqual: Entity fehlt für PK=" + pk), {}};
 		}
@@ -4521,6 +4800,50 @@ SecondaryIndexManager::scanEntitiesEqual(std::string_view table,
 		}
 	}
 	return {Status::OK(), std::move(out)};
+}
+
+std::pair<SecondaryIndexManager::Status, std::vector<BaseEntity>>
+SecondaryIndexManager::scanEntitiesEqual(
+	std::string_view table,
+	std::string_view column,
+	std::string_view value,
+	RocksDBWrapper::TransactionWrapper& txn) const {
+	auto [status, keys] = scanKeysEqual(table, column, value, txn);
+	if (!status.ok) {
+		return {std::move(status), {}};
+	}
+
+	std::vector<BaseEntity> entities;
+	entities.reserve(keys.size());
+	for (const auto& pk : keys) {
+		const auto blob = txn.get(
+			KeySchema::makeRelationalKey(table, pk));
+		if (!blob) {
+			return {
+				Status::StorageError(
+					"scanEntitiesEqual(transaction): entity read",
+					blob.error()),
+				{}};
+		}
+		if (!blob.value()) {
+			return {
+				Status::Error(
+					"scanEntitiesEqual(transaction): Entity fehlt für PK=" +
+					pk),
+				{}};
+		}
+		try {
+			entities.emplace_back(
+				BaseEntity::deserialize(pk, *blob.value()));
+		} catch (...) {
+			return {
+				Status::Error(
+					"scanEntitiesEqual(transaction): "
+					"Deserialisierung fehlgeschlagen für PK=" + pk),
+				{}};
+		}
+	}
+	return {Status::OK(), std::move(entities)};
 }
 
 size_t SecondaryIndexManager::estimateCountEqual(std::string_view table,
@@ -4581,17 +4904,29 @@ SecondaryIndexManager::scanKeysEqualComposite(std::string_view table,
 	const std::string prefix =
 		makeCompositeIndexPrefix(table, columns, canonical_values);
 	std::vector<std::string> pks;
-	auto scan = db_.scanPrefix(prefix, [&pks, &prefix](std::string_view key,
+	bool malformed = false;
+	auto scan = db_.scanPrefix(prefix, [&pks, &prefix, &malformed](std::string_view key,
 											[[maybe_unused]] std::string_view val) {
 		// key format: idx:table:col1+col2:val1:val2:PK
 		// Der PK folgt nach dem letzten ':'
-		std::string_view rest = key.substr(prefix.size());
-		pks.emplace_back(rest);
+		const auto pk = decodeIndexPrimaryKeySuffix(prefix, key);
+		if (!pk) {
+			malformed = true;
+			return false;
+		}
+		pks.emplace_back(*pk);
 		return true;
 	});
 	if (!scan) {
-		return {Status::Error("scanKeysEqualComposite: Index-Scan fehlgeschlagen: " +
-							  scan.error().context()), {}};
+		return {Status::StorageError(
+			"scanKeysEqualComposite: index scan failed", scan.error()), {}};
+	}
+	if (malformed) {
+		return {Status::StorageError(
+			"scanKeysEqualComposite: matching index key is malformed",
+			Error(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"matching key is missing its primary-key suffix")), {}};
 	}
 	return {Status::OK(), std::move(pks)};
 }
@@ -4608,7 +4943,13 @@ SecondaryIndexManager::scanEntitiesEqualComposite(std::string_view table,
 	out.reserve(keys.size());
 	for (const auto& pk : keys) {
 		const std::string relKey = KeySchema::makeRelationalKey(table, pk);
-		auto blob = checkedSecondaryRead(db_, relKey);
+		std::optional<std::vector<uint8_t>> blob;
+		try {
+			blob = checkedSecondaryRead(db_, relKey);
+		} catch (const StorageReadException& error) {
+			return {secondaryStorageReadFailure(
+				"scanEntitiesEqualComposite: entity read", error), {}};
+		}
 		if (!blob) {
 			return {Status::Error("scanEntitiesEqualComposite: Entity fehlt für PK=" + pk), {}};
 		}
@@ -4720,17 +5061,31 @@ SecondaryIndexManager::scanKeysRange(
     }
 
     if (table.empty() || column.empty()) return {Status::Error("scanKeysRange: table/column darf nicht leer sein"), std::vector<std::string>()};
-    if (!hasRangeIndex(table, column)) return {Status::Error("scanKeysRange: kein Range-Index vorhanden für " + std::string(table) + "." + std::string(column)), std::vector<std::string>()};
+    try {
+        if (!hasRangeIndex(table, column)) {
+            return {Status::Error("scanKeysRange: kein Range-Index vorhanden für " +
+                                  std::string(table) + "." + std::string(column)),
+                    std::vector<std::string>()};
+        }
+    } catch (const StorageReadException& error) {
+        return {secondaryStorageReadFailure("scanKeysRange", error), {}};
+    }
 
     std::vector<std::string> result;
     std::vector<std::string> reversed_result;
     std::string startKey, endKey;
-    const auto metadata = checkedSecondaryRead(
-		db_, makeRangeIndexMetaKey(table, column));
+    std::optional<std::vector<uint8_t>> metadata;
+    std::optional<std::vector<uint8_t>> state;
+    try {
+        metadata = checkedSecondaryRead(
+            db_, makeRangeIndexMetaKey(table, column));
+        state = checkedSecondaryRead(
+            db_, makeRangeIndexStateKey(table, column));
+    } catch (const StorageReadException& error) {
+        return {secondaryStorageReadFailure("scanKeysRange", error), {}};
+    }
     const bool is_v1 = metadata.has_value() && metadata->size() == 2 &&
                        (*metadata)[0] == 'r' && (*metadata)[1] == '1';
-    const auto state = checkedSecondaryRead(
-		db_, makeRangeIndexStateKey(table, column));
     if (state.has_value()) {
         const std::string stateValue(state->begin(), state->end());
         if (stateValue == "rebuilding" || stateValue == "invalid") {
@@ -4779,10 +5134,13 @@ SecondaryIndexManager::scanKeysRange(
         if (shouldStop()) {
             return stopped();
         }
-        if (!entity_scan || malformed) {
-            return {Status::Error("scanKeysRange: Entity-Scan unvollständig" +
-                                  (entity_scan ? std::string()
-                                               : std::string(": ") + entity_scan.error().context())), {}};
+        if (!entity_scan) {
+            return {Status::StorageError(
+                "scanKeysRange: entity scan failed", entity_scan.error()), {}};
+        }
+        if (malformed) {
+            return {Status::Error(
+                "scanKeysRange: entity scan encountered malformed data"), {}};
         }
         std::sort(exact_result.begin(), exact_result.end(),
                   [reversed](const auto& lhs, const auto& rhs) {
@@ -4832,15 +5190,18 @@ SecondaryIndexManager::scanKeysRange(
 
 	uint64_t steps = 0;
 	bool cancelled_during_scan = false;
+	bool malformed_index_key = false;
 	const auto onEntry = [&](std::string_view key, std::vector<std::string>& output) {
         if ((steps & 63U) == 0U && shouldStop()) {
             cancelled_during_scan = true;
             return false;
         }
-        const size_t lastColon = key.rfind(':');
-        if (lastColon != std::string_view::npos) {
-            output.emplace_back(key.substr(lastColon + 1));
+        const auto pk = decodeIndexPrimaryKeySuffix(basePrefix, key);
+        if (!pk) {
+            malformed_index_key = true;
+            return false;
         }
+        output.emplace_back(*pk);
         ++steps;
         return true;
     };
@@ -4858,8 +5219,8 @@ SecondaryIndexManager::scanKeysRange(
                 return onEntry(key, result);
             });
         if (!scan) {
-            return {Status::Error("scanKeysRange: Index-Scan fehlgeschlagen: " +
-                                  scan.error().context()), {}};
+            return {Status::StorageError(
+                "scanKeysRange: index scan failed", scan.error()), {}};
         }
     } else {
         auto scan = db_.scanPrefix(
@@ -4874,8 +5235,8 @@ SecondaryIndexManager::scanKeysRange(
                 return onEntry(key, reversed_result);
             });
         if (!scan) {
-            return {Status::Error("scanKeysRange: Index-Scan fehlgeschlagen: " +
-                                  scan.error().context()), {}};
+            return {Status::StorageError(
+                "scanKeysRange: index scan failed", scan.error()), {}};
         }
         for (size_t left = 0, right = reversed_result.size();
              left < right / 2; ++left) {
@@ -4897,6 +5258,15 @@ SecondaryIndexManager::scanKeysRange(
     if (cancelled_during_scan || shouldStop()) {
         result.clear();
         return stopped();
+    }
+    if (malformed_index_key) {
+        return {
+            Status::StorageError(
+                "scanKeysRange: matching index key is malformed",
+                Error(
+                    errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                    "matching key is missing its primary-key suffix")),
+            {}};
     }
 
     return {Status::OK(), result};
@@ -4920,7 +5290,17 @@ SecondaryIndexManager::scanKeysRange(
 		}
 
 		if (table.empty() || column.empty()) return {Status::Error("scanKeysRangeAnchored: table/column darf nicht leer sein"), std::vector<std::string>()};
-		if (!hasRangeIndex(table, column)) return {Status::Error("scanKeysRangeAnchored: kein Range-Index vorhanden für " + std::string(table) + "." + std::string(column)), std::vector<std::string>()};
+		try {
+			if (!hasRangeIndex(table, column)) {
+				return {Status::Error(
+					"scanKeysRangeAnchored: kein Range-Index vorhanden für " +
+					std::string(table) + "." + std::string(column)),
+					std::vector<std::string>()};
+			}
+		} catch (const StorageReadException& error) {
+			return {secondaryStorageReadFailure(
+				"scanKeysRangeAnchored", error), {}};
+		}
 
 		const std::string& anchorValue = anchor->first;
 		const std::string& anchorPk = anchor->second;
@@ -4933,8 +5313,14 @@ SecondaryIndexManager::scanKeysRange(
 		// 1) Innerhalb des gleichen Wertes selektieren
 		//    Für asc: PKs > anchorPk, für desc: PKs < anchorPk
 		{
-			const auto metadata = checkedSecondaryRead(
-				db_, makeRangeIndexMetaKey(table, column));
+			std::optional<std::vector<uint8_t>> metadata;
+			try {
+				metadata = checkedSecondaryRead(
+					db_, makeRangeIndexMetaKey(table, column));
+			} catch (const StorageReadException& error) {
+				return {secondaryStorageReadFailure(
+					"scanKeysRangeAnchored", error), {}};
+			}
 			const bool is_v1 = metadata.has_value() && metadata->size() == 2 &&
 			                   (*metadata)[0] == 'r' && (*metadata)[1] == '1';
 			std::string prefix;
@@ -4945,18 +5331,31 @@ SecondaryIndexManager::scanKeysRange(
 				         encodeKeyComponent(anchorValue) + ":";
 			}
 			std::vector<std::string> sameValuePks;
+			bool malformed = false;
 			auto scan = db_.scanPrefix(
-				prefix, [&sameValuePks](std::string_view key,
+				prefix, [&sameValuePks, &prefix, &malformed](std::string_view key,
 										[[maybe_unused]] std::string_view val) {
-				size_t lastColon = key.rfind(':');
-				if (lastColon != std::string_view::npos) {
-					sameValuePks.emplace_back(key.substr(lastColon+1));
+				const auto pk = decodeIndexPrimaryKeySuffix(prefix, key);
+				if (!pk) {
+					malformed = true;
+					return false;
 				}
+				sameValuePks.emplace_back(*pk);
 				return true;
 			});
 			if (!scan) {
-				return {Status::Error("scanKeysRangeAnchored: Index-Scan fehlgeschlagen: " +
-									  scan.error().context()), {}};
+				return {Status::StorageError(
+					"scanKeysRangeAnchored: index scan failed",
+					scan.error()), {}};
+			}
+			if (malformed) {
+				return {
+					Status::StorageError(
+						"scanKeysRangeAnchored: matching index key is malformed",
+						Error(
+							errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+							"matching key is missing its primary-key suffix")),
+					{}};
 			}
 
 			// Add steps equal to scanned keys on the anchor value
@@ -5099,8 +5498,14 @@ SecondaryIndexManager::scanGeoBox(
 	double minLon, double maxLon,
 	size_t limit) const {
 	
-	if (!hasGeoIndex(table, column)) {
-		return {Status::Error("scanGeoBox: Kein Geo-Index für " + std::string(table) + "." + std::string(column)), std::vector<std::string>()};
+	try {
+		if (!hasGeoIndex(table, column)) {
+			return {Status::Error("scanGeoBox: Kein Geo-Index für " +
+								  std::string(table) + "." + std::string(column)),
+					std::vector<std::string>()};
+		}
+	} catch (const StorageReadException& error) {
+		return {secondaryStorageReadFailure("scanGeoBox", error), {}};
 	}
 	
 	// Generate geohash range for bounding box
@@ -5139,8 +5544,8 @@ SecondaryIndexManager::scanGeoBox(
 		return true;
 	});
 	if (!scan) {
-		return {Status::Error("scanGeoBox: Index-Scan fehlgeschlagen: " +
-							  scan.error().context()), {}};
+		return {Status::StorageError(
+			"scanGeoBox: index scan failed", scan.error()), {}};
 	}
 	
 	return {Status::OK(), std::move(results)};
@@ -5154,8 +5559,14 @@ SecondaryIndexManager::scanGeoRadius(
 	double radiusKm,
 	size_t limit) const {
 	
-	if (!hasGeoIndex(table, column)) {
-		return {Status::Error("scanGeoRadius: Kein Geo-Index für " + std::string(table) + "." + std::string(column)), std::vector<std::string>()};
+	try {
+		if (!hasGeoIndex(table, column)) {
+			return {Status::Error("scanGeoRadius: Kein Geo-Index für " +
+								  std::string(table) + "." + std::string(column)),
+					std::vector<std::string>()};
+		}
+	} catch (const StorageReadException& error) {
+		return {secondaryStorageReadFailure("scanGeoRadius", error), {}};
 	}
 	
 	// Approximate bounding box (1 degree ≈ 111 km at equator)
@@ -5205,8 +5616,8 @@ SecondaryIndexManager::scanGeoRadius(
 		return true;
 	});
 	if (!scan) {
-		return {Status::Error("scanGeoRadius: Index-Scan fehlgeschlagen: " +
-							  scan.error().context()), {}};
+		return {Status::StorageError(
+			"scanGeoRadius: index scan failed", scan.error()), {}};
 	}
 	
 	return {Status::OK(), std::move(results)};
@@ -5231,43 +5642,70 @@ SecondaryIndexManager::cleanupExpiredEntities(std::string_view table, std::strin
 	std::string prefix = makeTTLIndexPrefix(table, column);
 	char maxBuf[32];
 	snprintf(maxBuf, sizeof(maxBuf), "%020lld", (long long)currentTimestamp);
-	std::string upperBound = prefix + maxBuf;
+	const std::string_view upperTimestamp(maxBuf);
 	
 	std::vector<std::string> expiredPKs;
-	std::vector<std::string> ttlKeys;
+	bool malformed = false;
+	auto batch = db_.createWriteBatch();
+	if (!batch || !batch->acquireSecondaryIndexWriteLock()) {
+		return {
+			Status::InProgress(
+				"cleanupExpiredEntities: another secondary-index writer is active"),
+			0};
+	}
 	
 	auto scan = db_.scanPrefix(prefix, [&](std::string_view key,
 											 [[maybe_unused]] std::string_view val) {
-		// Stop if key > upperBound
-		if (key > upperBound) {
-		  return false;
+		const auto pk = decodeTTLPrimaryKeySuffix(prefix, key);
+		if (!pk) {
+			malformed = true;
+			return false;
 		}
-		
-		// Extract PK from ttlidx:table:column:timestamp:PK
-		size_t lastColon = key.rfind(':');
-		if (lastColon != std::string_view::npos) {
-			std::string pk(key.substr(lastColon + 1));
-			expiredPKs.emplace_back(std::move(pk));
-			ttlKeys.emplace_back(key);
+		// The helper validated the fixed-width numeric timestamp.
+		// Continue scanning future valid entries so any corruption anywhere
+		// in the TTL namespace is found before deletion begins.
+		const auto timestamp =
+			key.substr(prefix.size(), 20);
+		if (timestamp <= upperTimestamp) {
+			expiredPKs.emplace_back(*pk);
 		}
 		return true;
 	});
 	if (!scan) {
-		return {Status::Error("cleanupExpiredEntities: Index-Scan fehlgeschlagen: " +
-							  scan.error().context()), 0};
+		return {
+			Status::StorageError(
+				"cleanupExpiredEntities: index scan failed",
+				scan.error()),
+			0};
 	}
-	
-	// Delete expired entities
+	if (malformed) {
+		return {
+			Status::StorageError(
+				"cleanupExpiredEntities: TTL index key is malformed",
+				Error(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"TTL key has invalid timestamp or primary-key suffix")),
+			0};
+	}
+
+	// Hold the same gate used by entity refreshes from scan through commit.
+	// This prevents a refresh from racing between observation and deletion.
 	size_t deletedCount = 0;
 	for (size_t i = 0; i < expiredPKs.size(); ++i) {
-		auto st = erase(table, expiredPKs[i]);
+		auto st = erase(table, expiredPKs[i], *batch);
 		if (st.ok) {
 			deletedCount++;
-			// Also remove TTL index entry
-			db_.del(ttlKeys[i]);
 		} else {
 			THEMIS_WARN("cleanupExpiredEntities: Fehler beim Löschen von PK={}: {}", expiredPKs[i], st.message);
+			batch->rollback();
+			return {std::move(st), 0};
 		}
+	}
+	if (!batch->commit()) {
+		return {
+			Status::Error(
+				"cleanupExpiredEntities: atomic cleanup commit failed"),
+			0};
 	}
 	
 	if (deletedCount > 0) {
@@ -5321,12 +5759,21 @@ SecondaryIndexManager::computeBM25Scores_(
 	if (pollStop()) {
 		return stopped();
 	}
-	if (!hasFulltextIndex(table, column)) {
-		return {Status::Error("computeBM25Scores_: Kein Fulltext-Index für " + std::string(table) + "." + std::string(column)), std::vector<FulltextResult>()};
+	std::optional<FulltextConfig> configOpt;
+	try {
+		if (!hasFulltextIndex(table, column)) {
+			return {Status::Error(
+				"computeBM25Scores_: Kein Fulltext-Index für " +
+				std::string(table) + "." + std::string(column)),
+				std::vector<FulltextResult>()};
+		}
+		configOpt = getFulltextConfig(table, column);
+	} catch (const StorageReadException& error) {
+		return {secondaryStorageReadFailure(
+			"computeBM25Scores_", error), {}};
 	}
-	
-	// Get index config and parse phrases; tokenize query without quoted phrases
-	const auto configOpt = getFulltextConfig(table, column);
+
+	// Parse phrases and tokenize the query without quoted phrases.
 	if (!configOpt) {
 		return {Status::Error("computeBM25Scores_: invalid fulltext metadata"),
 			std::vector<FulltextResult>()};
@@ -5410,8 +5857,8 @@ SecondaryIndexManager::computeBM25Scores_(
 			return stopped();
 		}
 		if (!scan) {
-			return {Status::Error("computeBM25Scores_: Index-Scan fehlgeschlagen: " +
-								  scan.error().context()), {}};
+			return {Status::StorageError(
+				"computeBM25Scores_: index scan failed", scan.error()), {}};
 		}
 		
 		tokenResults.emplace_back(std::move(pks));
@@ -5425,9 +5872,6 @@ SecondaryIndexManager::computeBM25Scores_(
 		return {Status::OK(), std::vector<FulltextResult>()};
 	}
 
-	// Intersect smallest sets first to reduce container scans on large candidate sets.
-	std::sort(tokenResults.begin(), tokenResults.end(),
-	          [](const auto& a, const auto& b) { return a.size() < b.size(); });
 	if (pollStop()) {
 		return stopped();
 	}
@@ -5480,7 +5924,13 @@ SecondaryIndexManager::computeBM25Scores_(
 				return stopped();
 			}
 			auto pkey = KeySchema::makeRelationalKey(table, pk);
-			auto blob = checkedSecondaryRead(db_, pkey);
+			std::optional<std::vector<uint8_t>> blob;
+			try {
+				blob = checkedSecondaryRead(db_, pkey);
+			} catch (const StorageReadException& error) {
+				return {secondaryStorageReadFailure(
+					"computeBM25Scores_: entity read", error), {}};
+			}
 			if (!blob || blob->empty()) {
 				return {Status::Error("computeBM25Scores_: Entity fehlt für PK=" + pk), {}};
 			}
@@ -5560,11 +6010,32 @@ SecondaryIndexManager::computeBM25Scores_(
 			return stopped();
 		}
 		const std::string dkey = makeFulltextDocLenKey(table, column, pk);
-		auto v = checkedSecondaryRead(db_, dkey);
+		std::optional<std::vector<uint8_t>> v;
+		try {
+			v = checkedSecondaryRead(db_, dkey);
+		} catch (const StorageReadException& error) {
+			return {secondaryStorageReadFailure(
+				"computeBM25Scores_: document-length read", error), {}};
+		}
+		if (!v || v->empty()) {
+			return {Status::Error(
+				"computeBM25Scores_: missing document length for PK=" + pk),
+				{}};
+		}
 		double dl = 0.0;
-		if (v && !v->empty()) {
+		{
 			std::string s(reinterpret_cast<const char*>(v->data()), v->size());
-			try { dl = static_cast<double>(std::stoull(s)); } catch (...) { dl = 0.0; }
+			std::size_t parsed = 0;
+			try {
+				dl = static_cast<double>(std::stoull(s, &parsed));
+			} catch (...) {
+				parsed = 0;
+			}
+			if (parsed != s.size()) {
+				return {Status::Error(
+					"computeBM25Scores_: malformed document length for PK=" + pk),
+					{}};
+			}
 		}
 		docLen.emplace(pk, dl);
 		totalLen += dl;
@@ -5607,14 +6078,33 @@ SecondaryIndexManager::computeBM25Scores_(
 			double idf = std::log((N - df + 0.5) / (df + 0.5) + 1.0);
 			// tf laden
 			const std::string tfKey = makeFulltextTFKey(table, column, token, pk);
-			auto tfv = checkedSecondaryRead(db_, tfKey);
+			std::optional<std::vector<uint8_t>> tfv;
+			try {
+				tfv = checkedSecondaryRead(db_, tfKey);
+			} catch (const StorageReadException& error) {
+				return {secondaryStorageReadFailure(
+					"computeBM25Scores_: term-frequency read", error), {}};
+			}
+			if (!tfv || tfv->empty()) {
+				return {Status::Error(
+					"computeBM25Scores_: missing term frequency for PK=" + pk),
+					{}};
+			}
 			double tf = 0.0;
-			if (tfv && !tfv->empty()) {
-				std::string sTF(reinterpret_cast<const char*>(tfv->data()), tfv->size());
-				try { tf = static_cast<double>(std::stoul(sTF)); } catch (...) { tf = 1.0; }
-			} else {
-				// Fallback: wenn kein TF gespeichert ist, minimal 1
-				tf = 1.0;
+			{
+				std::string sTF(reinterpret_cast<const char*>(tfv->data()),
+								tfv->size());
+				std::size_t parsed = 0;
+				try {
+					tf = static_cast<double>(std::stoul(sTF, &parsed));
+				} catch (...) {
+					parsed = 0;
+				}
+				if (parsed != sTF.size()) {
+					return {Status::Error(
+						"computeBM25Scores_: malformed term frequency for PK=" +
+						pk), {}};
+				}
 			}
 			double denom = tf + k1 * (1.0 - b + b * (dl / avgdl));
 			if (denom <= 0.0) denom = tf + k1; // Guard
@@ -5703,16 +6193,23 @@ SecondaryIndexManager::scanFulltextPhrase(
 	std::string_view phrase,
 	size_t limit
 ) const {
-	if (!hasFulltextIndex(table, column)) {
-		return {Status::Error("scanFulltextPhrase: No fulltext index for " + std::string(table) + "." + std::string(column)), std::vector<FulltextResult>()};
+	std::optional<FulltextConfig> configOpt;
+	try {
+		if (!hasFulltextIndex(table, column)) {
+			return {Status::Error(
+				"scanFulltextPhrase: No fulltext index for " +
+				std::string(table) + "." + std::string(column)),
+				std::vector<FulltextResult>()};
+		}
+		configOpt = getFulltextConfig(table, column);
+	} catch (const StorageReadException& error) {
+		return {secondaryStorageReadFailure("scanFulltextPhrase", error), {}};
 	}
 	
 	if (phrase.empty()) {
 		return {Status::OK(), std::vector<FulltextResult>()};
 	}
 	
-	// Get index config and tokenize phrase
-	const auto configOpt = getFulltextConfig(table, column);
 	if (!configOpt) {
 		return {Status::Error("scanFulltextPhrase: invalid fulltext metadata"),
 			std::vector<FulltextResult>()};
@@ -5730,18 +6227,28 @@ SecondaryIndexManager::scanFulltextPhrase(
 	for (const auto& token : tokens) {
 		std::string prefix = makeFulltextIndexPrefix(table, column, token);
 		std::unordered_set<std::string> pks;
+		bool malformed = false;
 		
-		auto scan = db_.scanPrefix(prefix, [&pks](std::string_view key,
+		auto scan = db_.scanPrefix(prefix, [&pks, &prefix, &malformed](std::string_view key,
 												[[maybe_unused]] std::string_view val) {
-			size_t lastColon = key.rfind(':');
-			if (lastColon != std::string_view::npos) {
-				pks.insert(std::string(key.substr(lastColon + 1)));
+			const auto pk = decodeIndexPrimaryKeySuffix(prefix, key);
+			if (!pk) {
+				malformed = true;
+				return false;
 			}
+			pks.insert(*pk);
 			return true;
 		});
 		if (!scan) {
-			return {Status::Error("scanFulltextPhrase: Index-Scan fehlgeschlagen: " +
-								  scan.error().context()), {}};
+			return {Status::StorageError(
+				"scanFulltextPhrase: index scan failed", scan.error()), {}};
+		}
+		if (malformed) {
+			return {Status::StorageError(
+				"scanFulltextPhrase: matching posting key is malformed",
+				Error(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"posting key is missing its primary-key suffix")), {}};
 		}
 		
 		tokenResults.emplace_back(std::move(pks));
@@ -5779,7 +6286,13 @@ SecondaryIndexManager::scanFulltextPhrase(
 	
 	for (const auto& pk : candidates) {
 		auto pkey = KeySchema::makeRelationalKey(table, pk);
-		auto blob = checkedSecondaryRead(db_, pkey);
+		std::optional<std::vector<uint8_t>> blob;
+		try {
+			blob = checkedSecondaryRead(db_, pkey);
+		} catch (const StorageReadException& error) {
+			return {secondaryStorageReadFailure(
+				"scanFulltextPhrase: entity read", error), {}};
+		}
 		if (!blob || blob->empty()) {
 			return {Status::Error("scanFulltextPhrase: Entity fehlt für PK=" + pk), {}};
 		}
@@ -5868,16 +6381,23 @@ SecondaryIndexManager::scanFulltextFuzzy(
 	int maxDistance,
 	size_t limit
 ) const {
-	if (!hasFulltextIndex(table, column)) {
-		return {Status::Error("scanFulltextFuzzy: No fulltext index for " + std::string(table) + "." + std::string(column)), std::vector<FulltextResult>()};
+	std::optional<FulltextConfig> configOpt;
+	try {
+		if (!hasFulltextIndex(table, column)) {
+			return {Status::Error(
+				"scanFulltextFuzzy: No fulltext index for " +
+				std::string(table) + "." + std::string(column)),
+				std::vector<FulltextResult>()};
+		}
+		configOpt = getFulltextConfig(table, column);
+	} catch (const StorageReadException& error) {
+		return {secondaryStorageReadFailure("scanFulltextFuzzy", error), {}};
 	}
 	
 	if (query.empty() || maxDistance < 0) {
 		return {Status::OK(), std::vector<FulltextResult>()};
 	}
 	
-	// Get index config and tokenize query
-	const auto configOpt = getFulltextConfig(table, column);
 	if (!configOpt) {
 		return {Status::Error("scanFulltextFuzzy: invalid fulltext metadata"),
 			std::vector<FulltextResult>()};
@@ -5898,6 +6418,7 @@ SecondaryIndexManager::scanFulltextFuzzy(
 	std::string prefix = "ftidx:" + std::string(table) + ":" + std::string(column) + ":";
 	
 	// Single scan: collect similar tokens and their documents
+	bool malformed = false;
 	auto scan = db_.scanPrefix(prefix, [&](std::string_view key,
 											 [[maybe_unused]] std::string_view val) {
 		/**
@@ -5905,37 +6426,44 @@ SecondaryIndexManager::scanFulltextFuzzy(
 		 * @param[in] key Input parameter.
 		 * @return Return value.
 		 */
-		std::string keyStr(key);
-		size_t thirdColon = keyStr.find(':',prefix.size());
-		if (thirdColon != std::string::npos) {
-			size_t fourthColon = keyStr.find(':', thirdColon + 1);
-			if (fourthColon != std::string::npos) {
-				std::string token = keyStr.substr(prefix.size(), thirdColon - prefix.size() );
-				std::string pk = keyStr.substr(fourthColon + 1);
-				
-				// Check token against all query tokens
-				for (const auto& queryToken : queryTokens) {
-					int distance = levenshteinDistance(queryToken, token);
-					if (distance <= maxDistance) {
-						tokenToDocs[token].insert(pk);
-						
-						// Update score: better distance = higher score
-						double score = 1.0 / (1.0 + distance);
-						auto it = pkScores.find(pk);
-						if (it == pkScores.end()) {
-							pkScores[pk] = score;
-						} else {
-							it->second = std::max(it->second, score);
-						}
-					}
+		const std::string_view suffix = key.substr(prefix.size());
+		const auto pk_separator = suffix.find(':');
+		if (pk_separator == std::string_view::npos ||
+			pk_separator + 1 >= suffix.size()) {
+			malformed = true;
+			return false;
+		}
+		const std::string token(suffix.substr(0, pk_separator));
+		const std::string pk(suffix.substr(pk_separator + 1));
+
+		// Check token against all query tokens
+		for (const auto& queryToken : queryTokens) {
+			int distance = levenshteinDistance(queryToken, token);
+			if (distance <= maxDistance) {
+				tokenToDocs[token].insert(pk);
+
+				// Update score: better distance = higher score
+				double score = 1.0 / (1.0 + distance);
+				auto it = pkScores.find(pk);
+				if (it == pkScores.end()) {
+					pkScores[pk] = score;
+				} else {
+					it->second = std::max(it->second, score);
 				}
 			}
 		}
 		return true;
 	});
 	if (!scan) {
-		return {Status::Error("scanFulltextFuzzy: Index-Scan fehlgeschlagen: " +
-							  scan.error().context()), {}};
+		return {Status::StorageError(
+			"scanFulltextFuzzy: index scan failed", scan.error()), {}};
+	}
+	if (malformed) {
+		return {Status::StorageError(
+			"scanFulltextFuzzy: matching posting key is malformed",
+			Error(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"posting key is missing its primary-key suffix")), {}};
 	}
 	
 	// Convert to results with scores
@@ -6143,8 +6671,8 @@ SecondaryIndexManager::rebuildIndexOnline(
 	std::function<bool(size_t,size_t)> progress) {
 	const auto metadata = validatedMetadata_(table);
 	if (!metadata) {
-		return Status::Error("rebuildIndexOnline: invalid index metadata: " +
-							 metadata.error().message());
+		return Status::StorageError(
+			"rebuildIndexOnline: invalid index metadata", metadata.error());
 	}
 	const auto& indexMetadata = metadata.value();
 	auto start_time = std::chrono::steady_clock::now();
@@ -7024,8 +7552,8 @@ SecondaryIndexManager::Status SecondaryIndexManager::put(
 	const auto metadata = validatedMetadata_(table);
 	if (!metadata) {
 		txn.rejectSecondaryIndexWrite();
-		return Status::Error("put(mvcc): invalid index metadata: " +
-			metadata.error().message());
+		return Status::StorageError(
+			"put(mvcc): invalid index metadata", metadata.error());
 	}
 
 	const std::string& pk = entity.getPrimaryKey();
@@ -7091,8 +7619,8 @@ SecondaryIndexManager::Status SecondaryIndexManager::put(
 	const auto metadata = validatedMetadata_(table);
 	if (!metadata) {
 		txn.rejectSecondaryIndexWrite();
-		return Status::Error("put(mvcc): invalid index metadata: " +
-			metadata.error().message());
+		return Status::StorageError(
+			"put(mvcc): invalid index metadata", metadata.error());
 	}
 
 	// Neue Entity schreiben
@@ -7156,8 +7684,8 @@ SecondaryIndexManager::Status SecondaryIndexManager::erase(
 	const auto metadata = validatedMetadata_(table);
 	if (!metadata) {
 		txn.rejectSecondaryIndexWrite();
-		return Status::Error("erase(mvcc): invalid index metadata: " +
-			metadata.error().message());
+		return Status::StorageError(
+			"erase(mvcc): invalid index metadata", metadata.error());
 	}
 
 	const std::string relKey = KeySchema::makeRelationalKey(table, pk);
@@ -7228,8 +7756,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 	if (!cachedMetadata || !cachedMetadata->strictly_validated) {
 		auto validated = validatedMetadata_(table);
 		if (!validated) {
-			return Status::Error("updateIndexesForPut_(mvcc): invalid index metadata: " +
-				validated.error().message());
+			return Status::StorageError(
+				"updateIndexesForPut_(mvcc): invalid index metadata",
+				validated.error());
 		}
 		cachedMetadata = std::move(validated.value());
 	}
@@ -7432,17 +7961,23 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 				// all concurrent transactions that try to insert the same unique value.
 				// Without this, two transactions could both pass the db_.scanPrefix
 				// check, both commit, and yield a duplicate unique-index entry.
-				if (!txn.getForUpdate(makeUniqueSentinelKey_(table, col, encodedVal))) {
-					return Status::Error("Unique constraint write conflict: " + std::string(table) + "." + col + " = " + *maybe + " (concurrent transaction holds lock)");
+				const auto lock = txn.getForUpdateChecked(
+					makeUniqueSentinelKey_(table, col, encodedVal));
+				if (!lock) {
+					return Status::StorageError(
+						"Unique constraint lock/read failed for " +
+							std::string(table) + "." + col,
+						lock.error());
 				}
 				// Prüfe ob bereits ein anderer PK mit diesem Wert existiert
 				std::string prefix = std::string("idx:") + std::string(table) + ":" + col + ":" + encodedVal + ":";
 				const auto conflict_result =
 					hasVisibleUniqueConflict_(prefix, pk, txn);
 				if (!conflict_result) {
-					return Status::Error("Unique constraint scan failed for " +
-					                     std::string(table) + "." + col + ": " +
-					                     conflict_result.error().message());
+					return Status::StorageError(
+						"Unique constraint scan failed for " +
+							std::string(table) + "." + col,
+						conflict_result.error());
 				}
 				if (*conflict_result) {
 					return Status::Error("Unique constraint violation: " + std::string(table) + "." + col + " = " + *maybe);
@@ -7505,7 +8040,10 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 				// Fix Concurrent-Unique-Lücke (ACID): lock a composite sentinel key
 				// derived from (table, columns, values) to serialize concurrent writes
 				// of the same unique composite value across transactions.
-				if (!txn.getForUpdate(makeCompositeUniqueSentinelKey_(table, columns, values))) {
+				const auto lock = txn.getForUpdateChecked(
+					makeCompositeUniqueSentinelKey_(
+						table, columns, values));
+				if (!lock) {
 					std::string valueStr = {};
 					for (size_t i = 0; i < values.size(); ++i) {
 						if (i > 0) {
@@ -7513,16 +8051,20 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 						}
 						valueStr += columns[i] + "=" + values[i];
 					}
-					return Status::Error("Unique constraint write conflict: " + std::string(table) + ".{" + valueStr + "} (concurrent transaction holds lock)");
+					return Status::StorageError(
+						"Composite unique constraint lock/read failed for " +
+							std::string(table) + ".{" + valueStr + "}",
+						lock.error());
 				}
 				// Prüfe ob bereits ein anderer PK mit dieser Wertekombination existiert
 				std::string prefix = makeCompositeIndexPrefix(table, columns, values);
 				const auto conflict_result =
 					hasVisibleUniqueConflict_(prefix, pk, txn);
 				if (!conflict_result) {
-					return Status::Error("Composite unique constraint scan failed for " +
-					                     std::string(table) + ": " +
-					                     conflict_result.error().message());
+					return Status::StorageError(
+						"Composite unique constraint scan failed for " +
+							std::string(table),
+						conflict_result.error());
 				}
 				if (*conflict_result) {
 					std::string valueStr = {};
@@ -7579,9 +8121,10 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 			const auto conflict_result =
 				hasVisibleUniqueConflict_(prefix, pk, txn);
 			if (!conflict_result) {
-				return Status::Error("Sparse unique constraint scan failed for " +
-				                     std::string(table) + "." + scol + ": " +
-				                     conflict_result.error().message());
+				return Status::StorageError(
+					"Sparse unique constraint scan failed for " +
+						std::string(table) + "." + scol,
+					conflict_result.error());
 			}
 			if (*conflict_result) {
 				return Status::Error("Sparse unique constraint violation: " + std::string(table) + "." + scol + " = " + *maybe);
@@ -7749,9 +8292,10 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 				const auto conflict_result =
 					hasVisibleUniqueConflict_(checkPrefix, pk, txn);
 				if (!conflict_result) {
-					return Status::Error("Partial unique constraint scan failed for " +
-					                     std::string(table) + "." + pcol + ": " +
-					                     conflict_result.error().message());
+					return Status::StorageError(
+						"Partial unique constraint scan failed for " +
+							std::string(table) + "." + pcol,
+						conflict_result.error());
 				}
 				if (*conflict_result)
 					return Status::Error("Partial index unique constraint violation: " +
@@ -7798,8 +8342,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(
 	if (!cachedMetadata || !cachedMetadata->strictly_validated) {
 		auto validated = validatedMetadata_(table);
 		if (!validated) {
-			return Status::Error("updateIndexesForDelete_(mvcc): invalid index metadata: " +
-				validated.error().message());
+			return Status::StorageError(
+				"updateIndexesForDelete_(mvcc): invalid index metadata",
+				validated.error());
 		}
 		cachedMetadata = std::move(validated.value());
 	}
@@ -7893,21 +8438,20 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(
 				prefix = std::string("idx:") + std::string(table) + ":" + col + ":";
 			}
 			// W5: Snapshot pk locally; eliminate [this] capture to avoid manager state closure
-			const std::string_view pk_snapshot = pk;
-			db_.scanPrefix(prefix, [&pk_snapshot, &stageIndexDelete](std::string_view key, [[maybe_unused]] std::string_view val){
-				// Prüfen, ob PK am Ende passt (endet mit :PK)
-				std::string_view keyView(key);
-				size_t lastColon = keyView.rfind(':');
-				if (lastColon != std::string_view::npos) {
-					std::string_view extractedPK = keyView.substr(lastColon + 1);
-					if (extractedPK == pk_snapshot) {
-						if (!stageIndexDelete(key)) {
-							return false;
-						}
-					}
+			const auto scan = txn.scanPrefix(
+				prefix, [&pk, &stageIndexDelete](std::string_view key,
+												 std::string_view) {
+				if (indexKeyEndsWithPrimaryKey(key, pk) &&
+					!stageIndexDelete(key)) {
+					return false;
 				}
 				return true;
 			});
+			if (!scan) {
+				return Status::StorageError(
+					"updateIndexesForDelete_(mvcc): index scan failed",
+					scan.error());
+			}
 			if (!write_error.empty()) {
 				return Status::Error(std::move(write_error));
 			}
@@ -7915,18 +8459,20 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(
 		// Auch alle Range-Index-Einträge mit diesem PK für diese Tabelle entfernen
 		for (const auto& rcol : rangeCols) {
 			std::string rprefix = std::string("ridx:") + std::string(table) + ":" + rcol + ":";
-			db_.scanPrefix(rprefix, [&pk, &stageIndexDelete](std::string_view key, [[maybe_unused]] std::string_view val){
-				size_t lastColon = key.rfind(':');
-				if (lastColon != std::string_view::npos) {
-					std::string_view existingPK = key.substr(lastColon + 1);
-					if (existingPK == pk) {
-						if (!stageIndexDelete(key)) {
-							return false;
-						}
-					}
+			const auto scan = txn.scanPrefix(
+				rprefix, [&pk, &stageIndexDelete](std::string_view key,
+												 std::string_view) {
+				if (indexKeyEndsWithPrimaryKey(key, pk) &&
+					!stageIndexDelete(key)) {
+					return false;
 				}
 				return true;
 			});
+			if (!scan) {
+				return Status::StorageError(
+					"updateIndexesForDelete_(mvcc): range index scan failed",
+					scan.error());
+			}
 			if (!write_error.empty()) {
 				return Status::Error(std::move(write_error));
 			}
@@ -7934,15 +8480,20 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(
 		// Partial index entries löschen (via Scan, da Wert unbekannt)
 		for (const auto& [pcol, ppred] : partialCols) {
 			std::string pprefix = makePartialIndexPrefix(table, pcol);
-			db_.scanPrefix(pprefix, [&pk, &stageIndexDelete](std::string_view key, std::string_view) {
-				size_t lastColon = key.rfind(':');
-				if (lastColon != std::string_view::npos && key.substr(lastColon + 1) == pk) {
-					if (!stageIndexDelete(key)) {
-						return false;
-					}
+			const auto scan = txn.scanPrefix(
+				pprefix, [&pk, &stageIndexDelete](std::string_view key,
+												  std::string_view) {
+				if (indexKeyEndsWithPrimaryKey(key, pk) &&
+					!stageIndexDelete(key)) {
+					return false;
 				}
 				return true;
 			});
+			if (!scan) {
+				return Status::StorageError(
+					"updateIndexesForDelete_(mvcc): partial index scan failed",
+					scan.error());
+			}
 			if (!write_error.empty()) {
 				return Status::Error(std::move(write_error));
 			}
@@ -8078,22 +8629,38 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(
 			// We need to find the TTL index entry, but we don't know the exact timestamp
 			// Scan the TTL index prefix and delete matching PKs
 			std::string prefix = makeTTLIndexPrefix(table, tcol);
-			db_.scanPrefix(prefix, [&pk, &stageIndexDelete](std::string_view key, [[maybe_unused]] std::string_view val) {
-				// Extract PK from ttlidx:table:column:timestamp:PK
-				size_t lastColon = key.rfind(':');
-				if (lastColon != std::string_view::npos) {
-					std::string_view extractedPK = key.substr(lastColon + 1);
-					if (extractedPK == pk) {
-						if (!stageIndexDelete(key)) {
-							return false;
-						}
-						return false; // Stop after finding the matching entry
-					}
+			bool malformed = false;
+			const auto scan = txn.scanPrefix(
+				prefix, [&pk, &stageIndexDelete, &prefix, &malformed](
+					std::string_view key, std::string_view) {
+				const auto extracted_pk =
+					decodeTTLPrimaryKeySuffix(prefix, key);
+				if (!extracted_pk) {
+					malformed = true;
+					return false;
+				}
+				if (*extracted_pk == pk &&
+					!stageIndexDelete(key)) {
+					return false;
 				}
 				return true;
 			});
+			if (!scan) {
+				txn.rejectSecondaryIndexWrite();
+				return Status::StorageError(
+					"updateIndexesForDelete_(mvcc): TTL index scan failed",
+					scan.error());
+			}
+			if (malformed) {
+				txn.rejectSecondaryIndexWrite();
+				return Status::StorageError(
+					"updateIndexesForDelete_(mvcc): TTL index key is malformed",
+					Error(
+						errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+						"TTL key is missing its primary-key suffix"));
+			}
 			if (!write_error.empty()) {
-				return Status::Error(std::move(write_error));
+				return Status::Error(write_error);
 			}
 		}
 	}

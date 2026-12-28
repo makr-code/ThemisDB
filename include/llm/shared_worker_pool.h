@@ -11,16 +11,14 @@
 
 #pragma once
 
-#include <thread>
-#include <queue>
-#include <deque>
 #include <mutex>
-#include <condition_variable>
 #include <functional>
 #include <atomic>
 #include <vector>
 #include <memory>
 #include <nlohmann/json.hpp>
+#include <tbb/task_arena.h>
+#include <tbb/task_group.h>
 
 using json = nlohmann::json;
 
@@ -81,48 +79,14 @@ public:
     bool isRunning() const;
 
 private:
-    // ── Internal task representation ────────────────────────────────
-    struct Task {
-        int                  priority = 0;
-        std::function<void()> callable;
-
-        // Reverse comparison: higher priority dequeued first.
-        bool operator<(const Task& other) const {
-            return priority < other.priority;
-        }
-    };
-
-    // ── Global priority queue ────────────────────────────────────────
-    std::priority_queue<Task> global_queue_;
-    mutable std::mutex        global_queue_mutex_;
-    std::condition_variable   cv_;
-
-    // ── Per-thread local deques (work-stealing) ──────────────────────
-    struct ThreadLocalQueue {
-        std::deque<Task>  tasks;
-        mutable std::mutex mutex;
-    };
-    std::vector<std::unique_ptr<ThreadLocalQueue>> thread_queues_;
-
-    // ── Worker threads ───────────────────────────────────────────────
-    std::vector<std::thread> workers_;
+    std::unique_ptr<oneapi::tbb::task_arena> arena_;
+    std::unique_ptr<oneapi::tbb::task_group> tasks_;
+    mutable std::mutex task_group_mutex_;
     std::atomic<bool>        running_{true};
+    std::atomic<size_t>      tasks_pending_{0};
     std::atomic<uint64_t>    tasks_completed_{0};
 
     Config config_;
-
-    /**
-     * @brief Worker Loop.
-     * @param[in] thread_id Identifier of the thread.
-     */
-    void workerLoop(size_t thread_id);
-    /**
-     * @brief Try Steal.
-     * @param[in] thread_id Identifier of the thread.
-     * @param[in,out] out_task Input/output parameter.
-     * @return True when the operation succeeds.
-     */
-    bool trySteal(size_t thread_id, Task& out_task);
 };
 
 } // namespace llm

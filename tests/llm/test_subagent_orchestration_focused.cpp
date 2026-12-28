@@ -9,6 +9,7 @@
 #include "llm/subagent_factory.h"
 
 #include <future>
+#include <atomic>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -99,6 +100,140 @@ private:
     std::vector<LoRAInfo> loras_;
 };
 
+class MockRuntimePlugin final : public RuntimePlugin, public ILLMPlugin {
+public:
+    MockRuntimePlugin(std::shared_ptr<MockLLMPlugin> plugin,
+                      RuntimeSlotIdentity identity)
+        : plugin_(std::move(plugin)), identity_(std::move(identity)) {
+        status_.runtime_slot_id = identity_.runtime_slot_id;
+    }
+    const RuntimeSlotIdentity& identity() const noexcept override {
+        return identity_;
+    }
+    RuntimeSlotStatus status() const override { return status_; }
+    bool loadModel(const std::string& path, const json& config = {}) override {
+        if (!plugin_->loadModel(path, config)) return false;
+        status_.lifecycle = RuntimeSlotLifecycle::Ready;
+        return true;
+    }
+    void unloadModel() override {
+        status_.lifecycle = RuntimeSlotLifecycle::Unloaded;
+        plugin_->unloadModel();
+    }
+    std::optional<ModelInfo> getModelInfo() const override {
+        return plugin_->getModelInfo();
+    }
+    bool isModelLoaded() const override { return plugin_->isModelLoaded(); }
+    bool loadLoRA(const std::string& id, const std::string& path,
+                  float scale) override {
+        return plugin_->loadLoRA(id, path, scale);
+    }
+    bool unloadLoRA(const std::string& id) override {
+        return plugin_->unloadLoRA(id);
+    }
+    std::vector<LoRAInfo> listLoRAs() const override {
+        return plugin_->listLoRAs();
+    }
+    InferenceResponse generate(const InferenceRequest& request) override {
+        return plugin_->generate(request);
+    }
+    InferenceResponse generateRAG(const RAGContext& context,
+                                  const InferenceRequest& request) override {
+        return plugin_->generateRAG(context, request);
+    }
+    std::vector<float> embed(const std::string& text) override {
+        return plugin_->embed(text);
+    }
+    LLMCapabilities getCapabilities() const override {
+        return plugin_->getCapabilities();
+    }
+    json getMemoryStats() const override { return plugin_->getMemoryStats(); }
+    json getPerformanceStats() const override {
+        return plugin_->getPerformanceStats();
+    }
+    std::vector<uint8_t> exportLoRA(const std::string& id) override {
+        return plugin_->exportLoRA(id);
+    }
+    bool importLoRA(const std::string& id,
+                    const std::vector<uint8_t>& data) override {
+        return plugin_->importLoRA(id, data);
+    }
+
+private:
+    std::shared_ptr<MockLLMPlugin> plugin_;
+    RuntimeSlotIdentity identity_;
+    RuntimeSlotStatus status_;
+};
+
+class MockRuntimeProvider final : public RuntimePluginProvider {
+public:
+    explicit MockRuntimeProvider(std::shared_ptr<MockLLMPlugin> plugin)
+        : plugin_(std::move(plugin)), factory_(plugin_) {}
+    RuntimeSlotOutcome<RuntimePluginFactory*> factoryFor(
+        const std::string& backend) override {
+        if (backend != "cpu") {
+            return RuntimeSlotOutcome<RuntimePluginFactory*>::failure(
+                RuntimeSlotErrorCode::ProviderUnavailable,
+                "unsupported test backend");
+        }
+        return RuntimeSlotOutcome<RuntimePluginFactory*>::success(&factory_);
+    }
+
+private:
+    class Factory final : public RuntimePluginFactory {
+    public:
+        explicit Factory(std::shared_ptr<MockLLMPlugin> plugin)
+            : plugin_(std::move(plugin)) {}
+        RuntimeSlotOutcome<std::unique_ptr<RuntimePlugin>> create(
+            const RuntimeSlotConfig& config) override {
+            return RuntimeSlotOutcome<std::unique_ptr<RuntimePlugin>>::success(
+                std::make_unique<MockRuntimePlugin>(
+                    plugin_, config.identity));
+        }
+    private:
+        std::shared_ptr<MockLLMPlugin> plugin_;
+    };
+
+    std::shared_ptr<MockLLMPlugin> plugin_;
+    Factory factory_;
+};
+
+std::shared_ptr<RuntimeSlotManager> makeRuntimeManager(
+    std::shared_ptr<MockRuntimeProvider> provider) {
+    ModelHostInventory inventory{
+        ModelHostInventory::kSchemaVersion, 1, 1024, 0, 0,
+        {"cpu"}, {"cpu"}, {{"cpu", "cpu", 0}}};
+    return std::make_shared<RuntimeSlotManager>(*provider, std::move(inventory));
+}
+
+void bindRuntimeSlot(SubagentConfig& config, const std::string& slot_id) {
+    RuntimeSlotConfig slot;
+    slot.runtime_backend = "cpu";
+    slot.identity.runtime_slot_id = slot_id;
+    slot.identity.model_id = config.model_id;
+    slot.identity.artifact_sha256 = std::string(64, '1');
+    slot.identity.quantization_digest = std::string(64, '2');
+    slot.identity.placement_decision_digest = std::string(64, '3');
+    slot.placement.schema_version = 4;
+    slot.placement.runtime_slot_id = slot_id;
+    slot.placement.model_id = config.model_id;
+    slot.placement.artifact_sha256 = slot.identity.artifact_sha256;
+    slot.placement.quantization = "q4";
+    slot.placement.quantization_digest =
+        slot.identity.quantization_digest;
+    slot.placement.effective_backend = "cpu";
+    slot.placement.host_inventory_generation = 1;
+    slot.placement.decision_digest =
+        slot.identity.placement_decision_digest;
+    slot.placement.reason_code = ModelSelectionReasonCode::Selected;
+    slot.placement.device_reservations.push_back(
+        {"cpu", "cpu", 0, 0, 0, 0, 0});
+    slot.runtime_slot_digest = runtimeSlotDigest(slot);
+    config.runtime_slot_id = slot_id;
+    config.runtime_slot = std::move(slot);
+    config.runtime_model_path = config.model_id + ".gguf";
+}
+
 class SubagentContractTest : public ::testing::Test {
 protected:
     void SetUp() override { plugin = std::make_shared<MockLLMPlugin>(); }
@@ -115,9 +250,26 @@ TEST_F(SubagentContractTest, PluginModelAndLoRAContract) {
     EXPECT_TRUE(plugin->unloadLoRA("lora-1"));
 }
 
+TEST(SubagentContract, SharedWorkerPoolUsesBoundedTbbTasks) {
+    SharedWorkerPool::Config pool_config;
+    pool_config.num_threads = 2;
+    pool_config.max_queue_size = 32;
+    SharedWorkerPool pool(pool_config);
+    std::atomic<int> completed{0};
+    for (int i = 0; i < 8; ++i) {
+        EXPECT_TRUE(pool.submit([&completed] {
+            completed.fetch_add(1, std::memory_order_relaxed);
+        }));
+    }
+    pool.shutdown();
+    EXPECT_EQ(completed.load(), 8);
+    EXPECT_EQ(pool.tasksCompleted(), 8u);
+    EXPECT_EQ(pool.getMetrics().at("backend"), "intel-onetbb");
+}
+
 TEST(SubagentContract, FactoryAndSubagentContractsCompile) {
     using FactoryCreateResult = decltype(SubagentFactory::create(
-        std::declval<ILLMPlugin*>(),
+        std::declval<std::shared_ptr<RuntimeSlotManager>>(),
         std::declval<std::shared_ptr<SharedWorkerPool>>(),
         std::declval<std::shared_ptr<ModelLoader>>(),
         std::declval<std::shared_ptr<MultiLoRAManager>>(),
@@ -159,6 +311,8 @@ TEST(SubagentContract, StateAndResultTypes) {
 
 TEST(SubagentContract, RuntimeLifecycleAndInference) {
     auto plugin = std::make_shared<MockLLMPlugin>();
+    auto provider = std::make_shared<MockRuntimeProvider>(plugin);
+    auto runtime_manager = makeRuntimeManager(provider);
     auto worker_pool = std::make_shared<SharedWorkerPool>();
     auto model_loader = std::make_shared<ModelLoader>();
     auto lora_manager = std::make_shared<MultiLoRAManager>(MultiLoRAManager::Config{});
@@ -166,13 +320,15 @@ TEST(SubagentContract, RuntimeLifecycleAndInference) {
 
     SubagentFactory::Config factory_cfg;
     auto factory_result = SubagentFactory::create(
-        plugin.get(), worker_pool, model_loader, lora_manager, quota_manager, factory_cfg);
+        runtime_manager, worker_pool, model_loader, lora_manager,
+        quota_manager, factory_cfg);
     ASSERT_TRUE(factory_result);
     auto factory = std::shared_ptr<SubagentFactory>(std::move(factory_result.value()));
 
     SubagentConfig cfg;
     cfg.id = "runtime-subagent";
     cfg.model_id = "runtime-model";
+    bindRuntimeSlot(cfg, "runtime-slot");
     cfg.budget.max_tokens_per_request = 16;
     cfg.budget.timeout_ms = 2000;
 
@@ -202,19 +358,23 @@ TEST(SubagentContract, RuntimeLifecycleAndInference) {
 
 TEST(SubagentContract, LoadAndInferFailurePathsAreDeterministic) {
     auto plugin = std::make_shared<MockLLMPlugin>();
+    auto provider = std::make_shared<MockRuntimeProvider>(plugin);
+    auto runtime_manager = makeRuntimeManager(provider);
     auto worker_pool = std::make_shared<SharedWorkerPool>();
     auto model_loader = std::make_shared<ModelLoader>();
     auto lora_manager = std::make_shared<MultiLoRAManager>(MultiLoRAManager::Config{});
     auto quota_manager = std::make_shared<TokenQuotaManager>();
 
     auto factory_result = SubagentFactory::create(
-        plugin.get(), worker_pool, model_loader, lora_manager, quota_manager, {});
+        runtime_manager, worker_pool, model_loader, lora_manager,
+        quota_manager, {});
     ASSERT_TRUE(factory_result);
     auto factory = std::shared_ptr<SubagentFactory>(std::move(factory_result.value()));
 
     SubagentConfig cfg;
     cfg.id = "failure-subagent";
     cfg.model_id = "runtime-model";
+    bindRuntimeSlot(cfg, "failure-slot");
 
     auto create_result = factory->createSubagent(cfg);
     ASSERT_TRUE(create_result);
@@ -234,6 +394,7 @@ TEST(SubagentContract, LoadAndInferFailurePathsAreDeterministic) {
     SubagentConfig cfg2;
     cfg2.id = "infer-failure-subagent";
     cfg2.model_id = "runtime-model";
+    bindRuntimeSlot(cfg2, "infer-failure-slot");
     auto create_result2 = factory->createSubagent(cfg2);
     ASSERT_TRUE(create_result2);
     auto subagent2 = create_result2.value();
@@ -248,8 +409,40 @@ TEST(SubagentContract, LoadAndInferFailurePathsAreDeterministic) {
     EXPECT_NE(infer_fail.error.find("subagent_infer_runtime_failed"), std::string::npos);
 }
 
+TEST(SubagentContract, InferenceFailsClosedWhenExactRuntimeSlotIsAbsent) {
+    auto plugin = std::make_shared<MockLLMPlugin>();
+    auto provider = std::make_shared<MockRuntimeProvider>(plugin);
+    auto runtime_manager = makeRuntimeManager(provider);
+    auto worker_pool = std::make_shared<SharedWorkerPool>();
+    auto factory_result = SubagentFactory::create(
+        runtime_manager, worker_pool, std::make_shared<ModelLoader>(),
+        std::make_shared<MultiLoRAManager>(MultiLoRAManager::Config{}),
+        std::make_shared<TokenQuotaManager>(), {});
+    ASSERT_TRUE(factory_result);
+    auto factory = std::shared_ptr<SubagentFactory>(
+        std::move(factory_result.value()));
+
+    SubagentConfig cfg;
+    cfg.id = "exact-slot-subagent";
+    cfg.model_id = "exact-model";
+    bindRuntimeSlot(cfg, "exact-slot");
+    auto created = factory->createSubagent(cfg);
+    ASSERT_TRUE(created);
+    ASSERT_TRUE(created.value()->load(1000));
+    ASSERT_TRUE(runtime_manager->unload("exact-slot").ok());
+
+    InferenceRequest request;
+    request.prompt = "must-not-reach-plugin";
+    const auto result = created.value()->infer(request);
+    EXPECT_FALSE(result.success);
+    EXPECT_NE(result.error.find("Runtime slot is absent"),
+              std::string::npos);
+}
+
 TEST(SubagentCoordinatorContract, MajorityVoteUsesSemanticAggregation) {
     auto plugin = std::make_shared<MockLLMPlugin>();
+    auto provider = std::make_shared<MockRuntimeProvider>(plugin);
+    auto runtime_manager = makeRuntimeManager(provider);
     plugin->per_model_output["m1"] = R"({"answer":"Paris"})";
     plugin->per_model_output["m2"] = R"({ "answer" : "Paris" })";
     plugin->per_model_output["m3"] = R"({"answer":"Berlin"})";
@@ -260,7 +453,8 @@ TEST(SubagentCoordinatorContract, MajorityVoteUsesSemanticAggregation) {
     auto quota_manager = std::make_shared<TokenQuotaManager>();
 
     auto factory_result = SubagentFactory::create(
-        plugin.get(), worker_pool, model_loader, lora_manager, quota_manager, {});
+        runtime_manager, worker_pool, model_loader, lora_manager,
+        quota_manager, {});
     ASSERT_TRUE(factory_result);
     auto factory = std::shared_ptr<SubagentFactory>(std::move(factory_result.value()));
 
@@ -268,6 +462,7 @@ TEST(SubagentCoordinatorContract, MajorityVoteUsesSemanticAggregation) {
         SubagentConfig cfg;
         cfg.id = entry.first;
         cfg.model_id = entry.second;
+        bindRuntimeSlot(cfg, "slot-" + cfg.id);
         auto created = factory->createSubagent(cfg);
         ASSERT_TRUE(created);
         ASSERT_TRUE(created.value()->load(1000));
@@ -291,6 +486,8 @@ TEST(SubagentCoordinatorContract, MajorityVoteUsesSemanticAggregation) {
 
 TEST(SubagentCoordinatorContract, BestScoreHandlesPartialFailures) {
     auto plugin = std::make_shared<MockLLMPlugin>();
+    auto provider = std::make_shared<MockRuntimeProvider>(plugin);
+    auto runtime_manager = makeRuntimeManager(provider);
     plugin->per_model_output["m1"] = "short";
     plugin->per_model_output["m2"] = "this is a significantly longer answer for scoring";
     plugin->per_model_output["m3"] = "ignored";
@@ -302,7 +499,8 @@ TEST(SubagentCoordinatorContract, BestScoreHandlesPartialFailures) {
     auto quota_manager = std::make_shared<TokenQuotaManager>();
 
     auto factory_result = SubagentFactory::create(
-        plugin.get(), worker_pool, model_loader, lora_manager, quota_manager, {});
+        runtime_manager, worker_pool, model_loader, lora_manager,
+        quota_manager, {});
     ASSERT_TRUE(factory_result);
     auto factory = std::shared_ptr<SubagentFactory>(std::move(factory_result.value()));
 
@@ -310,6 +508,7 @@ TEST(SubagentCoordinatorContract, BestScoreHandlesPartialFailures) {
         SubagentConfig cfg;
         cfg.id = entry.first;
         cfg.model_id = entry.second;
+        bindRuntimeSlot(cfg, "slot-" + cfg.id);
         auto created = factory->createSubagent(cfg);
         ASSERT_TRUE(created);
         ASSERT_TRUE(created.value()->load(1000));
@@ -364,7 +563,8 @@ TEST_F(SubagentIsolationTest, ConcurrentRequests) {
 // SO-36: Policy isolation
 TEST_F(SubagentIsolationTest, PolicyIsolation) {
     auto config = subagent_->config();
-    EXPECT_EQ(config.isolation_level, SubagentIsolationLevel::STRICT);
+    EXPECT_EQ(config.isolation_level,
+              SubagentIsolationLevel::STRICT_ISOLATION);
 }
 
 // SO-37: Resource limits per subagent

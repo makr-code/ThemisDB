@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/temporal/module_temporal_test_temporal_migrator_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/temporal/module_temporal_test_temporal_migrator_focused[1]_tests.cmake")
+else()
+  add_test(module_temporal_test_temporal_migrator_focused_NOT_BUILT module_temporal_test_temporal_migrator_focused_NOT_BUILT)
+endif()

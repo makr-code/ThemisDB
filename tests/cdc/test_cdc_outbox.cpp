@@ -14,6 +14,7 @@
 #include <stdexcept>
 #include <cstdio>
 #include <atomic>
+#include <future>
 #include <mutex>
 #include <set>
 
@@ -134,6 +135,48 @@ TEST_F(OutboxTest, WriteToOutboxAssignsSequence) {
 
     txn->Commit();
     delete txn;
+}
+
+TEST_F(OutboxTest, DisabledEnabledDisabledCanonicalOutboxState) {
+    OutboxWriter writer(raw_db_, nullptr, false);
+    auto record = makeRecord("disabled-writer");
+    std::unique_ptr<rocksdb::Transaction> transaction(
+        raw_db_->BeginTransaction(rocksdb::WriteOptions{}));
+    ASSERT_NE(transaction, nullptr);
+    EXPECT_FALSE(writer.isEnabled());
+    EXPECT_THROW(writer.writeToOutbox(transaction.get(), record), CDCException);
+    ASSERT_TRUE(transaction->Rollback().ok());
+    EXPECT_TRUE(relay_->listAllRecords().empty());
+    std::string counter;
+    EXPECT_TRUE(raw_db_->Get(
+        rocksdb::ReadOptions{}, "cdc_outbox_sequence", &counter).IsNotFound());
+
+    writer.setEnabled(true);
+    transaction.reset(raw_db_->BeginTransaction(rocksdb::WriteOptions{}));
+    ASSERT_NE(transaction, nullptr);
+    writer.writeToOutbox(transaction.get(), record);
+    ASSERT_TRUE(transaction->Commit().ok());
+    EXPECT_EQ(relay_->listRecords(OutboxState::PENDING).size(), 1u);
+
+    writer.setEnabled(false);
+    auto second = makeRecord("disabled-again");
+    transaction.reset(raw_db_->BeginTransaction(rocksdb::WriteOptions{}));
+    EXPECT_THROW(writer.writeToOutbox(transaction.get(), second), CDCException);
+    ASSERT_TRUE(transaction->Rollback().ok());
+    EXPECT_EQ(relay_->listAllRecords().size(), 1u);
+
+    OutboxRelayConfig relay_config;
+    relay_config.enabled = false;
+    OutboxRelay disabled_relay(
+        raw_db_, nullptr, *changefeed_, relay_config);
+    EXPECT_FALSE(disabled_relay.isEnabled());
+    EXPECT_THROW(disabled_relay.start(), CDCException);
+    EXPECT_THROW(disabled_relay.relayOnce(), CDCException);
+    disabled_relay.setEnabled(true);
+    EXPECT_EQ(disabled_relay.relayOnce(), 1u);
+    disabled_relay.setEnabled(false);
+    EXPECT_FALSE(disabled_relay.isEnabled());
+    EXPECT_THROW(disabled_relay.relayOnce(), CDCException);
 }
 
 TEST_F(OutboxTest, WriteToOutboxSequencesAreMonotonic) {
@@ -774,6 +817,33 @@ TEST_F(OutboxTest, FailedAtomicPublicationRecoversAcrossRestartWithoutDuplicate)
         &marker_value).ok());
 }
 
+TEST_F(OutboxTest, ExhaustedPublicationHandoffHasSingleFailedOutboxOwner) {
+    OutboxRelayConfig relay_config;
+    relay_config.batch_size = 1;
+    relay_config.max_relay_attempts = 1;
+    relay_config.instance_id = "failed-handoff-owner";
+    OutboxRelay relay(
+        raw_db_, nullptr, *changefeed_, relay_config);
+
+    std::unique_ptr<rocksdb::Transaction> transaction(
+        raw_db_->BeginTransaction(rocksdb::WriteOptions{}));
+    ASSERT_NE(transaction, nullptr);
+    auto rec = makeRecord("failed-handoff");
+    writer_->writeToOutbox(transaction.get(), rec);
+    ASSERT_TRUE(transaction->Commit().ok());
+
+    OutboxRelay::TestHooks::failNextOutcomeWrite();
+    EXPECT_EQ(relay.relayOnce(), 0u);
+    EXPECT_TRUE(changefeed_->listEvents().empty());
+    EXPECT_TRUE(relay.listRecords(OutboxState::PENDING).empty());
+    const auto failed = relay.listRecords(OutboxState::FAILED);
+    ASSERT_EQ(failed.size(), 1u);
+    EXPECT_EQ(failed.front().outbox_sequence, rec.outbox_sequence);
+    EXPECT_EQ(failed.front().relay_attempts, 1);
+    EXPECT_FALSE(failed.front().failure_reason.empty());
+    EXPECT_EQ(relay.totalFailed(), 1u);
+}
+
 TEST_F(OutboxTest, LegacyRecordIdentityIsDeterministicAndMigratedBeforePublication) {
     OutboxRecord rec = makeRecord("legacy:record");
     rocksdb::WriteOptions write_options;
@@ -1120,6 +1190,72 @@ TEST_F(OutboxTest, BackgroundRelayPublishesRecord) {
 
     auto published = relay_->listRecords(OutboxState::PUBLISHED);
     EXPECT_GE(published.size(), 1u);
+}
+
+TEST_F(OutboxTest, PublicationCallbackCanDisableWithoutRelayMutexDeadlock) {
+    auto* txn = raw_db_->BeginTransaction(rocksdb::WriteOptions{});
+    ASSERT_NE(txn, nullptr);
+    auto record = makeRecord("callback-disable");
+    writer_->writeToOutbox(txn, record);
+    ASSERT_TRUE(txn->Commit().ok());
+    delete txn;
+
+    std::promise<void> callback_completed;
+    auto callback_future = callback_completed.get_future();
+    auto subscription = changefeed_->subscribe(
+        {},
+        [&](const Changefeed::ChangeEvent& event) {
+            if (event.key == record.key) {
+                relay_->setEnabled(false);
+                callback_completed.set_value();
+            }
+        });
+    std::promise<size_t> relay_result;
+    auto relay_future = relay_result.get_future();
+    std::thread relay_thread([&] {
+        try {
+            relay_result.set_value(relay_->relayOnce());
+        } catch (...) {
+            relay_result.set_exception(std::current_exception());
+        }
+    });
+
+    EXPECT_EQ(
+        callback_future.wait_for(std::chrono::seconds(5)),
+        std::future_status::ready);
+    EXPECT_EQ(
+        relay_future.wait_for(std::chrono::seconds(5)),
+        std::future_status::ready);
+    relay_thread.join();
+    EXPECT_EQ(relay_future.get(), 1u);
+    EXPECT_FALSE(relay_->isEnabled());
+    EXPECT_THROW(relay_->relayOnce(), CDCException);
+}
+
+TEST_F(OutboxTest, PublicationCallbackCanStopWithoutSelfJoin) {
+    auto* txn = raw_db_->BeginTransaction(rocksdb::WriteOptions{});
+    ASSERT_NE(txn, nullptr);
+    auto record = makeRecord("callback-stop");
+    writer_->writeToOutbox(txn, record);
+    ASSERT_TRUE(txn->Commit().ok());
+    delete txn;
+
+    std::promise<void> callback_completed;
+    auto callback_future = callback_completed.get_future();
+    auto subscription = changefeed_->subscribe(
+        {},
+        [&](const Changefeed::ChangeEvent& event) {
+            if (event.key == record.key) {
+                relay_->stop();
+                callback_completed.set_value();
+            }
+        });
+    relay_->start();
+    EXPECT_EQ(
+        callback_future.wait_for(std::chrono::seconds(5)),
+        std::future_status::ready);
+    relay_->stop();
+    EXPECT_EQ(relay_->listRecords(OutboxState::PUBLISHED).size(), 1u);
 }
 
 // ===== JSON round-trip =====

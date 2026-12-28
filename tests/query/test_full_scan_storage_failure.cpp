@@ -2,9 +2,11 @@
 
 #include "index/secondary_index.h"
 #include "query/query_engine.h"
+#include "query/aql_runner.h"
 #include "query/parallel_scan.h"
 #include "query/request_context.h"
 #include "query/task_group_timeout.h"
+#include "query/terminal_outcome.h"
 #include "query/aql_parser.h"
 #include "query/cte_subquery.h"
 #include "storage/base_entity.h"
@@ -218,6 +220,73 @@ TEST_F(FullScanStorageFailureTest, CallbackStopAndClosedDatabaseAreDistinct) {
     result = db->scanPrefix("items", [](std::string_view, std::string_view) { return true; });
     ASSERT_FALSE(result);
     EXPECT_EQ(result.error().code(), errors::ErrorCode::ERR_STORAGE_NOT_OPEN);
+}
+
+TEST_F(FullScanStorageFailureTest, TerminalOutcomeClassifiesRealProviderFaults) {
+    const auto unavailable = Error(
+        errors::ErrorCode::ERR_STORAGE_NOT_OPEN, "closed provider");
+    const auto storage_failure = Error(
+        errors::ErrorCode::ERR_STORAGE_IO_ERROR, "read failed");
+    const auto cancelled = Error(
+        errors::ErrorCode::ERR_QUERY_CANCELLED, "cancelled");
+    EXPECT_EQ(query::terminalOutcomeFromError(unavailable),
+              query::TerminalOutcome::ProviderUnavailable);
+    EXPECT_EQ(query::terminalOutcomeFromError(storage_failure),
+              query::TerminalOutcome::StorageFailure);
+    EXPECT_EQ(query::terminalOutcomeFromError(cancelled),
+              query::TerminalOutcome::Cancelled);
+
+    db->close();
+    ConjunctiveQuery query;
+    query.table = "items";
+    query.pk_eq = "key";
+    auto direct = engine->executeAndEntities(query);
+    ASSERT_FALSE(direct);
+    EXPECT_EQ(direct.error().code(), errors::ErrorCode::ERR_STORAGE_NOT_OPEN);
+    EXPECT_EQ(query::terminalOutcomeFromError(direct.error()),
+              query::TerminalOutcome::ProviderUnavailable);
+
+    auto aql = executeAql(
+        "FOR item IN items RETURN item", *engine, query::RequestContext{});
+    ASSERT_FALSE(aql);
+    EXPECT_EQ(aql.error().code(), errors::ErrorCode::ERR_STORAGE_NOT_OPEN);
+    EXPECT_EQ(query::terminalOutcomeFromError(aql.error()),
+              query::TerminalOutcome::ProviderUnavailable);
+}
+
+TEST_F(FullScanStorageFailureTest, TypedIndexStatusesSurviveAllEngineConsumers) {
+    db->close();
+    std::vector<ConjunctiveQuery> queries;
+
+    ConjunctiveQuery equality;
+    equality.table = "items";
+    equality.predicates.push_back({"state", "active"});
+    queries.emplace_back(std::move(equality));
+
+    ConjunctiveQuery phrase;
+    phrase.table = "items";
+    phrase.phrasePredicate = PredicatePhrase{"body", "one two", 10};
+    queries.emplace_back(std::move(phrase));
+
+    ConjunctiveQuery fuzzy;
+    fuzzy.table = "items";
+    fuzzy.fuzzyPredicate = PredicateFuzzy{"body", "word", 2, 10};
+    queries.emplace_back(std::move(fuzzy));
+
+    ConjunctiveQuery range;
+    range.table = "items";
+    range.rangePredicates.push_back(
+        PredicateRange{"rank", std::string("0"), std::nullopt, true, true});
+    queries.emplace_back(std::move(range));
+
+    for (const auto& query : queries) {
+        auto keys = engine->executeAndKeys(query);
+        ASSERT_FALSE(keys);
+        EXPECT_EQ(keys.error().code(), errors::ErrorCode::ERR_STORAGE_NOT_OPEN)
+            << keys.error().context();
+        EXPECT_EQ(query::terminalOutcomeFromError(keys.error()),
+                  query::TerminalOutcome::ProviderUnavailable);
+    }
 }
 
 TEST_F(FullScanStorageFailureTest, CorruptPrimaryKeyHydrationIsTerminal) {

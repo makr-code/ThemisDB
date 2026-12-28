@@ -508,6 +508,33 @@ features:
     policies_path: "./config/retention_policies.yaml"
 
 # =============================================================================
+# CDC KAFKA TRANSPORT (explicitly disabled by default)
+# =============================================================================
+cdc:
+  kafka:
+    enabled: false
+    brokers: "localhost:9092"
+    topic_prefix: "themis.cdc."
+    single_topic: ""
+    checkpoint_id: "kafka-cdc-primary"
+    acks: "all"
+    enable_idempotence: true
+    poll_interval_ms: 500
+    broker_startup_timeout_ms: 5000
+    delivery_timeout_ms: 10000
+    retry_backoff_ms: 100
+    max_delivery_retries: 3
+    max_queue_messages: 1024
+    linger_ms: 5
+    max_in_flight: 5
+    flush_timeout_ms: 10000
+    security_protocol: "plaintext"
+    sasl_mechanism: ""
+    sasl_username: ""
+    sasl_password: ""
+    ssl_ca_location: ""
+
+# =============================================================================
 # SSE/CDC STREAMING CONFIGURATION
 # =============================================================================
 sse:

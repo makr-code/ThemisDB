@@ -34,6 +34,15 @@ public:
         const std::string& model_id,
         const std::string& completion_id = "");
 
+    /**
+     * Build the content-free Batch E telemetry extension for an inference.
+     *
+     * Only explicitly allowlisted operational fields are copied from response
+     * metadata. Prompts, generated text, retrieved content, credentials and
+     * arbitrary metadata are never included.
+     */
+    static json buildTelemetry(const InferenceResponse& response);
+
     static std::string buildStreamChunk(
         const std::string& token,
         const std::string& completion_id,
@@ -43,7 +52,8 @@ public:
     static std::string buildStreamFinalChunk(
         const std::string& completion_id,
         const std::string& model_id,
-        int64_t created = 0);
+        int64_t created = 0,
+        const json& telemetry = json{});
 
     /**
      * @brief Build Stream Done.

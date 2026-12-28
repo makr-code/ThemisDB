@@ -142,6 +142,24 @@ struct RecoveryStats {
     std::string recovery_point;          // RPO - Recovery Point Objective
 };
 
+enum class BackupRestorePhase {
+    Preflight,
+    Manifest,
+    Integrity,
+    Materialization,
+    Checkpoint,
+    Cleanup,
+    Complete
+};
+
+struct BackupRestoreResult {
+    bool ok = false;
+    BackupRestorePhase phase = BackupRestorePhase::Preflight;
+    std::string message;
+
+    explicit operator bool() const noexcept { return ok; }
+};
+
 /**
  * @class BackupManager
  * @brief Backup, restore, snapshot, and PITR orchestrator for the storage module.
@@ -340,6 +358,12 @@ public:
      */
     bool restoreFromBackup(const std::string& src_dir, std::error_code& ec,
                            RecoveryStats* stats = nullptr);
+
+    /// @brief Restore a full backup with an explicit failure phase.
+    /// @return Detailed status; false never activates an incomplete backup.
+    BackupRestoreResult restoreFromBackupDetailed(
+        const std::string& src_dir, std::error_code& ec,
+        RecoveryStats* stats = nullptr);
     
     /**
      * @brief Perform point-in-time recovery from a backup chain and WAL replay target.
@@ -681,12 +705,11 @@ public:
      *   - target_time:   The point-in-time to replay up to.
      *   - ec:            Set on failure.
      *
-     * Returns @c true on success.  The production implementation opens WAL
-     * segment files in @p dest_dir, applies records whose sequence number
-     * corresponds to timestamps ≤ @p target_time, then closes the reader.
-     *
-     * Stub #249 injection API — resolves the missing WAL replay step in
-     * `performPITR()`.
+     * Returns @c true on success. `performPITR()` invokes replay only after
+     * the verified base snapshot is published. A false return, exception, or
+     * reported error restores the pre-PITR live checkpoint and returns false.
+     * Implementations must therefore apply the requested WAL range atomically
+     * enough to permit this checkpoint rollback.
      */
     using WalReplayFn = std::function<bool(
         const std::string& dest_dir,
@@ -697,13 +720,11 @@ public:
      * @brief Inject a WAL-replay function used by `performPITR()` after the
      *        base snapshot has been restored.
      *
-     * Without an injected function `performPITR()` silently omits the WAL
-     * replay step (original behaviour).  When set, the function is called
-     * with the restore directory and target time so the caller can apply the
-     * remaining WAL delta.
+     * `performPITR()` fails closed before mutation when no replay function is
+     * injected. Clearing the function with `nullptr` disables PITR.
      *
-     * @param fn  Must not throw; returning @c false is treated as a replay
-     *            failure and `performPITR()` will return @c false too.
+     * @param fn Must set `ec` on failure. Returning false or throwing causes
+     *           rollback to the pre-PITR live checkpoint.
      */
     void setWalReplayFn(WalReplayFn fn);
 

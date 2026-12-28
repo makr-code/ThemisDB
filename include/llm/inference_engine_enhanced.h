@@ -20,6 +20,7 @@
 #include "llm/paged_block_manager.h"
 #include "llm/paged_kv_cache.h"
 #include "llm/shared_worker_pool.h"
+#include "llm/runtime_slot_manager.h"
 #include "llm/speculative_decoder.h"
 #include "llm/lookup_decoder.h"
 #include "rag/self_rag.h"
@@ -138,6 +139,7 @@ public:
     struct ModelInfo {
         std::string model_id;
         std::shared_ptr<ILLMPlugin> plugin;
+        std::string runtime_slot_id;
         size_t active_requests = 0;
         double avg_response_time_ms = 0.0;
         size_t total_requests = 0;
@@ -150,6 +152,8 @@ public:
         int priority = 0;
         std::chrono::milliseconds timeout{30000};
         bool allow_caching = true;
+        /// Exact provider-owned runtime slot. Required for runtime-slot models.
+        std::string runtime_slot_id;
         std::string preferred_model_id;  // Optional model preference
         std::optional<ModelSelectionProfile> selection_profile;
         std::optional<ModelHostInventory> host_inventory;
@@ -188,6 +192,11 @@ public:
      *       load its registered LoRA adapters on the replacement plugin.
      */
     void registerModel(const std::string& model_id, std::shared_ptr<ILLMPlugin> plugin);
+    [[nodiscard]] RuntimeSlotOutcome<RuntimeSlotStatus> registerRuntimeSlot(
+        std::shared_ptr<RuntimeSlotManager> manager,
+        const RuntimeSlotConfig& slot,
+        const std::string& model_path,
+        const json& plugin_config);
     
     /**
      * @brief Remove a model plugin from routing.
@@ -234,6 +243,10 @@ public:
                          const std::string& path,
                          float scale = 1.0f,
                          const std::string& model_id = "");
+    [[nodiscard]] RuntimeSlotOutcome<RuntimeSlotStatus> loadLoRAAdapterForSlot(
+        const RuntimeLoRABindingIdentity& binding,
+        const std::string& path,
+        float scale = 1.0F);
 
     bool unloadLoRAAdapter(const std::string& adapter_id,
                            const std::string& model_id = "");
@@ -285,12 +298,17 @@ public:
 
     // Inference submission
     /**
-     * @brief Submit.
+     * @brief Submit a request with exact selected-model token admission.
      * @param[in] request Input parameter.
-     * @return Return value.
+     * @return Handle for the accepted queued request.
+     * @throws InferenceAdmissionRejected if the selected plugin lacks tokenizer
+     *         extension v1, tokenization fails, or the exact prompt/system token
+     *         count exceeds the configured batch limit.
      */
     InferenceHandle submit(const EnhancedInferenceRequest& request);
 
+    /// @copybrief submit
+    /// @throws InferenceAdmissionRejected under the same tokenizer admission rules.
     std::string submitAsync(
         const EnhancedInferenceRequest& request,
         std::function<void(const InferenceResponse&)> callback
@@ -299,10 +317,11 @@ public:
     using TokenCallback = std::function<void(std::string_view token, bool is_final)>;
 
     /**
-     * @brief Submit Streaming.
+     * @brief Submit a streaming request after exact selected-model token admission.
      * @param[in] request Input parameter.
      * @param[in] callback Input parameter.
-     * @return Return value.
+     * @return Handle for the accepted queued request.
+     * @throws InferenceAdmissionRejected under the same tokenizer admission rules.
      */
     InferenceHandle submitStreaming(
         const EnhancedInferenceRequest& request,
@@ -405,43 +424,13 @@ public:
      */
     void setSelfRAGCriticCallback(SelfRAGCriticCallback cb);
 
-    // ── STUB #262 bridge — target logit injection ─────────────────────────
-
-    using TargetLogitsFn = std::function<
-        std::vector<std::vector<float>>(
-            const InferenceRequest&            /*request*/,
-            size_t                             /*K*/,
-            size_t                             /*vocab_size*/,
-            std::shared_ptr<ILLMPlugin>        /*target_plugin*/)>;
-
-    /**
-     * @brief Set Target Logits Fn.
-     * @param[in] fn Input parameter.
-     */
-    void setTargetLogitsFn(TargetLogitsFn fn);
-
-    // ── STUB #263 bridge — tokenizer injection ────────────────────────────
-
-    using TokenizerFn = std::function<std::vector<int>(const std::string& text,
-                                                       size_t             vocab_size)>;
-
-    /**
-     * @brief Set Tokenizer Fn.
-     * @param[in] fn Input parameter.
-     */
-    void setTokenizerFn(TokenizerFn fn);
-
-    /**
-     * @brief Clear Tokenizer Fn.
-     */
-    void clearTokenizerFn();
-
 private:
     Config config_;
     std::atomic<bool> running_{false};
 
     // Optional shared worker pool (nullptr → private worker threads used)
     std::shared_ptr<SharedWorkerPool> shared_pool_;
+    std::shared_ptr<RuntimeSlotManager> runtime_manager_;
 
     // Core components
     std::unique_ptr<LLMPrefixCache> prefix_cache_;
@@ -467,13 +456,6 @@ private:
     SelfRAGRetrievalCallback self_rag_retrieval_cb_;
     SelfRAGCriticCallback self_rag_critic_cb_;
     mutable std::mutex self_rag_mutex_;
-    // STUB #262 bridge — target logit injection.
-    TargetLogitsFn target_logits_fn_;
-    mutable std::mutex target_logits_fn_mutex_;
-    // STUB #263 bridge — tokenizer injection.
-    TokenizerFn tokenizer_fn_;
-    mutable std::mutex tokenizer_fn_mutex_;
-
     // Lookup decoder (n-gram based, draft-model-free).
     // nullptr when enable_lookup_decoding == false.
     std::unique_ptr<LookupDecoder> lookup_decoder_;
@@ -523,6 +505,14 @@ private:
         std::chrono::steady_clock::time_point deadline;
         std::promise<InferenceResponse> promise;
         std::function<void(const InferenceResponse&)> callback;
+        std::string selected_model_id;
+        std::optional<InferencePlacementPlan> selected_plan;
+        std::shared_ptr<ILLMPlugin> selected_plugin;
+        std::string selected_runtime_slot_id;
+        std::uint64_t selected_model_generation = 0;
+        std::vector<int> prompt_token_ids;
+        std::vector<int> system_prompt_token_ids;
+        size_t admitted_token_count = 0;
         // Shared cancellation token — held by the InferenceHandle so
         // InferenceHandle::cancel() propagates here immediately.
         std::shared_ptr<std::atomic<bool>> cancel_token =
@@ -567,6 +557,19 @@ private:
      * @details Forms batches from the internal queue and submits processBatch() tasks to shared_pool_ rather than executing them inline.
      */
     void batchCoordinatorLoop();
+
+    /**
+     * @brief Resolve selection and exact tokenizer admission before queue insertion.
+     * @param request Request to admit.
+     * @param tracked Request state populated with selected model, placement and
+     *                exact token IDs.
+     * @throws InferenceAdmissionRejected when the selected plugin lacks the
+     *         versioned tokenizer extension, tokenization fails, or the exact
+     *         prompt/system count exceeds the per-batch token limit.
+     * @throws ModelSelectionFailure when model selection fails.
+     */
+    void admitRequest(const EnhancedInferenceRequest& request,
+                      const std::shared_ptr<TrackedRequest>& tracked);
     
     // Cache integration
     /**
@@ -597,13 +600,15 @@ private:
      * @param[in] request Input parameter.
      * @param[in] response Input parameter.
      * @param[in] cache_key Identity captured before model execution.
+     * @param[in] prompt_token_ids Exact selected-model token IDs captured at admission.
      * @note The identity is not recomputed after generation; replaced model
      *       generations cannot reuse this entry.
      */
     void updateCache(
         const InferenceRequest& request,
         const InferenceResponse& response,
-        const std::string& cache_key);
+        const std::string& cache_key,
+        const std::vector<int>& prompt_token_ids);
     
     // Load balancing
     /**
@@ -611,7 +616,9 @@ private:
      * @param[in] request Input parameter.
      * @return Return value.
      */
-    std::string selectModel(const EnhancedInferenceRequest& request);
+    std::string selectModel(
+        const EnhancedInferenceRequest& request,
+        std::optional<InferencePlacementPlan>& selected_plan);
     /**
      * @brief Update Model Stats.
      * @param[in] model_id Identifier of the model.
@@ -648,14 +655,6 @@ private:
      */
     std::vector<float> computeEmbeddingForCache(const std::string& text);
 
-    /**
-     * @brief Build a token-ID sequence for a given prompt.
-     * @param[in] text Input parameter.
-     * @return Return value.
-     * @details Uses the rough heuristic of 4 chars ≈ 1 token as a lightweight approximation. A real tokenizer call would be required for exact counts, but the ILLMPlugin interface does not expose a standalone tokenize() method at this level of abstraction.
-     */
-    static std::vector<int> estimateTokenSequence(const std::string& text);
-
     // Statistics updates
     /**
      * @brief Record Cache Hit.
@@ -681,7 +680,9 @@ private:
      * @brief Record Speculative Step.
      * @param[in] result Input parameter.
      */
-    void recordSpeculativeStep(const SpeculativeDecoder::VerifyResult& result);
+    void recordSpeculativeStep(
+        const SpeculativeDecoder::VerifyResult& result,
+        size_t proposal_count);
 
     /**
      * @brief Speculative decoding helpers Returns true and fills `response` when speculative generation succeeds.
@@ -689,10 +690,10 @@ private:
      * @param[in] target_plugin Input parameter.
      * @param[in] draft_plugin Input parameter.
      * @param[in,out] response Input/output parameter.
-     * @return True when the operation succeeds.
-     * @details Returns false to fall back to standard generation.
+     * @return Typed success or fail-closed multi-token outcome.
+     * @details Unsupported backends never fall back to ordinary generation.
      */
-    bool trySpeculativeGeneration(
+    MultiTokenOutcome trySpeculativeGeneration(
         const InferenceRequest&    request,
         std::shared_ptr<ILLMPlugin> target_plugin,
         std::shared_ptr<ILLMPlugin> draft_plugin,

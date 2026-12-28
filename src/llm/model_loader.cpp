@@ -19,6 +19,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include "../../llama.cpp/src/llama-ext.h"
 #include <cstring>
 #include <filesystem>
 #include <mutex>
@@ -37,6 +38,7 @@ struct LlamaLoadLogCaptureState {
     bool assigned_cpu = false;
     bool assigned_non_cpu = false;
     bool backend_cpu_only_hint = false;
+    bool flash_attention_forced_off = false;
     ggml_log_callback passthrough_callback = nullptr;
     void* passthrough_user_data = nullptr;
 };
@@ -85,7 +87,25 @@ InferencePlacementRequest decodePlacementRequest(const json& config,
     result.lookup_table_bytes = raw.value("lookup_table_bytes", std::uint64_t{0});
     result.moe_resident_bytes = raw.value("moe_resident_bytes", std::uint64_t{0});
     result.resident_moe_experts = raw.value("resident_moe_experts", 0U);
+    result.moe_cache_size_bytes =
+        raw.value("moe_cache_size_bytes", std::uint64_t{0});
+    result.moe_cache_cpu_share = raw.value("moe_cache_cpu_share", 0.0F);
+    result.layer_loop_count = raw.value("layer_loop_count", 0U);
     result.kv_cache_precision = raw.at("kv_cache_precision").get<std::string>();
+    const auto kv_residency = raw.at("kv_residency").get<std::string>();
+    if (kv_residency == "gpu-only") {
+        result.kv_residency = InferenceKvResidency::GpuOnly;
+    } else if (kv_residency == "host-only") {
+        result.kv_residency = InferenceKvResidency::HostOnly;
+    } else if (kv_residency ==
+               "prefer-gpu-with-host-if-infeasible") {
+        result.kv_residency =
+            InferenceKvResidency::PreferGpuWithHostIfInfeasible;
+    } else {
+        throw std::invalid_argument(
+            "kv_residency must be exactly one of gpu-only, host-only, "
+            "prefer-gpu-with-host-if-infeasible");
+    }
     result.use_mmap = raw.at("use_mmap").get<bool>();
     result.use_mlock = raw.at("use_mlock").get<bool>();
     for (const auto& device : raw.at("devices")) {
@@ -137,6 +157,10 @@ static void llamaLoadLogCaptureCallback(ggml_log_level level, const char* text, 
         if (line.find("backend_ptrs.size() = 1") != std::string::npos ||
             line.find("assigned to device CPU") != std::string::npos) {
             state->backend_cpu_only_hint = true;
+        }
+        if (line.find("flash_attn is not compatible") != std::string::npos ||
+            line.find("forcing off") != std::string::npos) {
+            state->flash_attention_forced_off = true;
         }
     }
 }
@@ -1008,9 +1032,10 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
 
     llama_model_params model_params = llama_model_default_params();
     model_params.n_gpu_layers = llama_parameters.n_gpu_layers;
+    model_params.load_mtp = llama_parameters.load_mtp;
     std::vector<ggml_backend_dev_t> selected_devices;
     ggml_backend_load_all();
-    selected_devices.reserve(placement_request.devices.size());
+    selected_devices.reserve(placement_request.devices.size() + 1);
     for (const auto& requested : placement_request.devices) {
         ggml_backend_dev_t matched = nullptr;
         for (std::size_t index = 0; index < ggml_backend_dev_count(); ++index) {
@@ -1044,8 +1069,14 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
         }
         selected_devices.push_back(matched);
     }
+    selected_devices.push_back(nullptr);
     model_params.devices =
-        selected_devices.empty() ? nullptr : selected_devices.data();
+        placement_request.devices.empty() ? nullptr : selected_devices.data();
+    if (llama_parameters.split_mode != "layer") {
+        return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
+            "Exact placement produced an unsupported llama.cpp split mode");
+    }
+    model_params.split_mode = LLAMA_SPLIT_MODE_LAYER;
     model_params.tensor_split =
         llama_parameters.tensor_split.empty() ? nullptr
                                               : llama_parameters.tensor_split.data();
@@ -1083,19 +1114,26 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
             "llama.cpp model training context is below the exact planned context");
     }
     ctx_params.n_batch = llama_parameters.n_batch;
+    ctx_params.n_ubatch = llama_parameters.n_ubatch;
+    ctx_params.n_seq_max = llama_parameters.n_seq_max;
+    ctx_params.offload_kqv = llama_parameters.offload_kqv;
+    const auto llama_kv_type = [](const std::string& precision) -> ggml_type {
+        if (precision == "f16") return GGML_TYPE_F16;
+        if (precision == "bf16") return GGML_TYPE_BF16;
+        if (precision == "q8_0") return GGML_TYPE_Q8_0;
+        throw std::invalid_argument(
+            "unsupported exact KV cache precision: " + precision);
+    };
+    ctx_params.type_k = llama_kv_type(llama_parameters.kv_cache_precision);
+    ctx_params.type_v = llama_kv_type(llama_parameters.kv_cache_precision);
     ctx_params.n_threads = config_obj.value("n_threads", 8);
-#ifdef LLAMA_FLASH_ATTN
     ctx_params.flash_attn_type =
         llama_parameters.flash_attention
             ? LLAMA_FLASH_ATTN_TYPE_ENABLED
             : LLAMA_FLASH_ATTN_TYPE_DISABLED;
-#else
-    if (llama_parameters.flash_attention) {
-        return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
-            "planned Flash Attention is unavailable in this llama.cpp build");
-    }
-    ctx_params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
-#endif
+    ctx_params.moe_cache_size =
+        static_cast<std::size_t>(llama_parameters.moe_cache_size_bytes);
+    ctx_params.moe_cache_cpu_share = llama_parameters.moe_cache_cpu_share;
     
     // Configure RoPE scaling (Phase 3.1)
     if (config_obj.value("rope_scaling_enabled", false)) {
@@ -1168,9 +1206,54 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
         return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_CONTEXT_CREATION_FAILED,
             fmt::format("Failed to create context for model: {}", model_id));
     }
+    if (!llama_graph_reserve(lctx_guard.get(), 1, 1, 1)) {
+        return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
+            "llama.cpp could not reserve the exact planned context graph");
+    }
+    if (llama_parameters.flash_attention &&
+        log_capture.state().flash_attention_forced_off) {
+        return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
+            "llama.cpp forced off the exact planned Flash Attention mode");
+    }
+    if (llama_parameters.load_mtp &&
+        llama_model_n_layer_nextn(lmodel_guard.get()) <= 0) {
+        return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
+            "llama.cpp model does not declare native MTP layers");
+    }
+    if (llama_parameters.moe_cache_size_bytes != 0 &&
+        llama_model_n_expert(lmodel_guard.get()) <= 0) {
+        return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
+            "MoE cache controls were requested for a non-MoE model");
+    }
     if (llama_n_ctx(lctx_guard.get()) != ctx_params.n_ctx) {
         return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
             "llama.cpp changed the exact planned context");
+    }
+
+    std::uint64_t observed_host_kv_bytes = 0;
+    std::map<std::string, std::uint64_t> observed_device_kv_bytes;
+    for (const auto& [buffer, memory] : llama_get_memory_breakdown(lctx_guard.get())) {
+        if (memory.context == 0) continue;
+        if (ggml_backend_buft_is_host(buffer)) {
+            observed_host_kv_bytes += memory.context;
+            continue;
+        }
+        auto* device = ggml_backend_buft_get_device(buffer);
+        if (!device || !ggml_backend_dev_name(device)) {
+            return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
+                "llama.cpp reported KV memory without an exact device");
+        }
+        observed_device_kv_bytes[ggml_backend_dev_name(device)] += memory.context;
+    }
+    if (observed_host_kv_bytes != placement_plan.kv_bytes_host ||
+        observed_device_kv_bytes != placement_plan.kv_bytes_per_device) {
+        return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
+            "llama.cpp observed KV device/memory differs from the exact placement plan");
+    }
+    if (llama_parameters.offload_kqv !=
+        (placement_plan.kv_bytes_host == 0)) {
+        return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
+            "llama.cpp observed offload_kqv residency differs from the exact placement plan");
     }
 
     const std::string loaded_model_fingerprint =
@@ -1222,6 +1305,14 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
     model->info.metadata["runtime_llama_assigned_cpu_tensors"] = log_capture.state().assigned_cpu;
     model->info.metadata["runtime_llama_assigned_non_cpu_tensors"] = log_capture.state().assigned_non_cpu;
     model->info.metadata["runtime_llama_backend_cpu_only_hint"] = log_capture.state().backend_cpu_only_hint;
+    model->info.metadata["runtime_kv_residency"] =
+        placement_plan.kv_residency;
+    model->info.metadata["runtime_offload_kqv"] =
+        llama_parameters.offload_kqv;
+    model->info.metadata["runtime_kv_bytes_host"] =
+        observed_host_kv_bytes;
+    model->info.metadata["runtime_kv_bytes_per_device"] =
+        observed_device_kv_bytes;
 
     auto* result = model.get();
     models_[model_id] = model;

@@ -31,6 +31,19 @@ file(GLOB LLM_MODULE_TEST_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp"
 )
 
+# Batch D architecture-capability tests are intentionally part of the normal
+# focused-test graph. Keep them explicit so accidental glob exclusions fail at
+# configure time instead of silently dropping the release contracts.
+set(_llm_batch_d_contract_test_sources
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_attention_capability_gates.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_moe_residency_contract.cpp"
+)
+foreach(_required_source IN LISTS _llm_batch_d_contract_test_sources)
+    if(NOT EXISTS "${_required_source}")
+        message(FATAL_ERROR "Required Batch D contract test is missing: ${_required_source}")
+    endif()
+endforeach()
+
 set(_llm_wiki_private_include_dir
     "${THEMIS_ROOT_DIR}/plugins/themisdb_llm_wiki/include")
 set(_llm_wiki_private_orchestrator_header
@@ -161,7 +174,10 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
             OR _stem STREQUAL "test_training_portable_binding"
             OR _stem STREQUAL "test_adapter_blob_store"
             OR _stem STREQUAL "test_llm_inference_admission"
-            OR _stem STREQUAL "test_agent_skills_host_bootstrap"))
+            OR _stem STREQUAL "test_lookup_table_persistence"
+            OR _stem STREQUAL "test_agent_skills_host_bootstrap"
+            OR _stem STREQUAL "test_multi_token_strategy"
+            OR _stem STREQUAL "test_inference_engine_multi_token_integration"))
         message(STATUS "Not registering ${_stem}: THEMIS_ENABLE_LLM is OFF")
         continue()
     endif()
@@ -203,12 +219,25 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
         continue()
     endif()
 
-    if(_stem STREQUAL "test_subagent_orchestration_focused")
-        message(STATUS "Skipping legacy empty LLM focused test target: ${_stem}")
-        continue()
-    endif()
-
     add_executable(${_target} "${_src}")
+    if(THEMIS_BUILD_MODULAR AND THEMIS_ENABLE_LLM
+       AND _stem STREQUAL "test_inference_engine_multi_token_integration")
+        if(NOT TARGET themis_llm)
+            message(FATAL_ERROR "Multi-token engine tests require themis_llm")
+        endif()
+        target_link_libraries(${_target} PRIVATE themis_llm)
+        themis_llm_rescan_sharding_dependencies(${_target})
+    endif()
+    if(THEMIS_BUILD_MODULAR AND THEMIS_ENABLE_LLM
+       AND (_stem STREQUAL "test_runtime_slot_manager"
+            OR _stem STREQUAL "test_runtime_slot_contract"
+            OR _stem STREQUAL "test_subagent_orchestration_focused"))
+        if(NOT TARGET themis_llm)
+            message(FATAL_ERROR "Runtime-slot focused tests require themis_llm")
+        endif()
+        target_link_libraries(${_target} PRIVATE themis_llm)
+        themis_llm_rescan_sharding_dependencies(${_target})
+    endif()
     target_sources(${_target} PRIVATE
         ${_llm_observability_link_sources}
     )
@@ -221,7 +250,10 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
     # `themis_core`. Ensure focused LLM tests have the plugin implementation
     # available by compiling the plugin sources directly into the test target.
     if((THEMIS_BUILD_MODULAR AND
-        NOT _stem STREQUAL "test_llm_timeout_cancellation")
+        NOT _stem STREQUAL "test_llm_timeout_cancellation"
+        AND NOT _stem STREQUAL "test_runtime_slot_manager"
+        AND NOT _stem STREQUAL "test_runtime_slot_contract"
+        AND NOT _stem STREQUAL "test_subagent_orchestration_focused")
        OR _stem STREQUAL "test_inference_performance")
         target_sources(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/src/llama_cpp/llama_cpp_plugin.cpp
@@ -599,7 +631,9 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
         spdlog::spdlog
         Threads::Threads
     )
-    if(_stem STREQUAL "test_llm_inference_admission" AND TARGET themis_llm)
+    if((_stem STREQUAL "test_llm_inference_admission"
+        OR _stem STREQUAL "test_lookup_table_persistence")
+       AND TARGET themis_llm)
         target_link_libraries(${_target} PRIVATE themis_llm)
     endif()
     if(_stem STREQUAL "test_model_selection_policy" AND TARGET themis_llm)

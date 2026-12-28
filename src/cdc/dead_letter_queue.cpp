@@ -19,6 +19,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstdio>
+#include <limits>
 #include <string_view>
 
 namespace themis {
@@ -26,11 +27,43 @@ namespace cdc {
 
 #ifdef THEMIS_TEST_BUILD
 std::atomic<bool> DeadLetterQueue::test_fail_next_remove_{false};
+std::atomic<bool> DeadLetterQueue::test_pause_next_enqueue_{false};
+std::atomic<bool> DeadLetterQueue::test_enqueue_paused_{false};
+std::atomic<bool> DeadLetterQueue::test_resume_enqueue_{true};
+std::atomic<bool> DeadLetterQueue::test_fail_enqueue_batches_{false};
 
 void DeadLetterQueue::TestHooks::failNextRemove() noexcept {
     DeadLetterQueue::test_fail_next_remove_.store(true);
 }
+
+void DeadLetterQueue::TestHooks::pauseNextEnqueue() noexcept {
+    DeadLetterQueue::test_enqueue_paused_.store(false);
+    DeadLetterQueue::test_resume_enqueue_.store(false);
+    DeadLetterQueue::test_pause_next_enqueue_.store(true);
+}
+
+bool DeadLetterQueue::TestHooks::waitForEnqueuePause(
+    std::chrono::milliseconds timeout) noexcept {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!DeadLetterQueue::test_enqueue_paused_.load()) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::yield();
+    }
+    return true;
+}
+
+void DeadLetterQueue::TestHooks::resumeEnqueue() noexcept {
+    DeadLetterQueue::test_resume_enqueue_.store(true);
+}
+
+void DeadLetterQueue::TestHooks::failEnqueueBatches(bool enabled) noexcept {
+    DeadLetterQueue::test_fail_enqueue_batches_.store(enabled);
+}
 #endif
+
+thread_local size_t DeadLetterQueue::operation_depth_{0};
 
 namespace {
 
@@ -135,11 +168,21 @@ DLQEntry DLQEntry::fromJson(const nlohmann::json& j) {
 // ===== DeadLetterQueue Implementation =====
 
 DeadLetterQueue::DeadLetterQueue(rocksdb::TransactionDB* db,
-                                 rocksdb::ColumnFamilyHandle* cf)
-    : db_(db), cf_(cf) {
+                                 rocksdb::ColumnFamilyHandle* cf,
+                                 bool enabled)
+    : db_(db), cf_(cf), enabled_(enabled) {
     if (!db_) {
         throw std::invalid_argument("DeadLetterQueue: db cannot be null");
     }
+}
+
+DeadLetterQueue::OperationGuard::OperationGuard(DeadLetterQueue& queue)
+    : queue_(queue) {
+    queue_.beginOperation();
+}
+
+DeadLetterQueue::OperationGuard::~OperationGuard() {
+    queue_.endOperation();
 }
 
 std::string DeadLetterQueue::makeKey(uint64_t dlq_sequence) const {
@@ -161,13 +204,47 @@ std::string DeadLetterQueue::makeKey(uint64_t dlq_sequence) const {
 DLQEntry DeadLetterQueue::enqueue(const Changefeed::ChangeEvent& event,
                                   const std::string& failure_reason,
                                   int attempt_count) {
-    std::lock_guard<std::mutex> lock(sequence_mutex_);
+    return enqueueBatch({event}, failure_reason, attempt_count).front();
+}
+
+std::vector<DLQEntry> DeadLetterQueue::enqueueBatch(
+    const std::vector<Changefeed::ChangeEvent>& events,
+    const std::string& failure_reason,
+    int attempt_count) {
+    OperationGuard operation(*this);
+    if (events.empty()) {
+        return {};
+    }
+#ifdef THEMIS_TEST_BUILD
+    if (test_fail_enqueue_batches_.load()) {
+        throw error::dbOperationFailed(
+            "DLQ batch enqueue", "injected batch write failure");
+    }
+#endif
+#ifdef THEMIS_TEST_BUILD
+    if (test_pause_next_enqueue_.exchange(false)) {
+        test_enqueue_paused_.store(true);
+        while (!test_resume_enqueue_.load()) {
+            std::this_thread::yield();
+        }
+        test_enqueue_paused_.store(false);
+    }
+#endif
+
+    rocksdb::WriteOptions write_opts;
+    write_opts.sync = true;
+    std::unique_ptr<rocksdb::Transaction> transaction(
+        db_->BeginTransaction(write_opts));
+    if (!transaction) {
+        throw error::dbOperationFailed(
+            "DLQ enqueue", "BeginTransaction failed");
+    }
 
     rocksdb::ReadOptions read_opts;
     std::string seq_value;
     auto* column_family = cf_ ? cf_ : db_->DefaultColumnFamily();
-    const auto read_status =
-        db_->Get(read_opts, column_family, SEQUENCE_KEY, &seq_value);
+    const auto read_status = transaction->GetForUpdate(
+        read_opts, column_family, SEQUENCE_KEY, &seq_value, true);
 
     uint64_t previous_sequence = 0;
     if (read_status.ok()) {
@@ -182,36 +259,55 @@ DLQEntry DeadLetterQueue::enqueue(const Changefeed::ChangeEvent& event,
     } else if (!read_status.IsNotFound()) {
         throw error::sequenceGenerationFailed(read_status.ToString());
     }
-
-    DLQEntry entry;
-    entry.dlq_sequence   = previous_sequence + 1;
-    entry.event          = event;
-    entry.failure_reason = failure_reason;
-    entry.attempt_count  = attempt_count;
-    entry.enqueued_at_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                               std::chrono::system_clock::now().time_since_epoch())
-                               .count();
-
-    const std::string key   = makeKey(entry.dlq_sequence);
-    const std::string value = entry.toJson().dump();
-
-    rocksdb::WriteBatch batch;
-    batch.Put(column_family, SEQUENCE_KEY,
-              std::to_string(entry.dlq_sequence));
-    batch.Put(column_family, key, value);
-
-    rocksdb::WriteOptions write_opts;
-    write_opts.sync = true;
-    const rocksdb::Status s = db_->Write(write_opts, &batch);
-    if (!s.ok()) {
-        THEMIS_ERROR("DeadLetterQueue: failed to enqueue event (key={}): {}",
-                     event.key, s.ToString());
-        throw error::dbOperationFailed("DLQ enqueue", s.ToString());
+    if (events.size() >
+            std::numeric_limits<uint64_t>::max() - previous_sequence) {
+        throw error::sequenceGenerationFailed(
+            "persisted DLQ sequence counter exhausted");
     }
 
-    THEMIS_WARN("DeadLetterQueue: enqueued event (key={}, dlq_seq={}, attempts={}): {}",
-                event.key, entry.dlq_sequence, attempt_count, failure_reason);
-    return entry;
+    std::vector<DLQEntry> entries;
+    entries.reserve(events.size());
+    const auto enqueued_at_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+    uint64_t next_sequence = previous_sequence;
+    rocksdb::Status s;
+    for (const auto& event : events) {
+        DLQEntry entry;
+        entry.dlq_sequence = ++next_sequence;
+        entry.event = event;
+        entry.failure_reason = failure_reason;
+        entry.attempt_count = attempt_count;
+        entry.enqueued_at_ms = enqueued_at_ms;
+        s = transaction->Put(
+            column_family,
+            makeKey(entry.dlq_sequence),
+            entry.toJson().dump());
+        if (!s.ok()) {
+            break;
+        }
+        entries.push_back(std::move(entry));
+    }
+    if (s.ok()) {
+        s = transaction->Put(
+            column_family, SEQUENCE_KEY, std::to_string(next_sequence));
+    }
+    if (s.ok()) {
+        s = transaction->Commit();
+    }
+    if (!s.ok()) {
+        THEMIS_ERROR(
+            "DeadLetterQueue: failed to enqueue batch (count={}): {}",
+            events.size(), s.ToString());
+        throw error::dbOperationFailed("DLQ batch enqueue", s.ToString());
+    }
+
+    THEMIS_WARN(
+        "DeadLetterQueue: enqueued batch (count={}, first_seq={}, last_seq={}, "
+        "attempts={}): {}",
+        entries.size(), entries.front().dlq_sequence,
+        entries.back().dlq_sequence, attempt_count, failure_reason);
+    return entries;
 }
 
 DLQEntry DeadLetterQueue::getEntry(uint64_t dlq_sequence) const {
@@ -240,6 +336,7 @@ DLQEntry DeadLetterQueue::getEntry(uint64_t dlq_sequence) const {
  */
 Changefeed::ChangeEvent DeadLetterQueue::replay(uint64_t dlq_sequence,
                                                  Changefeed& changefeed) {
+    OperationGuard operation(*this);
     DLQEntry entry = getEntry(dlq_sequence);
 
     if (entry.event.metadata.contains("_compressed") &&
@@ -434,6 +531,57 @@ size_t DeadLetterQueue::size() const {
     }
 
     return count;
+}
+
+void DeadLetterQueue::setEnabled(bool enabled) {
+    std::unique_lock<std::mutex> lock(lifecycle_mutex_);
+    if (!enabled) {
+        // Close admission while holding the same fence used by beginOperation().
+        // Condition-variable waiting releases this lock, so any caller which
+        // races with disable sees the disabled state and cannot extend the drain.
+        enabled_.store(false, std::memory_order_release);
+        if (operation_depth_ != 0) {
+            // A synchronous replay subscriber requested disable from inside an
+            // active DLQ operation on this thread. Admission is closed already;
+            // do not wait on the operation guard that this call is part of.
+            return;
+        }
+    }
+    operation_cv_.wait(
+        lock,
+        [this] { return active_operations_ == 0; });
+    if (enabled) {
+        enabled_.store(true, std::memory_order_release);
+    }
+}
+
+bool DeadLetterQueue::isEnabled() const {
+    return enabled_.load(std::memory_order_acquire);
+}
+
+void DeadLetterQueue::beginOperation() {
+    std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+    if (!isEnabled()) {
+        throw CDCException(
+            ErrorCode::INVALID_CONFIGURATION,
+            ErrorSeverity::FAILURE,
+            "DeadLetterQueue is disabled");
+    }
+    ++active_operations_;
+    ++operation_depth_;
+}
+
+void DeadLetterQueue::endOperation() noexcept {
+    {
+        std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+        if (active_operations_ > 0) {
+            --active_operations_;
+        }
+        if (operation_depth_ > 0) {
+            --operation_depth_;
+        }
+    }
+    operation_cv_.notify_all();
 }
 
 } // namespace cdc

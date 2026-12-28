@@ -1,0 +1,1 @@
+C:/Projects/ThemisDB/_artifacts/batch-c-review/bin/tests_by_module/transaction/Release/module_transaction_test_transaction_stress_focused.exe

@@ -137,8 +137,19 @@ uint32_t ConsumerGroupManager::partitionForConsumer(const std::string &consumer_
 ConsumerGroupManager::ConsumerGroupManager(
     rocksdb::TransactionDB *db, rocksdb::ColumnFamilyHandle *cf,
     std::chrono::milliseconds ownership_lease_duration)
+    : ConsumerGroupManager(
+          db,
+          cf,
+          ownership_lease_duration,
+          [] { return std::chrono::system_clock::now(); }) {}
+
+ConsumerGroupManager::ConsumerGroupManager(
+    rocksdb::TransactionDB *db, rocksdb::ColumnFamilyHandle *cf,
+    std::chrono::milliseconds ownership_lease_duration,
+    WallClockProvider wall_clock)
     : db_(db), cf_(cf), instance_id_(generateLeaseInstanceId()),
-      ownership_lease_duration_(ownership_lease_duration) {
+      ownership_lease_duration_(ownership_lease_duration),
+      wall_clock_(std::move(wall_clock)) {
     if (!db_) {
         throw error::invalidArgument("ConsumerGroupManager: db cannot be null");
     }
@@ -146,6 +157,24 @@ ConsumerGroupManager::ConsumerGroupManager(
         throw error::invalidArgument(
             "ownership_lease_duration", "must be positive");
     }
+    if (!wall_clock_) {
+        throw error::invalidArgument("wall_clock", "must not be empty");
+    }
+}
+
+ConsumerGroupManager::ConsumerGroupManager(
+    rocksdb::TransactionDB* db, rocksdb::ColumnFamilyHandle* cf,
+    std::chrono::milliseconds ownership_lease_duration,
+    std::shared_ptr<utils::IWallClockProvider> wall_clock)
+    : ConsumerGroupManager(
+          db,
+          cf,
+          ownership_lease_duration,
+          utils::wallClockProvider(std::move(wall_clock))) {}
+
+std::chrono::system_clock::time_point
+ConsumerGroupManager::wallClockNow() const {
+    return wall_clock_();
 }
 
 // ============================================================
@@ -539,7 +568,7 @@ void ConsumerGroupManager::claimOwnerLocked(
             lock_status.ToString());
     }
     OwnershipLease next;
-    const auto now = std::chrono::system_clock::now();
+    const auto now = wallClockNow();
     if (lock_status.ok()) {
         const auto current = readOwnershipLease(owner, config.group_id);
         const bool expired = current.expires_at <= now;
@@ -955,7 +984,7 @@ void ConsumerGroupManager::recordDelivery(
     if (lease.consumer_id != consumer_id ||
         lease.instance_id != instance_id_ ||
         local_lease_epochs_[group_id][partition] != lease.epoch ||
-        lease.expires_at <= std::chrono::system_clock::now()) {
+        lease.expires_at <= wallClockNow()) {
         throw error::invalidArgument(
             "consumer_id", "consumer-group lease is stale");
     }
@@ -1007,7 +1036,7 @@ void ConsumerGroupManager::recordDelivery(
     const auto encoded_inflight = nlohmann::json{
         {"consumer_id", consumer_id},
         {"delivered_at_ms",
-         millisecondsSinceEpoch(std::chrono::system_clock::now())},
+         millisecondsSinceEpoch(wallClockNow())},
         {"delivery_count", delivery_count}}
         .dump();
     const auto put_status =
@@ -1154,7 +1183,7 @@ ConsumerGroupManager::fetchEventsAtLeastOnce(const std::string &group_id, const 
 
     const size_t effective_limit = (limit == 0) ? 100 : limit;
     const auto timeout           = std::chrono::milliseconds(ack_timeout_ms);
-    const auto now               = std::chrono::system_clock::now();
+    const auto now               = wallClockNow();
 
     // Step 1: Read group config, committed offset, and in-flight state.
     ConsumerGroupConfig cfg;
@@ -1367,10 +1396,23 @@ void ConsumerGroupManager::acknowledgeEvents(const std::string &group_id, const 
         local_group->second.find(partition) != local_group->second.end();
     if (owner_lease.consumer_id != consumer_id ||
         owner_lease.instance_id != instance_id_ || !has_local_lease ||
-        local_group->second.at(partition) != owner_lease.epoch ||
-        owner_lease.expires_at <= std::chrono::system_clock::now()) {
+        local_group->second.at(partition) != owner_lease.epoch) {
         throw error::invalidArgument(
             "consumer_id", "consumer-group ownership lease is stale");
+    }
+    const auto renewal_now = wallClockNow();
+    OwnershipLease renewed_lease = owner_lease;
+    renewed_lease.expires_at =
+        renewal_now + ownership_lease_duration_;
+    const auto renew_status =
+        cf_ ? acknowledgement->Put(
+                  cf_, owner_key, encodeOwnershipLease(renewed_lease))
+            : acknowledgement->Put(
+                  owner_key, encodeOwnershipLease(renewed_lease));
+    if (!renew_status.ok()) {
+        throw error::dbOperationFailed(
+            "Renew group lease for acknowledgement",
+            renew_status.ToString());
     }
 
     const auto offset_key =
@@ -1514,7 +1556,7 @@ InFlightStats ConsumerGroupManager::getInFlightStats(const std::string &group_id
     stats.group_id    = group_id;
     stats.consumer_id = consumer_id;
 
-    const auto now     = std::chrono::system_clock::now();
+    const auto now     = wallClockNow();
     const auto timeout = std::chrono::milliseconds(ack_timeout_ms);
 
     /**

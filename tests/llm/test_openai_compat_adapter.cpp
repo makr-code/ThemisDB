@@ -366,6 +366,137 @@ TEST_F(BuildResponseTest, UsageBlock) {
     EXPECT_EQ(j["usage"]["total_tokens"],      20);
 }
 
+TEST_F(BuildResponseTest, ExposesAllowlistedOperationalTelemetryOnly) {
+    InferenceResponse response = makeResponse("completion-secret", 17, 9);
+    response.inference_time_ms = 90.0f;
+    response.tokens_per_second = 100.0f;
+    response.metadata = {
+        {"telemetry", {
+            {"artifact_digest", "artifact-opaque-digest"},
+            {"quantization", "Q4_K_M"},
+            {"quantization_digest", "quant-opaque-digest"},
+            {"decision_digest", "decision-opaque-digest"},
+            {"placement_reason", "selected"},
+            {"fallback_reason", "none"},
+            {"ram_bytes", uint64_t{1024}},
+            {"vram_bytes", uint64_t{2048}},
+            {"kv_bytes", uint64_t{512}},
+            {"gpu_layers", uint64_t{42}},
+            {"attention", "flash"},
+            {"draft_strategy", "draft-model"},
+            {"proposal_count", uint64_t{8}},
+            {"accepted_count", uint64_t{6}},
+            {"rejected_count", uint64_t{2}},
+            {"net_yield", 4},
+            {"moe_cache_bytes", uint64_t{4096}}
+        }},
+        {"prompt", "prompt-secret"},
+        {"completion", "completion-secret"},
+        {"retrieved_content", "retrieved-secret"},
+        {"credentials", "credential-secret"}
+    };
+
+    const json result = OpenAICompatAdapter::buildResponse(response, "model-a");
+    const json& telemetry = result["themis"]["telemetry"];
+    EXPECT_EQ(telemetry["prompt_tokens"], 17);
+    EXPECT_EQ(telemetry["output_tokens"], 9);
+    EXPECT_EQ(telemetry["artifact_digest"], "artifact-opaque-digest");
+    EXPECT_EQ(telemetry["decision_digest"], "decision-opaque-digest");
+    EXPECT_EQ(telemetry["vram_bytes"], 2048);
+    EXPECT_EQ(telemetry["proposal_count"], 8);
+    const std::string dumped = telemetry.dump();
+    EXPECT_EQ(dumped.find("prompt-secret"), std::string::npos);
+    EXPECT_EQ(dumped.find("completion-secret"), std::string::npos);
+    EXPECT_EQ(dumped.find("retrieved-secret"), std::string::npos);
+    EXPECT_EQ(dumped.find("credential-secret"), std::string::npos);
+}
+
+TEST_F(BuildResponseTest, PlacementPlanMetadataIsCompleteAndDoesNotReplaceTelemetry) {
+    InferenceResponse response = makeResponse("completion-secret", 17, 9);
+    response.success = true;
+    response.placement_plan = themis::llm::InferencePlacementPlan{};
+    auto& plan = *response.placement_plan;
+    plan.profile_id = "general-document-v1";
+    plan.model_id = "model-a";
+    plan.artifact_sha256 = "artifact-digest";
+    plan.quantization = "Q4_K_M";
+    plan.quantization_digest = "quantization-digest";
+    plan.placement_profile = "hybrid";
+    plan.artifact_file_bytes = 1000;
+    plan.gguf_tensor_bytes = 900;
+    plan.model_resident_ram_bytes = 800;
+    plan.model_bytes_per_device = {{"cuda:0", 700}};
+    plan.maximum_kv_bytes = 600;
+    plan.runtime_compute_buffer_bytes = 500;
+    plan.expected_model_file_io_bytes = 300;
+    plan.expected_page_io_bytes = 100;
+    plan.gpu_layers_per_device = {{"cuda:0", 32}};
+    plan.effective_devices = {"cuda:0"};
+    plan.attention = "flash";
+    plan.draft_strategy = "draft-model";
+    plan.resident_moe_experts = 8;
+    plan.moe_cache_size_bytes = 300;
+    plan.moe_resident_bytes = 200;
+    plan.reason_code = themis::llm::ModelSelectionReasonCode::Selected;
+    plan.decision_digest = "decision-digest";
+
+    const json result = OpenAICompatAdapter::buildResponse(response, "ignored");
+    const json& telemetry = result["themis"]["telemetry"];
+    EXPECT_EQ(result["themis"]["plan"]["decision_digest"], "decision-digest");
+    EXPECT_EQ(telemetry["plan"], "hybrid");
+    EXPECT_EQ(telemetry["artifact_digest"], "artifact-digest");
+    EXPECT_EQ(telemetry["quantization_digest"], "quantization-digest");
+    EXPECT_EQ(telemetry["decision_digest"], "decision-digest");
+    EXPECT_EQ(telemetry["placement_reason"], "SELECTED");
+    EXPECT_EQ(telemetry["ram_bytes"], 800);
+    EXPECT_EQ(telemetry["vram_bytes"], 700);
+    EXPECT_EQ(telemetry["kv_bytes"], 600);
+    EXPECT_EQ(telemetry["compute_bytes"], 500);
+    EXPECT_EQ(telemetry["ssd_bytes"], 400);
+    EXPECT_EQ(telemetry["gpu_layers_per_device"]["cuda:0"], 32);
+    EXPECT_EQ(telemetry["active_experts"], 8);
+    EXPECT_EQ(telemetry["moe_cache_bytes"], 300);
+}
+
+TEST_F(BuildResponseTest, PropagatesNamedFallbackDecisionMetadata) {
+    InferenceResponse response = makeResponse("ok", 2, 1);
+    response.placement_plan = themis::llm::InferencePlacementPlan{};
+    auto& plan = *response.placement_plan;
+    plan.profile_id = "fallback-v1";
+    plan.model_id = "fallback-model";
+    plan.decision_digest = "fallback-decision";
+    plan.fallback_from_profile_id = "primary-v1";
+    plan.fallback_reason = "PLACEMENT_INFEASIBLE: primary rejected";
+    response.fallback_reason = plan.fallback_reason;
+
+    const json result =
+        OpenAICompatAdapter::buildResponse(response, "ignored");
+    EXPECT_EQ(result["themis"]["plan"]["fallback_from_profile_id"],
+              "primary-v1");
+    EXPECT_EQ(result["themis"]["plan"]["fallback_reason"],
+              plan.fallback_reason);
+    EXPECT_EQ(result["themis"]["telemetry"]["fallback_reason"],
+              plan.fallback_reason);
+    EXPECT_EQ(result["themis"]["telemetry"]["fallback_from_profile"],
+              "primary-v1");
+}
+
+TEST_F(BuildResponseTest, FailureMetadataUsesTypedReasonAndNeverRawErrorText) {
+    InferenceResponse response = makeResponse("completion", 1, 0);
+    response.success = false;
+    response.error_message = "secret backend path /private/model.gguf";
+    response.multi_token_outcome = themis::llm::MultiTokenOutcome{
+        themis::llm::MultiTokenStatus::BACKEND_ERROR,
+        "secret backend error detail", {}, "", false};
+
+    const std::string dumped =
+        OpenAICompatAdapter::buildResponse(response, "model-a").dump();
+    EXPECT_NE(dumped.find("\"failure_reason\":\"BACKEND_ERROR\""),
+              std::string::npos);
+    EXPECT_EQ(dumped.find("secret backend"), std::string::npos);
+    EXPECT_EQ(dumped.find("/private/model.gguf"), std::string::npos);
+}
+
 TEST_F(BuildResponseTest, AutoGeneratedId) {
     auto resp = makeResponse("hi");
     json j = OpenAICompatAdapter::buildResponse(resp, "m");

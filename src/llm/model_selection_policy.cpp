@@ -190,6 +190,13 @@ Compatibility compatible(const ModelSelectionProfile& profile,
         return result;
     }
     for (const auto required : profile.required_attention) {
+        if (attentionCapabilityStatus(required) ==
+            ModelCapabilityStatus::Unsupported) {
+            result.reason = ModelSelectionReasonCode::Unsupported;
+            result.detail =
+                "sparse and linear attention are unsupported by the pinned backend";
+            return result;
+        }
         if (std::find(manifest.supported_attention.begin(),
                       manifest.supported_attention.end(), required) ==
             manifest.supported_attention.end()) {
@@ -269,6 +276,27 @@ const char* toString(ModelSelectionReasonCode reason) {
     return "UNSUPPORTED";
 }
 
+const char* toString(InferenceKvPlacementReasonCode reason) {
+    switch (reason) {
+        case InferenceKvPlacementReasonCode::Unspecified: return "unspecified";
+        case InferenceKvPlacementReasonCode::ExactGpu: return "exact-gpu";
+        case InferenceKvPlacementReasonCode::ExplicitHost: return "explicit-host";
+        case InferenceKvPlacementReasonCode::AuthorizedHostFallback:
+            return "authorized-host-fallback";
+    }
+    return "invalid";
+}
+
+const char* toString(RuntimeKvResidencyPolicy policy) {
+    switch (policy) {
+        case RuntimeKvResidencyPolicy::GpuOnly: return "gpu-only";
+        case RuntimeKvResidencyPolicy::HostOnly: return "host-only";
+        case RuntimeKvResidencyPolicy::PreferGpuWithHostIfInfeasible:
+            return "prefer-gpu-with-host-if-infeasible";
+    }
+    return "invalid";
+}
+
 nlohmann::json ModelHostInventory::toJson() const {
     const auto available_backends_sorted = normalizedSet(available_backends);
     const auto devices_sorted = normalizedSet(devices);
@@ -299,8 +327,21 @@ nlohmann::json ModelHostInventory::toJson() const {
 }
 
 nlohmann::json InferencePlacementPlan::toJson() const {
+    nlohmann::json reservations = nlohmann::json::array();
+    for (const auto& reservation : device_reservations) {
+        reservations.push_back({
+            {"device", reservation.device},
+            {"backend", reservation.backend},
+            {"gpu_layers", reservation.gpu_layers},
+            {"model_bytes", reservation.model_bytes},
+            {"context_bytes", reservation.context_bytes},
+            {"compute_bytes", reservation.compute_bytes},
+            {"adapter_bytes", reservation.adapter_bytes}
+        });
+    }
     return {
         {"schema_version", schema_version},
+        {"runtime_slot_id", runtime_slot_id},
         {"profile_id", profile_id},
         {"model_id", model_id},
         {"artifact_sha256", artifact_sha256},
@@ -315,27 +356,41 @@ nlohmann::json InferencePlacementPlan::toJson() const {
         {"mmap_resident_bytes", mmap_resident_bytes},
         {"mlock_resident_bytes", mlock_resident_bytes},
         {"kv_cache_precision", kv_cache_precision},
+        {"kv_residency", kv_residency},
+        {"offload_kqv", offload_kqv},
+        {"kv_placement_reason", toString(kv_placement_reason)},
+        {"kv_host_fallback_used", kv_host_fallback_used},
         {"maximum_kv_tokens", maximum_kv_tokens},
         {"maximum_kv_bytes", maximum_kv_bytes},
+        {"kv_bytes_host", kv_bytes_host},
+        {"kv_bytes_per_device", kv_bytes_per_device},
         {"runtime_compute_buffer_bytes", runtime_compute_buffer_bytes},
+        {"compute_bytes_host", compute_bytes_host},
+        {"safety_reserve_bytes", safety_reserve_bytes},
         {"artifact_file_bytes", artifact_file_bytes},
         {"gguf_tensor_bytes", gguf_tensor_bytes},
         {"model_resident_ram_bytes", model_resident_ram_bytes},
         {"model_bytes_per_device", model_bytes_per_device},
-        {"context_bytes_per_device", context_bytes_per_device},
         {"compute_bytes_per_device", compute_bytes_per_device},
+        {"device_reservations", std::move(reservations)},
+        {"kv_residency_policy", toString(kv_residency_policy)},
+        {"adapter_bytes", adapter_bytes},
         {"draft_resident_bytes", draft_resident_bytes},
         {"lookup_table_bytes", lookup_table_bytes},
         {"moe_resident_bytes", moe_resident_bytes},
         {"resident_moe_experts", resident_moe_experts},
         {"moe_offload_tier", moe_offload_tier},
+        {"moe_cache_size_bytes", moe_cache_size_bytes},
+        {"moe_cache_cpu_share", moe_cache_cpu_share},
         {"attention", attention},
         {"draft_strategy", draft_strategy},
         {"expected_model_file_io_bytes", expected_model_file_io_bytes},
         {"expected_page_io_bytes", expected_page_io_bytes},
         {"admission_reason", admission_reason},
         {"reason_code", toString(reason_code)},
-        {"decision_digest", decision_digest}
+        {"decision_digest", decision_digest},
+        {"fallback_from_profile_id", fallback_from_profile_id},
+        {"fallback_reason", fallback_reason}
     };
 }
 
@@ -442,8 +497,10 @@ ModelSelectionDecision ModelSelectionPolicy::select(
                           "context and output token budget overflow");
         }
         plan.maximum_kv_tokens = *token_budget;
-        plan.resident_moe_experts =
-            chosen.architecture == ModelArchitecture::MoE ? chosen.experts_active_per_token : 0;
+        // The pinned llama.cpp API exposes bounded cache controls, not
+        // deterministic resident experts, eviction order or an offload tier.
+        // Selection therefore never claims those unsupported residency values.
+        plan.resident_moe_experts = 0;
         plan.attention = profile.required_attention.empty()
             ? "full" : [&] {
                 switch (profile.required_attention.front()) {

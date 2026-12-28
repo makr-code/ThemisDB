@@ -4,6 +4,7 @@
 #include "llm/selected_skill_tool_adapter.h"
 #include "llm/llm_plugin_interface.h"
 #include "llm/skill_tool_adapter.h"
+#include "runtime_slot_test_support.h"
 #ifdef THEMIS_TEST_NATIVE_TIMESERIES_SKILL
 #include "index/graph_index.h"
 #include "index/property_graph.h"
@@ -1130,8 +1131,13 @@ TEST(SkillRegistryTest, SelectedExecutionAttenuatesModeAndIsOneShot) {
     mode.budgets.max_tokens = 2048;
     pack.modes = {mode};
     auto plugin = std::make_shared<RecordingSkillPlugin>();
+    auto runtime = themis::llm::test::makeRuntimePlugin(plugin);
+    EXPECT_FALSE(themis::llm::SelectedSkillExecution::create(
+        pack, issuer, *selection, context, allowTestPermissions(),
+        runtime, "wrong-runtime-slot"));
     auto execution = themis::llm::SelectedSkillExecution::create(
-        pack, issuer, *selection, context, allowTestPermissions(), plugin);
+        pack, issuer, *selection, context, allowTestPermissions(),
+        runtime, "test-runtime-slot");
     ASSERT_TRUE(execution);
     auto result = (*execution)->run("Do the task", "request-1");
     ASSERT_TRUE(result.success) << result.error;
@@ -1144,7 +1150,8 @@ TEST(SkillRegistryTest, SelectedExecutionAttenuatesModeAndIsOneShot) {
 
     plugin->next_text = R"({"name":"effect_tool","arguments":{}})";
     auto untrusted_execution = themis::llm::SelectedSkillExecution::create(
-        pack, issuer, *selection, context, allowTestPermissions(), plugin);
+        pack, issuer, *selection, context, allowTestPermissions(),
+        runtime, "test-runtime-slot");
     ASSERT_TRUE(untrusted_execution);
     const auto rejected_tool = (*untrusted_execution)->run("Do the task");
     EXPECT_FALSE(rejected_tool.success);
@@ -1156,7 +1163,8 @@ TEST(SkillRegistryTest, SelectedExecutionAttenuatesModeAndIsOneShot) {
 
     plugin->next_text = R"({"name":"load_skill","arguments":"invalid"})";
     auto invalid_execution = themis::llm::SelectedSkillExecution::create(
-        pack, issuer, *selection, context, allowTestPermissions(), plugin);
+        pack, issuer, *selection, context, allowTestPermissions(),
+        runtime, "test-runtime-slot");
     ASSERT_TRUE(invalid_execution);
     const auto invalid_tool = (*invalid_execution)->run("Do the task");
     EXPECT_FALSE(invalid_tool.success);
@@ -1167,7 +1175,8 @@ TEST(SkillRegistryTest, SelectedExecutionAttenuatesModeAndIsOneShot) {
     plugin->next_success = false;
     plugin->next_text = R"({"name":"load_skill","arguments":{}})";
     auto failed_inference = themis::llm::SelectedSkillExecution::create(
-        pack, issuer, *selection, context, allowTestPermissions(), plugin);
+        pack, issuer, *selection, context, allowTestPermissions(),
+        runtime, "test-runtime-slot");
     ASSERT_TRUE(failed_inference);
     const auto failed_result = (*failed_inference)->run("Do the task");
     EXPECT_FALSE(failed_result.success);
@@ -1186,7 +1195,7 @@ TEST(SkillRegistryTest, SelectedExecutionAttenuatesModeAndIsOneShot) {
     auto bounded_failure = themis::llm::SelectedSkillExecution::create(
         pack, issuer, *selection,
         std::make_shared<SkillDelegationContext>(*bounded_delegation),
-        allowTestPermissions(), plugin);
+        allowTestPermissions(), runtime, "test-runtime-slot");
     ASSERT_TRUE(bounded_failure);
     const auto bounded_result = (*bounded_failure)->run("Do the task");
     EXPECT_FALSE(bounded_result.success);
@@ -1204,7 +1213,7 @@ TEST(SkillRegistryTest, SelectedExecutionAttenuatesModeAndIsOneShot) {
     plugin->next_text = "answer";
     plugin->on_generate = [&tool_allowed] { tool_allowed = false; };
     auto revoked_execution = themis::llm::SelectedSkillExecution::create(
-        pack, issuer, *selection, context, changing_policy, plugin);
+        pack, issuer, *selection, context,         changing_policy, runtime, "test-runtime-slot");
     ASSERT_TRUE(revoked_execution);
     const auto revoked = (*revoked_execution)->run("Do the task");
     EXPECT_FALSE(revoked.success);
@@ -1222,7 +1231,8 @@ TEST(SkillRegistryTest, SelectedExecutionAttenuatesModeAndIsOneShot) {
     };
     plugin->last_request.reset();
     auto slow_execution = themis::llm::SelectedSkillExecution::create(
-        short_pack, issuer, *selection, context, slow_policy, plugin);
+        short_pack, issuer, *selection, context, slow_policy,
+        runtime, "test-runtime-slot");
     ASSERT_TRUE(slow_execution);
     const auto timed_out = (*slow_execution)->run("Do the task");
     ASSERT_TRUE(plugin->last_request);
@@ -1248,7 +1258,7 @@ TEST(SkillRegistryTest, SelectedExecutionAttenuatesModeAndIsOneShot) {
     auto data_execution = themis::llm::SelectedSkillExecution::create(
         data_pack, issuer, *selection,
         std::make_shared<SkillDelegationContext>(*data_delegation),
-        allowTestPermissions(), plugin,
+        allowTestPermissions(), runtime, "test-runtime-slot",
         data_tools, registerTestEntityTool);
     ASSERT_TRUE(data_execution);
     const auto data_result = (*data_execution)->run("Read one entity");
@@ -1257,7 +1267,8 @@ TEST(SkillRegistryTest, SelectedExecutionAttenuatesModeAndIsOneShot) {
                     "read_tenant_entity"});
     plugin->reported_tokens = 513;
     auto excessive_output = themis::llm::SelectedSkillExecution::create(
-        pack, issuer, *selection, context, allowTestPermissions(), plugin);
+        pack, issuer, *selection, context, allowTestPermissions(),
+        runtime, "test-runtime-slot");
     ASSERT_TRUE(excessive_output);
     const auto excessive = (*excessive_output)->run("Do the task");
     EXPECT_FALSE(excessive.success);
@@ -1265,7 +1276,8 @@ TEST(SkillRegistryTest, SelectedExecutionAttenuatesModeAndIsOneShot) {
     plugin->reported_tokens = 0;
     plugin->last_request.reset();
     auto stale_execution = themis::llm::SelectedSkillExecution::create(
-        pack, issuer, *selection, context, allowTestPermissions(), plugin);
+        pack, issuer, *selection, context, allowTestPermissions(),
+        runtime, "test-runtime-slot");
     ASSERT_TRUE(stale_execution);
     writeFile(package / "SKILL.md",
               "---\nname: howto\ndescription: Guide for howto.\n---\nChanged.\n");
@@ -1274,7 +1286,8 @@ TEST(SkillRegistryTest, SelectedExecutionAttenuatesModeAndIsOneShot) {
 
     pack.modes.front().tools_denied = {"load_skill"};
     EXPECT_FALSE(themis::llm::SelectedSkillExecution::create(
-        pack, issuer, *selection, context, allowTestPermissions(), plugin));
+        pack, issuer, *selection, context, allowTestPermissions(),
+        runtime, "test-runtime-slot"));
 }
 
 TEST(SkillRegistryTest, AdapterPropagatesRegistryErrors) {

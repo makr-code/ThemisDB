@@ -40,6 +40,7 @@
 #include "cdc/changefeed.h"
 #include "cdc/cdc_error.h"
 #include "storage/rocksdb_wrapper.h"
+#include "utils/ntp_clock_provider.h"
 
 #include <atomic>
 #include <chrono>
@@ -123,7 +124,8 @@ struct OutboxRecord {
 class OutboxWriter {
 public:
     explicit OutboxWriter(rocksdb::TransactionDB* db,
-                          rocksdb::ColumnFamilyHandle* cf = nullptr);
+                          rocksdb::ColumnFamilyHandle* cf = nullptr,
+                          bool enabled = true);
 
     ~OutboxWriter() = default;
 
@@ -214,9 +216,14 @@ public:
         RocksDBWrapper::TransactionWrapper& txn,
         uint64_t sequence);
 
+    void setEnabled(bool enabled);
+    bool isEnabled() const;
+
 private:
     rocksdb::TransactionDB*      db_;
     rocksdb::ColumnFamilyHandle* cf_;
+    std::atomic<bool> enabled_{true};
+    mutable std::recursive_mutex enabled_mutex_;
 
     static constexpr const char* KEY_PREFIX    = "cdc_outbox:";
     static constexpr const char* PENDING_KEY_PREFIX = "cdc_outbox_pending:";
@@ -239,6 +246,7 @@ private:
      * @return Return value.
      */
     uint64_t     nextSequence();
+    void requireEnabled() const;
 };
 
 // ============================================================
@@ -260,6 +268,10 @@ struct OutboxRelayConfig {
     ///        generated UUID; callers that supply a value must keep it unique
     ///        across concurrently running relay instances.
     std::string instance_id;
+
+    /// @brief Canonical CDC outbox feature gate. Disabled relays never admit or
+    ///        publish outbox work.
+    bool enabled{true};
 };
 
 // ============================================================
@@ -309,6 +321,19 @@ public:
                          rocksdb::ColumnFamilyHandle* cf,
                          Changefeed& changefeed,
                          OutboxRelayConfig config = {});
+
+    /**
+     * @brief Construct using the host-owned synchronized clock provider.
+     * @param wall_clock Non-null provider; publication lease operations fail
+     *        closed while synchronization is stale or invalid.
+     * @note The relay consumes only the clock contract and does not own NTP
+     *       server configuration or refresh lifecycle.
+     */
+    OutboxRelay(rocksdb::TransactionDB* db,
+                rocksdb::ColumnFamilyHandle* cf,
+                Changefeed& changefeed,
+                OutboxRelayConfig config,
+                std::shared_ptr<utils::IWallClockProvider> wall_clock);
 
     ~OutboxRelay();
 
@@ -375,6 +400,8 @@ public:
      * @brief Return records exhausted by this relay instance.
      */
     uint64_t totalFailed() const;
+    void setEnabled(bool enabled);
+    bool isEnabled() const;
 
 private:
     rocksdb::TransactionDB*      db_;
@@ -383,15 +410,18 @@ private:
     OutboxRelayConfig            config_;
 
     std::atomic<bool>       running_{false};
+    std::atomic<bool>       enabled_{true};
     std::thread             relay_thread_;
     std::condition_variable cv_;
     std::mutex              cv_mutex_;
-    std::mutex              relay_mutex_;
+    mutable std::mutex      relay_mutex_;
+    std::mutex              lifecycle_mutex_;
 
     std::atomic<uint64_t>   total_relayed_{0};
     std::atomic<uint64_t>   total_failed_{0};
     std::string             instance_id_;
     uint64_t                lease_epoch_{0};
+    std::function<std::chrono::system_clock::time_point()> wall_clock_;
 
     static constexpr const char* KEY_PREFIX   = "cdc_outbox:";
     static constexpr const char* PENDING_KEY_PREFIX = "cdc_outbox_pending:";

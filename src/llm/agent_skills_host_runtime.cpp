@@ -5,6 +5,7 @@
 
 #include "llm/agent_skills_host_runtime.h"
 
+#include "llm/runtime_slot_manager.h"
 #include "llm/skill_tool_adapter.h"
 #include "utils/error_registry.h"
 
@@ -63,6 +64,10 @@ void AgentSkillsHostRuntime::activateBaseOrchestratorLocked() {
     }
     if (!base_orchestrator_) {
         base_orchestrator_ = std::make_unique<AIOrchestrator>(*mode_pack_);
+        if (runtime_slot_manager_ && !runtime_slot_id_.empty()) {
+            base_orchestrator_->setRuntimeSlotManager(
+                runtime_slot_manager_, runtime_slot_id_);
+        }
     }
     diagnostics_.state = AgentSkillsHostRuntimeState::Ready;
     diagnostics_.last_error_code = 0;
@@ -112,7 +117,8 @@ void AgentSkillsHostRuntime::activateBaseOrchestratorLocked() {
 AgentSkillsHostRuntime::activateSelection(SkillSelectionRequest request) {
     std::lock_guard lock(mutex_);
     if (stopped_ || diagnostics_.state != AgentSkillsHostRuntimeState::Ready ||
-        !host_ || !issuer_ || !mode_pack_) {
+        !host_ || !issuer_ || !mode_pack_ || !runtime_slot_manager_ ||
+        runtime_slot_id_.empty()) {
         return runtimeError<SkillSelectionHandle>(
             ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
             "runtime is unavailable or stopped");
@@ -125,6 +131,8 @@ AgentSkillsHostRuntime::activateSelection(SkillSelectionRequest request) {
 
     try {
         auto orchestrator = std::make_unique<AIOrchestrator>(*mode_pack_);
+        orchestrator->setRuntimeSlotManager(
+            runtime_slot_manager_, runtime_slot_id_);
         registerSelectedSkillTools(
             orchestrator->toolRegistry(), host_->registry(),
             *issuer_, *selection);
@@ -143,7 +151,8 @@ AgentSkillsHostRuntime::createSelectionOrchestrator(
     SkillSelectionRequest request) {
     std::lock_guard lock(mutex_);
     if (stopped_ || diagnostics_.state != AgentSkillsHostRuntimeState::Ready ||
-        !host_ || !issuer_ || !mode_pack_) {
+        !host_ || !issuer_ || !mode_pack_ || !runtime_slot_manager_ ||
+        runtime_slot_id_.empty()) {
         return runtimeError<std::unique_ptr<AIOrchestrator>>(
             ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
             "runtime is unavailable or stopped");
@@ -192,6 +201,8 @@ AgentSkillsHostRuntime::createSelectionOrchestrator(
 
         auto orchestrator =
             std::make_unique<AIOrchestrator>(selection_pack);
+        orchestrator->setRuntimeSlotManager(
+            runtime_slot_manager_, runtime_slot_id_);
         registerSelectedSkillTools(
             orchestrator->toolRegistry(), host_->registry(),
             *issuer_, std::move(*selection));
@@ -217,6 +228,35 @@ AIOrchestrator* AgentSkillsHostRuntime::selectedOrchestrator() const {
 SkillSelectionIssuer&
 AgentSkillsHostRuntime::selectionIssuer() noexcept {
     return *issuer_;
+}
+
+void AgentSkillsHostRuntime::setRuntimeSlotManager(
+    std::shared_ptr<RuntimeSlotManager> runtime,
+    std::string runtime_slot_id) {
+    std::lock_guard lock(mutex_);
+    if (!runtime || runtime_slot_id.empty()) {
+        runtime_slot_manager_.reset();
+        runtime_slot_id_.clear();
+        return;
+    }
+    const auto status = runtime->getStatus(runtime_slot_id);
+    if (!status || status->lifecycle != RuntimeSlotLifecycle::Ready) {
+        runtime_slot_manager_.reset();
+        runtime_slot_id_.clear();
+        return;
+    }
+    runtime_slot_manager_ = std::move(runtime);
+    runtime_slot_id_ = std::move(runtime_slot_id);
+    if (base_orchestrator_) {
+        base_orchestrator_->setRuntimeSlotManager(
+            runtime_slot_manager_, runtime_slot_id_);
+    }
+}
+
+std::shared_ptr<RuntimeSlotManager>
+AgentSkillsHostRuntime::runtimeSlotManager() const noexcept {
+    std::lock_guard lock(mutex_);
+    return runtime_slot_manager_;
 }
 
 std::shared_ptr<AgentSkillsHost>

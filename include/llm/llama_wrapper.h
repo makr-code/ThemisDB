@@ -21,6 +21,7 @@
 #include "llm/grammar.h"
 #include "llm/grammar_cache.h"
 #include "llm/llamacpp_inference_engine.h"  // provides LLMOutputValidator
+#include "llm/multi_token_backend.h"
 #ifdef THEMIS_ENABLE_VISION
 #include "llm/vision_encoder.h"
 #endif
@@ -128,7 +129,13 @@ struct StateTransition {
  * @details Owns the wrapper's configured model state and validates requests
  *          before performing llama.cpp operations.
  */
-class LlamaWrapper : public ILLMPlugin {
+class LlamaTargetVerificationSession;
+class LlamaDraftGenerationSession;
+
+class LlamaWrapper : public ILLMPlugin,
+                     public ILLMPluginTokenizerExtensionV1,
+                     public IMultiTokenBackend,
+                     public std::enable_shared_from_this<LlamaWrapper> {
 public:
     struct Config {
         // GPU settings
@@ -375,30 +382,28 @@ public:
      */
     InferenceResponse generate(const InferenceRequest& request) override;
 
-    /**
-     * @brief Generate draft token IDs and their logits from the loaded model.
-     * @param request Request whose tokenized prompt must fit the loaded context
-     *                and batch limits.
-     * @param k Number of draft tokens to produce; must be greater than zero.
-     * @param vocab_size_hint Expected vocabulary size; a mismatch is ignored in
-     *                        favor of the loaded model's vocabulary.
-     * @return Draft token IDs and corresponding model logits.
-     * @throws std::invalid_argument if k is zero or the prompt exceeds a loaded
-     *         token limit.
-     * @throws std::runtime_error if model loading or decoding fails.
-     * @note Clears the model context's KV memory before evaluating the prompt.
-     *       Serializes with generation and the other guarded context operations.
-     */
-    [[nodiscard]] DraftTokensResult generateDraftTokens(
+    [[nodiscard]] MultiTokenBackendCapabilities
+    multiTokenCapabilities() const noexcept override;
+
+    [[nodiscard]] MultiTokenSessionOpen<IDraftGenerationSession>
+    openDraftGenerationSession(
         const InferenceRequest& request,
-        size_t k,
-        size_t vocab_size_hint
-    ) override;
+        uint64_t sampler_seed) override;
+
+    [[nodiscard]] MultiTokenSessionOpen<ITargetVerificationSession>
+    openTargetVerificationSession(
+        const InferenceRequest& request,
+        uint64_t sampler_seed) override;
 
     [[nodiscard]] std::vector<int> tokenizeForBridge(
         const std::string& text,
         bool add_bos = true
     );
+
+    /// @copydoc ILLMPluginTokenizerExtensionV1::tokenizeForRequestV1
+    [[nodiscard]] std::vector<int> tokenizeForRequestV1(
+        const std::string& text,
+        bool add_special_tokens) override;
 
     /**
      * @brief Run a frozen causal model and return per-token hidden states and logits for training.
@@ -413,26 +418,11 @@ public:
     [[nodiscard]] CausalLmForwardBatch forwardCausalBatchForTraining(
         const std::vector<int>& token_ids);
 
-    /**
-     * @brief Evaluate a prompt and draft tokens with the target model.
-     * @param request Request whose tokenized prompt must fit the loaded context;
-     *        an optional lora_adapter_id is bound only for this evaluation.
-     *                and batch limits.
-     * @param draft_token_ids Token IDs from the target vocabulary; each ID must
-     *                        be in range. An empty list returns prompt logits
-     *                        only.
-     * @return Logit rows for the prompt's final position and each draft token.
-     * @throws std::invalid_argument if the prompt exceeds loaded limits or a
-     *         draft token is outside the target vocabulary.
-     * @throws std::runtime_error if model loading, adapter binding, or decoding fails.
-     * @note Clears the target context's KV memory before evaluating the prompt.
-     *       Serializes with generation and the other guarded context operations.
-     */
+    /// @deprecated Exact target verification must use ITargetVerificationSession.
     [[nodiscard]] std::vector<std::vector<float>> computeTargetLogitsForTokens(
         const InferenceRequest& request,
-        const std::vector<int>& draft_token_ids
-    );
-    
+        const std::vector<int>& draft_token_ids);
+
     InferenceResponse generateRAG(
         const RAGContext& rag_context,
         const InferenceRequest& request
@@ -583,6 +573,9 @@ public:
     );
     
 private:
+    friend class LlamaTargetVerificationSession;
+    friend class LlamaDraftGenerationSession;
+
     std::vector<float> embedLocked(const std::string& text, std::string* model_id);
     Config config_;
     

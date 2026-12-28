@@ -47,7 +47,10 @@ bool ScraperLLMEvaluator::isLlmAvailable() const {
 #ifdef THEMIS_ENABLE_LLM
     try {
         auto &mgr = themis::llm::LLMPluginManager::instance();
-        return !mgr.listPlugins().empty() && mgr.getDefaultPlugin() != nullptr;
+        const auto runtime_slot_id = mgr.serverRuntimeSlotId();
+        if (runtime_slot_id.empty()) return false;
+        const auto status = mgr.getRuntimeSlotStatus(runtime_slot_id);
+        return status && status->lifecycle == themis::llm::RuntimeSlotLifecycle::Ready;
     } catch (const std::exception &) {
     } catch (const std::string &) {
     } catch (const char *) {

@@ -2148,6 +2148,7 @@ set(THEMIS_CORE_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/index/endpoints/mcp_vector_index_list.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/server/endpoints/mcp_entity_read.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/graph/endpoints/mcp_graph_node_read.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/graph/endpoints/mcp_graph_traversal.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/query/endpoints/mcp_query_read.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/query/endpoints/mcp_query_explain.cpp>
     ../src/metadata/statistics_collector.cpp
@@ -2261,6 +2262,7 @@ set(THEMIS_CORE_SOURCES
     ../src/query/query_engine.cpp
     ../src/query/query_operation_input.cpp
     ../src/query/query_read_operation.cpp
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/graph/graph_traversal_operation.cpp>
     ../src/query/query_explain_operation.cpp
     ../src/query/query_optimizer.cpp
     ../src/query/adaptive_optimizer.cpp
@@ -2786,6 +2788,7 @@ set(THEMIS_CORE_SOURCES
     ../src/utils/simd_distance.cpp
     ../src/utils/update_checker.cpp
     $<$<BOOL:${BOOST_FOUND}>:../src/utils/http_client_pool.cpp>
+    ../src/utils/ntp_clock_provider.cpp
     $<$<BOOL:${THEMIS_ENABLE_GRPC}>:../src/utils/grpc_channel_pool.cpp>
     ../src/utils/thread_pool_manager.cpp
     ../src/utils/thread_guard.cpp
@@ -3618,7 +3621,6 @@ if(THEMIS_ENABLE_LLM)
     ../src/aql/aql_lora_finetuner.cpp
     ../src/aql/aql_migration_assistant.cpp
     ../src/aql/aql_autocomplete.cpp
-    ../src/aql/aql_agent.cpp
     ../src/aql/aql_query_diff_explainer.cpp
     ../src/aql/aql_model_router.cpp
     ../src/aql/aql_rollback_suggester.cpp
@@ -5371,8 +5373,6 @@ if(THEMIS_ENABLE_LLM)
         ../src/llm/llm_plugin_manager.cpp
         ../src/llm/llm_factory_stub.cpp      # Factory shims for create* entry points used by demos and query functions
         ../src/llm/model_loader.cpp          # Exact planned lazy loading
-        ../src/llm/inference_placement_planner.cpp
-        ../src/llm/model_lease.cpp
         ../src/llm/model_quantization_pipeline.cpp  # GGUF/AWQ/GPTQ quantization pipeline (Phase 3)
         ../src/llm/multi_lora_manager.cpp    # vLLM-style multi-LoRA
         ../src/llm/llama_lora_adapter.cpp    # GGUF metadata/read and base-model compatibility
@@ -5457,6 +5457,7 @@ if(THEMIS_ENABLE_LLM)
         ../src/llm/federated_inference_coordinator.cpp  # RAID fan-out/fan-in coordinator (Issue #1928)
         ../src/llm/kv_prefix_transfer_manager.cpp  # Phase 5 KV-Prefix Cross-Shard Transfer
         ../src/llm/lookup_decoder.cpp             # N-gram prompt lookup decoding (draft-model-free speculation)
+        ../src/llm/lookup_table.cpp               # Versioned immutable mmap lookup tables
         
         # AI Decision Auditing and Explainability (EU AI Act, GDPR Compliance)
         ../src/llm/ai_decision_auditor.cpp        # AI decision auditing with cryptographic signing

@@ -15,7 +15,10 @@
 #include <mutex>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
+
+#include "llm/multi_token_backend.h"
 
 namespace themis {
 namespace llm {
@@ -31,8 +34,6 @@ public:
 
     struct Config {
         size_t k = 4;
-
-        float min_acceptance_threshold = 0.0f;
 
         uint64_t rng_seed = 0;
 
@@ -85,9 +86,20 @@ public:
 
     VerifyResult verify(
         const std::vector<int>&                      draft_tokens,
-        const std::vector<std::vector<float>>&       draft_logits,
-        const std::vector<std::vector<float>>&       target_logits
+        const std::vector<std::vector<float>>&       draft_distributions,
+        const std::vector<std::vector<float>>&       target_distributions
     );
+
+    /**
+     * @brief Evaluate one proposal against an exact target backend and commit
+     *        the accepted prefix plus correction or bonus token.
+     * @note No fallback generation is attempted for unsupported or failed
+     *       backend sessions.
+     */
+    std::pair<MultiTokenOutcome, VerifyResult> verifyAndCommit(
+        IDraftGenerationSession& draft_session,
+        ITargetVerificationSession& target_session,
+        size_t proposal_count);
 
     /**
      * @brief ── Statistics ───────────────────────────────────────────────────

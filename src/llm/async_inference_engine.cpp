@@ -7,6 +7,7 @@
  */
 
 #include "llm/async_inference_engine.h"
+#include "llm/runtime_slot_manager.h"
 #include <stdexcept>
 #include "llm/llm_response_cache.h"
 #include "llm/shared_worker_pool.h"
@@ -468,6 +469,30 @@ AsyncInferenceEngine::AsyncInferenceEngine(
         spdlog::info("AsyncInferenceEngine: deduplication cache enabled (dir={})",
                      config_.dedup_cache_config.cache_dir);
     }
+}
+
+AsyncInferenceEngine::AsyncInferenceEngine(
+    std::shared_ptr<RuntimeSlotManager> runtime_manager,
+    std::string runtime_slot_id,
+    const Config& config,
+    std::shared_ptr<SharedWorkerPool> pool
+) : config_(config),
+    plugin_(nullptr),
+    runtime_manager_(std::move(runtime_manager)),
+    runtime_slot_id_(std::move(runtime_slot_id)),
+    shared_pool_(std::move(pool)) {
+    if (!runtime_manager_ || runtime_slot_id_.empty()) {
+        throw std::invalid_argument(
+            "RuntimeSlotManager and an exact runtime slot are required");
+    }
+    if (!shared_pool_) {
+        throw std::invalid_argument("SharedWorkerPool cannot be null");
+    }
+    spdlog::info(
+        "AsyncInferenceEngine started for runtime slot '{}' with shared worker pool",
+        runtime_slot_id_);
+    timeout_thread_ = std::thread(
+        &AsyncInferenceEngine::timeoutMonitorLoop, this);
 }
 
 AsyncInferenceEngine::~AsyncInferenceEngine() {
@@ -1361,9 +1386,22 @@ InferenceResponse AsyncInferenceEngine::processRequest(
     // Grab a snapshot of the active plugin under a shared (read) lock so that a
     // concurrent swapPlugin() call does not race with the generate() invocation.
     std::shared_ptr<ILLMPlugin> plugin_snapshot;
+    RuntimeSlotUse runtime_use;
     {
         std::shared_lock<std::shared_mutex> lock(plugin_mutex_);
         plugin_snapshot = active_plugin_;
+    }
+    if (runtime_manager_) {
+        runtime_use = runtime_manager_->acquireForSlot(runtime_slot_id_);
+        if (!runtime_use.active() ||
+            runtime_use.identity().runtime_slot_id != runtime_slot_id_ ||
+            runtime_use.identity().model_id != effective_request.model_id) {
+            return makeFailedResponse(
+                request, queue_time,
+                "Runtime slot is absent or does not match the request model");
+        }
+        plugin_snapshot =
+            std::shared_ptr<ILLMPlugin>(runtime_use.plugin(), [](ILLMPlugin*) {});
     }
 
     if (!plugin_snapshot) {

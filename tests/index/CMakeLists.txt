@@ -109,12 +109,17 @@ foreach(_src IN LISTS INDEX_MODULE_TEST_SOURCES)
                 "${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp")
             set(_index_test_libs ${TEST_LIBS})
             list(REMOVE_ITEM _index_test_libs GTest::gtest_main ${TEST_GMOCK_LIB})
+            set(_index_owner_target themis_storage)
+            if(TARGET themis_graph)
+                list(APPEND _index_test_libs themis_graph)
+            endif()
         else()
             set(_index_test_libs ${TEST_LIBS})
+            set(_index_owner_target themis_core)
         endif()
         target_link_libraries(${_target} PRIVATE
             ${_index_test_libs}
-            themis_core
+            ${_index_owner_target}
             spdlog::spdlog
             Threads::Threads
         )

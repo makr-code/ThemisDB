@@ -16,6 +16,7 @@
 #include <regex>
 #include <shared_mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace themis {
@@ -120,6 +121,15 @@ public:
     bool unregisterCapabilityManifest(const std::string& model_id);
 
     /**
+     * @brief Register an immutable named profile usable only as an explicit fallback.
+     * @throws ModelContractError for invalid or conflicting profile IDs.
+     */
+    void registerSelectionProfile(const ModelSelectionProfile& profile);
+
+    /// @return True when the named profile was removed.
+    bool unregisterSelectionProfile(const std::string& profile_id);
+
+    /**
      * @brief Register a manifest supplied through a plugin's v1 extension.
      * @param plugin Source-safe v1 capability provider.
      * @param expected_artifact_sha256 Exact observed digest, when known.
@@ -176,6 +186,7 @@ private:
     mutable std::mutex mutex_;
     std::vector<CompiledRule> rules_;
     std::vector<ModelCapabilityManifest> capability_manifests_;
+    std::unordered_map<std::string, ModelSelectionProfile> selection_profiles_;
 };
 
 } // namespace llm

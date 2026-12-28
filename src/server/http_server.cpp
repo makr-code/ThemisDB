@@ -225,6 +225,8 @@ static inline void portable_gmtime_r_impl(const time_t* t, std::tm* out) {
 #include "metadata/schema_diff_read_operation.h"
 #include "metadata/schema_validation_endpoints.h"
 #include "graph/mcp_graph_node_read_endpoint.h"
+#include "graph/graph_traversal_operation.h"
+#include "graph/mcp_graph_traversal_endpoint.h"
 #include "index/index_list_read_endpoints.h"
 #include "metadata/schema_read_endpoints.h"
 #ifdef THEMIS_ENABLE_MCP
@@ -599,23 +601,20 @@ http::response<http::string_body> HttpServer::handleAgentSkillsExecute(
             "Agent Skills delegation denied", req);
     }
 
-    std::shared_ptr<llm::ILLMPlugin> plugin;
-    try {
-        plugin = agent_skills_http_->plugin_provider();
-    } catch (const std::exception&) {
-        return makeErrorResponse(
-            http::status::service_unavailable,
-            "Agent Skills inference provider is unavailable", req);
+    std::shared_ptr<llm::RuntimeSlotManager> runtime;
+    if (agent_skills_host_runtime_) {
+        runtime = agent_skills_host_runtime_->runtimeSlotManager();
     }
-    if (!plugin) {
+    if (!runtime) {
         return makeErrorResponse(
             http::status::service_unavailable,
-            "No Agent Skills inference model is loaded", req);
+            "Agent Skills runtime slot provider is unavailable", req);
     }
     auto execution = createTenantEntitySelectedSkillExecution(
         agent_skills_http_->mode_pack, issuer, *selection,
         std::make_shared<llm::SkillDelegationContext>(*delegation),
-        authorize, std::move(plugin), agent_skills_http_->operations,
+        authorize, std::move(runtime), std::string{},
+        agent_skills_http_->operations,
         identity, agent_skills_http_->max_result_bytes, collection, storage_);
     if (!execution) {
         return makeErrorResponse(
@@ -1008,6 +1007,120 @@ struct RagWorkerResourceLease {
 // HttpServer Implementation
 // ============================================================================
 
+std::mutex HttpServer::startup_fault_injector_mutex_;
+std::function<void(HttpServer::StartupPhase)>
+    HttpServer::startup_fault_injector_;
+std::function<void(HttpServer::ShutdownPhase)>
+    HttpServer::shutdown_fault_injector_;
+
+void HttpServer::invokeStartupCheckpoint(StartupPhase phase) {
+    std::function<void(StartupPhase)> injector;
+    {
+        std::lock_guard lock(startup_fault_injector_mutex_);
+        injector = startup_fault_injector_;
+    }
+    if (injector) {
+        injector(phase);
+    }
+}
+
+void HttpServer::markStartupFailure(const std::string& detail) {
+    if (host_readiness_) {
+        host_readiness_->reportFailed("transport.http", detail);
+    }
+}
+
+void HttpServer::invokeShutdownCheckpoint(ShutdownPhase phase) {
+    std::function<void(ShutdownPhase)> injector;
+    {
+        std::lock_guard lock(startup_fault_injector_mutex_);
+        injector = shutdown_fault_injector_;
+    }
+    if (injector) {
+        injector(phase);
+    }
+}
+
+bool HttpServer::registerSessionCancellation(
+    std::function<bool()> is_alive,
+    std::function<bool()> cancel) {
+    bool registered = false;
+    {
+        std::lock_guard lock(session_cancellation_mutex_);
+        std::erase_if(session_cancellations_,
+                      [](const SessionCancellation& entry) {
+                          try {
+                              return !entry.is_alive();
+                          } catch (...) {
+                              return true;
+                          }
+                      });
+        if (accept_registration_open_ &&
+            session_cancellations_.size() < kMaxSessionCancellations) {
+            session_cancellations_.push_back(
+                {std::move(is_alive), std::move(cancel)});
+            registered = true;
+        } else if (accept_registration_open_) {
+            THEMIS_WARN("HTTP session cancellation registry is full");
+        }
+    }
+    if (!registered) {
+        try {
+            cancel();
+        } catch (...) {
+            THEMIS_ERROR("Failed to cancel late HTTP session registration");
+        }
+        return false;
+    }
+    return true;
+}
+
+void HttpServer::openSessionRegistration() {
+    std::lock_guard lock(session_cancellation_mutex_);
+    accept_registration_open_ = true;
+}
+
+void HttpServer::closeSessionRegistration() {
+    std::lock_guard lock(session_cancellation_mutex_);
+    accept_registration_open_ = false;
+}
+
+void HttpServer::cancelActiveSessions() {
+    std::vector<SessionCancellation> cancellations;
+    {
+        std::lock_guard lock(session_cancellation_mutex_);
+        accept_registration_open_ = false;
+        cancellations.swap(session_cancellations_);
+    }
+    std::vector<SessionCancellation> retained;
+    retained.reserve(cancellations.size());
+    for (auto& cancel : cancellations) {
+        try {
+            if (cancel.cancel()) {
+                retained.push_back(std::move(cancel));
+            }
+        } catch (const std::exception& exception) {
+            THEMIS_ERROR("Failed to cancel HTTP session: {}", exception.what());
+        } catch (...) {
+            THEMIS_ERROR("Failed to cancel HTTP session");
+        }
+    }
+    if (!retained.empty()) {
+        std::lock_guard lock(session_cancellation_mutex_);
+        for (auto& cancel : retained) {
+            if (session_cancellations_.size() >= kMaxSessionCancellations) {
+                break;
+            }
+            session_cancellations_.push_back(std::move(cancel));
+        }
+    }
+    #ifdef THEMIS_ENABLE_WEBSOCKET
+    if (websocket_manager_) {
+        websocket_manager_->closeAll();
+    }
+    #endif
+}
+
 HttpServer::HttpServer(
     const Config& config,
     std::shared_ptr<themis::RocksDBWrapper> storage,
@@ -1024,8 +1137,9 @@ HttpServer::HttpServer(
     std::shared_ptr<sharding::ConsistentHashRing> hash_ring,
     std::shared_ptr<sharding::ShardTopology> shard_topology,
     std::shared_ptr<sharding::EntityWALOutboxRelay> entity_wal_outbox_relay
-)
+) try
     : config_(config)
+    , host_readiness_(config.host_readiness)
     , storage_(std::move(storage))
     , secondary_index_(std::move(secondary_index))
     , graph_index_(std::move(graph_index))
@@ -1050,6 +1164,31 @@ HttpServer::HttpServer(
     , acceptor_(ioc_)
     , start_time_(std::chrono::steady_clock::now())
 {
+    if (host_readiness_) {
+        host_readiness_->declare("transport.http", true, "HTTP listener");
+        host_readiness_->declare(
+            "provider.health_error",
+            config_.health_error_service_enabled,
+            config_.health_error_service_enabled
+                ? "Health/Error provider enabled"
+                : "Health/Error provider disabled");
+        host_readiness_->declare(
+            "transport.http3",
+            config_.enable_http3,
+            config_.enable_http3
+                ? "HTTP/3 transport enabled"
+                : "HTTP/3 transport disabled");
+        host_readiness_->declare(
+            "transport.kafka_cdc",
+            config_.enable_kafka_cdc,
+            config_.enable_kafka_cdc
+                ? "Kafka CDC transport enabled"
+                : "Kafka CDC transport disabled");
+    }
+    if (config_.enable_kafka_cdc && !config_.feature_cdc) {
+        throw std::invalid_argument(
+            "Kafka CDC transport requires the owning CDC feature");
+    }
     schema_version_mgr_ = config.schema_version_manager;
     if (tx_manager_) {
         tx_manager_->setCDCOutboxEnabled(config_.feature_cdc);
@@ -1259,17 +1398,53 @@ HttpServer::HttpServer(
             cdc_cf_handle_,
             cdc_retention_policy
         );
-        cdc_outbox_relay_ = std::make_unique<cdc::OutboxRelay>(
-            storage_->getRawDB(), cdc_cf_handle_, *changefeed_);
+        if (config_.wall_clock_provider) {
+            cdc_outbox_relay_ = std::make_unique<cdc::OutboxRelay>(
+                storage_->getRawDB(),
+                cdc_cf_handle_,
+                *changefeed_,
+                cdc::OutboxRelayConfig{},
+                config_.wall_clock_provider);
+        } else {
+            cdc_outbox_relay_ = std::make_unique<cdc::OutboxRelay>(
+                storage_->getRawDB(), cdc_cf_handle_, *changefeed_);
+        }
         THEMIS_INFO("Changefeed initialized using default CF");
+
+        if (config_.enable_kafka_cdc) {
+            cdc_metrics_ = std::make_unique<cdc::CDCMetrics>();
+            if (config_.kafka_cdc_backend_factory) {
+                kafka_cdc_producer_ =
+                    std::make_unique<cdc::KafkaCDCProducer>(
+                        changefeed_.get(),
+                        config_.kafka_cdc,
+                        cdc_metrics_.get(),
+                        config_.kafka_cdc_backend_factory());
+            } else {
+                kafka_cdc_producer_ =
+                    std::make_unique<cdc::KafkaCDCProducer>(
+                        changefeed_.get(),
+                        config_.kafka_cdc,
+                        cdc_metrics_.get());
+            }
+        }
 
         // Initialize ConsumerGroupManager for /v2/cdc/stream group-protocol
         // sessions.  Uses the same RocksDB instance and CDC column family as
         // the changefeed so group offsets are co-located with change events.
-        consumer_group_manager_ = std::make_unique<cdc::ConsumerGroupManager>(
-            storage_->getRawDB(),
-            cdc_cf_handle_
-        );
+        if (config_.wall_clock_provider) {
+            consumer_group_manager_ =
+                std::make_unique<cdc::ConsumerGroupManager>(
+                    storage_->getRawDB(),
+                    cdc_cf_handle_,
+                    std::chrono::seconds(30),
+                    config_.wall_clock_provider);
+        } else {
+            consumer_group_manager_ =
+                std::make_unique<cdc::ConsumerGroupManager>(
+                    storage_->getRawDB(),
+                    cdc_cf_handle_);
+        }
         THEMIS_INFO("ConsumerGroupManager initialized (CDC consumer groups ready)");
         
         // Initialize SnapshotManager (Named Snapshots feature)
@@ -2671,6 +2846,7 @@ HttpServer::HttpServer(
         maintenance_api_ = std::make_unique<server::MaintenanceApiHandler>(
             maintenance_orchestrator_.get());
         THEMIS_INFO("Database Maintenance Orchestrator initialized (endpoints: /api/v1/maintenance/*)");
+        invokeStartupCheckpoint(StartupPhase::ConstructorWorkersStarted);
     }
 
     // Initialize Async Job API Handler - long-running AQL query submission/polling
@@ -3563,10 +3739,63 @@ HttpServer::HttpServer(
     } else {
         THEMIS_INFO("Health/Error service disabled in configuration");
     }
+    invokeStartupCheckpoint(StartupPhase::ConstructorComplete);
+} catch (...) {
+    const auto detail =
+        "HTTP server construction failed; acquired constructor-owned resources were unwound";
+    if (config.host_readiness) {
+        config.host_readiness->reportFailed("transport.http", detail);
+    }
+    throw;
 }
 
 HttpServer::~HttpServer() {
-    stop();
+    auto force_join_workers = [this]() noexcept {
+        ioc_.stop();
+        for (auto& thread : threads_) {
+            if (thread.joinable()) {
+                try {
+                    thread.join();
+                } catch (...) {
+                    THEMIS_ERROR("Failed to join HTTP worker during destruction");
+                }
+            }
+        }
+        threads_.clear();
+    };
+    try {
+        stop();
+    } catch (const std::exception& exception) {
+        THEMIS_ERROR("Error during HTTP server destruction: {}", exception.what());
+        {
+            std::lock_guard lock(startup_fault_injector_mutex_);
+            shutdown_fault_injector_ = {};
+        }
+        try {
+            stop();
+        } catch (const std::exception& retry_error) {
+            THEMIS_ERROR(
+                "Retrying HTTP server destruction cleanup failed: {}",
+                retry_error.what());
+        } catch (...) {
+            THEMIS_ERROR(
+                "Retrying HTTP server destruction cleanup failed with unknown error");
+        }
+        force_join_workers();
+    } catch (...) {
+        THEMIS_ERROR("Unknown error during HTTP server destruction");
+        {
+            std::lock_guard lock(startup_fault_injector_mutex_);
+            shutdown_fault_injector_ = {};
+        }
+        try {
+            stop();
+        } catch (...) {
+            THEMIS_ERROR(
+                "Retrying HTTP server destruction cleanup failed with unknown error");
+        }
+        force_join_workers();
+    }
 #ifdef THEMIS_ENABLE_WEBSOCKET
     // The manager owns streams and timers whose executor is ioc_.
     websocket_manager_.reset();
@@ -3578,6 +3807,20 @@ HttpServer::~HttpServer() {
 
     mcp_subscriptions_.reset();
 #endif
+}
+
+std::optional<cdc::KafkaProducerStats> HttpServer::kafkaCDCStatus() const {
+    if (!kafka_cdc_producer_) {
+        return std::nullopt;
+    }
+    return kafka_cdc_producer_->getStats();
+}
+
+bool HttpServer::kafkaCDCReady() const {
+    const auto status = kafkaCDCStatus();
+    return status &&
+           status->running &&
+           status->availability == cdc::KafkaProducerAvailability::Ready;
 }
 
 void HttpServer::setHostReadiness(
@@ -3598,8 +3841,54 @@ void HttpServer::setHostReadiness(
         "transport.http3",
         config_.enable_http3,
         config_.enable_http3 ? "HTTP/3 transport enabled" : "HTTP/3 transport disabled");
+    host_readiness_->declare(
+        "transport.kafka_cdc",
+        config_.enable_kafka_cdc,
+        config_.enable_kafka_cdc
+            ? "Kafka CDC transport enabled"
+            : "Kafka CDC transport disabled");
     if (monitoring_api_) {
         monitoring_api_->setHostReadiness(host_readiness_);
+    }
+    if (kafka_cdc_producer_) {
+        kafka_cdc_producer_->setStatusCallback(
+            [readiness = host_readiness_](
+                const cdc::KafkaProducerStats& status) {
+                if (status.availability ==
+                    cdc::KafkaProducerAvailability::Ready) {
+                    if (!status.running) {
+                        readiness->declare(
+                            "transport.kafka_cdc", true,
+                            "Kafka CDC producer flushing");
+                        return;
+                    }
+                    readiness->reportReady(
+                        "transport.kafka_cdc",
+                        "Kafka CDC producer ready");
+                } else if (
+                    status.availability ==
+                        cdc::KafkaProducerAvailability::Failed ||
+                    status.availability ==
+                        cdc::KafkaProducerAvailability::Unavailable) {
+                    readiness->reportFailed(
+                        "transport.kafka_cdc",
+                        status.last_error.empty()
+                            ? "Kafka CDC transport failed"
+                            : status.last_error);
+                } else if (
+                    status.availability ==
+                        cdc::KafkaProducerAvailability::Starting) {
+                    readiness->declare(
+                        "transport.kafka_cdc", true,
+                        "Kafka CDC producer starting");
+                } else if (
+                    status.availability ==
+                        cdc::KafkaProducerAvailability::Disabled) {
+                    readiness->declare(
+                        "transport.kafka_cdc", false,
+                        "Kafka CDC producer stopped");
+                }
+            });
     }
 }
 
@@ -3619,10 +3908,23 @@ void HttpServer::setScopedVectorWriterRegistry(
  * @details Calls: THEMIS_WARN(), net::ip::make_address(), open(), protocol(), set_option(), net::socket_base::reuse_address(), bind(), listen().
  */
 void HttpServer::start() {
-    if (running_) {
+    std::unique_lock lifecycle_lock(lifecycle_mutex_);
+    lifecycle_cv_.wait(lifecycle_lock, [this] {
+        return lifecycle_state_ != LifecycleState::Starting &&
+               lifecycle_state_ != LifecycleState::Stopping;
+    });
+    if (lifecycle_state_ == LifecycleState::Running) {
         THEMIS_WARN("Server already running");
         return;
     }
+    if (lifecycle_state_ == LifecycleState::Stopped ||
+        lifecycle_state_ == LifecycleState::Failed) {
+        throw std::logic_error(
+            "HTTP server cannot restart after shutdown or failed startup");
+    }
+    lifecycle_state_ = LifecycleState::Starting;
+
+    try {
 
     if (config_.health_error_service_enabled &&
         (!health_error_service_ ||
@@ -3693,6 +3995,15 @@ void HttpServer::start() {
                 *mcp_server_, tenant_entity_operation_service_);
             mcp_batch_b3_registered_ = true;
         }
+        if (!mcp_batch_b11_registered_) {
+            graph_traversal_operation_ =
+                graph::makeGraphTraversalOperation(
+                    graph_index_, policy_engine_, auth_,
+                    config_.entity_tenant_id);
+            graph::registerMcpGraphTraversalEndpoints(
+                *mcp_server_, graph_traversal_operation_);
+            mcp_batch_b11_registered_ = true;
+        }
         if (!mcp_batch_b4_registered_) {
             metadata::registerSchemaValidationMcpEndpoint(
                 *mcp_server_, schema_validation_operation_);
@@ -3753,6 +4064,31 @@ void HttpServer::start() {
     acceptor_.set_option(net::socket_base::reuse_address(true));
     acceptor_.bind(endpoint);
     acceptor_.listen(net::socket_base::max_listen_connections);
+    invokeStartupCheckpoint(StartupPhase::ListenerStarted);
+
+    if (kafka_cdc_producer_) {
+        if (!kafka_cdc_producer_->start()) {
+            const auto status = kafka_cdc_producer_->getStats();
+            const std::string error =
+                status.last_error.empty()
+                    ? "Kafka CDC backend is unavailable"
+                    : status.last_error;
+            beast::error_code close_error;
+            acceptor_.close(close_error);
+            if (host_readiness_) {
+                host_readiness_->reportFailed(
+                    "transport.kafka_cdc", error);
+            }
+            throw std::runtime_error(
+                "Kafka CDC transport startup failed: " + error);
+        }
+        if (host_readiness_) {
+            host_readiness_->reportReady(
+                "transport.kafka_cdc",
+                "Kafka CDC producer connected and ready");
+        }
+        invokeStartupCheckpoint(StartupPhase::KafkaStarted);
+    }
 
 #ifdef THEMIS_ENABLE_MCP
     if (config_.enable_mcp && mcp_server_) {
@@ -3765,6 +4101,7 @@ void HttpServer::start() {
             mcp_server_->unregisterTool("delete_entity");
             mcp_server_->unregisterTool("create_index");
             mcp_server_->unregisterTool("drop_index");
+            invokeStartupCheckpoint(StartupPhase::McpStarted);
         } catch (...) {
             beast::error_code close_error;
             acceptor_.close(close_error);
@@ -3777,8 +4114,10 @@ void HttpServer::start() {
     THEMIS_INFO("HTTP Server listening on {}:{}", config_.host, config_.port);
 
     running_ = true;
+    openSessionRegistration();
     if (cdc_outbox_relay_) {
         cdc_outbox_relay_->start();
+        invokeStartupCheckpoint(StartupPhase::OutboxRelayStarted);
     }
     
     // Start accepting connections
@@ -3793,6 +4132,7 @@ void HttpServer::start() {
             THEMIS_DEBUG("Worker thread {} stopped", i);
         });
     }
+    invokeStartupCheckpoint(StartupPhase::WorkerThreadsStarted);
     
     // Start Health/Error Service (runs in separate thread)
     if (health_error_service_) {
@@ -3804,6 +4144,7 @@ void HttpServer::start() {
                     "provider.health_error",
                     "Health/Error listener started");
             }
+            invokeStartupCheckpoint(StartupPhase::HealthServiceStarted);
         } catch (const std::exception& e) {
             THEMIS_ERROR("Failed to start Health/Error service: {}", e.what());
             if (host_readiness_) {
@@ -3841,6 +4182,7 @@ void HttpServer::start() {
                             "transport.http3",
                             "HTTP/3 listener started");
                     }
+                    invokeStartupCheckpoint(StartupPhase::Http3Started);
                 } else {
                     THEMIS_ERROR("HTTP/3: Failed to create SSL context; HTTP/3 disabled");
                     if (host_readiness_) {
@@ -3879,6 +4221,30 @@ void HttpServer::start() {
             "transport.http", "HTTP listener and worker pool started");
     }
     THEMIS_INFO("HTTP Server started successfully");
+    lifecycle_state_ = LifecycleState::Running;
+    lifecycle_cv_.notify_all();
+    } catch (const std::exception& exception) {
+        markStartupFailure(exception.what());
+        try {
+            stopInternal(StorageShutdownPolicy::DeferToHost);
+            lifecycle_state_ = LifecycleState::Stopped;
+        } catch (...) {
+            lifecycle_state_ = LifecycleState::Failed;
+            lifecycle_cv_.notify_all();
+        }
+        lifecycle_cv_.notify_all();
+        throw;
+    } catch (...) {
+        markStartupFailure("Unknown HTTP startup error");
+        try {
+            stopInternal(StorageShutdownPolicy::DeferToHost);
+            lifecycle_state_ = LifecycleState::Stopped;
+        } catch (...) {
+            lifecycle_state_ = LifecycleState::Failed;
+        }
+        lifecycle_cv_.notify_all();
+        throw;
+    }
 }
 
 /**
@@ -3894,13 +4260,37 @@ void HttpServer::stop() {
  * @param storage_policy Close storage when idle or leave it open for the host.
  */
 void HttpServer::stop(StorageShutdownPolicy storage_policy) {
-    if (!running_) {
+    std::unique_lock lifecycle_lock(lifecycle_mutex_);
+    lifecycle_cv_.wait(lifecycle_lock, [this] {
+        return lifecycle_state_ != LifecycleState::Starting &&
+               lifecycle_state_ != LifecycleState::Stopping;
+    });
+    if (lifecycle_state_ == LifecycleState::Stopped) {
         return;
     }
+    lifecycle_state_ = LifecycleState::Stopping;
+    lifecycle_lock.unlock();
+    try {
+        stopInternal(storage_policy);
+        lifecycle_lock.lock();
+        lifecycle_state_ = LifecycleState::Stopped;
+        lifecycle_cv_.notify_all();
+    } catch (...) {
+        if (!lifecycle_lock.owns_lock()) {
+            lifecycle_lock.lock();
+        }
+        lifecycle_state_ = LifecycleState::Failed;
+        lifecycle_cv_.notify_all();
+        throw;
+    }
+}
 
+void HttpServer::stopInternal(StorageShutdownPolicy storage_policy) {
+    invokeShutdownCheckpoint(ShutdownPhase::BeforeIntakeStop);
     THEMIS_INFO("Stopping HTTP Server...");
     THEMIS_INFO("Initiating graceful shutdown...");
     running_ = false;
+    closeSessionRegistration();
     if (rag_resource_lifetime_state_) {
         rag_resource_lifetime_state_->requestShutdown();
     }
@@ -3909,7 +4299,20 @@ void HttpServer::stop(StorageShutdownPolicy storage_policy) {
         workload_optimizer_->disable_auto_adapt();
     }
     
-    // Stop Health/Error Service first (independent service)
+#ifdef THEMIS_ENABLE_HTTP3
+    // Stop HTTP/3 QUIC handler
+    if (http3_handler_) {
+        try {
+            http3_handler_->stop();
+            http3_handler_.reset();
+            THEMIS_INFO("HTTP/3 handler stopped");
+        } catch (const std::exception& e) {
+            THEMIS_ERROR("Error stopping HTTP/3 handler: {}", e.what());
+        }
+    }
+#endif
+
+    // Stop independently running transports in reverse startup order.
     if (health_error_service_) {
         try {
             health_error_service_->stop();
@@ -3932,19 +4335,6 @@ void HttpServer::stop(StorageShutdownPolicy storage_policy) {
     }
     if (config_.enable_mcp && mcp_server_) {
         mcp_server_->stop();
-    }
-#endif
-
-#ifdef THEMIS_ENABLE_HTTP3
-    // Stop HTTP/3 QUIC handler
-    if (http3_handler_) {
-        try {
-            http3_handler_->stop();
-            http3_handler_.reset();
-            THEMIS_INFO("HTTP/3 handler stopped");
-        } catch (const std::exception& e) {
-            THEMIS_ERROR("Error stopping HTTP/3 handler: {}", e.what());
-        }
     }
 #endif
 
@@ -3989,6 +4379,9 @@ void HttpServer::stop(StorageShutdownPolicy storage_policy) {
 
     if (cdc_outbox_relay_) {
         cdc_outbox_relay_->stop();
+    }
+    if (kafka_cdc_producer_) {
+        kafka_cdc_producer_->stop();
     }
 
     // Flush and cleanup Sprint A/B features
@@ -4037,42 +4430,26 @@ void HttpServer::stop(StorageShutdownPolicy storage_policy) {
     execution_thread_pool_.reset();
 #endif  // THEMIS_EXECUTION_MODULE
 
-    const uint64_t active_transactions = tx_manager_
-        ? tx_manager_->getStats().active_count
-        : 0;
-    if (active_transactions != 0) {
-        THEMIS_WARN(
-            "Deferring query-resource and RocksDB shutdown while {} transaction "
-            "session(s) remain active; the storage owner must close them after "
-            "transaction cleanup",
-            active_transactions);
+    // Repeated cancellation closes sessions admitted around the stop boundary.
+    // This wait is bounded independently from worker-join behavior.
+    const auto session_drain_deadline =
+        std::chrono::steady_clock::now() +
+        std::chrono::milliseconds(
+            config_.graceful_shutdown_timeout_ms +
+            HttpShutdownManager::kDefaultForceCloseTimeoutMs);
+    while (active_connections_.load(std::memory_order_acquire) != 0) {
+        cancelActiveSessions();
+        if (std::chrono::steady_clock::now() >= session_drain_deadline) {
+            throw std::runtime_error(
+                "HTTP session callbacks did not drain before shutdown timeout");
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
-    if (rag_resource_lifetime_state_) {
-        rag_resource_lifetime_state_->shutdownWhenIdle(
-            storage_policy == StorageShutdownPolicy::CloseWhenIdle &&
-            active_transactions == 0);
-    }
+    cancelActiveSessions();
 
-    // Stop io_context
+    // Stop io_context only after session cancellation has completed.
+    invokeShutdownCheckpoint(ShutdownPhase::BeforeWorkerJoin);
     ioc_.stop();
-
-    // Wait for any still-live Session/SslSession objects to finish their final
-    // async teardown before the server instance is torn down.  A lingering
-    // session may still decrement active_connections_ from its destructor or
-    // callback after stop() returns, which creates a use-after-free race against
-    // the raw HttpServer* retained by each Session.  This bounded drain keeps the
-    // shutdown sequence consistent with the graceful-close lifecycle and avoids
-    // the process-level abort seen by the HTTP shortest-path regression.
-    const auto session_drain_deadline = std::chrono::steady_clock::now() +
-        std::chrono::seconds(5);
-    while (active_connections_.load(std::memory_order_acquire) > 0 &&
-           std::chrono::steady_clock::now() < session_drain_deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    if (active_connections_.load(std::memory_order_acquire) > 0) {
-        THEMIS_WARN("Shutdown drained active connections after timeout; {} session(s) remain",
-                    active_connections_.load(std::memory_order_acquire));
-    }
 
     // Wait for all threads to finish.  ioc_.stop() has already been called
     // above, which causes all threads blocked in ioc_.run() to return as soon
@@ -4089,6 +4466,34 @@ void HttpServer::stop(StorageShutdownPolicy storage_policy) {
         }
     }
     threads_.clear();
+
+    // The final stopped-context pass executes cancellation/accept completion
+    // handlers so no queued callback retaining this can survive member
+    // destruction. No new sessions can be created because running_ is false.
+    ioc_.restart();
+    while (ioc_.poll() != 0) {
+    }
+    ioc_.stop();
+    if (active_connections_.load(std::memory_order_acquire) != 0) {
+        throw std::runtime_error(
+            "HTTP session callbacks remained active after shutdown drain");
+    }
+
+    const uint64_t active_transactions = tx_manager_
+        ? tx_manager_->getStats().active_count
+        : 0;
+    if (active_transactions != 0) {
+        THEMIS_WARN(
+            "Deferring query-resource and RocksDB shutdown while {} transaction "
+            "session(s) remain active; the storage owner must close them after "
+            "transaction cleanup",
+            active_transactions);
+    }
+    if (rag_resource_lifetime_state_) {
+        rag_resource_lifetime_state_->shutdownWhenIdle(
+            storage_policy == StorageShutdownPolicy::CloseWhenIdle &&
+            active_transactions == 0);
+    }
 
     // Shutdown core concerns (flush remaining logs/spans/metrics, release resources).
     // Called last, after the final "stopped gracefully" log, so the logger is still
@@ -4112,11 +4517,11 @@ void HttpServer::stop(StorageShutdownPolicy storage_policy) {
  * @details Calls: joinable(), join().
  */
 void HttpServer::wait() {
-    for (auto& t : threads_) {
-        if (t.joinable()) {
-          t.join();
-        }
-    }
+    std::unique_lock lock(lifecycle_mutex_);
+    lifecycle_cv_.wait(lock, [this] {
+        return lifecycle_state_ == LifecycleState::Stopped ||
+               lifecycle_state_ == LifecycleState::Failed;
+    });
 }
 
 /**
@@ -4386,21 +4791,66 @@ void HttpServer::onAccept(beast::error_code ec, tcp::socket socket) {
                     if (ssl_ctx_) {
 #ifdef THEMIS_ENABLE_HTTP2
                         if (config_.enable_http2) {
-                            Http2Handler::createSession(
+                            auto session = Http2Handler::createSession(
                                 std::move(socket),
                                 *ssl_ctx_,
                                 this,
                                 config_.http2_max_concurrent_streams,
                                 config_.http2_initial_window_size,
                                 connection_slot_reserved
-                            )->start();
+                            );
+                            if (!registerSessionCancellation(
+                                [weak = std::weak_ptr<Http2Session>(session)] {
+                                    return !weak.expired();
+                                },
+                                [weak = std::weak_ptr<Http2Session>(session)] {
+                                    if (auto strong = weak.lock()) {
+                                        strong->cancel();
+                                        return true;
+                                    }
+                                    return false;
+                                })) {
+                                session->cancel();
+                            } else {
+                                session->start();
+                            }
                         } else {
-                            std::make_shared<SslSession>(
-                                std::move(socket), *ssl_ctx_, this, connection_slot_reserved)->start();
+                            auto session = std::make_shared<SslSession>(
+                                std::move(socket), *ssl_ctx_, this, connection_slot_reserved);
+                            if (!registerSessionCancellation(
+                                [weak = std::weak_ptr<SslSession>(session)] {
+                                    return !weak.expired();
+                                },
+                                [weak = std::weak_ptr<SslSession>(session)] {
+                                    if (auto strong = weak.lock()) {
+                                        strong->cancel();
+                                        return true;
+                                    }
+                                    return false;
+                                })) {
+                                session->cancel();
+                            } else {
+                                session->start();
+                            }
                         }
 #else
-                        std::make_shared<SslSession>(
-                            std::move(socket), *ssl_ctx_, this, connection_slot_reserved)->start();
+                        auto session = std::make_shared<SslSession>(
+                            std::move(socket), *ssl_ctx_, this, connection_slot_reserved);
+                        if (!registerSessionCancellation(
+                            [weak = std::weak_ptr<SslSession>(session)] {
+                                return !weak.expired();
+                            },
+                            [weak = std::weak_ptr<SslSession>(session)] {
+                                if (auto strong = weak.lock()) {
+                                    strong->cancel();
+                                    return true;
+                                }
+                                return false;
+                            })) {
+                            session->cancel();
+                        } else {
+                            session->start();
+                        }
 #endif
                         connection_slot_reserved = false; // counted by session dtor
                     } else {
@@ -4408,8 +4858,23 @@ void HttpServer::onAccept(beast::error_code ec, tcp::socket socket) {
                     }
                 } else {
                     // Plain HTTP/1.1 without TLS
-                    std::make_shared<Session>(
-                        std::move(socket), this, connection_slot_reserved)->start();
+                    auto session = std::make_shared<Session>(
+                        std::move(socket), this, connection_slot_reserved);
+                    if (!registerSessionCancellation(
+                        [weak = std::weak_ptr<Session>(session)] {
+                            return !weak.expired();
+                        },
+                        [weak = std::weak_ptr<Session>(session)] {
+                            if (auto strong = weak.lock()) {
+                                strong->cancel();
+                                return true;
+                            }
+                            return false;
+                        })) {
+                        session->cancel();
+                    } else {
+                        session->start();
+                    }
                     connection_slot_reserved = false; // counted by session dtor
                 }
             } catch (const std::exception& ex) {
@@ -7070,16 +7535,13 @@ http::response<http::string_body> HttpServer::handleAgentSkillsRequest(
             status, "Agent Skills selection could not be activated", req);
     }
 
-    auto plugin = themis::llm::LLMPluginManager::instance()
-                      .getDefaultPluginHandle();
-    if (!plugin) {
+    if (!runtime->runtimeSlotManager()) {
         return makeErrorResponse(
             http::status::service_unavailable,
-            "No default LLM inference provider is available", req);
+            "Runtime slot provider is unavailable for Agent Skills", req);
     }
 
     auto orchestrator = std::move(*orchestrator_result);
-    orchestrator->setLLMPlugin(std::move(plugin));
     const auto agentic_mode = std::find_if(
         orchestrator->modePack().modes.begin(),
         orchestrator->modePack().modes.end(),
@@ -7992,26 +8454,6 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             try {
                 auto& plugin_mgr = themis::llm::LLMPluginManager::instance();
-                auto tryBootstrapDefaultModel = [&plugin_mgr]() -> bool {
-                    if (auto* default_plugin = plugin_mgr.getDefaultPlugin()) {
-                        return default_plugin->isModelLoaded();
-                    }
-
-                    const auto model_path = themis::llm::detail::resolveDefaultModelPath();
-                    if (!model_path.has_value()) {
-                        THEMIS_WARN("LLM bootstrap skipped: no configured model or models/default.gguf found");
-                        return false;
-                    }
-
-                    try {
-                        return themis::llm::createLlamaWrapper(
-                            "llamacpp", model_path->string(), json::object());
-                    } catch (const std::exception& e) {
-                        THEMIS_WARN("LLM bootstrap from '{}' failed: {}", model_path->string(), e.what());
-                        return false;
-                    }
-                };
-
                 if (path_only == "/api/v1/llm/embed" && method == http::verb::post) {
                     if (req.body().size() > 2 * 1024 * 1024) {
                         auto response = makeErrorResponse(
@@ -8034,12 +8476,6 @@ http::response<http::string_body> HttpServer::routeRequest(
                     if (text.empty() || text.size() > 1024 * 1024) {
                         auto response = makeErrorResponse(
                             http::status::bad_request, "text must be between 1 byte and 1 MiB", req);
-                        applyGovernanceHeaders(req, response);
-                        return response;
-                    }
-                    if (!tryBootstrapDefaultModel()) {
-                        auto response = makeErrorResponse(
-                            http::status::service_unavailable, "Embedding model is unavailable", req);
                         applyGovernanceHeaders(req, response);
                         return response;
                     }
@@ -8217,28 +8653,8 @@ http::response<http::string_body> HttpServer::routeRequest(
                         }
                     }
 
-                    bool load_ok = false;
-                    try {
-                        load_ok = plugin_mgr.loadModel(model_id, model_path);
-                    } catch (const std::exception& e) {
-                        const std::string msg = e.what();
-                        if (msg.find("No default LLM plugin available") != std::string::npos) {
-                            // Register plugin without eager model load and retry once.
-                            if (themis::llm::createLlamaWrapper("llamacpp", "", json::object())) {
-                                load_ok = plugin_mgr.loadModel(model_id, model_path);
-                            }
-                        } else {
-                            throw;
-                        }
-                    }
-
-                    if (!load_ok && plugin_mgr.getDefaultPlugin() == nullptr) {
-                        // Some manager paths report "no default plugin" via false
-                        // (without throwing). Bootstrap once and retry loading.
-                        if (themis::llm::createLlamaWrapper("llamacpp", "", json::object())) {
-                            load_ok = plugin_mgr.loadModel(model_id, model_path);
-                        }
-                    }
+                    const bool load_ok =
+                        plugin_mgr.loadModel(model_id, model_path);
 
                     if (!load_ok) {
                         auto response = makeErrorResponse(http::status::internal_server_error,
@@ -8301,16 +8717,6 @@ http::response<http::string_body> HttpServer::routeRequest(
                             http::status::bad_request, e.what(), req);
                         applyGovernanceHeaders(req, response);
                         return response;
-                    } catch (const std::exception& e) {
-                        const std::string msg = e.what();
-                        const bool retryable =
-                            msg.find("No default LLM plugin available") != std::string::npos ||
-                            msg.find("UNINITIALIZED") != std::string::npos ||
-                            msg.find("Current state: FAILURE") != std::string::npos;
-                        if (!retryable || !tryBootstrapDefaultModel()) {
-                            throw;
-                        }
-                        llm_response = plugin_mgr.generate(llm_request);
                     }
                     const std::string resolved_model =
                         llm_response.model_id.empty() ? llm_request.model_id : llm_response.model_id;
@@ -8951,25 +9357,6 @@ http::response<http::string_body> HttpServer::routeRequest(
                         return response;
                     } catch (const RetrievalDeadlineExceeded&) {
                         return makeRetrievalTimeoutResponse();
-                    } catch (const std::exception& e) {
-                        const std::string msg = e.what();
-                        const bool retryable =
-                            msg.find("No default LLM plugin available") != std::string::npos ||
-                            msg.find("UNINITIALIZED") != std::string::npos ||
-                            msg.find("Current state: FAILURE") != std::string::npos;
-                        if (retryable && tryBootstrapDefaultModel()) {
-                                try {
-                                    json body = executeRag();
-                                    auto response = makeResponse(http::status::ok, body.dump(), req);
-                                    applyGovernanceHeaders(req, response);
-                                    return response;
-                                } catch (const RetrievalDeadlineExceeded&) {
-                                    return makeRetrievalTimeoutResponse();
-                                } catch (...) {
-                                    throw;
-                                }
-                        }
-                        throw;
                     }
                 }
 #endif
@@ -9447,6 +9834,39 @@ http::response<http::string_body> HttpServer::routeRequest(
                     std::to_string(
                         themis::server::AsyncSSEStream::
                             getTotalDroppedEventCount()) +
+                    "\n";
+                const auto kafka_status = kafkaCDCStatus();
+                response.body() +=
+                    "# HELP themis_cdc_kafka_configured Whether host-owned "
+                    "Kafka CDC transport is configured\n"
+                    "# TYPE themis_cdc_kafka_configured gauge\n"
+                    "themis_cdc_kafka_configured " +
+                    std::to_string(config_.enable_kafka_cdc ? 1 : 0) + "\n" +
+                    "# HELP themis_cdc_kafka_ready Whether host-owned Kafka "
+                    "CDC transport is ready\n"
+                    "# TYPE themis_cdc_kafka_ready gauge\n"
+                    "themis_cdc_kafka_ready " +
+                    std::to_string(kafkaCDCReady() ? 1 : 0) +
+                    "\n" +
+                    "# HELP themis_cdc_kafka_delivered_total Confirmed "
+                    "Kafka CDC deliveries\n"
+                    "# TYPE themis_cdc_kafka_delivered_total counter\n"
+                    "themis_cdc_kafka_delivered_total " +
+                    std::to_string(
+                        kafka_status ? kafka_status->delivered_total : 0) +
+                    "\n" +
+                    "# HELP themis_cdc_kafka_errors_total Kafka CDC "
+                    "transport errors\n"
+                    "# TYPE themis_cdc_kafka_errors_total counter\n"
+                    "themis_cdc_kafka_errors_total " +
+                    std::to_string(kafka_status ? kafka_status->error_total : 0) +
+                    "\n" +
+                    "# HELP themis_cdc_kafka_checkpoint_sequence Durable "
+                    "Changefeed delivery checkpoint\n"
+                    "# TYPE themis_cdc_kafka_checkpoint_sequence gauge\n"
+                    "themis_cdc_kafka_checkpoint_sequence " +
+                    std::to_string(
+                        kafka_status ? kafka_status->checkpoint_sequence : 0) +
                     "\n";
                 response.prepare_payload();
             } else {
@@ -17064,7 +17484,12 @@ http::response<http::string_body> HttpServer::handleFulltextSearch(
         auto [status, results] = secondary_index.scanFulltextWithScores(table, column, query, limit);
         
         if (!status.ok) {
-            return makeErrorResponse(http::status::internal_server_error, status.message, req);
+            const auto error_status =
+                status.outcome ==
+                        SecondaryIndexManager::Status::Outcome::Unavailable
+                    ? http::status::service_unavailable
+                    : http::status::internal_server_error;
+            return makeErrorResponse(error_status, status.message, req);
         }
         
         // Build response with scores
@@ -17142,7 +17567,14 @@ http::response<http::string_body> HttpServer::handleFusionSearch(
             
             auto [textStatus, textRes] = secondary_index.scanFulltextWithScores(table, textColumn, textQuery, textLimit);
             if (!textStatus.ok) {
-                return makeErrorResponse(http::status::internal_server_error, "Text search failed: " + textStatus.message, req);
+                const auto error_status =
+                    textStatus.outcome ==
+                            SecondaryIndexManager::Status::Outcome::Unavailable
+                        ? http::status::service_unavailable
+                        : http::status::internal_server_error;
+                return makeErrorResponse(
+                    error_status,
+                    "Text search failed: " + textStatus.message, req);
             }
             textResults = std::move(textRes);
         }
@@ -18427,6 +18859,13 @@ void HttpServer::Session::start() {
     doRead();
 }
 
+void HttpServer::Session::cancel() {
+    cancelReadTimer();
+    beast::error_code ignored;
+    socket_.shutdown(tcp::socket::shutdown_both, ignored);
+    socket_.close(ignored);
+}
+
 /**
  * @brief Do Read.
  * @details Calls: armReadTimer(), http::async_read(), beast::bind_front_handler(), shared_from_this().
@@ -18853,6 +19292,13 @@ void HttpServer::SslSession::cancelReadTimer() {
  */
 void HttpServer::SslSession::start() {
     doHandshake();
+}
+
+void HttpServer::SslSession::cancel() {
+    cancelReadTimer();
+    beast::error_code ignored;
+    stream_.next_layer().shutdown(tcp::socket::shutdown_both, ignored);
+    stream_.next_layer().close(ignored);
 }
 
 /**
@@ -21070,6 +21516,8 @@ void HttpServer::setMcpServer(
     mcp_batch_b4_registered_ = false;
     mcp_batch_b6_registered_ = false;
     mcp_batch_b9_registered_ = false;
+    mcp_batch_b11_registered_ = false;
+    graph_traversal_operation_.reset();
     if (mcp_server_) {
         THEMIS_INFO("McpServer wired — AI Safety Layer HILG endpoints active at /v1/ai/*");
     } else {
