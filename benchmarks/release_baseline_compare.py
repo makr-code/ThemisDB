@@ -18,6 +18,11 @@ METRICS = (
     "prefill_ms",
     "decode_ms",
     "generated_tokens",
+    "e2e_ms",
+    "client_e2e_ms",
+    "ttft_ms",
+    "tpot_ms",
+    "prompt_tokens",
 )
 
 

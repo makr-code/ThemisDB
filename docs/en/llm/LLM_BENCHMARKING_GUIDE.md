@@ -1,12 +1,97 @@
-# ThemisDB LLM Benchmarking mit Ollama-Modellen
+---
+Author: "ThemisDB Team"
+Created: "2026-12-28"
+Last Updated: "2026-12-28"
+Status: "active"
+AI_Used: true
+AI_Models: "MAI Code 2"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend: MAI Code 2 (`mai-code-2`).
+
+# ThemisDB LLM Benchmarking
 
 ## 📖 Übersicht
 
-Diese Dokumentation beschreibt die Integration von Ollama-Modellen in ThemisDB für realistische LLM-Inferencing-Benchmarks.
+Diese Dokumentation trennt modellnahe Backend-Smokes, direkte
+`LLMPluginManager`-Benchmarks und den produktionsrelevanten HTTP-End-to-End-Pfad.
+Nur `benchmarks/llm_http_e2e.py` gilt für die reale
+`POST /v1/chat/completions`-Messkette.
 
 ## 🎯 Ziel
 
 Reale GGUF-Modelle von Ollama beziehen und in ThemisDB als Inferencing-Engine für Performance-Benchmarks nutzen.
+
+## HTTP-End-to-End-Releasemeasurement
+
+Der HTTP-E2E-Lauf benötigt einen bereits gestarteten ThemisDB-Server mit
+LLM-Support. Der Runner lädt oder simuliert kein Modell und fällt nicht auf
+einen anderen Provider zurück.
+
+```powershell
+python benchmarks/llm_http_e2e.py `
+  --endpoint http://127.0.0.1:8765 `
+  --model-manifest benchmarks/model-manifest.json `
+  --hardware-manifest benchmarks/hardware-manifest.json `
+  --model-file models/qwen3-coder_latest.gguf `
+  --server-binary build-msvc\Release\themis_server.exe `
+  --prompt "Explain database indexing in one concise sentence." `
+  --max-tokens 64 `
+  --requests 20 `
+  --warmup 3 `
+  --concurrency 1 `
+  --require-release-evidence `
+  --output benchmark-artifacts\llm-http-e2e-run-01.json
+```
+
+Das Model-Manifest muss mindestens `model_id` und `sha256` enthalten. Optionale
+Aliasse beschreiben nur bekannte Laufzeitnamen desselben Artifacts:
+
+```json
+{
+  "model_id": "qwen3-coder-30b-a3b-q4-k-m",
+  "aliases": ["qwen3-coder_latest"],
+  "sha256": "1194192cf2a187eb02722edcc3f77b11d21f537048ce04b67ccf8ba78863006a",
+  "format": "GGUF",
+  "quantization": "Q4_K_M"
+}
+```
+
+Der Runner validiert:
+
+- HTTP 200 und nichtleeren OpenAI-kompatiblen Completion-Inhalt;
+- Modellname und Artifact-SHA-256 gegen das Model-Manifest;
+- direkte SHA-256 des lokalen GGUF-Modells gegen Manifest und Server-Telemetrie;
+- positive Prompt-/Completion-Tokenwerte;
+- finite serverseitige `e2e_ms`, `ttft_ms` und `tpot_ms`;
+- exakten Request-Hash, Source-Commit, Server-Binärhash und Hardwaremanifest.
+
+Im Evidenz-JSON bleibt nur der Prompt-/Request-Hash; der Prompt-Inhalt selbst
+wird nicht in Benchmark-Artefakte kopiert.
+
+Der aktuelle Server puffert `stream=true` vollständig. Daher wird TTFT nie aus
+dem ersten Netzwerkbyte abgeleitet, sondern nur aus `themis.telemetry.ttft_ms`
+übernommen. Repeated Runs müssen dieselbe Build-/Modell-/Hardwareidentität
+verwenden und können anschließend mit dem bestehenden Baseline-Builder
+aggregiert werden:
+
+```powershell
+python benchmarks/release_baseline_builder.py `
+  benchmark-artifacts\llm-http-e2e-run-*.json `
+  --manifest benchmarks/baselines/contracts/themis-llm-http-e2e-v1.json `
+  --output benchmark-artifacts\llm-http-e2e-baseline.json `
+  --version 2.5.0 `
+  --profile themis-llm-http-e2e-v1
+```
+
+Das Output ist nur dann `release_evidence_ready=true`, wenn der Source-Tree
+sauber ist, die lokale Modell- und Server-Binär-SHA-256 vorliegen und jede
+Antwort dieselbe Modell-Artifact-SHA-256 meldet. Fehlende Evidenz wird als
+diagnostische Einschränkung ausgegeben, nicht stillschweigend zu einer
+Release-Aussage aufgewertet.
 
 ## 🚀 Schnellstart
 

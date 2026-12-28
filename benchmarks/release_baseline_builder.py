@@ -27,6 +27,11 @@ METRICS = (
     "prefill_ms",
     "decode_ms",
     "generated_tokens",
+    "e2e_ms",
+    "client_e2e_ms",
+    "ttft_ms",
+    "tpot_ms",
+    "prompt_tokens",
 )
 AGGREGATE_SUFFIXES = ("_mean", "_median", "_stddev", "_cv")
 CRITICAL_PATTERNS = (
@@ -393,11 +398,7 @@ def main() -> int:
             "platform": platform.platform(),
             "machine": platform.machine(),
             "processor": platform.processor(),
-            "logical_cpu_count": subprocess.check_output(
-                ["powershell", "-NoProfile", "-Command",
-                 "(Get-CimInstance Win32_Processor).NumberOfLogicalProcessors"],
-                text=True,
-            ).strip(),
+            "logical_cpu_count": os.cpu_count(),
         },
         "source_result_files": [str(path.resolve()) for path in args.inputs],
         "source_file_count": files,
