@@ -60,7 +60,7 @@
       "binary_regex": "bench_(llm_.*|lora_.*|embedded_llm|phase1_flash_attention|raid_lora|legal_lora_pipeline)",
       "workload_profile_ids": [],
       "related_http_workload_profile_ids": [
-        "themisdb:e2e/llm-http-chat-completions@1"
+        "themisdb:e2e/llm-http-native-inference@1"
       ]
     },
     "metadata": {

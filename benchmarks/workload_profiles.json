@@ -411,7 +411,7 @@
       ]
     },
     {
-      "workload_id": "themisdb:e2e/llm-http-chat-completions@1",
+      "workload_id": "themisdb:e2e/llm-http-native-inference@1",
       "status": "source-described",
       "workload_class": "e2e",
       "semantics": {
@@ -448,7 +448,7 @@
       "correctness": {
         "checks": [
           "HTTP 200",
-          "OpenAI-compatible non-empty assistant response",
+          "Native ThemisDB non-empty text response",
           "positive completion token usage",
           "finite server TTFT/TPOT/E2E telemetry",
           "response model identity matches the pinned manifest",

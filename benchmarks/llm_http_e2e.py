@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 
 
-WORKLOAD_ID = "themisdb:e2e/llm-http-chat-completions@1"
+WORKLOAD_ID = "themisdb:e2e/llm-http-native-inference@1"
 MAX_CONCURRENCY = 64
 SHA256_LENGTH = 64
 

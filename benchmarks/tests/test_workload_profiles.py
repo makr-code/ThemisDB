@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BENCHMARKS = ROOT / "benchmarks"
 CRUD_ID = "themisdb:e2e/core-http-crud-mix@1"
 AQL_ID = "themisdb:e2e/core-http-aql-index-equality@1"
-LLM_E2E_ID = "themisdb:e2e/llm-http-chat-completions@1"
+LLM_E2E_ID = "themisdb:e2e/llm-http-native-inference@1"
 
 
 def load(name):

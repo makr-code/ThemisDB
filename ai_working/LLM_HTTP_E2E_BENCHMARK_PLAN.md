@@ -16,8 +16,8 @@ Exact model backend: MAI Code 2 (`mai-code-2`).
 
 ## Acceptance criteria
 
-- Benchmark requests use the production ThemisDB OpenAI-compatible
-  `/v1/chat/completions` route; no test double or simulation enters production.
+- Benchmark requests use the production ThemisDB native
+  `/api/v1/llm/inference` route; no test double or simulation enters production.
 - The harness records client end-to-end latency, request rate, output-token
   throughput, and server telemetry for `ttft_ms`, `tpot_ms`, backend `e2e_ms`,
   prompt/output tokens, model/placement digests, GPU layers and resource data

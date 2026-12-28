@@ -2,7 +2,7 @@
   "contract_version": 1,
   "profile": "themis-llm-http-e2e-v1",
   "workload": {
-    "id": "themisdb:e2e/llm-http-chat-completions@1",
+    "id": "themisdb:e2e/llm-http-native-inference@1",
     "endpoint": "/api/v1/llm/inference",
     "request_transport": "HTTP JSON",
     "response_contract": "ThemisDB native inference response with model and ThemisDB telemetry",
