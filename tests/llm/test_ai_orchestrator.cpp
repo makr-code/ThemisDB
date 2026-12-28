@@ -77,6 +77,20 @@ public:
     bool importLoRA(const std::string&, const std::vector<uint8_t>&) override { return true; }
 };
 
+class ToolThenFinalLLMPlugin final : public EchoLLMPlugin {
+public:
+    InferenceResponse generate(const InferenceRequest& request) override {
+        auto response = EchoLLMPlugin::generate(request);
+        if (calls_.fetch_add(1, std::memory_order_relaxed) > 0) {
+            response.text = "final answer after authorized tool result";
+        }
+        return response;
+    }
+
+private:
+    std::atomic<int> calls_{0};
+};
+
 class CapturingToolDefinitionLLMPlugin final : public EchoLLMPlugin {
 public:
     InferenceResponse generate(const InferenceRequest& request) override {
@@ -989,12 +1003,10 @@ TEST(AIOrchestrator_RagAdapterSelectionTest, SelectedAdapterIsPropagatedToReques
     ctx.extra["tenant"] = "untrusted-spoof";
 
     OrchestratorResult result = orch.run(ctx);
-    EXPECT_TRUE(result.success);
-    ASSERT_TRUE(llm->last_lora_adapter_id.has_value());
-    EXPECT_EQ(llm->last_lora_adapter_id.value(), "adapter_legal_v2");
-    EXPECT_EQ(result.metadata.adapter_candidates, 1);
-    ASSERT_TRUE(result.metadata.selected_adapter_id.has_value());
-    EXPECT_EQ(result.metadata.selected_adapter_id.value(), "adapter_legal_v2");
+    EXPECT_FALSE(result.success);
+    EXPECT_FALSE(llm->last_lora_adapter_id.has_value());
+    EXPECT_NE(result.error.find("Requested LoRA is not exactly bound"),
+              std::string::npos);
     EXPECT_EQ(adapter_provider->last_tenant, "tenant-a");
 }
 
@@ -2069,10 +2081,10 @@ TEST(AgenticToolCallTest, ValidToolCallJson_Dispatched) {
     ASSERT_TRUE(res.ok) << res.errors.front();
 
     AIOrchestrator orch(pack);
-    // Inject a plugin that echoes the prompt back as response.text so that
-    // the tool-call JSON we put in ctx.query reaches runAgentic() intact.
+    // The first response is an exact tool call; the second terminates the
+    // bounded continuation loop with a final non-JSON answer.
     themis::llm::test::attachRuntimePlugin(
-        orch, std::make_shared<EchoLLMPlugin>());
+        orch, std::make_shared<ToolThenFinalLLMPlugin>());
 
     // Register the tool with a known return value.
     ToolSpec spec;
@@ -2096,11 +2108,9 @@ TEST(AgenticToolCallTest, ValidToolCallJson_Dispatched) {
     EXPECT_EQ(call_count.load(), 1) << "Tool should have been dispatched exactly once";
     EXPECT_FALSE(result.metadata.tool_calls_made.empty());
     EXPECT_EQ(result.metadata.tool_calls_made[0], "calc_tool");
-    // The response text should be the serialised tool result.
-    json tool_out = json::parse(result.text);
-    EXPECT_EQ(tool_out.value("result", -1), 7);
-    // raw_response should carry the tool name and result.
+    EXPECT_EQ(result.text, "final answer after authorized tool result");
     EXPECT_EQ(result.raw_response.value("tool_name", ""), "calc_tool");
+    EXPECT_EQ(result.raw_response["last_tool_result"].value("result", -1), 7);
 }
 
 TEST(AgenticToolCallTest, InferenceToolDefinitionsHonorAgenticAllowAndDenyRules) {
@@ -2175,7 +2185,7 @@ TEST(AgenticToolCallTest, DelegatedContextReachesDelegatedHandler) {
 
     AIOrchestrator orch(pack);
     themis::llm::test::attachRuntimePlugin(
-        orch, std::make_shared<EchoLLMPlugin>());
+        orch, std::make_shared<ToolThenFinalLLMPlugin>());
     ToolSpec spec;
     spec.name = "calc_tool";
     std::atomic<int> call_count{0};
@@ -2209,7 +2219,8 @@ TEST(AgenticToolCallTest, DelegatedContextReachesDelegatedHandler) {
     const auto result = orch.run(ctx);
     EXPECT_TRUE(result.success) << result.error;
     EXPECT_EQ(call_count.load(), 1);
-    EXPECT_EQ(json::parse(result.text).value("result", -1), 7);
+    EXPECT_EQ(result.text, "final answer after authorized tool result");
+    EXPECT_EQ(result.raw_response["last_tool_result"].value("result", -1), 7);
     EXPECT_EQ(root->remainingBudget().max_tool_calls, 0);
 }
 
@@ -2254,6 +2265,7 @@ modes:
     context.retrieval_request->query = query;
     context.extra["tenant"] = "tenant-from-untrusted-yaml";
     context.retrieval_execution.tenant_id = "tenant-a";
+    context.retrieval_execution.principal_id = "principal-a";
     context.retrieval_execution.trace_id = "0123456789abcdef0123456789abcdef";
     context.retrieval_execution.span_id = "0123456789abcdef";
     context.retrieval_execution.cancelled =

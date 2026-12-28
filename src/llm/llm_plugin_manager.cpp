@@ -1565,7 +1565,7 @@ void LLMPluginManager::clearAllCaches() {
  * @param[in] model_path Path to the model.
  * @param[in] config Input parameter.
  * @return True when the operation succeeds.
- * @details Calls: THEMIS_LLAMA_CPP_STUB_MODE(), contains(), std::chrono::seconds(), empty(), loadModel(), errors::logError(), LLMPluginManager::instance(), registerPlugin().
+ * @details Calls: contains(), std::chrono::seconds(), empty(), loadModel(), errors::logError(), LLMPluginManager::instance(), registerPlugin().
  */
 
 bool createLlamaWrapper(
@@ -1573,32 +1573,6 @@ bool createLlamaWrapper(
     const std::string& model_path,
     const json& config
 ) {
-#ifdef THEMIS_LLAMA_CPP_STUB_MODE
-    // STUB/SIMULATION NOTE (BRIDGE_REF #LPM-01 — llama.cpp stub mode):
-    // Purpose:           Keep the llama.cpp plugin available in test/CI builds
-    //                    even when no real model file is configured, so the default
-    //                    LLM client does not silently fall back to the keyword mock.
-    // Activation:        Compiled when THEMIS_LLAMA_CPP_STUB_MODE is defined.
-    //                    Never set in production release CMake presets.
-    // Production Delta:  Registers a lightweight LlamaCppPlugin instance whose
-    //                    generate() path echoes the prompt in stub mode, instead of
-    //                    returning success without any backend.
-    // Removal Plan:      Do not set THEMIS_LLAMA_CPP_STUB_MODE in production builds.
-    //                    Tracking: src/llm/ROADMAP.md § "llama.cpp Integration"
-    try {
-        auto plugin = std::make_unique<themis::llamacpp::LlamaCppPlugin>();
-        plugin->loadModel(model_path, config);
-        LLMPluginManager::instance().registerPlugin(name.empty() ? "llamacpp" : name,
-                                                  std::move(plugin));
-        spdlog::info("Stub llama.cpp plugin '{}' registered for offline/test execution",
-                     name.empty() ? "llamacpp" : name);
-        return true;
-    } catch (const std::exception& e) {
-        spdlog::error("Failed to register stub llama.cpp plugin '{}': {}",
-                      name, e.what());
-        return false;
-    }
-#else
 #if !defined(THEMIS_ENABLE_LLM)
     spdlog::warn(
         "createLlamaWrapper: '{}' requested but THEMIS_ENABLE_LLM is OFF; backend stays unavailable",
@@ -1732,7 +1706,6 @@ bool createLlamaWrapper(
         spdlog::error("Failed to create llama.cpp plugin: {}", e.what());
         return false;
     }
-#endif
 #endif
 }
 

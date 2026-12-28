@@ -1080,8 +1080,15 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
     model_params.tensor_split =
         llama_parameters.tensor_split.empty() ? nullptr
                                               : llama_parameters.tensor_split.data();
-    model_params.use_mmap = llama_parameters.use_mmap;
-    model_params.use_mlock = llama_parameters.use_mlock;
+    if (llama_parameters.use_mmap && llama_parameters.use_mlock) {
+        model_params.load_mode = LLAMA_LOAD_MODE_MMAP_MLOCK;
+    } else if (llama_parameters.use_mmap) {
+        model_params.load_mode = LLAMA_LOAD_MODE_MMAP;
+    } else if (llama_parameters.use_mlock) {
+        model_params.load_mode = LLAMA_LOAD_MODE_MLOCK;
+    } else {
+        model_params.load_mode = LLAMA_LOAD_MODE_NONE;
+    }
 
     llama_model* lmodel = nullptr;
 

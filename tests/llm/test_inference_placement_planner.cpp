@@ -71,7 +71,10 @@ public:
         gguf_set_val_bool(ctx, "tokenizer.ggml.add_bos_token", true);
         gguf_set_val_bool(ctx, "tokenizer.ggml.add_eos_token", false);
 
-        ggml_init_params params{16 * 1024 * 1024, nullptr, false};
+        // The 20-layer/512-wide 256K fixture owns over 180 tensor metadata
+        // objects. Keep this builder limit separate from production memory
+        // accounting; it covers only ggml's in-memory fixture construction.
+        ggml_init_params params{512 * 1024 * 1024, nullptr, false};
         auto* tensors = ggml_init(params);
         if (!tensors) {
             gguf_free(ctx);

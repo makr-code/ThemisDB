@@ -313,6 +313,11 @@ foreach(_module_cmake IN LISTS _TEST_MODULE_CMAKES)
     endif()
 endforeach()
 
+if(TARGET themis_content)
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/legacy/tts"
+                     "${CMAKE_CURRENT_BINARY_DIR}/legacy/tts")
+endif()
+
 set(THEMIS_EPIC3_DISTRIBUTED_TENSOR_TESTS_INCLUDED FALSE)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/epic3_distributed_tensor/CMakeLists.txt")
     message(STATUS "Including EPIC 3 Distributed Tensor contract test scaffold")

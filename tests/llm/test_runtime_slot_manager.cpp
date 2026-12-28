@@ -48,11 +48,11 @@ ModelHostInventory inventory() {
         ModelHostInventory::kSchemaVersion,
         11,
         1024,
-        0,
+        1024,
         0,
         {"cpu"},
         {"cpu"},
-        {{"cpu", "cpu", 0}}
+        {{"cpu", "cpu", 1024}}
     };
 }
 
@@ -316,8 +316,14 @@ TEST(AdapterLifecycleFocused, PromotesAndRollsBackOnlyAfterExactAdmission) {
     ASSERT_TRUE(binding_outcome.ok()) << binding_outcome.detail;
     const auto binding = *binding_outcome.value;
     config.lora_bindings.push_back(binding);
+    config.placement.adapter_bytes = binding.adapter_bytes;
+    ASSERT_FALSE(config.placement.device_reservations.empty());
+    config.placement.device_reservations.front().adapter_bytes =
+        binding.adapter_bytes;
     config.runtime_slot_digest = runtimeSlotDigest(config);
-    ASSERT_TRUE(runtime.load(config, "model-a.gguf", json::object()).ok());
+    const auto loaded =
+        runtime.load(config, "model-a.gguf", json::object());
+    ASSERT_TRUE(loaded.ok()) << loaded.detail;
 
     auto wrong_slot = binding;
     wrong_slot.runtime_slot_id = "slot-other";

@@ -296,7 +296,7 @@
       "properties": {
         "runtime_slots": {
           "type": "object",
-          "description": "Exact server-owned Packet 0/1 runtime-slot bootstrap",
+          "description": "Exact server-owned multi-runtime-slot bootstrap with one active default slot",
           "properties": {
             "enabled": {"type": "boolean"},
             "provider": {"type": "string", "enum": ["llama.cpp"]},

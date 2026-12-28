@@ -481,6 +481,15 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TIMEOUT 120
             LABELS release_critical server phase2 performance
         )
+    elseif(_stem STREQUAL "test_server_startup_unwind")
+        themis_register_module_focused_test(
+            MODULE server
+            NAME ${_ctest}
+            TARGET ${_target}
+            TIER unit
+            TIMEOUT 240
+            LABELS server api startup lifecycle
+        )
     elseif(_stem STREQUAL "test_mcp_network")
         themis_register_module_focused_test(
             MODULE server
