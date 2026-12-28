@@ -42,6 +42,13 @@ def compare_baselines(
             "comparison contracts differ; hardware, workload, runtime, "
             "model or execution policy is not identical"
         )
+    reference_identity = reference.get("input_identity")
+    candidate_identity = candidate.get("input_identity")
+    if reference_identity != candidate_identity:
+        raise ValueError(
+            "baseline input identities differ; model, hardware, request, "
+            "source or server binary is not identical"
+        )
 
     comparisons: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []

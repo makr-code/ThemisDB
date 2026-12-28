@@ -169,6 +169,80 @@ def load_inputs_metadata(input_paths: list[Path]) -> tuple[list[dict[str, Any]],
     return contexts, hashes
 
 
+def llm_e2e_identity(path: Path, data: dict[str, Any]) -> dict[str, Any] | None:
+    evidence = data.get("themisdb_llm_e2e")
+    if evidence is None:
+        return None
+    if not isinstance(evidence, dict):
+        raise ValueError(f"{path}: themisdb_llm_e2e evidence must be an object")
+    if evidence.get("release_evidence_ready") is not True:
+        raise ValueError(
+            f"{path}: LLM E2E input is not qualified release evidence"
+        )
+    source = evidence.get("source")
+    server = evidence.get("server")
+    request = evidence.get("request")
+    summary = evidence.get("summary")
+    if not all(isinstance(value, dict) for value in (
+        source, server, request, summary, evidence.get("model_manifest"),
+        evidence.get("hardware_manifest")
+    )):
+        raise ValueError(f"{path}: LLM E2E evidence is incomplete")
+    identity = {
+        "kind": evidence.get("kind"),
+        "workload_id": evidence.get("workload_id"),
+        "source_commit": source.get("commit"),
+        "source_dirty": source.get("dirty"),
+        "server_binary_sha256": server.get("binary_sha256"),
+        "model_file_sha256": evidence.get("model_file_sha256"),
+        "model_manifest": evidence.get("model_manifest"),
+        "hardware_manifest": evidence.get("hardware_manifest"),
+        "request": {
+            key: request.get(key)
+            for key in (
+                "sha256",
+                "prompt_sha256",
+                "model",
+                "max_tokens",
+                "temperature",
+                "top_p",
+                "route",
+                "measured_requests",
+                "concurrency",
+            )
+        },
+    }
+    if (
+        identity["source_dirty"] is not False
+        or not identity["source_commit"]
+        or not identity["server_binary_sha256"]
+        or not identity["model_file_sha256"]
+        or identity["request"]["measured_requests"] is None
+    ):
+        raise ValueError(f"{path}: LLM E2E identity fields are incomplete")
+    return identity
+
+
+def load_llm_e2e_identities(input_paths: list[Path]) -> dict[str, Any] | None:
+    identities: list[dict[str, Any] | None] = []
+    for path in input_paths:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        identities.append(llm_e2e_identity(path, data))
+    present = [identity for identity in identities if identity is not None]
+    if not present:
+        return None
+    if len(present) != len(identities):
+        raise ValueError("cannot mix LLM E2E evidence with non-LLM inputs")
+    expected = present[0]
+    for path, identity in zip(input_paths[1:], present[1:]):
+        if identity != expected:
+            raise ValueError(
+                f"{path}: LLM E2E identity mismatch; do not merge "
+                "heterogeneous model, request, hardware or runtime evidence"
+            )
+    return expected
+
+
 def load_manifest(path: Path | None, profile: str) -> dict[str, Any] | None:
     if path is None:
         return None
@@ -380,6 +454,7 @@ def main() -> int:
         manifest["execution"]["min_repetitions"] if manifest else 3
     )
     contexts, source_hashes = load_inputs_metadata(args.inputs)
+    input_identity = load_llm_e2e_identities(args.inputs)
     benchmarks, files, rows = aggregate_results(args.inputs, minimum_samples)
     benchmarks = select_included_benchmarks(benchmarks, manifest)
     if not benchmarks:
@@ -392,6 +467,7 @@ def main() -> int:
         "timestamp": deterministic_timestamp(args.inputs, args.generated_at),
         "comparison_contract_sha256": canonical_manifest_hash(manifest),
         "comparison_manifest": manifest,
+        "input_identity": input_identity,
         "benchmark_context": contexts[0],
         "source_sha256": source_hashes,
         "hardware": {

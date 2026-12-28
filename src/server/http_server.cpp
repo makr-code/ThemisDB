@@ -8688,8 +8688,22 @@ http::response<http::string_body> HttpServer::routeRequest(
                         applyGovernanceHeaders(req, response);
                         return response;
                     }
+                    if (!payload.is_object()) {
+                        auto response = makeErrorResponse(
+                            http::status::bad_request,
+                            "request body must be a JSON object", req);
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    }
 
-                    const std::string prompt = payload.value("prompt", std::string{});
+                    const auto prompt_it = payload.find("prompt");
+                    if (prompt_it == payload.end() || !prompt_it->is_string()) {
+                        auto response = makeErrorResponse(http::status::bad_request,
+                            "prompt is required", req);
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    }
+                    const std::string prompt = prompt_it->get<std::string>();
                     if (prompt.empty()) {
                         auto response = makeErrorResponse(http::status::bad_request,
                             "prompt is required", req);
@@ -8697,12 +8711,66 @@ http::response<http::string_body> HttpServer::routeRequest(
                         return response;
                     }
 
+                    const auto model_it = payload.find("model");
+                    if (model_it != payload.end() && !model_it->is_string()) {
+                        auto response = makeErrorResponse(http::status::bad_request,
+                            "model must be a string", req);
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    }
+                    const auto max_tokens_it = payload.find("max_tokens");
+                    int max_tokens = 256;
+                    if (max_tokens_it != payload.end()) {
+                        if (max_tokens_it->is_number_unsigned()) {
+                            const auto raw = max_tokens_it->get<std::uint64_t>();
+                            max_tokens = raw <= 4096
+                                ? static_cast<int>(raw)
+                                : -1;
+                        } else if (max_tokens_it->is_number_integer()) {
+                            const auto raw = max_tokens_it->get<std::int64_t>();
+                            max_tokens = raw > 0 && raw <= 4096
+                                ? static_cast<int>(raw)
+                                : -1;
+                        } else {
+                            max_tokens = -1;
+                        }
+                    }
+                    const auto temperature_it = payload.find("temperature");
+                    const auto top_p_it = payload.find("top_p");
+                    const double temperature_value =
+                        temperature_it == payload.end()
+                            ? 0.7
+                            : (temperature_it->is_number()
+                                ? temperature_it->get<double>()
+                                : std::nan(""));
+                    const double top_p_value =
+                        top_p_it == payload.end()
+                            ? 0.9
+                            : (top_p_it->is_number()
+                                ? top_p_it->get<double>()
+                                : std::nan(""));
+                    if (max_tokens < 1 || max_tokens > 4096 ||
+                        !std::isfinite(temperature_value) ||
+                        temperature_value < 0.0 || temperature_value > 2.0 ||
+                        !std::isfinite(top_p_value) ||
+                        top_p_value < 0.0 || top_p_value > 1.0) {
+                        auto response = makeErrorResponse(
+                            http::status::bad_request,
+                            "invalid inference sampling parameters", req);
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    }
+
                     themis::llm::InferenceRequest llm_request;
                     llm_request.prompt = prompt;
-                    llm_request.model_id = payload.value("model", std::string{"default"});
-                    llm_request.max_tokens = payload.value("max_tokens", 256);
-                    llm_request.temperature = static_cast<float>(payload.value("temperature", 0.7));
-                    llm_request.top_p = static_cast<float>(payload.value("top_p", 0.9));
+                    llm_request.model_id =
+                        model_it == payload.end()
+                            ? std::string{"default"}
+                            : model_it->get<std::string>();
+                    llm_request.max_tokens = max_tokens;
+                    llm_request.temperature =
+                        static_cast<float>(temperature_value);
+                    llm_request.top_p = static_cast<float>(top_p_value);
 
                     themis::llm::InferenceResponse llm_response;
                     try {

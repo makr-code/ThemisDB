@@ -297,19 +297,32 @@ class LlmHttpE2EBenchmarkTests(unittest.TestCase):
                     benchmark.close()
 
     def test_rejects_non_finite_or_inconsistent_metrics(self):
+        cases = []
         malformed = response_payload()
         malformed["themis"]["telemetry"]["ttft_ms"] = "not-a-number"
-        benchmark = make_benchmark(
-            lambda request: httpx.Response(200, json=malformed),
-            requests=1,
-            warmup=0,
-            concurrency=1,
-        )
-        try:
-            with self.assertRaisesRegex(BenchmarkError, "must be numeric"):
-                benchmark.run()
-        finally:
-            benchmark.close()
+        cases.append((malformed, "must be numeric"))
+        impossible = response_payload()
+        impossible["themis"]["telemetry"]["output_tokens_per_second"] = 1.0
+        cases.append((impossible, "throughput is inconsistent"))
+        impossible_latency = response_payload()
+        impossible_latency["themis"]["telemetry"]["ttft_ms"] = 1.0
+        impossible_latency["themis"]["telemetry"]["e2e_ms"] = 0.1
+        cases.append((impossible_latency, "exceeds backend E2E"))
+        for payload, message in cases:
+            with self.subTest(message=message):
+                benchmark = make_benchmark(
+                    lambda request, payload=payload: httpx.Response(
+                        200, json=payload
+                    ),
+                    requests=1,
+                    warmup=0,
+                    concurrency=1,
+                )
+                try:
+                    with self.assertRaisesRegex(BenchmarkError, message):
+                        benchmark.run()
+                finally:
+                    benchmark.close()
 
     def test_dirty_source_without_binary_hash_is_diagnostic_not_release_evidence(self):
         benchmark = make_benchmark(

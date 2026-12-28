@@ -343,6 +343,17 @@ class LlmHttpE2EBenchmark:
             "themis.telemetry.output_tokens_per_second",
             positive=True,
         )
+        if ttft_ms > backend_e2e_ms or tpot_ms > backend_e2e_ms:
+            raise BenchmarkError(
+                f"Request {request_index} TTFT or TPOT exceeds backend E2E"
+            )
+        implied_e2e_ms = completion_tokens * 1000.0 / output_tokens_per_second
+        tolerance_ms = max(1.0, backend_e2e_ms * 0.01)
+        if abs(implied_e2e_ms - backend_e2e_ms) > tolerance_ms:
+            raise BenchmarkError(
+                f"Request {request_index} throughput is inconsistent with "
+                "backend E2E and output token count"
+            )
         result = {
             "request_index": request_index,
             "warmup": warmup,
