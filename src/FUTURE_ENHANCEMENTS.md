@@ -65,7 +65,7 @@ Exact model backend not verifiable from final document text alone.
 
 ## Generated Module Future-Enhancement Backlog
 
-> Generated: 2026-12-19 · Source SHA: `fab94cd817c9bcd5018cb3a4888523f70ffc05e2`
+> Generated: 2026-12-28 · Source SHA: `374b021b19a81bf15dca7c51f44b39c1ea67ae80`
 
 This managed section consolidates explicit future-enhancement checkboxes from `src/*/FUTURE_ENHANCEMENTS.md`; governance text outside this section remains human-maintained.
 

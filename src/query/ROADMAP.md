@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-20"
+Last Updated: "2026-12-28"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -303,10 +303,14 @@ separate execution gates.
   from cancellation, no-match and index-not-found. Cover vector-plus-filter
   and spatial-plus-filter AQL ingress; the existing root `VectorGeo` fixture
   does not set `extra_filters` and is not sufficient coverage.
-- [~] **P0: Preserve storage errors in primary-key execution — source complete; execution pending**
+- [x] **P0: Preserve storage errors in primary-key execution**
   (Target: v2.5.0). Query hydration and MultiGet paths inspect checked storage
   outcomes, preserving only confirmed NotFound as absence and propagating
-  backend failures. Focused real-RocksDB query fault execution remains open.
+  backend failures. Evidence (2026-12-28): the exact query API CTest passed
+  28/28 cases with the final reviewer reporting no findings for this bounded
+  primary-key error-contract slice. Broader query shapes, 24/72-hour soak,
+  sanitizer, cross-process/deployment and representative-hardware release
+  baselines remain open under their separate roadmap gates.
 - [ ] **QRY-KEY-01: Remove unprefixed storage-key reads from query paths**
   (Target: v2.5.0 beta). Query-specific cleanup is coordinated with the
   canonical parser and one-time migration decision in

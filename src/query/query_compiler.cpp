@@ -64,6 +64,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -153,6 +154,7 @@ public:
         const std::vector<std::string>& /*params_meta*/,
         QueryCompiler::ExecuteFn        executor)
     {
+        std::lock_guard<std::mutex> lock(mutex_);
         const std::string key = QueryCompiler::makeKey(query_text);
 
         // If the entry already exists (re-registration) reuse it.
@@ -195,6 +197,7 @@ public:
         const QueryCompiler::CompiledQuery& handle,
         const QueryParams&                  params)
     {
+        std::lock_guard<std::mutex> lock(mutex_);
         ++stats_.total_calls;
 
         auto it = entries_.find(handle.key);
@@ -287,11 +290,13 @@ public:
     // -----------------------------------------------------------------------
 
     bool isCompiled(const std::string& key) const {
+        std::lock_guard<std::mutex> lock(mutex_);
         auto it = entries_.find(key);
         return it != entries_.end() && it->second.is_compiled;
     }
 
     size_t callCount(const std::string& key) const {
+        std::lock_guard<std::mutex> lock(mutex_);
         auto it = entries_.find(key);
         return it == entries_.end() ? 0 : it->second.call_count;
     }
@@ -303,6 +308,7 @@ public:
      * @details Calls: find(), end(), THEMIS_DEBUG().
      */
     void invalidate(const std::string& key) {
+        std::lock_guard<std::mutex> lock(mutex_);
         auto it = entries_.find(key);
         if (it != entries_.end()) {
             it->second.is_compiled = false;
@@ -319,6 +325,7 @@ public:
      * @details Calls: THEMIS_DEBUG(), size().
      */
     void invalidateAll() {
+        std::lock_guard<std::mutex> lock(mutex_);
         for (auto& [k, e] : entries_) {
             e.is_compiled       = false;
             e.compile_failed    = false;
@@ -333,9 +340,13 @@ public:
     // Statistics
     // -----------------------------------------------------------------------
 
-    const QueryCompiler::Stats& stats() const noexcept { return stats_; }
+    QueryCompiler::Stats stats() const noexcept {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return stats_;
+    }
 
     void resetStats() noexcept {
+        std::lock_guard<std::mutex> lock(mutex_);
         stats_.total_calls           = 0;
         stats_.hot_hits              = 0;
         stats_.cold_hits             = 0;
@@ -347,7 +358,10 @@ public:
 
     const QueryCompiler::Config& config() const noexcept { return config_; }
 
-    bool isJitStateCorrupted() const noexcept { return jit_state_corrupted_; }
+    bool isJitStateCorrupted() const noexcept {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return jit_state_corrupted_;
+    }
 
 private:
     // -----------------------------------------------------------------------
@@ -456,6 +470,7 @@ private:
 
     QueryCompiler::Config config_;
     std::unordered_map<std::string, Entry> entries_;
+    mutable std::mutex mutex_;
     mutable QueryCompiler::Stats           stats_;
 
     bool jit_state_corrupted_ = false;
@@ -536,7 +551,7 @@ void QueryCompiler::invalidateAll() {
     impl_->invalidateAll();
 }
 
-const QueryCompiler::Stats& QueryCompiler::stats() const noexcept {
+QueryCompiler::Stats QueryCompiler::stats() const noexcept {
     return impl_->stats();
 }
 

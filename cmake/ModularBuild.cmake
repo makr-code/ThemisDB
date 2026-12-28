@@ -253,6 +253,32 @@ function(themis_add_module MODULE_NAME)
     message(STATUS "Module configured: themis_${MODULE_NAME}")
 endfunction()
 
+function(themis_assert_source_ownership OWNER_A SOURCES_A OWNER_B SOURCES_B)
+    foreach(_source IN LISTS SOURCES_A)
+        list(FIND SOURCES_B "${_source}" _duplicate_index)
+        if(NOT _duplicate_index EQUAL -1)
+            message(FATAL_ERROR
+                "Modular source ownership violation: '${_source}' is assigned "
+                "to both ${OWNER_A} and ${OWNER_B}")
+        endif()
+    endforeach()
+endfunction()
+
+function(themis_assert_source_count EXPECTED_COUNT SOURCE OWNER SOURCES)
+    set(_source_count 0)
+    foreach(_candidate IN LISTS SOURCES)
+        string(FIND "${_candidate}" "${SOURCE}" _source_position)
+        if(NOT _source_position EQUAL -1)
+            math(EXPR _source_count "${_source_count} + 1")
+        endif()
+    endforeach()
+    if(NOT _source_count EQUAL EXPECTED_COUNT)
+        message(FATAL_ERROR
+            "Modular source ownership violation: '${SOURCE}' occurs "
+            "${_source_count} time(s) in ${OWNER}; expected ${EXPECTED_COUNT}")
+    endif()
+endfunction()
+
 # Module source file lists (to be populated during modularization)
 # These will be extracted from the current THEMIS_CORE_SOURCES
 
@@ -1565,7 +1591,6 @@ set(THEMIS_LLM_SOURCES
     ../src/rag/claim_extractor.cpp
     ../src/rag/coherence_evaluator.cpp
     ../src/rag/completeness_evaluator.cpp
-    ../src/rag/continuous_learning_client.cpp
     ../src/rag/cot_evaluator.cpp
     ../src/rag/faithfulness_evaluator.cpp
     ../src/rag/hallucination_dashboard.cpp
@@ -1610,7 +1635,6 @@ set(THEMIS_LLM_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_LLM}>:../src/voice/voice_telephony.cpp>
     $<$<BOOL:${THEMIS_ENABLE_LLM}>:../src/voice/voice_tts_customizer.cpp>
     $<$<BOOL:${THEMIS_ENABLE_LLM}>:../src/voice/wake_word_detector.cpp>
-    $<$<AND:$<BOOL:${THEMIS_ENABLE_CONTENT}>,$<BOOL:${THEMIS_ENABLE_LLM}>>:../src/content/tts_processor.cpp>
 )
 
 set(THEMIS_TRAINING_SOURCES
@@ -1634,6 +1658,7 @@ set(THEMIS_TRAINING_SOURCES
 
 set(THEMIS_CONTINUOUS_LEARNING_SOURCES
     ../src/rag/continuous_learning_orchestrator.cpp
+    ../src/rag/continuous_learning_client.cpp
     ../src/rag/ab_testing_framework.cpp
     ../src/rag/bayesian_optimizer.cpp
     ../src/training/incremental_lora_trainer.cpp
@@ -1643,9 +1668,7 @@ set(THEMIS_CONTINUOUS_LEARNING_SOURCES
 
 list(REMOVE_ITEM THEMIS_TRAINING_SOURCES
     ${THEMIS_CONTINUOUS_LEARNING_SOURCES})
-list(REMOVE_ITEM THEMIS_LLM_CORE_SOURCES
-    ${THEMIS_CONTINUOUS_LEARNING_SOURCES})
-list(REMOVE_ITEM THEMIS_LLM_EXT_SOURCES
+list(REMOVE_ITEM THEMIS_LLM_SOURCES
     ${THEMIS_CONTINUOUS_LEARNING_SOURCES})
 
 # AdaLoRATrainingPipeline is a llama.cpp/GGML/GGUF implementation. Keep it
@@ -1664,6 +1687,7 @@ if(NOT THEMIS_ENABLE_LLM)
     list(REMOVE_ITEM THEMIS_LLM_SOURCES
         ../src/llm/model_loader.cpp
         ../src/llm/model_downloader.cpp
+        ../src/llm/llama_resource_manager.cpp
         ../src/llm/embedded_llm.cpp
         ../src/llm/llama_wrapper.cpp
         ../src/llama_cpp/llama_cpp_plugin.cpp
@@ -1671,6 +1695,9 @@ if(NOT THEMIS_ENABLE_LLM)
         ../src/llm/llama_grammar_adapter.cpp
         ../src/llm/llamacpp_inference_engine.cpp
         ../src/llm/multi_lora_manager.cpp
+        ../src/llm/inference_placement_planner.cpp
+        ../src/llm/runtime_slot_manager.cpp
+        ../src/llm/sampling_strategy.cpp
         ../src/llm/grammar.cpp
         ../src/llm/lora_framework/llama_tokenizer.cpp
     )
@@ -1755,7 +1782,6 @@ endif()
 set(THEMIS_LLM_API_SOURCES
     ../src/llm/prompt_policy.cpp
     ../src/llm/llm_factory_stub.cpp
-    ../src/llm/embedded_llm_stub.cpp
     ../src/llm/api/themis_help_lora_adapter.cpp
 )
 
@@ -1774,6 +1800,39 @@ list(REMOVE_ITEM THEMIS_LLM_CORE_SOURCES
 list(REMOVE_ITEM THEMIS_LLM_EXT_SOURCES
     ${THEMIS_LLM_API_SOURCES}
     ${THEMIS_SERVER_LIFECYCLE_SOURCES})
+
+themis_assert_source_ownership(
+    themis_llm "${THEMIS_LLM_CORE_SOURCES};${THEMIS_LLM_EXT_SOURCES}"
+    themis_continuous_learning "${THEMIS_CONTINUOUS_LEARNING_SOURCES}")
+themis_assert_source_ownership(
+    themis_training "${THEMIS_TRAINING_SOURCES}"
+    themis_continuous_learning "${THEMIS_CONTINUOUS_LEARNING_SOURCES}")
+themis_assert_source_ownership(
+    themis_llm_api "${THEMIS_LLM_API_SOURCES}"
+    themis_llm "${THEMIS_LLM_CORE_SOURCES};${THEMIS_LLM_EXT_SOURCES}")
+foreach(_continuous_source IN LISTS THEMIS_CONTINUOUS_LEARNING_SOURCES)
+    themis_assert_source_count(
+        1 "${_continuous_source}" themis_continuous_learning
+        "${THEMIS_CONTINUOUS_LEARNING_SOURCES}")
+    themis_assert_source_count(
+        0 "${_continuous_source}" themis_llm
+        "${THEMIS_LLM_CORE_SOURCES};${THEMIS_LLM_EXT_SOURCES}")
+    themis_assert_source_count(
+        0 "${_continuous_source}" themis_training
+        "${THEMIS_TRAINING_SOURCES}")
+endforeach()
+themis_assert_source_count(
+    0 "../src/content/tts_processor.cpp" themis_llm
+    "${THEMIS_LLM_CORE_SOURCES};${THEMIS_LLM_EXT_SOURCES}")
+if(THEMIS_ENABLE_LLM)
+    themis_assert_source_count(
+        1 "../src/llm/embedded_llm.cpp" themis_llm
+        "${THEMIS_LLM_CORE_SOURCES};${THEMIS_LLM_EXT_SOURCES}")
+else()
+    themis_assert_source_count(
+        0 "../src/llm/embedded_llm.cpp" themis_llm
+        "${THEMIS_LLM_CORE_SOURCES};${THEMIS_LLM_EXT_SOURCES}")
+endif()
 
 # Keep AQL LLM integration files together in llm_ext when split is enabled.
 # This avoids accidental core/ext separation by index-based splitting and
@@ -1802,6 +1861,7 @@ set(THEMIS_CONTENT_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/ingestion_plugin.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/audio_processor.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/stt_processor.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/tts_processor.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/video_processor.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/geo_processor.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/cad_processor.cpp>
@@ -1855,6 +1915,10 @@ set(THEMIS_CONTENT_RUNTIME_SOURCES
     ../src/content/content_security.cpp
     ../src/content/content_errors.cpp
 )
+
+themis_assert_source_count(
+    1 "../src/content/tts_processor.cpp" themis_content
+    "${THEMIS_CONTENT_SOURCES}")
 
 ## Avoid Unity aggregation for a small list of very large/complex source files
 # which historically produced oversized Unity objects on MSVC (LNK1248).

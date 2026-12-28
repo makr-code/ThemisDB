@@ -383,7 +383,8 @@ TEST(SubagentContract, LoadAndInferFailurePathsAreDeterministic) {
     plugin->fail_load_model = true;
     auto load_result = subagent->load(1000);
     ASSERT_FALSE(load_result);
-    EXPECT_NE(load_result.error().find("subagent_load_model_failed"), std::string::npos);
+    EXPECT_NE(load_result.error().find("subagent_runtime_not_ready"),
+              std::string::npos);
 
     InferenceRequest infer_before_ready_request;
     infer_before_ready_request.prompt = "test";

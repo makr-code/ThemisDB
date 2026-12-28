@@ -1166,8 +1166,9 @@ automatically delegated or authorized.
   `module_llm_test_ssm_stub_removal_focused`, which checks the absent source and
   header, rejects stale CMake references, and preserves the supported SSM
   interface/state-store boundary.
-- [I] `llm_plugin_manager.cpp:668` — `THEMIS_LLAMA_CPP_STUB_MODE` block documented
-  with full STUB/SIMULATION NOTE template.
+- [x] Removed the production registration shim for `THEMIS_LLAMA_CPP_STUB_MODE`.
+  Focused plugin contract tests retain their test-only macro inside the plugin source;
+  `createLlamaWrapper` now requires an exact real runtime configuration.
 
 ## Wave B (Q1–Q2 2027) Tracking — B3 Multi-Task LoRA Fine-Tuning
 

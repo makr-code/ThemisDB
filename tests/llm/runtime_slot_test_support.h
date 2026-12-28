@@ -174,8 +174,8 @@ attachRuntimePlugin(AIOrchestrator& orchestrator,
     const auto model_id =
         mode->model_id.empty() ? std::string{"test-model"} : mode->model_id;
     auto manager = makeRuntimePlugin(
-        std::move(plugin), model_id, std::move(runtime_slot_id));
-    orchestrator.setRuntimeSlotManager(manager);
+        std::move(plugin), model_id, runtime_slot_id);
+    orchestrator.setRuntimeSlotManager(manager, runtime_slot_id);
     return manager;
 }
 

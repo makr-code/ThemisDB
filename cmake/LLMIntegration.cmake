@@ -100,8 +100,6 @@ if(THEMIS_ENABLE_LLM)
         ../src/rag/document_splitter.cpp
 
         # RAG Enhancement: Continuous Learning Integration (Phase 6)
-        ../src/rag/continuous_learning_client.cpp
-        
         # RAG Enhancement: Production Integration (Phase 7 - Future Works)
         ../src/rag/onnx_model_loader.cpp
         ../src/rag/http_metrics_client.cpp
