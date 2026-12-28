@@ -835,6 +835,41 @@ jobs:
             cmake-build-tree-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache_compiler || 'default' }}-${{ inputs.vcpkg_triplet || 'default' }}-
           enableCrossOsArchive: false
 
+      - name: Validate restored CMake build tree
+        if: steps.reuse_validate.outcome != 'success' && inputs.windows_dependency_mode == 'off' && steps.resolve_mode.outputs.resolved_build_dir != ''
+        shell: bash
+        env:
+          BUILD_DIRECTORY: ${{ steps.resolve_mode.outputs.resolved_build_dir }}
+        run: |
+          set -euo pipefail
+          build_dir="$BUILD_DIRECTORY"
+          if [[ -z "$build_dir" || "$build_dir" == "." || "$build_dir" == "/" ]]; then
+            echo "::error::Refusing to inspect an unsafe CMake build directory."
+            exit 1
+          fi
+          cache_file="$build_dir/CMakeCache.txt"
+          if [ ! -f "$cache_file" ]; then
+            exit 0
+          fi
+          cached_source="$(sed -n 's/^CMAKE_HOME_DIRECTORY:[^=]*=//p' "$cache_file" | tail -n 1)"
+          toolchain_file="$(sed -n 's/^CMAKE_TOOLCHAIN_FILE:[^=]*=//p' "$cache_file" | tail -n 1)"
+          invalid_reason=""
+          if [ -n "$cached_source" ] &&
+             [ "$(readlink -f "$cached_source" 2>/dev/null || true)" != "$(readlink -f "$GITHUB_WORKSPACE")" ]; then
+            invalid_reason="source directory changed"
+          elif [ -n "$toolchain_file" ] && [ ! -f "$toolchain_file" ]; then
+            invalid_reason="cached toolchain is unavailable"
+          fi
+          if [ -n "$invalid_reason" ]; then
+            echo "::warning::Discarding restored CMake build tree: ${invalid_reason}."
+            rm -f "$cache_file" \
+              "$build_dir/build.ninja" \
+              "$build_dir/compile_commands.json" \
+              "$build_dir/.ninja_deps" \
+              "$build_dir/.ninja_log"
+            rm -rf "$build_dir/CMakeFiles"
+          fi
+
       - name: Ensure vcpkg archive cache is available when build caches miss
         if: ${{ steps.reuse_validate.outcome != 'success' && steps.restore_build_dir_cache.outputs.cache-hit != 'true' && steps.restore_cmake_cache.outputs.cache-hit != 'true' }}
         shell: bash
