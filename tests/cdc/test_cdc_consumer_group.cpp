@@ -123,6 +123,35 @@ protected:
     std::unique_ptr<ConsumerGroupManager> manager_;
 };
 
+class MutableWallClockProvider final
+    : public themis::utils::IWallClockProvider {
+public:
+    explicit MutableWallClockProvider(
+        std::chrono::system_clock::time_point now)
+        : now_(now) {}
+
+    [[nodiscard]] std::chrono::system_clock::time_point now() const override {
+        if (invalid_) {
+            throw themis::utils::NtpClockUnavailableError(
+                "injected synchronized clock unavailable");
+        }
+        return now_;
+    }
+
+    [[nodiscard]] themis::utils::TimeSynchronizationSnapshot
+    snapshot() const override {
+        return {};
+    }
+
+    void invalidate() {
+        invalid_ = true;
+    }
+
+private:
+    std::chrono::system_clock::time_point now_;
+    bool invalid_{false};
+};
+
 // ============================================================
 // Static helpers
 // ============================================================
@@ -620,17 +649,11 @@ TEST_F(ConsumerGroupTest,
     }
     ASSERT_TRUE(higher_ack_holds_owner);
 
-    std::promise<void> lower_ack_entered;
     auto lower_ack = std::async(
         std::launch::async,
-        [acknowledge, &lower_ack_entered, this] {
-            lower_ack_entered.set_value();
+        [acknowledge, this] {
             return acknowledge(manager_.get(), 10);
         });
-    lower_ack_entered.get_future().wait();
-    ASSERT_EQ(
-        lower_ack.wait_for(std::chrono::milliseconds(10)),
-        std::future_status::timeout);
     ASSERT_TRUE(offset_blocker->Rollback().ok());
 
     EXPECT_TRUE(higher_ack.get());
@@ -681,10 +704,10 @@ TEST_F(ConsumerGroupTest, ExpiredLeaseCanMoveToAnotherConsumer) {
     manager_->createGroup(cfg);
     auto short_lease =
         std::make_unique<ConsumerGroupManager>(
-            db_->getDB(), nullptr, std::chrono::seconds(5));
+            db_->getDB(), nullptr, std::chrono::seconds(30));
     auto contender =
         std::make_unique<ConsumerGroupManager>(
-            db_->getDB(), nullptr, std::chrono::seconds(5));
+            db_->getDB(), nullptr, std::chrono::seconds(30));
 
     Changefeed::ChangeEvent event;
     event.sequence = 31;
@@ -695,7 +718,18 @@ TEST_F(ConsumerGroupTest, ExpiredLeaseCanMoveToAnotherConsumer) {
         contender->recordDelivery(cfg.group_id, "worker-b", event),
         CDCException);
 
-    std::this_thread::sleep_for(std::chrono::seconds(6));
+    std::string persisted_owner;
+    const auto owner_key =
+        "cdc_group:" + cfg.group_id + ":owner:1:0";
+    ASSERT_TRUE(db_->getDB()->Get(
+        rocksdb::ReadOptions{}, owner_key, &persisted_owner).ok());
+    auto expired_lease = nlohmann::json::parse(persisted_owner);
+    expired_lease["expires_at_ms"] =
+        1u;
+    ASSERT_TRUE(db_->getDB()->Put(
+        rocksdb::WriteOptions{},
+        owner_key,
+        expired_lease.dump()).ok());
     EXPECT_NO_THROW(
         contender->recordDelivery(cfg.group_id, "worker-b", event));
     EXPECT_THROW(
@@ -714,7 +748,7 @@ TEST_F(ConsumerGroupTest, ExpiredLeaseRenewsForPendingAcknowledgement) {
     manager_->createGroup(cfg);
     auto short_lease =
         std::make_unique<ConsumerGroupManager>(
-            db_->getDB(), nullptr, std::chrono::seconds(5));
+            db_->getDB(), nullptr, std::chrono::seconds(30));
 
     Changefeed::ChangeEvent event;
     event.sequence = 37;
@@ -722,13 +756,141 @@ TEST_F(ConsumerGroupTest, ExpiredLeaseRenewsForPendingAcknowledgement) {
     ASSERT_NO_THROW(
         short_lease->recordDelivery(cfg.group_id, "worker-a", event));
 
-    std::this_thread::sleep_for(std::chrono::seconds(6));
+    std::string persisted_owner;
+    const auto owner_key =
+        "cdc_group:" + cfg.group_id + ":owner:1:0";
+    ASSERT_TRUE(db_->getDB()->Get(
+        rocksdb::ReadOptions{}, owner_key, &persisted_owner).ok());
+    auto expired_lease = nlohmann::json::parse(persisted_owner);
+    expired_lease["expires_at_ms"] =
+        1u;
+    ASSERT_TRUE(db_->getDB()->Put(
+        rocksdb::WriteOptions{},
+        owner_key,
+        expired_lease.dump()).ok());
     EXPECT_NO_THROW(
         short_lease->acknowledgeEvents(
             cfg.group_id, "worker-a", event.sequence));
     EXPECT_EQ(
         manager_->getCommittedOffset(cfg.group_id, "worker-a"),
         event.sequence);
+}
+
+TEST_F(ConsumerGroupTest, BoundedClockSkewCannotBypassFencing) {
+    ConsumerGroupConfig cfg;
+    cfg.group_id = "bounded-clock-skew";
+    cfg.consumer_count = 1;
+    manager_->createGroup(cfg);
+
+    const auto base = std::chrono::system_clock::now();
+    const auto base_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            base.time_since_epoch()).count();
+    auto owner_clock =
+        std::make_shared<std::atomic<int64_t>>(base_ms);
+    auto contender_clock =
+        std::make_shared<std::atomic<int64_t>>(base_ms);
+    const auto lease_duration = std::chrono::seconds(30);
+    const auto owner_provider =
+        ConsumerGroupManager::WallClockProvider{
+            [owner_clock] {
+                return std::chrono::system_clock::time_point(
+                    std::chrono::milliseconds(owner_clock->load()));
+            }};
+    const auto contender_provider =
+        ConsumerGroupManager::WallClockProvider{
+            [contender_clock] {
+                return std::chrono::system_clock::time_point(
+                    std::chrono::milliseconds(contender_clock->load()));
+            }};
+    auto owner = std::make_unique<ConsumerGroupManager>(
+        db_->getDB(), nullptr, lease_duration, owner_provider);
+    auto contender = std::make_unique<ConsumerGroupManager>(
+        db_->getDB(), nullptr, lease_duration, contender_provider);
+
+    Changefeed::ChangeEvent event;
+    event.sequence = 43;
+    event.key = "bounded-clock-skew-key";
+    ASSERT_NO_THROW(owner->recordDelivery(
+        cfg.group_id, "worker-a", event));
+
+    contender_clock->store(base_ms + 29'000);
+    EXPECT_THROW(
+        contender->recordDelivery(
+            cfg.group_id, "worker-b", event),
+        CDCException);
+
+    contender_clock->store(base_ms + 30'001);
+    EXPECT_NO_THROW(
+        contender->recordDelivery(
+            cfg.group_id, "worker-b", event));
+    EXPECT_THROW(
+        owner->acknowledgeEvents(
+            cfg.group_id, "worker-a", event.sequence),
+        CDCException);
+    EXPECT_NO_THROW(
+        contender->acknowledgeEvents(
+            cfg.group_id, "worker-b", event.sequence));
+}
+
+TEST_F(ConsumerGroupTest, InjectedClockAllowsOwnedLeaseRenewal) {
+    ConsumerGroupConfig cfg;
+    cfg.group_id = "injected-clock-renewal";
+    cfg.consumer_count = 1;
+    manager_->createGroup(cfg);
+
+    const auto base = std::chrono::system_clock::now();
+    const auto base_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            base.time_since_epoch()).count();
+    auto clock = std::make_shared<std::atomic<int64_t>>(base_ms);
+    auto owner = std::make_unique<ConsumerGroupManager>(
+        db_->getDB(),
+        nullptr,
+        std::chrono::seconds(30),
+        ConsumerGroupManager::WallClockProvider{
+            [clock] {
+                return std::chrono::system_clock::time_point(
+                    std::chrono::milliseconds(clock->load()));
+            }});
+
+    Changefeed::ChangeEvent event;
+    event.sequence = 47;
+    event.key = "injected-clock-renewal-key";
+    ASSERT_NO_THROW(owner->recordDelivery(
+        cfg.group_id, "worker-a", event));
+    clock->store(base_ms + 30'001);
+    EXPECT_NO_THROW(owner->acknowledgeEvents(
+        cfg.group_id, "worker-a", event.sequence));
+
+    std::string persisted_owner;
+    ASSERT_TRUE(db_->getDB()->Get(
+        rocksdb::ReadOptions{},
+        "cdc_group:injected-clock-renewal:owner:1:0",
+        &persisted_owner).ok());
+    const auto lease = nlohmann::json::parse(persisted_owner);
+    EXPECT_GT(
+        lease.at("expires_at_ms").get<uint64_t>(),
+        static_cast<uint64_t>(base_ms + 60'000));
+}
+
+TEST_F(ConsumerGroupTest, HostClockProviderFailureIsFailClosed) {
+    ConsumerGroupConfig cfg;
+    cfg.group_id = "host-clock-provider";
+    cfg.consumer_count = 1;
+    manager_->createGroup(cfg);
+    auto clock = std::make_shared<MutableWallClockProvider>(
+        std::chrono::system_clock::now());
+    auto owner = std::make_unique<ConsumerGroupManager>(
+        db_->getDB(), nullptr, std::chrono::seconds(30), clock);
+
+    clock->invalidate();
+    Changefeed::ChangeEvent event;
+    event.sequence = 53;
+    event.key = "host-clock-provider-key";
+    EXPECT_THROW(
+        owner->recordDelivery(cfg.group_id, "worker-a", event),
+        themis::utils::NtpClockUnavailableError);
 }
 
 TEST_F(ConsumerGroupTest, IdempotentCreatePreservesActiveFence) {

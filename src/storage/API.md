@@ -174,8 +174,18 @@ Related milestone: DOC-WEEKLY-2026-W49
   iterator creation or terminal status fails.
 - Blob layout transitions are committed atomically: moving between regular and
   chunked values removes obsolete manifest/chunk keys in the same transaction.
-- Backup restore stages and validates outside the live path, then publishes the
-  replacement while retaining the original for rollback and reopen.
+- Checkpoint restore is a restart-aware transaction. The live store remains
+  open while a disjoint sibling staging directory is copied and reopened as a
+  RocksDB database. The current store is renamed only after validation; a
+  publication transaction record directs restart to retain the restored state
+  only after its successful reopen. Any pre-commit failure rolls back to the
+  original store. `restoreFromCheckpointDetailed()` reports the explicit
+  failure phase while the boolean API remains a convenience wrapper.
+- Backup restore performs path, manifest, complete inventory/checksum, and
+  materialized-payload verification before calling checkpoint publication.
+  `restoreFromBackupDetailed()` exposes the manager-level failure phase. Both
+  restore overloads share this contract and the path root policy. PITR rejects
+  missing WAL-replay capability before selecting or mutating a base snapshot.
 - `BackupManager` seals newly created backup payloads with
   `INTEGRITY_MANIFEST.json`. `verifyBackup()` and both
   `restoreFromBackup()` overloads require this inventory and reject missing or

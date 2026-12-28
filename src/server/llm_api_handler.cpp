@@ -17,10 +17,10 @@
 #include "llm/llm_plugin_manager.h"
 #include "llm/llm_plugin_interface.h"
 #include "llm/async_inference_engine.h"
-#include "llm/embedded_llm.h"
 #include "llm/docs_assistant.h"
 #include "llm/feedback_store.h"
 #include "llm/openai_compat_adapter.h"
+#include "llm/grafana_metrics.h"
 #include "llm/inference_input_limits.h"
 #include "aql/llm_aql_handler.h"
 #include "aql/llm_error_codes.h"
@@ -135,6 +135,11 @@ void LLMApiHandler::setLoRAHandler(std::shared_ptr<LoRAApiHandler> lora_handler)
  */
 void LLMApiHandler::setFeedbackStore(std::shared_ptr<llm::FeedbackStore> feedback_store) {
     feedback_store_ = std::move(feedback_store);
+}
+
+void LLMApiHandler::setMetricsCollector(
+    llm::monitoring::LLMMetricsCollector* collector) {
+    metrics_collector_ = collector;
 }
 
 /**
@@ -323,6 +328,13 @@ http::response<http::string_body> LLMApiHandler::handleInference(
     if (!body) {
         return createErrorResponse(http::status::bad_request, "Invalid JSON body");
     }
+    if (body->contains("selection_profile") ||
+        body->contains("host_inventory") ||
+        body->contains("runtime_slot_id")) {
+        return createErrorResponse(
+            http::status::bad_request,
+            "Runtime selection is server-owned");
+    }
     
     // Extract request parameters
     std::string prompt = {};
@@ -438,6 +450,12 @@ http::response<http::string_body> LLMApiHandler::handleInference(
             {"tokens_per_second", tokens_per_second},
             {"ms_per_token", ms_per_token}
         };
+        const auto telemetry =
+            llm::OpenAICompatAdapter::buildTelemetry(llm_response);
+        response_body["telemetry"] = telemetry;
+        if (metrics_collector_) {
+            metrics_collector_->recordPortfolioTelemetry(telemetry);
+        }
 
         THEMIS_INFO(
             "LLMApiHandler::handleInference success: model='{}' prompt_len={} tokens_generated={} inference_time_ms={:.2f} lora='{}'",
@@ -478,6 +496,13 @@ http::response<http::string_body> LLMApiHandler::handleRAG(
     auto body = parseRequestBody(req);
     if (!body) {
         return createErrorResponse(http::status::bad_request, "Invalid JSON body");
+    }
+    if (body->contains("selection_profile") ||
+        body->contains("host_inventory") ||
+        body->contains("runtime_slot_id")) {
+        return createErrorResponse(
+            http::status::bad_request,
+            "Runtime selection is server-owned");
     }
     
     // Extract RAG parameters
@@ -842,6 +867,13 @@ http::response<http::string_body> LLMApiHandler::handleEmbed(
     if (!body) {
         return createErrorResponse(http::status::bad_request, "Invalid JSON body");
     }
+    if (body->contains("selection_profile") ||
+        body->contains("host_inventory") ||
+        body->contains("runtime_slot_id")) {
+        return createErrorResponse(
+            http::status::bad_request,
+            "Runtime selection is server-owned");
+    }
     
     std::string text = {};
     std::string model_id = {};
@@ -860,9 +892,9 @@ http::response<http::string_body> LLMApiHandler::handleEmbed(
         return createErrorResponse(http::status::bad_request, "Invalid embed parameters", e.what());
     }
     
-    // Generate embeddings using EmbeddedLLM
+    // Runtime/profile/inventory selection is server-owned.
     try {
-        auto embedding = THEMIS_LLM_EMBED(text);
+        auto embedding = plugin_manager_->embed(text);
         
         json embedding_vector = json::array();
         for (const auto& val : embedding) {
@@ -1004,22 +1036,29 @@ http::response<http::string_body> LLMApiHandler::handleStreamInference(
     bool output_limit_exceeded = false;
 
     try {
-        auto& llm = llm::EmbeddedLLMManager::instance().get();
-        llm.generateStreamingSSE(
-            prompt,
-            [&sse_body, &output_limit_exceeded](const std::string& sse_event) {
+        llm::InferenceRequest llm_request;
+        llm_request.prompt = prompt;
+        llm_request.request_id = request_id;
+        llm_request.max_tokens = max_tokens;
+        llm_request.stream_callback =
+            [&sse_body, &output_limit_exceeded](const std::string& token) {
+                const std::string event = "data: " + token + "\n\n";
                 if (output_limit_exceeded ||
-                    sse_event.size() >
+                    event.size() >
                         kMaxBufferedStreamBytes - sse_body.size()) {
                     output_limit_exceeded = true;
                     throw std::length_error(
                         "buffered streaming response exceeds 1048576 bytes");
                 }
-                sse_body += sse_event;
-            },
-            request_id,
-            max_tokens
-        );
+                sse_body += event;
+            };
+        const auto response = plugin_manager_->generate(llm_request);
+        if (!response.success) {
+            throw std::runtime_error(
+                response.error_message.empty()
+                    ? "streaming provider rejected the request"
+                    : response.error_message);
+        }
         if (output_limit_exceeded) {
             throw std::length_error(
                 "buffered streaming response exceeds 1048576 bytes");
@@ -1296,11 +1335,6 @@ http::response<http::string_body> LLMApiHandler::handleLoadModel(
     try {
         auto& plugin_mgr = llm::LLMPluginManager::instance();
         bool loaded = plugin_mgr.loadModel(model_id, path);
-        if (!loaded && plugin_mgr.getDefaultPlugin() == nullptr) {
-            if (llm::createLlamaWrapper("llamacpp", "", json::object())) {
-                loaded = plugin_mgr.loadModel(model_id, path);
-            }
-        }
         if (!loaded) {
             return createErrorResponse(
                 http::status::internal_server_error,
@@ -2495,6 +2529,15 @@ http::response<http::string_body> LLMApiHandler::handleOpenAIChatCompletions(
                 "Invalid JSON body", "invalid_request_error");
             return createJsonResponse(err, http::status::bad_request);
         }
+        if (body->contains("selection_profile") ||
+            body->contains("host_inventory") ||
+            body->contains("runtime_slot_id")) {
+            return createJsonResponse(
+                llm::OpenAICompatAdapter::buildError(
+                    "Runtime selection is server-owned",
+                    "invalid_request_error"),
+                http::status::bad_request);
+        }
 
         // ── API key / governance check ──────────────────────────────────────
         // When a PolicyEngine is configured, validate the caller's identity and
@@ -2551,6 +2594,7 @@ http::response<http::string_body> LLMApiHandler::handleOpenAIChatCompletions(
             // write chunks incrementally; here we buffer them for compatibility
             // with the synchronous response model used by LLMApiHandler.
             std::string sse_body;
+            json stream_telemetry = json::object();
             bool output_limit_exceeded = false;
 
             // Capture created timestamp once so all chunks share it
@@ -2597,6 +2641,11 @@ http::response<http::string_body> LLMApiHandler::handleOpenAIChatCompletions(
                     return createJsonResponse(
                         err, http::status::bad_gateway);
                 }
+                stream_telemetry =
+                    llm::OpenAICompatAdapter::buildTelemetry(response);
+                if (metrics_collector_) {
+                    metrics_collector_->recordPortfolioTelemetry(stream_telemetry);
+                }
             } catch (const llm::InferenceAdmissionRejected&) {
                 return overloadResponse();
             } catch (const std::length_error& e) {
@@ -2626,7 +2675,7 @@ http::response<http::string_body> LLMApiHandler::handleOpenAIChatCompletions(
             }
 
             sse_body += llm::OpenAICompatAdapter::buildStreamFinalChunk(
-                completion_id, model_id, created);
+                completion_id, model_id, created, stream_telemetry);
             sse_body += llm::OpenAICompatAdapter::buildStreamDone();
             if (sse_body.size() > kMaxBufferedStreamBytes) {
                 return createErrorResponse(
@@ -2695,6 +2744,10 @@ http::response<http::string_body> LLMApiHandler::handleOpenAIChatCompletions(
 
             json response_json = llm::OpenAICompatAdapter::buildResponse(
                 llm_response, model_id, completion_id);
+            if (metrics_collector_) {
+                metrics_collector_->recordPortfolioTelemetry(
+                    response_json["themis"]["telemetry"]);
+            }
 
             spdlog::info(
                 "LLMApiHandler::handleOpenAIChatCompletions non-stream complete: model='{}' tokens_generated={} inference_time_ms={:.2f}",

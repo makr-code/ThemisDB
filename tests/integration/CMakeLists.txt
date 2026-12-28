@@ -51,6 +51,43 @@ function(add_integration_test TEST_NAME TEST_SOURCE)
     )
 endfunction()
 
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_cdc_soak.cpp")
+    add_executable(cdc_real_transport_soak test_cdc_soak.cpp)
+    target_sources(cdc_real_transport_soak PRIVATE
+        ${THEMIS_ROOT_DIR}/src/cdc/ws_transport.cpp)
+    target_include_directories(cdc_real_transport_soak PRIVATE
+        ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(cdc_real_transport_soak PRIVATE
+        GTest::gtest
+        GTest::gtest_main
+        nlohmann_json::nlohmann_json
+        themis_storage
+        RocksDB::rocksdb
+        spdlog::spdlog
+        Threads::Threads
+    )
+    target_compile_definitions(cdc_real_transport_soak PRIVATE
+        THEMIS_TEST_BUILD=1)
+    themis_register_test_target(
+        NAME cdc_real_transport_soak
+        TARGET cdc_real_transport_soak
+        TIMEOUT 420
+        LABELS module:integration tier:integration kind:focused integration)
+    if(THEMIS_ENABLE_WEBSOCKET)
+        target_compile_definitions(cdc_real_transport_soak PRIVATE
+            THEMIS_ENABLE_WEBSOCKET=1)
+        set_tests_properties(cdc_real_transport_soak PROPERTIES
+            LABELS "integration;cdc;soak;transport;wave_d;not_release_critical"
+            TIMEOUT 420)
+    else()
+        set_tests_properties(cdc_real_transport_soak PROPERTIES
+            LABELS "integration;cdc;soak;skipped"
+            DISABLED TRUE)
+    endif()
+endif()
+
 # ============================================================================
 # Base Module Integration Tests
 # ============================================================================

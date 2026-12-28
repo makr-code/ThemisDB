@@ -103,6 +103,564 @@ using json = nlohmann::json;
 namespace {
 constexpr std::string_view kRocksDbOwnershipLockFile =
     ".themis-rocksdb.lock";
+constexpr std::string_view kRestoreStagingSuffix = ".restore-staging";
+constexpr std::string_view kRestoreOriginalSuffix = ".pre-restore";
+constexpr std::string_view kRestoreTransactionSuffix = ".restore-transaction";
+constexpr std::string_view kLocalStorageLayoutMarker =
+    ".themis-local-storage-layout-v1";
+
+struct RestoreTransactionPaths {
+    std::filesystem::path staging;
+    std::filesystem::path original;
+    std::filesystem::path transaction;
+    std::filesystem::path layout_marker;
+    std::filesystem::path backup_materialized;
+    std::filesystem::path backup_journal;
+    std::filesystem::path pitr_checkpoint;
+    std::filesystem::path pitr_failed_target;
+    std::filesystem::path pitr_journal;
+};
+
+RestoreTransactionPaths restoreTransactionPaths(
+    const std::filesystem::path& target) {
+    auto with_suffix = [](const std::filesystem::path& path,
+                          std::string_view suffix) {
+        return path.string() + std::string(suffix);
+    };
+    return {
+        with_suffix(target, kRestoreStagingSuffix),
+        with_suffix(target, kRestoreOriginalSuffix),
+        with_suffix(target, kRestoreTransactionSuffix),
+        target / std::string(kLocalStorageLayoutMarker),
+        target.string() + ".backup-restore-materialized",
+        target.string() + ".backup-manager-restore-transaction",
+        target.string() + ".pitr-pre-restore",
+        target.string() + ".pitr-failed-target",
+        target.string() + ".pitr-transaction"
+    };
+}
+
+std::filesystem::path fsPathBackupJournalTemp(
+    const std::filesystem::path& journal) {
+    return std::filesystem::path(journal.string() + ".tmp");
+}
+
+bool syncDirectory(const std::filesystem::path& directory,
+                   std::string& error_message) {
+#if defined(_WIN32)
+    HANDLE handle = ::CreateFileW(
+        directory.native().c_str(),
+        FILE_READ_DATA | FILE_WRITE_DATA,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS,
+        nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        error_message = "cannot open directory for sync '" +
+                        directory.string() + "': " +
+                        std::system_category().message(
+                            static_cast<int>(::GetLastError()));
+        return false;
+    }
+    const bool ok = ::FlushFileBuffers(handle) != 0;
+    const auto saved_error = ::GetLastError();
+    ::CloseHandle(handle);
+    if (!ok) {
+        error_message = "cannot sync directory '" + directory.string() +
+                        "': " + std::system_category().message(
+                            static_cast<int>(saved_error));
+        return false;
+    }
+#else
+    const int fd = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) {
+        error_message = "cannot open directory for sync '" +
+                        directory.string() + "': " + std::strerror(errno);
+        return false;
+    }
+    const bool ok = ::fsync(fd) == 0;
+    const int saved_error = errno;
+    (void)::close(fd);
+    if (!ok) {
+        error_message = "cannot sync directory '" + directory.string() +
+                        "': " + std::strerror(saved_error);
+        return false;
+    }
+#endif
+    return true;
+}
+
+bool syncRegularFile(const std::filesystem::path& file,
+                     std::string& error_message) {
+#if defined(_WIN32)
+    HANDLE handle = ::CreateFileW(
+        file.native().c_str(), GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE &&
+        ::GetLastError() == ERROR_ACCESS_DENIED) {
+        std::error_code permission_ec;
+        std::filesystem::permissions(
+            file, std::filesystem::perms::owner_write,
+            std::filesystem::perm_options::add, permission_ec);
+        if (!permission_ec) {
+            handle = ::CreateFileW(
+                file.native().c_str(), GENERIC_READ | GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        }
+    }
+    if (handle == INVALID_HANDLE_VALUE) {
+        error_message = "cannot open file for sync '" + file.string() + "': " +
+                        std::system_category().message(
+                            static_cast<int>(::GetLastError()));
+        return false;
+    }
+    const bool ok = ::FlushFileBuffers(handle) != 0;
+    const auto saved_error = ::GetLastError();
+    ::CloseHandle(handle);
+    if (!ok) {
+        error_message = "cannot sync file '" + file.string() + "': " +
+                        std::system_category().message(
+                            static_cast<int>(saved_error));
+        return false;
+    }
+#else
+    const int fd = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        error_message = "cannot open file for sync '" + file.string() +
+                        "': " + std::strerror(errno);
+        return false;
+    }
+    const bool ok = ::fsync(fd) == 0;
+    const int saved_error = errno;
+    (void)::close(fd);
+    if (!ok) {
+        error_message = "cannot sync file '" + file.string() + "': " +
+                        std::strerror(saved_error);
+        return false;
+    }
+#endif
+    return true;
+}
+
+bool syncRestoreTree(const std::filesystem::path& root,
+                     std::string& error_message) {
+    std::vector<std::filesystem::path> directories;
+    std::error_code ec;
+    std::filesystem::recursive_directory_iterator it(
+        root, std::filesystem::directory_options::none, ec);
+    const std::filesystem::recursive_directory_iterator end;
+    while (!ec && it != end) {
+        const auto status = it->symlink_status(ec);
+        if (ec) {
+            break;
+        }
+        if (std::filesystem::is_directory(status)) {
+            directories.push_back(it->path());
+        } else if (std::filesystem::is_regular_file(status)) {
+            if (!syncRegularFile(it->path(), error_message)) {
+                return false;
+            }
+        } else {
+            error_message =
+                "restore tree contains non-regular entry '" +
+                it->path().string() + "'";
+            return false;
+        }
+        it.increment(ec);
+    }
+    if (ec) {
+        error_message =
+            "cannot traverse restore tree '" + root.string() + "': " +
+            ec.message();
+        return false;
+    }
+    std::sort(directories.rbegin(), directories.rend());
+    for (const auto& directory : directories) {
+        if (!syncDirectory(directory, error_message)) {
+            return false;
+        }
+    }
+    return syncDirectory(root, error_message);
+}
+
+bool writeRestoreTransactionState(
+    const std::filesystem::path& path,
+    std::string_view state,
+    std::string& error_message) {
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    if (!output) {
+        error_message = "cannot open transaction state '" + path.string() + "'";
+        return false;
+    }
+    output.write(state.data(), static_cast<std::streamsize>(state.size()));
+    output.flush();
+    if (!output) {
+        error_message = "cannot write transaction state '" + path.string() + "'";
+        return false;
+    }
+    output.close();
+    if (output.fail()) {
+        error_message = "cannot close transaction state '" + path.string() + "'";
+        return false;
+    }
+#if defined(_WIN32)
+    const int fd = _wopen(path.c_str(), _O_RDWR | _O_BINARY);
+    if (fd >= 0) {
+        if (_commit(fd) != 0) {
+            (void)_close(fd);
+            error_message =
+                "cannot sync transaction state '" + path.string() + "'";
+            return false;
+        }
+        (void)_close(fd);
+    } else {
+        error_message =
+            "cannot reopen transaction state '" + path.string() + "'";
+        return false;
+    }
+#else
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        if (::fsync(fd) != 0) {
+            (void)::close(fd);
+            error_message =
+                "cannot sync transaction state '" + path.string() + "'";
+            return false;
+        }
+        (void)::close(fd);
+    } else {
+        error_message =
+            "cannot reopen transaction state '" + path.string() + "'";
+        return false;
+    }
+#endif
+    std::filesystem::path parent = path.parent_path();
+    if (parent.empty()) {
+        parent = ".";
+    }
+    if (!syncDirectory(parent, error_message)) {
+        return false;
+    }
+    return true;
+}
+
+bool recoverInterruptedRestore(const std::filesystem::path& target,
+                               std::string& error_message) {
+    const auto paths = restoreTransactionPaths(target);
+    std::error_code ec;
+    const bool active_restore_transaction =
+        std::filesystem::exists(paths.transaction, ec);
+    if (ec) {
+        error_message = ec.message();
+        return false;
+    }
+    if (std::filesystem::exists(paths.pitr_journal, ec) &&
+        !active_restore_transaction) {
+        const auto journal_status =
+            std::filesystem::symlink_status(paths.pitr_journal, ec);
+        if (ec || !std::filesystem::is_regular_file(journal_status) ||
+            std::filesystem::is_symlink(journal_status)) {
+            error_message = "PITR journal is not a regular non-symlink file";
+            return false;
+        }
+        std::ifstream journal_input(paths.pitr_journal, std::ios::binary);
+        nlohmann::json journal_json;
+        try {
+            journal_input >> journal_json;
+        } catch (const std::exception&) {
+            error_message = "cannot parse PITR journal";
+            return false;
+        }
+        journal_input.close();
+        if (journal_input.fail()) {
+            error_message = "cannot read PITR journal";
+            return false;
+        }
+        const std::string state = journal_json.value("state", "");
+        const std::filesystem::path journal_checkpoint =
+            journal_json.value(
+                "checkpoint", paths.pitr_checkpoint.string());
+        const std::filesystem::path journal_failed_target =
+            journal_json.value(
+                "failed_target", paths.pitr_failed_target.string());
+        if (journal_checkpoint != paths.pitr_checkpoint ||
+            journal_failed_target != paths.pitr_failed_target) {
+            error_message = "PITR journal paths do not match target";
+            return false;
+        }
+        if (state == "armed" || state == "replaying") {
+            const bool checkpoint_exists =
+                std::filesystem::exists(paths.pitr_checkpoint, ec);
+            const bool failed_exists =
+                std::filesystem::exists(paths.pitr_failed_target, ec);
+            if (ec) {
+                error_message = ec.message();
+                return false;
+            }
+            if (checkpoint_exists) {
+                std::filesystem::remove_all(target, ec);
+                if (ec) {
+                    error_message =
+                        "cannot discard PITR-published target: " + ec.message();
+                    return false;
+                }
+                std::filesystem::rename(
+                    paths.pitr_checkpoint, target, ec);
+                if (ec) {
+                    error_message =
+                        "cannot restore pre-PITR checkpoint: " + ec.message();
+                    return false;
+                }
+                if (!writeRestoreTransactionState(
+                        paths.layout_marker,
+                        "local PITR rollback\n", error_message)) {
+                    return false;
+                }
+            } else if (!std::filesystem::exists(target, ec)) {
+                error_message =
+                    "armed PITR recovery has neither checkpoint nor target";
+                return false;
+            }
+            if (failed_exists) {
+                std::filesystem::remove_all(paths.pitr_failed_target, ec);
+                if (ec) {
+                    error_message =
+                        "cannot remove interrupted PITR target: " +
+                        ec.message();
+                    return false;
+                }
+            }
+        } else if (state != "committed") {
+            error_message = "invalid PITR journal state";
+            return false;
+        }
+
+        std::filesystem::remove_all(paths.pitr_checkpoint, ec);
+        if (ec) {
+            error_message = "cannot remove PITR checkpoint: " + ec.message();
+            return false;
+        }
+        std::filesystem::remove_all(paths.pitr_failed_target, ec);
+        if (ec) {
+            error_message =
+                "cannot remove PITR failed target: " + ec.message();
+            return false;
+        }
+        std::filesystem::remove(paths.pitr_journal, ec);
+        if (ec) {
+            error_message = "cannot remove PITR journal: " + ec.message();
+            return false;
+        }
+        auto parent = target.parent_path();
+        if (parent.empty()) {
+            parent = ".";
+        }
+        if (!syncDirectory(parent, error_message)) {
+            return false;
+        }
+    } else if (ec) {
+        error_message = ec.message();
+        return false;
+    }
+
+    if (!std::filesystem::exists(paths.transaction, ec)) {
+        if (ec) {
+            error_message = ec.message();
+            return false;
+        }
+        const bool backup_materialized =
+            std::filesystem::exists(paths.backup_materialized, ec);
+        const bool backup_journal =
+            std::filesystem::exists(paths.backup_journal, ec);
+        const bool backup_journal_temp =
+            std::filesystem::exists(
+                fsPathBackupJournalTemp(paths.backup_journal), ec);
+        const bool pitr_journal_temp =
+            std::filesystem::exists(
+                fsPathBackupJournalTemp(paths.pitr_journal), ec);
+        if (backup_materialized || backup_journal || backup_journal_temp) {
+            std::filesystem::remove_all(paths.backup_materialized, ec);
+            if (ec) {
+                error_message =
+                    "cannot remove interrupted backup materialization: " +
+                    ec.message();
+                return false;
+            }
+            std::filesystem::remove(paths.backup_journal, ec);
+            if (ec) {
+                error_message =
+                    "cannot remove interrupted backup restore journal: " +
+                    ec.message();
+                return false;
+            }
+            std::filesystem::remove(
+                fsPathBackupJournalTemp(paths.backup_journal), ec);
+            if (ec) {
+                error_message =
+                    "cannot remove interrupted backup journal temp: " +
+                    ec.message();
+                return false;
+            }
+            auto parent = target.parent_path();
+            if (parent.empty()) {
+                parent = ".";
+            }
+            return syncDirectory(parent, error_message);
+        }
+        if (pitr_journal_temp) {
+            std::filesystem::remove(
+                fsPathBackupJournalTemp(paths.pitr_journal), ec);
+            if (ec) {
+                error_message =
+                    "cannot remove interrupted PITR journal temp: " +
+                    ec.message();
+                return false;
+            }
+        }
+        const bool orphan_checkpoint =
+            std::filesystem::exists(paths.pitr_checkpoint, ec);
+        if (ec) {
+            error_message = ec.message();
+            return false;
+        }
+        if (orphan_checkpoint &&
+            !std::filesystem::exists(paths.pitr_journal, ec)) {
+            std::filesystem::remove_all(paths.pitr_checkpoint, ec);
+            if (ec) {
+                error_message =
+                    "cannot remove orphan pre-PITR checkpoint: " +
+                    ec.message();
+                return false;
+            }
+            auto parent = target.parent_path();
+            if (parent.empty()) {
+                parent = ".";
+            }
+            return syncDirectory(parent, error_message);
+        }
+        return !ec;
+    }
+
+    const auto transaction_status =
+        std::filesystem::symlink_status(paths.transaction, ec);
+    if (ec || !std::filesystem::is_regular_file(transaction_status) ||
+        std::filesystem::is_symlink(transaction_status)) {
+        error_message =
+            "restore transaction state is not a regular non-symlink file";
+        return false;
+    }
+
+    std::ifstream input(paths.transaction, std::ios::binary);
+    std::string state((std::istreambuf_iterator<char>(input)),
+                      std::istreambuf_iterator<char>());
+    if (!input.eof() && input.fail()) {
+        error_message = "cannot read restore transaction state";
+        return false;
+    }
+    input.close();
+    if (input.fail()) {
+        error_message = "cannot close restore transaction state";
+        return false;
+    }
+
+    const bool original_exists =
+        std::filesystem::exists(paths.original, ec);
+    if (ec) {
+        error_message = ec.message();
+        return false;
+    }
+    if (original_exists) {
+        const auto original_status =
+            std::filesystem::symlink_status(paths.original, ec);
+        if (ec || !std::filesystem::is_directory(original_status) ||
+            std::filesystem::is_symlink(original_status)) {
+            error_message =
+                "pre-restore database is not a real directory";
+            return false;
+        }
+    }
+
+    if (state == "committed") {
+        if (!std::filesystem::exists(target, ec) || ec) {
+            error_message = "committed restore has no published database";
+            return false;
+        }
+        if (original_exists) {
+            std::filesystem::remove_all(paths.original, ec);
+            if (ec) {
+                error_message =
+                    "cannot remove committed pre-restore state: " + ec.message();
+                return false;
+            }
+        }
+    } else {
+        if (original_exists) {
+            std::filesystem::remove_all(target, ec);
+            if (ec) {
+                error_message =
+                    "cannot discard interrupted publication: " + ec.message();
+                return false;
+            }
+            std::filesystem::rename(paths.original, target, ec);
+            if (ec) {
+                error_message =
+                    "cannot recover pre-restore database: " + ec.message();
+                return false;
+            }
+        }
+        std::filesystem::remove_all(paths.staging, ec);
+        if (ec) {
+            error_message =
+                "cannot remove interrupted staging state: " + ec.message();
+            return false;
+        }
+    }
+
+    std::filesystem::remove(paths.transaction, ec);
+    if (ec) {
+        error_message = "cannot remove restore transaction state: " + ec.message();
+        return false;
+    }
+    if (std::filesystem::exists(paths.backup_journal, ec)) {
+        std::filesystem::remove_all(paths.backup_materialized, ec);
+        if (ec) {
+            error_message =
+                "cannot remove committed backup materialization: " +
+                ec.message();
+            return false;
+        }
+        std::filesystem::remove(paths.backup_journal, ec);
+        if (ec) {
+            error_message =
+                "cannot remove committed backup restore journal: " +
+                ec.message();
+            return false;
+        }
+    } else if (ec) {
+        error_message = ec.message();
+        return false;
+    }
+    std::filesystem::path parent = target.parent_path();
+    if (parent.empty()) {
+        parent = ".";
+    }
+    if (!syncDirectory(parent, error_message)) {
+        return false;
+    }
+    const bool deferred_pitr_recovery =
+        std::filesystem::exists(paths.pitr_journal, ec);
+    if (ec) {
+        error_message = ec.message();
+        return false;
+    }
+    if (deferred_pitr_recovery) {
+        return recoverInterruptedRestore(target, error_message);
+    }
+    return true;
+}
 
 errors::ErrorCode classifyRocksDbStatus(const rocksdb::Status& status) {
     if (status.IsCorruption()) {
@@ -289,6 +847,8 @@ public:
 
     static std::unique_ptr<RocksDBDatabaseLock> acquire(
         const std::string& directory, std::string& error);
+    static std::unique_ptr<RocksDBDatabaseLock> acquireStableSibling(
+        const std::filesystem::path& directory, std::string& error);
 
 private:
 #if defined(_WIN32)
@@ -358,6 +918,58 @@ std::unique_ptr<RocksDBDatabaseLock> RocksDBDatabaseLock::acquire(
     }
     return owner;
 }
+
+std::unique_ptr<RocksDBDatabaseLock>
+RocksDBDatabaseLock::acquireStableSibling(
+    const std::filesystem::path& directory, std::string& error) {
+    const auto parent =
+        directory.parent_path().empty()
+            ? std::filesystem::path(".")
+            : directory.parent_path();
+    const auto name =
+        (directory.filename().empty()
+             ? std::string("rocksdb")
+             : directory.filename().string()) +
+        ".themis-rocksdb-owner.lock";
+    auto owner = std::make_unique<RocksDBDatabaseLock>();
+    const auto lock_path = parent / name;
+    owner->handle_ = ::CreateFileW(
+        lock_path.native().c_str(),
+        GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr,
+        OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+        nullptr);
+    if (owner->handle_ == INVALID_HANDLE_VALUE) {
+        error = "cannot open stable RocksDB ownership lock '" +
+                lock_path.string() + "': " +
+                std::system_category().message(
+                    static_cast<int>(::GetLastError()));
+        return nullptr;
+    }
+    BY_HANDLE_FILE_INFORMATION information{};
+    if (!::GetFileInformationByHandle(owner->handle_, &information) ||
+        ::GetFileType(owner->handle_) != FILE_TYPE_DISK ||
+        (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
+        (information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        error = "stable RocksDB ownership lock is not a regular non-reparse "
+                "file: " +
+                lock_path.string();
+        return nullptr;
+    }
+    OVERLAPPED region{};
+    if (!::LockFileEx(owner->handle_,
+                      LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                      0, 1, 0, &region)) {
+        error = "cannot exclusively lock RocksDB directory '" +
+                directory.string() + "': " +
+                std::system_category().message(
+                    static_cast<int>(::GetLastError()));
+        return nullptr;
+    }
+    return owner;
+}
 #else
 void RocksDBDatabaseLock::close() noexcept {
     if (fd_ >= 0) {
@@ -399,6 +1011,35 @@ std::unique_ptr<RocksDBDatabaseLock> RocksDBDatabaseLock::acquire(
     if (lock_result != 0) {
         error = "cannot exclusively lock RocksDB directory '" + directory +
                 "': " + std::system_category().message(errno);
+        return nullptr;
+    }
+    return owner;
+}
+
+std::unique_ptr<RocksDBDatabaseLock>
+RocksDBDatabaseLock::acquireStableSibling(
+    const std::filesystem::path& directory, std::string& error) {
+    const auto parent =
+        directory.parent_path().empty()
+            ? std::filesystem::path(".")
+            : directory.parent_path();
+    const auto name =
+        (directory.filename().empty()
+             ? std::string("rocksdb")
+             : directory.filename().string()) +
+        ".themis-rocksdb-owner.lock";
+    const auto lock_path = parent / name;
+    auto owner = std::make_unique<RocksDBDatabaseLock>();
+    owner->fd_ = ::open(lock_path.c_str(),
+                        O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (owner->fd_ < 0) {
+        error = "cannot open stable RocksDB ownership lock '" +
+                lock_path.string() + "': " + std::strerror(errno);
+        return nullptr;
+    }
+    if (::flock(owner->fd_, LOCK_EX | LOCK_NB) != 0) {
+        error = "cannot exclusively lock RocksDB directory '" +
+                directory.string() + "': " + std::strerror(errno);
         return nullptr;
     }
     return owner;
@@ -504,6 +1145,7 @@ RocksDBWrapper::~RocksDBWrapper() {
 RocksDBWrapper::RocksDBWrapper(RocksDBWrapper&& other) noexcept
     : config_(std::move(other.config_))
     , ownership_lock_(std::move(other.ownership_lock_))
+    , restore_ownership_lock_(std::move(other.restore_ownership_lock_))
     , db_(std::move(other.db_))
     , options_(std::move(other.options_))
     , txn_db_options_(std::move(other.txn_db_options_))
@@ -576,6 +1218,7 @@ RocksDBWrapper& RocksDBWrapper::operator=(RocksDBWrapper&& other) noexcept {
         // Move ownership from other
         config_ = std::move(other.config_);
         ownership_lock_ = std::move(other.ownership_lock_);
+        restore_ownership_lock_ = std::move(other.restore_ownership_lock_);
         db_ = std::move(other.db_);
         options_ = std::move(other.options_);
         txn_db_options_ = std::move(other.txn_db_options_);
@@ -989,11 +1632,11 @@ void RocksDBWrapper::configureOptions() {
  * @details Calls: close(), dbp(), parent_path(), empty(), std::filesystem::create_directories(), std::string(), string(), message().
  */
 bool RocksDBWrapper::open() {
-    std::lock_guard<std::mutex> transition_lock(lifecycle_transition_mutex_);
+    std::unique_lock<std::mutex> transition_lock(lifecycle_transition_mutex_);
     return openLocked();
 }
 
-bool RocksDBWrapper::openLocked() {
+bool RocksDBWrapper::openLocked(bool recover_restore_transaction) {
     if (config_.read_only) {
         THEMIS_ERROR("RocksDBWrapper::open: read-only mode is unsupported for TransactionDB; refusing to open");
         return false;
@@ -1038,33 +1681,80 @@ bool RocksDBWrapper::openLocked() {
                 return false;
             }
         }
-        // Also ensure the DB directory exists to avoid RocksDB creating it in odd environments
-        ec.clear();
+    } catch (const std::exception& e) {
+        auto msg = std::string("Exception while ensuring DB directories: ") + e.what();
+        THEMIS_ERROR("{}", msg);
+        return false;
+    }
+
+    std::string restore_lock_error;
+    if (!restore_ownership_lock_) {
+        restore_ownership_lock_ =
+            RocksDBDatabaseLock::acquireStableSibling(
+                std::filesystem::path(config_.db_path), restore_lock_error);
+        if (!restore_ownership_lock_) {
+            THEMIS_ERROR("{}", restore_lock_error);
+            return false;
+        }
+    }
+
+    if (recover_restore_transaction) {
+        std::string recovery_error;
+        if (!recoverInterruptedRestore(std::filesystem::path(config_.db_path),
+                                       recovery_error)) {
+            THEMIS_ERROR("RocksDB restore transaction recovery failed: {}",
+                         recovery_error);
+            restore_ownership_lock_.reset();
+            return false;
+        }
+    }
+
+    const auto restored_layout_marker =
+        restoreTransactionPaths(std::filesystem::path(config_.db_path))
+            .layout_marker;
+    std::error_code layout_ec;
+    if (std::filesystem::exists(restored_layout_marker, layout_ec)) {
+        config_.wal_dir.clear();
+        config_.db_paths.clear();
+        options_->wal_dir.clear();
+        options_->db_paths.clear();
+    } else if (layout_ec) {
+        THEMIS_ERROR("Failed to inspect restored storage layout marker: {}",
+                     layout_ec.message());
+        restore_ownership_lock_.reset();
+        return false;
+    }
+
+    try {
+        std::error_code ec;
+        const std::filesystem::path dbp(config_.db_path);
         std::filesystem::create_directories(dbp, ec);
         if (ec) {
-            auto msg = std::string("Failed to create DB directory '") + dbp.string() + "': " + ec.message();
+            auto msg = std::string("Failed to create DB directory '") +
+                       dbp.string() + "': " + ec.message();
             THEMIS_ERROR("{}", msg);
+            restore_ownership_lock_.reset();
             return false;
         }
         if (!config_.wal_dir.empty()) {
-            std::filesystem::path wald(config_.wal_dir);
-            auto wparent = wald;
-            if (wald.has_filename()) {
-              wparent = wald.parent_path();
-            }
+            const std::filesystem::path wald(config_.wal_dir);
+            const auto wparent =
+                wald.has_filename() ? wald.parent_path() : wald;
             if (!wparent.empty()) {
-                ec.clear();
                 std::filesystem::create_directories(wparent, ec);
                 if (ec) {
-                    auto msg = std::string("Failed to create WAL parent directory '") + wparent.string() + "': " + ec.message();
+                    auto msg =
+                        std::string("Failed to create WAL parent directory '") +
+                        wparent.string() + "': " + ec.message();
                     THEMIS_ERROR("{}", msg);
+                    restore_ownership_lock_.reset();
                     return false;
                 }
             }
         }
     } catch (const std::exception& e) {
-        auto msg = std::string("Exception while ensuring DB directories: ") + e.what();
-        THEMIS_ERROR("{}", msg);
+        THEMIS_ERROR("Exception while ensuring DB directories: {}", e.what());
+        restore_ownership_lock_.reset();
         return false;
     }
 
@@ -1072,6 +1762,7 @@ bool RocksDBWrapper::openLocked() {
     ownership_lock_ = RocksDBDatabaseLock::acquire(config_.db_path, lock_error);
     if (!ownership_lock_) {
         THEMIS_ERROR("{}", lock_error);
+        restore_ownership_lock_.reset();
         return false;
     }
 
@@ -1165,6 +1856,7 @@ bool RocksDBWrapper::openLocked() {
         auto msg = std::string("Failed to open RocksDB TransactionDB: ") + status.ToString();
         THEMIS_ERROR("{}", msg);
         ownership_lock_.reset();
+        restore_ownership_lock_.reset();
         return false;
     }
     
@@ -1210,7 +1902,7 @@ Result<void> RocksDBWrapper::close() {
     return closeLocked();
 }
 
-Result<void> RocksDBWrapper::closeLocked() {
+Result<void> RocksDBWrapper::closeLocked(bool retain_restore_ownership) {
     std::unique_lock<std::mutex> lifecycle_lock(db_lifecycle_mutex_);
     std::unique_lock<std::mutex> vector_lock(scoped_vector_write_mutex_);
     if (!active_scoped_vector_leases_.empty()) {
@@ -1270,6 +1962,9 @@ Result<void> RocksDBWrapper::closeLocked() {
         secondary_index_metadata_cache_->clear();
     }
     ownership_lock_.reset();
+    if (!retain_restore_ownership) {
+        restore_ownership_lock_.reset();
+    }
     return OkVoid();
 }
 
@@ -3099,6 +3794,48 @@ RocksDBWrapper::TransactionWrapper::get(std::string_view key) {
     return ReadValue{std::vector<uint8_t>(value.begin(), value.end())};
 }
 
+Result<void> RocksDBWrapper::TransactionWrapper::scanPrefix(
+    std::string_view prefix, ScanCallback callback) {
+    if (!txn_ || state_ != State::Active ||
+        rejected_secondary_index_write_) {
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "TransactionWrapper::scanPrefix: transaction not active");
+    }
+
+    rocksdb::ReadOptions read_options;
+    if (isolation_ == TransactionIsolationLevel::Snapshot) {
+        read_options.snapshot = txn_->GetSnapshot();
+    }
+    std::unique_ptr<rocksdb::Iterator> iterator(
+        txn_->GetIterator(read_options));
+    if (!iterator) {
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "TransactionWrapper::scanPrefix: failed to create iterator");
+    }
+    const rocksdb::Slice prefix_slice(prefix.data(), prefix.size());
+    for (iterator->Seek(prefix_slice);
+         iterator->Valid() && iterator->key().starts_with(prefix_slice);
+         iterator->Next()) {
+        if (db_ && db_->config_.scan_iteration_hook) {
+            db_->config_.scan_iteration_hook(std::string_view(
+                iterator->key().data(), iterator->key().size()));
+        }
+        if (!callback(
+                std::string_view(
+                    iterator->key().data(), iterator->key().size()),
+                std::string_view(
+                    iterator->value().data(), iterator->value().size()))) {
+            break;
+        }
+    }
+    if (const auto status = iterator->status(); !status.ok()) {
+        return rocksDbReadError<void>(status);
+    }
+    return OkVoid();
+}
+
 Result<std::optional<std::vector<uint8_t>>>
 RocksDBWrapper::TransactionWrapper::getChecked(
     std::string_view key, std::size_t max_value_bytes) {
@@ -3243,7 +3980,7 @@ RocksDBWrapper::TransactionWrapper::getForUpdateChecked(std::string_view key) {
     }
     if (!status.ok()) {
         return Err<Value>(
-            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            classifyRocksDbStatus(status),
             "TransactionWrapper::getForUpdateChecked: " + status.ToString());
     }
     return Value{std::vector<uint8_t>(value.begin(), value.end())};
@@ -3470,6 +4207,8 @@ RocksDBWrapper::TransactionWrapper::commitWithOutcome() {
         
         state_ = State::Committed;
         txn_.reset();
+        staged_values_.clear();
+        staged_values_savepoints_.clear();
         // close() may destroy RocksDB as soon as the lifetime guard drops.
         // Release the scoped lock before that point so terminal cleanup cannot
         // continue against wrapper-owned synchronization state after close.
@@ -3532,6 +4271,7 @@ bool RocksDBWrapper::TransactionWrapper::rollbackWithStatus() {
         state_ = State::Rolledback;
         txn_.reset();
         staged_values_.clear();
+        staged_values_savepoints_.clear();
         rejected_secondary_index_write_ = false;
         releaseSecondaryIndexWriteLock();
         releaseGraphWriteCapability();
@@ -3596,6 +4336,7 @@ void RocksDBWrapper::TransactionWrapper::setSavePoint() {
     if (!txn_ || state_ != State::Active) {
       return;
     }
+    staged_values_savepoints_.push_back(staged_values_);
     txn_->SetSavePoint();
 }
 
@@ -3617,6 +4358,14 @@ bool RocksDBWrapper::TransactionWrapper::rollbackToSavePoint() {
         THEMIS_ERROR("TransactionWrapper::rollbackToSavePoint failed: {}", s.ToString());
         return false;
     }
+    if (staged_values_savepoints_.empty()) {
+        THEMIS_ERROR(
+            "TransactionWrapper::rollbackToSavePoint: staged-value overlay "
+            "savepoint stack is inconsistent");
+        return false;
+    }
+    staged_values_ = std::move(staged_values_savepoints_.back());
+    staged_values_savepoints_.pop_back();
     return true;
 }
 
@@ -3637,6 +4386,9 @@ bool RocksDBWrapper::TransactionWrapper::popSavePoint() {
     if (!s.ok()) {
         THEMIS_ERROR("TransactionWrapper::popSavePoint failed: {}", s.ToString());
         return false;
+    }
+    if (!staged_values_savepoints_.empty()) {
+        staged_values_savepoints_.pop_back();
     }
     return true;
 }
@@ -3765,6 +4517,9 @@ Result<void> RocksDBWrapper::scanPrefix(
     for (it->Seek(prefix_slice); it->Valid() && it->key().starts_with(prefix_slice); it->Next()) {
         std::string_view key(it->key().data(), it->key().size());
         std::string_view value(it->value().data(), it->value().size());
+        if (config_.scan_iteration_hook) {
+            config_.scan_iteration_hook(key);
+        }
         
         // Prefetch current key and value into cache before callback processing
         // This overlaps memory access with callback computation for better pipelining
@@ -4219,40 +4974,135 @@ bool RocksDBWrapper::createCheckpoint(const std::string& checkpoint_dir) {
  * @details Calls: std::filesystem::exists(), THEMIS_ERROR(), close(), std::filesystem::remove_all(), message(), std::filesystem::create_directories(), std::filesystem::copy(), open().
  */
 bool RocksDBWrapper::restoreFromCheckpoint(const std::string& checkpoint_dir) {
+    return restoreFromCheckpointDetailed(checkpoint_dir).ok;
+}
+
+RocksDBWrapper::CheckpointRestoreResult
+RocksDBWrapper::restoreFromCheckpointDetailed(
+    const std::string& checkpoint_dir) {
+    using Phase = CheckpointRestorePhase;
     std::lock_guard<std::mutex> transition_lock(lifecycle_transition_mutex_);
-    if (hasAmbiguousRestorePaths(config_)) {
-        THEMIS_ERROR(
-            "restoreFromCheckpoint rejected ambiguous WAL/SST paths overlapping the DB path");
-        return false;
-    }
-    if (!std::filesystem::exists(checkpoint_dir)) {
-        THEMIS_ERROR("restoreFromCheckpoint: checkpoint dir '{}' does not exist",
-                     checkpoint_dir);
-        return false;
-    }
+    const auto fail = [](Phase phase, std::string message) {
+        return CheckpointRestoreResult{false, phase, std::move(message)};
+    };
+    const auto fail_io = [&](Phase phase, std::string prefix,
+                             const std::filesystem::path& path,
+                             const std::error_code& ec) {
+        return fail(phase, prefix + "'" + path.string() + "': " + ec.message());
+    };
 
     const std::filesystem::path target(config_.db_path);
-    const std::string suffix =
-        std::to_string(std::chrono::steady_clock::now()
-                           .time_since_epoch()
-                           .count());
-    const std::filesystem::path parent =
-        target.parent_path().empty()
-            ? std::filesystem::path(".")
-            : target.parent_path();
-    const std::string base =
-        target.filename().empty()
-            ? "rocksdb"
-            : target.filename().string();
-    const std::filesystem::path staging =
-        parent / (base + ".restore-staging-" + suffix);
-    const std::filesystem::path original =
-        parent / (base + ".pre-restore-" + suffix);
+    auto target_parent = target.parent_path();
+    if (target_parent.empty()) {
+        target_parent = ".";
+    }
+    std::error_code parent_ec;
+    std::filesystem::create_directories(target_parent, parent_ec);
+    if (parent_ec) {
+        return fail_io(Phase::Preflight,
+                       "cannot create restore transaction parent ",
+                       target_parent, parent_ec);
+    }
+    if (!restore_ownership_lock_) {
+        std::string ownership_error;
+        restore_ownership_lock_ =
+            RocksDBDatabaseLock::acquireStableSibling(
+                target, ownership_error);
+        if (!restore_ownership_lock_) {
+            return fail(Phase::Preflight, ownership_error);
+        }
+    }
+    if (!db_) {
+        std::error_code pitr_ec;
+        const auto recovery_paths = restoreTransactionPaths(target);
+        const bool has_pitr_journal =
+            std::filesystem::exists(recovery_paths.pitr_journal, pitr_ec);
+        const bool has_orphan_checkpoint =
+            std::filesystem::exists(recovery_paths.pitr_checkpoint, pitr_ec);
+        if (pitr_ec) {
+            return fail(Phase::Preflight,
+                        "cannot inspect PITR recovery state: " +
+                            pitr_ec.message());
+        }
+        if (has_pitr_journal || has_orphan_checkpoint) {
+            std::string recovery_error;
+            if (!recoverInterruptedRestore(target, recovery_error)) {
+                return fail(Phase::Preflight,
+                            "PITR recovery failed before direct restore: " +
+                                recovery_error);
+            }
+        }
+    }
+
+    if (hasAmbiguousRestorePaths(config_)) {
+        const std::string message =
+            "restoreFromCheckpoint rejected ambiguous WAL/SST paths "
+            "overlapping the DB path";
+        THEMIS_ERROR("{}", message);
+        return fail(Phase::Preflight, message);
+    }
+    std::error_code ec;
+    const std::filesystem::path source(checkpoint_dir);
+    const auto source_status = std::filesystem::symlink_status(source, ec);
+    if (ec || !std::filesystem::is_directory(source_status) ||
+        std::filesystem::is_symlink(source_status)) {
+        const std::string message =
+            "checkpoint source is missing, unreadable, or not a real directory: " +
+            source.string();
+        THEMIS_ERROR("{}", message);
+        return fail(Phase::Preflight, message);
+    }
+
+    if (restorePathsOverlap(source, target)) {
+        const std::string message =
+            "checkpoint source and target must be disjoint: source='" +
+            source.string() + "' target='" + target.string() + "'";
+        THEMIS_ERROR("{}", message);
+        return fail(Phase::Preflight, message);
+    }
+    for (const auto& entry :
+         std::filesystem::recursive_directory_iterator(source, ec)) {
+        if (ec) {
+            return fail_io(
+                Phase::Preflight, "cannot inspect checkpoint source ",
+                source, ec);
+        }
+        const auto entry_status = entry.symlink_status(ec);
+        if (ec || std::filesystem::is_symlink(entry_status) ||
+            (!std::filesystem::is_regular_file(entry_status) &&
+             !std::filesystem::is_directory(entry_status))) {
+            return fail(
+                Phase::Preflight,
+                "checkpoint source contains a symlink or special file: " +
+                    entry.path().string());
+        }
+    }
+
+    const auto paths = restoreTransactionPaths(target);
+    const std::filesystem::path& staging = paths.staging;
+    const std::filesystem::path& original = paths.original;
+    const std::filesystem::path& transaction = paths.transaction;
+    if (std::filesystem::exists(staging, ec) ||
+        std::filesystem::exists(original, ec) ||
+        std::filesystem::exists(transaction, ec)) {
+        const std::string message =
+            "stale restore transaction blocks checkpoint restore; recovery "
+            "must run before mutation";
+        THEMIS_ERROR("{}", message);
+        return fail(Phase::Preflight, message);
+    }
+    if (ec) {
+        return fail_io(Phase::Preflight, "cannot inspect restore paths near ",
+                       target, ec);
+    }
+
     const auto original_wal_dir = options_->wal_dir;
     const auto original_options_db_paths = options_->db_paths;
     const auto original_config_wal_dir = config_.wal_dir;
     const auto original_config_db_paths = config_.db_paths;
     bool using_local_restore_paths = false;
+    bool db_closed = false;
+    bool original_moved = false;
     const auto use_local_restore_paths = [&] {
         config_.wal_dir.clear();
         config_.db_paths.clear();
@@ -4271,60 +5121,93 @@ bool RocksDBWrapper::restoreFromCheckpoint(const std::string& checkpoint_dir) {
         using_local_restore_paths = false;
     };
 
-    const auto close_result = closeLocked();
-    if (!close_result) {
-        THEMIS_ERROR("restoreFromCheckpoint rejected: {}",
-                     close_result.error().message());
-        return false;
-    }
-
-    std::error_code ec;
+    const auto cleanup_unpublished = [&] {
+        std::error_code ignored;
+        std::filesystem::remove_all(staging, ignored);
+        std::filesystem::remove(transaction, ignored);
+        std::string ignored_sync;
+        auto parent = target.parent_path();
+        if (parent.empty()) {
+            parent = ".";
+        }
+        (void)syncDirectory(parent, ignored_sync);
+    };
     const auto reopen_original = [&]() -> bool {
+        std::error_code rollback_ec;
         restore_external_paths();
-        if (std::filesystem::exists(original, ec)) {
-            if (std::filesystem::exists(target, ec)) {
-                std::filesystem::remove_all(target, ec);
+        if (original_moved && std::filesystem::exists(original, rollback_ec)) {
+            if (std::filesystem::exists(target, rollback_ec)) {
+                std::filesystem::remove_all(target, rollback_ec);
             }
-            if (!ec) {
-                std::filesystem::rename(original, target, ec);
+            if (!rollback_ec) {
+                std::filesystem::rename(original, target, rollback_ec);
+                if (!rollback_ec) {
+                    original_moved = false;
+                }
             }
         }
-        if (ec) {
+        if (!rollback_ec) {
+            std::string sync_error;
+            auto parent = target.parent_path();
+            if (parent.empty()) {
+                parent = ".";
+            }
+            if (!syncDirectory(parent, sync_error)) {
+                THEMIS_ERROR("Failed to sync checkpoint rollback: {}",
+                             sync_error);
+                return false;
+            }
+        }
+        if (rollback_ec) {
             THEMIS_ERROR("Failed to restore original DB path '{}': {}",
-                         target.string(), ec.message());
+                         target.string(), rollback_ec.message());
             return false;
         }
-        if (!openLocked()) {
+        if (db_closed && !openLocked(false)) {
             THEMIS_ERROR("Failed to reopen original DB after restore failure");
             return false;
         }
+        db_closed = false;
         return true;
     };
-    const auto cleanup_staging = [&]() {
-        std::error_code ignored;
-        std::filesystem::remove_all(staging, ignored);
-    };
 
-    // 1. Build and validate a complete sibling replacement. The live DB path
-    // is untouched throughout this phase.
+    // 1. Build and validate a complete sibling replacement while the live
+    // database remains open and available.
+    std::string transaction_error;
+    if (!writeRestoreTransactionState(transaction, "staging",
+                                      transaction_error)) {
+        THEMIS_ERROR("{}", transaction_error);
+        cleanup_unpublished();
+        return fail(Phase::Staging, transaction_error);
+    }
     std::filesystem::create_directories(staging, ec);
     if (ec) {
         THEMIS_ERROR("Failed to create restore staging path '{}': {}",
                      staging.string(), ec.message());
-        (void)reopen_original();
-        return false;
+        const auto result = fail_io(
+            Phase::Staging, "cannot create restore staging path ", staging, ec);
+        cleanup_unpublished();
+        return result;
     }
     std::filesystem::copy(
-        checkpoint_dir, staging,
+        source, staging,
         std::filesystem::copy_options::recursive |
             std::filesystem::copy_options::overwrite_existing,
         ec);
     if (ec) {
         THEMIS_ERROR("Failed to copy checkpoint '{}' to '{}': {}",
-                     checkpoint_dir, staging.string(), ec.message());
-        cleanup_staging();
-        (void)reopen_original();
-        return false;
+                     source.string(), staging.string(), ec.message());
+        const auto result = fail_io(
+            Phase::Staging, "cannot copy checkpoint into staging path ",
+            staging, ec);
+        cleanup_unpublished();
+        return result;
+    }
+    std::string sync_error;
+    if (!syncRestoreTree(staging, sync_error)) {
+        cleanup_unpublished();
+        return fail(Phase::Staging,
+                    "copied checkpoint is not durable: " + sync_error);
     }
 
     {
@@ -4338,63 +5221,173 @@ bool RocksDBWrapper::restoreFromCheckpoint(const std::string& checkpoint_dir) {
         validation_db.options_->create_if_missing = false;
         if (!validation_db.open()) {
             THEMIS_ERROR("Staged checkpoint '{}' failed validation",
-                         checkpoint_dir);
-            cleanup_staging();
-            (void)reopen_original();
-            return false;
+                         source.string());
+            cleanup_unpublished();
+            return fail(Phase::Validation,
+                        "staged checkpoint failed RocksDB validation");
         }
         const auto validation_close = validation_db.close();
         if (!validation_close) {
             THEMIS_ERROR("Staged checkpoint validation close failed: {}",
                          validation_close.error().message());
-            cleanup_staging();
-            (void)reopen_original();
-            return false;
+            cleanup_unpublished();
+            return fail(Phase::Validation,
+                        "staged checkpoint validation close failed: " +
+                            validation_close.error().message());
         }
     }
 
-    // 2. Atomic-ish sibling swap: retain the original directory while the
-    // replacement is published and reopened.
+    {
+        std::string marker_error;
+        if (!writeRestoreTransactionState(
+                staging / std::string(kLocalStorageLayoutMarker),
+                "local checkpoint restore\n", marker_error)) {
+            cleanup_unpublished();
+            return fail(Phase::Validation,
+                        "cannot record localized restored layout: " +
+                            marker_error);
+        }
+    }
+    if (!syncRestoreTree(staging, sync_error)) {
+        cleanup_unpublished();
+        return fail(Phase::Validation,
+                    "validated checkpoint is not durable: " + sync_error);
+    }
+
+    if (!writeRestoreTransactionState(transaction, "publishing",
+                                      transaction_error)) {
+        cleanup_unpublished();
+        return fail(Phase::Lifecycle, transaction_error);
+    }
+
+    const auto close_result = closeLocked(true);
+    if (!close_result) {
+        THEMIS_ERROR("restoreFromCheckpoint rejected: {}",
+                     close_result.error().message());
+        cleanup_unpublished();
+        return fail(Phase::Lifecycle, close_result.error().message());
+    }
+    db_closed = true;
+
+    // 2. Publication is a sibling swap. The durable transaction state tells
+    // the next open to roll back unless the replacement reopens and commits.
     if (std::filesystem::exists(target, ec)) {
         std::filesystem::rename(target, original, ec);
         if (ec) {
             THEMIS_ERROR("Failed to preserve original DB path '{}': {}",
                          target.string(), ec.message());
-            cleanup_staging();
-            (void)reopen_original();
-            return false;
+            const auto result = fail_io(
+                Phase::Publication, "cannot preserve original DB path ",
+                target, ec);
+            if (!reopen_original()) {
+                return fail(Phase::Rollback,
+                            "publication failed and original rollback failed");
+            }
+            cleanup_unpublished();
+            return result;
+        }
+        original_moved = true;
+        std::string sync_error;
+        auto parent = target.parent_path();
+        if (parent.empty()) {
+            parent = ".";
+        }
+        if (!syncDirectory(parent, sync_error)) {
+            if (!reopen_original()) {
+                return fail(Phase::Rollback,
+                            "preserve sync failed and rollback failed: " +
+                                sync_error);
+            }
+            cleanup_unpublished();
+            return fail(Phase::Publication, sync_error);
         }
     }
     std::filesystem::rename(staging, target, ec);
     if (ec) {
         THEMIS_ERROR("Failed to publish staged restore '{}': {}",
                      staging.string(), ec.message());
-        (void)reopen_original();
-        cleanup_staging();
-        return false;
+        const auto result = fail_io(
+            Phase::Publication, "cannot publish staged restore ",
+            staging, ec);
+        if (!reopen_original()) {
+            return fail(Phase::Rollback,
+                        "publication failed and original rollback failed");
+        }
+        cleanup_unpublished();
+        return result;
+    }
+    {
+        std::string sync_error;
+        auto parent = target.parent_path();
+        if (parent.empty()) {
+            parent = ".";
+        }
+        if (!syncDirectory(parent, sync_error)) {
+            if (!reopen_original()) {
+                return fail(Phase::Rollback,
+                            "publication sync failed and rollback failed: " +
+                                sync_error);
+            }
+            cleanup_unpublished();
+            return fail(Phase::Publication, sync_error);
+        }
     }
 
     use_local_restore_paths();
-    if (!openLocked()) {
+    if (!openLocked(false)) {
         THEMIS_ERROR("Restored DB failed to open; rolling back to original");
-        std::error_code rollback_ec;
-        if (std::filesystem::exists(target, rollback_ec)) {
-            std::filesystem::remove_all(target, rollback_ec);
+        if (!reopen_original()) {
+            return fail(Phase::Rollback,
+                        "restored database failed validation reopen and "
+                        "original rollback failed");
         }
-        ec.clear();
-        (void)reopen_original();
-        cleanup_staging();
-        return false;
+        cleanup_unpublished();
+        return fail(Phase::Reopen,
+                    "restored database did not reopen; original restored");
+    }
+    db_closed = false;
+
+    if (!writeRestoreTransactionState(transaction, "committed",
+                                      transaction_error)) {
+        THEMIS_ERROR("{}", transaction_error);
+        const auto close_rollback = closeLocked(true);
+        if (!close_rollback) {
+            return fail(Phase::Rollback,
+                        "cannot close promoted database for rollback: " +
+                            close_rollback.error().message());
+        }
+        db_closed = true;
+        if (!reopen_original()) {
+            return fail(Phase::Rollback,
+                        "restore commit marker failed and rollback failed");
+        }
+        cleanup_unpublished();
+        return fail(Phase::Publication, transaction_error);
     }
 
-    std::filesystem::remove_all(original, ec);
-    if (ec) {
+    std::error_code cleanup_ec;
+    std::filesystem::remove_all(original, cleanup_ec);
+    if (cleanup_ec) {
         THEMIS_WARN("Restored DB opened, but original cleanup failed at '{}': {}",
-                    original.string(), ec.message());
+                    original.string(), cleanup_ec.message());
+    }
+    std::filesystem::remove(transaction, cleanup_ec);
+    if (cleanup_ec) {
+        THEMIS_WARN("Restore committed, but transaction state cleanup failed at '{}': {}",
+                    transaction.string(), cleanup_ec.message());
+    }
+    std::string final_sync_error;
+    auto parent = target.parent_path();
+    if (parent.empty()) {
+        parent = ".";
+    }
+    if (!syncDirectory(parent, final_sync_error)) {
+        THEMIS_WARN("Restore committed, but final parent sync failed: {}",
+                    final_sync_error);
     }
     THEMIS_INFO("Restored DB from checkpoint '{}' to '{}'",
-                checkpoint_dir, target.string());
-    return true;
+                source.string(), target.string());
+    return {true, Phase::Complete, {}};
 }
 
 /**
@@ -4588,86 +5581,57 @@ bool RocksDBWrapper::restoreFromBackup(const std::string& backup_dir) {
     THEMIS_WARN("Backup restore not supported: rocksdb backup_engine.h not available at build time");
     return false;
 #else
-    std::lock_guard<std::mutex> transition_lock(lifecycle_transition_mutex_);
+    std::unique_lock<std::mutex> transition_lock(
+        lifecycle_transition_mutex_);
     if (hasAmbiguousRestorePaths(config_)) {
         THEMIS_ERROR(
             "restoreFromBackup rejected ambiguous WAL/SST paths overlapping the DB path");
         return false;
     }
     const std::filesystem::path target(config_.db_path);
-    const std::string suffix =
-        std::to_string(std::chrono::steady_clock::now()
-                           .time_since_epoch()
-                           .count());
-    const std::filesystem::path parent =
-        target.parent_path().empty()
-            ? std::filesystem::path(".")
-            : target.parent_path();
-    const std::string base =
-        target.filename().empty()
-            ? "rocksdb"
-            : target.filename().string();
-    const std::filesystem::path staging =
-        parent / (base + ".backup-restore-staging-" + suffix);
-    const std::filesystem::path original =
-        parent / (base + ".pre-backup-restore-" + suffix);
-    const auto original_wal_dir = options_->wal_dir;
-    const auto original_options_db_paths = options_->db_paths;
-    const auto original_config_wal_dir = config_.wal_dir;
-    const auto original_config_db_paths = config_.db_paths;
-    bool db_closed = false;
-    bool original_moved = false;
-    bool using_local_restore_paths = false;
-    const auto use_local_restore_paths = [&] {
-        config_.wal_dir.clear();
-        config_.db_paths.clear();
-        options_->wal_dir.clear();
-        options_->db_paths.clear();
-        using_local_restore_paths = true;
-    };
-    const auto restore_external_paths = [&] {
-        if (!using_local_restore_paths) {
-            return;
+    auto target_parent = target.parent_path();
+    if (target_parent.empty()) {
+        target_parent = ".";
+    }
+    std::error_code parent_ec;
+    std::filesystem::create_directories(target_parent, parent_ec);
+    if (parent_ec) {
+        THEMIS_ERROR("restoreFromBackup cannot prepare stable owner: {}",
+                     parent_ec.message());
+        return false;
+    }
+    if (!restore_ownership_lock_) {
+        std::string ownership_error;
+        restore_ownership_lock_ =
+            RocksDBDatabaseLock::acquireStableSibling(
+                target, ownership_error);
+        if (!restore_ownership_lock_) {
+            THEMIS_ERROR("restoreFromBackup rejected: {}",
+                         ownership_error);
+            return false;
         }
-        config_.wal_dir = original_config_wal_dir;
-        config_.db_paths = original_config_db_paths;
-        options_->wal_dir = original_wal_dir;
-        options_->db_paths = original_options_db_paths;
-        using_local_restore_paths = false;
-    };
-
-    const auto cleanup_staging = [&]() {
+    }
+    const auto paths = restoreTransactionPaths(target);
+    const std::filesystem::path materialized = paths.backup_materialized;
+    const auto cleanup_materialized = [&]() {
         std::error_code ignored;
-        std::filesystem::remove_all(staging, ignored);
-    };
-    const auto reopen_original = [&]() -> bool {
-        std::error_code ec;
-        restore_external_paths();
-        if (original_moved && std::filesystem::exists(original, ec)) {
-            if (std::filesystem::exists(target, ec)) {
-                std::filesystem::remove_all(target, ec);
-            }
-            if (!ec) {
-                std::filesystem::rename(original, target, ec);
-                if (!ec) {
-                    original_moved = false;
-                }
-            }
-        }
-        if (ec) {
-            THEMIS_ERROR("Failed to republish original DB '{}': {}",
-                         target.string(), ec.message());
-            return false;
-        }
-        if (db_closed && !openLocked()) {
-            THEMIS_ERROR("Failed to reopen original DB after backup restore failure");
-            return false;
-        }
-        db_closed = false;
-        return true;
+        std::filesystem::remove_all(materialized, ignored);
     };
 
     try {
+        std::error_code stale_ec;
+        if (std::filesystem::exists(paths.staging, stale_ec) ||
+            std::filesystem::exists(paths.original, stale_ec) ||
+            std::filesystem::exists(paths.transaction, stale_ec) ||
+            std::filesystem::exists(materialized, stale_ec)) {
+            THEMIS_ERROR("restoreFromBackup rejected stale restore state");
+            return false;
+        }
+        if (stale_ec) {
+            THEMIS_ERROR("restoreFromBackup cannot inspect restore paths: {}",
+                         stale_ec.message());
+            return false;
+        }
         const std::filesystem::path backup_path(backup_dir);
         const bool portable_snapshot =
             std::filesystem::exists(backup_path / "CURRENT") &&
@@ -4684,16 +5648,16 @@ bool RocksDBWrapper::restoreFromBackup(const std::string& backup_dir) {
 
         if (portable_snapshot) {
             std::error_code copy_ec;
-            std::filesystem::create_directories(staging, copy_ec);
+            std::filesystem::create_directories(materialized, copy_ec);
             if (copy_ec) {
                 THEMIS_ERROR("Failed to create portable backup staging '{}': {}",
-                             staging.string(),
+                             materialized.string(),
                              copy_ec.message());
                 return false;
             }
             std::filesystem::copy(
                 backup_path,
-                staging,
+                materialized,
                 std::filesystem::copy_options::recursive |
                     std::filesystem::copy_options::overwrite_existing,
                 copy_ec);
@@ -4701,7 +5665,7 @@ bool RocksDBWrapper::restoreFromBackup(const std::string& backup_dir) {
                 THEMIS_ERROR("Failed to stage portable backup '{}': {}",
                              backup_dir,
                              copy_ec.message());
-                cleanup_staging();
+                cleanup_materialized();
                 return false;
             }
         } else {
@@ -4723,84 +5687,26 @@ bool RocksDBWrapper::restoreFromBackup(const std::string& backup_dir) {
         // Restore and validate a complete sibling first. The live DB remains
         // open, so failures in backup metadata or payload cannot disturb it.
         s = backup_engine->RestoreDBFromLatestBackup(
-            staging.string(), staging.string());
+            materialized.string(), materialized.string());
         if (!s.ok()) {
             THEMIS_ERROR("Failed to stage backup restore: {}", s.ToString());
-            cleanup_staging();
+            cleanup_materialized();
             return false;
         }
         }
 
-        {
-            auto validation_config = config_;
-            validation_config.db_path = staging.string();
-            validation_config.wal_dir.clear();
-            validation_config.db_paths.clear();
-            RocksDBWrapper validation_db(validation_config);
-            validation_db.options_->create_if_missing = false;
-            if (!validation_db.open()) {
-                THEMIS_ERROR("Staged backup restore '{}' failed validation",
-                             backup_dir);
-                cleanup_staging();
-                return false;
-            }
-            const auto validation_close = validation_db.close();
-            if (!validation_close) {
-                THEMIS_ERROR("Staged backup validation close failed: {}",
-                             validation_close.error().message());
-                cleanup_staging();
-                return false;
-            }
-        }
-
-        const auto close_result = closeLocked();
-        if (!close_result) {
-            THEMIS_ERROR("restoreFromBackup rejected: {}",
-                         close_result.error().message());
-            cleanup_staging();
+        // Release only after staging is complete: checkpoint restore owns the
+        // fixed transaction paths, durable marker, rollback, and restart
+        // recovery for publication.
+        transition_lock.unlock();
+        const auto checkpoint_result =
+            restoreFromCheckpointDetailed(materialized.string());
+        cleanup_materialized();
+        if (!checkpoint_result.ok) {
+            THEMIS_ERROR("Backup restore publication failed in phase {}: {}",
+                         static_cast<int>(checkpoint_result.phase),
+                         checkpoint_result.message);
             return false;
-        }
-        db_closed = true;
-
-        std::error_code ec;
-        if (std::filesystem::exists(target, ec)) {
-            std::filesystem::rename(target, original, ec);
-            if (ec) {
-                THEMIS_ERROR("Failed to preserve original DB '{}': {}",
-                             target.string(), ec.message());
-                cleanup_staging();
-                (void)reopen_original();
-                return false;
-            }
-            original_moved = true;
-        }
-        std::filesystem::rename(staging, target, ec);
-        if (ec) {
-            THEMIS_ERROR("Failed to publish staged backup restore '{}': {}",
-                         staging.string(), ec.message());
-            cleanup_staging();
-            (void)reopen_original();
-            return false;
-        }
-
-        use_local_restore_paths();
-        if (!openLocked()) {
-            THEMIS_ERROR(
-                "Restored backup DB failed to open; rolling back to original");
-            std::error_code rollback_ec;
-            if (std::filesystem::exists(target, rollback_ec)) {
-                std::filesystem::remove_all(target, rollback_ec);
-            }
-            cleanup_staging();
-            (void)reopen_original();
-            return false;
-        }
-        db_closed = false;
-
-        std::filesystem::remove_all(original, ec);
-        if (ec) {
-            THEMIS_WARN("Restored backup opened, but original cleanup failed at '{}': {}",
-                        original.string(), ec.message());
         }
         THEMIS_INFO("Restored DB from backup '{}' to '{}'",
                     backup_dir, config_.db_path);
@@ -4808,10 +5714,7 @@ bool RocksDBWrapper::restoreFromBackup(const std::string& backup_dir) {
         
     } catch (const std::exception& e) {
         THEMIS_ERROR("restoreFromBackup exception: {}", e.what());
-        cleanup_staging();
-        if (db_closed) {
-            (void)reopen_original();
-        }
+        cleanup_materialized();
         return false;
     }
 #endif

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-28"
-Last Updated: "2026-12-21"
+Last Updated: "2026-12-27"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -91,6 +91,15 @@ Deterministic database execution and authorization remain authoritative.
 - [`src/observability/`](src/observability/FUTURE_ENHANCEMENTS.md): correlate
   database availability, retrieval quality/context use, locality, and native
   inference resources with privacy-bounded, versioned telemetry.
+- **LLM small-hardware evidence follow-up:** retain the measured 8–16 GB
+  partial-offload llama.cpp/Vulkan result as backend-only evidence, not
+  product completion. The next work remains ThemisDB `LLMPluginManager`/server
+  E2E, approved quality evidence, production placement verification, 256K
+  qualification and a clean CMake build. The 24 GB discrete-GPU and 48 GB
+  unified-memory profiles remain open and require independent retained
+  evidence. See
+  [`LLM_EFFICIENT_INFERENCE_12GB_VULKAN_EVIDENCE.md`](ai_working/LLM_EFFICIENT_INFERENCE_12GB_VULKAN_EVIDENCE.md)
+  and the [LLM roadmap](src/llm/ROADMAP.md).
 
 The root roadmap owns the cross-module phases and acceptance gates; each
 module's roadmap and future-enhancement document owns its interfaces, tests,

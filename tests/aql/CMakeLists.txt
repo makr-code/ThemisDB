@@ -3,12 +3,10 @@
 file(GLOB AQL_MODULE_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/test_aql_*.cpp"
 )
-
 # Some LLM-oriented AQL implementations are not part of themis_query in modular
 # builds. Keep these focused tests self-contained to avoid unresolved externals.
 set(AQL_FORCE_LOCAL_IMPL_TESTS
     test_aql_autocomplete
-    test_aql_agent
     test_aql_lora_finetuner
     test_aql_model_router
     test_aql_query_diff_explainer
@@ -91,17 +89,7 @@ foreach(_src IN LISTS AQL_MODULE_TEST_SOURCES)
     # different directories). Explicitly add the commonly-missing AQL
     # implementation units per-test here to ensure the focused targets link
     # reliably without pulling the entire `themis_query` unity target.
-    if(_stem STREQUAL "test_aql_agent")
-        # Add the ReActAgent implementation. Only add the LLM handler
-        # implementation directly when the themis_llm library target is
-        # not available to avoid duplicate-definition LNK2005 errors.
-        target_sources(${_target} PRIVATE
-            ${THEMIS_ROOT_DIR}/src/aql/aql_agent.cpp
-        )
-        if(NOT TARGET themis_llm)
-            target_sources(${_target} PRIVATE ${THEMIS_ROOT_DIR}/src/aql/llm_aql_handler.cpp)
-        endif()
-    elseif(_stem STREQUAL "test_aql_autocomplete")
+    if(_stem STREQUAL "test_aql_autocomplete")
         target_sources(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/src/aql/aql_autocomplete.cpp
         )

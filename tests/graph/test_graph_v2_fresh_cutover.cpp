@@ -73,6 +73,11 @@ protected:
             .ok();
     }
 
+    bool hasRawKey(std::string_view key) {
+        const auto read = db_->get(key);
+        return read && read.value().has_value();
+    }
+
     std::string path_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<GraphIndexManager> graph_;
@@ -89,11 +94,11 @@ TEST_F(GraphV2FreshCutoverTest, WritesAndReadsSeparatorBearingComponentsOnlyInV2
                                    {"root:b", "edge:a"});
     const auto incoming = graphKey(GraphKeyFamily::index, GraphKeyKind::in,
                                    {"target:c", "edge:a"});
-    EXPECT_TRUE(db_->get(document));
-    EXPECT_TRUE(db_->get(outgoing));
-    EXPECT_TRUE(db_->get(incoming));
-    EXPECT_FALSE(db_->get(themis::KeySchema::makeGraphEdgeKey("edge:a")));
-    EXPECT_FALSE(db_->get(
+    EXPECT_TRUE(hasRawKey(document));
+    EXPECT_TRUE(hasRawKey(outgoing));
+    EXPECT_TRUE(hasRawKey(incoming));
+    EXPECT_FALSE(hasRawKey(themis::KeySchema::makeGraphEdgeKey("edge:a")));
+    EXPECT_FALSE(hasRawKey(
         themis::KeySchema::makeGraphOutdexKey("root:b", "edge:a")));
     ASSERT_TRUE(graph_->readEdgeDocument("edge:a"));
     const auto legacyOnly = edge("legacy-only", "legacy:root", "legacy:target");
@@ -115,9 +120,9 @@ TEST_F(GraphV2FreshCutoverTest, SeparatorBearingComponentsDoNotCollide) {
     ASSERT_TRUE(graph_->addEdge(edge("b:c", "a", "target:two")).ok);
     EXPECT_TRUE(graph_->readEdgeDocument("c"));
     EXPECT_TRUE(graph_->readEdgeDocument("b:c"));
-    EXPECT_TRUE(db_->get(graphKey(
+    EXPECT_TRUE(hasRawKey(graphKey(
         GraphKeyFamily::index, GraphKeyKind::out, {"a:b", "c"})));
-    EXPECT_TRUE(db_->get(graphKey(
+    EXPECT_TRUE(hasRawKey(graphKey(
         GraphKeyFamily::index, GraphKeyKind::out, {"a", "b:c"})));
     EXPECT_NE(
         graphKey(GraphKeyFamily::index, GraphKeyKind::out, {"a:b", "c"}),
@@ -150,13 +155,12 @@ TEST_F(GraphV2FreshCutoverTest, ReplacementTraversalRebuildDeleteAndRestartStayV
     ASSERT_TRUE(graph_->addEdge(
         edge("foreign:1", "root:a", "foreign:d", "other")).ok);
 
-    EXPECT_FALSE(db_->get(graphKey(GraphKeyFamily::index, GraphKeyKind::out,
-                                  {"root:a", "link:1"})).value_or(std::vector<std::uint8_t>())
-                     .empty());
-    EXPECT_FALSE(db_->get(graphKey(GraphKeyFamily::index, GraphKeyKind::in,
-                                  {"old:b", "link:1"})));
-    EXPECT_TRUE(db_->get(graphKey(GraphKeyFamily::index, GraphKeyKind::in,
-                                 {"new:c", "link:1"})));
+    EXPECT_TRUE(hasRawKey(graphKey(
+        GraphKeyFamily::index, GraphKeyKind::out, {"root:a", "link:1"})));
+    EXPECT_FALSE(hasRawKey(graphKey(
+        GraphKeyFamily::index, GraphKeyKind::in, {"old:b", "link:1"})));
+    EXPECT_TRUE(hasRawKey(graphKey(
+        GraphKeyFamily::index, GraphKeyKind::in, {"new:c", "link:1"})));
 
     auto [bfsStatus, bfs] = graph_->boundedBfs(
         "root:a", "assets", 1, 8, 8, std::chrono::seconds(2));

@@ -72,9 +72,14 @@ foreach(_src IN LISTS CDC_MODULE_TEST_SOURCES)
             target_compile_options(${_target} PRIVATE /Gy-)
             target_link_options(${_target} PRIVATE /OPT:NOREF)
         endif()
-    elseif(_stem STREQUAL "test_cdc_outbox")
+    elseif(_stem STREQUAL "test_cdc_outbox" OR
+           _stem STREQUAL "test_cdc_consumer_group" OR
+           _stem STREQUAL "test_cdc_kafka_producer")
         target_link_libraries(${_target} PRIVATE themis_storage)
-    elseif(_stem STREQUAL "test_cdc_changefeed_buffer")
+    elseif(_stem STREQUAL "test_cdc_transport_degradation")
+        target_link_libraries(${_target} PRIVATE themis_storage)
+    elseif(_stem STREQUAL "test_cdc_changefeed_buffer" OR
+           _stem STREQUAL "test_cdc_dead_letter_queue")
         target_link_libraries(${_target} PRIVATE themis_storage)
     else()
         target_link_libraries(${_target} PRIVATE themis_core)
@@ -155,6 +160,8 @@ foreach(_src IN LISTS CDC_MODULE_TEST_SOURCES)
         target_sources(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/src/cdc/ws_transport.cpp
         )
+        target_compile_definitions(${_target} PRIVATE
+            THEMIS_ENABLE_WEBSOCKET=1)
     endif()
 
     if(_stem STREQUAL "test_cdc_changefeed_sequence_counter" AND WIN32)
@@ -165,6 +172,8 @@ foreach(_src IN LISTS CDC_MODULE_TEST_SOURCES)
 
     set(_cdc_test_timeout 120)
     if(_stem STREQUAL "test_cdc_consumer_group")
+        set(_cdc_test_timeout 240)
+    elseif(_stem STREQUAL "test_cdc_outbox")
         set(_cdc_test_timeout 240)
     endif()
     themis_register_module_focused_test(

@@ -128,8 +128,13 @@ function(themis_add_standard_benchmark target_name source_file)
             ${_benchmark_sources}
     )
 
+    set(_benchmark_runtime_target themis_core)
+    if(target_name STREQUAL "bench_changefeed_throughput" AND TARGET themis_storage)
+        set(_benchmark_runtime_target themis_storage)
+    endif()
+
     target_link_libraries(${target_name} PRIVATE
-        themis_core
+        ${_benchmark_runtime_target}
         ${BENCHMARK_LIBS}
         OpenSSL::SSL
         OpenSSL::Crypto
@@ -2517,8 +2522,8 @@ endif()
 
 # ============================================================================
 # CDC Pipeline Benchmarks
-# ConsumerGroupManager: createGroup/deleteGroup, fetchEventsAtLeastOnce,
-# acknowledgeEvents, concurrent fan-out
+# ConsumerGroupManager plus isolated real-RocksDB outbox relay and bounded
+# consumer/transport fan-out at 1/8/32.
 # ============================================================================
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cdc/bench_cdc_pipeline.cpp")
@@ -2528,8 +2533,13 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cdc/bench_cdc_pipeline.cpp")
         cdc/bench_cdc_pipeline.cpp
     )
 
+    set(_cdc_benchmark_runtime_target themis_core)
+    if(TARGET themis_storage)
+        set(_cdc_benchmark_runtime_target themis_storage)
+    endif()
+
     target_link_libraries(bench_cdc_pipeline PRIVATE
-        themis_core
+        ${_cdc_benchmark_runtime_target}
         ${BENCHMARK_LIBS}
         OpenSSL::SSL
         OpenSSL::Crypto
@@ -2550,7 +2560,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cdc/bench_cdc_pipeline.cpp")
         COMPONENT benchmarks
     )
 
-    message(STATUS "  CDC Pipeline: createGroup, deleteGroup, fetchEventsAtLeastOnce, acknowledgeEvents, concurrent fetch")
+    message(STATUS "  CDC Pipeline: consumer groups, real-RocksDB outbox relay, and 1/8/32 bounded fan-out")
 endif()
 
 # ============================================================================
@@ -2566,8 +2576,13 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cdc/bench_cdc_delivery_gates.cpp")
         cdc/bench_cdc_delivery_gates.cpp
     )
 
+    set(_cdc_benchmark_runtime_target themis_core)
+    if(TARGET themis_storage)
+        set(_cdc_benchmark_runtime_target themis_storage)
+    endif()
+
     target_link_libraries(bench_cdc_delivery_gates PRIVATE
-        themis_core
+        ${_cdc_benchmark_runtime_target}
         ${BENCHMARK_LIBS}
         OpenSSL::SSL
         OpenSSL::Crypto
@@ -5311,7 +5326,7 @@ themis_add_standard_benchmark(bench_locality_aware_router  sharding/bench_locali
 themis_add_standard_benchmark(bench_lock_contention        maintenance/bench_lock_contention.cpp)
 themis_add_standard_benchmark(bench_lora_inline            llm/bench_lora_inline.cpp)
 themis_add_standard_benchmark(bench_lora_training          llm/bench_lora_training.cpp)
-if(TARGET module_llm_test_lora_gradient_lifecycle_focused)
+if(TARGET bench_lora_training AND TARGET module_llm_test_lora_gradient_lifecycle_focused)
     add_dependencies(bench_lora_training module_llm_test_lora_gradient_lifecycle_focused)
 endif()
 themis_add_standard_benchmark(bench_multitask_lora_training llm/bench_multitask_lora_training.cpp)
@@ -6047,8 +6062,10 @@ if(THEMIS_BUILD_BENCHMARKS)
     themis_register_benchmark_ctest(
       NAME   bench_changefeed_throughput
       TARGET bench_changefeed_throughput
-      MODULE "base"
+      MODULE "cdc"
       TIMEOUT 240
+      MIN_TIME "0.05s"
+      EXTRA_ARGS "--benchmark_filter=BM_RealRocksDB_.*"
     )
   endif()
   if(TARGET bench_chaos_microbenchmarks)
@@ -6393,6 +6410,8 @@ if(THEMIS_BUILD_BENCHMARKS)
       TARGET bench_cdc_delivery_gates
       MODULE "cdc"
       TIMEOUT 600
+      MIN_TIME "0.05s"
+      EXTRA_ARGS "--benchmark_filter=CdcDeliveryGateFixture/RealRocksDB_.*"
     )
   endif()
   if(TARGET bench_cdc_pipeline)
@@ -6400,7 +6419,9 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_cdc_pipeline
       TARGET bench_cdc_pipeline
       MODULE "cdc"
-      TIMEOUT 120
+      TIMEOUT 600
+      MIN_TIME "0.05s"
+      EXTRA_ARGS "--benchmark_filter=CdcPipelineBenchFixture/RealRocksDB_.*"
     )
   endif()
   # Module: chaos_release (1)

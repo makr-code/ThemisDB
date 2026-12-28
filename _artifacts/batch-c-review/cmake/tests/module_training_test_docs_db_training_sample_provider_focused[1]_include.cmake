@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/module_training_test_docs_db_training_sample_provider_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/module_training_test_docs_db_training_sample_provider_focused[1]_tests.cmake")
+else()
+  add_test(module_training_test_docs_db_training_sample_provider_focused_NOT_BUILT module_training_test_docs_db_training_sample_provider_focused_NOT_BUILT)
+endif()

@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/schema/module_schema_test_schema_dead_weight_detector_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/schema/module_schema_test_schema_dead_weight_detector_focused[1]_tests.cmake")
+else()
+  add_test(module_schema_test_schema_dead_weight_detector_focused_NOT_BUILT module_schema_test_schema_dead_weight_detector_focused_NOT_BUILT)
+endif()

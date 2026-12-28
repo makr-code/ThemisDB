@@ -4,6 +4,7 @@
 #include "index/secondary_index.h"
 #include "index/vector_index.h"
 #include "graph/mcp_graph_node_read_endpoint.h"
+#include "graph/mcp_graph_traversal_endpoint.h"
 #include "metadata/schema_manager.h"
 #include "query/query_engine.h"
 #include "server/mcp_server.h"
@@ -1714,6 +1715,8 @@ TEST(McpGraphQueryTest, AttachedQueryEngineRetainsGraphBackend) {
     resources.server->attachDatabase(resources.database);
     resources.server->attachSecondaryIndexManager(resources.secondary);
     resources.server->attachQueryEngine(resources.query_engine);
+    themis::graph::registerMcpGraphTraversalEndpoints(
+        *resources.server, nullptr);
 
     {
         themis::BaseEntity edge("edge1");
@@ -1750,11 +1753,13 @@ TEST(McpGraphQueryTest, AttachedQueryEngineRetainsGraphBackend) {
         {"from_node", "nonexistent"}, {"to_node", "nonexistent"}
     });
     EXPECT_EQ(zero_hop["status"], "error");
+    EXPECT_EQ(zero_hop["error_code"], "GRAPH_PROVIDER_UNAVAILABLE");
     EXPECT_FALSE(zero_hop.contains("found"));
     const auto quoted_node = invokeTool(*resources.server, "kg_neighbours", {
         {"node_id", "node\"quoted\\value"}
     });
-    EXPECT_EQ(quoted_node["message"], "Invalid graph query result") << quoted_node.dump();
+    EXPECT_EQ(quoted_node["error_code"], "GRAPH_PROVIDER_UNAVAILABLE")
+        << quoted_node.dump();
     const auto control_node = invokeTool(*resources.server, "kg_neighbours", {
         {"node_id", "node\nid"}
     });
@@ -1767,7 +1772,7 @@ TEST(McpGraphQueryTest, AttachedQueryEngineRetainsGraphBackend) {
         {"from_node", "user1"}, {"to_node", "user2"}, {"max_hops", -1}
     });
     EXPECT_EQ(invalid_hops["status"], "error");
-    EXPECT_EQ(invalid_hops["message"], "max_hops must be non-negative");
+    EXPECT_EQ(invalid_hops["error_code"], "INVALID_GRAPH_IDENTIFIER");
 }
 
 class McpApprovalTest : public ::testing::Test {

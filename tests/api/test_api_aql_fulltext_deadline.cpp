@@ -163,7 +163,9 @@ TEST_F(AqlFulltextDeadlineTest, JoinCapsMaskedBodyAndHonorsLateCancellation) {
         stopping.stop_after = polls - distance;
         const auto cancelled = handler_->handleQueryAql(
             req, themis::query::RequestContext(nullptr, std::nullopt, &stopOnPoll, &stopping));
-        ASSERT_EQ(cancelled.result(), http::status::gateway_timeout) << cancelled.body();
+        ASSERT_EQ(cancelled.result_int(), 499u) << cancelled.body();
+        EXPECT_EQ(nlohmann::json::parse(cancelled.body()).at("terminal_outcome"),
+                  "cancelled");
         EXPECT_FALSE(nlohmann::json::parse(cancelled.body()).contains("entities"));
         EXPECT_EQ(stopping.polls.load(std::memory_order_relaxed), stopping.stop_after);
     }
@@ -171,7 +173,7 @@ TEST_F(AqlFulltextDeadlineTest, JoinCapsMaskedBodyAndHonorsLateCancellation) {
     scan_stopping.stop_after = 2;
     const auto scan_cancelled = handler_->handleQueryAql(
         req, themis::query::RequestContext(nullptr, std::nullopt, &stopOnPoll, &scan_stopping));
-    ASSERT_EQ(scan_cancelled.result(), http::status::gateway_timeout) << scan_cancelled.body();
+    ASSERT_EQ(scan_cancelled.result_int(), 499u) << scan_cancelled.body();
     EXPECT_EQ(scan_stopping.polls.load(std::memory_order_relaxed), scan_stopping.stop_after);
     EXPECT_FALSE(nlohmann::json::parse(scan_cancelled.body()).contains("entities"));
 
@@ -185,7 +187,7 @@ TEST_F(AqlFulltextDeadlineTest, JoinCapsMaskedBodyAndHonorsLateCancellation) {
         pausing.stop_after = pause_at;
         const auto timed_out = handler_->handleQueryAql(
             req, themis::query::RequestContext(nullptr, std::nullopt, &pauseOnPoll, &pausing));
-        EXPECT_EQ(pausing.polls.load(std::memory_order_relaxed), pause_at);
+        EXPECT_EQ(pausing.polls.load(std::memory_order_relaxed), pause_at + 1);
         ASSERT_EQ(timed_out.result(), http::status::request_timeout) << timed_out.body();
         EXPECT_FALSE(nlohmann::json::parse(timed_out.body()).contains("entities"));
     }
@@ -301,12 +303,12 @@ TEST_F(AqlFulltextDeadlineTest, ProjectionPollsEachRowAndDiscardsPartialResults)
         stopping.stop_after = pre_projection_polls + 1;
         response = handler_->handleQueryAql(
             request, themis::query::RequestContext(nullptr, std::nullopt, &stopOnPoll, &stopping));
-        ASSERT_EQ(response.result(), http::status::gateway_timeout) << response.body();
+        ASSERT_EQ(response.result_int(), 499u) << response.body();
         const auto error = nlohmann::json::parse(response.body());
-        EXPECT_EQ(error["message"], "AQL request deadline or cancellation observed");
+        EXPECT_EQ(error.at("terminal_outcome"), "cancelled");
         EXPECT_FALSE(error.contains(cursor ? "items" : "result"));
         EXPECT_EQ(response.body().find("projection-marker"), std::string::npos);
-        EXPECT_EQ(stopping.polls.load(std::memory_order_relaxed), stopping.stop_after + 1);
+        EXPECT_EQ(stopping.polls.load(std::memory_order_relaxed), stopping.stop_after);
 
         body["query"] = "FOR d IN projection_stops RETURN d";
         request.body() = body.dump();
@@ -316,12 +318,12 @@ TEST_F(AqlFulltextDeadlineTest, ProjectionPollsEachRowAndDiscardsPartialResults)
         response = handler_->handleQueryAql(
             request, themis::query::RequestContext(
                 nullptr, std::nullopt, &stopOnPoll, &entity_stopping));
-        ASSERT_EQ(response.result(), http::status::gateway_timeout) << response.body();
+        ASSERT_EQ(response.result_int(), 499u) << response.body();
         EXPECT_FALSE(nlohmann::json::parse(response.body()).contains(
             cursor ? "items" : "result"));
         EXPECT_EQ(response.body().find("projection-marker"), std::string::npos);
         EXPECT_EQ(entity_stopping.polls.load(std::memory_order_relaxed),
-                  entity_stopping.stop_after + 1);
+                  entity_stopping.stop_after);
     }
 }
 
@@ -350,11 +352,13 @@ TEST_F(AqlFulltextDeadlineTest, MaxRowsIsCheckedBeforeProjectionAndExcludesCurso
     const auto rejected = handler_->handleQueryAql(
         request, themis::query::RequestContext(
             nullptr, std::nullopt, &stopAfterPolls, &projection_polls));
-    ASSERT_EQ(rejected.result(), http::status::bad_request) << rejected.body();
+    ASSERT_EQ(rejected.result(), http::status::payload_too_large) << rejected.body();
     const auto error = nlohmann::json::parse(rejected.body());
     EXPECT_NE(error["message"].get<std::string>().find("max_rows"),
               std::string::npos);
     EXPECT_FALSE(error.contains("result"));
+    EXPECT_EQ(error.at("terminal_outcome"), "truncated_by_cap");
+    EXPECT_TRUE(error.at("truncated").get<bool>());
     EXPECT_EQ(rejected.body().find("projection-marker"), std::string::npos);
     const auto baseline_poll_count =
         baseline_polls.polls.load(std::memory_order_relaxed);
@@ -405,11 +409,13 @@ TEST_F(AqlFulltextDeadlineTest, SerializedResponseLimitUsesExactByteBoundary) {
         request.body() = body.dump();
         request.prepare_payload();
         const auto rejected = handler_->handleQueryAql(request);
-        ASSERT_EQ(rejected.result(), http::status::bad_request) << rejected.body();
+        ASSERT_EQ(rejected.result(), http::status::payload_too_large) << rejected.body();
         const auto error = nlohmann::json::parse(rejected.body());
         EXPECT_NE(error["message"].get<std::string>().find("max_memory_bytes"),
                   std::string::npos);
         EXPECT_FALSE(error.contains(cursor ? "items" : "result"));
+        EXPECT_EQ(error.at("terminal_outcome"), "truncated_by_cap");
+        EXPECT_TRUE(error.at("truncated").get<bool>());
         EXPECT_EQ(rejected.body().find("response-marker"), std::string::npos);
     }
 }
@@ -427,9 +433,12 @@ TEST_F(AqlFulltextDeadlineTest, SerializedResponseLimitStopsBeforeLaterInvalidUt
     request.prepare_payload();
 
     const auto limited = handler_->handleQueryAql(request);
-    ASSERT_EQ(limited.result(), http::status::bad_request) << limited.body();
-    EXPECT_NE(nlohmann::json::parse(limited.body())["message"].get<std::string>()
+    ASSERT_EQ(limited.result(), http::status::payload_too_large) << limited.body();
+    const auto limited_error = nlohmann::json::parse(limited.body());
+    EXPECT_NE(limited_error["message"].get<std::string>()
                   .find("max_memory_bytes"), std::string::npos);
+    EXPECT_EQ(limited_error.at("terminal_outcome"), "truncated_by_cap");
+    EXPECT_TRUE(limited_error.at("truncated").get<bool>());
 
     body["max_memory_bytes"] = 10000;
     request.body() = body.dump();
@@ -617,7 +626,7 @@ TEST_F(AqlFulltextDeadlineTest, ExpiredServerDeadlineReturns504WithoutResults) {
         makeRequest("FOR d IN articles FILTER FULLTEXT(d.content, \"deadlineprobe\") RETURN d"),
         expired);
 
-    ASSERT_EQ(response.result(), http::status::gateway_timeout);
+    ASSERT_EQ(response.result_int(), 504u);
     EXPECT_EQ(response.body().find("article-"), std::string::npos);
 }
 
@@ -629,7 +638,7 @@ TEST_F(AqlFulltextDeadlineTest, ClientCancellationReturns504WithoutPartialResult
         makeRequest("FOR d IN articles FILTER FULLTEXT(d.content, \"deadlineprobe\") RETURN d"),
         cancelled);
 
-    ASSERT_EQ(response.result(), http::status::gateway_timeout);
+    ASSERT_EQ(response.result_int(), 499u);
     EXPECT_EQ(response.body().find("article-"), std::string::npos);
 }
 
@@ -642,7 +651,7 @@ TEST_F(AqlFulltextDeadlineTest, CancellationDuringPrefixScanDiscardsPartialResul
         makeRequest("FOR d IN articles FILTER FULLTEXT(d.content, \"deadlineprobe\") RETURN d"),
         cancelled);
 
-    ASSERT_EQ(response.result(), http::status::gateway_timeout);
+    ASSERT_EQ(response.result_int(), 499u);
     EXPECT_GE(state.polls.load(std::memory_order_relaxed), state.stop_after);
     EXPECT_EQ(response.body().find("article-"), std::string::npos);
 }
@@ -657,7 +666,7 @@ TEST_F(AqlFulltextDeadlineTest, StructuralPredicateExecutionHonorsCancellation) 
                     "AND d.category == \"even\" AND d.status == \"published\" RETURN d"),
         cancelled);
 
-    ASSERT_EQ(response.result(), http::status::gateway_timeout);
+    ASSERT_EQ(response.result_int(), 499u);
     EXPECT_GE(state.polls.load(std::memory_order_relaxed), state.stop_after);
     EXPECT_EQ(response.body().find("article-"), std::string::npos);
 }
@@ -687,10 +696,12 @@ TEST_F(AqlFulltextDeadlineTest, ServerContextFullScanBudgetIsOptInAndFailsWithou
         }
         const auto response = handler_->handleQueryAql(
             makeRequest(query, true), request.withFullScanEntryLimit(127));
-        ASSERT_EQ(response.result(), http::status::bad_request) << response.body();
+        ASSERT_EQ(response.result(), http::status::payload_too_large) << response.body();
         const auto body = nlohmann::json::parse(response.body());
         EXPECT_EQ(body["error"], true);
-        EXPECT_EQ(body["status_code"], 400);
+        EXPECT_EQ(body["status_code"], 413);
+        EXPECT_EQ(body.at("terminal_outcome"), "truncated_by_cap");
+        EXPECT_TRUE(body.at("truncated").get<bool>());
         EXPECT_NE(body["message"].get<std::string>().find("max scan entries"),
                   std::string::npos);
         EXPECT_FALSE(body.contains("result"));
@@ -721,7 +732,7 @@ TEST_F(AqlFulltextDeadlineTest, ConfiguredHandlerBudgetCannotBeRaisedByRequest) 
     for (size_t caller_limit : {size_t{0}, size_t{1000}}) {
         const auto response = bounded->handleQueryAql(
             req, themis::query::RequestContext{}.withFullScanEntryLimit(caller_limit));
-        ASSERT_EQ(response.result(), http::status::bad_request) << response.body();
+        ASSERT_EQ(response.result(), http::status::payload_too_large) << response.body();
         EXPECT_FALSE(nlohmann::json::parse(response.body()).contains("result"));
         EXPECT_EQ(response.body().find("article-"), std::string::npos);
     }
@@ -730,7 +741,7 @@ TEST_F(AqlFulltextDeadlineTest, ConfiguredHandlerBudgetCannotBeRaisedByRequest) 
         false, false, 128);
     const auto response = tightened->handleQueryAql(
         req, themis::query::RequestContext{}.withFullScanEntryLimit(127));
-    EXPECT_EQ(response.result(), http::status::bad_request) << response.body();
+    EXPECT_EQ(response.result(), http::status::payload_too_large) << response.body();
     const auto default_response = handler_->handleQueryAql(req);
     ASSERT_EQ(default_response.result(), http::status::ok) << default_response.body();
     EXPECT_EQ(nlohmann::json::parse(default_response.body())["count"], 128);
@@ -823,7 +834,7 @@ protected:
             themis::KeySchema::makeRelationalKey("items", ""),
             [&](std::string_view, std::string_view) { ++visited; return true; });
         ASSERT_FALSE(scan);
-        ASSERT_EQ(scan.error().code(), themis::errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED);
+        ASSERT_EQ(scan.error().code(), themis::errors::ErrorCode::ERR_STORAGE_CORRUPTION);
         if (first_block) EXPECT_EQ(visited, 0u);
         else EXPECT_GT(visited, 0u);
 
@@ -832,8 +843,10 @@ protected:
             const auto response = handler_->handleQueryAql(request(query));
             ASSERT_EQ(response.result(), http::status::internal_server_error) << response.body();
             const auto body = nlohmann::json::parse(response.body());
-            EXPECT_EQ(body, (nlohmann::json{{"error", true}, {"status_code", 500},
-                                            {"message", "AQL full-scan storage failure"}}));
+            EXPECT_EQ(body.at("status_code"), 500);
+            EXPECT_EQ(body.at("terminal_outcome"), "invalid_result");
+            EXPECT_TRUE(body.at("error_code").is_number_integer());
+            EXPECT_FALSE(body.at("truncated").get<bool>());
             EXPECT_EQ(response.body().find("a1000"), std::string::npos);
             EXPECT_EQ(response.body().find(path_.string()), std::string::npos);
         }
@@ -841,10 +854,12 @@ protected:
             const auto budget_response = handler_->handleQueryAql(
                 request("FOR d IN items RETURN d"),
                 themis::query::RequestContext{}.withFullScanEntryLimit(1));
-            ASSERT_EQ(budget_response.result(), http::status::bad_request);
+            ASSERT_EQ(budget_response.result(), http::status::payload_too_large);
             const auto body = nlohmann::json::parse(budget_response.body());
             EXPECT_EQ(body["error"], true);
-            EXPECT_EQ(body["status_code"], 400);
+            EXPECT_EQ(body["status_code"], 413);
+            EXPECT_EQ(body.at("terminal_outcome"), "truncated_by_cap");
+            EXPECT_TRUE(body.at("truncated").get<bool>());
             EXPECT_FALSE(body.contains("result"));
             EXPECT_NE(body["message"].get<std::string>().find("max scan entries"),
                       std::string::npos);
@@ -859,7 +874,7 @@ protected:
         const auto cancelled = handler_->handleQueryAql(
             request("FOR d IN items RETURN d"),
             themis::query::RequestContext(token).withFullScanEntryLimit(1));
-        EXPECT_EQ(cancelled.result(), http::status::gateway_timeout);
+        EXPECT_EQ(cancelled.result_int(), 499u);
         EXPECT_FALSE(nlohmann::json::parse(cancelled.body()).contains("result"));
         const auto expired = handler_->handleQueryAql(
             request("FOR d IN items RETURN d"),
@@ -914,7 +929,7 @@ TEST_F(AqlFulltextDeadlineTest, KeyFallbackPreservesTransientScanCancellation) {
                                << (keys ? keys->size() : 0);
             if (!keys) {
                 EXPECT_EQ(keys.error().code(),
-                          themis::errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED);
+                          themis::errors::ErrorCode::ERR_QUERY_CANCELLED);
                 EXPECT_NE(keys.error().message().find("cancelled"), std::string::npos);
             }
             if (expose_reason) {
@@ -932,7 +947,7 @@ TEST_F(AqlFulltextDeadlineTest, ExpiredDeadlineStopsAllowFullScanFallback) {
         makeRequest("FOR d IN articles FILTER d.unindexed == \"fallback\" RETURN d", true),
         expired);
 
-    ASSERT_EQ(response.result(), http::status::gateway_timeout);
+    ASSERT_EQ(response.result_int(), 504u);
     EXPECT_EQ(response.body().find("article-"), std::string::npos);
 }
 
@@ -945,7 +960,7 @@ TEST_F(AqlFulltextDeadlineTest, CancellationDuringFallbackFilteringDiscardsParti
         makeRequest("FOR d IN articles FILTER d.unindexed == \"fallback\" RETURN d", true),
         cancelled);
 
-    ASSERT_EQ(response.result(), http::status::gateway_timeout);
+    ASSERT_EQ(response.result_int(), 499u);
     EXPECT_GE(state.polls.load(std::memory_order_relaxed), state.stop_after);
     EXPECT_EQ(response.body().find("article-"), std::string::npos);
 }
@@ -967,7 +982,7 @@ TEST_F(AqlFulltextDeadlineTest, CancellationDuringRangeAwareKeyProcessingDiscard
         makeRequest("FOR d IN articles FILTER d.rank >= \"0\" RETURN d"),
         cancelled);
 
-    ASSERT_EQ(response.result(), http::status::gateway_timeout);
+    ASSERT_EQ(response.result_int(), 499u);
     EXPECT_GE(state.polls.load(std::memory_order_relaxed), state.stop_after);
     EXPECT_EQ(response.body().find("article-"), std::string::npos);
 }
@@ -984,7 +999,7 @@ TEST_F(AqlFulltextDeadlineTest, OptimizedEqualityQueryReturnsResultsAndMapsCance
     token->cancel();
     const auto cancelled = handler_->handleQueryAql(
         makeRequest(query), themis::query::RequestContext(token));
-    ASSERT_EQ(cancelled.result(), http::status::gateway_timeout);
+    ASSERT_EQ(cancelled.result_int(), 499u);
     EXPECT_EQ(cancelled.body().find("article-"), std::string::npos);
 }
 

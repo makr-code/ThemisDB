@@ -48,7 +48,6 @@ struct GPUBackendConfig {
     int n_gpu_layers = 0;
     
     // Advanced GPU Features
-    bool enable_flash_attention = true;
     bool enable_tensor_cores = true;
     bool enable_peer_to_peer = false;
     bool enable_unified_memory = false;

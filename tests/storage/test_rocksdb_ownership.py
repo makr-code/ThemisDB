@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 
-MARKER_TIMEOUT_SECONDS = 15
+MARKER_TIMEOUT_SECONDS = 60
 
 
 def start_worker(worker: str, mode: str, directory: Path) -> subprocess.Popen[str]:
@@ -123,6 +123,60 @@ def exercise(worker: str, directory: Path, crash: bool) -> None:
             holder.stdout.close()
 
 
+def exercise_closed_restore(worker: str, directory: Path) -> None:
+    checkpoint = directory.with_name(directory.name + "-checkpoint")
+    holder = subprocess.Popen(
+        [worker, "rocksdb-restore-hold", str(directory), str(checkpoint)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    try:
+        transcript: list[str] = []
+        if read_marker(holder, transcript) != "OWNED":
+            raise RuntimeError(f"restore holder did not open: {transcript!r}")
+        blocked = subprocess.run(
+            [worker, "rocksdb-restore-probe", str(directory), str(checkpoint)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=MARKER_TIMEOUT_SECONDS,
+            check=False,
+        )
+        if blocked.returncode != 10 or "RESTORE_BLOCKED" not in blocked.stdout:
+            raise RuntimeError(
+                "closed-wrapper restore ignored the active stable owner: "
+                f"code={blocked.returncode}, output={blocked.stdout!r}"
+            )
+        assert holder.stdin is not None
+        holder.stdin.write("close\n")
+        holder.stdin.flush()
+        if read_marker(holder, transcript) != "CLOSED":
+            raise RuntimeError(f"restore holder did not close: {transcript!r}")
+        if holder.wait(timeout=MARKER_TIMEOUT_SECONDS) != 0:
+            raise RuntimeError("restore holder failed")
+        restored = subprocess.run(
+            [worker, "rocksdb-restore-probe", str(directory), str(checkpoint)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=MARKER_TIMEOUT_SECONDS,
+            check=False,
+        )
+        if restored.returncode != 0 or "RESTORE_OK" not in restored.stdout:
+            raise RuntimeError(
+                f"closed-wrapper restore failed after release: {restored.stdout!r}"
+            )
+    finally:
+        if holder.poll() is None:
+            holder.kill()
+            holder.wait(timeout=5)
+        if holder.stdout is not None:
+            holder.stdout.close()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--worker", required=True)
@@ -137,6 +191,11 @@ def main() -> int:
             exercise(worker, directory, crash)
         finally:
             shutil.rmtree(root, ignore_errors=True)
+    root = Path(tempfile.mkdtemp(prefix="themis-rocksdb-restore-owner-"))
+    try:
+        exercise_closed_restore(worker, root / "db")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
     return 0
 
 

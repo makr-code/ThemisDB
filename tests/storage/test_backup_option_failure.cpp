@@ -130,12 +130,64 @@ TEST_F(BackupOptionFailureTest, CorruptArtifactFailsClosedWithoutMutatingDatabas
     auto result_restore = manager_->restoreFromBackup(*backup);
     EXPECT_FALSE(result_restore.has_value());
     std::error_code ec;
-    EXPECT_FALSE(manager_->restoreFromBackup(*backup, ec));
+    const auto detailed = manager_->restoreFromBackupDetailed(*backup, ec);
+    EXPECT_FALSE(detailed.ok);
+    EXPECT_EQ(detailed.phase, BackupRestorePhase::Integrity);
     EXPECT_EQ(ec, std::make_error_code(std::errc::io_error));
 
     auto value = db_->get("fault:key");
     ASSERT_TRUE(value.has_value() && value->has_value());
     EXPECT_EQ(std::string(value->value().begin(), value->value().end()), "live");
+}
+
+TEST_F(BackupOptionFailureTest, InvalidManifestExposesPhaseAndPreservesStore) {
+    ASSERT_TRUE(db_->put("manifest:key", {'b', 'a', 's', 'e'}));
+    auto backup = manager_->createFullBackup((root_ / "backups").string());
+    ASSERT_TRUE(backup.has_value()) << backup.error().message();
+    {
+        std::ofstream manifest(
+            std::filesystem::path(*backup) / "MANIFEST.json",
+            std::ios::binary | std::ios::trunc);
+        manifest << "{\"type\":";
+    }
+    ASSERT_TRUE(db_->put("manifest:key", {'l', 'i', 'v', 'e'}));
+
+    std::error_code ec;
+    const auto restore =
+        manager_->restoreFromBackupDetailed(*backup, ec);
+    EXPECT_FALSE(restore.ok);
+    EXPECT_EQ(restore.phase, BackupRestorePhase::Manifest);
+    EXPECT_EQ(ec, std::make_error_code(std::errc::invalid_argument));
+    const auto value = db_->get("manifest:key");
+    ASSERT_TRUE(value.has_value() && value->has_value());
+    EXPECT_EQ(std::string(value->value().begin(), value->value().end()),
+    "live");
+}
+
+TEST_F(BackupOptionFailureTest, PitrReplayFailureRestoresPrePitrStore) {
+    ASSERT_TRUE(db_->put("pitr:key", {'b', 'a', 's', 'e'}));
+    auto backup = manager_->createFullBackup((root_ / "backups").string());
+    ASSERT_TRUE(backup.has_value()) << backup.error().message();
+    ASSERT_TRUE(db_->put("pitr:key", {'l', 'i', 'v', 'e'}));
+
+    manager_->setWalReplayFn(
+        [](const std::string&, std::chrono::system_clock::time_point,
+           std::error_code& replay_ec) {
+            replay_ec = std::make_error_code(std::errc::io_error);
+            return false;
+        });
+    PITROptions options;
+    options.target_time =
+        std::chrono::system_clock::now() + std::chrono::seconds(1);
+    std::error_code ec;
+    EXPECT_FALSE(manager_->performPITR(
+        (root_ / "backups").string(), options, ec));
+    EXPECT_EQ(ec, std::make_error_code(std::errc::io_error));
+
+    const auto value = db_->get("pitr:key");
+    ASSERT_TRUE(value.has_value() && value->has_value());
+    EXPECT_EQ(std::string(value->value().begin(), value->value().end()),
+    "live");
 }
 
 TEST_F(BackupOptionFailureTest, MissingArtifactInventoryFailsVerification) {
@@ -218,6 +270,22 @@ TEST_P(BackupCompressionRoundTripTest, FullBackupRemainsDiscoverableAndRestores)
     ASSERT_TRUE(value.has_value() && value->has_value());
     EXPECT_EQ(std::string(value->value().begin(), value->value().end()),
               "original");
+
+    ASSERT_TRUE(db_->put("roundtrip:key",
+                         {'c', 'h', 'a', 'n', 'g', 'e', 'd', '2'}));
+    restore = manager_->restoreFromBackup(backup.string());
+    ASSERT_TRUE(restore.has_value()) << restore.error().message();
+    value = db_->get("roundtrip:key");
+    ASSERT_TRUE(value.has_value() && value->has_value());
+    EXPECT_EQ(std::string(value->value().begin(), value->value().end()),
+              "original");
+    EXPECT_FALSE(std::filesystem::exists(
+        std::filesystem::path(
+            db_->getConfig().db_path +
+            ".backup-manager-restore-transaction")));
+    EXPECT_FALSE(std::filesystem::exists(
+        std::filesystem::path(
+            db_->getConfig().db_path + ".backup-restore-materialized")));
 }
 
 TEST_P(BackupCompressionRoundTripTest, DifferentialPayloadMaterializesForVerification) {

@@ -145,7 +145,7 @@ TEST(ModelLeaseTest, ConcurrentAcquisitionCannotDoubleBookLastCapacity) {
 
 TEST(ModelLeaseTest, ModelAndAdmissionReservationsPreserveExactBytes) {
     InferencePlacementPlan plan;
-    plan.schema_version = 2;
+    plan.schema_version = 4;
     plan.decision_digest = "test-plan-digest";
     plan.host_inventory_generation = 7;
     plan.cpu_resident_bytes = 100;
@@ -154,7 +154,7 @@ TEST(ModelLeaseTest, ModelAndAdmissionReservationsPreserveExactBytes) {
     plan.lookup_table_bytes = 40;
     plan.moe_resident_bytes = 50;
     plan.model_bytes_per_device["gpu0"] = 100;
-    plan.context_bytes_per_device["gpu0"] = 200;
+    plan.kv_bytes_per_device["gpu0"] = 200;
     plan.compute_bytes_per_device["gpu0"] = 300;
     const auto model = ModelLeaseRegistry::forModelLoad(plan, "model");
     EXPECT_EQ(model.ram_bytes, 240);
@@ -181,10 +181,10 @@ TEST(ModelLeaseTest, AdmissionReleaseReturnsKvAndLookupCapacity) {
 
 TEST(ModelLeaseTest, ModelLeaseUsesUnionOfEveryDeviceMemoryMap) {
     InferencePlacementPlan plan;
-    plan.schema_version = 2;
+    plan.schema_version = 4;
     plan.decision_digest = "digest";
     plan.host_inventory_generation = 7;
-    plan.context_bytes_per_device["gpu0"] = 2;
+    plan.kv_bytes_per_device["gpu0"] = 2;
     plan.compute_bytes_per_device["gpu1"] = 3;
     plan.model_bytes_per_device["gpu2"] = 5;
     const auto lease =
@@ -197,12 +197,12 @@ TEST(ModelLeaseTest, ModelLeaseUsesUnionOfEveryDeviceMemoryMap) {
 
 TEST(ModelLeaseTest, DeviceUnionSumsAreOverflowChecked) {
     InferencePlacementPlan plan;
-    plan.schema_version = 2;
+    plan.schema_version = 4;
     plan.decision_digest = "digest";
     plan.host_inventory_generation = 7;
     plan.model_bytes_per_device["gpu0"] =
         std::numeric_limits<std::uint64_t>::max();
-    plan.context_bytes_per_device["gpu0"] = 1;
+    plan.kv_bytes_per_device["gpu0"] = 1;
     EXPECT_THROW(
         {
             try {
@@ -218,7 +218,7 @@ TEST(ModelLeaseTest, DeviceUnionSumsAreOverflowChecked) {
 
 TEST(ModelLeaseTest, MappedModelIsOnlyReservedWhenLocked) {
     InferencePlacementPlan plan;
-    plan.schema_version = 2;
+    plan.schema_version = 4;
     plan.decision_digest = "digest";
     plan.host_inventory_generation = 7;
     plan.cpu_resident_bytes = 20;

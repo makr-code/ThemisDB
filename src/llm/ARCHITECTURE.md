@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-27"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -71,6 +71,24 @@ Exact model backend not verifiable from final document text alone.
 - **Target:** use direct typed dependencies and composition rather than a common
   base for unrelated providers; the [roadmap](ROADMAP.md) tracks independent
   compilation, backend contracts, fault tests and representative measurements.
+
+### Retained partial-offload backend evidence (2026-12-27)
+
+The repository retains direct llama.cpp/Vulkan measurement evidence for the
+8–16 GB partial-offload design profile in
+[`LLM_EFFICIENT_INFERENCE_12GB_VULKAN_EVIDENCE.md`](../../ai_working/LLM_EFFICIENT_INFERENCE_12GB_VULKAN_EVIDENCE.md).
+The pinned Qwen3 Coder 30B A3B Instruct Q4_K_M run used 20 GPU layers on an
+RTX 3060 12 GiB, completed 8K and 32K smoke runs, and completed a 30-minute
+mixed 8K workload with 137/137 HTTP 200 responses and no OOM/error matches.
+
+This is **measured backend evidence, not completed product architecture or
+release qualification**. It does not prove the `LLMPluginManager`, server or
+ThemisDB E2E path; it does not establish quality; and it does not close the
+production placement, runtime verification or clean CMake build gates. The
+24 GB discrete-GPU and 48 GB unified-memory profiles remain unmeasured, and
+256K behavior remains open on every profile. Backend measurements must not be
+promoted to a supported ThemisDB profile until those gates have retained,
+profile-specific evidence.
 
 ### Versioned model capability and selection boundary
 
@@ -618,7 +636,7 @@ claims supplied by this integration.
 | Backend and routing | [`ILLMPlugin`](../../include/llm/llm_plugin_interface.h), [`LLMPluginManager`](../../include/llm/llm_plugin_manager.h), [`ModelRouter`](../../include/llm/model_router.h) | Register/select backend plugins and route model requests. |
 | Prompt and stream formatting | [`PromptPolicy`](../../include/llm/prompt_policy.h), [`StreamingHandler`](../../include/llm/streaming_handler.h) | Apply prompt rules; helper formats SSE/chunk strings and adapts a callback to a supplied sink. |
 | Embedded stream callbacks | [`EmbeddedLLM`](../../include/llm/embedded_llm.h) | Pass generated text through callbacks and optionally format callback values as SSE. |
-| Runtime resources | [`SharedWorkerPool`](../../include/llm/shared_worker_pool.h), [`TokenQuotaManager`](../../include/llm/token_quota_manager.h), [`GPU memory manager`](../../include/llm/gpu_memory_manager.h) | Schedule work and expose token/GPU resource controls. |
+| Runtime resources | [`RuntimeSlotManager`](../../include/llm/runtime_slot_manager.h), [`SharedWorkerPool`](../../include/llm/shared_worker_pool.h), [`TokenQuotaManager`](../../include/llm/token_quota_manager.h), [`GPU memory manager`](../../include/llm/gpu_memory_manager.h) | Own exact provider-created runtimes, pin use during inference, schedule TBB work, and expose token/GPU controls. |
 
 ## Datenfluss
 
@@ -626,6 +644,13 @@ claims supplied by this integration.
 2. Where wired, prompt policy and routing determine whether and where the request proceeds; async execution uses worker-pool and request-management components.
 3. The selected engine/plugin performs inference. `EmbeddedLLM::generateStreaming` supplies a callback to the inference request; `generateStreamingSSE` formats callback values through `LlamaWrapper::formatStreamTokenAsSSE`.
 4. Backend status and request completion are returned through the corresponding synchronous result, handle, or callback.
+
+For slot-aware generation, routing terminates at an exact
+`runtime_slot_id` and model identity. The manager acquires that slot for the
+call, holds a `RuntimeSlotUse` guard through backend execution, and releases it
+before unload is permitted. Missing or mismatched slots fail closed. Subagent
+factory, `AsyncInferenceEngine`, enhanced inference and LoRA activation use this
+boundary directly; they do not wrap a slot in a borrowed shared plugin alias.
 
 See [`embedded_llm.cpp`](embedded_llm.cpp), [`async_inference_engine.cpp`](async_inference_engine.cpp), [`llm_plugin_manager.cpp`](llm_plugin_manager.cpp), and [`model_router.cpp`](model_router.cpp). The sequence is configurable; not every request traverses every listed component.
 

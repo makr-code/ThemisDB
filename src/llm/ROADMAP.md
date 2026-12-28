@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-21"
-Last Updated: "2026-12-26"
+Last Updated: "2026-12-27"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -21,6 +21,11 @@ Exact model backend not verifiable from final document text alone.
   tokenizer/task/license/locality/capability and deterministic tie tests.
 - [ ] Phase 2 exact host inventory, residency planner, lease and runtime
   placement verification (Target: v3.0.0).
+- [~] Phase 3.2 immutable lookup-table persistence: source and focused
+  persistence tests implement versioned, scope-digested, bounded mmap records,
+  integrity validation and staged replacement. Production admission, end-to-end
+  target verification, net-yield measurement and retained benchmark evidence
+  remain open; every proposal remains target-verification-required.
 
 # LLM Module Roadmap
 
@@ -46,7 +51,7 @@ This plan is a research-backed proposal, not a release commitment. It separates 
 
 | Area | Current evidence in this repository | Assessment / remaining gap |
 |---|---|---|
-| Performance and scaling | `ContinuousBatchScheduler` supports priority scheduling, chunked prefill, queue backpressure, and paged-cache integration (`include/llm/continuous_batch_scheduler.h`); metrics include first-token, per-token, end-to-end latency and token counts (`include/llm/grafana_metrics.h`). | Strong component coverage; representative model-backed throughput, TTFT/TPOT, queueing and memory results across supported hardware are not established by source alone. Scheduler token budgets currently use a fixed characters-per-token heuristic (`src/llm/continuous_batch_scheduler.cpp`), which is not an authoritative tokenizer count. |
+| Performance and scaling | `ContinuousBatchScheduler` supports priority scheduling, chunked prefill, queue backpressure, and paged-cache integration (`include/llm/continuous_batch_scheduler.h`); `InferenceEngineEnhanced` resolves the selected model and exact prompt/system token IDs through the versioned tokenizer extension before queue admission. Metrics include first-token, per-token, end-to-end latency and token counts (`include/llm/grafana_metrics.h`). | Strong component coverage; representative model-backed throughput, TTFT/TPOT, queueing and memory results across supported hardware are not established by source alone. Token-budget admission is exact for tokenizer-capable selected models; providers without the extension fail closed rather than using a character heuristic. |
 | Cache and inference efficiency | Paged cache, prefix sharing, speculative decoding and KV-quantization types are present (`include/llm/paged_kv_cache.h`, `include/llm/speculative_decoder.h`). Runtime KV quantization is disabled by default in the cache config. | Measure integrated behavior and quality for each supported backend/model/device; enum/configuration presence is not evidence that quantization is production-enabled or beneficial. |
 | Application usability | Streaming, OpenAI-compatible adaptation, model routing, plugins and RAG-facing tests exist (`include/llm/streaming_handler.h`, `include/llm/openai_compat_adapter.h`, `tests/llm/`). | Verify consistent error, timeout, cancellation and capability behavior across actual plugin variants; tests should exercise user-visible flows as well as components. |
 | Retrieval quality | `test_wiki_rag_quality.cpp` checks Recall@5 ≥ 80% on five synthetic probes and a 100-chunk latency fixture. | This is a useful regression fixture, not evidence of answer faithfulness, answer relevance or production-corpus quality. Add a versioned, human-reviewed evaluation set. |
@@ -225,6 +230,12 @@ envelope or silently emulate unsupported provider capabilities.
 
 - **Goal:** move RAG and safety claims from retrieval-only fixtures to versioned, auditable application-level evidence.
 - **Tasks:**
+  - [~] Content-free portfolio response metadata and Prometheus recording
+    paths are implemented for the selected plan and bounded operational fields.
+    Production telemetry wiring, label-cardinality review and retained focused
+    CTest/build evidence remain open. Digests and arbitrary failure text must not
+    be emitted as metric labels, and catalog/leaderboard entries have no runtime
+    selection authority.
   - [ ] Create a versioned query/evidence/gold-answer set spanning supported application scenarios, and report Recall@k/nDCG, context relevance, answer faithfulness, answer relevance and abstention behavior (Target: v2.5.0).
   - [ ] Calibrate automated evaluation against a human-reviewed sample; extend tests to prompt injection, sensitive-data disclosure, untrusted retrieved content and resource-exhaustion cases across streaming and non-streaming routes (Target: v2.5.0).
   - [ ] Define allowlisted audit/trace fields, retention and access controls; verify model/prompt-policy/version provenance without recording prompt contents or test secrets (Target: v2.5.0).
@@ -253,7 +264,30 @@ envelope or silently emulate unsupported provider capabilities.
 - **Goal:** improve useful throughput and memory capacity without violating latency or answer-quality limits.
 - **Tasks:**
   - [ ] Evaluate continuous-batching/preemption policies, prefix reuse and supported KV-cache precision modes against the Wave 1 workload and quality sets; ship only capability-supported configurations (Target: v3.0.0).
-  - [ ] Qualify a bounded 27B–35B class on three explicit small-hardware profiles: (A) 48 GB unified memory, 4-bit dense/MoE, mmap enabled and 8K/32K/256K context where supported; (B) 24 GB discrete GPU plus 48–64 GB RAM with partial/full layer offload; (C) 8–16 GB GPU plus 32–64 GB RAM with CPU/offload residency. Record exact GGUF quantization/file digest, model architecture, total/active parameters, mmap/mlock state, GPU layers, residency split, SSD paging, KV precision/bytes, prompt/output distribution, TTFT/TPOT, output tokens/s, OOM/rejection and quality/task scores (Target: v3.0.0).
+  - [~] **8–16 GB partial-offload backend profile — measured, not
+    product-complete:** retained direct llama.cpp/Vulkan evidence for a
+    `Qwen3 Coder 30B A3B Instruct` Q4_K_M artifact on an RTX 3060 12 GiB
+    records 20 GPU layers, 8K and 32K smoke, a 30-minute mixed 8K workload,
+    137/137 HTTP 200 responses, p50/p95/p99 end-to-end latency of
+    5,861/32,480/62,809 ms, no OOM/error matches, and 8,449 MiB peak GPU
+    memory. See
+    [`ai_working/LLM_EFFICIENT_INFERENCE_12GB_VULKAN_EVIDENCE.md`](../../ai_working/LLM_EFFICIENT_INFERENCE_12GB_VULKAN_EVIDENCE.md).
+    This evidence is only a pinned backend measurement: ThemisDB E2E serving,
+    quality, 256K context, production placement verification and the clean
+    CMake/repository build gates remain open (Target: v3.0.0).
+  - [ ] **24 GB discrete-GPU profile — open:** qualify 30B–35B Q4 partial/full
+    placement with 48–64 GB RAM, exact model/hardware provenance, residency
+    verification and retained 8K/32K/qualified-maximum evidence (Target:
+    v3.0.0).
+  - [ ] **48 GB unified-memory profile — open:** qualify 30B–35B Q4
+    dense/MoE placement with mmap and retained 8K/32K/256K evidence where
+    supported, plus quality and production acceptance (Target: v3.0.0).
+  - [ ] Complete the shared qualification matrix for all three profiles:
+    exact GGUF quantization/file digest, model architecture, total/active
+    parameters, mmap/mlock state, GPU layers, residency split, SSD paging, KV
+    precision/bytes, prompt/output distribution, TTFT/TPOT, output tokens/s,
+    OOM/rejection, ThemisDB E2E, quality/task scores and a clean CMake build
+    (Target: v3.0.0).
   - [ ] Define three deterministic portfolio paths instead of one global "best model":
     **local primary** (27B–35B general/document workload),
     **local specialist** (coding/reasoning/multilingual or RAG task model with
@@ -461,7 +495,7 @@ envelope or silently emulate unsupported provider capabilities.
   - [x] **Phase D**: Comprehensive hardening tests SO-01..SO-48 (`tests/llm/test_subagent_orchestration_focused.cpp`)
     - Evidence: Added focused runtime/negative-path coverage for subagent lifecycle and coordinator partial-failure merge behavior (`tests/llm/test_subagent_orchestration_focused.cpp`)
   - [~] **Phase E**: Operational deployment guide + ROADMAP updates (in progress)
-  - [~] Runtime closure: `SubagentImpl::infer()` now executes real plugin inference and fails closed on missing plugin/failed generation instead of returning synthetic mock output (Target: Q4 2026)
+  - [x] Runtime closure: enhanced, async and subagent inference acquire one exact `RuntimeSlotManager` slot per call, reject absent/mismatched identities, and keep SharedWorkerPool/AIOrchestrator fanout on TBB. Slot LoRA activation validates and materializes through `loadLoRAForSlot`; the subagent plugin compatibility adapter was removed.
 - [~] **MODULE_GAPS.md Closure** (Target: 2026-08-31, Parallel Execution)
   - [~] Phase 1: Critical Structural Fixes (braces, thread-safety, RAII) → 4 parallel sub-agents
     - [~] Braces imbalance in 37 files (Sub-Agent: llm-braces-critical-fixes)
@@ -1228,35 +1262,19 @@ automatically delegated or authorized.
 
 ## Wave 10 Block 8 — Native Target-Logit Bridge (2026-08-31)
 
-### Summary
-- `trySpeculativeGeneration()` no longer fabricates peaked target-logit matrices for unsupported paths
-- Native llama-backed target plugins now provide exact `K+1` verification rows through `computeTargetLogitsForTokens()`
-- Generic non-llama target plugins now fail closed back to normal target generation when no `TargetLogitsFn` override is available
+### Superseded by Batch C exact session integration (2026-12)
 
-### W10-8: STUB #262 closure
-- [x] `LlamaWrapper::computeTargetLogitsForTokens()` added for exact speculative verification rows
-- [x] `LlamaCppPlugin::computeTargetLogitsForTokens()` forwards the same bridge through the plugin boundary
-- [x] `InferenceEngineEnhanced::trySpeculativeGeneration()` now prefers injected `TargetLogitsFn`, then native llama-backed target logits, and otherwise fails closed
-- [x] Active + legacy speculative bridge tests updated to reflect target-generation fallback for unsupported generic targets
-
----
-
-## Wave 10 — Local Draft Plugin Bridge (2026-08-27)
-
-### W10-D: Bridge ILLMPlugin::setDraftTokensFn() for local draft path
-
-- [x] `trySpeculativeGeneration()` local draft path wired: when `TokenizerFn` is
-      set on the engine, a `GenerateDraftTokensFn` lambda is injected into
-      `ILLMPlugin::setDefaultGenerateDraftTokensFn()` before calling
-      `draft_plugin->generateDraftTokens()`.
-- [x] Lambda captures `draft_plugin` by value (shared_ptr copy) — no `this`
-      capture across thread boundaries.
-- [x] Bridge cleared (`setDefaultGenerateDraftTokensFn(nullptr)`) after the
-      call, including on exception, to prevent global state pollution.
-- [x] Byte-modulo heuristic retained as documented fallback when TokenizerFn
-      is absent or returns empty / throws.
-- [x] STUB #261 comment updated in `include/llm/llm_plugin_interface.h`:
-      "Production Injection Point (wired by
-       InferenceEngineEnhanced::trySpeculativeGeneration, 2026-08-27)".
-- [x] Tests SD-LOCAL-01 and SD-LOCAL-02 added in
-      `tests/llm/test_w10d_local_draft_bridge.cpp`.
+- `trySpeculativeGeneration()` opens exact `IMultiTokenBackend` draft and
+  target sessions, then delegates verification and transactional commit to
+  `SpeculativeDecoder::verifyAndCommit()`.
+- Unsupported, invalid, cancelled, deadline, and backend-error outcomes are
+  returned as typed `MultiTokenOutcome` values. Ordinary generation is never
+  used as a hidden fallback for an enabled multi-token feature.
+- Global draft-token callbacks, tokenizer/target-logit injection callbacks,
+  remote-text synthesis, managed-generation restarts, and unqualified lookup
+  entry points have been removed.
+- Lookup remains explicitly `UNSUPPORTED` until an exact tokenizer plus
+  lookup-draft distribution session is available. No metadata-only proposal is
+  treated as generation.
+- Real-model acceptance evidence remains model-dependent and requires loaded,
+  fingerprint-compatible llama.cpp target and draft model artifacts.

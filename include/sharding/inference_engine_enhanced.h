@@ -425,21 +425,6 @@ public:
     bool isSpeculativeDecodingEnabled() const;
     
     /**
-     * @brief Generate draft tokens for speculative decoding
-     * @param request_id Request identifier
-     * @param input_token_ids Input token IDs
-     * @param max_draft_tokens Maximum draft tokens to generate
-     * @param draft_token_ids Output draft token IDs
-     * @return true if draft generation succeeded
-     */
-    bool generateDraftTokens(
-        int64_t request_id,
-        const std::vector<int>& input_token_ids,
-        uint32_t max_draft_tokens,
-        std::vector<int>& draft_token_ids
-    );
-    
-    /**
      * @brief Verify draft tokens with target model
      * @param request_id Request identifier
      * @param input_token_ids Input token IDs

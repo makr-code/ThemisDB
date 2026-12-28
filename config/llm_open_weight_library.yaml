@@ -42,6 +42,23 @@ library_version: "3.0.0"
 schema_version: "2.0"
 generated: "2026-07-14"  # sources updated: 2026-07-14 — local llama.cpp GGUF links
 
+# Catalog-only metadata. This file has no runtime discovery or selection
+# authority and must never register, replace, or authorize a model artifact.
+authority:
+  discovery_authority: false
+  selection_authority: false
+  leaderboard_authority: false
+  runtime_binding: "explicit-only"
+  capability_manifest_ref: "config/ai_ml/llm/manifests/"
+  selection_profile_ref: "config/ai_ml/llm/profiles/"
+  requirements:
+    - "A runtime model must reference a registered capability manifest."
+    - "A request must reference an explicit task/profile identifier."
+    - "Leaderboard, name, rank and catalog order are non-authoritative."
+
+  # Leaderboard fields below are historical catalog annotations only. They
+  # are never exposed as runtime selection evidence or metric labels.
+
 # =============================================================================
 # SECTION 1: INSTRUCTION & CHAT MODELS
 # Ranked by Chatbot Arena ELO score (open-weight only)

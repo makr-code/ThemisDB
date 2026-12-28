@@ -19,6 +19,7 @@
 #include <iostream>
 #include <sstream>
 #include <algorithm>
+#include <cctype>
 #include <numeric>
 #include <fstream>
 #include <thread>
@@ -273,7 +274,16 @@ std::string PrometheusExporter::makeMetricKey(const std::string& name,
         if (!first) {
           oss << ",";
         }
-        oss << key << "=\"" << value << "\"";
+        oss << key << "=\"";
+        for (const char ch : value) {
+            switch (ch) {
+                case '\\': oss << "\\\\"; break;
+                case '"': oss << "\\\""; break;
+                case '\n': oss << "\\n"; break;
+                default: oss << ch; break;
+            }
+        }
+        oss << "\"";
         first = false;
     }
     oss << "}";
@@ -566,6 +576,77 @@ void LLMMetricsCollector::initializeMetrics() {
         PrometheusExporter::MetricType::GAUGE,
         {"engine_type"}
     });
+
+    // Digest-bearing identities are exposed in response metadata only, never
+    // as Prometheus labels.
+    exporter_->registerMetric({"llm_selected_model_info",
+        "Selected model and quantization", PrometheusExporter::MetricType::GAUGE,
+        {"model_id", "quantization"}});
+    exporter_->registerMetric({"llm_portfolio_decisions_total",
+        "Portfolio placement decisions by bounded outcome",
+        PrometheusExporter::MetricType::COUNTER,
+        {"model_id", "placement_reason", "fallback_reason"}});
+    exporter_->registerMetric({"llm_portfolio_ttft_ms", "Time to first token",
+        PrometheusExporter::MetricType::HISTOGRAM, {"model_id"}});
+    exporter_->registerMetric({"llm_portfolio_tpot_ms", "Time per output token",
+        PrometheusExporter::MetricType::HISTOGRAM, {"model_id"}});
+    exporter_->registerMetric({"llm_portfolio_e2e_ms", "End-to-end latency",
+        PrometheusExporter::MetricType::HISTOGRAM, {"model_id"}});
+    exporter_->registerMetric({"llm_portfolio_output_tokens_per_second",
+        "Output token throughput", PrometheusExporter::MetricType::HISTOGRAM, {"model_id"}});
+    exporter_->registerMetric({"llm_portfolio_prompt_tokens_total",
+        "Exact prompt token count", PrometheusExporter::MetricType::COUNTER, {"model_id"}});
+    exporter_->registerMetric({"llm_portfolio_output_tokens_total",
+        "Exact output token count", PrometheusExporter::MetricType::COUNTER, {"model_id"}});
+    for (const auto& [metric, help] : std::vector<std::pair<std::string, std::string>>{
+             {"llm_portfolio_model_bytes", "Model artifact bytes"},
+             {"llm_portfolio_quantization_bytes", "Quantized model bytes"},
+             {"llm_portfolio_ram_bytes", "Resident RAM bytes"},
+             {"llm_portfolio_vram_bytes", "Resident VRAM bytes"},
+             {"llm_portfolio_kv_bytes", "KV cache bytes"},
+             {"llm_portfolio_compute_bytes", "Runtime compute bytes"},
+             {"llm_portfolio_ssd_bytes", "SSD or page IO bytes"},
+             {"llm_portfolio_gpu_layers", "Offloaded GPU layers"},
+             {"llm_portfolio_active_experts", "Active MoE experts"},
+             {"llm_portfolio_moe_cache_bytes", "Supported MoE cache bytes"},
+             {"llm_portfolio_moe_offload_bytes", "MoE offload bytes"}}) {
+        exporter_->registerMetric({metric, help,
+            PrometheusExporter::MetricType::GAUGE, {"model_id"}});
+    }
+    exporter_->registerMetric({"llm_portfolio_attention_mode_info",
+        "Active attention mode", PrometheusExporter::MetricType::GAUGE,
+        {"model_id", "mode"}});
+    exporter_->registerMetric({"llm_portfolio_draft_strategy_info",
+        "Active draft strategy", PrometheusExporter::MetricType::GAUGE,
+        {"model_id", "strategy"}});
+    exporter_->registerMetric({"llm_portfolio_device_layers",
+        "GPU layers by device", PrometheusExporter::MetricType::GAUGE,
+        {"model_id", "device"}});
+    exporter_->registerMetric({"llm_portfolio_proposals_total",
+        "Draft or lookup proposals", PrometheusExporter::MetricType::COUNTER,
+        {"model_id", "strategy"}});
+    exporter_->registerMetric({"llm_portfolio_proposals_accepted_total",
+        "Accepted proposals", PrometheusExporter::MetricType::COUNTER,
+        {"model_id", "strategy"}});
+    exporter_->registerMetric({"llm_portfolio_proposals_rejected_total",
+        "Rejected proposals", PrometheusExporter::MetricType::COUNTER,
+        {"model_id", "strategy"}});
+    exporter_->registerMetric({"llm_portfolio_proposal_net_yield",
+        "Net proposal yield", PrometheusExporter::MetricType::GAUGE,
+        {"model_id", "strategy"}});
+    exporter_->registerMetric({"llm_portfolio_expert_hits_total",
+        "MoE expert hits", PrometheusExporter::MetricType::COUNTER, {"model_id"}});
+    exporter_->registerMetric({"llm_portfolio_expert_misses_total",
+        "MoE expert misses", PrometheusExporter::MetricType::COUNTER, {"model_id"}});
+    exporter_->registerMetric({"llm_portfolio_events_total",
+        "Placement/resource event count", PrometheusExporter::MetricType::COUNTER,
+        {"model_id", "event"}});
+    exporter_->registerMetric({"llm_portfolio_page_in_bytes_total",
+        "Page-in bytes", PrometheusExporter::MetricType::COUNTER, {"model_id"}});
+    exporter_->registerMetric({"llm_portfolio_failures_total",
+        "Inference failures by bounded reason",
+        PrometheusExporter::MetricType::COUNTER,
+        {"model_id", "failure_reason"}});
 
     // Initialize extended context and RoPE/YARN metrics (v1.4.0+)
     initializeExtendedContextMetrics();
@@ -1137,6 +1218,185 @@ void LLMMetricsCollector::recordEngineQueueDepth(const std::string& engine_type,
                                                   size_t depth) {
     exporter_->setGauge("llm_engine_queue_depth", static_cast<double>(depth),
                         {{"engine_type", engine_type}});
+}
+
+void LLMMetricsCollector::recordPortfolioTelemetry(const nlohmann::json& telemetry) {
+    if (!telemetry.is_object()) {
+        return;
+    }
+    const auto stringValue = [&telemetry](const char* key) {
+        const auto it = telemetry.find(key);
+        return it != telemetry.end() && it->is_string()
+            ? it->get<std::string>() : std::string{};
+    };
+    const auto numberValue = [&telemetry](const char* key) -> double {
+        const auto it = telemetry.find(key);
+        return it != telemetry.end() && it->is_number()
+            ? it->get<double>() : 0.0;
+    };
+    const std::string model_id = stringValue("model");
+    if (model_id.empty()) {
+        return;
+    }
+    const std::string quantization = stringValue("quantization");
+    const std::string placement_reason = stringValue("placement_reason");
+    const std::string fallback_reason = stringValue("fallback_reason");
+    const auto boundedReason = [](const std::string& value,
+                                  const std::string& fallback) {
+        static constexpr const char* allowed[] = {
+            "SELECTED", "MISSING_TASK_PROFILE", "NO_CANDIDATE",
+            "CANDIDATE_NOT_REGISTERED", "UNSUPPORTED",
+            "PLACEMENT_INFEASIBLE", "UNSUPPORTED_LOCALITY",
+            "UNSUPPORTED_LICENSE", "DIGEST_MISMATCH",
+            "QUALITY_BELOW_THRESHOLD", "MISSING_LATENCY_EVIDENCE",
+            "MODEL_UNAVAILABLE", "INFERENCE_FAILED", "INVALID_ARGUMENT",
+            "CANCELLED", "DEADLINE_EXCEEDED", "BACKEND_ERROR",
+            "OOM", "INFEASIBLE", "MISMATCH", "NONE"
+        };
+        std::string upper;
+        upper.reserve(value.size());
+        for (const char ch : value) {
+            if (std::islower(static_cast<unsigned char>(ch))) {
+                upper.push_back(static_cast<char>(
+                    std::toupper(static_cast<unsigned char>(ch))));
+            } else if (ch == '-' || ch == ' ') {
+                upper.push_back('_');
+            } else {
+                upper.push_back(ch);
+            }
+        }
+        for (const char* candidate : allowed) {
+            if (upper == candidate) {
+                return std::string{candidate};
+            }
+        }
+        return value.empty() ? fallback : std::string{"OTHER"};
+    };
+    exporter_->setGauge("llm_selected_model_info", 1.0,
+                        {{"model_id", model_id},
+                         {"quantization", quantization.empty() ? "unknown" : quantization}});
+    exporter_->incrementCounter("llm_portfolio_decisions_total",
+                                {{"model_id", model_id},
+                                 {"placement_reason", boundedReason(placement_reason, "UNSPECIFIED")},
+                                 {"fallback_reason", boundedReason(fallback_reason, "NONE")}});
+
+    const auto observe = [&](const char* input, const char* metric) {
+        const auto it = telemetry.find(input);
+        if (it != telemetry.end() && it->is_number() && it->get<double>() >= 0.0) {
+            exporter_->observeHistogram(metric, it->get<double>(), {{"model_id", model_id}});
+        }
+    };
+    observe("ttft_ms", "llm_portfolio_ttft_ms");
+    observe("tpot_ms", "llm_portfolio_tpot_ms");
+    observe("e2e_ms", "llm_portfolio_e2e_ms");
+    observe("output_tokens_per_second", "llm_portfolio_output_tokens_per_second");
+
+    if (telemetry.contains("prompt_tokens")) {
+        exporter_->incrementCounter("llm_portfolio_prompt_tokens_total",
+                                    {{"model_id", model_id}},
+                                    numberValue("prompt_tokens"));
+    }
+    if (telemetry.contains("output_tokens")) {
+        exporter_->incrementCounter("llm_portfolio_output_tokens_total",
+                                    {{"model_id", model_id}},
+                                    numberValue("output_tokens"));
+    }
+
+    const auto setUnsigned = [&](const char* input, const char* metric) {
+        const auto it = telemetry.find(input);
+        if (it != telemetry.end() && it->is_number_unsigned()) {
+            exporter_->setGauge(metric, static_cast<double>(it->get<std::uint64_t>()),
+                                {{"model_id", model_id}});
+        }
+    };
+    setUnsigned("model_bytes", "llm_portfolio_model_bytes");
+    setUnsigned("quantization_bytes", "llm_portfolio_quantization_bytes");
+    setUnsigned("ram_bytes", "llm_portfolio_ram_bytes");
+    setUnsigned("vram_bytes", "llm_portfolio_vram_bytes");
+    setUnsigned("kv_bytes", "llm_portfolio_kv_bytes");
+    setUnsigned("compute_bytes", "llm_portfolio_compute_bytes");
+    setUnsigned("ssd_bytes", "llm_portfolio_ssd_bytes");
+    setUnsigned("gpu_layers", "llm_portfolio_gpu_layers");
+    setUnsigned("active_experts", "llm_portfolio_active_experts");
+    setUnsigned("moe_cache_bytes", "llm_portfolio_moe_cache_bytes");
+    setUnsigned("moe_offload_bytes", "llm_portfolio_moe_offload_bytes");
+
+    const auto attention = stringValue("attention");
+    if (!attention.empty()) {
+        exporter_->setGauge("llm_portfolio_attention_mode_info", 1.0,
+                            {{"model_id", model_id}, {"mode", attention}});
+    }
+    const auto draft_strategy = stringValue("draft_strategy");
+    if (!draft_strategy.empty()) {
+        exporter_->setGauge("llm_portfolio_draft_strategy_info", 1.0,
+                            {{"model_id", model_id}, {"strategy", draft_strategy}});
+    }
+    if (const auto layers = telemetry.find("gpu_layers_per_device");
+        layers != telemetry.end() && layers->is_object()) {
+        for (const auto& [device, count] : layers->items()) {
+            if (count.is_number_unsigned()) {
+                exporter_->setGauge("llm_portfolio_device_layers",
+                    static_cast<double>(count.get<std::uint64_t>()),
+                    {{"model_id", model_id}, {"device", device}});
+            }
+        }
+    }
+
+    const std::string strategy =
+        draft_strategy.empty() ? std::string{"lookup"} : draft_strategy;
+    const auto labels = std::unordered_map<std::string, std::string>{
+        {"model_id", model_id}, {"strategy", strategy}};
+    if (telemetry.contains("proposal_count")) {
+        exporter_->incrementCounter("llm_portfolio_proposals_total", labels,
+                                    numberValue("proposal_count"));
+    }
+    if (telemetry.contains("accepted_count")) {
+        exporter_->incrementCounter("llm_portfolio_proposals_accepted_total", labels,
+                                    numberValue("accepted_count"));
+    }
+    if (telemetry.contains("rejected_count")) {
+        exporter_->incrementCounter("llm_portfolio_proposals_rejected_total", labels,
+                                    numberValue("rejected_count"));
+    }
+    if (telemetry.contains("net_yield")) {
+        exporter_->setGauge("llm_portfolio_proposal_net_yield",
+                            numberValue("net_yield"), labels);
+    }
+    if (telemetry.contains("expert_hits")) {
+        exporter_->incrementCounter("llm_portfolio_expert_hits_total",
+                                    {{"model_id", model_id}},
+                                    numberValue("expert_hits"));
+    }
+    if (telemetry.contains("expert_misses")) {
+        exporter_->incrementCounter("llm_portfolio_expert_misses_total",
+                                    {{"model_id", model_id}},
+                                    numberValue("expert_misses"));
+    }
+
+    for (const char* event : {"oom", "infeasible", "unsupported", "mismatch"}) {
+        const auto it = telemetry.find(event);
+        if (it != telemetry.end() && it->is_boolean() && it->get<bool>()) {
+            exporter_->incrementCounter("llm_portfolio_events_total",
+                                        {{"model_id", model_id}, {"event", event}});
+        }
+    }
+    if (const auto page_in = telemetry.find("page_in_bytes");
+        page_in != telemetry.end() && page_in->is_number_unsigned()) {
+        const double bytes = static_cast<double>(page_in->get<std::uint64_t>());
+        exporter_->incrementCounter("llm_portfolio_page_in_bytes_total",
+                                    {{"model_id", model_id}}, bytes);
+        if (bytes > 0.0) {
+            exporter_->incrementCounter("llm_portfolio_events_total",
+                                        {{"model_id", model_id}, {"event", "page_in"}});
+        }
+    }
+    const std::string failure_reason = stringValue("failure_reason");
+    if (!failure_reason.empty()) {
+        exporter_->incrementCounter(
+            "llm_portfolio_failures_total",
+            {{"model_id", model_id},
+             {"failure_reason", boundedReason(failure_reason, "INFERENCE_FAILED")}});
+    }
 }
 
 /**

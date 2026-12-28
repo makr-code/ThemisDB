@@ -1,0 +1,1 @@
+C:/Projects/ThemisDB/_artifacts/batch-c-review/bin/cross_module_ingest_index_query_test.exe

@@ -99,7 +99,7 @@ TEST(DebeziumFormatterTest, Delete_MapsToDelete) {
     DebeziumFormatter fmt;
     const std::string before = R"({"qty":5})";
     auto env = fmt.toEnvelope(makeDeleteEvent("orders:1", before));
-    EXPECT_EQ(env.op, DebeziumOp::DELETE);
+    EXPECT_EQ(env.op, DebeziumOp::REMOVE);
 
     auto j = env.toJson();
     EXPECT_EQ(j["payload"]["op"].get<std::string>(), "d");
@@ -354,6 +354,6 @@ TEST(DebeziumFormatterTest, PayloadContainsNullTransactionField) {
 TEST(DebeziumOpStringTest, AllOpCodes) {
     EXPECT_EQ(debeziumOpString(DebeziumOp::CREATE), "c");
     EXPECT_EQ(debeziumOpString(DebeziumOp::UPDATE), "u");
-    EXPECT_EQ(debeziumOpString(DebeziumOp::DELETE), "d");
+    EXPECT_EQ(debeziumOpString(DebeziumOp::REMOVE), "d");
     EXPECT_EQ(debeziumOpString(DebeziumOp::READ),   "r");
 }

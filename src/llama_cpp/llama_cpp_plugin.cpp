@@ -30,11 +30,21 @@ namespace themis {
 namespace llamacpp {
 
 namespace {
-constexpr size_t kDefaultDraftFallbackVocabSize = 32000;
-constexpr size_t kMaxDraftFallbackVocabSize = 65536;
 bool validateRuntimeConfig(const json& config) {
     try {
-        return !config.contains("context_length") &&
+        if (!config.contains("placement_request")) {
+            return true;
+        }
+        const auto& placement = config.at("placement_request");
+        if (!placement.is_object() ||
+            !placement.contains("kv_residency") ||
+            !placement.at("kv_residency").is_string()) {
+            return false;
+        }
+        const auto residency = placement.at("kv_residency").get<std::string>();
+        return (residency == "gpu-only" || residency == "host-only" ||
+                residency == "prefer-gpu-with-host-if-infeasible") &&
+               !config.contains("context_length") &&
                !config.contains("n_ctx") &&
                !config.contains("n_batch") &&
                !config.contains("n_gpu_layers") &&
@@ -351,6 +361,30 @@ std::vector<llm::LoRAInfo> LlamaCppPlugin::listLoRAs() const {
  * @details Calls: stream_callback(), lock(), get(), policy_fn(), load(), what(), generate_fn(), empty().
  */
 
+std::vector<int> LlamaCppPlugin::tokenizeForRequestV1(
+    const std::string& text,
+    bool add_special_tokens
+) {
+#ifdef THEMIS_LLM_ENABLED
+    std::shared_ptr<llm::LlamaWrapper> wrapper;
+    bool loaded = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        wrapper = wrapper_;
+        loaded = model_loaded_;
+    }
+    if (!loaded || !wrapper) {
+        throw std::runtime_error("LlamaCppPlugin tokenizer requires a loaded model");
+    }
+    return wrapper->tokenizeForBridge(text, add_special_tokens);
+#else
+    (void)text;
+    (void)add_special_tokens;
+    throw std::runtime_error(
+        "LlamaCppPlugin tokenizer is unavailable without llama.cpp support");
+#endif
+}
+
 llm::InferenceResponse LlamaCppPlugin::generate(const llm::InferenceRequest& request) {
     llm::InferenceResponse response;
 
@@ -374,6 +408,7 @@ llm::InferenceResponse LlamaCppPlugin::generate(const llm::InferenceRequest& req
                 } else {
                     ++error_count_; // all retries exhausted
                 }
+
             }
         }
     };
@@ -612,6 +647,58 @@ llm::InferenceResponse LlamaCppPlugin::generate(const llm::InferenceRequest& req
  * @return Return value.
  * @details Calls: lock(), reserve(), size(), push_back(), std::move(), is_object(), find(), end().
  */
+llm::MultiTokenBackendCapabilities
+LlamaCppPlugin::multiTokenCapabilities() const noexcept {
+#ifdef THEMIS_LLM_ENABLED
+    try {
+        std::shared_ptr<llm::LlamaWrapper> wrapper;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            wrapper = wrapper_;
+        }
+        return wrapper
+            ? wrapper->multiTokenCapabilities()
+            : llm::MultiTokenBackendCapabilities{};
+    } catch (...) {
+        return {};
+    }
+#else
+    return {};
+#endif
+}
+
+llm::MultiTokenSessionOpen<llm::IDraftGenerationSession>
+LlamaCppPlugin::openDraftGenerationSession(
+    const llm::InferenceRequest& request, uint64_t sampler_seed) {
+#ifdef THEMIS_LLM_ENABLED
+    std::shared_ptr<llm::LlamaWrapper> wrapper;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        wrapper = wrapper_;
+    }
+    if (wrapper) return wrapper->openDraftGenerationSession(request, sampler_seed);
+#endif
+    return {{llm::MultiTokenStatus::UNSUPPORTED,
+             "llama.cpp exact draft generation is unavailable"},
+            {}};
+}
+
+llm::MultiTokenSessionOpen<llm::ITargetVerificationSession>
+LlamaCppPlugin::openTargetVerificationSession(
+    const llm::InferenceRequest& request, uint64_t sampler_seed) {
+#ifdef THEMIS_LLM_ENABLED
+    std::shared_ptr<llm::LlamaWrapper> wrapper;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        wrapper = wrapper_;
+    }
+    if (wrapper) return wrapper->openTargetVerificationSession(request, sampler_seed);
+#endif
+    return {{llm::MultiTokenStatus::UNSUPPORTED,
+             "llama.cpp exact target verification is unavailable"},
+            {}};
+}
+
 llm::InferenceResponse LlamaCppPlugin::generateRAG(
         const llm::RAGContext& rag_context,
         const llm::InferenceRequest& request) {
@@ -910,119 +997,20 @@ std::string LlamaCppPlugin::computeFileDigest(const std::string& path) {
     return oss.str();
 }
 
-/**
- * @brief ── generateDraftTokens ────────────────────────────────────────────────────────
- * @param[in] request Input parameter.
- * @param[in] k Input parameter.
- * @param[in] vocab_size_hint Input parameter.
- * @return Return value.
- * @details Calls: lock(), std::min(), spdlog::warn(), push_back(), logits(), std::move(), empty(), size().
- */
-
-llm::ILLMPlugin::DraftTokensResult LlamaCppPlugin::generateDraftTokens(
-        const llm::InferenceRequest& request,
-        size_t                       k,
-        size_t                       vocab_size_hint) {
-    std::lock_guard<std::mutex> lock(mutex_);
-
-    // Fast-path: k=0 is a valid (no-op) call; return empty result immediately.
-    if (k == 0) {
-        llm::ILLMPlugin::DraftTokensResult empty;
-        empty.vocab_size = (vocab_size_hint > 0)
-                               ? std::min(vocab_size_hint, kMaxDraftFallbackVocabSize)
-                               : kDefaultDraftFallbackVocabSize;
-        return empty;
-    }
-
-    llm::ILLMPlugin::DraftTokensResult result;
-    const size_t requested_vocab_size =
-        (vocab_size_hint > 0) ? vocab_size_hint : kDefaultDraftFallbackVocabSize;
-    result.vocab_size = std::min(requested_vocab_size, kMaxDraftFallbackVocabSize);
-    if (result.vocab_size != requested_vocab_size) {
-        spdlog::warn(
-            "LlamaCppPlugin::generateDraftTokens capped vocab_size_hint={} to {} for fallback safety",
-            requested_vocab_size, result.vocab_size);
-    }
-    
-#ifdef THEMIS_LLM_ENABLED
-    if (!wrapper_) {
-#ifndef THEMIS_LLAMA_CPP_STUB_MODE
-        throw std::runtime_error(
-            "LlamaCppPlugin draft-token backend is unavailable");
-#endif
-    } else {
-    // Phase 2: Real draft-logit pipeline using llama.cpp
-    try {
-        llm::InferenceRequest draft_req = request;
-        draft_req.max_tokens = static_cast<int>(k);
-        draft_req.stream_callback = nullptr;
-
-        const auto real_result = wrapper_->generateDraftTokens(
-            draft_req,
-            k,
-            vocab_size_hint > 0 ? vocab_size_hint : result.vocab_size);
-
-        if (!real_result.tokens.empty() &&
-            real_result.tokens.size() == real_result.logits.size() &&
-            real_result.vocab_size > 0) {
-            return real_result;
-        }
-
-        spdlog::warn("LlamaCppPlugin::generateDraftTokens got invalid real result, using fallback");
-    } catch (const std::exception& e) {
-        spdlog::warn("LlamaCppPlugin::generateDraftTokens failed: {}", e.what());
-    }
-#ifndef THEMIS_LLAMA_CPP_STUB_MODE
-        throw std::runtime_error(
-            "LlamaCppPlugin draft-token backend returned an invalid result");
-#endif
-    }
-#else
-#ifndef THEMIS_LLAMA_CPP_STUB_MODE
-    throw std::runtime_error(
-        "LlamaCppPlugin draft-token backend is unavailable without THEMIS_LLM_ENABLED");
-#endif
-#endif
-
-#ifdef THEMIS_LLAMA_CPP_STUB_MODE
-    constexpr float kPeak = 5.0f;
-    constexpr float kBaseline = -5.0f;
-    for (size_t i = 0; i < k; ++i) {
-        const int token_id = (i + 1) % static_cast<int>(result.vocab_size);
-        result.tokens.push_back(token_id);
-        std::vector<float> logits(result.vocab_size, kBaseline);
-        logits[token_id] = kPeak;
-        result.logits.push_back(std::move(logits));
-    }
-#endif
-    return result;
-}
-
-/**
- * @brief Compute Target Logits For Tokens.
- * @param[in] request Input parameter.
- * @param[in] draft_token_ids Input parameter.
- * @return Return value.
- * @throws std::runtime_error if an error occurs.
- * @details Calls: lock(), else().
- */
 std::vector<std::vector<float>> LlamaCppPlugin::computeTargetLogitsForTokens(
     const llm::InferenceRequest& request,
-    const std::vector<int>& draft_token_ids
-) {
+    const std::vector<int>& draft_token_ids) {
     std::lock_guard<std::mutex> lock(mutex_);
-
 #ifdef THEMIS_LLM_ENABLED
     if (!wrapper_) {
         throw std::runtime_error(
-            "LlamaCppPlugin target-logit bridge requires a loaded llama wrapper");
+            "Exact target verification requires a loaded llama wrapper");
     }
     return wrapper_->computeTargetLogitsForTokens(request, draft_token_ids);
 #else
     (void)request;
     (void)draft_token_ids;
-    throw std::runtime_error(
-        "LlamaCppPlugin target-logit bridge unavailable without THEMIS_LLM_ENABLED");
+    throw std::runtime_error("Exact target verification is unavailable");
 #endif
 }
 

@@ -60,6 +60,88 @@ bool hasGraphIdControlCharacter(std::string_view value) {
     return false;
 }
 
+struct DecodedBoundedEdge {
+    GraphIndexManager::BoundedTraversalEdge record;
+    std::optional<std::string> type;
+};
+
+bool decodeBoundedEdgeDocument(
+    GraphIndexManager::StorageMode storageMode,
+    std::string_view edgeId,
+    std::string_view expectedFrom,
+    std::string_view expectedTo,
+    std::string_view legacyGraphId,
+    std::string_view serialized,
+    DecodedBoundedEdge& decoded,
+    std::string& error) {
+    try {
+        const auto blob =
+            std::vector<uint8_t>(serialized.begin(), serialized.end());
+        const auto edge = BaseEntity::deserialize(std::string(edgeId), blob);
+        const auto storedId = edge.getFieldAsString("id");
+        const auto storedFrom = edge.getFieldAsString("_from");
+        const auto storedTo = edge.getFieldAsString("_to");
+        if (!storedId || *storedId != edgeId || !storedFrom ||
+            *storedFrom != expectedFrom || !storedTo || *storedTo != expectedTo) {
+            error = "edge document does not match its adjacency entry";
+            return false;
+        }
+
+        const auto storedGraph = edge.getFieldAsString("_graph");
+        std::string graphId;
+        if (storedGraph) {
+            graphId = *storedGraph;
+        } else if (storageMode == GraphIndexManager::StorageMode::Legacy) {
+            // Historical PropertyGraphManager documents encode graph scope in
+            // their graph-qualified storage key, not in the entity body.
+            graphId = std::string(legacyGraphId);
+        }
+
+        double weight = 1.0;
+        if (const auto storedWeight = edge.getFieldAsDouble("_weight")) {
+            weight = *storedWeight;
+        } else if (const auto legacyWeight = edge.getFieldAsDouble("weight")) {
+            weight = *legacyWeight;
+        }
+        const auto type = edge.getFieldAsString("_type");
+        decoded = {
+            {
+                std::string(edgeId),
+                std::string(expectedFrom),
+                std::string(expectedTo),
+                std::move(graphId),
+                type.value_or(""),
+                weight
+            },
+            type
+        };
+        return true;
+    } catch (const std::exception&) {
+        error = "edge document is invalid";
+        return false;
+    }
+}
+
+bool decodeBoundedNodeDocument(
+    std::string_view vertexId,
+    std::string_view serialized,
+    std::string& error) {
+    try {
+        const auto blob =
+            std::vector<uint8_t>(serialized.begin(), serialized.end());
+        const auto node = BaseEntity::deserialize(std::string(vertexId), blob);
+        const auto storedId = node.getFieldAsString("id");
+        if (!storedId || *storedId != vertexId) {
+            error = "node document identity does not match its exact key";
+            return false;
+        }
+        return true;
+    } catch (const std::exception&) {
+        error = "node document is invalid";
+        return false;
+    }
+}
+
 /**
  * @brief Parse Temporal Field For Edge.
  * @param[in] edge Input parameter.
@@ -240,6 +322,43 @@ bool canonicalizeLegacySensitiveSelector(const BaseEntity& source,
 }
 
 } // namespace
+
+GraphIndexManager::BoundedTraversalError
+GraphIndexManager::Status::boundedTraversalError() const noexcept {
+    if (ok) {
+        return BoundedTraversalError::None;
+    }
+    if (message.find("missing start node") != std::string::npos ||
+        message.find("start node is missing") != std::string::npos) {
+        return BoundedTraversalError::MissingStart;
+    }
+    if (message.find("missing target node") != std::string::npos ||
+        message.find("target node is missing") != std::string::npos) {
+        return BoundedTraversalError::MissingTarget;
+    }
+    if (message.find("deadline exceeded") != std::string::npos) {
+        return BoundedTraversalError::Deadline;
+    }
+    if (message.find("limit exceeded") != std::string::npos) {
+        return BoundedTraversalError::WorkLimit;
+    }
+    if (message.find("work meter") != std::string::npos ||
+        message.find("work budget exhausted") != std::string::npos ||
+        message.find("content budget exhausted") != std::string::npos) {
+        return BoundedTraversalError::Cancelled;
+    }
+    if (message.find("invalid input") != std::string::npos ||
+        message.find("invalid or work limit") != std::string::npos) {
+        return BoundedTraversalError::Input;
+    }
+    if (message.find("malformed") != std::string::npos ||
+        message.find("edge document") != std::string::npos ||
+        message.find("node document") != std::string::npos ||
+        message.find("adjacency is missing") != std::string::npos) {
+        return BoundedTraversalError::MalformedGraph;
+    }
+    return BoundedTraversalError::StorageFailure;
+}
 
 /**
  * @brief static
@@ -483,6 +602,39 @@ GraphIndexManager::readNodeDocument(std::string_view vertexId) const {
 }
 
 std::pair<GraphIndexManager::Status, std::optional<std::vector<uint8_t>>>
+GraphIndexManager::readNodeDocument(
+    std::string_view vertexId, std::string_view graphId) const {
+    constexpr std::size_t max_component_bytes = 1024;
+    const auto validComponent = [this](std::string_view value) {
+        return !value.empty() && value.size() <= max_component_bytes &&
+            (storage_mode_ == StorageMode::FreshV2 ||
+             value.find(':') == std::string_view::npos) &&
+            !hasGraphIdControlCharacter(value);
+    };
+    if (!validComponent(vertexId) || !validComponent(graphId)) {
+        return {Status::Error(
+                    "readNodeDocument(graph): invalid graph scope or node ID"),
+                std::nullopt};
+    }
+    if (!db_.isOpen()) {
+        return {Status::Error(
+                    "readNodeDocument(graph): database is not open"),
+                std::nullopt};
+    }
+    const std::string key =
+        storage_mode_ == StorageMode::FreshV2
+            ? nodeKey_(vertexId)
+            : "node:" + std::string(graphId) + ":" + std::string(vertexId);
+    const auto read = db_.get(key);
+    if (!read) {
+        return {Status::Error(
+                    "readNodeDocument(graph): " + read.error().message()),
+                std::nullopt};
+    }
+    return {Status::OK(), read.value()};
+}
+
+std::pair<GraphIndexManager::Status, std::optional<std::vector<uint8_t>>>
 GraphIndexManager::readEdgeDocument(
 	std::string_view edgeId,
 	RocksDBWrapper::TransactionWrapper& transaction) {
@@ -553,30 +705,47 @@ GraphIndexManager::Status GraphIndexManager::deleteNode(
 			"deleteNode(txn): could not acquire graph transaction capability");
 	}
 
-	auto iterator_result = db_.newSafeIterator();
-	if (!iterator_result) {
-		return Status::Error(
-			"deleteNode(txn): cannot inspect adjacency: " +
-			iterator_result.error().message());
-	}
-	auto iterator = std::move(iterator_result.value());
 	const auto outgoing_prefix = outPrefix_(vertexId);
-	iterator.Seek(outgoing_prefix);
-	if (const auto status = iterator.statusMessage(); !status.empty()) {
+	bool outgoing_incident = false;
+	const auto outgoing_scan = transaction.scanPrefix(
+		outgoing_prefix, [&](std::string_view key, std::string_view) {
+			const auto staged =
+				transaction.staged_values_.find(std::string(key));
+			if (staged != transaction.staged_values_.end() &&
+				!staged->second) {
+				return true;
+			}
+			outgoing_incident = true;
+			return false;
+		});
+	if (!outgoing_scan) {
 		return Status::Error(
-			"deleteNode(txn): outgoing adjacency scan failed: " + status);
+			"deleteNode(txn): outgoing adjacency scan failed: " +
+			outgoing_scan.error().message());
 	}
-	if (iterator.Valid() && iterator.key().starts_with(outgoing_prefix)) {
+	if (outgoing_incident) {
 		return Status::Error(
 			"deleteNode(txn): node still has outgoing edges");
 	}
 	const auto incoming_prefix = inPrefix_(vertexId);
-	iterator.Seek(incoming_prefix);
-	if (const auto status = iterator.statusMessage(); !status.empty()) {
+	bool incoming_incident = false;
+	const auto incoming_scan = transaction.scanPrefix(
+		incoming_prefix, [&](std::string_view key, std::string_view) {
+			const auto staged =
+				transaction.staged_values_.find(std::string(key));
+			if (staged != transaction.staged_values_.end() &&
+				!staged->second) {
+				return true;
+			}
+			incoming_incident = true;
+			return false;
+		});
+	if (!incoming_scan) {
 		return Status::Error(
-			"deleteNode(txn): incoming adjacency scan failed: " + status);
+			"deleteNode(txn): incoming adjacency scan failed: " +
+			incoming_scan.error().message());
 	}
-	if (iterator.Valid() && iterator.key().starts_with(incoming_prefix)) {
+	if (incoming_incident) {
 		return Status::Error(
 			"deleteNode(txn): node still has incoming edges");
 	}
@@ -1630,6 +1799,37 @@ GraphIndexManager::boundedBfs(
 			: "graph:in:" + std::string(graphId) + ":";
 		iterator.Seek(inPrefix);
 		while (iterator.Valid() && iterator.key().starts_with(inPrefix)) {
+			std::string parsedGraph, targetPk, edgeId;
+			if (!parseInKey_(iterator.key(), parsedGraph, targetPk, edgeId)) {
+				return {Status::Error("boundedBfs: malformed incoming adjacency entry"), {}};
+			}
+			if (storage_mode_ == StorageMode::FreshV2) {
+				edgeIterator.Seek(edgeKey_(edgeId));
+				if (!edgeIterator.statusMessage().empty() ||
+					!edgeIterator.Valid() ||
+					edgeIterator.key() != edgeKey_(edgeId)) {
+					return {Status::Error(
+						"boundedBfs: edge document read failed or is missing"), {}};
+				}
+				try {
+					const auto edge = BaseEntity::deserialize(
+						edgeId, BaseEntity::Blob(
+							edgeIterator.value().begin(),
+							edgeIterator.value().end()));
+					const auto edgeGraph = edge.getFieldAsString("_graph");
+					if (!edgeGraph) {
+						return {Status::Error(
+							"boundedBfs: edge document is missing graph identity"), {}};
+					}
+					if (*edgeGraph != graphId) {
+						iterator.Next();
+						continue;
+					}
+				} catch (...) {
+					return {Status::Error(
+						"boundedBfs: edge document is invalid"), {}};
+				}
+			}
 			if (std::chrono::steady_clock::now() >= deadline) {
 				return {Status::Error("boundedBfs: traversal deadline exceeded"), {}};
 			}
@@ -1648,10 +1848,6 @@ GraphIndexManager::boundedBfs(
 				}
 			}
 
-			std::string parsedGraph, targetPk, edgeId;
-			if (!parseInKey_(iterator.key(), parsedGraph, targetPk, edgeId)) {
-				return {Status::Error("boundedBfs: malformed incoming adjacency entry"), {}};
-			}
 			const auto sourcePk = iterator.value();
 			if (!validComponent(targetPk, max_key_component_bytes) ||
 				!validComponent(edgeId, max_key_component_bytes) ||
@@ -1659,23 +1855,48 @@ GraphIndexManager::boundedBfs(
 				return {Status::Error("boundedBfs: malformed incoming adjacency entry"), {}};
 			}
 			if (storage_mode_ == StorageMode::FreshV2) {
-				edgeIterator.Seek(edgeKey_(edgeId));
+				const auto storedEdgeKey = edgeKey_(edgeId);
+				edgeIterator.Seek(storedEdgeKey);
+				const auto edgeReadError = edgeIterator.statusMessage();
+				if (!edgeReadError.empty()) {
+					return {Status::Error(
+						"boundedBfs: edge document read failed: " + edgeReadError), {}};
+				}
 				if (!edgeIterator.Valid() ||
-					edgeIterator.key() != edgeKey_(edgeId)) {
+					edgeIterator.key() != storedEdgeKey) {
 					return {Status::Error("boundedBfs: edge document is missing"), {}};
 				}
-				try {
-					const auto bytes = edgeIterator.value();
-					const std::vector<std::uint8_t> document(bytes.begin(),
-															  bytes.end());
-					const auto edge =
-						BaseEntity::deserialize(edgeId, document);
-					if (edge.getFieldAsString("_graph").value_or("") != graphId) {
-						iterator.Next();
-						continue;
+				const auto serialized = edgeIterator.value();
+				if (workMeter) {
+					bool allowed = false;
+					try {
+						allowed = workMeter(0, serialized.size());
+					} catch (const std::exception&) {
+						return {Status::Error("boundedBfs: work meter failed"), {}};
 					}
-				} catch (...) {
-					return {Status::Error("boundedBfs: edge document is invalid"), {}};
+					if (!allowed) {
+						return {Status::Error(
+							"boundedBfs: content budget exhausted"), {}};
+					}
+				}
+				if (std::chrono::steady_clock::now() >= deadline) {
+					return {Status::Error(
+						"boundedBfs: traversal deadline exceeded"), {}};
+				}
+				if (serialized.size() > max_edge_document_bytes) {
+					return {Status::Error(
+						"boundedBfs: edge document is missing or exceeds 64 KiB"), {}};
+				}
+				DecodedBoundedEdge decodedEdge;
+				std::string decodeError;
+				if (!decodeBoundedEdgeDocument(
+						storage_mode_, edgeId, sourcePk, targetPk, graphId,
+						serialized, decodedEdge, decodeError)) {
+					return {Status::Error("boundedBfs: " + decodeError), {}};
+				}
+				if (decodedEdge.record.graphId != graphId) {
+					iterator.Next();
+					continue;
 				}
 			}
 			const std::string outKey = storage_mode_ == StorageMode::FreshV2
@@ -1768,28 +1989,24 @@ GraphIndexManager::boundedBfs(
 					return {Status::Error("boundedBfs: content budget exhausted"), {}};
 				}
 			}
+			if (std::chrono::steady_clock::now() >= deadline) {
+				return {Status::Error(
+					"boundedBfs: traversal deadline exceeded"), {}};
+			}
 			if (edgeBytes.size() > max_edge_document_bytes) {
 				return {Status::Error("boundedBfs: edge document is missing or exceeds 64 KiB"), {}};
 			}
 
-			BaseEntity edge(edgeId);
-			try {
-				const std::vector<uint8_t> edgeBlob(edgeBytes.begin(), edgeBytes.end());
-				edge = BaseEntity::deserialize(edgeId, edgeBlob);
-			} catch (const std::exception&) {
-				return {Status::Error("boundedBfs: edge document is invalid"), {}};
+			DecodedBoundedEdge decodedEdge;
+			std::string decodeError;
+			if (!decodeBoundedEdgeDocument(
+					storage_mode_, edgeId, currentVertexId, targetPk, graphId,
+					edgeBytes, decodedEdge, decodeError)) {
+				return {Status::Error("boundedBfs: " + decodeError), {}};
 			}
-			const auto storedId = edge.getFieldAsString("id");
-			const auto fromPk = edge.getFieldAsString("_from");
-			const auto toPk = edge.getFieldAsString("_to");
-			if (storage_mode_ == StorageMode::FreshV2 &&
-				edge.getFieldAsString("_graph").value_or("") != graphId) {
+			if (decodedEdge.record.graphId != graphId) {
 				iterator.Next();
 				continue;
-			}
-			if (!storedId || *storedId != edgeId || !fromPk || *fromPk != currentVertexId ||
-				!toPk || *toPk != targetPk) {
-				return {Status::Error("boundedBfs: edge document does not match its adjacency entry"), {}};
 			}
 			// The same snapshot must also contain the matching reverse adjacency.
 			// Reuse the document iterator only after consuming its value.
@@ -1806,8 +2023,7 @@ GraphIndexManager::boundedBfs(
 				return {Status::Error("boundedBfs: reverse adjacency is missing or inconsistent"), {}};
 			}
 			if (!edgeType.empty()) {
-				const auto storedType = edge.getFieldAsString("_type");
-				if (!storedType || *storedType != edgeType) {
+				if (!decodedEdge.type || *decodedEdge.type != edgeType) {
 					iterator.Next();
 					continue;
 				}
@@ -1819,8 +2035,11 @@ GraphIndexManager::boundedBfs(
 				}
 				result.nodes.push_back({
 					targetPk,
-					currentDepth + 1
+					currentDepth + 1,
+					currentVertexId,
+					edgeId
 				});
+				result.edges.push_back(std::move(decodedEdge.record));
 			}
 			iterator.Next();
 		}
@@ -1831,6 +2050,346 @@ GraphIndexManager::boundedBfs(
 		}
 		if (std::chrono::steady_clock::now() >= deadline) {
 			return {Status::Error("boundedBfs: traversal deadline exceeded"), {}};
+		}
+	}
+	if (std::chrono::steady_clock::now() >= deadline) {
+		return {Status::Error("boundedBfs: traversal deadline exceeded"), {}};
+	}
+	return {Status::OK(), std::move(result)};
+}
+
+std::pair<GraphIndexManager::Status, GraphIndexManager::BoundedTraversalResult>
+GraphIndexManager::boundedShortestPath(
+	std::string_view startPk,
+	std::string_view targetPk,
+	std::string_view graphId,
+	int maxHops,
+	std::size_t maxVertices,
+	std::size_t maxEdges,
+	std::chrono::milliseconds timeout,
+	std::string_view edgeType,
+	const BoundedTraversalWorkMeter& workMeter
+) const {
+	constexpr std::size_t max_key_component_bytes = 1024;
+	constexpr std::size_t max_edge_type_bytes = 128;
+	constexpr std::size_t max_vertices_limit = 4096;
+	constexpr std::size_t max_edges_limit = 65536;
+	constexpr std::size_t max_document_bytes = 64 * 1024;
+	constexpr auto max_timeout = std::chrono::seconds(30);
+
+	const auto validComponent = [this](
+		std::string_view value, std::size_t maxBytes) {
+		return !value.empty() && value.size() <= maxBytes &&
+			(storage_mode_ == StorageMode::FreshV2 ||
+			 value.find(':') == std::string_view::npos) &&
+			value.find('\0') == std::string_view::npos &&
+			!hasGraphIdControlCharacter(value);
+	};
+	if (!db_.isOpen()) {
+		return {Status::Error(
+			"boundedShortestPath: database is not open"), {}};
+	}
+	if (!validComponent(startPk, max_key_component_bytes) ||
+		!validComponent(targetPk, max_key_component_bytes) ||
+		!validComponent(graphId, max_key_component_bytes) ||
+		(!edgeType.empty() &&
+		 !validComponent(edgeType, max_edge_type_bytes)) ||
+		maxHops < 0 || maxHops > 10 ||
+		maxVertices == 0 || maxVertices > max_vertices_limit ||
+		maxEdges == 0 || maxEdges > max_edges_limit ||
+		timeout.count() <= 0 || timeout > max_timeout) {
+		return {Status::Error(
+			"boundedShortestPath: invalid input or work limit"), {}};
+	}
+
+	const auto startedAt = std::chrono::steady_clock::now();
+	const auto deadline = startedAt + timeout;
+	auto snapshotResult = db_.createSnapshot();
+	if (!snapshotResult) {
+		return {Status::Error(
+			"boundedShortestPath: could not create graph snapshot"), {}};
+	}
+	auto snapshot = std::move(snapshotResult.value());
+	auto scanResult = db_.newSafeIterator(snapshot);
+	auto documentResult = db_.newSafeIterator(snapshot);
+	auto nodeResult = db_.newSafeIterator(snapshot);
+	if (!scanResult || !documentResult || !nodeResult) {
+		return {Status::Error(
+			"boundedShortestPath: could not create graph iterators"), {}};
+	}
+	auto scan = std::move(scanResult.value());
+	auto document = std::move(documentResult.value());
+	auto node = std::move(nodeResult.value());
+
+	const auto chargeContent = [&workMeter](
+		std::size_t bytes) -> bool {
+		if (!workMeter) {
+			return true;
+		}
+		try {
+			return workMeter(0, bytes);
+		} catch (const std::exception&) {
+			return false;
+		}
+	};
+
+	const auto validateExactNode = [&](
+		std::string_view vertexId, bool isStart) -> Status {
+		if (std::chrono::steady_clock::now() >= deadline) {
+			return Status::Error(
+				"boundedShortestPath: traversal deadline exceeded");
+		}
+		const std::string key = storage_mode_ == StorageMode::FreshV2
+			? nodeKey_(vertexId)
+			: "node:" + std::string(graphId) + ":" + std::string(vertexId);
+		node.Seek(key);
+		if (const auto error = node.statusMessage(); !error.empty()) {
+			return Status::Error(
+				"boundedShortestPath: node read failed: " + error);
+		}
+		if (!node.Valid() || node.key() != key) {
+			return Status::Error(
+				isStart
+					? "boundedShortestPath: missing start node"
+					: "boundedShortestPath: missing target node");
+		}
+		const auto serialized = node.value();
+		if (!chargeContent(serialized.size())) {
+			return Status::Error(
+				"boundedShortestPath: work meter cancelled node validation");
+		}
+		if (std::chrono::steady_clock::now() >= deadline) {
+			return Status::Error(
+				"boundedShortestPath: traversal deadline exceeded");
+		}
+		if (serialized.size() > max_document_bytes) {
+			return Status::Error(
+				"boundedShortestPath: node document exceeds 64 KiB");
+		}
+		std::string decodeError;
+		if (!decodeBoundedNodeDocument(vertexId, serialized, decodeError)) {
+			return Status::Error(
+				"boundedShortestPath: " + decodeError);
+		}
+		return Status::OK();
+	};
+
+	if (const auto status = validateExactNode(startPk, true); !status.ok) {
+		return {status, {}};
+	}
+	if (startPk != targetPk) {
+		if (const auto status = validateExactNode(targetPk, false); !status.ok) {
+			return {status, {}};
+		}
+	}
+
+	BoundedTraversalResult result;
+	if (startPk == targetPk) {
+		result.nodes.push_back({std::string(startPk), 0, {}, {}});
+		if (std::chrono::steady_clock::now() >= deadline) {
+			return {Status::Error(
+				"boundedShortestPath: traversal deadline exceeded"), {}};
+		}
+		return {Status::OK(), std::move(result)};
+	}
+
+	struct Parent {
+		std::string vertexId;
+		BoundedTraversalEdge edge;
+	};
+
+	std::unordered_set<std::string> visited{std::string(startPk)};
+	std::unordered_map<std::string, Parent> parents;
+	std::vector<std::string> queue{std::string(startPk)};
+	std::vector<std::size_t> depths{0};
+
+	for (std::size_t queueIndex = 0; queueIndex < queue.size(); ++queueIndex) {
+		const auto currentVertexId = queue[queueIndex];
+		const auto currentDepth = depths[queueIndex];
+		if (currentDepth >= static_cast<std::size_t>(maxHops)) {
+			continue;
+		}
+
+		const std::string prefix = storage_mode_ == StorageMode::FreshV2
+			? outPrefix_(currentVertexId)
+			: "graph:out:" + std::string(graphId) + ":" +
+				currentVertexId + ":";
+		scan.Seek(prefix);
+		while (scan.Valid() && scan.key().starts_with(prefix)) {
+			if (std::chrono::steady_clock::now() >= deadline) {
+				return {Status::Error(
+					"boundedShortestPath: traversal deadline exceeded"), {}};
+			}
+			if (++result.edgesExamined > maxEdges) {
+				return {Status::Error(
+					"boundedShortestPath: edge examination limit exceeded"), {}};
+			}
+			if (workMeter) {
+				bool allowed = false;
+				try {
+					allowed = workMeter(1, 0);
+				} catch (const std::exception&) {
+					return {Status::Error(
+						"boundedShortestPath: work meter failed"), {}};
+				}
+				if (!allowed) {
+					return {Status::Error(
+						"boundedShortestPath: work budget exhausted"), {}};
+				}
+			}
+			if (std::chrono::steady_clock::now() >= deadline) {
+				return {Status::Error(
+					"boundedShortestPath: traversal deadline exceeded"), {}};
+			}
+
+			std::string parsedGraph;
+			std::string parsedSource;
+			std::string parsedEdge;
+			if (!parseOutKey_(
+					scan.key(), parsedGraph, parsedSource, parsedEdge) ||
+				parsedSource != currentVertexId) {
+				return {Status::Error(
+					"boundedShortestPath: malformed graph adjacency entry"), {}};
+			}
+			const auto targetView = scan.value();
+			if (!validComponent(parsedEdge, max_key_component_bytes) ||
+				!validComponent(targetView, max_key_component_bytes)) {
+				return {Status::Error(
+					"boundedShortestPath: malformed graph adjacency entry"), {}};
+			}
+			const std::string edgeId = std::move(parsedEdge);
+			const std::string nextVertexId(targetView);
+
+			const std::string edgeKey = storage_mode_ == StorageMode::FreshV2
+				? edgeKey_(edgeId)
+				: "edge:" + std::string(graphId) + ":" + edgeId;
+			document.Seek(edgeKey);
+			if (const auto error = document.statusMessage(); !error.empty()) {
+				return {Status::Error(
+					"boundedShortestPath: edge document read failed: " + error), {}};
+			}
+			if (!document.Valid() || document.key() != edgeKey) {
+				return {Status::Error(
+					"boundedShortestPath: edge document is missing"), {}};
+			}
+			const auto serialized = document.value();
+			if (!chargeContent(serialized.size())) {
+				return {Status::Error(
+					"boundedShortestPath: content budget exhausted"), {}};
+			}
+			if (std::chrono::steady_clock::now() >= deadline) {
+				return {Status::Error(
+					"boundedShortestPath: traversal deadline exceeded"), {}};
+			}
+			if (serialized.size() > max_document_bytes) {
+				return {Status::Error(
+					"boundedShortestPath: edge document exceeds 64 KiB"), {}};
+			}
+
+			DecodedBoundedEdge decodedEdge;
+			std::string decodeError;
+			if (!decodeBoundedEdgeDocument(
+					storage_mode_, edgeId, currentVertexId, nextVertexId,
+					graphId, serialized, decodedEdge, decodeError)) {
+				return {Status::Error(
+					"boundedShortestPath: " + decodeError), {}};
+			}
+			if (decodedEdge.record.graphId != graphId) {
+				scan.Next();
+				continue;
+			}
+
+			const std::string reverseKey =
+				storage_mode_ == StorageMode::FreshV2
+					? inKey_(nextVertexId, edgeId)
+					: "graph:in:" + std::string(graphId) + ":" +
+						nextVertexId + ":" + edgeId;
+			document.Seek(reverseKey);
+			if (const auto error = document.statusMessage(); !error.empty()) {
+				return {Status::Error(
+					"boundedShortestPath: reverse adjacency read failed: " +
+					error), {}};
+			}
+			if (!document.Valid() || document.key() != reverseKey ||
+				document.value() != currentVertexId) {
+				return {Status::Error(
+					"boundedShortestPath: reverse adjacency is missing or "
+					"inconsistent"), {}};
+			}
+			if (!edgeType.empty() &&
+				(!decodedEdge.type || *decodedEdge.type != edgeType)) {
+				scan.Next();
+				continue;
+			}
+
+			if (!visited.insert(nextVertexId).second) {
+				scan.Next();
+				continue;
+			}
+			if (visited.size() > maxVertices) {
+				return {Status::Error(
+					"boundedShortestPath: vertex limit exceeded"), {}};
+			}
+			parents.emplace(
+				nextVertexId,
+				Parent{
+					currentVertexId,
+					std::move(decodedEdge.record)
+				});
+			queue.push_back(nextVertexId);
+			depths.push_back(currentDepth + 1);
+
+			if (nextVertexId == targetPk) {
+				if (std::chrono::steady_clock::now() >= deadline) {
+					return {Status::Error(
+						"boundedShortestPath: traversal deadline exceeded"), {}};
+				}
+				std::vector<std::string> pathVertices;
+				std::vector<BoundedTraversalEdge> pathEdges;
+				for (auto vertex = std::string(targetPk);
+					 vertex != startPk;) {
+					const auto found = parents.find(vertex);
+					if (found == parents.end()) {
+						return {Status::Error(
+							"boundedShortestPath: malformed traversal parents"), {}};
+					}
+					pathVertices.push_back(vertex);
+					pathEdges.push_back(found->second.edge);
+					vertex = found->second.vertexId;
+				}
+				pathVertices.push_back(std::string(startPk));
+				std::reverse(pathVertices.begin(), pathVertices.end());
+				std::reverse(pathEdges.begin(), pathEdges.end());
+
+				result.nodes.reserve(pathVertices.size());
+				for (std::size_t i = 0; i < pathVertices.size(); ++i) {
+					if (i == 0) {
+						result.nodes.push_back({pathVertices[i], 0, {}, {}});
+					} else {
+						result.nodes.push_back({
+							pathVertices[i],
+							i,
+							pathEdges[i - 1].fromVertexId,
+							pathEdges[i - 1].edgeId
+						});
+					}
+				}
+				result.edges = std::move(pathEdges);
+				if (std::chrono::steady_clock::now() >= deadline) {
+					return {Status::Error(
+						"boundedShortestPath: traversal deadline exceeded"), {}};
+				}
+				return {Status::OK(), std::move(result)};
+			}
+			scan.Next();
+		}
+		if (const auto error = scan.statusMessage(); !error.empty()) {
+			return {Status::Error(
+				"boundedShortestPath: graph index scan failed: " + error), {}};
+		}
+		if (std::chrono::steady_clock::now() >= deadline) {
+			return {Status::Error(
+				"boundedShortestPath: traversal deadline exceeded"), {}};
 		}
 	}
 	return {Status::OK(), std::move(result)};

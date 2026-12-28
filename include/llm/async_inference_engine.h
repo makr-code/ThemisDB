@@ -33,6 +33,8 @@
 namespace themis {
 namespace llm {
 
+class RuntimeSlotManager;
+
 struct AsyncInferenceRequest {
     /**
      * @brief Async Inference Request.
@@ -87,6 +89,10 @@ public:
     AsyncInferenceEngine(ILLMPlugin* plugin, const Config& config,
                          std::shared_ptr<SharedWorkerPool> pool);
     AsyncInferenceEngine(std::shared_ptr<ILLMPlugin> plugin, const Config& config,
+                         std::shared_ptr<SharedWorkerPool> pool);
+    AsyncInferenceEngine(std::shared_ptr<RuntimeSlotManager> runtime_manager,
+                         std::string runtime_slot_id,
+                         const Config& config,
                          std::shared_ptr<SharedWorkerPool> pool);
     
     ~AsyncInferenceEngine();
@@ -203,6 +209,8 @@ private:
     mutable std::shared_mutex plugin_mutex_;
     // The currently active plugin snapshot — swapped atomically by swapPlugin().
     std::shared_ptr<ILLMPlugin> active_plugin_;
+    std::shared_ptr<RuntimeSlotManager> runtime_manager_;
+    std::string runtime_slot_id_;
 
     // Optional shared worker pool (nullptr → private workers used instead)
     std::shared_ptr<SharedWorkerPool> shared_pool_;

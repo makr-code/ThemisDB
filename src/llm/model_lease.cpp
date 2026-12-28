@@ -5,6 +5,7 @@
 
 #include "llm/model_lease.h"
 
+#include <algorithm>
 #include <limits>
 #include <mutex>
 #include <set>
@@ -263,7 +264,7 @@ ModelLeaseSnapshot ModelLeaseRegistry::snapshot() const {
 
 ModelLeaseRequest ModelLeaseRegistry::forModelLoad(
     const InferencePlacementPlan& plan, std::string reservation_id) {
-    if (plan.schema_version != 2 || plan.host_inventory_generation == 0 ||
+    if (plan.schema_version != 4 || plan.host_inventory_generation == 0 ||
         reservation_id.empty() || plan.decision_digest.empty() ||
         plan.reason_code != ModelSelectionReasonCode::Selected) {
         fail(ModelLeaseErrorCode::InvalidRequest,
@@ -275,36 +276,61 @@ ModelLeaseRequest ModelLeaseRegistry::forModelLoad(
     result.ram_bytes = checkedAdd(
         plan.cpu_resident_bytes,
         checkedAdd(plan.mlock_resident_bytes,
+                   checkedAdd(plan.compute_bytes_host,
+                   checkedAdd(plan.kv_bytes_host,
                    checkedAdd(plan.draft_resident_bytes,
                               checkedAdd(plan.lookup_table_bytes,
-                                         plan.moe_resident_bytes))));
+                                         checkedAdd(plan.moe_resident_bytes,
+                                                    plan.safety_reserve_bytes)))))));
     std::set<std::string> devices;
-    for (const auto& [device, bytes] : plan.model_bytes_per_device) {
-        (void)bytes;
-        devices.insert(device);
+    for (const auto& reservation : plan.device_reservations) {
+        if (!devices.insert(reservation.device).second) {
+            fail(ModelLeaseErrorCode::InvalidRequest,
+                 "model plan contains duplicate runtime device '" +
+                     reservation.device + "'");
+        }
     }
-    for (const auto& [device, bytes] : plan.context_bytes_per_device) {
-        (void)bytes;
-        devices.insert(device);
-    }
-    for (const auto& [device, bytes] : plan.compute_bytes_per_device) {
-        (void)bytes;
-        devices.insert(device);
+    if (devices.empty()) {
+        for (const auto& [device, bytes] : plan.model_bytes_per_device) {
+            (void)bytes;
+            devices.insert(device);
+        }
+        for (const auto& [device, bytes] : plan.kv_bytes_per_device) {
+            (void)bytes;
+            devices.insert(device);
+        }
+        for (const auto& [device, bytes] : plan.compute_bytes_per_device) {
+            (void)bytes;
+            devices.insert(device);
+        }
     }
     for (const auto& device : devices) {
         std::uint64_t bytes = 0;
-        if (const auto it = plan.model_bytes_per_device.find(device);
-            it != plan.model_bytes_per_device.end()) {
-            bytes = checkedAdd(bytes, it->second);
+        if (auto reservation = std::find_if(
+                plan.device_reservations.begin(), plan.device_reservations.end(),
+                [&](const RuntimeDeviceReservation& item) {
+                    return item.device == device;
+                });
+            reservation != plan.device_reservations.end()) {
+            bytes = checkedAdd(bytes, reservation->model_bytes);
+            bytes = checkedAdd(bytes, reservation->context_bytes);
+            bytes = checkedAdd(bytes, reservation->compute_bytes);
+            bytes = checkedAdd(bytes, reservation->adapter_bytes);
+        } else {
+            if (const auto it = plan.model_bytes_per_device.find(device);
+                it != plan.model_bytes_per_device.end()) {
+                bytes = checkedAdd(bytes, it->second);
+            }
+            if (const auto it = plan.kv_bytes_per_device.find(device);
+                it != plan.kv_bytes_per_device.end()) {
+                bytes = checkedAdd(bytes, it->second);
+            }
+            if (const auto it = plan.compute_bytes_per_device.find(device);
+                it != plan.compute_bytes_per_device.end()) {
+                bytes = checkedAdd(bytes, it->second);
+            }
         }
-        if (const auto it = plan.context_bytes_per_device.find(device);
-            it != plan.context_bytes_per_device.end()) {
-            bytes = checkedAdd(bytes, it->second);
-        }
-        if (const auto it = plan.compute_bytes_per_device.find(device);
-            it != plan.compute_bytes_per_device.end()) {
-            bytes = checkedAdd(bytes, it->second);
-        }
+        bytes = checkedAdd(bytes, plan.safety_reserve_bytes);
         result.vram_bytes.emplace(device, bytes);
     }
     return result;

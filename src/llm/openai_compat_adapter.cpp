@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 #include <chrono>
 #include <cmath>
+#include <numeric>
 #include <random>
 #include <sstream>
 #include <iomanip>
@@ -75,6 +76,58 @@ std::string OpenAICompatAdapter::generateCompletionId() {
 std::variant<InferenceRequest, std::string>
 OpenAICompatAdapter::parseRequest(const json& body) {
     InferenceRequest req;
+
+    try {
+        if (body.contains("selection_profile")) {
+            req.selection_profile =
+                ModelSelectionProfile::fromJson(body.at("selection_profile"));
+        }
+        if (body.contains("host_inventory")) {
+            const auto& value = body.at("host_inventory");
+            if (!value.is_object() ||
+                value.value("schema_version", 0U) !=
+                    ModelHostInventory::kSchemaVersion ||
+                !value.contains("generation") ||
+                !value.at("generation").is_number_unsigned()) {
+                return std::string{"host_inventory has invalid schema"};
+            }
+            ModelHostInventory host;
+            host.schema_version = ModelHostInventory::kSchemaVersion;
+            host.generation = value.at("generation").get<std::uint64_t>();
+            host.available_ram_bytes =
+                value.value("available_ram_bytes", std::uint64_t{0});
+            host.available_vram_bytes =
+                value.value("available_vram_bytes", std::uint64_t{0});
+            host.disk_io_budget_bytes =
+                value.value("disk_io_budget_bytes", std::uint64_t{0});
+            host.available_backends =
+                value.value("available_backends", std::vector<std::string>{});
+            host.devices = value.value("devices", std::vector<std::string>{});
+            if (value.contains("device_capacity")) {
+                for (const auto& item : value.at("device_capacity")) {
+                    ModelHostDevice device;
+                    device.name = item.at("name").get<std::string>();
+                    device.backend = item.at("backend").get<std::string>();
+                    device.available_vram_bytes =
+                        item.at("available_vram_bytes").get<std::uint64_t>();
+                    host.device_capacity.push_back(std::move(device));
+                }
+            }
+            req.selection_host_inventory = std::move(host);
+        }
+        if (req.selection_profile && !req.selection_host_inventory) {
+            return std::string{
+                "host_inventory is required with selection_profile"};
+        }
+        if (!req.selection_profile && req.selection_host_inventory) {
+            return std::string{
+                "selection_profile is required with host_inventory"};
+        }
+    } catch (const ModelContractError& error) {
+        return std::string{"invalid selection contract: "} + error.what();
+    } catch (const std::exception&) {
+        return std::string{"host_inventory is malformed"};
+    }
 
     // ── model ──────────────────────────────────────────────────────────────
     if (body.contains("model")) {
@@ -255,19 +308,183 @@ json OpenAICompatAdapter::buildResponse(
     const int prompt_tokens     = response.tokens_prompt;
     const int completion_tokens = response.tokens_generated;
 
-    return json{
+    const json telemetry = buildTelemetry(response);
+    auto result = json{
         {"id",      id},
         {"object",  "chat.completion"},
         {"created", created},
-        {"model",   model_id.empty() ? response.model_id : model_id},
+        {"model",   !response.model_id.empty() ? response.model_id
+                    : (model_id.empty() ? response.model_used : model_id)},
         {"choices", json::array({std::move(choice)})},
         {"usage",   json{
             {"prompt_tokens",     prompt_tokens},
             {"completion_tokens", completion_tokens},
             {"total_tokens",      prompt_tokens + completion_tokens}
         }},
-        {"system_fingerprint", nullptr}
+        {"system_fingerprint", nullptr},
+        {"themis", {{"telemetry", telemetry}}}
     };
+    if (response.placement_plan) {
+        const auto& plan = *response.placement_plan;
+        result["themis"]["plan"] = plan.toJson();
+        result["themis"].update({
+            {"model_id", plan.model_id},
+            {"artifact_sha256", plan.artifact_sha256},
+            {"quantization", plan.quantization},
+            {"quantization_digest", plan.quantization_digest},
+            {"placement", plan.placement_profile},
+            {"attention", plan.attention},
+            {"draft_strategy", plan.draft_strategy},
+            {"decision_digest", plan.decision_digest},
+            {"fallback_reason",
+             plan.fallback_reason.empty() ? response.fallback_reason
+                                          : plan.fallback_reason}
+        });
+    }
+    return result;
+}
+
+json OpenAICompatAdapter::buildTelemetry(const InferenceResponse& response) {
+    json result = json::object();
+    result["model"] = response.model_id.empty() ? response.model_used : response.model_id;
+    result["prompt_tokens"] = response.tokens_prompt;
+    result["output_tokens"] = response.tokens_generated;
+    result["e2e_ms"] = response.inference_time_ms > 0.0f
+        ? static_cast<double>(response.inference_time_ms)
+        : static_cast<double>(response.latency_ms);
+    if (response.tokens_per_second > 0.0f) {
+        result["output_tokens_per_second"] = response.tokens_per_second;
+    }
+    if (response.tokens_generated > 0 && response.inference_time_ms >= 0.0f) {
+        result["tpot_ms"] =
+            static_cast<double>(response.inference_time_ms) / response.tokens_generated;
+    }
+
+    const auto copyPrimitive = [&result](const json& source, const char* source_key,
+                                         const char* target_key) {
+        const auto it = source.find(source_key);
+        if (it != source.end() &&
+            (it->is_string() || it->is_number() || it->is_boolean())) {
+            result[target_key] = *it;
+        }
+    };
+    const auto copyAllowlisted = [&result, &copyPrimitive](const json& source) {
+        copyPrimitive(source, "selected_model", "model");
+        copyPrimitive(source, "artifact_digest", "artifact_digest");
+        copyPrimitive(source, "artifact_sha256", "artifact_digest");
+        copyPrimitive(source, "quantization", "quantization");
+        copyPrimitive(source, "quantization_digest", "quantization_digest");
+        copyPrimitive(source, "decision_digest", "decision_digest");
+        copyPrimitive(source, "placement_reason", "placement_reason");
+        copyPrimitive(source, "placement_reason_code", "placement_reason");
+        copyPrimitive(source, "fallback_reason", "fallback_reason");
+        copyPrimitive(source, "fallback_reason_code", "fallback_reason");
+        copyPrimitive(source, "failure_reason", "failure_reason");
+        copyPrimitive(source, "failure_reason_code", "failure_reason");
+        copyPrimitive(source, "attention", "attention");
+        copyPrimitive(source, "attention_mode", "attention");
+        copyPrimitive(source, "draft_strategy", "draft_strategy");
+        for (const char* key : {"model_bytes", "quantization_bytes", "ram_bytes",
+                                "vram_bytes", "kv_bytes", "compute_bytes",
+                                "ssd_bytes", "gpu_layers", "active_experts",
+                                "expert_hits", "expert_misses",
+                                "moe_cache_bytes", "moe_offload_bytes",
+                                "proposal_count", "accepted_count",
+                                "rejected_count", "net_yield", "oom",
+                                "infeasible", "unsupported", "mismatch",
+                                "page_in_bytes"}) {
+            copyPrimitive(source, key, key);
+        }
+        copyPrimitive(source, "moe_cache_supported_bytes", "moe_cache_bytes");
+        const auto devices = source.find("gpu_layers_per_device");
+        if (devices != source.end() && devices->is_object()) {
+            result["gpu_layers_per_device"] = json::object();
+            for (const auto& [device, count] : devices->items()) {
+                if (count.is_number_unsigned()) {
+                    result["gpu_layers_per_device"][device] = count;
+                }
+            }
+        }
+    };
+
+    if (response.metadata.is_object()) {
+        for (const char* nested : {"telemetry", "placement"}) {
+            const auto it = response.metadata.find(nested);
+            if (it != response.metadata.end() && it->is_object()) {
+                copyAllowlisted(*it);
+            }
+        }
+        copyAllowlisted(response.metadata);
+        const auto prefill = response.metadata.find("prefill_ms");
+        if (prefill != response.metadata.end() && prefill->is_number()) {
+            result["ttft_ms"] = *prefill;
+        }
+        const auto decode = response.metadata.find("decode_ms");
+        if (decode != response.metadata.end() && decode->is_number() &&
+            response.tokens_generated > 0) {
+            result["tpot_ms"] =
+                decode->get<double>() / response.tokens_generated;
+        }
+        const auto accepted = response.metadata.find("speculative_accepted");
+        if (accepted != response.metadata.end() && accepted->is_number_unsigned()) {
+            result["accepted_count"] = *accepted;
+        }
+    }
+    if (response.placement_plan) {
+        const auto& plan = *response.placement_plan;
+        result["plan"] = plan.placement_profile;
+        result["profile"] = plan.profile_id;
+        result["fallback_from_profile"] = plan.fallback_from_profile_id;
+        result["model"] = plan.model_id;
+        result["artifact_digest"] = plan.artifact_sha256;
+        result["quantization"] = plan.quantization;
+        result["quantization_digest"] = plan.quantization_digest;
+        result["host_inventory_generation"] =
+            plan.host_inventory_generation;
+        result["effective_backend"] = plan.effective_backend;
+        result["effective_devices"] = plan.effective_devices;
+        result["placement_reason"] = toString(plan.reason_code);
+        result["decision_digest"] = plan.decision_digest;
+        if (!plan.fallback_reason.empty()) {
+            result["fallback_reason"] = plan.fallback_reason;
+        }
+        result["model_bytes"] = plan.artifact_file_bytes;
+        result["quantization_bytes"] = plan.gguf_tensor_bytes;
+        result["ram_bytes"] = plan.model_resident_ram_bytes;
+        result["vram_bytes"] = std::accumulate(
+            plan.model_bytes_per_device.begin(), plan.model_bytes_per_device.end(),
+            std::uint64_t{0},
+            [](std::uint64_t total, const auto& item) {
+                return total + item.second;
+            });
+        result["kv_bytes"] = plan.maximum_kv_bytes;
+        result["compute_bytes"] = plan.runtime_compute_buffer_bytes;
+        result["ssd_bytes"] =
+            plan.expected_model_file_io_bytes + plan.expected_page_io_bytes;
+        result["gpu_layers_per_device"] = plan.gpu_layers_per_device;
+        result["gpu_layers"] = std::accumulate(
+            plan.gpu_layers_per_device.begin(),
+            plan.gpu_layers_per_device.end(), std::uint64_t{0},
+            [](std::uint64_t total, const auto& item) {
+                return total + item.second;
+            });
+        result["devices"] = plan.effective_devices;
+        result["attention"] = plan.attention;
+        result["draft_strategy"] = plan.draft_strategy;
+        result["active_experts"] = plan.resident_moe_experts;
+        result["moe_cache_bytes"] = plan.moe_cache_size_bytes;
+        result["moe_offload_bytes"] = plan.moe_resident_bytes;
+    }
+    if (!response.success) {
+        if (response.multi_token_outcome &&
+            response.multi_token_outcome->status != MultiTokenStatus::OK) {
+            result["failure_reason"] =
+                multiTokenStatusName(response.multi_token_outcome->status);
+        } else if (!result.contains("failure_reason")) {
+            result["failure_reason"] = "INFERENCE_FAILED";
+        }
+    }
+    return result;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -321,7 +538,8 @@ std::string OpenAICompatAdapter::buildStreamChunk(
 std::string OpenAICompatAdapter::buildStreamFinalChunk(
     const std::string& completion_id,
     const std::string& model_id,
-    int64_t created) {
+    int64_t created,
+    const json& telemetry) {
 
     if (created == 0) {
       created = nowUnix();
@@ -341,6 +559,9 @@ std::string OpenAICompatAdapter::buildStreamFinalChunk(
             }
         })}
     };
+    if (!telemetry.empty()) {
+        chunk["themis"] = {{"telemetry", telemetry}};
+    }
     return "data: " + chunk.dump() + "\n\n";
 }
 

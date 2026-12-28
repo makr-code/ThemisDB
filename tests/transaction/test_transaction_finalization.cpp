@@ -276,10 +276,26 @@ TEST_F(
     EXPECT_EQ(relay.relayOnce(), 0u);
     EXPECT_TRUE(changefeed.listEvents().empty());
     EXPECT_FALSE(entityExists("rel:users:atomic"));
+    size_t cdc_records_before_commit = 0;
+    ASSERT_TRUE(db_->scanPrefix(
+        "cdc_outbox:",
+        [&cdc_records_before_commit](std::string_view, std::string_view) {
+            ++cdc_records_before_commit;
+            return true;
+        }));
+    EXPECT_EQ(cdc_records_before_commit, 0u);
 
     const auto commit = manager_->commitTransaction(id);
     ASSERT_TRUE(commit.ok) << commit.message;
     EXPECT_TRUE(entityExists("rel:users:atomic"));
+    size_t cdc_records_after_commit = 0;
+    ASSERT_TRUE(db_->scanPrefix(
+        "cdc_outbox:",
+        [&cdc_records_after_commit](std::string_view, std::string_view) {
+            ++cdc_records_after_commit;
+            return true;
+        }));
+    EXPECT_EQ(cdc_records_after_commit, 1u);
     ASSERT_EQ(relay.relayOnce(), 1u);
 
     const auto events = changefeed.listEvents();
@@ -294,6 +310,37 @@ TEST_F(
     EXPECT_EQ(
         nlohmann::json::parse(*events.front().after_snapshot)["value"],
         "committed");
+}
+
+TEST_F(
+    TransactionFinalizationTest,
+    CDCDisabledRejectsEntityAndGraphMutationsWithoutOutbox) {
+    manager_->setCDCOutboxEnabled(false);
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+
+    EXPECT_FALSE(
+        txn->putEntity("users", BaseEntity("cdc-disabled-entity")).ok);
+
+    BaseEntity edge("cdc-disabled-edge");
+    edge.setField("id", std::string("cdc-disabled-edge"));
+    edge.setField("_from", std::string("source"));
+    edge.setField("_to", std::string("target"));
+    EXPECT_FALSE(txn->addEdge(edge).ok);
+
+    EXPECT_FALSE(entityExists("rel:users:cdc-disabled-entity"));
+    EXPECT_FALSE(entityExists("edge:cdc-disabled-edge"));
+    const auto commit = manager_->commitTransaction(id);
+    ASSERT_TRUE(commit.ok) << commit.message;
+    size_t cdc_records = 0;
+    ASSERT_TRUE(db_->scanPrefix(
+        "cdc_outbox:",
+        [&cdc_records](std::string_view, std::string_view) {
+            ++cdc_records;
+            return true;
+        }));
+    EXPECT_EQ(cdc_records, 0u);
 }
 
 TEST_F(TransactionFinalizationTest, DefaultCDCContextOmitsIdentityAndBatch) {
@@ -331,8 +378,6 @@ TEST_F(TransactionFinalizationTest, DefaultCDCContextOmitsIdentityAndBatch) {
 TEST_F(
     TransactionFinalizationTest,
     MixedEntityGraphCDCCommitIsAtomicAndPreservesSnapshots) {
-    manager_->setCDCOutboxEnabled(false);
-
     const auto seed_id = manager_->beginTransaction();
     auto seed = manager_->getTransaction(seed_id);
     ASSERT_NE(seed, nullptr);
@@ -348,9 +393,18 @@ TEST_F(
     original_edge.setField("_graph", std::string("default"));
     ASSERT_TRUE(graph_->addEdge(original_edge).ok);
 
-    manager_->setCDCOutboxEnabled(true);
     Changefeed changefeed(db_->getRawDB(), nullptr);
     cdc::OutboxRelay relay(db_->getRawDB(), nullptr, changefeed);
+    ASSERT_EQ(relay.relayOnce(), 1u);
+    const size_t seed_event_count = changefeed.listEvents().size();
+    size_t seed_cdc_records = 0;
+    ASSERT_TRUE(db_->scanPrefix(
+        "cdc_outbox:",
+        [&seed_cdc_records](std::string_view, std::string_view) {
+            ++seed_cdc_records;
+            return true;
+        }));
+    ASSERT_EQ(seed_cdc_records, 1u);
 
     const auto id = manager_->beginTransaction();
     auto txn = manager_->getTransaction(id);
@@ -370,8 +424,15 @@ TEST_F(
     ASSERT_TRUE(txn->addEdge(replacement_edge).ok);
 
     EXPECT_EQ(relay.relayOnce(), 0u);
-    EXPECT_TRUE(changefeed.listEvents().empty());
-    EXPECT_FALSE(entityExists("cdc_outbox_sequence"));
+    EXPECT_EQ(changefeed.listEvents().size(), seed_event_count);
+    size_t cdc_records_before_commit = 0;
+    ASSERT_TRUE(db_->scanPrefix(
+        "cdc_outbox:",
+        [&cdc_records_before_commit](std::string_view, std::string_view) {
+            ++cdc_records_before_commit;
+            return true;
+        }));
+    EXPECT_EQ(cdc_records_before_commit, seed_cdc_records);
 
     const auto commit = manager_->commitTransaction(id);
     ASSERT_TRUE(commit.ok) << commit.message;
@@ -396,7 +457,7 @@ TEST_F(
         std::optional<std::string>{"source-new"});
 
     const auto events = changefeed.listEvents();
-    ASSERT_EQ(events.size(), 2u);
+    ASSERT_EQ(events.size(), seed_event_count + 2u);
     const auto entity_event = std::find_if(
         events.begin(), events.end(),
         [](const auto& event) {
@@ -452,7 +513,7 @@ TEST_F(
             ++cdc_records;
             return true;
         }));
-    EXPECT_EQ(cdc_records, 2u);
+    EXPECT_EQ(cdc_records, 3u);
 }
 
 TEST_F(

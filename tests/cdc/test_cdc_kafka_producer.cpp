@@ -64,22 +64,62 @@ public:
         const std::string& topic, const std::string& key,
         const std::string& payload, uint64_t sequence,
         bool checkpoint_on_success) override {
-        std::lock_guard<std::mutex> lock(mutex_);
-        ++enqueue_attempts;
-        const auto result = enqueue_result;
-        if (result == EnqueueResult::Accepted) {
-            messages_.push_back(
-                {topic, key, payload, sequence, checkpoint_on_success, false});
-            ++pending_count;
+        EnqueueResult result;
+        std::chrono::milliseconds delay{0};
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            ++enqueue_attempts;
+            result = enqueue_result;
+            delay = enqueue_delay;
         }
-        changed_.notify_all();
+        if (delay.count() > 0) {
+            std::this_thread::sleep_for(delay);
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (result == EnqueueResult::Accepted) {
+                messages_.push_back(
+                    {topic, key, payload, sequence,
+                     checkpoint_on_success, false});
+                ++pending_count;
+            }
+            changed_.notify_all();
+        }
         return result;
     }
 
     void poll(int timeout_ms) override {
-        std::unique_lock<std::mutex> lock(mutex_);
-        changed_.wait_for(lock, std::chrono::milliseconds(
-                                   std::max(1, std::min(timeout_ms, 5))));
+        DeliveryCallback callback;
+        uint64_t callback_sequence = 0;
+        bool callback_checkpoint = false;
+        std::chrono::milliseconds callback_delay{0};
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            changed_.wait_for(lock, std::chrono::milliseconds(
+                                       std::max(1, std::min(timeout_ms, 5))));
+            if (callback_from_poll_.has_value()) {
+                callback_sequence = callback_from_poll_->sequence;
+                callback_checkpoint =
+                    callback_from_poll_->checkpoint_on_success;
+                callback_delay = callback_from_poll_->delay;
+                callback_from_poll_.reset();
+                callback = callback_;
+            }
+        }
+        if (callback) {
+            std::this_thread::sleep_for(callback_delay);
+            callback(callback_sequence, callback_checkpoint, "");
+        }
+    }
+
+    void deliverDuringNextPoll(
+        uint64_t sequence,
+        std::chrono::milliseconds delay,
+        bool checkpoint_on_success = true) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        callback_from_poll_ = CallbackFromPoll{
+            sequence, checkpoint_on_success, delay};
+        changed_.notify_all();
     }
 
     [[nodiscard]] bool flush(int) override {
@@ -146,6 +186,7 @@ public:
     }
 
     bool capable{true};
+    std::chrono::milliseconds enqueue_delay{0};
     bool start_result{true};
     bool flush_result{true};
     EnqueueResult enqueue_result{EnqueueResult::Accepted};
@@ -159,6 +200,12 @@ private:
     DeliveryCallback callback_;
     std::vector<EnqueuedMessage> messages_;
     size_t pending_count{0};
+    struct CallbackFromPoll {
+        uint64_t sequence;
+        bool checkpoint_on_success;
+        std::chrono::milliseconds delay;
+    };
+    std::optional<CallbackFromPoll> callback_from_poll_;
 };
 
 template <typename Predicate>
@@ -225,6 +272,7 @@ protected:
         config.poll_interval_ms = 5;
         config.retry_backoff_ms = 1;
         config.broker_startup_timeout_ms = 10;
+        config.delivery_timeout_ms = 5000;
         config.flush_timeout_ms = 50;
         return config;
     }
@@ -241,6 +289,7 @@ TEST(KafkaCDCProducerContractTest, ConfigAndStatsDefaults) {
     EXPECT_TRUE(config.single_topic.empty());
     EXPECT_EQ(config.poll_interval_ms, 500u);
     EXPECT_EQ(config.broker_startup_timeout_ms, 5000u);
+    EXPECT_EQ(config.delivery_timeout_ms, 10000u);
     EXPECT_EQ(config.max_delivery_retries, 3u);
     EXPECT_EQ(config.max_queue_messages, 1024u);
     EXPECT_EQ(config.checkpoint_id, "kafka-cdc-primary");
@@ -365,6 +414,119 @@ TEST_F(KafkaCDCProducerTest, DeliveryRetryExhaustionFailsClosed) {
     EXPECT_EQ(backend_ptr->messageCount(), 3u);
     EXPECT_FALSE(feed_->loadConsumerCheckpoint(config.checkpoint_id));
     EXPECT_FALSE(producer.isReady());
+}
+
+TEST_F(KafkaCDCProducerTest, MissingDeliveryCallbackTimesOutAndFailsClosed) {
+    const auto recorded =
+        feed_->recordEvent(makeEvent("orders:no-callback"));
+    auto config = fastConfig();
+    config.delivery_timeout_ms = 20;
+    auto backend = std::make_unique<TestKafkaBackend>();
+    auto* backend_ptr = backend.get();
+    KafkaCDCProducer producer(
+        feed_.get(), config, nullptr, std::move(backend));
+
+    ASSERT_TRUE(producer.start());
+    ASSERT_TRUE(backend_ptr->waitForEnqueueCount(1));
+    ASSERT_TRUE(waitFor([&] {
+        return producer.getStats().availability ==
+               KafkaProducerAvailability::Failed;
+    }));
+    EXPECT_FALSE(producer.getStats().running);
+    EXPECT_FALSE(producer.isReady());
+    EXPECT_FALSE(feed_->loadConsumerCheckpoint(config.checkpoint_id));
+    EXPECT_EQ(backend_ptr->messageCount(), 1u);
+    EXPECT_NE(
+        producer.getStats().last_error.find(
+            std::to_string(recorded.sequence)),
+        std::string::npos);
+}
+
+TEST_F(KafkaCDCProducerTest,
+       LateCallbackAfterTimeoutCannotAdvanceCheckpointBeforeRestart) {
+    const auto recorded =
+        feed_->recordEvent(makeEvent("orders:late-callback"));
+    auto config = fastConfig();
+    config.delivery_timeout_ms = 20;
+    auto backend = std::make_unique<TestKafkaBackend>();
+    auto* backend_ptr = backend.get();
+    auto producer = std::make_unique<KafkaCDCProducer>(
+        feed_.get(), config, nullptr, std::move(backend));
+
+    ASSERT_TRUE(producer->start());
+    ASSERT_TRUE(backend_ptr->waitForEnqueueCount(1));
+    ASSERT_TRUE(waitFor([&] {
+        return producer->getStats().availability ==
+               KafkaProducerAvailability::Failed;
+    }));
+
+    backend_ptr->deliver(recorded.sequence);
+    EXPECT_FALSE(feed_->loadConsumerCheckpoint(config.checkpoint_id));
+    EXPECT_EQ(producer->getStats().availability,
+              KafkaProducerAvailability::Failed);
+    EXPECT_NE(
+        producer->getStats().last_error.find("stale delivery callback"),
+        std::string::npos);
+    producer.reset();
+
+    auto restarted_backend = std::make_unique<TestKafkaBackend>();
+    auto* restarted_ptr = restarted_backend.get();
+    producer = std::make_unique<KafkaCDCProducer>(
+        feed_.get(), config, nullptr, std::move(restarted_backend));
+    ASSERT_TRUE(producer->start());
+    ASSERT_TRUE(restarted_ptr->waitForEnqueueCount(1));
+    EXPECT_EQ(restarted_ptr->message(0).sequence, recorded.sequence);
+    restarted_ptr->deliver(recorded.sequence);
+    ASSERT_TRUE(waitFor([&] {
+        return feed_->loadConsumerCheckpoint(config.checkpoint_id)
+                   .value_or(0) == recorded.sequence;
+    }));
+}
+
+TEST_F(KafkaCDCProducerTest,
+       CallbackAfterDeadlineDuringPollCannotAdvanceCheckpoint) {
+    const auto recorded =
+        feed_->recordEvent(makeEvent("orders:late-during-poll"));
+    auto config = fastConfig();
+    config.delivery_timeout_ms = 5;
+    auto backend = std::make_unique<TestKafkaBackend>();
+    auto* backend_ptr = backend.get();
+    KafkaCDCProducer producer(
+        feed_.get(), config, nullptr, std::move(backend));
+
+    ASSERT_TRUE(producer.start());
+    ASSERT_TRUE(backend_ptr->waitForEnqueueCount(1));
+    backend_ptr->deliverDuringNextPoll(
+        recorded.sequence, std::chrono::milliseconds(20));
+    ASSERT_TRUE(waitFor([&] {
+        return producer.getStats().availability ==
+               KafkaProducerAvailability::Failed;
+    }));
+    EXPECT_FALSE(feed_->loadConsumerCheckpoint(config.checkpoint_id));
+    EXPECT_NE(
+        producer.getStats().last_error.find("timed out"),
+        std::string::npos);
+}
+
+TEST_F(KafkaCDCProducerTest,
+       DeliveryTimeoutStartsAfterSuccessfulQueueAdmission) {
+    const auto recorded =
+        feed_->recordEvent(makeEvent("orders:slow-admission"));
+    auto config = fastConfig();
+    config.delivery_timeout_ms = 20;
+    auto backend = std::make_unique<TestKafkaBackend>();
+    backend->enqueue_delay = std::chrono::milliseconds(40);
+    auto* backend_ptr = backend.get();
+    KafkaCDCProducer producer(
+        feed_.get(), config, nullptr, std::move(backend));
+
+    ASSERT_TRUE(producer.start());
+    ASSERT_TRUE(backend_ptr->waitForEnqueueCount(1));
+    backend_ptr->deliver(recorded.sequence);
+    ASSERT_TRUE(waitFor([&] {
+        return feed_->loadConsumerCheckpoint(config.checkpoint_id)
+                   .value_or(0) == recorded.sequence;
+    }));
 }
 
 TEST_F(KafkaCDCProducerTest, AutomaticInFlightWindowIsStrictlyBounded) {

@@ -610,7 +610,6 @@ if(NOT THEMIS_ENABLE_LLM)
         ".*test_docs_assistant_aql\\.cpp$"
         ".*test_classify_bridge_integration\\.cpp$"
         ".*test_aql_lora_finetuner\\.cpp$"
-        ".*test_aql_agent\\.cpp$"
         ".*test_nl_to_aql_translation\\.cpp$"
         ".*test_batch_nl_to_aql_translation\\.cpp$"
         ".*test_rag_aql_integration\\.cpp$"
@@ -2321,7 +2320,6 @@ foreach(_force_src
         "${THEMIS_ROOT_DIR}/src/utils/logger.cpp"
         "${THEMIS_ROOT_DIR}/src/themis/license_info.cpp"
         "${THEMIS_ROOT_DIR}/src/themis/build_info.cpp"
-        "${THEMIS_ROOT_DIR}/src/aql/aql_agent.cpp"
         "${THEMIS_ROOT_DIR}/src/aql/aql_autocomplete.cpp"
         "${THEMIS_ROOT_DIR}/src/aql/llm_aql_handler.cpp"
         "${THEMIS_ROOT_DIR}/src/llm/llm_client_default.cpp")
@@ -24506,86 +24504,6 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/llm/test_llm_raid_integration.cpp")
     endif()
 else()
     message(STATUS "LLM+RAID Phase 4 integration tests not found at ${CMAKE_CURRENT_SOURCE_DIR}/llm/test_llm_raid_integration.cpp")
-endif()
-
-# ─────────────────────────────────────────────────────────────────────────────
-# SD-REAL: Real draft-model logits for speculative decoding (STUB #261/#262)
-# Tests: SD-REAL-01..SD-REAL-08
-# ─────────────────────────────────────────────────────────────────────────────
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/speculative/test_speculative_decoder_real_logits.cpp")
-    add_executable(test_speculative_decoder_real_logits_focused
-        speculative/test_speculative_decoder_real_logits.cpp
-        ${THEMIS_ROOT_DIR}/src/llm/speculative_decoder.cpp
-        ${THEMIS_ROOT_DIR}/src/utils/logger.cpp
-    )
-
-    target_include_directories(test_speculative_decoder_real_logits_focused
-        PRIVATE ${THEMIS_ROOT_DIR}/include ${THEMIS_ROOT_DIR}/src)
-
-    target_link_libraries(test_speculative_decoder_real_logits_focused
-        PRIVATE ${TEST_LIBS} spdlog::spdlog nlohmann_json::nlohmann_json
-                Threads::Threads)
-
-    target_compile_definitions(test_speculative_decoder_real_logits_focused
-        PRIVATE THEMIS_TEST_BUILD=1 THEMIS_ENABLE_LLM=1)
-
-    add_test(NAME SDRealLogitsTests
-             COMMAND $<TARGET_FILE:test_speculative_decoder_real_logits_focused>)
-
-    set_tests_properties(SDRealLogitsTests PROPERTIES
-        LABELS "llm;speculative;draft-logits;SD-REAL"
-        TIMEOUT 60
-    )
-
-    message(STATUS "  SD-REAL: draft-model logits for speculative decoding (SD-REAL-01..08)")
-else()
-    message(STATUS "SD-REAL tests not found at ${CMAKE_CURRENT_SOURCE_DIR}/speculative/test_speculative_decoder_real_logits.cpp")
-endif()
-
-
-# ============================================================================
-# STUB #261 + #262 bridge tests (SD-DFT-01..03, SPEC-TL-01..03)
-# ============================================================================
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/speculative/test_speculative_draft_fn_bridge.cpp")
-    add_executable(test_speculative_draft_fn_bridge_focused
-        speculative/test_speculative_draft_fn_bridge.cpp
-        ${THEMIS_ROOT_DIR}/src/llm/speculative_decoder.cpp
-        ${THEMIS_ROOT_DIR}/src/llm/inference_engine_enhanced.cpp
-            ${THEMIS_ROOT_DIR}/src/llm/llm_prefix_cache.cpp
-        ${THEMIS_ROOT_DIR}/src/llm/kv_prefix_transfer_manager.cpp
-        ${THEMIS_ROOT_DIR}/src/llm/continuous_batch_scheduler.cpp
-        ${THEMIS_ROOT_DIR}/src/llm/lookup_decoder.cpp
-        ${THEMIS_ROOT_DIR}/src/content/stt_processor.cpp
-        ${THEMIS_ROOT_DIR}/src/content/tts_processor.cpp
-        ${THEMIS_ROOT_DIR}/src/utils/logger.cpp
-    )
-
-    target_include_directories(test_speculative_draft_fn_bridge_focused
-        PRIVATE ${THEMIS_ROOT_DIR}/include ${THEMIS_ROOT_DIR}/src)
-
-    target_link_libraries(test_speculative_draft_fn_bridge_focused
-        PRIVATE ${TEST_LIBS}
-            $<$<TARGET_EXISTS:themis_llm>:themis_llm>
-            $<$<TARGET_EXISTS:themis_query>:themis_query>
-            $<$<TARGET_EXISTS:themis_sharding>:themis_sharding>
-            spdlog::spdlog
-            nlohmann_json::nlohmann_json
-            Threads::Threads)
-
-    target_compile_definitions(test_speculative_draft_fn_bridge_focused
-        PRIVATE THEMIS_TEST_BUILD=1 THEMIS_ENABLE_LLM=1)
-
-    add_test(NAME SpecDraftFnBridgeTests
-             COMMAND $<TARGET_FILE:test_speculative_draft_fn_bridge_focused>)
-
-    set_tests_properties(SpecDraftFnBridgeTests PROPERTIES
-        LABELS "llm;speculative;stub-bridge;SD-DFT;SPEC-TL"
-        TIMEOUT 120
-    )
-
-    message(STATUS "  SD-DFT/SPEC-TL: GenerateDraftTokensFn+TargetLogitsFn bridges (SD-DFT-01..03, SPEC-TL-01..03)")
-else()
-    message(STATUS "SD-DFT/SPEC-TL tests not found at ${CMAKE_CURRENT_SOURCE_DIR}/speculative/test_speculative_draft_fn_bridge.cpp")
 endif()
 
 # ============================================================================

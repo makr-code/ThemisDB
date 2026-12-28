@@ -37,7 +37,7 @@ engine; see [`ARCHITECTURE.md`](ARCHITECTURE.md).
 | aql_confidence_scorer.cpp | confidence scoring for generated AQL |
 | aql_conversation_context.cpp | bounded conversational context management |
 | docs_assistant_functions.cpp | docs-assistant helpers and function lookup |
-| aql_agent.cpp | agent-style orchestration helpers |
+| `../llm/ai_orchestrator.cpp` and `../llm/delegated_aql_tool.cpp` | canonical bounded agent continuation and authorized read-only AQL tool |
 
 ## Scope
 
@@ -74,11 +74,12 @@ Out of scope:
   - src/aql/aql_confidence_scorer.cpp
   - src/aql/aql_conversation_context.cpp
   - src/aql/docs_assistant_functions.cpp
-  - src/aql/aql_agent.cpp
+  - src/llm/ai_orchestrator.cpp
+  - src/llm/delegated_aql_tool.cpp
 - Behavior surfaces inspected:
   - translation/validation/highlighting assistance paths
   - scoring/context and few-shot support paths
-  - agent and bridge-oriented support utilities
+  - canonical agent and bridge-oriented support utilities
 - Note:
   - this inventory review does not certify build/test/security status.
   - API details and known implementation/contract drift are in

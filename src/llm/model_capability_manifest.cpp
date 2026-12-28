@@ -281,6 +281,23 @@ const char* selectionLocalityString(SelectionLocality value) {
 
 } // namespace
 
+ModelCapabilityStatus attentionCapabilityStatus(
+    ModelAttention attention) noexcept {
+    return attention == ModelAttention::Full ||
+                   attention == ModelAttention::Flash
+        ? ModelCapabilityStatus::BackendNative
+        : ModelCapabilityStatus::Unsupported;
+}
+
+ModelCapabilityStatus layerLoopCapabilityStatus(
+    const ModelCapabilityManifest& manifest) noexcept {
+    (void)manifest;
+    // A Phase 1 declaration is immutable model provenance, not an execution
+    // gate. The pinned backend has no public loop-count declaration or
+    // post-create verification control, so every execution request is closed.
+    return ModelCapabilityStatus::Unsupported;
+}
+
 ModelContractError::ModelContractError(ModelContractErrorCode code, std::string message)
     : std::runtime_error(std::move(message)), code_(code) {}
 

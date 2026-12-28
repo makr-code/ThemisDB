@@ -100,8 +100,21 @@ TEST_F(BoundedBfsTest, AppliesDepthTypeAndGraphScope) {
     EXPECT_EQ(result.nodes[0].depth, 0u);
     EXPECT_EQ(result.nodes[1].vertexId, "pump");
     EXPECT_EQ(result.nodes[1].depth, 1u);
+    EXPECT_EQ(result.nodes[1].parentVertexId, "root");
+    EXPECT_EQ(result.nodes[1].parentEdgeId, "root-pump");
     EXPECT_EQ(result.nodes[2].vertexId, "sensor");
     EXPECT_EQ(result.nodes[2].depth, 2u);
+    EXPECT_EQ(result.nodes[2].parentVertexId, "pump");
+    EXPECT_EQ(result.nodes[2].parentEdgeId, "pump-sensor");
+    ASSERT_EQ(result.edges.size(), 2u);
+    EXPECT_EQ(result.edges[0].edgeId, "root-pump");
+    EXPECT_EQ(result.edges[0].fromVertexId, "root");
+    EXPECT_EQ(result.edges[0].toVertexId, "pump");
+    EXPECT_EQ(result.edges[0].graphId, "assets");
+    EXPECT_EQ(result.edges[1].edgeId, "pump-sensor");
+    EXPECT_EQ(result.edges[1].fromVertexId, "pump");
+    EXPECT_EQ(result.edges[1].toVertexId, "sensor");
+    EXPECT_EQ(result.edges[1].graphId, "assets");
     EXPECT_EQ(result.edgesExamined, 6u);
 }
 

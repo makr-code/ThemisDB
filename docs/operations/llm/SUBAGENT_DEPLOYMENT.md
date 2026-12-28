@@ -43,7 +43,7 @@ int main() {
     config.model_id = "mistral-7b";
     config.budget.max_tokens_per_minute = 50000;
     config.budget.timeout_ms = 30000;
-    config.isolation_level = SubagentIsolationLevel::STRICT;
+    config.isolation_level = SubagentIsolationLevel::STRICT_ISOLATION;
 
     auto create_result = factory->createSubagent(config);
     if (!create_result) {

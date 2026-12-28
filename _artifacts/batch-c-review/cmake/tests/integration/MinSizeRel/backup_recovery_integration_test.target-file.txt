@@ -1,0 +1,1 @@
+C:/Projects/ThemisDB/_artifacts/batch-c-review/bin/backup_recovery_integration_test.exe

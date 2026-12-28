@@ -16,6 +16,8 @@
 #include <numeric>
 #include <thread>
 #include <unordered_map>
+#include <tbb/task_arena.h>
+#include <tbb/task_group.h>
 
 namespace themis {
 namespace llm {
@@ -344,11 +346,21 @@ public:
         const std::vector<InferenceRequest>& requests,
         const SubagentCoordinatorConfig& config) override {
         
-        std::vector<SubagentCoordinatorAggregateResult> results = {};
-
-        for (const auto& request : requests) {
-            results.push_back(inferMultiple(subagent_ids, request, config));
-        }
+        std::vector<SubagentCoordinatorAggregateResult> results(requests.size());
+        const int concurrency = static_cast<int>(
+            std::max<size_t>(1, std::min<size_t>(
+                requests.size(), std::thread::hardware_concurrency())));
+        oneapi::tbb::task_arena arena(concurrency);
+        arena.execute([&] {
+            oneapi::tbb::task_group tasks;
+            for (size_t index = 0; index < requests.size(); ++index) {
+                tasks.run([&, index] {
+                    results[index] =
+                        inferMultiple(subagent_ids, requests[index], config);
+                });
+            }
+            tasks.wait();
+        });
         return results;
     }
 

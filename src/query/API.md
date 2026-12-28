@@ -83,6 +83,10 @@ This page is for callers and maintainers integrating the AQL parser and query ex
   transport; the transport must ignore later statements until rollback.
 
 - `AQLParser::parse(const std::string&)` returns `Result<std::shared_ptr<Query>>`. The header also declares transaction-block, DDL, mutation, and schema-DDL parse methods with typed results.
+- Successful query compiler results carry `QueryResult::terminal_outcome` and
+  `QueryResult::truncated`; transport adapters must preserve these fields rather
+  than inferring success from the presence or count of rows. This is a public
+  C++ result-layout addition for query compiler consumers.
 - `QueryReadOperation` is the canonical bounded MCP read-query operation. It
   retains the exact host-owned `QueryEngine`, `PolicyEngine` and database tenant;
   normalizes `aql`/`sql`/`cypher`/`auto`; transpiles SQL and Cypher to AQL;

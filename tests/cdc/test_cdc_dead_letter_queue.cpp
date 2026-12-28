@@ -10,7 +10,12 @@
 #include "utils/zstd_codec.h"
 #include <rocksdb/utilities/transaction_db.h>
 #include <filesystem>
+#include <algorithm>
+#include <future>
+#include <limits>
+#include <mutex>
 #include <stdexcept>
+#include <thread>
 
 using namespace themis;
 using namespace themis::cdc;
@@ -81,6 +86,73 @@ TEST_F(DeadLetterQueueTest, EnqueueAssignsDlqSequence) {
     EXPECT_GT(entry.enqueued_at_ms, int64_t(0));
 }
 
+TEST_F(DeadLetterQueueTest, DisabledEnabledDisabledHandoffState) {
+    DeadLetterQueue queue(db_.get(), nullptr, false);
+    EXPECT_FALSE(queue.isEnabled());
+    EXPECT_THROW(
+        queue.enqueue(makeEvent("disabled"), "disabled failure", 1),
+        CDCException);
+    EXPECT_TRUE(dlq_->isEnabled());
+    EXPECT_EQ(queue.size(), 0u);
+
+    queue.setEnabled(true);
+    const auto entry =
+        queue.enqueue(makeEvent("enabled"), "enabled failure", 1);
+    EXPECT_EQ(queue.size(), 1u);
+
+    queue.setEnabled(false);
+    EXPECT_THROW(queue.replay(entry.dlq_sequence, *changefeed_), CDCException);
+    EXPECT_EQ(queue.size(), 1u);
+    EXPECT_TRUE(changefeed_->listEvents().empty());
+}
+
+TEST_F(DeadLetterQueueTest, DisableClosesAdmissionBeforeWaitingForActiveEnqueue) {
+    DeadLetterQueue::TestHooks::pauseNextEnqueue();
+    std::promise<DLQEntry> enqueue_result;
+    auto enqueue_future = enqueue_result.get_future();
+    std::thread enqueue_thread([&] {
+        try {
+            enqueue_result.set_value(
+                dlq_->enqueue(makeEvent("active"), "active operation", 1));
+        } catch (...) {
+            enqueue_result.set_exception(std::current_exception());
+        }
+    });
+    ASSERT_TRUE(DeadLetterQueue::TestHooks::waitForEnqueuePause(
+        std::chrono::seconds(5)));
+
+    std::promise<void> disable_completed;
+    auto disable_future = disable_completed.get_future();
+    std::thread disable_thread([&] {
+        dlq_->setEnabled(false);
+        disable_completed.set_value();
+    });
+
+    const auto disabling_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (dlq_->isEnabled() &&
+           std::chrono::steady_clock::now() < disabling_deadline) {
+        std::this_thread::yield();
+    }
+    EXPECT_FALSE(dlq_->isEnabled());
+    EXPECT_THROW(
+        dlq_->enqueue(makeEvent("must-reject"), "late operation", 1),
+        CDCException);
+    EXPECT_EQ(
+        disable_future.wait_for(std::chrono::milliseconds(20)),
+        std::future_status::timeout);
+
+    DeadLetterQueue::TestHooks::resumeEnqueue();
+    enqueue_thread.join();
+    disable_thread.join();
+    disable_future.wait();
+    EXPECT_EQ(enqueue_future.get().event.key, "active");
+    EXPECT_EQ(dlq_->size(), 1u);
+    EXPECT_THROW(
+        dlq_->enqueue(makeEvent("still-disabled"), "disabled", 1),
+        CDCException);
+}
+
 TEST_F(DeadLetterQueueTest, EnqueueMultipleIncreasesSequence) {
     auto e1 = dlq_->enqueue(makeEvent("k1"), "err1", 1);
     auto e2 = dlq_->enqueue(makeEvent("k2"), "err2", 2);
@@ -88,6 +160,79 @@ TEST_F(DeadLetterQueueTest, EnqueueMultipleIncreasesSequence) {
 
     EXPECT_LT(e1.dlq_sequence, e2.dlq_sequence);
     EXPECT_LT(e2.dlq_sequence, e3.dlq_sequence);
+}
+
+TEST_F(DeadLetterQueueTest, SeparateInstancesCoordinateDurableSequenceFence) {
+    DeadLetterQueue first(db_.get(), nullptr);
+    DeadLetterQueue second(db_.get(), nullptr);
+    constexpr size_t thread_count = 12;
+    constexpr size_t entries_per_thread = 8;
+    std::atomic<bool> start{false};
+    std::atomic<size_t> ready{0};
+    std::mutex result_mutex;
+    std::vector<uint64_t> sequences;
+    std::vector<std::string> errors;
+    std::vector<std::thread> threads;
+    threads.reserve(thread_count);
+
+    for (size_t thread = 0; thread < thread_count; ++thread) {
+        threads.emplace_back([&, thread] {
+            ready.fetch_add(1, std::memory_order_release);
+            while (!start.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            auto& queue = thread % 2 == 0 ? first : second;
+            for (size_t i = 0; i < entries_per_thread; ++i) {
+                try {
+                    const auto entry = queue.enqueue(
+                        makeEvent(
+                            "cross-instance-" + std::to_string(thread) +
+                            "-" + std::to_string(i)),
+                        "database fence", 1);
+                    std::lock_guard<std::mutex> lock(result_mutex);
+                    sequences.push_back(entry.dlq_sequence);
+                } catch (const std::exception& error) {
+                    std::lock_guard<std::mutex> lock(result_mutex);
+                    errors.emplace_back(error.what());
+                }
+            }
+        });
+    }
+    while (ready.load(std::memory_order_acquire) != thread_count) {
+        std::this_thread::yield();
+    }
+    start.store(true, std::memory_order_release);
+    for (auto& thread : threads) {
+        thread.join();
+    }
+
+    ASSERT_TRUE(errors.empty()) << errors.front();
+    std::sort(sequences.begin(), sequences.end());
+    ASSERT_EQ(sequences.size(), thread_count * entries_per_thread);
+    for (size_t i = 0; i < sequences.size(); ++i) {
+        EXPECT_EQ(sequences[i], i + 1);
+    }
+    EXPECT_EQ(first.size(), sequences.size());
+}
+
+TEST_F(DeadLetterQueueTest, ExhaustedSequenceFailsWithoutWrappingOrWriting) {
+    ASSERT_TRUE(db_->Put(
+        rocksdb::WriteOptions{},
+        "dlq_sequence",
+        std::to_string(std::numeric_limits<uint64_t>::max())).ok());
+
+    EXPECT_THROW(
+        dlq_->enqueue(makeEvent("overflow"), "overflow", 1),
+        CDCException);
+    EXPECT_EQ(dlq_->size(), 0u);
+    std::string persisted;
+    ASSERT_TRUE(db_->Get(
+        rocksdb::ReadOptions{}, "dlq_sequence", &persisted).ok());
+    EXPECT_EQ(persisted, std::to_string(std::numeric_limits<uint64_t>::max()));
+    EXPECT_TRUE(db_->Get(
+        rocksdb::ReadOptions{},
+        "dlq:00000000000000000000",
+        &persisted).IsNotFound());
 }
 
 TEST_F(DeadLetterQueueTest, PersistedEntrySurvivesDatabaseRestart) {
@@ -241,6 +386,40 @@ TEST_F(DeadLetterQueueTest, ReplayRemovalFailureKeepsDurableRetryOwnership) {
     EXPECT_EQ(dlq_->getEntry(entry.dlq_sequence).event.key,
               "remove-failure");
     EXPECT_EQ(changefeed_->listEvents().size(), 1u);
+}
+
+TEST_F(DeadLetterQueueTest, ReplaySubscriberCanDisableWithoutSelfDeadlock) {
+    const auto entry = dlq_->enqueue(
+        makeEvent("subscriber-disable", "disable"), "test", 1);
+    std::promise<void> callback_completed;
+    auto callback_future = callback_completed.get_future();
+    auto subscription = changefeed_->subscribe(
+        {},
+        [&](const Changefeed::ChangeEvent&) {
+            dlq_->setEnabled(false);
+            callback_completed.set_value();
+        });
+
+    std::promise<Changefeed::ChangeEvent> replay_result;
+    auto replay_future = replay_result.get_future();
+    std::thread replay_thread([&] {
+        try {
+            replay_result.set_value(
+                dlq_->replay(entry.dlq_sequence, *changefeed_));
+        } catch (...) {
+            replay_result.set_exception(std::current_exception());
+        }
+    });
+    EXPECT_EQ(
+        callback_future.wait_for(std::chrono::seconds(5)),
+        std::future_status::ready);
+    EXPECT_EQ(
+        replay_future.wait_for(std::chrono::seconds(5)),
+        std::future_status::ready);
+    replay_thread.join();
+    EXPECT_EQ(replay_future.get().key, "subscriber-disable");
+    EXPECT_FALSE(dlq_->isEnabled());
+    EXPECT_EQ(dlq_->size(), 0u);
 }
 
 // ===== DLQEntry JSON Serialization =====

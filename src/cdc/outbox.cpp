@@ -83,6 +83,8 @@ struct OutboxPublicationLease {
     int64_t expires_at_ms{0};
 };
 
+thread_local const OutboxRelay* g_active_publication_relay = nullptr;
+
 OutboxPublicationLease parsePublicationLease(const std::string& value) {
     try {
         const auto json = nlohmann::json::parse(value);
@@ -122,12 +124,6 @@ std::string serializePublicationLease(const OutboxPublicationLease& lease) {
         {"owner_id", lease.owner_id},
         {"epoch", lease.epoch},
         {"expires_at_ms", lease.expires_at_ms}}.dump();
-}
-
-int64_t wallClockMilliseconds() {
-    return static_cast<int64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch()).count());
 }
 
 } // namespace
@@ -302,7 +298,11 @@ std::string OutboxRecord::legacyEnvelopeId(uint64_t outbox_sequence) {
 // OutboxWriter helpers
 // ============================================================
 
-OutboxWriter::OutboxWriter(rocksdb::TransactionDB *db, rocksdb::ColumnFamilyHandle *cf) : db_(db), cf_(cf) {
+OutboxWriter::OutboxWriter(
+    rocksdb::TransactionDB* db,
+    rocksdb::ColumnFamilyHandle* cf,
+    bool enabled)
+    : db_(db), cf_(cf), enabled_(enabled) {
     if (!db_) {
         throw error::invalidArgument("OutboxWriter: db cannot be null");
     }
@@ -336,6 +336,8 @@ uint64_t OutboxWriter::nextSequence() {
 }
 
 uint64_t OutboxWriter::reserveSequenceRange(size_t count) {
+    std::lock_guard<std::recursive_mutex> enabled_lock(enabled_mutex_);
+    requireEnabled();
     if (count == 0) {
         throw error::invalidArgument(
             "OutboxWriter: sequence reservation count must be greater than zero");
@@ -400,6 +402,8 @@ uint64_t OutboxWriter::reserveSequenceRange(size_t count) {
 // ============================================================
 
 OutboxRecord &OutboxWriter::writeToOutbox(rocksdb::Transaction *txn, OutboxRecord &rec) {
+    std::lock_guard<std::recursive_mutex> enabled_lock(enabled_mutex_);
+    requireEnabled();
     if (!txn) {
         throw error::invalidArgument("OutboxWriter::writeToOutbox: txn cannot be null");
     }
@@ -455,6 +459,8 @@ OutboxRecord &OutboxWriter::writeToOutbox(rocksdb::Transaction *txn, OutboxRecor
 
 OutboxRecord &OutboxWriter::writeToOutbox(
     RocksDBWrapper::TransactionWrapper& txn, OutboxRecord& rec) {
+    std::lock_guard<std::recursive_mutex> enabled_lock(enabled_mutex_);
+    requireEnabled();
     uint64_t sequence = 0;
     bool sequence_loaded = false;
     auto& result = writeToOutbox(
@@ -467,6 +473,8 @@ OutboxRecord& OutboxWriter::writeReservedToOutbox(
     RocksDBWrapper::TransactionWrapper& txn,
     OutboxRecord& rec,
     uint64_t sequence) {
+    std::lock_guard<std::recursive_mutex> enabled_lock(enabled_mutex_);
+    requireEnabled();
     if (rec.key.empty()) {
         throw error::invalidArgument(
             "OutboxWriter::writeReservedToOutbox: record key cannot be empty");
@@ -522,6 +530,8 @@ OutboxRecord& OutboxWriter::writeToOutbox(
     OutboxRecord& rec,
     uint64_t& sequence,
     bool& sequence_loaded) {
+    std::lock_guard<std::recursive_mutex> enabled_lock(enabled_mutex_);
+    requireEnabled();
     if (!sequence_loaded) {
         auto sequence_result = txn.getForUpdateChecked(SEQUENCE_KEY);
         if (!sequence_result) {
@@ -574,6 +584,25 @@ void OutboxWriter::publishSequence(
     }
 }
 
+void OutboxWriter::setEnabled(bool enabled) {
+    std::lock_guard<std::recursive_mutex> enabled_lock(enabled_mutex_);
+    enabled_.store(enabled, std::memory_order_release);
+}
+
+bool OutboxWriter::isEnabled() const {
+    std::lock_guard<std::recursive_mutex> enabled_lock(enabled_mutex_);
+    return enabled_.load(std::memory_order_acquire);
+}
+
+void OutboxWriter::requireEnabled() const {
+    if (!isEnabled()) {
+        throw CDCException(
+            ErrorCode::INVALID_CONFIGURATION,
+            ErrorSeverity::FAILURE,
+            "OutboxWriter is disabled");
+    }
+}
+
 // ============================================================
 // OutboxRelay helpers
 // ============================================================
@@ -583,7 +612,8 @@ OutboxRelay::OutboxRelay(rocksdb::TransactionDB *db, rocksdb::ColumnFamilyHandle
     : db_(db), cf_(cf), changefeed_(changefeed), config_(std::move(config)),
       instance_id_(config_.instance_id.empty()
                        ? ::utils::generate_uuid_v4()
-                       : std::move(config_.instance_id)) {
+                       : std::move(config_.instance_id)),
+      wall_clock_([] { return std::chrono::system_clock::now(); }) {
     if (!db_) {
         throw error::invalidArgument("OutboxRelay: db cannot be null");
     }
@@ -591,6 +621,17 @@ OutboxRelay::OutboxRelay(rocksdb::TransactionDB *db, rocksdb::ColumnFamilyHandle
         throw error::invalidArgument(
             "OutboxRelay: publication lease duration must be positive");
     }
+    enabled_.store(config_.enabled, std::memory_order_release);
+}
+
+OutboxRelay::OutboxRelay(
+    rocksdb::TransactionDB* db,
+    rocksdb::ColumnFamilyHandle* cf,
+    Changefeed& changefeed,
+    OutboxRelayConfig config,
+    std::shared_ptr<utils::IWallClockProvider> wall_clock)
+    : OutboxRelay(db, cf, changefeed, std::move(config)) {
+    wall_clock_ = utils::wallClockProvider(std::move(wall_clock));
 }
 
 OutboxRelay::~OutboxRelay() {
@@ -731,7 +772,9 @@ bool OutboxRelay::acquirePublicationLease() {
         return false;
     }
 
-    const auto now_ms = wallClockMilliseconds();
+    const auto now_ms = static_cast<int64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            wall_clock_().time_since_epoch()).count());
     const auto duration_ms = static_cast<int64_t>(
         config_.publication_lease_ms.count());
     if (duration_ms > 0 &&
@@ -811,7 +854,9 @@ bool OutboxRelay::fencePublicationTransaction(
     }
 
     const auto current = parsePublicationLease(persisted);
-    const auto now_ms = wallClockMilliseconds();
+    const auto now_ms = static_cast<int64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            wall_clock_().time_since_epoch()).count());
     if (current.owner_id != instance_id_ ||
         current.epoch != lease_epoch_ ||
         current.expires_at_ms <= now_ms) {
@@ -1396,6 +1441,14 @@ bool OutboxRelay::relayRecord(uint64_t outbox_sequence) {
 
     bool marker_observed_during_publish = false;
     bool lease_lost_during_publish = false;
+    const auto previous_publication_relay = g_active_publication_relay;
+    g_active_publication_relay = this;
+    struct PublicationThreadGuard {
+        const OutboxRelay* previous;
+        ~PublicationThreadGuard() {
+            g_active_publication_relay = previous;
+        }
+    } publication_thread_guard{previous_publication_relay};
     try {
         (void)changefeed_.recordEventAtomically(
             event,
@@ -1475,6 +1528,12 @@ bool OutboxRelay::relayRecord(uint64_t outbox_sequence) {
 
 size_t OutboxRelay::relayOnce() {
     std::lock_guard<std::mutex> relay_lock(relay_mutex_);
+    if (!enabled_.load(std::memory_order_acquire)) {
+        throw CDCException(
+            ErrorCode::INVALID_CONFIGURATION,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay is disabled");
+    }
     if (!acquirePublicationLease()) {
         return 0;
     }
@@ -1545,6 +1604,13 @@ void OutboxRelay::relayThreadFunc() {
  * @details Calls: compare_exchange_strong(), std::thread(), THEMIS_INFO(), count().
  */
 void OutboxRelay::start() {
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    if (!isEnabled()) {
+        throw CDCException(
+            ErrorCode::INVALID_CONFIGURATION,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay is disabled");
+    }
     bool expected = false;
     if (!running_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
         return; // already running
@@ -1558,12 +1624,24 @@ void OutboxRelay::start() {
  * @details Calls: exchange(), notify_all(), joinable(), join(), THEMIS_INFO().
  */
 void OutboxRelay::stop() {
-    if (!running_.exchange(false, std::memory_order_acq_rel)) {
-        return; // was not running
+    if (g_active_publication_relay == this) {
+        // A synchronous publication subscriber requested stop. Defer joining
+        // and final drain to the relay thread's external owner.
+        running_.store(false, std::memory_order_release);
+        cv_.notify_all();
+        return;
     }
-    cv_.notify_all();
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    const bool was_running =
+        running_.exchange(false, std::memory_order_acq_rel);
+    if (was_running) {
+        cv_.notify_all();
+    }
     if (relay_thread_.joinable()) {
         relay_thread_.join();
+    }
+    if (!was_running) {
+        return;
     }
     try {
         // Graceful host shutdown drains work committed before request
@@ -1644,6 +1722,28 @@ uint64_t OutboxRelay::totalRelayed() const {
 
 uint64_t OutboxRelay::totalFailed() const {
     return total_failed_.load(std::memory_order_relaxed);
+}
+
+void OutboxRelay::setEnabled(bool enabled) {
+    if (g_active_publication_relay == this) {
+        // Mutation is visible to subsequent batches without re-entering the
+        // relay mutex currently held by this publication callback.
+        enabled_.store(enabled, std::memory_order_release);
+        return;
+    }
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    std::lock_guard<std::mutex> relay_lock(relay_mutex_);
+    if (running_.load(std::memory_order_acquire)) {
+        throw CDCException(
+            ErrorCode::INVALID_CONFIGURATION,
+            ErrorSeverity::FAILURE,
+            "OutboxRelay feature state cannot change while running");
+    }
+    enabled_.store(enabled, std::memory_order_release);
+}
+
+bool OutboxRelay::isEnabled() const {
+    return enabled_.load(std::memory_order_acquire);
 }
 
 } // namespace cdc

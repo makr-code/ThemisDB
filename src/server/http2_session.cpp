@@ -152,6 +152,14 @@ void Http2Session::start() {
     doHandshake();
 }
 
+void Http2Session::cancel() {
+    cancelReadTimer();
+    cancelWriteTimer();
+    boost::system::error_code ignored;
+    stream_.next_layer().shutdown(tcp::socket::shutdown_both, ignored);
+    stream_.next_layer().close(ignored);
+}
+
 /**
  * @brief Do Handshake.
  * @details Calls: shared_from_this(), armReadTimer(), async_handshake(), onHandshake().

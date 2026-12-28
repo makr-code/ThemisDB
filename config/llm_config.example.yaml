@@ -14,7 +14,8 @@ llm:
   # Default plugin to use
   default_plugin: "llamacpp"
   
-  # Plugin discovery paths
+  # Plugin module loading paths only. These paths do not discover model
+  # artifacts and are not model-selection authority.
   plugin_paths:
     - "/usr/local/lib/themis/plugins"
     - "./plugins"
@@ -22,6 +23,46 @@ llm:
   
   # Auto-load plugins at startup
   auto_load: true
+
+  # Capability and task policy references are explicit and fail closed. The
+  # runtime must not scan directories, infer models from filenames, or select
+  # from the open-weight catalog without a registered capability manifest and
+  # an explicitly requested profile.
+  selection:
+    discovery_enabled: false
+    discovery_authority: false
+    # Populate with reviewed deployment artifacts and their measured evidence.
+    capability_manifest_files: []
+    profile_files: []
+    # A request must supply an explicit registered profile; no default is
+    # authorized until the deployment provides one.
+    default_profile_ref: ""
+    model_catalog_ref: "config/llm_open_weight_library.yaml"
+    model_catalog_authoritative: false
+    leaderboard_authoritative: false
+
+  # Exact placement requests are supplied per model. `kv_residency` is
+  # required and never inferred:
+  #   gpu-only                              -> offload_kqv=true, fail closed
+  #   host-only                             -> offload_kqv=false, exact host budget
+  #   prefer-gpu-with-host-if-infeasible    -> exact GPU attempt; host only
+  #                                            when this explicit policy
+  #                                            authorizes that fallback
+  # Keep type_k/type_v pinned through one kv_cache_precision value.
+  placement_request_example:
+    kv_residency: "gpu-only"
+    kv_cache_precision: "f16"
+    safety_reserve_bytes: 1073741824
+
+  # Content-free portfolio telemetry. Digests belong in response metadata,
+  # never in Prometheus labels. Prompt, completion and retrieved content are
+  # intentionally not supported telemetry fields.
+  telemetry:
+    prometheus_enabled: true
+    response_metadata_enabled: true
+    include_content: false
+    include_retrieved_content: false
+    include_digests_in_labels: false
 
 # ═══════════════════════════════════════════════════════════
 # llama.cpp Plugin Configuration

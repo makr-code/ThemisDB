@@ -1,0 +1,1 @@
+include("C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/knowledge/module_knowledge_test_knowledge_gap_retrieval_callback_focused[1]_include-${CTEST_CONFIGURATION_TYPE}.cmake")

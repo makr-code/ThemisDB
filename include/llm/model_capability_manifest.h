@@ -47,8 +47,25 @@ private:
 
 enum class ModelArchitecture { Dense, MoE };
 enum class ModelAttention { Full, Flash, Sparse, Linear };
+enum class ModelCapabilityStatus { BackendNative, Unsupported };
 enum class ModelDraftStrategy { None, DraftModel, PromptLookup, NativeMultiToken };
 enum class ModelLocality { Local, Cluster, Provider };
+struct ModelCapabilityManifest;
+
+/**
+ * @brief Runtime disposition of a manifest attention declaration.
+ *
+ * Sparse and linear declarations remain provenance for the model contract,
+ * but are explicitly UNSUPPORTED until the pinned backend exposes a
+ * post-create-verifiable control. Full and Flash require context validation.
+ */
+[[nodiscard]] ModelCapabilityStatus attentionCapabilityStatus(
+    ModelAttention attention) noexcept;
+
+/// Layer looping is unsupported until a backend supplies declaration and
+/// post-context verification APIs. A manifest declaration alone is not enough.
+[[nodiscard]] ModelCapabilityStatus layerLoopCapabilityStatus(
+    const ModelCapabilityManifest& manifest) noexcept;
 
 /// Resource envelope declared by an immutable model artifact manifest.
 struct ModelMemoryEnvelope {

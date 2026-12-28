@@ -1,0 +1,1 @@
+C:/Projects/ThemisDB/_artifacts/batch-c-review/bin/tests_by_module/transaction/Release/test_transaction_fault_injection_phase3_focused.exe

@@ -1,11 +1,13 @@
 # CDC Kafka Producer Configuration
 # See include/cdc/kafka_cdc_producer.h (KafkaProducerConfig) for full field reference.
 #
-# This file is loaded when THEMIS_ENABLE_KAFKA is defined at build time.
-# Sensitive values (sasl_password) must be resolved via ConfigPathResolver
-# and are never logged.
+# Reference shape for the cdc.kafka section of the process configuration.
+# The server reads this transport from its main config; it does not
+# independently load this file. Keep enabled=false unless features.cdc=true and
+# a startup-verified Kafka broker is available.
 
 kafka:
+  enabled: false
   # Comma-separated initial broker addresses.
   brokers: "localhost:9092"
 
@@ -27,6 +29,17 @@ kafka:
 
   # How often the delivery-report poll loop runs (milliseconds).
   poll_interval_ms: 500
+
+  # Startup and delivery bounds. Invalid/unavailable configured transport
+  # aborts server startup rather than silently disabling Kafka.
+  broker_startup_timeout_ms: 5000
+  delivery_timeout_ms: 10000
+  retry_backoff_ms: 100
+  max_delivery_retries: 3
+  max_queue_messages: 1024
+
+  # Durable checkpoint namespace in the host's Changefeed RocksDB identity.
+  checkpoint_id: "kafka-cdc-primary"
 
   # Maximum time a batch is held before being sent (milliseconds).
   linger_ms: 5

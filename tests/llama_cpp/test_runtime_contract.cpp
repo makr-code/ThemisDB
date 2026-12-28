@@ -61,8 +61,10 @@ TEST(LlamaCppRuntimeContractTests, BackendUnavailableDraftPathFailsClosed) {
     LlamaCppPlugin plugin;
     InferenceRequest request;
     request.prompt = "draft";
-    EXPECT_THROW((void)plugin.generateDraftTokens(request, 1, 32),
-                 std::runtime_error);
+    const auto opened =
+        plugin.openDraftGenerationSession(request, 1);
+    EXPECT_EQ(opened.outcome.status, MultiTokenStatus::UNSUPPORTED);
+    EXPECT_EQ(opened.session, nullptr);
 }
 
 TEST(LlamaCppRuntimeContractTests, AdapterImportCannotSucceedWithoutRuntime) {

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-25"
+Last Updated: "2026-12-27"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,8 +14,25 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Modules and APIs
 
-Datum: 2026-12-25
+Datum: 2026-12-27
 Status: Active
+
+## LLM partial-offload evidence boundary (2026-12-27)
+
+- The retained
+  [`LLM_EFFICIENT_INFERENCE_12GB_VULKAN_EVIDENCE.md`](../../ai_working/LLM_EFFICIENT_INFERENCE_12GB_VULKAN_EVIDENCE.md)
+  establishes a measured, pinned llama.cpp/Vulkan backend result for the
+  8–16 GB partial-offload profile only: a Qwen3 Coder 30B A3B Instruct Q4_K_M
+  artifact, 20 GPU layers on an RTX 3060 12 GiB, successful 8K/32K smoke runs
+  and a 30-minute mixed 8K run with 137/137 HTTP 200 responses and no
+  OOM/error matches.
+- This is backend evidence, not product-complete or release-qualified ThemisDB
+  behavior. The `LLMPluginManager`/server E2E, quality, production placement
+  verification remains open. On 12 GB Vulkan, 256K is operational only with
+  explicitly configured host KV and is not performance-qualified; GPU-only KV
+  is infeasible. Clean CMake build gates remain open.
+- The 24 GB discrete-GPU and 48 GB unified-memory profiles remain open; do not
+  transfer the 12 GB Vulkan measurement to either profile.
 
 ## Batch B1 MCP read composition (2026-12-24)
 
@@ -419,12 +436,12 @@ Status: Active
 
 #### MCP tool-group implementation status (2026-12-01)
 
-- Group 1 registers `kg_neighbours` and `kg_shortest_path` through the
-  transport default set; the graph module explicitly contributes
-  `kg_node_properties`. The planned `kg_subgraph` remains absent. `max_nodes` is
-  applied after the full query result returns; `max_hops` does not bound
-  shortest-path execution. Focused graph-tool tests lack successful mapped
-  results and positive work-limit coverage. See
+- Group 1 is graph-owned: `kg_node_properties` uses the tenant entity service,
+  while `kg_neighbours` and `kg_shortest_path` use
+  `GraphTraversalOperation` over the exact host-owned `GraphIndexManager`,
+  policy engine, authentication middleware and database tenant. Provider calls
+  are `boundedBfs()` and `boundedShortestPath()`; no MCP tool-to-tool, AQL or
+  post-truncation path remains. The planned `kg_subgraph` remains absent. See
   [SVR-MCP-GRAPH-01](../../src/server/ROADMAP.md#short-term-3-6-months).
   `kg_node_properties` has a separate graph-owned canonical read path and does
   not use raw or AQL fallback.

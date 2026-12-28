@@ -54,12 +54,18 @@ WsTransport::~WsTransport() {
  * @details Calls: lock(), find(), end(), emplace(), THEMIS_INFO().
  */
 
-void WsTransport::addSession(const std::string& session_id) {
+uint64_t WsTransport::addSession(const std::string& session_id) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (sessions_.find(session_id) == sessions_.end()) {
-        sessions_.emplace(session_id, Session{session_id, {}, 0});
-        THEMIS_INFO("WsTransport: session registered: {}", session_id);
+    auto existing = sessions_.find(session_id);
+    if (existing != sessions_.end()) {
+        return existing->second.generation;
     }
+    const uint64_t generation = next_session_generation_++;
+    sessions_.emplace(
+        session_id,
+        Session{session_id, generation, {}, 0});
+        THEMIS_INFO("WsTransport: session registered: {}", session_id);
+    return generation;
 }
 
 /**
@@ -150,6 +156,7 @@ WsTransport::PollResult WsTransport::pollAndDeliver(
     // Phase 1: snapshot the active subscriptions (fast, under lock).
     struct QueryItem {
         std::string session_id = {};
+        uint64_t session_generation{0};
         std::string sub_id = {};
         Changefeed::ListOptions opts;
     };
@@ -169,7 +176,8 @@ WsTransport::PollResult WsTransport::pollAndDeliver(
                 if (!sub.filter.event_types.empty()) {
                     opts.event_types = sub.filter.event_types;
                 }
-                query_items.push_back({sid, sub_id, std::move(opts)});
+                query_items.push_back(
+                    {sid, session.generation, sub_id, std::move(opts)});
             }
         }
     }
@@ -181,6 +189,7 @@ WsTransport::PollResult WsTransport::pollAndDeliver(
     // Phase 2: query changefeed without holding the mutex (may take time).
     struct QueryResult {
         std::string session_id = {};
+        uint64_t session_generation{0};
         std::string sub_id = {};
         std::vector<Changefeed::ChangeEvent> events;
     };
@@ -190,7 +199,11 @@ WsTransport::PollResult WsTransport::pollAndDeliver(
         try {
             auto events = changefeed_->listEvents(item.opts);
             if (!events.empty()) {
-                results.push_back({item.session_id, item.sub_id, std::move(events)});
+                results.push_back({
+                    item.session_id,
+                    item.session_generation,
+                    item.sub_id,
+                    std::move(events)});
             }
         } catch (const std::exception& ex) {
             THEMIS_ERROR("WsTransport: changefeed query failed for session {} sub {}: {}",
@@ -209,11 +222,16 @@ WsTransport::PollResult WsTransport::pollAndDeliver(
     // Phase 3: apply back-pressure checks and update sequence pointers (under lock).
     struct Delivery {
         std::string session_id = {};
+        uint64_t session_generation{0};
         std::string sub_id = {};
         std::vector<Changefeed::ChangeEvent> events;
     };
     std::vector<Delivery> deliveries;
-    std::vector<std::string> overflow_sessions;
+    struct OverflowSession {
+        std::string session_id;
+        uint64_t generation;
+    };
+    std::vector<OverflowSession> overflow_sessions;
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -223,6 +241,9 @@ WsTransport::PollResult WsTransport::pollAndDeliver(
                 continue; // session was removed while we queried
             }
             Session& session = sit->second;
+            if (session.generation != result.session_generation) {
+                continue;
+            }
 
             auto sub_it = session.subscriptions.find(result.sub_id);
             if (sub_it == session.subscriptions.end()) {
@@ -236,9 +257,18 @@ WsTransport::PollResult WsTransport::pollAndDeliver(
                             "(pending={}, new={}), closing with 1011",
                             result.session_id, session.pending_events,
                             result.events.size());
-                if (std::find(overflow_sessions.begin(), overflow_sessions.end(),
-                              result.session_id) == overflow_sessions.end()) {
-                    overflow_sessions.push_back(result.session_id);
+                const auto exists = std::any_of(
+                    overflow_sessions.begin(),
+                    overflow_sessions.end(),
+                    [&](const OverflowSession& overflow) {
+                        return overflow.session_id == result.session_id &&
+                               overflow.generation ==
+                                   result.session_generation;
+                    });
+                if (!exists) {
+                    overflow_sessions.push_back({
+                        result.session_id,
+                        result.session_generation});
                 }
                 poll_result.complete = false;
                 poll_result.failed += result.events.size();
@@ -248,7 +278,11 @@ WsTransport::PollResult WsTransport::pollAndDeliver(
             }
 
             session.pending_events += result.events.size();
-            deliveries.push_back({result.session_id, result.sub_id, std::move(result.events)});
+            deliveries.push_back({
+                result.session_id,
+                result.session_generation,
+                result.sub_id,
+                std::move(result.events)});
         }
     }
 
@@ -273,7 +307,10 @@ WsTransport::PollResult WsTransport::pollAndDeliver(
                 }
 
                 const auto provider_result =
-                    send_fn(delivery.session_id, frame.dump());
+                    send_fn(
+                        delivery.session_id,
+                        delivery.session_generation,
+                        frame.dump());
                 if (provider_result.isComplete()) {
                     const uint64_t count =
                         std::max<std::uint64_t>(1, provider_result.completed_count);
@@ -315,6 +352,9 @@ WsTransport::PollResult WsTransport::pollAndDeliver(
             std::lock_guard<std::mutex> lock(mutex_);
             auto it = sessions_.find(delivery.session_id);
             if (it != sessions_.end()) {
+                if (it->second.generation != delivery.session_generation) {
+                    continue;
+                }
                 if (committed_sequence != 0) {
                     auto sub = it->second.subscriptions.find(delivery.sub_id);
                     if (sub != it->second.subscriptions.end()) {
@@ -334,19 +374,38 @@ WsTransport::PollResult WsTransport::pollAndDeliver(
     }
 
     // Phase 5: close and remove overflow sessions.
-    for (const auto& sid : overflow_sessions) {
+    for (const auto& overflow : overflow_sessions) {
         total_overflow_closes_++;
         if (metrics_) {
             metrics_->ws_overflow_total++;
         }
         if (close_fn) {
             try {
-                close_fn(sid);
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    const auto it = sessions_.find(overflow.session_id);
+                    if (it == sessions_.end() ||
+                        it->second.generation != overflow.generation) {
+                        continue;
+                    }
+                }
+                close_fn(overflow.session_id, overflow.generation);
             } catch (const std::exception& ex) {
-                THEMIS_ERROR("WsTransport: close_fn threw for session {}: {}", sid, ex.what());
+                THEMIS_ERROR(
+                    "WsTransport: close_fn threw for session {} generation {}: {}",
+                    overflow.session_id,
+                    overflow.generation,
+                    ex.what());
             }
         }
-        removeSession(sid);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto it = sessions_.find(overflow.session_id);
+            if (it != sessions_.end() &&
+                it->second.generation == overflow.generation) {
+                sessions_.erase(it);
+            }
+        }
     }
 
     return poll_result;
@@ -405,7 +464,7 @@ void WsTransport::scheduleNextPoll() {
         if (ec || !polling_active_.load()) {
             return;
         }
-        pollAndDeliver(bg_send_fn_, bg_close_fn_);
+        (void)pollAndDeliver(bg_send_fn_, bg_close_fn_);
         scheduleNextPoll();
     });
 }

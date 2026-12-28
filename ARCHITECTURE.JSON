@@ -91,6 +91,24 @@
       "type": "wave_report"
     },
     {
+      "name": "BATCH_B13_MCP_RETRIEVAL_PLAN.md",
+      "sha256_prefix": "f664004d5867caaf",
+      "size_bytes": "3589",
+      "type": "wave_report"
+    },
+    {
+      "name": "BATCH_B14_MCP_RAG_RETRIEVE_PLAN.md",
+      "sha256_prefix": "350fa82977a9d44d",
+      "size_bytes": "3349",
+      "type": "wave_report"
+    },
+    {
+      "name": "BATCH_B15_MCP_ERROR_INTROSPECTION_PLAN.md",
+      "sha256_prefix": "0ee6c10928660184",
+      "size_bytes": "2942",
+      "type": "wave_report"
+    },
+    {
       "name": "BATCH_B2_MCP_ENTITY_READ_PLAN.md",
       "sha256_prefix": "e891107233f97982",
       "size_bytes": "2129",
@@ -157,6 +175,12 @@
       "type": "wave_report"
     },
     {
+      "name": "BATCH_E_SELECTION_ADMISSION_COMPLETION.md",
+      "sha256_prefix": "c44b449621a12a42",
+      "size_bytes": "1051",
+      "type": "wave_report"
+    },
+    {
       "name": "BENCHMARK_COMPARABILITY_PLAN.md",
       "sha256_prefix": "78d87947edee52a5",
       "size_bytes": "5667",
@@ -209,6 +233,12 @@
       "sha256_prefix": "3b035bb5699678c1",
       "size_bytes": "1898",
       "type": "design"
+    },
+    {
+      "name": "CDC_PARALLEL_PRODUCTION_BATCH.md",
+      "sha256_prefix": "700087023a0dfdb6",
+      "size_bytes": "2332",
+      "type": "wave_report"
     },
     {
       "name": "CDC_SSE_SINGLE_OWNER_PLAN.md",
@@ -311,6 +341,12 @@
       "sha256_prefix": "d3ddb27f4f53a064",
       "size_bytes": "9077",
       "type": "report"
+    },
+    {
+      "name": "CORE_NEAR_PARALLEL_BATCH_PLAN.md",
+      "sha256_prefix": "ea189ae27410a60f",
+      "size_bytes": "1506",
+      "type": "wave_report"
     },
     {
       "name": "CORE_QUICKWIN_PLAN_2026-05-27.md",
@@ -637,9 +673,21 @@
       "type": "session_summary"
     },
     {
+      "name": "LLM_EFFICIENT_INFERENCE_12GB_VULKAN_EVIDENCE.json",
+      "sha256_prefix": "905bb7c19e58ad80",
+      "size_bytes": "4449",
+      "type": "json"
+    },
+    {
+      "name": "LLM_EFFICIENT_INFERENCE_12GB_VULKAN_EVIDENCE.md",
+      "sha256_prefix": "6c299cb73c717b9a",
+      "size_bytes": "5619",
+      "type": "report"
+    },
+    {
       "name": "LLM_EFFICIENT_INFERENCE_ARCHITECTURE_IMPLEMENTATION_PLAN.md",
-      "sha256_prefix": "a0b0ea2473aa4fd1",
-      "size_bytes": "21624",
+      "sha256_prefix": "64f27196a5cb029e",
+      "size_bytes": "22719",
       "type": "design"
     },
     {
@@ -725,6 +773,12 @@
       "sha256_prefix": "5bdab5b3deb52dc7",
       "size_bytes": "60388",
       "type": "report"
+    },
+    {
+      "name": "OUTER_LAYER_P0_BATCH_PLAN.md",
+      "sha256_prefix": "529713f7e65d43d9",
+      "size_bytes": "1170",
+      "type": "wave_report"
     },
     {
       "name": "PARALLEL_D_A_EXECUTION_PLAN.md",
@@ -3389,7 +3443,7 @@
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "924a3c2b41ced01d"
+      "sha256_prefix": "0a147aa9c8ba798f"
     },
     {
       "category": "governance",
@@ -3399,7 +3453,7 @@
     {
       "category": "governance",
       "path": "FUTURE_ENHANCEMENTS.md",
-      "sha256_prefix": "8490a071159a1e89"
+      "sha256_prefix": "4871a78dde9d6355"
     },
     {
       "category": "governance",
@@ -7589,7 +7643,7 @@
     {
       "category": "docs",
       "path": "docs/llm_orchestration/README.md",
-      "sha256_prefix": "5bf936916f5a6588"
+      "sha256_prefix": "ca95e9fcd36fc553"
     },
     {
       "category": "docs",
@@ -9902,7 +9956,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-28T06:48:51.971215+00:00",
+  "generated_at": "2026-12-28T07:11:44.462724+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -11809,18 +11863,18 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "924a3c2b41ced01d",
-    "FUTURE_ENHANCEMENTS.md": "8490a071159a1e89",
+    "ARCHITECTURE.md": "0a147aa9c8ba798f",
+    "FUTURE_ENHANCEMENTS.md": "4871a78dde9d6355",
     "ROADMAP.md": "df5bc7908a5ec443",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "1a2927624982591a",
     "ai_context/api_contracts/": "575cace3a94de55a",
-    "ai_context/developer_llm_wiki/": "b3846ee5a35a3412",
-    "ai_working/": "b3e6d95d12fe77f5",
-    "docs/": "8fd4805fee79d8ac"
+    "ai_context/developer_llm_wiki/": "19785180711473e5",
+    "ai_working/": "f6cc77daa550013b",
+    "docs/": "e7c765dcc0ba8e07"
   },
   "statistics": {
-    "ai_working_artifact_count": 472,
+    "ai_working_artifact_count": 481,
     "documentation_source_count": 1303,
     "isolated_module_count": 31,
     "modules_with_api_contracts": 6,

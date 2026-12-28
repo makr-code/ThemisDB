@@ -342,6 +342,27 @@ bool ModelRouter::unregisterCapabilityManifest(const std::string& model_id) {
     return true;
 }
 
+void ModelRouter::registerSelectionProfile(const ModelSelectionProfile& profile) {
+    profile.validate();
+    std::lock_guard<std::mutex> lk(mutex_);
+    const auto [it, inserted] =
+        selection_profiles_.emplace(profile.profile_id, profile);
+    if (!inserted) {
+        if (it->second.toJson() == profile.toJson()) {
+            throw ModelContractError(ModelContractErrorCode::DuplicateModelId,
+                                     "Duplicate selection profile ID");
+        }
+        throw ModelContractError(ModelContractErrorCode::ConflictingManifest,
+                                 "Conflicting selection profiles for ID '" +
+                                     profile.profile_id + "'");
+    }
+}
+
+bool ModelRouter::unregisterSelectionProfile(const std::string& profile_id) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    return selection_profiles_.erase(profile_id) != 0;
+}
+
 void ModelRouter::registerPluginCapabilityManifest(
     const ILLMPlugin& plugin,
     const std::string& expected_artifact_sha256,
@@ -377,7 +398,54 @@ ModelSelectionDecision ModelRouter::select(
         std::lock_guard<std::mutex> lk(mutex_);
         manifests = capability_manifests_;
     }
-    return ModelSelectionPolicy::select(profile, inventory, manifests, rule_model_id);
+    auto decision =
+        ModelSelectionPolicy::select(profile, inventory, manifests, rule_model_id);
+    if (decision.selected || profile.fallback_profile_id.empty()) {
+        return decision;
+    }
+
+    ModelSelectionProfile fallback;
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        const auto it = selection_profiles_.find(profile.fallback_profile_id);
+        if (it == selection_profiles_.end()) {
+            decision.attempted_fallback_profile_id = profile.fallback_profile_id;
+            decision.fallback_reason =
+                "named fallback profile is not registered: " +
+                profile.fallback_profile_id;
+            decision.reason += "; " + decision.fallback_reason;
+            return decision;
+        }
+        fallback = it->second;
+    }
+    if (fallback.profile_id != profile.fallback_profile_id) {
+        decision.attempted_fallback_profile_id = profile.fallback_profile_id;
+        decision.fallback_reason = "named fallback profile identity mismatch";
+        decision.reason += "; " + decision.fallback_reason;
+        return decision;
+    }
+
+    // A primary routing rule constrains only the primary profile.  The
+    // explicitly named fallback has its own pinned candidate set and must not
+    // inherit a rule target that it did not authorize.
+    auto fallback_decision =
+        ModelSelectionPolicy::select(fallback, inventory, manifests);
+    const auto primary_reason =
+        toString(decision.reason_code) + std::string(": ") + decision.reason;
+    fallback_decision.attempted_fallback_profile_id = profile.fallback_profile_id;
+    fallback_decision.fallback_reason = primary_reason;
+    if (fallback_decision.selected && fallback_decision.plan) {
+        fallback_decision.plan->fallback_from_profile_id = profile.profile_id;
+        fallback_decision.plan->fallback_reason = primary_reason;
+        fallback_decision.reason =
+            "selected explicitly named fallback profile '" +
+            fallback.profile_id + "' after " + primary_reason;
+    } else {
+        fallback_decision.reason =
+            primary_reason + "; named fallback '" + fallback.profile_id +
+            "' rejected: " + fallback_decision.reason;
+    }
+    return fallback_decision;
 }
 
 } // namespace llm

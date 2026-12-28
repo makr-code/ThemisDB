@@ -18,6 +18,7 @@ nlohmann::json cpuPlacement(const std::string& model_id,
             {"quantization", "f16"},
             {"attention", "full"},
             {"placement_profile", "cpu-dominant"},
+            {"kv_residency", "host-only"},
             {"host", {
                 {"schema_version", 1},
                 {"generation", 1},
@@ -40,6 +41,22 @@ nlohmann::json cpuPlacement(const std::string& model_id,
 TEST(LlamaPlacementIntegration, PublicLoadRejectsMissingPlacement) {
     themis::llamacpp::LlamaCppPlugin plugin;
     EXPECT_FALSE(plugin.loadModel("missing.gguf", nlohmann::json::object()));
+    EXPECT_FALSE(plugin.isModelLoaded());
+}
+
+TEST(LlamaPlacementIntegration, PublicLoadRejectsMissingKvResidencyPolicy) {
+    auto config = cpuPlacement("missing-policy.gguf", std::string(64, '0'));
+    config["placement_request"].erase("kv_residency");
+    themis::llamacpp::LlamaCppPlugin plugin;
+    EXPECT_FALSE(plugin.loadModel("missing-policy.gguf", config));
+    EXPECT_FALSE(plugin.isModelLoaded());
+}
+
+TEST(LlamaPlacementIntegration, PublicLoadRejectsUnknownKvResidencyPolicy) {
+    auto config = cpuPlacement("unknown-policy.gguf", std::string(64, '0'));
+    config["placement_request"]["kv_residency"] = "auto";
+    themis::llamacpp::LlamaCppPlugin plugin;
+    EXPECT_FALSE(plugin.loadModel("unknown-policy.gguf", config));
     EXPECT_FALSE(plugin.isModelLoaded());
 }
 

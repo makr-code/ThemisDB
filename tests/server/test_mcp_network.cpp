@@ -13,6 +13,7 @@
 #include "index/index_list_read_operation.h"
 #include "index/detail/vector_ownership_schema.h"
 #include "index/graph_index.h"
+#include "index/property_graph.h"
 #include "index/secondary_index.h"
 #include "index/vector_index.h"
 #include "metadata/imetadata_security_provider.h"
@@ -2589,7 +2590,8 @@ TEST_F(McpNetworkTest, StreamableHttpSseDiscoversServerAndRejectsMismatchedMetad
                 names,
                 (std::set<std::string>{
                     "explain_query", "get_entity", "get_schema", "get_stats",
-                    "kg_node_properties", "list_indexes", "query",
+                    "kg_neighbours", "kg_node_properties",
+                    "kg_shortest_path", "list_indexes", "query",
                     "schema_diff", "schema_validate", "vector_index_list",
                     "vector_index_inventory"}))
                 << method << ": " << result.dump();
@@ -3613,6 +3615,8 @@ TEST_F(McpNetworkTest, NetworkMcpExposesCanonicalEntityReadOnly) {
     bool list_indexes_present = false;
     bool get_entity_present = false;
     bool graph_node_present = false;
+    bool graph_neighbours_present = false;
+    bool graph_shortest_path_present = false;
     bool vector_index_list_present = false;
     bool vector_index_inventory_present = false;
     for (const auto& tool : message["result"]["tools"]) {
@@ -3632,6 +3636,22 @@ TEST_F(McpNetworkTest, NetworkMcpExposesCanonicalEntityReadOnly) {
                 "Get all properties of a graph node from one verified collection");
             EXPECT_EQ(tool["inputSchema"]["required"],
                       json::array({"node_id", "collection"}));
+        }
+        if (tool["name"] == "kg_neighbours") {
+            graph_neighbours_present = true;
+            EXPECT_EQ(tool["inputSchema"]["required"],
+                      json::array({"node_id"}));
+            EXPECT_EQ(
+                tool["inputSchema"]["properties"]["max_nodes"]["maximum"],
+                1000);
+        }
+        if (tool["name"] == "kg_shortest_path") {
+            graph_shortest_path_present = true;
+            EXPECT_EQ(tool["inputSchema"]["required"],
+                      json::array({"from_node", "to_node"}));
+            EXPECT_EQ(
+                tool["inputSchema"]["properties"]["max_hops"]["default"],
+                10);
         }
         if (tool["name"] == "vector_index_list") {
             vector_index_list_present = true;
@@ -3654,6 +3674,8 @@ TEST_F(McpNetworkTest, NetworkMcpExposesCanonicalEntityReadOnly) {
     EXPECT_TRUE(list_indexes_present);
     EXPECT_TRUE(get_entity_present);
     EXPECT_TRUE(graph_node_present);
+    EXPECT_TRUE(graph_neighbours_present);
+    EXPECT_TRUE(graph_shortest_path_present);
     EXPECT_TRUE(vector_index_list_present);
     EXPECT_TRUE(vector_index_inventory_present);
     for (const auto& tool : message["result"]["tools"]) {
@@ -4184,6 +4206,114 @@ TEST_F(McpNetworkTest,
 }
 
 TEST_F(McpNetworkTest,
+       BoundedGraphTraversalSucceedsOverHttpAndWebSocket) {
+    themis::PropertyGraphManager property_graph(*db_);
+    themis::BaseEntity root("network-root");
+    root.setField("id", std::string{"network-root"});
+    root.setField("kind", std::string{"source"});
+    themis::BaseEntity target("network-target");
+    target.setField("id", std::string{"network-target"});
+    target.setField("kind", std::string{"target"});
+    themis::BaseEntity edge("network-link");
+    edge.setField("id", std::string{"network-link"});
+    edge.setField("_from", std::string{"network-root"});
+    edge.setField("_to", std::string{"network-target"});
+    edge.setField("_type", std::string{"CONNECTS"});
+    edge.setField("_weight", 3.0);
+    ASSERT_TRUE(property_graph.addNode(root, "orders").ok);
+    ASSERT_TRUE(property_graph.addNode(target, "orders").ok);
+    ASSERT_TRUE(property_graph.addEdge(edge, "orders").ok);
+
+    auto request = discoverRequest("bounded-neighbours-http");
+    request["method"] = "tools/call";
+    request["params"]["name"] = "kg_neighbours";
+    request["params"]["arguments"] = {
+        {"node_id", "network-root"},
+        {"collection", "orders"},
+        {"depth", 1},
+        {"edge_types", {"CONNECTS"}},
+        {"max_nodes", 2}};
+    const auto decode_sse =
+        [](const http::response<http::string_body> &response) {
+          constexpr std::string_view prefix = "data: ";
+          EXPECT_EQ(response.result(), http::status::ok) << response.body();
+          EXPECT_EQ(response.body().rfind(prefix, 0), 0);
+          const auto end = response.body().find("\r\n\r\n");
+          EXPECT_NE(end, std::string::npos);
+          if (end == std::string::npos) {
+            return json::object();
+          }
+          return json::parse(
+              response.body().substr(prefix.size(), end - prefix.size()));
+        };
+    const auto http_message = decode_sse(postMcp(
+        request, std::string(kProtocolVersion), std::string(kOrigin),
+        "Bearer mcp-network-tenant-token"));
+    ASSERT_TRUE(http_message.contains("result")) << http_message.dump();
+    const auto http_neighbours = json::parse(
+        http_message["result"]["content"][0]["text"].get<std::string>());
+    EXPECT_EQ(http_neighbours["node_id"], "network-root");
+    EXPECT_EQ(http_neighbours["depth_reached"], 1);
+    ASSERT_EQ(http_neighbours["nodes"].size(), 2u);
+    ASSERT_EQ(http_neighbours["edges"].size(), 1u);
+    EXPECT_EQ(http_neighbours["edges"][0]["type"], "CONNECTS");
+    EXPECT_EQ(http_neighbours["edges"][0]["weight"], 3.0);
+    EXPECT_FALSE(http_message["result"]["isError"].get<bool>());
+
+    request["id"] = "bounded-neighbours-denied";
+    request["params"]["arguments"]["collection"] = "private";
+    const auto denied_message = decode_sse(postMcp(
+        request, std::string(kProtocolVersion), std::string(kOrigin),
+        "Bearer mcp-network-tenant-token"));
+    ASSERT_TRUE(denied_message.contains("result")) << denied_message.dump();
+    const auto denied = json::parse(
+        denied_message["result"]["content"][0]["text"].get<std::string>());
+    EXPECT_EQ(denied["error_code"], "ACCESS_DENIED");
+    EXPECT_TRUE(denied_message["result"]["isError"].get<bool>());
+
+    request["id"] = "bounded-shortest-path-websocket";
+    request["params"]["name"] = "kg_shortest_path";
+    request["params"]["arguments"] = {
+        {"from_node", "network-root"},
+        {"to_node", "network-target"},
+        {"collection", "orders"},
+        {"max_hops", 1}};
+    asio::io_context io;
+    websocket::stream<beast::tcp_stream> stream(io);
+    stream.set_option(websocket::stream_base::decorator(
+        [](websocket::request_type &ws_request) {
+          ws_request.set(
+              http::field::authorization,
+              "Bearer mcp-network-tenant-token");
+          ws_request.set(http::field::origin, std::string(kOrigin));
+        }));
+    tcp::resolver resolver(io);
+    stream.next_layer().connect(
+        resolver.resolve("127.0.0.1", std::to_string(port_)));
+    stream.handshake(
+        "127.0.0.1:" + std::to_string(port_), "/mcp/ws");
+    stream.write(asio::buffer(request.dump()));
+    beast::flat_buffer buffer;
+    stream.read(buffer);
+    const auto websocket_message =
+        json::parse(beast::buffers_to_string(buffer.data()));
+    ASSERT_TRUE(websocket_message.contains("result"))
+        << websocket_message.dump();
+    const auto websocket_path = json::parse(
+        websocket_message["result"]["content"][0]["text"]
+            .get<std::string>());
+    EXPECT_TRUE(websocket_path["found"].get<bool>());
+    EXPECT_EQ(websocket_path["hop_count"], 1);
+    ASSERT_EQ(websocket_path["path"].size(), 2u);
+    ASSERT_EQ(websocket_path["edges"].size(), 1u);
+    EXPECT_EQ(websocket_path["path"][1]["properties"]["kind"], "target");
+    EXPECT_FALSE(websocket_message["result"]["isError"].get<bool>());
+    beast::error_code close_error;
+    stream.close(websocket::close_code::normal, close_error);
+    EXPECT_FALSE(close_error) << close_error.message();
+}
+
+TEST_F(McpNetworkTest,
        CanonicalSchemaDiffSucceedsAndDeniesOverHttpAndWebSocket) {
     themis::SchemaManager::TableSchema first;
     first.name = "orders";
@@ -4651,7 +4781,7 @@ TEST_F(McpNetworkTest, NetworkGateStillDeniesReplacedHandlerBindings) {
             const auto* collection = std::string_view(method) == "tools/list" ? "tools" :
                 (std::string_view(method) == "resources/list" ? "resources" : "prompts");
             if (std::string_view(method) == "tools/list") {
-                ASSERT_EQ(response["result"][collection].size(), 11) << response.dump();
+                ASSERT_EQ(response["result"][collection].size(), 13) << response.dump();
                 std::unordered_set<std::string> names;
                 for (const auto& tool : response["result"][collection]) {
                     names.insert(tool["name"].get<std::string>());
@@ -4661,6 +4791,8 @@ TEST_F(McpNetworkTest, NetworkGateStillDeniesReplacedHandlerBindings) {
                 EXPECT_TRUE(names.contains("list_indexes"));
                 EXPECT_TRUE(names.contains("get_entity"));
                 EXPECT_TRUE(names.contains("kg_node_properties"));
+                EXPECT_TRUE(names.contains("kg_neighbours"));
+                EXPECT_TRUE(names.contains("kg_shortest_path"));
                 EXPECT_TRUE(names.contains("schema_diff"));
                 EXPECT_TRUE(names.contains("schema_validate"));
                 EXPECT_TRUE(names.contains("query"));
@@ -5119,7 +5251,8 @@ TEST_F(McpNetworkTest, CustomWebSocketTransportsJsonRpcWithoutLegacyWelcomeFrame
                 names,
                 (std::set<std::string>{
                     "explain_query", "get_entity", "get_schema", "get_stats",
-                    "kg_node_properties", "list_indexes", "query",
+                    "kg_neighbours", "kg_node_properties",
+                    "kg_shortest_path", "list_indexes", "query",
                     "schema_diff", "schema_validate", "vector_index_list",
                     "vector_index_inventory"}))
                 << listed.dump();

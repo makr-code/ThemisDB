@@ -458,7 +458,8 @@ createTenantEntitySelectedSkillExecution(
     llm::SkillSelectionAssociation selection,
     std::shared_ptr<const llm::SkillDelegationContext> context,
     llm::SkillDelegationContext::PermissionAuthorizer authorize,
-    std::shared_ptr<llm::ILLMPlugin> plugin,
+    std::shared_ptr<llm::RuntimeSlotManager> runtime,
+    std::string runtime_slot_id,
     std::shared_ptr<TenantEntityOperationService> operations,
     TenantEntityOperationService::Identity identity,
     std::size_t max_result_bytes,
@@ -482,7 +483,8 @@ createTenantEntitySelectedSkillExecution(
     auto tool_authorize = authorize;
     return llm::SelectedSkillExecution::create(
         pack, std::move(issuer), std::move(selection), std::move(context),
-        std::move(authorize), std::move(plugin), additional_tools,
+        std::move(authorize), std::move(runtime), std::move(runtime_slot_id),
+        additional_tools,
         [operations = std::move(operations), tool_authorize = std::move(tool_authorize),
          identity = std::move(identity), max_result_bytes,
          include_schema, schema_collection = std::move(schema_collection),

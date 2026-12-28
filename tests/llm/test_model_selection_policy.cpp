@@ -205,6 +205,67 @@ TEST(ModelSelectionPolicyTest, RejectsIncompatiblePinnedTokenizer) {
     EXPECT_EQ(decision.reason_code, ModelSelectionReasonCode::Unsupported);
 }
 
+TEST(ModelSelectionPolicyTest, UsesOnlyRegisteredExplicitNamedFallback) {
+    auto primary_json = profileJson();
+    primary_json["candidate_model_ids"] = {"model-primary"};
+    primary_json["fallback_profile_id"] = "reduced-v1";
+    const auto primary = ModelSelectionProfile::fromJson(primary_json);
+
+    auto fallback_json = profileJson();
+    fallback_json["profile_id"] = "reduced-v1";
+    fallback_json["candidate_model_ids"] = {"model-fallback"};
+    fallback_json["fallback_profile_id"] = "";
+    const auto fallback = ModelSelectionProfile::fromJson(fallback_json);
+
+    ModelRouter router;
+    router.registerCapabilityManifest(manifestJson("model-fallback", "2"));
+
+    auto rejected = router.select(
+        primary, inventory(), "ordinary", nlohmann::json::object());
+    EXPECT_FALSE(rejected.selected);
+    EXPECT_EQ(rejected.attempted_fallback_profile_id, "reduced-v1");
+    EXPECT_FALSE(rejected.fallback_reason.empty());
+
+    router.registerSelectionProfile(fallback);
+    const auto selected = router.select(
+        primary, inventory(), "ordinary", nlohmann::json::object());
+    ASSERT_TRUE(selected.selected);
+    ASSERT_TRUE(selected.plan);
+    EXPECT_EQ(selected.plan->model_id, "model-fallback");
+    EXPECT_EQ(selected.plan->profile_id, "reduced-v1");
+    EXPECT_EQ(selected.plan->fallback_from_profile_id, "local-general-v1");
+    EXPECT_FALSE(selected.plan->fallback_reason.empty());
+}
+
+TEST(ModelSelectionPolicyTest, NamedFallbackDoesNotInheritPrimaryRuleTarget) {
+    auto primary_json = profileJson();
+    primary_json["candidate_model_ids"] = {"model-primary"};
+    primary_json["fallback_profile_id"] = "reduced-v1";
+    const auto primary = ModelSelectionProfile::fromJson(primary_json);
+
+    auto fallback_json = profileJson();
+    fallback_json["profile_id"] = "reduced-v1";
+    fallback_json["candidate_model_ids"] = {"model-fallback"};
+    fallback_json["fallback_profile_id"] = "";
+    const auto fallback = ModelSelectionProfile::fromJson(fallback_json);
+
+    ModelRouter router;
+    router.registerCapabilityManifest(manifestJson("model-fallback", "2"));
+    router.registerSelectionProfile(fallback);
+    RoutingRule rule;
+    rule.id = "primary-only";
+    rule.target_model_id = "model-primary";
+    rule.prompt_patterns = {"primary request"};
+    router.addRule(rule);
+
+    const auto selected = router.select(
+        primary, inventory(), "primary request", nlohmann::json::object());
+    ASSERT_TRUE(selected.selected);
+    ASSERT_TRUE(selected.plan);
+    EXPECT_EQ(selected.plan->model_id, "model-fallback");
+    EXPECT_EQ(selected.plan->fallback_from_profile_id, primary.profile_id);
+}
+
 TEST(ModelSelectionPolicyTest, RejectsMissingTaskEvidence) {
     auto candidate = manifestJson("model-a");
     candidate["quality"]["measured"].erase("general");
@@ -361,6 +422,21 @@ TEST(ModelSelectionPolicyTest, PluginManagerKeepsReplacementAndUnregisterOwnersh
         "ordinary prompt");
     EXPECT_FALSE(selected.selected);
     EXPECT_EQ(selected.reason_code, ModelSelectionReasonCode::NoCandidate);
+}
+
+TEST(ModelSelectionPolicyTest, PluginManagerRejectsNameOnlyProductionSelection) {
+    LLMPluginManager manager;
+    manager.registerPlugin(
+        "model-a", std::make_unique<CapabilityPlugin>(manifestJson("model-a")));
+    InferenceRequest request;
+    request.prompt = "pinned profile required";
+    request.model_id = "model-a";
+    try {
+        (void)manager.generate(request);
+        FAIL() << "Expected fail-closed profile selection";
+    } catch (const ModelSelectionFailure& error) {
+        EXPECT_EQ(error.code(), ModelSelectionReasonCode::MissingTaskProfile);
+    }
 }
 
 TEST(ModelSelectionPolicyTest, EnginePinnedSelectionDoesNotFallBackAfterRemoval) {

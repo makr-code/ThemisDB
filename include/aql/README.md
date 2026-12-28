@@ -39,7 +39,7 @@ configuration.
 | `AQLConversationContext` | Conversation history with configurable `max_turns` and `max_history_tokens` (defaults: 50 and 8192) |
 | `AQLFewShotExampleLibrary` | Filters/ranks examples; lexical Jaccard ranking is available without embeddings, with optional embedding-based ranking |
 | `LLMAQLEmbeddingBridge` | Adapts the handler's embedding operation to `IEmbeddingProvider`; the handler must outlive the bridge |
-| `ReActAgent` | Agent composition around explicitly registered application-provided tools |
+| `llm::AIOrchestrator` / `registerDelegatedAqlTool` | Canonical bounded continuation and host-authorized read-only AQL execution |
 
 These are interface descriptions, not claims that a provider or optional
 integration is configured in every build.
@@ -92,6 +92,7 @@ does not imply that the test was run or passed.
 - [`aql_conversation_context.h`](aql_conversation_context.h)
 - [`aql_fewshot_example_library.h`](aql_fewshot_example_library.h)
 - [`llm_aql_embedding_bridge.h`](llm_aql_embedding_bridge.h)
-- [`aql_agent.h`](aql_agent.h)
+- [`../llm/ai_orchestrator.h`](../llm/ai_orchestrator.h)
+- [`../llm/delegated_aql_tool.h`](../llm/delegated_aql_tool.h)
 - [`../../tests/aql/CMakeLists.txt`](../../tests/aql/CMakeLists.txt)
 - [`../../benchmarks/aql/CMakeLists.txt`](../../benchmarks/aql/CMakeLists.txt)

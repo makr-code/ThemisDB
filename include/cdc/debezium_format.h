@@ -66,7 +66,7 @@ namespace cdc {
 enum class DebeziumOp {
     CREATE = 'c',  ///< Document was inserted (no prior state)
     UPDATE = 'u',  ///< Document was updated  (before and after available)
-    DELETE = 'd',  ///< Document was deleted  (only before available)
+    REMOVE = 'd',  ///< Document was deleted  (only before available)
     READ   = 'r',  ///< Snapshot / initial read
 };
 
@@ -274,7 +274,7 @@ private:
                            ? DebeziumOp::UPDATE
                            : DebeziumOp::CREATE;
             case Changefeed::ChangeEventType::EVENT_DELETE:
-                return DebeziumOp::DELETE;
+                return DebeziumOp::REMOVE;
             default:
                 return DebeziumOp::READ;
         }

@@ -278,6 +278,7 @@ set(THEMIS_BASE_SOURCES
     ../src/utils/simd_distance.cpp
     ../src/utils/update_checker.cpp
     ../src/utils/http_client_pool.cpp
+    ../src/utils/ntp_clock_provider.cpp
     $<$<BOOL:${THEMIS_ENABLE_GRPC}>:../src/utils/grpc_channel_pool.cpp>
     ../src/utils/cron_parser.cpp
     ../src/utils/bloom_filter.cpp
@@ -1278,6 +1279,7 @@ set(THEMIS_LLM_SOURCES
     ../src/llm/subagent_factory_impl.cpp
     ../src/llm/subagent_coordinator_impl.cpp
     ../src/llm/ai_orchestrator.cpp
+    ../src/llm/delegated_aql_tool.cpp
     ../src/llm/mode_spec_loader.cpp
     ../src/llm/mode_spec_bootstrap.cpp
     ../src/llm/skill_tool_adapter.cpp
@@ -1347,11 +1349,14 @@ set(THEMIS_LLM_SOURCES
     ../src/llm/speculative_decoder.cpp
     ../src/llm/kv_prefix_transfer_manager.cpp
     ../src/llm/lookup_decoder.cpp
+    ../src/llm/lookup_table.cpp
     ../src/llm/model_router.cpp
     ../src/llm/model_capability_manifest.cpp
     ../src/llm/model_selection_policy.cpp
     ../src/llm/inference_placement_planner.cpp
     ../src/llm/model_lease.cpp
+    ../src/llm/runtime_slot.cpp
+    ../src/llm/runtime_slot_manager.cpp
     ../src/llm/adapter_registry.cpp
     ../src/llm/final_layer_orchestrator.cpp
     ../src/llm/inference_engine_enhanced.cpp
@@ -1605,8 +1610,7 @@ set(THEMIS_LLM_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_LLM}>:../src/voice/voice_telephony.cpp>
     $<$<BOOL:${THEMIS_ENABLE_LLM}>:../src/voice/voice_tts_customizer.cpp>
     $<$<BOOL:${THEMIS_ENABLE_LLM}>:../src/voice/wake_word_detector.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/stt_processor.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/tts_processor.cpp>
+    $<$<AND:$<BOOL:${THEMIS_ENABLE_CONTENT}>,$<BOOL:${THEMIS_ENABLE_LLM}>>:../src/content/tts_processor.cpp>
 )
 
 set(THEMIS_TRAINING_SOURCES
@@ -1626,8 +1630,23 @@ set(THEMIS_TRAINING_SOURCES
     ../src/training/multi_task_lora.cpp
     ../src/training/provenance_tracker.cpp
     ../src/training/training_pipeline.cpp
-    ../src/rag/continuous_learning_orchestrator.cpp
 )
+
+set(THEMIS_CONTINUOUS_LEARNING_SOURCES
+    ../src/rag/continuous_learning_orchestrator.cpp
+    ../src/rag/ab_testing_framework.cpp
+    ../src/rag/bayesian_optimizer.cpp
+    ../src/training/incremental_lora_trainer.cpp
+    ../src/training/lora_checkpoint_manager.cpp
+    ../src/training/lora_data_selection.cpp
+)
+
+list(REMOVE_ITEM THEMIS_TRAINING_SOURCES
+    ${THEMIS_CONTINUOUS_LEARNING_SOURCES})
+list(REMOVE_ITEM THEMIS_LLM_CORE_SOURCES
+    ${THEMIS_CONTINUOUS_LEARNING_SOURCES})
+list(REMOVE_ITEM THEMIS_LLM_EXT_SOURCES
+    ${THEMIS_CONTINUOUS_LEARNING_SOURCES})
 
 # AdaLoRATrainingPipeline is a llama.cpp/GGML/GGUF implementation. Keep it
 # out of builds with LLM support disabled instead of compiling an unavailable
@@ -1740,8 +1759,21 @@ set(THEMIS_LLM_API_SOURCES
     ../src/llm/api/themis_help_lora_adapter.cpp
 )
 
-# Remove API files from the core sources if they are present
-list(REMOVE_ITEM THEMIS_LLM_CORE_SOURCES ${THEMIS_LLM_API_SOURCES})
+set(THEMIS_SERVER_LIFECYCLE_SOURCES
+    ../src/llm/llm_interaction_store.cpp
+    ../src/prompt_engineering/prompt_manager.cpp
+    ../src/prompt_engineering/feedback_collector.cpp
+    ../src/distributed_knowledge/cross_shard_feedback_sync.cpp
+    ../src/llm/decision_record_yaml_processor.cpp
+)
+
+# Remove API and server-lifecycle files from the full LLM module.
+list(REMOVE_ITEM THEMIS_LLM_CORE_SOURCES
+    ${THEMIS_LLM_API_SOURCES}
+    ${THEMIS_SERVER_LIFECYCLE_SOURCES})
+list(REMOVE_ITEM THEMIS_LLM_EXT_SOURCES
+    ${THEMIS_LLM_API_SOURCES}
+    ${THEMIS_SERVER_LIFECYCLE_SOURCES})
 
 # Keep AQL LLM integration files together in llm_ext when split is enabled.
 # This avoids accidental core/ext separation by index-based splitting and
@@ -1760,37 +1792,20 @@ endif()
 
 set(THEMIS_CONTENT_SOURCES
     # Content processing (conditional)
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/content_type.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/content_manager.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/html_processor.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/text_processor.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/markdown_processor.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/content_validator.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/deduplication_checker.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/cache/bounded_lru_cache.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/image_processor.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/mock_clip_processor.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/mime_detector.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/content_policy.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/content_metrics.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/content_errors.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/content_fs.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/version_manager.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/embedding_pipeline.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/language_detector.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/content_manager_embedding.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/office_processor.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/pdf_processor.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/ocr_processor.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/archive_processor.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/async_ingestion_worker.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/ingestion_plugin.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/audio_processor.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/stt_processor.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/video_processor.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/geo_processor.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/cad_processor.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/content_logger.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/content_security.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/abuse_detector.cpp>
     $<$<AND:$<BOOL:${THEMIS_ENABLE_CONTENT}>,$<BOOL:${THEMIS_ENABLE_LLM}>>:../src/content/content_manager_llm.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/content/pipeline/zstd_compression.cpp>
@@ -1818,6 +1833,27 @@ set(THEMIS_CONTENT_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/projects/project_metrics.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/projects/project_template.cpp>
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/projects/project_versioning.cpp>
+)
+
+set(THEMIS_CONTENT_RUNTIME_SOURCES
+    ../src/content/content_type.cpp
+    ../src/content/content_manager.cpp
+    ../src/content/text_processor.cpp
+    ../src/content/mime_detector.cpp
+    ../src/content/embedding_pipeline.cpp
+    ../src/content/content_manager_embedding.cpp
+    ../src/content/content_metrics.cpp
+    ../src/content/language_detector.cpp
+    ../src/content/archive_processor.cpp
+    ../src/content/ocr_processor.cpp
+    ../src/content/content_fs.cpp
+    ../src/content/content_policy.cpp
+    ../src/content/deduplication_checker.cpp
+    ../src/content/html_processor.cpp
+    ../src/content/markdown_processor.cpp
+    ../src/content/content_validator.cpp
+    ../src/content/content_security.cpp
+    ../src/content/content_errors.cpp
 )
 
 ## Avoid Unity aggregation for a small list of very large/complex source files
@@ -2014,7 +2050,7 @@ set(THEMIS_NETWORK_SOURCES
     ../src/server/tenant_entity_operation_service.cpp
     $<$<BOOL:${THEMIS_ENABLE_LLM}>:../src/server/tenant_entity_skill_tool_adapter.cpp>
     ../src/server/excerpt_entity_repository.cpp
-    $<$<AND:$<BOOL:${THEMIS_ENABLE_CONTENT}>,$<BOOL:${THEMIS_MODULE_CONTENT}>>:../src/server/content_api_handler.cpp>
+    ../src/server/content_api_handler.cpp
     ../src/server/changefeed_api_handler.cpp
     ../src/server/wal_api_handler.cpp
     ../src/server/audit_api_handler.cpp
@@ -2198,6 +2234,7 @@ if(THEMIS_ENABLE_MCP)
     list(APPEND THEMIS_NETWORK_SOURCES
         ../src/server/endpoints/mcp_entity_read.cpp
         ../src/graph/endpoints/mcp_graph_node_read.cpp
+        ../src/graph/endpoints/mcp_graph_traversal.cpp
         ../src/query/endpoints/mcp_query_read.cpp
         ../src/query/endpoints/mcp_query_explain.cpp)
 endif()
@@ -2293,6 +2330,7 @@ endif()
 
 set(THEMIS_GRAPH_SOURCES
     ../src/graph/graph_query_optimizer.cpp
+    ../src/graph/graph_traversal_operation.cpp
     ../src/graph/explain_plan.cpp
     ../src/graph/tensor_deduplication_manager.cpp
     ../src/graph/tensor_fingerprint_graph.cpp
@@ -2794,6 +2832,45 @@ function(themis_build_modular)
             list(APPEND _themis_query_deps ${THEMIS_NUMA_LIBRARY})
         endif()
     endif()
+
+    # Query always registers lora_functions.cpp, which resolves the optional
+    # LoRA runtime through the factory API even when the full LLM module is off.
+    themis_add_module(llm_api
+        STATIC_MODULE
+        DISABLE_AUTO_EXPORT
+        SOURCES ${THEMIS_LLM_API_SOURCES}
+        DEPENDENCIES
+            themis_base
+            themis_storage
+            themis_security
+    )
+    list(APPEND _themis_query_deps themis_llm_api)
+
+    # HttpServer owns a ContentManager and MIME detector even when the optional
+    # content processor module is disabled. Keep that mandatory runtime surface
+    # in a small production target; THEMIS_ENABLE_CONTENT still gates extension
+    # processors such as audio, office, image, and video.
+    themis_add_module(content_runtime
+        STATIC_MODULE
+        DISABLE_AUTO_EXPORT
+        SOURCES ${THEMIS_CONTENT_RUNTIME_SOURCES}
+        DEPENDENCIES
+            themis_base
+            themis_storage
+            themis_security
+            themis_llm_api
+    )
+
+    themis_add_module(server_lifecycle
+        STATIC_MODULE
+        DISABLE_AUTO_EXPORT
+        SOURCES ${THEMIS_SERVER_LIFECYCLE_SOURCES}
+        DEPENDENCIES
+            themis_base
+            themis_storage
+            themis_security
+            themis_llm_api
+    )
     
     themis_add_module(query
         SOURCES ${THEMIS_QUERY_SOURCES}
@@ -2828,18 +2905,31 @@ function(themis_build_modular)
         themis_query
         themis_transaction
         themis_security
+        themis_content_runtime
+        themis_server_lifecycle
     )
     if(THEMIS_MODULE_SHARDING)
         list(APPEND _themis_network_deps themis_sharding)
     endif()
+    themis_add_module(continuous_learning
+        STATIC_MODULE
+        DISABLE_AUTO_EXPORT
+        SOURCES ${THEMIS_CONTINUOUS_LEARNING_SOURCES}
+        DEPENDENCIES
+            themis_base
+            themis_storage
+            themis_security
+            themis_query
+            themis_llm_api
+            themis_server_lifecycle
+    )
+    list(APPEND _themis_network_deps themis_continuous_learning)
+
     if(THEMIS_MODULE_LLM)
         list(APPEND _themis_network_deps themis_llm)
         if(THEMIS_MODULE_LLM_SPLIT)
             list(APPEND _themis_network_deps themis_llm_ext)
         endif()
-    endif()
-    if(TARGET themis_training)
-        list(APPEND _themis_network_deps themis_training)
     endif()
     if(THEMIS_MODULE_TIMESERIES)
         list(APPEND _themis_network_deps themis_timeseries)
@@ -3093,23 +3183,6 @@ function(themis_build_modular)
     endif()
     
     if(THEMIS_MODULE_LLM)
-        # Small API module providing EmbeddedLLM/ThemisHelpLoRA adapters
-        # and factory registrations for runtime components that must resolve even
-        # when the heavier LLM implementation is split or not linked in the final
-        # target graph.
-        themis_add_module(llm_api
-            STATIC_MODULE
-            DISABLE_AUTO_EXPORT
-            SOURCES ${THEMIS_LLM_API_SOURCES}
-            DEPENDENCIES
-                themis_base
-                themis_storage
-                themis_security
-        )
-        if(TARGET themis_query)
-            target_link_libraries(themis_query PUBLIC themis_llm_api)
-        endif()
-
         themis_add_module(llm
             STATIC_MODULE
             DISABLE_AUTO_EXPORT
@@ -3276,8 +3349,8 @@ function(themis_build_modular)
 
         # themis_network is created earlier. Link training here after creation
         # so static link order resolves CLO symbols referenced by network TUs.
-        if(TARGET themis_network)
-            target_link_libraries(themis_network PRIVATE themis_training)
+        if(TARGET themis_continuous_learning)
+            target_link_libraries(themis_training PUBLIC themis_continuous_learning)
         endif()
     endif()
     
@@ -3341,6 +3414,7 @@ function(themis_build_modular)
             themis_storage
             themis_security
             themis_ingestion
+            themis_content_runtime
         )
         if(TARGET yaml-cpp::yaml-cpp)
             list(APPEND _themis_content_deps yaml-cpp::yaml-cpp)

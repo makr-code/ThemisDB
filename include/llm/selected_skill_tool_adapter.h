@@ -68,6 +68,7 @@ public:
                            SkillSelectionAssociation selection,
                            std::shared_ptr<const SkillDelegationContext> context,
                            SkillDelegationContext::PermissionAuthorizer authorize,
+                           std::string runtime_slot_id,
                            std::vector<std::string> additional_tools);
 
     /**
@@ -77,7 +78,8 @@ public:
      * @param selection Host-issued manifest selection, not a resource selection.
      * @param context Host-issued exact grants and shared budgets.
      * @param authorize Current host policy callback, valid for the execution.
-     * @param plugin Configured inference plugin retained for execution.
+     * @param runtime Runtime-slot owner retained for exact model routing.
+     * @param runtime_slot_id Exact host-selected runtime slot.
      * @return Execution or typed error; never widens the configured mode.
      * @throws std::bad_alloc If allocating the execution fails.
      * @note The mode must already allow `load_skill`. No network route or
@@ -88,7 +90,8 @@ public:
         SkillSelectionAssociation selection,
         std::shared_ptr<const SkillDelegationContext> context,
         SkillDelegationContext::PermissionAuthorizer authorize,
-        std::shared_ptr<ILLMPlugin> plugin);
+        std::shared_ptr<RuntimeSlotManager> runtime,
+        std::string runtime_slot_id);
 
     /**
      * @brief Create an execution with exact, host-registered delegated data tools.
@@ -109,7 +112,8 @@ public:
         SkillSelectionAssociation selection,
         std::shared_ptr<const SkillDelegationContext> context,
         SkillDelegationContext::PermissionAuthorizer authorize,
-        std::shared_ptr<ILLMPlugin> plugin,
+        std::shared_ptr<RuntimeSlotManager> runtime,
+        std::string runtime_slot_id,
         std::span<const std::string_view> additional_tools,
         DelegatedToolRegistrar register_tools);
 
@@ -132,6 +136,7 @@ private:
     SkillSelectionAssociation selection_;
     std::shared_ptr<const SkillDelegationContext> context_;
     SkillDelegationContext::PermissionAuthorizer authorize_;
+    std::string runtime_slot_id_;
     std::vector<std::string> additional_tools_;
     mutable std::atomic_bool used_{false};
 };

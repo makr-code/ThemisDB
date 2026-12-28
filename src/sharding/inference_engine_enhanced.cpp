@@ -510,44 +510,6 @@ bool InferenceEngineEnhanced::isSpeculativeDecodingEnabled() const {
 }
 
 /**
- * @brief Generate Draft Tokens.
- * @param[in] request_id Identifier of the request.
- * @param[in] input_token_ids Input parameter.
- * @param[in] max_draft_tokens Input parameter.
- * @param[in,out] draft_token_ids Input/output parameter.
- * @return True when the operation succeeds.
- * @details Calls: lock(), spdlog::warn(), gen(), rd(), vocab_dist(), push_back(), spdlog::debug(), size().
- */
-bool InferenceEngineEnhanced::generateDraftTokens(
-    int64_t request_id,
-    const std::vector<int>& input_token_ids,
-    uint32_t max_draft_tokens,
-    std::vector<int>& draft_token_ids
-) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    
-    if (!speculative_decoding_enabled_) {
-        spdlog::warn("InferenceEngineEnhanced: Speculative decoding not enabled");
-        return false;
-    }
-    
-    // In a real implementation, this would use the draft model
-    // For simulation, we'll generate random tokens
-    
-    std::random_device rd = {};
-    std::mt19937 gen(rd());
-    std::uniform_int_distribution<int> vocab_dist(0, 50000);
-    
-    for (uint32_t i = 0; i < max_draft_tokens; ++i) {
-        draft_token_ids.push_back(vocab_dist(gen));
-    }
-    
-    spdlog::debug("InferenceEngineEnhanced: Generated {} draft tokens for request {}",
-                 draft_token_ids.size(), request_id);
-    return true;
-}
-
-/**
  * @brief Verify Draft Tokens.
  * @param[in] request_id Identifier of the request.
  * @param[in] input_token_ids Input parameter.

@@ -2,6 +2,19 @@
 # Optimized for production workloads with maximum performance
 
 llm:
+  selection:
+    discovery_enabled: false
+    discovery_authority: false
+    model_catalog_ref: "config/llm_open_weight_library.yaml"
+    model_catalog_authoritative: false
+    leaderboard_authoritative: false
+  telemetry:
+    prometheus_enabled: true
+    response_metadata_enabled: true
+    include_content: false
+    include_retrieved_content: false
+    include_digests_in_labels: false
+
   llama_wrapper:
     # =====================================================
     # Performance Optimizations

@@ -27,6 +27,9 @@ class ILLMPlugin;
 class LLMPluginManager;
 class AsyncInferenceEngine;
 class FeedbackStore;
+namespace monitoring {
+class LLMMetricsCollector;
+}
 }
 namespace aql {
 class LLMAQLHandler;
@@ -76,6 +79,9 @@ public:
      * @param[in] feedback_store Input parameter.
      */
     void setFeedbackStore(std::shared_ptr<llm::FeedbackStore> feedback_store);
+
+    /// Optional metrics sink for content-free per-inference telemetry.
+    void setMetricsCollector(llm::monitoring::LLMMetricsCollector* collector);
 
     /**
      * @brief Set Policy Engine.
@@ -353,6 +359,7 @@ private:
     std::unique_ptr<auth::JWTValidator> jwt_validator_;
     std::shared_ptr<LoRAApiHandler> lora_handler_;
     std::shared_ptr<llm::FeedbackStore> feedback_store_;
+    llm::monitoring::LLMMetricsCollector* metrics_collector_ = nullptr;
     governance::PolicyEngine* policy_engine_ = nullptr;
     std::shared_ptr<query::QueryEngine> query_engine_;
     RAGCollectionAuthorizer rag_collection_authorizer_;

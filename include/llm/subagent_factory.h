@@ -20,15 +20,16 @@
  * ## Architecture
  *
  * A subagent factory maintains:
- *   - Shared plugin reference (ILLMPlugin for inference)
+ *   - Provider-owned, slot-scoped runtime plugins (no borrowed raw plugin)
  *   - Shared worker pool (SharedWorkerPool for async execution)
  *   - Shared model manager (ModelLoader for model caching)
  *   - Shared adapter manager (MultiLoRAManager for LoRA lifecycle)
  *   - Shared quota manager (TokenQuotaManager for per-subagent budgets)
  *   - Subagent registry (for discovery and lifecycle tracking)
  *
- * Multiple subagents created from the same factory share all infrastructure
- * but maintain independent configuration, quotas, and audit trails.
+ * Runtime slots are reserved uniquely per subagent. Multiple subagents share
+ * the bounded worker pool, but each owns its async engine and runtime-slot
+ * plugin lifetime.
  *
  * ## Thread Safety
  *
@@ -51,6 +52,7 @@
 #include "llm/model_loader.h"
 #include "llm/multi_lora_manager.h"
 #include "llm/llm_interaction_store.h"
+#include "llm/runtime_slot_manager.h"
 #include "utils/expected.h"
 
 #include <memory>
@@ -81,7 +83,8 @@ public:
     struct Config {
         size_t max_subagents = 0;
 
-        SubagentIsolationLevel default_isolation_level = SubagentIsolationLevel::STRICT;
+        SubagentIsolationLevel default_isolation_level =
+            SubagentIsolationLevel::STRICT_ISOLATION;
 
         bool enable_audit_logging = true;
 
@@ -91,7 +94,7 @@ public:
     };
 
     static SubagentResult<std::unique_ptr<SubagentFactory>> create(
-        ILLMPlugin* plugin,
+        std::shared_ptr<RuntimeSlotManager> runtime_manager,
         std::shared_ptr<SharedWorkerPool> worker_pool,
         std::shared_ptr<ModelLoader> model_loader,
         std::shared_ptr<MultiLoRAManager> lora_manager,
@@ -108,7 +111,7 @@ public:
      * @return Return value.
      */
     static SubagentResult<std::unique_ptr<SubagentFactory>> create(
-        ILLMPlugin* plugin,
+        std::shared_ptr<RuntimeSlotManager> runtime_manager,
         std::shared_ptr<SharedWorkerPool> worker_pool,
         std::shared_ptr<ModelLoader> model_loader,
         std::shared_ptr<MultiLoRAManager> lora_manager,

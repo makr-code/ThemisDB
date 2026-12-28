@@ -294,6 +294,24 @@
       "type": "object",
       "description": "LLM and Agent Skills orchestration settings",
       "properties": {
+        "runtime_slots": {
+          "type": "object",
+          "description": "Exact server-owned Packet 0/1 runtime-slot bootstrap",
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "provider": {"type": "string", "enum": ["llama.cpp"]},
+            "active_slot_id": {"type": "string"},
+            "host_inventory": {"type": "object"},
+            "slots": {"type": "array"}
+          }
+        },
+        "selection": {
+          "type": "object",
+          "description": "Server-owned model selection policy; clients cannot select it",
+          "properties": {
+            "profile": {"type": ["object", "null"]}
+          }
+        },
         "agent_skills": {
           "type": "object",
           "description": "Opt-in trusted-host Agent Skills catalog and HTTP execution",
@@ -422,6 +440,53 @@
               "minLength": 1
             }
           }
+        }
+      }
+    },
+    "cdc": {
+      "type": "object",
+      "description": "Change Data Capture transport configuration",
+      "additionalProperties": false,
+      "properties": {
+        "kafka": {
+          "type": "object",
+          "description": "Host-owned Kafka CDC producer and restart checkpoint",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "brokers": { "type": "string", "minLength": 1 },
+            "topic_prefix": { "type": "string" },
+            "single_topic": { "type": "string" },
+            "acks": { "type": "string", "minLength": 1 },
+            "enable_idempotence": { "type": "boolean" },
+            "poll_interval_ms": { "type": "integer", "minimum": 1 },
+            "broker_startup_timeout_ms": { "type": "integer", "minimum": 1 },
+            "delivery_timeout_ms": { "type": "integer", "minimum": 1 },
+            "retry_backoff_ms": { "type": "integer", "minimum": 0 },
+            "max_delivery_retries": { "type": "integer", "minimum": 0, "maximum": 1000 },
+            "max_queue_messages": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+            "linger_ms": { "type": "integer", "minimum": 0 },
+            "max_in_flight": { "type": "integer", "minimum": 1 },
+            "flush_timeout_ms": { "type": "integer", "minimum": 0 },
+            "security_protocol": { "type": "string" },
+            "sasl_mechanism": { "type": "string" },
+            "sasl_username": { "type": "string" },
+            "sasl_password": { "type": "string" },
+            "ssl_ca_location": { "type": "string" },
+            "use_debezium_format": { "type": "boolean" },
+            "checkpoint_id": { "type": "string", "minLength": 1, "maxLength": 128 }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": { "enabled": { "const": true } },
+                "required": ["enabled"]
+              },
+              "then": {
+                "required": ["brokers", "checkpoint_id"]
+              }
+            }
+          ]
         }
       }
     },

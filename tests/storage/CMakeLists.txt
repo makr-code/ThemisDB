@@ -231,6 +231,16 @@ foreach(_src IN LISTS STORAGE_MODULE_TEST_SOURCES)
             spdlog::spdlog
             Threads::Threads
         )
+    elseif((_stem STREQUAL "test_rocksdb_typed_read_lifecycle" OR
+            _stem STREQUAL "test_backup_option_failure") AND
+           TARGET themis_storage)
+        target_link_libraries(${_target} PRIVATE
+            ${_read_only_test_libs}
+            themis_storage
+            spdlog::spdlog
+            Threads::Threads
+            RocksDB::rocksdb
+        )
     else()
         target_link_libraries(${_target} PRIVATE
             ${_read_only_test_libs}

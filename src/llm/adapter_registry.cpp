@@ -10,16 +10,25 @@
 
 #include "llm/adapter_registry.h"
 #include "llm/raii_wrappers.h"
+#include "llm/runtime_slot_manager.h"
 #include "storage/security_signature.h"
+#include "training/adalora_training_pipeline.h"
+#include "utils/checksum_utils.h"
 #include <spdlog/spdlog.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <mutex>
 #include <shared_mutex>
+#include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <chrono>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 
 namespace themis {
 namespace llm {
@@ -84,6 +93,7 @@ nlohmann::json AdapterSignature::toJson() const {
         {"content_hash", content_hash},
         {"signature", signature},
         {"signer_identity", signer_identity},
+        {"public_key_pem", public_key_pem},
         {"signing_timestamp", signing_timestamp},
         {"parent_adapter_signature", parent_adapter_signature},
     };
@@ -100,6 +110,7 @@ AdapterSignature AdapterSignature::fromJson(const nlohmann::json& j) {
     s.content_hash = j.value("content_hash", "");
     s.signature = j.value("signature", "");
     s.signer_identity = j.value("signer_identity", "");
+    s.public_key_pem = j.value("public_key_pem", "");
     s.signing_timestamp = j.value("signing_timestamp", "");
     s.parent_adapter_signature = j.value("parent_adapter_signature", "");
     return s;
@@ -114,11 +125,13 @@ nlohmann::json AdapterMetadata::toJson() const {
     j["role"] = (role == AdapterRole::DRAFT ? "DRAFT" : "GENERAL");
     j["base_model_name"] = base_model_name;
     j["base_model_version"] = base_model_version;
+    j["base_model_sha256"] = base_model_sha256;
     j["architecture"] = architecture;
     j["hidden_size"] = hidden_size;
     j["ffn_dimension"] = ffn_dimension;
     j["tokenizer_name"] = tokenizer_name;
     j["storage_path"] = storage_path;
+    j["artifact_sha256"] = artifact_sha256;
     j["file_size_bytes"] = file_size_bytes;
     j["format"] = format;
     j["quantization"] = quantization;
@@ -147,11 +160,13 @@ AdapterMetadata AdapterMetadata::fromJson(const nlohmann::json& j) {
 
     m.base_model_name = j.value("base_model_name", "");
     m.base_model_version = j.value("base_model_version", "");
+    m.base_model_sha256 = j.value("base_model_sha256", "");
     m.architecture = j.value("architecture", "");
     m.hidden_size = j.value("hidden_size", 0);
     m.ffn_dimension = j.value("ffn_dimension", 0);
     m.tokenizer_name = j.value("tokenizer_name", "");
     m.storage_path = j.value("storage_path", "");
+    m.artifact_sha256 = j.value("artifact_sha256", "");
     m.file_size_bytes = j.value("file_size_bytes", static_cast<size_t>(0));
     m.format = j.value("format", "GGUF-ST");
     m.quantization = j.value("quantization", "Q4_K_M");
@@ -242,6 +257,10 @@ bool AdapterRegistry::registerAdapter(const AdapterMetadata& metadata) {
         return false;
     }
     impl_->adapters[metadata.adapter_id] = metadata;
+    if (!metadata.signature.content_hash.empty() &&
+        !metadata.signature.signature.empty()) {
+        impl_->signatures[metadata.adapter_id] = metadata.signature;
+    }
     spdlog::debug("AdapterRegistry: registered adapter '{}'", metadata.adapter_id);
     return true;
 }
@@ -513,16 +532,24 @@ bool AdapterRegistry::signAdapter(const std::string& adapter_id,
 
     AdapterSignature sig;
     sig.signer_identity = "adapter_registry";
-    sig.content_hash    = storage::SecuritySignatureManager::computeFileHash(adapter_id);
+    const auto& metadata = impl_->adapters.find(adapter_id)->second;
+    if (metadata.storage_path.empty()) {
+        spdlog::warn("AdapterRegistry::signAdapter: adapter '{}' has no artifact path",
+                     adapter_id);
+        return false;
+    }
+    sig.content_hash =
+        storage::SecuritySignatureManager::computeFileHash(metadata.storage_path);
+    if (sig.content_hash.empty()) {
+        return false;
+    }
     auto now    = std::chrono::system_clock::now();
     auto time_t = std::chrono::system_clock::to_time_t(now);
     char buf[32];
     std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", std::gmtime(&time_t));
     sig.signing_timestamp = buf;
 
-    // Perform real Ed25519 signature over content_hash when a PEM private key
-    // is provided.  Fall back to a deterministic placeholder when no key is
-    // supplied (useful in test/CI environments).
+    // A successful signing operation always requires a real private key.
     if (!private_key.empty()) {
         // BATCH 2: RAII wrapper for BIO - automatically freed at scope exit
         ScopedBIO bio(BIO_new_mem_buf(private_key.data(), static_cast<int>(private_key.size())));
@@ -533,6 +560,24 @@ bool AdapterRegistry::signAdapter(const std::string& adapter_id,
         if (!pkey) {
             spdlog::warn("AdapterRegistry::signAdapter: failed to parse private key for '{}'",
                          adapter_id);
+            return false;
+        }
+        if (EVP_PKEY_is_a(pkey.get(), "ED25519") != 1) {
+            spdlog::warn("AdapterRegistry::signAdapter: signing key must be Ed25519");
+            return false;
+        }
+        ScopedBIO public_bio(BIO_new(BIO_s_mem()));
+        if (!public_bio ||
+            PEM_write_bio_PUBKEY(public_bio.get(), pkey.get()) != 1) {
+            spdlog::warn("AdapterRegistry::signAdapter: failed to export public key");
+            return false;
+        }
+        const int public_length = BIO_pending(public_bio.get());
+        sig.public_key_pem.resize(static_cast<std::size_t>(public_length));
+        if (public_length <= 0 ||
+            BIO_read(public_bio.get(), sig.public_key_pem.data(),
+                     public_length) != public_length) {
+            spdlog::warn("AdapterRegistry::signAdapter: failed to read public key");
             return false;
         }
 
@@ -577,11 +622,13 @@ bool AdapterRegistry::signAdapter(const std::string& adapter_id,
         }
         sig.signature = "ed25519:" + hex_sig;
     } else {
-        // No private key: deterministic placeholder for testing
-        sig.signature = "sig:" + sig.content_hash;
+        spdlog::warn("AdapterRegistry::signAdapter: private key is required for '{}'",
+                     adapter_id);
+        return false;
     }
 
     impl_->signatures[adapter_id] = sig;
+    impl_->adapters[adapter_id].signature = sig;
 
     // Persist via SecuritySignatureManager if available
     if (sig_manager_) {
@@ -612,8 +659,59 @@ bool AdapterRegistry::verifySignature(const std::string& adapter_id) {
     }
 
     // Recompute hash and compare
-    std::string current_hash = storage::SecuritySignatureManager::computeFileHash(adapter_id);
+    const auto metadata = impl_->adapters.find(adapter_id);
+    if (metadata == impl_->adapters.end() ||
+        metadata->second.storage_path.empty()) {
+        return false;
+    }
+    std::string current_hash =
+        storage::SecuritySignatureManager::computeFileHash(metadata->second.storage_path);
     bool valid = (it->second.content_hash == current_hash);
+    if (valid) {
+        constexpr std::string_view prefix = "ed25519:";
+        const auto& encoded = it->second.signature;
+        const auto& public_pem = it->second.public_key_pem;
+        if (encoded.rfind(prefix.data(), 0) != 0 ||
+            ((encoded.size() - prefix.size()) % 2 != 0) ||
+            public_pem.empty()) {
+            valid = false;
+        } else {
+            const auto hex_digit = [](char value) -> int {
+                if (value >= '0' && value <= '9') return value - '0';
+                if (value >= 'a' && value <= 'f') return value - 'a' + 10;
+                if (value >= 'A' && value <= 'F') return value - 'A' + 10;
+                return -1;
+            };
+            std::vector<unsigned char> signature_bytes;
+            signature_bytes.reserve((encoded.size() - prefix.size()) / 2);
+            for (std::size_t index = prefix.size();
+                 index < encoded.size(); index += 2) {
+                const int high = hex_digit(encoded[index]);
+                const int low = hex_digit(encoded[index + 1]);
+                if (high < 0 || low < 0) {
+                    valid = false;
+                    break;
+                }
+                signature_bytes.push_back(
+                    static_cast<unsigned char>((high << 4) | low));
+            }
+            ScopedBIO bio(BIO_new_mem_buf(
+                public_pem.data(), static_cast<int>(public_pem.size())));
+            ScopedEVPKey public_key(
+                PEM_read_bio_PUBKEY(bio.get(), nullptr, nullptr, nullptr));
+            ScopedEVPContext context(EVP_MD_CTX_new());
+            valid = valid && public_key && context &&
+                EVP_DigestVerifyInit(
+                    context.get(), nullptr, nullptr, nullptr,
+                    public_key.get()) == 1 &&
+                EVP_DigestVerify(
+                    context.get(), signature_bytes.data(),
+                    signature_bytes.size(),
+                    reinterpret_cast<const unsigned char*>(
+                        it->second.content_hash.data()),
+                    it->second.content_hash.size()) == 1;
+        }
+    }
     spdlog::debug("AdapterRegistry: signature for '{}' is {}", adapter_id,
                   valid ? "valid" : "invalid");
     return valid;
@@ -895,6 +993,458 @@ void AdapterRegistry::addHotLoadObserver(HotLoadCallback callback) {
     impl_->hot_load_callbacks.push_back(std::move(callback));
     spdlog::debug("AdapterRegistry: hot-load observer registered (total: {})",
                   impl_->hot_load_callbacks.size());
+}
+
+AdapterRegistryCandidateProvider::AdapterRegistryCandidateProvider(
+    std::shared_ptr<AdapterRegistry> registry,
+    std::string base_model_id,
+    std::string base_model_sha256)
+    : registry_(std::move(registry)),
+      base_model_id_(std::move(base_model_id)),
+      base_model_sha256_(std::move(base_model_sha256)) {
+    if (!registry_ || base_model_id_.empty() ||
+        base_model_sha256_.size() != 64) {
+        throw std::invalid_argument(
+            "AdapterRegistry candidate provider requires an exact base model identity");
+    }
+}
+
+AdapterSelectionResult AdapterRegistryCandidateProvider::selectCandidates(
+    const AdapterSelectionInput& input) const {
+    AdapterSelectionResult result;
+    std::vector<std::pair<float, AdapterCandidate>> ranked;
+    for (const auto& metadata : registry_->listAdapters()) {
+        if (metadata.status != AdapterMetadata::Status::DEPLOYED ||
+            metadata.base_model_name != base_model_id_ ||
+            metadata.base_model_sha256 != base_model_sha256_ ||
+            metadata.storage_path.empty() ||
+            metadata.artifact_sha256.empty() ||
+            metadata.file_size_bytes == 0 ||
+            (!input.domain_hint.empty() && metadata.domain != input.domain_hint)) {
+            continue;
+        }
+        std::error_code size_error;
+        const auto bytes =
+            std::filesystem::file_size(metadata.storage_path, size_error);
+        if (size_error || bytes != metadata.file_size_bytes ||
+            utils::calculateSHA256(metadata.storage_path) !=
+                metadata.artifact_sha256 ||
+            !registry_->verifySignature(metadata.adapter_id)) {
+            continue;
+        }
+        const float score = static_cast<float>(metadata.quality_metrics.accuracy);
+        ranked.push_back({
+            score,
+            {metadata.adapter_id, score, "adapter_registry", input.tenant}
+        });
+    }
+    std::sort(ranked.begin(), ranked.end(),
+              [](const auto& left, const auto& right) {
+                  if (left.first != right.first) return left.first > right.first;
+                  return left.second.adapter_id < right.second.adapter_id;
+              });
+    const auto limit = input.top_k == 0
+        ? ranked.size()
+        : std::min(input.top_k, ranked.size());
+    result.candidates.reserve(limit);
+    for (std::size_t index = 0; index < limit; ++index) {
+        result.candidates.push_back(ranked[index].second);
+    }
+    if (!result.candidates.empty()) {
+        result.selected_adapter_id = result.candidates.front().adapter_id;
+        result.reason = "registry-promoted-exact-identity";
+    } else {
+        result.reason = "no-admitted-exact-identity-candidate";
+    }
+    return result;
+}
+
+struct AdapterLifecycleManager::Impl {
+    struct Previous {
+        std::string adapter_id;
+        RuntimeLoRABindingIdentity binding;
+        std::string artifact_path;
+        float scale = 1.0F;
+    };
+
+    std::shared_ptr<AdapterRegistry> registry;
+    RuntimeSlotManager& runtime;
+    mutable std::mutex mutex;
+    std::unordered_map<std::string, AdapterLifecycleSnapshot> snapshots;
+    std::unordered_map<std::string, std::string> active_by_slot;
+    std::unordered_map<std::string, float> active_scale_by_slot;
+    std::unordered_map<std::string, Previous> previous_by_slot;
+    std::unordered_set<std::string> transitioning_slots;
+
+    Impl(std::shared_ptr<AdapterRegistry> registry_in,
+         RuntimeSlotManager& runtime_in)
+        : registry(std::move(registry_in)), runtime(runtime_in) {
+        if (!registry) {
+            throw std::invalid_argument(
+                "AdapterLifecycleManager requires an AdapterRegistry");
+        }
+    }
+};
+
+AdapterLifecycleManager::AdapterLifecycleManager(
+    std::shared_ptr<AdapterRegistry> registry,
+    RuntimeSlotManager& runtime)
+    : impl_(std::make_unique<Impl>(std::move(registry), runtime)) {}
+
+AdapterLifecycleManager::~AdapterLifecycleManager() = default;
+
+AdapterLifecycleOutcome AdapterLifecycleManager::registerCandidate(
+    const training::AdaLoRATrainingResult& result) {
+    AdapterLifecycleOutcome outcome;
+    if (!result.success || result.adapter_id.empty() ||
+        result.adapter_path.empty() || result.artifact_sha256.size() != 64 ||
+        result.artifact_bytes == 0 || result.base_model_id.empty() ||
+        result.base_model_sha256.size() != 64) {
+        outcome.state = AdapterLifecycleState::Failed;
+        outcome.error = "training result is not a complete successful artifact identity";
+        return outcome;
+    }
+    std::error_code size_error;
+    const auto artifact_bytes =
+        std::filesystem::file_size(result.adapter_path, size_error);
+    if (size_error || artifact_bytes != result.artifact_bytes ||
+        utils::calculateSHA256(result.adapter_path) != result.artifact_sha256) {
+        outcome.state = AdapterLifecycleState::Failed;
+        outcome.error = "training artifact changed after export";
+        return outcome;
+    }
+
+    AdapterMetadata metadata;
+    metadata.adapter_id = result.adapter_id;
+    metadata.base_model_name = result.base_model_id;
+    metadata.base_model_sha256 = result.base_model_sha256;
+    metadata.storage_path = result.adapter_path;
+    metadata.artifact_sha256 = result.artifact_sha256;
+    metadata.file_size_bytes = static_cast<std::size_t>(result.artifact_bytes);
+    metadata.format = result.format;
+    metadata.architecture = result.model_architecture;
+    metadata.quality_metrics.final_loss = result.mean_loss;
+    metadata.status = AdapterMetadata::Status::TRAINED;
+    if (!impl_->registry->registerAdapter(metadata)) {
+        outcome.state = AdapterLifecycleState::Failed;
+        outcome.error = "adapter identity is already registered";
+        return outcome;
+    }
+
+    AdapterLifecycleSnapshot snapshot;
+    snapshot.adapter_id = result.adapter_id;
+    snapshot.state = AdapterLifecycleState::Registered;
+    snapshot.artifact_path = result.adapter_path;
+    snapshot.base_model_path = result.base_model_path;
+    snapshot.base_model_id = result.base_model_id;
+    snapshot.artifact_sha256 = result.artifact_sha256;
+    snapshot.artifact_bytes = result.artifact_bytes;
+    snapshot.base_model_sha256 = result.base_model_sha256;
+    snapshot.signature_state = "unsigned";
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        impl_->snapshots[result.adapter_id] = std::move(snapshot);
+    }
+    outcome.success = true;
+    outcome.state = AdapterLifecycleState::Registered;
+    return outcome;
+}
+
+RuntimeSlotOutcome<RuntimeLoRABindingIdentity>
+AdapterLifecycleManager::bindingForSlot(
+    const std::string& adapter_id,
+    const std::string& runtime_slot_id) const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    const auto found = impl_->snapshots.find(adapter_id);
+    if (found == impl_->snapshots.end() || runtime_slot_id.empty() ||
+        found->second.state == AdapterLifecycleState::Failed ||
+        found->second.state == AdapterLifecycleState::Rejected) {
+        return RuntimeSlotOutcome<RuntimeLoRABindingIdentity>::failure(
+            RuntimeSlotErrorCode::InvalidLoraBinding,
+            "complete registered adapter identity is required for slot binding");
+    }
+    const auto& snapshot = found->second;
+    return RuntimeSlotOutcome<RuntimeLoRABindingIdentity>::success({
+        adapter_id,
+        snapshot.artifact_sha256,
+        runtime_slot_id,
+        snapshot.base_model_id,
+        snapshot.base_model_sha256,
+        snapshot.artifact_bytes
+    });
+}
+
+AdapterLifecycleOutcome AdapterLifecycleManager::admit(
+    const std::string& adapter_id,
+    AdapterAdmissionDecision decision) {
+    AdapterLifecycleOutcome outcome;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    auto found = impl_->snapshots.find(adapter_id);
+    if (found == impl_->snapshots.end() ||
+        found->second.state != AdapterLifecycleState::Registered) {
+        outcome.error = "adapter must be a registered lifecycle candidate";
+        return outcome;
+    }
+    if (!decision.approved || decision.policy_id.empty() ||
+        decision.admitted_by.empty()) {
+        found->second.state = AdapterLifecycleState::Rejected;
+        found->second.admission = std::move(decision);
+        found->second.detail = "admission policy rejected or incomplete";
+        outcome.state = AdapterLifecycleState::Rejected;
+        outcome.error = found->second.detail;
+        return outcome;
+    }
+    if (!impl_->registry->verifySignature(adapter_id)) {
+        found->second.state = AdapterLifecycleState::Failed;
+        found->second.detail = "signature verification failed";
+        outcome.state = AdapterLifecycleState::Failed;
+        outcome.error = found->second.detail;
+        return outcome;
+    }
+    found->second.admission = std::move(decision);
+    found->second.signature_state = "verified";
+    found->second.state = AdapterLifecycleState::Admitted;
+    outcome.success = true;
+    outcome.state = AdapterLifecycleState::Admitted;
+    return outcome;
+}
+
+AdapterLifecycleOutcome AdapterLifecycleManager::promote(
+    const std::string& adapter_id,
+    const RuntimeLoRABindingIdentity& binding,
+    const AdapterPromotionPolicy& policy,
+    const float scale) {
+    AdapterLifecycleOutcome outcome;
+    outcome.binding = binding;
+    std::unique_lock<std::mutex> lock(impl_->mutex);
+    auto found = impl_->snapshots.find(adapter_id);
+    if (found == impl_->snapshots.end() ||
+        found->second.state != AdapterLifecycleState::Admitted) {
+        outcome.error = "candidate is not admitted";
+        return outcome;
+    }
+    auto metadata = impl_->registry->getAdapter(adapter_id);
+    auto signature = impl_->registry->getSignature(adapter_id);
+    const auto snapshot = found->second;
+    if (!policy.require_exact_slot_binding || policy.policy_id.empty() ||
+        policy.trusted_signer_identity.empty() ||
+        policy.trusted_public_key_pem.empty() ||
+        snapshot.admission.policy_id != policy.policy_id ||
+        snapshot.admission.approved == false ||
+        !signature ||
+        signature->signer_identity != policy.trusted_signer_identity ||
+        signature->public_key_pem != policy.trusted_public_key_pem ||
+        binding.adapter_id != adapter_id ||
+        binding.artifact_sha256 != snapshot.artifact_sha256 ||
+        binding.adapter_bytes != snapshot.artifact_bytes ||
+        binding.base_model_sha256 != snapshot.base_model_sha256 ||
+        !metadata || metadata->base_model_name != binding.base_model_id ||
+        metadata->base_model_sha256 != binding.base_model_sha256 ||
+        metadata->storage_path != snapshot.artifact_path ||
+        metadata->artifact_sha256 != binding.artifact_sha256 ||
+        metadata->file_size_bytes != binding.adapter_bytes ||
+        !impl_->registry->verifySignature(adapter_id)) {
+        found->second.state = AdapterLifecycleState::Failed;
+        found->second.detail =
+            "promotion blocked by signature, admission, policy or exact identity mismatch";
+        outcome.state = AdapterLifecycleState::Failed;
+        outcome.error = found->second.detail;
+        return outcome;
+    }
+
+    if (!impl_->transitioning_slots.insert(binding.runtime_slot_id).second) {
+        outcome.error = "runtime slot adapter lifecycle transition is already in progress";
+        return outcome;
+    }
+    found->second.state = AdapterLifecycleState::Binding;
+    found->second.binding = binding;
+    const auto previous_it = impl_->active_by_slot.find(binding.runtime_slot_id);
+    Impl::Previous previous;
+    bool has_previous = previous_it != impl_->active_by_slot.end() &&
+                        previous_it->second != adapter_id;
+    if (has_previous) {
+        const auto previous_snapshot =
+            impl_->snapshots.find(previous_it->second);
+        if (previous_snapshot != impl_->snapshots.end()) {
+            previous.adapter_id = previous_snapshot->second.adapter_id;
+            previous.binding = previous_snapshot->second.binding;
+            previous.artifact_path = previous_snapshot->second.artifact_path;
+            const auto active_scale =
+                impl_->active_scale_by_slot.find(binding.runtime_slot_id);
+            previous.scale = active_scale == impl_->active_scale_by_slot.end()
+                ? 1.0F : active_scale->second;
+        } else {
+            has_previous = false;
+        }
+    }
+    lock.unlock();
+    const auto loaded =
+        impl_->runtime.loadLoRAForSlot(binding, snapshot.artifact_path, scale);
+    lock.lock();
+    found = impl_->snapshots.find(adapter_id);
+    if (!loaded.ok()) {
+        impl_->transitioning_slots.erase(binding.runtime_slot_id);
+        if (found != impl_->snapshots.end()) {
+            found->second.state = AdapterLifecycleState::Failed;
+            found->second.detail = loaded.detail;
+        }
+        outcome.state = AdapterLifecycleState::Failed;
+        outcome.error = loaded.detail;
+        return outcome;
+    }
+
+    if (has_previous) {
+        const auto unloaded = impl_->runtime.unloadLoRAForSlot(
+            binding.runtime_slot_id, previous.adapter_id);
+        if (!unloaded.ok()) {
+            impl_->transitioning_slots.erase(binding.runtime_slot_id);
+            (void)impl_->runtime.unloadLoRAForSlot(
+                binding.runtime_slot_id, adapter_id);
+            found->second.state = AdapterLifecycleState::Failed;
+            found->second.detail =
+                "could not retire prior active adapter: " + unloaded.detail;
+            outcome.state = AdapterLifecycleState::Failed;
+            outcome.error = found->second.detail;
+            return outcome;
+        }
+        auto previous_snapshot = impl_->snapshots.find(previous.adapter_id);
+        if (previous_snapshot != impl_->snapshots.end()) {
+            previous_snapshot->second.state = AdapterLifecycleState::Admitted;
+        }
+        impl_->previous_by_slot[binding.runtime_slot_id] = previous;
+    } else {
+        impl_->previous_by_slot.erase(binding.runtime_slot_id);
+    }
+    impl_->active_by_slot[binding.runtime_slot_id] = adapter_id;
+    impl_->active_scale_by_slot[binding.runtime_slot_id] = scale;
+    found->second.state = AdapterLifecycleState::Active;
+    AdapterMetadata promoted = *metadata;
+    promoted.status = AdapterMetadata::Status::DEPLOYED;
+    if (!impl_->registry->updateAdapter(promoted)) {
+        (void)impl_->runtime.unloadLoRAForSlot(
+            binding.runtime_slot_id, adapter_id);
+        impl_->active_by_slot.erase(binding.runtime_slot_id);
+        impl_->active_scale_by_slot.erase(binding.runtime_slot_id);
+        impl_->transitioning_slots.erase(binding.runtime_slot_id);
+        found->second.state = AdapterLifecycleState::Failed;
+        found->second.detail = "could not publish promoted registry state";
+        outcome.state = AdapterLifecycleState::Failed;
+        outcome.error = found->second.detail;
+        return outcome;
+    }
+    impl_->transitioning_slots.erase(binding.runtime_slot_id);
+    outcome.success = true;
+    outcome.state = AdapterLifecycleState::Active;
+    return outcome;
+}
+
+AdapterLifecycleOutcome AdapterLifecycleManager::rollback(
+    const std::string& runtime_slot_id,
+    const std::string& reason) {
+    AdapterLifecycleOutcome outcome;
+    std::unique_lock<std::mutex> lock(impl_->mutex);
+    const auto active = impl_->active_by_slot.find(runtime_slot_id);
+    if (active == impl_->active_by_slot.end()) {
+        outcome.error = "runtime slot has no lifecycle-managed active adapter";
+        return outcome;
+    }
+    if (!impl_->transitioning_slots.insert(runtime_slot_id).second) {
+        outcome.error = "runtime slot adapter lifecycle transition is already in progress";
+        return outcome;
+    }
+    const std::string active_id = active->second;
+    auto current = impl_->snapshots.find(active_id);
+    if (current == impl_->snapshots.end()) {
+        impl_->transitioning_slots.erase(runtime_slot_id);
+        outcome.error = "active adapter has no lifecycle state";
+        return outcome;
+    }
+    current->second.state = AdapterLifecycleState::RollbackPending;
+    current->second.detail = reason;
+    auto previous = impl_->previous_by_slot.find(runtime_slot_id);
+    const auto previous_value = previous == impl_->previous_by_slot.end()
+        ? std::optional<Impl::Previous>{}
+        : std::optional<Impl::Previous>{previous->second};
+    lock.unlock();
+    const auto unloaded =
+        impl_->runtime.unloadLoRAForSlot(runtime_slot_id, active_id);
+    lock.lock();
+    if (!unloaded.ok()) {
+        impl_->transitioning_slots.erase(runtime_slot_id);
+        current = impl_->snapshots.find(active_id);
+        if (current != impl_->snapshots.end()) {
+            current->second.state = AdapterLifecycleState::Failed;
+            current->second.detail = "rollback unload failed: " + unloaded.detail;
+        }
+        outcome.state = AdapterLifecycleState::Failed;
+        outcome.error = unloaded.detail;
+        return outcome;
+    }
+    impl_->active_by_slot.erase(runtime_slot_id);
+    impl_->active_scale_by_slot.erase(runtime_slot_id);
+    current = impl_->snapshots.find(active_id);
+    if (current != impl_->snapshots.end()) {
+        current->second.state = AdapterLifecycleState::RolledBack;
+    }
+    if (auto metadata = impl_->registry->getAdapter(active_id)) {
+        metadata->status = AdapterMetadata::Status::TRAINED;
+        (void)impl_->registry->updateAdapter(*metadata);
+    }
+
+    if (previous_value) {
+        lock.unlock();
+        const auto restored = impl_->runtime.loadLoRAForSlot(
+            previous_value->binding, previous_value->artifact_path,
+            previous_value->scale);
+        lock.lock();
+        if (!restored.ok()) {
+            impl_->transitioning_slots.erase(runtime_slot_id);
+            current = impl_->snapshots.find(active_id);
+            if (current != impl_->snapshots.end()) {
+                current->second.state = AdapterLifecycleState::Failed;
+                current->second.detail = "previous adapter restore failed: " + restored.detail;
+            }
+            outcome.state = AdapterLifecycleState::Failed;
+            outcome.error = restored.detail;
+            return outcome;
+        }
+        auto prior_snapshot =
+            impl_->snapshots.find(previous_value->adapter_id);
+        if (prior_snapshot != impl_->snapshots.end()) {
+            prior_snapshot->second.state = AdapterLifecycleState::Active;
+        }
+        impl_->active_by_slot[runtime_slot_id] = previous_value->adapter_id;
+        impl_->active_scale_by_slot[runtime_slot_id] = previous_value->scale;
+        outcome.binding = previous_value->binding;
+        if (auto metadata =
+                impl_->registry->getAdapter(previous_value->adapter_id)) {
+            metadata->status = AdapterMetadata::Status::DEPLOYED;
+            (void)impl_->registry->updateAdapter(*metadata);
+        }
+    }
+    impl_->previous_by_slot.erase(runtime_slot_id);
+    impl_->transitioning_slots.erase(runtime_slot_id);
+    outcome.success = true;
+    outcome.state = AdapterLifecycleState::RolledBack;
+    return outcome;
+}
+
+std::optional<AdapterLifecycleSnapshot> AdapterLifecycleManager::snapshot(
+    const std::string& adapter_id) const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    const auto found = impl_->snapshots.find(adapter_id);
+    if (found == impl_->snapshots.end()) return std::nullopt;
+    return found->second;
+}
+
+std::optional<std::string> AdapterLifecycleManager::activeAdapterForSlot(
+    const std::string& runtime_slot_id) const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    const auto found = impl_->active_by_slot.find(runtime_slot_id);
+    if (found == impl_->active_by_slot.end()) {
+        return std::nullopt;
+    }
+    return found->second;
 }
 
 } // namespace llm

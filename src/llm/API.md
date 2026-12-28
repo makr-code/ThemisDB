@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-12-26"
+Last Updated: "2026-12-27"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,6 +16,21 @@ AI provenance note: Exact model backend not verifiable from final document text 
 
 This page summarizes the module-level API contract visible in the public LLM headers and the concrete implementation files under `src/llm`.
 
+## Backend measurement boundary
+
+Retained evidence in
+[`LLM_EFFICIENT_INFERENCE_12GB_VULKAN_EVIDENCE.md`](../../ai_working/LLM_EFFICIENT_INFERENCE_12GB_VULKAN_EVIDENCE.md)
+measures the direct llama.cpp/Vulkan partial-offload backend for a pinned
+30.5B-parameter Q4_K_M artifact on an RTX 3060 12 GiB. It records 8K and 32K
+smoke runs and a 30-minute mixed 8K workload; it does **not** add a ThemisDB
+API guarantee, supported-profile promise or product-complete status.
+
+No public API consumer may infer from that evidence that `LLMPluginManager`,
+HTTP/OpenAI E2E serving, production placement verification, quality,
+256K-context operation or a clean CMake build has passed. The 24 GB discrete
+and 48 GB unified-memory profiles also remain open. These gates are
+independent evidence states and must be retained before API-level qualification.
+
 `ILLMPlugin::loadModel()` requires an exact `config["placement_request"]`.
 The request is measured once by `InferencePlacementPlanner`, reserved
 atomically through `ModelLeaseRegistry`, and passed to llama.cpp without
@@ -23,6 +38,24 @@ resource, backend, context, layer, or attention fallbacks. Continuous-batch
 admission requires an exact tokenizer callback and acquires a KV/lookup lease
 before queue insertion; terminal completion, failure, and cancellation release
 the lease.
+
+KV residency is not inferred. Every `placement_request` must set
+`kv_residency` to exactly one of:
+
+- `gpu-only`: set llama.cpp `offload_kqv=true` and fail if KV cannot fit
+  after the exact weights, compute and device reserve.
+- `host-only`: set `offload_kqv=false` and require the complete host KV
+  bytes to fit after host compute/residency and RAM reserve.
+- `prefer-gpu-with-host-if-infeasible`: attempt the exact GPU plan first, then
+  use host KV only because this policy explicitly authorizes that exact
+  capacity fallback. A resulting plan records `authorized-host-fallback`.
+
+`InferencePlacementPlan` schema v3 records KV bytes by host/device, the
+`offload_kqv` value, the typed reason and whether authorized fallback was used.
+After context creation, model load verifies the observed llama.cpp KV buffer
+memory and location against the plan. `type_k` and `type_v` are both set from
+the pinned `kv_cache_precision`; neither type nor placement is silently
+changed.
 
 `LoRAOrchestrator::updateAdapter` rejects incremental warm-start requests:
 the backend has no warm-start input. Non-incremental updates use the real
@@ -377,6 +410,57 @@ be used for this authorization boundary; async dedup calls `getExact()`.
 The YAML-capable `AIOrchestrator` maps its trusted retrieval execution context
 to these fields for RAG generation.
 
+## Exact runtime-slot generation
+
+Production multi-runtime generation uses `RuntimeSlotManager`, never a borrowed
+shared default plugin. `InferenceEngineEnhanced::EnhancedInferenceRequest`
+must provide `runtime_slot_id` for a model registered with
+`registerRuntimeSlot()`. The engine rejects a missing slot, an absent slot, or
+a slot whose immutable model identity differs from the selected model.
+`AsyncInferenceEngine` accepts the manager and exact slot directly; subagents
+do not implement a plugin compatibility adapter.
+
+`RuntimeSlotManager::generateForSlot()` and `generateRAGForSlot()` acquire a
+lifetime guard for one call and release it on return or exception. Slot-scoped
+LoRA activation first validates the exact pinned adapter binding and then
+calls `loadLoRAForSlot()`. `LLMPluginManager` legacy load/unload/list methods
+route through that exact binding boundary and never target a shared default
+plugin; raw model loading and unbound LoRA activation fail closed.
+
+## Adapter training artifact lifecycle
+
+`AdaLoRATrainingResult` is an artifact-only result. A successful export now
+provides `adapter_id`, `artifact_sha256`, `artifact_bytes`, the exact
+`base_model_id` / `base_model_sha256`, and explicit unsigned and not-requested
+signature/admission states. Exporting or training never activates serving.
+
+`AdapterLifecycleManager` is the production lifecycle boundary over
+`AdapterRegistry` and `RuntimeSlotManager`:
+
+- `registerCandidate(AdaLoRATrainingResult)` re-measures the file and rejects
+  any changed SHA-256 or byte length.
+- `bindingForSlot(adapter_id, runtime_slot_id)` derives the immutable
+  `RuntimeLoRABindingIdentity` from the registered artifact.
+- `admit(adapter_id, AdapterAdmissionDecision)` requires an approved policy,
+  responsible identity and a verified registry signature.
+- `promote(adapter_id, binding, AdapterPromotionPolicy, scale)` requires the
+  same admission policy, verified Ed25519 signature matching the policy's exact
+  trusted signer/public key, exact base-model identity, exact file
+  SHA-256/size, and the runtime slot's configured binding before calling
+  `RuntimeSlotManager::loadLoRAForSlot()`.
+- `rollback(runtime_slot_id, reason)` unloads the active adapter and restores
+  the previous lifecycle-managed binding, including its prior scale, when one
+  exists. Promotion and rollback transitions for one slot are serialized.
+
+`AdapterRegistryCandidateProvider` emits only deployed registry entries whose
+base model, file size, SHA-256 and signature still verify. Callers integrate it
+with `AIOrchestrator::setAdapterCandidateProvider()` at bootstrap; this provider
+does not bypass the runtime binding boundary.
+
+The promotion API is deliberately separate from
+`AdapterRegistry::hotLoad()`, which remains an observation/distribution hook
+and must not be used as an admission signal.
+
 ## `EmbeddedLLM`
 
 `EmbeddedLLM` is the primary entry point for generation and embedding use cases.
@@ -481,3 +565,31 @@ The public semantics are intentionally fail-closed:
 ## Conclusion
 
 The LLM API is not a broad and ambiguous interface. It is a small, explicit runtime contract centered on generation, prompt safety, routing, plugin selection, and safe degraded behavior. This is the correct shape for a production-oriented inference module.
+# Packet 4: canonical agent execution
+
+Production agent generation is routed exclusively through
+`AIOrchestrator::setRuntimeSlotManager()`. Model generation, RAG generation and
+embedding resolve exact model/slot ownership in `RuntimeSlotManager`; no raw
+default `ILLMPlugin` fallback is permitted. Adapter selection is materialized
+only through `AdapterLifecycleManager`, including exact slot binding, digest,
+base-model, signature and admission checks.
+
+Agentic mode uses a bounded loop. Host policy can attenuate the hard ceilings
+with `OrchestratorContext::agent_loop`; iteration, token and tool-call counts
+cannot exceed the orchestrator's absolute maximums. Every tool remains subject
+to the mode allow/deny policy and delegated tools additionally require exact
+`tool.invoke` grants.
+
+`registerDelegatedAqlTool()` installs one collection-bound, read-only AQL tool.
+The host supplies principal, tenant, credential validation, engine, collection,
+deadline and result limits as immutable binding data. AQL is rejected for
+mutation, foreign collection references, invalid shape/size, policy or
+credential denial, row/byte budget exhaustion, and timeout. Tool results use
+explicit `denied`, `unavailable` and `timeout` outcomes rather than fallback
+execution.
+
+Host-selected skills receive the same exact runtime-slot provider as the server
+inference bootstrap. A non-empty, ready slot is required; a wrong, unloaded or
+unbound slot fails explicitly before inference. The legacy AQL `ReActAgent`
+path is removed; canonical agent continuation is the bounded `AIOrchestrator`
+Agentic loop.

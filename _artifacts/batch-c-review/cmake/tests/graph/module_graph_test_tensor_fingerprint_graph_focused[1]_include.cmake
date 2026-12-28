@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/graph/module_graph_test_tensor_fingerprint_graph_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/graph/module_graph_test_tensor_fingerprint_graph_focused[1]_tests.cmake")
+else()
+  add_test(module_graph_test_tensor_fingerprint_graph_focused_NOT_BUILT module_graph_test_tensor_fingerprint_graph_focused_NOT_BUILT)
+endif()

@@ -379,37 +379,10 @@ void CrossShardSpeculativeDecoder::generateDraft(DraftGenerationRequest request)
         );
     }
     
-    std::vector<int> draft_tokens = {};
-
-    if (local_engine_->generateDraftTokens(
-        request.request_id,
-        request.input_token_ids,
-        request.max_draft_tokens,
-        draft_tokens
-    )) {
-        speculation.draft_token_ids = draft_tokens;
-        speculation.draft_generated = true;
-        stats_.total_draft_tokens_generated += draft_tokens.size();
-        
-        spdlog::debug("CrossShardSpeculativeDecoder: Generated {} draft tokens for request {}",
-                     draft_tokens.size(), request.request_id);
-        
-        // Update speculation state
-        active_speculations_[request.request_id] = speculation;
-        
-        // Call success callback
-        if (request.on_success) {
-            request.on_success(request.request_id, draft_tokens);
-        }
-        
-        // Now send verification request
-        verifyDraftForRequest(request.request_id);
-    } else {
-        spdlog::error("CrossShardSpeculativeDecoder: Failed to generate draft tokens for request {}",
-                     request.request_id);
-        if (request.on_failure) {
-            request.on_failure(request.request_id, "Draft generation failed");
-        }
+    if (request.on_failure) {
+        request.on_failure(
+            request.request_id,
+            "UNSUPPORTED: local engine does not expose exact multi-token sessions");
     }
 }
 
@@ -486,7 +459,8 @@ void CrossShardSpeculativeDecoder::verifyDraft(DraftVerificationRequest request)
  * @param[in] max_draft_tokens Input parameter.
  * @param[in] callback Input parameter.
  * @return True when the operation succeeds.
- * @details Calls: lock(), find(), end(), spdlog::warn(), spdlog::error(), isSpeculativeDecodingEnabled(), enableSpeculativeDecoding(), generateDraftTokens().
+ * @details Fails closed because the local sharding engine does not expose
+ *          transactional multi-token sessions.
  */
 bool CrossShardSpeculativeDecoder::processLocalSpeculativeDecoding(
     int64_t request_id,
@@ -519,52 +493,12 @@ bool CrossShardSpeculativeDecoder::processLocalSpeculativeDecoding(
         }
     }
     
-    // Generate draft tokens locally
-    std::vector<int> draft_tokens = {};
-
-    if (!local_engine_->generateDraftTokens(
-        request_id,
-        input_token_ids,
-        std::min(max_draft_tokens, config_.max_speculative_tokens),
-        draft_tokens
-    )) {
-        spdlog::error("CrossShardSpeculativeDecoder: Failed to generate local draft tokens");
-        return false;
-    }
-    
-    // Verify draft tokens locally
-    std::vector<int> verified_tokens;
-    double acceptance_rate = local_engine_->verifyDraftTokens(
-        request_id,
-        input_token_ids,
-        draft_tokens,
-        verified_tokens
-    );
-    
-    // Update statistics
-    stats_.total_speculative_requests++;
-    stats_.local_speculations++;
-    stats_.total_draft_tokens_generated += draft_tokens.size();
-    stats_.total_tokens_accepted += verified_tokens.size();
-    stats_.total_tokens_rejected += (draft_tokens.size() - verified_tokens.size() );
-    stats_.successful_speculative_requests++;
-    
-    // Update adaptive speculation
-    updateAcceptanceRate(acceptance_rate);
-    
-    spdlog::debug("CrossShardSpeculativeDecoder: Local speculative decoding for request {} "
-                 "(accepted={}/{}, rate={:.2f}%)",
-                 request_id,verified_tokens.size(),draft_tokens.size(), acceptance_rate * 100.0);
-    
-    // Call callback
-    if (callback) {
-        // Calculate speedup (simplified)
-        double speedup = draft_tokens.size() > 0 ? 
-            static_cast<double>(draft_tokens.size()) / verified_tokens.size() : 1.0;
-        callback(request_id, verified_tokens, acceptance_rate, speedup);
-    }
-    
-    return true;
+    (void)input_token_ids;
+    (void)max_draft_tokens;
+    (void)callback;
+    spdlog::warn(
+        "CrossShardSpeculativeDecoder: exact multi-token local sessions are unsupported");
+    return false;
 }
 
 /**

@@ -5,11 +5,13 @@
 #include "cdc/cdc_metrics.h"
 #include "storage/rocksdb_wrapper.h"
 #include "../benchmark_cleanup.h"
+#include "real_benchmark_support.h"
 #include <benchmark/benchmark.h>
 #include <filesystem>
 #include <thread>
 #include <atomic>
 #include <chrono>
+#include <mutex>
 #include <vector>
 #include <random>
 
@@ -633,5 +635,203 @@ BENCHMARK(BM_ListEventsLatency)
     ->Arg(1000)
     ->Arg(10000)
     ->Unit(benchmark::kMicrosecond);
+
+// Isolated real-RocksDB recordEvent cost under the bounded writer fan-out set
+// requested by the CDC roadmap. Each iteration starts 1/8/32 writers; each
+// writer performs eight recordEvent calls against the same DB under the
+// production asynchronous WAL commit policy.
+static void BM_RealRocksDB_RecordEventWriters(benchmark::State& state) {
+    const int writers = static_cast<int>(state.range(0));
+    constexpr int kEventsPerWriter = 8;
+
+    themis::bench::ScopedBenchmarkDirectory directory(
+        std::filesystem::temp_directory_path(),
+        "bench_cdc_real_record_writers");
+    RocksDBWrapper::Config config;
+    config.db_path = directory.path().string();
+    config.memtable_size_mb = 32;
+    config.block_cache_size_mb = 64;
+    auto db = std::make_unique<RocksDBWrapper>(config);
+    if (!db->open()) {
+        state.SkipWithError("Failed to open real RocksDB");
+        return;
+    }
+    Changefeed::RetentionPolicy retention;
+    retention.enabled = false;
+    auto changefeed = std::make_unique<Changefeed>(
+        db->getRawDB(), nullptr, retention);
+
+    std::vector<double> operation_samples_us;
+    std::mutex samples_mutex;
+    std::atomic<uint64_t> batch_id{0};
+    std::atomic<uint64_t> completed_events{0};
+    std::string first_error;
+    std::mutex error_mutex;
+    double elapsed_seconds = 0.0;
+
+    for (auto _ : state) {
+        std::atomic<int> ready{0};
+        std::atomic<bool> start{false};
+        std::vector<std::thread> workers;
+        workers.reserve(static_cast<std::size_t>(writers));
+        const uint64_t id = batch_id.fetch_add(1, std::memory_order_relaxed);
+        const auto batch_start = std::chrono::steady_clock::now();
+
+        for (int writer = 0; writer < writers; ++writer) {
+            workers.emplace_back([&, writer, id]() {
+                ready.fetch_add(1, std::memory_order_release);
+                while (!start.load(std::memory_order_acquire)) {
+                    std::this_thread::yield();
+                }
+                try {
+                    for (int event = 0; event < kEventsPerWriter; ++event) {
+                        Changefeed::ChangeEvent change;
+                        change.type = Changefeed::ChangeEventType::EVENT_PUT;
+                        change.key =
+                            "real_writer:" + std::to_string(writer) + ":" +
+                            std::to_string(id) + ":" + std::to_string(event);
+                        change.value =
+                            R"({"workload":"recordEvent","payload":128})";
+                        const auto operation_start =
+                            std::chrono::steady_clock::now();
+                        auto recorded = changefeed->recordEvent(change);
+                        const auto operation_end =
+                            std::chrono::steady_clock::now();
+                        benchmark::DoNotOptimize(recorded);
+                        const double us = std::chrono::duration<double,
+                            std::micro>(operation_end - operation_start).count();
+                        {
+                            std::lock_guard<std::mutex> lock(samples_mutex);
+                            operation_samples_us.push_back(us);
+                        }
+                        completed_events.fetch_add(
+                            1, std::memory_order_relaxed);
+                    }
+                } catch (const std::exception& error) {
+                    std::lock_guard<std::mutex> lock(error_mutex);
+                    if (first_error.empty()) {
+                        first_error = error.what();
+                    }
+                }
+            });
+        }
+        while (ready.load(std::memory_order_acquire) != writers) {
+            std::this_thread::yield();
+        }
+        start.store(true, std::memory_order_release);
+        for (auto& worker : workers) {
+            worker.join();
+        }
+        const auto batch_end = std::chrono::steady_clock::now();
+        const double batch_seconds = std::chrono::duration<double>(
+            batch_end - batch_start).count();
+        elapsed_seconds += batch_seconds;
+        state.SetIterationTime(batch_seconds);
+    }
+
+    if (!first_error.empty()) {
+        state.SkipWithError(first_error);
+        return;
+    }
+    state.counters["writers"] = static_cast<double>(writers);
+    state.counters["events_per_writer"] =
+        static_cast<double>(kEventsPerWriter);
+    themis::bench::cdc_real::publishLatencyCounters(
+        state,
+        operation_samples_us,
+        completed_events.load(std::memory_order_relaxed),
+        elapsed_seconds);
+    themis::bench::cdc_real::publishRocksDbMemoryCounters(state, *db);
+}
+
+BENCHMARK(BM_RealRocksDB_RecordEventWriters)
+    ->Arg(1)
+    ->Arg(8)
+    ->Arg(32)
+    ->Unit(benchmark::kMicrosecond)
+    ->UseManualTime()
+    ->Repetitions(5);
+
+// Measures listEvents() against a real, pre-populated RocksDB. The scan-work
+// counters are derived only from batches returned by actual calls.
+static void BM_RealRocksDB_ListBatch(benchmark::State& state) {
+    constexpr int kPreloadedEvents = 4096;
+    constexpr uint64_t kBatchSize = 128;
+
+    themis::bench::ScopedBenchmarkDirectory directory(
+        std::filesystem::temp_directory_path(),
+        "bench_cdc_real_list_batch");
+    RocksDBWrapper::Config config;
+    config.db_path = directory.path().string();
+    config.memtable_size_mb = 64;
+    config.block_cache_size_mb = 128;
+    auto db = std::make_unique<RocksDBWrapper>(config);
+    if (!db->open()) {
+        state.SkipWithError("Failed to open real RocksDB");
+        return;
+    }
+    Changefeed::RetentionPolicy retention;
+    retention.enabled = false;
+    auto changefeed = std::make_unique<Changefeed>(
+        db->getRawDB(), nullptr, retention);
+    for (int i = 0; i < kPreloadedEvents; ++i) {
+        Changefeed::ChangeEvent event;
+        event.type = Changefeed::ChangeEventType::EVENT_PUT;
+        event.key = "list:" + std::to_string(i);
+        event.value = R"({"workload":"listEvents","bytes":256})";
+        changefeed->recordEvent(event);
+    }
+
+    std::vector<double> samples_us;
+    uint64_t cursor = 0;
+    uint64_t returned_events = 0;
+    uint64_t returned_bytes = 0;
+    uint64_t completed_calls = 0;
+    double elapsed_seconds = 0.0;
+    for (auto _ : state) {
+        Changefeed::ListOptions options;
+        options.from_sequence = cursor;
+        options.limit = kBatchSize;
+        options.long_poll_ms = 0;
+        const auto start = std::chrono::steady_clock::now();
+        const auto events = changefeed->listEvents(options);
+        const auto end = std::chrono::steady_clock::now();
+        benchmark::DoNotOptimize(events);
+
+        const double seconds =
+            std::chrono::duration<double>(end - start).count();
+        elapsed_seconds += seconds;
+        samples_us.push_back(seconds * 1e6);
+        state.SetIterationTime(seconds);
+        ++completed_calls;
+        returned_events += events.size();
+        for (const auto& event : events) {
+            returned_bytes +=
+                event.key.size() + event.value.value_or("").size();
+        }
+        if (events.empty() || cursor >= kPreloadedEvents) {
+            cursor = 0;
+        } else {
+            cursor = events.back().sequence;
+        }
+    }
+
+    themis::bench::cdc_real::publishLatencyCounters(
+        state, samples_us, completed_calls, elapsed_seconds);
+    state.counters["list_batch_size"] =
+        static_cast<double>(kBatchSize);
+    state.counters["preloaded_events"] =
+        static_cast<double>(kPreloadedEvents);
+    state.counters["scan_work_events_returned"] =
+        static_cast<double>(returned_events);
+    state.counters["scan_work_payload_bytes_returned"] =
+        static_cast<double>(returned_bytes);
+    themis::bench::cdc_real::publishRocksDbMemoryCounters(state, *db);
+}
+
+BENCHMARK(BM_RealRocksDB_ListBatch)
+    ->Unit(benchmark::kMicrosecond)
+    ->UseManualTime()
+    ->Repetitions(5);
 
 // benchmark_main wird über CMake verlinkt

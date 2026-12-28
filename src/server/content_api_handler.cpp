@@ -535,7 +535,13 @@ http::response<http::string_body> ContentApiHandler::handleFusionSearch(
                 return stoppedResponse();
             }
             if (!textStatus.ok) {
-                return makeErrorResponse(http::status::internal_server_error, "Text search failed: " + textStatus.message, req);
+                const auto error_status =
+                    textStatus.outcome ==
+                            SecondaryIndexManager::Status::Outcome::Unavailable
+                        ? http::status::service_unavailable
+                        : http::status::internal_server_error;
+                return makeErrorResponse(
+                    error_status, "Text search failed: " + textStatus.message, req);
             }
             textResults = std::move(textRes);
         }
@@ -809,7 +815,12 @@ http::response<http::string_body> ContentApiHandler::handleFulltextSearch(
         }
         
         if (!status.ok) {
-            return makeErrorResponse(http::status::internal_server_error, status.message, req);
+            const auto error_status =
+                status.outcome ==
+                        SecondaryIndexManager::Status::Outcome::Unavailable
+                    ? http::status::service_unavailable
+                    : http::status::internal_server_error;
+            return makeErrorResponse(error_status, status.message, req);
         }
         
         // Build response with scores

@@ -34,13 +34,17 @@ class SubagentImpl : public Subagent, public std::enable_shared_from_this<Subage
 public:
     SubagentImpl(
         const SubagentConfig& config,
-        std::shared_ptr<ILLMPlugin> plugin,
+        std::shared_ptr<RuntimeSlotManager> runtime_manager,
         std::shared_ptr<AsyncInferenceEngine> engine,
+        std::shared_ptr<MultiLoRAManager> lora_manager,
+        std::shared_ptr<SharedWorkerPool> worker_pool,
         std::shared_ptr<TokenQuotaManager> quota_mgr,
         std::shared_ptr<PromptPolicy> prompt_policy)
         : config_(config)
-        , plugin_(plugin)
+        , runtime_manager_(std::move(runtime_manager))
         , engine_(engine)
+        , lora_manager_(std::move(lora_manager))
+        , worker_pool_(std::move(worker_pool))
         , quota_mgr_(quota_mgr)
         , prompt_policy_(prompt_policy)
         , state_(SubagentState::CREATED)
@@ -93,29 +97,60 @@ public:
         state_ = SubagentState::LOADING;
         lock.unlock();
 
-        if (!plugin_) {
+        if (!runtime_manager_ || !engine_) {
             std::unique_lock<std::shared_mutex> state_lock(state_mutex_);
             state_ = SubagentState::FAILURE;
-            last_error_ = "subagent_load_model_failed: no LLM plugin configured";
+            last_error_ = "subagent_runtime_provider_unavailable";
             return tl::make_unexpected(last_error_);
         }
 
-        if (!plugin_->loadModel(config_.model_id, {})) {
+        json plugin_config = config_.runtime_plugin_config;
+        const auto configured_digest =
+            plugin_config.value("expected_checksum", std::string{});
+        if (!configured_digest.empty() &&
+            configured_digest != config_.runtime_slot->identity.artifact_sha256) {
             std::unique_lock<std::shared_mutex> state_lock(state_mutex_);
             state_ = SubagentState::FAILURE;
-            last_error_ = "subagent_load_model_failed: " + config_.model_id;
+            last_error_ = "subagent_runtime_model_digest_conflict";
             return tl::make_unexpected(last_error_);
         }
-
-        // Load model and adapter asynchronously (simplified for now)
-        // In production, this would:
-        // 1. Call model_loader_->loadModel(config_.model_id)
-        // 2. Call lora_manager_->loadAdapter(config_.lora_adapter_id)
-        // 3. Set up quota bucket in quota_mgr_
-        // 4. Register policy in policy_engine_
-
-        // Simulate loading delay
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        plugin_config["expected_checksum"] =
+            config_.runtime_slot->identity.artifact_sha256;
+        plugin_config["checksum_type"] = "sha256";
+        plugin_config["require_model_integrity"] = true;
+        const auto status = runtime_manager_->load(
+            *config_.runtime_slot, config_.runtime_model_path, plugin_config);
+        if (!status.ok() || !status.value ||
+            status.value->runtime_slot_id != config_.runtime_slot_id ||
+            status.value->lifecycle != RuntimeSlotLifecycle::Ready) {
+            std::unique_lock<std::shared_mutex> state_lock(state_mutex_);
+            state_ = SubagentState::FAILURE;
+            last_error_ = "subagent_runtime_not_ready: slot " + config_.runtime_slot_id;
+            return tl::make_unexpected(last_error_);
+        }
+        if (!config_.runtime_slot->lora_bindings.empty()) {
+            const auto& binding = config_.runtime_slot->lora_bindings.front();
+            if (!lora_manager_->loadLoRAForRuntimeSlot(
+                    binding, config_.runtime_lora_path, false, 1.0F)) {
+                (void)runtime_manager_->unload(config_.runtime_slot_id);
+                std::unique_lock<std::shared_mutex> state_lock(state_mutex_);
+                state_ = SubagentState::FAILURE;
+                last_error_ = "subagent_runtime_lora_registration_failed";
+                return tl::make_unexpected(last_error_);
+            }
+            const auto lora_status = runtime_manager_->loadLoRAForSlot(
+                binding, config_.runtime_lora_path, 1.0F);
+            if (!lora_status.ok()) {
+                (void)lora_manager_->unloadLoRA(binding.adapter_id, true);
+                (void)runtime_manager_->unload(config_.runtime_slot_id);
+                std::unique_lock<std::shared_mutex> state_lock(state_mutex_);
+                state_ = SubagentState::FAILURE;
+                last_error_ =
+                    "subagent_runtime_lora_activation_failed: " +
+                    lora_status.detail;
+                return tl::make_unexpected(last_error_);
+            }
+        }
 
         lock.lock();
         state_ = SubagentState::READY;
@@ -134,11 +169,11 @@ public:
             return tl::make_unexpected(std::string("Cannot warm: subagent not in READY state"));
         }
 
-        // In production, warm would:
-        // 1. Pre-allocate KV cache buffers
-        // 2. Compile GPU kernels
-        // 3. Run dummy inference to populate caches
-
+        const auto status = runtime_manager_->getStatus(config_.runtime_slot_id);
+        if (!status || status->lifecycle != RuntimeSlotLifecycle::Ready) {
+            return tl::make_unexpected(
+                std::string("Cannot warm: runtime slot is not READY"));
+        }
         return make_expected();
     }
 
@@ -181,6 +216,16 @@ public:
             return tl::make_unexpected(last_error_);
         }
 
+        const auto unload_result =
+            runtime_manager_->unload(config_.runtime_slot_id);
+        if (!unload_result.ok()) {
+            lock.lock();
+            state_ = SubagentState::FAILURE;
+            last_error_ = "subagent_runtime_unload_failed: " +
+                          unload_result.detail;
+            return tl::make_unexpected(last_error_);
+        }
+
         lock.lock();
         state_ = SubagentState::TERMINATED;
         return make_expected();
@@ -193,168 +238,124 @@ public:
     SubagentInferenceResult infer(
         const InferenceRequest& request,
         const std::optional<LLMCorrelationContext>& ctx) override {
-        auto start = std::chrono::steady_clock::now();
-
-        SubagentInferenceResult result;
-        result.trace_id = ctx ? ctx->trace_id : "";
-
-        std::string acquire_error;
-        if (!beginInference(&acquire_error)) {
-            result.success = false;
-            result.error = acquire_error;
-            return result;
-        }
-        struct InflightGuard {
-            SubagentImpl* self;
-            ~InflightGuard() { self->endInference(); }
-        } inflight_guard{this};
-
-        // Check quota
-        auto quota_check = quota_mgr_->check(
-            config_.tenant_id.empty() ? "default" : config_.tenant_id,
-            config_.model_id,
-            config_.budget.max_tokens_per_request);
-
-        if (!quota_check.allowed && config_.policy.block_on_quota_violation) {
-            /**
-             * @brief Lock.
-             * @param[in] state_mutex_ Input parameter.
-             * @return Return value.
-             */
-            std::unique_lock<std::shared_mutex> lock(state_mutex_);
-            metrics_.quota_blocks++;
-            result.success = false;
-            result.error = "Quota exceeded: " + quota_check.reason;
-            return result;
-        }
-
-        // Check policy
-        if (prompt_policy_) {
-            auto policy_result = prompt_policy_->apply(request.prompt);
-            if (!policy_result.allowed && config_.policy.block_on_policy_violation) {
-                /**
-                 * @brief Lock.
-                 * @param[in] state_mutex_ Input parameter.
-                 * @return Return value.
-                 */
-                std::unique_lock<std::shared_mutex> lock(state_mutex_);
-                metrics_.policy_blocks++;
-                result.success = false;
-                result.error = "Policy violation: " + policy_result.reason;
-                return result;
-            }
-        }
-
-        if (!plugin_) {
-            result.success = false;
-            result.error = "No LLM plugin configured";
-            return result;
-        }
-
-        try {
-            InferenceRequest plugin_request = request;
-            if (plugin_request.model_id.empty() || plugin_request.model_id == "default") {
-                plugin_request.model_id = config_.model_id;
-            }
-            if (plugin_request.max_tokens <= 0) {
-                plugin_request.max_tokens = static_cast<int>(config_.budget.max_tokens_per_request);
-            }
-            if (plugin_request.max_tokens <= 0) {
-                result.success = false;
-                result.error = "Subagent max_tokens configuration is invalid";
-                return result;
-            }
-
-            InferenceResponse response = plugin_->managedGenerate(plugin_request);
-            if (!response.success) {
-                result.success = false;
-                result.error = response.error_message.empty()
-                                 ? "subagent_infer_runtime_failed: LLM plugin returned unsuccessful response"
-                                 : "subagent_infer_runtime_failed: " + response.error_message;
-                {
-                    /**
-                     * @brief Lock.
-                     * @param[in] state_mutex_ Input parameter.
-                     * @return Return value.
-                     */
-                    std::unique_lock<std::shared_mutex> lock(state_mutex_);
-                    metrics_.total_requests++;
-                    metrics_.failed_inferences++;
-                    last_error_ = result.error;
-                }
-                return result;
-            }
-
-            result.success = true;
-            result.output = std::move(response.text);
-            result.tokens_consumed = response.tokens_generated > 0
-                                       ? static_cast<size_t>(response.tokens_generated)
-                                       : static_cast<size_t>(plugin_request.max_tokens);
-
-            {
-                /**
-                 * @brief Lock.
-                 * @param[in] state_mutex_ Input parameter.
-                 * @return Return value.
-                 */
-                std::unique_lock<std::shared_mutex> lock(state_mutex_);
-                metrics_.total_requests++;
-                metrics_.successful_inferences++;
-                metrics_.tokens_consumed += result.tokens_consumed;
-                metrics_.total_tokens_processed += result.tokens_consumed;
-                metrics_.last_request_time = std::chrono::steady_clock::now();
-            }
-
-            // Record consumption
-            quota_mgr_->consume(
-                config_.tenant_id.empty() ? "default" : config_.tenant_id,
-                config_.model_id,
-                result.tokens_consumed);
-
-        } catch (const std::exception& ex) {
-            result.success = false;
-            result.error = ex.what();
-            {
-                /**
-                 * @brief Lock.
-                 * @param[in] state_mutex_ Input parameter.
-                 * @return Return value.
-                 */
-                std::unique_lock<std::shared_mutex> lock(state_mutex_);
-                metrics_.total_requests++;
-                metrics_.failed_inferences++;
-                last_error_ = result.error;
-            }
-        }
-
-        auto end = std::chrono::steady_clock::now();
-        result.latency_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-            end - start).count();
-
-        return result;
+        auto future = inferAsync(request, ctx);
+        return future.get();
     }
 
     std::future<SubagentInferenceResult> inferAsync(
         const InferenceRequest& request,
         const std::optional<LLMCorrelationContext>& ctx) override {
         auto self = shared_from_this();
-        std::promise<SubagentInferenceResult> promise;
-        auto future = promise.get_future();
-        std::thread([self, request, ctx, p = std::move(promise)]() mutable {
-            try {
-                p.set_value(self->infer(request, ctx));
-            } catch (const std::exception& ex) {
-                SubagentInferenceResult r;
-                r.success = false;
-                r.error = ex.what();
-                p.set_value(std::move(r));
-            } catch (...) {
-                SubagentInferenceResult r;
-                r.success = false;
-                r.error = "Unhandled exception in async subagent inference";
-                p.set_value(std::move(r));
+        auto promise = std::make_shared<std::promise<SubagentInferenceResult>>();
+        auto future = promise->get_future();
+        const auto start = std::chrono::steady_clock::now();
+        auto reject = [self, promise, start](std::string error) mutable {
+            SubagentInferenceResult result;
+            result.success = false;
+            result.error = std::move(error);
+            result.latency_ms = static_cast<int>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - start).count());
+            self->endInference();
+            promise->set_value(std::move(result));
+        };
+
+        std::string acquire_error;
+        if (!beginInference(&acquire_error)) {
+            SubagentInferenceResult result;
+            result.success = false;
+            result.error = std::move(acquire_error);
+            result.trace_id = ctx ? ctx->trace_id : "";
+            promise->set_value(std::move(result));
+            return future;
+        }
+
+        const auto tenant = config_.tenant_id.empty()
+                                ? std::string("default") : config_.tenant_id;
+        const auto quota = quota_mgr_->check(
+            tenant, config_.model_id, config_.budget.max_tokens_per_request);
+        if (!quota.allowed && config_.policy.block_on_quota_violation) {
+            std::unique_lock<std::shared_mutex> lock(state_mutex_);
+            metrics_.quota_blocks++;
+            reject("Quota exceeded: " + quota.reason);
+            return future;
+        }
+        if (prompt_policy_) {
+            const auto policy = prompt_policy_->apply(request.prompt);
+            if (!policy.allowed && config_.policy.block_on_policy_violation) {
+                std::unique_lock<std::shared_mutex> lock(state_mutex_);
+                metrics_.policy_blocks++;
+                reject("Policy violation: " + policy.reason);
+                return future;
             }
-        }).detach();
+        }
+
+        InferenceRequest plugin_request = request;
+        if (plugin_request.model_id.empty() ||
+            plugin_request.model_id == "default") {
+            plugin_request.model_id = config_.model_id;
+        }
+        if (plugin_request.max_tokens <= 0) {
+            plugin_request.max_tokens =
+                static_cast<int>(config_.budget.max_tokens_per_request);
+        }
+        if (plugin_request.max_tokens <= 0) {
+            reject("Subagent max_tokens configuration is invalid");
+            return future;
+        }
+
+        try {
+            engine_->submitAsync(
+                plugin_request,
+                [self, promise, start, ctx, tenant,
+                 max_tokens = plugin_request.max_tokens]
+                (const InferenceResponse& response) mutable {
+                    SubagentInferenceResult result;
+                    result.trace_id = ctx ? ctx->trace_id : "";
+                    result.success = response.success;
+                    result.output = response.text;
+                    result.tokens_consumed = response.tokens_generated > 0
+                        ? static_cast<size_t>(response.tokens_generated)
+                        : static_cast<size_t>(std::max(0, max_tokens));
+                    result.error = response.success ? std::string{} :
+                        (response.error_message.empty()
+                         ? "subagent_infer_runtime_failed: "
+                           "LLM plugin returned unsuccessful response"
+                         : "subagent_infer_runtime_failed: " +
+                               response.error_message);
+                    result.latency_ms = static_cast<int>(
+                        std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - start).count());
+                    {
+                        std::unique_lock<std::shared_mutex> lock(
+                            self->state_mutex_);
+                        ++self->metrics_.total_requests;
+                        if (result.success) {
+                            ++self->metrics_.successful_inferences;
+                            self->metrics_.tokens_consumed +=
+                                result.tokens_consumed;
+                            self->metrics_.total_tokens_processed +=
+                                result.tokens_consumed;
+                            self->metrics_.last_request_time =
+                                std::chrono::steady_clock::now();
+                        } else {
+                            ++self->metrics_.failed_inferences;
+                            self->last_error_ = result.error;
+                        }
+                    }
+                    if (result.success) {
+                        self->quota_mgr_->consume(
+                            tenant, self->config_.model_id,
+                            result.tokens_consumed);
+                    }
+                    self->endInference();
+                    promise->set_value(std::move(result));
+                },
+                config_.budget.priority,
+                std::chrono::milliseconds(config_.budget.timeout_ms));
+        } catch (const std::exception& error) {
+            reject(error.what());
+        }
         return future;
     }
 
@@ -530,8 +531,10 @@ public:
 
 private:
     SubagentConfig config_;
-    std::shared_ptr<ILLMPlugin> plugin_;
+    std::shared_ptr<RuntimeSlotManager> runtime_manager_;
     std::shared_ptr<AsyncInferenceEngine> engine_;
+    std::shared_ptr<MultiLoRAManager> lora_manager_;
+    std::shared_ptr<SharedWorkerPool> worker_pool_;
     std::shared_ptr<TokenQuotaManager> quota_mgr_;
     std::shared_ptr<PromptPolicy> prompt_policy_;
 
@@ -551,13 +554,13 @@ private:
 class SubagentFactoryImpl : public SubagentFactory {
 public:
     SubagentFactoryImpl(
-        ILLMPlugin* plugin,
+        std::shared_ptr<RuntimeSlotManager> runtime_manager,
         std::shared_ptr<SharedWorkerPool> worker_pool,
         std::shared_ptr<ModelLoader> model_loader,
         std::shared_ptr<MultiLoRAManager> lora_manager,
         std::shared_ptr<TokenQuotaManager> quota_manager,
         const Config& config)
-        : plugin_(plugin)
+        : runtime_manager_(std::move(runtime_manager))
         , worker_pool_(worker_pool)
         , model_loader_(model_loader)
         , lora_manager_(lora_manager)
@@ -578,6 +581,60 @@ public:
             errors.push_back({
                 "model_id",
                 "Model ID is required",
+                ""
+            });
+        }
+
+        if (config.runtime_slot_id.empty()) {
+            errors.push_back({"runtime_slot_id", "Runtime slot ID is required", ""});
+        }
+        if (config.runtime_model_path.empty()) {
+            errors.push_back({
+                "runtime_model_path", "Runtime model path is required", ""
+            });
+        }
+        if (!config.runtime_slot) {
+            errors.push_back({"runtime_slot", "Exact runtime-slot config is required", ""});
+        } else {
+            const auto slot_validation = validateRuntimeSlot(*config.runtime_slot);
+            if (!slot_validation.ok()) {
+                errors.push_back({
+                    "runtime_slot",
+                    toString(slot_validation.code),
+                    slot_validation.detail
+                });
+            } else if (config.runtime_slot->identity.runtime_slot_id !=
+                       config.runtime_slot_id) {
+                errors.push_back({
+                    "runtime_slot_id",
+                    "Subagent and runtime-slot identities differ",
+                    ""
+                });
+            } else if (config.runtime_slot->identity.model_id != config.model_id) {
+                errors.push_back({
+                    "model_id",
+                    "Subagent and runtime-slot model identities differ",
+                    ""
+                });
+            }
+
+            if (config.runtime_slot->lora_bindings.size() !=
+                    (config.lora_adapter_id.empty() ? 0u : 1u) ||
+                (!config.lora_adapter_id.empty() &&
+                 config.runtime_slot->lora_bindings.front().adapter_id !=
+                     config.lora_adapter_id)) {
+                errors.push_back({
+                    "lora_adapter_id",
+                    "Subagent adapter does not exactly match the runtime-slot binding",
+                    ""
+                });
+            }
+        }
+        if (!config.lora_adapter_id.empty() &&
+            config.runtime_lora_path.empty()) {
+            errors.push_back({
+                "runtime_lora_path",
+                "Runtime LoRA path is required",
                 ""
             });
         }
@@ -609,7 +666,10 @@ public:
             return tl::make_unexpected(msg);
         }
 
-        // Check max subagents limit and duplicate ID
+        const std::string slot_binding =
+            config.model_id + ":" + config.lora_adapter_id;
+
+        // Check limits, duplicate identity and same-slot adapter activation.
         {
             /**
              * @brief Lock.
@@ -624,13 +684,19 @@ public:
             if (subagents_.count(config.id) > 0) {
                 return tl::make_unexpected(std::string("Subagent already exists with ID: ") + config.id);
             }
+            const auto slot = active_slot_bindings_.find(config.runtime_slot_id);
+            if (slot != active_slot_bindings_.end()) {
+                return tl::make_unexpected(std::string(
+                    "Runtime slot is already owned by another subagent"));
+            }
+            active_slot_bindings_[config.runtime_slot_id] = slot_binding;
         }
-
-        // Create subagent
         auto engine = std::make_shared<AsyncInferenceEngine>(
-            plugin_,
+            runtime_manager_,
+            config.runtime_slot_id,
             AsyncInferenceEngine::Config{
-                .num_worker_threads = 2,
+                // Each runtime slot owns one serialized inference worker.
+                .num_worker_threads = 1,
                 .max_queue_size = 1000,
             },
             worker_pool_
@@ -656,8 +722,10 @@ public:
 
         auto subagent = std::make_shared<SubagentImpl>(
             config,
-            std::shared_ptr<ILLMPlugin>(plugin_, [](void*) {}),  // Non-owning
+            runtime_manager_,
             engine,
+            lora_manager_,
+            worker_pool_,
             quota_manager_,
             prompt_policy
         );
@@ -703,6 +771,7 @@ public:
             }
             subagent = it->second;
             subagents_.erase(it);
+            active_slot_bindings_.erase(subagent->config().runtime_slot_id);
             stats_.total_destroyed++;
             if (stats_.currently_active > 0) {
                 stats_.currently_active--;
@@ -806,7 +875,7 @@ public:
     }
 
 private:
-    ILLMPlugin* plugin_;
+    std::shared_ptr<RuntimeSlotManager> runtime_manager_;
     std::shared_ptr<SharedWorkerPool> worker_pool_;
     std::shared_ptr<ModelLoader> model_loader_;
     std::shared_ptr<MultiLoRAManager> lora_manager_;
@@ -815,6 +884,7 @@ private:
 
     std::mutex subagents_mutex_;
     std::unordered_map<std::string, std::shared_ptr<Subagent>> subagents_;
+    std::unordered_map<std::string, std::string> active_slot_bindings_;
     std::atomic<uint64_t> subagent_counter_;
 
     std::mutex policies_mutex_;
@@ -838,12 +908,12 @@ private:
  * @details Calls: std::move().
  */
 SubagentResult<std::unique_ptr<SubagentFactory>> SubagentFactory::create(
-    ILLMPlugin* plugin,
+    std::shared_ptr<RuntimeSlotManager> runtime_manager,
     std::shared_ptr<SharedWorkerPool> worker_pool,
     std::shared_ptr<ModelLoader> model_loader,
     std::shared_ptr<MultiLoRAManager> lora_manager,
     std::shared_ptr<TokenQuotaManager> quota_manager) {
-    return create(plugin, std::move(worker_pool), std::move(model_loader),
+    return create(std::move(runtime_manager), std::move(worker_pool), std::move(model_loader),
                   std::move(lora_manager), std::move(quota_manager), Config{});
 }
 
@@ -859,20 +929,20 @@ SubagentResult<std::unique_ptr<SubagentFactory>> SubagentFactory::create(
  * @details Calls: tl::make_unexpected(), std::string().
  */
 SubagentResult<std::unique_ptr<SubagentFactory>> SubagentFactory::create(
-    ILLMPlugin* plugin,
+    std::shared_ptr<RuntimeSlotManager> runtime_manager,
     std::shared_ptr<SharedWorkerPool> worker_pool,
     std::shared_ptr<ModelLoader> model_loader,
     std::shared_ptr<MultiLoRAManager> lora_manager,
     std::shared_ptr<TokenQuotaManager> quota_manager,
     const Config& config) {
     
-    if (!plugin || !worker_pool || !model_loader || !lora_manager) {
+    if (!runtime_manager || !worker_pool || !model_loader || !lora_manager) {
         return tl::make_unexpected(std::string("Required dependencies are null"));
     }
 
     return make_expected<std::unique_ptr<SubagentFactory>>(
         std::make_unique<SubagentFactoryImpl>(
-            plugin, worker_pool, model_loader, lora_manager, quota_manager, config
+            runtime_manager, worker_pool, model_loader, lora_manager, quota_manager, config
         )
     );
 }

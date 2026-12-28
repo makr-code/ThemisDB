@@ -1,49 +1,28 @@
 /**
  * @file llm_client_default.cpp
- * @brief Default LLM client — delegates to LLMPluginManager when a plugin is
- *        registered; falls back to a deterministic keyword-based mock when no
- *        plugin is available (useful for unit tests and offline development).
+ * @brief Default LLM client bound to the manager's exact configured runtime slot.
  *
  * Production path: LLMPluginManager::instance().generate() is called with an
  * InferenceRequest built from the GenerationOptions parameters.  The result is
  * mapped back to GenerationResult.
- *
- * Fallback path: active only when LLMPluginManager reports no default plugin.
- * Returns a predictable AQL string derived from keyword matching in the prompt.
- * No random latency is simulated so test output is deterministic.
- *
  * @author ThemisDB Team
  * @date 2026-06-18
  */
 
 #include "llm/llm_client.h"
-#include "llm/detail/default_model_path.h"
 #include "llm/llm_plugin_manager.h"
-#include "llm/llm_plugin_interface.h"
 #include <spdlog/spdlog.h>
 
 namespace themis::llm {
 
 namespace {
 
-bool tryBootstrapDefaultLLMBackend() {
+bool hasExactRuntime() {
     auto& manager = LLMPluginManager::instance();
-#if defined(THEMIS_ENABLE_LLM)
-    ILLMPlugin* default_plugin = manager.getDefaultPlugin();
-    if (default_plugin != nullptr) {
-        return default_plugin->isModelLoaded();
-    }
-
-    const auto model_path = detail::resolveDefaultModelPath();
-    if (!model_path.has_value()) {
-        spdlog::debug("DefaultLLMClient: no configured model and models/default.gguf is absent");
-        return false;
-    }
-    return themis::llm::createLlamaWrapper(
-        "llamacpp", model_path->string(), nlohmann::json::object());
-#endif
-
-    return manager.getDefaultPlugin() != nullptr;
+    const auto runtime_slot_id = manager.serverRuntimeSlotId();
+    if (runtime_slot_id.empty()) return false;
+    const auto status = manager.getRuntimeSlotStatus(runtime_slot_id);
+    return status && status->lifecycle == RuntimeSlotLifecycle::Ready;
 }
 
 } // namespace
@@ -51,7 +30,7 @@ bool tryBootstrapDefaultLLMBackend() {
 class DefaultLLMClient : public LLMClient {
 public:
     DefaultLLMClient() : ready_(true) {
-        spdlog::debug("DefaultLLMClient initialized (real plugin bootstrap attempted before keyword fallback)");
+        spdlog::debug("DefaultLLMClient initialized (exact runtime required)");
     }
 
     ~DefaultLLMClient() override = default;
@@ -61,74 +40,38 @@ public:
         const GenerationOptions& options) override
     {
         GenerationResult result = {};
-
         if (!ready_) {
-            result.success = false;
             result.error_message = "Client not ready";
-            spdlog::warn("LLM generation failed: client not ready");
+            return result;
+        }
+        if (!hasExactRuntime()) {
+            result.error_message =
+                "No exact production runtime slot is configured";
+            result.finish_reason = "error";
             return result;
         }
 
-        // ── Production path: delegate to registered plugin via LLMPluginManager ──
-        if (tryBootstrapDefaultLLMBackend()) {
-            ILLMPlugin* plugin = LLMPluginManager::instance().getDefaultPlugin();
-            if (plugin != nullptr && plugin->isModelLoaded()) {
-                InferenceRequest req;
-                req.prompt      = prompt;
-                req.model_id    = "default";
-                req.max_tokens  = options.max_tokens;
-                req.temperature = options.temperature;
-
-            try {
-                InferenceResponse resp = LLMPluginManager::instance().generate(req);
-
-                result.success           = resp.success;
-                result.text              = resp.text;
-                result.error_message     = resp.error_message;
-                result.prompt_tokens     = estimateTokens(prompt);
-                result.completion_tokens = estimateTokens(resp.text);
-                result.finish_reason     = resp.success ? "stop" : "error";
-
-                    spdlog::debug("DefaultLLMClient: plugin generate() ok, {} completion tokens",
-                                  result.completion_tokens);
-                    return result;
-                } catch (const std::exception& e) {
-                    spdlog::error("DefaultLLMClient: plugin generate() threw: {}", e.what());
-                    result.success       = false;
-                    result.error_message = e.what();
-                    result.finish_reason = "error";
-                    return result;
-                }
-            }
+        InferenceRequest request;
+        request.prompt = prompt;
+        request.max_tokens = options.max_tokens;
+        request.temperature = options.temperature;
+        try {
+            const auto response =
+                LLMPluginManager::instance().generate(request);
+            result.success = response.success;
+            result.text = response.text;
+            result.error_message = response.error_message;
+            result.prompt_tokens = estimateTokens(prompt);
+            result.completion_tokens = estimateTokens(response.text);
+            result.finish_reason = response.success ? "stop" : "error";
+            return result;
+        } catch (const std::exception& error) {
+            result.error_message = error.what();
+            result.finish_reason = "error";
+            return result;
         }
-
-        // ── Fallback path: no plugin registered ─────────────────────────────────
-        // Deterministic keyword-based AQL mock.  Active only when no plugin is
-        // available (e.g., unit tests, offline development).  Not suitable for
-        // production inference.
-        spdlog::debug("DefaultLLMClient: no plugin registered, using keyword-based fallback");
-
-        std::string mock_aql = "FOR doc IN data RETURN doc";
-
-        if (prompt.find("user") != std::string::npos) {
-            mock_aql = "FOR user IN users RETURN user";
-        } else if (prompt.find("order") != std::string::npos) {
-            mock_aql = "FOR order IN orders RETURN order";
-        } else if (prompt.find("product") != std::string::npos) {
-            mock_aql = "FOR product IN products RETURN product";
-        }
-
-        result.success           = true;
-        result.text              = mock_aql;
-        result.prompt_tokens     = estimateTokens(prompt);
-        result.completion_tokens = estimateTokens(mock_aql);
-        result.finish_reason     = "stop";
-
-        spdlog::debug("DefaultLLMClient: fallback AQL: {} completion tokens",
-                      result.completion_tokens);
-        return result;
     }
-    
+
     GenerationResult generateAQL(
         const std::string& nl_query,
         const std::string& schema_context,
@@ -152,14 +95,11 @@ public:
     }
     
     std::string getProviderName() const override {
-        // Report "llm_plugin_manager" when a plugin is wired, "keyword_fallback"
-        // when running in offline / no-plugin mode.
-        ILLMPlugin* plugin = LLMPluginManager::instance().getDefaultPlugin();
-        return (plugin != nullptr) ? "llm_plugin_manager" : "keyword_fallback";
+        return hasExactRuntime() ? "runtime_slot" : "unavailable";
     }
     
     bool isReady() const override {
-        return ready_;
+        return ready_ && hasExactRuntime();
     }
 
 private:

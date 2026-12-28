@@ -71,6 +71,13 @@ Related issues: #7093, #7167
   secondary-index writes. A commit publishes entity/index/outbox atomically;
   rollback removes all staged effects. Post-commit relay remains a separate
   at-least-once step and is not an exactly-once downstream guarantee.
+- Transaction-owned entity and supported graph mutations require transaction
+  CDC capture. A manager configured with `setCDCOutboxEnabled(false)` rejects
+  those mutations before staging rather than committing a primary mutation with
+  no CDC intent. The commit fence additionally requires exactly one pending CDC
+  record for each committed entity/graph mutation; absent deletes are no-op
+  mutations and do not acquire coverage. This policy is snapshotted per
+  transaction and cannot change while managed sessions are active.
 - Hosts that compose the production entity relay configure
   `TransactionManager::setEntityWALOutboxRequired(true)` even when no remote
   coordinator or replica is configured. The policy is snapshotted by new

@@ -41,11 +41,13 @@
 
 #include "cdc/changefeed.h"
 #include "cdc/cdc_error.h"
+#include "utils/ntp_clock_provider.h"
 
 #include <cstdint>
 #include <string>
 #include <vector>
 #include <mutex>
+#include <functional>
 #include <chrono>
 #include <unordered_map>
 #include <nlohmann/json.hpp>
@@ -118,6 +120,9 @@ struct InFlightStats {
 
 class ConsumerGroupManager {
 public:
+    using WallClockProvider =
+        std::function<std::chrono::system_clock::time_point()>;
+
     /**
      * @brief Construct a consumer-group coordinator with durable leases.
      * @param db Open RocksDB TransactionDB used for group state.
@@ -136,6 +141,44 @@ public:
                                   rocksdb::ColumnFamilyHandle* cf = nullptr,
                                   std::chrono::milliseconds ownership_lease_duration =
                                       std::chrono::seconds(30));
+
+    /**
+     * @brief Construct a consumer-group coordinator with an injected wall
+     *        clock for deterministic clock-skew qualification.
+     * @param db Open RocksDB TransactionDB used for group state.
+     * @param cf Optional column family; nullptr selects the default family.
+     * @param ownership_lease_duration Positive durable lease duration.
+     * @param wall_clock Thread-safe callable copied by the manager and invoked
+     *        for lease and delivery timestamps. The callable must own all
+     *        captured state and must not re-enter this manager.
+     * @throws CDCException if @p db is null, the duration is not positive, or
+     *         @p wall_clock is empty.
+     * @note Production callers should use the standard overload. This overload
+     *       does not make wall-clock skew safe beyond the configured lease
+     *       duration; cross-host skew must remain bounded.
+     */
+    ConsumerGroupManager(
+        rocksdb::TransactionDB* db,
+        rocksdb::ColumnFamilyHandle* cf,
+        std::chrono::milliseconds ownership_lease_duration,
+        WallClockProvider wall_clock);
+
+    /**
+     * @brief Construct from the host-owned synchronized clock provider.
+     * @param db Open RocksDB TransactionDB.
+     * @param cf Optional column family.
+     * @param ownership_lease_duration Positive durable lease duration.
+     * @param wall_clock Non-null provider; lease calls fail closed while its
+     *        synchronization state is stale or invalid.
+     * @throws CDCException for invalid database, duration, or provider.
+     * @note CDC consumes the provider contract only and does not own network
+     *       time-server configuration or synchronization lifecycle.
+     */
+    ConsumerGroupManager(
+        rocksdb::TransactionDB* db,
+        rocksdb::ColumnFamilyHandle* cf,
+        std::chrono::milliseconds ownership_lease_duration,
+        std::shared_ptr<utils::IWallClockProvider> wall_clock);
 
     ~ConsumerGroupManager() = default;
 
@@ -438,12 +481,14 @@ private:
 
     const std::string instance_id_;
     const std::chrono::milliseconds ownership_lease_duration_;
+    const WallClockProvider wall_clock_;
     std::unordered_map<std::string,
         std::unordered_map<uint32_t, uint64_t>> local_lease_epochs_;
 
     OwnershipLease readOwnershipLease(const std::string& encoded,
                                       const std::string& group_id) const;
     std::string encodeOwnershipLease(const OwnershipLease& lease) const;
+    [[nodiscard]] std::chrono::system_clock::time_point wallClockNow() const;
     void loadInFlightLocked(const ConsumerGroupConfig& config,
                             uint32_t partition,
                             const std::string& consumer_id) const;

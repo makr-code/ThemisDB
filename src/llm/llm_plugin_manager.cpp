@@ -16,7 +16,7 @@
 #include "llm/inference_input_limits.h"
 #include "llm/inference_admission.h"
 #include "llm/llama_wrapper.h"
-#include "llm/embedded_llm.h"
+#include "llm/runtime_slot_manager.h"
 #include "llm/ssm_state_rocksdb_store.h"
 #include "llama_cpp/llama_cpp_plugin.h"
 #include "utils/logger.h"
@@ -204,7 +204,7 @@ ILLMPlugin* LLMPluginManager::getDefaultPlugin() const {
 }
 
 std::shared_ptr<ILLMPlugin> LLMPluginManager::acquireDefaultPlugin() const {
-    return getPluginHandleForModel("default");
+    return getDefaultPluginHandle();
 }
 
 std::shared_ptr<ILLMPlugin> acquireDefaultLLMPlugin() {
@@ -287,6 +287,188 @@ ModelSelectionDecision LLMPluginManager::selectCapabilityModel(
     const json& metadata) const {
     std::lock_guard<std::mutex> lock(mutex_);
     return capability_router_.select(profile, inventory, prompt, metadata);
+}
+
+void LLMPluginManager::registerSelectionProfile(
+    const ModelSelectionProfile& profile) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    capability_router_.registerSelectionProfile(profile);
+}
+
+bool LLMPluginManager::unregisterSelectionProfile(
+    const std::string& profile_id) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return capability_router_.unregisterSelectionProfile(profile_id);
+}
+
+void LLMPluginManager::configureRuntimeSlots(
+    ModelHostInventory inventory,
+    std::unique_ptr<RuntimePluginProvider> provider) {
+    if (!provider) {
+        throw std::invalid_argument("Runtime plugin provider cannot be null");
+    }
+    auto slots = std::make_shared<RuntimeSlotManager>(
+        *provider, std::move(inventory));
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (runtime_slots_) {
+        throw std::logic_error("Runtime slot manager is already configured");
+    }
+    runtime_provider_ = std::move(provider);
+    runtime_slots_ = std::move(slots);
+}
+
+void LLMPluginManager::configureLlamaRuntimeSlots(
+    ModelHostInventory inventory,
+    const json& wrapper_config) {
+    configureRuntimeSlots(
+        std::move(inventory),
+        std::make_unique<LlamaRuntimePluginProvider>(wrapper_config));
+}
+
+void LLMPluginManager::configureServerInference(
+    ModelSelectionProfile profile,
+    ModelHostInventory inventory,
+    std::string runtime_slot_id) {
+    profile.validate();
+    if (runtime_slot_id.empty()) {
+        throw std::invalid_argument("server runtime slot must be non-empty");
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!runtime_slots_) {
+        throw std::logic_error("runtime slot manager is not configured");
+    }
+    const auto config = runtime_slots_->getConfig(runtime_slot_id);
+    if (!config || config->placement.profile_id != profile.profile_id ||
+        config->placement.host_inventory_generation != inventory.generation) {
+        throw std::invalid_argument(
+            "server selection does not match the exact loaded runtime slot");
+    }
+    if (server_selection_profile_) {
+        throw std::logic_error("server inference is already configured");
+    }
+    server_selection_profile_ = std::move(profile);
+    server_host_inventory_ = std::move(inventory);
+    server_runtime_slot_id_ = std::move(runtime_slot_id);
+}
+
+std::shared_ptr<RuntimeSlotManager>
+LLMPluginManager::runtimeSlotManager() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return runtime_slots_;
+}
+
+std::string LLMPluginManager::serverRuntimeSlotId() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return server_runtime_slot_id_;
+}
+
+RuntimeSlotOutcome<RuntimeSlotStatus> LLMPluginManager::loadRuntimeModel(
+    const RuntimeSlotConfig& slot,
+    const std::string& path,
+    const json& plugin_config) {
+    RuntimeSlotManager* manager;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        manager = runtime_slots_.get();
+    }
+    if (!manager) {
+        return RuntimeSlotOutcome<RuntimeSlotStatus>::failure(
+            RuntimeSlotErrorCode::ProviderUnavailable,
+            "runtime slot manager is not configured");
+    }
+    auto result = manager->load(slot, path, plugin_config);
+    if (!result.ok()) return result;
+    auto use = manager->acquireForSlot(slot.identity.runtime_slot_id);
+    if (!use.active()) {
+        return RuntimeSlotOutcome<RuntimeSlotStatus>::failure(
+            RuntimeSlotErrorCode::ProviderUnavailable,
+            "loaded runtime slot cannot be acquired");
+    }
+    const auto now_unix_ms = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+    if (const auto manifest =
+            parsePluginCapabilityManifestV1(*use.plugin(), now_unix_ms)) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        capability_router_.registerCapabilityManifest(
+            manifest->toJson(), {}, now_unix_ms);
+    }
+    return result;
+}
+
+RuntimeSlotOutcome<RuntimeSlotStatus> LLMPluginManager::registerRuntimeSlot(
+    const RuntimeSlotConfig& slot,
+    const std::string& path,
+    const json& plugin_config) {
+    return loadRuntimeModel(slot, path, plugin_config);
+}
+
+RuntimeSlotOutcome<RuntimeSlotStatus> LLMPluginManager::loadLoRAForSlot(
+    const RuntimeLoRABindingIdentity& binding,
+    const std::string& adapter_path,
+    const float scale) {
+    RuntimeSlotManager* manager;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        manager = runtime_slots_.get();
+    }
+    if (!manager) {
+        return RuntimeSlotOutcome<RuntimeSlotStatus>::failure(
+            RuntimeSlotErrorCode::ProviderUnavailable,
+            "runtime slot manager is not configured");
+    }
+    return manager->loadLoRAForSlot(binding, adapter_path, scale);
+}
+
+RuntimeSlotOutcome<RuntimeSlotStatus> LLMPluginManager::restartRuntimeModel(
+    const RuntimeSlotConfig& slot,
+    const std::string& path,
+    const json& plugin_config) {
+    RuntimeSlotManager* manager;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        manager = runtime_slots_.get();
+    }
+    if (!manager) {
+        return RuntimeSlotOutcome<RuntimeSlotStatus>::failure(
+            RuntimeSlotErrorCode::ProviderUnavailable,
+            "runtime slot manager is not configured");
+    }
+    auto result = manager->restart(slot, path, plugin_config);
+    if (!result.ok()) return result;
+    auto use = manager->acquireForSlot(slot.identity.runtime_slot_id);
+    const auto now_unix_ms = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+    if (use.active()) {
+        if (const auto manifest =
+                parsePluginCapabilityManifestV1(*use.plugin(), now_unix_ms)) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            capability_router_.registerCapabilityManifest(
+                manifest->toJson(), {}, now_unix_ms);
+        }
+    }
+    return result;
+}
+
+std::optional<RuntimeSlotStatus> LLMPluginManager::getRuntimeSlotStatus(
+    const std::string& runtime_slot_id) const {
+    RuntimeSlotManager* manager;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        manager = runtime_slots_.get();
+    }
+    return manager ? manager->getStatus(runtime_slot_id) : std::nullopt;
+}
+
+std::vector<RuntimeSlotStatus> LLMPluginManager::listRuntimeSlots() const {
+    RuntimeSlotManager* manager;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        manager = runtime_slots_.get();
+    }
+    return manager ? manager->listStatus()
+                   : std::vector<RuntimeSlotStatus>{};
 }
 
 json LLMPluginManager::getAggregatedCapabilities() const {
@@ -423,7 +605,23 @@ LLMPluginManager& LLMPluginManager::instance() {
  * @details Calls: getDefaultPlugin().
  */
 
-InferenceResponse LLMPluginManager::generate(const InferenceRequest& request) {
+InferenceResponse LLMPluginManager::generate(
+    const InferenceRequest& caller_request) {
+    InferenceRequest server_request = caller_request;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (server_selection_profile_) {
+            server_request.selection_profile = server_selection_profile_;
+            server_request.selection_host_inventory = server_host_inventory_;
+            server_request.runtime_slot_id = server_runtime_slot_id_;
+        }
+    }
+    const InferenceRequest& request = server_request;
+    if (!request.selection_profile) {
+        throw ModelSelectionFailure(
+            ModelSelectionReasonCode::MissingTaskProfile,
+            "production generation requires a pinned model selection profile");
+    }
     if (!detail::promptWithinByteLimit(request)) {
         throw std::invalid_argument("Combined prompt and system_prompt exceed the 1 MiB byte limit");
     }
@@ -436,15 +634,132 @@ InferenceResponse LLMPluginManager::generate(const InferenceRequest& request) {
         throw std::invalid_argument("Invalid inference sampling parameters");
     }
 
-    auto plugin = getPluginHandleForModel(request.model_id);
-    if (!plugin) {
+    InferenceRequest authorized_request = request;
+    std::optional<InferencePlacementPlan> authorized_plan;
+    std::shared_ptr<ILLMPlugin> plugin;
+    RuntimeSlotManager* runtime_manager = nullptr;
+    bool runtime_routed = false;
+
+    if (request.selection_profile) {
+        if (!request.selection_host_inventory) {
+            throw ModelSelectionFailure(
+                ModelSelectionReasonCode::PlacementInfeasible,
+                "profile selection requires an exact host inventory");
+        }
+        ModelSelectionDecision selection;
+        {
+            // Selection and runtime ownership are one atomic manager snapshot.
+            // Do not re-resolve the resulting model by plugin name or manifest
+            // rank after releasing this lock.
+            std::lock_guard<std::mutex> lock(mutex_);
+            selection = capability_router_.select(
+                *request.selection_profile,
+                *request.selection_host_inventory,
+                request.prompt,
+                request.metadata);
+            if (selection.selected && selection.plan) {
+                runtime_manager = runtime_slots_.get();
+                if (runtime_manager &&
+                    runtime_manager->ownsModel(selection.plan->model_id)) {
+                    runtime_routed = true;
+                } else {
+                    for (const auto& [name, entry] : plugins_) {
+                        (void)name;
+                        if (entry.capability_manifest &&
+                            entry.capability_manifest->model_id ==
+                                selection.plan->model_id) {
+                            if (plugin) {
+                                throw ModelSelectionFailure(
+                                    ModelSelectionReasonCode::Unsupported,
+                                    "selected artifact is owned by multiple plugin entries");
+                            }
+                            plugin = entry.plugin;
+                        }
+                    }
+                }
+            }
+        }
+        if (!selection.selected || !selection.plan) {
+            throw ModelSelectionFailure(selection.reason_code, selection.reason);
+        }
+
+        const auto& selected_model = selection.plan->model_id;
+        if (!plugin && !runtime_routed) {
+            throw ModelSelectionFailure(
+                ModelSelectionReasonCode::ModelUnavailable,
+                "selected capability artifact has no registered runtime");
+        }
+        if (!server_runtime_slot_id_.empty()) {
+            const auto config =
+                runtime_manager ? runtime_manager->getConfig(
+                                      server_runtime_slot_id_) : std::nullopt;
+            if (!config || !runtime_routed ||
+                selection.plan->model_id != config->identity.model_id ||
+                selection.plan->artifact_sha256 !=
+                    config->identity.artifact_sha256 ||
+                selection.plan->quantization_digest !=
+                    config->identity.quantization_digest ||
+                selection.plan->profile_id != config->placement.profile_id ||
+                selection.plan->host_inventory_generation !=
+                    config->placement.host_inventory_generation) {
+                throw ModelSelectionFailure(
+                    ModelSelectionReasonCode::ModelUnavailable,
+                    "server selection resolved outside the configured runtime slot");
+            }
+            authorized_request.runtime_slot_id = server_runtime_slot_id_;
+            authorized_request.model_id = config->identity.model_id;
+            authorized_request.placement_plan = config->placement;
+            authorized_plan = config->placement;
+        } else {
+            authorized_request.model_id = selected_model;
+            authorized_request.placement_plan = *selection.plan;
+            authorized_plan = *selection.plan;
+        }
+    }
+    if (!plugin && !runtime_routed) {
         if (request.model_id.empty() || request.model_id == "default") {
-            throw std::runtime_error("No default LLM plugin available");
+            throw std::runtime_error("No exact runtime is available for the selected model");
         }
         throw std::runtime_error("Requested LLM model/plugin is not registered: " + request.model_id);
     }
 
-    return plugin->managedGenerate(request);
+    auto* wrapper = plugin ? dynamic_cast<LlamaWrapper*>(plugin.get())
+                          : nullptr;
+    if (authorized_plan && wrapper) {
+        auto active = wrapper->getActivePlacementPlan();
+        if (!active) {
+            throw ModelSelectionFailure(
+                ModelSelectionReasonCode::ModelUnavailable,
+                "selected model has no exact execution placement");
+        }
+        if (active->model_id != authorized_plan->model_id ||
+            active->artifact_sha256 != authorized_plan->artifact_sha256 ||
+            active->quantization_digest != authorized_plan->quantization_digest ||
+            active->attention != authorized_plan->attention ||
+            active->draft_strategy != authorized_plan->draft_strategy) {
+            throw ModelSelectionFailure(
+                ModelSelectionReasonCode::PlacementInfeasible,
+                "selected manifest and active placement are incompatible");
+        }
+        active->fallback_from_profile_id =
+            authorized_plan->fallback_from_profile_id;
+        active->fallback_reason = authorized_plan->fallback_reason;
+        authorized_request.placement_plan = active;
+        authorized_plan = active;
+    }
+
+    auto response = runtime_routed
+        ? runtime_manager->generateForSlot(
+              authorized_plan->runtime_slot_id, authorized_request)
+        : plugin->managedGenerate(authorized_request);
+    if (authorized_plan) {
+        response.placement_plan = authorized_plan;
+        response.model_id = authorized_plan->model_id;
+        response.model_used = authorized_plan->model_id;
+        response.fallback_reason = authorized_plan->fallback_reason;
+        response.metadata["model_selection"] = authorized_plan->toJson();
+    }
+    return response;
 }
 
 /**
@@ -457,8 +772,23 @@ InferenceResponse LLMPluginManager::generate(const InferenceRequest& request) {
  */
 InferenceResponse LLMPluginManager::generateRAG(
     const RAGContext& rag_context,
-    const InferenceRequest& request
+    const InferenceRequest& caller_request
 ) {
+    InferenceRequest server_request = caller_request;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (server_selection_profile_) {
+            server_request.selection_profile = server_selection_profile_;
+            server_request.selection_host_inventory = server_host_inventory_;
+            server_request.runtime_slot_id = server_runtime_slot_id_;
+        }
+    }
+    const InferenceRequest& request = server_request;
+    if (!request.selection_profile) {
+        throw ModelSelectionFailure(
+            ModelSelectionReasonCode::MissingTaskProfile,
+            "production RAG generation requires a pinned model selection profile");
+    }
     if (!detail::inferenceInputsWithinByteLimit(request, rag_context)) {
         throw std::invalid_argument(
             "Combined prompt, system_prompt, and RAG context exceed the 1 MiB conservative byte limit");
@@ -487,16 +817,127 @@ InferenceResponse LLMPluginManager::generateRAG(
         rag_context.response_budget_tokens,
         request.max_tokens);
 
-    auto plugin = getPluginHandleForModel(request.model_id);
-    if (!plugin) {
+    InferenceRequest authorized_request = request;
+    std::optional<InferencePlacementPlan> authorized_plan;
+    std::shared_ptr<ILLMPlugin> plugin;
+    RuntimeSlotManager* runtime_manager = nullptr;
+    bool runtime_routed = false;
+    if (request.selection_profile) {
+        if (!request.selection_host_inventory) {
+            throw ModelSelectionFailure(
+                ModelSelectionReasonCode::PlacementInfeasible,
+                "profile selection requires an exact host inventory");
+        }
+        ModelSelectionDecision selection;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            selection = capability_router_.select(
+                *request.selection_profile,
+                *request.selection_host_inventory,
+                request.prompt,
+                request.metadata);
+            if (selection.selected && selection.plan) {
+                runtime_manager = runtime_slots_.get();
+                if (runtime_manager &&
+                    runtime_manager->ownsModel(selection.plan->model_id)) {
+                    runtime_routed = true;
+                } else {
+                    for (const auto& [name, entry] : plugins_) {
+                        (void)name;
+                        if (entry.capability_manifest &&
+                            entry.capability_manifest->model_id ==
+                                selection.plan->model_id) {
+                            if (plugin) {
+                                throw ModelSelectionFailure(
+                                    ModelSelectionReasonCode::Unsupported,
+                                    "selected artifact is owned by multiple plugin entries");
+                            }
+                            plugin = entry.plugin;
+                        }
+                    }
+                }
+            }
+        }
+        if (!selection.selected || !selection.plan) {
+            throw ModelSelectionFailure(selection.reason_code, selection.reason);
+        }
+        if (!plugin && !runtime_routed) {
+            throw ModelSelectionFailure(
+                ModelSelectionReasonCode::ModelUnavailable,
+                "selected capability artifact has no registered runtime");
+        }
+        if (!server_runtime_slot_id_.empty()) {
+            const auto config =
+                runtime_manager ? runtime_manager->getConfig(
+                                      server_runtime_slot_id_) : std::nullopt;
+            if (!config || !runtime_routed ||
+                selection.plan->model_id != config->identity.model_id ||
+                selection.plan->artifact_sha256 !=
+                    config->identity.artifact_sha256 ||
+                selection.plan->quantization_digest !=
+                    config->identity.quantization_digest ||
+                selection.plan->profile_id != config->placement.profile_id ||
+                selection.plan->host_inventory_generation !=
+                    config->placement.host_inventory_generation) {
+                throw ModelSelectionFailure(
+                    ModelSelectionReasonCode::ModelUnavailable,
+                    "server selection resolved outside the configured runtime slot");
+            }
+            authorized_request.runtime_slot_id = server_runtime_slot_id_;
+            authorized_request.model_id = config->identity.model_id;
+            authorized_request.placement_plan = config->placement;
+            authorized_plan = config->placement;
+        } else {
+            authorized_request.model_id = selection.plan->model_id;
+            authorized_request.placement_plan = *selection.plan;
+            authorized_plan = *selection.plan;
+        }
+    }
+    if (!plugin && !runtime_routed) {
         spdlog::warn("LLMPluginManager::generateRAG failed: requested model unavailable");
         if (request.model_id.empty() || request.model_id == "default") {
-            throw std::runtime_error("No default LLM plugin available");
+            throw std::runtime_error("No exact runtime is available for the selected model");
         }
         throw std::runtime_error("Requested LLM model/plugin is not registered: " + request.model_id);
     }
 
-    auto response = plugin->managedGenerateRAG(rag_context, request);
+    auto* wrapper = plugin ? dynamic_cast<LlamaWrapper*>(plugin.get())
+                          : nullptr;
+    if (authorized_plan && wrapper) {
+        auto active = wrapper->getActivePlacementPlan();
+        if (!active) {
+            throw ModelSelectionFailure(
+                ModelSelectionReasonCode::ModelUnavailable,
+                "selected model has no exact execution placement");
+        }
+        if (active->model_id != authorized_plan->model_id ||
+            active->artifact_sha256 != authorized_plan->artifact_sha256 ||
+            active->quantization_digest !=
+                authorized_plan->quantization_digest ||
+            active->attention != authorized_plan->attention ||
+            active->draft_strategy != authorized_plan->draft_strategy) {
+            throw ModelSelectionFailure(
+                ModelSelectionReasonCode::PlacementInfeasible,
+                "selected manifest and active placement are incompatible");
+        }
+        active->fallback_from_profile_id =
+            authorized_plan->fallback_from_profile_id;
+        active->fallback_reason = authorized_plan->fallback_reason;
+        authorized_request.placement_plan = active;
+        authorized_plan = active;
+    }
+
+    auto response = runtime_routed
+        ? runtime_manager->generateRAGForSlot(
+              authorized_plan->runtime_slot_id, rag_context, authorized_request)
+        : plugin->managedGenerateRAG(rag_context, authorized_request);
+    if (authorized_plan) {
+        response.placement_plan = authorized_plan;
+        response.model_id = authorized_plan->model_id;
+        response.model_used = authorized_plan->model_id;
+        response.fallback_reason = authorized_plan->fallback_reason;
+        response.metadata["model_selection"] = authorized_plan->toJson();
+    }
     spdlog::info(
         "LLMPluginManager::generateRAG complete: success={} tokens_generated={} inference_time_ms={:.2f} cache_hit={} error_len={}",
         response.success,
@@ -510,32 +951,11 @@ InferenceResponse LLMPluginManager::generateRAG(
 
 std::shared_ptr<ILLMPlugin> LLMPluginManager::getPluginHandleForModel(
     const std::string& model_id) const {
-    if (model_id.empty() || model_id == "default") {
-        return getDefaultPluginHandle();
-    }
-    std::vector<std::shared_ptr<ILLMPlugin>> candidates;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        const auto named = plugins_.find(model_id);
-        if (named != plugins_.end()) {
-            return named->second.plugin;
-        }
-        candidates.reserve(plugins_.size());
-        for (const auto& entry : plugins_) {
-            candidates.push_back(entry.second.plugin);
-        }
-    }
-
-    for (const auto& plugin : candidates) {
-        if (!plugin) {
-            continue;
-        }
-        const auto info = plugin->getModelInfo();
-        if (info && (info->model_id == model_id || info->name == model_id)) {
-            return plugin;
-        }
-    }
-    return {};
+    if (model_id.empty() || model_id == "default") return {};
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto named = plugins_.find(model_id);
+    return named == plugins_.end() ? std::shared_ptr<ILLMPlugin>{}
+                                  : named->second.plugin;
 }
 
 /**
@@ -546,31 +966,103 @@ std::shared_ptr<ILLMPlugin> LLMPluginManager::getPluginHandleForModel(
  * @details Calls: getDefaultPlugin().
  */
 std::vector<float> LLMPluginManager::embed(const std::string& text) {
-    auto plugin = getPluginHandleForModel("default");
-    if (!plugin) {
-        throw std::runtime_error("No default LLM plugin available");
+    if (text.empty() || text.size() > 1024 * 1024) {
+        throw std::invalid_argument(
+            "Embedding text must be between 1 byte and 1 MiB");
     }
-    return plugin->managedEmbed(text);
+    RuntimeSlotManager* runtime_manager = nullptr;
+    std::optional<ModelSelectionProfile> profile;
+    std::optional<ModelHostInventory> inventory;
+    std::string runtime_slot_id;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        runtime_manager = runtime_slots_.get();
+        profile = server_selection_profile_;
+        inventory = server_host_inventory_;
+        runtime_slot_id = server_runtime_slot_id_;
+    }
+    if (profile && inventory && runtime_manager && !runtime_slot_id.empty()) {
+        ModelSelectionDecision selection;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            selection = capability_router_.select(
+                *profile, *inventory, text, json::object());
+        }
+        if (!selection.selected || !selection.plan) {
+            throw ModelSelectionFailure(selection.reason_code, selection.reason);
+        }
+        const auto config = runtime_manager->getConfig(runtime_slot_id);
+        if (!config ||
+            selection.plan->model_id != config->identity.model_id ||
+            selection.plan->artifact_sha256 !=
+                config->identity.artifact_sha256 ||
+            selection.plan->quantization_digest !=
+                config->identity.quantization_digest) {
+            throw ModelSelectionFailure(
+                ModelSelectionReasonCode::ModelUnavailable,
+                "embedding selection is not the configured runtime slot");
+        }
+        InferenceRequest request;
+        request.prompt = text;
+        request.model_id = config->identity.model_id;
+        request.runtime_slot_id = runtime_slot_id;
+        request.selection_profile = profile;
+        request.selection_host_inventory = inventory;
+        request.placement_plan = config->placement;
+        return runtime_manager->embedForSlot(runtime_slot_id, request);
+    }
+    throw std::runtime_error(
+        "Embedding requires an exact configured runtime slot");
 }
 
 IdentifiedEmbedding LLMPluginManager::embedIdentified(const std::string& text) {
     if (text.empty() || text.size() > 1024 * 1024) {
         throw std::invalid_argument("Embedding text must be between 1 byte and 1 MiB");
     }
-    auto plugin = getPluginHandleForModel("default");
-    if (!plugin) {
-        throw std::runtime_error("No default LLM plugin available");
+    RuntimeSlotManager* runtime_manager = nullptr;
+    std::optional<ModelSelectionProfile> profile;
+    std::optional<ModelHostInventory> inventory;
+    std::string runtime_slot_id;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        runtime_manager = runtime_slots_.get();
+        profile = server_selection_profile_;
+        inventory = server_host_inventory_;
+        runtime_slot_id = server_runtime_slot_id_;
     }
-    InferenceRequest request;
-    request.prompt = text;
-    InferenceAdmissionLease lease(*plugin, request, InferenceWorkload::Embedding);
-    if (auto* wrapper = dynamic_cast<LlamaWrapper*>(plugin.get())) {
-        return wrapper->embedIdentified(text);
+    if (profile && inventory && runtime_manager && !runtime_slot_id.empty()) {
+        ModelSelectionDecision selection;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            selection = capability_router_.select(
+                *profile, *inventory, text, json::object());
+        }
+        if (!selection.selected || !selection.plan) {
+            throw ModelSelectionFailure(selection.reason_code, selection.reason);
+        }
+        const auto config = runtime_manager->getConfig(runtime_slot_id);
+        if (!config ||
+            selection.plan->model_id != config->identity.model_id ||
+            selection.plan->artifact_sha256 !=
+                config->identity.artifact_sha256 ||
+            selection.plan->quantization_digest !=
+                config->identity.quantization_digest) {
+            throw ModelSelectionFailure(
+                ModelSelectionReasonCode::ModelUnavailable,
+                "embedding selection is not the configured runtime slot");
+        }
+        InferenceRequest request;
+        request.prompt = text;
+        request.model_id = config->identity.model_id;
+        request.runtime_slot_id = runtime_slot_id;
+        request.selection_profile = profile;
+        request.selection_host_inventory = inventory;
+        request.placement_plan = config->placement;
+        return runtime_manager->embedIdentifiedForSlot(runtime_slot_id, request);
     }
-    if (auto* llama = dynamic_cast<themis::llamacpp::LlamaCppPlugin*>(plugin.get())) {
-        return llama->embedIdentified(text);
-    }
-    throw std::runtime_error("Default plugin does not support identifiable embeddings");
+
+    throw std::runtime_error(
+        "Identifiable embedding requires an exact configured runtime slot");
 }
 
 /**
@@ -581,6 +1073,17 @@ IdentifiedEmbedding LLMPluginManager::embedIdentified(const std::string& text) {
  * @details Calls: empty(), spdlog::error(), std::getenv(), model_root_str(), fs::canonical(), fs::path(), clear(), fs::weakly_canonical().
  */
 bool LLMPluginManager::loadModel(const std::string& model_id, const std::string& path) {
+    RuntimeSlotManager* runtime_manager;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        runtime_manager = runtime_slots_.get();
+    }
+    if (runtime_manager) {
+        spdlog::error(
+            "LLMPluginManager::loadModel: production runtime-slot mode is "
+            "configured; the requested model cannot be selected dynamically");
+        return false;
+    }
     // Fail-closed: reject empty model_id or path immediately
     if (model_id.empty() || path.empty()) {
         spdlog::error("LLMPluginManager::loadModel: model_id or path is empty");
@@ -634,42 +1137,11 @@ bool LLMPluginManager::loadModel(const std::string& model_id, const std::string&
         }
     }
 
-    ILLMPlugin* plugin;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        plugin = getDefaultPluginLocked();
-    }
-    if (!plugin) {
-        spdlog::warn("LLMPluginManager::loadModel: no default LLM plugin available; model '{}' not loaded",
-                     model_id);
-        return false;
-    }
-    // B1-EXCEPTION-SAFETY(2026-08-26): plugin->loadModel() may throw. If it does
-    // we must not register a VRAM handle (which would leak).  The try/catch below
-    // ensures the handle is never registered on exception and re-throws so callers
-    // can observe the failure.
-    bool ok = false;
-    try {
-        ok = plugin->loadModel(path);
-    } catch (...) {
-        spdlog::warn("[SEC] LLMPluginManager::loadModel: plugin->loadModel() threw for model '{}'; "
-                     "VRAM handle not registered", model_id);
-        throw;
-    }
-    if (ok && !model_id.empty()) {
-        // Register model VRAM usage in the budget tracker.
-        // vram_required_mb is populated by the plugin after a successful load.
-        // When it is 0 (unknown / THEMIS_LLM_ENABLED not set), we skip
-        // registration to avoid allocating a 0-byte sentinel.
-        auto info = plugin->getModelInfo();
-        if (info && info->vram_required_mb > 0) {
-            const size_t vram_bytes = info->vram_required_mb * 1024 * 1024;
-            auto handle = vram_allocator_.registerExternal(vram_bytes, model_id);
-            std::lock_guard<std::mutex> lock(mutex_);
-            vram_handles_[model_id] = std::move(handle);
-        }
-    }
-    return ok;
+    (void)path;
+    spdlog::error(
+        "LLMPluginManager::loadModel: raw model loading is disabled; configure an exact runtime slot");
+    return false;
+
 }
 
 /**
@@ -679,6 +1151,20 @@ bool LLMPluginManager::loadModel(const std::string& model_id, const std::string&
  * @details Calls: empty(), lock(), find(), end(), free(), erase(), getDefaultPluginLocked().
  */
 void LLMPluginManager::unloadModel(const std::string& model_id) {
+    RuntimeSlotManager* runtime_manager;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        runtime_manager = runtime_slots_.get();
+    }
+    if (runtime_manager && runtime_manager->ownsModel(model_id)) {
+        const auto outcome = runtime_manager->unload(model_id);
+        if (!outcome.ok()) {
+            throw std::runtime_error(outcome.detail);
+        }
+        std::lock_guard<std::mutex> lock(mutex_);
+        capability_router_.unregisterCapabilityManifest(model_id);
+        return;
+    }
     // Free the VRAM handle first (before the plugin frees the underlying memory).
     if (!model_id.empty()) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -688,19 +1174,28 @@ void LLMPluginManager::unloadModel(const std::string& model_id) {
             vram_handles_.erase(it);
         }
     }
-    ILLMPlugin* plugin;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        plugin = getDefaultPluginLocked();
-    }
-    if (!plugin) {
-        throw std::runtime_error("No default LLM plugin available");
-    }
-    plugin->unloadModel();
+    throw std::runtime_error(
+        "Raw model unloading is disabled; use an exact runtime slot");
 }
 
 std::vector<std::string> LLMPluginManager::listModels() const {
     std::vector<std::string> models;
+    RuntimeSlotManager* runtime_manager;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        runtime_manager = runtime_slots_.get();
+    }
+    if (runtime_manager) {
+        for (const auto& status : runtime_manager->listStatus()) {
+            if (status.lifecycle == RuntimeSlotLifecycle::Ready) {
+                auto use = runtime_manager->acquireForSlot(
+                    status.runtime_slot_id);
+                if (use.active()) {
+                    models.push_back(use.identity().model_id);
+                }
+            }
+        }
+    }
     /**
      * @brief Lock.
      * @param[in] mutex_ Input parameter.
@@ -731,46 +1226,81 @@ std::vector<std::string> LLMPluginManager::listModels() const {
  * @throws std::runtime_error if an error occurs.
  * @details Calls: empty(), spdlog::error(), getDefaultPlugin(), lock(), std::move(), announce(), spdlog::info().
  */
-bool LLMPluginManager::loadLoRA(const std::string& lora_id, const std::string& path, 
+bool LLMPluginManager::loadLoRA(const std::string& lora_id,
+                                const std::string& path,
                                 const std::string& base_model) {
-    // Fail-closed: reject empty lora_id or path immediately
     if (lora_id.empty() || path.empty()) {
         spdlog::error("LLMPluginManager::loadLoRA: lora_id or path is empty");
         return false;
     }
 
-    auto* plugin = getDefaultPlugin();
-    if (!plugin) {
-        throw std::runtime_error("No default LLM plugin available");
+    RuntimeSlotManager* runtime_manager;
+    std::string runtime_slot_id;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        runtime_manager = runtime_slots_.get();
+        runtime_slot_id = server_runtime_slot_id_;
     }
-    const bool ok = plugin->loadLoRA(lora_id, path, 1.0f);
+    if (!runtime_manager) {
+        throw std::runtime_error(
+            "LoRA loading requires an exact configured runtime slot");
+    }
 
-    // ── AI Safety: Gossip adapter capability announcement ──────────────────
-    if (ok) {
-        distributed_knowledge::GossipAdapterPublisher* publisher;
-        std::string shard_id = {};
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            publisher = adapter_publisher_;
-            shard_id  = local_shard_id_;
-        }
-        if (publisher) {
-            static constexpr const char* kInitialAdapterVersion = "v1.0.0";
-            distributed_knowledge::AdapterCapabilityAnnouncement ann;
-            // B3-COPY-ELIM(2026-08-26): move shard_id into ann to avoid a
-            // second copy (shard_id was already a copy of local_shard_id_).
-            ann.shard_id        = std::move(shard_id);
-            ann.adapter_id      = lora_id;
-            ann.adapter_version = kInitialAdapterVersion;
-            ann.domain_type     = distributed_knowledge::AdapterDomainType::GENERAL;
-            ann.training_samples = 0;                // unknown at load time
-            publisher->announce(std::move(ann));
-            spdlog::info("LLMPluginManager::loadLoRA: gossip announcement sent for '{}'", lora_id);
+    if (runtime_slot_id.empty() && !base_model.empty() &&
+        base_model != "default" && runtime_manager->hasModel(base_model)) {
+        for (const auto& status : runtime_manager->listStatus()) {
+            if (status.lifecycle != RuntimeSlotLifecycle::Ready) continue;
+            const auto config = runtime_manager->getConfig(status.runtime_slot_id);
+            if (config && config->identity.model_id == base_model) {
+                if (!runtime_slot_id.empty()) {
+                    throw std::runtime_error(
+                        "LoRA base model is owned by multiple runtime slots");
+                }
+                runtime_slot_id = status.runtime_slot_id;
+            }
         }
     }
-    // ── end gossip announcement ────────────────────────────────────────────
+    const auto config = runtime_slot_id.empty()
+        ? std::optional<RuntimeSlotConfig>{}
+        : runtime_manager->getConfig(runtime_slot_id);
+    if (!config || (!base_model.empty() && base_model != "default" &&
+                    config->identity.model_id != base_model)) {
+        throw std::runtime_error(
+            "LoRA base model does not identify an exact runtime slot");
+    }
+    const auto binding = std::find_if(
+        config->lora_bindings.begin(), config->lora_bindings.end(),
+        [&](const RuntimeLoRABindingIdentity& item) {
+            return item.adapter_id == lora_id;
+        });
+    if (binding == config->lora_bindings.end()) {
+        throw std::runtime_error(
+            "LoRA adapter is not an exact binding of the runtime slot");
+    }
+    const auto loaded = runtime_manager->loadLoRAForSlot(
+        *binding, path, 1.0F);
+    if (!loaded.ok()) {
+        throw std::runtime_error("Exact runtime LoRA load failed: " +
+                                 loaded.detail);
+    }
 
-    return ok;
+    distributed_knowledge::GossipAdapterPublisher* publisher;
+    std::string shard_id;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        publisher = adapter_publisher_;
+        shard_id = local_shard_id_;
+    }
+    if (publisher) {
+        distributed_knowledge::AdapterCapabilityAnnouncement ann;
+        ann.shard_id = std::move(shard_id);
+        ann.adapter_id = lora_id;
+        ann.adapter_version = "v1.0.0";
+        ann.domain_type = distributed_knowledge::AdapterDomainType::GENERAL;
+        ann.training_samples = 0;
+        publisher->announce(std::move(ann));
+    }
+    return true;
 }
 
 /**
@@ -781,47 +1311,80 @@ bool LLMPluginManager::loadLoRA(const std::string& lora_id, const std::string& p
  * @details Calls: getDefaultPlugin(), lock(), std::move(), announce(), spdlog::info().
  */
 bool LLMPluginManager::unloadLoRA(const std::string& lora_id) {
-    auto* plugin = getDefaultPlugin();
-    if (!plugin) {
-        throw std::runtime_error("No default LLM plugin available");
+    if (lora_id.empty()) return false;
+    RuntimeSlotManager* runtime_manager;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        runtime_manager = runtime_slots_.get();
     }
-    const bool ok = plugin->unloadLoRA(lora_id);
+    if (!runtime_manager) {
+        throw std::runtime_error(
+            "LoRA unloading requires an exact configured runtime slot");
+    }
 
-    // ── AI Safety: Gossip withdrawal announcement ──────────────────────────
-    if (ok) {
-        distributed_knowledge::GossipAdapterPublisher* publisher;
-        std::string shard_id = {};
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            publisher = adapter_publisher_;
-            shard_id  = local_shard_id_;
-        }
-        if (publisher) {
-            // B3-COPY-ELIM(2026-08-26): move shard_id into withdrawal to avoid
-            // a second copy (shard_id was already a copy of local_shard_id_).
-            distributed_knowledge::AdapterCapabilityAnnouncement withdrawal;
-            withdrawal.shard_id      = std::move(shard_id);
-            withdrawal.adapter_id    = lora_id;
-            withdrawal.is_withdrawal = true;         // explicit withdrawal flag
-            publisher->announce(std::move(withdrawal));
-            spdlog::info("LLMPluginManager::unloadLoRA: gossip withdrawal sent for '{}'", lora_id);
+    std::string runtime_slot_id;
+    for (const auto& status : runtime_manager->listStatus()) {
+        if (status.lifecycle != RuntimeSlotLifecycle::Ready) continue;
+        const auto config = runtime_manager->getConfig(status.runtime_slot_id);
+        if (!config) continue;
+        const auto binding = std::find_if(
+            config->lora_bindings.begin(), config->lora_bindings.end(),
+            [&](const RuntimeLoRABindingIdentity& item) {
+                return item.adapter_id == lora_id;
+            });
+        if (binding != config->lora_bindings.end()) {
+            if (!runtime_slot_id.empty()) {
+                throw std::runtime_error(
+                    "LoRA adapter is bound to multiple runtime slots");
+            }
+            runtime_slot_id = status.runtime_slot_id;
         }
     }
-    // ── end gossip withdrawal ──────────────────────────────────────────────
+    if (runtime_slot_id.empty()) {
+        throw std::runtime_error(
+            "LoRA adapter has no exact live runtime binding");
+    }
+    const auto unloaded =
+        runtime_manager->unloadLoRAForSlot(runtime_slot_id, lora_id);
+    if (!unloaded.ok()) {
+        throw std::runtime_error("Exact runtime LoRA unload failed: " +
+                                 unloaded.detail);
+    }
 
-    return ok;
+    distributed_knowledge::GossipAdapterPublisher* publisher;
+    std::string shard_id;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        publisher = adapter_publisher_;
+        shard_id = local_shard_id_;
+    }
+    if (publisher) {
+        distributed_knowledge::AdapterCapabilityAnnouncement withdrawal;
+        withdrawal.shard_id = std::move(shard_id);
+        withdrawal.adapter_id = lora_id;
+        withdrawal.is_withdrawal = true;
+        publisher->announce(std::move(withdrawal));
+    }
+    return true;
 }
 
 std::vector<LoRAInfo> LLMPluginManager::listLoRAs() const {
-    std::vector<LoRAInfo> loras;
-    auto* plugin = getDefaultPlugin();
-    if (!plugin) {
-        return loras;
+    RuntimeSlotManager* runtime_manager;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        runtime_manager = runtime_slots_.get();
     }
-    for (auto lora : plugin->listLoRAs()) {
-        lora.lora_id = lora.id;
-        lora.is_loaded = true;
-        loras.push_back(std::move(lora));
+    std::vector<LoRAInfo> loras;
+    if (!runtime_manager) return loras;
+    for (const auto& status : runtime_manager->listStatus()) {
+        if (status.lifecycle != RuntimeSlotLifecycle::Ready) continue;
+        auto use = runtime_manager->acquireForSlot(status.runtime_slot_id);
+        if (!use.active()) continue;
+        for (auto lora : use.plugin()->listLoRAs()) {
+            lora.lora_id = lora.id;
+            lora.is_loaded = true;
+            loras.push_back(std::move(lora));
+        }
     }
     return loras;
 }
@@ -858,34 +1421,62 @@ bool LLMPluginManager::ingestModel(const std::string& model_id,
 }
 
 std::optional<ModelInfo> LLMPluginManager::getModelInfo(const std::string& model_id) const {
-    auto* plugin = getDefaultPlugin();
-    if (!plugin) {
-        return std::nullopt;
+    RuntimeSlotManager* runtime_manager;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        runtime_manager = runtime_slots_.get();
     }
-    auto info = plugin->getModelInfo();
-    if (info) {
-        if (info->model_id.empty()) {
-          info->model_id = model_id;
+    if (runtime_manager && runtime_manager->hasModel(model_id)) {
+        auto use = runtime_manager->acquireForModel(model_id);
+        if (use.active()) return use.plugin()->getModelInfo();
+    }
+    std::shared_ptr<ILLMPlugin> exact;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto named = plugins_.find(model_id);
+        if (named != plugins_.end()) exact = named->second.plugin;
+        else {
+            for (const auto& [name, entry] : plugins_) {
+                (void)name;
+                if (entry.capability_manifest &&
+                    entry.capability_manifest->model_id == model_id) {
+                    if (exact) return std::nullopt;
+                    exact = entry.plugin;
+                }
+            }
         }
-        info->is_loaded = plugin->isModelLoaded();
+    }
+    if (!exact) return std::nullopt;
+    auto info = exact->getModelInfo();
+    if (info) {
+        if (info->model_id.empty()) info->model_id = model_id;
+        info->is_loaded = exact->isModelLoaded();
     }
     return info;
 }
 
 LLMPluginManager::PluginStatistics LLMPluginManager::getStatistics() const {
     PluginStatistics stats;
-    auto* plugin = getDefaultPlugin();
-    if (plugin) {
-        auto perf = plugin->getPerformanceStats();
-        if (perf.contains("total_requests")) {
-            stats.total_requests = perf["total_requests"].get<uint64_t>();
+    RuntimeSlotManager* runtime_manager;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        runtime_manager = runtime_slots_.get();
+    }
+    if (runtime_manager) {
+        std::size_t samples = 0;
+        for (const auto& status : runtime_manager->listStatus()) {
+            if (status.lifecycle != RuntimeSlotLifecycle::Ready) continue;
+            auto use = runtime_manager->acquireForSlot(status.runtime_slot_id);
+            if (!use.active()) continue;
+            const auto perf = use.plugin()->getPerformanceStats();
+            stats.total_requests +=
+                perf.value("total_requests", std::uint64_t{0});
+            stats.average_latency_ms +=
+                perf.value("avg_latency_ms", 0.0);
+            stats.throughput += perf.value("throughput_rps", 0.0);
+            ++samples;
         }
-        if (perf.contains("avg_latency_ms")) {
-            stats.average_latency_ms = perf["avg_latency_ms"].get<double>();
-        }
-        if (perf.contains("throughput_rps")) {
-            stats.throughput = perf["throughput_rps"].get<double>();
-        }
+        if (samples != 0) stats.average_latency_ms /= samples;
     }
     stats.models_loaded = static_cast<int>(listModels().size());
     stats.loras_loaded = static_cast<int>(listLoRAs().size());
@@ -911,6 +1502,22 @@ LLMPluginManager::HealthStatus LLMPluginManager::getHealthStatus() const {
     if (vram.oom_threshold_exceeded) {
         health.is_healthy = false;
         health.plugin_manager_status = "vram_pressure";
+    }
+    RuntimeSlotManager* runtime_manager = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        runtime_manager = runtime_slots_.get();
+    }
+    if (runtime_manager) {
+        const auto slots = runtime_manager->listStatus();
+        const bool ready_slot = std::any_of(
+            slots.begin(), slots.end(), [](const auto& status) {
+                return status.lifecycle == RuntimeSlotLifecycle::Ready;
+            });
+        if (!ready_slot) {
+            health.is_healthy = false;
+            health.plugin_manager_status = "runtime_slot_unavailable";
+        }
     }
 
     return health;
@@ -946,14 +1553,8 @@ void LLMPluginManager::setAdapterPublisher(
  * @details Calls: EmbeddedLLMManager::instance(), isInitialized(), get(), clearCache(), spdlog::info(), spdlog::debug().
  */
 void LLMPluginManager::clearAllCaches() {
-    // Clear embedding cache on the global EmbeddedLLM singleton if initialized.
-    auto& mgr = EmbeddedLLMManager::instance();
-    if (mgr.isInitialized()) {
-        mgr.get().clearCache();
-        spdlog::info("LLMPluginManager::clearAllCaches: EmbeddedLLM embedding cache cleared");
-    }
-    // Individual plugin-level caches (KV-cache, prefix-cache) are owned by the
-    // underlying inference runtime; we log a notice for callers that rely on this.
+    // Runtime-slot caches are owned by the exact slot plugin and reset on
+    // unload/reload. Do not consult a process-global EmbeddedLLM singleton.
     spdlog::debug("LLMPluginManager::clearAllCaches: runtime KV/prefix caches are "
                   "managed by individual plugins and reset on model reload");
 }
@@ -1513,124 +2114,6 @@ std::string LLMPluginManager::getStateStoreStatistics() const {
  * @details Calls: empty(), spdlog::error(), spdlog::debug(), size(), spdlog::info(), what().
  */
 
-std::unique_ptr<ILLMPlugin> LLMPluginManager::CreatePluginSafe(
-    const std::string& plugin_name,
-    const std::string& config_json
-) {
-    if (plugin_name.empty()) {
-        spdlog::error("CreatePluginSafe: plugin_name cannot be empty");
-        throw std::invalid_argument("Plugin name cannot be empty");
-    }
-    
-    try {
-        spdlog::debug("CreatePluginSafe: creating '{}' with config bytes={} (content redacted)",
-                     plugin_name,config_json.size());
-
-        // NOTE: Actual plugin factory would be called here
-        // This is a safe pattern that ensures:
-        // 1. Null check on factory return (GAP-4-1)
-        // 2. Null check on plugin creation (GAP-4-2)
-        // 3. Exception handler for init failures (GAP-4-3)
-        
-        auto factory = static_cast<void*>(nullptr); // Would get factory from registry
-        if (!factory) {
-            spdlog::error("CreatePluginSafe: factory not found for '{}'", plugin_name);
-            throw std::runtime_error("Plugin factory not found: " + plugin_name);
-        }
-        
-        auto plugin = static_cast<void*>(nullptr); // Would call factory->Create()
-        if (!plugin) {
-            spdlog::error("CreatePluginSafe: factory returned null for '{}'", plugin_name);
-            throw std::runtime_error("Plugin factory returned null: " + plugin_name);
-        }
-        
-        spdlog::info("CreatePluginSafe: plugin '{}' created successfully", plugin_name);
-        return std::unique_ptr<ILLMPlugin>{};
-        
-    } catch (const std::exception& e) {
-        spdlog::error("CreatePluginSafe failed for '{}': {}", plugin_name, e.what());
-        throw;
-    }
-}
-
-/**
- * @brief Initialize Plugin Safe.
- * @param[in] name Input parameter.
- * @param[in,out] plugin Input/output parameter.
- * @return True when the operation succeeds.
- * @throws std::logic_error if an error occurs.
- * @details Calls: spdlog::error(), spdlog::info(), what(), reset().
- */
-bool LLMPluginManager::InitializePluginSafe(
-    const std::string& name,
-    std::unique_ptr<ILLMPlugin>& plugin
-) {
-    if (!plugin) {
-        spdlog::error("InitializePluginSafe: plugin is null");
-        return false;
-    }
-    
-    try {
-        // CRITICAL GAP: Add initialization validation (GAP-4-4)
-        if (!plugin) {
-            throw std::logic_error("Plugin is null after creation");
-        }
-        
-        spdlog::info("InitializePluginSafe: plugin '{}' initialized", name);
-        return true;
-        
-    } catch (const std::exception& e) {
-        spdlog::error("InitializePluginSafe failed for '{}': {}", name, e.what());
-        // Ensure plugin is cleaned up on exception
-        plugin.reset();
-        return false;
-    }
-}
-
-/**
- * @brief Validate Model State.
- * @param[in] model_id Identifier of the model.
- * @return True when the operation succeeds.
- * @details Calls: lock(), getDefaultPluginLocked(), spdlog::error(), getModelInfo(), spdlog::warn(), spdlog::debug(), what().
- */
-bool LLMPluginManager::ValidateModelState(const std::string& model_id) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    
-    auto* plugin = getDefaultPluginLocked();
-    if (!plugin) {
-        spdlog::error("ValidateModelState: no default plugin available");
-        return false;
-    }
-    
-    try {
-        // Model validation would check:
-        // 1. Model exists and is loaded
-        // 2. Model metadata is consistent
-        // 3. Model resources are available
-        
-        auto model_info = plugin->getModelInfo();
-        if (!model_info) {
-            spdlog::warn("ValidateModelState: no model info for '{}'", model_id);
-            return false;
-        }
-        
-        spdlog::debug("ValidateModelState: model '{}' is valid", model_id);
-        return true;
-        
-    } catch (const std::exception& e) {
-        spdlog::error("ValidateModelState failed: {}", e.what());
-        return false;
-    }
-}
-
-/**
- * @brief Process Tokens Safe.
- * @param[in] tokens Input parameter.
- * @param[in] max_tokens Input parameter.
- * @return Return value.
- * @throws std::invalid_argument if an error occurs.
- * @details Calls: empty(), spdlog::error(), reserve(), size(), spdlog::warn(), push_back(), spdlog::debug(), what().
- */
 std::vector<int32_t> LLMPluginManager::ProcessTokensSafe(
     const std::vector<std::string>& tokens,
     size_t max_tokens

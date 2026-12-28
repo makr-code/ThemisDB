@@ -176,6 +176,37 @@ else()
 endif()
 
 # UtilsStandalone Focused Tests
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_ntp_clock_provider.cpp")
+    set(_ntp_clock_provider_test_lib themis_core)
+    if(TARGET themis_base)
+        set(_ntp_clock_provider_test_lib themis_base)
+    endif()
+    add_executable(test_ntp_clock_provider_focused
+        test_ntp_clock_provider.cpp
+    )
+    target_include_directories(test_ntp_clock_provider_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+        ${THEMIS_ROOT_DIR}/src
+    )
+    target_link_libraries(test_ntp_clock_provider_focused PRIVATE
+        ${TEST_LIBS}
+        ${_ntp_clock_provider_test_lib}
+        Threads::Threads
+    )
+    target_compile_definitions(test_ntp_clock_provider_focused PRIVATE
+        THEMIS_TEST_BUILD=1
+    )
+    themis_register_module_test(
+        MODULE utils
+        NAME NtpClockProviderFocusedTests
+        TARGET test_ntp_clock_provider_focused
+        TIER unit
+        KIND focused
+        TIMEOUT 60
+        LABELS ntp clock synchronization network concurrency
+    )
+endif()
+
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_utils_standalone.cpp")
     message(STATUS "Adding UtilsStandalone focused tests")
 

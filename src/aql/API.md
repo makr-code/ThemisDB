@@ -32,14 +32,16 @@ meets every stated behavior.
 | `aql::AQLConversationContext` | Start/refine a bounded assistance conversation | Holds a non-owning handler relationship; configure bounds and preserve the handler lifetime |
 | `aql::AQLFewShotExampleLibrary` | Register, filter, and rank query examples; optionally inject `IEmbeddingProvider` | The provider pointer is non-owning; unavailable embeddings fall back to lexical ranking |
 | `aql::LLMAQLEmbeddingBridge` | Adapt `LLMAQLHandler::executeEmbed()` to `IEmbeddingProvider` | Holds a non-owning reference to the handler |
-| `aql::ReActAgent` | Compose a handler with explicitly registered tools | Tool executors are application-provided callbacks; enforce authorization in the tool/execution boundary |
+| `llm::AIOrchestrator` / `registerDelegatedAqlTool` | Bounded agent continuation with one host-authorized read-only AQL operation | Trusted identity, credential and collection are immutable host inputs; no unbound fallback |
 
 Public headers include
 [`llm_aql_handler.h`](../../include/aql/llm_aql_handler.h),
 [`aql_query_validator.h`](../../include/aql/aql_query_validator.h),
 [`aql_conversation_context.h`](../../include/aql/aql_conversation_context.h),
 [`aql_fewshot_example_library.h`](../../include/aql/aql_fewshot_example_library.h),
-and [`aql_agent.h`](../../include/aql/aql_agent.h).
+and the canonical agent interfaces
+[`ai_orchestrator.h`](../../include/llm/ai_orchestrator.h) and
+[`delegated_aql_tool.h`](../../include/llm/delegated_aql_tool.h).
 For the complete public header grouping, see
 [`include/aql/ARCHITECTURE.md`](../../include/aql/ARCHITECTURE.md).
 

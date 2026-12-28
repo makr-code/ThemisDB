@@ -16,6 +16,7 @@
 #include "llm/llm_plugin_interface.h"
 #include "llm/llm_api_contract.h"
 #include "llm/model_router.h"
+#include "llm/runtime_slot.h"
 #include "llm/ssm_state_store.h"
 
 #include <atomic>
@@ -36,6 +37,8 @@ namespace llm {
 
 // Forward declaration
 class SSMStateRocksDBStore;
+class RuntimeSlotManager;
+class RuntimePluginProvider;
 
 class LLMPluginManager {
 public:
@@ -124,6 +127,15 @@ public:
         const ModelHostInventory& inventory,
         const std::string& prompt,
         const json& metadata = json::object()) const;
+
+    /**
+     * @brief Register a named fallback profile.
+     * @note Registration alone never authorizes fallback; the primary profile
+     *       must explicitly name this exact profile ID.
+     */
+    void registerSelectionProfile(const ModelSelectionProfile& profile);
+
+    bool unregisterSelectionProfile(const std::string& profile_id);
     
     /**
      * @brief Get Aggregated Capabilities.
@@ -146,6 +158,8 @@ public:
     /// @brief Route a managed generation request to its selected model plugin.
     /// @param request Request whose prompt and generation budget are bounded.
     /// @return The selected plugin's inference response.
+    /// @throws ModelSelectionFailure when a pinned selection profile or exact
+    ///         host inventory is missing, or policy/placement rejects the request.
     /// @throws std::invalid_argument if inputs exceed managed limits.
     /// @throws InferenceAdmissionRejected if the process-wide or per-model active-call cap is full.
     /// @throws std::runtime_error if the requested model or default plugin is unavailable.
@@ -156,6 +170,8 @@ public:
      * @param rag_context Retrieved content and token budgets subject to managed limits.
      * @param request Request whose prompt and generation budget are bounded.
      * @return The selected plugin's RAG inference response.
+     * @throws ModelSelectionFailure when a pinned selection profile or exact
+     *         host inventory is missing, or policy/placement rejects the request.
      * @throws std::invalid_argument if input bytes or token budgets exceed managed limits.
      * @throws InferenceAdmissionRejected if the process-wide or per-model active-call cap is full.
      * @throws std::runtime_error if the requested model or default plugin is unavailable.
@@ -194,6 +210,41 @@ public:
      * @return True when the operation succeeds.
      */
     bool loadModel(const std::string& model_id, const std::string& path);
+    /// Configure the exact multi-runtime path. The manager owns the provider.
+    void configureRuntimeSlots(
+        ModelHostInventory inventory,
+        std::unique_ptr<RuntimePluginProvider> provider);
+    /// Configure the production llama.cpp runtime-slot provider.
+    void configureLlamaRuntimeSlots(
+        ModelHostInventory inventory,
+        const json& wrapper_config = json::object());
+    /// Pin the server-owned profile, host snapshot and exact active runtime.
+    void configureServerInference(
+        ModelSelectionProfile profile,
+        ModelHostInventory inventory,
+        std::string runtime_slot_id);
+    [[nodiscard]] std::shared_ptr<RuntimeSlotManager>
+    runtimeSlotManager() const;
+    [[nodiscard]] std::string serverRuntimeSlotId() const;
+    [[nodiscard]] RuntimeSlotOutcome<RuntimeSlotStatus> loadRuntimeModel(
+        const RuntimeSlotConfig& slot,
+        const std::string& path,
+        const json& plugin_config);
+    [[nodiscard]] RuntimeSlotOutcome<RuntimeSlotStatus> registerRuntimeSlot(
+        const RuntimeSlotConfig& slot,
+        const std::string& path,
+        const json& plugin_config);
+    [[nodiscard]] RuntimeSlotOutcome<RuntimeSlotStatus> loadLoRAForSlot(
+        const RuntimeLoRABindingIdentity& binding,
+        const std::string& adapter_path,
+        float scale = 1.0F);
+    [[nodiscard]] RuntimeSlotOutcome<RuntimeSlotStatus> restartRuntimeModel(
+        const RuntimeSlotConfig& slot,
+        const std::string& path,
+        const json& plugin_config);
+    [[nodiscard]] std::optional<RuntimeSlotStatus> getRuntimeSlotStatus(
+        const std::string& runtime_slot_id) const;
+    [[nodiscard]] std::vector<RuntimeSlotStatus> listRuntimeSlots() const;
     /**
      * @brief Unload Model.
      * @param[in] model_id Identifier of the model.
@@ -392,28 +443,6 @@ public:
      */
     std::string getStateStoreStatistics() const;
 
-    std::unique_ptr<ILLMPlugin> CreatePluginSafe(
-        const std::string& plugin_name,
-        const std::string& config_json = ""
-    );
-
-    /**
-     * @brief Initialize Plugin Safe.
-     * @param[in] name Input parameter.
-     * @param[in,out] plugin Input/output parameter.
-     * @return True when the operation succeeds.
-     */
-    bool InitializePluginSafe(
-        const std::string& name,
-        std::unique_ptr<ILLMPlugin>& plugin
-    );
-
-    /**
-     * @brief Validate Model State.
-     * @param[in] model_id Identifier of the model.
-     * @return True when the operation succeeds.
-     */
-    bool ValidateModelState(const std::string& model_id);
 
     std::vector<int32_t> ProcessTokensSafe(
         const std::vector<std::string>& tokens,
@@ -454,6 +483,11 @@ private:
     std::unique_ptr<SSMStateRocksDBStore> state_store_;
     
     std::unique_ptr<rocksdb::TransactionDB> owned_state_db_;
+    std::unique_ptr<RuntimePluginProvider> runtime_provider_;
+    std::shared_ptr<RuntimeSlotManager> runtime_slots_;
+    std::optional<ModelSelectionProfile> server_selection_profile_;
+    std::optional<ModelHostInventory> server_host_inventory_;
+    std::string server_runtime_slot_id_;
 
     rocksdb::TransactionDB* state_db_ = nullptr;
     

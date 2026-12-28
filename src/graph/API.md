@@ -1,6 +1,6 @@
 > Author: ThemisDB Team
 > Created: 2026-10-30
-> Last Updated: 2026-12-20
+> Last Updated: 2026-12-26
 > Status: active
 > AI_Used: true
 > AI_Models: unknown
@@ -23,6 +23,8 @@ This page is a navigational summary. The declarations in `include/graph/` and `i
 | Surface | Header | Purpose and contract notes |
 |---|---|---|
 | `GraphIndexManager::boundedBfs` | [graph_index.h](../../include/index/graph_index.h) | Graph-scoped outgoing traversal with explicit depth, vertex, edge-examination, cooperative timeout, and optional candidate/content-meter bounds; errors do not return partial results. |
+| `GraphIndexManager::boundedShortestPath` | [graph_index.h](../../include/index/graph_index.h) | Direct hop-bounded shortest path in one graph snapshot, with exact node/edge records and typed missing, limit, stop, malformed and storage outcomes. |
+| `GraphTraversalOperation` | [graph_traversal_operation.h](../../include/graph/graph_traversal_operation.h) | Typed graph-owned neighbor/path operation over exact host graph, policy and authentication providers. It applies tenant/collection policy and credential fencing before bounded provider execution. |
 | `GraphIndexManager::addEdge` / `deleteEdge` | [graph_index.h](../../include/index/graph_index.h) | Authoritative unscoped manager-owned edge document and bidirectional adjacency mutation. Same-ID add validates existing identity and atomically replaces endpoints and `_type`; loaded topology is published only after commit. Delete is idempotent; invalid or legacy-ambiguous identity fails closed. |
 | `GraphQueryOptimizer` | [graph_query_optimizer.h](../../include/graph/graph_query_optimizer.h) | Optimizes shortest-path, k-hop, pattern-match, and reachability plans; executes BFS/DFS/Dijkstra and supports streams and incremental BFS. Query constraints include bounds, filters, timeouts, and optional execution hints. |
 | `PathConstraints` | [path_constraints.h](../../include/graph/path_constraints.h) | Builds and checks path constraints, including required/forbidden vertices and edges, length, weight, uniqueness, custom predicates, and ontology rules. |
@@ -132,6 +134,14 @@ issue AQL. `McpServer` supplies the trusted principal, tenant and credential
 revision after network authentication/currentness admission. Missing provider,
 invalid identifier, denial, stale credential, absence, oversized value,
 deserialization and storage failures remain distinct outcomes.
+
+`registerMcpGraphTraversalEndpoints()` preserves the external schemas and
+successful envelopes of `kg_neighbours` and `kg_shortest_path`.
+`GraphTraversalOperation` checks the configured database tenant, exact
+tenant/collection policy and credential revision before touching the host-owned
+`GraphIndexManager`. It calls `boundedBfs()` / `boundedShortestPath()` with the
+requested provider limits and a cooperative work meter. No `toolQuery`, AQL,
+QueryEngine construction, fallback or post-result truncation is present.
 
 ## Canonical references
 

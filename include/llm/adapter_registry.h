@@ -13,6 +13,8 @@
 
 #include "storage/security_signature_manager.h"
 #include "llm/lora_framework/lora_provenance.h"
+#include "llm/ai_orchestrator.h"
+#include "llm/runtime_slot.h"
 #include <string>
 #include <vector>
 #include <optional>
@@ -23,6 +25,11 @@
 #include <nlohmann/json.hpp>
 
 namespace themis {
+
+namespace training {
+struct AdaLoRATrainingResult;
+}
+
 namespace llm {
 
 struct AdapterVersion {
@@ -75,6 +82,7 @@ struct AdapterSignature {
     std::string content_hash;       // SHA-256 hash of adapter weights
     std::string signature;          // Ed25519 digital signature
     std::string signer_identity;    // Identity of the signer
+    std::string public_key_pem;     // Exact verifier key bound to this signature
     std::string signing_timestamp;  // ISO 8601 timestamp
     std::string parent_adapter_signature;  // Chain of trust for incremental training
     
@@ -197,6 +205,7 @@ struct AdapterMetadata {
     // Model compatibility
     std::string base_model_name;     // e.g., "mistral-7b", "llama-3-8b"
     std::string base_model_version;
+    std::string base_model_sha256;   // Exact training base-model content identity
     std::string architecture;        // e.g., "llama", "mistral", "gpt"
     int hidden_size = 0;            // Model hidden dimension
     int ffn_dimension = 0;          // FFN intermediate dimension
@@ -212,6 +221,7 @@ struct AdapterMetadata {
     
     // Deployment
     std::string storage_path;        // Path in blob storage
+    std::string artifact_sha256;      // Exact SHA-256 of storage_path
     size_t file_size_bytes = 0;
     std::string format = "GGUF-ST";  // "GGUF-ST", "SafeTensors", "GGUF"
     std::string quantization = "Q4_K_M";  // Quantization type
@@ -536,6 +546,116 @@ private:
 
     // Helper: Update indices when adapter is registered/updated/deleted
     void updateIndices(const AdapterMetadata& metadata, bool remove = false);
+};
+
+/**
+ * @brief Production candidate provider over exact, promoted AdapterRegistry entries.
+ *
+ * Candidates are emitted only for deployed, signed artifacts whose measured
+ * file identity matches registry metadata and the configured base model.
+ */
+class AdapterRegistryCandidateProvider final : public IAdapterCandidateProvider {
+public:
+    AdapterRegistryCandidateProvider(
+        std::shared_ptr<AdapterRegistry> registry,
+        std::string base_model_id,
+        std::string base_model_sha256);
+
+    [[nodiscard]] AdapterSelectionResult selectCandidates(
+        const AdapterSelectionInput& input) const override;
+
+private:
+    std::shared_ptr<AdapterRegistry> registry_;
+    std::string base_model_id_;
+    std::string base_model_sha256_;
+};
+
+class RuntimeSlotManager;
+
+enum class AdapterLifecycleState {
+    Unregistered,
+    Registered,
+    Admitted,
+    Binding,
+    Active,
+    RollbackPending,
+    RolledBack,
+    Failed,
+    Rejected
+};
+
+struct AdapterAdmissionDecision {
+    bool approved = false;
+    std::string policy_id;
+    std::string admitted_by;
+    std::string reason;
+};
+
+struct AdapterPromotionPolicy {
+    std::string policy_id;
+    std::string trusted_signer_identity;
+    std::string trusted_public_key_pem;
+    bool require_exact_slot_binding = true;
+};
+
+struct AdapterLifecycleSnapshot {
+    std::string adapter_id;
+    AdapterLifecycleState state = AdapterLifecycleState::Unregistered;
+    RuntimeLoRABindingIdentity binding;
+    std::string artifact_path;
+    std::string base_model_path;
+    std::string base_model_id;
+    std::string artifact_sha256;
+    std::uint64_t artifact_bytes = 0;
+    std::string base_model_sha256;
+    std::string signature_state;
+    AdapterAdmissionDecision admission;
+    std::string detail;
+};
+
+struct AdapterLifecycleOutcome {
+    bool success = false;
+    AdapterLifecycleState state = AdapterLifecycleState::Unregistered;
+    std::string error;
+    RuntimeLoRABindingIdentity binding;
+};
+
+/**
+ * @brief Explicit candidate registration, admission, promotion and rollback.
+ *
+ * This boundary never calls a serving provider before exact artifact, digest,
+ * signature, admission-policy and slot-identity checks have all succeeded.
+ */
+class AdapterLifecycleManager final {
+public:
+    AdapterLifecycleManager(std::shared_ptr<AdapterRegistry> registry,
+                            RuntimeSlotManager& runtime);
+    ~AdapterLifecycleManager();
+
+    [[nodiscard]] AdapterLifecycleOutcome registerCandidate(
+        const training::AdaLoRATrainingResult& result);
+    [[nodiscard]] AdapterLifecycleOutcome admit(
+        const std::string& adapter_id,
+        AdapterAdmissionDecision decision);
+    [[nodiscard]] RuntimeSlotOutcome<RuntimeLoRABindingIdentity> bindingForSlot(
+        const std::string& adapter_id,
+        const std::string& runtime_slot_id) const;
+    [[nodiscard]] AdapterLifecycleOutcome promote(
+        const std::string& adapter_id,
+        const RuntimeLoRABindingIdentity& binding,
+        const AdapterPromotionPolicy& policy,
+        float scale = 1.0F);
+    [[nodiscard]] AdapterLifecycleOutcome rollback(
+        const std::string& runtime_slot_id,
+        const std::string& reason);
+    [[nodiscard]] std::optional<AdapterLifecycleSnapshot> snapshot(
+        const std::string& adapter_id) const;
+    [[nodiscard]] std::optional<std::string> activeAdapterForSlot(
+        const std::string& runtime_slot_id) const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };
 
 } // namespace llm

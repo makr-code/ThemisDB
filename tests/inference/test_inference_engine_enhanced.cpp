@@ -27,8 +27,25 @@
 
 using namespace themis::llm;
 
+namespace {
+std::vector<int> exactWhitespaceTokens(const std::string& text,
+                                       bool add_special_tokens = false) {
+    std::vector<int> tokens;
+    if (add_special_tokens) {
+        tokens.push_back(1);
+    }
+    std::istringstream input(text);
+    std::string word;
+    while (input >> word) {
+        tokens.push_back(static_cast<int>(tokens.size() + 100));
+    }
+    return tokens;
+}
+}
+
 // Mock LLM Plugin for testing
-class MockLLMPlugin : public ILLMPlugin {
+class MockLLMPlugin : public ILLMPlugin,
+                      public ILLMPluginTokenizerExtensionV1 {
 public:
     MockLLMPlugin(const std::string& model_id, int latency_ms = 50)
         : model_id_(model_id), latency_ms_(latency_ms) {}
@@ -68,6 +85,11 @@ public:
         return generate(request);
     }
 
+    std::vector<int> tokenizeForRequestV1(
+        const std::string& text, bool add_special_tokens) override {
+        return exactWhitespaceTokens(text, add_special_tokens);
+    }
+
     std::vector<float> embed(const std::string& text) override {
         // Return a fixed-size mock embedding
         return std::vector<float>(8, static_cast<float>(text.size() % 5));
@@ -92,7 +114,8 @@ private:
     int latency_ms_;
 };
 
-class MetadataCapturePlugin : public ILLMPlugin {
+class MetadataCapturePlugin : public ILLMPlugin,
+                              public ILLMPluginTokenizerExtensionV1 {
 public:
     explicit MetadataCapturePlugin(const std::string& model_id)
         : model_id_(model_id) {}
@@ -121,6 +144,10 @@ public:
     InferenceResponse generateRAG(const RAGContext&, const InferenceRequest& request) override {
         return generate(request);
     }
+    std::vector<int> tokenizeForRequestV1(
+        const std::string& text, bool add_special_tokens) override {
+        return exactWhitespaceTokens(text, add_special_tokens);
+    }
     std::vector<float> embed(const std::string&) override { return {}; }
     LLMCapabilities getCapabilities() const override { return {}; }
     json getMemoryStats() const override { return json::object(); }
@@ -142,7 +169,8 @@ private:
     json last_metadata_ = json::object();
 };
 
-class SelfRAGProbePlugin : public ILLMPlugin {
+class SelfRAGProbePlugin : public ILLMPlugin,
+                           public ILLMPluginTokenizerExtensionV1 {
 public:
     explicit SelfRAGProbePlugin(const std::string& model_id)
         : model_id_(model_id) {}
@@ -193,6 +221,11 @@ public:
         return response;
     }
 
+    std::vector<int> tokenizeForRequestV1(
+        const std::string& text, bool add_special_tokens) override {
+        return exactWhitespaceTokens(text, add_special_tokens);
+    }
+
     std::vector<float> embed(const std::string&) override { return {}; }
     LLMCapabilities getCapabilities() const override { return {}; }
     json getMemoryStats() const override { return json::object(); }
@@ -238,7 +271,8 @@ private:
  * Used in concurrency-quota tests to hold a concurrency slot open
  * while a second request is submitted, without relying on sleep timing.
  */
-class BlockingPlugin : public ILLMPlugin {
+class BlockingPlugin : public ILLMPlugin,
+                       public ILLMPluginTokenizerExtensionV1 {
 public:
     explicit BlockingPlugin(const std::string& model_id)
         : model_id_(model_id) {}
@@ -289,6 +323,10 @@ public:
     InferenceResponse generateRAG(const RAGContext&, const InferenceRequest& req) override {
         return generate(req);
     }
+    std::vector<int> tokenizeForRequestV1(
+        const std::string& text, bool add_special_tokens) override {
+        return exactWhitespaceTokens(text, add_special_tokens);
+    }
     std::vector<float> embed(const std::string& text) override {
         (void)text;
         return std::vector<float>(8, 0.0f);
@@ -325,6 +363,192 @@ protected:
     
     InferenceEngineEnhanced::Config config_;
 };
+
+class ConfigurableTokenizerPlugin : public MockLLMPlugin {
+public:
+    explicit ConfigurableTokenizerPlugin(
+        const std::string& model_id,
+        std::function<std::size_t(const std::string&)> token_counter)
+        : MockLLMPlugin(model_id, 0),
+          token_counter_(std::move(token_counter)) {}
+
+    std::vector<int> tokenizeForRequestV1(
+        const std::string& text, bool add_special_tokens) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        tokenized_texts_.push_back(text);
+        const auto count = token_counter_(text) +
+                           (add_special_tokens ? 1u : 0u);
+        std::vector<int> result(count);
+        std::iota(result.begin(), result.end(), 500);
+        return result;
+    }
+
+    std::vector<std::string> tokenizedTexts() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return tokenized_texts_;
+    }
+
+private:
+    std::function<std::size_t(const std::string&)> token_counter_;
+    mutable std::mutex mutex_;
+    std::vector<std::string> tokenized_texts_;
+};
+
+class NoTokenizerPlugin final : public ILLMPlugin {
+public:
+    bool loadModel(const std::string&, const json&) override { return true; }
+    void unloadModel() override {}
+    std::optional<ModelInfo> getModelInfo() const override { return ModelInfo{}; }
+    bool isModelLoaded() const override { return true; }
+    InferenceResponse generate(const InferenceRequest& request) override {
+        InferenceResponse response;
+        response.request_id = request.request_id;
+        response.text = "unexpected";
+        response.success = true;
+        return response;
+    }
+    InferenceResponse generateRAG(
+        const RAGContext&, const InferenceRequest& request) override {
+        return generate(request);
+    }
+    std::vector<float> embed(const std::string&) override { return {}; }
+    LLMCapabilities getCapabilities() const override { return {}; }
+    json getMemoryStats() const override { return json::object(); }
+    json getPerformanceStats() const override { return json::object(); }
+    bool loadLoRA(const std::string&, const std::string&, float) override {
+        return true;
+    }
+    bool unloadLoRA(const std::string&) override { return true; }
+    std::vector<LoRAInfo> listLoRAs() const override { return {}; }
+    std::vector<uint8_t> exportLoRA(const std::string&) override { return {}; }
+    bool importLoRA(const std::string&, const std::vector<uint8_t>&) override {
+        return true;
+    }
+};
+
+TEST_F(InferenceEngineEnhancedTest, ExactTokenizerSelectedModelCountControlsAdmission) {
+    config_.max_tokens_per_batch = 1;
+    InferenceEngineEnhanced engine(config_);
+    auto wrong = std::make_shared<ConfigurableTokenizerPlugin>(
+        "wrong", [](const std::string&) { return 100; });
+    auto selected = std::make_shared<ConfigurableTokenizerPlugin>(
+        "selected", [](const std::string&) { return 1; });
+    engine.registerModel("wrong", wrong);
+    engine.registerModel("selected", selected);
+    engine.start();
+
+    InferenceEngineEnhanced::EnhancedInferenceRequest request;
+    request.request_id = "exact-count";
+    request.preferred_model_id = "selected";
+    request.base_request.prompt = std::string(256, 'x');
+
+    const auto response = engine.submit(request).get();
+    EXPECT_FALSE(response.text.empty());
+    EXPECT_EQ(response.model_id, "selected");
+    EXPECT_TRUE(wrong->tokenizedTexts().empty());
+    EXPECT_EQ(selected->tokenizedTexts(),
+              (std::vector<std::string>{request.base_request.prompt}));
+}
+
+TEST_F(InferenceEngineEnhancedTest, MissingTokenizerExtensionFailsBeforeQueue) {
+    InferenceEngineEnhanced engine(config_);
+    engine.registerModel("model", std::make_shared<NoTokenizerPlugin>());
+
+    InferenceEngineEnhanced::EnhancedInferenceRequest request;
+    request.request_id = "missing-tokenizer";
+    request.base_request.prompt = "one";
+
+    EXPECT_THROW(engine.submit(request), InferenceAdmissionRejected);
+    const auto stats = engine.getStatistics();
+    EXPECT_EQ(stats.total_requests, 0u);
+    EXPECT_EQ(stats.current_queue_size, 0u);
+    EXPECT_EQ(stats.rejected_requests, 1u);
+}
+
+TEST_F(InferenceEngineEnhancedTest, ExactCountOverBatchLimitFailsBeforeQueue) {
+    config_.max_tokens_per_batch = 5;
+    InferenceEngineEnhanced engine(config_);
+    engine.registerModel("model",
+                         std::make_shared<ConfigurableTokenizerPlugin>(
+                             "model", [](const std::string& text) {
+                                 return text.empty() ? 0u : 6u;
+                             }));
+
+    InferenceEngineEnhanced::EnhancedInferenceRequest request;
+    request.request_id = "over-limit";
+    request.base_request.prompt = "short";
+
+    EXPECT_THROW(engine.submitAsync(request, {}), InferenceAdmissionRejected);
+    const auto stats = engine.getStatistics();
+    EXPECT_EQ(stats.total_requests, 0u);
+    EXPECT_EQ(stats.current_queue_size, 0u);
+    EXPECT_EQ(stats.rejected_requests, 1u);
+}
+
+TEST_F(InferenceEngineEnhancedTest, TokenizerFailureFailsBeforeQueue) {
+    InferenceEngineEnhanced engine(config_);
+    engine.registerModel("model",
+                         std::make_shared<ConfigurableTokenizerPlugin>(
+                             "model", [](const std::string&) -> std::size_t {
+                                 throw std::runtime_error("tokenizer failure");
+                             }));
+
+    InferenceEngineEnhanced::EnhancedInferenceRequest request;
+    request.request_id = "tokenizer-failure";
+    request.base_request.prompt = "one";
+
+    EXPECT_THROW(engine.submit(request), InferenceAdmissionRejected);
+    const auto stats = engine.getStatistics();
+    EXPECT_EQ(stats.total_requests, 0u);
+    EXPECT_EQ(stats.current_queue_size, 0u);
+    EXPECT_EQ(stats.rejected_requests, 1u);
+}
+
+TEST_F(InferenceEngineEnhancedTest, SystemPromptTokensAreIncludedInAdmissionLimit) {
+    config_.max_tokens_per_batch = 4;
+    InferenceEngineEnhanced engine(config_);
+    auto plugin = std::make_shared<ConfigurableTokenizerPlugin>(
+        "model", [](const std::string& text) {
+            if (text == "user") {
+                return 2u;
+            }
+            if (text == "system") {
+                return 3u;
+            }
+            return 0u;
+        });
+    engine.registerModel("model", plugin);
+
+    InferenceEngineEnhanced::EnhancedInferenceRequest request;
+    request.request_id = "system-limit";
+    request.base_request.prompt = "user";
+    request.base_request.system_prompt = "system";
+
+    EXPECT_THROW(engine.submitStreaming(request, [](std::string_view, bool) {}),
+                 InferenceAdmissionRejected);
+    EXPECT_EQ(plugin->tokenizedTexts(),
+              (std::vector<std::string>{"user", "system"}));
+    EXPECT_EQ(engine.getStatistics().total_requests, 0u);
+}
+
+TEST_F(InferenceEngineEnhancedTest, EmptyPromptHasExactZeroTokenCount) {
+    config_.max_tokens_per_batch = 0;
+    InferenceEngineEnhanced engine(config_);
+    auto plugin = std::make_shared<ConfigurableTokenizerPlugin>(
+        "model", [](const std::string& text) {
+            return text.empty() ? 0u : 1u;
+        });
+    engine.registerModel("model", plugin);
+    engine.start();
+
+    InferenceEngineEnhanced::EnhancedInferenceRequest request;
+    request.request_id = "empty";
+    request.base_request.prompt.clear();
+
+    const auto response = engine.submit(request).get();
+    EXPECT_FALSE(response.text.empty());
+    EXPECT_EQ(plugin->tokenizedTexts(), (std::vector<std::string>{""}));
+}
 
 class ScopedDefaultLogCapture final {
 public:
@@ -1446,7 +1670,8 @@ TEST_F(InferenceEngineEnhancedTest, UpdateCacheEmbeddingBasedHit) {
 // Fires stream_callback for each word-token in the response,
 // then returns the complete response (for the InferenceHandle).
 // ═══════════════════════════════════════════════════════════
-class StreamingMockPlugin : public ILLMPlugin {
+class StreamingMockPlugin : public ILLMPlugin,
+                            public ILLMPluginTokenizerExtensionV1 {
 public:
     explicit StreamingMockPlugin(const std::string& model_id)
         : model_id_(model_id) {}
@@ -1480,6 +1705,10 @@ public:
 
     InferenceResponse generateRAG(const RAGContext&, const InferenceRequest& req) override {
         return generate(req);
+    }
+    std::vector<int> tokenizeForRequestV1(
+        const std::string& text, bool add_special_tokens) override {
+        return exactWhitespaceTokens(text, add_special_tokens);
     }
 
     std::vector<float> embed(const std::string& /*text*/) override {

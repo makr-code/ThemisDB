@@ -74,6 +74,19 @@ Current behavior to replace:
   available.
 - Independent feature flags that do not produce one authoritative placement.
 
+## Runtime-slot contract boundary
+
+The multi-runtime/multi-device/multi-LoRA contract phase is frozen in
+`include/llm/runtime_slot.h`. Integration agents validate
+`RuntimeSlotConfig` with `validateRuntimeSlot()` or `validateRuntimeSlots()`,
+then convert validated placements with `runtimeModelLeaseRequest()`. The
+conversion delegates to `ModelLeaseRegistry::forModelLoad()` and does not add a
+second accounting path. `RuntimePluginFactory` and `RuntimePluginProvider`
+define the manager-agnostic creation/provider boundary. Contract validation
+rejects duplicate slot/device identities, arithmetic overflow, digest/slot
+mismatch, invalid LoRA bindings and incompatible model identities without
+fallback. Runtime and manager integration is intentionally a later phase.
+
 ## Phase 1 — capability and selection contracts
 
 ### Scope
@@ -354,29 +367,37 @@ Modify:
 
 ### Attention
 
-- Pass `full`, `flash`, `sparse` or `linear` mode through the manifest and
-  backend config.
-- llama.cpp flash attention remains the first implemented non-full path.
-- Sparse/linear attention are rejected until the loaded backend exposes and
-  validates them. Do not implement an approximation in ThemisDB host code.
+- `full` and `flash` are converted through
+  `llama_context_params::flash_attn_type`; context creation is followed by an
+  exact post-create verification against the backend's resolved parameters.
+- `sparse` and `linear` remain explicit `UNSUPPORTED` capability outcomes even
+  when the immutable Phase 1 manifest declares them. No host approximation or
+  capability-by-label enablement is permitted.
 - Benchmark and validate at 8K, 32K and 256K supported context.
 
 ### MoE
 
 - Account for total and active parameters independently.
 - Keep total/active expert metadata in the manifest for catalog and admission.
-- Search the actual pinned backend API for expert-residency control. If no
-  supported llama.cpp/backend API exposes deterministic resident experts,
-  cache eviction or offload tier, the feature is `UNSUPPORTED` and is not
-  implemented in host code.
-- Once a backend-native control surface exists, keep exact expert residency
-  and offload tier in `PlacementPlan`, charge bytes to telemetry, and test
-  missing experts, eviction, corruption, restart, OOM and mixed placement.
+- The pinned backend exposes only bounded `moe_cache_size` and
+  `moe_cache_cpu_share` controls. They are range/byte-budget checked, passed
+  through to llama.cpp, and verified after context creation.
+- Deterministic resident experts, eviction order and offload tier are explicit
+  `UNSUPPORTED` behavior. Existing residency fields may not be populated with
+  non-zero values.
+
+### Native MTP
+
+- `native-multi-token` sets the pinned model's `load_mtp` declaration and is
+  accepted only when llama.cpp verifies non-zero model NextN layers after load.
+- ThemisDB does not emulate MTP in host code and does not claim native MTP from
+  model-family labels.
 
 ### Layer looping
 
 - Accept only model/backend-declared loop counts in the immutable manifest.
-- Reject undeclared loop requests and incompatible artifacts.
+- Reject every loop request until the pinned backend exposes both a
+  model-declared control and a post-load verification API.
 - Do not repeat arbitrary transformer layers from host code.
 
 ### Acceptance

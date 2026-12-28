@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/rag/module_rag_test_self_rag_alce_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/_artifacts/batch-c-review/cmake/tests/rag/module_rag_test_self_rag_alce_focused[1]_tests.cmake")
+else()
+  add_test(module_rag_test_self_rag_alce_focused_NOT_BUILT module_rag_test_self_rag_alce_focused_NOT_BUILT)
+endif()

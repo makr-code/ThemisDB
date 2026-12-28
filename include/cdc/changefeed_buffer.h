@@ -45,6 +45,10 @@ namespace themis {
 using namespace themis::cdc;
 
 struct ChangefeedBufferConfig {
+    // Canonical feature gate. A disabled buffer never starts, admits, flushes,
+    // or retains a DLQ handoff path.
+    bool enabled = true;
+
     // Buffer size thresholds
     size_t max_events_per_buffer = 500;       // Max events per buffer before flush
     size_t max_total_events = 5000;           // Max total buffered events across all types
@@ -212,6 +216,7 @@ public:
     void setConfig(const ChangefeedBufferConfig& config);
     
     bool isRunning() const { return running_.load(); }
+    bool isEnabled() const;
 
     /**
      * @brief Set Dead Letter Queue.
@@ -371,6 +376,7 @@ private:
     bool checkRateLimit();
     void beginRecordOperation();
     void endRecordOperation() noexcept;
+    bool persistRetainedToDeadLetterQueue() noexcept;
     
     // Compression helpers
     /**

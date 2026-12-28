@@ -1,0 +1,505 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ThemisDB Configuration Schema",
+  "description": "JSON Schema (Draft 7) for the ThemisDB main configuration file (config/config.json or config/config-minimal.yaml).",
+  "type": "object",
+  "properties": {
+    "storage": {
+      "type": "object",
+      "description": "RocksDB storage settings",
+      "required": ["rocksdb_path"],
+      "properties": {
+        "rocksdb_path": {
+          "type": "string",
+          "description": "Filesystem path for the RocksDB data directory",
+          "minLength": 1
+        },
+        "graph_storage_mode": {
+          "type": "string",
+          "description": "Graph key storage contract. Fresh-v2 accepts only an empty database or a matching v2-marked database and never migrates legacy graph keys.",
+          "enum": ["legacy", "fresh-v2"],
+          "default": "legacy"
+        },
+        "memtable_size_mb": {
+          "type": "integer",
+          "description": "RocksDB write-buffer / memtable size in megabytes",
+          "minimum": 1
+        },
+        "block_cache_size_mb": {
+          "type": "integer",
+          "description": "RocksDB block cache size in megabytes",
+          "minimum": 0
+        },
+        "enable_blobdb": {
+          "type": "boolean",
+          "description": "Enable RocksDB BlobDB for large value storage"
+        },
+        "compression": {
+          "type": "object",
+          "description": "Per-level compression settings",
+          "properties": {
+            "default": {
+              "type": "string",
+              "description": "Compression algorithm for all levels except bottommost",
+              "enum": ["none", "snappy", "lz4", "zstd", "zlib", "bzip2"]
+            },
+            "bottommost": {
+              "type": "string",
+              "description": "Compression algorithm for the bottommost level",
+              "enum": ["none", "snappy", "lz4", "zstd", "zlib", "bzip2"]
+            }
+          }
+        }
+      }
+    },
+    "server": {
+      "type": "object",
+      "description": "HTTP server settings",
+      "required": ["host", "port"],
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "Interface address to bind to (e.g. '0.0.0.0' or '127.0.0.1')",
+          "minLength": 1
+        },
+        "port": {
+          "type": "integer",
+          "description": "TCP port to listen on",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "worker_threads": {
+          "type": "integer",
+          "description": "Number of HTTP worker threads",
+          "minimum": 1
+        }
+      }
+    },
+    "entity_wal_outbox": {
+      "type": "object",
+      "description": "Durable primary entity outbox relay limits and retry policy",
+      "properties": {
+        "max_scan_records": {
+          "type": "integer",
+          "description": "Maximum pending records materialized in one bounded scan",
+          "minimum": 1
+        },
+        "max_scan_bytes": {
+          "type": "integer",
+          "description": "Maximum serialized pending bytes materialized in one bounded scan",
+          "minimum": 1
+        },
+        "poll_interval_ms": {
+          "type": "integer",
+          "description": "Maximum idle interval between relay scans",
+          "minimum": 1
+        },
+        "retry_backoff_initial_ms": {
+          "type": "integer",
+          "description": "Initial exponential backoff after a relay publication failure",
+          "minimum": 1
+        },
+        "retry_backoff_max_ms": {
+          "type": "integer",
+          "description": "Maximum exponential backoff after repeated relay publication failures",
+          "minimum": 1
+        }
+      }
+    },
+    "vector_index": {
+      "type": "object",
+      "description": "Vector index configuration",
+      "properties": {
+        "object_name": {
+          "type": "string",
+          "description": "Default collection name used by the vector index",
+          "minLength": 1
+        },
+        "dimension": {
+          "type": "integer",
+          "description": "Embedding vector dimensionality",
+          "minimum": 1
+        },
+        "metric": {
+          "type": "string",
+          "description": "Distance / similarity metric",
+          "enum": ["COSINE", "L2", "IP", "HAMMING"]
+        },
+        "engine": {
+          "type": "string",
+          "description": "Vector index engine",
+          "enum": ["hnsw", "flat", "ivf"]
+        },
+        "hnsw_m": {
+          "type": "integer",
+          "description": "HNSW M parameter (number of bi-directional links)",
+          "minimum": 2
+        },
+        "hnsw_ef_construction": {
+          "type": "integer",
+          "description": "HNSW ef_construction parameter",
+          "minimum": 1
+        },
+        "ef_search": {
+          "type": "integer",
+          "description": "HNSW ef_search parameter (query-time exploration factor)",
+          "minimum": 1
+        },
+        "use_gpu": {
+          "type": "boolean",
+          "description": "Enable GPU acceleration for vector operations"
+        },
+        "auto_save": {
+          "type": "boolean",
+          "description": "Automatically persist index snapshots"
+        },
+        "save_path": {
+          "type": "string",
+          "description": "Directory for persisted vector index snapshots",
+          "minLength": 1
+        },
+        "save_on_shutdown": {
+          "type": "boolean",
+          "description": "Persist index on clean shutdown"
+        },
+        "load_on_startup": {
+          "type": "boolean",
+          "description": "Restore index from snapshot on startup"
+        },
+        "scoped_collections": {
+          "type": "array",
+          "description": "Host-owned collection definitions for scoped vector namespaces. Every non-empty definition requires a complete generation contract.",
+          "items": {
+            "type": "object",
+            "required": [
+              "collection",
+              "logical_index_name",
+              "embedding_model_id",
+              "embedding_model_hash",
+              "embedding_dim",
+              "chunking_profile_id",
+              "chunking_profile_hash",
+              "index_schema_version",
+              "ann_backend"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "collection": {
+                "type": "string",
+                "minLength": 1
+              },
+              "logical_index_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "embedding_model_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "embedding_model_hash": {
+                "type": "string",
+                "minLength": 1
+              },
+              "embedding_dim": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "chunking_profile_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "chunking_profile_hash": {
+                "type": "string",
+                "minLength": 1
+              },
+              "index_schema_version": {
+                "type": "string",
+                "enum": ["2.0"]
+              },
+              "ann_backend": {
+                "type": "string",
+                "enum": ["hnsw", "brute-force"]
+              }
+            }
+          }
+        }
+      }
+    },
+    "tracing": {
+      "type": "object",
+      "description": "OpenTelemetry distributed tracing settings",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable distributed tracing"
+        },
+        "service_name": {
+          "type": "string",
+          "description": "Service name reported to the tracing backend",
+          "minLength": 1
+        },
+        "otlp_endpoint": {
+          "type": "string",
+          "description": "OTLP exporter endpoint (HTTP)",
+          "minLength": 1
+        }
+      }
+    },
+    "updates": {
+      "type": "object",
+      "description": "Update and hardware telemetry settings",
+      "properties": {
+        "telemetry": {
+          "type": "object",
+          "description": "Run-scoped hardware telemetry; enabled by default",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Set false to opt out of hardware telemetry",
+              "default": true
+            },
+            "endpoint_url": {
+              "type": "string",
+              "description": "HTTPS telemetry receiver URL",
+              "minLength": 1
+            },
+            "send_interval_seconds": {
+              "type": "integer",
+              "description": "Minimum reporting interval; values below one day are clamped",
+              "minimum": 0
+            },
+            "include_cpu_model": { "type": "boolean" },
+            "include_cpu_cores": { "type": "boolean" },
+            "include_ram_mb": { "type": "boolean" },
+            "include_os": { "type": "boolean" },
+            "include_arch": { "type": "boolean" },
+            "include_timezone_bucket": {
+              "type": "boolean",
+              "description": "Include a coarse UTC offset; never includes an IANA timezone or city",
+              "default": true
+            },
+            "http_timeout_seconds": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_retries": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "llm": {
+      "type": "object",
+      "description": "LLM and Agent Skills orchestration settings",
+      "properties": {
+        "runtime_slots": {
+          "type": "object",
+          "description": "Exact server-owned Packet 0/1 runtime-slot bootstrap",
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "provider": {"type": "string", "enum": ["llama.cpp"]},
+            "active_slot_id": {"type": "string"},
+            "host_inventory": {"type": "object"},
+            "slots": {"type": "array"}
+          }
+        },
+        "selection": {
+          "type": "object",
+          "description": "Server-owned model selection policy; clients cannot select it",
+          "properties": {
+            "profile": {"type": ["object", "null"]}
+          }
+        },
+        "agent_skills": {
+          "type": "object",
+          "description": "Opt-in trusted-host Agent Skills catalog and HTTP execution",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "root": {
+              "type": "string",
+              "minLength": 1
+            },
+            "startup_failure_policy": {
+              "type": "string",
+              "enum": ["required", "optional"]
+            },
+            "use_platform_packaged_root": {
+              "type": "boolean"
+            },
+            "http_execution_enabled": {
+              "type": "boolean"
+            },
+            "http_max_result_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1048576
+            },
+            "http_governance_key_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "max_frontmatter_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_instruction_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_resource_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_discovery_entries": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_aggregate_manifest_bytes": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "http_execution_enabled": {
+                    "const": true
+                  }
+                },
+                "required": ["http_execution_enabled"]
+              },
+              "then": {
+                "required": [
+                  "enabled",
+                  "root",
+                  "http_governance_key_id"
+                ],
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "orchestrator": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "mode_spec_path": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "features": {
+      "type": "object",
+      "description": "Feature flags",
+      "properties": {
+        "semantic_cache": {
+          "type": "boolean",
+          "description": "Enable semantic (embedding-based) query cache"
+        },
+        "llm_store": {
+          "type": "boolean",
+          "description": "Enable LLM model metadata storage"
+        },
+        "cdc": {
+          "type": "boolean",
+          "description": "Enable Change Data Capture"
+        },
+        "timeseries": {
+          "type": "boolean",
+          "description": "Enable time-series data storage"
+        },
+        "retention": {
+          "type": "object",
+          "description": "Data retention policy settings",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "interval_hours": {
+              "type": "integer",
+              "description": "Retention policy evaluation interval in hours",
+              "minimum": 1
+            },
+            "policies_path": {
+              "type": "string",
+              "description": "Path to the retention policies YAML file",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "cdc": {
+      "type": "object",
+      "description": "Change Data Capture transport configuration",
+      "additionalProperties": false,
+      "properties": {
+        "kafka": {
+          "type": "object",
+          "description": "Host-owned Kafka CDC producer and restart checkpoint",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "brokers": { "type": "string", "minLength": 1 },
+            "topic_prefix": { "type": "string" },
+            "single_topic": { "type": "string" },
+            "acks": { "type": "string", "minLength": 1 },
+            "enable_idempotence": { "type": "boolean" },
+            "poll_interval_ms": { "type": "integer", "minimum": 1 },
+            "broker_startup_timeout_ms": { "type": "integer", "minimum": 1 },
+            "delivery_timeout_ms": { "type": "integer", "minimum": 1 },
+            "retry_backoff_ms": { "type": "integer", "minimum": 0 },
+            "max_delivery_retries": { "type": "integer", "minimum": 0, "maximum": 1000 },
+            "max_queue_messages": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+            "linger_ms": { "type": "integer", "minimum": 0 },
+            "max_in_flight": { "type": "integer", "minimum": 1 },
+            "flush_timeout_ms": { "type": "integer", "minimum": 0 },
+            "security_protocol": { "type": "string" },
+            "sasl_mechanism": { "type": "string" },
+            "sasl_username": { "type": "string" },
+            "sasl_password": { "type": "string" },
+            "ssl_ca_location": { "type": "string" },
+            "use_debezium_format": { "type": "boolean" },
+            "checkpoint_id": { "type": "string", "minLength": 1, "maxLength": 128 }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": { "enabled": { "const": true } },
+                "required": ["enabled"]
+              },
+              "then": {
+                "required": ["brokers", "checkpoint_id"]
+              }
+            }
+          ]
+        }
+      }
+    },
+    "sse": {
+      "type": "object",
+      "description": "Server-Sent Events settings",
+      "properties": {
+        "max_events_per_second": {
+          "type": "integer",
+          "description": "Rate limit for SSE events per connection (0 = unlimited)",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

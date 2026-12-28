@@ -46,10 +46,13 @@
 #  include <openssl/rand.h>
 #endif
 #ifndef _WIN32
+#  include <fcntl.h>
 #  include <sys/types.h>
 #  include <sys/wait.h>
 #  include <unistd.h>
 #else
+#  include <io.h>
+#  include <fcntl.h>
 #  include <windows.h>
 #endif
 
@@ -65,6 +68,112 @@ constexpr std::string_view kLocalBackupUriScheme{"file://"};
 constexpr std::string_view kRemoteBackupManifestBlobId{"__themis_backup_manifest__"};
 constexpr std::string_view kRemoteBackupFormatVersion{"1"};
 constexpr std::uintmax_t kMaxRemoteBackupPayloadBytes{256ull * 1024ull * 1024ull};
+
+bool syncRestoreDirectory(const fs::path& directory,
+                          std::error_code& ec) {
+#if defined(_WIN32)
+    HANDLE handle = ::CreateFileW(
+        directory.native().c_str(),
+        FILE_READ_DATA | FILE_WRITE_DATA,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        ec = std::error_code(
+            static_cast<int>(::GetLastError()), std::system_category());
+        return false;
+    }
+    const bool ok = ::FlushFileBuffers(handle) != 0;
+    if (!ok) {
+        ec = std::error_code(
+            static_cast<int>(::GetLastError()), std::system_category());
+    }
+    ::CloseHandle(handle);
+    return ok;
+#else
+    const int fd =
+        ::open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) {
+        ec = std::error_code(errno, std::generic_category());
+        return false;
+    }
+    const bool ok = ::fsync(fd) == 0;
+    if (!ok) {
+        ec = std::error_code(errno, std::generic_category());
+    }
+    (void)::close(fd);
+    return ok;
+#endif
+}
+
+bool syncRestoreJournal(const fs::path& journal, std::error_code& ec) {
+#if defined(_WIN32)
+    const int fd = _wopen(journal.c_str(), _O_RDWR | _O_BINARY);
+    if (fd < 0) {
+        ec = std::error_code(errno, std::generic_category());
+        return false;
+    }
+    const bool ok = _commit(fd) == 0;
+    if (!ok) {
+        ec = std::error_code(errno, std::generic_category());
+    }
+    (void)_close(fd);
+    return ok;
+#else
+    const int fd = ::open(journal.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        ec = std::error_code(errno, std::generic_category());
+        return false;
+    }
+    const bool ok = ::fsync(fd) == 0;
+    if (!ok) {
+        ec = std::error_code(errno, std::generic_category());
+    }
+    (void)::close(fd);
+    return ok;
+#endif
+}
+
+bool writeRestoreJournalAtomically(
+    const fs::path& journal, std::string_view state,
+    const nlohmann::json& details, std::error_code& ec) {
+    const fs::path temp = fs::path(journal.string() + ".tmp");
+    fs::remove(temp, ec);
+    if (ec) {
+        return false;
+    }
+    std::ofstream output(temp, std::ios::binary | std::ios::trunc);
+    auto payload = details;
+    payload["state"] = state;
+    output << payload.dump();
+    output.flush();
+    output.close();
+    if (!output) {
+        ec = std::make_error_code(std::errc::io_error);
+        return false;
+    }
+    if (!syncRestoreJournal(temp, ec)) {
+        return false;
+    }
+ #if defined(_WIN32)
+    if (!::MoveFileExW(
+            temp.c_str(), journal.c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        ec = std::error_code(
+            static_cast<int>(::GetLastError()), std::system_category());
+        return false;
+    }
+ #else
+    fs::rename(temp, journal, ec);
+    if (ec) {
+        return false;
+    }
+ #endif
+    auto parent = journal.parent_path();
+    if (parent.empty()) {
+        parent = ".";
+    }
+    return syncRestoreDirectory(parent, ec);
+}
 
 bool isCompressionAvailable(CompressionType type) {
     switch (type) {
@@ -1866,101 +1975,13 @@ Result<void> BackupManager::archiveWAL(const std::string& dest_dir) {
  * @details Calls: THEMIS_INFO(), resolveBackupGuardBaseDir(), fs::weakly_canonical(), fs::path(), isPathWithinBaseDir(), THEMIS_ERROR(), string(), ErrVoid().
  */
 Result<void> BackupManager::restoreFromBackup(const std::string& src_dir) {
-    namespace fs = std::filesystem;
     try {
-        THEMIS_INFO("Restoring database from backup: {}", src_dir);
-
-        // path_traversal guard: canonicalize src_dir and confirm it stays
-        // inside the configured backup base directory.
-        const fs::path backup_root = resolveBackupGuardBaseDir(*db_wrapper_, config_);
-        const fs::path canonical_src = fs::weakly_canonical(fs::path(src_dir));
-        if (!isPathWithinBaseDir(backup_root, canonical_src)) {
-            THEMIS_ERROR("restoreFromBackup: path traversal attempt rejected: "
-                         "src_dir='{}' not under backup_root='{}'",
-                         src_dir, backup_root.string());
+        std::error_code ec;
+        auto result = restoreFromBackupDetailed(src_dir, ec);
+        if (!result) {
             return ErrVoid(errors::ErrorCode::ERR_BACKUP_RESTORATION_FAILED,
-                           "Path traversal rejected for restore source: " + src_dir);
+                           result.message);
         }
-        
-        // Read backup manifest
-        std::string type = {};
-        uint64_t sequence_number = {};
-        auto manifest_result = readManifest(src_dir, type, sequence_number);
-        if (!manifest_result) {
-            THEMIS_ERROR("Failed to read backup manifest");
-            return ErrVoid(errors::ErrorCode::ERR_BACKUP_RESTORATION_FAILED, 
-                          "Failed to read backup manifest: " + manifest_result.error().message());
-        }
-        
-        if (type != "full") {
-            THEMIS_ERROR("Can only restore from full backups (got type={})", type);
-            return ErrVoid(errors::ErrorCode::ERR_BACKUP_INVALID_TYPE, 
-                          "Can only restore from full backups, got type: " + type);
-        }
-        
-        // Verify backup integrity
-        auto verify_result = verifyBackup(src_dir);
-        if (!verify_result) {
-            THEMIS_ERROR("Backup integrity verification failed");
-            return ErrVoid(errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED, 
-                          "Backup integrity verification failed: " + verify_result.error().message());
-        }
-        
-        CompressionType compression = CompressionType::NONE;
-        std::error_code compression_ec;
-        if (!readBackupCompression(canonical_src, compression, compression_ec)) {
-            return ErrVoid(errors::ErrorCode::ERR_BACKUP_MANIFEST_CORRUPT,
-                           "Invalid compression metadata: " +
-                               compression_ec.message());
-        }
-        fs::path materialized_dir;
-        if (compression != CompressionType::NONE) {
-            materialized_dir =
-                fs::temp_directory_path() /
-                ("themis-backup-restore-" +
-                 std::to_string(std::chrono::steady_clock::now()
-                                    .time_since_epoch().count()));
-            removeAll(materialized_dir, compression_ec);
-            if (compression_ec ||
-                !decompressPath(src_dir, materialized_dir.string(),
-                                compression, compression_ec)) {
-                return ErrVoid(
-                    errors::ErrorCode::ERR_BACKUP_DECOMPRESSION_FAILED,
-                    "Failed to materialize compressed backup payload");
-            }
-        }
-
-        const fs::path restore_dir =
-            materialized_dir.empty() ? canonical_src : materialized_dir;
-        auto checkpoint_dir = restore_dir / "checkpoint";
-        if (!fs::exists(checkpoint_dir)) {
-            if (!materialized_dir.empty()) {
-                (void)removeAll(materialized_dir, compression_ec);
-            }
-            THEMIS_ERROR("Checkpoint directory not found: {}", checkpoint_dir.string());
-            return ErrVoid(errors::ErrorCode::ERR_STORAGE_FILE_NOT_FOUND, 
-                          "Checkpoint directory not found: " + checkpoint_dir.string());
-        }
-        
-        if (!db_wrapper_->restoreFromCheckpoint(checkpoint_dir.string())) {
-            if (!materialized_dir.empty()) {
-                (void)removeAll(materialized_dir, compression_ec);
-            }
-            THEMIS_ERROR("Failed to restore from checkpoint");
-            return ErrVoid(errors::ErrorCode::ERR_BACKUP_RESTORATION_FAILED, 
-                          "Failed to restore from checkpoint");
-        }
-
-        if (!materialized_dir.empty()) {
-            removeAll(materialized_dir, compression_ec);
-            if (compression_ec) {
-                return ErrVoid(
-                    errors::ErrorCode::ERR_UTIL_FILE_OPERATION_FAILED,
-                    "Failed to remove materialized restore payload: " +
-                        compression_ec.message());
-            }
-        }
-        THEMIS_INFO("Database restored successfully from {}", src_dir);
         return OkVoid();
     } catch (const std::exception& e) {
         THEMIS_ERROR("Exception restoring from backup: {}", e.what());
@@ -3592,116 +3613,296 @@ std::string BackupManager::findLastFullBackup(const std::string& backup_dir) {
  */
 bool BackupManager::restoreFromBackup(const std::string& src_dir, std::error_code& ec,
                                       RecoveryStats* stats) {
+    return restoreFromBackupDetailed(src_dir, ec, stats).ok;
+}
+
+BackupRestoreResult BackupManager::restoreFromBackupDetailed(
+    const std::string& src_dir, std::error_code& ec,
+    RecoveryStats* stats) {
     namespace fs = std::filesystem;
+    using Phase = BackupRestorePhase;
+    ec.clear();
+    const auto fail = [&](Phase phase, errors::ErrorCode,
+                          std::error_code reason, std::string message) {
+        ec = std::move(reason);
+        THEMIS_ERROR("{}", message);
+        return BackupRestoreResult{false, phase, std::move(message)};
+    };
+    bool restore_committed = false;
     try {
         auto start_time = std::chrono::system_clock::now();
-        
         THEMIS_INFO("Restoring database from backup: {}", src_dir);
-        
-        // Read backup manifest
+
+        const fs::path backup_root =
+            resolveBackupGuardBaseDir(*db_wrapper_, config_);
+        std::error_code canonical_ec;
+        const fs::path canonical_src =
+            fs::weakly_canonical(fs::path(src_dir), canonical_ec);
+        if (canonical_ec || !isPathWithinBaseDir(backup_root, canonical_src)) {
+            return fail(
+                Phase::Preflight, errors::ErrorCode::ERR_BACKUP_RESTORATION_FAILED,
+                canonical_ec ? canonical_ec
+                             : std::make_error_code(std::errc::permission_denied),
+                "Restore source is outside the configured backup root: " +
+                    src_dir);
+        }
+
         std::string type = {};
         uint64_t sequence_number = {};
-        auto manifest_result = readManifest(src_dir, type, sequence_number);
+        auto manifest_result =
+            readManifest(canonical_src.string(), type, sequence_number);
         if (!manifest_result) {
-            THEMIS_ERROR("Failed to read backup manifest");
-            return false;
+            return fail(Phase::Manifest, manifest_result.error().code(),
+                        std::make_error_code(std::errc::invalid_argument),
+                        "Failed to read backup manifest: " +
+                            manifest_result.error().message());
         }
-        
         if (type != "full") {
-            THEMIS_ERROR("Can only restore from full backups (got type={})", type);
-            ec = std::make_error_code(std::errc::invalid_argument);
-            return false;
+            return fail(Phase::Manifest,
+                        errors::ErrorCode::ERR_BACKUP_INVALID_TYPE,
+                        std::make_error_code(std::errc::invalid_argument),
+                        "Can only restore from full backups, got type: " + type);
         }
-        
-        // Verify backup integrity
-        auto verify_result = verifyBackup(src_dir);
+
+        auto verify_result = verifyBackup(canonical_src.string());
         if (!verify_result) {
-            THEMIS_ERROR("Backup integrity verification failed");
-            ec = std::make_error_code(std::errc::io_error);
-            return false;
+            return fail(Phase::Integrity, verify_result.error().code(),
+                        std::make_error_code(std::errc::io_error),
+                        "Backup integrity verification failed: " +
+                            verify_result.error().message());
         }
-        
+
         CompressionType compression = CompressionType::NONE;
         std::error_code compression_ec;
-        if (!readBackupCompression(fs::path(src_dir), compression,
+        if (!readBackupCompression(canonical_src, compression,
                                    compression_ec)) {
-            ec = compression_ec;
-            return false;
+            return fail(Phase::Manifest,
+                        errors::ErrorCode::ERR_BACKUP_MANIFEST_CORRUPT,
+                        compression_ec
+                            ? compression_ec
+                            : std::make_error_code(std::errc::invalid_argument),
+                        "Invalid compression metadata: " +
+                            compression_ec.message());
         }
+
         fs::path materialized_dir;
+        fs::path materialization_journal;
         if (compression != CompressionType::NONE) {
+            const fs::path target(db_wrapper_->getConfig().db_path);
             materialized_dir =
-                fs::temp_directory_path() /
-                ("themis-backup-restore-" +
-                 std::to_string(std::chrono::steady_clock::now()
-                                    .time_since_epoch().count()));
-            removeAll(materialized_dir, compression_ec);
+                fs::path(target.string() + ".backup-restore-materialized");
+            materialization_journal =
+                fs::path(target.string() +
+                         ".backup-manager-restore-transaction");
+            std::error_code stale_ec;
+            if (fs::exists(materialized_dir, stale_ec) ||
+                fs::exists(materialization_journal, stale_ec)) {
+                return fail(
+                    Phase::Materialization,
+                    errors::ErrorCode::ERR_BACKUP_RESTORATION_FAILED,
+                    std::make_error_code(std::errc::file_exists),
+                    "Stale compressed-backup materialization blocks restore");
+            }
+            if (stale_ec) {
+                return fail(
+                    Phase::Materialization,
+                    errors::ErrorCode::ERR_BACKUP_RESTORATION_FAILED,
+                    stale_ec,
+                    "Cannot inspect compressed-backup materialization state");
+            }
+            if (!compression_ec) {
+                const nlohmann::json journal_details{
+                    {"canonical_backup", canonical_src.string()},
+                    {"materialized", materialized_dir.string()}};
+                if (!writeRestoreJournalAtomically(
+                        materialization_journal,
+                        "materializing", journal_details,
+                        compression_ec)) {
+                    compression_ec = compression_ec
+                        ? compression_ec
+                        : std::make_error_code(std::errc::io_error);
+                }
+            }
             if (compression_ec ||
-                !decompressPath(src_dir, materialized_dir.string(),
+                !decompressPath(canonical_src.string(),
+                                materialized_dir.string(),
                                 compression, compression_ec)) {
-                ec = compression_ec
-                         ? compression_ec
-                         : std::make_error_code(std::errc::io_error);
-                return false;
+                removeAll(materialized_dir, compression_ec);
+                removeAll(materialization_journal, compression_ec);
+                return fail(
+                    Phase::Materialization,
+                    errors::ErrorCode::ERR_BACKUP_DECOMPRESSION_FAILED,
+                    compression_ec
+                        ? compression_ec
+                        : std::make_error_code(std::errc::io_error),
+                    "Failed to materialize compressed backup payload");
+            }
+            auto materialized_verification =
+                verifyBackupPayloadDirectory(materialized_dir.string(), type);
+            if (!materialized_verification) {
+                removeAll(materialized_dir, compression_ec);
+                removeAll(materialization_journal, compression_ec);
+                return fail(
+                    Phase::Integrity,
+                    materialized_verification.error().code(),
+                    std::make_error_code(std::errc::io_error),
+                    "Materialized backup verification failed: " +
+                        materialized_verification.error().message());
+            }
+            if (!writeRestoreJournalAtomically(
+                    materialization_journal, "checkpoint-publishing",
+                    {{"canonical_backup", canonical_src.string()},
+                     {"materialized", materialized_dir.string()}},
+                    compression_ec)) {
+                return fail(
+                    Phase::Materialization,
+                    errors::ErrorCode::ERR_UTIL_FILE_OPERATION_FAILED,
+                    compression_ec,
+                    "Cannot durably register checkpoint publication: " +
+                    compression_ec.message());
             }
         }
 
         const fs::path restore_dir =
-            materialized_dir.empty() ? fs::path(src_dir) : materialized_dir;
+            materialized_dir.empty() ? canonical_src : materialized_dir;
         auto checkpoint_dir = restore_dir / "checkpoint";
-        if (!fs::exists(checkpoint_dir)) {
-            THEMIS_ERROR("Checkpoint directory not found: {}", checkpoint_dir.string());
-            ec = std::make_error_code(std::errc::no_such_file_or_directory);
-            return false;
-        }
-        
-        if (!db_wrapper_->restoreFromCheckpoint(checkpoint_dir.string())) {
-            THEMIS_ERROR("Failed to restore from checkpoint");
-            ec = std::make_error_code(std::errc::io_error);
-            return false;
+        if (!fs::is_directory(checkpoint_dir)) {
+            if (!materialized_dir.empty()) {
+                removeAll(materialized_dir, compression_ec);
+                removeAll(materialization_journal, compression_ec);
+            }
+            return fail(Phase::Integrity,
+                        errors::ErrorCode::ERR_STORAGE_FILE_NOT_FOUND,
+                        std::make_error_code(std::errc::no_such_file_or_directory),
+                        "Checkpoint directory not found: " +
+                            checkpoint_dir.string());
         }
 
-        auto end_time = std::chrono::system_clock::now();
-        
-        // Populate stats if provided
+        uint64_t restored_bytes = 0;
+        uint64_t restored_files = 0;
+        if (stats) {
+            std::error_code stats_ec;
+            fs::recursive_directory_iterator stats_it(
+                checkpoint_dir, fs::directory_options::none, stats_ec);
+            const fs::recursive_directory_iterator end;
+            while (!stats_ec && stats_it != end) {
+                if (stats_it->is_regular_file(stats_ec) && !stats_ec) {
+                    const auto size = stats_it->file_size(stats_ec);
+                    if (stats_ec) {
+                        break;
+                    }
+                    restored_bytes += size;
+                    ++restored_files;
+                }
+                stats_it.increment(stats_ec);
+            }
+            if (stats_ec) {
+                if (!materialized_dir.empty()) {
+                    removeAll(materialized_dir, compression_ec);
+                    removeAll(materialization_journal, compression_ec);
+                }
+                return fail(
+                    Phase::Integrity,
+                    errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
+                    stats_ec,
+                    "Cannot collect restore metrics before publication: " +
+                        stats_ec.message());
+            }
+        }
+
+        auto checkpoint_result =
+            db_wrapper_->restoreFromCheckpointDetailed(checkpoint_dir.string());
+        if (!checkpoint_result.ok) {
+            if (!materialized_dir.empty()) {
+                removeAll(materialized_dir, compression_ec);
+                removeAll(materialization_journal, compression_ec);
+            }
+            return fail(Phase::Checkpoint,
+                        errors::ErrorCode::ERR_BACKUP_RESTORATION_FAILED,
+                        std::make_error_code(std::errc::io_error),
+                        "Checkpoint restore failed during phase " +
+                            std::to_string(static_cast<int>(
+                                checkpoint_result.phase)) +
+                            ": " + checkpoint_result.message);
+        }
+        restore_committed = true;
+        if (!materialization_journal.empty() &&
+            !writeRestoreJournalAtomically(
+                materialization_journal, "checkpoint-committed",
+                {{"canonical_backup", canonical_src.string()},
+                 {"materialized", materialized_dir.string()}},
+                compression_ec)) {
+            return fail(
+                Phase::Cleanup,
+                errors::ErrorCode::ERR_UTIL_FILE_OPERATION_FAILED,
+                compression_ec,
+                "Cannot durably record checkpoint publication commit: " +
+                    compression_ec.message());
+        }
+
+        const auto end_time = std::chrono::system_clock::now();
         if (stats) {
             stats->start_time = start_time;
             stats->end_time = end_time;
-            // data_race scanner alert: stats is a caller-supplied output parameter — ownership
-            // and thread-safety of the pointed-to struct is the caller's responsibility.
-            // No shared BackupManager state is accessed here; this is not a data race.
             stats->rto_seconds = static_cast<uint32_t>(
                 std::chrono::duration_cast<std::chrono::seconds>(end_time - start_time).count()
             );
-            
-            // Calculate bytes restored
-            uint64_t total_bytes = 0;
-            uint64_t total_files = 0;
-            for (const auto& entry : fs::recursive_directory_iterator(checkpoint_dir)) {
-                if (entry.is_regular_file()) {
-                    total_bytes += fs::file_size(entry);
-                    total_files++;
-                }
-            }
-            stats->bytes_restored = total_bytes;
-            stats->files_restored = total_files;
+            stats->bytes_restored = restored_bytes;
+            stats->files_restored = restored_files;
         }
 
         if (!materialized_dir.empty()) {
             removeAll(materialized_dir, compression_ec);
             if (compression_ec) {
-                ec = compression_ec;
-                return false;
+                return fail(
+                    Phase::Cleanup,
+                    errors::ErrorCode::ERR_UTIL_FILE_OPERATION_FAILED,
+                    compression_ec,
+                    "Restore committed, but materialized backup cleanup "
+                    "failed: " + compression_ec.message());
+            }
+            auto journal_parent = materialization_journal.parent_path();
+            if (journal_parent.empty()) {
+                journal_parent = ".";
+            }
+            if (!syncRestoreDirectory(journal_parent, compression_ec)) {
+                return fail(
+                    Phase::Cleanup,
+                    errors::ErrorCode::ERR_UTIL_FILE_OPERATION_FAILED,
+                    compression_ec,
+                    "Cannot durably commit materialized backup deletion: " +
+                        compression_ec.message());
+            }
+            removeAll(materialization_journal, compression_ec);
+            if (compression_ec ||
+                !syncRestoreDirectory(journal_parent, compression_ec)) {
+                return fail(
+                    Phase::Cleanup,
+                    errors::ErrorCode::ERR_UTIL_FILE_OPERATION_FAILED,
+                    compression_ec
+                        ? compression_ec
+                        : std::make_error_code(std::errc::io_error),
+                    "Cannot durably commit compressed restore journal: " +
+                        compression_ec.message());
             }
         }
 
-        THEMIS_INFO("Database restored successfully from {} (RTO: {}s)", 
-                   src_dir, stats ? stats->rto_seconds : 0);
-        return true;
+        THEMIS_INFO("Database restored successfully from {} (RTO: {}s)",
+                    canonical_src.string(), stats ? stats->rto_seconds : 0);
+        return {true, Phase::Complete, {}};
     } catch (const std::exception& e) {
-        ec = std::make_error_code(std::errc::io_error);
-        THEMIS_ERROR("Exception restoring from backup: {}", e.what());
-        return false;
+        if (restore_committed) {
+            return fail(
+                Phase::Cleanup,
+                errors::ErrorCode::ERR_BACKUP_RESTORATION_FAILED,
+                std::make_error_code(std::errc::io_error),
+                "Restore committed, but post-commit bookkeeping failed: " +
+                    std::string(e.what()));
+        }
+        return fail(Phase::Preflight,
+                    errors::ErrorCode::ERR_BACKUP_RESTORATION_FAILED,
+                    std::make_error_code(std::errc::io_error),
+                    "Exception restoring from backup: " + std::string(e.what()));
     }
 }
 
@@ -3717,8 +3918,69 @@ bool BackupManager::restoreFromBackup(const std::string& src_dir, std::error_cod
 bool BackupManager::performPITR(const std::string& dest_dir, const PITROptions& pitr_options,
                                 std::error_code& ec, RecoveryStats* stats) {
     namespace fs = std::filesystem;
+    fs::path pre_pitr_checkpoint;
+    fs::path pitr_failed_target;
+    fs::path pitr_journal;
+    bool base_published = false;
+    const auto write_pitr_state = [&](std::string_view state) -> bool {
+        std::error_code sync_ec;
+        return writeRestoreJournalAtomically(
+            pitr_journal, state,
+            {{"checkpoint", pre_pitr_checkpoint.string()},
+             {"failed_target", pitr_failed_target.string()}},
+            sync_ec);
+    };
+    const auto rollback_pitr = [&]() -> bool {
+        if (!base_published || pre_pitr_checkpoint.empty()) {
+            return true;
+        }
+        const auto rollback =
+            db_wrapper_->restoreFromCheckpointDetailed(
+                pre_pitr_checkpoint.string());
+        if (!rollback.ok) {
+            THEMIS_ERROR("PITR rollback failed in phase {}: {}",
+                         static_cast<int>(rollback.phase),
+                         rollback.message);
+            return false;
+        }
+        base_published = false;
+        return true;
+    };
+    const auto cleanup_checkpoint = [&]() -> bool {
+        std::error_code cleanup_ec;
+        if (!pre_pitr_checkpoint.empty()) {
+            fs::remove_all(pre_pitr_checkpoint, cleanup_ec);
+            if (cleanup_ec) {
+                return false;
+            }
+        }
+        if (!pitr_failed_target.empty()) {
+            fs::remove_all(pitr_failed_target, cleanup_ec);
+            if (cleanup_ec) {
+                return false;
+            }
+        }
+        if (!pitr_journal.empty()) {
+            auto parent = pitr_journal.parent_path();
+            if (parent.empty()) {
+                parent = ".";
+            }
+            if (!fs::remove(pitr_journal, cleanup_ec) || cleanup_ec) {
+                return false;
+            }
+            return syncRestoreDirectory(parent, cleanup_ec);
+        }
+        return true;
+    };
     try {
         THEMIS_INFO("Performing PITR restore to requested target time");
+
+        if (!wal_replay_fn_) {
+            THEMIS_ERROR("PITR: no WalReplayFn injected; refusing restore "
+                         "before mutating the active database");
+            ec = std::make_error_code(std::errc::operation_not_supported);
+            return false;
+        }
 
         // Convert target_time to a comparable std::time_t value.
         const std::time_t target_tt =
@@ -3772,27 +4034,99 @@ bool BackupManager::performPITR(const std::string& dest_dir, const PITROptions& 
         THEMIS_INFO("PITR: selected base snapshot '{}' as closest anchor ≤ target time",
                     best_backup);
 
-        // Step 1: Restore the base snapshot.
-        auto backup_path = fs::path(dest_dir) / best_backup;
-        if (!restoreFromBackup(backup_path.string(), ec, stats)) {
+        pre_pitr_checkpoint =
+            fs::path(db_wrapper_->getConfig().db_path).string() +
+            ".pitr-pre-restore";
+        pitr_failed_target =
+            fs::path(db_wrapper_->getConfig().db_path).string() +
+            ".pitr-failed-target";
+        pitr_journal =
+            fs::path(db_wrapper_->getConfig().db_path).string() +
+            ".pitr-transaction";
+        std::error_code pitr_stale_ec;
+        if (fs::exists(pre_pitr_checkpoint, pitr_stale_ec) ||
+            fs::exists(pitr_failed_target, pitr_stale_ec) ||
+            fs::exists(pitr_journal, pitr_stale_ec)) {
+            ec = std::make_error_code(std::errc::file_exists);
+            THEMIS_ERROR("PITR: stale recovery state blocks restore");
             return false;
         }
+        if (pitr_stale_ec) {
+            ec = pitr_stale_ec;
+            return false;
+        }
+        if (!db_wrapper_->createCheckpoint(pre_pitr_checkpoint.string())) {
+            ec = std::make_error_code(std::errc::io_error);
+            THEMIS_ERROR("PITR: failed to capture pre-PITR rollback checkpoint");
+            cleanup_checkpoint();
+            return false;
+        }
+        if (!write_pitr_state("armed")) {
+            ec = std::make_error_code(std::errc::io_error);
+            THEMIS_ERROR("PITR: failed to durably register recovery journal");
+            cleanup_checkpoint();
+            return false;
+        }
+
+        // Step 1: Restore the base snapshot.
+        auto backup_path = fs::path(dest_dir) / best_backup;
+        const auto base_restore =
+            restoreFromBackupDetailed(backup_path.string(), ec, stats);
+        if (!base_restore.ok) {
+            if (base_restore.phase == BackupRestorePhase::Cleanup) {
+                base_published = true;
+                if (!rollback_pitr()) {
+                    ec = std::make_error_code(std::errc::io_error);
+                }
+            }
+            if (!cleanup_checkpoint()) {
+                ec = std::make_error_code(std::errc::io_error);
+            }
+            return false;
+        }
+        base_published = true;
 
         // Step 2: Replay WAL segments between the snapshot boundary and
         // pitr_options.target_time via the injected WalReplayFn.
         // Fail-closed: PITR requires WAL replay to satisfy the requested
         // target timestamp boundary.
-        if (wal_replay_fn_) {
-            THEMIS_INFO("PITR: replaying WAL segments up to target time via injected WalReplayFn");
-            if (!wal_replay_fn_(backup_path.string(), pitr_options.target_time, ec)) {
-                THEMIS_ERROR("PITR: WAL replay failed: {}", ec.message());
+        THEMIS_INFO("PITR: replaying WAL segments up to target time via "
+                    "injected WalReplayFn");
+        if (!write_pitr_state("replaying")) {
+            ec = std::make_error_code(std::errc::io_error);
+            if (!rollback_pitr()) {
+                ec = std::make_error_code(std::errc::io_error);
+            }
+            cleanup_checkpoint();
+            return false;
+        }
+        if (!wal_replay_fn_(backup_path.string(), pitr_options.target_time,
+                             ec)) {
+            THEMIS_ERROR("PITR: WAL replay failed: {}", ec.message());
+            if (!ec) {
+                ec = std::make_error_code(std::errc::io_error);
+            }
+            if (!rollback_pitr()) {
+                ec = std::make_error_code(std::errc::io_error);
+                cleanup_checkpoint();
                 return false;
             }
-            THEMIS_INFO("PITR: WAL replay completed successfully");
-        } else {
-            THEMIS_ERROR("PITR: no WalReplayFn injected; refusing restore because target "
-                         "time cannot be guaranteed without WAL replay");
-            ec = std::make_error_code(std::errc::operation_not_supported);
+            if (!cleanup_checkpoint()) {
+                ec = std::make_error_code(std::errc::io_error);
+            }
+            return false;
+        }
+        THEMIS_INFO("PITR: WAL replay completed successfully");
+        if (!write_pitr_state("committed")) {
+            ec = std::make_error_code(std::errc::io_error);
+            if (!rollback_pitr()) {
+                ec = std::make_error_code(std::errc::io_error);
+            }
+            cleanup_checkpoint();
+            return false;
+        }
+        if (!cleanup_checkpoint()) {
+            ec = std::make_error_code(std::errc::io_error);
             return false;
         }
         return true;
@@ -3800,6 +4134,10 @@ bool BackupManager::performPITR(const std::string& dest_dir, const PITROptions& 
     } catch (const std::exception& e) {
         ec = std::make_error_code(std::errc::io_error);
         THEMIS_ERROR("Exception during PITR: {}", e.what());
+        if (!rollback_pitr()) {
+            ec = std::make_error_code(std::errc::io_error);
+        }
+        cleanup_checkpoint();
         return false;
     }
 }

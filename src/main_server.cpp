@@ -81,6 +81,7 @@
 #include <limits>
 #include "utils/logger.h"
 #include "utils/tracing.h"
+#include "utils/ntp_clock_provider.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "index/secondary_index.h"
@@ -182,9 +183,8 @@
 #endif
 
 #ifdef THEMIS_ENABLE_LLM
-#include "llm/embedded_llm.h"
-#include "llm/detail/default_model_path.h"
-#include "llm/model_downloader.h"
+#include "llm/llm_plugin_manager.h"
+#include "llm/runtime_slot_manager.h"
 #include "llm/ai_orchestrator.h"
 #include "llm/agent_skills_host_bootstrap.h"
 #include "llm/mode_spec_bootstrap.h"
@@ -298,6 +298,174 @@ std::uint64_t readRequiredUnsignedInteger(
         std::string(context) + " requires non-negative integer field '" +
         field + "'");
 }
+
+#ifdef THEMIS_ENABLE_HTTP_SERVER
+void parseKafkaCDCConfig(
+    const json& root, server::HttpServer::Config& host_config) {
+    server::detail::validateKafkaCDCConfigKeys(root);
+    if (!root.contains("cdc")) {
+        return;
+    }
+    const auto& cdc = root["cdc"];
+    if (!cdc.is_object()) {
+        throw std::invalid_argument("cdc configuration must be an object");
+    }
+    const auto kafka_it = cdc.find("kafka");
+    if (kafka_it == cdc.end()) {
+        return;
+    }
+    if (!kafka_it->is_object()) {
+        throw std::invalid_argument(
+            "cdc.kafka configuration must be an object");
+    }
+    const auto& kafka = *kafka_it;
+    const auto string_value = [&](const char* field,
+                                  std::string& target) {
+        const auto value = kafka.find(field);
+        if (value == kafka.end()) {
+            return;
+        }
+        if (!value->is_string()) {
+            throw std::invalid_argument(
+                "cdc.kafka." + std::string(field) + " must be a string");
+        }
+        target = value->get<std::string>();
+    };
+    const auto boolean_value = [&](const char* field, bool& target) {
+        const auto value = kafka.find(field);
+        if (value == kafka.end()) {
+            return;
+        }
+        if (!value->is_boolean()) {
+            throw std::invalid_argument(
+                "cdc.kafka." + std::string(field) + " must be a boolean");
+        }
+        target = value->get<bool>();
+    };
+    const auto unsigned_value = [&](const char* field, std::uint64_t maximum,
+                                    std::uint64_t& target) {
+        const auto value = kafka.find(field);
+        if (value == kafka.end()) {
+            return;
+        }
+        const auto parsed = readRequiredUnsignedInteger(
+            kafka, field, "cdc.kafka");
+        if (parsed > maximum) {
+            throw std::invalid_argument(
+                "cdc.kafka." + std::string(field) + " is out of range");
+        }
+        target = parsed;
+    };
+    const auto signed_value = [&](const char* field, std::int64_t maximum,
+                                  int& target) {
+        const auto value = kafka.find(field);
+        if (value == kafka.end()) {
+            return;
+        }
+        if (!value->is_number_integer()) {
+            throw std::invalid_argument(
+                "cdc.kafka." + std::string(field) + " must be an integer");
+        }
+        const auto parsed = value->is_number_unsigned()
+            ? static_cast<std::int64_t>(std::min<std::uint64_t>(
+                  value->get<std::uint64_t>(),
+                  static_cast<std::uint64_t>(
+                      std::numeric_limits<std::int64_t>::max())))
+            : value->get<std::int64_t>();
+        if (parsed < 0 || parsed > maximum) {
+            throw std::invalid_argument(
+                "cdc.kafka." + std::string(field) + " is out of range");
+        }
+        target = static_cast<int>(parsed);
+    };
+
+    boolean_value("enabled", host_config.enable_kafka_cdc);
+    auto& producer = host_config.kafka_cdc;
+    string_value("brokers", producer.brokers);
+    string_value("topic_prefix", producer.topic_prefix);
+    string_value("single_topic", producer.single_topic);
+    string_value("acks", producer.acks);
+    string_value("checkpoint_id", producer.checkpoint_id);
+    string_value("security_protocol", producer.security_protocol);
+    string_value("sasl_mechanism", producer.sasl_mechanism);
+    string_value("sasl_username", producer.sasl_username);
+    string_value("sasl_password", producer.sasl_password);
+    string_value("ssl_ca_location", producer.ssl_ca_location);
+    boolean_value("enable_idempotence", producer.enable_idempotence);
+    boolean_value("use_debezium_format", producer.use_debezium_format);
+
+    std::uint64_t parsed = 0;
+    unsigned_value(
+        "poll_interval_ms", std::numeric_limits<std::uint32_t>::max(),
+        parsed);
+    if (kafka.contains("poll_interval_ms")) {
+        producer.poll_interval_ms = static_cast<std::uint32_t>(parsed);
+    }
+    parsed = 0;
+    unsigned_value(
+        "broker_startup_timeout_ms",
+        std::numeric_limits<std::uint32_t>::max(), parsed);
+    if (kafka.contains("broker_startup_timeout_ms")) {
+        producer.broker_startup_timeout_ms =
+            static_cast<std::uint32_t>(parsed);
+    }
+    parsed = 0;
+    unsigned_value(
+        "delivery_timeout_ms", std::numeric_limits<std::uint32_t>::max(),
+        parsed);
+    if (kafka.contains("delivery_timeout_ms")) {
+        producer.delivery_timeout_ms = static_cast<std::uint32_t>(parsed);
+    }
+    parsed = 0;
+    unsigned_value(
+        "retry_backoff_ms", std::numeric_limits<std::uint32_t>::max(),
+        parsed);
+    if (kafka.contains("retry_backoff_ms")) {
+        producer.retry_backoff_ms = static_cast<std::uint32_t>(parsed);
+    }
+    parsed = 0;
+    unsigned_value("max_delivery_retries", 1000, parsed);
+    if (kafka.contains("max_delivery_retries")) {
+        producer.max_delivery_retries = static_cast<std::uint32_t>(parsed);
+    }
+    parsed = 0;
+    unsigned_value("max_queue_messages", 1000000, parsed);
+    if (kafka.contains("max_queue_messages")) {
+        producer.max_queue_messages = static_cast<std::uint32_t>(parsed);
+    }
+    parsed = 0;
+    unsigned_value(
+        "flush_timeout_ms", std::numeric_limits<std::uint32_t>::max(),
+        parsed);
+    if (kafka.contains("flush_timeout_ms")) {
+        producer.flush_timeout_ms = static_cast<std::uint32_t>(parsed);
+    }
+    signed_value(
+        "linger_ms", std::numeric_limits<int>::max(), producer.linger_ms);
+    signed_value(
+        "max_in_flight", std::numeric_limits<int>::max(),
+        producer.max_in_flight);
+
+    if (host_config.enable_kafka_cdc) {
+        if (!host_config.feature_cdc) {
+            throw std::invalid_argument(
+                "cdc.kafka.enabled requires features.cdc=true");
+        }
+        if (producer.brokers.empty()) {
+            throw std::invalid_argument(
+                "cdc.kafka.brokers must be nonempty when enabled");
+        }
+        if (producer.single_topic.empty() && producer.topic_prefix.empty()) {
+            throw std::invalid_argument(
+                "cdc.kafka requires single_topic or topic_prefix");
+        }
+        if (producer.checkpoint_id.empty()) {
+            throw std::invalid_argument(
+                "cdc.kafka.checkpoint_id must be nonempty when enabled");
+        }
+    }
+}
+#endif
 
 std::vector<ScopedVectorStartupEntry> parseScopedVectorStartupEntries(
     const std::optional<json>& config) {
@@ -1187,9 +1355,6 @@ void stopHSMWarningThread() {
  * @details Implements main without additional internal calls.
  */
 int main(int argc, char* argv[]) {
-#if defined(THEMIS_ENABLE_LLM)
-    std::shared_ptr<themis::llm::MultiLoRAManager> lora_runtime_manager;
-#endif
 #ifdef _WIN32
     // Install a process-wide unhandled exception filter for early diagnostics.
     SetUnhandledExceptionFilter(windows_unhandled_exception_filter);
@@ -1429,6 +1594,7 @@ int main(int argc, char* argv[]) {
         themis::license::RuntimeLicenseGate::instance().initialize(failed);
     }
     
+    bool shard_repair_stop_attempted = false;
     try {
         auto host_readiness =
             std::make_shared<themis::server::HostReadiness>();
@@ -2273,17 +2439,6 @@ int main(int argc, char* argv[]) {
         }
         auto lora_orchestrator =
             std::make_shared<themis::llm::lora::LoRAOrchestrator>(lora_config);
-#ifdef THEMIS_ENABLE_GRPC
-        themis::llm::MultiLoRAManager::Config runtime_config;
-        runtime_config.lora_base_dir =
-            lora_config.training.cas_root;
-        runtime_config.max_lora_vram_mb =
-            lora_config.training.cas_root.empty() ? 2048U : 4096U;
-        runtime_config.max_lora_slots = 16;
-        lora_runtime_manager =
-            std::make_shared<themis::llm::MultiLoRAManager>(runtime_config);
-        lora_orchestrator->setMultiLoRAManager(lora_runtime_manager);
-#endif
         {
             themis::llm::lora::PeftSubprocessBackendConfig peft_config;
             if (const char* python = std::getenv("THEMIS_LORA_PYTHON")) {
@@ -2340,148 +2495,137 @@ int main(int argc, char* argv[]) {
         }
         themis::llm::initializeLoRAOrchestratorFactory(lora_orchestrator);
 
-        // Initialize EmbeddedLLM if enabled in config
+        // Bootstrap the one exact production runtime from authoritative config.
         if (cfg && cfg->contains("llm")) {
             const auto& llm_cfg = (*cfg)["llm"];
-            bool llm_enabled = llm_cfg.value("enabled", false);
-            
+            const bool llm_enabled = llm_cfg.value("enabled", false);
             if (llm_enabled) {
                 try {
-                    themis::llm::EmbeddedLLM::Config llm_config;
-                    const auto default_model_path =
-                        themis::llm::detail::resolveDefaultModelPath();
-                    const std::string fallback_model_path = default_model_path.has_value()
-                        ? default_model_path->string()
-                        : std::string("models/default.gguf");
-                    llm_config.model_path = llm_cfg.value("model_path", fallback_model_path);
-                    llm_config.model_id = llm_cfg.value("model_id", std::string("default"));
-                    llm_config.n_gpu_layers = llm_cfg.value("gpu_layers", 0);
-                    llm_config.n_ctx = llm_cfg.value("context_size", 4096);
-                    llm_config.n_threads = llm_cfg.value("threads", 4);
-                    llm_config.enable_caching = llm_cfg.value("enable_caching", true);
-                    
-                    // Check environment variables for overrides
-                    if (const char* env_gpu_layers = std::getenv("THEMIS_GPU_LAYERS")) {
-                        llm_config.n_gpu_layers = std::atoi(env_gpu_layers);
+                    if (!llm_cfg.contains("runtime_slots") ||
+                        !llm_cfg.at("runtime_slots").is_object() ||
+                        !llm_cfg.at("runtime_slots").value("enabled", false)) {
+                        throw std::invalid_argument(
+                            "llm.runtime_slots.enabled must be true for server inference");
                     }
-                    if (const char* env_threads = std::getenv("THEMIS_THREADS")) {
-                        llm_config.n_threads = std::atoi(env_threads);
+                    const auto& runtime_cfg = llm_cfg.at("runtime_slots");
+                    if (runtime_cfg.value("provider", std::string{}) != "llama.cpp") {
+                        throw std::invalid_argument(
+                            "llm.runtime_slots.provider must be llama.cpp");
                     }
-                    if (const char* env_ctx = std::getenv("THEMIS_CONTEXT_SIZE")) {
-                        llm_config.n_ctx = std::atoi(env_ctx);
+                    const auto active_slot_id =
+                        runtime_cfg.at("active_slot_id").get<std::string>();
+                    const auto inventory =
+                        themis::llm::modelHostInventoryFromJson(
+                            runtime_cfg.at("host_inventory"));
+                    const auto& slots = runtime_cfg.at("slots");
+                    if (!slots.is_array() || slots.empty()) {
+                        throw std::invalid_argument(
+                            "llm.runtime_slots.slots must contain at least one slot");
                     }
-                    if (const auto model_override =
-                            themis::llm::detail::resolveModelPathOverride(
-                                {}, llm_config.model_path)) {
-                        llm_config.model_path = model_override->string();
+                    std::vector<themis::llm::RuntimeSlotConfig> slot_configs;
+                    slot_configs.reserve(slots.size());
+                    for (const auto& slot_entry : slots) {
+                        const auto slot =
+                            themis::llm::runtimeSlotConfigFromJson(
+                                slot_entry.at("config"));
+                        if (slot.placement.host_inventory_generation !=
+                            inventory.generation) {
+                            throw std::invalid_argument(
+                                "runtime slot and host inventory generation mismatch");
+                        }
+                        slot_configs.push_back(slot);
                     }
-                    
-                    // Auto-download model if not present
-                    bool auto_download = llm_cfg.value("auto_download", false);
-                    if (const char* env_disable = std::getenv("THEMIS_DISABLE_AUTO_DOWNLOAD")) {
-                        if (std::string(env_disable) == "1" || std::string(env_disable) == "true") {
-                            auto_download = false;
+                    const auto slot_validation =
+                        themis::llm::validateRuntimeSlots(slot_configs);
+                    if (!slot_validation.ok()) {
+                        throw std::invalid_argument(
+                            "runtime slot configuration is invalid: " +
+                            slot_validation.detail);
+                    }
+                    if (std::none_of(
+                            slot_configs.begin(), slot_configs.end(),
+                            [&](const auto& slot) {
+                                return slot.identity.runtime_slot_id ==
+                                    active_slot_id;
+                            })) {
+                        throw std::invalid_argument(
+                            "active runtime slot is not configured");
+                    }
+                    const auto profile =
+                        themis::llm::ModelSelectionProfile::fromJson(
+                            llm_cfg.at("selection").at("profile"));
+                    auto& plugin_manager = themis::llm::LLMPluginManager::instance();
+                    plugin_manager.configureLlamaRuntimeSlots(
+                        inventory,
+                        llm_cfg.value("llama_wrapper", json::object()));
+                    std::string active_model_id;
+                    for (std::size_t index = 0; index < slots.size(); ++index) {
+                        const auto& slot_entry = slots.at(index);
+                        const auto& slot = slot_configs.at(index);
+                        const auto loaded = plugin_manager.loadRuntimeModel(
+                            slot,
+                            slot_entry.at("model_path").get<std::string>(),
+                            slot_entry.value("plugin_config", json::object()));
+                        if (!loaded.ok() || !loaded.value ||
+                            loaded.value->lifecycle !=
+                                themis::llm::RuntimeSlotLifecycle::Ready) {
+                            throw std::runtime_error(
+                                "runtime slot load failed for " +
+                                slot.identity.runtime_slot_id + ": " +
+                                loaded.detail);
+                        }
+                        for (const auto& artifact : slot_entry.value(
+                                 "lora_artifacts", json::array())) {
+                            const auto adapter_id =
+                                artifact.at("adapter_id").get<std::string>();
+                            const auto binding = std::find_if(
+                                slot.lora_bindings.begin(),
+                                slot.lora_bindings.end(),
+                                [&](const auto& item) {
+                                    return item.adapter_id == adapter_id;
+                                });
+                            if (binding == slot.lora_bindings.end()) {
+                                throw std::invalid_argument(
+                                    "LoRA artifact is not bound to runtime slot " +
+                                    slot.identity.runtime_slot_id);
+                            }
+                            const auto lora_loaded =
+                                plugin_manager.loadLoRAForSlot(
+                                    *binding,
+                                    artifact.at("path").get<std::string>(),
+                                    artifact.value("scale", 1.0F));
+                            if (!lora_loaded.ok()) {
+                                throw std::runtime_error(
+                                    "runtime LoRA load failed for " +
+                                    slot.identity.runtime_slot_id + ": " +
+                                    lora_loaded.detail);
+                            }
+                        }
+                        if (slot.identity.runtime_slot_id == active_slot_id) {
+                            active_model_id = slot.identity.model_id;
                         }
                     }
-                    
-                    if (auto_download && !std::filesystem::exists(llm_config.model_path)) {
-                        THEMIS_INFO("Model not found: {}", llm_config.model_path);
-                        THEMIS_INFO("Starting auto-download...");
-                        
-                        try {
-                            // Configure download from Ollama
-                            themis::llm::ModelDownloadConfig dl_config;
-                            dl_config.model_name = llm_cfg.value("ollama_model", std::string("tinyllama:1.1b"));
-                            dl_config.ollama_url = llm_cfg.value("ollama_url", std::string("http://localhost:11434"));
-                            dl_config.expected_sha256 = llm_cfg.value("sha256", std::string{});
-                            
-                            // Override with environment variable if set
-                            if (const char* env_ollama = std::getenv("THEMIS_OLLAMA_ENDPOINT")) {
-                                dl_config.ollama_url = env_ollama;
-                            }
-                            
-                            // Extract directory from model path
-                            std::filesystem::path model_path_obj(llm_config.model_path);
-                            dl_config.download_dir = model_path_obj.parent_path().string();
-                            
-                            // Create directory if needed
-                            if (!dl_config.download_dir.empty() && !std::filesystem::exists(dl_config.download_dir)) {
-                                std::filesystem::create_directories(dl_config.download_dir);
-                            }
-                            
-                            // Progress callback with percentage-based logging
-                            size_t last_logged_percent = 0;
-                            dl_config.progress_callback = [&last_logged_percent](size_t downloaded, size_t total, const std::string& /*status*/) {
-                                if (total > 0) {
-                                    size_t current_percent = (downloaded * 100) / total;
-                                    // Log every 10% progress
-                                    if (current_percent >= last_logged_percent + 10 || current_percent == 100) {
-                                        float mb_downloaded = downloaded / (1024.0f * 1024.0f);
-                                        float mb_total = total / (1024.0f * 1024.0f);
-                                        THEMIS_INFO("Download progress: {:.1f}% ({:.1f} / {:.1f} MB)", 
-                                            static_cast<float>(current_percent), mb_downloaded, mb_total);
-                                        last_logged_percent = current_percent;
-                                    }
-                                }
-                            };
-                            
-                            // Download model
-                            themis::llm::ModelDownloader downloader;
-                            auto result = downloader.downloadFromOllama(dl_config);
-                            
-                            if (result.success) {
-                                THEMIS_INFO("✓ Model downloaded successfully");
-                                THEMIS_INFO("  Path: {}", result.model_path);
-                                THEMIS_INFO("  Size: {:.1f} MB", result.file_size_bytes / (1024.0f * 1024.0f));
-                                THEMIS_INFO("  Time: {:.1f}s", result.download_time_seconds);
-                                
-                                // Update model path to downloaded location
-                                llm_config.model_path = result.model_path;
-                            } else {
-                                THEMIS_WARN("Model download failed: {}", result.error_message);
-                                THEMIS_WARN("Attempting to proceed without auto-download...");
-                            }
-                            
-                        } catch (const std::exception& e) {
-                            THEMIS_WARN("Auto-download exception: {}", e.what());
-                            THEMIS_WARN("Proceeding with configured model path...");
-                        }
-                    }
-                    
-                    THEMIS_INFO("Initializing EmbeddedLLM...");
-                    THEMIS_INFO("  Model: {}", llm_config.model_path);
-                    THEMIS_INFO("  GPU Layers: {}", llm_config.n_gpu_layers);
-                    THEMIS_INFO("  Context Size: {}", llm_config.n_ctx);
-                    THEMIS_INFO("  Threads: {}", llm_config.n_threads);
-                    
-                    themis::llm::EmbeddedLLMManager::instance().initialize(llm_config);
-                    if (auto* const runtime_lora =
-                            THEMIS_LLM().loraManager()) {
-                        lora_orchestrator->setMultiLoRAManager(
-                            std::shared_ptr<themis::llm::MultiLoRAManager>(
-                                runtime_lora,
-                                [](themis::llm::MultiLoRAManager*) {}));
-                        THEMIS_INFO(
-                            "LoRA orchestrator bound to the live serving manager");
-                    }
-                    
-                    if (THEMIS_LLM().isReady()) {
-                        THEMIS_INFO("EmbeddedLLM initialized successfully: {}", THEMIS_LLM().getModelInfo());
-                    } else {
-                        THEMIS_WARN("EmbeddedLLM initialization completed but model not ready (likely lazy loading)");
-                    }
+                    plugin_manager.configureServerInference(
+                        profile, inventory, active_slot_id);
+                    THEMIS_INFO(
+                        "Exact LLM runtimes ready: active_slot={} active_model={} slots={} inventory_generation={}",
+                        active_slot_id, active_model_id, slot_configs.size(),
+                        inventory.generation);
                 } catch (const std::exception& e) {
-                    bool llm_required = llm_cfg.value("required", false);
+                    const bool llm_required =
+                        llm_cfg.value("required", false);
                     if (llm_required) {
-                        THEMIS_ERROR("EmbeddedLLM initialization failed and is marked as required: {}", e.what());
+                        THEMIS_ERROR(
+                            "LLM runtime initialization failed and is required: {}",
+                            e.what());
                         return 1;
-                    } else {
-                        THEMIS_WARN("EmbeddedLLM initialization failed (non-critical): {}", e.what());
-                        THEMIS_WARN("LLM features will not be available");
                     }
+                    THEMIS_WARN(
+                        "Exact LLM runtime initialization failed; LLM endpoints unavailable: {}",
+                        e.what());
                 }
             } else {
-                THEMIS_INFO("EmbeddedLLM disabled in configuration");
+                THEMIS_INFO("LLM disabled in configuration");
             }
         } else {
             THEMIS_INFO("No LLM configuration found, LLM features disabled");
@@ -2518,6 +2662,11 @@ int main(int argc, char* argv[]) {
         }
         agent_skills_host_runtime = skills_runtime.runtime;
         if (agent_skills_host_runtime) {
+            auto& plugin_manager = themis::llm::LLMPluginManager::instance();
+            const auto runtime = plugin_manager.runtimeSlotManager();
+            const auto runtime_slot_id = plugin_manager.serverRuntimeSlotId();
+            agent_skills_host_runtime->setRuntimeSlotManager(
+                runtime, runtime_slot_id);
             if (skills_runtime.diagnostics.ready()) {
                 THEMIS_INFO(
                     "Agent Skills process host ready ({} package(s), mode spec '{}')",
@@ -4831,6 +4980,66 @@ int main(int argc, char* argv[]) {
                 throw std::runtime_error(
                     "mcp_vector_inventory_cursor_ttl_seconds must be in [1, 3600]");
             }
+            if (const auto time_sync = server.find("time_sync");
+                time_sync != server.end()) {
+                if (!time_sync->is_object()) {
+                    throw std::runtime_error(
+                        "server.time_sync configuration must be an object");
+                }
+                const bool enabled =
+                    time_sync->value("enabled", false);
+                if (enabled) {
+                    const auto servers = time_sync->find("servers");
+                    if (servers == time_sync->end() ||
+                        !servers->is_array() ||
+                        servers->empty()) {
+                        throw std::runtime_error(
+                            "server.time_sync.servers must be a non-empty array");
+                    }
+
+                    utils::NtpClockConfig ntp_config;
+                    ntp_config.servers.clear();
+                    for (const auto& entry : *servers) {
+                        if (entry.is_string()) {
+                            ntp_config.servers.push_back(
+                                {entry.get<std::string>(), "123"});
+                            continue;
+                        }
+                        if (!entry.is_object() ||
+                            !entry.contains("host") ||
+                            !entry["host"].is_string()) {
+                            throw std::runtime_error(
+                                "server.time_sync server entries require host");
+                        }
+                        ntp_config.servers.push_back({
+                            entry["host"].get<std::string>(),
+                            entry.value("port", std::string{"123"})});
+                    }
+                    ntp_config.timeout = std::chrono::milliseconds(
+                        time_sync->value("timeout_ms", 2000));
+                    ntp_config.refresh_interval = std::chrono::seconds(
+                        time_sync->value("refresh_interval_seconds", 60));
+                    ntp_config.max_skew = std::chrono::milliseconds(
+                        time_sync->value("max_skew_ms", 250));
+                    ntp_config.max_sample_age = std::chrono::seconds(
+                        time_sync->value("max_sample_age_seconds", 300));
+
+                    auto ntp_clock =
+                        std::make_shared<utils::NtpClockProvider>(
+                            std::move(ntp_config));
+                    if (!ntp_clock->refresh()) {
+                        const auto snapshot = ntp_clock->snapshot();
+                        throw std::runtime_error(
+                            "Configured time synchronization failed: " +
+                            snapshot.detail);
+                    }
+                    ntp_clock->start();
+                    server_config.wall_clock_provider = ntp_clock;
+                    THEMIS_INFO(
+                        "CDC synchronized clock configured (source={})",
+                        ntp_clock->snapshot().source);
+                }
+            }
         }
         if (const char* cert = std::getenv("THEMIS_WAL_GRPC_CERT_PATH")) {
             server_config.shard_rpc_tls_cert_path = cert;
@@ -4859,6 +5068,9 @@ int main(int argc, char* argv[]) {
             if (server_config.enable_mcp) {
                 server_config.enable_websocket = true;
             }
+        }
+        if (cfg) {
+            parseKafkaCDCConfig(*cfg, server_config);
         }
         // SSE/CDC streaming config
         if (cfg && cfg->contains("sse")) {
@@ -5446,6 +5658,7 @@ int main(int argc, char* argv[]) {
             schema_validation_operation;
         server_config.index_list_read_operation = index_list_read_operation;
         server_config.query_engine = host_query_engine;
+        server_config.host_readiness = host_readiness;
 
         g_server = std::make_shared<server::HttpServer>(
             server_config,
@@ -6216,10 +6429,76 @@ int main(int argc, char* argv[]) {
         
         // Retention worker (optional, runs in background if enabled in config)
         themis::server::detail::ProcessWorkerStop retention_stop;
-        std::thread retention_thread = {};
+        struct RetentionThreadOwner {
+            themis::server::detail::ProcessWorkerStop& stop;
+            std::thread thread;
+
+            ~RetentionThreadOwner() noexcept {
+                stop.requestStop();
+                if (thread.joinable()) {
+                    try {
+                        thread.join();
+                    } catch (...) {
+                        THEMIS_ERROR("Failed to join retention worker during unwind");
+                    }
+                }
+            }
+        } retention_thread{retention_stop};
         bool retention_enabled = false;
         int retention_interval_hours = 24;
         std::string retention_policies_path = themis::config::ConfigPathResolver::mapLegacyToNew("./config/retention_policies.yaml");
+        const auto unwind_partial_startup = [&]() {
+#ifdef THEMIS_ENABLE_HTTP_SERVER
+            if (g_server) {
+                try {
+                    g_server->stop(
+                        server::HttpServer::StorageShutdownPolicy::DeferToHost);
+                } catch (const std::exception& exception) {
+                    THEMIS_ERROR(
+                        "HTTP cleanup failed during partial-startup unwind: {}",
+                        exception.what());
+                } catch (...) {
+                    THEMIS_ERROR(
+                        "HTTP cleanup failed during partial-startup unwind");
+                }
+            }
+#endif
+            retention_stop.requestStop();
+            if (retention_thread.thread.joinable()) {
+                retention_thread.thread.join();
+            }
+#ifdef THEMIS_ENABLE_POSTGRES_WIRE
+            if (postgres_wire_listener) {
+                postgres_wire_listener->stop();
+                postgres_wire_listener.reset();
+            }
+#endif
+#ifdef THEMIS_ENABLE_RESP3
+            if (resp3_server) {
+                resp3_server->stop();
+                resp3_server.reset();
+            }
+#endif
+#ifdef THEMIS_ENABLE_GRPC
+            if (g_wal_grpc_server) {
+                g_wal_grpc_server->Shutdown();
+                g_wal_grpc_server.reset();
+            }
+#endif
+            if (g_entity_wal_outbox_relay) {
+                g_entity_wal_outbox_relay->stop();
+                g_entity_wal_outbox_relay.reset();
+            }
+            if (g_shard_repair_engine && !shard_repair_stop_attempted) {
+                shard_repair_stop_attempted = true;
+                g_shard_repair_engine->stop();
+            }
+#ifdef THEMIS_ENABLE_HTTP_SERVER
+            if (module_loader && module_loader->isWatchdogRunning()) {
+                module_loader->stopWatchdog();
+            }
+#endif
+        };
         // Fall back to legacy if new doesn't exist
         if (!std::filesystem::exists(retention_policies_path)) {
             retention_policies_path = "./config/retention_policies.yaml";
@@ -6307,7 +6586,7 @@ int main(int argc, char* argv[]) {
                 auto main_audit_logger = std::make_shared<themis::utils::AuditLogger>(field_enc, pki_client, main_audit_cfg);
 #endif
                 
-                retention_thread = std::thread([retention_mgr, &retention_stop, retention_interval_hours, db_ptr, sec_idx_ptr, audit_logger, main_audit_logger]() {
+                retention_thread.thread = std::thread([retention_mgr, &retention_stop, retention_interval_hours, db_ptr, sec_idx_ptr, audit_logger, main_audit_logger]() {
                     using namespace std::chrono;
                     const auto interval = hours(retention_interval_hours);
                     auto next_run = steady_clock::now();
@@ -6637,10 +6916,12 @@ int main(int argc, char* argv[]) {
             g_server->start();
         } catch (const std::exception& e) {
             host_readiness->reportFailed("transport.http", e.what());
+            unwind_partial_startup();
             throw;
         } catch (...) {
             host_readiness->reportFailed(
                 "transport.http", "Unknown HTTP startup error");
+            unwind_partial_startup();
             throw;
         }
 #else
@@ -6652,6 +6933,7 @@ int main(int argc, char* argv[]) {
         const auto startup_readiness = host_readiness->snapshot();
         THEMIS_INFO("Host startup readiness: {}", startup_readiness.dump());
         if (!host_readiness->isReady()) {
+            unwind_partial_startup();
             throw std::runtime_error(
                 "Host startup incomplete: " + startup_readiness.dump());
         }
@@ -7062,12 +7344,13 @@ int main(int argc, char* argv[]) {
         // never proceed while either worker remains alive.
         THEMIS_INFO("[1/5] Stopping process-owned database workers...");
         retention_stop.requestStop();
-        if (g_shard_repair_engine) {
+        if (g_shard_repair_engine && !shard_repair_stop_attempted) {
             THEMIS_INFO("Stopping ShardRepairEngine...");
+            shard_repair_stop_attempted = true;
             g_shard_repair_engine->stop();
         }
-        if (retention_thread.joinable()) {
-            retention_thread.join();
+        if (retention_thread.thread.joinable()) {
+            retention_thread.thread.join();
         }
         THEMIS_INFO("Process-owned database workers stopped");
 
@@ -7159,10 +7442,44 @@ int main(int argc, char* argv[]) {
         THEMIS_INFO("Shutdown complete. All data saved.");
         THEMIS_INFO("=================================================");
     } catch (const std::exception& e) {
+#ifdef THEMIS_ENABLE_HTTP_SERVER
+        if (g_server) {
+            try {
+                g_server->stop(
+                    server::HttpServer::StorageShutdownPolicy::DeferToHost);
+            } catch (const std::exception& exception) {
+                THEMIS_ERROR(
+                    "HTTP server cleanup failed during exception unwind: {}",
+                    exception.what());
+            } catch (...) {
+                THEMIS_ERROR(
+                    "HTTP server cleanup failed during exception unwind");
+            }
+        }
+#endif
+#ifdef THEMIS_ENABLE_GRPC
+        if (g_wal_grpc_server) {
+            g_wal_grpc_server->Shutdown();
+            g_wal_grpc_server.reset();
+        }
+#endif
+        if (g_shard_repair_engine && !shard_repair_stop_attempted) {
+            shard_repair_stop_attempted = true;
+            g_shard_repair_engine->stop();
+        }
+        g_shard_repair_engine.reset();
         if (g_entity_wal_outbox_relay) {
             g_entity_wal_outbox_relay->stop();
             g_entity_wal_outbox_relay.reset();
         }
+        stopHSMWarningThread();
+        if (g_hsm_provider) {
+            g_hsm_provider->finalize();
+            g_hsm_provider.reset();
+        }
+#ifdef THEMIS_ENABLE_HTTP_SERVER
+        g_server.reset();
+#endif
         THEMIS_ERROR("Fatal error: {}", e.what());
         return 1;
     }

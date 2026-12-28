@@ -1,0 +1,1 @@
+C:/Projects/ThemisDB/_artifacts/batch-c-review/bin/test_vulkan_vector_index_bridge_focused.exe

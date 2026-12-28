@@ -301,11 +301,20 @@ The maturity gap is primarily consistency across process failure, source integra
   token, and legacy bare owner values migrate even when they are valid JSON
   primitives/arrays/objects. The isolated
   `module_cdc_test_cdc_consumer_group_focused` target and registered CTest
-  passed with the 54 focused cases, including expiry takeover/renewal,
+  passed with 56 focused cases, including expiry takeover/renewal,
   overlapping managers, restart recovery and parseable legacy ownership.
-  This remains `[~]` until separate-process clock-skew behavior is qualified
-  beyond the documented bounded-clock assumption and sanitizer/reassignment
-  evidence is retained.
+  A source-compatible injected wall-clock overload now qualifies deterministic
+  forward-clock skew, no-early-takeover, stale-owner fencing and same-owner
+  lease renewal without sleeps while the default production overload retains
+  the real system clock. The host may instead supply the reusable
+  `utils::IWallClockProvider`; the concrete `NtpClockProvider` owns NTP server
+  configuration, UDP refresh, stale/max-skew health and fail-closed behavior.
+  CDC consumes only the provider contract and does not own network time
+  synchronization. The provider anchors output to the accepted NTP sample plus
+  monotonic elapsed time, so host wall-clock steps cannot silently move leases.
+  Focused provider, consumer-group and outbox CTests pass. This remains `[~]`
+  until actual cross-process deployment with trusted NTP/network policy and
+  sanitizer/reassignment evidence is retained; classic NTP is unauthenticated.
 - [~] **P0: Make outbox identity and relay outcome durable**
   (Target: v2.5.0). The raw `rocksdb::Transaction*` overload uses
   `OutboxWriter::nextSequence`, which reserves under a RocksDB counter lock
@@ -398,9 +407,20 @@ The maturity gap is primarily consistency across process failure, source integra
   duplicate suppression. Transaction-owned entity and graph mutations now use
   one deferred CDC allocation/finalization path; the focused mixed
   entity+graph commit/rollback tests passed 2/2.
-  Cross-process relay ownership, representative throughput/latency baselines
-  and exactly-once downstream effects remain open; delivery is still
-  at-least-once, not exactly-once.
+  On 2026-12-26 the relay publication path gained a versioned RocksDB lease
+  with unique owner identity, fencing epoch, expiry and renewal. Publication
+  revalidates and renews that lease in the same atomic transaction as the
+  Changefeed event, publication marker and outbox outcome, so expired takeover
+  fences stale publishers and crash recovery waits for the bounded lease.
+  Malformed lease state is rejected. The exact focused target built with
+  sccache and its registered CTest passed 38/38 cases, including concurrent
+  ownership, expiry takeover, stale publication fencing and crash/restart
+  recovery. `OutboxRelay` consumes the same host clock provider as consumer
+  groups; unsynchronized or stale configured time fails publication instead of
+  falling back to local wall time. Representative throughput/latency baselines and exactly-once
+  downstream effects remain open; delivery is still at-least-once, not
+  exactly-once. Configured wall-clock lease expiry requires bounded host-clock
+  skew and trusted NTP endpoint/network policy.
 - [x] **P0: Preserve buffered events and their ordering on failure**
   (Target: v2.5.0). `recordEvent` now explicitly rejects pre-start/post-stop
   admission and sequence zero means volatile acceptance, not durable
@@ -459,11 +479,17 @@ The maturity gap is primarily consistency across process failure, source integra
   was not available in this verification run, so this item remains `[~]`;
   sanitizer-enabled evidence is still required before closing it.
 
-  The tenant manager portion is now covered by 19/19 focused cases: remove and
-  stop fence admitted producers, per-tenant retry sleep does not hold the
-  manager lock, config/stat/metric reads use synchronized snapshots, and
-  detached tenant state outlives in-flight operations. Sanitizer-only evidence
-  remains the sole closure blocker for this synchronization slice.
+  The tenant manager portion is now covered by 23 focused cases: synchronous
+  per-tenant count/byte/rate quotas, remove/disable/stop fencing, parallel
+  `flushAll()` and stop, post-remove non-recreation, reconfigure-to-enabled
+  restart, synchronized config/stats/metrics and retry-sleep isolation.
+  Threshold flush failure now returns an explicitly pending accepted event
+  rather than masquerading as a rejected admission. The focused buffer and
+  tenant-manager targets were linked against the storage-only dependency and
+  their registered CTests passed with 38 and 23 cases respectively. Sanitizer
+  execution remains unavailable on the current MSVC/vcpkg setup, so runtime
+  ASAN/TSAN evidence remains the closure blocker for this synchronization
+  slice.
 - [x] **P0: Define CDC-to-incremental-view input and replay contract**
   (Target: v2.5.0). `CDCMaterializedViewMaintainer` accepts events explicitly;
   no production `src` caller or feed subscription was found. It owns an
@@ -580,8 +606,38 @@ The maturity gap is primarily consistency across process failure, source integra
   `test_cdc_metrics_cdc_FocusedTests`, `test_cdc_diagnostics_hardening_cdc_FocusedTests`,
   `test_cdc_delivery_tracker_cdc_FocusedTests`, and
   `test_cdc_websocket_network_server_FocusedTests` passed with no CTest
-  failures. Keep in progress until sustained transport failure, reconnect and
-  process-restart evidence proves the provider-state mapping under load.
+  failures. On 2026-12-26 Kafka automatic publication gained a bounded
+  `delivery_timeout_ms`; an accepted broker enqueue without a callback now
+  transitions to `Failed`, stops automatic polling and retains the durable
+  checkpoint for restart/retry rather than waiting indefinitely. The 17-case
+  Kafka focused suite passes, including accepted-with-no-callback timeout.
+  Public transport consumers must rebuild for the v2.5 development ABI and
+  migrate `WsTransport::SendFn`/`CloseFn` callables to receive the
+  session-generation argument; `KafkaProducerConfig` aggregate initializers
+  must be reviewed for the inserted `delivery_timeout_ms` field. No runtime
+  compatibility callback or dual config path is retained.
+  On 2026-12-27 the focused Kafka suite added late-callback-after-timeout
+  followed by process-style producer restart: the stale callback cannot advance
+  the durable checkpoint, and the restarted producer resumes and confirms the
+  same sequence. The WebSocket degradation suite now executes 32 bounded
+  remove/re-add cycles with transient send failure before successful delivery;
+  each cycle preserves the explicit resume cursor, leaves no active session and
+  keeps aggregate accepted/delivered accounting exact. Session generation is
+  now part of send/close callbacks and state mutations, so reused IDs cannot
+  let stale work advance or erase a replacement session; overflow cleanup and
+  synchronous close/reconnect are covered. Kafka's deadline is measured from
+  successful queue admission and rejects callbacks arriving after that
+  deadline even when delivery is reported from inside a poll. Both focused
+  CTests pass. A registered real-RocksDB `cdc_real_transport_soak` now
+  replaces the former stub counter soak; its 60-second run uses concurrent
+  producers, four live `WsTransport` subscriptions, repeated remove/re-add
+  churn, transient send failures and exact per-session sequence reconstruction.
+  It asserts both producer threads progressed, reconnect generations strictly
+  increased, stale-generation rejection occurred, no successful delivery was
+  duplicated, every session reached the complete durable high-watermark and
+  no session remained active. Accelerated 5-second and default 60-second runs
+  passed. Keep this item open for separate multi-process/process-kill
+  execution and the release-duration 24/72-hour soak.
 - [x] **P1: Return explicit completion for cross-collection aggregation**
   (Target: v2.5.0). `CrossCollectionStream` now returns typed
   `COMPLETE`/`PARTIAL`/`FAILED` outcomes and deterministic failed-collection
@@ -846,7 +902,7 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full wave model and exit crit
 
 ### Wave D Contribution for `cdc`
 - [ ] Deliver or validate distributed tracing, high-cardinality stress coverage, exporter reliability, and operator remediation hints as applicable to this module (Target: Q1 2027)
-- [ ] Contribute to or validate long-duration soak test coverage for this module's primary paths (Target: Q1 2027)
+- [~] Contribute to or validate long-duration soak test coverage for this module's primary paths (Target: Q1 2027)
 - [ ] Ensure runbook coverage for operator-critical scenarios in this module (Target: Q1 2027)
 
 ### Cross-Wave Requirements

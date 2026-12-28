@@ -230,6 +230,7 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         OR _stem STREQUAL "test_content_fulltext_authorization"
         OR _stem STREQUAL "test_cdc_websocket_network"
         OR _stem STREQUAL "test_cdc_http_authorization_network"
+        OR _stem STREQUAL "test_server_startup_unwind"
         OR _stem STREQUAL "test_excerpt_entity_repository"
         OR _stem STREQUAL "test_group_protected_read_authorization"
         OR _stem STREQUAL "test_lora_api_handler_focused"
@@ -257,6 +258,14 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     elseif(_stem STREQUAL "test_excerpt_entity_repository" AND TARGET themis_network)
         set(_server_production_test_lib themis_network)
     elseif(_stem STREQUAL "test_excerpt_entity_repository" AND TARGET themis_server)
+        set(_server_production_test_lib themis_server)
+    elseif(_stem STREQUAL "test_cdc_kafka_host" AND TARGET themis_network)
+        set(_server_production_test_lib themis_network)
+    elseif(_stem STREQUAL "test_cdc_kafka_host" AND TARGET themis_server)
+        set(_server_production_test_lib themis_server)
+    elseif(_stem STREQUAL "test_server_startup_unwind" AND TARGET themis_network)
+        set(_server_production_test_lib themis_network)
+    elseif(_stem STREQUAL "test_server_startup_unwind" AND TARGET themis_server)
         set(_server_production_test_lib themis_server)
     elseif(_stem STREQUAL "test_excerpt_entity_repository" AND
            NOT THEMIS_BUILD_MODULAR AND TARGET themis_core)

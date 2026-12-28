@@ -1,0 +1,1 @@
+C:/Projects/ThemisDB/_artifacts/batch-c-review/bin/tests_by_module/query/Debug/test_phase4_query_hardening_focused.exe

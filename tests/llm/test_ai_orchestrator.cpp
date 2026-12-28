@@ -20,6 +20,7 @@
 #include "query/query_engine.h"
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
+#include "runtime_slot_test_support.h"
 
 using namespace themis::llm;
 using themis::RocksDBWrapper;
@@ -200,6 +201,7 @@ public:
     mutable int last_top_k = -1;
 };
 
+#if 0 // Superseded by AdapterLifecycleManager exact-promotion tests.
 class RecordingAdapterApplyService : public IAdapterApplyService {
 public:
     bool applyAdapter(const std::string& adapter_id,
@@ -223,6 +225,7 @@ public:
     int apply_calls = 0;
     std::string current_adapter;
 };
+#endif
 
 class AutoBindingLLMPlugin : public EchoLLMPlugin {
 public:
@@ -973,7 +976,7 @@ TEST(AIOrchestrator_RagAdapterSelectionTest, SelectedAdapterIsPropagatedToReques
 
     AIOrchestrator orch(pack);
     auto llm = std::make_shared<CaptureRagRequestLLMPlugin>();
-    orch.setLLMPlugin(llm);
+    themis::llm::test::attachRuntimePlugin(orch, llm);
     auto adapter_provider =
         std::make_shared<FixedAdapterCandidateProvider>("adapter_legal_v2");
     orch.setAdapterCandidateProvider(adapter_provider);
@@ -1001,7 +1004,8 @@ TEST(AIOrchestrator_RagAdapterSelectionTest, ProviderFailureDoesNotBreakRag) {
     ASSERT_TRUE(res.ok);
 
     AIOrchestrator orch(pack);
-    orch.setLLMPlugin(std::make_shared<CaptureRagRequestLLMPlugin>());
+    themis::llm::test::attachRuntimePlugin(
+        orch, std::make_shared<CaptureRagRequestLLMPlugin>());
     orch.setAdapterCandidateProvider(std::make_shared<ThrowingAdapterCandidateProvider>());
 
     OrchestratorContext ctx;
@@ -1020,7 +1024,8 @@ TEST(AIOrchestrator_RagCostModelTest, CustomServicePopulatesRagCostEstimate) {
     ASSERT_TRUE(res.ok);
 
     AIOrchestrator orch(pack);
-    orch.setLLMPlugin(std::make_shared<CaptureRagRequestLLMPlugin>());
+    themis::llm::test::attachRuntimePlugin(
+        orch, std::make_shared<CaptureRagRequestLLMPlugin>());
     auto cost_model = std::make_shared<FixedRagCostModelService>();
     orch.setRagCostModelService(cost_model);
 
@@ -1045,6 +1050,7 @@ TEST(AIOrchestrator_RagCostModelTest, CustomServicePopulatesRagCostEstimate) {
     EXPECT_GT(cost_model->last_tokens_generated, 0);
 }
 
+#if 0 // Superseded by AdapterLifecycleManager and runtime-slot negative tests.
 TEST(AIOrchestrator_RagCostModelTest, CostBudgetGateBlocksAdapterApplyWhenExceeded) {
     ValidationResult res;
     ModePack pack = ModeSpecLoader::loadFromString(kRagYaml, &res);
@@ -1055,7 +1061,7 @@ TEST(AIOrchestrator_RagCostModelTest, CostBudgetGateBlocksAdapterApplyWhenExceed
     auto apply = std::make_shared<RecordingAdapterApplyService>();
     auto high_cost = std::make_shared<FixedRagCostModelService>(200.0);
 
-    orch.setLLMPlugin(llm);
+    themis::llm::test::attachRuntimePlugin(orch, llm);
     orch.setAdapterCandidateProvider(
         std::make_shared<FixedAdapterCandidateProvider>("adapter_budget_v1"));
     orch.setAdapterApplyService(apply);
@@ -1111,7 +1117,8 @@ TEST(AIOrchestrator_RagCostModelTest, CostBudgetCanAdaptEffectiveTopK) {
     ASSERT_TRUE(res.ok);
 
     AIOrchestrator orch(pack);
-    orch.setLLMPlugin(std::make_shared<CaptureRagRequestLLMPlugin>());
+    themis::llm::test::attachRuntimePlugin(
+        orch, std::make_shared<CaptureRagRequestLLMPlugin>());
 
     auto topk_provider = std::make_shared<CapturingTopKAdapterCandidateProvider>();
     orch.setAdapterCandidateProvider(topk_provider);
@@ -1158,7 +1165,7 @@ TEST(AIOrchestrator_RagCostModelTest, CostGatePhaseCanBeMultiWithTwoTriggers) {
     auto apply = std::make_shared<RecordingAdapterApplyService>();
     auto high_cost = std::make_shared<FixedRagCostModelService>(200.0);
 
-    orch.setLLMPlugin(llm);
+    themis::llm::test::attachRuntimePlugin(orch, llm);
     orch.setAdapterCandidateProvider(
         std::make_shared<FixedAdapterCandidateProvider>("adapter_multi_gate_v1"));
     orch.setAdapterApplyService(apply);
@@ -1206,7 +1213,7 @@ TEST(AIOrchestrator_RagCostModelTest, TypedTenantBudgetCanRelaxCostGate) {
     auto apply = std::make_shared<RecordingAdapterApplyService>();
     auto high_cost = std::make_shared<FixedRagCostModelService>(200.0);
 
-    orch.setLLMPlugin(llm);
+    themis::llm::test::attachRuntimePlugin(orch, llm);
     orch.setAdapterCandidateProvider(
         std::make_shared<FixedAdapterCandidateProvider>("adapter_tenant_budget_v1"));
     orch.setAdapterApplyService(apply);
@@ -1247,7 +1254,7 @@ TEST(AIOrchestrator_RagCostModelTest, DirectTenantBudgetOverrideHasPriorityOverT
     auto apply = std::make_shared<RecordingAdapterApplyService>();
     auto high_cost = std::make_shared<FixedRagCostModelService>(200.0);
 
-    orch.setLLMPlugin(llm);
+    themis::llm::test::attachRuntimePlugin(orch, llm);
     orch.setAdapterCandidateProvider(
         std::make_shared<FixedAdapterCandidateProvider>("adapter_budget_priority_v1"));
     orch.setAdapterApplyService(apply);
@@ -1286,7 +1293,7 @@ TEST(AIOrchestrator_RagCostModelTest, InvalidTenantBudgetOverrideIsIgnoredAndRep
     auto apply = std::make_shared<RecordingAdapterApplyService>();
     auto high_cost = std::make_shared<FixedRagCostModelService>(200.0);
 
-    orch.setLLMPlugin(llm);
+    themis::llm::test::attachRuntimePlugin(orch, llm);
     orch.setAdapterCandidateProvider(
         std::make_shared<FixedAdapterCandidateProvider>("adapter_budget_invalid_v1"));
     orch.setAdapterApplyService(apply);
@@ -1339,7 +1346,7 @@ TEST(AIOrchestrator_RagCostModelTest, ExtraCannotRelaxTenantCostBudget) {
     auto apply = std::make_shared<RecordingAdapterApplyService>();
     auto high_cost = std::make_shared<FixedRagCostModelService>(200.0);
 
-    orch.setLLMPlugin(llm);
+    themis::llm::test::attachRuntimePlugin(orch, llm);
     orch.setAdapterCandidateProvider(
         std::make_shared<FixedAdapterCandidateProvider>("adapter_untrusted_budget_v1"));
     orch.setAdapterApplyService(apply);
@@ -1378,7 +1385,7 @@ TEST(AIOrchestrator_RagAdapterApplyTest, SelectedAdapterIsAppliedWhenAllowed) {
     auto llm = std::make_shared<CaptureRagRequestLLMPlugin>();
     auto apply = std::make_shared<RecordingAdapterApplyService>();
 
-    orch.setLLMPlugin(llm);
+    themis::llm::test::attachRuntimePlugin(orch, llm);
     orch.setAdapterCandidateProvider(
         std::make_shared<FixedAdapterCandidateProvider>("adapter_finance_v1"));
     orch.setAdapterApplyService(apply);
@@ -1420,7 +1427,7 @@ TEST(AIOrchestrator_RagAdapterApplyTest, DebounceSkipsSameAdapter) {
     auto apply = std::make_shared<RecordingAdapterApplyService>();
     apply->current_adapter = "adapter_same_v1";
 
-    orch.setLLMPlugin(llm);
+    themis::llm::test::attachRuntimePlugin(orch, llm);
     orch.setAdapterCandidateProvider(
         std::make_shared<FixedAdapterCandidateProvider>("adapter_same_v1"));
     orch.setAdapterApplyService(apply);
@@ -1458,7 +1465,7 @@ TEST(AIOrchestrator_RagAdapterApplyTest, CooldownBlocksSecondSwitch) {
     auto llm = std::make_shared<CaptureRagRequestLLMPlugin>();
     auto apply = std::make_shared<RecordingAdapterApplyService>();
 
-    orch.setLLMPlugin(llm);
+    themis::llm::test::attachRuntimePlugin(orch, llm);
     orch.setAdapterCandidateProvider(
         std::make_shared<FixedAdapterCandidateProvider>("adapter_cooldown_v1"));
     orch.setAdapterApplyService(apply);
@@ -1503,7 +1510,7 @@ TEST(AIOrchestrator_RagAdapterApplyTest, ForceRollbackReappliesPreviousAdapter) 
     auto apply = std::make_shared<RecordingAdapterApplyService>();
     apply->current_adapter = "adapter_prev_v1";
 
-    orch.setLLMPlugin(llm);
+    themis::llm::test::attachRuntimePlugin(orch, llm);
     orch.setAdapterCandidateProvider(
         std::make_shared<FixedAdapterCandidateProvider>("adapter_new_v2"));
     orch.setAdapterApplyService(apply);
@@ -1535,7 +1542,7 @@ TEST(AIOrchestrator_RagAdapterObservabilityTest, StatsExposeAdapterRagCounters) 
     auto llm = std::make_shared<CaptureRagRequestLLMPlugin>();
     auto apply = std::make_shared<RecordingAdapterApplyService>();
 
-    orch.setLLMPlugin(llm);
+    themis::llm::test::attachRuntimePlugin(orch, llm);
     orch.setAdapterCandidateProvider(
         std::make_shared<FixedAdapterCandidateProvider>("adapter_metrics_v1"));
     orch.setAdapterApplyService(apply);
@@ -1568,7 +1575,7 @@ TEST(AIOrchestrator_RagAdapterApplyTest, AutoBindsPluginApplyServiceWhenUnset) {
 
     AIOrchestrator orch(pack);
     auto llm = std::make_shared<AutoBindingLLMPlugin>();
-    orch.setLLMPlugin(llm);
+    themis::llm::test::attachRuntimePlugin(orch, llm);
     orch.setAdapterCandidateProvider(
         std::make_shared<FixedAdapterCandidateProvider>("adapter_autobind_v1"));
 
@@ -1605,7 +1612,7 @@ TEST(AIOrchestrator_RagAdapterApplyTest, AutoBindingUsesConfiguredPathResolver) 
                                     -> std::optional<std::string> {
         return "C:/adapters/" + tenant + "/" + adapter_id + ".safetensors";
     });
-    orch.setLLMPlugin(llm);
+    themis::llm::test::attachRuntimePlugin(orch, llm);
     orch.setAdapterCandidateProvider(
         std::make_shared<FixedAdapterCandidateProvider>("adapter_path_v1"));
 
@@ -1644,7 +1651,7 @@ TEST(AIOrchestrator_RagAdapterApplyTest, EmptyResolvedPathFailsApplyGracefully) 
                                     -> std::optional<std::string> {
         return std::nullopt;
     });
-    orch.setLLMPlugin(llm);
+    themis::llm::test::attachRuntimePlugin(orch, llm);
     orch.setAdapterCandidateProvider(
         std::make_shared<FixedAdapterCandidateProvider>("adapter_missing"));
 
@@ -1679,7 +1686,7 @@ TEST(AIOrchestrator_RagAdapterApplyTest, UnloadFailureIsReportedAsErrorCode) {
     auto llm = std::make_shared<AutoBindingLLMPlugin>();
     llm->unload_ok = false;
 
-    orch.setLLMPlugin(llm);
+    themis::llm::test::attachRuntimePlugin(orch, llm);
     orch.setAdapterCandidateProvider(
         std::make_shared<FixedAdapterCandidateProvider>("adapter_next_v2"));
 
@@ -1727,7 +1734,7 @@ TEST(AIOrchestrator_RagAdapterApplyTest, RetryableLoadFailureRetriesAndSucceeds)
     auto llm = std::make_shared<AutoBindingLLMPlugin>();
     llm->load_outcomes = {false, true};
 
-    orch.setLLMPlugin(llm);
+    themis::llm::test::attachRuntimePlugin(orch, llm);
     orch.setAdapterCandidateProvider(
         std::make_shared<FixedAdapterCandidateProvider>("adapter_retry_v1"));
 
@@ -1770,7 +1777,7 @@ TEST(AIOrchestrator_RagAdapterApplyTest, RetryableLoadFailureCanExhaustRetries) 
     auto llm = std::make_shared<AutoBindingLLMPlugin>();
     llm->load_outcomes = {false, false};
 
-    orch.setLLMPlugin(llm);
+    themis::llm::test::attachRuntimePlugin(orch, llm);
     orch.setAdapterCandidateProvider(
         std::make_shared<FixedAdapterCandidateProvider>("adapter_retry_fail_v1"));
 
@@ -1804,6 +1811,7 @@ TEST(AIOrchestrator_RagAdapterApplyTest, RetryableLoadFailureCanExhaustRetries) 
     EXPECT_GE(s["rag_adapter_retry_exhausted_total"].get<int64_t>(), 1);
 }
 
+#endif
 TEST(AIOrchestrator_NoPluginTest, Stats_IncreaseAfterRun) {
     ValidationResult res;
     ModePack pack = ModeSpecLoader::loadFromString(kMinimalValidYaml, &res);
@@ -2063,7 +2071,8 @@ TEST(AgenticToolCallTest, ValidToolCallJson_Dispatched) {
     AIOrchestrator orch(pack);
     // Inject a plugin that echoes the prompt back as response.text so that
     // the tool-call JSON we put in ctx.query reaches runAgentic() intact.
-    orch.setLLMPlugin(std::make_shared<EchoLLMPlugin>());
+    themis::llm::test::attachRuntimePlugin(
+        orch, std::make_shared<EchoLLMPlugin>());
 
     // Register the tool with a known return value.
     ToolSpec spec;
@@ -2141,7 +2150,7 @@ TEST(AgenticToolCallTest, InferenceToolDefinitionsHonorAgenticAllowAndDenyRules)
         [](const json&, const ModeSpec&) { return json::object(); });
 
     auto provider = std::make_shared<CapturingToolDefinitionLLMPlugin>();
-    orchestrator.setLLMPlugin(provider);
+    themis::llm::test::attachRuntimePlugin(orchestrator, provider);
 
     OrchestratorContext context;
     context.mode_id = "agentic";
@@ -2165,7 +2174,8 @@ TEST(AgenticToolCallTest, DelegatedContextReachesDelegatedHandler) {
     ASSERT_TRUE(res.ok) << (res.errors.empty() ? "" : res.errors.front());
 
     AIOrchestrator orch(pack);
-    orch.setLLMPlugin(std::make_shared<EchoLLMPlugin>());
+    themis::llm::test::attachRuntimePlugin(
+        orch, std::make_shared<EchoLLMPlugin>());
     ToolSpec spec;
     spec.name = "calc_tool";
     std::atomic<int> call_count{0};
@@ -2231,7 +2241,7 @@ modes:
 
     AIOrchestrator orchestrator(pack);
     auto plugin = std::make_shared<CountingRagPromptLLMPlugin>();
-    orchestrator.setLLMPlugin(plugin);
+    themis::llm::test::attachRuntimePlugin(orchestrator, plugin);
     orchestrator.setQueryEngine(query_engine_);
 
     OrchestratorContext context;
@@ -2293,7 +2303,8 @@ TEST(AgenticToolCallTest, PlainTextResponse_NoToolDispatched) {
     ASSERT_TRUE(res.ok);
 
     AIOrchestrator orch(pack);
-    orch.setLLMPlugin(std::make_shared<EchoLLMPlugin>());
+    themis::llm::test::attachRuntimePlugin(
+        orch, std::make_shared<EchoLLMPlugin>());
 
     ToolSpec spec;
     spec.name = "calc_tool";
@@ -2324,7 +2335,8 @@ TEST(AgenticToolCallTest, MalformedJson_GracefulFallback) {
     ASSERT_TRUE(res.ok);
 
     AIOrchestrator orch(pack);
-    orch.setLLMPlugin(std::make_shared<EchoLLMPlugin>());
+    themis::llm::test::attachRuntimePlugin(
+        orch, std::make_shared<EchoLLMPlugin>());
 
     ToolSpec spec;
     spec.name = "calc_tool";
@@ -2350,7 +2362,8 @@ TEST(AgenticToolCallTest, ValidJsonButNotToolCall_NoDispatch) {
 
     AIOrchestrator orch(pack);
     // Inject echo plugin so result.text is the raw JSON (not a prefixed echo).
-    orch.setLLMPlugin(std::make_shared<EchoLLMPlugin>());
+    themis::llm::test::attachRuntimePlugin(
+        orch, std::make_shared<EchoLLMPlugin>());
 
     ToolSpec spec;
     spec.name = "calc_tool";
@@ -2378,7 +2391,8 @@ TEST(AgenticToolCallTest, ToolExecutionFailureReturnsDeterministicError) {
     ASSERT_TRUE(res.ok);
 
     AIOrchestrator orch(pack);
-    orch.setLLMPlugin(std::make_shared<EchoLLMPlugin>());
+    themis::llm::test::attachRuntimePlugin(
+        orch, std::make_shared<EchoLLMPlugin>());
 
     ToolSpec spec;
     spec.name = "calc_tool";
@@ -2404,7 +2418,8 @@ TEST(AgenticToolCallTest, InvalidToolArgumentsTypeRejected) {
     ASSERT_TRUE(res.ok);
 
     AIOrchestrator orch(pack);
-    orch.setLLMPlugin(std::make_shared<EchoLLMPlugin>());
+    themis::llm::test::attachRuntimePlugin(
+        orch, std::make_shared<EchoLLMPlugin>());
 
     OrchestratorContext ctx;
     ctx.query = R"({"name":"calc_tool","arguments":"invalid"})";
@@ -2452,7 +2467,8 @@ TEST(MultiAgentPipelineTest, AgentQueriesAreAggregatedWithDiagnostics) {
     ASSERT_TRUE(res.ok);
 
     AIOrchestrator orch(pack);
-    orch.setLLMPlugin(std::make_shared<EchoLLMPlugin>());
+    themis::llm::test::attachRuntimePlugin(
+        orch, std::make_shared<EchoLLMPlugin>());
 
     OrchestratorContext ctx;
     ctx.mode_id = "multi_agent";
@@ -2460,10 +2476,11 @@ TEST(MultiAgentPipelineTest, AgentQueriesAreAggregatedWithDiagnostics) {
 
     OrchestratorResult result = orch.run(ctx);
     ASSERT_TRUE(result.success);
-    EXPECT_EQ(result.text, "branch-A");
+    EXPECT_EQ(result.text, "branch-A\nbranch-B");
     EXPECT_EQ(result.metadata.extra.value("multi_agent_total_branches", 0), 2);
     EXPECT_EQ(result.metadata.extra.value("multi_agent_successes", 0), 2);
-    EXPECT_EQ(result.metadata.extra.value("multi_agent_merge_strategy", ""), "first_success");
+    EXPECT_EQ(result.metadata.extra.value("multi_agent_merge_strategy", ""),
+              "parallel_all_successes");
 }
 
 TEST(MultiAgentPipelineTest, MissingQueriesFailsDeterministically) {
@@ -2472,7 +2489,8 @@ TEST(MultiAgentPipelineTest, MissingQueriesFailsDeterministically) {
     ASSERT_TRUE(res.ok);
 
     AIOrchestrator orch(pack);
-    orch.setLLMPlugin(std::make_shared<EchoLLMPlugin>());
+    themis::llm::test::attachRuntimePlugin(
+        orch, std::make_shared<EchoLLMPlugin>());
 
     OrchestratorContext ctx;
     ctx.mode_id = "multi_agent";
@@ -2489,7 +2507,7 @@ TEST(EthicsPipelineTest, GuardrailIsEnforcedAndPromptIsComposed) {
 
     auto plugin = std::make_shared<CaptureEthicsPromptPlugin>();
     AIOrchestrator orch(pack);
-    orch.setLLMPlugin(plugin);
+    themis::llm::test::attachRuntimePlugin(orch, plugin);
 
     OrchestratorContext ctx;
     ctx.mode_id = "ethics";

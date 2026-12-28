@@ -81,12 +81,58 @@ This is not a migration, dual-read, compatibility or rollback facility. An
 unmarked non-empty database fails constructor/startup clearly and must be
 created as a separate fresh Developer DB.
 
+## Bounded graph traversal provider
+
+`GraphIndexManager::boundedBfs()` publishes the discovered BFS parent relation
+without changing its existing node/depth fields: every non-root node now names
+its exact parent vertex and edge, while `edges` contains the corresponding
+decoded edge ID, endpoints and graph scope. `boundedShortestPath()` performs a
+direct hop-bounded breadth-first search under one RocksDB snapshot and the
+selected Legacy or FreshV2 storage contract. It validates exact start/target
+node documents, stops immediately when the target is discovered, and returns
+edge records in path order.
+
+Both providers enforce vertex, edge, timeout and work-meter bounds during
+storage access. Limit or cancellation failures do not publish partial results.
+New callers may classify failures through
+`Status::boundedTraversalError()` while continuing to inspect the unchanged
+`ok` and `message` fields. Neither bounded provider calls the unbounded
+Dijkstra/BFS APIs or crosses storage modes.
+
 ## Purpose and reader
 
 This page is for developers calling public interfaces declared under
 `include/index/`. It summarizes the currently declared module contracts.
 Declarations and implementation take precedence over a generic `IIndex`
 summary or a stale contract narrative when they disagree.
+
+## `SecondaryIndexManager::Status`
+
+`SecondaryIndexManager::Status` preserves the original typed storage error in
+`storage_error` when storage I/O, iterator, corruption, backend, timeout, or
+database lifecycle failures cross the index boundary. New consumers must:
+
+- check `ok` before using paired results;
+- map `Outcome::Unavailable` to service-unavailable/retryable behavior;
+- treat `Outcome::Failure` as an operation or data error;
+- keep forwarding `storage_error` code/context rather than reconstructing the
+  failure from `message`.
+
+Index scans discard accumulated results on storage failure. MVCC equality reads
+use the transaction's isolation model and merge only that transaction's staged
+overlay. Secondary-index primary keys are decoded from the exact index prefix:
+everything after that prefix is the raw primary key, so `:` and `%` remain part
+of the key rather than being reparsed as separators. TTL keys use the fixed
+20-character timestamp field followed by the same raw primary-key suffix.
+TTL delete paths merge the transaction iterator's committed/staged view and
+preserve typed iterator errors. Savepoint rollback restores the transaction's
+secondary-index overlay together with the RocksDB savepoint.
+
+Malformed matching committed or staged keys are corruption failures. The
+addition of `Outcome::Unavailable` and `storage_error`, plus the typed
+`::themis::Error` member, changes the rebuilt `Status` C++ object layout;
+applications linking ThemisDB as C++ code must be rebuilt together with
+matching index headers and libraries.
 
 ## `AnnFrontdoor`
 

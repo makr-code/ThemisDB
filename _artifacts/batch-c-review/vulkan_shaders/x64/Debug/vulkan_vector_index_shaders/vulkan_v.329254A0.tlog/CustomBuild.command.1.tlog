@@ -1,0 +1,68 @@
+^C:\PROJECTS\THEMISDB\_ARTIFACTS\BATCH-C-REVIEW\CMAKEFILES\4283848E86FA07E698F7B4BE6AD93FDD\BATCH_SEARCH.COMP.SPV.RULE
+setlocal
+C:\VulkanSDK\1.4.350.0\Bin\glslc.exe -o C:/Projects/ThemisDB/_artifacts/batch-c-review/shaders/vector_index/batch_search.comp.spv C:/Projects/ThemisDB/src/acceleration/vulkan/shaders/batch_search.comp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
+^C:\PROJECTS\THEMISDB\_ARTIFACTS\BATCH-C-REVIEW\CMAKEFILES\4283848E86FA07E698F7B4BE6AD93FDD\COSINE_DISTANCE.COMP.SPV.RULE
+setlocal
+C:\VulkanSDK\1.4.350.0\Bin\glslc.exe -o C:/Projects/ThemisDB/_artifacts/batch-c-review/shaders/vector_index/cosine_distance.comp.spv C:/Projects/ThemisDB/src/acceleration/vulkan/shaders/cosine_distance.comp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
+^C:\PROJECTS\THEMISDB\_ARTIFACTS\BATCH-C-REVIEW\CMAKEFILES\4283848E86FA07E698F7B4BE6AD93FDD\INNER_PRODUCT_DISTANCE.COMP.SPV.RULE
+setlocal
+C:\VulkanSDK\1.4.350.0\Bin\glslc.exe -o C:/Projects/ThemisDB/_artifacts/batch-c-review/shaders/vector_index/inner_product_distance.comp.spv C:/Projects/ThemisDB/src/acceleration/vulkan/shaders/inner_product_distance.comp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
+^C:\PROJECTS\THEMISDB\_ARTIFACTS\BATCH-C-REVIEW\CMAKEFILES\4283848E86FA07E698F7B4BE6AD93FDD\L2_DISTANCE.COMP.SPV.RULE
+setlocal
+C:\VulkanSDK\1.4.350.0\Bin\glslc.exe -o C:/Projects/ThemisDB/_artifacts/batch-c-review/shaders/vector_index/l2_distance.comp.spv C:/Projects/ThemisDB/src/acceleration/vulkan/shaders/l2_distance.comp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
+^C:\PROJECTS\THEMISDB\_ARTIFACTS\BATCH-C-REVIEW\CMAKEFILES\4283848E86FA07E698F7B4BE6AD93FDD\TOPK_SELECTION.COMP.SPV.RULE
+setlocal
+C:\VulkanSDK\1.4.350.0\Bin\glslc.exe -o C:/Projects/ThemisDB/_artifacts/batch-c-review/shaders/vector_index/topk_selection.comp.spv C:/Projects/ThemisDB/src/acceleration/vulkan/shaders/topk_selection.comp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
+^C:\PROJECTS\THEMISDB\_ARTIFACTS\BATCH-C-REVIEW\CMAKEFILES\BC4CE7A66780868B09416AE2B4653961\VULKAN_VECTOR_INDEX_SHADERS.RULE
+setlocal
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
+^C:\PROJECTS\THEMISDB\SRC\ACCELERATION\VULKAN\SHADERS\CMAKELISTS.TXT
+setlocal
+"C:\Program Files\CMake\bin\cmake.exe" -SC:/Projects/ThemisDB -BC:/Projects/ThemisDB/_artifacts/batch-c-review --check-stamp-file C:/Projects/ThemisDB/_artifacts/batch-c-review/vulkan_shaders/CMakeFiles/generate.stamp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd

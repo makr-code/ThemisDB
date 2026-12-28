@@ -1,0 +1,1 @@
+C:/Projects/ThemisDB/_artifacts/batch-c-review/bin/tests_by_module/replication/MinSizeRel/module_replication_test_replication_chaos_focused.exe
