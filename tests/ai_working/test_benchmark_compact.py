@@ -39,7 +39,8 @@ class BenchmarkTests(unittest.TestCase):
         case = {"corpus": {"count": 1000}, "p95_seconds": 1.15,
                 "samples": [{"elapsed_seconds": 1.0}] * 20}
         report = {"schema_version": 1, "workload": "x", "runner": "r",
-                  "environment": {}, "runs": 20, "cases": [case]}
+                  "environment": {}, "runs": 20, "cases": [case],
+                  "source_sha256": {"benchmark": "a" * 64, "compactor": "b" * 64}}
         baseline = copy.deepcopy(report)
         self.assertTrue(BENCH.compare(report, baseline)[0]["passed"])
         case["p95_seconds"] = 1.151
@@ -56,6 +57,15 @@ class BenchmarkTests(unittest.TestCase):
                 BENCH.compare(report, invalid)
         with self.assertRaises(ValueError):
             BENCH.compare(report, [])
+        for sources in (None, {}, {"benchmark": "z" * 64, "compactor": "b" * 64},
+                        {"benchmark": "c" * 64, "compactor": "b" * 64}):
+            invalid = copy.deepcopy(baseline)
+            invalid["source_sha256"] = sources
+            with self.subTest(sources=sources), self.assertRaises(ValueError):
+                BENCH.compare(report, invalid)
+        changed_compactor = copy.deepcopy(baseline)
+        changed_compactor["source_sha256"]["compactor"] = "c" * 64
+        self.assertFalse(BENCH.compare(report, changed_compactor)[0]["passed"])
 
     @unittest.skipUnless(sys.platform in ("linux", "darwin"), "benchmark requires getrusage")
     def test_report_and_baseline_cli_flow(self):

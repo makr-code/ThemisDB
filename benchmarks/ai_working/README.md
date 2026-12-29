@@ -18,7 +18,9 @@ artifacts outside the synthetic corpus. The runner identifier must uniquely
 identify the same controlled machine and temporary-storage setup; do not reuse
 it for different hosts, containers, or storage. Comparisons also require the
 same OS, kernel release, architecture, Python version, workload version,
-corpus histogram and run count. Missing, malformed, or incompatible baselines
+benchmark source fingerprint, corpus histogram and run count. The compactor
+fingerprint is recorded but may differ so changes to the compactor can be
+compared. Missing, malformed, or incompatible comparison data in baselines
 fail; comparison returns exit 1 if either corpus p95 exceeds its baseline by
 more than 15%, and 2 for input or execution errors. The first run creates a
 candidate baseline, not a regression pass. Supplying `--baseline` is required

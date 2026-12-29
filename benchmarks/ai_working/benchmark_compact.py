@@ -82,6 +82,14 @@ def compare(report, baseline):
     for key in ("schema_version", "workload", "runner", "environment", "runs"):
         if report[key] != baseline.get(key):
             raise ValueError(f"incompatible baseline: {key} differs")
+    sources = baseline.get("source_sha256")
+    if (not isinstance(sources, dict) or set(sources) != {"benchmark", "compactor"}
+            or any(not isinstance(value, str) or len(value) != 64
+                   or any(c not in "0123456789abcdef" for c in value)
+                   for value in sources.values())):
+        raise ValueError("invalid baseline: source fingerprints")
+    if sources["benchmark"] != report["source_sha256"]["benchmark"]:
+        raise ValueError("incompatible baseline: benchmark source differs")
     old_cases = baseline.get("cases")
     if not isinstance(old_cases, list) or len(old_cases) != len(report["cases"]):
         raise ValueError("incompatible baseline: cases differ")
