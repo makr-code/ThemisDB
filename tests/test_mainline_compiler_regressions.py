@@ -447,6 +447,35 @@ class MonitoringRouteTranslationUnitTests(unittest.TestCase):
 
 
 class MonolithicRuntimeSourceTests(unittest.TestCase):
+    def test_transaction_wal_targets_link_owning_library(self) -> None:
+        cmake = (REPO_ROOT / "tests" / "transaction" / "CMakeLists.txt").read_text(
+            encoding="utf-8"
+        )
+        self.assertRegex(
+            cmake,
+            r"(?m)^if\(TARGET themis_sharding\)\n"
+            r"    set\(_transaction_wal_library themis_sharding\)\n"
+            r"else\(\)\n"
+            r"    set\(_transaction_wal_library themis_core\)\n"
+            r"endif\(\)",
+        )
+        self.assertNotIn("${THEMIS_ROOT_DIR}/src/sharding/wal_manager.cpp", cmake)
+        for target in (
+            "test_transaction_distributed_2pc_focused",
+            "test_cross_coordinator_wal_recovery_focused",
+            "test_grpc_rpc_adapter",
+        ):
+            with self.subTest(target=target):
+                links = re.findall(
+                    rf"target_link_libraries\({target} PRIVATE(.*?)\)",
+                    cmake,
+                    re.DOTALL,
+                )
+                self.assertTrue(links)
+                self.assertTrue(
+                    any("${_transaction_wal_library}" in link for link in links)
+                )
+
     def test_transaction_process_target_links_base_only_when_available(self) -> None:
         cmake = (REPO_ROOT / "tests" / "transaction" / "CMakeLists.txt").read_text(
             encoding="utf-8"
