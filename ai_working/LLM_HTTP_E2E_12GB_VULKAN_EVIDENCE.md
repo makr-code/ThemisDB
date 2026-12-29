@@ -64,34 +64,39 @@ the exact planner flag plus exact device/host memory breakdown, not the
 - request SHA-256:
   `6c4f08e81c0d55bb8dc596fe330404b2c6bfed5df505bb2ccf830aaac4f02c44`
 - maximum output tokens: 16
-- warmup: 1
-- measured requests: 5
+- warmup: 2 across two runs
+- measured requests: 10 across two runs
 - concurrency: 1
 - HTTP errors: 0
-- output tokens: 80
+- output tokens: 160
 
 ## Results
 
 | Metric | Result |
 | --- | ---: |
-| client E2E p50 | 80916.294 ms |
+| client E2E median | 64454.672 ms |
 | client E2E p95 | 124489.258 ms |
 | client E2E p99 | 124489.258 ms |
-| server TTFT p50 | 29334.260 ms |
-| server TTFT p95 | 30342.863 ms |
-| server TPOT p50 | 3160.427 ms/token |
-| server TPOT p95 | 5920.810 ms/token |
-| output throughput p50 | 0.197750 tokens/s |
-| aggregate output throughput | 0.187354 tokens/s |
-| measured elapsed | 426.999834 s |
+| client E2E CV | 29.88% (`unstable`) |
+| server TTFT median | 29305.145 ms |
+| server TTFT CV | 10.95% (`watch`) |
+| server TPOT median | 2223.220 ms/token |
+| server TPOT CV | 46.28% (`unstable`) |
+| output throughput median | 0.248977 tokens/s |
+| output throughput CV | 22.34% (`unstable`) |
 
 The measured server response reported the expected model identity and artifact
 digest for every request. All five measured runs generated 16 output tokens.
 
 ## Release evidence status
 
-`LLM_HTTP_E2E_12GB_VULKAN_EVIDENCE.json` is release-evidence-ready under the
-native benchmark contract:
+The two source files,
+`LLM_HTTP_E2E_12GB_VULKAN_EVIDENCE.json` and
+`LLM_HTTP_E2E_12GB_VULKAN_EVIDENCE_RUN2.json`, are individually
+release-evidence-ready under the native benchmark contract. The aggregate in
+`LLM_HTTP_E2E_12GB_VULKAN_BASELINE.{json,md}` meets the contract's 10-sample
+minimum but is **Not Ready** because the 29.88% `real_time` CV exceeds the
+20% unstable/watch boundary:
 
 - `source.dirty = false`
 - source commit recorded
@@ -105,7 +110,8 @@ native benchmark contract:
 
 ## Limitations
 
-- This Debug-build profile is slow and is not a performance target claim.
+- This Debug-build profile is slow and unstable; it is not a performance or
+  release target claim.
 - TTFT and TPOT are server telemetry, not independently timed client metrics.
 - The sample covers 16-token, concurrency-1 requests; it does not establish
   24 GiB, 48 GiB, multi-GPU, multi-LoRA, concurrent-slot, or 256K performance.
@@ -115,3 +121,5 @@ native benchmark contract:
   policy.
 - The retained direct llama.cpp 30-minute evidence remains separate evidence;
   the two evidence classes must not be merged into one unsupported claim.
+- A Release-profile rerun with the same identity and contract is required
+  before any performance release gate can be promoted.
