@@ -12,7 +12,7 @@
 
 ## Performance Requirements
 
-Not applicable. The `ai_working` module is a documentation-only artifact container. No latency, throughput, or memory targets apply.
+The `ai_working` module is a documentation-only artifact container, with no product-runtime latency, throughput, or memory target. The compactor comparison below is a tooling regression threshold, not a runtime service-level objective.
 
 ## Benchmark Scope
 
