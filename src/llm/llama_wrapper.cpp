@@ -26,6 +26,7 @@
 #include "utils/error_registry.h"
 #include "themis/module_hash_verifier.h"
 #include <spdlog/spdlog.h>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
@@ -45,7 +46,6 @@
 #endif
 #include <llama.h>
 #include "../../llama.cpp/src/llama-ext.h"
-#include "../../llama.cpp/src/llama-vocab.h"
 
 // LoRA serving uses the pinned llama.cpp adapter-set API from <llama.h> via
 // MultiLoRAManager (llama_adapter_lora_init / llama_set_adapters_lora).
@@ -359,8 +359,12 @@ private:
 }
 
 [[nodiscard]] std::string fingerprintVocabulary(
-    const llama_model* model, const llama_vocab* vocab) {
-    if (!model || !vocab) {
+    const llama_model* model,
+    const llama_vocab* vocab) {
+    if (!model) {
+        throw std::runtime_error("Tokenizer model is unavailable");
+    }
+    if (!vocab) {
         throw std::runtime_error("Tokenizer vocabulary is unavailable");
     }
     const int32_t count = llama_vocab_n_tokens(vocab);
@@ -3640,15 +3644,11 @@ bool LlamaWrapper::loadDraftModel(const std::string& draft_path) {
     // Initialize llama.cpp model parameters for draft
     llama_model_params draft_params = llama_model_default_params();
     draft_params.n_gpu_layers = config_.draft_n_gpu_layers;
-    if (config_.use_mmap && config_.use_mlock) {
-        draft_params.load_mode = LLAMA_LOAD_MODE_MMAP_MLOCK;
-    } else if (config_.use_mmap) {
-        draft_params.load_mode = LLAMA_LOAD_MODE_MMAP;
-    } else if (config_.use_mlock) {
-        draft_params.load_mode = LLAMA_LOAD_MODE_MLOCK;
-    } else {
-        draft_params.load_mode = LLAMA_LOAD_MODE_NONE;
-    }
+    draft_params.load_mode = config_.use_mmap
+        ? (config_.use_mlock ? LLAMA_LOAD_MODE_MMAP_MLOCK
+                             : LLAMA_LOAD_MODE_MMAP)
+        : (config_.use_mlock ? LLAMA_LOAD_MODE_MLOCK
+                             : LLAMA_LOAD_MODE_NONE);
     
     // Load draft model
     draft_model_ = llama_model_load_from_file(draft_path.c_str(), draft_params);

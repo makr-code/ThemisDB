@@ -1,10 +1,10 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-12-19"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-28"
 Status: "active"
 AI_Used: true
-AI_Models: "unknown"
+AI_Models: "MAI Code 2"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
@@ -105,6 +105,9 @@ manifest.
 
 - `contracts/read-fastpath-v1.json`: transactional read contract.
 - `contracts/real-llm-v1.json`: fixed-model, fixed-prompt Q4_0 generation.
+- `contracts/themis-llm-http-e2e-v1.json`: model-backed ThemisDB
+  `/api/v1/llm/inference` E2E with source, hardware, server-binary, model
+  digest, client latency and server TTFT/TPOT telemetry.
 - `contracts/transaction-core-v1.json`: read, write and uniform contention.
 - `contracts/transaction-savepoints-v1.json`: stable nested/release savepoint
   latency cases.

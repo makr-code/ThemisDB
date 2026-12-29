@@ -1,0 +1,47 @@
+{
+  "contract_version": 1,
+  "profile": "themis-llm-http-e2e-v1",
+  "workload": {
+    "id": "themisdb:e2e/llm-http-native-inference@1",
+    "endpoint": "/api/v1/llm/inference",
+    "request_transport": "HTTP JSON",
+    "response_contract": "ThemisDB native inference response with model and ThemisDB telemetry",
+    "prompt_sha256": "recorded-per-run",
+    "requested_output_tokens": "recorded-per-run"
+  },
+  "hardware": {
+    "source": "operator-supplied hardware manifest",
+    "required": [
+      "name",
+      "platform",
+      "cpu",
+      "gpu",
+      "ram_bytes"
+    ]
+  },
+  "runtime": {
+    "source_commit": "recorded-per-run",
+    "server_binary_sha256": "required-for-release-evidence",
+    "model_file_sha256": "required-for-release-evidence",
+    "model_sha256": "required-for-release-evidence",
+    "model_identity": "response telemetry must match the pinned model manifest",
+    "build_type": "recorded in run environment"
+  },
+  "execution": {
+    "min_repetitions": 10,
+    "warmup_requests": "operator-supplied and recorded",
+    "concurrency": "operator-supplied and recorded",
+    "timeout_seconds": "operator-supplied and recorded",
+    "source_hash_policy": "request payload, model, source commit and optional server binary are pinned"
+  },
+  "included_benchmarks": [
+    "ThemisLLMHttpE2E/NativeInference/*"
+  ],
+  "comparison_metrics": [
+    "real_time",
+    "generated_tokens_per_second",
+    "e2e_ms",
+    "ttft_ms",
+    "tpot_ms"
+  ]
+}

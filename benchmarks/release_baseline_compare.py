@@ -18,6 +18,11 @@ METRICS = (
     "prefill_ms",
     "decode_ms",
     "generated_tokens",
+    "e2e_ms",
+    "client_e2e_ms",
+    "ttft_ms",
+    "tpot_ms",
+    "prompt_tokens",
 )
 
 
@@ -36,6 +41,13 @@ def compare_baselines(
         raise ValueError(
             "comparison contracts differ; hardware, workload, runtime, "
             "model or execution policy is not identical"
+        )
+    reference_identity = reference.get("input_identity")
+    candidate_identity = candidate.get("input_identity")
+    if reference_identity != candidate_identity:
+        raise ValueError(
+            "baseline input identities differ; model, hardware, request, "
+            "source or server binary is not identical"
         )
 
     comparisons: list[dict[str, Any]] = []

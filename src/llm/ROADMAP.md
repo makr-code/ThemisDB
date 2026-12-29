@@ -1,10 +1,10 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-21"
-Last Updated: "2026-12-27"
+Last Updated: "2026-12-28"
 Status: "review"
 AI_Used: true
-AI_Models: "unknown"
+AI_Models: "MAI Code 2"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Team"
@@ -58,7 +58,12 @@ This plan is a research-backed proposal, not a release commitment. It separates 
 | Security and resilience | Queue rejection, KV exhaustion handling, prompt policy, model-integrity checks, cancellation/resilience tests, and an audit logger exist (`src/llm/continuous_batch_scheduler.cpp`, `src/llm/llm_model_audit_logger.cpp`, `tests/llm/test_llm_resilience.cpp`). | Close end-to-end fault and policy-path coverage; explicitly test that telemetry/audit output does not disclose prompt or secret content. |
 | Governance and maintainability | API contracts, metrics, and module tests are present. Root roadmap records unresolved `llm` coupling to `server` and `query` as a barrier to independent compilation. | Publish versioned benchmark/evaluation artifacts and dependency/capability contracts; define a supported-backend matrix and data-retention/privacy rules. |
 
-**Benchmark evidence boundary:** `tests/llm/bench_continuous_batch_scheduler.cpp` explicitly runs without a loaded model or GPU; `benchmarks/llm/bench_llm_hotpaths.cpp` labels its inference/plugin/embed paths as stubs; and `bench_phase1_flash_attention.cpp` contains simulated timing. These are valid component or harness checks, not model-serving results. `benchmarks/llm/bench_llm_real_models.cpp` provides a real-model path, but results count toward release evidence only when the model, hardware, runtime, workload and output artifact are recorded. Do not promote paper results or synthetic measurements to ThemisDB SLO evidence.
+**Benchmark evidence boundary:** `tests/llm/bench_continuous_batch_scheduler.cpp` explicitly runs without a loaded model or GPU; `benchmarks/llm/bench_llm_hotpaths.cpp` labels its inference/plugin/embed paths as stubs; and `bench_phase1_flash_attention.cpp` contains simulated timing. These are valid component or harness checks, not model-serving results. `benchmarks/llm/bench_llm_real_models.cpp` provides a direct real-model manager path. `benchmarks/llm_http_e2e.py` adds the real production HTTP path through `/api/v1/llm/inference` and records model, request, source, server, hardware, TTFT, TPOT, E2E and concurrency evidence. Results count toward release evidence only when the model, hardware, runtime, source/server hashes, workload and output artifacts are recorded and the runner reports `release_evidence_ready=true`. Do not promote paper results, direct backend measurements or synthetic measurements to ThemisDB HTTP SLO evidence.
+
+- [~] Release-qualify `ThemisLLMHttpE2E/NativeInference` on the supported
+  hardware/backend matrix; the operator runner and provenance contract are
+  implemented, while retained clean-build runs remain execution evidence
+  (Target: v3.0.0).
 
 ### Inference chain contract reconciliation
 

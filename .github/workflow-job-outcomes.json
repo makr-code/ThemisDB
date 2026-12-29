@@ -1606,7 +1606,7 @@
     "reusable-cmake-build.yml": {
       "build": {
         "class": "error-summary",
-        "signature": "34ce1e0023da38a5"
+        "signature": "73108c06b9c167d9"
       }
     },
     "reusable-docker-image-platform.yml": {
