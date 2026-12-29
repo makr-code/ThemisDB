@@ -1,15 +1,15 @@
 <!--
 Author: "ThemisDB Team"
 Created: "2026-11-27"
-Last Updated: "2026-12-22"
+Last Updated: "2026-12-29"
 Status: "stable"
 AI_Used: true
-AI_Models: "unknown"
+AI_Models: "MAI Code 2"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "unknown"
 
-Exact model backend not verifiable from final document text alone.
+Exact model backend for this documentation update: MAI Code 2 (`mai-code-2`).
 -->
 
 # ThemisDB DevDB + Copilot MCP for VS Code
@@ -125,6 +125,15 @@ namespace, tenant, scan, fallback, or shared database.
   server or select its loopback endpoint.
 - **Set Up Local Backend and Model** provides the guided setup below. It runs
   only on explicit invocation, never on extension activation or workspace open.
+- **Planned: authenticated local inference control** is documented in
+  `../../ai_working/DEVDB_VSIX_LOCAL_INFERENCE_CRUD_ARCHITECTURE_PLAN.md`. The
+  future capability is a separate opt-in MCP provider for exact model,
+  placement, runtime-slot, LoRA, job, and session CRUD. It is not part of the
+  current read-only provider, is not available through existing DevDB tools,
+  and does not grant local execution, model loading, GPU access, mutation, or
+  endpoint discovery. Its design requires authenticated per-repository
+  capabilities, explicit destructive consent, productive planner output,
+  exact runtime lease verification, idempotency, and local audit records.
 - **Download a Hugging Face GGUF File** is an explicit Command Palette action;
   no download happens automatically. Enter a public `https://huggingface.co/`
   repository `resolve` URL ending in `.gguf`, a local directory, a new simple
