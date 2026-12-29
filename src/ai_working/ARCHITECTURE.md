@@ -47,7 +47,7 @@ ThemisDB uses wave-driven development (Wave A → B → C → D) coordinated by 
 | Root working directory | `ai_working/` | Wave planning, execution reports, agent collaboration artifacts |
 | Module governance docs | `src/ai_working/` | README, ARCHITECTURE, ROADMAP, CHANGELOG, AUDIT, SECURITY, and enhancement docs |
 | Test scaffold | `tests/ai_working/` | Standard-library Python tests; the CMake file has no C++ test target |
-| Benchmark docs | `benchmarks/ai_working/` | README only; no benchmark source, target, or root registration |
+| Benchmark | `benchmarks/ai_working/` | Python compactor benchmark and runner instructions; no CMake target or root registration |
 
 ## Artifact Lifecycle
 

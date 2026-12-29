@@ -13,7 +13,7 @@
 | Build registration | No `src/ai_working/CMakeLists.txt` or module registration found |
 | Source set size | 0 C++ implementation files or public headers |
 | Focused test presence | Four standard-library Python tests; no C++ target or CTest registration |
-| Benchmark presence | No benchmark code or target |
+| Benchmark presence | Script-only compactor benchmark; no CMake target or reviewed baseline |
 | Governance check | `archive_ai_working.py --check-freshness` checks nine required docs for existence, placeholder content, and minimum size |
 | Current audit score | Not independently measured; historical 10% / target PASS figures are not current evidence |
 | Current findings | Compaction now fails on unreadable input and preserves archive collisions; broader lifecycle and semantic-freshness coverage remains open |
@@ -30,7 +30,7 @@
 - `src/ai_working/SECURITY.md` — security scope and controls documented
 - `tests/ai_working/test_compact.py` — freshness whitespace counting, generated-summary authority label, unreadable-input failure, and collision preservation
 - `tests/ai_working/CMakeLists.txt` — minimum CMake version only; no C++ target or CTest registration
-- `benchmarks/ai_working/README.md` — documentation only; no benchmark target exists
+- `benchmarks/ai_working/README.md` — script-only benchmark instructions; no CMake target
 
 ## Findings
 
