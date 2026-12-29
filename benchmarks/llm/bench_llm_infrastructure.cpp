@@ -113,17 +113,6 @@ BENCHMARK(BM_ModelHandle_MoveSemantics);
 
 // ===== GPU Configuration Benchmarks =====
 
-static void BM_GPUConfig_OptimalLayers(benchmark::State& state) {
-    GPUBackendConfig config;
-    config.auto_detect_optimal_layers = true;
-    
-    for (auto _ : state) {
-        // Stub: determineOptimalGPULayers() call
-        benchmark::DoNotOptimize(config);
-    }
-}
-BENCHMARK(BM_GPUConfig_OptimalLayers);
-
 static void BM_GPUConfig_VRAMTracking(benchmark::State& state) {
     GPUBackendConfig config;
     config.use_gpu_memory_manager = true;
