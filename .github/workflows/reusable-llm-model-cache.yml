@@ -73,7 +73,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/write-run-summary
@@ -93,7 +93,7 @@ jobs:
       model_artifact: ${{ steps.artifact-name.outputs.value }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Derive stable cache key
         id: cache-key

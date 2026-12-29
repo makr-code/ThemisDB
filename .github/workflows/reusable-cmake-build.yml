@@ -321,7 +321,7 @@ jobs:
           esac
 
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: ${{ inputs.fetch_depth }}
           ref: ${{ inputs.source_sha || github.sha }}
@@ -335,7 +335,7 @@ jobs:
 
       - name: Checkout cache tooling for pinned release sources
         if: inputs.source_sha != ''
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
           path: .ci-cache-tools

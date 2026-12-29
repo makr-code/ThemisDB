@@ -88,7 +88,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           # Use PAT or GITHUB_TOKEN; push requires write access
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -277,7 +277,7 @@ jobs:
       (github.event_name == 'push' && contains(github.event.head_commit.message, '[wiki]'))
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0

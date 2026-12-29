@@ -107,7 +107,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/write-run-summary
@@ -166,14 +166,14 @@ jobs:
           echo "Bundled model enabled: ${INCLUDE_TINYLLAMA}"
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ inputs.source_sha || github.sha }}
 
       - name: Checkout telemetry tooling for pinned source
         if: inputs.source_sha != ''
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
           path: .ci-cache-tools

@@ -97,7 +97,7 @@ jobs:
           RUNTIME_GATE_RESULT: ${{ needs.runtime-artifact-gate.result }}
         run: echo "runtime_gate_result=${RUNTIME_GATE_RESULT}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/write-run-summary
@@ -111,7 +111,7 @@ jobs:
     timeout-minutes: 180
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: "Sync declared release submodules"
         shell: bash
@@ -127,7 +127,7 @@ jobs:
     timeout-minutes: 180
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: "Sync declared release submodules"
         shell: bash
@@ -708,7 +708,7 @@ jobs:
       matrix: ${{ fromJSON(needs.prepare-release-matrix.outputs.matrix) }}
     steps:
       - name: Checkout runtime gate from workflow revision
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 

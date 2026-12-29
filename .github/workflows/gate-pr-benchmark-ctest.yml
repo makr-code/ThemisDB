@@ -55,7 +55,7 @@ jobs:
       unregistered_sources: ${{ steps.gate_logic.outputs.unregistered_sources }}
       broken_targets: ${{ steps.gate_logic.outputs.broken_targets }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -347,7 +347,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Write workflow run summary

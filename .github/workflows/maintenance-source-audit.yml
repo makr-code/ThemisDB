@@ -64,7 +64,7 @@ jobs:
       sot_comparison_state: ${{ steps.audit.outputs.sot_comparison_state }}
     steps:
       - name: Checkout exact source branch
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.target_branch || 'develop' }}
           fetch-depth: 0
@@ -177,7 +177,7 @@ jobs:
       issues: write
     steps:
       - name: Checkout audited revision
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.scan.outputs.source_sha }}
           fetch-depth: 0
@@ -331,7 +331,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/write-run-summary
