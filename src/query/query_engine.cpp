@@ -305,6 +305,44 @@ QueryEngine::AqlDispatchOptions QueryEngine::aqlDispatchOptions() const {
     return aql_dispatch_options_;
 }
 
+Result<void> QueryEngine::validateAqlResultLimits(
+	const nlohmann::json& result,
+	const QueryResourceLimits& limits) {
+	const nlohmann::json* rows = nullptr;
+	if (result.is_object() && result.contains("results") &&
+		result["results"].is_array()) {
+		rows = &result["results"];
+	} else if (result.is_object() && result.contains("paths") &&
+	           result["paths"].is_array()) {
+		rows = &result["paths"];
+	} else if (result.is_object() && result.contains("items") &&
+	           result["items"].is_array()) {
+		rows = &result["items"];
+	} else if (result.is_array()) {
+		rows = &result;
+	}
+	if (!rows) {
+		return OkVoid();
+	}
+	if (limits.max_rows > 0 && rows->size() > limits.max_rows) {
+		return Err<void>(
+			errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
+			"result row count " + std::to_string(rows->size()) +
+			" exceeds max_rows limit of " + std::to_string(limits.max_rows));
+	}
+	if (limits.max_memory_bytes > 0) {
+		const auto bytes = rows->dump().size();
+		if (bytes > limits.max_memory_bytes) {
+			return Err<void>(
+				errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED,
+				"serialized result memory " + std::to_string(bytes) +
+				" bytes exceeds max_memory_bytes limit of " +
+				std::to_string(limits.max_memory_bytes));
+		}
+	}
+	return OkVoid();
+}
+
 std::shared_ptr<QueryEngine> QueryEngine::createDefault() {
     auto storage = StorageEngine::createDefault();
     auto index_manager = IndexManager::createDefault();
@@ -1679,6 +1717,39 @@ QueryEngine::executeAndEntities(
 		return stopped(request.stopReason());
 	}
 	return Ok(std::move(entities));
+}
+
+Result<std::vector<BaseEntity>> QueryEngine::executeAndEntitiesAql(
+	const ConjunctiveQuery& q,
+	bool optimize,
+	bool allow_full_scan,
+	const RequestContext& request,
+	StopReason* stop_reason) {
+	if (allow_full_scan) {
+		return executeAndEntitiesWithFallback(
+			q, optimize, request, stop_reason);
+	}
+	if (optimize && secIdx_) {
+		QueryOptimizer optimizer(*secIdx_);
+		StopReason planning_stop = StopReason::None;
+		auto plan = optimizer.chooseOrderForAndQuery(
+			q, request, &planning_stop);
+		if (planning_stop != StopReason::None) {
+			if (stop_reason) {
+				*stop_reason = planning_stop;
+			}
+			return Err<std::vector<BaseEntity>>(
+				planning_stop == StopReason::Cancelled
+					? errors::ErrorCode::ERR_QUERY_CANCELLED
+					: errors::ErrorCode::ERR_QUERY_TIMEOUT,
+				planning_stop == StopReason::Cancelled
+					? "AQL planning cancelled"
+					: "AQL planning deadline exceeded");
+		}
+		return optimizer.executeOptimizedEntities(
+			*this, q, plan, request, stop_reason);
+	}
+	return executeAndEntities(q, request, stop_reason);
 }
 
 std::vector<std::string>
@@ -5643,6 +5714,51 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 	std::vector<nlohmann::json> results;
 	bool join_corruption_observed = false;
 	std::string join_corruption_pk;
+	const auto join_limits = aqlDispatchOptions().limits;
+	std::size_t join_result_bytes = 0;
+	bool join_resource_exhausted = false;
+	errors::ErrorCode join_resource_code =
+		errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED;
+	std::string join_resource_message;
+	const auto markJoinRowLimitExceeded = [&]() {
+		if (join_limits.max_rows == 0 ||
+		    results.size() < join_limits.max_rows) {
+			return false;
+		}
+		join_resource_exhausted = true;
+		join_resource_code =
+			errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED;
+		join_resource_message =
+			"result row count exceeds max_rows limit of " +
+			std::to_string(join_limits.max_rows);
+		return true;
+	};
+	const auto appendJoinResult = [&](nlohmann::json row) {
+		if (join_limits.max_rows > 0 &&
+		    results.size() >= join_limits.max_rows) {
+			join_resource_exhausted = true;
+			join_resource_message =
+				"result row count exceeds max_rows limit of " +
+				std::to_string(join_limits.max_rows);
+			return false;
+		}
+		const auto row_bytes = row.dump().size();
+		if (join_limits.max_memory_bytes > 0 &&
+		    (join_result_bytes > join_limits.max_memory_bytes ||
+		     row_bytes >
+		         join_limits.max_memory_bytes - join_result_bytes)) {
+			join_resource_exhausted = true;
+			join_resource_code =
+				errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED;
+			join_resource_message =
+				"serialized result exceeds max_memory_bytes limit of " +
+				std::to_string(join_limits.max_memory_bytes);
+			return false;
+		}
+		join_result_bytes += row_bytes;
+		results.emplace_back(std::move(row));
+		return true;
+	};
 	std::function<bool(const nlohmann::json&)> contains_automl_call;
 	contains_automl_call = [&](const nlohmann::json& node) {
 		if (node.is_object()) {
@@ -5819,6 +5935,16 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 					if (shouldStopJoin()) {
 						return false;
 					}
+					if (join_limits.max_memory_bytes > 0 &&
+					    value.size() > join_limits.max_memory_bytes) {
+						join_resource_exhausted = true;
+						join_resource_code =
+							errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED;
+						join_resource_message =
+							"candidate row exceeds max_memory_bytes limit of " +
+							std::to_string(join_limits.max_memory_bytes);
+						return false;
+					}
 					std::string pk = KeySchema::extractPrimaryKey(key);
 					std::vector<uint8_t> blob(value.begin(), value.end());
 					try {
@@ -5851,6 +5977,16 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 							bucket_it->second.push_back(doc);
 						}
 					} catch (const std::exception&) {
+						if (join_limits.max_memory_bytes > 0 &&
+						    value.size() > join_limits.max_memory_bytes) {
+							join_resource_exhausted = true;
+							join_resource_code =
+								errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED;
+							join_resource_message =
+								"serialized result exceeds max_memory_bytes limit of " +
+								std::to_string(join_limits.max_memory_bytes);
+							return false;
+						}
 						join_corruption_observed = true;
 						join_corruption_pk = std::move(pk);
 						return false;
@@ -5863,6 +5999,10 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				}
 				if (shouldStopJoin()) {
 					return stopped(observed_join_stop);
+				}
+				if (join_resource_exhausted) {
+					return Err<std::vector<nlohmann::json>>(
+						join_resource_code, join_resource_message);
 				}
 				if (join_corruption_observed) {
 					return Err<std::vector<nlohmann::json>>(
@@ -5993,13 +6133,18 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 					}
 				
 					if (return_node) {
+						if (markJoinRowLimitExceeded()) {
+							return;
+						}
 						auto result_or_err = evaluateExpression(return_node->expression, ctx);
 						if (!result_or_err) {
 							// Expression evaluation failed - log and skip this result
 							THEMIS_WARN("Expression evaluation failed in join: {}", result_or_err.error().message());
 							continue;
 						}
-						results.emplace_back(std::move(*result_or_err));
+						if (!appendJoinResult(std::move(*result_or_err))) {
+							return;
+						}
 					}
 				}
 			};
@@ -6023,6 +6168,16 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 					if (shouldStopJoin()) {
 						return false;
 					}
+					if (join_limits.max_memory_bytes > 0 &&
+					    value.size() > join_limits.max_memory_bytes) {
+						join_resource_exhausted = true;
+						join_resource_code =
+							errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED;
+						join_resource_message =
+							"candidate row exceeds max_memory_bytes limit of " +
+							std::to_string(join_limits.max_memory_bytes);
+						return false;
+					}
 					std::string pk = KeySchema::extractPrimaryKey(key);
 					std::vector<uint8_t> blob(value.begin(), value.end());
 					try {
@@ -6044,6 +6199,10 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				if (shouldStopJoin()) {
 					return stopped(observed_join_stop);
 				}
+				if (join_resource_exhausted) {
+					return Err<std::vector<nlohmann::json>>(
+						join_resource_code, join_resource_message);
+				}
 				if (join_corruption_observed) {
 					return Err<std::vector<nlohmann::json>>(
 						errors::ErrorCode::ERR_STORAGE_CORRUPTION,
@@ -6053,10 +6212,15 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				std::sort(ordered_probe_docs.begin(), ordered_probe_docs.end(), stableJsonLess);
 				for (const auto& doc : ordered_probe_docs) {
 					processProbeDoc(doc);
-					if (shouldStopJoin() || automl_let_evaluation_failed) {
+					if (shouldStopJoin() || automl_let_evaluation_failed ||
+					    join_resource_exhausted) {
 						break;
 					}
 				}
+			}
+			if (join_resource_exhausted) {
+				return Err<std::vector<nlohmann::json>>(
+					join_resource_code, join_resource_message);
 			}
 			if (automl_let_evaluation_failed) {
 				return Err<std::vector<nlohmann::json>>(
@@ -6136,13 +6300,19 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				
 				// Evaluate RETURN expression
 				if (return_node) {
+					if (markJoinRowLimitExceeded()) {
+						return;
+					}
 					auto result_or_err = evaluateExpression(return_node->expression, ctx);
 					if (!result_or_err) {
 						// Expression evaluation failed - log and skip this result
 						THEMIS_WARN("Expression evaluation failed in nested loop join: {}", result_or_err.error().message());
 						return;
 					}
-					results.emplace_back(std::move(*result_or_err));
+					if (!appendJoinResult(std::move(*result_or_err))) {
+						join_stopped = true;
+						return;
+					}
 				}
 				return;
 			}
@@ -6157,7 +6327,7 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				auto ordered_cte_docs = cte_data.value();
 				std::sort(ordered_cte_docs.begin(), ordered_cte_docs.end(), stableJsonLess);
 				for (const auto& doc : ordered_cte_docs) {
-					if (shouldStopJoin()) {
+					if (shouldStopJoin() || join_resource_exhausted) {
 						join_stopped = true;
 						return;
 					}
@@ -6199,6 +6369,16 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 			
 			auto nested_scan = db_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
 				if (shouldStopJoin()) {
+					return false;
+				}
+				if (join_limits.max_memory_bytes > 0 &&
+				    value.size() > join_limits.max_memory_bytes) {
+					join_resource_exhausted = true;
+					join_resource_code =
+						errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED;
+					join_resource_message =
+						"candidate row exceeds max_memory_bytes limit of " +
+						std::to_string(join_limits.max_memory_bytes);
 					return false;
 				}
 				if (automl_scan_limit != 0 &&
@@ -6244,6 +6424,11 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				nested_scan_failed = true;
 				nested_scan_code = nested_scan.error().code();
 				nested_scan_context = nested_scan.error().context();
+			} else if (join_resource_exhausted) {
+				join_stopped = true;
+				nested_scan_failed = true;
+				nested_scan_code = join_resource_code;
+				nested_scan_context = join_resource_message;
 			} else if (join_corruption_observed) {
 				join_stopped = true;
 				nested_scan_failed = true;
@@ -6268,7 +6453,8 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 			std::sort(ordered_scan_docs.begin(), ordered_scan_docs.end(), stableJsonLess);
 
 			for (const auto& doc : ordered_scan_docs) {
-				if (join_stopped || shouldStopJoin()) {
+				if (join_stopped || shouldStopJoin() ||
+				    join_resource_exhausted) {
 					join_stopped = true;
 					break;
 				}
@@ -6282,6 +6468,10 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 		};
 		
 		nestedLoop(0, initial_context);
+		if (join_resource_exhausted) {
+			return Err<std::vector<nlohmann::json>>(
+				join_resource_code, join_resource_message);
+		}
 		if (automl_let_evaluation_failed) {
 			return Err<std::vector<nlohmann::json>>(
 				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
@@ -7574,6 +7764,13 @@ QueryEngine::executeVectorGeoQuery(
 	auto span = Tracer::startSpan("QueryEngine.executeVectorGeoQuery");
 	span.setAttribute("query.table", q.table);
 	span.setAttribute("query.k", static_cast<int64_t>(q.k));
+	if (!db_ || !secIdx_) {
+		return Err<std::vector<VectorGeoResult>>(
+			!db_ ? errors::ErrorCode::ERR_STORAGE_NOT_OPEN
+			     : errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
+			"Vector+Geo execution provider is unavailable");
+	}
+	std::atomic<bool> hybrid_corruption{false};
 
 	const auto request_error = [&request]()
 		-> std::optional<Result<std::vector<VectorGeoResult>>> {
@@ -7909,7 +8106,10 @@ QueryEngine::executeVectorGeoQuery(
 				std::vector<uint8_t> blob(value.begin(), value.end());
 				BaseEntity entity = BaseEntity::deserialize(pk, blob);
 				doc = nlohmann::json::parse(entity.toJson());
-			} catch (...) { return true; }
+			} catch (...) {
+				hybrid_corruption.store(true, std::memory_order_relaxed);
+				return false;
+			}
 			if (!doc.contains(q.vector_field) || !doc[q.vector_field].is_array()) {
 			  return true;
 			}
@@ -7932,6 +8132,11 @@ QueryEngine::executeVectorGeoQuery(
 		if (!scan) {
 			return Err<std::vector<VectorGeoResult>>(
 				scan.error().code(), scan.error().context());
+		}
+		if (hybrid_corruption.load(std::memory_order_relaxed)) {
+			return Err<std::vector<VectorGeoResult>>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"Cannot deserialize Vector+Geo candidate row");
 		}
 		if (auto stopped = request_error()) {
 			return std::move(*stopped);
@@ -7959,8 +8164,10 @@ QueryEngine::executeVectorGeoQuery(
 					const auto entity = BaseEntity::deserialize(r.pk, *val_opt);
 					r.entity = nlohmann::json::parse(entity.toJson());
 				} catch (const std::exception& error) {
-					THEMIS_WARN("VectorGeo: cannot decode entity '{}': {}", r.pk, error.what());
-					continue;
+					return Err<std::vector<VectorGeoResult>>(
+						errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+						"Cannot decode Vector+Geo entity '" + r.pk +
+							"': " + error.what());
 				}
 			}
 			results.emplace_back(std::move(r));
@@ -8063,7 +8270,11 @@ QueryEngine::executeVectorGeoQuery(
 							BaseEntity entity = BaseEntity::deserialize(vr[i].pk, *blobs[i]);
 							doc = nlohmann::json::parse(entity.toJson());
 						}
-						catch (...) { continue; }
+						catch (...) {
+							hybrid_corruption.store(
+								true, std::memory_order_relaxed);
+							continue;
+						}
 						EvaluationContext ctx; ctx.bind("doc", doc);
 						bool matches = evaluateCondition(q.spatial_filter, ctx);
 						for (const auto& extra_filter : q.extra_filters) {
@@ -8087,6 +8298,16 @@ QueryEngine::executeVectorGeoQuery(
 				}
 			for (auto& b : buckets) {
 				results.insert(results.end(), std::make_move_iterator(b.begin()), std::make_move_iterator(b.end()));
+			}
+			if (request.shouldStop()) {
+				if (auto stopped = request_error()) {
+					return std::move(*stopped);
+				}
+			}
+			if (hybrid_corruption.load(std::memory_order_relaxed)) {
+				return Err<std::vector<VectorGeoResult>>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"Cannot deserialize Vector+Geo spatial result row");
 			}
 			// Sort by vector distance and keep top-k
 			tbb::parallel_sort(results.begin(), results.end(), [](const auto& a, const auto& b){
@@ -8166,7 +8387,10 @@ QueryEngine::executeVectorGeoQuery(
 					}
 					spatialCandidates.push_back(r.primary_key);
 					entityCache.try_emplace(r.primary_key, std::move(doc));
-				} catch (...) { /* skip */ }
+				} catch (...) {
+					hybrid_corruption.store(
+						true, std::memory_order_relaxed);
+				}
 			}
 		} else {
 			THEMIS_WARN("SpatialIndexManager available but could not extract BBox from filter, falling back to full scan");
@@ -8200,14 +8424,19 @@ QueryEngine::executeVectorGeoQuery(
 					entityCache.try_emplace(pk, std::move(entity));
 				}
 			} catch (...) {
-       THEMIS_WARN("query_engine: unhandled exception caught");
-				// Skip invalid JSON
+				hybrid_corruption.store(true, std::memory_order_relaxed);
+				return false;
 			}
 			return true;
 		});
 		if (!scan) {
 			return Err<std::vector<VectorGeoResult>>(
 				scan.error().code(), scan.error().context());
+		}
+		if (hybrid_corruption.load(std::memory_order_relaxed)) {
+			return Err<std::vector<VectorGeoResult>>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"Cannot deserialize Vector+Geo full-scan row");
 		}
 	}
 	
@@ -8232,12 +8461,20 @@ QueryEngine::executeVectorGeoQuery(
 					for (auto& ef : q.extra_filters) { if (!evaluateCondition(ef, ctx)) { extraOK=false; break; } }
 				}
 				if (spatialOK && extraOK) { spatialCandidates.push_back(pk); tmpCache.try_emplace(pk, std::move(entity)); }
-			} catch (...) { /* skip */ }
+			} catch (...) {
+				hybrid_corruption.store(true, std::memory_order_relaxed);
+				return false;
+			}
 			return true;
 		});
 		if (!scan) {
 			return Err<std::vector<VectorGeoResult>>(
 				scan.error().code(), scan.error().context());
+		}
+		if (hybrid_corruption.load(std::memory_order_relaxed)) {
+			return Err<std::vector<VectorGeoResult>>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"Cannot deserialize Vector+Geo fallback row");
 		}
 		// merge cache
 		for (auto &kv : tmpCache) { entityCache.try_emplace(kv.first, std::move(kv.second)); }
@@ -8378,9 +8615,32 @@ QueryEngine::executeVectorGeoQuery(
 // Content + Geo: Fulltext + Spatial hybrid search
 Result<std::vector<QueryEngine::ContentGeoResult>>
 QueryEngine::executeContentGeoQuery(const ContentGeoQuery& q) const {
+	return executeContentGeoQuery(q, RequestContext{});
+}
+
+Result<std::vector<QueryEngine::ContentGeoResult>>
+QueryEngine::executeContentGeoQuery(
+	const ContentGeoQuery& q,
+	const RequestContext& request) const {
 	auto span = Tracer::startSpan("QueryEngine.executeContentGeoQuery");
 	span.setAttribute("query.table", q.table);
 	span.setAttribute("query.fulltext", q.fulltext_query);
+	if (!db_ || !secIdx_) {
+		return Err<std::vector<ContentGeoResult>>(
+			!db_ ? errors::ErrorCode::ERR_STORAGE_NOT_OPEN
+			     : errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
+			"Content+Geo execution provider is unavailable");
+	}
+	const auto stopped = request.stopReason();
+	if (stopped != StopReason::None) {
+		return Err<std::vector<ContentGeoResult>>(
+			stopped == StopReason::Cancelled
+				? errors::ErrorCode::ERR_QUERY_CANCELLED
+				: errors::ErrorCode::ERR_QUERY_TIMEOUT,
+			stopped == StopReason::Cancelled
+				? "Content+Geo query cancelled"
+				: "Content+Geo query deadline exceeded");
+	}
 
 	// QE-2: enforce collection-level access control before any I/O
 	const auto access_config = snapshotCollectionAccessConfig();
@@ -8393,6 +8653,7 @@ QueryEngine::executeContentGeoQuery(const ContentGeoQuery& q) const {
 	}
 
 	std::vector<ContentGeoResult> results = {};
+	std::atomic<bool> content_corruption{false};
 
 	if (!q.spatial_filter) {
 		return Err<std::vector<ContentGeoResult>>(errors::ErrorCode::ERR_QUERY_INVALID_INPUT, "Content+Geo query requires spatial_filter");
@@ -8419,7 +8680,19 @@ QueryEngine::executeContentGeoQuery(const ContentGeoQuery& q) const {
 	if (fulltextFirst) {
 		// Phase 1: Fulltext search
 		auto child1 = Tracer::startSpan("phase1.fulltext_search");
-		auto [st, ftResults] = secIdx_->scanFulltextWithScores(q.table, q.text_field, q.fulltext_query, q.limit);
+		StopReason fulltext_stop = StopReason::None;
+		auto [st, ftResults] = secIdx_->scanFulltextWithScores(
+			q.table, q.text_field, q.fulltext_query, q.limit,
+			request, &fulltext_stop);
+		if (fulltext_stop != StopReason::None) {
+			return Err<std::vector<ContentGeoResult>>(
+				fulltext_stop == StopReason::Cancelled
+					? errors::ErrorCode::ERR_QUERY_CANCELLED
+					: errors::ErrorCode::ERR_QUERY_TIMEOUT,
+				fulltext_stop == StopReason::Cancelled
+					? "Content+Geo query cancelled"
+					: "Content+Geo query deadline exceeded");
+		}
 		if (!st.ok) {
 			child1.setStatus(false, st.message);
 			span.setStatus(false, st.message);
@@ -8444,7 +8717,7 @@ QueryEngine::executeContentGeoQuery(const ContentGeoQuery& q) const {
 		const auto& blobs = blobs_result.value();
 		const size_t n = pks.size(); const size_t T = std::max<unsigned>(1, std::thread::hardware_concurrency()); const size_t CHUNK = std::max<std::size_t>(64,(n+T-1)/T);
 		std::vector<std::vector<ContentGeoResult>> buckets((n+CHUNK-1)/CHUNK); tbb::task_group tg;
-		for (size_t bi = 0; bi < buckets.size(); ++bi){ tg.run([&,bi](){ size_t start=bi*CHUNK; size_t end=std::min(start+CHUNK,n); std::vector<ContentGeoResult> buf; buf.reserve(end-start); for(size_t i=start;i<end;++i){ if(!blobs[i].has_value()) continue; nlohmann::json doc; try { auto entity = BaseEntity::deserialize(pks[i], *blobs[i]); doc = nlohmann::json::parse(entity.toJson()); } catch (...) { continue; } EvaluationContext ctx; ctx.bind("doc", doc); if(!evaluateCondition(q.spatial_filter, ctx)) continue; ContentGeoResult r; r.pk=pks[i]; const auto bm25_it = bm25.find(pks[i]); r.bm25_score = (bm25_it != bm25.end()) ? bm25_it->second : 0.0; r.entity=std::move(doc); if(q.boost_by_distance && q.center_point){ const auto& docRef=r.entity; if(docRef.contains(q.geom_field)){ nlohmann::json geom; if(docRef[q.geom_field].is_string()){ try { geom=nlohmann::json::parse(docRef[q.geom_field].get<std::string>()); } catch (...) {} } else if(docRef[q.geom_field].is_object()){ geom=docRef[q.geom_field]; } if(!geom.is_null() && geom.contains("type") && geom["type"]=="Point" && geom.contains("coordinates") && geom["coordinates"].is_array() && geom["coordinates"].size()>=2){ double x=geom["coordinates"][0].get<double>(); double y=geom["coordinates"][1].get<double>(); double cx=(*q.center_point)[0]; double cy=(*q.center_point)[1]; double dx=x-cx; double dy=y-cy; r.geo_distance=std::sqrt(dx*dx+dy*dy); } } } buf.emplace_back(std::move(r)); } buckets[bi]=std::move(buf); }); }
+		for (size_t bi = 0; bi < buckets.size(); ++bi){ tg.run([&,bi](){ size_t start=bi*CHUNK; size_t end=std::min(start+CHUNK,n); std::vector<ContentGeoResult> buf; buf.reserve(end-start); for(size_t i=start;i<end;++i){ if ((i & 63U) == 0U && request.shouldStop()) return; if(!blobs[i].has_value()) { content_corruption.store(true, std::memory_order_relaxed); continue; } nlohmann::json doc; try { auto entity = BaseEntity::deserialize(pks[i], *blobs[i]); doc = nlohmann::json::parse(entity.toJson()); } catch (...) { content_corruption.store(true, std::memory_order_relaxed); continue; } EvaluationContext ctx; ctx.bind("doc", doc); if(!evaluateCondition(q.spatial_filter, ctx)) continue; ContentGeoResult r; r.pk=pks[i]; const auto bm25_it = bm25.find(pks[i]); r.bm25_score = (bm25_it != bm25.end()) ? bm25_it->second : 0.0; r.entity=std::move(doc); if(q.boost_by_distance && q.center_point){ const auto& docRef=r.entity; if(docRef.contains(q.geom_field)){ nlohmann::json geom; if(docRef[q.geom_field].is_string()){ try { geom=nlohmann::json::parse(docRef[q.geom_field].get<std::string>()); } catch (...) {} } else if(docRef[q.geom_field].is_object()){ geom=docRef[q.geom_field]; } if(!geom.is_null() && geom.contains("type") && geom["type"]=="Point" && geom.contains("coordinates") && geom["coordinates"].is_array() && geom["coordinates"].size()>=2){ double x=geom["coordinates"][0].get<double>(); double y=geom["coordinates"][1].get<double>(); double cx=(*q.center_point)[0]; double cy=(*q.center_point)[1]; double dx=x-cx; double dy=y-cy; r.geo_distance=std::sqrt(dx*dx+dy*dy); } } } buf.emplace_back(std::move(r)); } buckets[bi]=std::move(buf); }); }
 		// [WAVE3B-FIX: blocking_no_timeout — query_engine.cpp inline tg.wait()]
 		// Replace inline tg.wait() (advisory post-fact) with tbbWaitWithTimeout()
 		// so stalled content-geo morsels are cancelled within the query timeout.
@@ -8452,6 +8725,8 @@ QueryEngine::executeContentGeoQuery(const ContentGeoQuery& q) const {
 		tbbWaitWithTimeout(tg, audit_config.audit_logger,
 		                   audit_config.query_timeout_ms,
 		                   "content_geo_spatial_filter");
+		if (request.shouldStop()) { return Err<std::vector<ContentGeoResult>>(request.stopReason() == StopReason::Cancelled ? errors::ErrorCode::ERR_QUERY_CANCELLED : errors::ErrorCode::ERR_QUERY_TIMEOUT, request.stopReason() == StopReason::Cancelled ? "Content+Geo query cancelled" : "Content+Geo query deadline exceeded"); }
+		if (content_corruption.load(std::memory_order_relaxed)) { return Err<std::vector<ContentGeoResult>>(errors::ErrorCode::ERR_STORAGE_CORRUPTION, "Cannot deserialize Content+Geo result row"); }
 		for(auto &b : buckets){ results.insert(results.end(), std::make_move_iterator(b.begin()), std::make_move_iterator(b.end())); }
 		child2.setAttribute("spatial_results", static_cast<int64_t>(results.size())); child2.setStatus(true);
 	} else {
@@ -8479,7 +8754,9 @@ QueryEngine::executeContentGeoQuery(const ContentGeoQuery& q) const {
 						blobs_result.error().context());
 				}
 				const auto& blobs = blobs_result.value();
-				for (size_t i = 0; i < indexResults.size();++i){ if(!blobs[i].has_value()) continue; try { auto entity = BaseEntity::deserialize(indexResults[i].primary_key, *blobs[i]); nlohmann::json doc = nlohmann::json::parse(entity.toJson()); spatialCandidates.emplace_back(indexResults[i].primary_key); cache.emplace(indexResults[i].primary_key, std::move(doc));} catch (...) {} }
+				for (size_t i = 0; i < indexResults.size();++i){ if(!blobs[i].has_value()) continue; try { auto entity = BaseEntity::deserialize(indexResults[i].primary_key, *blobs[i]); nlohmann::json doc = nlohmann::json::parse(entity.toJson()); spatialCandidates.emplace_back(indexResults[i].primary_key); cache.emplace(indexResults[i].primary_key, std::move(doc));} catch (...) { content_corruption.store(true, std::memory_order_relaxed); } }
+				if (request.shouldStop()) { return Err<std::vector<ContentGeoResult>>(request.stopReason() == StopReason::Cancelled ? errors::ErrorCode::ERR_QUERY_CANCELLED : errors::ErrorCode::ERR_QUERY_TIMEOUT, request.stopReason() == StopReason::Cancelled ? "Content+Geo query cancelled" : "Content+Geo query deadline exceeded"); }
+				if (content_corruption.load(std::memory_order_relaxed)) { return Err<std::vector<ContentGeoResult>>(errors::ErrorCode::ERR_STORAGE_CORRUPTION, "Cannot deserialize Content+Geo spatial candidate"); }
 			} else {
 				childS.setAttribute("method","bbox_extract_failed_fallback_scan");
 			}

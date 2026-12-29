@@ -31,6 +31,8 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
        _stem STREQUAL "test_api_grpc_server")
         target_sources(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
+            ${THEMIS_ROOT_DIR}/src/api/graphql.cpp
+            ${THEMIS_ROOT_DIR}/src/api/graphql_aql_resolver.cpp
         )
         list(REMOVE_ITEM _api_test_libs GTest::gtest_main)
         if(TEST_GMOCK_LIB)
@@ -80,15 +82,13 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
     )
     set(_aql_windows_focus FALSE)
     if(WIN32 AND _stem STREQUAL "test_api_aql_fulltext_deadline" AND
-       TARGET themis_query AND TARGET themis_graph AND TARGET themis_timeseries)
+       TARGET themis_network AND TARGET themis_query AND TARGET themis_graph AND
+       TARGET themis_timeseries)
         set(_aql_windows_focus TRUE)
-        # Keep one GTest registry while linking only the handler's required modules.
+        # Keep one GTest registry and consume production-owned handler sources
+        # through their canonical modular targets.
         target_sources(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
-            ${THEMIS_ROOT_DIR}/src/server/query_api_handler.cpp
-            ${THEMIS_ROOT_DIR}/src/server/chunked_response_writer.cpp
-            ${THEMIS_ROOT_DIR}/src/security/query_masking_policy.cpp
-            ${THEMIS_ROOT_DIR}/src/llm/llm_interaction_store.cpp
         )
         target_include_directories(${_target} PRIVATE
             ${CMAKE_BINARY_DIR}/proto_generated
@@ -97,6 +97,7 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
         target_compile_definitions(${_target} PRIVATE ${THEMIS_GLOBAL_COMPILE_DEFINITIONS})
         target_link_libraries(${_target} PRIVATE
             GTest::gtest
+            themis_network
             themis_query
             themis_graph
             themis_timeseries

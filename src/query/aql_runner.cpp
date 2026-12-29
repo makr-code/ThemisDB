@@ -12,7 +12,6 @@
 #include "query/aql_runner.h"
 #include <stdexcept>
 #include "query/query_compiler.h"
-#include "query/query_optimizer.h"
 #include "query/query_plan_visualizer.h"
 #include "query/runtime_reoptimizer.h"
 #include "query/mutation_transaction.h"
@@ -44,6 +43,8 @@ static query::QueryCompiler& getJitCompiler() {
 static thread_local query::QueryEngine* tl_jit_engine = nullptr;
 static thread_local const query::RequestContext* tl_jit_request = nullptr;
 static thread_local query::StopReason* tl_jit_stop_reason = nullptr;
+static thread_local const query::QueryEngine::AqlDispatchOptions*
+    tl_jit_dispatch = nullptr;
 
 /**
  * @brief Get Nlp Analyzer.
@@ -185,32 +186,11 @@ static Result<nlohmann::json> finalizeAqlDispatchResult(
     }
 
     auto& doc = *result;
-    nlohmann::json* rows = nullptr;
-    if (doc.is_object() && doc.contains("results") && doc["results"].is_array()) {
-        rows = &doc["results"];
-    } else if (doc.is_object() && doc.contains("paths") && doc["paths"].is_array()) {
-        rows = &doc["paths"];
-    } else if (doc.is_array()) {
-        rows = &doc;
-    }
-
-    if (rows && dispatch.limits.max_rows > 0 &&
-        rows->size() > dispatch.limits.max_rows) {
+    const auto limit_result =
+        query::QueryEngine::validateAqlResultLimits(doc, dispatch.limits);
+    if (!limit_result) {
         return Err<nlohmann::json>(
-            errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
-            "result row count " + std::to_string(rows->size()) +
-            " exceeds max_rows limit of " +
-            std::to_string(dispatch.limits.max_rows));
-    }
-    if (rows && dispatch.limits.max_memory_bytes > 0) {
-        const std::string serialized = rows->dump();
-        if (serialized.size() > dispatch.limits.max_memory_bytes) {
-            return Err<nlohmann::json>(
-                errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED,
-                "serialized result memory " + std::to_string(serialized.size()) +
-                " bytes exceeds max_memory_bytes limit of " +
-                std::to_string(dispatch.limits.max_memory_bytes));
-        }
+            limit_result.error().code(), limit_result.error().context());
     }
 
     if (doc.is_object() && !doc.contains("terminal_outcome")) {
@@ -326,12 +306,20 @@ static Result<nlohmann::json> executeAqlImpl(
             ? engine.executeJoin(
                   query_ptr->for_nodes, query_ptr->filters,
                   query_ptr->let_nodes, query_ptr->return_node,
-                  query_ptr->sort, query_ptr->limit, *request,
+                  query_ptr->sort,
+                  dispatch.ignore_aql_limit
+                      ? std::shared_ptr<query::LimitNode>{}
+                      : query_ptr->limit,
+                  *request,
                   &semantic_stop, nullptr, dispatch.automl_predictor)
             : engine.executeJoin(
                   query_ptr->for_nodes, query_ptr->filters,
                   query_ptr->let_nodes, query_ptr->return_node,
-                  query_ptr->sort, query_ptr->limit, nullptr,
+                  query_ptr->sort,
+                  dispatch.ignore_aql_limit
+                      ? std::shared_ptr<query::LimitNode>{}
+                      : query_ptr->limit,
+                  nullptr,
                   nullptr, nullptr, dispatch.automl_predictor);
         if (semantic_stop != query::StopReason::None) {
             *effective_stop_reason = semantic_stop;
@@ -389,7 +377,9 @@ static Result<nlohmann::json> executeAqlImpl(
     }
     // Content+Geo hybrid dispatch (FULLTEXT + PROXIMITY)
     if (tr.content_geo.has_value()) {
-        auto result = engine.executeContentGeoQuery(*tr.content_geo);
+        auto result = request
+            ? engine.executeContentGeoQuery(*tr.content_geo, *request)
+            : engine.executeContentGeoQuery(*tr.content_geo);
         if (shouldStop()) {
             return stopped();
         }
@@ -586,10 +576,18 @@ static Result<nlohmann::json> executeAqlImpl(
         query::StopReason join_stop = query::StopReason::None;
         auto result = request
             ? engine.executeJoin(j.for_nodes, j.filters, j.let_nodes, j.return_node,
-                                j.sort, j.limit, *request, &join_stop, nullptr,
+                                j.sort,
+                                dispatch.ignore_aql_limit
+                                    ? std::shared_ptr<query::LimitNode>{}
+                                    : j.limit,
+                                *request, &join_stop, nullptr,
                                 dispatch.automl_predictor)
             : engine.executeJoin(j.for_nodes, j.filters, j.let_nodes, j.return_node,
-                                j.sort, j.limit, nullptr, nullptr, nullptr,
+                                j.sort,
+                                dispatch.ignore_aql_limit
+                                    ? std::shared_ptr<query::LimitNode>{}
+                                    : j.limit,
+                                nullptr, nullptr, nullptr,
                                 dispatch.automl_predictor);
         if (join_stop != query::StopReason::None) {
             *effective_stop_reason = join_stop;
@@ -627,23 +625,18 @@ static Result<nlohmann::json> executeAqlImpl(
         -> Result<query::QueryResult> {
             query::StopReason local_stop = query::StopReason::None;
             auto* stop = tl_jit_stop_reason ? tl_jit_stop_reason : &local_stop;
-            const auto active_dispatch = tl_jit_engine->aqlDispatchOptions();
+            const auto active_dispatch = tl_jit_dispatch
+                ? *tl_jit_dispatch
+                : tl_jit_engine->aqlDispatchOptions();
             Result<std::vector<BaseEntity>> res =
                 Err<std::vector<BaseEntity>>(
                     errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
                     "AQL execution dispatch did not run");
-            if (tl_jit_request && active_dispatch.allow_full_scan) {
-                res = tl_jit_engine->executeAndEntitiesWithFallback(
+            if (tl_jit_request) {
+                res = tl_jit_engine->executeAndEntitiesAql(
                     conj_query, active_dispatch.optimize,
+                    active_dispatch.allow_full_scan,
                     *tl_jit_request, stop);
-            } else if (tl_jit_request && active_dispatch.optimize) {
-                query::QueryOptimizer optimizer;  // replaced below when concrete index is configured
-                (void)optimizer;
-                res = tl_jit_engine->executeAndEntities(
-                    conj_query, *tl_jit_request, stop);
-            } else if (tl_jit_request) {
-                res = tl_jit_engine->executeAndEntities(
-                    conj_query, *tl_jit_request, stop);
             } else if (active_dispatch.allow_full_scan) {
                 res = tl_jit_engine->executeAndEntitiesWithFallback(
                     conj_query, active_dispatch.optimize);
@@ -654,32 +647,12 @@ static Result<nlohmann::json> executeAqlImpl(
                 return Err<query::QueryResult>(
                     res.error().code(), res.error().message());
             }
-            if (active_dispatch.limits.max_rows > 0 &&
-                res->size() > active_dispatch.limits.max_rows) {
-                return Err<query::QueryResult>(
-                    errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
-                    "result row count " + std::to_string(res->size()) +
-                    " exceeds max_rows limit of " +
-                    std::to_string(active_dispatch.limits.max_rows));
-            }
             query::QueryResult qr;
             qr.rows.reserve(res.value().size());
             for (auto& e : *res) {
                 try {
                     auto row = entityToResultRow(e);
                     const auto row_bytes = row.dump().size();
-                    if (active_dispatch.limits.max_memory_bytes > 0 &&
-                        (qr.bytes_examined >
-                             active_dispatch.limits.max_memory_bytes ||
-                         row_bytes >
-                             active_dispatch.limits.max_memory_bytes -
-                                 qr.bytes_examined)) {
-                        return Err<query::QueryResult>(
-                            errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED,
-                            "result rows exceed max_memory_bytes limit of " +
-                            std::to_string(
-                                active_dispatch.limits.max_memory_bytes));
-                    }
                     qr.bytes_examined += row_bytes;
                     qr.bytes_returned += row_bytes;
                     qr.rows.push_back(std::move(row));
@@ -699,10 +672,16 @@ static Result<nlohmann::json> executeAqlImpl(
 
     tl_jit_request = request;
     tl_jit_stop_reason = stop_reason;
+    tl_jit_dispatch = &dispatch;
+    struct JitThreadStateReset {
+        ~JitThreadStateReset() {
+            tl_jit_request = nullptr;
+            tl_jit_stop_reason = nullptr;
+            tl_jit_dispatch = nullptr;
+        }
+    } jit_thread_state_reset;
     auto compiled = jit.compile(aql, {}, exec_fn);
     auto jit_result = jit.execute(compiled, {});
-    tl_jit_request = nullptr;
-    tl_jit_stop_reason = nullptr;
     if (!jit_result) {
         if (request && *effective_stop_reason != query::StopReason::None) {
             return stopped();
@@ -733,15 +712,8 @@ Result<nlohmann::json> executeAql(
     const std::string& aql,
     query::QueryEngine& engine)
 {
-    try {
-        return finalizeAqlDispatchResult(
-            executeAqlImpl(aql, engine, nullptr, nullptr), nullptr,
-            engine.aqlDispatchOptions());
-    } catch (const nlohmann::json::exception& ex) {
-        return Err<nlohmann::json>(
-            errors::ErrorCode::ERR_STORAGE_CORRUPTION,
-            std::string("AQL result serialization failed: ") + ex.what());
-    }
+    const query::RequestContext request;
+    return executeAql(aql, engine, request);
 }
 
 Result<nlohmann::json> executeAql(

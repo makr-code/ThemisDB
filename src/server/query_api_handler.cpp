@@ -442,6 +442,30 @@ nlohmann::json QueryApiHandler::applyMasking(
     return masked;
 }
 
+static nlohmann::json canonicalizeAqlProjectionValue(
+    const nlohmann::json& value) {
+    if (value.is_boolean()) {
+        return value.get<bool>() ? std::string{"true"} : std::string{"false"};
+    }
+    if (value.is_array()) {
+        if (std::all_of(value.begin(), value.end(),
+                        [](const nlohmann::json& item) {
+                            return item.is_string();
+                        })) {
+            return value;
+        }
+        return nullptr;
+    }
+    if (value.is_object()) {
+        nlohmann::json object = nlohmann::json::object();
+        for (auto it = value.begin(); it != value.end(); ++it) {
+            object[it.key()] = canonicalizeAqlProjectionValue(it.value());
+        }
+        return object;
+    }
+    return value;
+}
+
 /**
  * @brief Implementation extracted from http_server.
  * @param[in] req Input parameter.
@@ -1295,8 +1319,12 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
     auto span = Tracer::startSpan("POST /query/aql");
     if (!storage_ || !secondary_index_) {
         span.setStatus(false, "query_dependencies_unavailable");
-        return makeErrorResponse(http::status::service_unavailable,
-            "Query service dependencies are not available", req);
+        const Error error(
+            !storage_ ? errors::ErrorCode::ERR_STORAGE_NOT_OPEN
+                      : errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
+            "Query service dependencies are not available");
+        const auto status = http::status::service_unavailable;
+        return makeResponse(status, queryErrorBody(error, status), req);
     }
     
     try {
@@ -1635,7 +1663,9 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
         themis::query::QueryEngine::AqlDispatchOptions dispatch;
         dispatch.optimize = optimize;
         dispatch.allow_full_scan = allow_full_scan;
-        dispatch.limits = resource_limits;
+        dispatch.ignore_aql_limit = use_cursor;
+        dispatch.limits.max_rows = use_cursor ? 0 : resource_limits.max_rows;
+        dispatch.limits.max_memory_bytes = 0;
         dispatch.automl_predictor = std::move(automl_predictor);
         engine.setAqlDispatchOptions(std::move(dispatch));
 
@@ -1654,20 +1684,93 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
         }
 
         nlohmann::json response_body = std::move(*aql_result);
-        const auto result_rows = response_body.is_object() &&
-                                 response_body.contains("results") &&
-                                 response_body["results"].is_array()
-            ? response_body["results"]
-            : (response_body.is_object() &&
-               response_body.contains("paths") &&
-               response_body["paths"].is_array()
-                   ? response_body["paths"]
-                   : nlohmann::json::array());
-        auto entities = applyMasking(result_rows, req);
-        const size_t count = entities.size();
+        size_t count = 0;
+        if (response_body.contains("results") &&
+            response_body["results"].is_array()) {
+            const auto masked = applyMasking(response_body["results"], req);
+            nlohmann::json canonical = nlohmann::json::array();
+            for (const auto& row : masked) {
+                canonical.push_back(canonicalizeAqlProjectionValue(row));
+            }
+            response_body["results"] = canonical;
+            count = response_body["results"].size();
+            if (use_cursor) {
+                nlohmann::json items =
+                    std::move(response_body["results"]);
+                size_t cursor_page_size = page_size;
+                if ((*parse_result)->limit) {
+                    cursor_page_size = themis::utils::Cursor::normalizePageSize(
+                        static_cast<size_t>(std::max<int64_t>(
+                            1, (*parse_result)->limit->count)),
+                        pagination_config);
+                }
+                const auto cursor_anchor = [](const nlohmann::json& row) {
+                    if (row.is_object()) {
+                        for (const char* field : {"_key", "id", "pk"}) {
+                            if (row.contains(field) &&
+                                row[field].is_string()) {
+                                return row[field].get<std::string>();
+                            }
+                        }
+                    }
+                    return row.dump();
+                };
+                if (!cursor_token.empty()) {
+                    const auto decoded =
+                        themis::utils::Cursor::decodeDetailed(cursor_token);
+                    if (decoded) {
+                        auto it = std::find_if(
+                            items.begin(), items.end(),
+                            [&](const nlohmann::json& row) {
+                                return cursor_anchor(row) == decoded->pk;
+                            });
+                        if (it != items.end()) {
+                            items.erase(items.begin(), std::next(it));
+                        } else {
+                            items.clear();
+                        }
+                    }
+                }
+                const bool has_more = items.size() > cursor_page_size;
+                if (has_more) {
+                    items.erase(
+                        items.begin() +
+                            static_cast<std::ptrdiff_t>(cursor_page_size),
+                        items.end());
+                }
+                themis::utils::PaginatedResponse paged;
+                paged.items = std::move(items);
+                paged.batch_size = paged.items.size();
+                paged.has_more = has_more;
+                paged.method = themis::utils::PaginationMethod::CURSOR;
+                paged.page_info.page_size = paged.items.size();
+                paged.page_info.has_next_page = has_more;
+                paged.page_info.has_prev_page = !cursor_token.empty();
+                paged.next_cursor =
+                    has_more && !paged.items.empty()
+                        ? themis::utils::Cursor::encode(
+                              cursor_anchor(paged.items.back()),
+                              (*parse_result)->for_nodes.empty()
+                                  ? ""
+                                  : (*parse_result)->for_nodes.front().collection)
+                        : "";
+                response_body = paged.toJSON();
+                response_body["terminal_outcome"] =
+                    has_more ? "row_limit" : "exhausted_complete";
+                response_body["truncated"] = has_more;
+                count = response_body["items"].size();
+            }
+        } else if (response_body.contains("paths") &&
+                   response_body["paths"].is_array()) {
+            const auto masked = applyMasking(response_body["paths"], req);
+            nlohmann::json canonical = nlohmann::json::array();
+            for (const auto& row : masked) {
+                canonical.push_back(canonicalizeAqlProjectionValue(row));
+            }
+            response_body["paths"] = canonical;
+            count = response_body["paths"].size();
+        }
         response_body["count"] = count;
-        response_body["entities"] = std::move(entities);
-        response_body["result"] = response_body["entities"];
         if (!response_body.contains("terminal_outcome")) {
             response_body["terminal_outcome"] = "exhausted_complete";
         }
@@ -1679,24 +1782,29 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
             response_body["ast"] = (*parse_result)->toJSON();
         }
 
-        BoundedResponseBuffer canonical_output(resource_limits.max_memory_bytes);
-        std::ostream canonical_stream(&canonical_output);
-        canonical_stream.exceptions(std::ios::badbit | std::ios::failbit);
-        try {
-            canonical_stream << response_body;
-        } catch (const ResponseSizeLimitExceeded&) {
+        span.setAttribute("aql.result_count", static_cast<int64_t>(count));
+        span.setStatus(true);
+        const auto limits_result =
+            query::QueryEngine::validateAqlResultLimits(
+                response_body, resource_limits);
+        if (!limits_result) {
+            const auto& error = limits_result.error();
+            const auto status = http::status::payload_too_large;
+            return makeResponse(status, queryErrorBody(error, status), req);
+        }
+        const auto response_json = response_body.dump();
+        if (resource_limits.max_memory_bytes > 0 &&
+            response_json.size() > resource_limits.max_memory_bytes) {
             const Error error(
                 errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED,
-                "result exceeds max_memory_bytes limit of " +
+                "serialized response memory " +
+                    std::to_string(response_json.size()) +
+                    " bytes exceeds max_memory_bytes limit of " +
                     std::to_string(resource_limits.max_memory_bytes));
             const auto status = http::status::payload_too_large;
             return makeResponse(status, queryErrorBody(error, status), req);
         }
-
-        span.setAttribute("aql.result_count", static_cast<int64_t>(count));
-        span.setStatus(true);
-        return makeResponse(
-            http::status::ok, canonical_output.take(), req);
+        return makeResponse(http::status::ok, response_json, req);
         }
 
     } catch (const json::exception& e) {

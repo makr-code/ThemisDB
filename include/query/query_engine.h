@@ -327,6 +327,7 @@ public:
     struct AqlDispatchOptions {
         bool optimize = true;
         bool allow_full_scan = true;
+        bool ignore_aql_limit = false;
         QueryResourceLimits limits;
         AutoMLPredictor automl_predictor;
     };
@@ -340,6 +341,14 @@ public:
      * Return a consistent snapshot of the current AQL dispatch options.
      */
     [[nodiscard]] AqlDispatchOptions aqlDispatchOptions() const;
+
+    /**
+     * Enforce result-only row and serialized-row-byte limits.
+     * The envelope metadata itself is excluded from byte accounting.
+     */
+    [[nodiscard]] static Result<void> validateAqlResultLimits(
+        const nlohmann::json& result,
+        const QueryResourceLimits& limits);
 
     // DEPRECATED: Legacy Status struct - use Result<T> instead
     // Kept temporarily for backward compatibility during migration
@@ -577,6 +586,18 @@ public:
         const RequestContext& request,
         StopReason* stop_reason = nullptr
     ) const;
+
+    /**
+     * Execute an AND query through request-aware optimized planning when the
+     * concrete index provider is available.
+     */
+    Result<std::vector<BaseEntity>> executeAndEntitiesAql(
+        const ConjunctiveQuery& q,
+        bool optimize,
+        bool allow_full_scan,
+        const RequestContext& request,
+        StopReason* stop_reason = nullptr
+    );
     
     /**
      * @brief Execute And Keys.
@@ -960,6 +981,10 @@ public:
      */
     Result<std::vector<ContentGeoResult>> executeContentGeoQuery(
         const ContentGeoQuery& q
+    ) const;
+    Result<std::vector<ContentGeoResult>> executeContentGeoQuery(
+        const ContentGeoQuery& q,
+        const RequestContext& request
     ) const;
     
     // Filtered Vector Search: Pure vector search with attribute pre/post-filtering
