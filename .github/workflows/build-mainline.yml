@@ -68,7 +68,7 @@ jobs:
       issues: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Set build tracker pending label
         if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
@@ -142,7 +142,7 @@ jobs:
       issues: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Derive build and gate status
         id: status

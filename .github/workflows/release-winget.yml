@@ -107,7 +107,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/write-run-summary
@@ -126,7 +126,7 @@ jobs:
       issues: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Set WinGet release tracker pending label
         uses: ./.github/actions/status-flags-and-issues
@@ -165,7 +165,7 @@ jobs:
       tag: ${{ steps.detect.outputs.tag }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Validate canonical version contract
         shell: bash
@@ -326,7 +326,7 @@ jobs:
       checksums-json: ${{ steps.checksums.outputs.checksums-json }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Download release assets
         uses: actions/download-artifact@v5
@@ -361,7 +361,7 @@ jobs:
       manifest-dir: ${{ steps.generate.outputs.manifest-dir }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Download checksums
         uses: actions/download-artifact@87c55149d96e628cc2ef7e6fc2aab372015aec85
@@ -454,7 +454,7 @@ jobs:
     if: needs.generate-manifests.outputs.manifest-dir != ''
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Download generated manifests
         uses: actions/download-artifact@v5
@@ -503,7 +503,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Download generated WinGet manifests
         uses: actions/download-artifact@87c55149d96e628cc2ef7e6fc2aab372015aec85
@@ -564,7 +564,7 @@ jobs:
       issues: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Resolve final WinGet outcome
         id: status

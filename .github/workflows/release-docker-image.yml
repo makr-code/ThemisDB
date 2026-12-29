@@ -176,7 +176,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/write-run-summary
@@ -195,7 +195,7 @@ jobs:
       issues: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Set Docker release tracker pending label
         uses: ./.github/actions/status-flags-and-issues
@@ -243,7 +243,7 @@ jobs:
       tinyllama_force_download: ${{ steps.push-policy.outputs.tinyllama_force_download }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ github.sha }}
@@ -801,7 +801,7 @@ jobs:
       attestations: write
     steps:
       - name: Checkout release documentation publisher
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -815,7 +815,7 @@ jobs:
       - name: Log in to Docker Hub
         if: |
           contains(needs.prepare-release-context.outputs.tag_list, 'themisdb/themisdb:')
-        uses: docker/login-action@9780b0c442fbb1117ed29e0efdff1e18412f7567  # v3.3.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -823,7 +823,7 @@ jobs:
       - name: Log in to GitHub Container Registry
         if: |
           contains(needs.prepare-release-context.outputs.tag_list, 'ghcr.io/')
-        uses: docker/login-action@9780b0c442fbb1117ed29e0efdff1e18412f7567  # v3.3.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -1023,7 +1023,7 @@ jobs:
       issues: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Resolve final Docker outcome
         id: status

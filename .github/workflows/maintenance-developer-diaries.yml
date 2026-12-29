@@ -44,7 +44,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout develop source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: develop
           persist-credentials: false
@@ -140,7 +140,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout develop source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: develop
           persist-credentials: false
@@ -216,7 +216,7 @@ jobs:
       issues: read
     steps:
       - name: Checkout develop source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: develop
           persist-credentials: false
@@ -312,7 +312,7 @@ jobs:
           echo "Issue sync activation: $enabled" >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout develop source
         if: steps.activation.outputs.enabled == 'true'
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || 'develop' }}
           persist-credentials: false
@@ -371,7 +371,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout develop target
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: develop
           persist-credentials: false
@@ -485,7 +485,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: develop
           persist-credentials: false

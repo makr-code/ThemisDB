@@ -129,7 +129,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/write-run-summary
@@ -148,7 +148,7 @@ jobs:
       issues: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Set Windows distro release tracker pending label
         uses: ./.github/actions/status-flags-and-issues
@@ -188,7 +188,7 @@ jobs:
       dry_run_enabled: ${{ steps.detect.outputs.dry_run_enabled }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Validate canonical version contract
         shell: bash
@@ -326,7 +326,7 @@ jobs:
     timeout-minutes: 180
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Resolve release metadata from GitHub and repository
         env:

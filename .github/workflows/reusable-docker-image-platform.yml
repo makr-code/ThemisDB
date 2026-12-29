@@ -107,7 +107,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/write-run-summary
@@ -166,14 +166,14 @@ jobs:
           echo "Bundled model enabled: ${INCLUDE_TINYLLAMA}"
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ inputs.source_sha || github.sha }}
 
       - name: Checkout telemetry tooling for pinned source
         if: inputs.source_sha != ''
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
           path: .ci-cache-tools
@@ -287,7 +287,7 @@ jobs:
 
       - name: Log in to GitHub Container Registry (OIDC)
         if: inputs.push_to_registry && !inputs.dry_run
-        uses: docker/login-action@9780b0c442fbb1117ed29e0efdff1e18412f7567  # v3.3.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}

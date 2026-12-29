@@ -235,6 +235,28 @@ protected:
     std::unique_ptr<themis::server::QueryApiHandler> handler_;
 };
 
+TEST_F(AqlFulltextDeadlineTest, RequestAwareIndexedQueryWorksWithEitherOptimizeSetting) {
+    const std::string query =
+        "FOR d IN articles FILTER d.category == \"even\" RETURN d";
+    themis::query::QueryEngine engine(*db_, *index_);
+    themis::query::QueryEngine::AqlDispatchOptions dispatch;
+    dispatch.allow_full_scan = false;
+    for (bool optimize : {false, true}) {
+        SCOPED_TRACE(optimize);
+        dispatch.optimize = optimize;
+        engine.setAqlDispatchOptions(dispatch);
+        auto stop_reason = themis::query::StopReason::None;
+        const auto result = themis::executeAql(
+            query, engine, themis::query::RequestContext{}, &stop_reason);
+        ASSERT_TRUE(result) << result.error().message();
+        EXPECT_EQ(stop_reason, themis::query::StopReason::None);
+        ASSERT_EQ(result->at("results").size(), 64u);
+        for (const auto& row : result->at("results")) {
+            EXPECT_EQ(row.at("category"), "even");
+        }
+    }
+}
+
 TEST_F(AqlFulltextDeadlineTest, RunnerAndHttpShareLimitsAndRejectDmlBeforeMutation) {
     const std::string query =
         "FOR d IN articles FILTER d.category == \"even\" RETURN d";
