@@ -8,7 +8,7 @@
 
 ## Current Status
 
-`ai_working` is a documentation and working-artifact governance area, not a runtime module. Source review found no implementation files under `src/ai_working/`, no public headers under `include/ai_working/`, no C++ test target under `tests/ai_working/`, and no benchmark code or target under `benchmarks/ai_working/`. Standard-library Python tests cover selected compactor safety and manifest cases. Do not infer product runtime maturity, API readiness, or performance from this module.
+`ai_working` is a documentation and working-artifact governance area, not a runtime module. There are no implementation files under `src/ai_working/`, public headers under `include/ai_working/`, or C++ test target under `tests/ai_working/`. Standard-library Python tests cover selected compactor safety and manifest cases; a script-only compactor benchmark exists under `benchmarks/ai_working/`. Do not infer product runtime maturity, API readiness, or performance from this module.
 
 | Area | Verified state | Planning maturity* |
 |---|---|---:|
@@ -16,7 +16,7 @@
 | Artifact lifecycle | Separate root `ai_working/` compaction/rotation and `src/ai_working/` archive flows | 2/5 |
 | Governance check | `scripts/archive_ai_working.py --check-freshness` checks nine required docs for presence, one placeholder pattern, and minimum size; it does not check factual freshness | 2/5 |
 | Tests | Focused Python tests include selected lifecycle and manifest cases; no C++ target, CTest registration, or structural-check failure matrix | 1/5 |
-| Benchmarks | README only; no benchmark implementation or measured baseline | 0/5 |
+| Benchmarks | Script-only compactor benchmark and conditional baseline comparison; no reviewed baseline | 1/5 |
 | Security evidence | Secret scanning exists at repository level, but this module's maintenance workflow does not itself establish scan coverage for these artifacts | 1/5 |
 
 *\*Planning maturity is a qualitative 0–5 checklist (0 = no evidence, 5 = repeatable measured controls), not an audit or compliance score. Ratings describe available evidence only.*
@@ -41,7 +41,7 @@ The research supports strengthening source traceability, evaluation, and lifecyc
 - NIST's Generative AI Profile recommends lifecycle risk management; OWASP's 2025 LLM Top 10 highlights prompt injection, sensitive information disclosure, data/model poisoning, and unbounded consumption. These become direct runtime threat requirements only if an LLM is later given access to artifacts; today the relevant controls are provenance, access/review boundaries, secret scanning, and safe archival ([NIST AI 600-1](https://doi.org/10.6028/NIST.AI.600-1); [OWASP Top 10 for LLM Applications 2025](https://genai.owasp.org/llm-top-10/)).
 - NIST SP 800-92's lifecycle-oriented log-management guidance is a useful operational precedent for recording artifact movement and retention decisions, not a claim that the module is subject to that standard ([NIST SP 800-92](https://csrc.nist.gov/pubs/sp/800/92/final)).
 
-**Gap:** structural presence/length checks can pass stale content; archive selection is not semantic; focused tests do not cover every failure; no benchmark quantifies scale; and the active-source manifest is neither a historical lineage ledger nor complete per-page source lineage. No current performance result or compliance percentage is available.
+**Gap:** structural presence/length checks can pass stale content; archive selection is not semantic; focused tests do not cover every failure; a controlled, reviewed performance baseline is not yet available; and the active-source manifest is neither a historical lineage ledger nor complete per-page source lineage. No current reviewed performance result or compliance percentage is available.
 
 ## In Progress
 
@@ -61,7 +61,7 @@ The research supports strengthening source traceability, evaluation, and lifecyc
 ### v3.0.0 — Measured discovery and lifecycle governance (priority: P1, conditional)
 
 - [ ] Build a human-reviewed artifact-discovery corpus with gold source paths and evaluate search/index quality separately from any generated answer quality (Target: v3.0.0).
-- [ ] Add a trendable benchmark for 1,000- and 10,000-artifact corpora with recorded artifact sizes, runner, repeated-run p50/p95 latency, and peak memory; after a baseline exists, hold p95 regression to at most 15% on the same runner (Target: v3.0.0).
+- [x] Add a trendable benchmark for 1,000- and 10,000-artifact corpora with recorded artifact sizes, runner, repeated-run p50/p95 latency, and peak memory; after a baseline exists, hold p95 regression to at most 15% on the same runner (Target: v3.0.0). The [compactor benchmark](../../benchmarks/ai_working/README.md) enforces the limit when a compatible reviewed baseline is supplied; baseline capture remains open.
 - [ ] Add explicit artifact lifecycle, provenance, source-authority, and review-state reporting; keep automated freshness findings advisory unless maintainers validate their false-positive rate (Target: v3.0.0).
 - [ ] Consider LLM-assisted artifact discovery or summarization only after a separate threat-model and data-boundary approval; require source citations and human review, and do not add a public C++ API without a demonstrated runtime requirement (Target: v3.0.0).
 
@@ -133,7 +133,7 @@ The research supports strengthening source traceability, evaluation, and lifecyc
 
 ## Known Issues and Limitations
 
-- No C++ implementation, public header, test case, or benchmark target exists in the scoped module directories.
+- No C++ implementation, public header, C++ test case, or CMake benchmark target exists in the scoped module directories.
 - The freshness check is structural, not semantic or date-based; `--archive-stale` does not identify semantic staleness.
 - The root artifact compactor is distinct from the `src/ai_working/` archive helper. A current CI run/result was not verified as part of this documentation task.
 - The latest checked-in wiki health snapshot is dated 2026-11-17 and reports 8,103 sources with 0 added, 0 removed, and 3 changed; this is a wiki delta signal, not current module status.

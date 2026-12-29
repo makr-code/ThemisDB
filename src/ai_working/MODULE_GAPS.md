@@ -29,6 +29,6 @@ This file documents all documentation and code quality gaps in the **ai_working*
 
 ## Open Follow-ups
 
-- No runtime, test, or benchmark implementation is present or currently required.
+- No C++ runtime or CMake test/benchmark target is present; focused Python tests and a script-only compactor benchmark are available.
 - AW-AUD-01 and AW-AUD-02 tooling exists; note that the “freshness” check validates required-document presence/content size, while archive selection does not determine semantic staleness. See AUDIT.md.
 - Historical compliance percentages and a zero-gap claim are not current measurements; a current scoring run is not available in the module sources.

@@ -12,20 +12,20 @@
 
 ## Performance Requirements
 
-Not applicable. The `ai_working` module is a documentation-only artifact container. No latency, throughput, or memory targets apply.
+The `ai_working` module is a documentation-only artifact container, with no product-runtime latency, throughput, or memory target. The compactor comparison below is a tooling regression threshold, not a runtime service-level objective.
 
-## Future Benchmark Scope
+## Benchmark Scope
 
-There is no current benchmark target or measured baseline. If the planned artifact index or other utility is approved, measure the governance check and compactor against fixed 1,000- and 10,000-artifact corpora. Record corpus file sizes and total bytes, runner, 20 repeated runs, p50/p95 elapsed time, and peak memory before setting an absolute latency budget.
+The [script-only benchmark](../../benchmarks/ai_working/README.md) measures the existing compactor on fixed 1,000- and 10,000-artifact synthetic corpora. It records file sizes and total bytes, runner, 20 repeated runs, p50/p95 wall time, and peak process RSS. A reviewed baseline on a controlled runner is still required before adopting an absolute latency budget or claiming a regression pass. Governance checking and future artifact search are not measured by this benchmark.
 
 | Target | Expectation | Benchmark Case |
 |---|---|---|
-| Compaction and artifact discovery | Proposed v3.0.0 gate: p95 elapsed time no more than 15% above the same-runner baseline; not yet measured | Fixed 1,000- and 10,000-artifact corpora; publish environment and raw results |
+| Compaction | With a supplied compatible baseline, p95 elapsed time must be no more than 15% above it | Fixed 1,000- and 10,000-artifact corpora; retain environment and raw results |
 
 ## Module Hard Gates
 
-None. No benchmark regression gates apply to this module.
+The benchmark's optional baseline comparison fails on regression or incompatible evidence. No automated module-wide CI gate or reviewed baseline exists.
 
 ## Validation
 
-No module benchmark target exists, so no benchmark run is currently available. The proposed relative regression threshold is not a measured result or gate until a reproducible baseline has been captured and reviewed. See `ROADMAP.md` for the staged benchmark plan.
+Use the commands and measurement limitations in the [benchmark README](../../benchmarks/ai_working/README.md). A successful first run is not a same-runner regression comparison. See `ROADMAP.md` for remaining baseline and discovery work.

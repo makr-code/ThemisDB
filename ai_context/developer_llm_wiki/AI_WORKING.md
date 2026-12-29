@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-18"
-Last Updated: "2026-11-18"
+Last Updated: "2026-12-29"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -18,8 +18,8 @@ Canonical_References: "src/ai_working/README.md; src/ai_working/ARCHITECTURE.md;
 # ai_working — Developer LLM Wiki
 
 This page is secondary coding context. The module has no C++ runtime, public
-headers, build target, or benchmark. Its only executable surfaces are repository
-artifact-maintenance scripts and their GitHub Actions workflow. The module
+headers, or build target. Its executable surfaces are repository
+artifact-maintenance scripts, a Python compactor benchmark, and their supporting tooling. The module
 [README](../../src/ai_working/README.md),
 [architecture](../../src/ai_working/ARCHITECTURE.md),
 [roadmap](../../src/ai_working/ROADMAP.md), and
@@ -78,9 +78,10 @@ artifact-maintenance scripts and their GitHub Actions workflow. The module
   `python -m unittest discover -s tests/ai_working -p 'test_*.py'`. Tests
   cover selected manifest, lifecycle, path-safety, and existing compactor cases.
   They are not registered with CTest and do not cover all interruption behavior.
-- No benchmark source, target, measured baseline, or performance gate exists.
-  Proposed corpus sizes, latency/regression thresholds, and discovery metrics
-  in the module roadmap are future acceptance targets, not current results.
+- The [script-only benchmark](../../benchmarks/ai_working/README.md) measures
+  compaction on synthetic 1,000- and 10,000-artifact corpora and compares p95
+  against a supplied compatible baseline. No reviewed baseline or automated CI
+  gate exists; this is not evidence of discovery quality.
 
 For code or status decisions, follow the source priority in
 [documentation governance](../../DOCUMENTATION_GOVERNANCE.md); this wiki page
