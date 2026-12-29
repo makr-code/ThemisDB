@@ -497,12 +497,12 @@ class PreflightReleasePolicyRegressionTests(unittest.TestCase):
         self.assertIn("date -u +%Y-%m-%d", initialize["run"])
         self.assertIn("date -u +%Y-%m-%dT%H-%M-%S", initialize["run"])
         self.assertIn("THEMIS_CACHE_GENERATION", restore["with"]["key"])
-        self.assertIn("probe-", restore["with"]["key"])
+        self.assertIn("-probe", restore["with"]["key"])
         self.assertIn("env.THEMIS_CACHE_GENERATION", restore["with"]["restore-keys"])
         self.assertIn("!cancelled()", save["if"])
         self.assertIn("steps.cache_after.outcome == 'success'", save["if"])
         self.assertIn("incremental-", save["with"]["key"])
-        self.assertNotIn("cache-primary-key", save["with"]["key"])
+        self.assertIn("cache-primary-key", save["with"]["key"])
         self.assertIn("incremental-", save["with"]["key"])
 
     def test_mainline_publishes_validated_platform_artifacts_after_upstream_failure(self) -> None:
