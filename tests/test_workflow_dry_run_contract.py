@@ -241,6 +241,30 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn("for platform in linux windows", artifact_check)
 
+    def test_mainline_linux_ctest_and_benchmarks_scope_push_runs(self) -> None:
+        workflow = load_workflow("reusable-mainline-validation-gates.yml")
+        linux = workflow["jobs"]["linux-ctest"]["with"]
+        benchmarks = workflow["jobs"]["benchmarks"]["with"]
+
+        self.assertIn("inputs.linux_full_suite", linux["build_command"])
+        self.assertIn("themis_release_critical_tests", linux["build_command"])
+        self.assertIn("inputs.linux_full_suite", linux["validation_command"])
+        self.assertIn("--label-regex release_critical", linux["validation_command"])
+        self.assertEqual(
+            linux["ctest_label_filter"],
+            "${{ inputs.linux_full_suite && '' || 'release_critical' }}",
+        )
+        self.assertIn("inputs.benchmark_full_suite", benchmarks["build_targets"])
+        self.assertIn("themis_benchmarks_all_eligible", benchmarks["build_targets"])
+        self.assertIn(
+            "themis_wave_a_server_query_storage_transaction_benchmarks",
+            benchmarks["build_targets"],
+        )
+        self.assertIn(
+            "themis_wave_a_search_index_tensor_graph_llm_benchmarks",
+            benchmarks["build_targets"],
+        )
+
         cmake_workflow = load_workflow("reusable-cmake-build.yml")
         summary_step = next(
             step
@@ -418,7 +442,9 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                         "BUILD_STATUS": str(build_status),
                     }
                     result = subprocess.run(
-                        ["bash", "-c", gate["build_command"]],
+                        ["bash", "-c", gate["build_command"].replace(
+                            "${{ inputs.linux_full_suite }}", "true"
+                        )],
                         cwd=root, env=env, capture_output=True, text=True,
                     )
                     self.assertEqual(result.returncode, build_status, result.stderr)

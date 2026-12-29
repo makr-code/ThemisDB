@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-27"
+Last Updated: "2026-12-29"
 Status: "active"
 AI_Used: true
 AI_Models: "MAI Code 2"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-28
+Datum: 2026-12-29
 Status: Active
 
 ## CI/CD topology audit (2026-12-21)
@@ -58,9 +58,13 @@ Status: Active
 - Mainline uses `release-build-matrix.yml` as the sole runtime/package
   producer. The previous post-matrix fast compile and duplicate Linux build
   were removed; CTest/benchmark lanes remain as distinct evidence profiles.
-- Push/manual Mainline Windows CTest is now limited to
+- Push/manual Mainline Linux and Windows CTest are now limited to
   `themis_release_critical_tests` and the `release_critical` label; scheduled
-  Mainline retains the full Windows inventory and 90-day evidence.
+  Mainline retains the full inventories and 90-day evidence.
+- Push/manual Mainline benchmarks now build the canonical Wave A aggregate
+  targets only; scheduled Mainline retains the complete eligible benchmark
+  inventory. The benchmark runner uses GitHub-backed sccache without uploading
+  CMake object directories.
 - Mainline Linux AMD64, Linux ARM64 and Windows release compilation use
   sccache's GitHub Actions cache backend directly. Windows dependency
   preparation keeps the file-based vcpkg binary snapshot; the installed vcpkg
@@ -95,9 +99,10 @@ Status: Active
   snapshot survived LRU eviction. The measured Mainline compiler hit rates
   were 14.38% AMD64 and 1.28% ARM64 despite zero non-cacheable calls; this is
   cache absence, not compiler-cache incompatibility.
-- CMake dependency snapshot keys are now daily, source-SHA independent and one
-  per lane;
-  exact hits do not create another snapshot, and local sccache is capped at
+- CMake dependency restore keys are daily, source-SHA independent and one per
+  lane. Content-changed compiler/dependency progress is saved under an
+  incremental timestamped key, preserving completed work from failed builds
+  without duplicating unchanged exact restores. Local sccache is capped at
   4 GiB. Docker writes one shared architecture/model BuildKit scope and only
   reads the legacy per-ref lane scope. This removes the dominant quota churn
   while preserving older-cache fallback.

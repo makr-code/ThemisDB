@@ -8,6 +8,16 @@ on:
         required: false
         default: false
         type: boolean
+      linux_full_suite:
+        description: "Run the complete Linux CTest inventory; false selects release_critical tests."
+        required: false
+        default: false
+        type: boolean
+      benchmark_full_suite:
+        description: "Build and run every benchmark; false selects Wave A smoke coverage."
+        required: false
+        default: false
+        type: boolean
     outputs:
       ctest_result:
         description: Result of the Linux CTest gate.
@@ -79,13 +89,27 @@ jobs:
           export SCCACHE_GHA_ENABLED=false
           echo "SCCACHE_GHA_ENABLED=false" >> "$GITHUB_ENV"
         fi
-        cmake --build build-mainline-ctest --parallel 16
-      validation_command: >-
-        set -euo pipefail;
-        THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1
-        ctest --test-dir build-mainline-ctest --output-on-failure -j 1
-        --timeout 60 --no-tests=error
-        --output-junit "${GITHUB_WORKSPACE}/build-mainline-ctest/ctest-results.xml"
+        if [ "${{ inputs.linux_full_suite }}" = "true" ]; then
+          cmake --build build-mainline-ctest --parallel 16
+        else
+          cmake --build build-mainline-ctest --parallel 16 \
+            --target themis_release_critical_tests
+        fi
+      validation_command: |-
+        set -euo pipefail
+        export THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1
+        args=(
+          --test-dir build-mainline-ctest
+          --output-on-failure
+          -j 1
+          --timeout 60
+          --no-tests=error
+          --output-junit "${GITHUB_WORKSPACE}/build-mainline-ctest/ctest-results.xml"
+        )
+        if [ "${{ inputs.linux_full_suite }}" != "true" ]; then
+          args+=(--label-regex release_critical)
+        fi
+        ctest "${args[@]}"
       artifact_name: ctest-evidence-linux-${{ github.sha }}-${{ github.run_id }}
       artifact_paths: |
         build-mainline-ctest/Testing
@@ -95,6 +119,7 @@ jobs:
         build-mainline-ctest/c5-key-lifecycle-audit
       artifact_retention_days: '90'
       ctest_build_directory: build-mainline-ctest
+      ctest_label_filter: ${{ inputs.linux_full_suite && '' || 'release_critical' }}
       ctest_junit_path: build-mainline-ctest/ctest-results.xml
       ctest_summary_path: build-mainline-ctest/ctest-summary.md
       summary_title: "Gate: Mainline Linux CTest"
@@ -203,6 +228,7 @@ jobs:
         -DTHEMIS_MODELS_MODE=SKIP
       benchmark_filter: ''
       benchmark_format: json
+      build_targets: ${{ inputs.benchmark_full_suite && 'themis_benchmarks_all_eligible' || 'themis_wave_a_server_llm_benchmarks themis_wave_a_server_query_storage_transaction_benchmarks themis_wave_a_sharding_transaction_benchmarks themis_wave_a_search_index_tensor_graph_llm_benchmarks' }}
       timeout_minutes: 360
       runs_on: ubuntu-24.04
       artifact_retention_days: '30'

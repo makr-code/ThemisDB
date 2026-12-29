@@ -124,6 +124,8 @@ jobs:
     uses: ./.github/workflows/reusable-mainline-validation-gates.yml
     with:
       windows_full_suite: ${{ github.event_name == 'schedule' }}
+      linux_full_suite: ${{ github.event_name == 'schedule' }}
+      benchmark_full_suite: ${{ github.event_name == 'schedule' }}
     permissions:
       contents: read
       actions: read
