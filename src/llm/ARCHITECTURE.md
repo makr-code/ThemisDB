@@ -105,6 +105,16 @@ configured quantization `Q4_K_M`, while the runtime-slot backend identity
 accepts the backend registry's exact case (`Vulkan`) without changing the
 digest-bound placement.
 
+The separately retained ThemisDB native HTTP run in
+[`LLM_HTTP_E2E_12GB_VULKAN_EVIDENCE.md`](../../ai_working/LLM_HTTP_E2E_12GB_VULKAN_EVIDENCE.md)
+closes the bounded server-path gap for source
+`6e86716f278233c2488c6e1418f4398ecd9c875c`: 1 warmup plus 5 measured 16-token
+requests on `/api/v1/llm/inference`, zero HTTP failures, matching model and
+artifact identity, and release-evidence-ready telemetry. It is one Debug,
+concurrency-1, 12 GiB Vulkan profile and does not qualify throughput targets,
+quality, 24/48 GiB hardware, multi-GPU, multi-LoRA, concurrent slots or 256K
+contexts.
+
 ### Versioned model capability and selection boundary
 
 `ModelRouter` has a second, authoritative selection entry point based on a
