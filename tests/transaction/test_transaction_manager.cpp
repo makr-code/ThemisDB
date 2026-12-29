@@ -8,6 +8,7 @@
 #include "index/graph_index.h"
 #include "index/vector_index.h"
 #include <rocksdb/env.h>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <filesystem>
@@ -397,6 +398,32 @@ TEST_F(TransactionManagerTest, CheckedReadReportsCorruptEntityAndIsolatesTenants
     EXPECT_EQ(nonfinite_result.error().code(),
               errors::ErrorCode::ERR_STORAGE_CORRUPTION);
     ASSERT_TRUE(tx_manager_->rollbackTransaction(malformed_id));
+}
+
+TEST_F(TransactionManagerTest, EntityVersionRejectsMalformedOCCMarkers) {
+    const std::array<std::pair<std::string, std::vector<uint8_t>>, 3> markers{{
+        {"short", std::vector<uint8_t>(7, 1)},
+        {"oversized", std::vector<uint8_t>(9, 1)},
+        {"zero", std::vector<uint8_t>(8, 0)},
+    }};
+    for (const auto& [primary_key, bytes] : markers) {
+        ASSERT_TRUE(db_->put(
+            "tenant:tenant-a:occ:ver:users:" + primary_key, bytes));
+    }
+
+    const auto id = tx_manager_->beginTransaction("tenant-a");
+    auto transaction = tx_manager_->getTransaction(id);
+    ASSERT_NE(transaction, nullptr);
+    for (const auto& [primary_key, bytes] : markers) {
+        SCOPED_TRACE(primary_key);
+        (void)bytes;
+        const auto version =
+            transaction->getEntityVersion("users", primary_key);
+        ASSERT_FALSE(version);
+        EXPECT_EQ(version.error().code(),
+                  errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+    }
+    ASSERT_TRUE(tx_manager_->rollbackTransaction(id));
 }
 
 TEST_F(TransactionManagerTest, ReadEntityJsonUsesCheckedErrorsAcrossCloseReopen) {

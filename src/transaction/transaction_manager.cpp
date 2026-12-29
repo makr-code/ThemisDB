@@ -3283,8 +3283,8 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
  * @param[in] table Entity table name.
  * @param[in] pk Entity primary key.
  * @return A live or tombstone version; zero only when neither entity nor marker
- *         exists. Returns nullopt on read/decode failure or for an existing
- *         legacy entity without a marker.
+ *         exists. A present malformed marker is storage corruption. An
+ *         existing legacy entity without a marker returns nullopt.
  */
 Result<std::optional<uint64_t>>
 TransactionManager::Transaction::getEntityVersion(
@@ -3309,11 +3309,23 @@ TransactionManager::Transaction::getEntityVersion(
     auto version_result =
         mvcc_txn_->getChecked(ver_key, kEntityOCCVersionBytes);
     if (!version_result) {
+        if (version_result.error().code() ==
+            errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED) {
+            return Err<std::optional<uint64_t>>(
+                errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                "getEntityVersion: OCC marker exceeds canonical byte length");
+        }
         return tl::unexpected(version_result.error());
     }
     if (version_result.value()) {
-        return storage::decodeEntityOCCVersion(
-            *version_result.value());
+        const auto decoded =
+            storage::decodeEntityOCCVersion(*version_result.value());
+        if (!decoded) {
+            return Err<std::optional<uint64_t>>(
+                errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                "getEntityVersion: malformed or reserved-zero OCC marker");
+        }
+        return decoded;
     }
 
     const auto relational_key = KeySchema::makeRelationalKey(

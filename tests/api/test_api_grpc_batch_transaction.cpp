@@ -339,6 +339,8 @@ TEST_F(GrpcBatchTransactionTest,
     ASSERT_TRUE(db_->put(
         canonicalEntityKey("corrupt"), "not-a-serialized-entity"));
     const auto id = transactions_->beginTransaction(kEntityTenant);
+    const auto get_transaction = transactions_->getTransaction(id);
+    ASSERT_NE(get_transaction, nullptr);
     RunningBatchWriteServer server(db_, transactions_);
     ASSERT_TRUE(server.ready());
 
@@ -367,23 +369,26 @@ TEST_F(GrpcBatchTransactionTest,
     EXPECT_EQ(corrupt_status.error_code(), grpc::StatusCode::INTERNAL);
     EXPECT_NE(corrupt_status.error_message().find("corrupt"),
               std::string::npos);
+    EXPECT_TRUE(get_transaction->isFinished());
 
+    const auto batch_id = transactions_->beginTransaction(kEntityTenant);
+    const auto batch_transaction =
+        transactions_->getTransaction(batch_id);
+    ASSERT_NE(batch_transaction, nullptr);
     themis::api::BatchReadRequest batch;
-    batch.set_transaction_id(std::to_string(id));
+    batch.set_transaction_id(std::to_string(batch_id));
     batch.set_collection("items");
     batch.add_keys("missing");
     batch.add_keys("corrupt");
     grpc::ClientContext batch_context;
     batch_context.AddMetadata("authorization", "Bearer test-reader");
     themis::api::BatchReadResponse batch_response;
-    const auto external_transaction = transactions_->getTransaction(id);
-    ASSERT_NE(external_transaction, nullptr);
     const auto batch_status =
         server.stub().BatchRead(&batch_context, batch, &batch_response);
     EXPECT_EQ(batch_status.error_code(), grpc::StatusCode::INTERNAL);
     EXPECT_TRUE(batch_response.documents().empty());
     EXPECT_TRUE(batch_response.missing_keys().empty());
-    EXPECT_TRUE(external_transaction->isFinished());
+    EXPECT_TRUE(batch_transaction->isFinished());
 
     const auto invalid_id = transactions_->beginTransaction(kEntityTenant);
     themis::api::GetDocumentRequest invalid = missing;

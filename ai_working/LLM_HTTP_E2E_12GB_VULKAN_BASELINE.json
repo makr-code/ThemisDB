@@ -1,0 +1,264 @@
+{
+  "version": "12gb-vulkan-20261229",
+  "branch": "develop",
+  "commit": "2a00f8623384a1c5a5866040fdd7727442205834",
+  "profile": "themis-llm-http-e2e-v1",
+  "timestamp": "2026-12-29T17:50:00Z",
+  "comparison_contract_sha256": "8c078a5afee6b68227c5422f4044a75af6ae987a378df6b838b1ce9d45b3533a",
+  "comparison_manifest": {
+    "contract_version": 1,
+    "profile": "themis-llm-http-e2e-v1",
+    "workload": {
+      "id": "themisdb:e2e/llm-http-native-inference@1",
+      "endpoint": "/api/v1/llm/inference",
+      "request_transport": "HTTP JSON",
+      "response_contract": "ThemisDB native inference response with model and ThemisDB telemetry",
+      "prompt_sha256": "recorded-per-run",
+      "requested_output_tokens": "recorded-per-run"
+    },
+    "hardware": {
+      "source": "operator-supplied hardware manifest",
+      "required": [
+        "name",
+        "platform",
+        "cpu",
+        "gpu",
+        "ram_bytes"
+      ]
+    },
+    "runtime": {
+      "source_commit": "recorded-per-run",
+      "server_binary_sha256": "required-for-release-evidence",
+      "model_file_sha256": "required-for-release-evidence",
+      "model_sha256": "required-for-release-evidence",
+      "model_identity": "response telemetry must match the pinned model manifest",
+      "build_type": "recorded in run environment"
+    },
+    "execution": {
+      "min_repetitions": 10,
+      "warmup_requests": "operator-supplied and recorded",
+      "concurrency": "operator-supplied and recorded",
+      "timeout_seconds": "operator-supplied and recorded",
+      "source_hash_policy": "request payload, model, source commit and optional server binary are pinned"
+    },
+    "included_benchmarks": [
+      "ThemisLLMHttpE2E/NativeInference/*"
+    ],
+    "comparison_metrics": [
+      "real_time",
+      "generated_tokens_per_second",
+      "e2e_ms",
+      "ttft_ms",
+      "tpot_ms"
+    ]
+  },
+  "input_identity": {
+    "kind": "themisdb.llm-http-e2e",
+    "workload_id": "themisdb:e2e/llm-http-native-inference@1",
+    "source_commit": "6e86716f278233c2488c6e1418f4398ecd9c875c",
+    "source_dirty": false,
+    "server_binary_sha256": "3f2decab227fef1486d801b285b4c89703b8d906eb55fb22f5ffee5cded0f831",
+    "model_file_sha256": "1194192cf2a187eb02722edcc3f77b11d21f537048ce04b67ccf8ba78863006a",
+    "model_manifest": {
+      "model_id": "qwen3-coder_latest",
+      "aliases": [
+        "qwen3-coder-latest",
+        "qwen3-coder-30b-a3b"
+      ],
+      "sha256": "1194192cf2a187eb02722edcc3f77b11d21f537048ce04b67ccf8ba78863006a",
+      "architecture": "qwen3moe",
+      "quantization": "Q4_K_M",
+      "parameters": 30532122624
+    },
+    "hardware_manifest": {
+      "name": "windows-rtx3060-12gb-vulkan",
+      "platform": "Windows 11 Pro",
+      "cpu": "Intel(R) Core(TM) i9-10900K CPU @ 3.70GHz",
+      "gpu": "NVIDIA GeForce RTX 3060",
+      "gpu_memory_bytes": 12884901888,
+      "ram_bytes": 68645400576,
+      "backend": "Vulkan",
+      "driver": "32.0.16.1088",
+      "logical_processors": 20
+    },
+    "request": {
+      "sha256": "6c4f08e81c0d55bb8dc596fe330404b2c6bfed5df505bb2ccf830aaac4f02c44",
+      "prompt_sha256": "ee4a726dab6e1b3f1310fbbab9650e1f2c8e106754660dcc34d297d7519d8fd5",
+      "model": "qwen3-coder_latest",
+      "max_tokens": 16,
+      "temperature": 0.0,
+      "top_p": 1.0,
+      "route": "/api/v1/llm/inference",
+      "measured_requests": 5,
+      "concurrency": 1
+    }
+  },
+  "benchmark_context": {
+    "date": "2026-12-29T16:58:54.250795Z",
+    "host_name": "DESKTOP-712S8LO",
+    "num_cpus": 20,
+    "mhz_per_cpu": null,
+    "caches": {},
+    "library_version": "themisdb-llm-http-e2e-v1",
+    "library_build_type": "unknown",
+    "json_schema_version": 1,
+    "themisdb": {
+      "source_commit": "6e86716f278233c2488c6e1418f4398ecd9c875c",
+      "source_dirty": false,
+      "endpoint": "http://127.0.0.1:18765",
+      "server_binary_sha256": "3f2decab227fef1486d801b285b4c89703b8d906eb55fb22f5ffee5cded0f831",
+      "model_sha256": "1194192cf2a187eb02722edcc3f77b11d21f537048ce04b67ccf8ba78863006a",
+      "request_sha256": "6c4f08e81c0d55bb8dc596fe330404b2c6bfed5df505bb2ccf830aaac4f02c44",
+      "workload_id": "themisdb:e2e/llm-http-native-inference@1"
+    }
+  },
+  "source_sha256": [
+    "fc6758d0a3112a3211d73b4f2f4eed3dd7e84c4f0bf7669d5e08e4bff06bd95f",
+    "7fdaec768012d7bbd2f5fce9b60fac18d7814a6a33bd8a4d684fd304d646b56f"
+  ],
+  "hardware": {
+    "platform": "Windows-11-10.0.26100-SP0",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 165 Stepping 5, GenuineIntel",
+    "logical_cpu_count": 20
+  },
+  "source_result_files": [
+    "C:\\Projects\\ThemisDB\\ai_working\\LLM_HTTP_E2E_12GB_VULKAN_EVIDENCE.json",
+    "C:\\Projects\\ThemisDB\\ai_working\\LLM_HTTP_E2E_12GB_VULKAN_EVIDENCE_RUN2.json"
+  ],
+  "source_file_count": 2,
+  "source_benchmark_rows": 10,
+  "benchmarks": {
+    "ThemisLLMHttpE2E/NativeInference/concurrency_1/max_tokens_16": {
+      "time_unit": "ms",
+      "real_time": 64454.67229999849,
+      "items_per_second": 0.015559166822514906,
+      "generated_tokens_per_second": 0.2489767149090767,
+      "generated_tokens": 16.0,
+      "e2e_ms": 64446.869140625,
+      "client_e2e_ms": 64454.67229999849,
+      "ttft_ms": 29305.144699999997,
+      "tpot_ms": 2223.22030625,
+      "prompt_tokens": 9.0,
+      "statistics": {
+        "real_time": {
+          "count": 10,
+          "min": 53918.36560000229,
+          "max": 124489.2575000049,
+          "mean": 71358.45765000049,
+          "median": 64454.67229999849,
+          "mad": 8517.82380000077,
+          "stddev": 21318.75259846576,
+          "cv_pct": 29.875579294370596,
+          "release_status": "unstable",
+          "p95": 124489.2575000049,
+          "p99": 124489.2575000049
+        },
+        "items_per_second": {
+          "count": 10,
+          "min": 0.008032821627199123,
+          "max": 0.01854655624056894,
+          "mean": 0.014875743545699099,
+          "median": 0.015559166822514906,
+          "mad": 0.0023259513535839414,
+          "stddev": 0.003323320729822225,
+          "cv_pct": 22.340535245265567,
+          "release_status": "unstable",
+          "p95": 0.01854655624056894,
+          "p99": 0.01854655624056894
+        },
+        "generated_tokens_per_second": {
+          "count": 10,
+          "min": 0.12853120267391205,
+          "max": 0.2967754304409027,
+          "mean": 0.2380337193608284,
+          "median": 0.2489767149090767,
+          "mad": 0.037212468683719635,
+          "stddev": 0.053180741740179865,
+          "cv_pct": 22.34168414583512,
+          "release_status": "unstable",
+          "p95": 0.2967754304409027,
+          "p99": 0.2967754304409027
+        },
+        "generated_tokens": {
+          "count": 10,
+          "min": 16.0,
+          "max": 16.0,
+          "mean": 16.0,
+          "median": 16.0,
+          "mad": 0.0,
+          "stddev": 0.0,
+          "cv_pct": 0.0,
+          "release_status": "stable",
+          "p95": 16.0,
+          "p99": 16.0
+        },
+        "e2e_ms": {
+          "count": 10,
+          "min": 53912.8203125,
+          "max": 124483.3984375,
+          "mean": 71352.480078125,
+          "median": 64446.869140625,
+          "mad": 8515.37109375,
+          "stddev": 21318.672400689553,
+          "cv_pct": 29.877969731882324,
+          "release_status": "unstable",
+          "p95": 124483.3984375,
+          "p99": 124483.3984375
+        },
+        "client_e2e_ms": {
+          "count": 10,
+          "min": 53918.36560000229,
+          "max": 124489.2575000049,
+          "mean": 71358.45765000049,
+          "median": 64454.67229999849,
+          "mad": 8517.82380000077,
+          "stddev": 21318.75259846576,
+          "cv_pct": 29.875579294370596,
+          "release_status": "unstable",
+          "p95": 124489.2575000049,
+          "p99": 124489.2575000049
+        },
+        "ttft_ms": {
+          "count": 10,
+          "min": 23174.9905,
+          "max": 30900.7204,
+          "mean": 28024.82451,
+          "median": 29305.144699999997,
+          "mad": 1062.6368500000026,
+          "stddev": 3068.011325864535,
+          "cv_pct": 10.947477386592688,
+          "release_status": "watch",
+          "p95": 30900.7204,
+          "p99": 30900.7204
+        },
+        "tpot_ms": {
+          "count": 10,
+          "min": 1836.62034375,
+          "max": 5920.8099,
+          "mean": 2707.941915,
+          "median": 2223.22030625,
+          "mad": 345.74860624999985,
+          "stddev": 1253.1823876588987,
+          "cv_pct": 46.27803797109507,
+          "release_status": "unstable",
+          "p95": 5920.8099,
+          "p99": 5920.8099
+        },
+        "prompt_tokens": {
+          "count": 10,
+          "min": 9.0,
+          "max": 9.0,
+          "mean": 9.0,
+          "median": 9.0,
+          "mad": 0.0,
+          "stddev": 0.0,
+          "cv_pct": 0.0,
+          "release_status": "stable",
+          "p95": 9.0,
+          "p99": 9.0
+        }
+      }
+    }
+  }
+}

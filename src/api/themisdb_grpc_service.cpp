@@ -1082,6 +1082,7 @@ private:
                 auto tx_body = active_txn->readEntityJsonChecked(
                     req->collection(), req->key());
                 if (!tx_body) {
+                    (void)active_txn->rollbackOutcome();
                     return mapThemisErrorToGrpcStatus(tx_body.error());
                 }
                 if (!tx_body.value()) {

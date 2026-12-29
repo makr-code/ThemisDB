@@ -405,9 +405,17 @@ TEST_F(ExcerptEntityRepositoryTest, ReadPublicationLeaseRejectsChangedAuthorizat
 TEST_F(ExcerptEntityRepositoryTest, TenantEntityReadDoesNotTreatCorruptionAsAbsence) {
     grantEntity("a");
     ASSERT_TRUE(db_->put("rel:tenant:" + tenant_id_ + ":excerpt_61:corrupt", "not-json"));
+    const auto direct_id = transactions_->beginTransaction(tenant_id_);
+    auto direct = transactions_->getTransaction(direct_id);
+    ASSERT_NE(direct, nullptr);
+    const auto direct_read =
+        direct->readEntityJsonChecked("excerpt_61", "corrupt", 1024);
+    ASSERT_FALSE(direct_read);
+    const auto expected_diagnostic = direct_read.error().message();
+    ASSERT_TRUE(transactions_->rollbackTransaction(direct_id));
     const auto corrupt = operations_->read(identity_, "excerpt_61", "corrupt", 1024);
     EXPECT_EQ(corrupt.failure, TenantEntityOperationService::Failure::TransactionFailure);
-    EXPECT_NE(corrupt.message.find("corrupt"), std::string::npos);
+    EXPECT_EQ(corrupt.message, expected_diagnostic);
     EXPECT_FALSE(corrupt.entity_json);
     policies_.setPolicies({});
     const auto denied = operations_->read(identity_, "excerpt_61", "corrupt", 1024);
