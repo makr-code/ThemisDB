@@ -53,7 +53,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/write-run-summary
@@ -71,7 +71,7 @@ jobs:
       measurement_output_dir: ${{ steps.setup.outputs.measurement_output_dir }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: 100
           persist-credentials: false
@@ -140,7 +140,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: 100
           persist-credentials: false
@@ -218,7 +218,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: 100
           persist-credentials: false
@@ -299,7 +299,7 @@ jobs:
     if: always() && inputs.skip_long_measurements != true
     steps:
       - name: Checkout code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: 100
           persist-credentials: false
@@ -472,7 +472,7 @@ jobs:
     if: always() && inputs.skip_long_measurements != true
     steps:
       - name: Checkout code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 

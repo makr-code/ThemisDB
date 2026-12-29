@@ -123,7 +123,7 @@ jobs:
     needs: build-distributed-knowledge
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Enable build telemetry
         uses: ./.github/actions/build-telemetry
@@ -169,7 +169,7 @@ jobs:
     needs: build-distributed-knowledge
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Enable build telemetry
         uses: ./.github/actions/build-telemetry
@@ -222,7 +222,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Run gap scanner
         run: |
@@ -290,7 +290,7 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Post or update failure feedback
