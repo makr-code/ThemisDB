@@ -203,6 +203,33 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertIn("libpugixml-dev", packages)
         self.assertIn("libyaml-cpp-dev", packages)
 
+        runner = workflow("reusable-benchmark-runner.yml")["jobs"]["run-benchmarks"]
+        step_names = [step.get("name") for step in runner["steps"]]
+        self.assertIn("Setup sccache", step_names)
+        self.assertIn("CMAKE_CXX_COMPILER_LAUNCHER", runner["steps"][
+            next(
+                index for index, step in enumerate(runner["steps"])
+                if step.get("name") == "CMake configure"
+            )
+        ]["run"])
+        build = next(
+            step["run"] for step in runner["steps"]
+            if step.get("name") == "Build selected benchmark targets"
+        )
+        self.assertIn("BENCHMARK_BUILD_TARGETS", build)
+        self.assertIn("--target", build)
+        run = next(
+            step["run"] for step in runner["steps"]
+            if step.get("id") == "run_benchmarks"
+        )
+        for executable_pattern in (
+            '"bench_*"',
+            '"benchmark_*"',
+            '"*_bench"',
+            '"llm_bench"',
+        ):
+            self.assertIn(executable_pattern, run)
+
     @unittest.skipUnless(shutil.which("cmake"), "requires CMake")
     def test_core_mimalloc_link_selects_available_target(self):
         source = (ROOT / "cmake/CMakeLists.txt").read_text(encoding="utf-8")

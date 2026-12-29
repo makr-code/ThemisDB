@@ -36,6 +36,11 @@ on:
         required: false
         default: '14'
         type: string
+      build_targets:
+        description: 'Optional whitespace-separated CMake benchmark targets; empty builds all eligible targets.'
+        required: false
+        default: ''
+        type: string
     outputs:
       artifact_name:
         description: 'Name of the uploaded benchmark results artifact'
@@ -73,6 +78,10 @@ jobs:
     timeout-minutes: ${{ inputs.timeout_minutes }}
     outputs:
       artifact_name: ${{ steps.set-artifact-name.outputs.artifact_name }}
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+      SCCACHE_ERROR_WHEN_DISCONNECTED: "false"
 
     steps:
       - name: Checkout
@@ -82,6 +91,8 @@ jobs:
 
       - name: Enable build telemetry
         uses: ./.github/actions/build-telemetry
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.6
       - name: Install system dependencies
         run: |
           sudo apt-get update -qq
@@ -122,15 +133,26 @@ jobs:
           git submodule update --init --depth 1 -- llama.cpp
           cmake -S . -B build/bench -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER="${SCCACHE_PATH:-sccache}" \
+            -DCMAKE_CXX_COMPILER_LAUNCHER="${SCCACHE_PATH:-sccache}" \
             ${{ inputs.configure_flags }}
 
-      - name: Build all bench_* targets
+      - name: Build selected benchmark targets
         id: cmake_build
+        env:
+          BENCHMARK_BUILD_TARGETS: ${{ inputs.build_targets }}
         run: |
           set -euo pipefail
-          # Build everything with benchmarks enabled; bench_* targets are
-          # included via the THEMIS_BUILD_BENCHMARKS=ON configure flag.
-          cmake --build build/bench --config Release -j"$(nproc)"
+          if [[ -n "${BENCHMARK_BUILD_TARGETS}" ]]; then
+            read -r -a targets <<< "${BENCHMARK_BUILD_TARGETS}"
+            cmake --build build/bench --config Release \
+              -j"$(nproc)" --target "${targets[@]}"
+          else
+            cmake --build build/bench --config Release -j"$(nproc)"
+          fi
+          if command -v "${SCCACHE_PATH:-sccache}" >/dev/null 2>&1; then
+            "${SCCACHE_PATH:-sccache}" --show-stats
+          fi
 
       - name: Run benchmarks
         id: run_benchmarks
@@ -143,10 +165,11 @@ jobs:
           FAIL_COUNT=0
           RUN_COUNT=0
 
-          # Collect all bench_* executables produced by the build
-          mapfile -t BINARIES < <(find build/bench -maxdepth 6 -type f \
-            -name "bench_*" -not -name "*.cmake" -not -name "*.txt" \
-            | sort)
+          # Match the CMake benchmark inventory contract, including auto-registered
+          # names outside the historical bench_* prefix.
+          mapfile -t BINARIES < <(find build/bench -maxdepth 8 -type f \
+            \( -name "bench_*" -o -name "benchmark_*" -o -name "*_bench" -o -name "llm_bench" \) \
+            -not -name "*.cmake" -not -name "*.txt" | sort)
 
           if [[ ${#BINARIES[@]} -eq 0 ]]; then
             echo "::warning::No bench_* binaries found under build/bench"

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-09"
-Last Updated: "2026-12-27"
+Last Updated: "2026-12-29"
 Status: "active"
 AI_Used: true
 AI_Models: "MAI Code 2"
@@ -10,7 +10,7 @@ Human_Review: false
 Human_Author: "ThemisDB Team"
 ---
 
-Exact model backend not verifiable from final document text alone.
+Exact model backend: MAI Code 2 (`mai-code-2`).
 
 # Workflow Optimization Contract
 
@@ -275,11 +275,11 @@ Each optimization change must prove:
   Windows vcpkg snapshots. The 194-byte `sccache-gpu` entry confirmed that a
   local-cache archive is the wrong transport when the active sccache backend
   is remote.
-- CMake dependency/compiler snapshots now use one daily immutable key per
-  lane, restore older compatible snapshots by prefix, and no longer include
-  the source SHA or `github.run_id` in dependency identities. A prefix-restored
-  cache is upgraded only when content changed; exact hits do not create another
-  snapshot. This permits one refresh per day while preventing per-run churn.
+- CMake dependency/compiler snapshots use one daily immutable restore identity
+  per lane and restore older compatible snapshots by prefix. A changed content
+  fingerprint is saved to an incremental timestamped write key. Exact unchanged
+  restores create no snapshot, while completed work from a failed build remains
+  reusable. Dependency identities still exclude source SHA and `github.run_id`.
   Mainline Linux AMD64, Linux ARM64, and the Windows compile consumer use
   sccache's GitHub Actions cache backend directly through
   `SCCACHE_GHA_ENABLED` and `mozilla-actions/sccache-action`. Windows dependency
@@ -317,8 +317,12 @@ Each optimization change must prove:
   `reusable-cmake-build.yml`; their target-help and CTest-registration checks
   remain fail-closed. `tools/ci/generate_cmake_reuse_audit.py` and the
   checked-in CSV cover all 112 workflows.
-- Mainline Windows CTest is event-scoped: `release_critical` for push/manual
-  runs and the full inventory for scheduled evidence. The Windows consume job
+- Mainline Linux and Windows CTest are event-scoped: `release_critical` for
+  push/manual runs and the full inventory for scheduled evidence. Push Mainline
+  benchmarks build only canonical Wave A aggregate targets; scheduled Mainline
+  retains every eligible benchmark. The benchmark runner uses sccache's
+  GitHub-backed compiler cache rather than persisting CMake object trees. The
+  Windows consume job
   uses the GHA-backed compiler cache so post-compile results do not depend on a
   3 GB dependency-prepare snapshot. Reusable build summaries expose dependency
   state and compiler/vcpkg cache metrics.
