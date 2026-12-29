@@ -1,5 +1,11 @@
 # Transaction module test registration (pilot extraction from root tests/CMakeLists.txt)
 
+if(TARGET themis_sharding)
+    set(_transaction_wal_library themis_sharding)
+else()
+    set(_transaction_wal_library themis_core)
+endif()
+
 # The nonmodular registration remains in tests/CMakeLists.txt. In modular
 # builds, GlobalTransactionManager, TrueTime and WALManager belong to sharding.
 if(THEMIS_BUILD_MODULAR AND TARGET themis_transaction AND TARGET themis_storage)
@@ -384,7 +390,6 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_distributed_2pc.cpp")
         test_transaction_distributed_2pc.cpp
         ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
         ${THEMIS_ROOT_DIR}/src/transaction/distributed_transaction_manager.cpp
-        ${THEMIS_ROOT_DIR}/src/sharding/wal_manager.cpp
     )
 
     target_include_directories(test_transaction_distributed_2pc_focused PRIVATE
@@ -397,6 +402,7 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_distributed_2pc.cpp")
     target_link_libraries(test_transaction_distributed_2pc_focused PRIVATE
         ${_distributed_txn_test_libs}
         GTest::gtest
+        ${_transaction_wal_library}
         themis_base
         RocksDB::rocksdb
         spdlog::spdlog
@@ -433,7 +439,6 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_process_crash_recovery.cpp
         test_transaction_process_crash_recovery.cpp
         ${THEMIS_ROOT_DIR}/src/transaction/distributed_transaction_manager.cpp
         ${THEMIS_ROOT_DIR}/src/transaction/lock_manager.cpp
-        ${THEMIS_ROOT_DIR}/src/sharding/wal_manager.cpp
     )
     if(NOT TARGET themis_sharding)
         target_sources(test_transaction_process_crash_recovery PRIVATE
@@ -613,7 +618,6 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_cross_coordinator_wal_recovery.cpp")
     add_executable(test_cross_coordinator_wal_recovery_focused
         test_cross_coordinator_wal_recovery.cpp
         ${THEMIS_ROOT_DIR}/src/transaction/distributed_transaction_manager.cpp
-        ${THEMIS_ROOT_DIR}/src/sharding/wal_manager.cpp
     )
 
     target_include_directories(test_cross_coordinator_wal_recovery_focused PRIVATE
@@ -623,6 +627,7 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_cross_coordinator_wal_recovery.cpp")
 
     target_link_libraries(test_cross_coordinator_wal_recovery_focused PRIVATE
         ${TEST_LIBS}
+        ${_transaction_wal_library}
         spdlog::spdlog
         Threads::Threads
     )
@@ -1193,7 +1198,6 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_grpc_rpc_adapter.cpp")
         ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
         ${THEMIS_ROOT_DIR}/src/transaction/distributed_transaction_manager.cpp
         ${THEMIS_ROOT_DIR}/src/transaction/grpc_rpc_adapter.cpp
-        ${THEMIS_ROOT_DIR}/src/sharding/wal_manager.cpp
     )
 
     if(TARGET themis_base)
@@ -1212,6 +1216,7 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_grpc_rpc_adapter.cpp")
     target_link_libraries(test_grpc_rpc_adapter PRIVATE
         ${_grpc_rpc_adapter_test_libs}
         GTest::gtest
+        ${_transaction_wal_library}
         RocksDB::rocksdb
         spdlog::spdlog
         Threads::Threads
