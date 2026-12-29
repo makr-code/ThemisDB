@@ -216,11 +216,13 @@ std::uint32_t selectedContext(const InferencePlacementRequest& request) {
         context = request.reduced_context_tokens;
     }
     const auto total = checkedAdd(context, request.output_tokens);
-    if (total > std::numeric_limits<std::uint32_t>::max()) {
+    constexpr std::uint64_t alignment = 256;
+    if (total > std::numeric_limits<std::uint32_t>::max() - (alignment - 1)) {
         fail(InferencePlacementErrorCode::ArithmeticOverflow,
-             "context and output token total exceeds llama.cpp uint32 range");
+             "aligned context and output token total exceeds llama.cpp uint32 range");
     }
-    return static_cast<std::uint32_t>(total);
+    return static_cast<std::uint32_t>(
+        ((total + alignment - 1) / alignment) * alignment);
 }
 
 std::unordered_map<std::string, std::uint64_t> capacityByDevice(
@@ -249,6 +251,13 @@ std::string normalizeQuantization(std::string value) {
     if (value.starts_with(guessed)) value.erase(0, guessed.size());
     if (value == "all F32") return "F32";
     if (const auto separator = value.find(" - "); separator != std::string::npos) {
+        const auto base = value.substr(0, separator);
+        const auto qualifier = value.substr(separator + 3);
+        if (base == "Q3_K" || base == "Q4_K" || base == "Q5_K") {
+            if (qualifier == "Small") return base + "_S";
+            if (qualifier == "Medium") return base + "_M";
+            if (qualifier == "Large") return base + "_L";
+        }
         value.erase(separator);
     }
     return value;
@@ -465,7 +474,9 @@ AdapterMeasurement measure(const InferencePlacementRequest& request,
         third_context <= second_context ||
         target_context < third_context) {
         fail(InferencePlacementErrorCode::LlamaMetadataFailure,
-             "cannot validate linear llama.cpp context memory scaling");
+             "cannot validate linear llama.cpp context memory scaling: bytes=" +
+                 std::to_string(first) + "," + std::to_string(second) + "," +
+                 std::to_string(third));
     }
     const auto first_delta = second - first;
     const auto second_delta = third - second;
@@ -491,6 +502,47 @@ AdapterMeasurement measure(const InferencePlacementRequest& request,
         (numerator / first_context_delta) +
         (numerator % first_context_delta != 0 ? 1 : 0);
     return checkedAdd(third, projected_delta);
+}
+
+[[nodiscard]] std::uint64_t projectComputeUpperBoundBytes(
+    std::uint64_t first,
+    std::uint64_t second,
+    std::uint64_t third,
+    std::uint32_t first_context,
+    std::uint32_t second_context,
+    std::uint32_t third_context,
+    std::uint32_t target_context) {
+    if (second_context <= first_context ||
+        third_context <= second_context ||
+        target_context < third_context) {
+        fail(InferencePlacementErrorCode::LlamaMetadataFailure,
+             "cannot validate llama.cpp compute-memory projection contexts");
+    }
+    const auto first_context_delta =
+        static_cast<std::uint64_t>(second_context - first_context);
+    const auto second_context_delta =
+        static_cast<std::uint64_t>(third_context - second_context);
+    if (first_context_delta != second_context_delta) {
+        fail(InferencePlacementErrorCode::LlamaMetadataFailure,
+             "llama.cpp compute probes do not use uniform context increments");
+    }
+    const auto first_delta =
+        first > second ? first - second : second - first;
+    const auto second_delta =
+        second > third ? second - third : third - second;
+    const auto slope = std::max(first_delta, second_delta);
+    const auto context_delta =
+        static_cast<std::uint64_t>(target_context - third_context);
+    if (context_delta != 0 &&
+        slope > std::numeric_limits<std::uint64_t>::max() / context_delta) {
+        fail(InferencePlacementErrorCode::ArithmeticOverflow,
+             "projected llama.cpp compute memory overflowed");
+    }
+    const auto numerator = slope * context_delta;
+    const auto projected_delta =
+        (numerator / first_context_delta) +
+        (numerator % first_context_delta != 0 ? 1 : 0);
+    return checkedAdd(std::max({first, second, third}), projected_delta);
 }
 
 AdapterMeasurement measurePlacement(
@@ -535,7 +587,7 @@ AdapterMeasurement measurePlacement(
         third.context = projectLinearUpperBoundBytes(
             first.context, second.context, third.context,
             probe_contexts[0], probe_contexts[1], probe_contexts[2], n_ctx);
-        third.compute = projectLinearUpperBoundBytes(
+        third.compute = projectComputeUpperBoundBytes(
             first.compute, second.compute, third.compute,
             probe_contexts[0], probe_contexts[1], probe_contexts[2], n_ctx);
     }

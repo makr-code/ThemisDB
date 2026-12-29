@@ -1,10 +1,10 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-27"
+Last Updated: "2026-12-29"
 Status: "review"
 AI_Used: true
-AI_Models: "unknown"
+AI_Models: "MAI Code 2"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
@@ -89,6 +89,31 @@ production placement, runtime verification or clean CMake build gates. The
 256K behavior remains open on every profile. Backend measurements must not be
 promoted to a supported ThemisDB profile until those gates have retained,
 profile-specific evidence.
+
+The productive placement path now pins llama.cpp's exact 256-token context
+alignment. Input plus output tokens are rounded up before request hashing,
+reservation, parameter conversion and post-load validation, so a request for
+8192 input plus 64 output tokens is planned as 8448 runtime tokens rather than
+being reinterpreted by the backend after admission. Contexts above 6K use
+bounded 2K/4K/6K no-allocation probes with a linear upper-bound check for KV
+memory and a conservative projection for compute-buffer sizing; direct runtime
+load still verifies the observed KV device/host bytes and `offload_kqv` value
+against the exact plan. The `kv_bytes_host > 0` heuristic is not an authority
+because host-visible llama.cpp buffers may coexist with GPU-resident KV.
+llama.cpp display names such as `Q4_K - Medium` normalize to the canonical
+configured quantization `Q4_K_M`, while the runtime-slot backend identity
+accepts the backend registry's exact case (`Vulkan`) without changing the
+digest-bound placement.
+
+The separately retained ThemisDB native HTTP run in
+[`LLM_HTTP_E2E_12GB_VULKAN_EVIDENCE.md`](../../ai_working/LLM_HTTP_E2E_12GB_VULKAN_EVIDENCE.md)
+closes the bounded server-path gap for source
+`6e86716f278233c2488c6e1418f4398ecd9c875c`: 1 warmup plus 5 measured 16-token
+requests on `/api/v1/llm/inference`, zero HTTP failures, matching model and
+artifact identity, and release-evidence-ready telemetry. It is one Debug,
+concurrency-1, 12 GiB Vulkan profile and does not qualify throughput targets,
+quality, 24/48 GiB hardware, multi-GPU, multi-LoRA, concurrent slots or 256K
+contexts.
 
 ### Versioned model capability and selection boundary
 
