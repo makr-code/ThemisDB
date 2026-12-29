@@ -18,6 +18,7 @@ SPEC.loader.exec_module(BENCH)
 
 
 class BenchmarkTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "benchmark requires getrusage")
     def test_corpus_sizes_and_worker_inventory(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -56,6 +57,7 @@ class BenchmarkTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             BENCH.compare(report, [])
 
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "benchmark requires getrusage")
     def test_report_and_baseline_cli_flow(self):
         with tempfile.TemporaryDirectory() as temp:
             baseline = Path(temp) / "baseline.json"
@@ -65,6 +67,7 @@ class BenchmarkTests(unittest.TestCase):
                                                "--runs", "2", "--output", str(baseline)]):
                     self.assertEqual(BENCH.main(), 0)
                 data = json.loads(baseline.read_text())
+                self.assertEqual(len(data["source_sha256"]["compactor"]), 64)
                 self.assertEqual([case["corpus"]["count"] for case in data["cases"]], [12, 24])
                 self.assertEqual(len(data["cases"][0]["samples"]), 2)
                 for case in data["cases"]:

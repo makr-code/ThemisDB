@@ -4,6 +4,7 @@
 import argparse
 import contextlib
 from datetime import datetime, timezone
+import hashlib
 import importlib.util
 import json
 import math
@@ -127,6 +128,10 @@ def main():
         "schema_version": 1, "workload": WORKLOAD, "runner": args.runner,
         "environment": {"system": platform.system(), "release": platform.release(),
                         "machine": platform.machine(), "python": platform.python_version()},
+        "source_sha256": {
+            "benchmark": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+            "compactor": hashlib.sha256(COMPACTOR.read_bytes()).hexdigest(),
+        },
         "generated_at": datetime.now(timezone.utc).isoformat(), "runs": args.runs,
         "cases": [],
     }

@@ -30,7 +30,8 @@ four topics, with fixed content and modification times. Corpus generation and
 one warmup compaction are outside the measurement. Each of the default 20
 measured runs executes compaction and manifest generation in a fresh Python
 process against the warmed corpus and verifies the completed inventory. JSON
-records the histogram and total bytes, runner and environment, all wall-clock
+records the histogram and total bytes, runner and environment, benchmark and
+compactor source SHA-256 fingerprints, all wall-clock
 samples, median p50, nearest-rank p95, and the maximum per-process peak RSS in
 bytes (`getrusage`, including Python process overhead). The timed interval
 excludes process startup, fixture creation, and inventory verification.
