@@ -312,6 +312,22 @@ RuntimeSlotOutcome<RuntimeSlotStatus> RuntimeSlotManager::loadLocked(
             RuntimeSlotErrorCode::ProviderUnavailable, error.what());
     }
     if (!loaded) {
+        std::string load_error_detail =
+            "runtime plugin rejected the model load";
+        const auto runtime_status = runtime->status();
+        if (!runtime_status.error_detail.empty()) {
+            load_error_detail += ": " + runtime_status.error_detail;
+        }
+        if (auto* wrapper = dynamic_cast<LlamaWrapper*>(runtime.get())) {
+            const auto history = wrapper->stateHistory();
+            if (!history.empty() && !history.back().reason.empty()) {
+                load_error_detail += ": " + history.back().reason;
+            } else {
+                load_error_detail +=
+                    ": state=" + wrapper->stateString() +
+                    ", transitions=" + std::to_string(history.size());
+            }
+        }
         plugin->unloadModel();
         terminal_status_[slot_id] = loading;
         terminal_configs_[slot_id] = config;
@@ -319,8 +335,7 @@ RuntimeSlotOutcome<RuntimeSlotStatus> RuntimeSlotManager::loadLocked(
         terminal_status_[slot_id].lifecycle = RuntimeSlotLifecycle::Failed;
         terminal_status_[slot_id].error_code =
             RuntimeSlotErrorCode::ProviderUnavailable;
-        terminal_status_[slot_id].error_detail =
-            "runtime plugin rejected the model load";
+        terminal_status_[slot_id].error_detail = std::move(load_error_detail);
         return RuntimeSlotOutcome<RuntimeSlotStatus>::failure(
             RuntimeSlotErrorCode::ProviderUnavailable,
             terminal_status_[slot_id].error_detail);
@@ -835,10 +850,16 @@ LlamaRuntimePluginProvider::~LlamaRuntimePluginProvider() = default;
 RuntimeSlotOutcome<RuntimePluginFactory*>
 LlamaRuntimePluginProvider::factoryFor(
     const std::string& runtime_backend) {
-    if (runtime_backend != "cpu" &&
-        runtime_backend != "cuda" &&
-        runtime_backend != "metal" &&
-        runtime_backend != "vulkan") {
+    auto canonical_backend = runtime_backend;
+    std::transform(
+        canonical_backend.begin(), canonical_backend.end(),
+        canonical_backend.begin(), [](unsigned char ch) {
+            return static_cast<char>(std::tolower(ch));
+        });
+    if (canonical_backend != "cpu" &&
+        canonical_backend != "cuda" &&
+        canonical_backend != "metal" &&
+        canonical_backend != "vulkan") {
         return RuntimeSlotOutcome<RuntimePluginFactory*>::failure(
             RuntimeSlotErrorCode::ProviderUnavailable,
             "llama.cpp provider does not support runtime backend '" +

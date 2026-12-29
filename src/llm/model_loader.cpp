@@ -1251,8 +1251,7 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
         return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
             "llama.cpp observed KV device/memory differs from the exact placement plan");
     }
-    if (llama_parameters.offload_kqv !=
-        (placement_plan.kv_bytes_host == 0)) {
+    if (llama_parameters.offload_kqv != placement_plan.offload_kqv) {
         return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
             "llama.cpp observed offload_kqv residency differs from the exact placement plan");
     }

@@ -217,6 +217,13 @@ TEST(RuntimeSlotManagerFocused, ProductionProviderRejectsUnknownBackend) {
     EXPECT_EQ(outcome.code, RuntimeSlotErrorCode::ProviderUnavailable);
 }
 
+TEST(RuntimeSlotManagerFocused, ProductionProviderNormalizesBackendCase) {
+    LlamaRuntimePluginProvider provider;
+    EXPECT_TRUE(provider.factoryFor("Vulkan").ok());
+    EXPECT_TRUE(provider.factoryFor("CUDA").ok());
+    EXPECT_TRUE(provider.factoryFor("CPU").ok());
+}
+
 TEST(RuntimeSlotManagerFocused, MissingRuntimeIsNotAcquired) {
     LlamaRuntimePluginProvider provider;
     RuntimeSlotManager manager(provider, inventory());
