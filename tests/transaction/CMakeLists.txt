@@ -202,6 +202,16 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_manager.cpp")
     )
     themis_register_module_test(
         MODULE transaction
+        NAME TransactionReadFailureContract
+        TARGET test_transaction_manager_focused
+        TIER unit
+        KIND focused
+        TIMEOUT 120
+        LABELS mvcc read-failure typed-errors rocksdb
+        ARGS --gtest_filter=TransactionManagerTest.CheckedReadDistinguishesAbsenceAndFailure:TransactionManagerTest.CheckedReadReportsCorruptEntityAndIsolatesTenants:TransactionManagerTest.ReadEntityJsonUsesCheckedErrorsAcrossCloseReopen:TransactionManagerReadFault.BackendFailureIsNotAbsence
+    )
+    themis_register_module_test(
+        MODULE transaction
         NAME TransactionIndexMalformedBackfill
         TARGET test_transaction_manager_focused
         TIER unit

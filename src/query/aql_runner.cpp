@@ -23,6 +23,7 @@
 #include "utils/geo/ewkb.h"
 #include "utils/logger.h"
 #include <chrono>
+#include <unordered_set>
 #include <fmt/format.h>
 
 namespace themis {
@@ -409,11 +410,50 @@ static Result<nlohmann::json> executeAqlImpl(
     // Disjunctive OR query
     if (tr.disjunctive.has_value()) {
         query::StopReason or_stop = query::StopReason::None;
-        auto result = request
-            ? engine.executeOrEntitiesWithFallback(
-                  *tr.disjunctive, dispatch.optimize, *request, &or_stop)
-            : engine.executeOrEntitiesWithFallback(
-                  *tr.disjunctive, dispatch.optimize);
+        Result<std::vector<BaseEntity>> result =
+            Err<std::vector<BaseEntity>>(
+                errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                "OR dispatch did not run");
+        if (!dispatch.allow_full_scan) {
+            std::vector<BaseEntity> merged;
+            std::unordered_set<std::string> keys;
+            bool or_failed = false;
+            for (const auto& disjunct : tr.disjunctive->disjuncts) {
+                query::StopReason disjunct_stop = query::StopReason::None;
+                auto branch = engine.executeAndEntitiesAql(
+                    disjunct, dispatch.optimize, false,
+                    request ? *request : query::RequestContext{},
+                    request ? &disjunct_stop : nullptr);
+                if (disjunct_stop != query::StopReason::None) {
+                    or_stop = disjunct_stop;
+                    break;
+                }
+                if (!branch) {
+                    result = Err<std::vector<BaseEntity>>(
+                        branch.error().code(), branch.error().context());
+                    or_failed = true;
+                    break;
+                }
+                for (auto& entity : *branch) {
+                    if (keys.insert(entity.getPrimaryKey()).second) {
+                        merged.emplace_back(std::move(entity));
+                    }
+                }
+            }
+            if (!or_failed && or_stop == query::StopReason::None) {
+                std::sort(merged.begin(), merged.end(),
+                    [](const BaseEntity& left, const BaseEntity& right) {
+                        return left.getPrimaryKey() < right.getPrimaryKey();
+                    });
+                result = Ok(std::move(merged));
+            }
+        } else {
+            result = request
+                ? engine.executeOrEntitiesWithFallback(
+                      *tr.disjunctive, dispatch.optimize, *request, &or_stop)
+                : engine.executeOrEntitiesWithFallback(
+                      *tr.disjunctive, dispatch.optimize);
+        }
         if (or_stop != query::StopReason::None) {
             *effective_stop_reason = or_stop;
             return stopped();
@@ -574,6 +614,30 @@ static Result<nlohmann::json> executeAqlImpl(
     if (tr.join.has_value()) {
         auto& j = *tr.join;
         query::StopReason join_stop = query::StopReason::None;
+        if (j.collect) {
+            if (j.for_nodes.size() != 1) {
+                return Err<nlohmann::json>(
+                    errors::ErrorCode::ERR_QUERY_INVALID_INPUT,
+                    "COLLECT currently requires one FOR collection");
+            }
+            auto rows = request
+                ? engine.executeGroupBy(
+                    j.for_nodes.front(), j.collect, j.filters,
+                    j.return_node, request, &join_stop)
+                : engine.executeGroupBy(
+                    j.for_nodes.front(), j.collect, j.filters,
+                    j.return_node);
+            if (join_stop != query::StopReason::None) {
+                *effective_stop_reason = join_stop;
+                return stopped();
+            }
+            if (!rows) {
+                return Err<nlohmann::json>(
+                    rows.error().code(), rows.error().context());
+            }
+            return Ok(nlohmann::json{
+                {"type", "collect"}, {"results", std::move(*rows)}});
+        }
         auto result = request
             ? engine.executeJoin(j.for_nodes, j.filters, j.let_nodes, j.return_node,
                                 j.sort,

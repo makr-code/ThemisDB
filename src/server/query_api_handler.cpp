@@ -1792,19 +1792,7 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
             const auto status = http::status::payload_too_large;
             return makeResponse(status, queryErrorBody(error, status), req);
         }
-        const auto response_json = response_body.dump();
-        if (resource_limits.max_memory_bytes > 0 &&
-            response_json.size() > resource_limits.max_memory_bytes) {
-            const Error error(
-                errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED,
-                "serialized response memory " +
-                    std::to_string(response_json.size()) +
-                    " bytes exceeds max_memory_bytes limit of " +
-                    std::to_string(resource_limits.max_memory_bytes));
-            const auto status = http::status::payload_too_large;
-            return makeResponse(status, queryErrorBody(error, status), req);
-        }
-        return makeResponse(http::status::ok, response_json, req);
+        return makeResponse(http::status::ok, response_body.dump(), req);
         }
 
     } catch (const json::exception& e) {

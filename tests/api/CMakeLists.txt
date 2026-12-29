@@ -154,6 +154,17 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
         LABELS ${_labels}
         ARGS ${_test_args}
     )
+    if(_stem STREQUAL "test_api_grpc_batch_transaction")
+        themis_register_module_focused_test(
+            MODULE api
+            NAME TransactionReadFailureGrpc
+            TARGET ${_target}
+            TIER unit
+            TIMEOUT 120
+            LABELS api grpc transaction read-failure typed-errors
+            ARGS --gtest_filter=GrpcBatchTransactionTest.TransactionalReadsDistinguishAbsenceAndPreserveTypedErrors:GrpcBatchTransactionTest.VersionReadFailuresPreserveGrpcStatusAndRollbackExternalTransactions
+        )
+    endif()
     if(_stem STREQUAL "test_api_grpc_server")
         add_test(NAME GrpcApiServerTests COMMAND $<TARGET_FILE:${_target}>)
         set_tests_properties(GrpcApiServerTests PROPERTIES

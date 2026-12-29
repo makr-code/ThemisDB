@@ -367,9 +367,12 @@ public:
          * @param[in] table Non-empty table name without ':'.
          * @param[in] pk Non-empty primary key without ':'.
          * @return Engaged JSON for Found, successful empty optional for a
-         *         confirmed missing entity, or a typed error for invalid input,
-         *         inactive transaction, or backend read failure.
+         *         confirmed missing entity, or the same typed error as
+         *         readEntityJsonChecked(table, pk) for invalid input, inactive
+         *         transaction, backend read failure, or malformed entity data.
          * @note Callers must not map the outer error to 404 or empty success.
+         * @note This overload applies the checked read contract without an
+         *       additional response-size admission limit.
          * @note A non-empty transaction tenant ID must not contain ':'.
          */
         [[nodiscard]] Result<std::optional<std::string>> readEntityJson(

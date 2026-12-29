@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-28"
+Last Updated: "2026-12-29"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,7 +15,7 @@ Human_Author: "unknown"
 
 Source level: 1
 SOT domain: module-behavior
-Canonical references: `../../ROADMAP.md`, `../../RELEASE_STRATEGY.md`, `ROADMAP.md`, `ARCHITECTURE.md`, `FUTURE_ENHANCEMENTS.md`, `PERFORMANCE_EXPECTATIONS.md`, `../../include/query/optimizer_cost_model.h`, `../../include/query/query_resource_limits.h`, `../../include/query/query_federation.h`, `../../tests/query/CMakeLists.txt`
+Canonical references: `../../ROADMAP.md`, `../../RELEASE_STRATEGY.md`, `ROADMAP.md`, `ARCHITECTURE.md`, `FUTURE_ENHANCEMENTS.md`, `PERFORMANCE_EXPECTATIONS.md`, `aql_runner.cpp`, `query_engine.cpp`, `../server/query_api_handler.cpp`, `../../include/query/optimizer_cost_model.h`, `../../include/query/query_resource_limits.h`, `../../include/query/query_federation.h`, `../../tests/query/CMakeLists.txt`, `../../tests/api/CMakeLists.txt`, `../../tests/api/test_api_aql_fulltext_deadline.cpp`
 Related issue: #7444
 Related milestone: `v2.5.0 → v3.0.0 module rollout`
 
@@ -182,7 +182,7 @@ separate execution gates.
     inherited task-group cancellation coverage; the item remains incomplete
     until those production-wide acceptance checks pass.
 
-- [ ] **P0: Unify HTTP AQL and AQLRunner dispatch semantics**
+- [x] **P0: Unify HTTP AQL and AQLRunner dispatch semantics**
   (Target: v2.5.0). `QueryApiHandler::handleQueryAql` directly parses,
   translates and dispatches while `AQLRunner` implements parallel forms with
   separate limits/cancellation/error paths. Optimizer failures can replace
@@ -217,6 +217,23 @@ separate execution gates.
   at the ingress boundary. Coordinate graph storage/read-status and incremental
   edge notification behavior with [graph](../graph/ROADMAP.md) and
   [server](../server/ROADMAP.md).
+  - Delivered (2026-12-29, bounded read-only dispatch slice): the HTTP AQL
+    adapter now delegates the canonical read-query path to `executeAql`;
+    request identity, cooperative cancellation, deadlines and typed terminal
+    outcomes propagate without flattening backend/corruption failures into
+    empty success. `/query/aql` rejects DML before mutation. The full-scan
+    entry budget is enforced through semantic projection, `LET`, `JOIN` and
+    `COLLECT` dispatch without publishing partial rows. The final fresh
+    `module_api_test_api_aql_fulltext_deadline_focused` target passed its
+    exact `test_api_aql_fulltext_deadline_api_FocusedTests` CTest **1/1**;
+    direct GoogleTest execution passed **34/34**, and the final reviewer
+    reported no findings. This closes only the bounded item above.
+- [ ] **P0: Validate broader AQL dispatch and release gates**
+  (Target: v2.5.0). Keep other AQL shapes, SSE terminal metadata,
+  unsorted/repeated-page behavior, heterogeneous scalar ranges, 24/72-hour
+  soak, sanitizer coverage, and representative-hardware/release evidence as
+  separate open gates; the bounded HTTP/AQLRunner completion does not claim
+  those results.
 
 - [x] **QRY-05: Run AQL WITH-clause parser tests in mandatory CI** (Target:
   M3) — the stale root-level disabled legacy copy was removed and the

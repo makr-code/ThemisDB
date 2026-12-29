@@ -819,8 +819,11 @@ set(THEMIS_QUERY_SOURCES
     ../src/query/statistical_aggregator.cpp
     ../src/query/semantic_cache.cpp
     ../src/query/functions/function_registry.cpp
-    $<$<BOOL:${THEMIS_ENABLE_GRAPHQL}>:../src/api/graphql.cpp>
-    $<$<BOOL:${THEMIS_ENABLE_GRAPHQL}>:../src/api/graphql_aql_resolver.cpp>
+    # function_registry.cpp always registers GraphQLFunction, so the resolver
+    # implementation belongs to themis_query even when the standalone GraphQL
+    # endpoint is disabled.
+    ../src/api/graphql.cpp
+    ../src/api/graphql_aql_resolver.cpp
     ../src/query/functions/ethics_functions.cpp
     ../src/query/functions/fulltext_functions.cpp
     ../src/query/functions/lora_functions.cpp

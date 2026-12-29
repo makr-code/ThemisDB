@@ -3860,8 +3860,7 @@ RocksDBWrapper::TransactionWrapper::getChecked(
         return Value{};
     }
     if (!status.ok()) {
-        return Err<Value>(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
-                          "TransactionWrapper::getChecked: " + status.ToString());
+        return rocksDbReadError<Value>(status);
     }
     if (value.size() > max_value_bytes) {
         return Err<Value>(errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,

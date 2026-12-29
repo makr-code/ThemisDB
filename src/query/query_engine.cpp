@@ -1363,7 +1363,7 @@ QueryEngine::executeAndEntities(const ConjunctiveQuery& q) const {
 			const auto& blob = blob_result.value();
 			if (!blob) {
 				return Err<std::vector<BaseEntity>>(
-					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
 					"Indexed primary key is absent from storage: " + pk);
 			}
 			try {
@@ -1698,7 +1698,7 @@ QueryEngine::executeAndEntities(
 		}
 		if (!blob) {
 			return Err<std::vector<BaseEntity>>(
-				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
 				"Indexed primary key is absent from storage: " + keys[i]);
 		}
 		try {
@@ -1724,12 +1724,15 @@ Result<std::vector<BaseEntity>> QueryEngine::executeAndEntitiesAql(
 	bool optimize,
 	bool allow_full_scan,
 	const RequestContext& request,
-	StopReason* stop_reason) {
+	StopReason* stop_reason) const {
 	if (allow_full_scan) {
 		return executeAndEntitiesWithFallback(
 			q, optimize, request, stop_reason);
 	}
-	if (optimize && secIdx_) {
+	if (optimize && secIdx_ &&
+	    q.rangePredicates.empty() && !q.orderBy &&
+	    !q.fulltextPredicate && !q.phrasePredicate &&
+	    !q.fuzzyPredicate && !q.spatialPredicate) {
 		QueryOptimizer optimizer(*secIdx_);
 		StopReason planning_stop = StopReason::None;
 		auto plan = optimizer.chooseOrderForAndQuery(
@@ -1747,7 +1750,7 @@ Result<std::vector<BaseEntity>> QueryEngine::executeAndEntitiesAql(
 					: "AQL planning deadline exceeded");
 		}
 		return optimizer.executeOptimizedEntities(
-			*this, q, plan, request, stop_reason);
+			const_cast<QueryEngine&>(*this), q, plan, request, stop_reason);
 	}
 	return executeAndEntities(q, request, stop_reason);
 }
@@ -2014,7 +2017,7 @@ QueryEngine::executeOrEntitiesWithFallback(const DisjunctiveQuery& q, bool optim
 			const auto& blob = blob_result.value();
 			if (!blob) {
 				return Err<std::vector<BaseEntity>>(
-					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
 					"Indexed primary key is absent from storage: " + pk);
 			}
 			try {
@@ -2267,7 +2270,7 @@ QueryEngine::executeOrEntities(const DisjunctiveQuery& q) const {
 			const auto& blob = blob_result.value();
 			if (!blob) {
 				return Err<std::vector<BaseEntity>>(
-					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
 					"Indexed primary key is absent from storage: " + pk);
 			}
 			try {
@@ -2637,7 +2640,7 @@ QueryEngine::executeAndEntitiesSequential(const std::string& table,
 			const auto& blob = blob_result.value();
 			if (!blob) {
 				return Err<std::vector<BaseEntity>>(
-					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
 					"Indexed primary key is absent from storage: " + pk);
 			}
 			try {
@@ -2806,7 +2809,7 @@ QueryEngine::executeAndEntitiesSequential(
 		}
 		if (!blob) {
 			return Err<std::vector<BaseEntity>>(
-				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
 				"Indexed primary key is absent from storage: " + pk);
 		}
 		try {
@@ -5020,7 +5023,7 @@ QueryEngine::executeAndKeysRangeAware_(
 			const auto& blob = blob_result.value();
 			if (!blob) {
 				return Err<std::vector<std::string>>(
-					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
 					"Indexed primary key is absent from storage: " + pk);
 			}
 			try {
@@ -5348,7 +5351,7 @@ QueryEngine::executeAndEntitiesRangeAware_(const ConjunctiveQuery& q) const {
 		const auto& blob = blob_result.value();
 		if (!blob) {
 			return Err<std::vector<BaseEntity>>(
-				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
 				"Indexed primary key is absent from storage: " + pk);
 		}
 		try {
@@ -5456,7 +5459,7 @@ QueryEngine::executeAndEntitiesRangeAware_(
 		}
 		if (!blob) {
 			return Err<std::vector<BaseEntity>>(
-				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
 				"Indexed primary key is absent from storage: " + keys[i]);
 		}
 		try {
@@ -5538,6 +5541,209 @@ static void collectVariables(
 			// Literal: no variables
 			break;
 	}
+}
+
+Result<std::vector<nlohmann::json>> QueryEngine::loadAqlForRows_(
+	const query::ForNode& for_node,
+	const std::vector<std::shared_ptr<query::FilterNode>>& filters,
+	const std::shared_ptr<query::SortNode>& sort,
+	const RequestContext* request,
+	StopReason* stop_reason) const {
+	if (stop_reason) {
+		*stop_reason = StopReason::None;
+	}
+	const auto stopError = [&]() -> std::optional<Result<std::vector<nlohmann::json>>> {
+		const auto reason = request ? request->stopReason() : StopReason::None;
+		if (reason == StopReason::None) {
+			return std::nullopt;
+		}
+		if (stop_reason) {
+			*stop_reason = reason;
+		}
+		return Err<std::vector<nlohmann::json>>(
+			reason == StopReason::Cancelled
+				? errors::ErrorCode::ERR_QUERY_CANCELLED
+				: errors::ErrorCode::ERR_QUERY_TIMEOUT,
+			reason == StopReason::Cancelled
+				? "AQL source cancelled"
+				: "AQL source deadline exceeded");
+	};
+	const auto literalString = [](const query::LiteralValue& value) {
+		return std::visit([](const auto& literal) -> std::string {
+			using T = std::decay_t<decltype(literal)>;
+			if constexpr (std::is_same_v<T, std::nullptr_t>) return "null";
+			else if constexpr (std::is_same_v<T, bool>) return literal ? "true" : "false";
+			else if constexpr (std::is_same_v<T, std::string>) return literal;
+			else if constexpr (std::is_arithmetic_v<T>) return std::to_string(literal);
+			else return nlohmann::json(literal).dump();
+		}, value);
+	};
+
+	ConjunctiveQuery source_query;
+	source_query.table = for_node.collection;
+	std::function<void(const std::shared_ptr<query::Expression>&)> visit;
+	visit = [&](const std::shared_ptr<query::Expression>& expr) {
+		auto bin = std::dynamic_pointer_cast<query::BinaryOpExpr>(expr);
+		if (!bin) return;
+		if (bin->op == query::BinaryOperator::And) {
+			visit(bin->left);
+			visit(bin->right);
+			return;
+		}
+		auto lf = std::dynamic_pointer_cast<query::FieldAccessExpr>(bin->left);
+		auto rf = std::dynamic_pointer_cast<query::FieldAccessExpr>(bin->right);
+		auto ll = std::dynamic_pointer_cast<query::LiteralExpr>(bin->left);
+		auto rl = std::dynamic_pointer_cast<query::LiteralExpr>(bin->right);
+		auto lv = lf ? std::dynamic_pointer_cast<query::VariableExpr>(lf->object) : nullptr;
+		auto rv = rf ? std::dynamic_pointer_cast<query::VariableExpr>(rf->object) : nullptr;
+		if (bin->op == query::BinaryOperator::Eq &&
+		    lf && lv && lv->name == for_node.variable && rl) {
+			source_query.predicates.push_back({lf->field, literalString(rl->value)});
+		} else if (bin->op == query::BinaryOperator::Eq &&
+		           rf && rv && rv->name == for_node.variable && ll) {
+			source_query.predicates.push_back({rf->field, literalString(ll->value)});
+		} else if (lf && lv && lv->name == for_node.variable && rl &&
+		           (bin->op == query::BinaryOperator::Gt ||
+		            bin->op == query::BinaryOperator::Gte ||
+		            bin->op == query::BinaryOperator::Lt ||
+		            bin->op == query::BinaryOperator::Lte)) {
+			PredicateRange range;
+			range.column = lf->field;
+			for (auto& existing : source_query.rangePredicates) {
+				if (existing.column == range.column) {
+					range = existing;
+					break;
+				}
+			}
+			const auto value = literalString(rl->value);
+			if (bin->op == query::BinaryOperator::Gt ||
+			    bin->op == query::BinaryOperator::Gte) {
+				range.lower = value;
+				range.includeLower = bin->op == query::BinaryOperator::Gte;
+			} else {
+				range.upper = value;
+				range.includeUpper = bin->op == query::BinaryOperator::Lte;
+			}
+			auto existing = std::find_if(
+				source_query.rangePredicates.begin(),
+				source_query.rangePredicates.end(),
+				[&](const PredicateRange& candidate) {
+					return candidate.column == range.column;
+				});
+			if (existing == source_query.rangePredicates.end()) {
+				source_query.rangePredicates.emplace_back(std::move(range));
+			} else {
+				*existing = std::move(range);
+			}
+		}
+	};
+	for (const auto& filter : filters) {
+		visit(filter->condition);
+	}
+	if (sort && !sort->specifications.empty()) {
+		auto field = std::dynamic_pointer_cast<query::FieldAccessExpr>(
+			sort->specifications.front().expression);
+		auto var = field
+			? std::dynamic_pointer_cast<query::VariableExpr>(field->object)
+			: nullptr;
+		if (!interface_mode_ && field && var &&
+		    var->name == for_node.variable) {
+			source_query.orderBy =
+				OrderBy{field->field, !sort->specifications.front().ascending, 1000000};
+		}
+	}
+
+	const auto options = aqlDispatchOptions();
+	std::vector<nlohmann::json> rows;
+	if (!options.allow_full_scan) {
+		if (source_query.predicates.empty() &&
+		    source_query.rangePredicates.empty() && !source_query.orderBy) {
+			return Err<std::vector<nlohmann::json>>(
+				errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
+				"AQL source requires an index; full scan is disabled");
+		}
+		auto entities = executeAndEntitiesAql(
+			source_query, options.optimize, false,
+			request ? *request : RequestContext{}, stop_reason);
+		if (!entities) {
+			return Err<std::vector<nlohmann::json>>(
+				entities.error().code(), entities.error().context());
+		}
+		rows.reserve(entities->size());
+		for (const auto& entity : *entities) {
+			if (auto stopped = stopError()) return std::move(*stopped);
+			try {
+				auto row = nlohmann::json::parse(entity.toJson());
+				row["_key"] = entity.getPrimaryKey();
+				rows.emplace_back(std::move(row));
+			} catch (const std::exception& ex) {
+				return Err<std::vector<nlohmann::json>>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"Cannot serialize source row '" + entity.getPrimaryKey() +
+						"': " + ex.what());
+			}
+		}
+		return Ok(std::move(rows));
+	}
+
+	const std::string prefix =
+		KeySchema::makeRelationalKey(for_node.collection, "");
+	const size_t scan_limit =
+		request ? request->fullScanEntryLimit() : 0;
+	size_t scanned_entries = 0;
+	bool scan_limit_exceeded = false;
+	bool corrupt = false;
+	std::string corrupt_pk;
+	auto consume = [&](std::string_view key, std::string_view value) -> bool {
+		if (request && request->shouldStop()) return false;
+		if (scan_limit != 0 && scanned_entries >= scan_limit) {
+			scan_limit_exceeded = true;
+			return false;
+		}
+		++scanned_entries;
+		const auto pk = KeySchema::extractPrimaryKey(key);
+		try {
+			auto entity = BaseEntity::deserialize(
+				pk, std::vector<std::uint8_t>(value.begin(), value.end()));
+			auto row = nlohmann::json::parse(entity.toJson());
+			row["_key"] = pk;
+			rows.emplace_back(std::move(row));
+			return true;
+		} catch (...) {
+			corrupt = true;
+			corrupt_pk = pk;
+			return false;
+		}
+	};
+	const auto scan = db_
+		? db_->scanPrefix(prefix, consume)
+		: (storage_
+			? storage_->scanPrefix(prefix, consume)
+			: ErrVoid(errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+			          "AQL source storage provider is unavailable"));
+	if (!scan) {
+		if (scan_limit_exceeded) {
+			return Err<std::vector<nlohmann::json>>(
+				errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
+				"Semantic AQL scan exceeded max scan entries of " +
+					std::to_string(scan_limit));
+		}
+		return Err<std::vector<nlohmann::json>>(
+			scan.error().code(), scan.error().context());
+	}
+	if (auto stopped = stopError()) return std::move(*stopped);
+	if (scan_limit_exceeded) {
+		return Err<std::vector<nlohmann::json>>(
+			errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
+			"Semantic AQL scan exceeded max scan entries of " +
+				std::to_string(scan_limit));
+	}
+	if (corrupt) {
+		return Err<std::vector<nlohmann::json>>(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+			"Cannot deserialize AQL source row '" + corrupt_pk + "'");
+	}
+	return Ok(std::move(rows));
 }
 
 // Helper: Analyze if filters contain equi-join condition for hash-join optimization
@@ -5666,14 +5872,6 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 ) const {
 	auto span = Tracer::startSpan("QueryEngine.executeJoin");
 	span.setAttribute("join.for_count", static_cast<int64_t>(for_nodes.size()));
-	if (!db_) {
-		return Err<std::vector<nlohmann::json>>(
-			storage_ ? errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED
-			         : errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
-			storage_
-				? "JOIN execution requires the concrete index provider"
-				: "JOIN execution requires an available storage provider");
-	}
 	if (stop_reason) {
 		*stop_reason = StopReason::None;
 	}
@@ -5712,50 +5910,30 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 	}
 	
 	std::vector<nlohmann::json> results;
+	std::vector<nlohmann::json> result_sort_values;
 	bool join_corruption_observed = false;
 	std::string join_corruption_pk;
 	const auto join_limits = aqlDispatchOptions().limits;
-	std::size_t join_result_bytes = 0;
 	bool join_resource_exhausted = false;
 	errors::ErrorCode join_resource_code =
 		errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED;
 	std::string join_resource_message;
-	const auto markJoinRowLimitExceeded = [&]() {
-		if (join_limits.max_rows == 0 ||
-		    results.size() < join_limits.max_rows) {
-			return false;
+	const auto appendJoinResult =
+		[&](nlohmann::json row, const EvaluationContext& source) {
+		if (sort && !sort->specifications.empty()) {
+			auto sort_value = evaluateExpression(
+				sort->specifications.front().expression, source);
+			if (!sort_value) {
+				join_resource_exhausted = true;
+				join_resource_code =
+					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED;
+				join_resource_message =
+					"Cannot evaluate SORT on source row: " +
+					sort_value.error().message();
+				return false;
+			}
+			result_sort_values.emplace_back(std::move(*sort_value));
 		}
-		join_resource_exhausted = true;
-		join_resource_code =
-			errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED;
-		join_resource_message =
-			"result row count exceeds max_rows limit of " +
-			std::to_string(join_limits.max_rows);
-		return true;
-	};
-	const auto appendJoinResult = [&](nlohmann::json row) {
-		if (join_limits.max_rows > 0 &&
-		    results.size() >= join_limits.max_rows) {
-			join_resource_exhausted = true;
-			join_resource_message =
-				"result row count exceeds max_rows limit of " +
-				std::to_string(join_limits.max_rows);
-			return false;
-		}
-		const auto row_bytes = row.dump().size();
-		if (join_limits.max_memory_bytes > 0 &&
-		    (join_result_bytes > join_limits.max_memory_bytes ||
-		     row_bytes >
-		         join_limits.max_memory_bytes - join_result_bytes)) {
-			join_resource_exhausted = true;
-			join_resource_code =
-				errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED;
-			join_resource_message =
-				"serialized result exceeds max_memory_bytes limit of " +
-				std::to_string(join_limits.max_memory_bytes);
-			return false;
-		}
-		join_result_bytes += row_bytes;
 		results.emplace_back(std::move(row));
 		return true;
 	};
@@ -5925,33 +6103,15 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 					}
 				}
 			} else {
-				// Build from table scan
-				const std::string build_prefix = KeySchema::makeRelationalKey(build_for.collection, "");
-				
-				// Apply pushed-down filters for build side
+				// Load the build side through the canonical indexed-or-explicit-scan source.
 				auto build_filters = single_var_filters.find(build_for.variable);
-				
-				auto build_scan = db_->scanPrefix(build_prefix, [&](std::string_view key, std::string_view value) -> bool {
-					if (shouldStopJoin()) {
-						return false;
-					}
-					if (join_limits.max_memory_bytes > 0 &&
-					    value.size() > join_limits.max_memory_bytes) {
-						join_resource_exhausted = true;
-						join_resource_code =
-							errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED;
-						join_resource_message =
-							"candidate row exceeds max_memory_bytes limit of " +
-							std::to_string(join_limits.max_memory_bytes);
-						return false;
-					}
-					std::string pk = KeySchema::extractPrimaryKey(key);
-					std::vector<uint8_t> blob(value.begin(), value.end());
-					try {
-						BaseEntity entity = BaseEntity::deserialize(pk, blob);
-						nlohmann::json doc = nlohmann::json::parse(entity.toJson());
-						doc["_key"] = pk;
-						
+				auto build_rows = loadAqlForRows_(
+					build_for, filters, sort, request, stop_reason);
+				if (!build_rows) {
+					return Err<std::vector<nlohmann::json>>(
+						build_rows.error().code(), build_rows.error().context());
+				}
+				for (const auto& doc : *build_rows) {
 						// Apply pushed-down filters
 						if (build_filters != single_var_filters.end()) {
 							EvaluationContext filter_ctx = initial_context;
@@ -5963,7 +6123,7 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 									break;
 								}
 							}
-							if (!pass) return true; // Skip this document
+							if (!pass) continue;
 						}
 						
 						// Extract join key
@@ -5976,26 +6136,6 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 							auto [bucket_it, inserted] = hash_table.try_emplace(std::move(join_key));
 							bucket_it->second.push_back(doc);
 						}
-					} catch (const std::exception&) {
-						if (join_limits.max_memory_bytes > 0 &&
-						    value.size() > join_limits.max_memory_bytes) {
-							join_resource_exhausted = true;
-							join_resource_code =
-								errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED;
-							join_resource_message =
-								"serialized result exceeds max_memory_bytes limit of " +
-								std::to_string(join_limits.max_memory_bytes);
-							return false;
-						}
-						join_corruption_observed = true;
-						join_corruption_pk = std::move(pk);
-						return false;
-					}
-					return true;
-				});
-				if (!build_scan) {
-					return Err<std::vector<nlohmann::json>>(
-						build_scan.error().code(), build_scan.error().context());
 				}
 				if (shouldStopJoin()) {
 					return stopped(observed_join_stop);
@@ -6133,16 +6273,13 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 					}
 				
 					if (return_node) {
-						if (markJoinRowLimitExceeded()) {
-							return;
-						}
 						auto result_or_err = evaluateExpression(return_node->expression, ctx);
 						if (!result_or_err) {
 							// Expression evaluation failed - log and skip this result
 							THEMIS_WARN("Expression evaluation failed in join: {}", result_or_err.error().message());
 							continue;
 						}
-						if (!appendJoinResult(std::move(*result_or_err))) {
+						if (!appendJoinResult(std::move(*result_or_err), ctx)) {
 							return;
 						}
 					}
@@ -6161,41 +6298,13 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 					}
 				}
 			} else {
-				// Probe from table scan
-				const std::string probe_prefix = KeySchema::makeRelationalKey(probe_for.collection, "");
-				std::vector<nlohmann::json> ordered_probe_docs;
-				auto probe_scan = db_->scanPrefix(probe_prefix, [&](std::string_view key, std::string_view value) -> bool {
-					if (shouldStopJoin()) {
-						return false;
-					}
-					if (join_limits.max_memory_bytes > 0 &&
-					    value.size() > join_limits.max_memory_bytes) {
-						join_resource_exhausted = true;
-						join_resource_code =
-							errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED;
-						join_resource_message =
-							"candidate row exceeds max_memory_bytes limit of " +
-							std::to_string(join_limits.max_memory_bytes);
-						return false;
-					}
-					std::string pk = KeySchema::extractPrimaryKey(key);
-					std::vector<uint8_t> blob(value.begin(), value.end());
-					try {
-						BaseEntity entity = BaseEntity::deserialize(pk, blob);
-						nlohmann::json doc = nlohmann::json::parse(entity.toJson());
-						doc["_key"] = pk;
-						ordered_probe_docs.emplace_back(std::move(doc));
-					} catch (const std::exception&) {
-						join_corruption_observed = true;
-						join_corruption_pk = std::move(pk);
-						return false;
-					}
-					return true;
-				});
-				if (!probe_scan) {
+				auto probe_rows = loadAqlForRows_(
+					probe_for, filters, sort, request, stop_reason);
+				if (!probe_rows) {
 					return Err<std::vector<nlohmann::json>>(
-						probe_scan.error().code(), probe_scan.error().context());
+						probe_rows.error().code(), probe_rows.error().context());
 				}
+				auto ordered_probe_docs = std::move(*probe_rows);
 				if (shouldStopJoin()) {
 					return stopped(observed_join_stop);
 				}
@@ -6300,16 +6409,13 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				
 				// Evaluate RETURN expression
 				if (return_node) {
-					if (markJoinRowLimitExceeded()) {
-						return;
-					}
 					auto result_or_err = evaluateExpression(return_node->expression, ctx);
 					if (!result_or_err) {
 						// Expression evaluation failed - log and skip this result
 						THEMIS_WARN("Expression evaluation failed in nested loop join: {}", result_or_err.error().message());
 						return;
 					}
-					if (!appendJoinResult(std::move(*result_or_err))) {
+					if (!appendJoinResult(std::move(*result_or_err), ctx)) {
 						join_stopped = true;
 						return;
 					}
@@ -6356,94 +6462,34 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				return; // CTE iteration complete
 			}
 			
-			// Regular table scan
-			const std::string prefix = KeySchema::makeRelationalKey(for_node.collection, "");
-			
-			// Get pushed-down filters for this variable
 			auto push_filters = single_var_filters.find(for_node.variable);
-			std::vector<nlohmann::json> ordered_scan_docs;
-			const size_t automl_scan_limit =
-				(automl_predictor && request) ? request->fullScanEntryLimit() : 0;
-			size_t automl_scanned_entries = 0;
-			bool automl_scan_limit_exceeded = false;
-			
-			auto nested_scan = db_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
-				if (shouldStopJoin()) {
-					return false;
-				}
-				if (join_limits.max_memory_bytes > 0 &&
-				    value.size() > join_limits.max_memory_bytes) {
-					join_resource_exhausted = true;
-					join_resource_code =
-						errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED;
-					join_resource_message =
-						"candidate row exceeds max_memory_bytes limit of " +
-						std::to_string(join_limits.max_memory_bytes);
-					return false;
-				}
-				if (automl_scan_limit != 0 &&
-					automl_scanned_entries >= automl_scan_limit) {
-					automl_scan_limit_exceeded = true;
-					return false;
-				}
-				++automl_scanned_entries;
-				// Extract PK
-				std::string pk = KeySchema::extractPrimaryKey(key);
-				
-				// Deserialize entity
-				std::vector<uint8_t> blob(value.begin(), value.end());
-				try {
-					BaseEntity entity = BaseEntity::deserialize(pk, blob);
-					nlohmann::json doc = nlohmann::json::parse(entity.toJson());
-					doc["_key"] = pk;
-					
-					// Apply pushed-down filters
-					if (push_filters != single_var_filters.end()) {
-						EvaluationContext filter_ctx = ctx;
-						filter_ctx.bind(for_node.variable, doc);
-						bool pass = true;
-						for (const auto& filter : push_filters->second) {
-							if (!evaluateCondition(filter->condition, filter_ctx)) {
-								pass = false;
-								break;
-							}
+			auto loaded_rows = loadAqlForRows_(
+				for_node, filters, sort, request, stop_reason);
+			if (!loaded_rows) {
+				join_stopped = true;
+				nested_scan_failed = true;
+				nested_scan_code = loaded_rows.error().code();
+				nested_scan_context = loaded_rows.error().context();
+				return;
+			}
+			auto ordered_scan_docs = std::move(*loaded_rows);
+			for (auto it = ordered_scan_docs.begin();
+			     it != ordered_scan_docs.end();) {
+				EvaluationContext filter_ctx = ctx;
+				filter_ctx.bind(for_node.variable, *it);
+				bool pass = true;
+				if (push_filters != single_var_filters.end()) {
+					for (const auto& filter : push_filters->second) {
+						if (!evaluateCondition(filter->condition, filter_ctx)) {
+							pass = false;
+							break;
 						}
-						if (!pass) return true; // Skip this document
 					}
-
-					ordered_scan_docs.emplace_back(std::move(doc));
-				} catch (const std::exception&) {
-					join_corruption_observed = true;
-					join_corruption_pk = std::move(pk);
-					return false;
 				}
-				return true; // Continue iteration
-			});
-			if (!nested_scan) {
-				join_stopped = true;
-				nested_scan_failed = true;
-				nested_scan_code = nested_scan.error().code();
-				nested_scan_context = nested_scan.error().context();
-			} else if (join_resource_exhausted) {
-				join_stopped = true;
-				nested_scan_failed = true;
-				nested_scan_code = join_resource_code;
-				nested_scan_context = join_resource_message;
-			} else if (join_corruption_observed) {
-				join_stopped = true;
-				nested_scan_failed = true;
-				nested_scan_code = errors::ErrorCode::ERR_STORAGE_CORRUPTION;
-				nested_scan_context =
-					"Cannot deserialize JOIN nested-loop row '" +
-					join_corruption_pk + "'";
-			} else if (automl_scan_limit_exceeded) {
-				join_stopped = true;
-				nested_scan_failed = true;
-				nested_scan_code = errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED;
-				nested_scan_context =
-					"AutoML inference scan exceeded max scan entries of " +
-					std::to_string(automl_scan_limit);
-			} else if (shouldStopJoin()) {
+				if (!pass) it = ordered_scan_docs.erase(it);
+				else ++it;
+			}
+			if (shouldStopJoin()) {
 				join_stopped = true;
 			}
 			if (join_stopped) {
@@ -6497,21 +6543,25 @@ apply_sort_limit:
 	// Apply SORT if specified
 	if (sort && !sort->specifications.empty()) {
 		const auto& spec = sort->specifications[0];
-		tbb::parallel_sort(results.begin(), results.end(), [&](const nlohmann::json& a, const nlohmann::json& b) {
-			EvaluationContext ctxA, ctxB;
-			ctxA.bindings["doc"] = a;
-			ctxB.bindings["doc"] = b;
-			auto valA_or_err = evaluateExpression(spec.expression, ctxA);
-			auto valB_or_err = evaluateExpression(spec.expression, ctxB);
-			// If either evaluation fails, fall back to comparing original jsons
-			if (!valA_or_err || !valB_or_err) {
-				return stableJsonLess(a, b);
-			}
-			if (*valA_or_err == *valB_or_err) {
-				return stableJsonLess(a, b);
-			}
-			return spec.ascending ? (*valA_or_err < *valB_or_err) : (*valA_or_err > *valB_or_err);
+		if (result_sort_values.size() != results.size()) {
+			return Err<std::vector<nlohmann::json>>(
+				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				"SORT source values do not match result rows");
+		}
+		std::vector<size_t> order(results.size());
+		std::iota(order.begin(), order.end(), 0);
+		std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+			const auto& left = result_sort_values[a];
+			const auto& right = result_sort_values[b];
+			if (left == right) return stableJsonLess(results[a], results[b]);
+			return spec.ascending ? left < right : left > right;
 		});
+		std::vector<nlohmann::json> sorted;
+		sorted.reserve(results.size());
+		for (const auto index : order) {
+			sorted.emplace_back(std::move(results[index]));
+		}
+		results = std::move(sorted);
 	} else {
 		std::sort(results.begin(), results.end(), stableJsonLess);
 	}
@@ -6531,6 +6581,13 @@ apply_sort_limit:
 			);
 		}
 	}
+
+	const auto limit_result =
+		validateAqlResultLimits(results, join_limits);
+	if (!limit_result) {
+		return Err<std::vector<nlohmann::json>>(
+			limit_result.error().code(), limit_result.error().context());
+	}
 	
 	span.setAttribute("join.result_count", static_cast<int64_t>(results.size()));
 	span.setStatus(true);
@@ -6541,11 +6598,13 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeGroupBy(
 	const query::ForNode& for_node,
 	const std::shared_ptr<query::CollectNode>& collect,
 	const std::vector<std::shared_ptr<query::FilterNode>>& filters,
-	const std::shared_ptr<query::ReturnNode>& return_node
+	const std::shared_ptr<query::ReturnNode>& return_node,
+	const RequestContext* request,
+	StopReason* stop_reason
 ) const {
 	auto span = Tracer::startSpan("QueryEngine.executeGroupBy");
 	
-	if (!collect || collect->groups.empty()) {
+	if (!collect) {
 		return Err<std::vector<nlohmann::json>>(
 			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
 			"executeGroupBy: No GROUP BY clause provided"
@@ -6555,20 +6614,26 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeGroupBy(
 	// Hash-based grouping
 	std::unordered_map<std::string, std::vector<nlohmann::json>> groups;
 	
-	// Scan collection
-	const std::string prefix = KeySchema::makeRelationalKey(for_node.collection, "");
-	
-	const auto scan = db_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
-		std::string pk = KeySchema::extractPrimaryKey(key);
-		std::vector<uint8_t> blob(value.begin(), value.end());
-		
-		try {
-			BaseEntity entity = BaseEntity::deserialize(pk, blob);
-			nlohmann::json doc = nlohmann::json::parse(entity.toJson());
-			doc["_key"] = pk;
-			
-			EvaluationContext ctx;
-			ctx.bind(for_node.variable, doc);
+	auto source = loadAqlForRows_(
+		for_node, filters, nullptr, request, stop_reason);
+	if (!source) {
+		return Err<std::vector<nlohmann::json>>(
+			source.error().code(), source.error().context());
+	}
+	for (const auto& doc : *source) {
+		if (request && request->shouldStop()) {
+			const auto reason = request->stopReason();
+			if (stop_reason) *stop_reason = reason;
+			return Err<std::vector<nlohmann::json>>(
+				reason == StopReason::Cancelled
+					? errors::ErrorCode::ERR_QUERY_CANCELLED
+					: errors::ErrorCode::ERR_QUERY_TIMEOUT,
+				reason == StopReason::Cancelled
+					? "COLLECT cancelled"
+					: "COLLECT deadline exceeded");
+		}
+		EvaluationContext ctx;
+		ctx.bind(for_node.variable, doc);
 			
 			// Apply FILTER conditions
 			bool passFilters = true;
@@ -6578,27 +6643,23 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeGroupBy(
 					break;
 				}
 			}
-			if (!passFilters) return true; // Continue to next document
+			if (!passFilters) continue;
 			
-			// Evaluate group key
-			auto groupKey_or_err = evaluateExpression(collect->groups[0].second, ctx);
-			if (!groupKey_or_err) {
-				// Failed to evaluate group key - skip this document
-				THEMIS_WARN("Failed to evaluate group key: {}", groupKey_or_err.error().message());
-				return true;
+			nlohmann::json group_key = nlohmann::json::array();
+			if (!collect->groups.empty()) {
+				auto group_key_result =
+					evaluateExpression(collect->groups[0].second, ctx);
+				if (!group_key_result) {
+					THEMIS_WARN("Failed to evaluate group key: {}",
+						group_key_result.error().message());
+					continue;
+				}
+				group_key = std::move(*group_key_result);
 			}
-			std::string key_str = groupKey_or_err.value().dump();
+			const std::string key_str = group_key.dump();
 			
 			auto [group_it, inserted] = groups.try_emplace(std::move(key_str));
 			group_it->second.push_back(doc);
-		} catch (...) {
-      THEMIS_WARN("query_engine: unhandled exception caught");
-			// Skip malformed entities
-		}
-		return true; // Continue iteration
-	});
-	if (!scan) {
-		return tl::unexpected(scan.error());
 	}
 	
 	// Compute aggregations

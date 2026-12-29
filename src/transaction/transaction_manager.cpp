@@ -2501,33 +2501,7 @@ TransactionManager::Transaction::readEntityJson(
     std::string_view table,
     std::string_view pk
 ) {
-    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
-    if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
-        return Err<std::optional<std::string>>(
-            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
-            "readEntityJson requires an active transaction");
-    }
-    if (!validEntityKeyComponents(tenant_id_, table, pk)) {
-        THEMIS_WARN("readEntityJson: invalid tenant, table, or primary key");
-        return Err<std::optional<std::string>>(
-            errors::ErrorCode::ERR_API_INVALID_REQUEST,
-            "readEntityJson: invalid tenant, table, or primary key");
-    }
-
-    const std::string relational_key = tenant_id_.empty()
-        ? KeySchema::makeRelationalKey(table, pk)
-        : KeySchema::makeRelationalKey(makeNamespacedTable(table), pk);
-    auto value = mvcc_txn_->get(relational_key);
-    if (!value) {
-        return tl::unexpected(value.error());
-    }
-    if (!value.value()) {
-        return std::optional<std::string>{};
-    }
-
-    const auto entity = BaseEntity::deserialize(
-        pk, std::move(*value.value()));
-    return std::optional<std::string>{entity.toJson()};
+    return readEntityJsonChecked(table, pk);
 }
 
 Result<std::optional<std::string>>
@@ -2575,6 +2549,10 @@ TransactionManager::Transaction::readEntityJsonChecked(
         }
         return std::optional<std::string>{std::move(json)};
     } catch (const nlohmann::json::exception&) {
+        return Err<std::optional<std::string>>(
+            errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+            "readEntityJsonChecked: malformed entity content");
+    } catch (const std::invalid_argument&) {
         return Err<std::optional<std::string>>(
             errors::ErrorCode::ERR_STORAGE_CORRUPTION,
             "readEntityJsonChecked: malformed entity content");

@@ -11,6 +11,7 @@
 #include "query/query_optimizer.h"
 #include "query/request_context.h"
 #include "query/terminal_outcome.h"
+#include "themis/base/interfaces/index_interface.h"
 #include "server/query_api_handler.h"
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
@@ -40,6 +41,112 @@ namespace http = boost::beast::http;
 struct PollState {
     std::atomic<unsigned int> polls{0};
     unsigned int stop_after = 0;
+};
+
+class DispatchStorage final : public themis::IStorageEngine {
+public:
+    themis::Result<void> open(const std::string&) override {
+        return themis::OkVoid();
+    }
+    void close() override {}
+    themis::Result<void> put(const std::string& key,
+                             const std::string& value) override {
+        values[key] = value;
+        return themis::OkVoid();
+    }
+    themis::Result<std::string> get(const std::string& key) override {
+        auto it = values.find(key);
+        if (it == values.end()) {
+            return themis::Err<std::string>(
+                themis::errors::ErrorCode::ERR_DOC_NOT_FOUND, key);
+        }
+        return themis::Ok(it->second);
+    }
+    themis::Result<void> del(const std::string& key) override {
+        values.erase(key);
+        return themis::OkVoid();
+    }
+    themis::Result<void> scanPrefix(
+        std::string_view prefix,
+        std::function<bool(std::string_view, std::string_view)> callback) override {
+        ++scan_calls;
+        for (const auto& [key, value] : values) {
+            if (key.starts_with(prefix) && !callback(key, value)) break;
+        }
+        return themis::OkVoid();
+    }
+    std::unordered_map<std::string, std::string> values;
+    int scan_calls = 0;
+};
+
+class DispatchIndex final : public themis::IIndexManager {
+public:
+    std::optional<themis::IndexCapabilities> getCapabilities(
+        std::string_view) const override { return std::nullopt; }
+    std::optional<themis::IndexStatistics> getIndexSummary(
+        std::string_view) const override { return std::nullopt; }
+    themis::Result<themis::ISecondaryIndex*> createSecondaryIndex(
+        std::string_view, std::string_view, const std::string&) override {
+        return themis::Err<themis::ISecondaryIndex*>(
+            themis::errors::ErrorCode::ERR_INDEX_CREATION_FAILED);
+    }
+    themis::Result<themis::IVectorIndex*> createVectorIndex(
+        std::string_view, uint32_t, const std::string&) override {
+        return themis::Err<themis::IVectorIndex*>(
+            themis::errors::ErrorCode::ERR_INDEX_CREATION_FAILED);
+    }
+    themis::Result<themis::IGraphIndex*> createGraphIndex(
+        std::string_view, const std::string&) override {
+        return themis::Err<themis::IGraphIndex*>(
+            themis::errors::ErrorCode::ERR_INDEX_CREATION_FAILED);
+    }
+    themis::Result<themis::ISecondaryIndex*> getSecondaryIndex(
+        std::string_view) const override {
+        return themis::Err<themis::ISecondaryIndex*>(
+            themis::errors::ErrorCode::ERR_INDEX_NOT_FOUND);
+    }
+    themis::Result<themis::IVectorIndex*> getVectorIndex(
+        std::string_view) const override {
+        return themis::Err<themis::IVectorIndex*>(
+            themis::errors::ErrorCode::ERR_INDEX_NOT_FOUND);
+    }
+    themis::Result<themis::IGraphIndex*> getGraphIndex(
+        std::string_view) const override {
+        return themis::Err<themis::IGraphIndex*>(
+            themis::errors::ErrorCode::ERR_INDEX_NOT_FOUND);
+    }
+    themis::Result<std::vector<std::string>> lookupSecondaryIndex(
+        std::string_view collection, std::string_view column,
+        std::string_view value) const override {
+        std::string normalized(value);
+        if (normalized.size() >= 2 &&
+            normalized.front() == '"' && normalized.back() == '"') {
+            normalized = nlohmann::json::parse(normalized).get<std::string>();
+        }
+        const auto it = keys.find(std::string(collection) + ":" +
+                                  std::string(column) + "=" + normalized);
+        if (it != keys.end()) {
+            return themis::Ok(it->second);
+        }
+        const std::string prefix =
+            std::string(collection) + ":" + std::string(column) + "=";
+        for (const auto& [candidate, result] : keys) {
+            if (candidate.starts_with(prefix)) {
+                return themis::Ok(result);
+            }
+        }
+        return themis::Ok(std::vector<std::string>{});
+    }
+    themis::Result<void> dropIndex(std::string_view) override {
+        return themis::OkVoid();
+    }
+    std::vector<std::string> listIndexes() const override { return {}; }
+    themis::Result<themis::IndexType> getIndexType(
+        std::string_view) const override {
+        return themis::Err<themis::IndexType>(
+            themis::errors::ErrorCode::ERR_INDEX_NOT_FOUND);
+    }
+    std::unordered_map<std::string, std::vector<std::string>> keys;
 };
 
 bool stopAfterPolls(const void* opaque) noexcept {
@@ -211,6 +318,140 @@ TEST_F(AqlFulltextDeadlineTest, RunnerAndHttpShareProjectedResultsUnderConcurren
         worker.join();
     }
     EXPECT_EQ(successes.load(), 32u);
+}
+
+TEST_F(AqlFulltextDeadlineTest, SortUsesSourceValuesAndCollectIsDispatched) {
+    for (const auto& [pk, rank] :
+         std::array<std::pair<std::string, int>, 3>{
+             {{"a", 3}, {"b", 1}, {"c", 2}}}) {
+        themis::BaseEntity entity(pk);
+        entity.setField("rank", std::to_string(rank));
+        entity.setField("bucket", rank % 2 == 0 ? "even" : "odd");
+        ASSERT_TRUE(index_->put("semantic", entity).ok);
+    }
+    themis::query::QueryEngine engine(*db_, *index_);
+    themis::query::QueryEngine::AqlDispatchOptions dispatch;
+    dispatch.allow_full_scan = true;
+    engine.setAqlDispatchOptions(dispatch);
+
+    const auto sorted = themis::executeAql(
+        "FOR d IN semantic SORT d.rank DESC RETURN {id:d._key}", engine);
+    ASSERT_TRUE(sorted) << sorted.error().message();
+    ASSERT_EQ((*sorted)["results"].size(), 3u);
+    EXPECT_EQ((*sorted)["results"][0]["id"], "a");
+    EXPECT_EQ((*sorted)["results"][1]["id"], "c");
+    EXPECT_EQ((*sorted)["results"][2]["id"], "b");
+
+    const auto collected = themis::executeAql(
+        "FOR d IN semantic COLLECT bucket = d.bucket "
+        "AGGREGATE total = COUNT() RETURN {bucket:bucket,total:total}", engine);
+    ASSERT_TRUE(collected) << collected.error().message();
+    EXPECT_EQ((*collected)["type"], "collect");
+    ASSERT_EQ((*collected)["results"].size(), 2u);
+    EXPECT_EQ((*collected)["results"][0]["bucket"], "even");
+    EXPECT_EQ((*collected)["results"][0]["total"], 1);
+    EXPECT_EQ((*collected)["results"][1]["bucket"], "odd");
+    EXPECT_EQ((*collected)["results"][1]["total"], 2);
+
+    ASSERT_TRUE(index_->createRangeIndex("semantic", "rank").ok);
+    dispatch.allow_full_scan = false;
+    engine.setAqlDispatchOptions(dispatch);
+    const auto indexed_projection = themis::executeAql(
+        "FOR d IN semantic FILTER d.rank >= '1' SORT d.rank DESC "
+        "RETURN {id:d._key}", engine);
+    ASSERT_TRUE(indexed_projection) << indexed_projection.error().message();
+    ASSERT_EQ((*indexed_projection)["results"].size(), 3u);
+}
+
+TEST_F(AqlFulltextDeadlineTest,
+       InterfaceProjectionJoinAndCorruptionPreserveTypedOutcomesWithoutHiddenScan) {
+    auto storage = std::make_shared<DispatchStorage>();
+    auto indexes = std::make_shared<DispatchIndex>();
+    const auto put = [&](const std::string& table,
+                         const std::string& pk,
+                         const nlohmann::json& value) {
+        themis::BaseEntity entity = themis::BaseEntity::fromJson(pk, value.dump());
+        const auto blob = entity.serialize();
+        storage->values[themis::KeySchema::makeRelationalKey(table, pk)] =
+            std::string(blob.begin(), blob.end());
+        indexes->keys[table + ":kind=selected"].push_back(pk);
+    };
+    put("left_items", "1", {{"kind", "selected"}, {"join", "x"}});
+    put("right_items", "2", {{"kind", "selected"}, {"join", "x"}});
+
+    themis::query::QueryEngine engine(storage, indexes);
+    themis::query::QueryEngine::AqlDispatchOptions dispatch;
+    dispatch.allow_full_scan = false;
+    engine.setAqlDispatchOptions(dispatch);
+
+    const auto projected = themis::executeAql(
+        "FOR l IN left_items FILTER l.kind == 'selected' "
+        "SORT l.join ASC RETURN {join:l.join}", engine);
+    ASSERT_TRUE(projected) << projected.error().message();
+    EXPECT_EQ(storage->scan_calls, 0);
+
+    const auto let_result = themis::executeAql(
+        "FOR l IN left_items LET value = l.join "
+        "FILTER l.kind == 'selected' RETURN {join:value}", engine);
+    ASSERT_TRUE(let_result) << let_result.error().message();
+    ASSERT_EQ((*let_result)["results"].size(), 1u);
+    EXPECT_EQ(storage->scan_calls, 0);
+
+    const auto joined = themis::executeAql(
+        "FOR l IN left_items FOR r IN right_items "
+        "FILTER l.kind == 'selected' AND r.kind == 'selected' AND l.join == r.join "
+        "RETURN {left:l.join,right:r.join}", engine);
+    ASSERT_TRUE(joined) << joined.error().message();
+    ASSERT_EQ((*joined)["results"].size(), 1u);
+    EXPECT_EQ(storage->scan_calls, 0);
+
+    storage->values[themis::KeySchema::makeRelationalKey(
+        "left_items", "1")] = "{broken";
+    const auto corrupt = themis::executeAql(
+        "FOR l IN left_items FILTER l.kind == 'selected' RETURN l", engine);
+    ASSERT_FALSE(corrupt) << (corrupt ? (*corrupt).dump() : "error result");
+    EXPECT_EQ(corrupt.error().code(),
+              themis::errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+}
+
+TEST_F(AqlFulltextDeadlineTest,
+       InterfaceSemanticFullScanBudgetRejectsWithoutPartialRows) {
+    auto storage = std::make_shared<DispatchStorage>();
+    for (int i = 0; i < 128; ++i) {
+        themis::BaseEntity entity(std::to_string(i));
+        entity.setField("group", i % 2 == 0 ? "even" : "odd");
+        const auto blob = entity.serialize();
+        storage->values[themis::KeySchema::makeRelationalKey(
+            "interface_rows", std::to_string(i))] =
+            std::string(blob.begin(), blob.end());
+    }
+    auto indexes = std::make_shared<DispatchIndex>();
+    themis::query::QueryEngine engine(storage, indexes);
+    themis::query::QueryEngine::AqlDispatchOptions dispatch;
+    dispatch.allow_full_scan = true;
+    engine.setAqlDispatchOptions(dispatch);
+
+    const std::vector<std::string> queries{
+        "FOR d IN interface_rows RETURN {key:d._key}",
+        "FOR d IN interface_rows LET key = d._key RETURN {key:key}",
+        "FOR a IN interface_rows FOR b IN interface_rows "
+        "FILTER a._key == b._key RETURN {key:a._key}",
+        "FOR d IN interface_rows COLLECT group = d.group "
+        "AGGREGATE total = COUNT() RETURN {group:group,total:total}"};
+    for (const auto& query : queries) {
+        for (const size_t limit : {size_t{127}, size_t{128}}) {
+            const auto result = themis::executeAql(
+                query, engine,
+                themis::query::RequestContext{}.withFullScanEntryLimit(limit));
+            if (limit == 127) {
+                ASSERT_FALSE(result);
+                EXPECT_EQ(result.error().code(),
+                          themis::errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED);
+            } else {
+                ASSERT_TRUE(result) << result.error().message();
+            }
+        }
+    }
 }
 
 TEST_F(AqlFulltextDeadlineTest, JoinCapsMaskedBodyAndHonorsLateCancellation) {
@@ -808,6 +1049,35 @@ TEST_F(AqlFulltextDeadlineTest, ServerContextFullScanBudgetIsOptInAndFailsWithou
         request.withFullScanEntryLimit(1));
     ASSERT_EQ(indexed.result(), http::status::ok) << indexed.body();
     EXPECT_EQ(nlohmann::json::parse(indexed.body())["count"], 64);
+}
+
+TEST_F(AqlFulltextDeadlineTest,
+       SemanticFullScanBudgetCoversProjectionLetJoinAndCollect) {
+    const themis::query::RequestContext request;
+    const std::vector<std::string> queries{
+        "FOR d IN articles RETURN {key:d._key}",
+        "FOR d IN articles LET key = d._key RETURN {key:key}",
+        "FOR a IN articles FOR b IN articles "
+        "FILTER a._key == b._key RETURN {key:a._key}",
+        "FOR d IN articles COLLECT category = d.category "
+        "AGGREGATE total = COUNT() RETURN {category:category,total:total}"};
+
+    for (const auto& query : queries) {
+        for (const size_t limit : {size_t{127}, size_t{128}, size_t{129}}) {
+            const auto response = handler_->handleQueryAql(
+                makeRequest(query, true), request.withFullScanEntryLimit(limit));
+            if (limit == 127) {
+                ASSERT_EQ(response.result(), http::status::payload_too_large)
+                    << response.body();
+                const auto body = nlohmann::json::parse(response.body());
+                EXPECT_EQ(body.at("terminal_outcome"), "truncated_by_cap");
+                EXPECT_FALSE(body.contains("results"));
+                EXPECT_EQ(response.body().find("article-"), std::string::npos);
+            } else {
+                ASSERT_EQ(response.result(), http::status::ok) << response.body();
+            }
+        }
+    }
 }
 
 TEST_F(AqlFulltextDeadlineTest, ConfiguredHandlerBudgetCannotBeRaisedByRequest) {

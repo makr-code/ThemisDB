@@ -597,7 +597,7 @@ public:
         bool allow_full_scan,
         const RequestContext& request,
         StopReason* stop_reason = nullptr
-    );
+    ) const;
     
     /**
      * @brief Execute And Keys.
@@ -914,7 +914,9 @@ public:
         const query::ForNode& for_node,
         const std::shared_ptr<query::CollectNode>& collect,
         const std::vector<std::shared_ptr<query::FilterNode>>& filters,
-        const std::shared_ptr<query::ReturnNode>& return_node
+        const std::shared_ptr<query::ReturnNode>& return_node,
+        const RequestContext* request = nullptr,
+        StopReason* stop_reason = nullptr
     ) const;
     
     // Phase 4.1: CTE execution helper
@@ -1263,6 +1265,12 @@ private:
      * @return Matching entities, or an execution error.
      */
     Result<std::vector<BaseEntity>> executeAndEntitiesRangeAware_(const ConjunctiveQuery& q) const;
+    Result<std::vector<nlohmann::json>> loadAqlForRows_(
+        const query::ForNode& for_node,
+        const std::vector<std::shared_ptr<query::FilterNode>>& filters,
+        const std::shared_ptr<query::SortNode>& sort,
+        const RequestContext* request,
+        StopReason* stop_reason) const;
 };
 
 // EvaluationContext Definition (moved from class body to avoid json dependency in header)

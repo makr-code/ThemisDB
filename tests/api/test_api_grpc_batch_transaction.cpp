@@ -13,8 +13,11 @@
 #include "cdc/outbox.h"
 
 #include <grpcpp/grpcpp.h>
+#include <rocksdb/env.h>
 #include "themisdb.grpc.pb.h"
 
+#include <atomic>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -30,6 +33,55 @@ std::string canonicalEntityKey(std::string_view key) {
     return themis::KeySchema::makeRelationalKey(
         std::string("tenant:") + std::string(kEntityTenant) + ":items", key);
 }
+
+class GrpcTransactionReadFailureFile final
+    : public rocksdb::RandomAccessFile {
+public:
+    GrpcTransactionReadFailureFile(
+        std::unique_ptr<rocksdb::RandomAccessFile> delegate,
+        const std::atomic<bool>& enabled)
+        : delegate_(std::move(delegate)), enabled_(enabled) {}
+
+    rocksdb::Status Read(
+        uint64_t offset, size_t bytes, rocksdb::Slice* result,
+        char* scratch) const override {
+        if (enabled_.load(std::memory_order_acquire)) {
+            return rocksdb::Status::IOError(
+                "injected grpc transaction read failure");
+        }
+        return delegate_->Read(offset, bytes, result, scratch);
+    }
+
+private:
+    std::unique_ptr<rocksdb::RandomAccessFile> delegate_;
+    const std::atomic<bool>& enabled_;
+};
+
+class GrpcTransactionReadFailureEnv final : public rocksdb::EnvWrapper {
+public:
+    GrpcTransactionReadFailureEnv()
+        : rocksdb::EnvWrapper(rocksdb::Env::Default()) {}
+
+    rocksdb::Status NewRandomAccessFile(
+        const std::string& file_name,
+        std::unique_ptr<rocksdb::RandomAccessFile>* result,
+        const rocksdb::EnvOptions& options) override {
+        auto status = target()->NewRandomAccessFile(file_name, result, options);
+        if (status.ok() &&
+            std::filesystem::path(file_name).extension() == ".sst") {
+            *result = std::make_unique<GrpcTransactionReadFailureFile>(
+                std::move(*result), enabled_);
+        }
+        return status;
+    }
+
+    void enable() noexcept {
+        enabled_.store(true, std::memory_order_release);
+    }
+
+private:
+    std::atomic<bool> enabled_{false};
+};
 
 class RunningBatchWriteServer {
 public:
@@ -106,10 +158,15 @@ protected:
         std::filesystem::remove_all(db_path_, error);
     }
 
-    bool openStorage(bool create_unique_index) {
+    bool openStorage(bool create_unique_index, rocksdb::Env* environment = nullptr) {
         themis::RocksDBWrapper::Config config;
         config.db_path = db_path_.string();
         config.enable_statistics = false;
+        config.env = environment;
+        config.block_cache_size_mb = 1;
+        config.memtable_size_mb = 8;
+        config.enable_blobdb = false;
+        config.enable_blob_streaming = false;
         db_ = std::make_shared<themis::RocksDBWrapper>(config);
         if (!db_->open()) {
             ADD_FAILURE() << "Failed to open test RocksDB at " << db_path_;
@@ -164,6 +221,7 @@ protected:
     }
 
     std::filesystem::path db_path_;
+    std::unique_ptr<GrpcTransactionReadFailureEnv> read_failure_environment_;
     std::shared_ptr<themis::RocksDBWrapper> db_;
     std::shared_ptr<themis::SecondaryIndexManager> secondary_index_;
     std::shared_ptr<themis::GraphIndexManager> graph_index_;
@@ -274,6 +332,172 @@ TEST_F(GrpcBatchTransactionTest, AnonymousDocumentReadsCannotUseSpoofedIdentity)
     themis::api::BatchReadResponse batch_response;
     EXPECT_EQ(server.stub().BatchRead(&batch_context, batch, &batch_response).error_code(),
               grpc::StatusCode::UNAUTHENTICATED);
+}
+
+TEST_F(GrpcBatchTransactionTest,
+       TransactionalReadsDistinguishAbsenceAndPreserveTypedErrors) {
+    ASSERT_TRUE(db_->put(
+        canonicalEntityKey("corrupt"), "not-a-serialized-entity"));
+    const auto id = transactions_->beginTransaction(kEntityTenant);
+    RunningBatchWriteServer server(db_, transactions_);
+    ASSERT_TRUE(server.ready());
+
+    themis::api::GetDocumentRequest missing;
+    missing.set_transaction_id(std::to_string(id));
+    missing.set_collection("items");
+    missing.set_key("missing");
+    grpc::ClientContext missing_context;
+    missing_context.AddMetadata("authorization", "Bearer test-reader");
+    themis::api::GetDocumentResponse missing_response;
+    const auto missing_status =
+        server.stub().GetDocument(
+            &missing_context, missing, &missing_response);
+    ASSERT_TRUE(missing_status.ok()) << missing_status.error_message();
+    EXPECT_FALSE(missing_response.success());
+    EXPECT_EQ(missing_response.error().code(), 404);
+
+    themis::api::GetDocumentRequest corrupt = missing;
+    corrupt.set_key("corrupt");
+    grpc::ClientContext corrupt_context;
+    corrupt_context.AddMetadata("authorization", "Bearer test-reader");
+    themis::api::GetDocumentResponse corrupt_response;
+    const auto corrupt_status =
+        server.stub().GetDocument(
+            &corrupt_context, corrupt, &corrupt_response);
+    EXPECT_EQ(corrupt_status.error_code(), grpc::StatusCode::INTERNAL);
+    EXPECT_NE(corrupt_status.error_message().find("corrupt"),
+              std::string::npos);
+
+    themis::api::BatchReadRequest batch;
+    batch.set_transaction_id(std::to_string(id));
+    batch.set_collection("items");
+    batch.add_keys("missing");
+    batch.add_keys("corrupt");
+    grpc::ClientContext batch_context;
+    batch_context.AddMetadata("authorization", "Bearer test-reader");
+    themis::api::BatchReadResponse batch_response;
+    const auto external_transaction = transactions_->getTransaction(id);
+    ASSERT_NE(external_transaction, nullptr);
+    const auto batch_status =
+        server.stub().BatchRead(&batch_context, batch, &batch_response);
+    EXPECT_EQ(batch_status.error_code(), grpc::StatusCode::INTERNAL);
+    EXPECT_TRUE(batch_response.documents().empty());
+    EXPECT_TRUE(batch_response.missing_keys().empty());
+    EXPECT_TRUE(external_transaction->isFinished());
+
+    const auto invalid_id = transactions_->beginTransaction(kEntityTenant);
+    themis::api::GetDocumentRequest invalid = missing;
+    invalid.set_transaction_id(std::to_string(invalid_id));
+    invalid.set_collection("items:invalid");
+    grpc::ClientContext invalid_context;
+    invalid_context.AddMetadata("authorization", "Bearer test-reader");
+    themis::api::GetDocumentResponse invalid_response;
+    EXPECT_EQ(
+        server.stub().GetDocument(
+            &invalid_context, invalid, &invalid_response).error_code(),
+        grpc::StatusCode::INVALID_ARGUMENT);
+
+    ASSERT_TRUE(transactions_->rollbackTransaction(invalid_id));
+}
+
+TEST_F(GrpcBatchTransactionTest,
+       VersionReadFailuresPreserveGrpcStatusAndRollbackExternalTransactions) {
+    closeStorage();
+
+    read_failure_environment_ =
+        std::make_unique<GrpcTransactionReadFailureEnv>();
+    ASSERT_TRUE(openStorage(false, read_failure_environment_.get()));
+    const auto ids = std::array{
+        transactions_->beginTransaction(kEntityTenant),
+        transactions_->beginTransaction(kEntityTenant),
+        transactions_->beginTransaction(kEntityTenant),
+        transactions_->beginTransaction(kEntityTenant),
+        transactions_->beginTransaction(kEntityTenant)};
+    std::array<std::shared_ptr<themis::TransactionManager::Transaction>, 5>
+        external_transactions;
+    for (std::size_t index = 0; index < ids.size(); ++index) {
+        external_transactions[index] = transactions_->getTransaction(ids[index]);
+        ASSERT_NE(external_transactions[index], nullptr);
+    }
+
+    const auto writer_id = transactions_->beginTransaction(kEntityTenant);
+    auto writer = transactions_->getTransaction(writer_id);
+    ASSERT_NE(writer, nullptr);
+    themis::BaseEntity entity("fault-existing");
+    entity.setField("payload", std::string(2 * 1024 * 1024, 'x'));
+    ASSERT_TRUE(writer->putEntity("items", entity).ok);
+    ASSERT_TRUE(transactions_->commitTransaction(writer_id).ok);
+    db_->flush();
+
+    RunningBatchWriteServer server(db_, transactions_);
+    ASSERT_TRUE(server.ready());
+    read_failure_environment_->enable();
+
+    auto expect_unavailable_and_rolled_back =
+        [&](std::size_t index, grpc::Status status) {
+            EXPECT_EQ(status.error_code(), grpc::StatusCode::UNAVAILABLE)
+                << status.error_message();
+            EXPECT_NE(status.error_message().find(
+                          "injected grpc transaction read failure"),
+                      std::string::npos);
+            EXPECT_TRUE(external_transactions[index]->isFinished());
+        };
+
+    grpc::ClientContext create_context;
+    create_context.AddMetadata("authorization", "Bearer test-writer");
+    themis::api::CreateDocumentRequest create;
+    create.set_transaction_id(std::to_string(ids[0]));
+    create.mutable_document()->set_collection("items");
+    create.mutable_document()->set_key("fault-existing");
+    create.mutable_document()->set_body("{}");
+    themis::api::CreateDocumentResponse create_response;
+    expect_unavailable_and_rolled_back(
+        0, server.stub().CreateDocument(
+               &create_context, create, &create_response));
+
+    grpc::ClientContext update_context;
+    update_context.AddMetadata("authorization", "Bearer test-writer");
+    themis::api::UpdateDocumentRequest update;
+    update.set_transaction_id(std::to_string(ids[1]));
+    update.mutable_document()->set_collection("items");
+    update.mutable_document()->set_key("fault-existing");
+    update.mutable_document()->set_body("{}");
+    themis::api::UpdateDocumentResponse update_response;
+    expect_unavailable_and_rolled_back(
+        1, server.stub().UpdateDocument(
+               &update_context, update, &update_response));
+
+    grpc::ClientContext delete_context;
+    delete_context.AddMetadata("authorization", "Bearer test-writer");
+    themis::api::DeleteDocumentRequest erase;
+    erase.set_transaction_id(std::to_string(ids[2]));
+    erase.set_collection("items");
+    erase.set_key("fault-existing");
+    themis::api::DeleteDocumentResponse erase_response;
+    expect_unavailable_and_rolled_back(
+        2, server.stub().DeleteDocument(
+               &delete_context, erase, &erase_response));
+
+    grpc::ClientContext batch_write_context;
+    batch_write_context.AddMetadata("authorization", "Bearer test-writer");
+    themis::api::BatchWriteRequest batch_write;
+    batch_write.set_transaction_id(std::to_string(ids[3]));
+    addUpsert(batch_write, "fault-existing", "{}");
+    themis::api::BatchWriteResponse batch_write_response;
+    expect_unavailable_and_rolled_back(
+        3, server.stub().BatchWrite(
+               &batch_write_context, batch_write, &batch_write_response));
+
+    grpc::ClientContext batch_read_context;
+    batch_read_context.AddMetadata("authorization", "Bearer test-reader");
+    themis::api::BatchReadRequest batch_read;
+    batch_read.set_transaction_id(std::to_string(ids[4]));
+    batch_read.set_collection("items");
+    batch_read.add_keys("fault-existing");
+    themis::api::BatchReadResponse batch_read_response;
+    expect_unavailable_and_rolled_back(
+        4, server.stub().BatchRead(
+               &batch_read_context, batch_read, &batch_read_response));
 }
 
 TEST_F(GrpcBatchTransactionTest, VerifiedTenantAutocommitCannotWriteGlobalNamespace) {

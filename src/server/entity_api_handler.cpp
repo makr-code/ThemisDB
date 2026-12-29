@@ -193,6 +193,11 @@ bool rollbackEntityMutation(
 
 http::status entityStorageReadStatus(errors::ErrorCode code) noexcept {
     switch (code) {
+        case errors::ErrorCode::ERR_API_INVALID_REQUEST:
+        case errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT:
+            return http::status::bad_request;
+        case errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED:
+            return http::status::payload_too_large;
         case errors::ErrorCode::ERR_STORAGE_TIMEOUT:
             return http::status::gateway_timeout;
         case errors::ErrorCode::ERR_STORAGE_NOT_OPEN:
@@ -1089,10 +1094,20 @@ http::response<http::string_body> EntityApiHandler::handlePut(
         std::optional<std::string> entity_before_snapshot;
         if ((spatial_index_ && config_.feature_geo) ||
             config_.feature_replication) {
-            auto preimage = transaction->readEntityJson(table, pk);
+            auto preimage = transaction->readEntityJsonChecked(table, pk);
             if (!preimage) {
+                const auto cleanup =
+                    tx_manager_->rollbackTransactionOutcome(transaction_id);
+                if (cleanup != TransactionManager::RollbackOutcome::RolledBack &&
+                    cleanup != TransactionManager::RollbackOutcome::
+                                   RolledBackCompensationPending) {
+                    return makeErrorResponse(
+                        http::status::service_unavailable,
+                        "Entity read failed and transaction cleanup is not confirmed",
+                        req);
+                }
                 return makeErrorResponse(
-                    http::status::service_unavailable,
+                    entityStorageReadStatus(preimage.error().code()),
                     preimage.error().message(), req);
             }
             entity_before_snapshot = std::move(preimage.value());
@@ -1590,10 +1605,20 @@ http::response<http::string_body> EntityApiHandler::handleDelete(
 
         std::optional<std::string> geo_before_snapshot;
         if (spatial_index_ && config_.feature_geo) {
-            auto preimage = transaction->readEntityJson(table, pk);
+            auto preimage = transaction->readEntityJsonChecked(table, pk);
             if (!preimage) {
+                const auto cleanup =
+                    tx_manager_->rollbackTransactionOutcome(transaction_id);
+                if (cleanup != TransactionManager::RollbackOutcome::RolledBack &&
+                    cleanup != TransactionManager::RollbackOutcome::
+                                   RolledBackCompensationPending) {
+                    return makeErrorResponse(
+                        http::status::service_unavailable,
+                        "Entity read failed and transaction cleanup is not confirmed",
+                        req);
+                }
                 return makeErrorResponse(
-                    http::status::service_unavailable,
+                    entityStorageReadStatus(preimage.error().code()),
                     preimage.error().message(), req);
             }
             geo_before_snapshot = std::move(preimage.value());
@@ -2250,11 +2275,24 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
                 auto& operation = executable_ops[batch_index];
                 if ((spatial_index_ && config_.feature_geo) ||
                     config_.feature_replication) {
-                    auto preimage = transaction->readEntityJson(
+                    auto preimage = transaction->readEntityJsonChecked(
                         operation.table, operation.pk);
                     if (!preimage) {
+                        const auto cleanup =
+                            tx_manager_->rollbackTransactionOutcome(
+                                transaction_id);
+                        if (cleanup !=
+                                TransactionManager::RollbackOutcome::RolledBack &&
+                            cleanup !=
+                                TransactionManager::RollbackOutcome::
+                                    RolledBackCompensationPending) {
+                            return makeErrorResponse(
+                                http::status::service_unavailable,
+                                "Batch read failed and transaction cleanup is not confirmed",
+                                req);
+                        }
                         return makeErrorResponse(
-                            http::status::service_unavailable,
+                            entityStorageReadStatus(preimage.error().code()),
                             preimage.error().message(), req);
                     }
                     operation.before_snapshot = std::move(preimage.value());
