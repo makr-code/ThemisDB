@@ -88,8 +88,9 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   while `registerProcessMiningFunctions()` registers the parser-callable PM
   function classes. The separate analytics namespace `registerFunctions()` still
   only logs names and is not the parser registry. Native and scanner-backed
-  `extractEventLog()` paths now expose scanned/skipped/malformed/filtered counts;
-  the `_WIN32`/stub build rejects every operation. Define the supported
+  `extractEventLog()` paths now expose scanned/skipped/malformed/filtered counts,
+  and the legacy Windows stub branch has been removed so all platforms use the
+  native provider. Define the supported
   AQL function surface and exact input/result/partial-error types, require
   collection authorization, and preserve tenant/collection/revision scope.
   **Acceptance:** in configured core and Windows-stub builds, one real AQL
@@ -488,24 +489,20 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   representative workloads before approving resource limits or claiming an
   improvement.
 - [ ] **P1: Verify process-mining platform and query boundaries** (Target:
-  v2.5.0, proposed). Define which Windows builds must support process mining:
-  the `_WIN32` plus `THEMIS_PROCESS_MINING_WINDOWS_STUB` branch returns
-  unsupported errors on status-returning operations, while the other branch
-  has a separate implementation. Test the selected build configurations
-  through the real AQL consumer, including error propagation and collection
+  v2.5.0, proposed). Verify the single native process-mining implementation
+  through the real AQL consumer on supported Linux and Windows builds,
+  including malformed-input completeness, error propagation and collection
   authorization; do not infer availability from headers or historic task
   completion. Source review on 2026-12-30 found that
   `tests/geo/test_aql_st_queryengine.cpp` previously skipped its entire fixture
   on Windows and exercised process mining only with constructed ASTs. The
   process-mining tests now use `executeAql()` with parsed AQL and a separate
-  fixture, so native Windows builds are no longer skipped; the explicit stub
-  profile is not tested because no CMake option or target definition for
-  `THEMIS_PROCESS_MINING_WINDOWS_STUB` was found. It is not an advertised
-  supported build configuration; supported Windows builds are expected to
-  use the native implementation. Linux focused build configuration succeeds
-  in diagnostic mode after installing system dependencies, but the focused
-  target and Windows execution remain unverified. Keep this item open until
-  focused tests pass on Linux and the supported native Windows build.
+  fixture, so native Windows builds are no longer skipped. The production
+  Windows stub has been removed, eliminating the unsupported alternate
+  implementation and its unregistered macro. The query fixture also verifies
+  malformed-document completeness and access-denied error results. Keep this
+  item open until the focused test passes on Linux and a configured native
+  Windows build.
 - [x] hardening of streaming and distributed runtime limits under sustained load (Target: Q3 2026)
   - [x] `max_open_windows` / `max_records_per_window` runtime limits added to TumblingWindow, SlidingWindow, HoppingWindow
   - [x] `max_open_sessions` / `max_records_per_session` runtime limits added to SessionWindow

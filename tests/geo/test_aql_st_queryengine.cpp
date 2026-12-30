@@ -86,6 +86,11 @@ TEST_F(AQLProcessMiningQueryEngineTest, ProcessMiningFunctionsRunThroughAql) {
             ASSERT_TRUE(secIdx->put("events", event).ok);
         }
     }
+    BaseEntity malformed("event-malformed");
+    malformed.setField("case_id", "case-malformed");
+    malformed.setField("activity", std::string("invalid"));
+    malformed.setField("timestamp", std::string("not-an-integer"));
+    ASSERT_TRUE(secIdx->put("events", malformed).ok);
 
     const auto result = executeAql(
         "FOR seed IN seeds "
@@ -93,7 +98,10 @@ TEST_F(AQLProcessMiningQueryEngineTest, ProcessMiningFunctionsRunThroughAql) {
         "LET model = PM_DISCOVER_PROCESS(event_log) "
         "LET conformance = PM_CONFORMANCE(event_log, model) "
         "LET bpmn = PM_EXPORT_BPMN(model) "
-        "RETURN {event_count: event_log.total_events, model: model, "
+        "RETURN {event_count: event_log.total_events, "
+        "scanned_documents: event_log.completeness.scanned_documents, "
+        "malformed_documents: event_log.completeness.malformed_documents, "
+        "complete: event_log.completeness.complete, model: model, "
         "conformance: conformance, bpmn: bpmn}",
         *engine);
 
@@ -106,6 +114,9 @@ TEST_F(AQLProcessMiningQueryEngineTest, ProcessMiningFunctionsRunThroughAql) {
     ASSERT_EQ(rows.size(), 1u);
     const auto& output = rows.front();
     EXPECT_EQ(output["event_count"], 9);
+    EXPECT_EQ(output["scanned_documents"], 10);
+    EXPECT_EQ(output["malformed_documents"], 1);
+    EXPECT_FALSE(output["complete"]);
     ASSERT_TRUE(output["model"].is_object()) << output.dump();
     EXPECT_FALSE(output["model"].contains("error")) << output.dump();
     ASSERT_TRUE(output["conformance"].is_object()) << output.dump();
