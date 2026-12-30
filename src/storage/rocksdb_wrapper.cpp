@@ -2055,12 +2055,42 @@ Result<std::optional<std::string>> RocksDBWrapper::getString(std::string_view ke
  * @details Calls: themis::utils::Logger::error(), beginTransaction(), rollback(), commit().
  */
 bool RocksDBWrapper::put(std::string_view key, const std::vector<uint8_t>& value) {
+    return putChecked(key, value).has_value();
+}
+
+Result<void> RocksDBWrapper::putChecked(
+    std::string_view key, const std::vector<uint8_t>& value) {
     if (canonical_entity_wal_required_.load(std::memory_order_acquire)) {
-        THEMIS_WARN(
-            "RocksDBWrapper::put: direct mutation rejected while canonical entity WAL is required");
-        return false;
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "Direct put rejected while canonical entity WAL is required");
     }
-    return putWithOutcome(key, value) == CommitOutcome::Committed;
+    if (isGraphStorageKey(key)) {
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "Graph key put requires a graph-manager capability");
+    }
+    OperationGuard operation_guard(this);
+    if (!operation_guard) {
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+            "RocksDB is closed or closing for put");
+    }
+    auto txn = beginTransaction();
+    if (!txn) {
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "Failed to begin transaction for put");
+    }
+    auto staged = txn->putChecked(key, value);
+    if (!staged) {
+        const auto rollback = txn->rollbackWithStatus();
+        return ErrVoid(
+            staged.error().code(),
+            staged.error().context() +
+                (rollback ? "" : "; rollback was not confirmed"));
+    }
+    return txn->commitChecked();
 }
 
 RocksDBWrapper::CommitOutcome RocksDBWrapper::putWithOutcome(
@@ -2109,12 +2139,13 @@ RocksDBWrapper::CommitOutcome RocksDBWrapper::putWithOutcome(
  * @details Calls: themis::utils::Logger::error(), beginTransaction(), val_vec(), begin(), end(), rollback(), commit().
  */
 bool RocksDBWrapper::put(std::string_view key, std::string_view value) {
-    if (canonical_entity_wal_required_.load(std::memory_order_acquire)) {
-        THEMIS_WARN(
-            "RocksDBWrapper::put: direct mutation rejected while canonical entity WAL is required");
-        return false;
-    }
-    return putWithOutcome(key, value) == CommitOutcome::Committed;
+    return putChecked(key, value).has_value();
+}
+
+Result<void> RocksDBWrapper::putChecked(
+    std::string_view key, std::string_view value) {
+    return putChecked(
+        key, std::vector<uint8_t>(value.begin(), value.end()));
 }
 
 RocksDBWrapper::CommitOutcome RocksDBWrapper::putWithOutcome(
@@ -2163,12 +2194,41 @@ RocksDBWrapper::CommitOutcome RocksDBWrapper::putWithOutcome(
  * @details Calls: themis::utils::Logger::error(), beginTransaction(), rollback(), commit().
  */
 bool RocksDBWrapper::del(std::string_view key) {
+    return delChecked(key).has_value();
+}
+
+Result<void> RocksDBWrapper::delChecked(std::string_view key) {
     if (canonical_entity_wal_required_.load(std::memory_order_acquire)) {
-        THEMIS_WARN(
-            "RocksDBWrapper::del: direct mutation rejected while canonical entity WAL is required");
-        return false;
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "Direct delete rejected while canonical entity WAL is required");
     }
-    return delWithOutcome(key) == CommitOutcome::Committed;
+    if (isGraphStorageKey(key)) {
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "Graph key delete requires a graph-manager capability");
+    }
+    OperationGuard operation_guard(this);
+    if (!operation_guard) {
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+            "RocksDB is closed or closing for delete");
+    }
+    auto txn = beginTransaction();
+    if (!txn) {
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "Failed to begin transaction for delete");
+    }
+    auto staged = txn->delChecked(key);
+    if (!staged) {
+        const auto rollback = txn->rollbackWithStatus();
+        return ErrVoid(
+            staged.error().code(),
+            staged.error().context() +
+                (rollback ? "" : "; rollback was not confirmed"));
+    }
+    return txn->commitChecked();
 }
 
 RocksDBWrapper::CommitOutcome RocksDBWrapper::delWithOutcome(std::string_view key) {
@@ -3993,25 +4053,38 @@ RocksDBWrapper::TransactionWrapper::getForUpdateChecked(std::string_view key) {
  * @details Calls: THEMIS_ERROR(), Put(), rocksdb::Slice(), data(), size(), ok(), ToString(), what().
  */
 bool RocksDBWrapper::TransactionWrapper::put(std::string_view key, const std::vector<uint8_t>& value) {
+    return putChecked(key, value).has_value();
+}
+
+Result<void> RocksDBWrapper::TransactionWrapper::putChecked(
+    std::string_view key, const std::vector<uint8_t>& value) {
     if (RocksDBWrapper::isGraphStorageKey(key)) {
         rejected_graph_write_ = true;
         THEMIS_WARN("TransactionWrapper::put: graph key writes require a graph-manager capability");
-        return false;
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "Graph key staging requires a graph-manager capability");
     }
     if (!txn_) {
         THEMIS_ERROR("TransactionWrapper::put: txn_ is nullptr");
-        return false;
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "Transaction put failed: transaction is uninitialized");
     }
     if (state_ != State::Active) {
         THEMIS_ERROR("TransactionWrapper::put: transaction not active");
-        return false;
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "Transaction put failed: transaction is not active");
     }
     if (RocksDBWrapper::isScopedVectorStorageKey(key)) {
         std::lock_guard<std::mutex> lock(db_->scoped_vector_write_mutex_);
         if (!db_->isScopedVectorWriteAllowedLocked(key, scoped_vector_writer_)) {
             rejected_scoped_vector_write_ = true;
             THEMIS_WARN("TransactionWrapper::put: scoped vector writes require the active namespace capability");
-            return false;
+            return ErrVoid(
+                errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+                "Scoped vector staging lacks the active namespace capability");
         }
         mutation_keys_.emplace_back(key);
     }
@@ -4024,16 +4097,19 @@ bool RocksDBWrapper::TransactionWrapper::put(std::string_view key, const std::ve
         
         if (!status.ok()) {
             THEMIS_ERROR("TransactionWrapper::put: Put() failed: " + status.ToString());
-            // Transaction is still active, caller should decide to rollback or retry
-            return false;
+            return ErrVoid(
+                classifyRocksDbStatus(status),
+                "Transaction put failed: " + status.ToString());
         }
         staged_values_[std::string(key)] = value;
-        return true;
+        return OkVoid();
     } catch (const std::exception& e) {
         THEMIS_ERROR("Exception during transaction put: {}", e.what());
         // Transaction state is uncertain after exception, mark as failed
         state_ = State::CreationFailed;
-        return false;
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "Exception during transaction put: " + std::string(e.what()));
     }
 }
 
@@ -4044,25 +4120,38 @@ bool RocksDBWrapper::TransactionWrapper::put(std::string_view key, const std::ve
  * @details Calls: THEMIS_ERROR(), Delete(), rocksdb::Slice(), data(), size(), ok(), ToString(), what().
  */
 bool RocksDBWrapper::TransactionWrapper::del(std::string_view key) {
+    return delChecked(key).has_value();
+}
+
+Result<void> RocksDBWrapper::TransactionWrapper::delChecked(
+    std::string_view key) {
     if (RocksDBWrapper::isGraphStorageKey(key)) {
         rejected_graph_write_ = true;
         THEMIS_WARN("TransactionWrapper::del: graph key writes require a graph-manager capability");
-        return false;
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "Graph key deletion requires a graph-manager capability");
     }
     if (!txn_) {
         THEMIS_ERROR("TransactionWrapper::del: txn_ is nullptr");
-        return false;
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "Transaction delete failed: transaction is uninitialized");
     }
     if (state_ != State::Active) {
         THEMIS_ERROR("TransactionWrapper::del: transaction not active");
-        return false;
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "Transaction delete failed: transaction is not active");
     }
     if (RocksDBWrapper::isScopedVectorStorageKey(key)) {
         std::lock_guard<std::mutex> lock(db_->scoped_vector_write_mutex_);
         if (!db_->isScopedVectorWriteAllowedLocked(key, scoped_vector_writer_)) {
             rejected_scoped_vector_write_ = true;
             THEMIS_WARN("TransactionWrapper::del: scoped vector writes require the active namespace capability");
-            return false;
+            return ErrVoid(
+                errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+                "Scoped vector deletion lacks the active namespace capability");
         }
         mutation_keys_.emplace_back(key);
     }
@@ -4071,16 +4160,19 @@ bool RocksDBWrapper::TransactionWrapper::del(std::string_view key) {
         rocksdb::Status status = txn_->Delete(rocksdb::Slice(key.data(),key.size()));
         if (!status.ok()) {
             THEMIS_ERROR("TransactionWrapper::del: Delete() failed: {}", status.ToString());
-            // Transaction is still active, caller should decide to rollback or retry
-            return false;
+            return ErrVoid(
+                classifyRocksDbStatus(status),
+                "Transaction delete failed: " + status.ToString());
         }
         staged_values_[std::string(key)] = std::nullopt;
-        return true;
+        return OkVoid();
     } catch (const std::exception& e) {
         THEMIS_ERROR("Exception during transaction delete: {}", e.what());
         // Transaction state is uncertain after exception, mark as failed
         state_ = State::CreationFailed;
-        return false;
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "Exception during transaction delete: " + std::string(e.what()));
     }
 }
 
@@ -4095,6 +4187,7 @@ bool RocksDBWrapper::TransactionWrapper::commit() {
 
 RocksDBWrapper::CommitOutcome
 RocksDBWrapper::TransactionWrapper::commitWithOutcome() {
+    last_commit_error_.reset();
     // observability scanner alert (line 1567): TransactionWrapper::commit() includes
     // THEMIS_ERROR logging on failure paths; success path logging is handled by the
     // caller (RocksDBWrapper::commitTransaction) — false positive.
@@ -4104,6 +4197,9 @@ RocksDBWrapper::TransactionWrapper::commitWithOutcome() {
     if (!txn_ || state_ != State::Active ||
         rejected_secondary_index_write_) {
         last_commit_outcome_ = CommitOutcome::Failed;
+        last_commit_error_.emplace(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "Transaction is not active or has rejected storage staging");
         return last_commit_outcome_;
     }
     const bool has_canonical_wal_authority =
@@ -4125,6 +4221,9 @@ RocksDBWrapper::TransactionWrapper::commitWithOutcome() {
             "TransactionWrapper::commit: unauthorised mutation rejected "
             "while canonical entity WAL is required");
         last_commit_outcome_ = CommitOutcome::Failed;
+        last_commit_error_.emplace(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "Mutation lacks canonical entity WAL authority");
         return last_commit_outcome_;
     }
     std::unique_lock<std::mutex> vector_write_lock;
@@ -4133,12 +4232,18 @@ RocksDBWrapper::TransactionWrapper::commitWithOutcome() {
             std::unique_lock<std::mutex>(db_->scoped_vector_write_mutex_);
         if (rejected_scoped_vector_write_) {
             last_commit_outcome_ = CommitOutcome::Failed;
+            last_commit_error_.emplace(
+                errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+                "Transaction contains rejected scoped-vector staging");
             return last_commit_outcome_;
         }
         for (const auto& key : mutation_keys_) {
             if (!db_->isScopedVectorWriteAllowedLocked(
                     key, scoped_vector_writer_)) {
                     last_commit_outcome_ = CommitOutcome::Failed;
+                    last_commit_error_.emplace(
+                        errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+                        "Scoped-vector capability is no longer active");
                     return last_commit_outcome_;
             }
         }
@@ -4165,6 +4270,9 @@ RocksDBWrapper::TransactionWrapper::commitWithOutcome() {
                             prep_st.IsIOError())
                                ? CommitOutcome::DurabilityUnconfirmed
                                : CommitOutcome::Failed);
+                last_commit_error_.emplace(
+                    classifyRocksDbStatus(prep_st),
+                    "Transaction prepare failed: " + prep_st.ToString());
                 return last_commit_outcome_;
             }
             prepared_ = true;
@@ -4173,6 +4281,9 @@ RocksDBWrapper::TransactionWrapper::commitWithOutcome() {
         rocksdb::Status status = txn_->Commit();
         
         if (!status.ok()) {
+            last_commit_error_.emplace(
+                classifyRocksDbStatus(status),
+                "Transaction commit failed: " + status.ToString());
             if (status.IsBusy()) {
                 last_commit_failure_type_ = CommitFailureType::Busy;
                 last_commit_outcome_ = CommitOutcome::RetryableConflict;
@@ -4228,8 +4339,26 @@ RocksDBWrapper::TransactionWrapper::commitWithOutcome() {
             durability_ == LocalWriteDurability::SynchronousWal
                 ? CommitOutcome::DurabilityUnconfirmed
                 : CommitOutcome::Failed;
+        last_commit_error_.emplace(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "Exception during transaction commit: " + std::string(e.what()));
         return last_commit_outcome_;
     }
+}
+
+Result<void> RocksDBWrapper::TransactionWrapper::commitChecked() {
+    const auto outcome = commitWithOutcome();
+    if (outcome == CommitOutcome::Committed) {
+        return OkVoid();
+    }
+    if (last_commit_error_) {
+        return tl::unexpected(*last_commit_error_);
+    }
+    const auto code =
+        outcome == CommitOutcome::UnsupportedDurability
+            ? errors::ErrorCode::ERR_STORAGE_INVALID_STATE
+            : errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED;
+    return ErrVoid(code, "Transaction commit did not confirm completion");
 }
 
 /**

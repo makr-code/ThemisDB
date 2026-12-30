@@ -272,14 +272,16 @@ an `"id"` secondary index rather than a primary-key read. Treat these results
 as potentially incomplete until the [search roadmap](ROADMAP.md) contract is
 implemented and verified.
 
-`ISecondaryIndex::lookup` and `rangeScan` return only key vectors.
-`SecondaryIndexAdapter` maps manager errors to empty vectors, while
-`AutocompleteEngine::suggestByPrefix` also returns an empty vector on a failed
-range scan and can substitute a primary key when entity lookup fails. Their
-current return types cannot distinguish backend failure from a valid no-match.
-Do not interpret an empty vector from these paths as proof of a complete scan.
-The [index read contract](../index/ARCHITECTURE.md#index-read-error-boundary)
-and [search roadmap](ROADMAP.md) track error propagation and interface review.
+`ISecondaryIndex::lookup` and `rangeScan` return
+`Result<std::vector<std::string>>`. `SecondaryIndexAdapter` preserves typed
+storage failures and reports index scan failures as query execution errors;
+successful no-match operations return an empty key vector inside `Result`.
+`AutocompleteEngine::suggestByPrefix` still uses the lower-level manager scan
+and converts a failed scan to an empty vector, and it can substitute a primary
+key when entity lookup fails. Callers of `ISecondaryIndex` may now distinguish
+failure from a confirmed no-match, but autocomplete still cannot. The
+[index read contract](../index/ARCHITECTURE.md#index-read-error-boundary) and
+[search roadmap](ROADMAP.md) track the remaining consumer migration.
 
 ## HTTP search ingress notes
 

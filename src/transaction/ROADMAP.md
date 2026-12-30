@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-28"
+Last Updated: "2026-12-29"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -12,7 +12,7 @@ Human_Author: "ThemisDB Contributors"
 
 Exact model backend not verifiable from final document text alone.
 
-Source level: 1; SOT domain: module-behavior. Canonical references: current transaction headers/source, `include/transaction/saga.h`, `include/transaction/saga_orchestrator.h`, `include/transaction/distributed_saga.h`, `src/transaction/saga.cpp`, `src/transaction/saga_orchestrator.cpp`, `src/transaction/distributed_saga.cpp`, `src/transaction/saga_plugin_bridge.cpp`, `include/storage/history_manager.h`, `include/storage/rocksdb_wrapper.h`, `src/storage/history_manager.cpp`, `src/storage/rocksdb_wrapper.cpp`, `src/main_server.cpp`, `src/sharding/entity_wal_outbox.cpp`, `src/server/entity_api_handler.cpp`, `src/server/http_server.cpp`, `tests/test_time_travel_queries.cpp`, `tests/test_savepoints.cpp`, `tests/test_mvcc_history.cpp`, `tests/test_distributed_saga.cpp`, `tests/transaction/test_saga_orchestration_hardening.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/wal/test_entity_wal_outbox.cpp`, `tests/server/test_api_integration.cpp`, `tests/transaction/CMakeLists.txt`, and the research references in this roadmap. Related issues: #7390, #7463.
+Source level: 1; SOT domain: module-behavior. Canonical references: current transaction headers/source, `include/transaction/saga.h`, `include/transaction/saga_orchestrator.h`, `include/transaction/distributed_saga.h`, `src/transaction/saga.cpp`, `src/transaction/saga_orchestrator.cpp`, `src/transaction/distributed_saga.cpp`, `src/transaction/saga_plugin_bridge.cpp`, `include/storage/history_manager.h`, `include/storage/rocksdb_wrapper.h`, `src/storage/history_manager.cpp`, `src/storage/rocksdb_wrapper.cpp`, `src/main_server.cpp`, `src/api/themisdb_grpc_service.cpp`, `src/sharding/entity_wal_outbox.cpp`, `src/server/entity_api_handler.cpp`, `src/server/http_server.cpp`, `src/server/tenant_entity_operation_service.cpp`, `src/server/excerpt_entity_repository.cpp`, `tests/test_time_travel_queries.cpp`, `tests/test_savepoints.cpp`, `tests/test_mvcc_history.cpp`, `tests/test_distributed_saga.cpp`, `tests/transaction/test_saga_orchestration_hardening.cpp`, `tests/transaction/test_transaction_manager.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/api/test_api_grpc_batch_transaction.cpp`, `tests/wal/test_entity_wal_outbox.cpp`, `tests/server/test_api_integration.cpp`, `tests/server/test_excerpt_entity_repository.cpp`, `tests/transaction/CMakeLists.txt`, `tests/api/CMakeLists.txt`, `tests/server/CMakeLists.txt`, and the research references in this roadmap. Related issues: #7390, #7463.
 
 > **Roadmap-Hinweis:** Vage Bullets ohne Akzeptanzkriterien in Checkbox-Tasks ueberfuehren. Format: `- [ ] <Task> (Target: <Q/Jahr>)`.
 >
@@ -591,12 +591,22 @@ recovery gates below.
   preservation, predicate-lock release, tenant/history, commit/rollback and
   database-content tests. Document any public API migration if the supported
   move contract changes.
-- [~] **P0: Distinguish transactional read failure from absence — source complete; execution pending**
+- [x] **P0: Distinguish transactional read failure from absence**
   (Target: v2.5.0). `TransactionWrapper::get()` and
   `TransactionManager::Transaction::readEntityJson()` now return checked
-  optionals, with explicit inactive-state and backend errors. gRPC, entity HTTP,
-  batch and excerpt consumers inspect those results before reporting absence.
-  Focused real-RocksDB/fault transport execution remains open.
+  optionals, preserving absence while returning typed inactive-state, backend
+  and corruption errors. Malformed OCC markers are classified as corruption;
+  gRPC, entity HTTP, batch, tenant and excerpt consumers inspect the checked
+  results before reporting absence. Externally supplied `GetDocument`
+  transactions roll back on read failure. Evidence (2026-12-29): the exact
+  `test_transaction_manager_focused`,
+  `module_api_test_api_grpc_batch_transaction_focused` and
+  `module_server_test_excerpt_entity_repository_focused` targets built; the
+  exact `TransactionReadFailureContract`, `TransactionReadFailureGrpc` and
+  `test_excerpt_entity_repository_server_FocusedTests` CTests passed 3/3, and
+  final review had no findings. This closes only the bounded checked-read
+  contract; crash/soak, cross-platform and release qualification gates remain
+  open.
 - [ ] **P1: Publish a local commit durability matrix** (Target: v2.5.0).
   Trace ordinary versus durable transaction construction, WAL disable/sync
   settings and HTTP, gRPC and wire-protocol entry points. Include the HTTP

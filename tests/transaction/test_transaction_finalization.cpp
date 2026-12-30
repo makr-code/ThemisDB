@@ -692,6 +692,74 @@ TEST_F(TransactionFinalizationTest, CanonicalEntityWALCoverageRestoresAcrossSave
         std::string(storage::kEntityWALOutboxSequenceKey)));
 }
 
+TEST_F(TransactionFinalizationTest, SavepointPopFailureKeepsRetryStackDeterministic) {
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->setSavePoint().ok);
+    ASSERT_TRUE(txn->putEntity("users", BaseEntity("savepoint-pop-retry")).ok);
+
+    txn->failNextTestStorageOperation(
+        TransactionManager::Transaction::TestStorageFault::SavepointPop);
+    auto failed = txn->popSavePoint();
+    EXPECT_FALSE(failed.ok);
+    EXPECT_NE(failed.message.find("retry is required"), std::string::npos);
+    EXPECT_EQ(txn->pendingTestStorageFaults(), 0u);
+    const auto blocked_commit = txn->commit();
+    EXPECT_FALSE(blocked_commit.ok);
+    EXPECT_EQ(blocked_commit.finalization_outcome,
+              TransactionManager::FinalizationOutcome::NotAttempted);
+    EXPECT_EQ(manager_->getTransaction(id), txn);
+    EXPECT_FALSE(txn->rollbackToSavePoint().ok)
+        << "a different savepoint operation must not supersede the retry";
+
+    EXPECT_TRUE(txn->popSavePoint().ok);
+    ASSERT_TRUE(txn->commit().ok);
+    EXPECT_TRUE(entityExists("rel:users:savepoint-pop-retry"));
+}
+
+TEST_F(TransactionFinalizationTest,
+       SavepointRollbackFailureRetainsExactOperationForRetry) {
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->createSavepoint("before-retry").ok);
+    ASSERT_TRUE(txn->putEntity("users", BaseEntity("savepoint-rollback-retry")).ok);
+
+    txn->failNextTestStorageOperation(
+        TransactionManager::Transaction::TestStorageFault::SavepointRollback);
+    auto failed = txn->rollbackToSavepoint("before-retry");
+    EXPECT_FALSE(failed.ok);
+    EXPECT_NE(failed.message.find("retry is required"), std::string::npos);
+    EXPECT_TRUE(txn->hasSavepoint("before-retry"));
+    EXPECT_FALSE(txn->releaseSavepoint("before-retry").ok);
+
+    EXPECT_TRUE(txn->rollbackToSavepoint("before-retry").ok);
+    EXPECT_FALSE(txn->hasSavepoint("before-retry"));
+    ASSERT_TRUE(txn->commit().ok);
+    EXPECT_FALSE(entityExists("rel:users:savepoint-rollback-retry"));
+}
+
+TEST_F(TransactionFinalizationTest,
+       SavepointRetryStateMayBeDiscardedByWholeTransactionRollback) {
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->setSavePoint().ok);
+    ASSERT_TRUE(txn->putEntity(
+        "users", BaseEntity("savepoint-retry-aborted")).ok);
+    txn->failNextTestStorageOperation(
+        TransactionManager::Transaction::TestStorageFault::SavepointPop);
+    EXPECT_FALSE(txn->popSavePoint().ok);
+
+    EXPECT_EQ(txn->rollbackOutcome(),
+              TransactionManager::RollbackOutcome::RolledBack);
+    EXPECT_FALSE(entityExists("rel:users:savepoint-retry-aborted"));
+    EXPECT_EQ(manager_->getStats().total_aborted, 1u);
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
+              TransactionManager::RollbackOutcome::AlreadyCompleted);
+}
+
 TEST_F(TransactionFinalizationTest, CanonicalEntityWALRejectsDuplicateCoverage) {
     manager_->setEntityWALOutboxRequired(true);
     const auto id = manager_->beginTransaction();
@@ -894,6 +962,133 @@ TEST_F(TransactionFinalizationTest, ConcurrentCommitAndRollbackHaveOnePublisher)
     EXPECT_EQ(persisted && persisted.value().has_value(), commit_status.ok);
     EXPECT_EQ(entityExists("rel:users:single-owner"), commit_status.ok);
     EXPECT_FALSE(manager_->rollbackTransaction(id));
+}
+
+TEST_F(TransactionFinalizationTest,
+       RollbackOutcomeReportsNotFoundWithoutPopulatingAHandle) {
+    constexpr TransactionManager::TransactionId missing = 0xFEDCBA9876543210ULL;
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(missing),
+              TransactionManager::RollbackOutcome::NotFound);
+    EXPECT_EQ(manager_->getTransaction(missing), nullptr);
+    EXPECT_EQ(manager_->getStats().active_count, 0u);
+    EXPECT_FALSE(manager_->rollbackTransaction(missing));
+}
+
+TEST_F(TransactionFinalizationTest,
+       PrepareFaultPublishesOnlyTheCommitWinnersAbort) {
+    manager_->enableCrashRecovery(
+        (test_dir_ / "prepare-fault-winner.log").string(), false);
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->putEntity(
+        "users", BaseEntity("prepare-fault-winner")).ok);
+    txn->failNextTestStorageOperation(
+        TransactionManager::Transaction::TestStorageFault::Prepare);
+
+    const auto commit = manager_->commitTransaction(id);
+    EXPECT_FALSE(commit.ok);
+    EXPECT_EQ(commit.finalization_outcome,
+              TransactionManager::FinalizationOutcome::RolledBack);
+    EXPECT_FALSE(entityExists("rel:users:prepare-fault-winner"));
+    EXPECT_EQ(manager_->getStats().total_committed, 0u);
+    EXPECT_EQ(manager_->getStats().total_aborted, 1u);
+    EXPECT_EQ(manager_->getCrashRecoveryManager()
+                  ->getMetrics().total_aborts_logged,
+              1u);
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
+              TransactionManager::RollbackOutcome::AlreadyCompleted);
+}
+
+TEST_F(TransactionFinalizationTest,
+       RollbackFaultIsRetriedWithoutDuplicatePublicationOrCounter) {
+    manager_->enableCrashRecovery(
+        (test_dir_ / "rollback-fault-retry.log").string(), false);
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    std::size_t compensation_count = 0;
+    txn->getSaga().addStep(
+        "rollback-fault-once", [&] { ++compensation_count; });
+    ASSERT_TRUE(txn->putEntity(
+        "users", BaseEntity("rollback-fault-retry")).ok);
+    txn->failNextTestStorageOperation(
+        TransactionManager::Transaction::TestStorageFault::Rollback);
+
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
+              TransactionManager::RollbackOutcome::CleanupFailedOrUnknown);
+    EXPECT_EQ(manager_->getTransaction(id), txn);
+    EXPECT_EQ(manager_->getStats().total_aborted, 0u);
+    EXPECT_EQ(manager_->getCrashRecoveryManager()
+                  ->getMetrics().total_aborts_logged,
+              0u);
+
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
+              TransactionManager::RollbackOutcome::RolledBack);
+    EXPECT_EQ(compensation_count, 1u);
+    EXPECT_FALSE(entityExists("rel:users:rollback-fault-retry"));
+    EXPECT_EQ(manager_->getStats().total_aborted, 1u);
+    EXPECT_EQ(manager_->getCrashRecoveryManager()
+                  ->getMetrics().total_aborts_logged,
+              1u);
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
+              TransactionManager::RollbackOutcome::AlreadyCompleted);
+}
+
+TEST_F(TransactionFinalizationTest,
+       RetainedHandleReportsCleanupFailureAfterOwnerDestruction) {
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->putEntity(
+        "users", BaseEntity("retained-cleanup-failure")).ok);
+    txn->failNextTestStorageOperation(
+        TransactionManager::Transaction::TestStorageFault::Rollback);
+    txn->failNextTestStorageOperation(
+        TransactionManager::Transaction::TestStorageFault::Rollback);
+
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
+              TransactionManager::RollbackOutcome::CleanupFailedOrUnknown);
+    manager_.reset();
+
+    EXPECT_EQ(txn->rollbackOutcome(),
+              TransactionManager::RollbackOutcome::CleanupFailedOrUnknown);
+    EXPECT_EQ(txn->commit().finalization_outcome,
+              TransactionManager::FinalizationOutcome::CleanupFailedOrUnknown);
+}
+
+TEST_F(TransactionFinalizationTest,
+       CommitFaultRetainsHandleWithUnknownOutcomeUntilResolution) {
+    manager_->enableCrashRecovery(
+        (test_dir_ / "commit-fault-unknown.log").string(), false);
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->putEntity(
+        "users", BaseEntity("commit-fault-unknown")).ok);
+    txn->failNextTestStorageOperation(
+        TransactionManager::Transaction::TestStorageFault::Commit);
+
+    const auto commit = manager_->commitTransaction(id);
+    EXPECT_FALSE(commit.ok);
+    EXPECT_EQ(commit.finalization_outcome,
+              TransactionManager::FinalizationOutcome::CleanupFailedOrUnknown);
+    EXPECT_EQ(manager_->getTransaction(id), txn);
+    EXPECT_EQ(manager_->getStats().total_committed, 0u);
+    EXPECT_EQ(manager_->getStats().total_aborted, 0u);
+    EXPECT_EQ(manager_->getCrashRecoveryManager()
+                  ->getMetrics().total_commits_logged,
+              0u);
+    EXPECT_EQ(manager_->getCrashRecoveryManager()
+                  ->getMetrics().total_aborts_logged,
+              0u);
+
+    EXPECT_EQ(txn->rollbackOutcome(),
+              TransactionManager::RollbackOutcome::CommitOutcomeUnknown);
+    EXPECT_EQ(manager_->getStats().total_committed, 0u);
+    EXPECT_EQ(manager_->getStats().total_aborted, 0u);
+    EXPECT_EQ(txn->commit().finalization_outcome,
+              TransactionManager::FinalizationOutcome::LostDecision);
 }
 
 TEST_F(TransactionFinalizationTest, FenceSerializesCommitRollbackAndRevocation) {

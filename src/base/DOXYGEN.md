@@ -2,46 +2,33 @@
 
 Author: ThemisDB Contributors
 Created: 2026-09-20
-Last Updated: 2026-10-31
-Status: archived
+Last Updated: 2026-12-29
+Status: active
 AI_Used: true
-AI_Models: unknown
-AI_Contributor: GitHub Copilot coding agent
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot coding agent"
 Human_Review: false
-Human_Author: ThemisDB Contributors
+Human_Author: "ThemisDB Contributors"
+Source_Level: level1
+SOT_Domain: module-behavior
+Canonical_References: include/base/; src/base/; tests/base/; benchmarks/base/
+source: include/base/; src/base/; tests/base/; benchmarks/base/
+source_class: generated
+source_weight: 60
 
-Exact model backend not verifiable from final document text alone.
-
-> Historical generated snapshot from 2026-09-20T09:10:36Z; it is not the current
-> API contract or a current symbol inventory. A source-selection check confirms
-> 37 C/C++ inputs (2 under `include/base`, 10 under `src/base`, 8 under
-> `tests/base`, and 17 under `benchmarks/base`). On 2026-10-31, generation was
-> attempted but could not run because Doxygen is not installed in the environment.
-> The 165-compound count and remaining symbol inventory therefore remain
-> historical and are not current validation.
+> Exact model backend not verifiable from final document text alone.
 
 ## Source
-- Generator: `scripts/generate_module_doxygen_xml.py`, using `Doxyfile.audit`.
-- Historical manifest: `ai_context/developer_llm_wiki/MODULE_DOXYGEN_BASELINE.json`
-  (`generated_at`: `2026-09-20T09:10:36Z`).
-- From the repository root, regenerate XML and its manifest/summary with:
+- This file is generated from module-scoped Doxygen XML.
+- XML index (relative to the artifact output root): `base/xml/index.xml`
+- Warnings log (relative to the artifact output root): `base/doxygen-warnings.log`
 
-  ```bash
-  python3 scripts/generate_module_doxygen_xml.py --repo-root . --modules base --output-root build/module-doxygen --manifest build/module-doxygen/manifest.json --summary-md build/module-doxygen/summary.md --doxyfile Doxyfile.audit
-  ```
-
-- To regenerate this Markdown as well, add `--write-module-markdown`. The
-  generator currently writes absolute resolved XML/log paths into the Markdown;
-  normalize those to repository-relative paths before publishing, or fix the
-  generator to emit portable paths first. The latest generation attempt failed
-  before parsing, so no current compound or symbol counts are available.
-
-## Historical Structure Metrics (2026-09-20)
-- C/C++ Files (scanned): 36
-- Compounds: 165
+## Structure Metrics
+- C/C++ Files (scanned): 38
+- Compounds: 171
 - Classes/Structs: 95
-- Namespaces: 26
-- File Compounds: 36
+- Namespaces: 28
+- File Compounds: 38
 
 ## Namespaces
 - @023145272000230206346062306235166237225134174306
@@ -50,6 +37,7 @@ Exact model backend not verifiable from final document text alone.
 - @206061106320240224146063213166357050243027132361
 - @236131045375206042320330335220314252072205327061
 - @331003171355345150150012114146145072366205355070
+- @336003014333172025320176016034120051352367024043
 - @363234074343254173026244301222070371262020154123
 - @371050306223151315204276103022070017164015121002
 - BaseErrorTaxonomy
@@ -69,6 +57,7 @@ Exact model backend not verifiable from final document text alone.
 - themis::modules::ModuleSandbox
 - themis::modules::ModuleSecurityVerifier
 - themis::resource
+- themis::resource::@357135347074203144340211336201253007033244171372
 - themis::storage
 
 ## Types
@@ -173,21 +162,22 @@ Exact model backend not verifiable from final document text alone.
 
 ## Notes
 - This is a derived artifact. Do not manually edit semantic content.
-- Regenerate via scripts/generate_module_doxygen_xml.py --write-module-markdown.
+- Exact model backend is not verifiable from the generated document.
+- Regenerate with `python3 scripts/generate_module_doxygen_xml.py --repo-root . --modules base --output-root build/module-doxygen --manifest build/module-doxygen/manifest.json --summary-md build/module-doxygen/summary.md --write-module-markdown`.
 
 ## Detailed Function Documentation (Soll-Ist)
-- Functions extracted: 837
+- Functions extracted: 982
 
 ### AQLJoinBench
 
 #### `void SetUp(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:371
+- Source: `benchmarks/base/bench_comprehensive.cpp`:420
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
 
 #### `void TearDown(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:386
+- Source: `benchmarks/base/bench_comprehensive.cpp`:433
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
@@ -195,13 +185,13 @@ Exact model backend not verifiable from final document text alone.
 ### AQLQueryBench
 
 #### `void SetUp(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:298
+- Source: `benchmarks/base/bench_comprehensive.cpp`:346
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
 
 #### `void TearDown(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:314
+- Source: `benchmarks/base/bench_comprehensive.cpp`:360
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
@@ -241,7 +231,7 @@ Exact model backend not verifiable from final document text alone.
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:53
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:52
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -249,13 +239,13 @@ Exact model backend not verifiable from final document text alone.
 ### BaseHotPathsReloadFixture
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:124
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:123
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:130
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:128
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -263,13 +253,13 @@ Exact model backend not verifiable from final document text alone.
 ### BatchOperationsBench
 
 #### `void SetUp(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:724
+- Source: `benchmarks/base/bench_comprehensive.cpp`:777
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
 
 #### `void TearDown(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:737
+- Source: `benchmarks/base/bench_comprehensive.cpp`:788
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
@@ -277,13 +267,13 @@ Exact model backend not verifiable from final document text alone.
 ### BestPracticeBench
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2916
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3049
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2920
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3053
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -291,13 +281,13 @@ Exact model backend not verifiable from final document text alone.
 ### BinaryOperationsBench
 
 #### `void SetUp(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:437
+- Source: `benchmarks/base/bench_comprehensive.cpp`:487
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
 
 #### `void TearDown(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:456
+- Source: `benchmarks/base/bench_comprehensive.cpp`:504
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
@@ -305,13 +295,13 @@ Exact model backend not verifiable from final document text alone.
 ### ComplexVectorBench
 
 #### `void SetUp(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:133
+- Source: `benchmarks/base/bench_comprehensive.cpp`:171
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
 
 #### `void TearDown(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:145
+- Source: `benchmarks/base/bench_comprehensive.cpp`:181
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
@@ -319,111 +309,111 @@ Exact model backend not verifiable from final document text alone.
 ### DeterministicRNG
 
 #### `DeterministicRNG(uint64_t seed=42)`
-- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:44
-- Brief: n/a
-- Parameters:
-  - `seed` (uint64_t): n/a
-
-#### `DeterministicRNG(uint64_t seed=42)`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:111
-- Brief: n/a
-- Parameters:
-  - `seed` (uint64_t): n/a
-
-#### `DeterministicRNG(uint64_t seed=42)`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:35
-- Brief: n/a
-- Parameters:
-  - `seed` (uint64_t): n/a
-
-#### `DeterministicRNG(uint64_t seed=42)`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:37
-- Brief: n/a
-- Parameters:
-  - `seed` (uint64_t): n/a
-
-#### `int64_t generateInt(int64_t min, int64_t max)`
-- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:58
-- Brief: n/a
-- Parameters:
-  - `min` (int64_t): n/a
-  - `max` (int64_t): n/a
-
-#### `int64_t generateInt(int64_t min, int64_t max)`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:127
-- Brief: n/a
-- Parameters:
-  - `min` (int64_t): n/a
-  - `max` (int64_t): n/a
-
-#### `int64_t generateInt(int64_t min, int64_t max)`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:52
-- Brief: n/a
-- Parameters:
-  - `min` (int64_t): n/a
-  - `max` (int64_t): n/a
-
-#### `int64_t generateInt(int64_t min, int64_t max)`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:51
-- Brief: n/a
-- Parameters:
-  - `min` (int64_t): n/a
-  - `max` (int64_t): n/a
-
-#### `std::string generateString(size_t length)`
 - Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:48
 - Brief: n/a
 - Parameters:
-  - `length` (size_t): n/a
+  - `seed` (uint64_t): n/a
+
+#### `DeterministicRNG(uint64_t seed=42)`
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:112
+- Brief: n/a
+- Parameters:
+  - `seed` (uint64_t): n/a
+
+#### `DeterministicRNG(uint64_t seed=42)`
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:38
+- Brief: n/a
+- Parameters:
+  - `seed` (uint64_t): n/a
+
+#### `DeterministicRNG(uint64_t seed=42)`
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:38
+- Brief: n/a
+- Parameters:
+  - `seed` (uint64_t): n/a
+
+#### `int64_t generateInt(int64_t min, int64_t max)`
+- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:62
+- Brief: n/a
+- Parameters:
+  - `min` (int64_t): n/a
+  - `max` (int64_t): n/a
+
+#### `int64_t generateInt(int64_t min, int64_t max)`
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:128
+- Brief: n/a
+- Parameters:
+  - `min` (int64_t): n/a
+  - `max` (int64_t): n/a
+
+#### `int64_t generateInt(int64_t min, int64_t max)`
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:55
+- Brief: n/a
+- Parameters:
+  - `min` (int64_t): n/a
+  - `max` (int64_t): n/a
+
+#### `int64_t generateInt(int64_t min, int64_t max)`
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:52
+- Brief: n/a
+- Parameters:
+  - `min` (int64_t): n/a
+  - `max` (int64_t): n/a
 
 #### `std::string generateString(size_t length)`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:117
+- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:52
 - Brief: n/a
 - Parameters:
   - `length` (size_t): n/a
 
 #### `std::string generateString(size_t length)`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:42
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:118
 - Brief: n/a
 - Parameters:
   - `length` (size_t): n/a
 
 #### `std::string generateString(size_t length)`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:41
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:45
+- Brief: n/a
+- Parameters:
+  - `length` (size_t): n/a
+
+#### `std::string generateString(size_t length)`
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:42
 - Brief: n/a
 - Parameters:
   - `length` (size_t): n/a
 
 #### `uint64_t next()`
-- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:46
+- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:50
 - Brief: n/a
 - Parameters: none
 
 #### `uint64_t next()`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:113
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:114
 - Brief: n/a
 - Parameters: none
 
 #### `uint64_t next()`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:37
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:40
 - Brief: n/a
 - Parameters: none
 
 #### `uint64_t next()`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:39
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:40
 - Brief: n/a
 - Parameters: none
 
 ### GapAnalysisBench
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3000
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3136
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3004
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3140
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -445,27 +435,27 @@ Exact model backend not verifiable from final document text alone.
 ### GraphOperationsBench
 
 #### `void SetUp(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:528
+- Source: `benchmarks/base/bench_comprehensive.cpp`:579
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
 
 #### `void TearDown(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:541
+- Source: `benchmarks/base/bench_comprehensive.cpp`:590
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
 
 ### HotReloadLoadFixture
 
-#### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:138
+#### `void SetUp(benchmark::State &state) override`
+- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:163
 - Brief: n/a
 - Parameters:
-  - `<unnamed>` (const benchmark::State &): n/a
+  - `state` (benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:148
+- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:182
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -473,13 +463,13 @@ Exact model backend not verifiable from final document text alone.
 ### LLMInferencingBench
 
 #### `void SetUp(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:200
+- Source: `benchmarks/base/bench_comprehensive.cpp`:242
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
 
 #### `void TearDown(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:212
+- Source: `benchmarks/base/bench_comprehensive.cpp`:252
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
@@ -487,7 +477,7 @@ Exact model backend not verifiable from final document text alone.
 ### LatencyBenchFixture
 
 #### `void SetUp(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:138
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:139
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
@@ -499,66 +489,66 @@ Exact model backend not verifiable from final document text alone.
   - `state` (const ::benchmark::State &): n/a
 
 #### `void setLatencyCounters(benchmark::State &state)`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:180
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:184
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void warmup()`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:169
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:173
 - Brief: n/a
 - Parameters: none
 
 ### LatencyTracker
 
 #### `LatencyStats calculateStats() const`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:54
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:55
 - Brief: n/a
 - Parameters: none
 
 #### `void record(double latency_us)`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:38
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:39
 - Brief: n/a
 - Parameters:
   - `latency_us` (double): n/a
 
 #### `void reset()`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:96
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:97
 - Brief: n/a
 - Parameters: none
 
 ### MockExpressionEvaluator
 
 #### `bool evaluate(const std::string &, const void *) const override`
-- Source: `tests/base/test_base_interfaces.cpp`:107
+- Source: `tests/base/test_base_interfaces.cpp`:138
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
   - `<unnamed>` (const void *): n/a
 
 #### `std::string get_expression_type() const override`
-- Source: `tests/base/test_base_interfaces.cpp`:110
+- Source: `tests/base/test_base_interfaces.cpp`:141
 - Brief: n/a
 - Parameters: none
 
 ### MockFieldEncryption
 
 #### `std::vector< uint8_t > decrypt_field(const std::string &field_name, const std::vector< uint8_t > &ciphertext) override`
-- Source: `tests/base/test_base_interfaces.cpp`:151
+- Source: `tests/base/test_base_interfaces.cpp`:182
 - Brief: n/a
 - Parameters:
   - `field_name` (const std::string &): n/a
   - `ciphertext` (const std::vector< uint8_t > &): n/a
 
 #### `std::vector< uint8_t > encrypt_field(const std::string &, const std::vector< uint8_t > &plaintext) override`
-- Source: `tests/base/test_base_interfaces.cpp`:140
+- Source: `tests/base/test_base_interfaces.cpp`:171
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
   - `plaintext` (const std::vector< uint8_t > &): n/a
 
 #### `bool should_encrypt(const std::string &field_name) const override`
-- Source: `tests/base/test_base_interfaces.cpp`:157
+- Source: `tests/base/test_base_interfaces.cpp`:188
 - Brief: n/a
 - Parameters:
   - `field_name` (const std::string &): n/a
@@ -566,7 +556,7 @@ Exact model backend not verifiable from final document text alone.
 ### MockGraphIndex
 
 #### `std::vector< std::string > findShortestPath(std::string_view from, std::string_view to, std::string_view="", uint32_t=0) const override`
-- Source: `tests/base/test_base_interfaces.cpp`:322
+- Source: `tests/base/test_base_interfaces.cpp`:359
 - Brief: n/a
 - Parameters:
   - `from` (std::string_view): n/a
@@ -575,37 +565,37 @@ Exact model backend not verifiable from final document text alone.
   - `<unnamed>` (uint32_t): n/a
 
 #### `std::vector< GraphEdge > getIncomingEdges(std::string_view node_id, std::string_view edge_type="") const override`
-- Source: `tests/base/test_base_interfaces.cpp`:309
+- Source: `tests/base/test_base_interfaces.cpp`:346
 - Brief: n/a
 - Parameters:
   - `node_id` (std::string_view): n/a
   - `edge_type` (std::string_view): n/a
 
 #### `std::string getName() const override`
-- Source: `tests/base/test_base_interfaces.cpp`:336
+- Source: `tests/base/test_base_interfaces.cpp`:373
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< GraphEdge > getOutgoingEdges(std::string_view node_id, std::string_view edge_type="") const override`
-- Source: `tests/base/test_base_interfaces.cpp`:296
+- Source: `tests/base/test_base_interfaces.cpp`:333
 - Brief: n/a
 - Parameters:
   - `node_id` (std::string_view): n/a
   - `edge_type` (std::string_view): n/a
 
 #### `std::string getStatistics() const override`
-- Source: `tests/base/test_base_interfaces.cpp`:337
+- Source: `tests/base/test_base_interfaces.cpp`:374
 - Brief: n/a
 - Parameters: none
 
 #### `bool insertEdge(const GraphEdge &edge) override`
-- Source: `tests/base/test_base_interfaces.cpp`:278
+- Source: `tests/base/test_base_interfaces.cpp`:315
 - Brief: n/a
 - Parameters:
   - `edge` (const GraphEdge &): n/a
 
 #### `bool removeEdge(std::string_view from, std::string_view to, std::string_view edge_type="") override`
-- Source: `tests/base/test_base_interfaces.cpp`:283
+- Source: `tests/base/test_base_interfaces.cpp`:320
 - Brief: n/a
 - Parameters:
   - `from` (std::string_view): n/a
@@ -615,13 +605,13 @@ Exact model backend not verifiable from final document text alone.
 ### MockKeyProvider
 
 #### `std::vector< uint8_t > get_key(const std::string &) override`
-- Source: `tests/base/test_base_interfaces.cpp`:166
+- Source: `tests/base/test_base_interfaces.cpp`:197
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
 
 #### `std::vector< uint8_t > rotate_key(const std::string &) override`
-- Source: `tests/base/test_base_interfaces.cpp`:170
+- Source: `tests/base/test_base_interfaces.cpp`:201
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
@@ -629,24 +619,24 @@ Exact model backend not verifiable from final document text alone.
 ### MockQueryEngine
 
 #### `Result< std::unique_ptr< IExpressionEvaluator > > createExpressionEvaluator() const override`
-- Source: `tests/base/test_base_interfaces.cpp`:126
+- Source: `tests/base/test_base_interfaces.cpp`:157
 - Brief: n/a
 - Parameters: none
 
 #### `Result< std::string > execute(const std::string &) override`
-- Source: `tests/base/test_base_interfaces.cpp`:117
+- Source: `tests/base/test_base_interfaces.cpp`:148
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
 
 #### `Result< std::string > explainQuery(const std::string &) const override`
-- Source: `tests/base/test_base_interfaces.cpp`:131
+- Source: `tests/base/test_base_interfaces.cpp`:162
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
 
 #### `Result< void > validate(const std::string &) const override`
-- Source: `tests/base/test_base_interfaces.cpp`:121
+- Source: `tests/base/test_base_interfaces.cpp`:152
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
@@ -654,43 +644,43 @@ Exact model backend not verifiable from final document text alone.
 ### MockSecondaryIndex
 
 #### `std::string getFieldName() const override`
-- Source: `tests/base/test_base_interfaces.cpp`:220
+- Source: `tests/base/test_base_interfaces.cpp`:257
 - Brief: n/a
 - Parameters: none
 
 #### `std::string getName() const override`
-- Source: `tests/base/test_base_interfaces.cpp`:219
+- Source: `tests/base/test_base_interfaces.cpp`:256
 - Brief: n/a
 - Parameters: none
 
 #### `std::string getStatistics() const override`
-- Source: `tests/base/test_base_interfaces.cpp`:221
+- Source: `tests/base/test_base_interfaces.cpp`:258
 - Brief: n/a
 - Parameters: none
 
 #### `bool insert(std::string_view indexed_value, std::string_view primary_key) override`
-- Source: `tests/base/test_base_interfaces.cpp`:179
+- Source: `tests/base/test_base_interfaces.cpp`:210
 - Brief: n/a
 - Parameters:
   - `indexed_value` (std::string_view): n/a
   - `primary_key` (std::string_view): n/a
 
-#### `std::vector< std::string > lookup(std::string_view value) const override`
-- Source: `tests/base/test_base_interfaces.cpp`:200
+#### `Result< std::vector< std::string > > lookup(std::string_view value) const override`
+- Source: `tests/base/test_base_interfaces.cpp`:231
 - Brief: n/a
 - Parameters:
   - `value` (std::string_view): n/a
 
-#### `std::vector< std::string > rangeScan(std::string_view start, std::string_view end, ScanOrder=ScanOrder::ASCENDING) const override`
-- Source: `tests/base/test_base_interfaces.cpp`:206
+#### `Result< std::vector< std::string > > rangeScan(std::string_view start, std::string_view end, ScanOrder order=ScanOrder::ASCENDING) const override`
+- Source: `tests/base/test_base_interfaces.cpp`:240
 - Brief: n/a
 - Parameters:
   - `start` (std::string_view): n/a
   - `end` (std::string_view): n/a
-  - `<unnamed>` (ScanOrder): n/a
+  - `order` (ScanOrder): n/a
 
 #### `bool remove(std::string_view indexed_value, std::string_view primary_key) override`
-- Source: `tests/base/test_base_interfaces.cpp`:185
+- Source: `tests/base/test_base_interfaces.cpp`:216
 - Brief: n/a
 - Parameters:
   - `indexed_value` (std::string_view): n/a
@@ -699,30 +689,30 @@ Exact model backend not verifiable from final document text alone.
 ### MockStorageEngine
 
 #### `void close() override`
-- Source: `tests/base/test_base_interfaces.cpp`:75
+- Source: `tests/base/test_base_interfaces.cpp`:106
 - Brief: n/a
 - Parameters: none
 
 #### `Result< void > del(const std::string &key) override`
-- Source: `tests/base/test_base_interfaces.cpp`:90
+- Source: `tests/base/test_base_interfaces.cpp`:121
 - Brief: n/a
 - Parameters:
   - `key` (const std::string &): n/a
 
 #### `Result< std::string > get(const std::string &key) override`
-- Source: `tests/base/test_base_interfaces.cpp`:82
+- Source: `tests/base/test_base_interfaces.cpp`:113
 - Brief: n/a
 - Parameters:
   - `key` (const std::string &): n/a
 
 #### `Result< void > open(const std::string &) override`
-- Source: `tests/base/test_base_interfaces.cpp`:70
+- Source: `tests/base/test_base_interfaces.cpp`:101
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
 
 #### `Result< void > put(const std::string &key, const std::string &value) override`
-- Source: `tests/base/test_base_interfaces.cpp`:77
+- Source: `tests/base/test_base_interfaces.cpp`:108
 - Brief: n/a
 - Parameters:
   - `key` (const std::string &): n/a
@@ -731,29 +721,29 @@ Exact model backend not verifiable from final document text alone.
 ### MockVectorIndex
 
 #### `uint32_t getDimension() const override`
-- Source: `tests/base/test_base_interfaces.cpp`:267
+- Source: `tests/base/test_base_interfaces.cpp`:304
 - Brief: n/a
 - Parameters: none
 
 #### `std::string getName() const override`
-- Source: `tests/base/test_base_interfaces.cpp`:266
+- Source: `tests/base/test_base_interfaces.cpp`:303
 - Brief: n/a
 - Parameters: none
 
 #### `std::string getStatistics() const override`
-- Source: `tests/base/test_base_interfaces.cpp`:268
+- Source: `tests/base/test_base_interfaces.cpp`:305
 - Brief: n/a
 - Parameters: none
 
 #### `bool insert(std::string_view primary_key, const std::vector< float > &vector) override`
-- Source: `tests/base/test_base_interfaces.cpp`:231
+- Source: `tests/base/test_base_interfaces.cpp`:268
 - Brief: n/a
 - Parameters:
   - `primary_key` (std::string_view): n/a
   - `vector` (const std::vector< float > &): n/a
 
 #### `std::vector< VectorSearchResult > rangeSearch(const std::vector< float > &, float, const IExpressionEvaluator *=nullptr) const override`
-- Source: `tests/base/test_base_interfaces.cpp`:255
+- Source: `tests/base/test_base_interfaces.cpp`:292
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::vector< float > &): n/a
@@ -761,13 +751,13 @@ Exact model backend not verifiable from final document text alone.
   - `<unnamed>` (const IExpressionEvaluator *): n/a
 
 #### `bool remove(std::string_view primary_key) override`
-- Source: `tests/base/test_base_interfaces.cpp`:237
+- Source: `tests/base/test_base_interfaces.cpp`:274
 - Brief: n/a
 - Parameters:
   - `primary_key` (std::string_view): n/a
 
 #### `std::vector< VectorSearchResult > search(const std::vector< float > &, uint32_t k, const IExpressionEvaluator *=nullptr) const override`
-- Source: `tests/base/test_base_interfaces.cpp`:241
+- Source: `tests/base/test_base_interfaces.cpp`:278
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::vector< float > &): n/a
@@ -776,14 +766,14 @@ Exact model backend not verifiable from final document text alone.
 
 ### ModuleLoaderFixture
 
-#### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:37
+#### `void SetUp(benchmark::State &state) override`
+- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:39
 - Brief: n/a
 - Parameters:
-  - `<unnamed>` (const benchmark::State &): n/a
+  - `state` (benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:42
+- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:52
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -791,45 +781,50 @@ Exact model backend not verifiable from final document text alone.
 ### MultiThreadBenchEnv
 
 #### `std::shared_ptr< RocksDBWrapper > getDB()`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:116
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:128
 - Brief: n/a
 - Parameters: none
 
 #### `DeterministicRNG & getRNG()`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:123
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:135
 - Brief: n/a
 - Parameters: none
 
 #### `void initialize()`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:75
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:78
 - Brief: n/a
 - Parameters: none
 
 #### `MultiThreadBenchEnv & instance()`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:70
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:73
+- Brief: n/a
+- Parameters: none
+
+#### `void shutdown()`
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:137
 - Brief: n/a
 - Parameters: none
 
 #### `void warmup()`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:105
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:117
 - Brief: n/a
 - Parameters: none
 
 #### `~MultiThreadBenchEnv()`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:125
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:150
 - Brief: n/a
 - Parameters: none
 
 ### ParallelityBench
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2132
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2230
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2147
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2245
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -837,13 +832,13 @@ Exact model backend not verifiable from final document text alone.
 ### ParallelityBenchBatchWrite
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2662
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2786
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2668
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2792
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -851,13 +846,13 @@ Exact model backend not verifiable from final document text alone.
 ### ParallelityBenchOptimized
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2242
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2347
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2250
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2354
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -865,13 +860,13 @@ Exact model backend not verifiable from final document text alone.
 ### ParallelityBenchOptimizedConfig
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2538
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2657
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2544
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2663
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -879,13 +874,13 @@ Exact model backend not verifiable from final document text alone.
 ### ParallelityBenchPhase1Final
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:200
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:203
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:206
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:209
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -893,13 +888,13 @@ Exact model backend not verifiable from final document text alone.
 ### ParallelityBenchPhase2Final
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:315
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:325
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:340
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:348
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -907,19 +902,19 @@ Exact model backend not verifiable from final document text alone.
 ### ParallelityBenchPhase2G
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:446
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:461
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:467
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:482
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void doTxnWrites(int thread_id, int records)`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:473
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:488
 - Brief: n/a
 - Parameters:
   - `thread_id` (int): n/a
@@ -928,19 +923,19 @@ Exact model backend not verifiable from final document text alone.
 ### ParallelityBenchPhase2G_2H
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:501
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:517
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:534
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:550
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void doTxnWrites(int thread_id, int records)`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:540
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:556
 - Brief: n/a
 - Parameters:
   - `thread_id` (int): n/a
@@ -949,13 +944,13 @@ Exact model backend not verifiable from final document text alone.
 ### ParallelityBenchPhase2G_NonTxn
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:677
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:704
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:698
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:725
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -963,19 +958,19 @@ Exact model backend not verifiable from final document text alone.
 ### ParallelityBenchPhase2G_Txn10
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:933
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:972
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:953
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:992
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void doTxnChunked(int thread_id, int total_records, int chunk)`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:959
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:998
 - Brief: n/a
 - Parameters:
   - `thread_id` (int): n/a
@@ -985,19 +980,19 @@ Exact model backend not verifiable from final document text alone.
 ### ParallelityBenchPhase2G_Txn10_DualQueue
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1161
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1212
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1181
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1232
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void doTxnChunked(int thread_id, int total_records, int chunk)`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1187
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1238
 - Brief: n/a
 - Parameters:
   - `thread_id` (int): n/a
@@ -1007,19 +1002,19 @@ Exact model backend not verifiable from final document text alone.
 ### ParallelityBenchPhase2G_Txn5
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1047
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1092
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1067
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1112
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void doTxnChunked(int thread_id, int total_records, int chunk)`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1073
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1118
 - Brief: n/a
 - Parameters:
   - `thread_id` (int): n/a
@@ -1029,13 +1024,13 @@ Exact model backend not verifiable from final document text alone.
 ### ParallelityBenchPhase2G_Unprepared_NonTxn
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:805
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:838
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:826
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:859
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -1043,13 +1038,13 @@ Exact model backend not verifiable from final document text alone.
 ### ParallelityBenchSharded
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2393
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2507
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2405
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2519
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -1057,31 +1052,31 @@ Exact model backend not verifiable from final document text alone.
 ### ReadWriteRatioBench
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1997
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2089
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2006
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2098
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void performRead(int entity_id)`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2021
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2113
 - Brief: n/a
 - Parameters:
   - `entity_id` (int): n/a
 
 #### `void performWrite(int entity_id)`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2027
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2119
 - Brief: n/a
 - Parameters:
   - `entity_id` (int): n/a
 
 #### `void populateDataset(int count)`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2011
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2103
 - Brief: n/a
 - Parameters:
   - `count` (int): n/a
@@ -1089,13 +1084,13 @@ Exact model backend not verifiable from final document text alone.
 ### RocksDBRaw_NonTxn
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1278
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1335
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1301
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1358
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -1103,19 +1098,19 @@ Exact model backend not verifiable from final document text alone.
 ### RocksDBRaw_Txn10
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1436
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1499
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1459
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1522
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void doTxnChunked(int thread_id, int total_records, int chunk)`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1464
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1527
 - Brief: n/a
 - Parameters:
   - `thread_id` (int): n/a
@@ -1138,33 +1133,33 @@ Exact model backend not verifiable from final document text alone.
 
 ### ScalabilityBenchFixture
 
-#### `void SetUp(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:62
+#### `void SetUp(::benchmark::State &state) override`
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:63
 - Brief: n/a
 - Parameters:
-  - `state` (const ::benchmark::State &): n/a
+  - `state` (::benchmark::State &): n/a
 
-#### `void TearDown(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:83
+#### `void TearDown(const ::benchmark::State &) override`
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:88
 - Brief: n/a
 - Parameters:
-  - `state` (const ::benchmark::State &): n/a
+  - `<unnamed>` (const ::benchmark::State &): n/a
 
 #### `void populateDataset()`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:93
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:98
 - Brief: n/a
 - Parameters: none
 
 ### SecondaryIndexBench
 
 #### `void SetUp(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:618
+- Source: `benchmarks/base/bench_comprehensive.cpp`:670
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
 
 #### `void TearDown(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:631
+- Source: `benchmarks/base/bench_comprehensive.cpp`:681
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
@@ -1172,13 +1167,13 @@ Exact model backend not verifiable from final document text alone.
 ### SelfProtectionBench
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2798
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2927
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2813
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2942
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -1186,13 +1181,13 @@ Exact model backend not verifiable from final document text alone.
 ### SimpleVectorBench
 
 #### `void SetUp(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:60
+- Source: `benchmarks/base/bench_comprehensive.cpp`:92
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
 
 #### `void TearDown(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:72
+- Source: `benchmarks/base/bench_comprehensive.cpp`:102
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
@@ -1200,13 +1195,13 @@ Exact model backend not verifiable from final document text alone.
 ### StressTestBench
 
 #### `void SetUp(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:798
+- Source: `benchmarks/base/bench_comprehensive.cpp`:859
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
 
 #### `void TearDown(const ::benchmark::State &state) override`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:813
+- Source: `benchmarks/base/bench_comprehensive.cpp`:872
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
@@ -1214,13 +1209,13 @@ Exact model backend not verifiable from final document text alone.
 ### ThemisNoPipe_NonTxn
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1592
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1661
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1612
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1681
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -1228,19 +1223,19 @@ Exact model backend not verifiable from final document text alone.
 ### ThemisNoPipe_Txn10
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1700
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1775
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1720
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1795
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void doTxnChunked(int thread_id, int total_records, int chunk)`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1726
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1801
 - Brief: n/a
 - Parameters:
   - `thread_id` (int): n/a
@@ -1250,13 +1245,13 @@ Exact model backend not verifiable from final document text alone.
 ### ThemisWithPipe_NonTxn
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1796
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1877
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1816
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1897
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
@@ -1264,19 +1259,19 @@ Exact model backend not verifiable from final document text alone.
 ### ThemisWithPipe_Txn10
 
 #### `void SetUp(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1904
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1991
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void TearDown(const benchmark::State &) override`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1924
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2011
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
 
 #### `void doTxnChunked(int thread_id, int total_records, int chunk)`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1930
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2017
 - Brief: n/a
 - Parameters:
   - `thread_id` (int): n/a
@@ -1300,893 +1295,1710 @@ Exact model backend not verifiable from final document text alone.
 ### bench_advanced_patterns.cpp
 
 #### `Arg(1) -> Arg(4) ->Arg(8) ->Arg(16) ->Arg(32) ->Unit(benchmark::kMillisecond) ->UseRealTime()`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3327
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3467
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (1): n/a
 
 #### `Args({1, 1}) -> Args({4, 1}) ->Args({8, 1}) ->Args({16, 1}) ->Args({1, 2}) ->Args({4, 2}) ->Args({8, 2}) ->Args({16, 2}) ->Args({1, 4}) ->Args({4, 4}) ->Args({8, 4}) ->Args({16, 4}) ->Args({1, 8}) ->Args({4, 8}) ->Args({8, 8}) ->Args({16, 8}) ->Unit(benchmark::kMillisecond) ->UseRealTime()`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3230
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3371
 - Brief: n/a
 - Parameters:
   - `<unnamed>` ({1, 1}): n/a
 
-#### `BENCHMARK_F(BestPracticeBench, AntiPattern_NewIndex_PerOperation)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2929
+#### `BENCHMARK_DEFINE_F(BestPracticeBench, AntiPattern_NewIndex_PerOperation)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3062
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BestPracticeBench): n/a
   - `<unnamed>` (AntiPattern_NewIndex_PerOperation): n/a
 
-#### `BENCHMARK_F(BestPracticeBench, BestPractice_Batch_1000Items)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2966
+#### `BENCHMARK_DEFINE_F(BestPracticeBench, BestPractice_Batch_1000Items)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3101
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BestPracticeBench): n/a
   - `<unnamed>` (BestPractice_Batch_1000Items): n/a
 
-#### `BENCHMARK_F(BestPracticeBench, BestPractice_ReuseIndex_Manager)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2947
+#### `BENCHMARK_DEFINE_F(BestPracticeBench, BestPractice_ReuseIndex_Manager)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3081
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BestPracticeBench): n/a
   - `<unnamed>` (BestPractice_ReuseIndex_Manager): n/a
 
-#### `BENCHMARK_F(GapAnalysisBench, Gap_ConcurrencyScaling_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3077
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (GapAnalysisBench): n/a
-  - `<unnamed>` (Gap_ConcurrencyScaling_8Threads): n/a
-- Details: Concurrent operations efficiency Expected: Near-linear scaling up to CPU cores (then sublinear) Actual: Measure to identify bottlenecks
-
-#### `BENCHMARK_F(ParallelityBench, ParallelInserts_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2203
+#### `BENCHMARK_DEFINE_F(ParallelityBench, ParallelInserts_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2304
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBench): n/a
   - `<unnamed>` (ParallelInserts_16Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBench, ParallelInserts_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2158
+#### `BENCHMARK_DEFINE_F(ParallelityBench, ParallelInserts_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2256
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBench): n/a
   - `<unnamed>` (ParallelInserts_1Thread): n/a
 
-#### `BENCHMARK_F(ParallelityBench, ParallelInserts_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2218
+#### `BENCHMARK_DEFINE_F(ParallelityBench, ParallelInserts_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2320
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBench): n/a
   - `<unnamed>` (ParallelInserts_32Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBench, ParallelInserts_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2173
+#### `BENCHMARK_DEFINE_F(ParallelityBench, ParallelInserts_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2272
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBench): n/a
   - `<unnamed>` (ParallelInserts_4Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBench, ParallelInserts_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2188
+#### `BENCHMARK_DEFINE_F(ParallelityBench, ParallelInserts_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2288
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBench): n/a
   - `<unnamed>` (ParallelInserts_8Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchBatchWrite, BatchWrite_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2746
+#### `BENCHMARK_DEFINE_F(ParallelityBenchBatchWrite, BatchWrite_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2873
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchBatchWrite): n/a
   - `<unnamed>` (BatchWrite_16Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchBatchWrite, BatchWrite_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2679
+#### `BENCHMARK_DEFINE_F(ParallelityBenchBatchWrite, BatchWrite_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2803
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchBatchWrite): n/a
   - `<unnamed>` (BatchWrite_1Thread): n/a
 
-#### `BENCHMARK_F(ParallelityBenchBatchWrite, BatchWrite_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2768
+#### `BENCHMARK_DEFINE_F(ParallelityBenchBatchWrite, BatchWrite_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2896
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchBatchWrite): n/a
   - `<unnamed>` (BatchWrite_32Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchBatchWrite, BatchWrite_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2702
+#### `BENCHMARK_DEFINE_F(ParallelityBenchBatchWrite, BatchWrite_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2827
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchBatchWrite): n/a
   - `<unnamed>` (BatchWrite_4Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchBatchWrite, BatchWrite_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2724
+#### `BENCHMARK_DEFINE_F(ParallelityBenchBatchWrite, BatchWrite_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2850
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchBatchWrite): n/a
   - `<unnamed>` (BatchWrite_8Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchOptimized, OptimizedParallel_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2334
+#### `BENCHMARK_DEFINE_F(ParallelityBenchOptimized, OptimizedParallel_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2444
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchOptimized): n/a
   - `<unnamed>` (OptimizedParallel_16Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchOptimized, OptimizedParallel_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2259
+#### `BENCHMARK_DEFINE_F(ParallelityBenchOptimized, OptimizedParallel_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2363
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchOptimized): n/a
   - `<unnamed>` (OptimizedParallel_1Thread): n/a
 
-#### `BENCHMARK_F(ParallelityBenchOptimized, OptimizedParallel_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2359
+#### `BENCHMARK_DEFINE_F(ParallelityBenchOptimized, OptimizedParallel_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2471
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchOptimized): n/a
   - `<unnamed>` (OptimizedParallel_32Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchOptimized, OptimizedParallel_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2284
+#### `BENCHMARK_DEFINE_F(ParallelityBenchOptimized, OptimizedParallel_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2390
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchOptimized): n/a
   - `<unnamed>` (OptimizedParallel_4Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchOptimized, OptimizedParallel_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2309
+#### `BENCHMARK_DEFINE_F(ParallelityBenchOptimized, OptimizedParallel_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2417
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchOptimized): n/a
   - `<unnamed>` (OptimizedParallel_8Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchOptimizedConfig, ConfigOpt_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2609
+#### `BENCHMARK_DEFINE_F(ParallelityBenchOptimizedConfig, ConfigOpt_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2731
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchOptimizedConfig): n/a
   - `<unnamed>` (ConfigOpt_16Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchOptimizedConfig, ConfigOpt_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2555
+#### `BENCHMARK_DEFINE_F(ParallelityBenchOptimizedConfig, ConfigOpt_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2674
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchOptimizedConfig): n/a
   - `<unnamed>` (ConfigOpt_1Thread): n/a
 
-#### `BENCHMARK_F(ParallelityBenchOptimizedConfig, ConfigOpt_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2627
+#### `BENCHMARK_DEFINE_F(ParallelityBenchOptimizedConfig, ConfigOpt_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2750
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchOptimizedConfig): n/a
   - `<unnamed>` (ConfigOpt_32Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchOptimizedConfig, ConfigOpt_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2573
+#### `BENCHMARK_DEFINE_F(ParallelityBenchOptimizedConfig, ConfigOpt_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2693
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchOptimizedConfig): n/a
   - `<unnamed>` (ConfigOpt_4Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchOptimizedConfig, ConfigOpt_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2591
+#### `BENCHMARK_DEFINE_F(ParallelityBenchOptimizedConfig, ConfigOpt_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2712
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchOptimizedConfig): n/a
   - `<unnamed>` (ConfigOpt_8Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase1Final, Phase1Final_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:271
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase1Final, Phase1Final_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:278
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase1Final): n/a
   - `<unnamed>` (Phase1Final_16Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase1Final, Phase1Final_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:217
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase1Final, Phase1Final_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:220
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase1Final): n/a
   - `<unnamed>` (Phase1Final_1Thread): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase1Final, Phase1Final_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:289
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase1Final, Phase1Final_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:297
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase1Final): n/a
   - `<unnamed>` (Phase1Final_32Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase1Final, Phase1Final_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:235
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase1Final, Phase1Final_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:240
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase1Final): n/a
   - `<unnamed>` (Phase1Final_4Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase1Final, Phase1Final_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:253
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase1Final, Phase1Final_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:259
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase1Final): n/a
   - `<unnamed>` (Phase1Final_8Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2Final, Phase2Final_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:401
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2Final, Phase2Final_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:413
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2Final): n/a
   - `<unnamed>` (Phase2Final_16Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2Final, Phase2Final_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:347
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2Final, Phase2Final_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:356
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2Final): n/a
   - `<unnamed>` (Phase2Final_1Thread): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2Final, Phase2Final_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:419
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2Final, Phase2Final_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:432
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2Final): n/a
   - `<unnamed>` (Phase2Final_32Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2Final, Phase2Final_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:365
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2Final, Phase2Final_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:375
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2Final): n/a
   - `<unnamed>` (Phase2Final_4Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2Final, Phase2Final_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:383
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2Final, Phase2Final_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:394
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2Final): n/a
   - `<unnamed>` (Phase2Final_8Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G, Phase2G_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:646
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G, Phase2G_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:670
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G): n/a
   - `<unnamed>` (Phase2G_16Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G, Phase2G_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:613
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G, Phase2G_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:634
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G): n/a
   - `<unnamed>` (Phase2G_1Thread): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G, Phase2G_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:657
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G, Phase2G_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:682
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G): n/a
   - `<unnamed>` (Phase2G_32Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G, Phase2G_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:624
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G, Phase2G_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:646
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G): n/a
   - `<unnamed>` (Phase2G_4Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G, Phase2G_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:635
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G, Phase2G_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:658
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G): n/a
   - `<unnamed>` (Phase2G_8Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_2H, Phase2G2H_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:591
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_2H, Phase2G2H_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:610
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_2H): n/a
   - `<unnamed>` (Phase2G2H_16Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_2H, Phase2G2H_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:558
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_2H, Phase2G2H_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:574
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_2H): n/a
   - `<unnamed>` (Phase2G2H_1Thread): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_2H, Phase2G2H_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:602
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_2H, Phase2G2H_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:622
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_2H): n/a
   - `<unnamed>` (Phase2G2H_32Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_2H, Phase2G2H_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:569
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_2H, Phase2G2H_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:586
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_2H): n/a
   - `<unnamed>` (Phase2G2H_4Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_2H, Phase2G2H_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:580
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_2H, Phase2G2H_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:598
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_2H): n/a
   - `<unnamed>` (Phase2G2H_8Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_NonTxn, Phase2GNTX_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:760
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_NonTxn, Phase2GNTX_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:790
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_NonTxn): n/a
   - `<unnamed>` (Phase2GNTX_16Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_NonTxn, Phase2GNTX_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:706
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_NonTxn, Phase2GNTX_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:733
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_NonTxn): n/a
   - `<unnamed>` (Phase2GNTX_1Thread): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_NonTxn, Phase2GNTX_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:778
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_NonTxn, Phase2GNTX_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:809
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_NonTxn): n/a
   - `<unnamed>` (Phase2GNTX_32Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_NonTxn, Phase2GNTX_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:724
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_NonTxn, Phase2GNTX_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:752
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_NonTxn): n/a
   - `<unnamed>` (Phase2GNTX_4Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_NonTxn, Phase2GNTX_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:742
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_NonTxn, Phase2GNTX_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:771
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_NonTxn): n/a
   - `<unnamed>` (Phase2GNTX_8Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Txn10, Phase2G_Txn10_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1016
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Txn10, Phase2G_Txn10_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1058
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Txn10): n/a
   - `<unnamed>` (Phase2G_Txn10_16Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Txn10, Phase2G_Txn10_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:983
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Txn10, Phase2G_Txn10_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1022
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Txn10): n/a
   - `<unnamed>` (Phase2G_Txn10_1Thread): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Txn10, Phase2G_Txn10_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1027
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Txn10, Phase2G_Txn10_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1070
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Txn10): n/a
   - `<unnamed>` (Phase2G_Txn10_32Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Txn10, Phase2G_Txn10_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:994
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Txn10, Phase2G_Txn10_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1034
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Txn10): n/a
   - `<unnamed>` (Phase2G_Txn10_4Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Txn10, Phase2G_Txn10_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1005
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Txn10, Phase2G_Txn10_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1046
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Txn10): n/a
   - `<unnamed>` (Phase2G_Txn10_8Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Txn10_DualQueue, Phase2G_Txn10DQ_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1244
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Txn10_DualQueue, Phase2G_Txn10DQ_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1298
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Txn10_DualQueue): n/a
   - `<unnamed>` (Phase2G_Txn10DQ_16Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Txn10_DualQueue, Phase2G_Txn10DQ_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1211
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Txn10_DualQueue, Phase2G_Txn10DQ_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1262
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Txn10_DualQueue): n/a
   - `<unnamed>` (Phase2G_Txn10DQ_1Thread): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Txn10_DualQueue, Phase2G_Txn10DQ_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1255
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Txn10_DualQueue, Phase2G_Txn10DQ_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1310
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Txn10_DualQueue): n/a
   - `<unnamed>` (Phase2G_Txn10DQ_32Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Txn10_DualQueue, Phase2G_Txn10DQ_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1222
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Txn10_DualQueue, Phase2G_Txn10DQ_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1274
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Txn10_DualQueue): n/a
   - `<unnamed>` (Phase2G_Txn10DQ_4Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Txn10_DualQueue, Phase2G_Txn10DQ_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1233
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Txn10_DualQueue, Phase2G_Txn10DQ_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1286
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Txn10_DualQueue): n/a
   - `<unnamed>` (Phase2G_Txn10DQ_8Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Txn5, Phase2G_Txn5_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1130
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Txn5, Phase2G_Txn5_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1178
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Txn5): n/a
   - `<unnamed>` (Phase2G_Txn5_16Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Txn5, Phase2G_Txn5_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1097
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Txn5, Phase2G_Txn5_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1142
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Txn5): n/a
   - `<unnamed>` (Phase2G_Txn5_1Thread): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Txn5, Phase2G_Txn5_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1141
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Txn5, Phase2G_Txn5_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1190
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Txn5): n/a
   - `<unnamed>` (Phase2G_Txn5_32Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Txn5, Phase2G_Txn5_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1108
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Txn5, Phase2G_Txn5_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1154
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Txn5): n/a
   - `<unnamed>` (Phase2G_Txn5_4Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Txn5, Phase2G_Txn5_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1119
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Txn5, Phase2G_Txn5_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1166
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Txn5): n/a
   - `<unnamed>` (Phase2G_Txn5_8Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Unprepared_NonTxn, Phase2GUNTX_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:888
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Unprepared_NonTxn, Phase2GUNTX_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:924
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Unprepared_NonTxn): n/a
   - `<unnamed>` (Phase2GUNTX_16Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Unprepared_NonTxn, Phase2GUNTX_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:834
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Unprepared_NonTxn, Phase2GUNTX_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:867
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Unprepared_NonTxn): n/a
   - `<unnamed>` (Phase2GUNTX_1Thread): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Unprepared_NonTxn, Phase2GUNTX_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:906
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Unprepared_NonTxn, Phase2GUNTX_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:943
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Unprepared_NonTxn): n/a
   - `<unnamed>` (Phase2GUNTX_32Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Unprepared_NonTxn, Phase2GUNTX_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:852
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Unprepared_NonTxn, Phase2GUNTX_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:886
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Unprepared_NonTxn): n/a
   - `<unnamed>` (Phase2GUNTX_4Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchPhase2G_Unprepared_NonTxn, Phase2GUNTX_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:870
+#### `BENCHMARK_DEFINE_F(ParallelityBenchPhase2G_Unprepared_NonTxn, Phase2GUNTX_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:905
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchPhase2G_Unprepared_NonTxn): n/a
   - `<unnamed>` (Phase2GUNTX_8Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchSharded, ShardedParallel_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2480
+#### `BENCHMARK_DEFINE_F(ParallelityBenchSharded, ShardedParallel_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2597
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchSharded): n/a
   - `<unnamed>` (ShardedParallel_16Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchSharded, ShardedParallel_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2417
+#### `BENCHMARK_DEFINE_F(ParallelityBenchSharded, ShardedParallel_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2531
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchSharded): n/a
   - `<unnamed>` (ShardedParallel_1Thread): n/a
 
-#### `BENCHMARK_F(ParallelityBenchSharded, ShardedParallel_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2501
+#### `BENCHMARK_DEFINE_F(ParallelityBenchSharded, ShardedParallel_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2619
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchSharded): n/a
   - `<unnamed>` (ShardedParallel_32Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchSharded, ShardedParallel_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2438
+#### `BENCHMARK_DEFINE_F(ParallelityBenchSharded, ShardedParallel_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2553
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchSharded): n/a
   - `<unnamed>` (ShardedParallel_4Threads): n/a
 
-#### `BENCHMARK_F(ParallelityBenchSharded, ShardedParallel_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2459
+#### `BENCHMARK_DEFINE_F(ParallelityBenchSharded, ShardedParallel_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2575
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParallelityBenchSharded): n/a
   - `<unnamed>` (ShardedParallel_8Threads): n/a
 
-#### `BENCHMARK_F(ReadWriteRatioBench, Balanced_50W_50R)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2061
+#### `BENCHMARK_DEFINE_F(ReadWriteRatioBench, Balanced_50W_50R)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2155
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ReadWriteRatioBench): n/a
   - `<unnamed>` (Balanced_50W_50R): n/a
 
-#### `BENCHMARK_F(ReadWriteRatioBench, ReadHeavy_20W_80R)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2080
+#### `BENCHMARK_DEFINE_F(ReadWriteRatioBench, ReadHeavy_20W_80R)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2175
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ReadWriteRatioBench): n/a
   - `<unnamed>` (ReadHeavy_20W_80R): n/a
 
-#### `BENCHMARK_F(ReadWriteRatioBench, ReadOnly_0W_100R)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2099
+#### `BENCHMARK_DEFINE_F(ReadWriteRatioBench, ReadOnly_0W_100R)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2195
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ReadWriteRatioBench): n/a
   - `<unnamed>` (ReadOnly_0W_100R): n/a
 
-#### `BENCHMARK_F(ReadWriteRatioBench, WriteHeavy_80W_20R)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2042
+#### `BENCHMARK_DEFINE_F(ReadWriteRatioBench, WriteHeavy_80W_20R)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2135
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ReadWriteRatioBench): n/a
   - `<unnamed>` (WriteHeavy_80W_20R): n/a
 
-#### `BENCHMARK_F(ReadWriteRatioBench, WriteOnly_100W_0R)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2112
+#### `BENCHMARK_DEFINE_F(ReadWriteRatioBench, WriteOnly_100W_0R)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2209
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ReadWriteRatioBench): n/a
   - `<unnamed>` (WriteOnly_100W_0R): n/a
 
-#### `BENCHMARK_F(RocksDBRaw_NonTxn, RocksRawNTX_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1380
+#### `BENCHMARK_DEFINE_F(RocksDBRaw_NonTxn, RocksRawNTX_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1440
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RocksDBRaw_NonTxn): n/a
   - `<unnamed>` (RocksRawNTX_16Threads): n/a
 
-#### `BENCHMARK_F(RocksDBRaw_NonTxn, RocksRawNTX_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1308
+#### `BENCHMARK_DEFINE_F(RocksDBRaw_NonTxn, RocksRawNTX_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1365
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RocksDBRaw_NonTxn): n/a
   - `<unnamed>` (RocksRawNTX_1Thread): n/a
 
-#### `BENCHMARK_F(RocksDBRaw_NonTxn, RocksRawNTX_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1404
+#### `BENCHMARK_DEFINE_F(RocksDBRaw_NonTxn, RocksRawNTX_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1465
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RocksDBRaw_NonTxn): n/a
   - `<unnamed>` (RocksRawNTX_32Threads): n/a
 
-#### `BENCHMARK_F(RocksDBRaw_NonTxn, RocksRawNTX_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1332
+#### `BENCHMARK_DEFINE_F(RocksDBRaw_NonTxn, RocksRawNTX_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1390
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RocksDBRaw_NonTxn): n/a
   - `<unnamed>` (RocksRawNTX_4Threads): n/a
 
-#### `BENCHMARK_F(RocksDBRaw_NonTxn, RocksRawNTX_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1356
+#### `BENCHMARK_DEFINE_F(RocksDBRaw_NonTxn, RocksRawNTX_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1415
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RocksDBRaw_NonTxn): n/a
   - `<unnamed>` (RocksRawNTX_8Threads): n/a
 
-#### `BENCHMARK_F(RocksDBRaw_Txn10, RocksRawTxn10_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1554
+#### `BENCHMARK_DEFINE_F(RocksDBRaw_Txn10, RocksRawTxn10_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1620
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RocksDBRaw_Txn10): n/a
   - `<unnamed>` (RocksRawTxn10_16Threads): n/a
 
-#### `BENCHMARK_F(RocksDBRaw_Txn10, RocksRawTxn10_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1512
+#### `BENCHMARK_DEFINE_F(RocksDBRaw_Txn10, RocksRawTxn10_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1575
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RocksDBRaw_Txn10): n/a
   - `<unnamed>` (RocksRawTxn10_1Thread): n/a
 
-#### `BENCHMARK_F(RocksDBRaw_Txn10, RocksRawTxn10_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1568
+#### `BENCHMARK_DEFINE_F(RocksDBRaw_Txn10, RocksRawTxn10_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1635
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RocksDBRaw_Txn10): n/a
   - `<unnamed>` (RocksRawTxn10_32Threads): n/a
 
-#### `BENCHMARK_F(RocksDBRaw_Txn10, RocksRawTxn10_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1526
+#### `BENCHMARK_DEFINE_F(RocksDBRaw_Txn10, RocksRawTxn10_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1590
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RocksDBRaw_Txn10): n/a
   - `<unnamed>` (RocksRawTxn10_4Threads): n/a
 
-#### `BENCHMARK_F(RocksDBRaw_Txn10, RocksRawTxn10_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1540
+#### `BENCHMARK_DEFINE_F(RocksDBRaw_Txn10, RocksRawTxn10_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1605
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RocksDBRaw_Txn10): n/a
   - `<unnamed>` (RocksRawTxn10_8Threads): n/a
 
-#### `BENCHMARK_F(SelfProtectionBench, BurstLoad_NormalThen10xSpike)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2849
+#### `BENCHMARK_DEFINE_F(SelfProtectionBench, BurstLoad_NormalThen10xSpike)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2979
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (SelfProtectionBench): n/a
   - `<unnamed>` (BurstLoad_NormalThen10xSpike): n/a
 
-#### `BENCHMARK_F(SelfProtectionBench, ConcurrentConnections_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2875
+#### `BENCHMARK_DEFINE_F(SelfProtectionBench, ConcurrentConnections_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3006
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (SelfProtectionBench): n/a
   - `<unnamed>` (ConcurrentConnections_32Threads): n/a
 
-#### `BENCHMARK_F(SelfProtectionBench, MemoryPressure_100KB_Documents)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2892
+#### `BENCHMARK_DEFINE_F(SelfProtectionBench, MemoryPressure_100KB_Documents)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3024
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (SelfProtectionBench): n/a
   - `<unnamed>` (MemoryPressure_100KB_Documents): n/a
 
-#### `BENCHMARK_F(SelfProtectionBench, SustainedLoad_70W_30R)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2824
+#### `BENCHMARK_DEFINE_F(SelfProtectionBench, SustainedLoad_70W_30R)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2953
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (SelfProtectionBench): n/a
   - `<unnamed>` (SustainedLoad_70W_30R): n/a
 
-#### `BENCHMARK_F(ThemisNoPipe_NonTxn, ThemisNoPipe_NTX_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1664
+#### `BENCHMARK_DEFINE_F(ThemisNoPipe_NonTxn, ThemisNoPipe_NTX_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1736
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisNoPipe_NonTxn): n/a
   - `<unnamed>` (ThemisNoPipe_NTX_16Threads): n/a
 
-#### `BENCHMARK_F(ThemisNoPipe_NonTxn, ThemisNoPipe_NTX_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1619
+#### `BENCHMARK_DEFINE_F(ThemisNoPipe_NonTxn, ThemisNoPipe_NTX_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1688
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisNoPipe_NonTxn): n/a
   - `<unnamed>` (ThemisNoPipe_NTX_1Thread): n/a
 
-#### `BENCHMARK_F(ThemisNoPipe_NonTxn, ThemisNoPipe_NTX_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1679
+#### `BENCHMARK_DEFINE_F(ThemisNoPipe_NonTxn, ThemisNoPipe_NTX_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1752
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisNoPipe_NonTxn): n/a
   - `<unnamed>` (ThemisNoPipe_NTX_32Threads): n/a
 
-#### `BENCHMARK_F(ThemisNoPipe_NonTxn, ThemisNoPipe_NTX_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1634
+#### `BENCHMARK_DEFINE_F(ThemisNoPipe_NonTxn, ThemisNoPipe_NTX_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1704
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisNoPipe_NonTxn): n/a
   - `<unnamed>` (ThemisNoPipe_NTX_4Threads): n/a
 
-#### `BENCHMARK_F(ThemisNoPipe_NonTxn, ThemisNoPipe_NTX_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1649
+#### `BENCHMARK_DEFINE_F(ThemisNoPipe_NonTxn, ThemisNoPipe_NTX_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1720
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisNoPipe_NonTxn): n/a
   - `<unnamed>` (ThemisNoPipe_NTX_8Threads): n/a
 
-#### `BENCHMARK_F(ThemisNoPipe_Txn10, ThemisNoPipe_Txn10_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1769
+#### `BENCHMARK_DEFINE_F(ThemisNoPipe_Txn10, ThemisNoPipe_Txn10_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1847
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisNoPipe_Txn10): n/a
   - `<unnamed>` (ThemisNoPipe_Txn10_16Threads): n/a
 
-#### `BENCHMARK_F(ThemisNoPipe_Txn10, ThemisNoPipe_Txn10_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1745
+#### `BENCHMARK_DEFINE_F(ThemisNoPipe_Txn10, ThemisNoPipe_Txn10_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1820
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisNoPipe_Txn10): n/a
   - `<unnamed>` (ThemisNoPipe_Txn10_1Thread): n/a
 
-#### `BENCHMARK_F(ThemisNoPipe_Txn10, ThemisNoPipe_Txn10_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1777
+#### `BENCHMARK_DEFINE_F(ThemisNoPipe_Txn10, ThemisNoPipe_Txn10_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1856
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisNoPipe_Txn10): n/a
   - `<unnamed>` (ThemisNoPipe_Txn10_32Threads): n/a
 
-#### `BENCHMARK_F(ThemisNoPipe_Txn10, ThemisNoPipe_Txn10_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1753
+#### `BENCHMARK_DEFINE_F(ThemisNoPipe_Txn10, ThemisNoPipe_Txn10_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1829
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisNoPipe_Txn10): n/a
   - `<unnamed>` (ThemisNoPipe_Txn10_4Threads): n/a
 
-#### `BENCHMARK_F(ThemisNoPipe_Txn10, ThemisNoPipe_Txn10_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1761
+#### `BENCHMARK_DEFINE_F(ThemisNoPipe_Txn10, ThemisNoPipe_Txn10_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1838
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisNoPipe_Txn10): n/a
   - `<unnamed>` (ThemisNoPipe_Txn10_8Threads): n/a
 
-#### `BENCHMARK_F(ThemisWithPipe_NonTxn, ThemisWithPipe_NTX_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1868
+#### `BENCHMARK_DEFINE_F(ThemisWithPipe_NonTxn, ThemisWithPipe_NTX_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1952
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisWithPipe_NonTxn): n/a
   - `<unnamed>` (ThemisWithPipe_NTX_16Threads): n/a
 
-#### `BENCHMARK_F(ThemisWithPipe_NonTxn, ThemisWithPipe_NTX_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1823
+#### `BENCHMARK_DEFINE_F(ThemisWithPipe_NonTxn, ThemisWithPipe_NTX_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1904
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisWithPipe_NonTxn): n/a
   - `<unnamed>` (ThemisWithPipe_NTX_1Thread): n/a
 
-#### `BENCHMARK_F(ThemisWithPipe_NonTxn, ThemisWithPipe_NTX_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1883
+#### `BENCHMARK_DEFINE_F(ThemisWithPipe_NonTxn, ThemisWithPipe_NTX_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1968
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisWithPipe_NonTxn): n/a
   - `<unnamed>` (ThemisWithPipe_NTX_32Threads): n/a
 
-#### `BENCHMARK_F(ThemisWithPipe_NonTxn, ThemisWithPipe_NTX_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1838
+#### `BENCHMARK_DEFINE_F(ThemisWithPipe_NonTxn, ThemisWithPipe_NTX_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1920
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisWithPipe_NonTxn): n/a
   - `<unnamed>` (ThemisWithPipe_NTX_4Threads): n/a
 
-#### `BENCHMARK_F(ThemisWithPipe_NonTxn, ThemisWithPipe_NTX_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1853
+#### `BENCHMARK_DEFINE_F(ThemisWithPipe_NonTxn, ThemisWithPipe_NTX_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1936
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisWithPipe_NonTxn): n/a
   - `<unnamed>` (ThemisWithPipe_NTX_8Threads): n/a
 
-#### `BENCHMARK_F(ThemisWithPipe_Txn10, ThemisWithPipe_Txn10_16Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1973
+#### `BENCHMARK_DEFINE_F(ThemisWithPipe_Txn10, ThemisWithPipe_Txn10_16Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2063
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisWithPipe_Txn10): n/a
   - `<unnamed>` (ThemisWithPipe_Txn10_16Threads): n/a
 
-#### `BENCHMARK_F(ThemisWithPipe_Txn10, ThemisWithPipe_Txn10_1Thread)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1949
+#### `BENCHMARK_DEFINE_F(ThemisWithPipe_Txn10, ThemisWithPipe_Txn10_1Thread)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2036
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisWithPipe_Txn10): n/a
   - `<unnamed>` (ThemisWithPipe_Txn10_1Thread): n/a
 
-#### `BENCHMARK_F(ThemisWithPipe_Txn10, ThemisWithPipe_Txn10_32Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1981
+#### `BENCHMARK_DEFINE_F(ThemisWithPipe_Txn10, ThemisWithPipe_Txn10_32Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2072
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisWithPipe_Txn10): n/a
   - `<unnamed>` (ThemisWithPipe_Txn10_32Threads): n/a
 
-#### `BENCHMARK_F(ThemisWithPipe_Txn10, ThemisWithPipe_Txn10_4Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1957
+#### `BENCHMARK_DEFINE_F(ThemisWithPipe_Txn10, ThemisWithPipe_Txn10_4Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2045
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisWithPipe_Txn10): n/a
   - `<unnamed>` (ThemisWithPipe_Txn10_4Threads): n/a
 
-#### `BENCHMARK_F(ThemisWithPipe_Txn10, ThemisWithPipe_Txn10_8Threads)(benchmark`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1965
+#### `BENCHMARK_DEFINE_F(ThemisWithPipe_Txn10, ThemisWithPipe_Txn10_8Threads)(benchmark`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2054
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisWithPipe_Txn10): n/a
   - `<unnamed>` (ThemisWithPipe_Txn10_8Threads): n/a
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3333
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3473
 - Brief: n/a
 - Parameters: none
 
+#### `BENCHMARK_REGISTER_F(BestPracticeBench, AntiPattern_NewIndex_PerOperation) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3078
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BestPracticeBench): n/a
+  - `<unnamed>` (AntiPattern_NewIndex_PerOperation): n/a
+
+#### `BENCHMARK_REGISTER_F(BestPracticeBench, BestPractice_Batch_1000Items) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3124
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BestPracticeBench): n/a
+  - `<unnamed>` (BestPractice_Batch_1000Items): n/a
+
+#### `BENCHMARK_REGISTER_F(BestPracticeBench, BestPractice_ReuseIndex_Manager) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3098
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BestPracticeBench): n/a
+  - `<unnamed>` (BestPractice_ReuseIndex_Manager): n/a
+
+#### `BENCHMARK_REGISTER_F(GapAnalysisBench, Gap_ConcurrencyScaling_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3243
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (GapAnalysisBench): n/a
+  - `<unnamed>` (Gap_ConcurrencyScaling_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(GapAnalysisBench, Gap_IndexCreation_NewIndexCost) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3290
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (GapAnalysisBench): n/a
+  - `<unnamed>` (Gap_IndexCreation_NewIndexCost): n/a
+
+#### `BENCHMARK_REGISTER_F(GapAnalysisBench, Gap_RandomVsSequential_AccessPattern) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3208
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (GapAnalysisBench): n/a
+  - `<unnamed>` (Gap_RandomVsSequential_AccessPattern): n/a
+
+#### `BENCHMARK_REGISTER_F(GapAnalysisBench, Gap_RocksDB_SequentialWrites_vs_Expected) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3172
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (GapAnalysisBench): n/a
+  - `<unnamed>` (Gap_RocksDB_SequentialWrites_vs_Expected): n/a
+
+#### `BENCHMARK_REGISTER_F(GapAnalysisBench, Gap_TransactionOverhead_MultiOp) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3271
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (GapAnalysisBench): n/a
+  - `<unnamed>` (Gap_TransactionOverhead_MultiOp): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBench, ParallelInserts_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2317
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBench): n/a
+  - `<unnamed>` (ParallelInserts_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBench, ParallelInserts_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2269
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBench): n/a
+  - `<unnamed>` (ParallelInserts_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBench, ParallelInserts_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2333
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBench): n/a
+  - `<unnamed>` (ParallelInserts_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBench, ParallelInserts_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2285
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBench): n/a
+  - `<unnamed>` (ParallelInserts_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBench, ParallelInserts_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2301
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBench): n/a
+  - `<unnamed>` (ParallelInserts_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchBatchWrite, BatchWrite_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2893
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchBatchWrite): n/a
+  - `<unnamed>` (BatchWrite_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchBatchWrite, BatchWrite_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2824
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchBatchWrite): n/a
+  - `<unnamed>` (BatchWrite_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchBatchWrite, BatchWrite_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2916
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchBatchWrite): n/a
+  - `<unnamed>` (BatchWrite_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchBatchWrite, BatchWrite_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2847
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchBatchWrite): n/a
+  - `<unnamed>` (BatchWrite_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchBatchWrite, BatchWrite_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2870
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchBatchWrite): n/a
+  - `<unnamed>` (BatchWrite_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchOptimized, OptimizedParallel_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2468
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchOptimized): n/a
+  - `<unnamed>` (OptimizedParallel_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchOptimized, OptimizedParallel_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2387
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchOptimized): n/a
+  - `<unnamed>` (OptimizedParallel_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchOptimized, OptimizedParallel_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2495
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchOptimized): n/a
+  - `<unnamed>` (OptimizedParallel_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchOptimized, OptimizedParallel_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2414
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchOptimized): n/a
+  - `<unnamed>` (OptimizedParallel_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchOptimized, OptimizedParallel_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2441
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchOptimized): n/a
+  - `<unnamed>` (OptimizedParallel_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchOptimizedConfig, ConfigOpt_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2747
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchOptimizedConfig): n/a
+  - `<unnamed>` (ConfigOpt_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchOptimizedConfig, ConfigOpt_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2690
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchOptimizedConfig): n/a
+  - `<unnamed>` (ConfigOpt_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchOptimizedConfig, ConfigOpt_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2766
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchOptimizedConfig): n/a
+  - `<unnamed>` (ConfigOpt_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchOptimizedConfig, ConfigOpt_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2709
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchOptimizedConfig): n/a
+  - `<unnamed>` (ConfigOpt_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchOptimizedConfig, ConfigOpt_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2728
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchOptimizedConfig): n/a
+  - `<unnamed>` (ConfigOpt_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase1Final, Phase1Final_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:294
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase1Final): n/a
+  - `<unnamed>` (Phase1Final_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase1Final, Phase1Final_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:237
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase1Final): n/a
+  - `<unnamed>` (Phase1Final_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase1Final, Phase1Final_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:313
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase1Final): n/a
+  - `<unnamed>` (Phase1Final_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase1Final, Phase1Final_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:256
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase1Final): n/a
+  - `<unnamed>` (Phase1Final_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase1Final, Phase1Final_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:275
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase1Final): n/a
+  - `<unnamed>` (Phase1Final_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2Final, Phase2Final_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:429
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2Final): n/a
+  - `<unnamed>` (Phase2Final_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2Final, Phase2Final_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:372
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2Final): n/a
+  - `<unnamed>` (Phase2Final_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2Final, Phase2Final_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:448
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2Final): n/a
+  - `<unnamed>` (Phase2Final_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2Final, Phase2Final_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:391
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2Final): n/a
+  - `<unnamed>` (Phase2Final_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2Final, Phase2Final_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:410
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2Final): n/a
+  - `<unnamed>` (Phase2Final_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G, Phase2G_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:679
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G): n/a
+  - `<unnamed>` (Phase2G_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G, Phase2G_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:643
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G): n/a
+  - `<unnamed>` (Phase2G_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G, Phase2G_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:691
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G): n/a
+  - `<unnamed>` (Phase2G_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G, Phase2G_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:655
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G): n/a
+  - `<unnamed>` (Phase2G_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G, Phase2G_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:667
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G): n/a
+  - `<unnamed>` (Phase2G_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_2H, Phase2G2H_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:619
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_2H): n/a
+  - `<unnamed>` (Phase2G2H_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_2H, Phase2G2H_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:583
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_2H): n/a
+  - `<unnamed>` (Phase2G2H_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_2H, Phase2G2H_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:631
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_2H): n/a
+  - `<unnamed>` (Phase2G2H_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_2H, Phase2G2H_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:595
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_2H): n/a
+  - `<unnamed>` (Phase2G2H_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_2H, Phase2G2H_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:607
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_2H): n/a
+  - `<unnamed>` (Phase2G2H_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_NonTxn, Phase2GNTX_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:806
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_NonTxn): n/a
+  - `<unnamed>` (Phase2GNTX_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_NonTxn, Phase2GNTX_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:749
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_NonTxn): n/a
+  - `<unnamed>` (Phase2GNTX_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_NonTxn, Phase2GNTX_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:825
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_NonTxn): n/a
+  - `<unnamed>` (Phase2GNTX_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_NonTxn, Phase2GNTX_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:768
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_NonTxn): n/a
+  - `<unnamed>` (Phase2GNTX_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_NonTxn, Phase2GNTX_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:787
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_NonTxn): n/a
+  - `<unnamed>` (Phase2GNTX_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Txn10, Phase2G_Txn10_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1067
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Txn10): n/a
+  - `<unnamed>` (Phase2G_Txn10_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Txn10, Phase2G_Txn10_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1031
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Txn10): n/a
+  - `<unnamed>` (Phase2G_Txn10_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Txn10, Phase2G_Txn10_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1079
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Txn10): n/a
+  - `<unnamed>` (Phase2G_Txn10_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Txn10, Phase2G_Txn10_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1043
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Txn10): n/a
+  - `<unnamed>` (Phase2G_Txn10_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Txn10, Phase2G_Txn10_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1055
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Txn10): n/a
+  - `<unnamed>` (Phase2G_Txn10_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Txn10_DualQueue, Phase2G_Txn10DQ_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1307
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Txn10_DualQueue): n/a
+  - `<unnamed>` (Phase2G_Txn10DQ_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Txn10_DualQueue, Phase2G_Txn10DQ_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1271
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Txn10_DualQueue): n/a
+  - `<unnamed>` (Phase2G_Txn10DQ_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Txn10_DualQueue, Phase2G_Txn10DQ_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1319
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Txn10_DualQueue): n/a
+  - `<unnamed>` (Phase2G_Txn10DQ_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Txn10_DualQueue, Phase2G_Txn10DQ_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1283
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Txn10_DualQueue): n/a
+  - `<unnamed>` (Phase2G_Txn10DQ_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Txn10_DualQueue, Phase2G_Txn10DQ_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1295
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Txn10_DualQueue): n/a
+  - `<unnamed>` (Phase2G_Txn10DQ_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Txn5, Phase2G_Txn5_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1187
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Txn5): n/a
+  - `<unnamed>` (Phase2G_Txn5_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Txn5, Phase2G_Txn5_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1151
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Txn5): n/a
+  - `<unnamed>` (Phase2G_Txn5_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Txn5, Phase2G_Txn5_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1199
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Txn5): n/a
+  - `<unnamed>` (Phase2G_Txn5_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Txn5, Phase2G_Txn5_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1163
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Txn5): n/a
+  - `<unnamed>` (Phase2G_Txn5_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Txn5, Phase2G_Txn5_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1175
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Txn5): n/a
+  - `<unnamed>` (Phase2G_Txn5_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Unprepared_NonTxn, Phase2GUNTX_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:940
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Unprepared_NonTxn): n/a
+  - `<unnamed>` (Phase2GUNTX_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Unprepared_NonTxn, Phase2GUNTX_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:883
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Unprepared_NonTxn): n/a
+  - `<unnamed>` (Phase2GUNTX_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Unprepared_NonTxn, Phase2GUNTX_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:959
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Unprepared_NonTxn): n/a
+  - `<unnamed>` (Phase2GUNTX_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Unprepared_NonTxn, Phase2GUNTX_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:902
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Unprepared_NonTxn): n/a
+  - `<unnamed>` (Phase2GUNTX_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Unprepared_NonTxn, Phase2GUNTX_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:921
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchPhase2G_Unprepared_NonTxn): n/a
+  - `<unnamed>` (Phase2GUNTX_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchSharded, ShardedParallel_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2616
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchSharded): n/a
+  - `<unnamed>` (ShardedParallel_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchSharded, ShardedParallel_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2550
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchSharded): n/a
+  - `<unnamed>` (ShardedParallel_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchSharded, ShardedParallel_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2638
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchSharded): n/a
+  - `<unnamed>` (ShardedParallel_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchSharded, ShardedParallel_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2572
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchSharded): n/a
+  - `<unnamed>` (ShardedParallel_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ParallelityBenchSharded, ShardedParallel_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2594
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParallelityBenchSharded): n/a
+  - `<unnamed>` (ShardedParallel_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ReadWriteRatioBench, Balanced_50W_50R) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2172
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ReadWriteRatioBench): n/a
+  - `<unnamed>` (Balanced_50W_50R): n/a
+
+#### `BENCHMARK_REGISTER_F(ReadWriteRatioBench, ReadHeavy_20W_80R) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2192
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ReadWriteRatioBench): n/a
+  - `<unnamed>` (ReadHeavy_20W_80R): n/a
+
+#### `BENCHMARK_REGISTER_F(ReadWriteRatioBench, ReadOnly_0W_100R) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2206
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ReadWriteRatioBench): n/a
+  - `<unnamed>` (ReadOnly_0W_100R): n/a
+
+#### `BENCHMARK_REGISTER_F(ReadWriteRatioBench, WriteHeavy_80W_20R) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2152
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ReadWriteRatioBench): n/a
+  - `<unnamed>` (WriteHeavy_80W_20R): n/a
+
+#### `BENCHMARK_REGISTER_F(ReadWriteRatioBench, WriteOnly_100W_0R) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2219
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ReadWriteRatioBench): n/a
+  - `<unnamed>` (WriteOnly_100W_0R): n/a
+
+#### `BENCHMARK_REGISTER_F(RocksDBRaw_NonTxn, RocksRawNTX_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1462
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RocksDBRaw_NonTxn): n/a
+  - `<unnamed>` (RocksRawNTX_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(RocksDBRaw_NonTxn, RocksRawNTX_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1387
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RocksDBRaw_NonTxn): n/a
+  - `<unnamed>` (RocksRawNTX_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(RocksDBRaw_NonTxn, RocksRawNTX_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1487
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RocksDBRaw_NonTxn): n/a
+  - `<unnamed>` (RocksRawNTX_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(RocksDBRaw_NonTxn, RocksRawNTX_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1412
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RocksDBRaw_NonTxn): n/a
+  - `<unnamed>` (RocksRawNTX_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(RocksDBRaw_NonTxn, RocksRawNTX_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1437
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RocksDBRaw_NonTxn): n/a
+  - `<unnamed>` (RocksRawNTX_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(RocksDBRaw_Txn10, RocksRawTxn10_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1632
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RocksDBRaw_Txn10): n/a
+  - `<unnamed>` (RocksRawTxn10_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(RocksDBRaw_Txn10, RocksRawTxn10_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1587
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RocksDBRaw_Txn10): n/a
+  - `<unnamed>` (RocksRawTxn10_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(RocksDBRaw_Txn10, RocksRawTxn10_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1647
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RocksDBRaw_Txn10): n/a
+  - `<unnamed>` (RocksRawTxn10_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(RocksDBRaw_Txn10, RocksRawTxn10_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1602
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RocksDBRaw_Txn10): n/a
+  - `<unnamed>` (RocksRawTxn10_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(RocksDBRaw_Txn10, RocksRawTxn10_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1617
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RocksDBRaw_Txn10): n/a
+  - `<unnamed>` (RocksRawTxn10_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(SelfProtectionBench, BurstLoad_NormalThen10xSpike) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3003
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (SelfProtectionBench): n/a
+  - `<unnamed>` (BurstLoad_NormalThen10xSpike): n/a
+
+#### `BENCHMARK_REGISTER_F(SelfProtectionBench, ConcurrentConnections_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3021
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (SelfProtectionBench): n/a
+  - `<unnamed>` (ConcurrentConnections_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(SelfProtectionBench, MemoryPressure_100KB_Documents) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3038
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (SelfProtectionBench): n/a
+  - `<unnamed>` (MemoryPressure_100KB_Documents): n/a
+
+#### `BENCHMARK_REGISTER_F(SelfProtectionBench, SustainedLoad_70W_30R) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2976
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (SelfProtectionBench): n/a
+  - `<unnamed>` (SustainedLoad_70W_30R): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisNoPipe_NonTxn, ThemisNoPipe_NTX_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1750
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisNoPipe_NonTxn): n/a
+  - `<unnamed>` (ThemisNoPipe_NTX_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisNoPipe_NonTxn, ThemisNoPipe_NTX_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1702
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisNoPipe_NonTxn): n/a
+  - `<unnamed>` (ThemisNoPipe_NTX_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisNoPipe_NonTxn, ThemisNoPipe_NTX_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1766
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisNoPipe_NonTxn): n/a
+  - `<unnamed>` (ThemisNoPipe_NTX_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisNoPipe_NonTxn, ThemisNoPipe_NTX_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1718
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisNoPipe_NonTxn): n/a
+  - `<unnamed>` (ThemisNoPipe_NTX_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisNoPipe_NonTxn, ThemisNoPipe_NTX_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1734
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisNoPipe_NonTxn): n/a
+  - `<unnamed>` (ThemisNoPipe_NTX_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisNoPipe_Txn10, ThemisNoPipe_Txn10_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1854
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisNoPipe_Txn10): n/a
+  - `<unnamed>` (ThemisNoPipe_Txn10_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisNoPipe_Txn10, ThemisNoPipe_Txn10_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1827
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisNoPipe_Txn10): n/a
+  - `<unnamed>` (ThemisNoPipe_Txn10_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisNoPipe_Txn10, ThemisNoPipe_Txn10_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1863
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisNoPipe_Txn10): n/a
+  - `<unnamed>` (ThemisNoPipe_Txn10_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisNoPipe_Txn10, ThemisNoPipe_Txn10_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1836
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisNoPipe_Txn10): n/a
+  - `<unnamed>` (ThemisNoPipe_Txn10_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisNoPipe_Txn10, ThemisNoPipe_Txn10_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1845
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisNoPipe_Txn10): n/a
+  - `<unnamed>` (ThemisNoPipe_Txn10_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisWithPipe_NonTxn, ThemisWithPipe_NTX_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1966
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisWithPipe_NonTxn): n/a
+  - `<unnamed>` (ThemisWithPipe_NTX_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisWithPipe_NonTxn, ThemisWithPipe_NTX_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1918
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisWithPipe_NonTxn): n/a
+  - `<unnamed>` (ThemisWithPipe_NTX_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisWithPipe_NonTxn, ThemisWithPipe_NTX_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1982
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisWithPipe_NonTxn): n/a
+  - `<unnamed>` (ThemisWithPipe_NTX_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisWithPipe_NonTxn, ThemisWithPipe_NTX_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1934
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisWithPipe_NonTxn): n/a
+  - `<unnamed>` (ThemisWithPipe_NTX_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisWithPipe_NonTxn, ThemisWithPipe_NTX_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:1950
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisWithPipe_NonTxn): n/a
+  - `<unnamed>` (ThemisWithPipe_NTX_8Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisWithPipe_Txn10, ThemisWithPipe_Txn10_16Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2070
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisWithPipe_Txn10): n/a
+  - `<unnamed>` (ThemisWithPipe_Txn10_16Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisWithPipe_Txn10, ThemisWithPipe_Txn10_1Thread) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2043
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisWithPipe_Txn10): n/a
+  - `<unnamed>` (ThemisWithPipe_Txn10_1Thread): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisWithPipe_Txn10, ThemisWithPipe_Txn10_32Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2079
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisWithPipe_Txn10): n/a
+  - `<unnamed>` (ThemisWithPipe_Txn10_32Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisWithPipe_Txn10, ThemisWithPipe_Txn10_4Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2052
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisWithPipe_Txn10): n/a
+  - `<unnamed>` (ThemisWithPipe_Txn10_4Threads): n/a
+
+#### `BENCHMARK_REGISTER_F(ThemisWithPipe_Txn10, ThemisWithPipe_Txn10_8Threads) -> UseRealTime()`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:2061
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisWithPipe_Txn10): n/a
+  - `<unnamed>` (ThemisWithPipe_Txn10_8Threads): n/a
+
 #### `void BM_Phase2H_BgThreads(benchmark::State &state)`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3155
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3297
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_Phase2H_FullOptimized(benchmark::State &state)`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3241
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3382
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `state SetItemsProcessed(state.iterations() *100 *5)`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3129
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3269
 - Brief: n/a
 - Parameters:
   - `5` (state.iterations() *100 *): n/a
 
 #### `state SetItemsProcessed(state.iterations() *1000)`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3034
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3170
 - Brief: n/a
 - Parameters:
   - `1000` (state.iterations() *): n/a
 
+#### `state SetItemsProcessed(state.iterations() *8 *100)`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3241
+- Brief: n/a
+- Parameters:
+  - `100` (state.iterations() *8 *): n/a
+
 #### `state SetItemsProcessed(state.iterations())`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3147
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3288
 - Brief: n/a
 - Parameters:
   - `iterations` (state.): n/a
 
 #### `sim createIndex("random_access", "id")`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3045
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3182
 - Brief: n/a
 - Parameters:
   - `<unnamed>` ("random_access"): n/a
   - `<unnamed>` ("id"): n/a
 
 #### `sim createIndex("rocksdb_baseline", "id")`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3020
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3156
 - Brief: n/a
 - Parameters:
   - `<unnamed>` ("rocksdb_baseline"): n/a
   - `<unnamed>` ("id"): n/a
 
 #### `sim createIndex("transaction_test", "id")`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3113
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3253
 - Brief: n/a
 - Parameters:
   - `<unnamed>` ("transaction_test"): n/a
   - `<unnamed>` ("id"): n/a
 
 #### `std::uniform_int_distribution< int > dis(0, 9999)`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3056
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3193
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (0): n/a
   - `<unnamed>` (9999): n/a
 
 #### `for(auto _ :state)`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3022
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3158
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (auto _ :state): n/a
 
 #### `for(int i=0;i< 10000;++i)`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3048
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3185
 - Brief: n/a
 - Parameters: none
 
 #### `sim reset()`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3032
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3168
 - Brief: n/a
 - Parameters: none
 
-#### `std::mt19937 rng(std::random_device{}())`
-- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3057
+#### `std::mt19937 rng(static_cast< unsigned int >(themis::bench::kCanonicalRngSeed))`
+- Source: `benchmarks/base/bench_advanced_patterns.cpp`:3194
 - Brief: n/a
 - Parameters:
-  - `<unnamed>` (std::random_device{}): n/a
+  - `<unnamed>` (static_cast< unsigned int >): n/a
 
 ### bench_arm_memory.cpp
 
@@ -2386,63 +3198,63 @@ Exact model backend not verifiable from final document text alone.
 ### bench_auto_buffers.cpp
 
 #### `void BM_MapOperations_Insert(benchmark::State &state)`
-- Source: `benchmarks/base/bench_auto_buffers.cpp`:82
+- Source: `benchmarks/base/bench_auto_buffers.cpp`:83
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_MapOperations_Lookup(benchmark::State &state)`
-- Source: `benchmarks/base/bench_auto_buffers.cpp`:95
+- Source: `benchmarks/base/bench_auto_buffers.cpp`:96
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_StringOperations_Concatenation(benchmark::State &state)`
-- Source: `benchmarks/base/bench_auto_buffers.cpp`:68
+- Source: `benchmarks/base/bench_auto_buffers.cpp`:69
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_VectorOperations_RandomAccess(benchmark::State &state)`
-- Source: `benchmarks/base/bench_auto_buffers.cpp`:14
+- Source: `benchmarks/base/bench_auto_buffers.cpp`:15
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_VectorOperations_SequentialRead(benchmark::State &state)`
-- Source: `benchmarks/base/bench_auto_buffers.cpp`:34
+- Source: `benchmarks/base/bench_auto_buffers.cpp`:35
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_VectorOperations_Write(benchmark::State &state)`
-- Source: `benchmarks/base/bench_auto_buffers.cpp`:52
+- Source: `benchmarks/base/bench_auto_buffers.cpp`:53
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `Range(1, 10000)`
-- Source: `benchmarks/base/bench_auto_buffers.cpp`:80
+- Source: `benchmarks/base/bench_auto_buffers.cpp`:81
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (1): n/a
   - `<unnamed>` (10000): n/a
 
 #### `Range(100, 10000)`
-- Source: `benchmarks/base/bench_auto_buffers.cpp`:93
+- Source: `benchmarks/base/bench_auto_buffers.cpp`:94
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (100): n/a
   - `<unnamed>` (10000): n/a
 
 #### `RangeMultiplier(2) -> Range(1024, 1024 *1024) ->Complexity()`
-- Source: `benchmarks/base/bench_auto_buffers.cpp`:30
+- Source: `benchmarks/base/bench_auto_buffers.cpp`:31
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (2): n/a
 
 #### `int main(int argc, char **argv)`
-- Source: `benchmarks/base/bench_auto_buffers.cpp`:118
+- Source: `benchmarks/base/bench_auto_buffers.cpp`:119
 - Brief: n/a
 - Parameters:
   - `argc` (int): n/a
@@ -2451,25 +3263,33 @@ Exact model backend not verifiable from final document text alone.
 ### bench_base_hot_paths.cpp
 
 #### `Arg(10) -> Arg(50) ->Arg(100) ->Arg(200)`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:258
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:256
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (10): n/a
 
 #### `BENCHMARK(BM_GateBase05_BuildFromResolver_100Node)`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:234
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:232
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_GateBase05_BuildFromResolver_100Node): n/a
 
 #### `BENCHMARK(BM_GateBase05_TopologicalOrder_100Node)`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:282
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:280
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_GateBase05_TopologicalOrder_100Node): n/a
 
+#### `BENCHMARK_DEFINE_F(BaseHotPathsReloadFixture, GateBase03_RegisteredModules_Scaling)(benchmark`
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:159
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseHotPathsReloadFixture): n/a
+  - `<unnamed>` (GateBase03_RegisteredModules_Scaling): n/a
+- Details: GATE-BASE-03 (scaling variant): registeredModules() with N modules
+
 #### `BENCHMARK_F(BaseHotPathsLoaderFixture, GateBase01_IsModuleLoaded)(benchmark`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:66
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:65
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseHotPathsLoaderFixture): n/a
@@ -2477,7 +3297,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: GATE-BASE-01: isModuleLoaded() throughput ≥ 500k ops/s
 
 #### `BENCHMARK_F(BaseHotPathsLoaderFixture, GateBase01_IsModuleLoaded_WithLoadedModules)(benchmark`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:75
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:74
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseHotPathsLoaderFixture): n/a
@@ -2485,7 +3305,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: GATE-BASE-01 (variant): isModuleLoaded with pre-populated loader
 
 #### `BENCHMARK_F(BaseHotPathsLoaderFixture, GateBase02_GetMetrics)(benchmark`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:94
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:93
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseHotPathsLoaderFixture): n/a
@@ -2493,7 +3313,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: GATE-BASE-02: getMetrics() throughput ≥ 100k ops/s
 
 #### `BENCHMARK_F(BaseHotPathsLoaderFixture, GateBase02_GetMetrics_FreshLoader)(benchmark`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:109
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:108
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseHotPathsLoaderFixture): n/a
@@ -2501,23 +3321,15 @@ Exact model backend not verifiable from final document text alone.
 - Details: GATE-BASE-02 (zero-state variant): getMetrics() on a fresh loader
 
 #### `BENCHMARK_F(BaseHotPathsReloadFixture, GateBase03_RegisteredModules_10)(benchmark`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:144
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:142
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseHotPathsReloadFixture): n/a
   - `<unnamed>` (GateBase03_RegisteredModules_10): n/a
 - Details: GATE-BASE-03: registeredModules() p99 ≤ 5µs with 10 modules registered
 
-#### `BENCHMARK_F(BaseHotPathsReloadFixture, GateBase03_RegisteredModules_Scaling)(benchmark`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:161
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (BaseHotPathsReloadFixture): n/a
-  - `<unnamed>` (GateBase03_RegisteredModules_Scaling): n/a
-- Details: GATE-BASE-03 (scaling variant): registeredModules() with N modules
-
 #### `BENCHMARK_F(BaseHotPathsReloadFixture, GateBase04_IsRollbackAvailable_NoBackup)(benchmark`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:185
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:183
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseHotPathsReloadFixture): n/a
@@ -2525,7 +3337,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: GATE-BASE-04: isRollbackAvailable() p99 ≤ 1µs — registered, no backup
 
 #### `BENCHMARK_F(BaseHotPathsReloadFixture, GateBase04_IsRollbackAvailable_NotRegistered)(benchmark`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:198
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:196
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseHotPathsReloadFixture): n/a
@@ -2533,7 +3345,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: GATE-BASE-04 (not-registered path): isRollbackAvailable() on unknown module
 
 #### `BENCHMARK_F(BaseHotPathsReloadFixture, GateBase06_ReloadModule_FastFail)(benchmark`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:289
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:287
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseHotPathsReloadFixture): n/a
@@ -2541,7 +3353,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: GATE-BASE-06: reloadModule() fast-fail (non-existent binary) ≤ 50µs
 
 #### `BENCHMARK_F(BaseHotPathsReloadFixture, GateBase06_ReloadModule_FastFail_WithCallbacks)(benchmark`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:313
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:311
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseHotPathsReloadFixture): n/a
@@ -2549,7 +3361,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: GATE-BASE-06 (with callbacks): reloadModule() fast-fail with 5 no-op callbacks
 
 #### `BENCHMARK_F(BaseHotPathsReloadFixture, GateBase06_ReloadModule_Unregistered)(benchmark`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:302
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:300
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseHotPathsReloadFixture): n/a
@@ -2557,54 +3369,54 @@ Exact model backend not verifiable from final document text alone.
 - Details: GATE-BASE-06 (unregistered path): reloadModule() on unregistered module
 
 #### `BENCHMARK_F(BaseHotPathsReloadFixture, HotPath_GetCurrentVersion_Unloaded)(benchmark`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:334
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:332
 - Brief: getCurrentVersion on a registered-but-unloaded module.
 - Parameters:
   - `<unnamed>` (BaseHotPathsReloadFixture): n/a
   - `<unnamed>` (HotPath_GetCurrentVersion_Unloaded): n/a
 
 #### `BENCHMARK_F(BaseHotPathsReloadFixture, HotPath_GetStats)(benchmark`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:347
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:345
 - Brief: getStats() read overhead.
 - Parameters:
   - `<unnamed>` (BaseHotPathsReloadFixture): n/a
   - `<unnamed>` (HotPath_GetStats): n/a
 
 #### `BENCHMARK_F(BaseHotPathsReloadFixture, HotPath_Rollback_NoBackup)(benchmark`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:363
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:361
 - Brief: rollback() fast-fail (no backup available).
 - Parameters:
   - `<unnamed>` (BaseHotPathsReloadFixture): n/a
   - `<unnamed>` (HotPath_Rollback_NoBackup): n/a
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:375
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:373
 - Brief: n/a
 - Parameters: none
 
 #### `BENCHMARK_REGISTER_F(BaseHotPathsReloadFixture, GateBase03_RegisteredModules_Scaling) -> Arg(1) ->Arg(10) ->Arg(50) ->Arg(100)`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:176
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:174
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseHotPathsReloadFixture): n/a
   - `<unnamed>` (GateBase03_RegisteredModules_Scaling): n/a
 
 #### `void BM_GateBase05_BuildFromResolver_100Node(benchmark::State &state)`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:213
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:211
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 - Details: GATE-BASE-05: buildFromResolver() for 100-node chain ≤ 1ms
 
 #### `void BM_GateBase05_BuildFromResolver_Scaling(benchmark::State &state)`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:237
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:235
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 - Details: GATE-BASE-05 (scaling): buildFromResolver() with variable chain length
 
 #### `void BM_GateBase05_TopologicalOrder_100Node(benchmark::State &state)`
-- Source: `benchmarks/base/bench_base_hot_paths.cpp`:261
+- Source: `benchmarks/base/bench_base_hot_paths.cpp`:259
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
@@ -2895,194 +3707,194 @@ Exact model backend not verifiable from final document text alone.
 ### bench_comprehensive.cpp
 
 #### `BENCHMARK_F(AQLJoinBench, JoinUsers_Posts)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:400
+- Source: `benchmarks/base/bench_comprehensive.cpp`:450
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AQLJoinBench): n/a
   - `<unnamed>` (JoinUsers_Posts): n/a
 
 #### `BENCHMARK_F(AQLQueryBench, ComplexSelect_MultipleConditions)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:347
+- Source: `benchmarks/base/bench_comprehensive.cpp`:396
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AQLQueryBench): n/a
   - `<unnamed>` (ComplexSelect_MultipleConditions): n/a
 
 #### `BENCHMARK_F(AQLQueryBench, SimpleSelect_WhereClause)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:327
+- Source: `benchmarks/base/bench_comprehensive.cpp`:376
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AQLQueryBench): n/a
   - `<unnamed>` (SimpleSelect_WhereClause): n/a
 
 #### `BENCHMARK_F(BatchOperationsBench, BatchInsert_10K_WithMetadata)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:750
+- Source: `benchmarks/base/bench_comprehensive.cpp`:804
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BatchOperationsBench): n/a
   - `<unnamed>` (BatchInsert_10K_WithMetadata): n/a
 
 #### `BENCHMARK_F(BatchOperationsBench, BatchUpdate_MultiField_5K)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:767
+- Source: `benchmarks/base/bench_comprehensive.cpp`:823
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BatchOperationsBench): n/a
   - `<unnamed>` (BatchUpdate_MultiField_5K): n/a
 
 #### `BENCHMARK_F(BinaryOperationsBench, RetrieveBlobsBatch_100x100KB)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:502
+- Source: `benchmarks/base/bench_comprehensive.cpp`:553
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BinaryOperationsBench): n/a
   - `<unnamed>` (RetrieveBlobsBatch_100x100KB): n/a
 
 #### `BENCHMARK_F(BinaryOperationsBench, StoreLargeBlobs_1MB)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:488
+- Source: `benchmarks/base/bench_comprehensive.cpp`:539
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BinaryOperationsBench): n/a
   - `<unnamed>` (StoreLargeBlobs_1MB): n/a
 
 #### `BENCHMARK_F(BinaryOperationsBench, StoreThumbnails_10KB)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:467
+- Source: `benchmarks/base/bench_comprehensive.cpp`:518
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BinaryOperationsBench): n/a
   - `<unnamed>` (StoreThumbnails_10KB): n/a
 
 #### `BENCHMARK_F(ComplexVectorBench, BatchInsert_1536D_LLMVectors)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:156
+- Source: `benchmarks/base/bench_comprehensive.cpp`:195
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ComplexVectorBench): n/a
   - `<unnamed>` (BatchInsert_1536D_LLMVectors): n/a
 
 #### `BENCHMARK_F(ComplexVectorBench, Search_4096D_TopK_Batch)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:172
+- Source: `benchmarks/base/bench_comprehensive.cpp`:212
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ComplexVectorBench): n/a
   - `<unnamed>` (Search_4096D_TopK_Batch): n/a
 
 #### `BENCHMARK_F(GraphOperationsBench, AddEdges_SparseGraph)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:554
+- Source: `benchmarks/base/bench_comprehensive.cpp`:606
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GraphOperationsBench): n/a
   - `<unnamed>` (AddEdges_SparseGraph): n/a
 
 #### `BENCHMARK_F(GraphOperationsBench, GraphTraversal_BFS_Depth3)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:590
+- Source: `benchmarks/base/bench_comprehensive.cpp`:642
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GraphOperationsBench): n/a
   - `<unnamed>` (GraphTraversal_BFS_Depth3): n/a
 
 #### `BENCHMARK_F(GraphOperationsBench, QueryNeighbors_DenseGraph)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:569
+- Source: `benchmarks/base/bench_comprehensive.cpp`:621
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GraphOperationsBench): n/a
   - `<unnamed>` (QueryNeighbors_DenseGraph): n/a
 
 #### `BENCHMARK_F(LLMInferencingBench, EmbeddingGeneration_Store)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:223
+- Source: `benchmarks/base/bench_comprehensive.cpp`:266
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMInferencingBench): n/a
   - `<unnamed>` (EmbeddingGeneration_Store): n/a
 
 #### `BENCHMARK_F(LLMInferencingBench, MultiQueryExpansion_5Queries)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:270
+- Source: `benchmarks/base/bench_comprehensive.cpp`:316
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMInferencingBench): n/a
   - `<unnamed>` (MultiQueryExpansion_5Queries): n/a
 
 #### `BENCHMARK_F(LLMInferencingBench, RAG_Search_Retrieve_Top50)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:244
+- Source: `benchmarks/base/bench_comprehensive.cpp`:288
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMInferencingBench): n/a
   - `<unnamed>` (RAG_Search_Retrieve_Top50): n/a
 
 #### `BENCHMARK_F(SecondaryIndexBench, CompositeIndexLookup)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:697
+- Source: `benchmarks/base/bench_comprehensive.cpp`:750
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (SecondaryIndexBench): n/a
   - `<unnamed>` (CompositeIndexLookup): n/a
 
 #### `BENCHMARK_F(SecondaryIndexBench, LargeIndexLookup_1M)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:676
+- Source: `benchmarks/base/bench_comprehensive.cpp`:729
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (SecondaryIndexBench): n/a
   - `<unnamed>` (LargeIndexLookup_1M): n/a
 
 #### `BENCHMARK_F(SecondaryIndexBench, MediumIndexInsert_100K)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:659
+- Source: `benchmarks/base/bench_comprehensive.cpp`:712
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (SecondaryIndexBench): n/a
   - `<unnamed>` (MediumIndexInsert_100K): n/a
 
 #### `BENCHMARK_F(SecondaryIndexBench, SmallIndexInsert_1K)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:644
+- Source: `benchmarks/base/bench_comprehensive.cpp`:697
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (SecondaryIndexBench): n/a
   - `<unnamed>` (SmallIndexInsert_1K): n/a
 
 #### `BENCHMARK_F(SimpleVectorBench, Insert_384D_Embeddings)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:114
+- Source: `benchmarks/base/bench_comprehensive.cpp`:151
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (SimpleVectorBench): n/a
   - `<unnamed>` (Insert_384D_Embeddings): n/a
 
 #### `BENCHMARK_F(SimpleVectorBench, Insert_RGB_Vectors)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:83
+- Source: `benchmarks/base/bench_comprehensive.cpp`:116
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (SimpleVectorBench): n/a
   - `<unnamed>` (Insert_RGB_Vectors): n/a
 
 #### `BENCHMARK_F(SimpleVectorBench, Search_RGB_KNN_Top10)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:96
+- Source: `benchmarks/base/bench_comprehensive.cpp`:131
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (SimpleVectorBench): n/a
   - `<unnamed>` (Search_RGB_KNN_Top10): n/a
 
 #### `BENCHMARK_F(StressTestBench, HotspotAccess_99PercentContention)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:857
+- Source: `benchmarks/base/bench_comprehensive.cpp`:919
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (StressTestBench): n/a
   - `<unnamed>` (HotspotAccess_99PercentContention): n/a
 
 #### `BENCHMARK_F(StressTestBench, MixedReadWrite_80Reads_20Writes)(benchmark`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:828
+- Source: `benchmarks/base/bench_comprehensive.cpp`:890
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (StressTestBench): n/a
   - `<unnamed>` (MixedReadWrite_80Reads_20Writes): n/a
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:885
+- Source: `benchmarks/base/bench_comprehensive.cpp`:947
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< float > genVec(size_t dim, int seed=0)`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:20
+- Source: `benchmarks/base/bench_comprehensive.cpp`:22
 - Brief: n/a
 - Parameters:
   - `dim` (size_t): n/a
   - `seed` (int): n/a
 
 #### `std::string randStr(size_t len)`
-- Source: `benchmarks/base/bench_comprehensive.cpp`:42
+- Source: `benchmarks/base/bench_comprehensive.cpp`:44
 - Brief: n/a
 - Parameters:
   - `len` (size_t): n/a
@@ -3090,14 +3902,14 @@ Exact model backend not verifiable from final document text alone.
 ### bench_compression.cpp
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/base/bench_compression.cpp`:159
+- Source: `benchmarks/base/bench_compression.cpp`:167
 - Brief: n/a
 - Parameters: none
 
 ### bench_edge_cases_comprehensive.cpp
 
 #### `void BM_AlternatingWriteRead(benchmark::State &state)`
-- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:499
+- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:495
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
@@ -3109,85 +3921,85 @@ Exact model backend not verifiable from final document text alone.
   - `state` (benchmark::State &): n/a
 
 #### `void BM_EmptyStringValues(benchmark::State &state)`
-- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:203
+- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:207
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_FirstInsertToEmptyDatabase(benchmark::State &state)`
-- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:96
+- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:99
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_MaximumValueSize(benchmark::State &state)`
-- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:299
+- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:300
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_MinMaxIntegerValues(benchmark::State &state)`
-- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:171
+- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:176
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_NegativeValues(benchmark::State &state)`
-- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:573
+- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:567
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RapidSuccessiveReads(benchmark::State &state)`
-- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:457
+- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:454
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RapidSuccessiveWrites(benchmark::State &state)`
-- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:423
+- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:421
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_ReadFromEmptyDatabase(benchmark::State &state)`
-- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:67
+- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:71
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_SingleElementDatabase(benchmark::State &state)`
-- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:135
+- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:141
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_SpecialCharacterKeys(benchmark::State &state)`
-- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:376
+- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:375
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_VeryLongKeys(benchmark::State &state)`
-- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:268
+- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:270
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_VeryShortKeys(benchmark::State &state)`
-- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:238
+- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:241
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_ZeroValues(benchmark::State &state)`
-- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:542
+- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:537
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:94
+- Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:97
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (benchmark::kMicrosecond): n/a
@@ -3198,11 +4010,12 @@ Exact model backend not verifiable from final document text alone.
 - Parameters:
   - `<unnamed>` (benchmark::kMillisecond): n/a
 
-#### `std::string getUniqueTempPath(const std::string &base_name)`
+#### `bool cleanupDirectory(benchmark::State &state, bench::ScopedBenchmarkDirectory &directory)`
 - Source: `benchmarks/base/bench_edge_cases_comprehensive.cpp`:30
 - Brief: n/a
 - Parameters:
-  - `base_name` (const std::string &): n/a
+  - `state` (benchmark::State &): n/a
+  - `directory` (bench::ScopedBenchmarkDirectory &): n/a
 
 ### bench_gorilla_codec.cpp
 
@@ -3395,162 +4208,162 @@ Exact model backend not verifiable from final document text alone.
 ### bench_hotspots_micro.cpp
 
 #### `BENCHMARK(BM_MixedRW) -> Arg(1) ->Arg(4) ->Arg(8) ->Arg(16) ->UseRealTime()`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:378
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:404
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_MixedRW): n/a
 
 #### `BENCHMARK(BM_MixedRW_Hybrid) -> Arg(1) ->Arg(4) ->Arg(8) ->Arg(16) ->UseRealTime()`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:379
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:405
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_MixedRW_Hybrid): n/a
 
 #### `BENCHMARK(BM_PointReadP99) -> Iterations(20000) ->UseRealTime()`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:395
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:421
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_PointReadP99): n/a
 
 #### `BENCHMARK(BM_RawWrite_WAL_Off) -> Arg(1) ->Arg(4) ->Arg(8) ->Arg(16) ->UseRealTime()`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:376
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:402
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_RawWrite_WAL_Off): n/a
 
 #### `BENCHMARK(BM_RawWrite_WAL_On) -> Arg(1) ->Arg(4) ->Arg(8) ->Arg(16) ->UseRealTime()`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:375
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:401
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_RawWrite_WAL_On): n/a
 
 #### `BENCHMARK(BM_RawWrite_WAL_On_Hybrid) -> Arg(1) ->Arg(4) ->Arg(8) ->Arg(16) ->UseRealTime()`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:377
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:403
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_RawWrite_WAL_On_Hybrid): n/a
 
 #### `BENCHMARK(BM_SecondaryIndex_Write) -> Arg(1) ->Arg(4) ->Arg(8) ->Arg(16) ->UseRealTime()`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:380
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:406
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_SecondaryIndex_Write): n/a
 
 #### `BENCHMARK(BM_SecondaryIndex_Write_Hybrid) -> Arg(1) ->Arg(4) ->Arg(8) ->Arg(16) ->UseRealTime()`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:381
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:407
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_SecondaryIndex_Write_Hybrid): n/a
 
 #### `BENCHMARK(BM_StorageInsert) -> UseRealTime()`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:390
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:416
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_StorageInsert): n/a
 
 #### `BENCHMARK(BM_StorageRead) -> UseRealTime()`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:391
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:417
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_StorageRead): n/a
 
 #### `BENCHMARK(BM_StorageUpdate) -> UseRealTime()`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:392
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:418
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_StorageUpdate): n/a
 
 #### `BENCHMARK(BM_SustainedWrite) -> Arg(1) ->Arg(4) ->Arg(8) ->Arg(16) ->UseRealTime()`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:393
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:419
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_SustainedWrite): n/a
 
 #### `BENCHMARK(BM_SustainedWrite_Hybrid) -> Arg(1) ->Arg(4) ->Arg(8) ->Arg(16) ->UseRealTime()`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:394
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:420
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_SustainedWrite_Hybrid): n/a
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:397
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:423
 - Brief: n/a
 - Parameters: none
 
 #### `void BM_MixedRW(benchmark::State &state)`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:370
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:396
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_MixedRW_Hybrid(benchmark::State &state)`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:371
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:397
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_PointReadP99(benchmark::State &state)`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:388
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:414
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RawWrite_WAL_Off(benchmark::State &state)`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:368
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:394
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RawWrite_WAL_On(benchmark::State &state)`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:367
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:393
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RawWrite_WAL_On_Hybrid(benchmark::State &state)`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:369
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:395
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_SecondaryIndex_Write(benchmark::State &state)`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:372
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:398
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_SecondaryIndex_Write_Hybrid(benchmark::State &state)`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:373
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:399
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_StorageInsert(benchmark::State &state)`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:383
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:409
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_StorageRead(benchmark::State &state)`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:384
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:410
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_StorageUpdate(benchmark::State &state)`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:385
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:411
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_SustainedWrite(benchmark::State &state)`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:386
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:412
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_SustainedWrite_Hybrid(benchmark::State &state)`
-- Source: `benchmarks/base/bench_hotspots_micro.cpp`:387
+- Source: `benchmarks/base/bench_hotspots_micro.cpp`:413
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
@@ -3558,90 +4371,90 @@ Exact model backend not verifiable from final document text alone.
 ### bench_latency_comprehensive.cpp
 
 #### `Arg(10) -> Arg(100) ->Arg(1000)`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:406
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:410
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (10): n/a
 
-#### `BENCHMARK_F(LatencyBenchFixture, BatchWriteLatency)(benchmark`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:382
+#### `BENCHMARK_DEFINE_F(LatencyBenchFixture, BatchWriteLatency)(benchmark`
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:386
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LatencyBenchFixture): n/a
   - `<unnamed>` (BatchWriteLatency): n/a
 
 #### `BENCHMARK_F(LatencyBenchFixture, CacheHitLatency)(benchmark`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:412
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:416
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LatencyBenchFixture): n/a
   - `<unnamed>` (CacheHitLatency): n/a
 
 #### `BENCHMARK_F(LatencyBenchFixture, CacheMissLatency)(benchmark`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:437
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:441
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LatencyBenchFixture): n/a
   - `<unnamed>` (CacheMissLatency): n/a
 
 #### `BENCHMARK_F(LatencyBenchFixture, HugeValueLatency)(benchmark`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:495
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:499
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LatencyBenchFixture): n/a
   - `<unnamed>` (HugeValueLatency): n/a
 
 #### `BENCHMARK_F(LatencyBenchFixture, MixedLatency_70Read30Write)(benchmark`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:300
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:304
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LatencyBenchFixture): n/a
   - `<unnamed>` (MixedLatency_70Read30Write): n/a
 
 #### `BENCHMARK_F(LatencyBenchFixture, RandomReadLatency)(benchmark`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:357
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:361
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LatencyBenchFixture): n/a
   - `<unnamed>` (RandomReadLatency): n/a
 
 #### `BENCHMARK_F(LatencyBenchFixture, ReadLatency_LargeValues)(benchmark`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:220
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:224
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LatencyBenchFixture): n/a
   - `<unnamed>` (ReadLatency_LargeValues): n/a
 
 #### `BENCHMARK_F(LatencyBenchFixture, ReadLatency_SmallValues)(benchmark`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:199
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:203
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LatencyBenchFixture): n/a
   - `<unnamed>` (ReadLatency_SmallValues): n/a
 
 #### `BENCHMARK_F(LatencyBenchFixture, SequentialReadLatency)(benchmark`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:336
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:340
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LatencyBenchFixture): n/a
   - `<unnamed>` (SequentialReadLatency): n/a
 
 #### `BENCHMARK_F(LatencyBenchFixture, TinyValueLatency)(benchmark`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:473
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:477
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LatencyBenchFixture): n/a
   - `<unnamed>` (TinyValueLatency): n/a
 
 #### `BENCHMARK_F(LatencyBenchFixture, WriteLatency_LargeValues)(benchmark`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:274
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:278
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LatencyBenchFixture): n/a
   - `<unnamed>` (WriteLatency_LargeValues): n/a
 
 #### `BENCHMARK_F(LatencyBenchFixture, WriteLatency_SmallValues)(benchmark`
-- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:253
+- Source: `benchmarks/base/bench_latency_comprehensive.cpp`:257
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LatencyBenchFixture): n/a
@@ -3650,82 +4463,82 @@ Exact model backend not verifiable from final document text alone.
 ### bench_module_load_hot_reload.cpp
 
 #### `Arg(1) -> Arg(2) ->Arg(4) ->Arg(8) ->Arg(16) ->UseRealTime()`
-- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:218
+- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:259
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (1): n/a
 
 #### `BENCHMARK(BM_GetAllLoadedModules_Growth) -> Arg(0) ->Arg(10) ->Arg(100) ->Arg(1000)`
-- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:132
+- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:157
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_GetAllLoadedModules_Growth): n/a
 
-#### `BENCHMARK_F(HotReloadLoadFixture, ConcurrentReload_Scalability)(benchmark`
-- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:185
+#### `BENCHMARK_DEFINE_F(HotReloadLoadFixture, ConcurrentReload_Scalability)(benchmark`
+- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:224
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (HotReloadLoadFixture): n/a
   - `<unnamed>` (ConcurrentReload_Scalability): n/a
 
 #### `BENCHMARK_F(HotReloadLoadFixture, RegisterReloadUnregister_Cycle)(benchmark`
-- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:171
+- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:208
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (HotReloadLoadFixture): n/a
   - `<unnamed>` (RegisterReloadUnregister_Cycle): n/a
 
 #### `BENCHMARK_F(HotReloadLoadFixture, Registration_Throughput)(benchmark`
-- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:159
+- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:195
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (HotReloadLoadFixture): n/a
   - `<unnamed>` (Registration_Throughput): n/a
 
 #### `BENCHMARK_F(HotReloadLoadFixture, StatsLatency)(benchmark`
-- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:223
+- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:264
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (HotReloadLoadFixture): n/a
   - `<unnamed>` (StatsLatency): n/a
 
 #### `BENCHMARK_F(ModuleLoaderFixture, GetMetrics)(benchmark`
-- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:99
+- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:114
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModuleLoaderFixture): n/a
   - `<unnamed>` (GetMetrics): n/a
 
 #### `BENCHMARK_F(ModuleLoaderFixture, IsModuleLoaded_NotLoaded)(benchmark`
-- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:74
+- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:89
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModuleLoaderFixture): n/a
   - `<unnamed>` (IsModuleLoaded_NotLoaded): n/a
 
 #### `BENCHMARK_F(ModuleLoaderFixture, LoadAllModules_EmptyDir)(benchmark`
-- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:84
+- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:100
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModuleLoaderFixture): n/a
   - `<unnamed>` (LoadAllModules_EmptyDir): n/a
 
 #### `BENCHMARK_F(ModuleLoaderFixture, LoadModule_MissingFile)(benchmark`
-- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:52
+- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:64
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModuleLoaderFixture): n/a
   - `<unnamed>` (LoadModule_MissingFile): n/a
 
 #### `BENCHMARK_F(ModuleLoaderFixture, UnloadModule_Unknown)(benchmark`
-- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:65
+- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:79
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModuleLoaderFixture): n/a
   - `<unnamed>` (UnloadModule_Unknown): n/a
 
 #### `void BM_GetAllLoadedModules_Growth(benchmark::State &state)`
-- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:114
+- Source: `benchmarks/base/bench_module_load_hot_reload.cpp`:131
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
@@ -3733,134 +4546,134 @@ Exact model backend not verifiable from final document text alone.
 ### bench_multithreading_comprehensive.cpp
 
 #### `void BM_BatchInsert_MultiThread(benchmark::State &state)`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:365
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:387
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_BatchInsert_SingleThread(benchmark::State &state)`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:334
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:356
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_ConcurrentReads_ThreadScaling(benchmark::State &state)`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:177
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:199
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_ConcurrentWrites_ThreadScaling(benchmark::State &state)`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:137
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:159
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_HighContentionWrites(benchmark::State &state)`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:259
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:281
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_LowContentionWrites(benchmark::State &state)`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:296
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:318
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_MaxThreadStress(benchmark::State &state)`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:410
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:432
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_MixedReadWrite_ThreadScaling(benchmark::State &state)`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:210
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:232
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `Unit(benchmark::kMillisecond) -> Arg(1) ->Arg(2) ->Arg(4) ->Arg(8) ->Arg(16) ->Arg(32) ->UseRealTime()`
-- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:173
+- Source: `benchmarks/base/bench_multithreading_comprehensive.cpp`:195
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (benchmark::kMillisecond): n/a
 
 ### bench_scalability_comprehensive.cpp
 
-#### `BENCHMARK_F(ScalabilityBenchFixture, AppendWrite_ScalingDataSize)(benchmark`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:175
+#### `BENCHMARK_DEFINE_F(ScalabilityBenchFixture, AppendWrite_ScalingDataSize)(benchmark`
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:195
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ScalabilityBenchFixture): n/a
   - `<unnamed>` (AppendWrite_ScalingDataSize): n/a
 
-#### `BENCHMARK_F(ScalabilityBenchFixture, RandomRead_ScalingDataSize)(benchmark`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:110
+#### `BENCHMARK_DEFINE_F(ScalabilityBenchFixture, RandomRead_ScalingDataSize)(benchmark`
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:117
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ScalabilityBenchFixture): n/a
   - `<unnamed>` (RandomRead_ScalingDataSize): n/a
 
-#### `BENCHMARK_F(ScalabilityBenchFixture, RangeScan_ScalingDataSize)(benchmark`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:144
+#### `BENCHMARK_DEFINE_F(ScalabilityBenchFixture, RangeScan_ScalingDataSize)(benchmark`
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:161
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ScalabilityBenchFixture): n/a
   - `<unnamed>` (RangeScan_ScalingDataSize): n/a
 
-#### `BENCHMARK_F(ScalabilityBenchFixture, SequentialRead_ScalingDataSize)(benchmark`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:127
+#### `BENCHMARK_DEFINE_F(ScalabilityBenchFixture, SequentialRead_ScalingDataSize)(benchmark`
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:139
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ScalabilityBenchFixture): n/a
   - `<unnamed>` (SequentialRead_ScalingDataSize): n/a
 
-#### `BENCHMARK_F(ScalabilityBenchFixture, UpdateWrite_ScalingDataSize)(benchmark`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:195
+#### `BENCHMARK_DEFINE_F(ScalabilityBenchFixture, UpdateWrite_ScalingDataSize)(benchmark`
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:216
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ScalabilityBenchFixture): n/a
   - `<unnamed>` (UpdateWrite_ScalingDataSize): n/a
 
 #### `void BM_BatchSizeScaling(benchmark::State &state)`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:267
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:290
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_ContinuousGrowth(benchmark::State &state)`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:418
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:455
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_FullScanScaling(benchmark::State &state)`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:309
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:334
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_LargeRecordInsertion(benchmark::State &state)`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:220
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:242
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_MemoryPressure(benchmark::State &state)`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:359
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:391
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `Unit(benchmark::kMicrosecond) -> Arg(1000) ->Arg(10000) ->Arg(100000)`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:124
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:136
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (benchmark::kMicrosecond): n/a
 
 #### `Unit(benchmark::kMillisecond) -> Arg(1024) ->Arg(10240) ->Arg(102400) ->Arg(1024000)`
-- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:257
+- Source: `benchmarks/base/bench_scalability_comprehensive.cpp`:280
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (benchmark::kMillisecond): n/a
@@ -3939,7 +4752,37 @@ Exact model backend not verifiable from final document text alone.
 - Parameters:
   - `state` (benchmark::State &): n/a
 
+### benchmark_directory_cleanup_test.cpp
+
+#### `TEST(BenchmarkDirectoryCleanup, DestructorRemovesOwnedDirectory)`
+- Source: `tests/base/benchmark_directory_cleanup_test.cpp`:29
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BenchmarkDirectoryCleanup): n/a
+  - `<unnamed>` (DestructorRemovesOwnedDirectory): n/a
+
+#### `TEST(BenchmarkDirectoryCleanup, ExplicitCleanupReleasesOwnership)`
+- Source: `tests/base/benchmark_directory_cleanup_test.cpp`:9
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BenchmarkDirectoryCleanup): n/a
+  - `<unnamed>` (ExplicitCleanupReleasesOwnership): n/a
+
+#### `TEST(BenchmarkDirectoryCleanup, ReleasePreservesDirectoryAndTransfersOwnership)`
+- Source: `tests/base/benchmark_directory_cleanup_test.cpp`:41
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BenchmarkDirectoryCleanup): n/a
+  - `<unnamed>` (ReleasePreservesDirectoryAndTransfersOwnership): n/a
+
 ### test_base_entity.cpp
+
+#### `TEST_F(BaseEntityTest, BinaryTrailingBytesThrow)`
+- Source: `tests/base/test_base_entity.cpp`:317
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityTest): n/a
+  - `<unnamed>` (BinaryTrailingBytesThrow): n/a
 
 #### `TEST_F(BaseEntityTest, BlobOperations)`
 - Source: `tests/base/test_base_entity.cpp`:255
@@ -3949,7 +4792,7 @@ Exact model backend not verifiable from final document text alone.
   - `<unnamed>` (BlobOperations): n/a
 
 #### `TEST_F(BaseEntityTest, CacheInvalidationOnSetBlob)`
-- Source: `tests/base/test_base_entity.cpp`:282
+- Source: `tests/base/test_base_entity.cpp`:328
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseEntityTest): n/a
@@ -3975,6 +4818,20 @@ Exact model backend not verifiable from final document text alone.
 - Parameters:
   - `<unnamed>` (BaseEntityTest): n/a
   - `<unnamed>` (ConstructorWithPK): n/a
+
+#### `TEST_F(BaseEntityTest, EmptyBlobIsValidEmptyEntity)`
+- Source: `tests/base/test_base_entity.cpp`:279
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityTest): n/a
+  - `<unnamed>` (EmptyBlobIsValidEmptyEntity): n/a
+
+#### `TEST_F(BaseEntityTest, EmptyJsonObjectIsValid)`
+- Source: `tests/base/test_base_entity.cpp`:286
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityTest): n/a
+  - `<unnamed>` (EmptyJsonObjectIsValid): n/a
 
 #### `TEST_F(BaseEntityTest, ExtractAllFields)`
 - Source: `tests/base/test_base_entity.cpp`:213
@@ -4026,21 +4883,21 @@ Exact model backend not verifiable from final document text alone.
   - `<unnamed>` (HasField): n/a
 
 #### `TEST_F(BaseEntityTest, NonNegativeRotationPosition)`
-- Source: `tests/base/test_base_entity.cpp`:350
+- Source: `tests/base/test_base_entity.cpp`:396
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseEntityTest): n/a
   - `<unnamed>` (NonNegativeRotationPosition): n/a
 
-#### `TEST_F(BaseEntityTest, ParseInvalidJsonDoesNotCrash)`
+#### `TEST_F(BaseEntityTest, ParseInvalidJsonThrowsOnEveryRead)`
 - Source: `tests/base/test_base_entity.cpp`:269
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseEntityTest): n/a
-  - `<unnamed>` (ParseInvalidJsonDoesNotCrash): n/a
+  - `<unnamed>` (ParseInvalidJsonThrowsOnEveryRead): n/a
 
 #### `TEST_F(BaseEntityTest, SafeUInt64Conversion)`
-- Source: `tests/base/test_base_entity.cpp`:297
+- Source: `tests/base/test_base_entity.cpp`:343
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseEntityTest): n/a
@@ -4102,6 +4959,13 @@ Exact model backend not verifiable from final document text alone.
   - `<unnamed>` (BaseEntityTest): n/a
   - `<unnamed>` (SetAndGetVectorField): n/a
 
+#### `TEST_F(BaseEntityTest, SetBlobResetsMalformedState)`
+- Source: `tests/base/test_base_entity.cpp`:293
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityTest): n/a
+  - `<unnamed>` (SetBlobResetsMalformedState): n/a
+
 #### `TEST_F(BaseEntityTest, ToJson)`
 - Source: `tests/base/test_base_entity.cpp`:140
 - Brief: n/a
@@ -4109,15 +4973,22 @@ Exact model backend not verifiable from final document text alone.
   - `<unnamed>` (BaseEntityTest): n/a
   - `<unnamed>` (ToJson): n/a
 
+#### `TEST_F(BaseEntityTest, TruncatedBinaryBlobThrowsOnRepeatedRead)`
+- Source: `tests/base/test_base_entity.cpp`:303
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityTest): n/a
+  - `<unnamed>` (TruncatedBinaryBlobThrowsOnRepeatedRead): n/a
+
 #### `TEST_F(BaseEntityTest, UINT32SafeConversion)`
-- Source: `tests/base/test_base_entity.cpp`:333
+- Source: `tests/base/test_base_entity.cpp`:379
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseEntityTest): n/a
   - `<unnamed>` (UINT32SafeConversion): n/a
 
 #### `TEST_F(BaseEntityTest, UINT64OverflowClamping)`
-- Source: `tests/base/test_base_entity.cpp`:316
+- Source: `tests/base/test_base_entity.cpp`:362
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseEntityTest): n/a
@@ -4126,308 +4997,322 @@ Exact model backend not verifiable from final document text alone.
 ### test_base_interfaces.cpp
 
 #### `TEST(BaseInterfaces, HasVirtualDestructors)`
-- Source: `tests/base/test_base_interfaces.cpp`:55
+- Source: `tests/base/test_base_interfaces.cpp`:86
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseInterfaces): n/a
   - `<unnamed>` (HasVirtualDestructors): n/a
 
 #### `TEST(BaseInterfaces, IndexInterfaceIsAbstract)`
-- Source: `tests/base/test_base_interfaces.cpp`:41
+- Source: `tests/base/test_base_interfaces.cpp`:72
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseInterfaces): n/a
   - `<unnamed>` (IndexInterfaceIsAbstract): n/a
 
 #### `TEST(BaseInterfaces, QueryInterfaceIsAbstract)`
-- Source: `tests/base/test_base_interfaces.cpp`:35
+- Source: `tests/base/test_base_interfaces.cpp`:66
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseInterfaces): n/a
   - `<unnamed>` (QueryInterfaceIsAbstract): n/a
 
 #### `TEST(BaseInterfaces, SecurityInterfaceIsAbstract)`
-- Source: `tests/base/test_base_interfaces.cpp`:48
+- Source: `tests/base/test_base_interfaces.cpp`:79
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseInterfaces): n/a
   - `<unnamed>` (SecurityInterfaceIsAbstract): n/a
 
 #### `TEST(BaseInterfaces, StorageInterfaceIsAbstract)`
-- Source: `tests/base/test_base_interfaces.cpp`:30
+- Source: `tests/base/test_base_interfaces.cpp`:61
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseInterfaces): n/a
   - `<unnamed>` (StorageInterfaceIsAbstract): n/a
 
 #### `TEST(GraphEdge, Construction)`
-- Source: `tests/base/test_base_interfaces.cpp`:656
+- Source: `tests/base/test_base_interfaces.cpp`:720
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GraphEdge): n/a
   - `<unnamed>` (Construction): n/a
 
 #### `TEST(GraphEdge, DefaultWeight)`
-- Source: `tests/base/test_base_interfaces.cpp`:664
+- Source: `tests/base/test_base_interfaces.cpp`:728
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GraphEdge): n/a
   - `<unnamed>` (DefaultWeight): n/a
 
 #### `TEST(MockFieldEncryption, EncryptDecryptRoundTrip)`
-- Source: `tests/base/test_base_interfaces.cpp`:466
+- Source: `tests/base/test_base_interfaces.cpp`:503
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockFieldEncryption): n/a
   - `<unnamed>` (EncryptDecryptRoundTrip): n/a
 
 #### `TEST(MockFieldEncryption, ShouldEncryptSelectedFields)`
-- Source: `tests/base/test_base_interfaces.cpp`:477
+- Source: `tests/base/test_base_interfaces.cpp`:514
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockFieldEncryption): n/a
   - `<unnamed>` (ShouldEncryptSelectedFields): n/a
 
 #### `TEST(MockGraphIndex, FindShortestPathDirect)`
-- Source: `tests/base/test_base_interfaces.cpp`:635
+- Source: `tests/base/test_base_interfaces.cpp`:699
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockGraphIndex): n/a
   - `<unnamed>` (FindShortestPathDirect): n/a
 
 #### `TEST(MockGraphIndex, FindShortestPathNoPath)`
-- Source: `tests/base/test_base_interfaces.cpp`:644
+- Source: `tests/base/test_base_interfaces.cpp`:708
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockGraphIndex): n/a
   - `<unnamed>` (FindShortestPathNoPath): n/a
 
 #### `TEST(MockGraphIndex, GetIncomingEdges)`
-- Source: `tests/base/test_base_interfaces.cpp`:619
+- Source: `tests/base/test_base_interfaces.cpp`:683
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockGraphIndex): n/a
   - `<unnamed>` (GetIncomingEdges): n/a
 
 #### `TEST(MockGraphIndex, GetOutgoingEdges)`
-- Source: `tests/base/test_base_interfaces.cpp`:600
+- Source: `tests/base/test_base_interfaces.cpp`:664
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockGraphIndex): n/a
   - `<unnamed>` (GetOutgoingEdges): n/a
 
 #### `TEST(MockGraphIndex, GetOutgoingEdgesFilteredByType)`
-- Source: `tests/base/test_base_interfaces.cpp`:609
+- Source: `tests/base/test_base_interfaces.cpp`:673
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockGraphIndex): n/a
   - `<unnamed>` (GetOutgoingEdgesFilteredByType): n/a
 
 #### `TEST(MockGraphIndex, InsertEdge)`
-- Source: `tests/base/test_base_interfaces.cpp`:595
+- Source: `tests/base/test_base_interfaces.cpp`:659
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockGraphIndex): n/a
   - `<unnamed>` (InsertEdge): n/a
 
 #### `TEST(MockGraphIndex, Metadata)`
-- Source: `tests/base/test_base_interfaces.cpp`:650
+- Source: `tests/base/test_base_interfaces.cpp`:714
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockGraphIndex): n/a
   - `<unnamed>` (Metadata): n/a
 
 #### `TEST(MockGraphIndex, RemoveEdge)`
-- Source: `tests/base/test_base_interfaces.cpp`:628
+- Source: `tests/base/test_base_interfaces.cpp`:692
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockGraphIndex): n/a
   - `<unnamed>` (RemoveEdge): n/a
 
 #### `TEST(MockKeyProvider, GetKeyReturnsBytes)`
-- Source: `tests/base/test_base_interfaces.cpp`:487
+- Source: `tests/base/test_base_interfaces.cpp`:524
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockKeyProvider): n/a
   - `<unnamed>` (GetKeyReturnsBytes): n/a
 
 #### `TEST(MockKeyProvider, RotateKeyReturnsDifferentBytes)`
-- Source: `tests/base/test_base_interfaces.cpp`:494
+- Source: `tests/base/test_base_interfaces.cpp`:531
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockKeyProvider): n/a
   - `<unnamed>` (RotateKeyReturnsDifferentBytes): n/a
 
 #### `TEST(MockQueryEngine, CreateExpressionEvaluator)`
-- Source: `tests/base/test_base_interfaces.cpp`:434
+- Source: `tests/base/test_base_interfaces.cpp`:471
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockQueryEngine): n/a
   - `<unnamed>` (CreateExpressionEvaluator): n/a
 
 #### `TEST(MockQueryEngine, Execute)`
-- Source: `tests/base/test_base_interfaces.cpp`:421
+- Source: `tests/base/test_base_interfaces.cpp`:458
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockQueryEngine): n/a
   - `<unnamed>` (Execute): n/a
 
 #### `TEST(MockQueryEngine, ExplainQuery)`
-- Source: `tests/base/test_base_interfaces.cpp`:443
+- Source: `tests/base/test_base_interfaces.cpp`:480
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockQueryEngine): n/a
   - `<unnamed>` (ExplainQuery): n/a
 
 #### `TEST(MockQueryEngine, Validate)`
-- Source: `tests/base/test_base_interfaces.cpp`:428
+- Source: `tests/base/test_base_interfaces.cpp`:465
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockQueryEngine): n/a
   - `<unnamed>` (Validate): n/a
 
 #### `TEST(MockSecondaryIndex, InsertAndLookup)`
-- Source: `tests/base/test_base_interfaces.cpp`:506
+- Source: `tests/base/test_base_interfaces.cpp`:543
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockSecondaryIndex): n/a
   - `<unnamed>` (InsertAndLookup): n/a
 
 #### `TEST(MockSecondaryIndex, LookupMissingValue)`
-- Source: `tests/base/test_base_interfaces.cpp`:515
+- Source: `tests/base/test_base_interfaces.cpp`:553
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockSecondaryIndex): n/a
   - `<unnamed>` (LookupMissingValue): n/a
 
 #### `TEST(MockSecondaryIndex, Metadata)`
-- Source: `tests/base/test_base_interfaces.cpp`:543
+- Source: `tests/base/test_base_interfaces.cpp`:607
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockSecondaryIndex): n/a
   - `<unnamed>` (Metadata): n/a
 
-#### `TEST(MockSecondaryIndex, RangeScan)`
-- Source: `tests/base/test_base_interfaces.cpp`:533
+#### `TEST(MockSecondaryIndex, RangeScanAscending)`
+- Source: `tests/base/test_base_interfaces.cpp`:574
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockSecondaryIndex): n/a
-  - `<unnamed>` (RangeScan): n/a
+  - `<unnamed>` (RangeScanAscending): n/a
+
+#### `TEST(MockSecondaryIndex, RangeScanDescending)`
+- Source: `tests/base/test_base_interfaces.cpp`:586
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MockSecondaryIndex): n/a
+  - `<unnamed>` (RangeScanDescending): n/a
+
+#### `TEST(MockSecondaryIndex, RangeScanNoMatchReturnsEmptySuccess)`
+- Source: `tests/base/test_base_interfaces.cpp`:598
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MockSecondaryIndex): n/a
+  - `<unnamed>` (RangeScanNoMatchReturnsEmptySuccess): n/a
 
 #### `TEST(MockSecondaryIndex, RemoveEntry)`
-- Source: `tests/base/test_base_interfaces.cpp`:521
+- Source: `tests/base/test_base_interfaces.cpp`:560
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockSecondaryIndex): n/a
   - `<unnamed>` (RemoveEntry): n/a
 
 #### `TEST(MockSecondaryIndex, RemoveNonexistentReturnsFalse)`
-- Source: `tests/base/test_base_interfaces.cpp`:528
+- Source: `tests/base/test_base_interfaces.cpp`:569
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockSecondaryIndex): n/a
   - `<unnamed>` (RemoveNonexistentReturnsFalse): n/a
 
 #### `TEST(MockStorageEngine, DeleteExistingKey)`
-- Source: `tests/base/test_base_interfaces.cpp`:372
+- Source: `tests/base/test_base_interfaces.cpp`:409
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockStorageEngine): n/a
   - `<unnamed>` (DeleteExistingKey): n/a
 
 #### `TEST(MockStorageEngine, DeleteNonexistentReturnsError)`
-- Source: `tests/base/test_base_interfaces.cpp`:382
+- Source: `tests/base/test_base_interfaces.cpp`:419
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockStorageEngine): n/a
   - `<unnamed>` (DeleteNonexistentReturnsError): n/a
 
 #### `TEST(MockStorageEngine, GetNonexistentReturnsError)`
-- Source: `tests/base/test_base_interfaces.cpp`:366
+- Source: `tests/base/test_base_interfaces.cpp`:403
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockStorageEngine): n/a
   - `<unnamed>` (GetNonexistentReturnsError): n/a
 
 #### `TEST(MockStorageEngine, OpenAndClose)`
-- Source: `tests/base/test_base_interfaces.cpp`:347
+- Source: `tests/base/test_base_interfaces.cpp`:384
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockStorageEngine): n/a
   - `<unnamed>` (OpenAndClose): n/a
 
 #### `TEST(MockStorageEngine, PolymorphicUsage)`
-- Source: `tests/base/test_base_interfaces.cpp`:407
+- Source: `tests/base/test_base_interfaces.cpp`:444
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockStorageEngine): n/a
   - `<unnamed>` (PolymorphicUsage): n/a
 
 #### `TEST(MockStorageEngine, PutAndGet)`
-- Source: `tests/base/test_base_interfaces.cpp`:356
+- Source: `tests/base/test_base_interfaces.cpp`:393
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockStorageEngine): n/a
   - `<unnamed>` (PutAndGet): n/a
 
 #### `TEST(MockStorageEngine, ScanPrefixDefaultImplementation)`
-- Source: `tests/base/test_base_interfaces.cpp`:398
+- Source: `tests/base/test_base_interfaces.cpp`:435
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockStorageEngine): n/a
   - `<unnamed>` (ScanPrefixDefaultImplementation): n/a
 
 #### `TEST(MockStorageEngine, ScanRangeDefaultImplementation)`
-- Source: `tests/base/test_base_interfaces.cpp`:388
+- Source: `tests/base/test_base_interfaces.cpp`:425
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockStorageEngine): n/a
   - `<unnamed>` (ScanRangeDefaultImplementation): n/a
 
 #### `TEST(MockVectorIndex, InsertAndSearch)`
-- Source: `tests/base/test_base_interfaces.cpp`:554
+- Source: `tests/base/test_base_interfaces.cpp`:618
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockVectorIndex): n/a
   - `<unnamed>` (InsertAndSearch): n/a
 
 #### `TEST(MockVectorIndex, Metadata)`
-- Source: `tests/base/test_base_interfaces.cpp`:578
+- Source: `tests/base/test_base_interfaces.cpp`:642
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockVectorIndex): n/a
   - `<unnamed>` (Metadata): n/a
 
 #### `TEST(MockVectorIndex, RangeSearch)`
-- Source: `tests/base/test_base_interfaces.cpp`:563
+- Source: `tests/base/test_base_interfaces.cpp`:627
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockVectorIndex): n/a
   - `<unnamed>` (RangeSearch): n/a
 
 #### `TEST(MockVectorIndex, RemoveVector)`
-- Source: `tests/base/test_base_interfaces.cpp`:571
+- Source: `tests/base/test_base_interfaces.cpp`:635
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MockVectorIndex): n/a
   - `<unnamed>` (RemoveVector): n/a
 
 #### `TEST(QueryResult, DefaultState)`
-- Source: `tests/base/test_base_interfaces.cpp`:450
+- Source: `tests/base/test_base_interfaces.cpp`:487
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (QueryResult): n/a
   - `<unnamed>` (DefaultState): n/a
 
 #### `TEST(QueryResult, ErrorState)`
-- Source: `tests/base/test_base_interfaces.cpp`:456
+- Source: `tests/base/test_base_interfaces.cpp`:493
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (QueryResult): n/a
   - `<unnamed>` (ErrorState): n/a
 
 #### `TEST(VectorSearchResult, Construction)`
-- Source: `tests/base/test_base_interfaces.cpp`:585
+- Source: `tests/base/test_base_interfaces.cpp`:649
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (VectorSearchResult): n/a
@@ -5465,107 +6350,112 @@ Exact model backend not verifiable from final document text alone.
 ### themis::resource::AdaptiveConnectionPool
 
 #### `AdaptiveConnectionPool()`
-- Source: `include/base/resource_pool_manager.h`:66
+- Source: `include/base/resource_pool_manager.h`:69
 - Brief: n/a
 - Parameters: none
 
 #### `AdaptiveConnectionPool(const AdaptiveConnectionPool &)=delete`
-- Source: `include/base/resource_pool_manager.h`:78
+- Source: `include/base/resource_pool_manager.h`:83
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const AdaptiveConnectionPool &): n/a
 
 #### `AdaptiveConnectionPool(const Config &cfg)`
-- Source: `include/base/resource_pool_manager.h`:73
-- Brief: Adaptive Connection Pool.
+- Source: `include/base/resource_pool_manager.h`:78
+- Brief: Create a bounded pool of generic integer slots.
 - Parameters:
-  - `cfg` (const Config &): Input parameter.
-- Return: Return value.
-- Details: cfg Input parameter. Return value.
+  - `cfg` (const Config &): Pool sizing and scaling policy; min_size must not exceed max_size, which is limited by the integer slot ID range.
+- Throws:
+  - std::invalid_argument: if min_size exceeds max_size or max_size exceeds the representable slot ID count.
+- Details: cfg Pool sizing and scaling policy; min_size must not exceed max_size, which is limited by the integer slot ID range. std::invalid_argument if min_size exceeds max_size or max_size exceeds the representable slot ID count.
 
 #### `bool acquire(std::chrono::milliseconds timeout, int &slot_id)`
-- Source: `include/base/resource_pool_manager.h`:87
-- Brief: Acquire.
+- Source: `include/base/resource_pool_manager.h`:95
+- Brief: Acquire an available slot, waiting up to the requested duration.
 - Parameters:
   - `timeout` (std::chrono::milliseconds): Input parameter.
   - `slot_id` (int &): Identifier of the slot.
-- Return: True when the operation succeeds.
+- Return: true when a slot is acquired, or false when the wait times out.
 - Throws:
+  - std::runtime_error: if the pool is shut down before or during the wait.
+  - std::bad_alloc: if acquired-slot tracking cannot be allocated; no slot is consumed and slot_id is unchanged.
   - std::runtime_error: if an error occurs.
-- Details: timeout Input parameter. slot_id Identifier of the slot. True when the operation succeeds. timeout Input parameter. slot_id Identifier of the slot. True when the operation succeeds. std::runtime_error if an error occurs. Calls: load(), std::chrono::steady_clock::now(), lk(), wait_until(), empty(), count(), back(), pop_back().
+- Details: Acquire. timeout Maximum time to wait; zero performs an immediate check. slot_id Set to the acquired slot ID only when this returns true. true when a slot is acquired, or false when the wait times out. std::runtime_error if the pool is shut down before or during the wait. std::bad_alloc if acquired-slot tracking cannot be allocated; no slot is consumed and slot_id is unchanged. timeout Input parameter. slot_id Identifier of the slot. True when the operation succeeds. std::runtime_error if an error occurs. Calls: load(), std::chrono::steady_clock::now(), lk(), wait_until(), empty(), count(), back(), pop_back().
 
 #### `std::size_t available() const noexcept`
-- Source: `include/base/resource_pool_manager.h`:96
+- Source: `include/base/resource_pool_manager.h`:106
 - Brief: n/a
 - Parameters: none
 
 #### `void forceScaleDown()`
-- Source: `include/base/resource_pool_manager.h`:119
+- Source: `include/base/resource_pool_manager.h`:129
 - Brief: Force Scale Down.
 - Parameters: none
 - Details: Calls: lk(), shrinkLocked().
 
 #### `void forceScaleUp()`
-- Source: `include/base/resource_pool_manager.h`:114
+- Source: `include/base/resource_pool_manager.h`:124
 - Brief: Force Scale Up.
 - Parameters: none
 - Details: Calls: lk(), growLocked().
 
 #### `void growLocked(std::size_t count)`
-- Source: `include/base/resource_pool_manager.h`:126
+- Source: `include/base/resource_pool_manager.h`:136
 - Brief: Grow Locked.
 - Parameters:
   - `count` (std::size_t): Input parameter.
 - Details: ------------------------------------------------------------------------ grow / shrink (caller must hold mutex_) ------------------------------------------------------------------------ count Input parameter. Grow pool (caller holds lock). count Input parameter. Calls: std::min(), push_back().
 
 #### `std::size_t in_use() const noexcept`
-- Source: `include/base/resource_pool_manager.h`:97
+- Source: `include/base/resource_pool_manager.h`:107
 - Brief: n/a
 - Parameters: none
 
 #### `bool is_shutdown() const noexcept`
-- Source: `include/base/resource_pool_manager.h`:101
+- Source: `include/base/resource_pool_manager.h`:111
 - Brief: n/a
 - Parameters: none
 
 #### `AdaptiveConnectionPool & operator=(const AdaptiveConnectionPool &)=delete`
-- Source: `include/base/resource_pool_manager.h`:79
+- Source: `include/base/resource_pool_manager.h`:84
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const AdaptiveConnectionPool &): n/a
 
 #### `void release(int slot_id)`
-- Source: `include/base/resource_pool_manager.h`:93
-- Brief: Release.
+- Source: `include/base/resource_pool_manager.h`:103
+- Brief: Return a slot acquired from this pool.
 - Parameters:
   - `slot_id` (int): Identifier of the slot.
-- Details: slot_id Identifier of the slot. slot_id Identifier of the slot. Calls: lk(), push_back(), size(), shrinkLocked(), notify_one().
+- Throws:
+  - std::invalid_argument: if the slot is not currently acquired, including a duplicate release.
+- Details: Release. slot_id Identifier returned by a successful acquire on this pool. std::invalid_argument if the slot is not currently acquired, including a duplicate release. slot_id Identifier of the slot. Calls: lk(), push_back(), size(), shrinkLocked(), notify_one().
 
 #### `void shrinkLocked(std::size_t count)`
-- Source: `include/base/resource_pool_manager.h`:131
+- Source: `include/base/resource_pool_manager.h`:141
 - Brief: Shrink Locked.
 - Parameters:
   - `count` (std::size_t): Input parameter.
 - Details: count Input parameter. Shrink pool (caller holds lock). count Input parameter. Calls: std::max(), std::min(), size(), pop_back().
 
 #### `void shutdown() noexcept`
-- Source: `include/base/resource_pool_manager.h`:109
+- Source: `include/base/resource_pool_manager.h`:119
 - Brief: Shutdown.
 - Parameters: none
 - Details: Exception safety: noexcept.
 
 #### `std::size_t size() const noexcept`
-- Source: `include/base/resource_pool_manager.h`:95
+- Source: `include/base/resource_pool_manager.h`:105
 - Brief: n/a
 - Parameters: none
 
 #### `Statistics statistics() const noexcept`
-- Source: `include/base/resource_pool_manager.h`:99
+- Source: `include/base/resource_pool_manager.h`:109
 - Brief: n/a
 - Parameters: none
 
 #### `~AdaptiveConnectionPool()`
-- Source: `include/base/resource_pool_manager.h`:75
+- Source: `include/base/resource_pool_manager.h`:80
 - Brief: n/a
 - Parameters: none
 
@@ -5577,121 +6467,125 @@ Exact model backend not verifiable from final document text alone.
 - Parameters: none
 
 #### `BufferHandle(BufferHandle &&o) noexcept`
-- Source: `include/base/buffer_pool.h`:58
+- Source: `include/base/buffer_pool.h`:68
 - Brief: n/a
 - Parameters:
   - `o` (BufferHandle &&): n/a
 
 #### `BufferHandle(const BufferHandle &)=delete`
-- Source: `include/base/buffer_pool.h`:55
+- Source: `include/base/buffer_pool.h`:65
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const BufferHandle &): n/a
 
 #### `BufferHandle(void *data, std::size_t size, SlabClass slab, class BufferPool *pool, bool auto_release=true) noexcept`
-- Source: `include/base/buffer_pool.h`:50
-- Brief: n/a
+- Source: `include/base/buffer_pool.h`:60
+- Brief: Wrap an allocated buffer with its release policy.
 - Parameters:
-  - `data` (void *): n/a
-  - `size` (std::size_t): n/a
-  - `slab` (SlabClass): n/a
-  - `pool` (class BufferPool *): n/a
-  - `auto_release` (bool): n/a
+  - `data` (void *): Buffer address; null represents an invalid handle.
+  - `size` (std::size_t): Buffer capacity in bytes.
+  - `slab` (SlabClass): Slab class used to return the buffer to its pool.
+  - `pool` (class BufferPool *): Non-owning pool pointer; a null pointer frees the buffer directly.
+  - `auto_release` (bool): If true, destruction releases the buffer automatically.
+- Details: data Buffer address; null represents an invalid handle. size Buffer capacity in bytes. slab Slab class used to return the buffer to its pool. pool Non-owning pool pointer; a null pointer frees the buffer directly. auto_release If true, destruction releases the buffer automatically. A non-null pool must outlive this handle. With auto-release disabled, the caller must explicitly call release() to return or free the buffer.
 
 #### `uint8_t * bytes() noexcept`
-- Source: `include/base/buffer_pool.h`:86
+- Source: `include/base/buffer_pool.h`:96
 - Brief: n/a
 - Parameters: none
 
 #### `const void * data() const noexcept`
-- Source: `include/base/buffer_pool.h`:82
+- Source: `include/base/buffer_pool.h`:92
 - Brief: n/a
 - Parameters: none
 
 #### `void * data() noexcept`
-- Source: `include/base/buffer_pool.h`:81
+- Source: `include/base/buffer_pool.h`:91
 - Brief: n/a
 - Parameters: none
 
 #### `BufferHandle & operator=(BufferHandle &&o) noexcept`
-- Source: `include/base/buffer_pool.h`:65
+- Source: `include/base/buffer_pool.h`:75
 - Brief: n/a
 - Parameters:
   - `o` (BufferHandle &&): n/a
 
 #### `BufferHandle & operator=(const BufferHandle &)=delete`
-- Source: `include/base/buffer_pool.h`:56
+- Source: `include/base/buffer_pool.h`:66
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const BufferHandle &): n/a
 
 #### `void release() noexcept`
-- Source: `include/base/buffer_pool.h`:94
+- Source: `include/base/buffer_pool.h`:104
 - Brief: Release.
 - Parameters: none
 - Details: Exception safety: noexcept.
 
 #### `std::size_t size() const noexcept`
-- Source: `include/base/buffer_pool.h`:83
+- Source: `include/base/buffer_pool.h`:93
 - Brief: n/a
 - Parameters: none
 
 #### `bool valid() const noexcept`
-- Source: `include/base/buffer_pool.h`:84
+- Source: `include/base/buffer_pool.h`:94
 - Brief: n/a
 - Parameters: none
 
 #### `~BufferHandle()`
-- Source: `include/base/buffer_pool.h`:79
+- Source: `include/base/buffer_pool.h`:89
 - Brief: n/a
 - Parameters: none
 
 ### themis::resource::BufferPool
 
 #### `BufferPool()`
-- Source: `include/base/buffer_pool.h`:122
+- Source: `include/base/buffer_pool.h`:134
 - Brief: n/a
 - Parameters: none
 
 #### `BufferPool(const BufferPool &)=delete`
-- Source: `include/base/buffer_pool.h`:131
+- Source: `include/base/buffer_pool.h`:143
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const BufferPool &): n/a
 
 #### `BufferPool(const Config &config)`
-- Source: `include/base/buffer_pool.h`:129
-- Brief: Buffer Pool.
+- Source: `include/base/buffer_pool.h`:141
+- Brief: Create a pool with the requested slab preallocation and cache cap.
 - Parameters:
-  - `config` (const Config &): Input parameter.
-- Return: Return value.
-- Details: config Input parameter. Return value.
+  - `config` (const Config &): Per-class preallocation and maximum cached-free-block count.
+- Throws:
+  - std::bad_alloc: if allocating slab free-list capacity fails.
+- Details: config Per-class preallocation and maximum cached-free-block count. std::bad_alloc if allocating slab free-list capacity fails.
 
 #### `BufferHandle acquire(std::size_t bytes) noexcept`
-- Source: `include/base/buffer_pool.h`:136
-- Brief: n/a
+- Source: `include/base/buffer_pool.h`:154
+- Brief: Acquire a buffer from a slab class or the system allocator.
 - Parameters:
-  - `bytes` (std::size_t): n/a
+  - `bytes` (std::size_t): Requested capacity; values above 4 KiB use the system allocator.
+- Return: A valid owning handle, or an invalid handle after shutdown or allocation failure.
+- Details: bytes Requested capacity; values above 4 KiB use the system allocator. A valid owning handle, or an invalid handle after shutdown or allocation failure. The pool must outlive every handle acquired from it.
 
 #### `SlabClass indexToClass(std::size_t idx) noexcept`
-- Source: `include/base/buffer_pool.h`:181
+- Source: `include/base/buffer_pool.h`:205
 - Brief: n/a
 - Parameters:
   - `idx` (std::size_t): n/a
 
 #### `bool is_shutdown() const noexcept`
-- Source: `include/base/buffer_pool.h`:154
+- Source: `include/base/buffer_pool.h`:174
 - Brief: n/a
 - Parameters: none
 
 #### `BufferPool & operator=(const BufferPool &)=delete`
-- Source: `include/base/buffer_pool.h`:132
+- Source: `include/base/buffer_pool.h`:144
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const BufferPool &): n/a
 
 #### `void preallocateSlab(Slab &s, std::size_t count)`
-- Source: `include/base/buffer_pool.h`:188
+- Source: `include/base/buffer_pool.h`:212
 - Brief: Preallocate Slab.
 - Parameters:
   - `s` (Slab &): Input/output parameter.
@@ -5699,125 +6593,245 @@ Exact model backend not verifiable from final document text alone.
 - Details: s Input/output parameter. count Input parameter. s Input/output parameter. count Input parameter. Calls: reserve(), size(), std::malloc(), push_back().
 
 #### `void release(void *data, SlabClass slab) noexcept`
-- Source: `include/base/buffer_pool.h`:144
-- Brief: Release.
+- Source: `include/base/buffer_pool.h`:164
+- Brief: Return a live allocation to its owning pool.
 - Parameters:
-  - `data` (void *): Input/output parameter.
-  - `slab` (SlabClass): Input parameter.
-- Details: data Input/output parameter. slab Input parameter. Exception safety: noexcept.
+  - `data` (void *): Address of an allocation currently owned by this pool.
+  - `slab` (SlabClass): Slab class used by the allocation.
+- Details: data Address of an allocation currently owned by this pool. slab Slab class used by the allocation. Passing a foreign or already released pointer violates the caller contract; handles returned by acquire() perform the matching release. Exception safety: noexcept.
+
+#### `void releaseFallback(void *data) noexcept`
+- Source: `include/base/buffer_pool.h`:191
+- Brief: n/a
+- Parameters:
+  - `data` (void *): n/a
 
 #### `void shutdown() noexcept`
-- Source: `include/base/buffer_pool.h`:152
+- Source: `include/base/buffer_pool.h`:172
 - Brief: Shutdown.
 - Parameters: none
 - Details: Exception safety: noexcept.
 
 #### `std::size_t slabIndex(std::size_t bytes) noexcept`
-- Source: `include/base/buffer_pool.h`:180
+- Source: `include/base/buffer_pool.h`:204
 - Brief: n/a
 - Parameters:
   - `bytes` (std::size_t): n/a
 
 #### `Statistics statistics() const noexcept`
-- Source: `include/base/buffer_pool.h`:146
+- Source: `include/base/buffer_pool.h`:166
 - Brief: n/a
 - Parameters: none
 
 #### `~BufferPool()`
-- Source: `include/base/buffer_pool.h`:134
+- Source: `include/base/buffer_pool.h`:146
 - Brief: n/a
 - Parameters: none
 
 ### themis::resource::ResourcePoolManager
 
 #### `ResourcePoolManager()`
-- Source: `include/base/resource_pool_manager.h`:178
+- Source: `include/base/resource_pool_manager.h`:189
 - Brief: n/a
 - Parameters: none
 
 #### `ResourcePoolManager(const Config &cfg)`
-- Source: `include/base/resource_pool_manager.h`:185
-- Brief: Resource Pool Manager.
+- Source: `include/base/resource_pool_manager.h`:197
+- Brief: Create connection-slot and buffer pools from the supplied config.
 - Parameters:
-  - `cfg` (const Config &): Input parameter.
-- Return: Return value.
-- Details: cfg Input parameter. Return value.
+  - `cfg` (const Config &): Configuration for both owned pools and saturation reporting.
+- Throws:
+  - std::invalid_argument: if the connection-pool minimum exceeds its maximum.
+  - std::bad_alloc: if owned pool storage cannot be allocated.
+- Details: cfg Configuration for both owned pools and saturation reporting. std::invalid_argument if the connection-pool minimum exceeds its maximum. std::bad_alloc if owned pool storage cannot be allocated.
 
 #### `ResourcePoolManager(const ResourcePoolManager &)=delete`
-- Source: `include/base/resource_pool_manager.h`:190
+- Source: `include/base/resource_pool_manager.h`:202
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ResourcePoolManager &): n/a
 
 #### `BufferPool & bufferPool() noexcept`
-- Source: `include/base/resource_pool_manager.h`:197
-- Brief: n/a
-- Parameters: none
-
-#### `AdaptiveConnectionPool & connectionPool() noexcept`
-- Source: `include/base/resource_pool_manager.h`:193
-- Brief: n/a
-- Parameters: none
-
-#### `bool is_shutdown() const noexcept`
 - Source: `include/base/resource_pool_manager.h`:209
 - Brief: n/a
 - Parameters: none
 
+#### `AdaptiveConnectionPool & connectionPool() noexcept`
+- Source: `include/base/resource_pool_manager.h`:205
+- Brief: n/a
+- Parameters: none
+
+#### `bool is_shutdown() const noexcept`
+- Source: `include/base/resource_pool_manager.h`:221
+- Brief: n/a
+- Parameters: none
+
 #### `ResourcePoolManager & operator=(const ResourcePoolManager &)=delete`
-- Source: `include/base/resource_pool_manager.h`:191
+- Source: `include/base/resource_pool_manager.h`:203
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ResourcePoolManager &): n/a
 
 #### `void shutdown() noexcept`
-- Source: `include/base/resource_pool_manager.h`:207
+- Source: `include/base/resource_pool_manager.h`:219
 - Brief: Shutdown.
 - Parameters: none
 - Details: Exception safety: noexcept.
 
 #### `GlobalStatistics statistics() const noexcept`
-- Source: `include/base/resource_pool_manager.h`:201
+- Source: `include/base/resource_pool_manager.h`:213
 - Brief: n/a
 - Parameters: none
 
 #### `~ResourcePoolManager()`
-- Source: `include/base/resource_pool_manager.h`:187
+- Source: `include/base/resource_pool_manager.h`:199
 - Brief: n/a
 - Parameters: none
 
 ### themis::storage
 
+#### `TEST(BaseEntityDecodeTest, BinaryFieldOnFlatJsonRemainsReadable)`
+- Source: `tests/base/test_base_entity_focused.cpp`:302
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityDecodeTest): n/a
+  - `<unnamed>` (BinaryFieldOnFlatJsonRemainsReadable): n/a
+
+#### `TEST(BaseEntityDecodeTest, BinaryNonFiniteNumbersCannotProduceInvalidJson)`
+- Source: `tests/base/test_base_entity_focused.cpp`:337
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityDecodeTest): n/a
+  - `<unnamed>` (BinaryNonFiniteNumbersCannotProduceInvalidJson): n/a
+
+#### `TEST(BaseEntityDecodeTest, BinaryToJsonEscapesNamesAndPreservesFloatValues)`
+- Source: `tests/base/test_base_entity_focused.cpp`:314
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityDecodeTest): n/a
+  - `<unnamed>` (BinaryToJsonEscapesNamesAndPreservesFloatValues): n/a
+
+#### `TEST(BaseEntityDecodeTest, DeserializeMovedBlobRetainsJsonAndBinaryFormats)`
+- Source: `tests/base/test_base_entity_focused.cpp`:209
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityDecodeTest): n/a
+  - `<unnamed>` (DeserializeMovedBlobRetainsJsonAndBinaryFormats): n/a
+
+#### `TEST(BaseEntityDecodeTest, JsonArrayOutsideFloatRangeIsNotMaterialized)`
+- Source: `tests/base/test_base_entity_focused.cpp`:266
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityDecodeTest): n/a
+  - `<unnamed>` (JsonArrayOutsideFloatRangeIsNotMaterialized): n/a
+
+#### `TEST(BaseEntityDecodeTest, JsonMutationPreservesStructuredFloatArrays)`
+- Source: `tests/base/test_base_entity_focused.cpp`:251
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityDecodeTest): n/a
+  - `<unnamed>` (JsonMutationPreservesStructuredFloatArrays): n/a
+
+#### `TEST(BaseEntityDecodeTest, JsonReadAndMutationPreserveStructuredFields)`
+- Source: `tests/base/test_base_entity_focused.cpp`:222
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityDecodeTest): n/a
+  - `<unnamed>` (JsonReadAndMutationPreserveStructuredFields): n/a
+
+#### `TEST(BaseEntityDecodeTest, MalformedBinaryIsNotCachedAsAnEmptyEntity)`
+- Source: `tests/base/test_base_entity_focused.cpp`:113
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityDecodeTest): n/a
+  - `<unnamed>` (MalformedBinaryIsNotCachedAsAnEmptyEntity): n/a
+
+#### `TEST(BaseEntityDecodeTest, MalformedJsonMutationIsAtomic)`
+- Source: `tests/base/test_base_entity_focused.cpp`:328
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityDecodeTest): n/a
+  - `<unnamed>` (MalformedJsonMutationIsAtomic): n/a
+
+#### `TEST(BaseEntityDecodeTest, ParseStatusAcceptsValidJson)`
+- Source: `tests/base/test_base_entity_focused.cpp`:156
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityDecodeTest): n/a
+  - `<unnamed>` (ParseStatusAcceptsValidJson): n/a
+
+#### `TEST(BaseEntityDecodeTest, ParseStatusPreservesFailureAndResetsWithBlob)`
+- Source: `tests/base/test_base_entity_focused.cpp`:141
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityDecodeTest): n/a
+  - `<unnamed>` (ParseStatusPreservesFailureAndResetsWithBlob): n/a
+
+#### `TEST(BaseEntityDecodeTest, RejectsBinaryFieldNextToStructuredFloatArrayWithoutDataLoss)`
+- Source: `tests/base/test_base_entity_focused.cpp`:291
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityDecodeTest): n/a
+  - `<unnamed>` (RejectsBinaryFieldNextToStructuredFloatArrayWithoutDataLoss): n/a
+
+#### `TEST(BaseEntityDecodeTest, RejectsTrailingBinaryData)`
+- Source: `tests/base/test_base_entity_focused.cpp`:129
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityDecodeTest): n/a
+  - `<unnamed>` (RejectsTrailingBinaryData): n/a
+
+#### `TEST(BaseEntityDecodeTest, RejectsUnrepresentableJsonMutationWithoutDataLoss)`
+- Source: `tests/base/test_base_entity_focused.cpp`:278
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityDecodeTest): n/a
+  - `<unnamed>` (RejectsUnrepresentableJsonMutationWithoutDataLoss): n/a
+
+#### `TEST(BaseEntityDecodeTest, ScalarIndexEncodingCoversJsonScalarTypes)`
+- Source: `tests/base/test_base_entity_focused.cpp`:162
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityDecodeTest): n/a
+  - `<unnamed>` (ScalarIndexEncodingCoversJsonScalarTypes): n/a
+
+#### `TEST(BaseEntityDecodeTest, ValidEmptyBlobJsonAndBinaryRemainEmpty)`
+- Source: `tests/base/test_base_entity_focused.cpp`:192
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BaseEntityDecodeTest): n/a
+  - `<unnamed>` (ValidEmptyBlobJsonAndBinaryRemainEmpty): n/a
+
 #### `TEST(BaseEntitySetFieldTest, FailClosedGuardsAreIndependent)`
-- Source: `tests/base/test_base_entity_focused.cpp`:57
+- Source: `tests/base/test_base_entity_focused.cpp`:61
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseEntitySetFieldTest): n/a
   - `<unnamed>` (FailClosedGuardsAreIndependent): n/a
 
 #### `TEST(BaseEntitySetFieldTest, FieldMapCorruptionPrevented)`
-- Source: `tests/base/test_base_entity_focused.cpp`:81
+- Source: `tests/base/test_base_entity_focused.cpp`:85
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseEntitySetFieldTest): n/a
   - `<unnamed>` (FieldMapCorruptionPrevented): n/a
 
 #### `TEST(BaseEntitySetFieldTest, MultipleFieldsCanBeSetCorrectly)`
-- Source: `tests/base/test_base_entity_focused.cpp`:38
+- Source: `tests/base/test_base_entity_focused.cpp`:42
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseEntitySetFieldTest): n/a
   - `<unnamed>` (MultipleFieldsCanBeSetCorrectly): n/a
 
 #### `TEST(BaseEntitySetFieldTest, SetFieldAcceptsValidFieldName)`
-- Source: `tests/base/test_base_entity_focused.cpp`:25
+- Source: `tests/base/test_base_entity_focused.cpp`:29
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseEntitySetFieldTest): n/a
   - `<unnamed>` (SetFieldAcceptsValidFieldName): n/a
 
 #### `TEST(BaseEntitySetFieldTest, SetFieldFailsClosedForEmptyFieldName)`
-- Source: `tests/base/test_base_entity_focused.cpp`:8
+- Source: `tests/base/test_base_entity_focused.cpp`:12
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BaseEntitySetFieldTest): n/a

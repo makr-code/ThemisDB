@@ -44,10 +44,37 @@ public:
     // -----------------------------------------------------------------------
 
     struct Status {
+        enum class Outcome {
+            Success,
+            Failure,
+            Unavailable
+        };
+
         bool ok = true;
         std::string message;
+        Outcome outcome = Outcome::Success;
+        /// Original typed storage error when the failure came from RocksDB.
+        std::optional<::themis::Error> storage_error;
         static Status OK() { return {}; }
-        static Status Error(std::string msg) { return {false, std::move(msg)}; }
+        static Status Error(std::string msg) {
+            return Status{false, std::move(msg), Outcome::Failure};
+        }
+        static Status StorageError(
+            std::string operation, ::themis::Error storage_error) {
+            const auto code = storage_error.code();
+            const bool unavailable =
+                code == errors::ErrorCode::ERR_STORAGE_NOT_OPEN ||
+                code == errors::ErrorCode::ERR_STORAGE_IO_ERROR ||
+                code == errors::ErrorCode::ERR_STORAGE_TIMEOUT ||
+                code == errors::ErrorCode::ERR_STORAGE_BACKEND_ERROR;
+            auto message = operation + ": storage failure: " +
+                           storage_error.message();
+            return Status{
+                false,
+                std::move(message),
+                unavailable ? Outcome::Unavailable : Outcome::Failure,
+                std::move(storage_error)};
+        }
     };
 
     /** Configuration stored alongside the index metadata. */
@@ -109,6 +136,7 @@ public:
     /**
      * @brief Retrieve the stored configuration for the index.
      * @return Configuration if the index exists, nullopt if the index does not exist.
+     * @throw StorageReadException for backend reads or corrupt metadata.
      */
     std::optional<Config> getConfig(std::string_view table,
                                     std::string_view column) const;
@@ -152,6 +180,8 @@ public:
      * All query tokens must appear in a document for it to be returned
      * (AND semantics).  Results are sorted by descending BM25 score.
      * @return Pair containing Status and vector of search results sorted by score.
+     *         Any iterator, read, or corruption failure returns a failed typed
+     *         status and an empty result vector; partial hits are never exposed.
      */
     std::pair<Status, std::vector<SearchResult>> search(
         std::string_view table, std::string_view column,
@@ -163,6 +193,7 @@ public:
      * Candidates must contain all phrase tokens (AND), then the original
      * field text is checked for the verbatim lowercased phrase substring.
      * @return Pair containing Status and vector of phrase search results.
+     *         Backend and corruption failures return an empty result vector.
      */
     std::pair<Status, std::vector<SearchResult>> searchPhrase(
         std::string_view table, std::string_view column,
@@ -177,6 +208,7 @@ public:
      * @param maxDistance Maximum edit distance (0 = exact, default 2).
      * @param limit Maximum number of results to return.
      * @return Pair containing Status and vector of fuzzy search results.
+     *         Backend and corruption failures return an empty result vector.
      */
     std::pair<Status, std::vector<SearchResult>> searchFuzzy(
         std::string_view table, std::string_view column,

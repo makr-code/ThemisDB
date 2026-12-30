@@ -326,7 +326,10 @@ public:
         size_t limit = 1000
     ) const;
 
-    // Geo-Queries: Bounding Box [minLat, maxLat] x [minLon, maxLon]
+    /**
+     * @brief Scans geo entries inside a bounding box.
+     * @return Error status and no keys on iterator failure or malformed keys.
+     */
     std::pair<Status, std::vector<std::string>> scanGeoBox(
         std::string_view table,
         std::string_view column,
@@ -335,7 +338,10 @@ public:
         size_t limit = 1000
     ) const;
 
-    // Geo-Queries: Radius-Search um (centerLat, centerLon) mit radiusKm
+    /**
+     * @brief Scans geo entries inside a radius.
+     * @return Error status and no keys on iterator failure or malformed keys.
+     */
     std::pair<Status, std::vector<std::string>> scanGeoRadius(
         std::string_view table,
         std::string_view column,
@@ -368,7 +374,8 @@ public:
      * @param request Deadline and cancellation state polled during index iteration.
      * @param stop_reason Receives the stop cause, or None when the scan completes.
      * @return Status and keys; on cancellation or deadline expiry, returns an error
-     *         and no partial keys.
+     *         and no partial keys. Backend iterator failures preserve their typed
+     *         storage error and likewise return no partial keys.
      * @note Existing overload remains available for unbounded scans.
      */
     std::pair<Status, std::vector<std::string>> scanKeysRange(
@@ -400,7 +407,9 @@ public:
      * @param anchor Optional (value, primary key) cursor; results start strictly
      *        after it in ascending order or strictly before it in descending order.
      * @return Status and primary keys; an invalid table, column, or missing index
-     *         returns an error with no keys. An absent anchor starts at the bounds.
+     *         returns an error with no keys. Iterator failures preserve their
+     *         typed storage error and discard keys accumulated before failure.
+     *         An absent anchor starts at the bounds.
      */
     std::pair<Status, std::vector<std::string>> scanKeysRangeAnchored(
         std::string_view table,

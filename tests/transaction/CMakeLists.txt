@@ -315,6 +315,28 @@ themis_register_module_test(
     LABELS transaction finalization rollback concurrency timeout http
 )
 
+themis_register_module_test(
+    MODULE transaction
+    NAME TransactionSavepointFaultTests
+    TARGET test_transaction_finalization_focused
+    TIER unit
+    KIND focused
+    TIMEOUT 120
+    LABELS transaction savepoint rocksdb fault
+    ARGS --gtest_filter=TransactionFinalizationTest.SavepointPopFailureKeepsRetryStackDeterministic:TransactionFinalizationTest.SavepointRollbackFailureRetainsExactOperationForRetry:TransactionFinalizationTest.SavepointRetryStateMayBeDiscardedByWholeTransactionRollback
+)
+
+themis_register_module_test(
+    MODULE transaction
+    NAME TransactionFinalizationFaultTests
+    TARGET test_transaction_finalization_focused
+    TIER unit
+    KIND focused
+    TIMEOUT 120
+    LABELS transaction finalization rocksdb fault recovery
+    ARGS --gtest_filter=TransactionFinalizationTest.RollbackOutcomeReportsNotFoundWithoutPopulatingAHandle:TransactionFinalizationTest.PrepareFaultPublishesOnlyTheCommitWinnersAbort:TransactionFinalizationTest.RollbackFaultIsRetriedWithoutDuplicatePublicationOrCounter:TransactionFinalizationTest.RetainedHandleReportsCleanupFailureAfterOwnerDestruction:TransactionFinalizationTest.CommitFaultRetainsHandleWithUnknownOutcomeUntilResolution
+)
+
 add_executable(test_transaction_cdc_fence_focused
     test_transaction_cdc_fence.cpp
 )

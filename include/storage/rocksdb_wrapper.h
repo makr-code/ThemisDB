@@ -465,6 +465,13 @@ public:
     /// @param value Value bytes.
     /// @return true on success.
     bool put(std::string_view key, const std::vector<uint8_t>& value);
+    /**
+     * @brief Store bytes and return the exact typed failure.
+     * @return Success only after the transaction commits; otherwise the
+     *         lifecycle, staging, backend, or durability error.
+     */
+    [[nodiscard]] Result<void> putChecked(
+        std::string_view key, const std::vector<uint8_t>& value);
     /// @brief Store bytes and expose the confirmed local completion outcome.
     [[nodiscard]] CommitOutcome putWithOutcome(
         std::string_view key, const std::vector<uint8_t>& value);
@@ -474,6 +481,9 @@ public:
     /// @param value String value.
     /// @return true on success.
     bool put(std::string_view key, std::string_view value);
+    /** @copydoc putChecked(std::string_view,const std::vector<uint8_t>&) */
+    [[nodiscard]] Result<void> putChecked(
+        std::string_view key, std::string_view value);
     /// @brief Store a string and expose the confirmed local completion outcome.
     [[nodiscard]] CommitOutcome putWithOutcome(
         std::string_view key, std::string_view value);
@@ -482,6 +492,11 @@ public:
     /// @param key Lookup key.
     /// @return true if at least one entry was removed.
     bool del(std::string_view key);
+    /**
+     * @brief Delete a key and return the exact typed failure.
+     * @return Success only after the delete transaction commits.
+     */
+    [[nodiscard]] Result<void> delChecked(std::string_view key);
     /// @brief Delete a key and expose the confirmed local completion outcome.
     [[nodiscard]] CommitOutcome delWithOutcome(std::string_view key);
 
@@ -776,11 +791,23 @@ public:
         /// @param value Value bytes.
         /// @return true on success.
         bool put(std::string_view key, const std::vector<uint8_t>& value);
+        /**
+         * @brief Stage a key-value pair with typed failure identity.
+         * @return Success when RocksDB accepted the staged mutation, or the
+         *         exact transaction/lifecycle/backend error.
+         */
+        [[nodiscard]] Result<void> putChecked(
+            std::string_view key, const std::vector<uint8_t>& value);
 
         /// @brief Delete a key.
         /// @param key Lookup key.
         /// @return true on success.
         bool del(std::string_view key);
+        /**
+         * @brief Stage a deletion with typed failure identity.
+         * @return Success when RocksDB accepted the staged deletion.
+         */
+        [[nodiscard]] Result<void> delChecked(std::string_view key);
 
         /// @brief Commit the transaction.
         /// @return true on success.
@@ -788,6 +815,12 @@ public:
 
         /// @brief Commit and expose the explicit local completion outcome.
         [[nodiscard]] CommitOutcome commitWithOutcome();
+        /**
+         * @brief Commit and return the exact typed failure.
+         * @return Success only when RocksDB confirms commit. A synchronous WAL
+         *         error remains an I/O failure and durability uncertainty.
+         */
+        [[nodiscard]] Result<void> commitChecked();
 
         /// @brief Return the outcome of the most recent explicit or bool commit.
         [[nodiscard]] CommitOutcome getLastCommitOutcome() const noexcept {
@@ -910,6 +943,7 @@ public:
         CommitFailureType last_commit_failure_type_ = CommitFailureType::None;
         LocalWriteDurability durability_ = LocalWriteDurability::AsyncWal;
         CommitOutcome last_commit_outcome_ = CommitOutcome::Failed;
+        std::optional<Error> last_commit_error_;
         friend class RocksDBWrapper;
         friend class SecondaryIndexManager;
         friend class GraphIndexManager;

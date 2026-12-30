@@ -32,6 +32,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <thread>
 #include <unordered_map>
@@ -215,6 +216,14 @@ TransactionManager::~TransactionManager() {
     }
 
     for (const auto& entry : outstanding) {
+        // Shutdown only releases manager-owned storage authority. External SAGA
+        // effects require an explicit rollback by a live manager caller and
+        // must never run from manager destruction.
+        {
+            std::lock_guard<std::recursive_mutex> operation_lock(
+                entry.second->operation_mutex_);
+            entry.second->saga_->clear();
+        }
         const auto outcome = rollbackTransactionOutcome(entry.first);
         if (!rollbackStorageConfirmed(outcome) &&
             outcome != RollbackOutcome::CompetingDecision) {
@@ -824,11 +833,14 @@ TransactionManager::Status TransactionManager::commitTransactionImpl(
             "commit: finalization threw; cleanup outcome is unknown");
         status.finalization_outcome = FinalizationOutcome::CleanupFailedOrUnknown;
     }
-    if (status.finalization_outcome == FinalizationOutcome::LostDecision) {
+    if (status.finalization_outcome == FinalizationOutcome::LostDecision ||
+        status.finalization_outcome == FinalizationOutcome::NotAttempted) {
         return status;
     }
 
     {
+        std::lock_guard<std::recursive_mutex> operation_lock(
+            txn->operation_mutex_);
         std::lock_guard<std::mutex> session_lock(sessions_mutex_);
         auto it = active_transactions_.find(id);
         if (it == active_transactions_.end() || it->second != txn) {
@@ -1668,6 +1680,11 @@ TransactionManager::Transaction::Transaction(Transaction&& other)
       base_values_(std::move(other.base_values_)),
       our_values_(std::move(other.our_values_)),
       savepoints_(std::move(other.savepoints_)),
+      savepoint_retry_(std::move(other.savepoint_retry_)),
+#ifdef THEMIS_TEST_BUILD
+      pending_test_storage_faults_(
+          std::move(other.pending_test_storage_faults_)),
+#endif
       write_set_(std::move(other.write_set_)),
       pending_outbox_records_(std::move(other.pending_outbox_records_)),
       outbox_sequence_allocator_(
@@ -1682,6 +1699,10 @@ TransactionManager::Transaction::Transaction(Transaction&& other)
     other.terminal_decision_ = TerminalDecision::None;
     other.confirmed_storage_outcome_ = FinalizationOutcome::NotAttempted;
     other.record_publication_state_ = RecordPublicationState::NotRequired;
+    other.savepoint_retry_ = {};
+#ifdef THEMIS_TEST_BUILD
+    other.pending_test_storage_faults_.fill(0);
+#endif
     other.lock_manager_ = nullptr;
     other.history_mgr_  = nullptr;
     other.conflict_mgr_ = nullptr;
@@ -1722,6 +1743,11 @@ TransactionManager::Transaction& TransactionManager::Transaction::operator=(Tran
         mvcc_txn_ = std::move(other.mvcc_txn_);
         saga_ = std::move(other.saga_);
         savepoints_ = std::move(other.savepoints_);
+        savepoint_retry_ = std::move(other.savepoint_retry_);
+#ifdef THEMIS_TEST_BUILD
+        pending_test_storage_faults_ =
+            std::move(other.pending_test_storage_faults_);
+#endif
         write_set_ = std::move(other.write_set_);
         pending_outbox_records_ = std::move(other.pending_outbox_records_);
         outbox_sequence_allocator_ =
@@ -1758,6 +1784,10 @@ TransactionManager::Transaction& TransactionManager::Transaction::operator=(Tran
         other.terminal_decision_ = TerminalDecision::None;
         other.confirmed_storage_outcome_ = FinalizationOutcome::NotAttempted;
         other.record_publication_state_ = RecordPublicationState::NotRequired;
+        other.savepoint_retry_ = {};
+#ifdef THEMIS_TEST_BUILD
+        other.pending_test_storage_faults_.fill(0);
+#endif
         finished_.store(other.finished_.load(std::memory_order_acquire), std::memory_order_release);
         other.finished_.store(true, std::memory_order_release);
     }
@@ -3848,11 +3878,41 @@ TransactionManager::Status TransactionManager::Transaction::commit() {
         }
         auto status = Status::Error(
             "commit: owning TransactionManager is no longer active");
-        status.finalization_outcome = FinalizationOutcome::LostDecision;
+        std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+        status.finalization_outcome =
+            rollback_cleanup_pending_ || commit_outcome_unknown_
+                ? FinalizationOutcome::CleanupFailedOrUnknown
+                : FinalizationOutcome::LostDecision;
         return status;
     }
     return commitOwned();
 }
+
+#ifdef THEMIS_TEST_BUILD
+void TransactionManager::Transaction::failNextTestStorageOperation(
+    TestStorageFault fault) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    ++pending_test_storage_faults_[static_cast<size_t>(fault)];
+}
+
+size_t TransactionManager::Transaction::pendingTestStorageFaults() const {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    return std::accumulate(
+        pending_test_storage_faults_.begin(),
+        pending_test_storage_faults_.end(), size_t{0});
+}
+
+bool TransactionManager::Transaction::consumeTestStorageFault(
+    TestStorageFault fault) {
+    auto& pending =
+        pending_test_storage_faults_[static_cast<size_t>(fault)];
+    if (pending == 0) {
+        return false;
+    }
+    --pending;
+    return true;
+}
+#endif
 
 void TransactionManager::Transaction::reportFenceAcquisitionFailure() const noexcept {
     try {
@@ -3872,6 +3932,13 @@ void TransactionManager::Transaction::reportFenceRollbackFailure() const noexcep
 
 TransactionManager::Status TransactionManager::Transaction::commitOwned() {
     std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    if (savepoint_retry_.operation != SavepointRetryOperation::None) {
+        auto status = Status::Error(
+            "commit: unresolved savepoint storage operation must be retried "
+            "or the transaction rolled back");
+        status.finalization_outcome = FinalizationOutcome::NotAttempted;
+        return status;
+    }
     // RACE CONDITION FIX: Use atomic compare-exchange to prevent double commit
     bool expected = false;
     if (!finished_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
@@ -3912,10 +3979,16 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
     if (isTimedOut()) {
         THEMIS_WARN("Transaction {} timed out ({} ms), aborting commit", id_, getDurationMs());
         rollback_cleanup_pending_ = true;
-        const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+        const bool cleanup_ok =
+#ifdef THEMIS_TEST_BUILD
+            !consumeTestStorageFault(TestStorageFault::Rollback) &&
+#endif
+            mvcc_txn_->rollbackWithStatus();
         const auto compensation = saga_->compensate();
         if (cleanup_ok) {
             pending_outbox_records_.clear();
+            savepoints_.clear();
+            clearSavepointRetryOperation();
             rollback_cleanup_pending_ = false;
             mvcc_txn_.reset();
             if (lock_manager_) {
@@ -3939,7 +4012,11 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
 
     const auto ddl_generation = db_.get("idxddl:generation");
     if (!ddl_generation) {
-        const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+        const bool cleanup_ok =
+#ifdef THEMIS_TEST_BUILD
+            !consumeTestStorageFault(TestStorageFault::Rollback) &&
+#endif
+            mvcc_txn_->rollbackWithStatus();
         auto status = Status::Error(
             cleanup_ok
                 ? "commit: DDL fence read failed; rollback confirmed: " +
@@ -3967,7 +4044,11 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
         ddl_matches = ddl_generation_snapshot_ == 0;
     }
     if (!ddl_matches) {
-        const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+        const bool cleanup_ok =
+#ifdef THEMIS_TEST_BUILD
+            !consumeTestStorageFault(TestStorageFault::Rollback) &&
+#endif
+            mvcc_txn_->rollbackWithStatus();
         const auto compensation = saga_->compensate();
         auto status = Status::Error(
             cleanup_ok
@@ -3995,7 +4076,11 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
     if (entity_wal_outbox_required_ &&
         entity_mutation_count_ != entity_wal_outbox_count_) {
         rollback_cleanup_pending_ = true;
-        const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+        const bool cleanup_ok =
+#ifdef THEMIS_TEST_BUILD
+            !consumeTestStorageFault(TestStorageFault::Rollback) &&
+#endif
+            mvcc_txn_->rollbackWithStatus();
         const auto compensation = saga_->compensate();
         if (cleanup_ok) {
             rollback_cleanup_pending_ = false;
@@ -4029,7 +4114,11 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
     if (entity_wal_outbox_required_ &&
         graph_mutation_count_ != graph_wal_outbox_count_) {
         rollback_cleanup_pending_ = true;
-        const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+        const bool cleanup_ok =
+#ifdef THEMIS_TEST_BUILD
+            !consumeTestStorageFault(TestStorageFault::Rollback) &&
+#endif
+            mvcc_txn_->rollbackWithStatus();
         const auto compensation = saga_->compensate();
         if (cleanup_ok) {
             rollback_cleanup_pending_ = false;
@@ -4065,10 +4154,16 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
     if (pending_cdc_count !=
         entity_mutation_count_ + graph_mutation_count_) {
         rollback_cleanup_pending_ = true;
-        const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+        const bool cleanup_ok =
+#ifdef THEMIS_TEST_BUILD
+            !consumeTestStorageFault(TestStorageFault::Rollback) &&
+#endif
+            mvcc_txn_->rollbackWithStatus();
         const auto compensation = saga_->compensate();
         if (cleanup_ok) {
             pending_outbox_records_.clear();
+            savepoints_.clear();
+            clearSavepointRetryOperation();
             rollback_cleanup_pending_ = false;
             mvcc_txn_.reset();
             if (lock_manager_) {
@@ -4105,6 +4200,9 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
             id_, getDurationMs());
         rollback_cleanup_pending_ = true;
         const bool cleanup_ok =
+#ifdef THEMIS_TEST_BUILD
+            !consumeTestStorageFault(TestStorageFault::Rollback) &&
+#endif
             mvcc_txn_->rollbackWithStatus(); // releases the RocksDB snapshot; no data is written
         if (!cleanup_ok) {
             auto status = Status::Error(
@@ -4130,9 +4228,15 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
         const auto ddl_generation = db_.get("idxddl:generation");
         if (!ddl_generation) {
             rollback_cleanup_pending_ = true;
-            const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+            const bool cleanup_ok =
+#ifdef THEMIS_TEST_BUILD
+                !consumeTestStorageFault(TestStorageFault::Rollback) &&
+#endif
+                mvcc_txn_->rollbackWithStatus();
             if (cleanup_ok) {
                 pending_outbox_records_.clear();
+                savepoints_.clear();
+                clearSavepointRetryOperation();
                 rollback_cleanup_pending_ = false;
                 mvcc_txn_.reset();
             }
@@ -4152,7 +4256,11 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
                         ddl_generation.value()->end()));
                 if (current != ddl_generation_snapshot_) {
                     rollback_cleanup_pending_ = true;
-                    const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+                    const bool cleanup_ok =
+#ifdef THEMIS_TEST_BUILD
+                        !consumeTestStorageFault(TestStorageFault::Rollback) &&
+#endif
+                        mvcc_txn_->rollbackWithStatus();
                     if (cleanup_ok) {
                         pending_outbox_records_.clear();
                         rollback_cleanup_pending_ = false;
@@ -4172,7 +4280,11 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
                 }
             } catch (...) {
                 rollback_cleanup_pending_ = true;
-                const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+                const bool cleanup_ok =
+#ifdef THEMIS_TEST_BUILD
+                    !consumeTestStorageFault(TestStorageFault::Rollback) &&
+#endif
+                    mvcc_txn_->rollbackWithStatus();
                 if (cleanup_ok) {
                     pending_outbox_records_.clear();
                     rollback_cleanup_pending_ = false;
@@ -4186,7 +4298,11 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
             }
         } else if (ddl_generation_snapshot_ != 0) {
             rollback_cleanup_pending_ = true;
-            const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+            const bool cleanup_ok =
+#ifdef THEMIS_TEST_BUILD
+                !consumeTestStorageFault(TestStorageFault::Rollback) &&
+#endif
+                mvcc_txn_->rollbackWithStatus();
             if (cleanup_ok) {
                 pending_outbox_records_.clear();
                 rollback_cleanup_pending_ = false;
@@ -4198,6 +4314,39 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
                 : FinalizationOutcome::CleanupFailedOrUnknown;
             return status;
         }
+    }
+
+    bool prepare_failed = false;
+#ifdef THEMIS_TEST_BUILD
+    prepare_failed = consumeTestStorageFault(TestStorageFault::Prepare);
+#endif
+    if (prepare_failed) {
+        rollback_cleanup_pending_ = true;
+        const bool cleanup_ok =
+#ifdef THEMIS_TEST_BUILD
+            !consumeTestStorageFault(TestStorageFault::Rollback) &&
+#endif
+            mvcc_txn_->rollbackWithStatus();
+        const auto compensation = saga_->compensate();
+        if (cleanup_ok) {
+            pending_outbox_records_.clear();
+            rollback_cleanup_pending_ = false;
+            mvcc_txn_.reset();
+            if (lock_manager_) {
+                lock_manager_->releasePredicateLocks(id_);
+            }
+            confirmed_storage_outcome_ = FinalizationOutcome::RolledBack;
+            record_publication_state_ = RecordPublicationState::AwaitingAttempt;
+        }
+        auto status = Status::Error(cleanup_ok
+            ? "commit: finalization preparation failed; rollback confirmed"
+            : "commit: finalization preparation and rollback cleanup failed or are unknown");
+        status.finalization_outcome = cleanup_ok
+            ? compensation == Saga::CompensationOutcome::Complete
+                ? FinalizationOutcome::RolledBack
+                : FinalizationOutcome::RolledBackCompensationPending
+            : FinalizationOutcome::CleanupFailedOrUnknown;
+        return status;
     }
 
     if (!pending_outbox_records_.empty()) {
@@ -4215,7 +4364,11 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
             }
         } catch (const std::exception& e) {
             rollback_cleanup_pending_ = true;
-            const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+            const bool cleanup_ok =
+#ifdef THEMIS_TEST_BUILD
+                !consumeTestStorageFault(TestStorageFault::Rollback) &&
+#endif
+                mvcc_txn_->rollbackWithStatus();
             if (cleanup_ok) {
                 pending_outbox_records_.clear();
                 rollback_cleanup_pending_ = false;
@@ -4234,7 +4387,12 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
     THEMIS_DEBUG("Committing MVCC transaction {} with {} SAGA steps (duration: {} ms)", 
                 id_, saga_->stepCount(), getDurationMs());
     
-    if (!mvcc_txn_->commit()) {
+    bool commit_injected_failure = false;
+#ifdef THEMIS_TEST_BUILD
+    commit_injected_failure =
+        consumeTestStorageFault(TestStorageFault::Commit);
+#endif
+    if (commit_injected_failure || !mvcc_txn_->commit()) {
         // A false commit result is not, by itself, evidence of a conflict or
         // proof that the commit did not persist.
         THEMIS_ERROR(
@@ -4307,7 +4465,11 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
             }
         }
 
-        const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+        const bool cleanup_ok =
+#ifdef THEMIS_TEST_BUILD
+            !consumeTestStorageFault(TestStorageFault::Rollback) &&
+#endif
+            mvcc_txn_->rollbackWithStatus();
         if (cleanup_ok) {
             pending_outbox_records_.clear();
             rollback_cleanup_pending_ = false;
@@ -4369,6 +4531,13 @@ TransactionManager::Transaction::rollbackOutcome() {
         if (auto* owner = owner_call.get()) {
             return owner->rollbackTransactionOutcome(id_);
         }
+        std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+        if (commit_outcome_unknown_) {
+            return RollbackOutcome::CommitOutcomeUnknown;
+        }
+        if (rollback_cleanup_pending_) {
+            return RollbackOutcome::CleanupFailedOrUnknown;
+        }
         return RollbackOutcome::CompetingDecision;
     }
     return rollbackOwned();
@@ -4385,7 +4554,11 @@ TransactionManager::Transaction::rollbackOwned() {
             if (!mvcc_txn_) {
                 return RollbackOutcome::CleanupFailedOrUnknown;
             }
-            const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+            const bool cleanup_ok =
+#ifdef THEMIS_TEST_BUILD
+                !consumeTestStorageFault(TestStorageFault::Rollback) &&
+#endif
+                mvcc_txn_->rollbackWithStatus();
             if (!cleanup_ok) {
                 return RollbackOutcome::CleanupFailedOrUnknown;
             }
@@ -4425,13 +4598,21 @@ TransactionManager::Transaction::rollbackOwned() {
     
     bool cleanup_ok = false;
     if (mvcc_txn_) {
+#ifdef THEMIS_TEST_BUILD
+        cleanup_ok =
+            !consumeTestStorageFault(TestStorageFault::Rollback) &&
+            mvcc_txn_->rollbackWithStatus();
+#else
         cleanup_ok = mvcc_txn_->rollbackWithStatus();
+#endif
     }
     
     const auto compensation = saga_->compensate();
     
     if (cleanup_ok) {
         pending_outbox_records_.clear();
+        savepoints_.clear();
+        clearSavepointRetryOperation();
         rollback_cleanup_pending_ = false;
         mvcc_txn_.reset();
         if (lock_manager_) {
@@ -4449,6 +4630,26 @@ TransactionManager::Transaction::rollbackOwned() {
     return RollbackOutcome::CleanupFailedOrUnknown;
 }
 
+bool TransactionManager::Transaction::beginSavepointRetryOperation(
+    SavepointRetryOperation operation, std::string_view name) {
+    const bool matches = savepoint_retry_.operation == operation &&
+        (operation != SavepointRetryOperation::RollbackNamed &&
+         operation != SavepointRetryOperation::ReleaseNamed ||
+         savepoint_retry_.name == name);
+    if (savepoint_retry_.operation != SavepointRetryOperation::None &&
+        !matches) {
+        return false;
+    }
+    savepoint_retry_.operation = operation;
+    savepoint_retry_.name.assign(name);
+    return true;
+}
+
+void TransactionManager::Transaction::clearSavepointRetryOperation() {
+    savepoint_retry_.operation = SavepointRetryOperation::None;
+    savepoint_retry_.name.clear();
+}
+
 /**
  * @brief Set Save Point.
  * @return Return value.
@@ -4461,6 +4662,10 @@ TransactionManager::Status TransactionManager::Transaction::setSavePoint() {
     }
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
         return Status::Error("setSavePoint: no active transaction");
+    }
+    if (savepoint_retry_.operation != SavepointRetryOperation::None) {
+        return Status::Error(
+            "setSavePoint: failed savepoint storage operation must be retried");
     }
     SavepointEntry savepoint;
     savepoint.write_set_size = write_set_.size();
@@ -4555,12 +4760,24 @@ TransactionManager::Status TransactionManager::Transaction::rollbackToSavePoint(
     if (savepoints_.empty()) {
         return Status::Error("rollbackToSavePoint: no savepoint to roll back to");
     }
+    if (!beginSavepointRetryOperation(
+            SavepointRetryOperation::RollbackTop)) {
+        return Status::Error(
+            "rollbackToSavePoint: a different savepoint storage retry is pending");
+    }
+#ifdef THEMIS_TEST_BUILD
+    if (consumeTestStorageFault(TestStorageFault::SavepointRollback)) {
+        return Status::Error(
+            "rollbackToSavePoint: storage rollback failed; retry is required");
+    }
+#endif
     if (!mvcc_txn_->rollbackToSavePoint()) {
         return Status::Error("rollbackToSavePoint: no savepoint to roll back to");
     }
     const bool bookkeeping_restored =
         restoreSavepointBookkeeping(savepoints_.back());
     savepoints_.pop_back();
+    clearSavepointRetryOperation();
     if (!bookkeeping_restored) {
         return Status::Error(
             "rollbackToSavePoint: storage rolled back but transaction bookkeeping was inconsistent");
@@ -4584,10 +4801,21 @@ TransactionManager::Status TransactionManager::Transaction::popSavePoint() {
     if (savepoints_.empty()) {
         return Status::Error("popSavePoint: no tracked savepoint to pop");
     }
+    if (!beginSavepointRetryOperation(SavepointRetryOperation::PopTop)) {
+        return Status::Error(
+            "popSavePoint: a different savepoint storage retry is pending");
+    }
+#ifdef THEMIS_TEST_BUILD
+    if (consumeTestStorageFault(TestStorageFault::SavepointPop)) {
+        return Status::Error(
+            "popSavePoint: storage release failed; retry is required");
+    }
+#endif
     if (!mvcc_txn_->popSavePoint()) {
         return Status::Error("popSavePoint: no savepoint to pop");
     }
     savepoints_.pop_back();
+    clearSavepointRetryOperation();
     return Status::OK();
 }
 
@@ -4607,6 +4835,10 @@ TransactionManager::Status TransactionManager::Transaction::createSavepoint(std:
     }
     if (name.empty()) {
         return Status::Error("createSavepoint: savepoint name must not be empty");
+    }
+    if (savepoint_retry_.operation != SavepointRetryOperation::None) {
+        return Status::Error(
+            "createSavepoint: failed savepoint storage operation must be retried");
     }
     std::string sname(name);
     for (const auto& e : savepoints_) {
@@ -4655,9 +4887,21 @@ TransactionManager::Status TransactionManager::Transaction::rollbackToSavepoint(
     if (it == savepoints_.end()) {
         return Status::Error("rollbackToSavepoint: no savepoint named '" + sname + "'");
     }
+    if (!beginSavepointRetryOperation(
+            SavepointRetryOperation::RollbackNamed, sname)) {
+        return Status::Error(
+            "rollbackToSavepoint: a different savepoint storage retry is pending");
+    }
     const size_t target_index =
         static_cast<size_t>(std::distance(savepoints_.begin(), it));
     while (savepoints_.size() > target_index + 1) {
+#ifdef THEMIS_TEST_BUILD
+        if (consumeTestStorageFault(TestStorageFault::SavepointPop)) {
+            return Status::Error(
+                "rollbackToSavepoint: failed to remove a newer savepoint before '" +
+                sname + "'; retry is required");
+        }
+#endif
         if (!mvcc_txn_->popSavePoint()) {
             return Status::Error(
                 "rollbackToSavepoint: failed to remove a newer savepoint before '" +
@@ -4665,12 +4909,20 @@ TransactionManager::Status TransactionManager::Transaction::rollbackToSavepoint(
         }
         savepoints_.pop_back();
     }
+#ifdef THEMIS_TEST_BUILD
+    if (consumeTestStorageFault(TestStorageFault::SavepointRollback)) {
+        return Status::Error(
+            "rollbackToSavepoint: rollback failed for '" + sname +
+            "'; retry is required");
+    }
+#endif
     if (!mvcc_txn_->rollbackToSavePoint()) {
         return Status::Error("rollbackToSavepoint: rollback failed for '" + sname + "'");
     }
     const bool bookkeeping_restored =
         restoreSavepointBookkeeping(savepoints_.back());
     savepoints_.pop_back();
+    clearSavepointRetryOperation();
     if (!bookkeeping_restored) {
         return Status::Error(
             "rollbackToSavepoint: storage rolled back but transaction bookkeeping was inconsistent for '" +
@@ -4704,15 +4956,28 @@ TransactionManager::Status TransactionManager::Transaction::releaseSavepoint(std
     if (it == savepoints_.end()) {
         return Status::Error("releaseSavepoint: no savepoint named '" + sname + "'");
     }
+    if (!beginSavepointRetryOperation(
+            SavepointRetryOperation::ReleaseNamed, sname)) {
+        return Status::Error(
+            "releaseSavepoint: a different savepoint storage retry is pending");
+    }
     const size_t target_index =
         static_cast<size_t>(std::distance(savepoints_.begin(), it));
     while (savepoints_.size() > target_index) {
+#ifdef THEMIS_TEST_BUILD
+        if (consumeTestStorageFault(TestStorageFault::SavepointPop)) {
+            return Status::Error(
+                "releaseSavepoint: storage failed while releasing '" + sname +
+                "'; retry is required");
+        }
+#endif
         if (!mvcc_txn_->popSavePoint()) {
             return Status::Error(
                 "releaseSavepoint: storage failed while releasing '" + sname + "'");
         }
         savepoints_.pop_back();
     }
+    clearSavepointRetryOperation();
     return Status::OK();
 }
 

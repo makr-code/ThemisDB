@@ -1,40 +1,40 @@
----
-Author: "ThemisDB Contributors"
-Created: "2026-09-20"
-Last Updated: "2026-10-31"
-Status: "archived"
-AI_Used: true
-AI_Models: "unknown"
-AI_Model_Attribution: "Exact model backend not verifiable from final document text alone."
-AI_Contributor: "themisdb-doc-orchestrator"
-Human_Review: false
-Human_Author: "unknown"
----
-
 # THEMIS DOXYGEN
 
-Generated snapshot date: 2026-09-20
+Author: ThemisDB Contributors
+Created: "2026-09-20"
+Last Updated: 2026-12-29
+Status: active
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot coding agent"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+Source_Level: level1
+SOT_Domain: module-behavior
+Canonical_References: include/themis/; src/themis/; tests/themis/; benchmarks/themis/
+source: include/themis/; src/themis/; tests/themis/; benchmarks/themis/
+source_class: generated
+source_weight: 60
+
+> Exact model backend not verifiable from final document text alone.
 
 ## Source
 - This file is generated from module-scoped Doxygen XML.
-- The recorded XML index and warnings log were under a local Windows workspace
-  and are not available in this checkout.
-
-> **Historical generated snapshot:** The namespace, type, and structure metrics
-> below are retained from the 2026-09-20 generation. Their scope and current
-> accuracy cannot be verified from this checkout; use headers and current
-> Doxygen output as the authority for API claims.
+- XML index (relative to the artifact output root): `themis/xml/index.xml`
+- Warnings log (relative to the artifact output root): `themis/doxygen-warnings.log`
 
 ## Structure Metrics
-- C/C++ Files (scanned): 97
-- Compounds: 430
-- Classes/Structs: 276
-- Namespaces: 35
-- File Compounds: 97
+- C/C++ Files (scanned): 98
+- Compounds: 445
+- Classes/Structs: 287
+- Namespaces: 38
+- File Compounds: 98
 
 ## Namespaces
 - @071353033122056104231211101161367062131065054063
 - @073147234323313306141011235055121214001347146347
+- @077240041074224334243007060271210021241275220123
+- @277331374331203050245200144121265337115337354251
 - std
 - testing
 - themis
@@ -67,6 +67,7 @@ Generated snapshot date: 2026-09-20
 - themis::tenant
 - themis::wire
 - themis::wire::@113332333006020050353262221354163056242117301202
+- themis::wire::detail
 - themis::wire::v1
 
 ## Types
@@ -169,6 +170,9 @@ Generated snapshot date: 2026-09-20
 - themis::wire::V2Session
 - themis::wire::WireProtocolServer
 - themis::wire::WireProtocolSession
+- themis::wire::detail::PlainWireSessionTransport
+- themis::wire::detail::TlsWireSessionTransport
+- themis::wire::detail::WireSessionTransport
 
 ### Structs
 - LoadResult
@@ -176,9 +180,12 @@ Generated snapshot date: 2026-09-20
 - themis::GraphEdge
 - themis::ILlmReranker::Config
 - themis::IStorageEngine::ScanRange
+- themis::IndexCapabilities
+- themis::IndexStatistics
 - themis::LlmRerankCandidate
 - themis::LlmRerankResult
 - themis::QueryResult
+- themis::VectorSearchOutcome
 - themis::VectorSearchResult
 - themis::build_info::BuildConfiguration
 - themis::build_info::ModuleInfo
@@ -349,13 +356,19 @@ Generated snapshot date: 2026-09-20
 - themis::wire::V2Stream
 - themis::wire::WireEngineConfig
 - themis::wire::WireFrameHeader
+- themis::wire::WirePrincipal
+- themis::wire::WireRequestContext
+- themis::wire::WireTlsConfig
+- themis::wire::detail::WireServerTlsState
+- themis::wire::detail::WireTlsContext
 
 ## Notes
 - This is a derived artifact. Do not manually edit semantic content.
-- Regenerate via scripts/generate_module_doxygen_xml.py --write-module-markdown.
+- Exact model backend is not verifiable from the generated document.
+- Regenerate with `python3 scripts/generate_module_doxygen_xml.py --repo-root . --modules themis --output-root build/module-doxygen --manifest build/module-doxygen/manifest.json --summary-md build/module-doxygen/summary.md --write-module-markdown`.
 
 ## Detailed Function Documentation (Soll-Ist)
-- Functions extracted: 1576
+- Functions extracted: 1659
 
 ### StubLoader
 
@@ -401,17 +414,17 @@ Generated snapshot date: 2026-09-20
 ### ThemisIntegrationTest
 
 #### `void SetUp() override`
-- Source: `tests/themis/test_themis_integration.cpp`:47
+- Source: `tests/themis/test_themis_integration.cpp`:233
 - Brief: n/a
 - Parameters: none
 
 #### `void TearDown() override`
-- Source: `tests/themis/test_themis_integration.cpp`:55
+- Source: `tests/themis/test_themis_integration.cpp`:241
 - Brief: n/a
 - Parameters: none
 
 #### `LicenseActivationResult makeActivation(bool success, std::string status, int grace_days=0, std::string error_msg="")`
-- Source: `tests/themis/test_themis_integration.cpp`:64
+- Source: `tests/themis/test_themis_integration.cpp`:250
 - Brief: n/a
 - Parameters:
   - `success` (bool): n/a
@@ -420,20 +433,20 @@ Generated snapshot date: 2026-09-20
   - `error_msg` (std::string): n/a
 
 #### `LicenseData makeLicense(const std::string &edition_str="ENTERPRISE", const std::string &contact_email="support@example.com")`
-- Source: `tests/themis/test_themis_integration.cpp`:77
+- Source: `tests/themis/test_themis_integration.cpp`:263
 - Brief: n/a
 - Parameters:
   - `edition_str` (const std::string &): n/a
   - `contact_email` (const std::string &): n/a
 
 #### `std::string tmpPath(const std::string &suffix)`
-- Source: `tests/themis/test_themis_integration.cpp`:93
+- Source: `tests/themis/test_themis_integration.cpp`:279
 - Brief: Returns a unique temporary file path for this test.
 - Parameters:
   - `suffix` (const std::string &): n/a
 
 #### `std::string writeTempFile(const std::string &content, const std::string &name)`
-- Source: `tests/themis/test_themis_integration.cpp`:98
+- Source: `tests/themis/test_themis_integration.cpp`:284
 - Brief: Write content to a temporary file and return the path.
 - Parameters:
   - `content` (const std::string &): n/a
@@ -441,32 +454,38 @@ Generated snapshot date: 2026-09-20
 
 ### bench_themis_core.cpp
 
+#### `Iterations(20)`
+- Source: `benchmarks/themis/bench_themis_core.cpp`:604
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (20): n/a
+
 #### `Iterations(200)`
-- Source: `benchmarks/themis/bench_themis_core.cpp`:338
+- Source: `benchmarks/themis/bench_themis_core.cpp`:600
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (200): n/a
 
 #### `Iterations(2000)`
-- Source: `benchmarks/themis/bench_themis_core.cpp`:326
+- Source: `benchmarks/themis/bench_themis_core.cpp`:588
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (2000): n/a
 
 #### `Iterations(20000)`
-- Source: `benchmarks/themis/bench_themis_core.cpp`:330
+- Source: `benchmarks/themis/bench_themis_core.cpp`:592
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (20000): n/a
 
 #### `Iterations(2000000)`
-- Source: `benchmarks/themis/bench_themis_core.cpp`:342
+- Source: `benchmarks/themis/bench_themis_core.cpp`:608
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (2000000): n/a
 
 #### `Iterations(300)`
-- Source: `benchmarks/themis/bench_themis_core.cpp`:322
+- Source: `benchmarks/themis/bench_themis_core.cpp`:580
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (300): n/a
@@ -535,57 +554,64 @@ Generated snapshot date: 2026-09-20
 
 ### test_themis_contract_hardening_focused.cpp
 
+#### `TEST(ThemisContractTest, ModuleSecurityCannotBeWeakenedAtRuntime)`
+- Source: `tests/themis/test_themis_contract_hardening_focused.cpp`:73
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisContractTest): n/a
+  - `<unnamed>` (ModuleSecurityCannotBeWeakenedAtRuntime): n/a
+
 #### `TEST(ThemisContractTest, THE01_ErrorCodesUnique)`
-- Source: `tests/themis/test_themis_contract_hardening_focused.cpp`:16
+- Source: `tests/themis/test_themis_contract_hardening_focused.cpp`:18
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisContractTest): n/a
   - `<unnamed>` (THE01_ErrorCodesUnique): n/a
 
 #### `TEST(ThemisContractTest, THE02_ErrorCodesInRange)`
-- Source: `tests/themis/test_themis_contract_hardening_focused.cpp`:24
+- Source: `tests/themis/test_themis_contract_hardening_focused.cpp`:26
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisContractTest): n/a
   - `<unnamed>` (THE02_ErrorCodesInRange): n/a
 
 #### `TEST(ThemisContractTest, THE03_EditionValuesAreDistinct)`
-- Source: `tests/themis/test_themis_contract_hardening_focused.cpp`:29
+- Source: `tests/themis/test_themis_contract_hardening_focused.cpp`:31
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisContractTest): n/a
   - `<unnamed>` (THE03_EditionValuesAreDistinct): n/a
 
 #### `TEST(ThemisContractTest, THE04_MinimalEditionLowest)`
-- Source: `tests/themis/test_themis_contract_hardening_focused.cpp`:41
+- Source: `tests/themis/test_themis_contract_hardening_focused.cpp`:43
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisContractTest): n/a
   - `<unnamed>` (THE04_MinimalEditionLowest): n/a
 
 #### `TEST(ThemisContractTest, THE05_MilitaryEditionHighest)`
-- Source: `tests/themis/test_themis_contract_hardening_focused.cpp`:45
+- Source: `tests/themis/test_themis_contract_hardening_focused.cpp`:47
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisContractTest): n/a
   - `<unnamed>` (THE05_MilitaryEditionHighest): n/a
 
 #### `TEST(ThemisContractTest, THE06_EditionSwitchDispatch)`
-- Source: `tests/themis/test_themis_contract_hardening_focused.cpp`:50
+- Source: `tests/themis/test_themis_contract_hardening_focused.cpp`:52
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisContractTest): n/a
   - `<unnamed>` (THE06_EditionSwitchDispatch): n/a
 
 #### `TEST(ThemisContractTest, THE07_EditionMismatchIsFirstCode)`
-- Source: `tests/themis/test_themis_contract_hardening_focused.cpp`:63
+- Source: `tests/themis/test_themis_contract_hardening_focused.cpp`:65
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisContractTest): n/a
   - `<unnamed>` (THE07_EditionMismatchIsFirstCode): n/a
 
 #### `TEST(ThemisContractTest, THE08_FeatureUnknownIsSecondCode)`
-- Source: `tests/themis/test_themis_contract_hardening_focused.cpp`:67
+- Source: `tests/themis/test_themis_contract_hardening_focused.cpp`:69
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisContractTest): n/a
@@ -652,161 +678,196 @@ Generated snapshot date: 2026-09-20
 ### test_themis_integration.cpp
 
 #### `TEST_F(ThemisIntegrationTest, ActiveLicense_GatePasses_EditionReflectsState)`
-- Source: `tests/themis/test_themis_integration.cpp`:111
+- Source: `tests/themis/test_themis_integration.cpp`:297
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (ActiveLicense_GatePasses_EditionReflectsState): n/a
 
 #### `TEST_F(ThemisIntegrationTest, BuildConfig_EditionMatchesEditionHeader)`
-- Source: `tests/themis/test_themis_integration.cpp`:399
+- Source: `tests/themis/test_themis_integration.cpp`:585
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (BuildConfig_EditionMatchesEditionHeader): n/a
 
 #### `TEST_F(ThemisIntegrationTest, BuildConfig_ModuleList_MatchesIsModuleCompiledIn)`
-- Source: `tests/themis/test_themis_integration.cpp`:371
+- Source: `tests/themis/test_themis_integration.cpp`:557
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (BuildConfig_ModuleList_MatchesIsModuleCompiledIn): n/a
 
 #### `TEST_F(ThemisIntegrationTest, BuildManifest_RoundTrip_WithHashVerifier)`
-- Source: `tests/themis/test_themis_integration.cpp`:462
+- Source: `tests/themis/test_themis_integration.cpp`:837
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (BuildManifest_RoundTrip_WithHashVerifier): n/a
 
 #### `TEST_F(ThemisIntegrationTest, ClearAllOverrides_ResetsAllAtOnce)`
-- Source: `tests/themis/test_themis_integration.cpp`:338
+- Source: `tests/themis/test_themis_integration.cpp`:524
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (ClearAllOverrides_ResetsAllAtOnce): n/a
 
 #### `TEST_F(ThemisIntegrationTest, CompileTimeGate_BlocksRegardlessOfLicense)`
-- Source: `tests/themis/test_themis_integration.cpp`:168
+- Source: `tests/themis/test_themis_integration.cpp`:354
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (CompileTimeGate_BlocksRegardlessOfLicense): n/a
 
 #### `TEST_F(ThemisIntegrationTest, ExpiredLicense_GateBlocks_EditionReflects)`
-- Source: `tests/themis/test_themis_integration.cpp`:124
+- Source: `tests/themis/test_themis_integration.cpp`:310
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (ExpiredLicense_GateBlocks_EditionReflects): n/a
 
 #### `TEST_F(ThemisIntegrationTest, FullGateStack_AdminOverrideFalse_WinsOverActiveLicense)`
-- Source: `tests/themis/test_themis_integration.cpp`:485
+- Source: `tests/themis/test_themis_integration.cpp`:860
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (FullGateStack_AdminOverrideFalse_WinsOverActiveLicense): n/a
 
 #### `TEST_F(ThemisIntegrationTest, FullGateStack_ExpiredLicense_ThenAdminOverrideTrue)`
-- Source: `tests/themis/test_themis_integration.cpp`:503
+- Source: `tests/themis/test_themis_integration.cpp`:878
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (FullGateStack_ExpiredLicense_ThenAdminOverrideTrue): n/a
 
 #### `TEST_F(ThemisIntegrationTest, GateAndEditionManager_AreConsistent)`
-- Source: `tests/themis/test_themis_integration.cpp`:208
+- Source: `tests/themis/test_themis_integration.cpp`:394
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (GateAndEditionManager_AreConsistent): n/a
 
 #### `TEST_F(ThemisIntegrationTest, GracePeriodZero_StillGrace_NotExpired)`
-- Source: `tests/themis/test_themis_integration.cpp`:246
+- Source: `tests/themis/test_themis_integration.cpp`:432
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (GracePeriodZero_StillGrace_NotExpired): n/a
 
 #### `TEST_F(ThemisIntegrationTest, GracePeriod_AllowsFeatures_WithWarning)`
-- Source: `tests/themis/test_themis_integration.cpp`:229
+- Source: `tests/themis/test_themis_integration.cpp`:415
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (GracePeriod_AllowsFeatures_WithWarning): n/a
 
+#### `TEST_F(ThemisIntegrationTest, HashVerifier_ManifestIsAtomicAndStrict)`
+- Source: `tests/themis/test_themis_integration.cpp`:648
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisIntegrationTest): n/a
+  - `<unnamed>` (HashVerifier_ManifestIsAtomicAndStrict): n/a
+
+#### `TEST_F(ThemisIntegrationTest, HashVerifier_RejectsEmptyAndMalformedEntries)`
+- Source: `tests/themis/test_themis_integration.cpp`:675
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisIntegrationTest): n/a
+  - `<unnamed>` (HashVerifier_RejectsEmptyAndMalformedEntries): n/a
+
 #### `TEST_F(ThemisIntegrationTest, HashVerifier_TamperedFile_DetectedByManifest)`
-- Source: `tests/themis/test_themis_integration.cpp`:436
+- Source: `tests/themis/test_themis_integration.cpp`:622
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (HashVerifier_TamperedFile_DetectedByManifest): n/a
 
 #### `TEST_F(ThemisIntegrationTest, HashVerifier_TempFile_RoundTrip)`
-- Source: `tests/themis/test_themis_integration.cpp`:411
+- Source: `tests/themis/test_themis_integration.cpp`:597
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (HashVerifier_TempFile_RoundTrip): n/a
 
 #### `TEST_F(ThemisIntegrationTest, LicenseWithContactEmail_ErrorContainsEmail)`
-- Source: `tests/themis/test_themis_integration.cpp`:277
+- Source: `tests/themis/test_themis_integration.cpp`:463
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (LicenseWithContactEmail_ErrorContainsEmail): n/a
 
+#### `TEST_F(ThemisIntegrationTest, ModuleLoader_LoadsSignedPinnedFixtureAfterManifestCheck)`
+- Source: `tests/themis/test_themis_integration.cpp`:723
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisIntegrationTest): n/a
+  - `<unnamed>` (ModuleLoader_LoadsSignedPinnedFixtureAfterManifestCheck): n/a
+
+#### `TEST_F(ThemisIntegrationTest, ModuleLoader_RejectsTrustFailureBeforeNativeOpen)`
+- Source: `tests/themis/test_themis_integration.cpp`:692
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisIntegrationTest): n/a
+  - `<unnamed>` (ModuleLoader_RejectsTrustFailureBeforeNativeOpen): n/a
+
+#### `TEST_F(ThemisIntegrationTest, ModuleLoader_TamperedSignedFixtureNeverExecutesConstructor)`
+- Source: `tests/themis/test_themis_integration.cpp`:792
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ThemisIntegrationTest): n/a
+  - `<unnamed>` (ModuleLoader_TamperedSignedFixtureNeverExecutesConstructor): n/a
+
 #### `TEST_F(ThemisIntegrationTest, MultipleInvalidStatuses_AllBlock)`
-- Source: `tests/themis/test_themis_integration.cpp`:257
+- Source: `tests/themis/test_themis_integration.cpp`:443
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (MultipleInvalidStatuses_AllBlock): n/a
 
 #### `TEST_F(ThemisIntegrationTest, OverrideDoesNotPersistAcrossLicenseUpdate)`
-- Source: `tests/themis/test_themis_integration.cpp`:321
+- Source: `tests/themis/test_themis_integration.cpp`:507
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (OverrideDoesNotPersistAcrossLicenseUpdate): n/a
 
 #### `TEST_F(ThemisIntegrationTest, OverrideFalse_BlocksEvenOnActiveLicense)`
-- Source: `tests/themis/test_themis_integration.cpp`:352
+- Source: `tests/themis/test_themis_integration.cpp`:538
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (OverrideFalse_BlocksEvenOnActiveLicense): n/a
 
 #### `TEST_F(ThemisIntegrationTest, OverrideLifecycle_Set_Query_Clear_Requery)`
-- Source: `tests/themis/test_themis_integration.cpp`:297
+- Source: `tests/themis/test_themis_integration.cpp`:483
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (OverrideLifecycle_Set_Query_Clear_Requery): n/a
 
 #### `TEST_F(ThemisIntegrationTest, RuntimeGate_BlocksCompileTimeEnabledFeature_OnExpiry)`
-- Source: `tests/themis/test_themis_integration.cpp`:190
+- Source: `tests/themis/test_themis_integration.cpp`:376
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (RuntimeGate_BlocksCompileTimeEnabledFeature_OnExpiry): n/a
 
 #### `TEST_F(ThemisIntegrationTest, StatusTransition_Active_To_Expired_To_Active)`
-- Source: `tests/themis/test_themis_integration.cpp`:141
+- Source: `tests/themis/test_themis_integration.cpp`:327
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (StatusTransition_Active_To_Expired_To_Active): n/a
 
 #### `TEST_F(ThemisIntegrationTest, TotalFeatureCount_Invariant_AcrossGateChanges)`
-- Source: `tests/themis/test_themis_integration.cpp`:534
+- Source: `tests/themis/test_themis_integration.cpp`:909
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
   - `<unnamed>` (TotalFeatureCount_Invariant_AcrossGateChanges): n/a
 
 #### `TEST_F(ThemisIntegrationTest, VersionSummary_ContainsEditionFromBuildConfig)`
-- Source: `tests/themis/test_themis_integration.cpp`:390
+- Source: `tests/themis/test_themis_integration.cpp`:576
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ThemisIntegrationTest): n/a
@@ -815,728 +876,735 @@ Generated snapshot date: 2026-09-20
 ### test_themis_wire_protocol_server.cpp
 
 #### `TEST(DeprecatedWireSessionBridgeTest, NullptrClearIsIdempotent)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1225
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2366
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DeprecatedWireSessionBridgeTest): n/a
   - `<unnamed>` (NullptrClearIsIdempotent): n/a
 
 #### `TEST(DeprecatedWireSessionBridgeTest, SetAndClearAqlBridge)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1172
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2313
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DeprecatedWireSessionBridgeTest): n/a
   - `<unnamed>` (SetAndClearAqlBridge): n/a
 
 #### `TEST(DeprecatedWireSessionBridgeTest, SetAndClearCursorCloseBridge)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1191
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2332
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DeprecatedWireSessionBridgeTest): n/a
   - `<unnamed>` (SetAndClearCursorCloseBridge): n/a
 
 #### `TEST(DeprecatedWireSessionBridgeTest, SetAndClearCursorNextBridge)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1183
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2324
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DeprecatedWireSessionBridgeTest): n/a
   - `<unnamed>` (SetAndClearCursorNextBridge): n/a
 
 #### `TEST(DeprecatedWireSessionBridgeTest, SetAndClearGeoQueryBridge)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1197
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2338
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DeprecatedWireSessionBridgeTest): n/a
   - `<unnamed>` (SetAndClearGeoQueryBridge): n/a
 
 #### `TEST(DeprecatedWireSessionBridgeTest, SetAndClearGraphTraversalBridge)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1215
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2356
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DeprecatedWireSessionBridgeTest): n/a
   - `<unnamed>` (SetAndClearGraphTraversalBridge): n/a
 
 #### `TEST(DeprecatedWireSessionBridgeTest, SetAndClearTSQueryBridge)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1206
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2347
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DeprecatedWireSessionBridgeTest): n/a
   - `<unnamed>` (SetAndClearTSQueryBridge): n/a
 
 #### `TEST(MessageDispatcher, HandlerReplacement)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:327
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:349
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MessageDispatcher): n/a
   - `<unnamed>` (HandlerReplacement): n/a
 
 #### `TEST(MessageDispatcher, MultipleOpcodes)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:353
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:375
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MessageDispatcher): n/a
   - `<unnamed>` (MultipleOpcodes): n/a
 
 #### `TEST(MessageDispatcher, RegisterAndDispatch)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:297
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:319
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MessageDispatcher): n/a
   - `<unnamed>` (RegisterAndDispatch): n/a
 
 #### `TEST(MessageDispatcher, UnknownOpcodeDoesNotThrow)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:317
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:339
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MessageDispatcher): n/a
   - `<unnamed>` (UnknownOpcodeDoesNotThrow): n/a
 
 #### `TEST(MessageFlags, Combinable)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:162
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:184
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MessageFlags): n/a
   - `<unnamed>` (Combinable): n/a
 
 #### `TEST(MessageFlags, Values)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:155
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:177
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MessageFlags): n/a
   - `<unnamed>` (Values): n/a
 
 #### `TEST(OpCode, CRUDValues)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:122
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:144
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (OpCode): n/a
   - `<unnamed>` (CRUDValues): n/a
 
 #### `TEST(OpCode, HandshakeValues)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:113
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:135
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (OpCode): n/a
   - `<unnamed>` (HandshakeValues): n/a
 
 #### `TEST(OpCode, QueryValues)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:130
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:152
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (OpCode): n/a
   - `<unnamed>` (QueryValues): n/a
 
 #### `TEST(OpCode, SpecialValues)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:144
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:166
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (OpCode): n/a
   - `<unnamed>` (SpecialValues): n/a
 
 #### `TEST(OpCode, TransactionValues)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:138
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:160
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (OpCode): n/a
   - `<unnamed>` (TransactionValues): n/a
 
 #### `TEST(WireFrameHeader, GetOpcode)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:76
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:98
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireFrameHeader): n/a
   - `<unnamed>` (GetOpcode): n/a
 
 #### `TEST(WireFrameHeader, HasFlagCompressed)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:97
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:119
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireFrameHeader): n/a
   - `<unnamed>` (HasFlagCompressed): n/a
 
 #### `TEST(WireFrameHeader, HasFlagNone)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:82
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:104
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireFrameHeader): n/a
   - `<unnamed>` (HasFlagNone): n/a
 
 #### `TEST(WireFrameHeader, HasFlagSkipChecksum)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:90
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:112
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireFrameHeader): n/a
   - `<unnamed>` (HasFlagSkipChecksum): n/a
 
 #### `TEST(WireFrameHeader, InvalidMagic)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:62
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:84
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireFrameHeader): n/a
   - `<unnamed>` (InvalidMagic): n/a
 
 #### `TEST(WireFrameHeader, InvalidVersion)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:69
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:91
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireFrameHeader): n/a
   - `<unnamed>` (InvalidVersion): n/a
 
 #### `TEST(WireFrameHeader, PackedLayout)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:104
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:126
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireFrameHeader): n/a
   - `<unnamed>` (PackedLayout): n/a
 
 #### `TEST(WireFrameHeader, SizeAndAlignment)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:391
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:413
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireFrameHeader): n/a
   - `<unnamed>` (SizeAndAlignment): n/a
 
 #### `TEST(WireFrameHeader, ValidHeader)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:55
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:77
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireFrameHeader): n/a
   - `<unnamed>` (ValidHeader): n/a
 
 #### `TEST(WireProtocolConstants, ChecksumSizeIsCrc32Width)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:618
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:665
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolConstants): n/a
   - `<unnamed>` (ChecksumSizeIsCrc32Width): n/a
 
 #### `TEST(WireProtocolServer, ConstructDestruct)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:445
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:467
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolServer): n/a
   - `<unnamed>` (ConstructDestruct): n/a
 
 #### `TEST(WireProtocolServer, DoubleStart)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:481
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:528
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolServer): n/a
   - `<unnamed>` (DoubleStart): n/a
 
+#### `TEST(WireProtocolServer, ExplicitIpv6LoopbackEndpoint)`
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:484
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (WireProtocolServer): n/a
+  - `<unnamed>` (ExplicitIpv6LoopbackEndpoint): n/a
+
+#### `TEST(WireProtocolServer, ExplicitLoopbackEndpoint)`
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:475
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (WireProtocolServer): n/a
+  - `<unnamed>` (ExplicitLoopbackEndpoint): n/a
+
 #### `TEST(WireProtocolServer, GenericBridgesDoNotSatisfyProtobufBootstrap)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:493
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:540
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolServer): n/a
   - `<unnamed>` (GenericBridgesDoNotSatisfyProtobufBootstrap): n/a
 
 #### `TEST(WireProtocolServer, InitialStatistics)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:453
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:500
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolServer): n/a
   - `<unnamed>` (InitialStatistics): n/a
 
 #### `TEST(WireProtocolServer, Sessions_Pruned_After_Disconnect)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:528
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:575
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolServer): n/a
   - `<unnamed>` (Sessions_Pruned_After_Disconnect): n/a
 
 #### `TEST(WireProtocolServer, SingleThreadedIoContextPrunesSessionsAfterDisconnect)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:566
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:613
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolServer): n/a
   - `<unnamed>` (SingleThreadedIoContextPrunesSessionsAfterDisconnect): n/a
 
 #### `TEST(WireProtocolServer, StartStop)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:462
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:509
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolServer): n/a
   - `<unnamed>` (StartStop): n/a
 
 #### `TEST(WireProtocolServer, StopBeforeStart)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:474
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:521
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolServer): n/a
   - `<unnamed>` (StopBeforeStart): n/a
 
 #### `TEST(WireProtocolSession, CloseIsIdempotent)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:428
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:450
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolSession): n/a
   - `<unnamed>` (CloseIsIdempotent): n/a
 
 #### `TEST(WireProtocolSession, InitialState)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:415
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:437
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolSession): n/a
   - `<unnamed>` (InitialState): n/a
 
-#### `TEST(WireProtocolV1ThemisAuth, AuthFailsWithEmptyUsername)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:646
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (WireProtocolV1ThemisAuth): n/a
-  - `<unnamed>` (AuthFailsWithEmptyUsername): n/a
-
-#### `TEST(WireProtocolV1ThemisAuth, AuthSuccessRequiresNonEmptyUsername)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:639
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (WireProtocolV1ThemisAuth): n/a
-  - `<unnamed>` (AuthSuccessRequiresNonEmptyUsername): n/a
-
 #### `TEST(WireProtocolV1ThemisAuth, NewSessionIsNotAuthenticated)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:631
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:678
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisAuth): n/a
   - `<unnamed>` (NewSessionIsNotAuthenticated): n/a
 
 #### `TEST(WireProtocolV1ThemisAuthCode, UnauthenticatedUsesCode0x0401)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:974
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2115
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisAuthCode): n/a
   - `<unnamed>` (UnauthenticatedUsesCode0x0401): n/a
 
 #### `TEST(WireProtocolV1ThemisBpmn, BlankProcessInstanceIdWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:946
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2087
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisBpmn): n/a
   - `<unnamed>` (BlankProcessInstanceIdWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisBpmn, BlankProcessKeyWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:924
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2065
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisBpmn): n/a
   - `<unnamed>` (BlankProcessKeyWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisBpmn, BlankTaskIdWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:932
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2073
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisBpmn): n/a
   - `<unnamed>` (BlankTaskIdWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisBpmn, EmptyProcessKeyWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:912
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2053
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisBpmn): n/a
   - `<unnamed>` (EmptyProcessKeyWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisBpmn, NonEmptyProcessKeyPassesValidation)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:918
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2059
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisBpmn): n/a
   - `<unnamed>` (NonEmptyProcessKeyPassesValidation): n/a
 
 #### `TEST(WireProtocolV1ThemisBpmn, QueryInstanceAcceptsBoundedMaxHistoryEvents)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:966
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2107
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisBpmn): n/a
   - `<unnamed>` (QueryInstanceAcceptsBoundedMaxHistoryEvents): n/a
 
 #### `TEST(WireProtocolV1ThemisBpmn, QueryInstanceRejectsNonObjectRequest)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:940
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2081
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisBpmn): n/a
   - `<unnamed>` (QueryInstanceRejectsNonObjectRequest): n/a
 
 #### `TEST(WireProtocolV1ThemisBpmn, QueryInstanceRejectsTooLargeMaxHistoryEvents)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:960
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2101
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisBpmn): n/a
   - `<unnamed>` (QueryInstanceRejectsTooLargeMaxHistoryEvents): n/a
 
 #### `TEST(WireProtocolV1ThemisBpmn, QueryInstanceRejectsZeroMaxHistoryEvents)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:954
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2095
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisBpmn): n/a
   - `<unnamed>` (QueryInstanceRejectsZeroMaxHistoryEvents): n/a
 
 #### `TEST(WireProtocolV1ThemisCursor, BatchSizeOutOfRangeWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:882
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2023
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisCursor): n/a
   - `<unnamed>` (BatchSizeOutOfRangeWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisCursor, BlankCursorIdWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:874
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2015
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisCursor): n/a
   - `<unnamed>` (BlankCursorIdWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisCursor, NonObjectRequestWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:868
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2009
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisCursor): n/a
   - `<unnamed>` (NonObjectRequestWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisDelete, BlankUuidWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:737
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1878
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisDelete): n/a
   - `<unnamed>` (BlankUuidWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisDelete, EmptyCollectionWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:723
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1864
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisDelete): n/a
   - `<unnamed>` (EmptyCollectionWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisDelete, EmptyUuidWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:730
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1871
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisDelete): n/a
   - `<unnamed>` (EmptyUuidWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisErrorCodes, GeoQueryUses501)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1099
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2240
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisErrorCodes): n/a
   - `<unnamed>` (GeoQueryUses501): n/a
 
 #### `TEST(WireProtocolV1ThemisErrorCodes, QueryAqlUses501)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1093
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2234
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisErrorCodes): n/a
   - `<unnamed>` (QueryAqlUses501): n/a
 
 #### `TEST(WireProtocolV1ThemisErrorCodes, StorageUnavailableUses503)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1105
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2246
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisErrorCodes): n/a
   - `<unnamed>` (StorageUnavailableUses503): n/a
 
 #### `TEST(WireProtocolV1ThemisGeoQuery, AuthenticatedValidRequestSends501)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1060
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2201
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisGeoQuery): n/a
   - `<unnamed>` (AuthenticatedValidRequestSends501): n/a
 
 #### `TEST(WireProtocolV1ThemisGeoQuery, EmptyCollectionWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:802
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1943
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisGeoQuery): n/a
   - `<unnamed>` (EmptyCollectionWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisGeoQuery, NonEmptyCollectionPassesValidation)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:808
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1949
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisGeoQuery): n/a
   - `<unnamed>` (NonEmptyCollectionPassesValidation): n/a
 
 #### `TEST(WireProtocolV1ThemisGet, AuthenticatedMissingFieldSends400)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1013
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2154
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisGet): n/a
   - `<unnamed>` (AuthenticatedMissingFieldSends400): n/a
 
 #### `TEST(WireProtocolV1ThemisGet, AuthenticatedValidRequestSends503)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:998
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2139
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisGet): n/a
   - `<unnamed>` (AuthenticatedValidRequestSends503): n/a
 
 #### `TEST(WireProtocolV1ThemisGet, BlankCollectionWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:662
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1803
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisGet): n/a
   - `<unnamed>` (BlankCollectionWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisGet, EmptyCollectionWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:654
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1795
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisGet): n/a
   - `<unnamed>` (EmptyCollectionWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisGet, EmptyUuidWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:671
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1812
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisGet): n/a
   - `<unnamed>` (EmptyUuidWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisGet, UnauthenticatedRequestSends0x0401)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:983
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2124
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisGet): n/a
   - `<unnamed>` (UnauthenticatedRequestSends0x0401): n/a
 
 #### `TEST(WireProtocolV1ThemisGet, ValidInputWouldPassValidation)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:678
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1819
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisGet): n/a
   - `<unnamed>` (ValidInputWouldPassValidation): n/a
 
 #### `TEST(WireProtocolV1ThemisGraph, BlankStartVertexWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:857
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1998
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisGraph): n/a
   - `<unnamed>` (BlankStartVertexWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisGraph, NonObjectRequestWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:851
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1992
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisGraph): n/a
   - `<unnamed>` (NonObjectRequestWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisPut, BlankUuidWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:703
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1844
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisPut): n/a
   - `<unnamed>` (BlankUuidWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisPut, EmptyCollectionWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:687
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1828
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisPut): n/a
   - `<unnamed>` (EmptyCollectionWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisPut, EmptyEntityWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:695
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1836
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisPut): n/a
   - `<unnamed>` (EmptyEntityWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisPut, ValidInputWouldPassValidation)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:713
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1854
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisPut): n/a
   - `<unnamed>` (ValidInputWouldPassValidation): n/a
 
 #### `TEST(WireProtocolV1ThemisQuery, AuthenticatedValidRequestSends501)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1029
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2170
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisQuery): n/a
   - `<unnamed>` (AuthenticatedValidRequestSends501): n/a
 
 #### `TEST(WireProtocolV1ThemisQuery, BlankAqlWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:754
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1895
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisQuery): n/a
   - `<unnamed>` (BlankAqlWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisQuery, EmptyAqlWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:748
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1889
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisQuery): n/a
   - `<unnamed>` (EmptyAqlWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisQuery, NonEmptyAqlPassesValidation)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:762
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1903
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisQuery): n/a
   - `<unnamed>` (NonEmptyAqlPassesValidation): n/a
 
 #### `TEST(WireProtocolV1ThemisSanitize, AllControlCharsReplaced)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1159
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2300
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisSanitize): n/a
   - `<unnamed>` (AllControlCharsReplaced): n/a
 
 #### `TEST(WireProtocolV1ThemisSanitize, DelCharReplacedWithQuestionMark)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1148
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2289
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisSanitize): n/a
   - `<unnamed>` (DelCharReplacedWithQuestionMark): n/a
 
 #### `TEST(WireProtocolV1ThemisSanitize, EmptyStringUnchanged)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1155
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2296
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisSanitize): n/a
   - `<unnamed>` (EmptyStringUnchanged): n/a
 
 #### `TEST(WireProtocolV1ThemisSanitize, NewlineReplacedWithQuestionMark)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1138
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2279
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisSanitize): n/a
   - `<unnamed>` (NewlineReplacedWithQuestionMark): n/a
 
 #### `TEST(WireProtocolV1ThemisSanitize, PrintableStringUnchanged)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1132
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2273
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisSanitize): n/a
   - `<unnamed>` (PrintableStringUnchanged): n/a
 
 #### `TEST(WireProtocolV1ThemisSanitize, TabReplacedWithQuestionMark)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1144
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2285
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisSanitize): n/a
   - `<unnamed>` (TabReplacedWithQuestionMark): n/a
 
 #### `TEST(WireProtocolV1ThemisTimeseries, AuthenticatedValidRequestSends503)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1075
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2216
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisTimeseries): n/a
   - `<unnamed>` (AuthenticatedValidRequestSends503): n/a
 
 #### `TEST(WireProtocolV1ThemisTimeseries, EmptyCollectionWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:816
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1957
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisTimeseries): n/a
   - `<unnamed>` (EmptyCollectionWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisTimeseries, EqualTimestampsWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:833
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1974
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisTimeseries): n/a
   - `<unnamed>` (EqualTimestampsWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisTimeseries, InvalidTimeRangeWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:824
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1965
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisTimeseries): n/a
   - `<unnamed>` (InvalidTimeRangeWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisTimeseries, ValidRequestPassesValidation)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:841
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1982
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisTimeseries): n/a
   - `<unnamed>` (ValidRequestPassesValidation): n/a
 
 #### `TEST(WireProtocolV1ThemisTransaction, BlankTransactionIdWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:896
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2037
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisTransaction): n/a
   - `<unnamed>` (BlankTransactionIdWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisTransaction, NonObjectBeginRequestWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:890
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2031
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisTransaction): n/a
   - `<unnamed>` (NonObjectBeginRequestWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisTransaction, TimeoutOutOfRangeWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:904
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2045
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisTransaction): n/a
   - `<unnamed>` (TimeoutOutOfRangeWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisVectorSearch, AuthenticatedValidRequestSends503)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1044
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:2185
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisVectorSearch): n/a
   - `<unnamed>` (AuthenticatedValidRequestSends503): n/a
 
 #### `TEST(WireProtocolV1ThemisVectorSearch, BlankCollectionWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:777
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1918
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisVectorSearch): n/a
   - `<unnamed>` (BlankCollectionWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisVectorSearch, EmptyCollectionWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:770
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1911
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisVectorSearch): n/a
   - `<unnamed>` (EmptyCollectionWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisVectorSearch, EmptyVectorWouldBeRejected)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:786
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1927
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisVectorSearch): n/a
   - `<unnamed>` (EmptyVectorWouldBeRejected): n/a
 
 #### `TEST(WireProtocolV1ThemisVectorSearch, ValidRequestPassesValidation)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:793
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:1934
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireProtocolV1ThemisVectorSearch): n/a
   - `<unnamed>` (ValidRequestPassesValidation): n/a
 
 #### `TEST(WireV1Constants, ChecksumSize)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:43
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:60
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireV1Constants): n/a
   - `<unnamed>` (ChecksumSize): n/a
 
 #### `TEST(WireV1Constants, HeaderSize)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:38
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:55
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireV1Constants): n/a
   - `<unnamed>` (HeaderSize): n/a
 
 #### `TEST(WireV1Constants, MagicValue)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:29
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:46
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireV1Constants): n/a
   - `<unnamed>` (MagicValue): n/a
 
 #### `TEST(WireV1Constants, MaxPayloadSize)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:47
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:64
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireV1Constants): n/a
   - `<unnamed>` (MaxPayloadSize): n/a
 
+#### `TEST(WireV1Constants, OutboundQueueIsBounded)`
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:68
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (WireV1Constants): n/a
+  - `<unnamed>` (OutboundQueueIsBounded): n/a
+
 #### `TEST(WireV1Constants, Version)`
-- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:34
+- Source: `tests/themis/test_themis_wire_protocol_server.cpp`:51
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WireV1Constants): n/a
@@ -1545,7 +1613,7 @@ Generated snapshot date: 2026-09-20
 ### themis::GraphEdge
 
 #### `GraphEdge(std::string from, std::string to, std::string type="", double w=1.0)`
-- Source: `include/themis/base/interfaces/index_interface.h`:181
+- Source: `include/themis/base/interfaces/index_interface.h`:267
 - Brief: n/a
 - Parameters:
   - `from` (std::string): n/a
@@ -1556,7 +1624,7 @@ Generated snapshot date: 2026-09-20
 ### themis::IExpressionEvaluator
 
 #### `bool evaluate(const std::string &expression, const void *context) const =0`
-- Source: `include/themis/base/interfaces/query_interface.h`:53
+- Source: `include/themis/base/interfaces/query_interface.h`:54
 - Brief: Evaluate an expression against provided context.
 - Parameters:
   - `expression` (const std::string &): The filter expression to evaluate
@@ -1565,14 +1633,14 @@ Generated snapshot date: 2026-09-20
 - Details: expression The filter expression to evaluate context Opaque context pointer (e.g., document, row data) true if expression evaluates to true, false otherwise
 
 #### `std::string get_expression_type() const =0`
-- Source: `include/themis/base/interfaces/query_interface.h`:60
+- Source: `include/themis/base/interfaces/query_interface.h`:61
 - Brief: Get the type of expression language supported.
 - Parameters: none
 - Return: String identifying the expression language (e.g., "AQL", "SQL")
 - Details: String identifying the expression language (e.g., "AQL", "SQL")
 
 #### `~IExpressionEvaluator()=default`
-- Source: `include/themis/base/interfaces/query_interface.h`:44
+- Source: `include/themis/base/interfaces/query_interface.h`:45
 - Brief: n/a
 - Parameters: none
 
@@ -1626,7 +1694,7 @@ Generated snapshot date: 2026-09-20
 ### themis::IGraphIndex
 
 #### `std::vector< std::string > findShortestPath(std::string_view from_node, std::string_view to_node, std::string_view edge_type="", uint32_t max_depth=0) const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:233
+- Source: `include/themis/base/interfaces/index_interface.h`:319
 - Brief: Find shortest path between two nodes.
 - Parameters:
   - `from_node` (std::string_view): Source node
@@ -1637,7 +1705,7 @@ Generated snapshot date: 2026-09-20
 - Details: from_node Source node to_node Target node edge_type Optional edge type filter max_depth Maximum search depth (0 = unlimited) Path as vector of node IDs, empty if no path exists
 
 #### `std::vector< GraphEdge > getIncomingEdges(std::string_view node_id, std::string_view edge_type="") const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:223
+- Source: `include/themis/base/interfaces/index_interface.h`:309
 - Brief: Get incoming edges to a node.
 - Parameters:
   - `node_id` (std::string_view): Node ID
@@ -1646,14 +1714,14 @@ Generated snapshot date: 2026-09-20
 - Details: node_id Node ID edge_type Optional edge type filter Vector of incoming edges
 
 #### `std::string getName() const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:241
+- Source: `include/themis/base/interfaces/index_interface.h`:327
 - Brief: Get index name.
 - Parameters: none
 - Return: Index name/identifier
 - Details: Index name/identifier
 
 #### `std::vector< GraphEdge > getOutgoingEdges(std::string_view node_id, std::string_view edge_type="") const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:215
+- Source: `include/themis/base/interfaces/index_interface.h`:301
 - Brief: Get outgoing edges from a node.
 - Parameters:
   - `node_id` (std::string_view): Node ID
@@ -1662,14 +1730,14 @@ Generated snapshot date: 2026-09-20
 - Details: node_id Node ID edge_type Optional edge type filter Vector of outgoing edges
 
 #### `std::string getStatistics() const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:245
+- Source: `include/themis/base/interfaces/index_interface.h`:331
 - Brief: Get index statistics.
 - Parameters: none
 - Return: JSON string with statistics (nodes, edges, etc.)
 - Details: JSON string with statistics (nodes, edges, etc.)
 
 #### `bool insertEdge(const GraphEdge &edge)=0`
-- Source: `include/themis/base/interfaces/index_interface.h`:200
+- Source: `include/themis/base/interfaces/index_interface.h`:286
 - Brief: Insert or update an edge.
 - Parameters:
   - `edge` (const GraphEdge &): The edge to insert
@@ -1677,7 +1745,7 @@ Generated snapshot date: 2026-09-20
 - Details: edge The edge to insert true on success, false on failure
 
 #### `bool removeEdge(std::string_view from_node, std::string_view to_node, std::string_view edge_type="")=0`
-- Source: `include/themis/base/interfaces/index_interface.h`:207
+- Source: `include/themis/base/interfaces/index_interface.h`:293
 - Brief: Remove an edge.
 - Parameters:
   - `from_node` (std::string_view): Source node ID
@@ -1687,14 +1755,14 @@ Generated snapshot date: 2026-09-20
 - Details: from_node Source node ID to_node Target node ID edge_type Edge type (empty = all types) true if edge existed and was removed, false otherwise
 
 #### `~IGraphIndex()=default`
-- Source: `include/themis/base/interfaces/index_interface.h`:195
+- Source: `include/themis/base/interfaces/index_interface.h`:281
 - Brief: n/a
 - Parameters: none
 
 ### themis::IIndexManager
 
 #### `Result< IGraphIndex * > createGraphIndex(std::string_view name, const std::string &config="")=0`
-- Source: `include/themis/base/interfaces/index_interface.h`:289
+- Source: `include/themis/base/interfaces/index_interface.h`:385
 - Brief: Create a new graph index.
 - Parameters:
   - `name` (std::string_view): Index name
@@ -1703,7 +1771,7 @@ Generated snapshot date: 2026-09-20
 - Details: name Index name config Implementation-specific configuration Result containing pointer to created index, or Error on failure Possible errors: ERR_INDEX_NOT_INITIALIZED, ERR_INDEX_CREATION_FAILED
 
 #### `Result< ISecondaryIndex * > createSecondaryIndex(std::string_view name, std::string_view field_name, const std::string &config="")=0`
-- Source: `include/themis/base/interfaces/index_interface.h`:268
+- Source: `include/themis/base/interfaces/index_interface.h`:364
 - Brief: Create a new secondary index.
 - Parameters:
   - `name` (std::string_view): Index name
@@ -1713,7 +1781,7 @@ Generated snapshot date: 2026-09-20
 - Details: name Index name field_name Field to index config Implementation-specific configuration Result containing pointer to created index, or Error on failure Possible errors: ERR_INDEX_NOT_INITIALIZED, ERR_INDEX_CREATION_FAILED, ERR_API_INVALID_REQUEST
 
 #### `Result< IVectorIndex * > createVectorIndex(std::string_view name, uint32_t dimension, const std::string &config="")=0`
-- Source: `include/themis/base/interfaces/index_interface.h`:279
+- Source: `include/themis/base/interfaces/index_interface.h`:375
 - Brief: Create a new vector index.
 - Parameters:
   - `name` (std::string_view): Index name
@@ -1723,23 +1791,39 @@ Generated snapshot date: 2026-09-20
 - Details: name Index name dimension Vector dimension config Implementation-specific configuration Result containing pointer to created index, or Error on failure Possible errors: ERR_INDEX_NOT_INITIALIZED, ERR_INDEX_CREATION_FAILED, ERR_API_INVALID_REQUEST
 
 #### `Result< void > dropIndex(std::string_view name)=0`
-- Source: `include/themis/base/interfaces/index_interface.h`:315
+- Source: `include/themis/base/interfaces/index_interface.h`:425
 - Brief: Drop an index by name.
 - Parameters:
   - `name` (std::string_view): Index name
 - Return: Result<void> indicating success or error Possible errors: ERR_INDEX_NOT_FOUND
 - Details: name Index name Result<void> indicating success or error Possible errors: ERR_INDEX_NOT_FOUND
 
+#### `std::optional< IndexCapabilities > getCapabilities(std::string_view name) const =0`
+- Source: `include/themis/base/interfaces/index_interface.h`:351
+- Brief: Get the logical layer of the registered index family.
+- Parameters:
+  - `name` (std::string_view): Index identifier registered in the manager.
+- Return: Capability metadata for the index, or no value if the index is absent.
+- Details: name Index identifier registered in the manager. Capability metadata for the index, or no value if the index is absent.
+
 #### `Result< IGraphIndex * > getGraphIndex(std::string_view name) const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:309
+- Source: `include/themis/base/interfaces/index_interface.h`:405
 - Brief: Get an existing graph index by name.
 - Parameters:
   - `name` (std::string_view): Index name
 - Return: Result containing pointer to index, or Error if not found Possible errors: ERR_INDEX_NOT_FOUND, ERR_INDEX_INVALID_TYPE
 - Details: name Index name Result containing pointer to index, or Error if not found Possible errors: ERR_INDEX_NOT_FOUND, ERR_INDEX_INVALID_TYPE
 
+#### `std::optional< IndexStatistics > getIndexSummary(std::string_view name) const =0`
+- Source: `include/themis/base/interfaces/index_interface.h`:356
+- Brief: Return a planner-friendly summary describing the state of an index.
+- Parameters:
+  - `name` (std::string_view): Index identifier registered in the manager.
+- Return: A normalized statistics object that can be consumed by the optimizer.
+- Details: name Index identifier registered in the manager. A normalized statistics object that can be consumed by the optimizer.
+
 #### `Result< IndexType > getIndexType(std::string_view name) const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:324
+- Source: `include/themis/base/interfaces/index_interface.h`:434
 - Brief: Get type of an index.
 - Parameters:
   - `name` (std::string_view): Index name
@@ -1747,7 +1831,7 @@ Generated snapshot date: 2026-09-20
 - Details: name Index name Result<IndexType> with index type, or ERR_INDEX_NOT_FOUND if index doesn't exist
 
 #### `Result< ISecondaryIndex * > getSecondaryIndex(std::string_view name) const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:297
+- Source: `include/themis/base/interfaces/index_interface.h`:393
 - Brief: Get an existing secondary index by name.
 - Parameters:
   - `name` (std::string_view): Index name
@@ -1755,7 +1839,7 @@ Generated snapshot date: 2026-09-20
 - Details: name Index name Result containing pointer to index, or Error if not found Possible errors: ERR_INDEX_NOT_FOUND, ERR_INDEX_INVALID_TYPE
 
 #### `Result< IVectorIndex * > getVectorIndex(std::string_view name) const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:303
+- Source: `include/themis/base/interfaces/index_interface.h`:399
 - Brief: Get an existing vector index by name.
 - Parameters:
   - `name` (std::string_view): Index name
@@ -1763,14 +1847,24 @@ Generated snapshot date: 2026-09-20
 - Details: name Index name Result containing pointer to index, or Error if not found Possible errors: ERR_INDEX_NOT_FOUND, ERR_INDEX_INVALID_TYPE
 
 #### `std::vector< std::string > listIndexes() const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:319
+- Source: `include/themis/base/interfaces/index_interface.h`:429
 - Brief: List all indexes.
 - Parameters: none
 - Return: Vector of index names
 - Details: Vector of index names
 
+#### `Result< std::vector< std::string > > lookupSecondaryIndex(std::string_view table, std::string_view field, std::string_view encoded_value) const =0`
+- Source: `include/themis/base/interfaces/index_interface.h`:416
+- Brief: Look up primary keys through an existing secondary index.
+- Parameters:
+  - `table` (std::string_view): Logical collection/table name.
+  - `field` (std::string_view): Indexed field name.
+  - `encoded_value` (std::string_view): Persisted scalar encoding used by the index.
+- Return: Matching primary keys, an empty successful result for no match, or the backend/index error. Errors must not be flattened into an empty result.
+- Details: table Logical collection/table name. field Indexed field name. encoded_value Persisted scalar encoding used by the index. Matching primary keys, an empty successful result for no match, or the backend/index error. Errors must not be flattened into an empty result.
+
 #### `~IIndexManager()=default`
-- Source: `include/themis/base/interfaces/index_interface.h`:260
+- Source: `include/themis/base/interfaces/index_interface.h`:346
 - Brief: n/a
 - Parameters: none
 
@@ -1846,14 +1940,14 @@ Generated snapshot date: 2026-09-20
 ### themis::IQueryEngine
 
 #### `Result< std::unique_ptr< IExpressionEvaluator > > createExpressionEvaluator() const =0`
-- Source: `include/themis/base/interfaces/query_interface.h`:126
+- Source: `include/themis/base/interfaces/query_interface.h`:175
 - Brief: Create an expression evaluator.
 - Parameters: none
 - Return: Result<std::unique_ptr<IExpressionEvaluator>> with evaluator or error
 - Details: Result<std::unique_ptr<IExpressionEvaluator>> with evaluator or error
 
 #### `Result< std::string > execute(const std::string &query)=0`
-- Source: `include/themis/base/interfaces/query_interface.h`:85
+- Source: `include/themis/base/interfaces/query_interface.h`:86
 - Brief: Execute a query.
 - Parameters:
   - `query` (const std::string &): Query string
@@ -1861,7 +1955,7 @@ Generated snapshot date: 2026-09-20
 - Details: query Query string Result<std::string> with query output or error details Legacy signature returning QueryResult is deprecated. Implementations should migrate to Result<std::string>.
 
 #### `Result< std::string > execute(const std::string &query, const std::string &bind_vars_json)`
-- Source: `include/themis/base/interfaces/query_interface.h`:102
+- Source: `include/themis/base/interfaces/query_interface.h`:103
 - Brief: Execute a query with named bind variables.
 - Parameters:
   - `query` (const std::string &): AQL query string.
@@ -1869,8 +1963,19 @@ Generated snapshot date: 2026-09-20
 - Return: JSON-encoded result string, or error.
 - Details: query AQL query string. bind_vars_json Named bind variables as a JSON object string (e.g. {"@col":"users","limit":10}). Pass "{}" or an empty string when there are no bind variables. JSON-encoded result string, or error. The default implementation calls the single-argument execute() overload and emits a warning when non-empty bind variables are supplied, because they cannot be forwarded. Engine implementations that natively support bind variables should override this method.
 
+#### `Result< std::string > execute(const std::string &query, const std::string &bind_vars_json, const query::RequestContext &request, query::StopReason &stop_reason)`
+- Source: `include/themis/base/interfaces/query_interface.h`:143
+- Brief: Execute a query with bind variables, a request context and stop reporting.
+- Parameters:
+  - `query` (const std::string &): AQL query string.
+  - `bind_vars_json` (const std::string &): Named bind variables as JSON object string (see the two-argument overload).
+  - `request` (const query::RequestContext &): Deadline / cancellation context of the calling request.
+  - `stop_reason` (query::StopReason &): Set to StopReason::None when the call completed without observing a stop; otherwise the observed reason (cancellation takes precedence over deadline).
+- Return: Query output or error. When stop_reason is not None the caller MUST discard the returned value (success or error) and report the stop instead; no partial output may be surfaced.
+- Details: query AQL query string. bind_vars_json Named bind variables as JSON object string (see the two-argument overload). request Deadline / cancellation context of the calling request. stop_reason Set to StopReason::None when the call completed without observing a stop; otherwise the observed reason (cancellation takes precedence over deadline). Query output or error. When stop_reason is not None the caller MUST discard the returned value (success or error) and report the stop instead; no partial output may be surfaced. The default implementation is checkpoint-only. It checks request before delegating to the two-argument execute() and again after it returns; a stop is observed only at those two points and a running call is NOT interrupted. If a stop is observed before the call, the engine is not invoked. If observed after, the (possibly successful) result is returned unchanged with stop_reason set and must be discarded by the caller. Engines that need cooperative in-flight cancellation or deadline enforcement MUST override this method and poll request.shouldStop() during execution. Engines that do not override it cannot be interrupted mid-call. Implementations must not retain request after this synchronous call returns; its cancellation probe may be borrowed from the caller. Source compatible: existing implementations need no change.
+
 #### `Result< std::string > explainQuery(const std::string &query) const =0`
-- Source: `include/themis/base/interfaces/query_interface.h`:134
+- Source: `include/themis/base/interfaces/query_interface.h`:183
 - Brief: Generate execution plan explanation.
 - Parameters:
   - `query` (const std::string &): Query string
@@ -1878,7 +1983,7 @@ Generated snapshot date: 2026-09-20
 - Details: query Query string Result<std::string> with execution plan or error
 
 #### `Result< void > validate(const std::string &query) const =0`
-- Source: `include/themis/base/interfaces/query_interface.h`:119
+- Source: `include/themis/base/interfaces/query_interface.h`:168
 - Brief: Validate a query without executing it.
 - Parameters:
   - `query` (const std::string &): Query string
@@ -1886,49 +1991,49 @@ Generated snapshot date: 2026-09-20
 - Details: query Query string Result<void> - success if valid, error with details otherwise
 
 #### `~IQueryEngine()=default`
-- Source: `include/themis/base/interfaces/query_interface.h`:74
+- Source: `include/themis/base/interfaces/query_interface.h`:75
 - Brief: n/a
 - Parameters: none
 
 ### themis::IQueryEngineFactory
 
 #### `IQueryEnginePtr create()=0`
-- Source: `include/themis/base/interfaces/query_interface.h`:152
+- Source: `include/themis/base/interfaces/query_interface.h`:201
 - Brief: Create a query engine instance.
 - Parameters: none
 - Return: Shared pointer to query engine
 - Details: Shared pointer to query engine
 
 #### `~IQueryEngineFactory()=default`
-- Source: `include/themis/base/interfaces/query_interface.h`:145
+- Source: `include/themis/base/interfaces/query_interface.h`:194
 - Brief: n/a
 - Parameters: none
 
 ### themis::ISecondaryIndex
 
 #### `std::string getFieldName() const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:105
+- Source: `include/themis/base/interfaces/index_interface.h`:154
 - Brief: Get indexed field name.
 - Parameters: none
 - Return: Field name that this index covers
 - Details: Field name that this index covers
 
 #### `std::string getName() const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:101
+- Source: `include/themis/base/interfaces/index_interface.h`:150
 - Brief: Get index name.
 - Parameters: none
 - Return: Index name/identifier
 - Details: Index name/identifier
 
 #### `std::string getStatistics() const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:109
+- Source: `include/themis/base/interfaces/index_interface.h`:158
 - Brief: Get index statistics.
 - Parameters: none
 - Return: JSON string with statistics (size, cardinality, etc.)
 - Details: JSON string with statistics (size, cardinality, etc.)
 
 #### `bool insert(std::string_view indexed_value, std::string_view primary_key)=0`
-- Source: `include/themis/base/interfaces/index_interface.h`:74
+- Source: `include/themis/base/interfaces/index_interface.h`:120
 - Brief: Insert or update an index entry.
 - Parameters:
   - `indexed_value` (std::string_view): The value being indexed
@@ -1936,26 +2041,26 @@ Generated snapshot date: 2026-09-20
 - Return: true on success, false on failure
 - Details: indexed_value The value being indexed primary_key The primary key of the document/row true on success, false on failure
 
-#### `std::vector< std::string > lookup(std::string_view value) const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:87
+#### `Result< std::vector< std::string > > lookup(std::string_view value) const =0`
+- Source: `include/themis/base/interfaces/index_interface.h`:134
 - Brief: Lookup by exact value.
 - Parameters:
   - `value` (std::string_view): The value to look up
-- Return: Vector of matching primary keys
-- Details: value The value to look up Vector of matching primary keys
+- Return: Matching primary keys, or the original typed index/storage error. Backend failure is distinct from a confirmed empty match.
+- Details: value The value to look up Matching primary keys, or the original typed index/storage error. Backend failure is distinct from a confirmed empty match.
 
-#### `std::vector< std::string > rangeScan(std::string_view start_value, std::string_view end_value, ScanOrder order=ScanOrder::ASCENDING) const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:94
+#### `Result< std::vector< std::string > > rangeScan(std::string_view start_value, std::string_view end_value, ScanOrder order=ScanOrder::ASCENDING) const =0`
+- Source: `include/themis/base/interfaces/index_interface.h`:143
 - Brief: Range scan [start_value, end_value).
 - Parameters:
   - `start_value` (std::string_view): Start of range (inclusive)
   - `end_value` (std::string_view): End of range (exclusive)
   - `order` (ScanOrder): Scan order
-- Return: Vector of matching primary keys in requested order
-- Details: start_value Start of range (inclusive) end_value End of range (exclusive) order Scan order Vector of matching primary keys in requested order
+- Return: Matching primary keys in requested order, or the original typed index/storage error. Partial scan results are not exposed.
+- Details: start_value Start of range (inclusive) end_value End of range (exclusive) order Scan order Matching primary keys in requested order, or the original typed index/storage error. Partial scan results are not exposed.
 
 #### `bool remove(std::string_view indexed_value, std::string_view primary_key)=0`
-- Source: `include/themis/base/interfaces/index_interface.h`:81
+- Source: `include/themis/base/interfaces/index_interface.h`:127
 - Brief: Remove an index entry.
 - Parameters:
   - `indexed_value` (std::string_view): The indexed value
@@ -1964,7 +2069,7 @@ Generated snapshot date: 2026-09-20
 - Details: indexed_value The indexed value primary_key The primary key true if entry existed and was removed, false otherwise
 
 #### `~ISecondaryIndex()=default`
-- Source: `include/themis/base/interfaces/index_interface.h`:68
+- Source: `include/themis/base/interfaces/index_interface.h`:114
 - Brief: n/a
 - Parameters: none
 
@@ -2059,28 +2164,28 @@ Generated snapshot date: 2026-09-20
 ### themis::IVectorIndex
 
 #### `uint32_t getDimension() const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:167
+- Source: `include/themis/base/interfaces/index_interface.h`:253
 - Brief: Get vector dimension.
 - Parameters: none
 - Return: Dimension of indexed vectors
 - Details: Dimension of indexed vectors
 
 #### `std::string getName() const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:163
+- Source: `include/themis/base/interfaces/index_interface.h`:249
 - Brief: Get index name.
 - Parameters: none
 - Return: Index name/identifier
 - Details: Index name/identifier
 
 #### `std::string getStatistics() const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:171
+- Source: `include/themis/base/interfaces/index_interface.h`:257
 - Brief: Get index statistics.
 - Parameters: none
 - Return: JSON string with statistics (count, memory usage, etc.)
 - Details: JSON string with statistics (count, memory usage, etc.)
 
 #### `bool insert(std::string_view primary_key, const std::vector< float > &vector)=0`
-- Source: `include/themis/base/interfaces/index_interface.h`:133
+- Source: `include/themis/base/interfaces/index_interface.h`:189
 - Brief: Insert or update a vector entry.
 - Parameters:
   - `primary_key` (std::string_view): The primary key of the document
@@ -2089,7 +2194,7 @@ Generated snapshot date: 2026-09-20
 - Details: primary_key The primary key of the document vector The embedding vector true on success, false on failure
 
 #### `std::vector< VectorSearchResult > rangeSearch(const std::vector< float > &query_vector, float max_distance, const IExpressionEvaluator *filter=nullptr) const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:156
+- Source: `include/themis/base/interfaces/index_interface.h`:242
 - Brief: Range search (all vectors within distance threshold).
 - Parameters:
   - `query_vector` (const std::vector< float > &): The query vector
@@ -2099,15 +2204,26 @@ Generated snapshot date: 2026-09-20
 - Details: query_vector The query vector max_distance Maximum distance threshold filter Optional filter expression All results within threshold
 
 #### `bool remove(std::string_view primary_key)=0`
-- Source: `include/themis/base/interfaces/index_interface.h`:139
+- Source: `include/themis/base/interfaces/index_interface.h`:195
 - Brief: Remove a vector entry.
 - Parameters:
   - `primary_key` (std::string_view): The primary key
 - Return: true if entry existed and was removed, false otherwise
 - Details: primary_key The primary key true if entry existed and was removed, false otherwise
 
+#### `VectorSearchOutcome search(const std::vector< float > &query_vector, uint32_t k, const IExpressionEvaluator *filter, const query::RequestContext &request) const`
+- Source: `include/themis/base/interfaces/index_interface.h`:219
+- Brief: Searches for nearest neighbors while observing a request deadline or cancellation.
+- Parameters:
+  - `query_vector` (const std::vector< float > &): Query embedding; dimension validation follows the legacy search API.
+  - `k` (uint32_t): Maximum number of results to return.
+  - `filter` (const IExpressionEvaluator *): Optional expression evaluator, borrowed for the duration of this call.
+  - `request` (const query::RequestContext &): Request deadline and cancellation state; must not be retained after return.
+- Return: Results on completion, an empty result with a distinct stop_reason when stopped, or provider_error on provider failure.
+- Details: query_vector Query embedding; dimension validation follows the legacy search API. k Maximum number of results to return. filter Optional expression evaluator, borrowed for the duration of this call. request Request deadline and cancellation state; must not be retained after return. Results on completion, an empty result with a distinct stop_reason when stopped, or provider_error on provider failure. The default implementation is source-compatible and checkpoint-only: it checks before and after the legacy search call, discarding late results. Existing implementations cannot be interrupted while that call is running. An implementation must override this method and poll request.shouldStop() during its search to provide cooperative in-flight cancellation.
+
 #### `std::vector< VectorSearchResult > search(const std::vector< float > &query_vector, uint32_t k, const IExpressionEvaluator *filter=nullptr) const =0`
-- Source: `include/themis/base/interfaces/index_interface.h`:146
+- Source: `include/themis/base/interfaces/index_interface.h`:202
 - Brief: Search for k nearest neighbors.
 - Parameters:
   - `query_vector` (const std::vector< float > &): The query vector
@@ -2117,21 +2233,21 @@ Generated snapshot date: 2026-09-20
 - Details: query_vector The query vector k Number of results to return filter Optional filter expression (injected evaluator) Top k results sorted by distance (closest first)
 
 #### `~IVectorIndex()=default`
-- Source: `include/themis/base/interfaces/index_interface.h`:127
+- Source: `include/themis/base/interfaces/index_interface.h`:183
 - Brief: n/a
 - Parameters: none
 
 ### themis::QueryResult
 
 #### `bool hasError() const`
-- Source: `include/themis/base/interfaces/query_interface.h`:33
+- Source: `include/themis/base/interfaces/query_interface.h`:34
 - Brief: n/a
 - Parameters: none
 
 ### themis::VectorSearchResult
 
 #### `VectorSearchResult(std::string pk, float dist)`
-- Source: `include/themis/base/interfaces/index_interface.h`:117
+- Source: `include/themis/base/interfaces/index_interface.h`:166
 - Brief: n/a
 - Parameters:
   - `pk` (std::string): n/a
@@ -2590,12 +2706,12 @@ Generated snapshot date: 2026-09-20
 ### themis::gpu
 
 #### `bool CanUseGPUForVectorSearch() noexcept`
-- Source: `include/themis/gpu/memory_manager.h`:360
+- Source: `include/themis/gpu/memory_manager.h`:369
 - Brief: Returns true when the current edition supports GPU acceleration (i.e. VRAM limit > 0).
 - Parameters: none
 
 #### `std::string GetGPUFallbackStrategy()`
-- Source: `include/themis/gpu/memory_manager.h`:367
+- Source: `include/themis/gpu/memory_manager.h`:376
 - Brief: Human-readable CPU-fallback message for when VRAM is exhausted.
 - Parameters: none
 
@@ -2633,7 +2749,7 @@ Generated snapshot date: 2026-09-20
 - Details: Allocates count*sizeof(T) bytes on GPU device and returns unique_gpu_ptr. T Element type count Number of elements to allocate unique_gpu_ptr<T> wrapping allocation std::runtime_error on allocation failure (cudaErrorMemoryAllocation) std::bad_alloc if wrapped by error handler Exception safety: If allocation fails, exception thrown; no partial allocation Caller must catch and handle out-of-memory Example: try{ autod_data=make_unique_gpu<float>(num_elements); //...used_data... }catch(conststd::runtime_error&e){ //handleOOM:degradetoCPU } unique_gpu_ptr
 
 #### `const char * migStatusName(MIGManager::Status s) noexcept`
-- Source: `include/themis/gpu/mig_manager.h`:309
+- Source: `include/themis/gpu/mig_manager.h`:306
 - Brief: Human-readable name for a MIGManager::Status value.
 - Parameters:
   - `s` (MIGManager::Status): n/a
@@ -2843,114 +2959,128 @@ Generated snapshot date: 2026-09-20
 ### themis::gpu::GPUAuditLog
 
 #### `GPUAuditLog(const GPUAuditLog &)=delete`
-- Source: `include/themis/gpu/audit_log.h`:70
+- Source: `include/themis/gpu/audit_log.h`:72
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const GPUAuditLog &): n/a
 
 #### `GPUAuditLog(size_t capacity=1024)`
-- Source: `include/themis/gpu/audit_log.h`:67
-- Brief: n/a
+- Source: `include/themis/gpu/audit_log.h`:69
+- Brief: Create a bounded in-memory audit log.
 - Parameters:
   - `capacity` (size_t): Maximum events kept. When the buffer is full the oldest event is overwritten (ring buffer semantics).
 - Details: capacity Maximum events kept. When the buffer is full the oldest event is overwritten (ring buffer semantics).
 
 #### `size_t capacity() const`
-- Source: `include/themis/gpu/audit_log.h`:107
-- Brief: Capacity of the ring buffer.
+- Source: `include/themis/gpu/audit_log.h`:153
+- Brief: Return the maximum number of events retained by the ring buffer.
 - Parameters: none
 
 #### `void clear()`
-- Source: `include/themis/gpu/audit_log.h`:113
-- Brief: Clear all events.
+- Source: `include/themis/gpu/audit_log.h`:162
+- Brief: Remove all stored events without resetting the lifetime count.
 - Parameters: none
 
 #### `GPUAuditLog & operator=(const GPUAuditLog &)=delete`
-- Source: `include/themis/gpu/audit_log.h`:71
+- Source: `include/themis/gpu/audit_log.h`:73
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const GPUAuditLog &): n/a
 
 #### `void record(EventType type, uint64_t size_bytes, const std::string &tag, const std::string &tenant_id="", const std::string &message="")`
-- Source: `include/themis/gpu/audit_log.h`:76
-- Brief: n/a
+- Source: `include/themis/gpu/audit_log.h`:86
+- Brief: Append a structured GPU operation event.
 - Parameters:
-  - `type` (EventType): n/a
-  - `size_bytes` (uint64_t): n/a
-  - `tag` (const std::string &): n/a
-  - `tenant_id` (const std::string &): n/a
-  - `message` (const std::string &): n/a
+  - `type` (EventType): Event category.
+  - `size_bytes` (uint64_t): Requested or released bytes, or zero when not applicable.
+  - `tag` (const std::string &): Caller-supplied reason or owner label.
+  - `tenant_id` (const std::string &): Tenant identifier, or empty for a global event.
+  - `message` (const std::string &): Optional human-readable detail.
+- Details: type Event category. size_bytes Requested or released bytes, or zero when not applicable. tag Caller-supplied reason or owner label. tenant_id Tenant identifier, or empty for a global event. message Optional human-readable detail.
 
 #### `void recordAllocFailGlobalLimit(uint64_t bytes, const std::string &tag, const std::string &tenant_id="")`
-- Source: `include/themis/gpu/audit_log.h`:85
-- Brief: n/a
+- Source: `include/themis/gpu/audit_log.h`:104
+- Brief: Record an allocation rejected by the global VRAM limit.
 - Parameters:
-  - `bytes` (uint64_t): n/a
-  - `tag` (const std::string &): n/a
-  - `tenant_id` (const std::string &): n/a
+  - `bytes` (uint64_t): Requested byte count.
+  - `tag` (const std::string &): Caller-supplied reason or owner label.
+  - `tenant_id` (const std::string &): Tenant identifier, or empty for a global allocation.
+- Details: bytes Requested byte count. tag Caller-supplied reason or owner label. tenant_id Tenant identifier, or empty for a global allocation.
 
 #### `void recordAllocFailTenantQuota(uint64_t bytes, const std::string &tag, const std::string &tenant_id)`
-- Source: `include/themis/gpu/audit_log.h`:87
-- Brief: n/a
+- Source: `include/themis/gpu/audit_log.h`:111
+- Brief: Record an allocation rejected by a tenant quota.
 - Parameters:
-  - `bytes` (uint64_t): n/a
-  - `tag` (const std::string &): n/a
-  - `tenant_id` (const std::string &): n/a
+  - `bytes` (uint64_t): Requested byte count.
+  - `tag` (const std::string &): Caller-supplied reason or owner label.
+  - `tenant_id` (const std::string &): Tenant whose quota rejected the allocation.
+- Details: bytes Requested byte count. tag Caller-supplied reason or owner label. tenant_id Tenant whose quota rejected the allocation.
 
 #### `void recordAllocSuccess(uint64_t bytes, const std::string &tag, const std::string &tenant_id="")`
-- Source: `include/themis/gpu/audit_log.h`:83
-- Brief: n/a
+- Source: `include/themis/gpu/audit_log.h`:97
+- Brief: Record a successful allocation.
 - Parameters:
-  - `bytes` (uint64_t): n/a
-  - `tag` (const std::string &): n/a
-  - `tenant_id` (const std::string &): n/a
+  - `bytes` (uint64_t): Allocated byte count.
+  - `tag` (const std::string &): Caller-supplied reason or owner label.
+  - `tenant_id` (const std::string &): Tenant identifier, or empty for a global allocation.
+- Details: bytes Allocated byte count. tag Caller-supplied reason or owner label. tenant_id Tenant identifier, or empty for a global allocation.
 
 #### `void recordCircuitOpened(const std::string &detail)`
-- Source: `include/themis/gpu/audit_log.h`:94
-- Brief: n/a
+- Source: `include/themis/gpu/audit_log.h`:133
+- Brief: Record that the GPU circuit breaker opened.
 - Parameters:
-  - `detail` (const std::string &): n/a
+  - `detail` (const std::string &): Circuit-breaker diagnostic.
+- Details: detail Circuit-breaker diagnostic.
 
 #### `void recordCircuitReset()`
-- Source: `include/themis/gpu/audit_log.h`:95
-- Brief: n/a
+- Source: `include/themis/gpu/audit_log.h`:135
+- Brief: Record that the GPU circuit breaker was reset.
 - Parameters: none
 
 #### `void recordDealloc(uint64_t bytes, const std::string &tag, const std::string &tenant_id="")`
-- Source: `include/themis/gpu/audit_log.h`:89
-- Brief: n/a
+- Source: `include/themis/gpu/audit_log.h`:118
+- Brief: Record a deallocation.
 - Parameters:
-  - `bytes` (uint64_t): n/a
-  - `tag` (const std::string &): n/a
-  - `tenant_id` (const std::string &): n/a
+  - `bytes` (uint64_t): Released byte count.
+  - `tag` (const std::string &): Caller-supplied reason or owner label.
+  - `tenant_id` (const std::string &): Tenant identifier, or empty for a global allocation.
+- Details: bytes Released byte count. tag Caller-supplied reason or owner label. tenant_id Tenant identifier, or empty for a global allocation.
 
 #### `void recordDeviceUnavailable(const std::string &detail)`
-- Source: `include/themis/gpu/audit_log.h`:93
-- Brief: n/a
+- Source: `include/themis/gpu/audit_log.h`:129
+- Brief: Record that no usable GPU device was available.
 - Parameters:
-  - `detail` (const std::string &): n/a
+  - `detail` (const std::string &): Device availability diagnostic.
+- Details: detail Device availability diagnostic.
 
 #### `void recordFallbackToCPU(const std::string &reason, const std::string &tenant_id="")`
-- Source: `include/themis/gpu/audit_log.h`:91
-- Brief: n/a
+- Source: `include/themis/gpu/audit_log.h`:124
+- Brief: Record an operation that completed through CPU fallback.
 - Parameters:
-  - `reason` (const std::string &): n/a
-  - `tenant_id` (const std::string &): n/a
+  - `reason` (const std::string &): Explanation for using CPU execution.
+  - `tenant_id` (const std::string &): Tenant identifier, or empty for a global operation.
+- Details: reason Explanation for using CPU execution. tenant_id Tenant identifier, or empty for a global operation.
 
 #### `size_t size() const`
-- Source: `include/themis/gpu/audit_log.h`:104
-- Brief: Number of events currently stored (≤ capacity).
+- Source: `include/themis/gpu/audit_log.h`:150
+- Brief: Return the number of events currently stored.
 - Parameters: none
+- Return: Number of stored events, no greater than the configured capacity.
+- Details: Number of stored events, no greater than the configured capacity.
 
 #### `std::vector< Event > snapshot() const`
-- Source: `include/themis/gpu/audit_log.h`:101
-- Brief: Snapshot of all events currently in the ring buffer (oldest-first).
+- Source: `include/themis/gpu/audit_log.h`:144
+- Brief: Return a snapshot of the events currently in the ring buffer.
 - Parameters: none
+- Return: Events in oldest-first order; the log is unchanged.
+- Details: Events in oldest-first order; the log is unchanged.
 
 #### `uint64_t totalRecorded() const`
-- Source: `include/themis/gpu/audit_log.h`:110
-- Brief: Total events recorded since construction (may exceed capacity).
+- Source: `include/themis/gpu/audit_log.h`:159
+- Brief: Return the number of events recorded since construction.
 - Parameters: none
+- Return: Lifetime event count, which may exceed the current buffer size.
+- Details: Lifetime event count, which may exceed the current buffer size.
 
 ### themis::gpu::GPUClusterCoordinator
 
@@ -3384,7 +3514,7 @@ Generated snapshot date: 2026-09-20
 ### themis::gpu::GPUKernelValidator
 
 #### `GPUKernelValidator()=default`
-- Source: `include/themis/gpu/kernel_validator.h`:165
+- Source: `include/themis/gpu/kernel_validator.h`:162
 - Brief: n/a
 - Parameters: none
 
@@ -3394,38 +3524,38 @@ Generated snapshot date: 2026-09-20
 - Parameters: none
 
 #### `uint64_t computeChecksum(const std::vector< uint8_t > &data)`
-- Source: `include/themis/gpu/kernel_validator.h`:138
+- Source: `include/themis/gpu/kernel_validator.h`:135
 - Brief: Compute FNV-1a 64-bit checksum of data.
 - Parameters:
   - `data` (const std::vector< uint8_t > &): n/a
 
 #### `uint64_t computeChecksum(const uint8_t *data, size_t length)`
-- Source: `include/themis/gpu/kernel_validator.h`:143
+- Source: `include/themis/gpu/kernel_validator.h`:140
 - Brief: Compute FNV-1a 64-bit checksum of a raw byte range.
 - Parameters:
   - `data` (const uint8_t *): n/a
   - `length` (size_t): n/a
 
 #### `Stats getStats() const`
-- Source: `include/themis/gpu/kernel_validator.h`:157
+- Source: `include/themis/gpu/kernel_validator.h`:154
 - Brief: n/a
 - Parameters: none
 
 #### `bool isRegistered(const std::string &kernel_id) const`
-- Source: `include/themis/gpu/kernel_validator.h`:105
+- Source: `include/themis/gpu/kernel_validator.h`:102
 - Brief: Return true when kernel_id is whitelisted.
 - Parameters:
   - `kernel_id` (const std::string &): n/a
 
 #### `bool isValid(const std::string &kernel_id, const std::vector< uint8_t > &blob) const`
-- Source: `include/themis/gpu/kernel_validator.h`:128
+- Source: `include/themis/gpu/kernel_validator.h`:125
 - Brief: Convenience method — returns true iff validation succeeds.
 - Parameters:
   - `kernel_id` (const std::string &): n/a
   - `blob` (const std::vector< uint8_t > &): n/a
 
 #### `void registerKernel(const std::string &kernel_id, const std::vector< uint8_t > &canonical_blob)`
-- Source: `include/themis/gpu/kernel_validator.h`:94
+- Source: `include/themis/gpu/kernel_validator.h`:91
 - Brief: Register a kernel by computing its checksum from the blob.
 - Parameters:
   - `kernel_id` (const std::string &): Unique identifier (e.g. "vector_dot_fp32").
@@ -3433,7 +3563,7 @@ Generated snapshot date: 2026-09-20
 - Details: kernel_id Unique identifier (e.g. "vector_dot_fp32"). canonical_blob Canonical byte sequence for checksum computation.
 
 #### `void registerKernel(const std::string &kernel_id, uint64_t expected_checksum)`
-- Source: `include/themis/gpu/kernel_validator.h`:86
+- Source: `include/themis/gpu/kernel_validator.h`:83
 - Brief: Register a kernel with its expected checksum.
 - Parameters:
   - `kernel_id` (const std::string &): Unique identifier (e.g. "vector_dot_fp32").
@@ -3441,23 +3571,23 @@ Generated snapshot date: 2026-09-20
 - Details: kernel_id Unique identifier (e.g. "vector_dot_fp32"). expected_checksum FNV-1a 64-bit hash of the canonical blob.
 
 #### `std::vector< std::string > registeredKernels() const`
-- Source: `include/themis/gpu/kernel_validator.h`:110
+- Source: `include/themis/gpu/kernel_validator.h`:107
 - Brief: Return all registered kernel IDs.
 - Parameters: none
 
 #### `void reset()`
-- Source: `include/themis/gpu/kernel_validator.h`:162
+- Source: `include/themis/gpu/kernel_validator.h`:159
 - Brief: Clear all registered kernels and reset stats (for testing).
 - Parameters: none
 
 #### `void unregisterKernel(const std::string &kernel_id)`
-- Source: `include/themis/gpu/kernel_validator.h`:100
+- Source: `include/themis/gpu/kernel_validator.h`:97
 - Brief: Remove a kernel from the whitelist.
 - Parameters:
   - `kernel_id` (const std::string &): n/a
 
 #### `ValidationResult validate(const std::string &kernel_id, const std::vector< uint8_t > &blob) const`
-- Source: `include/themis/gpu/kernel_validator.h`:122
+- Source: `include/themis/gpu/kernel_validator.h`:119
 - Brief: Validate blob against the registered checksum for kernel_id.
 - Parameters:
   - `kernel_id` (const std::string &): n/a
@@ -3618,14 +3748,14 @@ Generated snapshot date: 2026-09-20
 ### themis::gpu::GPUMemoryManager
 
 #### `void CancelHint(uint64_t hint_id)`
-- Source: `include/themis/gpu/memory_manager.h`:203
+- Source: `include/themis/gpu/memory_manager.h`:212
 - Brief: Release a previously reserved hint without allocating.
 - Parameters:
   - `hint_id` (uint64_t): n/a
 - Details: Safe to call with an invalid (id == 0) handle.
 
 #### `bool ConsumeHint(uint64_t hint_id)`
-- Source: `include/themis/gpu/memory_manager.h`:214
+- Source: `include/themis/gpu/memory_manager.h`:223
 - Brief: Convert a hint into a real allocation (atomic swap).
 - Parameters:
   - `hint_id` (uint64_t): n/a
@@ -3648,44 +3778,44 @@ Generated snapshot date: 2026-09-20
 - Details: Decrements both the global counter and the per-tenant counter.
 
 #### `GPUMemoryManager()=default`
-- Source: `include/themis/gpu/memory_manager.h`:304
+- Source: `include/themis/gpu/memory_manager.h`:313
 - Brief: n/a
 - Parameters: none
 
 #### `GPUMemoryManager(const GPUMemoryManager &)=delete`
-- Source: `include/themis/gpu/memory_manager.h`:307
+- Source: `include/themis/gpu/memory_manager.h`:316
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const GPUMemoryManager &): n/a
 
 #### `std::vector< AllocationRecord > GetActiveAllocations() const`
-- Source: `include/themis/gpu/memory_manager.h`:279
+- Source: `include/themis/gpu/memory_manager.h`:288
 - Brief: Return a snapshot of all currently live allocation records.
 - Parameters: none
 - Details: Useful for debugging and leak detection: callers can inspect which tags still hold VRAM after their workload completes.
 
 #### `std::vector< TenantStats > GetAllTenantStats() const`
-- Source: `include/themis/gpu/memory_manager.h`:293
+- Source: `include/themis/gpu/memory_manager.h`:302
 - Brief: Return a snapshot of stats for all tenants that have a quota or at least one live allocation.
 - Parameters: none
 
 #### `std::string GetEditionInfo() const`
-- Source: `include/themis/gpu/memory_manager.h`:271
+- Source: `include/themis/gpu/memory_manager.h`:280
 - Brief: n/a
 - Parameters: none
 
 #### `float GetGPUMemoryUsagePercent() const`
-- Source: `include/themis/gpu/memory_manager.h`:267
+- Source: `include/themis/gpu/memory_manager.h`:276
 - Brief: n/a
 - Parameters: none
 
 #### `uint64_t GetGPUMemoryUsed() const`
-- Source: `include/themis/gpu/memory_manager.h`:266
+- Source: `include/themis/gpu/memory_manager.h`:275
 - Brief: n/a
 - Parameters: none
 
 #### `uint64_t GetHintReservedBytes() const`
-- Source: `include/themis/gpu/memory_manager.h`:217
+- Source: `include/themis/gpu/memory_manager.h`:226
 - Brief: Total bytes currently held by outstanding hints.
 - Parameters: none
 
@@ -3705,26 +3835,26 @@ Generated snapshot date: 2026-09-20
 - Parameters: none
 
 #### `Stats GetStats() const`
-- Source: `include/themis/gpu/memory_manager.h`:269
+- Source: `include/themis/gpu/memory_manager.h`:278
 - Brief: n/a
 - Parameters: none
 
 #### `uint64_t GetTenantHeadroom(const std::string &tenant_id) const`
-- Source: `include/themis/gpu/memory_manager.h`:301
+- Source: `include/themis/gpu/memory_manager.h`:310
 - Brief: Return how many bytes the tenant may still allocate.
 - Parameters:
   - `tenant_id` (const std::string &): n/a
 - Details: Returns the lesser of (global_remaining) and (tenant_quota - tenant_used). If the tenant has no quota registered, only the global limit is considered.
 
 #### `TenantStats GetTenantStats(const std::string &tenant_id) const`
-- Source: `include/themis/gpu/memory_manager.h`:287
+- Source: `include/themis/gpu/memory_manager.h`:296
 - Brief: Return stats for a specific tenant.
 - Parameters:
   - `tenant_id` (const std::string &): n/a
 - Details: Returns a zero-filled TenantStats if the tenant has never allocated or had a quota set.
 
 #### `bool IsGPUAccelerationEnabled() const noexcept`
-- Source: `include/themis/gpu/memory_manager.h`:268
+- Source: `include/themis/gpu/memory_manager.h`:277
 - Brief: n/a
 - Parameters: none
 
@@ -3736,7 +3866,7 @@ Generated snapshot date: 2026-09-20
 - Details: The tenant entry is kept in the internal map so that usage tracking continues until all its allocations have been freed.
 
 #### `HintHandle ReserveHint(uint64_t bytes, const std::string &tag="hint", const std::string &tenant_id="")`
-- Source: `include/themis/gpu/memory_manager.h`:194
+- Source: `include/themis/gpu/memory_manager.h`:203
 - Brief: Reserve bytes of VRAM headroom for a future allocation.
 - Parameters:
   - `bytes` (uint64_t): n/a
@@ -3745,8 +3875,14 @@ Generated snapshot date: 2026-09-20
 - Return: HintHandle with id > 0 on success, id == 0 if the reservation cannot be honoured (limit already exceeded).
 - Details: The reserved bytes count against the edition limit and against the tenant quota (if set) so that other callers cannot consume the capacity before the reservation is consumed or cancelled. HintHandle with id > 0 on success, id == 0 if the reservation cannot be honoured (limit already exceeded).
 
+#### `void Reset()`
+- Source: `include/themis/gpu/memory_manager.h`:176
+- Brief: Reset all tracked VRAM state to a clean, empty snapshot.
+- Parameters: none
+- Details: This is a lifecycle-level operation that clears the singleton's active allocations, hint reservations, and tenant quotas so a fresh allocator state can be established without leaking prior accounting data.
+
 #### `void RollbackAllocationUnderLock(const std::string &tenant_id, uint64_t size_bytes)`
-- Source: `include/themis/gpu/memory_manager.h`:349
+- Source: `include/themis/gpu/memory_manager.h`:358
 - Brief: n/a
 - Parameters:
   - `tenant_id` (const std::string &): n/a
@@ -3779,7 +3915,7 @@ Generated snapshot date: 2026-09-20
 - Details: Returns true and records the allocation if the request fits within the edition limit. Returns false (without throwing) if it would exceed the limit.
 
 #### `bool TryAllocateUnderLock(uint64_t size_bytes, const std::string &tag, const std::string &tenant_id)`
-- Source: `include/themis/gpu/memory_manager.h`:342
+- Source: `include/themis/gpu/memory_manager.h`:351
 - Brief: n/a
 - Parameters:
   - `size_bytes` (uint64_t): n/a
@@ -3793,7 +3929,7 @@ Generated snapshot date: 2026-09-20
   - `size_bytes` (uint64_t): n/a
 
 #### `bool canAllocate(uint64_t size_bytes, const std::string &tenant_id="") const override`
-- Source: `include/themis/gpu/memory_manager.h`:230
+- Source: `include/themis/gpu/memory_manager.h`:239
 - Brief: Check if size_bytes can be allocated (IVRAMPolicy contract).
 - Parameters:
   - `size_bytes` (uint64_t): n/a
@@ -3801,12 +3937,12 @@ Generated snapshot date: 2026-09-20
 - Details: Equivalent to a non-committing TryAllocateGPU() probe: checks the global edition VRAM limit and the per-tenant quota (when tenant_id is non-empty) without modifying any state.
 
 #### `bool isGPUEnabled() const noexcept override`
-- Source: `include/themis/gpu/memory_manager.h`:261
+- Source: `include/themis/gpu/memory_manager.h`:270
 - Brief: Return true when the current edition allows GPU acceleration (IVRAMPolicy contract).
 - Parameters: none
 
 #### `void onAllocate(uint64_t size_bytes, const std::string &tag, const std::string &tenant_id="") override`
-- Source: `include/themis/gpu/memory_manager.h`:240
+- Source: `include/themis/gpu/memory_manager.h`:249
 - Brief: Record a successful allocation (IVRAMPolicy contract).
 - Parameters:
   - `size_bytes` (uint64_t): n/a
@@ -3815,7 +3951,7 @@ Generated snapshot date: 2026-09-20
 - Details: Updates the global and per-tenant accounting as if TryAllocateGPU() had been called. Use this when physical memory is allocated outside the manager but its VRAM footprint must be tracked here.
 
 #### `void onDeallocate(uint64_t size_bytes, const std::string &tenant_id="") override`
-- Source: `include/themis/gpu/memory_manager.h`:249
+- Source: `include/themis/gpu/memory_manager.h`:258
 - Brief: Record a deallocation (IVRAMPolicy contract).
 - Parameters:
   - `size_bytes` (uint64_t): n/a
@@ -3823,18 +3959,18 @@ Generated snapshot date: 2026-09-20
 - Details: Decrements global and per-tenant accounting.
 
 #### `GPUMemoryManager & operator=(const GPUMemoryManager &)=delete`
-- Source: `include/themis/gpu/memory_manager.h`:308
+- Source: `include/themis/gpu/memory_manager.h`:317
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const GPUMemoryManager &): n/a
 
 #### `uint64_t usedBytes() const override`
-- Source: `include/themis/gpu/memory_manager.h`:255
+- Source: `include/themis/gpu/memory_manager.h`:264
 - Brief: Return currently tracked VRAM usage (IVRAMPolicy contract).
 - Parameters: none
 
 #### `~GPUMemoryManager()=default`
-- Source: `include/themis/gpu/memory_manager.h`:305
+- Source: `include/themis/gpu/memory_manager.h`:314
 - Brief: n/a
 - Parameters: none
 
@@ -3945,24 +4081,26 @@ Generated snapshot date: 2026-09-20
 ### themis::gpu::GPUMetrics
 
 #### `GPUMetrics()=default`
-- Source: `include/themis/gpu/metrics.h`:182
+- Source: `include/themis/gpu/metrics.h`:221
 - Brief: n/a
 - Parameters: none
 
 #### `GPUMetrics & GetInstance()`
-- Source: `include/themis/gpu/metrics.h`:77
-- Brief: n/a
+- Source: `include/themis/gpu/metrics.h`:83
+- Brief: Return the process-wide GPU metrics registry.
 - Parameters: none
+- Return: Reference to the function-local singleton.
+- Details: Function-local static initialization is thread-safe. Reference to the function-local singleton.
 
 #### `std::string buildKey(const std::string &name, const std::unordered_map< std::string, std::string > &labels)`
-- Source: `include/themis/gpu/metrics.h`:201
+- Source: `include/themis/gpu/metrics.h`:240
 - Brief: n/a
 - Parameters:
   - `name` (const std::string &): n/a
   - `labels` (const std::unordered_map< std::string, std::string > &): n/a
 
 #### `void incrCounter(const std::string &name, const std::unordered_map< std::string, std::string > &labels, double delta=1.0)`
-- Source: `include/themis/gpu/metrics.h`:194
+- Source: `include/themis/gpu/metrics.h`:233
 - Brief: n/a
 - Parameters:
   - `name` (const std::string &): n/a
@@ -3970,72 +4108,85 @@ Generated snapshot date: 2026-09-20
   - `delta` (double): n/a
 
 #### `std::string nsight_export() const`
-- Source: `include/themis/gpu/metrics.h`:160
+- Source: `include/themis/gpu/metrics.h`:199
 - Brief: Export kernel records in CUDA Nsight Compute-compatible JSON.
 - Parameters: none
 - Return: UTF-8 JSON string. When no kernels have been recorded the "Kernels" array is present but empty ("Kernels": []).
 - Details: Produces a JSON document that mirrors the top-level schema used by Nsight Compute's --export json option so that tooling built around that format (e.g. ncu-ui, custom analysis scripts) can consume the output without modification. UTF-8 JSON string. When no kernels have been recorded the "Kernels" array is present but empty ("Kernels": []).
 
 #### `void recordAllocFailGlobal(uint64_t bytes, const std::string &tenant_id="")`
-- Source: `include/themis/gpu/metrics.h`:87
-- Brief: n/a
+- Source: `include/themis/gpu/metrics.h`:103
+- Brief: Record an allocation rejected by the global limit.
 - Parameters:
-  - `bytes` (uint64_t): n/a
-  - `tenant_id` (const std::string &): n/a
+  - `bytes` (uint64_t): Requested byte count.
+  - `tenant_id` (const std::string &): Tenant identifier, or empty for a global allocation.
+- Details: bytes Requested byte count. tenant_id Tenant identifier, or empty for a global allocation.
 
 #### `void recordAllocFailTenant(uint64_t bytes, const std::string &tenant_id)`
-- Source: `include/themis/gpu/metrics.h`:88
-- Brief: n/a
+- Source: `include/themis/gpu/metrics.h`:109
+- Brief: Record an allocation rejected by a tenant quota.
 - Parameters:
-  - `bytes` (uint64_t): n/a
-  - `tenant_id` (const std::string &): n/a
+  - `bytes` (uint64_t): Requested byte count.
+  - `tenant_id` (const std::string &): Tenant whose quota rejected the allocation.
+- Details: bytes Requested byte count. tenant_id Tenant whose quota rejected the allocation.
 
 #### `void recordAllocSuccess(uint64_t bytes, const std::string &tenant_id="")`
-- Source: `include/themis/gpu/metrics.h`:86
-- Brief: n/a
+- Source: `include/themis/gpu/metrics.h`:97
+- Brief: Record a successful VRAM allocation.
 - Parameters:
-  - `bytes` (uint64_t): n/a
-  - `tenant_id` (const std::string &): n/a
+  - `bytes` (uint64_t): Allocated byte count.
+  - `tenant_id` (const std::string &): Tenant identifier, or empty for a global allocation.
+- Details: bytes Allocated byte count. tenant_id Tenant identifier, or empty for a global allocation.
 
 #### `void recordCircuitOpen()`
-- Source: `include/themis/gpu/metrics.h`:91
-- Brief: n/a
+- Source: `include/themis/gpu/metrics.h`:122
+- Brief: Increment the GPU circuit-breaker-open counter.
 - Parameters: none
 
 #### `void recordDealloc(uint64_t bytes, const std::string &tenant_id="")`
-- Source: `include/themis/gpu/metrics.h`:89
-- Brief: n/a
+- Source: `include/themis/gpu/metrics.h`:115
+- Brief: Record a VRAM deallocation.
 - Parameters:
-  - `bytes` (uint64_t): n/a
-  - `tenant_id` (const std::string &): n/a
+  - `bytes` (uint64_t): Released byte count.
+  - `tenant_id` (const std::string &): Tenant identifier, or empty for a global allocation.
+- Details: bytes Released byte count. tenant_id Tenant identifier, or empty for a global allocation.
+
+#### `void recordDispatchResult(const std::string &status, const std::string &mode)`
+- Source: `include/themis/gpu/metrics.h`:129
+- Brief: Count a work dispatch by its result status and execution mode.
+- Parameters:
+  - `status` (const std::string &): Stable result label (ok, ok_degraded, or failed).
+  - `mode` (const std::string &): Stable execution path label (gpu, cpu_fallback, or none).
+- Details: status Stable result label (ok, ok_degraded, or failed). mode Stable execution path label (gpu, cpu_fallback, or none).
 
 #### `void recordFallback(const std::string &reason="oom")`
-- Source: `include/themis/gpu/metrics.h`:90
-- Brief: n/a
+- Source: `include/themis/gpu/metrics.h`:120
+- Brief: Record an operation that completed through CPU fallback.
 - Parameters:
-  - `reason` (const std::string &): n/a
+  - `reason` (const std::string &): Reason label for the CPU fallback.
+- Details: reason Reason label for the CPU fallback.
 
 #### `void recordKernelDuration(const KernelRecord &record)`
-- Source: `include/themis/gpu/metrics.h`:136
+- Source: `include/themis/gpu/metrics.h`:174
 - Brief: Record a GPU kernel execution for Nsight-compatible export.
 - Parameters:
   - `record` (const KernelRecord &): Populated KernelRecord (name and duration_ns required).
 - Details: Appends one KernelRecord to the internal kernel list and also increments the themis_gpu_kernel_duration_ns gauge so the data is visible in Prometheus snapshots too. record Populated KernelRecord (name and duration_ns required).
 
 #### `void reset()`
-- Source: `include/themis/gpu/metrics.h`:179
+- Source: `include/themis/gpu/metrics.h`:218
 - Brief: Reset all counters, gauges, and kernel records (for testing).
 - Parameters: none
 
 #### `std::string rocm_profiler_export() const`
-- Source: `include/themis/gpu/metrics.h`:174
+- Source: `include/themis/gpu/metrics.h`:213
 - Brief: Export kernel records in ROCm profiler Chrome trace JSON format.
 - Parameters: none
 - Return: UTF-8 JSON string. When no kernels have been recorded the "traceEvents" array is present but empty.
 - Details: Produces a Chrome trace JSON document compatible with AMD ROCm profiler's --sys-trace output and with Perfetto / chrome://tracing. Each kernel is emitted as a complete event ("ph": "X") so that tooling built around the ROCm profiler JSON schema can consume the output without modification. UTF-8 JSON string. When no kernels have been recorded the "traceEvents" array is present but empty.
 
 #### `void setGauge(const std::string &name, const std::unordered_map< std::string, std::string > &labels, double value)`
-- Source: `include/themis/gpu/metrics.h`:197
+- Source: `include/themis/gpu/metrics.h`:236
 - Brief: n/a
 - Parameters:
   - `name` (const std::string &): n/a
@@ -4043,7 +4194,7 @@ Generated snapshot date: 2026-09-20
   - `value` (double): n/a
 
 #### `void setPowerDraw(int device_id, double watts)`
-- Source: `include/themis/gpu/metrics.h`:117
+- Source: `include/themis/gpu/metrics.h`:155
 - Brief: Update the live power-draw gauge for a specific GPU device.
 - Parameters:
   - `device_id` (int): CUDA/ROCm device ordinal (0-based).
@@ -4051,7 +4202,7 @@ Generated snapshot date: 2026-09-20
 - Details: device_id CUDA/ROCm device ordinal (0-based). watts Current board power draw in watts.
 
 #### `void setPowerLimit(int device_id, double watts)`
-- Source: `include/themis/gpu/metrics.h`:125
+- Source: `include/themis/gpu/metrics.h`:163
 - Brief: Update the enforced power-limit gauge for a specific GPU device.
 - Parameters:
   - `device_id` (int): CUDA/ROCm device ordinal (0-based).
@@ -4059,7 +4210,7 @@ Generated snapshot date: 2026-09-20
 - Details: device_id CUDA/ROCm device ordinal (0-based). watts Configured power limit in watts.
 
 #### `void setTemperature(int device_id, double celsius)`
-- Source: `include/themis/gpu/metrics.h`:109
+- Source: `include/themis/gpu/metrics.h`:147
 - Brief: Update the live temperature gauge for a specific GPU device.
 - Parameters:
   - `device_id` (int): CUDA/ROCm device ordinal (0-based).
@@ -4067,23 +4218,24 @@ Generated snapshot date: 2026-09-20
 - Details: device_id CUDA/ROCm device ordinal (0-based). celsius Current junction temperature in degrees Celsius.
 
 #### `void setVRAMAllocated(uint64_t bytes, const std::string &tenant_id="")`
-- Source: `include/themis/gpu/metrics.h`:96
+- Source: `include/themis/gpu/metrics.h`:134
 - Brief: Update the live VRAM gauge (must be called after each alloc/free).
 - Parameters:
   - `bytes` (uint64_t): n/a
   - `tenant_id` (const std::string &): n/a
 
 #### `void setVRAMPeak(uint64_t bytes)`
-- Source: `include/themis/gpu/metrics.h`:97
+- Source: `include/themis/gpu/metrics.h`:135
 - Brief: n/a
 - Parameters:
   - `bytes` (uint64_t): n/a
 
 #### `std::vector< Sample > snapshot() const`
-- Source: `include/themis/gpu/metrics.h`:147
+- Source: `include/themis/gpu/metrics.h`:186
 - Brief: Return all current metric samples.
 - Parameters: none
-- Details: Suitable for serialisation into Prometheus text format or OTel OTLP.
+- Return: A point-in-time copy of the current samples.
+- Details: Suitable for serialisation into Prometheus text format or OTel OTLP. A point-in-time copy of the current samples.
 
 ### themis::gpu::GPUModule
 
@@ -4093,12 +4245,14 @@ Generated snapshot date: 2026-09-20
 - Parameters: none
 
 #### `GPUModule & GetInstance()`
-- Source: `include/themis/gpu/gpu_module.h`:79
-- Brief: n/a
+- Source: `include/themis/gpu/gpu_module.h`:106
+- Brief: Return the process-wide GPU module instance.
 - Parameters: none
+- Return: Reference to the function-local singleton.
+- Details: Function-local static initialization is thread-safe. Reference to the function-local singleton.
 
 #### `bool allocate(const std::string &caller_id, const std::string &tenant_id, uint64_t bytes, const std::string &tag="gpu_module")`
-- Source: `include/themis/gpu/gpu_module.h`:134
+- Source: `include/themis/gpu/gpu_module.h`:176
 - Brief: Reserve bytes of VRAM for caller_id / tenant_id.
 - Parameters:
   - `caller_id` (const std::string &): n/a
@@ -4109,75 +4263,91 @@ Generated snapshot date: 2026-09-20
 - Details: Checks policy (GPU_ALLOCATE), tenant quota, and edition limit. Records metrics and an audit event on success or failure. true if the allocation was granted.
 
 #### `void deallocate(const std::string &tenant_id, uint64_t bytes)`
-- Source: `include/themis/gpu/gpu_module.h`:144
+- Source: `include/themis/gpu/gpu_module.h`:190
 - Brief: Release bytes of VRAM previously granted to tenant_id.
 - Parameters:
-  - `tenant_id` (const std::string &): n/a
-  - `bytes` (uint64_t): n/a
-- Details: Records a dealloc metric and audit event.
+  - `tenant_id` (const std::string &): Tenant that owns the allocation, or empty for a non-tenant allocation.
+  - `bytes` (uint64_t): Number of bytes to release.
+- Details: Records a dealloc metric and audit event. tenant_id Tenant that owns the allocation, or empty for a non-tenant allocation. bytes Number of bytes to release.
 
 #### `std::vector< GPUAuditLog::Event > getAuditLog(size_t last_n=64) const`
-- Source: `include/themis/gpu/gpu_module.h`:180
+- Source: `include/themis/gpu/gpu_module.h`:243
 - Brief: n/a
 - Parameters:
   - `last_n` (size_t): n/a
 
 #### `GPUMemoryManager::Stats getMemoryStats() const`
-- Source: `include/themis/gpu/gpu_module.h`:178
+- Source: `include/themis/gpu/gpu_module.h`:241
 - Brief: n/a
 - Parameters: none
 
 #### `GPUSafeFail::HealthStatus getSafeFailStatus() const`
-- Source: `include/themis/gpu/gpu_module.h`:179
+- Source: `include/themis/gpu/gpu_module.h`:242
 - Brief: n/a
 - Parameters: none
 
 #### `void grantCaller(const std::string &caller_id, GPUPolicy::Capability cap=GPUPolicy::Capability::GPU_ANY)`
-- Source: `include/themis/gpu/gpu_module.h`:149
-- Brief: n/a
+- Source: `include/themis/gpu/gpu_module.h`:200
+- Brief: Grant a caller the requested GPU capability.
 - Parameters:
-  - `caller_id` (const std::string &): n/a
-  - `cap` (GPUPolicy::Capability): n/a
+  - `caller_id` (const std::string &): Identity of the caller receiving permission.
+  - `cap` (GPUPolicy::Capability): Capability to grant; defaults to all GPU operations.
+- Details: caller_id Identity of the caller receiving permission. cap Capability to grant; defaults to all GPU operations.
 
-#### `InitResult initialize(const GPUConfig &config, GPULauncher::BackendFn backend=nullptr)`
-- Source: `include/themis/gpu/gpu_module.h`:94
+#### `InitResult initialize(const GPUConfig &config, GPULauncher::BackendFn backend=nullptr, GPULauncher::BackendFn cpu_fallback_backend=nullptr)`
+- Source: `include/themis/gpu/gpu_module.h`:132
 - Brief: Validate config and wire up internal components.
 - Parameters:
-  - `config` (const GPUConfig &): n/a
-  - `backend` (GPULauncher::BackendFn): n/a
-- Details: Safe to call multiple times; re-initialises the module in place. Returns an error result if the config is invalid.
+  - `config` (const GPUConfig &): Validated resource and circuit-breaker configuration.
+  - `backend` (GPULauncher::BackendFn): Optional GPU backend override; an empty callback selects the configured default backend. If no enabled hardware backend is available, GPU dispatch remains unavailable and the explicit CPU fallback callback is used by submitWork.
+  - `cpu_fallback_backend` (GPULauncher::BackendFn): Optional CPU implementation for the same work item; it must return true only after completing the work.
+- Return: Initialization status and validation error, if any.
+- Details: Safe to call multiple times; re-initialises the module in place. Returns an error result if the config is invalid. The optional CPU backend is invoked only after GPU dispatch is unavailable or fails; without it, fallback is reported as failed rather than successful. config Validated resource and circuit-breaker configuration. backend Optional GPU backend override; an empty callback selects the configured default backend. If no enabled hardware backend is available, GPU dispatch remains unavailable and the explicit CPU fallback callback is used by submitWork. cpu_fallback_backend Optional CPU implementation for the same work item; it must return true only after completing the work. Initialization status and validation error, if any.
 
 #### `bool isInitialized() const noexcept`
-- Source: `include/themis/gpu/gpu_module.h`:100
+- Source: `include/themis/gpu/gpu_module.h`:139
 - Brief: Return true if the module has been successfully initialised.
 - Parameters: none
 
 #### `const MIGManager & mig() const noexcept`
-- Source: `include/themis/gpu/gpu_module.h`:173
-- Brief: n/a
+- Source: `include/themis/gpu/gpu_module.h`:236
+- Brief: Access the process-wide MIG partition manager as read-only.
 - Parameters: none
+- Return: Const reference to the process-wide MIG manager.
+- Details: The manager applies the MIG feature gate to mutating operations. Const reference to the process-wide MIG manager.
 
 #### `MIGManager & mig() noexcept`
-- Source: `include/themis/gpu/gpu_module.h`:172
+- Source: `include/themis/gpu/gpu_module.h`:230
 - Brief: Access the process-wide MIG partition manager.
 - Parameters: none
-- Details: Returns the MIGManager singleton so callers can create/destroy MIG partitions, assign them to tenants, and query their status without importing mig_manager.h directly. The MIG_MANAGER feature flag is enforced inside MIGManager: mutating operations (createPartition, destroyPartition) return Status::MIG_FEATURE_DISABLED when the flag is off; read-only queries (getInstances, getInstance, etc.) are always permitted. Callers can check GPUFeatureFlags::GetInstance().isEnabled( GPUFeatureFlags::Feature::MIG_MANAGER) before calling mutating operations if they want to short-circuit early.
+- Return: Mutable reference to the process-wide MIG manager.
+- Details: Returns the MIGManager singleton so callers can create/destroy MIG partitions, assign them to tenants, and query their status without importing mig_manager.h directly. The MIG_MANAGER feature flag is enforced inside MIGManager: mutating operations (createPartition, destroyPartition) return Status::MIG_FEATURE_DISABLED when the flag is off; read-only queries (getInstances, getInstance, etc.) are always permitted. Callers can check GPUFeatureFlags::GetInstance().isEnabled( GPUFeatureFlags::Feature::MIG_MANAGER) before calling mutating operations if they want to short-circuit early. The manager applies the MIG feature gate to mutating operations. Mutable reference to the process-wide MIG manager.
 
 #### `void revokeCaller(const std::string &caller_id)`
-- Source: `include/themis/gpu/gpu_module.h`:151
-- Brief: n/a
+- Source: `include/themis/gpu/gpu_module.h`:206
+- Brief: Revoke all GPU capabilities previously granted to a caller.
 - Parameters:
-  - `caller_id` (const std::string &): n/a
+  - `caller_id` (const std::string &): Identity of the caller whose permissions are removed.
+- Details: caller_id Identity of the caller whose permissions are removed.
 
 #### `SubmitResult submitWork(const std::string &caller_id, const std::string &tenant_id, const GPULauncher::WorkItem &item)`
-- Source: `include/themis/gpu/gpu_module.h`:118
+- Source: `include/themis/gpu/gpu_module.h`:160
 - Brief: Submit a GPU work item.
 - Parameters:
   - `caller_id` (const std::string &): Identity of the submitting component (policy check).
   - `tenant_id` (const std::string &): Tenant for VRAM quota enforcement.
   - `item` (const GPULauncher::WorkItem &): Work item (kernel_id, args, timeout).
-- Return: SubmitResult indicating success/failure and whether GPU was used.
-- Details: Checks policy, circuit breaker, and VRAM availability before dispatching to the launcher backend. Records metrics and audit event regardless of the outcome. caller_id Identity of the submitting component (policy check). tenant_id Tenant for VRAM quota enforcement. item Work item (kernel_id, args, timeout). SubmitResult indicating success/failure and whether GPU was used.
+- Return: SubmitResult distinguishing GPU success, successful CPU degradation, and failure. mode records the execution path; via_gpu remains available for existing callers.
+- Details: Checks policy and safe-fail state, then dispatches through the GPU launcher or the supplied CPU fallback. A fallback is not successful unless its callback reports that it completed the work. Records status/mode metrics and an audit event when those features are enabled. caller_id Identity of the submitting component (policy check). tenant_id Tenant for VRAM quota enforcement. item Work item (kernel_id, args, timeout). SubmitResult distinguishing GPU success, successful CPU degradation, and failure. mode records the execution path; via_gpu remains available for existing callers.
+
+### themis::gpu::GPUModule::SubmitResult
+
+#### `std::string serialize() const`
+- Source: `include/themis/gpu/gpu_module.h`:95
+- Brief: Serialize dispatch outcome for API and trace consumers.
+- Parameters: none
+- Return: JSON with status, mode, legacy booleans, and error text.
+- Details: JSON with status, mode, legacy booleans, and error text.
 
 ### themis::gpu::GPUP2PTransferManager
 
@@ -4352,7 +4522,7 @@ Generated snapshot date: 2026-09-20
 ### themis::gpu::GPUProfiler
 
 #### `GPUProfiler()=default`
-- Source: `include/themis/gpu/profiler.h`:153
+- Source: `include/themis/gpu/profiler.h`:150
 - Brief: n/a
 - Parameters: none
 
@@ -4362,7 +4532,7 @@ Generated snapshot date: 2026-09-20
 - Parameters: none
 
 #### `void beginRange(const std::string &name, uint32_t argb_color=0xFF00FF00)`
-- Source: `include/themis/gpu/profiler.h`:103
+- Source: `include/themis/gpu/profiler.h`:100
 - Brief: Push a named profiling range.
 - Parameters:
   - `name` (const std::string &): Human-readable range label (shown in profiler UI).
@@ -4370,36 +4540,36 @@ Generated snapshot date: 2026-09-20
 - Details: On CUDA builds emits an NVTX nvtxRangePushEx with the given ARGB color. On HIP builds emits a roctxRangePushA. On CPU-only builds records the start timestamp internally. name Human-readable range label (shown in profiler UI). argb_color ARGB colour for the range in the Nsight/rocTX UI. Default: opaque green (0xFF00FF00).
 
 #### `void endRange()`
-- Source: `include/themis/gpu/profiler.h`:112
+- Source: `include/themis/gpu/profiler.h`:109
 - Brief: Pop the most recently pushed range.
 - Parameters: none
 - Details: Emits nvtxRangePop / roctxRangePop on hardware builds and records the completed range internally. A call without a matching beginRange is silently ignored.
 
 #### `std::vector< Range > getRanges() const`
-- Source: `include/themis/gpu/profiler.h`:143
+- Source: `include/themis/gpu/profiler.h`:140
 - Brief: Return a copy of all completed ranges.
 - Parameters: none
 
 #### `void markEvent(const std::string &name)`
-- Source: `include/themis/gpu/profiler.h`:122
+- Source: `include/themis/gpu/profiler.h`:119
 - Brief: Record a point event (instant marker).
 - Parameters:
   - `name` (const std::string &): Event label.
 - Details: Emits nvtxMarkA / roctxMarkA on hardware builds. Stored internally as a zero-duration range (start_ns == end_ns). name Event label.
 
 #### `uint64_t nowNs()`
-- Source: `include/themis/gpu/profiler.h`:166
+- Source: `include/themis/gpu/profiler.h`:163
 - Brief: n/a
 - Parameters: none
 
 #### `void reset()`
-- Source: `include/themis/gpu/profiler.h`:150
+- Source: `include/themis/gpu/profiler.h`:147
 - Brief: Reset all recorded ranges (for testing).
 - Parameters: none
 - Details: Does not affect any in-flight hardware profiling sessions.
 
 #### `std::string rocm_profiler_export() const`
-- Source: `include/themis/gpu/profiler.h`:138
+- Source: `include/themis/gpu/profiler.h`:135
 - Brief: Export completed ranges in Chrome trace JSON format.
 - Parameters: none
 - Return: UTF-8 JSON string. The "traceEvents" array is present but empty when no ranges have been recorded.
@@ -5243,67 +5413,67 @@ Generated snapshot date: 2026-09-20
 ### themis::gpu::KernelSLAGuard
 
 #### `KernelSLAGuard(KernelSLAGuard &&other) noexcept`
-- Source: `include/themis/gpu/gpu_timeout.h`:30
+- Source: `include/themis/gpu/gpu_timeout.h`:32
 - Brief: n/a
 - Parameters:
   - `other` (KernelSLAGuard &&): n/a
 
 #### `KernelSLAGuard(const KernelSLAGuard &)=delete`
-- Source: `include/themis/gpu/gpu_timeout.h`:27
+- Source: `include/themis/gpu/gpu_timeout.h`:29
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const KernelSLAGuard &): n/a
 
 #### `KernelSLAGuard(std::chrono::steady_clock::duration timeout_duration=DEFAULT_SLA_DURATION) noexcept`
-- Source: `include/themis/gpu/gpu_timeout.h`:21
+- Source: `include/themis/gpu/gpu_timeout.h`:23
 - Brief: n/a
 - Parameters:
   - `timeout_duration` (std::chrono::steady_clock::duration): n/a
 
 #### `bool checkTimeoutDeadline() const noexcept`
-- Source: `include/themis/gpu/gpu_timeout.h`:46
+- Source: `include/themis/gpu/gpu_timeout.h`:48
 - Brief: n/a
 - Parameters: none
 
 #### `std::chrono::steady_clock::time_point getDeadline() const noexcept`
-- Source: `include/themis/gpu/gpu_timeout.h`:63
+- Source: `include/themis/gpu/gpu_timeout.h`:65
 - Brief: n/a
 - Parameters: none
 
 #### `std::chrono::steady_clock::duration getElapsedTime() const noexcept`
-- Source: `include/themis/gpu/gpu_timeout.h`:51
+- Source: `include/themis/gpu/gpu_timeout.h`:53
 - Brief: n/a
 - Parameters: none
 
 #### `std::chrono::steady_clock::duration getRemainingTime() const noexcept`
-- Source: `include/themis/gpu/gpu_timeout.h`:55
+- Source: `include/themis/gpu/gpu_timeout.h`:57
 - Brief: n/a
 - Parameters: none
 
-#### `std::chrono::steady_clock::duration getSLADuration() const noexcept`
-- Source: `include/themis/gpu/gpu_timeout.h`:59
+#### `TimeoutDuration getSLADuration() const noexcept`
+- Source: `include/themis/gpu/gpu_timeout.h`:61
 - Brief: n/a
 - Parameters: none
 
 #### `std::chrono::steady_clock::time_point getStartTime() const noexcept`
-- Source: `include/themis/gpu/gpu_timeout.h`:64
+- Source: `include/themis/gpu/gpu_timeout.h`:66
 - Brief: n/a
 - Parameters: none
 
 #### `KernelSLAGuard & operator=(KernelSLAGuard &&other) noexcept`
-- Source: `include/themis/gpu/gpu_timeout.h`:35
+- Source: `include/themis/gpu/gpu_timeout.h`:37
 - Brief: n/a
 - Parameters:
   - `other` (KernelSLAGuard &&): n/a
 
 #### `KernelSLAGuard & operator=(const KernelSLAGuard &)=delete`
-- Source: `include/themis/gpu/gpu_timeout.h`:28
+- Source: `include/themis/gpu/gpu_timeout.h`:30
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const KernelSLAGuard &): n/a
 
 #### `~KernelSLAGuard() noexcept=default`
-- Source: `include/themis/gpu/gpu_timeout.h`:44
+- Source: `include/themis/gpu/gpu_timeout.h`:46
 - Brief: n/a
 - Parameters: none
 
@@ -5315,18 +5485,18 @@ Generated snapshot date: 2026-09-20
 - Parameters: none
 
 #### `MIGManager()=default`
-- Source: `include/themis/gpu/mig_manager.h`:140
+- Source: `include/themis/gpu/mig_manager.h`:137
 - Brief: n/a
 - Parameters: none
 
 #### `MIGManager(const MIGManager &)=delete`
-- Source: `include/themis/gpu/mig_manager.h`:134
+- Source: `include/themis/gpu/mig_manager.h`:131
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const MIGManager &): n/a
 
 #### `Status assignToTenant(const std::string &instance_id, const std::string &tenant_id)`
-- Source: `include/themis/gpu/mig_manager.h`:204
+- Source: `include/themis/gpu/mig_manager.h`:201
 - Brief: Assign a MIG instance to a tenant.
 - Parameters:
   - `instance_id` (const std::string &): MIG instance to assign.
@@ -5335,7 +5505,7 @@ Generated snapshot date: 2026-09-20
 - Details: Tenants are identified by an arbitrary non-empty string. An instance can be assigned to at most one tenant at a time. instance_id MIG instance to assign. tenant_id Non-empty tenant identifier. Status::OK, INSTANCE_NOT_FOUND, or ALREADY_ASSIGNED.
 
 #### `Status createPartition(int device_index, const std::string &profile, std::string &out_instance_id)`
-- Source: `include/themis/gpu/mig_manager.h`:165
+- Source: `include/themis/gpu/mig_manager.h`:162
 - Brief: Create a MIG partition on the specified device.
 - Parameters:
   - `device_index` (int): Physical GPU device index.
@@ -5345,7 +5515,7 @@ Generated snapshot date: 2026-09-20
 - Details: Requirements: MIG_MANAGER feature flag must be enabled. device_index must refer to a healthy GPU with compute major >= 8. profile must be one of the known profile strings. The device must have capacity for at least one more instance (max 7 per device). On success out_instance_id is populated with a unique identifier that can be used in subsequent calls. device_index Physical GPU device index. profile MIG profile string (e.g. "1g.5gb"). out_instance_id Receives the new instance ID on success. Status::OK or an error code.
 
 #### `Status createPartition(int device_index, const std::string &profile, std::string &out_instance_id, const std::vector< DeviceInfo > &devices)`
-- Source: `include/themis/gpu/mig_manager.h`:174
+- Source: `include/themis/gpu/mig_manager.h`:171
 - Brief: Overload that accepts an explicit device list instead of calling DeviceDiscovery::Enumerate(). Useful for unit testing without GPU hardware.
 - Parameters:
   - `device_index` (int): n/a
@@ -5354,7 +5524,7 @@ Generated snapshot date: 2026-09-20
   - `devices` (const std::vector< DeviceInfo > &): n/a
 
 #### `Status destroyPartition(const std::string &instance_id)`
-- Source: `include/themis/gpu/mig_manager.h`:188
+- Source: `include/themis/gpu/mig_manager.h`:185
 - Brief: Destroy a MIG partition and release its resources.
 - Parameters:
   - `instance_id` (const std::string &): ID returned by a prior createPartition() call.
@@ -5362,14 +5532,14 @@ Generated snapshot date: 2026-09-20
 - Details: The partition must not be assigned to a tenant at the time of destruction (call unassignFromTenant first). instance_id ID returned by a prior createPartition() call. Status::OK or an error code.
 
 #### `bool deviceSupportsMIG(const DeviceInfo &device) noexcept`
-- Source: `include/themis/gpu/mig_manager.h`:253
+- Source: `include/themis/gpu/mig_manager.h`:250
 - Brief: Return true when device supports MIG (compute major >= 8).
 - Parameters:
   - `device` (const DeviceInfo &): n/a
 - Details: Does NOT check whether MIG mode is currently enabled in the driver.
 
 #### `bool getInstance(const std::string &instance_id, MIGInstance &out) const`
-- Source: `include/themis/gpu/mig_manager.h`:241
+- Source: `include/themis/gpu/mig_manager.h`:238
 - Brief: Return the MIG instance descriptor for a given instance ID.
 - Parameters:
   - `instance_id` (const std::string &): n/a
@@ -5377,35 +5547,35 @@ Generated snapshot date: 2026-09-20
 - Details: Returns false (and leaves out unchanged) when the instance does not exist.
 
 #### `std::vector< MIGInstance > getInstances() const`
-- Source: `include/themis/gpu/mig_manager.h`:222
+- Source: `include/themis/gpu/mig_manager.h`:219
 - Brief: Return all active MIG instances across all devices.
 - Parameters: none
 
 #### `std::vector< MIGInstance > getInstancesForDevice(int device_index) const`
-- Source: `include/themis/gpu/mig_manager.h`:227
+- Source: `include/themis/gpu/mig_manager.h`:224
 - Brief: Return all active MIG instances on a specific device.
 - Parameters:
   - `device_index` (int): n/a
 
 #### `std::vector< MIGInstance > getInstancesForTenant(const std::string &tenant_id) const`
-- Source: `include/themis/gpu/mig_manager.h`:232
+- Source: `include/themis/gpu/mig_manager.h`:229
 - Brief: Return all MIG instances currently assigned to a tenant.
 - Parameters:
   - `tenant_id` (const std::string &): n/a
 
 #### `Stats getStats() const`
-- Source: `include/themis/gpu/mig_manager.h`:270
+- Source: `include/themis/gpu/mig_manager.h`:267
 - Brief: n/a
 - Parameters: none
 
 #### `bool isKnownProfile(const std::string &profile) noexcept`
-- Source: `include/themis/gpu/mig_manager.h`:258
+- Source: `include/themis/gpu/mig_manager.h`:255
 - Brief: Return true when profile is a recognised MIG profile string.
 - Parameters:
   - `profile` (const std::string &): n/a
 
 #### `std::string makeInstanceId(int device_index, int gi_id)`
-- Source: `include/themis/gpu/mig_manager.h`:283
+- Source: `include/themis/gpu/mig_manager.h`:280
 - Brief: Build a deterministic instance ID from device index and gi_id.
 - Parameters:
   - `device_index` (int): n/a
@@ -5413,25 +5583,25 @@ Generated snapshot date: 2026-09-20
 - Details: Public so that tests can construct expected IDs without duplicating the naming logic.
 
 #### `MIGManager & operator=(const MIGManager &)=delete`
-- Source: `include/themis/gpu/mig_manager.h`:135
+- Source: `include/themis/gpu/mig_manager.h`:132
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const MIGManager &): n/a
 
 #### `uint64_t profileMemoryBytes(const std::string &profile) noexcept`
-- Source: `include/themis/gpu/mig_manager.h`:265
+- Source: `include/themis/gpu/mig_manager.h`:262
 - Brief: Return the VRAM size in bytes associated with profile.
 - Parameters:
   - `profile` (const std::string &): n/a
 - Details: Returns 0 for unknown profiles.
 
 #### `void reset()`
-- Source: `include/themis/gpu/mig_manager.h`:275
+- Source: `include/themis/gpu/mig_manager.h`:272
 - Brief: Reset statistics and remove all instances (for testing).
 - Parameters: none
 
 #### `Status unassignFromTenant(const std::string &instance_id)`
-- Source: `include/themis/gpu/mig_manager.h`:213
+- Source: `include/themis/gpu/mig_manager.h`:210
 - Brief: Remove the tenant assignment from a MIG instance.
 - Parameters:
   - `instance_id` (const std::string &): MIG instance to unassign.
@@ -5439,7 +5609,7 @@ Generated snapshot date: 2026-09-20
 - Details: instance_id MIG instance to unassign. Status::OK, INSTANCE_NOT_FOUND, or NOT_ASSIGNED.
 
 #### `~MIGManager()=default`
-- Source: `include/themis/gpu/mig_manager.h`:141
+- Source: `include/themis/gpu/mig_manager.h`:138
 - Brief: n/a
 - Parameters: none
 
@@ -5462,23 +5632,25 @@ Generated snapshot date: 2026-09-20
 ### themis::gpu::ROCmBackend
 
 #### `ROCmBackend & GetInstance()`
-- Source: `include/themis/gpu/rocm_backend.h`:95
-- Brief: n/a
+- Source: `include/themis/gpu/rocm_backend.h`:98
+- Brief: Return the process-wide ROCm backend instance.
 - Parameters: none
+- Return: Reference to the function-local singleton.
+- Details: Function-local static initialization is thread-safe. Reference to the function-local singleton.
 
 #### `ROCmBackend()=default`
-- Source: `include/themis/gpu/rocm_backend.h`:236
+- Source: `include/themis/gpu/rocm_backend.h`:255
 - Brief: n/a
 - Parameters: none
 
 #### `ROCmBackend(const ROCmBackend &)=delete`
-- Source: `include/themis/gpu/rocm_backend.h`:238
+- Source: `include/themis/gpu/rocm_backend.h`:257
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ROCmBackend &): n/a
 
 #### `AllocationRecord allocate(size_t size_bytes, const std::string &tag="")`
-- Source: `include/themis/gpu/rocm_backend.h`:194
+- Source: `include/themis/gpu/rocm_backend.h`:210
 - Brief: Allocate size_bytes of device memory via hipMalloc.
 - Parameters:
   - `size_bytes` (size_t): Bytes to allocate.
@@ -5487,134 +5659,149 @@ Generated snapshot date: 2026-09-20
 - Details: On systems without HIP returns an invalid record (AllocationRecord::device_ptr == 0). size_bytes Bytes to allocate. tag Owner / reason label for diagnostics. AllocationRecord; check is_valid() before use.
 
 #### `GPULauncher::BackendFn createBackendFn(int device_index=0)`
-- Source: `include/themis/gpu/rocm_backend.h`:136
+- Source: `include/themis/gpu/rocm_backend.h`:139
 - Brief: Create a GPULauncher::BackendFn backed by HIP.
 - Parameters:
   - `device_index` (int): Target HIP device index (0-based).
-- Details: The returned function: On systems with HIP: selects device_index, then executes the work item. Kernel blob dispatch via .hsaco is a hardware-only feature; on a device without loaded kernels the call succeeds (no-op kernel). On systems without HIP: returns true immediately (CPU path). The function is safe to move into GPULauncher or GPUStreamManager::createStream(). device_index Target HIP device index (0-based).
+- Return: Callable that returns true only after successful GPU dispatch.
+- Details: The returned function reports failure unless it actually launches the requested kernel. Device selection or synchronization alone is not a successful dispatch; this wrapper currently has no HIP kernel-launch path. It does not execute CPU fallback work. The function is safe to move into GPULauncher or GPUStreamManager::createStream(). device_index Target HIP device index (0-based). Callable that returns true only after successful GPU dispatch.
 
 #### `Result createStream(const std::string &name, int device_index=0)`
-- Source: `include/themis/gpu/rocm_backend.h`:152
+- Source: `include/themis/gpu/rocm_backend.h`:156
 - Brief: Create a named HIP stream on device_index.
 - Parameters:
-  - `name` (const std::string &): n/a
-  - `device_index` (int): n/a
-- Return: ok == false only when a stream with name already exists. If HIP stream creation fails at runtime, a virtual stream entry is registered so fallback execution remains available.
-- Details: On systems without HIP records a virtual stream entry so that hasStream() / streamNames() still work correctly. ok == false only when a stream with name already exists. If HIP stream creation fails at runtime, a virtual stream entry is registered so fallback execution remains available.
+  - `name` (const std::string &): Unique non-empty stream name.
+  - `device_index` (int): Target HIP device ordinal.
+- Return: Result indicating success; an empty or existing name fails. If HIP stream creation fails, a virtual entry is registered.
+- Details: On systems without HIP records a virtual stream entry so that hasStream() / streamNames() still work correctly. name Unique non-empty stream name. device_index Target HIP device ordinal. Result indicating success; an empty or existing name fails. If HIP stream creation fails, a virtual entry is registered.
 
 #### `Result deallocate(AllocationRecord &rec)`
-- Source: `include/themis/gpu/rocm_backend.h`:202
+- Source: `include/themis/gpu/rocm_backend.h`:220
 - Brief: Release device memory previously returned by allocate().
 - Parameters:
-  - `rec` (AllocationRecord &): n/a
-- Details: Calls hipFree on the stored pointer; safe to call with an invalid record. Clears rec on success.
+  - `rec` (AllocationRecord &): Allocation record to release and clear on success.
+- Return: Result indicating whether the allocation was released.
+- Details: Calls hipFree on the stored pointer; safe to call with an invalid record. Clears rec on success. rec Allocation record to release and clear on success. Result indicating whether the allocation was released.
 
 #### `Result destroyStream(const std::string &name)`
-- Source: `include/themis/gpu/rocm_backend.h`:160
+- Source: `include/themis/gpu/rocm_backend.h`:165
 - Brief: Destroy a named HIP stream.
 - Parameters:
-  - `name` (const std::string &): n/a
+  - `name` (const std::string &): Name of the stream to destroy.
 - Return: ok == false when no stream with name exists.
-- Details: Calls hipStreamDestroy when THEMIS_ENABLE_HIP is active. ok == false when no stream with name exists.
+- Details: Calls hipStreamDestroy when THEMIS_ENABLE_HIP is active. name Name of the stream to destroy. ok == false when no stream with name exists.
 
 #### `int deviceCount() const`
-- Source: `include/themis/gpu/rocm_backend.h`:110
-- Brief: Number of HIP-capable devices visible to the process.
+- Source: `include/themis/gpu/rocm_backend.h`:114
+- Brief: Return the number of HIP-capable devices visible to the process.
 - Parameters: none
-- Details: Returns 0 when THEMIS_ENABLE_HIP is not defined or when no device is detected at runtime.
+- Return: Device count, or zero when HIP is disabled or no device is found.
+- Details: Returns 0 when THEMIS_ENABLE_HIP is not defined or when no device is detected at runtime. Device count, or zero when HIP is disabled or no device is found.
 
 #### `Stats getStats() const`
-- Source: `include/themis/gpu/rocm_backend.h`:226
+- Source: `include/themis/gpu/rocm_backend.h`:245
 - Brief: n/a
 - Parameters: none
 
 #### `StreamHandle getStream(const std::string &name) const`
-- Source: `include/themis/gpu/rocm_backend.h`:172
-- Brief: Return the handle for a named stream (invalid if not found).
+- Source: `include/themis/gpu/rocm_backend.h`:182
+- Brief: Return the handle for a named stream.
 - Parameters:
-  - `name` (const std::string &): n/a
+  - `name` (const std::string &): Name of the stream to look up.
+- Return: Stream handle, invalid when no stream has that name.
+- Details: name Name of the stream to look up. Stream handle, invalid when no stream has that name.
 
 #### `bool hasStream(const std::string &name) const`
-- Source: `include/themis/gpu/rocm_backend.h`:175
-- Brief: True when a stream with name has been created.
+- Source: `include/themis/gpu/rocm_backend.h`:189
+- Brief: Check whether a named stream has been created.
 - Parameters:
-  - `name` (const std::string &): n/a
+  - `name` (const std::string &): Name of the stream to check.
+- Return: True when the stream exists.
+- Details: name Name of the stream to check. True when the stream exists.
 
 #### `bool isAvailable() const`
-- Source: `include/themis/gpu/rocm_backend.h`:115
+- Source: `include/themis/gpu/rocm_backend.h`:119
 - Brief: True when at least one HIP device is available and responsive.
 - Parameters: none
 
 #### `ROCmBackend & operator=(const ROCmBackend &)=delete`
-- Source: `include/themis/gpu/rocm_backend.h`:239
+- Source: `include/themis/gpu/rocm_backend.h`:258
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ROCmBackend &): n/a
 
 #### `void resetStats()`
-- Source: `include/themis/gpu/rocm_backend.h`:233
+- Source: `include/themis/gpu/rocm_backend.h`:252
 - Brief: Reset all statistics counters (for testing).
 - Parameters: none
 - Details: Does not affect existing streams or allocations.
 
 #### `std::vector< std::string > streamNames() const`
-- Source: `include/themis/gpu/rocm_backend.h`:178
+- Source: `include/themis/gpu/rocm_backend.h`:194
 - Brief: Return all registered stream names.
 - Parameters: none
+- Return: Names of the currently registered streams.
+- Details: Names of the currently registered streams.
 
 #### `Result synchronizeStream(const std::string &name)`
-- Source: `include/themis/gpu/rocm_backend.h`:169
+- Source: `include/themis/gpu/rocm_backend.h`:175
 - Brief: Block until all work enqueued on the named stream completes.
 - Parameters:
-  - `name` (const std::string &): n/a
+  - `name` (const std::string &): Name of the stream to synchronize.
 - Return: ok == false when the stream does not exist or synchronization fails.
-- Details: Calls hipStreamSynchronize when THEMIS_ENABLE_HIP is active. ok == false when the stream does not exist or synchronization fails.
+- Details: Calls hipStreamSynchronize when THEMIS_ENABLE_HIP is active. name Name of the stream to synchronize. ok == false when the stream does not exist or synchronization fails.
 
 #### `Result zeroMemory(uintptr_t device_ptr, size_t size_bytes)`
-- Source: `include/themis/gpu/rocm_backend.h`:213
+- Source: `include/themis/gpu/rocm_backend.h`:232
 - Brief: Fill device memory with zeros via hipMemset.
 - Parameters:
   - `device_ptr` (uintptr_t): Device pointer (hipMalloc result cast to uintptr_t).
   - `size_bytes` (size_t): Bytes to zero.
-- Details: Falls back to std::memset on a CPU-side buffer when HIP is absent. Used by GPUMemoryPool::release() when zero_on_free is set. device_ptr Device pointer (hipMalloc result cast to uintptr_t). size_bytes Bytes to zero.
+- Return: Result indicating whether the memory was zeroed.
+- Details: Falls back to std::memset on a CPU-side buffer when HIP is absent. Used by GPUMemoryPool::release() when zero_on_free is set. device_ptr Device pointer (hipMalloc result cast to uintptr_t). size_bytes Bytes to zero. Result indicating whether the memory was zeroed.
 
 ### themis::gpu::ROCmBackend::AllocationRecord
 
 #### `bool is_valid() const noexcept`
-- Source: `include/themis/gpu/rocm_backend.h`:89
+- Source: `include/themis/gpu/rocm_backend.h`:87
 - Brief: True when the allocation holds a real device pointer.
 - Parameters: none
 
 ### themis::gpu::ROCmBackend::StreamHandle
 
 #### `bool is_valid() const noexcept`
-- Source: `include/themis/gpu/rocm_backend.h`:76
+- Source: `include/themis/gpu/rocm_backend.h`:74
 - Brief: True when the native handle has been created.
 - Parameters: none
 
 ### themis::gpu::ScopedGPURange
 
 #### `ScopedGPURange(const ScopedGPURange &)=delete`
-- Source: `include/themis/gpu/profiler.h`:187
+- Source: `include/themis/gpu/profiler.h`:186
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ScopedGPURange &): n/a
 
 #### `ScopedGPURange(const std::string &name, uint32_t argb_color=0xFF00FF00)`
-- Source: `include/themis/gpu/profiler.h`:183
+- Source: `include/themis/gpu/profiler.h`:180
 - Brief: n/a
 - Parameters:
   - `name` (const std::string &): n/a
   - `argb_color` (uint32_t): n/a
 
+#### `void close() noexcept`
+- Source: `include/themis/gpu/profiler.h`:184
+- Brief: n/a
+- Parameters: none
+
 #### `ScopedGPURange & operator=(const ScopedGPURange &)=delete`
-- Source: `include/themis/gpu/profiler.h`:188
+- Source: `include/themis/gpu/profiler.h`:187
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ScopedGPURange &): n/a
 
-#### `~ScopedGPURange()`
-- Source: `include/themis/gpu/profiler.h`:185
+#### `~ScopedGPURange() noexcept`
+- Source: `include/themis/gpu/profiler.h`:182
 - Brief: n/a
 - Parameters: none
 
@@ -5628,113 +5815,124 @@ Generated snapshot date: 2026-09-20
 ### themis::gpu::VulkanComputeBackend
 
 #### `VulkanComputeBackend & GetInstance()`
-- Source: `include/themis/gpu/vulkan_backend.h`:86
-- Brief: n/a
+- Source: `include/themis/gpu/vulkan_backend.h`:89
+- Brief: Return the process-wide Vulkan compute backend instance.
 - Parameters: none
+- Return: Reference to the function-local singleton.
+- Details: Function-local static initialization is thread-safe. Reference to the function-local singleton.
 
 #### `VulkanComputeBackend()=default`
-- Source: `include/themis/gpu/vulkan_backend.h`:197
+- Source: `include/themis/gpu/vulkan_backend.h`:216
 - Brief: n/a
 - Parameters: none
 
 #### `VulkanComputeBackend(const VulkanComputeBackend &)=delete`
-- Source: `include/themis/gpu/vulkan_backend.h`:199
+- Source: `include/themis/gpu/vulkan_backend.h`:218
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const VulkanComputeBackend &): n/a
 
 #### `GPULauncher::BackendFn createBackendFn(int device_index=0)`
-- Source: `include/themis/gpu/vulkan_backend.h`:135
+- Source: `include/themis/gpu/vulkan_backend.h`:140
 - Brief: Create a GPULauncher::BackendFn backed by Vulkan compute.
 - Parameters:
   - `device_index` (int): Vulkan physical device ordinal (0-based, ignored when Vulkan is unavailable).
-- Details: The returned function: On systems with Vulkan: selects a compute-capable device and dispatches the work item through the Vulkan acceleration backend. Falls back to CPU when the Vulkan backend is not initialized. On systems without Vulkan: returns true immediately (CPU path). The function is safe to move into GPULauncher or GPUStreamManager::createStream(). device_index Vulkan physical device ordinal (0-based, ignored when Vulkan is unavailable).
+- Return: Callable that returns true only after successful GPU dispatch.
+- Details: The returned function reports failure unless it submits the requested work item to Vulkan. Device availability alone is not a successful dispatch; this wrapper currently has no command-buffer submission path. It does not execute CPU fallback work. The function is safe to move into GPULauncher or GPUStreamManager::createStream(). device_index Vulkan physical device ordinal (0-based, ignored when Vulkan is unavailable). Callable that returns true only after successful GPU dispatch.
 
 #### `Result createStream(const std::string &name, int device_index=0)`
-- Source: `include/themis/gpu/vulkan_backend.h`:150
+- Source: `include/themis/gpu/vulkan_backend.h`:157
 - Brief: Register a named logical compute stream on device_index.
 - Parameters:
-  - `name` (const std::string &): n/a
-  - `device_index` (int): n/a
+  - `name` (const std::string &): Unique stream name; empty names are rejected.
+  - `device_index` (int): Target physical-device ordinal.
 - Return: ok == false when a stream with name already exists or name is empty.
-- Details: On systems without Vulkan records a virtual stream entry so that hasStream() / streamNames() still work correctly. ok == false when a stream with name already exists or name is empty.
+- Details: On systems without Vulkan records a virtual stream entry so that hasStream() / streamNames() still work correctly. name Unique stream name; empty names are rejected. device_index Target physical-device ordinal. ok == false when a stream with name already exists or name is empty.
 
 #### `Result destroyStream(const std::string &name)`
-- Source: `include/themis/gpu/vulkan_backend.h`:157
+- Source: `include/themis/gpu/vulkan_backend.h`:165
 - Brief: Unregister and release a named logical compute stream.
 - Parameters:
-  - `name` (const std::string &): n/a
+  - `name` (const std::string &): Name of the stream to destroy.
 - Return: ok == false when no stream with name exists.
-- Details: ok == false when no stream with name exists.
+- Details: name Name of the stream to destroy. ok == false when no stream with name exists.
 
 #### `int deviceCount() const`
-- Source: `include/themis/gpu/vulkan_backend.h`:101
-- Brief: Number of Vulkan-capable physical devices visible to the process.
+- Source: `include/themis/gpu/vulkan_backend.h`:105
+- Brief: Return the number of Vulkan-capable physical devices.
 - Parameters: none
-- Details: Returns 0 when THEMIS_ENABLE_VULKAN is not defined or when no Vulkan device is detected at runtime.
+- Return: Device count, or zero when Vulkan is disabled or no device is found.
+- Details: Returns 0 when THEMIS_ENABLE_VULKAN is not defined or when no Vulkan device is detected at runtime. Device count, or zero when Vulkan is disabled or no device is found.
 
 #### `Stats getStats() const`
-- Source: `include/themis/gpu/vulkan_backend.h`:187
+- Source: `include/themis/gpu/vulkan_backend.h`:206
 - Brief: n/a
 - Parameters: none
 
 #### `StreamHandle getStream(const std::string &name) const`
-- Source: `include/themis/gpu/vulkan_backend.h`:168
-- Brief: Return the handle for a named stream (invalid if not found).
+- Source: `include/themis/gpu/vulkan_backend.h`:181
+- Brief: Return the handle for a named stream.
 - Parameters:
-  - `name` (const std::string &): n/a
+  - `name` (const std::string &): Name of the stream to look up.
+- Return: Stream handle, invalid when no stream has that name.
+- Details: name Name of the stream to look up. Stream handle, invalid when no stream has that name.
 
 #### `bool hasStream(const std::string &name) const`
-- Source: `include/themis/gpu/vulkan_backend.h`:171
-- Brief: True when a stream with name has been created.
+- Source: `include/themis/gpu/vulkan_backend.h`:188
+- Brief: Check whether a named stream has been created.
 - Parameters:
-  - `name` (const std::string &): n/a
+  - `name` (const std::string &): Name of the stream to check.
+- Return: True when the stream exists.
+- Details: name Name of the stream to check. True when the stream exists.
 
 #### `bool isAvailable() const`
-- Source: `include/themis/gpu/vulkan_backend.h`:106
+- Source: `include/themis/gpu/vulkan_backend.h`:110
 - Brief: True when at least one Vulkan compute device is available.
 - Parameters: none
 
 #### `VulkanComputeBackend & operator=(const VulkanComputeBackend &)=delete`
-- Source: `include/themis/gpu/vulkan_backend.h`:200
+- Source: `include/themis/gpu/vulkan_backend.h`:219
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const VulkanComputeBackend &): n/a
 
 #### `void probeDevices() const`
-- Source: `include/themis/gpu/vulkan_backend.h`:213
+- Source: `include/themis/gpu/vulkan_backend.h`:232
 - Brief: n/a
 - Parameters: none
 
 #### `void resetStats()`
-- Source: `include/themis/gpu/vulkan_backend.h`:194
+- Source: `include/themis/gpu/vulkan_backend.h`:213
 - Brief: Reset all statistics counters (for testing).
 - Parameters: none
 - Details: Does not affect existing streams.
 
 #### `std::vector< std::string > streamNames() const`
-- Source: `include/themis/gpu/vulkan_backend.h`:174
+- Source: `include/themis/gpu/vulkan_backend.h`:193
 - Brief: Return all registered stream names.
 - Parameters: none
+- Return: Names of the currently registered streams.
+- Details: Names of the currently registered streams.
 
 #### `Result synchronizeStream(const std::string &name)`
-- Source: `include/themis/gpu/vulkan_backend.h`:165
+- Source: `include/themis/gpu/vulkan_backend.h`:174
 - Brief: Block until all pending work on the named stream completes.
 - Parameters:
-  - `name` (const std::string &): n/a
+  - `name` (const std::string &): Name of the stream to synchronize.
 - Return: ok == false when the stream does not exist.
-- Details: On the CPU fallback path this is a no-op that returns ok == true. ok == false when the stream does not exist.
+- Details: On the CPU fallback path this is a no-op that returns ok == true. name Name of the stream to synchronize. ok == false when the stream does not exist.
 
 #### `std::string vendorName() const`
-- Source: `include/themis/gpu/vulkan_backend.h`:114
-- Brief: Human-readable name of the vendor for the selected device.
+- Source: `include/themis/gpu/vulkan_backend.h`:119
+- Brief: Return the selected device's human-readable vendor name.
 - Parameters: none
-- Details: Returns "Unknown" when Vulkan is not available or the vendor cannot be determined from the PCI vendor ID.
+- Return: Vendor name, or "Unknown" when unavailable or unrecognized.
+- Details: Returns "Unknown" when Vulkan is not available or the vendor cannot be determined from the PCI vendor ID. Vendor name, or "Unknown" when unavailable or unrecognized.
 
 ### themis::gpu::VulkanComputeBackend::StreamHandle
 
 #### `bool is_valid() const noexcept`
-- Source: `include/themis/gpu/vulkan_backend.h`:80
+- Source: `include/themis/gpu/vulkan_backend.h`:78
 - Brief: True when the native handle has been associated.
 - Parameters: none
 
@@ -6380,78 +6578,94 @@ Generated snapshot date: 2026-09-20
 ### themis::llm
 
 #### `std::shared_ptr< IDocsAssistant > createDocsAssistant()`
-- Source: `include/themis/llm/llm_factory.h`:37
+- Source: `include/themis/llm/llm_factory.h`:64
 - Brief: n/a
 - Parameters: none
 
 #### `std::shared_ptr< IEmbeddedLLM > createEmbeddedLLM()`
-- Source: `include/themis/llm/llm_factory.h`:38
+- Source: `include/themis/llm/llm_factory.h`:65
 - Brief: n/a
 - Parameters: none
 
 #### `std::shared_ptr< ILLMModelAuditLogger > createLLMModelAuditLogger()`
-- Source: `include/themis/llm/llm_factory.h`:41
+- Source: `include/themis/llm/llm_factory.h`:68
 - Brief: n/a
 - Parameters: none
 
 #### `std::shared_ptr< themis::llm::ILLMPluginManager > createLLMPluginManager()`
-- Source: `include/themis/llm/llm_factory.h`:42
+- Source: `include/themis/llm/llm_factory.h`:69
 - Brief: n/a
 - Parameters: none
 
 #### `std::shared_ptr< ILlamaWrapper > createLlamaWrapper()`
-- Source: `include/themis/llm/llm_factory.h`:40
+- Source: `include/themis/llm/llm_factory.h`:67
 - Brief: n/a
 - Parameters: none
 
 #### `std::shared_ptr< themis::llm::lora::ILoRAOrchestrator > createLoRAOrchestrator()`
-- Source: `include/themis/llm/llm_factory.h`:43
+- Source: `include/themis/llm/llm_factory.h`:70
 - Brief: n/a
 - Parameters: none
 
 #### `std::shared_ptr< IThemisHelpLoRA > createThemisHelpLoRA()`
-- Source: `include/themis/llm/llm_factory.h`:39
+- Source: `include/themis/llm/llm_factory.h`:66
 - Brief: n/a
 - Parameters: none
 
+#### `void initializeLoRAOrchestratorFactory()`
+- Source: `include/themis/llm/llm_factory.h`:50
+- Brief: Register the built-in LoRA orchestrator factory.
+- Parameters: none
+- Details: The factory is backed by the full LLM module and returns one shared, thread-safe orchestrator adapter for the lifetime of the process. Registration is idempotent with respect to the provider returned by the factory and overwrites any previously registered LoRA factory. @thread_safety May be called concurrently with factory registration and creation.
+
+#### `void initializeLoRAOrchestratorFactory(std::shared_ptr< lora::LoRAOrchestrator > orchestrator)`
+- Source: `include/themis/llm/llm_factory.h`:59
+- Brief: Bind the lightweight factory to an existing concrete orchestrator.
+- Parameters:
+  - `orchestrator` (std::shared_ptr< lora::LoRAOrchestrator >): Process-shared LoRA orchestrator used by HTTP and factory consumers.
+- Return: Nothing.
+- Throws:
+  - std::bad_alloc: if the factory adapter allocation fails.
+- Details: orchestrator Process-shared LoRA orchestrator used by HTTP and factory consumers. Nothing. std::bad_alloc if the factory adapter allocation fails. Passing nullptr clears the registered LoRA factory.
+
 #### `void registerDocsAssistantFactory(DocsAssistantFactory f)`
-- Source: `include/themis/llm/llm_factory.h`:27
+- Source: `include/themis/llm/llm_factory.h`:31
 - Brief: n/a
 - Parameters:
   - `f` (DocsAssistantFactory): n/a
 
 #### `void registerEmbeddedLLMFactory(EmbeddedLLMFactory f)`
-- Source: `include/themis/llm/llm_factory.h`:28
+- Source: `include/themis/llm/llm_factory.h`:32
 - Brief: n/a
 - Parameters:
   - `f` (EmbeddedLLMFactory): n/a
 
 #### `void registerLLMModelAuditLoggerFactory(LLMModelAuditLoggerFactory f)`
-- Source: `include/themis/llm/llm_factory.h`:31
+- Source: `include/themis/llm/llm_factory.h`:35
 - Brief: n/a
 - Parameters:
   - `f` (LLMModelAuditLoggerFactory): n/a
 
 #### `void registerLLMPluginManagerFactory(LLMPluginManagerFactory f)`
-- Source: `include/themis/llm/llm_factory.h`:32
+- Source: `include/themis/llm/llm_factory.h`:36
 - Brief: n/a
 - Parameters:
   - `f` (LLMPluginManagerFactory): n/a
 
 #### `void registerLlamaWrapperFactory(LlamaWrapperFactory f)`
-- Source: `include/themis/llm/llm_factory.h`:30
+- Source: `include/themis/llm/llm_factory.h`:34
 - Brief: n/a
 - Parameters:
   - `f` (LlamaWrapperFactory): n/a
 
 #### `void registerLoRAOrchestratorFactory(LoRAOrchestratorFactory f)`
-- Source: `include/themis/llm/llm_factory.h`:33
+- Source: `include/themis/llm/llm_factory.h`:37
 - Brief: n/a
 - Parameters:
   - `f` (LoRAOrchestratorFactory): n/a
 
 #### `void registerThemisHelpLoRAFactory(ThemisHelpLoRAFactory f)`
-- Source: `include/themis/llm/llm_factory.h`:29
+- Source: `include/themis/llm/llm_factory.h`:33
 - Brief: n/a
 - Parameters:
   - `f` (ThemisHelpLoRAFactory): n/a
@@ -7695,35 +7909,35 @@ Generated snapshot date: 2026-09-20
 ### themis::modules::HotReloadManager
 
 #### `HotReloadManager()`
-- Source: `include/themis/base/hot_reload_manager.h`:187
+- Source: `include/themis/base/hot_reload_manager.h`:189
 - Brief: n/a
 - Parameters: none
 
 #### `HotReloadManager(const Config &config)`
-- Source: `include/themis/base/hot_reload_manager.h`:188
+- Source: `include/themis/base/hot_reload_manager.h`:190
 - Brief: n/a
 - Parameters:
   - `config` (const Config &): n/a
 
 #### `HotReloadManager(const HotReloadManager &)=delete`
-- Source: `include/themis/base/hot_reload_manager.h`:191
+- Source: `include/themis/base/hot_reload_manager.h`:193
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const HotReloadManager &): n/a
 
 #### `void addReloadCallback(ReloadCallback cb)`
-- Source: `include/themis/base/hot_reload_manager.h`:284
+- Source: `include/themis/base/hot_reload_manager.h`:288
 - Brief: n/a
 - Parameters:
   - `cb` (ReloadCallback): n/a
 
 #### `void clearReloadCallbacks()`
-- Source: `include/themis/base/hot_reload_manager.h`:285
+- Source: `include/themis/base/hot_reload_manager.h`:289
 - Brief: n/a
 - Parameters: none
 
 #### `std::optional< ModuleVersion > getCurrentVersion(const std::string &module_name) const`
-- Source: `include/themis/base/hot_reload_manager.h`:254
+- Source: `include/themis/base/hot_reload_manager.h`:258
 - Brief: Get the current version of a registered module.
 - Parameters:
   - `module_name` (const std::string &): n/a
@@ -7731,7 +7945,7 @@ Generated snapshot date: 2026-09-20
 - Details: Version info, or std::nullopt if the module is not registered or not currently loaded.
 
 #### `std::optional< SandboxStats > getSandboxStats(const std::string &module_name) const`
-- Source: `include/themis/base/hot_reload_manager.h`:274
+- Source: `include/themis/base/hot_reload_manager.h`:278
 - Brief: Get sandbox resource-usage statistics for a loaded module.
 - Parameters:
   - `module_name` (const std::string &): n/a
@@ -7739,31 +7953,31 @@ Generated snapshot date: 2026-09-20
 - Details: SandboxStats sampled from the active sandbox, or std::nullopt if sandboxing is not configured for this manager, or the module is not registered / not currently sandboxed.
 
 #### `Stats getStats() const`
-- Source: `include/themis/base/hot_reload_manager.h`:331
+- Source: `include/themis/base/hot_reload_manager.h`:335
 - Brief: n/a
 - Parameters: none
 
 #### `bool isRollbackAvailable(const std::string &module_name) const`
-- Source: `include/themis/base/hot_reload_manager.h`:260
+- Source: `include/themis/base/hot_reload_manager.h`:264
 - Brief: Check whether a rollback is available for a module.
 - Parameters:
   - `module_name` (const std::string &): n/a
 
 #### `void notify(const std::string &name, ReloadPhase phase)`
-- Source: `include/themis/base/hot_reload_manager.h`:376
+- Source: `include/themis/base/hot_reload_manager.h`:380
 - Brief: n/a
 - Parameters:
   - `name` (const std::string &): n/a
   - `phase` (ReloadPhase): n/a
 
 #### `HotReloadManager & operator=(const HotReloadManager &)=delete`
-- Source: `include/themis/base/hot_reload_manager.h`:192
+- Source: `include/themis/base/hot_reload_manager.h`:194
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const HotReloadManager &): n/a
 
 #### `void registerModule(const std::string &module_name, ModuleLoader &loader)`
-- Source: `include/themis/base/hot_reload_manager.h`:204
+- Source: `include/themis/base/hot_reload_manager.h`:206
 - Brief: Register a module so it can be hot-reloaded later.
 - Parameters:
   - `module_name` (const std::string &): Logical name (e.g. "themis_storage").
@@ -7771,33 +7985,33 @@ Generated snapshot date: 2026-09-20
 - Details: module_name Logical name (e.g. "themis_storage"). loader The ModuleLoader that currently owns the module.
 
 #### `std::vector< std::string > registeredModules() const`
-- Source: `include/themis/base/hot_reload_manager.h`:265
+- Source: `include/themis/base/hot_reload_manager.h`:269
 - Brief: Return the list of all registered module names.
 - Parameters: none
 
 #### `HotReloadResult reloadModule(const std::string &module_name, const std::string &new_path)`
-- Source: `include/themis/base/hot_reload_manager.h`:231
-- Brief: Hot-reload a module from a new path without stopping the database.
+- Source: `include/themis/base/hot_reload_manager.h`:235
+- Brief: Reload a module from a new path without requiring a database restart.
 - Parameters:
   - `module_name` (const std::string &): Logical module name (must be registered).
   - `new_path` (const std::string &): Filesystem path to the updated binary.
-- Return: HotReloadResult describing outcome, duration, and versions.
-- Details: Steps: Optionally save state (if StateSaveCallback is set). Emit BEFORE_UNLOAD. Load new binary via the registered ModuleLoader. On success: unload old binary, emit AFTER_UNLOAD, emit AFTER_LOAD, optionally restore state. On failure: keep old binary running, return error result. module_name Logical module name (must be registered). new_path Filesystem path to the updated binary. HotReloadResult describing outcome, duration, and versions.
+- Return: HotReloadResult describing outcome, duration, and versions. A failed final load reports failure even if emergency restoration is attempted; inspect the manager/loader state before retrying.
+- Details: The candidate is first loaded under a temporary key. If that fails, the current module remains loaded. Otherwise the current module and temporary candidate are unloaded, then the candidate is loaded again under the canonical key. This sequence creates an availability gap. If the final load fails, restoration from the previous path is attempted but its result is not guaranteed. State callbacks and rollback retention are controlled by Config. module_name Logical module name (must be registered). new_path Filesystem path to the updated binary. HotReloadResult describing outcome, duration, and versions. A failed final load reports failure even if emergency restoration is attempted; inspect the manager/loader state before retrying.
 
 #### `void resetStats()`
-- Source: `include/themis/base/hot_reload_manager.h`:332
+- Source: `include/themis/base/hot_reload_manager.h`:336
 - Brief: n/a
 - Parameters: none
 
 #### `bool restoreState(const std::string &name, const std::string &state)`
-- Source: `include/themis/base/hot_reload_manager.h`:378
+- Source: `include/themis/base/hot_reload_manager.h`:382
 - Brief: n/a
 - Parameters:
   - `name` (const std::string &): n/a
   - `state` (const std::string &): n/a
 
 #### `HotReloadResult rollback(const std::string &module_name)`
-- Source: `include/themis/base/hot_reload_manager.h`:243
+- Source: `include/themis/base/hot_reload_manager.h`:247
 - Brief: Roll back to the previous version of a module.
 - Parameters:
   - `module_name` (const std::string &): Logical module name.
@@ -7805,52 +8019,52 @@ Generated snapshot date: 2026-09-20
 - Details: Only available when enableRollback=true and a successful reload has already been performed (making the prior version the backup). module_name Logical module name. HotReloadResult describing rollback outcome.
 
 #### `std::string saveState(const std::string &name)`
-- Source: `include/themis/base/hot_reload_manager.h`:377
+- Source: `include/themis/base/hot_reload_manager.h`:381
 - Brief: n/a
 - Parameters:
   - `name` (const std::string &): n/a
 
 #### `void setSpanEmitter(SpanEmitter emitter)`
-- Source: `include/themis/base/hot_reload_manager.h`:300
+- Source: `include/themis/base/hot_reload_manager.h`:304
 - Brief: Replace the span emitter used by reloadModule() and rollback().
 - Parameters:
   - `emitter` (SpanEmitter): Thread-safe callable that receives SpanEvent values. Must remain valid for the lifetime of this manager.
 - Details: The default emitter is a no-op; replace it with a collecting emitter in tests or with an OpenTelemetry adapter in production to capture spans. emitter Thread-safe callable that receives SpanEvent values. Must remain valid for the lifetime of this manager.
 
 #### `void setStateRestoreCallback(StateRestoreCallback cb)`
-- Source: `include/themis/base/hot_reload_manager.h`:282
+- Source: `include/themis/base/hot_reload_manager.h`:286
 - Brief: n/a
 - Parameters:
   - `cb` (StateRestoreCallback): n/a
 
 #### `void setStateSaveCallback(StateSaveCallback cb)`
-- Source: `include/themis/base/hot_reload_manager.h`:281
+- Source: `include/themis/base/hot_reload_manager.h`:285
 - Brief: n/a
 - Parameters:
   - `cb` (StateSaveCallback): n/a
 
 #### `SpanEmitter spanEmitter() const`
-- Source: `include/themis/base/hot_reload_manager.h`:313
+- Source: `include/themis/base/hot_reload_manager.h`:317
 - Brief: Return the active span emitter by value (thread-safe snapshot).
 - Parameters: none
 - Details: The returned SpanEmitter is a copy taken under a shared lock, so callers receive a stable, independently-owned value. Store the returned emitter by value and pass it by reference into ScopedSpan; do not bind it to a const& or auto& (that would dangle immediately). Returns the current span emitter by value (thread-safe read). Callers must not invoke setSpanEmitter() concurrently with active reload/rollback operations.
 
 #### `void unregisterModule(const std::string &module_name)`
-- Source: `include/themis/base/hot_reload_manager.h`:210
+- Source: `include/themis/base/hot_reload_manager.h`:212
 - Brief: Unregister a module and free any backup slots.
 - Parameters:
   - `module_name` (const std::string &): Logical name previously passed to registerModule().
 - Details: module_name Logical name previously passed to registerModule().
 
 #### `ModuleVersion versionFromLoader(ModuleLoader &loader, const std::string &module_name)`
-- Source: `include/themis/base/hot_reload_manager.h`:380
+- Source: `include/themis/base/hot_reload_manager.h`:384
 - Brief: n/a
 - Parameters:
   - `loader` (ModuleLoader &): n/a
   - `module_name` (const std::string &): n/a
 
 #### `~HotReloadManager()`
-- Source: `include/themis/base/hot_reload_manager.h`:189
+- Source: `include/themis/base/hot_reload_manager.h`:191
 - Brief: n/a
 - Parameters: none
 
@@ -7906,20 +8120,20 @@ Generated snapshot date: 2026-09-20
 ### themis::modules::ModuleDependencyResolver
 
 #### `void clear()`
-- Source: `include/themis/base/module_loader.h`:932
+- Source: `include/themis/base/module_loader.h`:945
 - Brief: Remove all registered module entries.
 - Parameters: none
 - Details: Clear.
 
 #### `std::vector< RegisteredModuleInfo > getRegisteredModules() const`
-- Source: `include/themis/base/module_loader.h`:954
+- Source: `include/themis/base/module_loader.h`:967
 - Brief: Return all registered modules and their dependency declarations.
 - Parameters: none
 - Return: Sorted vector of registered module information.
 - Details: Intended for read-only inspection (e.g., dependency graph visualisation). The returned snapshot is sorted by module name. Sorted vector of registered module information.
 
 #### `bool isVersionCompatible(const std::string &version, const std::string &minVersion, const std::string &maxVersion)`
-- Source: `include/themis/base/module_loader.h`:968
+- Source: `include/themis/base/module_loader.h`:981
 - Brief: Check if a version string satisfies the given constraints.
 - Parameters:
   - `version` (const std::string &): Version to test.
@@ -7929,7 +8143,7 @@ Generated snapshot date: 2026-09-20
 - Details: Supports semantic version strings of the form "major.minor.patch". An empty constraint string is treated as unconstrained (always passes). An empty version satisfies only fully unconstrained dependencies. version Version to test. minVersion Lower bound (inclusive). "" = no lower bound. maxVersion Upper bound (inclusive). "" = no upper bound. true if version satisfies both constraints.
 
 #### `void registerModule(const std::string &name, const std::string &version, const std::vector< ModuleDependency > &deps)`
-- Source: `include/themis/base/module_loader.h`:893
+- Source: `include/themis/base/module_loader.h`:906
 - Brief: Register a module together with its dependency declarations.
 - Parameters:
   - `name` (const std::string &): Input parameter.
@@ -7938,7 +8152,7 @@ Generated snapshot date: 2026-09-20
 - Details: Register Module. Registering a module a second time replaces the previous registration. name Unique module name (e.g., "themis_base"). version Semantic version of this module (e.g., "1.2.3"). May be "". deps Dependency list; may be empty. name Input parameter. version Input parameter. deps Input parameter.
 
 #### `void registerModule(const std::string &name, const std::vector< ModuleDependency > &deps)`
-- Source: `include/themis/base/module_loader.h`:907
+- Source: `include/themis/base/module_loader.h`:920
 - Brief: Convenience overload — registers a module with no version string.
 - Parameters:
   - `name` (const std::string &): Input parameter.
@@ -7946,14 +8160,14 @@ Generated snapshot date: 2026-09-20
 - Details: Register Module. Version constraints declared by other modules against this module will only be satisfied if they are unconstrained (both minVersion and maxVersion are empty). name Unique module name. deps Dependency list; may be empty. name Input parameter. deps Input parameter.
 
 #### `DependencyResolutionResult resolve() const`
-- Source: `include/themis/base/module_loader.h`:915
+- Source: `include/themis/base/module_loader.h`:928
 - Brief: Resolve load order for all registered modules.
 - Parameters: none
 - Return: Resolution result with load order or error information.
 - Details: Resolution result with load order or error information.
 
 #### `DependencyResolutionResult resolveFor(const std::vector< std::string > &moduleNames) const`
-- Source: `include/themis/base/module_loader.h`:926
+- Source: `include/themis/base/module_loader.h`:939
 - Brief: Resolve load order for a specific subset of modules.
 - Parameters:
   - `moduleNames` (const std::vector< std::string > &): Modules to resolve (by name).
@@ -7961,7 +8175,7 @@ Generated snapshot date: 2026-09-20
 - Details: Transitive dependencies that are registered but not in moduleNames are included in the resolution automatically. moduleNames Modules to resolve (by name). Resolution result.
 
 #### `DependencyResolutionResult topologicalSort(const std::vector< std::string > &nodes) const`
-- Source: `include/themis/base/module_loader.h`:980
+- Source: `include/themis/base/module_loader.h`:993
 - Brief: Topological sort (Kahn's algorithm) over the supplied node set.
 - Parameters:
   - `nodes` (const std::vector< std::string > &): n/a
@@ -7982,7 +8196,7 @@ Generated snapshot date: 2026-09-20
 ### themis::modules::ModuleHashVerifier
 
 #### `void addExpectedHash(const std::string &moduleName, const std::string &expectedHash)`
-- Source: `include/themis/module_hash_verifier.h`:110
+- Source: `include/themis/module_hash_verifier.h`:113
 - Brief: Add or update an expected hash in the in-memory manifest.
 - Parameters:
   - `moduleName` (const std::string &): Input parameter.
@@ -7990,7 +8204,7 @@ Generated snapshot date: 2026-09-20
 - Details: Add Expected Hash. moduleName Logical module name (e.g., "themis_storage"). expectedHash Lowercase hex-encoded SHA-256 hash. moduleName Input parameter. expectedHash Input parameter. Calls: spdlog::debug().
 
 #### `void clearManifest()`
-- Source: `include/themis/module_hash_verifier.h`:148
+- Source: `include/themis/module_hash_verifier.h`:151
 - Brief: Remove all entries from the in-memory manifest.
 - Parameters: none
 - Details: Clear Manifest. Calls: clear().
@@ -8004,7 +8218,7 @@ Generated snapshot date: 2026-09-20
 - Details: Compute SHA256. filePath Absolute path to the file. Lowercase hex-encoded 64-character SHA-256 digest, or an empty string on I/O or OpenSSL error. filePath Input parameter. Return value. Calls: file(), spdlog::warn(), EVP_MD_CTX_new(), spdlog::error(), EVP_DigestInit_ex(), EVP_sha256(), EVP_MD_CTX_free(), read().
 
 #### `std::optional< std::string > getExpectedHash(const std::string &moduleName) const`
-- Source: `include/themis/module_hash_verifier.h`:138
+- Source: `include/themis/module_hash_verifier.h`:141
 - Brief: Look up the expected hash for moduleName in the manifest.
 - Parameters:
   - `moduleName` (const std::string &): Module name (key in the manifest).
@@ -8012,20 +8226,20 @@ Generated snapshot date: 2026-09-20
 - Details: Does NOT open any file; queries only the in-memory manifest loaded via loadManifest() or populated via addExpectedHash(). Intended for use by callers (e.g. ModuleLoader) that have already computed the file hash and want to avoid hashing the file a second time. moduleName Module name (key in the manifest). The expected hex-encoded SHA-256 string, or an empty optional if moduleName is not in the manifest.
 
 #### `bool loadManifest(const std::string &manifestPath)`
-- Source: `include/themis/module_hash_verifier.h`:94
+- Source: `include/themis/module_hash_verifier.h`:97
 - Brief: Load (or replace) the in-memory hash manifest from a JSON file.
 - Parameters:
   - `manifestPath` (const std::string &): Input parameter.
-- Return: true on success, false on I/O or parse error.
-- Details: Load Manifest. The file must contain a JSON object whose keys are module names and whose values are hex-encoded SHA-256 hash strings. manifestPath Path to the JSON manifest file. true on success, false on I/O or parse error. manifestPath Input parameter. True when the operation succeeds. Calls: file(), spdlog::error(), is_object(), clear(), items(), is_string(), spdlog::warn(), spdlog::info().
+- Return: true on success, false on I/O, parse, empty-manifest, or schema validation error.
+- Details: Load Manifest. The file must contain a JSON object whose keys are module names and whose values are lowercase, 64-character SHA-256 hex strings. The manifest must not be empty. Any malformed entry rejects the complete replacement, preserving the previously active manifest. manifestPath Path to the JSON manifest file. true on success, false on I/O, parse, empty-manifest, or schema validation error. manifestPath Input parameter. True when the operation succeeds. Calls: file(), spdlog::error(), is_object(), clear(), items(), is_string(), spdlog::warn(), spdlog::info().
 
 #### `size_t manifestSize() const`
-- Source: `include/themis/module_hash_verifier.h`:143
+- Source: `include/themis/module_hash_verifier.h`:146
 - Brief: Number of entries currently in the in-memory manifest.
 - Parameters: none
 
 #### `bool saveManifest(const std::string &outputPath) const`
-- Source: `include/themis/module_hash_verifier.h`:102
+- Source: `include/themis/module_hash_verifier.h`:105
 - Brief: Save the current in-memory manifest to a JSON file.
 - Parameters:
   - `outputPath` (const std::string &): Destination file (created or overwritten).
@@ -8042,7 +8256,7 @@ Generated snapshot date: 2026-09-20
 - Details: Verify Hash. modulePath Absolute path to the module file. expectedHash Lowercase hex-encoded expected SHA-256 digest. true if the computed hash matches expectedHash exactly. modulePath Input parameter. expectedHash Input parameter. True when the operation succeeds. Calls: computeSHA256(), empty(), spdlog::error().
 
 #### `ModuleHashVerificationResult verifyModule(const std::string &moduleName, const std::string &modulePath) const`
-- Source: `include/themis/module_hash_verifier.h`:123
+- Source: `include/themis/module_hash_verifier.h`:126
 - Brief: Verify a module file against the entry in the loaded manifest.
 - Parameters:
   - `moduleName` (const std::string &): Module name (key in the manifest).
@@ -8053,50 +8267,50 @@ Generated snapshot date: 2026-09-20
 ### themis::modules::ModuleLoader
 
 #### `ModuleLoader()`
-- Source: `include/themis/base/module_loader.h`:352
+- Source: `include/themis/base/module_loader.h`:356
 - Brief: n/a
 - Parameters: none
 
 #### `ModuleLoader(const ModuleLoader &)=delete`
-- Source: `include/themis/base/module_loader.h`:356
+- Source: `include/themis/base/module_loader.h`:360
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ModuleLoader &): n/a
 
 #### `void addBlacklistedHash(const std::string &hash)`
-- Source: `include/themis/base/module_loader.h`:428
+- Source: `include/themis/base/module_loader.h`:434
 - Brief: Add a hash to the module blacklist.
 - Parameters:
   - `hash` (const std::string &): Input parameter.
 - Details: Add Blacklisted Hash. hash SHA-256 hash to blacklist hash Input parameter. Implements addBlacklistedHash without additional internal calls.
 
 #### `void addWhitelistedHash(const std::string &hash)`
-- Source: `include/themis/base/module_loader.h`:422
+- Source: `include/themis/base/module_loader.h`:428
 - Brief: Add a hash to the module whitelist.
 - Parameters:
   - `hash` (const std::string &): Input parameter.
 - Details: Add Whitelisted Hash. hash SHA-256 hash to whitelist hash Input parameter. Implements addWhitelistedHash without additional internal calls.
 
 #### `uint64_t calculateBackoffTime(uint32_t consecutiveFailures) const`
-- Source: `include/themis/base/module_loader.h`:740
+- Source: `include/themis/base/module_loader.h`:746
 - Brief: n/a
 - Parameters:
   - `consecutiveFailures` (uint32_t): n/a
 
 #### `std::string calculateModuleHash(const std::string &modulePath)`
-- Source: `include/themis/base/module_loader.h`:727
+- Source: `include/themis/base/module_loader.h`:734
 - Brief: n/a
 - Parameters:
   - `modulePath` (const std::string &): n/a
 
 #### `ErrorCategory categorizeError(ModuleErrorCode code) const`
-- Source: `include/themis/base/module_loader.h`:734
+- Source: `include/themis/base/module_loader.h`:740
 - Brief: n/a
 - Parameters:
   - `code` (ModuleErrorCode): n/a
 
 #### `bool checkQuarantine(const std::string &modulePath, ModuleVerificationResult &result)`
-- Source: `include/themis/base/module_loader.h`:741
+- Source: `include/themis/base/module_loader.h`:747
 - Brief: Check Quarantine.
 - Parameters:
   - `modulePath` (const std::string &): Input parameter.
@@ -8105,27 +8319,27 @@ Generated snapshot date: 2026-09-20
 - Details: modulePath Input parameter. result Input/output parameter. True when the operation succeeds. Calls: find(), end(), isQuarantined(), getErrorMessage(), std::to_string(), spdlog::error(), std::time(), canRetry().
 
 #### `void clearFailureHistory(const std::string &modulePath)`
-- Source: `include/themis/base/module_loader.h`:454
+- Source: `include/themis/base/module_loader.h`:460
 - Brief: Clear failure history for a module.
 - Parameters:
   - `modulePath` (const std::string &): Input parameter.
 - Details: Clear Failure History. modulePath Path to module modulePath Input parameter. Calls: find(), end(), isQuarantined(), erase(), spdlog::info().
 
 #### `void clearHealthChecks()`
-- Source: `include/themis/base/module_loader.h`:496
+- Source: `include/themis/base/module_loader.h`:502
 - Brief: Clear all registered health checks.
 - Parameters: none
 - Details: Clear Health Checks. Calls: clear(), spdlog::info().
 
 #### `void configureWatchdog(const WatchdogConfig &config)`
-- Source: `include/themis/base/module_loader.h`:567
+- Source: `include/themis/base/module_loader.h`:573
 - Brief: Configure the watchdog before starting it.
 - Parameters:
   - `config` (const WatchdogConfig &): Input parameter.
 - Details: Configure Watchdog. May be called before or after startWatchdog(); if called while the watchdog is running the new settings take effect on the next sweep. config Watchdog configuration parameters. config Input parameter. Calls: lk(), spdlog::info().
 
 #### `bool exportAuditLog(const std::string &outputPath) const`
-- Source: `include/themis/base/module_loader.h`:540
+- Source: `include/themis/base/module_loader.h`:546
 - Brief: Export security audit log.
 - Parameters:
   - `outputPath` (const std::string &): Path to export JSON audit log
@@ -8133,49 +8347,35 @@ Generated snapshot date: 2026-09-20
 - Details: outputPath Path to export JSON audit log true if successful, false otherwise
 
 #### `ModuleMetadata extractMetadataFromHandle(void *handle)`
-- Source: `include/themis/base/module_loader.h`:749
+- Source: `include/themis/base/module_loader.h`:755
 - Brief: Extract Metadata From Handle.
 - Parameters:
   - `handle` (void *): Input/output parameter.
 - Return: Return value.
 - Details: handle Input/output parameter. Return value. Calls: uint32_t(), getSymbol(), getVersionStr(), getAbiVersion(), getBuildId(), getMajor(), getMinor(), getPatch().
 
-#### `ModuleMetadata extractModuleMetadata(const std::string &modulePath)`
-- Source: `include/themis/base/module_loader.h`:732
-- Brief: n/a
-- Parameters:
-  - `modulePath` (const std::string &): n/a
-
 #### `std::vector< LoadedModule > getAllLoadedModules() const`
-- Source: `include/themis/base/module_loader.h`:404
+- Source: `include/themis/base/module_loader.h`:408
 - Brief: Get all loaded modules.
 - Parameters: none
 - Return: Vector of all loaded modules
 - Details: Vector of all loaded modules
 
 #### `std::map< std::string, WatchdogModuleStats > getAllWatchdogStats() const`
-- Source: `include/themis/base/module_loader.h`:606
+- Source: `include/themis/base/module_loader.h`:612
 - Brief: Get watchdog statistics for all tracked modules.
 - Parameters: none
 - Return: Map from module name to watchdog stats.
 - Details: Map from module name to watchdog stats.
 
-#### `ModuleMetadata getCachedMetadata(const std::string &modulePath)`
-- Source: `include/themis/base/module_loader.h`:750
-- Brief: Get Cached Metadata.
-- Parameters:
-  - `modulePath` (const std::string &): Input parameter.
-- Return: Return value.
-- Details: modulePath Input parameter. Return value. Calls: find(), end(), spdlog::debug(), extractModuleMetadata(), isValid().
-
 #### `std::string getErrorMessage(ModuleErrorCode code) const`
-- Source: `include/themis/base/module_loader.h`:733
+- Source: `include/themis/base/module_loader.h`:739
 - Brief: n/a
 - Parameters:
   - `code` (ModuleErrorCode): n/a
 
 #### `std::optional< ModuleFailureHistory > getFailureHistory(const std::string &modulePath) const`
-- Source: `include/themis/base/module_loader.h`:435
+- Source: `include/themis/base/module_loader.h`:441
 - Brief: Get failure history for a module.
 - Parameters:
   - `modulePath` (const std::string &): Path to module
@@ -8183,7 +8383,7 @@ Generated snapshot date: 2026-09-20
 - Details: modulePath Path to module Optional failure history (nullopt if no failures)
 
 #### `std::vector< HealthCheckResult > getHealthCheckResults(const std::string &moduleName) const`
-- Source: `include/themis/base/module_loader.h`:510
+- Source: `include/themis/base/module_loader.h`:516
 - Brief: Get health check results for a module.
 - Parameters:
   - `moduleName` (const std::string &): Name of the module
@@ -8191,14 +8391,14 @@ Generated snapshot date: 2026-09-20
 - Details: moduleName Name of the module Vector of health check results
 
 #### `ModuleMetrics getMetrics() const`
-- Source: `include/themis/base/module_loader.h`:460
+- Source: `include/themis/base/module_loader.h`:466
 - Brief: Get current module metrics.
 - Parameters: none
 - Return: Current metrics snapshot
 - Details: Current metrics snapshot
 
 #### `std::optional< LoadedModule > getModuleInfo(const std::string &moduleName) const`
-- Source: `include/themis/base/module_loader.h`:398
+- Source: `include/themis/base/module_loader.h`:402
 - Brief: Get information about a loaded module.
 - Parameters:
   - `moduleName` (const std::string &): Name of the module
@@ -8206,7 +8406,7 @@ Generated snapshot date: 2026-09-20
 - Details: moduleName Name of the module Optional module info (nullopt if not loaded)
 
 #### `std::string getModuleNameFromPath(const std::string &path)`
-- Source: `include/themis/base/module_loader.h`:728
+- Source: `include/themis/base/module_loader.h`:735
 - Brief: Get Module Name From Path.
 - Parameters:
   - `path` (const std::string &): Input parameter.
@@ -8214,7 +8414,7 @@ Generated snapshot date: 2026-09-20
 - Details: path Input parameter. Return value. Calls: p(), stem(), string(), rfind(), substr().
 
 #### `std::vector< themis::acceleration::PluginSecurityEvent > getPluginAuditTrail(const std::string &modulePath) const`
-- Source: `include/themis/base/module_loader.h`:553
+- Source: `include/themis/base/module_loader.h`:559
 - Brief: Get the per-plugin audit trail (load, unload, errors).
 - Parameters:
   - `modulePath` (const std::string &): Full path to the module (as supplied to loadModule)
@@ -8222,14 +8422,14 @@ Generated snapshot date: 2026-09-20
 - Details: Returns all recorded security and lifecycle events for the given module path in chronological order. Events include PLUGIN_LOADED, PLUGIN_UNLOADED, PLUGIN_LOAD_FAILED, and related security events. modulePath Full path to the module (as supplied to loadModule) Vector of audit events for that specific plugin
 
 #### `std::vector< std::string > getQuarantinedModules() const`
-- Source: `include/themis/base/module_loader.h`:441
+- Source: `include/themis/base/module_loader.h`:447
 - Brief: Get all quarantined modules.
 - Parameters: none
 - Return: Vector of quarantined module paths
 - Details: Vector of quarantined module paths
 
 #### `void * getSymbol(void *handle, const std::string &symbolName)`
-- Source: `include/themis/base/module_loader.h`:723
+- Source: `include/themis/base/module_loader.h`:730
 - Brief: Get Symbol.
 - Parameters:
   - `handle` (void *): Input/output parameter.
@@ -8238,7 +8438,7 @@ Generated snapshot date: 2026-09-20
 - Details: handle Input/output parameter. symbolName Input parameter. Pointer to the result. Calls: GetProcAddress(), c_str(), dlsym().
 
 #### `std::optional< WatchdogModuleStats > getWatchdogStats(const std::string &moduleName) const`
-- Source: `include/themis/base/module_loader.h`:599
+- Source: `include/themis/base/module_loader.h`:605
 - Brief: Get watchdog statistics for a specific module.
 - Parameters:
   - `moduleName` (const std::string &): Name of the module.
@@ -8246,7 +8446,7 @@ Generated snapshot date: 2026-09-20
 - Details: moduleName Name of the module. Optional stats (nullopt if module not tracked).
 
 #### `bool isABICompatible(const ModuleMetadata &metadata) const`
-- Source: `include/themis/base/module_loader.h`:472
+- Source: `include/themis/base/module_loader.h`:478
 - Brief: Check if ABI is compatible with ThemisDB.
 - Parameters:
   - `metadata` (const ModuleMetadata &): Module metadata to check
@@ -8254,7 +8454,7 @@ Generated snapshot date: 2026-09-20
 - Details: metadata Module metadata to check true if compatible, false otherwise
 
 #### `bool isModuleLoaded(const std::string &moduleName) const`
-- Source: `include/themis/base/module_loader.h`:391
+- Source: `include/themis/base/module_loader.h`:395
 - Brief: Check if a module is loaded.
 - Parameters:
   - `moduleName` (const std::string &): Name of the module
@@ -8262,7 +8462,7 @@ Generated snapshot date: 2026-09-20
 - Details: moduleName Name of the module true if loaded, false otherwise
 
 #### `bool isThemisModule(const std::string &filename)`
-- Source: `include/themis/base/module_loader.h`:729
+- Source: `include/themis/base/module_loader.h`:736
 - Brief: Is Themis Module.
 - Parameters:
   - `filename` (const std::string &): Input parameter.
@@ -8270,12 +8470,12 @@ Generated snapshot date: 2026-09-20
 - Details: filename Input parameter. True when the operation succeeds. Calls: rfind().
 
 #### `bool isWatchdogRunning() const`
-- Source: `include/themis/base/module_loader.h`:591
+- Source: `include/themis/base/module_loader.h`:597
 - Brief: Return true if the watchdog background thread is running.
 - Parameters: none
 
 #### `size_t loadAllModules(const std::string &moduleDirectory)`
-- Source: `include/themis/base/module_loader.h`:373
+- Source: `include/themis/base/module_loader.h`:377
 - Brief: Load all required modules from a directory.
 - Parameters:
   - `moduleDirectory` (const std::string &): Input parameter.
@@ -8283,7 +8483,7 @@ Generated snapshot date: 2026-09-20
 - Details: Load All Modules. moduleDirectory Directory containing themis_* modules Number of successfully loaded modules moduleDirectory Input parameter. Return value. Calls: spdlog::info(), std::filesystem::exists(), spdlog::error(), std::filesystem::directory_iterator(), is_regular_file(), path(), filename(), string().
 
 #### `void * loadLibrary(const std::string &path)`
-- Source: `include/themis/base/module_loader.h`:721
+- Source: `include/themis/base/module_loader.h`:728
 - Brief: ============================================================================ Platform-independent OS loader primitives ============================================================================
 - Parameters:
   - `path` (const std::string &): Input parameter.
@@ -8291,7 +8491,7 @@ Generated snapshot date: 2026-09-20
 - Details: path Input parameter. Pointer to the result. Calls: LoadLibraryA(), c_str(), dlopen().
 
 #### `ModuleVerificationResult loadModule(const std::string &modulePath, const std::string &moduleName)`
-- Source: `include/themis/base/module_loader.h`:365
+- Source: `include/themis/base/module_loader.h`:369
 - Brief: Load a ThemisDB module with security verification.
 - Parameters:
   - `modulePath` (const std::string &): Input parameter.
@@ -8300,27 +8500,27 @@ Generated snapshot date: 2026-09-20
 - Details: Load Module. modulePath Full path to the module DLL/SO moduleName Expected module name (e.g., "themis_storage") Verification result with success status modulePath Input parameter. moduleName Input parameter. Return value. Calls: std::chrono::steady_clock::now(), std::time(), spdlog::info(), checkQuarantine(), updateMetrics(), isModuleLoaded(), categorizeError(), getErrorMessage().
 
 #### `uint64_t nowMs()`
-- Source: `include/themis/base/module_loader.h`:758
+- Source: `include/themis/base/module_loader.h`:763
 - Brief: Now Ms.
 - Parameters: none
 - Return: Return value.
 - Details: Return value. Calls: std::chrono::steady_clock::now(), time_since_epoch(), count().
 
 #### `ModuleLoader & operator=(const ModuleLoader &)=delete`
-- Source: `include/themis/base/module_loader.h`:357
+- Source: `include/themis/base/module_loader.h`:361
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ModuleLoader &): n/a
 
 #### `void quarantineModule(const std::string &modulePath)`
-- Source: `include/themis/base/module_loader.h`:739
+- Source: `include/themis/base/module_loader.h`:745
 - Brief: Quarantine Module.
 - Parameters:
   - `modulePath` (const std::string &): Input parameter.
 - Details: modulePath Input parameter. Calls: find(), end(), std::time(), spdlog::critical().
 
 #### `std::optional< LoadStage > queryModuleStage(const std::string &moduleName) const`
-- Source: `include/themis/base/module_loader.h`:503
+- Source: `include/themis/base/module_loader.h`:509
 - Brief: Query current load stage of a module.
 - Parameters:
   - `moduleName` (const std::string &): Name of the module
@@ -8328,7 +8528,7 @@ Generated snapshot date: 2026-09-20
 - Details: moduleName Name of the module Optional load stage (nullopt if not found)
 
 #### `void recordFailure(const std::string &modulePath, ModuleErrorCode errorCode, const std::string &errorMessage)`
-- Source: `include/themis/base/module_loader.h`:737
+- Source: `include/themis/base/module_loader.h`:743
 - Brief: Record Failure.
 - Parameters:
   - `modulePath` (const std::string &): Input parameter.
@@ -8337,7 +8537,7 @@ Generated snapshot date: 2026-09-20
 - Details: modulePath Input parameter. errorCode Input parameter. errorMessage Input parameter. Calls: std::time(), push_back(), calculateBackoffTime(), spdlog::warn(), shouldQuarantine(), quarantineModule().
 
 #### `void registerHealthCheck(const std::string &checkName, HealthCheckFunction checkFunc)`
-- Source: `include/themis/base/module_loader.h`:491
+- Source: `include/themis/base/module_loader.h`:497
 - Brief: Register a health check function.
 - Parameters:
   - `checkName` (const std::string &): Input parameter.
@@ -8345,7 +8545,7 @@ Generated snapshot date: 2026-09-20
 - Details: Register Health Check. checkName Unique name for this health check checkFunc Health check function checkName Input parameter. checkFunc Input parameter. Calls: spdlog::info().
 
 #### `bool releaseFromQuarantine(const std::string &modulePath)`
-- Source: `include/themis/base/module_loader.h`:448
+- Source: `include/themis/base/module_loader.h`:454
 - Brief: Release a module from quarantine.
 - Parameters:
   - `modulePath` (const std::string &): Input parameter.
@@ -8353,19 +8553,19 @@ Generated snapshot date: 2026-09-20
 - Details: Release From Quarantine. modulePath Path to module to release true if released, false if not quarantined modulePath Input parameter. True when the operation succeeds. Calls: find(), end(), isQuarantined(), spdlog::info().
 
 #### `void resetMetrics()`
-- Source: `include/themis/base/module_loader.h`:465
+- Source: `include/themis/base/module_loader.h`:471
 - Brief: Reset all metrics to zero.
 - Parameters: none
 - Details: Reset Metrics. Calls: ModuleMetrics(), spdlog::info().
 
 #### `void resetWatchdogStats()`
-- Source: `include/themis/base/module_loader.h`:614
+- Source: `include/themis/base/module_loader.h`:620
 - Brief: Reset watchdog statistics for all modules.
 - Parameters: none
 - Details: Reset Watchdog Stats. Clears restart counts, failure counters, and permanently_failed flags. Does not stop the watchdog if it is running. Calls: lk(), clear(), spdlog::info().
 
 #### `bool runHealthChecks(LoadedModule &module, ModuleVerificationResult &result)`
-- Source: `include/themis/base/module_loader.h`:748
+- Source: `include/themis/base/module_loader.h`:754
 - Brief: Run Health Checks.
 - Parameters:
   - `module` (LoadedModule &): Input/output parameter.
@@ -8374,14 +8574,16 @@ Generated snapshot date: 2026-09-20
 - Details: module Input/output parameter. result Input/output parameter. True when the operation succeeds. Calls: empty(), spdlog::debug(), spdlog::info(), size(), std::chrono::steady_clock::now(), checkFunc(), count(), push_back().
 
 #### `void setAllowUnsigned(bool allow)`
-- Source: `include/themis/base/module_loader.h`:416
-- Brief: Set whether to allow unsigned modules.
+- Source: `include/themis/base/module_loader.h`:422
+- Brief: Configure the unsigned-module compatibility flag.
 - Parameters:
   - `allow` (bool): Input parameter.
-- Details: Set Allow Unsigned. allow If true, allow unsigned modules (development mode) allow Input parameter. Implements setAllowUnsigned without additional internal calls.
+- Throws:
+  - std::invalid_argument: if allow is true.
+- Details: Set Allow Unsigned. allow Must be false; unsigned modules are never accepted. std::invalid_argument if allow is true. allow Input parameter. Implements setAllowUnsigned without additional internal calls.
 
 #### `bool setHashManifest(const std::string &manifestPath)`
-- Source: `include/themis/base/module_loader.h`:533
+- Source: `include/themis/base/module_loader.h`:539
 - Brief: Load a SHA-256 hash manifest for module integrity verification.
 - Parameters:
   - `manifestPath` (const std::string &): Input parameter.
@@ -8389,73 +8591,75 @@ Generated snapshot date: 2026-09-20
 - Details: Set Hash Manifest. When a manifest is set, every call to loadModule() verifies the module's SHA-256 hash against the manifest entry for that module name. If the module name is present in the manifest and the hashes do not match, the load is rejected with HASH_MISMATCH. Modules not listed in the manifest are still loaded — the manifest acts as an integrity verification list for known modules, not a global block/allowlist. manifestPath Path to JSON manifest file (format: { "moduleName": "hex-sha256", … }). true if manifest was loaded successfully, false on I/O or parse error. manifestPath Input parameter. True when the operation succeeds. Calls: loadManifest(), spdlog::info(), manifestSize(), spdlog::error().
 
 #### `void setMaxBackoffSeconds(uint32_t maxSeconds)`
-- Source: `include/themis/base/module_loader.h`:484
+- Source: `include/themis/base/module_loader.h`:490
 - Brief: Set maximum backoff time in seconds.
 - Parameters:
   - `maxSeconds` (uint32_t): Input parameter.
 - Details: Set Max Backoff Seconds. maxSeconds Maximum backoff time (default: 300 = 5 minutes) maxSeconds Input parameter. Calls: spdlog::info().
 
 #### `void setQuarantineThreshold(uint32_t threshold)`
-- Source: `include/themis/base/module_loader.h`:478
+- Source: `include/themis/base/module_loader.h`:484
 - Brief: Set quarantine threshold (consecutive failures before quarantine).
 - Parameters:
   - `threshold` (uint32_t): Input parameter.
 - Details: Set Quarantine Threshold. threshold Number of failures (default: 3) threshold Input parameter. Calls: spdlog::info().
 
 #### `void setRequireSignature(bool require)`
-- Source: `include/themis/base/module_loader.h`:410
-- Brief: Set whether to require signature verification.
+- Source: `include/themis/base/module_loader.h`:415
+- Brief: Require signed and signer-pinned module verification.
 - Parameters:
   - `require` (bool): Input parameter.
-- Details: Set Require Signature. require If true, reject unsigned modules (production mode) require Input parameter. Implements setRequireSignature without additional internal calls.
+- Throws:
+  - std::invalid_argument: if require is false.
+- Details: Set Require Signature. require Must be true; disabling verification is invalid. std::invalid_argument if require is false. require Input parameter. Implements setRequireSignature without additional internal calls.
 
 #### `void setStagedLoadingEnabled(bool enable)`
-- Source: `include/themis/base/module_loader.h`:516
+- Source: `include/themis/base/module_loader.h`:522
 - Brief: Enable or disable staged loading.
 - Parameters:
   - `enable` (bool): Input parameter.
 - Details: Set Staged Loading Enabled. enable If true, use staged loading; if false, load directly enable Input parameter. Calls: spdlog::info().
 
 #### `bool shouldQuarantine(const std::string &modulePath) const`
-- Source: `include/themis/base/module_loader.h`:738
+- Source: `include/themis/base/module_loader.h`:744
 - Brief: n/a
 - Parameters:
   - `modulePath` (const std::string &): n/a
 
 #### `void startWatchdog()`
-- Source: `include/themis/base/module_loader.h`:578
+- Source: `include/themis/base/module_loader.h`:584
 - Brief: Start the watchdog background thread.
 - Parameters: none
 - Details: Start Watchdog. The thread performs periodic health checks on all loaded modules and automatically restarts any module that fails its checks, applying exponential backoff between successive restart attempts. Calling startWatchdog() while it is already running is a no-op. Calls: exchange(), std::thread(), watchdogLoop(), spdlog::info().
 
 #### `void stopWatchdog()`
-- Source: `include/themis/base/module_loader.h`:586
+- Source: `include/themis/base/module_loader.h`:592
 - Brief: Stop the watchdog background thread.
 - Parameters: none
 - Details: Stop Watchdog. Blocks until the background thread has exited. Calling stopWatchdog() when the watchdog is not running is a no-op. Calls: exchange(), notify_all(), joinable(), join(), spdlog::info().
 
 #### `void unloadAllModules()`
-- Source: `include/themis/base/module_loader.h`:384
+- Source: `include/themis/base/module_loader.h`:388
 - Brief: Unload all modules.
 - Parameters: none
 - Details: Unload All Modules. Calls: lk(), spdlog::info(), size(), PluginSecurityAuditor::instance(), std::time(), logEvent(), unloadLibrary(), ModuleRegistry::instance().
 
 #### `void unloadLibrary(void *handle)`
-- Source: `include/themis/base/module_loader.h`:722
+- Source: `include/themis/base/module_loader.h`:729
 - Brief: Unload Library.
 - Parameters:
   - `handle` (void *): Input/output parameter.
 - Details: handle Input/output parameter. Calls: FreeLibrary(), dlclose().
 
 #### `void unloadModule(const std::string &moduleName)`
-- Source: `include/themis/base/module_loader.h`:379
+- Source: `include/themis/base/module_loader.h`:383
 - Brief: Unload a specific module.
 - Parameters:
   - `moduleName` (const std::string &): Input parameter.
 - Details: Unload Module. moduleName Name of the module to unload moduleName Input parameter. Calls: lk(), find(), end(), spdlog::info(), std::time(), PluginSecurityAuditor::instance(), logEvent(), unloadLibrary().
 
 #### `void updateMetrics(bool success, uint64_t durationMs, ModuleErrorCode errorCode)`
-- Source: `include/themis/base/module_loader.h`:744
+- Source: `include/themis/base/module_loader.h`:750
 - Brief: Update Metrics.
 - Parameters:
   - `success` (bool): Input parameter.
@@ -8464,7 +8668,7 @@ Generated snapshot date: 2026-09-20
 - Details: success Input parameter. durationMs Input parameter. errorCode Input parameter. Calls: std::min(), std::max().
 
 #### `bool updateModuleStage(const std::string &moduleName, LoadStage newStage)`
-- Source: `include/themis/base/module_loader.h`:747
+- Source: `include/themis/base/module_loader.h`:753
 - Brief: Update Module Stage.
 - Parameters:
   - `moduleName` (const std::string &): Input parameter.
@@ -8473,32 +8677,32 @@ Generated snapshot date: 2026-09-20
 - Details: moduleName Input parameter. newStage Input parameter. True when the operation succeeds. Calls: lk(), find(), end(), spdlog::debug().
 
 #### `bool verifyModuleSignature(const std::string &modulePath, std::string &errorMessage)`
-- Source: `include/themis/base/module_loader.h`:726
+- Source: `include/themis/base/module_loader.h`:733
 - Brief: n/a
 - Parameters:
   - `modulePath` (const std::string &): n/a
   - `errorMessage` (std::string &): n/a
 
 #### `uint64_t watchdogCalculateBackoff(uint32_t consecutiveFailures) const`
-- Source: `include/themis/base/module_loader.h`:757
+- Source: `include/themis/base/module_loader.h`:762
 - Brief: n/a
 - Parameters:
   - `consecutiveFailures` (uint32_t): n/a
 
 #### `void watchdogCheckAllModules()`
-- Source: `include/themis/base/module_loader.h`:754
+- Source: `include/themis/base/module_loader.h`:759
 - Brief: Watchdog Check All Modules.
 - Parameters: none
 - Details: Calls: lk(), emplace_back(), load(), find(), end(), empty(), watchdogRunHealthChecks(), nowMs().
 
 #### `void watchdogLoop()`
-- Source: `include/themis/base/module_loader.h`:753
+- Source: `include/themis/base/module_loader.h`:758
 - Brief: Watchdog Loop.
 - Parameters: none
 - Details: Calls: spdlog::debug(), load(), lk(), wait_for(), std::chrono::milliseconds(), watchdogCheckAllModules().
 
 #### `bool watchdogRestartModule(WatchdogModuleStats &stats, const std::string &modulePath)`
-- Source: `include/themis/base/module_loader.h`:756
+- Source: `include/themis/base/module_loader.h`:761
 - Brief: Watchdog Restart Module.
 - Parameters:
   - `stats` (WatchdogModuleStats &): Input/output parameter.
@@ -8507,7 +8711,7 @@ Generated snapshot date: 2026-09-20
 - Details: stats Input/output parameter. modulePath Input parameter. True when the operation succeeds. Calls: spdlog::info(), unloadModule(), loadModule(), nowMs(), watchdogCalculateBackoff(), spdlog::error().
 
 #### `bool watchdogRunHealthChecks(LoadedModule &module, std::string &errorMessage)`
-- Source: `include/themis/base/module_loader.h`:755
+- Source: `include/themis/base/module_loader.h`:760
 - Brief: Watchdog Run Health Checks.
 - Parameters:
   - `module` (LoadedModule &): Input/output parameter.
@@ -8516,7 +8720,7 @@ Generated snapshot date: 2026-09-20
 - Details: module Input/output parameter. errorMessage Input/output parameter. True when the operation succeeds. Calls: empty(), checkFunc(), what().
 
 #### `~ModuleLoader()`
-- Source: `include/themis/base/module_loader.h`:353
+- Source: `include/themis/base/module_loader.h`:357
 - Brief: n/a
 - Parameters: none
 
@@ -8542,62 +8746,62 @@ Generated snapshot date: 2026-09-20
 ### themis::modules::ModuleRegistry
 
 #### `ModuleRegistry()=default`
-- Source: `include/themis/base/module_loader.h`:836
+- Source: `include/themis/base/module_loader.h`:849
 - Brief: n/a
 - Parameters: none
 
 #### `ModuleRegistry(const ModuleRegistry &)=delete`
-- Source: `include/themis/base/module_loader.h`:838
+- Source: `include/themis/base/module_loader.h`:851
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ModuleRegistry &): n/a
 
 #### `void clear()`
-- Source: `include/themis/base/module_loader.h`:833
+- Source: `include/themis/base/module_loader.h`:846
 - Brief: Clear all registrations (for testing).
 - Parameters: none
 - Details: Clear. Implements clear without additional internal calls.
 
 #### `std::vector< LoadedModule > getAllModules() const`
-- Source: `include/themis/base/module_loader.h`:828
+- Source: `include/themis/base/module_loader.h`:841
 - Brief: Get all registered modules.
 - Parameters: none
 
 #### `ModuleRegistry & instance()`
-- Source: `include/themis/base/module_loader.h`:808
+- Source: `include/themis/base/module_loader.h`:821
 - Brief: Instance.
 - Parameters: none
 - Return: Return value.
 - Details: Return value. Implements instance without additional internal calls.
 
 #### `bool isRegistered(const std::string &moduleName) const`
-- Source: `include/themis/base/module_loader.h`:823
+- Source: `include/themis/base/module_loader.h`:836
 - Brief: Check if module is registered.
 - Parameters:
   - `moduleName` (const std::string &): n/a
 
 #### `ModuleRegistry & operator=(const ModuleRegistry &)=delete`
-- Source: `include/themis/base/module_loader.h`:839
+- Source: `include/themis/base/module_loader.h`:852
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ModuleRegistry &): n/a
 
 #### `void registerModule(const LoadedModule &module)`
-- Source: `include/themis/base/module_loader.h`:813
+- Source: `include/themis/base/module_loader.h`:826
 - Brief: Register a loaded module.
 - Parameters:
   - `module` (const LoadedModule &): Input parameter.
 - Details: Register Module. module Input parameter. Calls: push_back(), spdlog::debug().
 
 #### `void unregisterModule(const std::string &moduleName)`
-- Source: `include/themis/base/module_loader.h`:818
+- Source: `include/themis/base/module_loader.h`:831
 - Brief: Unregister a module.
 - Parameters:
   - `moduleName` (const std::string &): Input parameter.
 - Details: Unregister Module. moduleName Input parameter. Calls: std::find_if(), begin(), end(), erase(), spdlog::debug().
 
 #### `~ModuleRegistry()=default`
-- Source: `include/themis/base/module_loader.h`:837
+- Source: `include/themis/base/module_loader.h`:850
 - Brief: n/a
 - Parameters: none
 
@@ -8735,26 +8939,26 @@ Generated snapshot date: 2026-09-20
 ### themis::modules::ModuleSecurityVerifier
 
 #### `ModuleSecurityVerifier()`
-- Source: `include/themis/base/module_loader.h`:769
+- Source: `include/themis/base/module_loader.h`:774
 - Brief: n/a
 - Parameters: none
 
 #### `void addBlacklistedHash(const std::string &hash)`
-- Source: `include/themis/base/module_loader.h`:793
+- Source: `include/themis/base/module_loader.h`:806
 - Brief: Add Blacklisted Hash.
 - Parameters:
   - `hash` (const std::string &): Input parameter.
 - Details: hash Input parameter. Implements addBlacklistedHash without additional internal calls.
 
 #### `void addWhitelistedHash(const std::string &hash)`
-- Source: `include/themis/base/module_loader.h`:792
+- Source: `include/themis/base/module_loader.h`:805
 - Brief: Add Whitelisted Hash.
 - Parameters:
   - `hash` (const std::string &): Input parameter.
 - Details: hash Input parameter. Implements addWhitelistedHash without additional internal calls.
 
 #### `std::string calculateFileHash(const std::string &modulePath)`
-- Source: `include/themis/base/module_loader.h`:785
+- Source: `include/themis/base/module_loader.h`:790
 - Brief: Calculate SHA-256 hash of module file.
 - Parameters:
   - `modulePath` (const std::string &): Input parameter.
@@ -8762,21 +8966,25 @@ Generated snapshot date: 2026-09-20
 - Details: Calculate File Hash. modulePath Path to module file Hex-encoded SHA-256 hash (empty string on error) modulePath Input parameter. Return value. Implements calculateFileHash without additional internal calls.
 
 #### `void setAllowUnsigned(bool allow)`
-- Source: `include/themis/base/module_loader.h`:791
-- Brief: Set Allow Unsigned.
+- Source: `include/themis/base/module_loader.h`:804
+- Brief: Configure unsigned-module handling.
 - Parameters:
   - `allow` (bool): Input parameter.
-- Details: allow Input parameter. Implements setAllowUnsigned without additional internal calls.
+- Throws:
+  - std::invalid_argument: if allow is true.
+- Details: Set Allow Unsigned. allow Must be false; unsigned modules are never accepted. std::invalid_argument if allow is true. allow Input parameter. Implements setAllowUnsigned without additional internal calls.
 
 #### `void setRequireSignature(bool require)`
-- Source: `include/themis/base/module_loader.h`:790
-- Brief: Set security policy.
+- Source: `include/themis/base/module_loader.h`:797
+- Brief: Require signed and signer-pinned module verification.
 - Parameters:
   - `require` (bool): Input parameter.
-- Details: Set Require Signature. require Input parameter. Implements setRequireSignature without additional internal calls.
+- Throws:
+  - std::invalid_argument: if require is false.
+- Details: Set Require Signature. require Must be true; disabling verification is invalid. std::invalid_argument if require is false. require Input parameter. Implements setRequireSignature without additional internal calls.
 
 #### `bool verifyModule(const std::string &modulePath, std::string &errorMessage)`
-- Source: `include/themis/base/module_loader.h`:778
+- Source: `include/themis/base/module_loader.h`:783
 - Brief: Verify a module before loading.
 - Parameters:
   - `modulePath` (const std::string &): Input parameter.
@@ -8785,55 +8993,60 @@ Generated snapshot date: 2026-09-20
 - Details: Verify Module. modulePath Path to module DLL/SO errorMessage Output parameter for error details true if module is safe to load, false otherwise modulePath Input parameter. errorMessage Input/output parameter. True when the operation succeeds. Implements verifyModule without additional internal calls.
 
 #### `~ModuleSecurityVerifier()`
-- Source: `include/themis/base/module_loader.h`:770
+- Source: `include/themis/base/module_loader.h`:775
 - Brief: n/a
 - Parameters: none
 
 ### themis::modules::ModuleSecurityVerifier::Impl
 
 #### `Impl()`
-- Source: `src/themis/module_security.cpp`:34
+- Source: `src/themis/module_security.cpp`:35
 - Brief: n/a
 - Parameters: none
 
 #### `void addBlacklistedHash(const std::string &hash)`
-- Source: `src/themis/module_security.cpp`:121
+- Source: `src/themis/module_security.cpp`:114
 - Brief: Add Blacklisted Hash.
 - Parameters:
   - `hash` (const std::string &): Input parameter.
 - Details: hash Input parameter. Calls: push_back(), updatePolicy().
 
 #### `void addWhitelistedHash(const std::string &hash)`
-- Source: `src/themis/module_security.cpp`:111
+- Source: `src/themis/module_security.cpp`:104
 - Brief: Add Whitelisted Hash.
 - Parameters:
   - `hash` (const std::string &): Input parameter.
 - Details: hash Input parameter. Calls: push_back(), updatePolicy().
 
 #### `std::string calculateFileHash(const std::string &modulePath)`
-- Source: `src/themis/module_security.cpp`:82
+- Source: `src/themis/module_security.cpp`:67
 - Brief: Calculate File Hash.
 - Parameters:
   - `modulePath` (const std::string &): Input parameter.
 - Return: Return value.
 - Details: modulePath Input parameter. Return value. Implements calculateFileHash without additional internal calls.
 
+#### `PluginSecurityPolicy makePolicy()`
+- Source: `src/themis/module_security.cpp`:120
+- Brief: n/a
+- Parameters: none
+
 #### `void setAllowUnsigned(bool allow)`
-- Source: `src/themis/module_security.cpp`:101
+- Source: `src/themis/module_security.cpp`:90
 - Brief: Set Allow Unsigned.
 - Parameters:
   - `allow` (bool): Input parameter.
 - Details: allow Input parameter. Calls: updatePolicy().
 
 #### `void setRequireSignature(bool require)`
-- Source: `src/themis/module_security.cpp`:91
+- Source: `src/themis/module_security.cpp`:76
 - Brief: Set Require Signature.
 - Parameters:
   - `require` (bool): Input parameter.
 - Details: require Input parameter. Calls: updatePolicy().
 
 #### `bool verifyModule(const std::string &modulePath, std::string &errorMessage)`
-- Source: `src/themis/module_security.cpp`:62
+- Source: `src/themis/module_security.cpp`:47
 - Brief: Verify Module.
 - Parameters:
   - `modulePath` (const std::string &): Input parameter.
@@ -8882,25 +9095,25 @@ Generated snapshot date: 2026-09-20
 ### themis::modules::PluginBundleLoader
 
 #### `PluginBundleLoader()`
-- Source: `include/themis/base/module_loader.h`:1077
+- Source: `include/themis/base/module_loader.h`:1096
 - Brief: n/a
 - Parameters: none
 
 #### `PluginBundleLoader(const PluginBundleLoader &)=delete`
-- Source: `include/themis/base/module_loader.h`:1080
+- Source: `include/themis/base/module_loader.h`:1099
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const PluginBundleLoader &): n/a
 
 #### `std::string currentPlatform()`
-- Source: `include/themis/base/module_loader.h`:1114
+- Source: `include/themis/base/module_loader.h`:1134
 - Brief: Return the canonical platform token for the current build.
 - Parameters: none
 - Return: Return value.
 - Details: Current Platform. Examples: "linux-x86_64", "linux-arm64", "windows-x86_64", "macos-arm64", "macos-x86_64". Return value. Calls: defined().
 
 #### `std::string extractToTempDir(const std::string &bundlePath, std::string &error)`
-- Source: `include/themis/base/module_loader.h`:1164
+- Source: `include/themis/base/module_loader.h`:1184
 - Brief: Extract To Temp Dir.
 - Parameters:
   - `bundlePath` (const std::string &): Input parameter.
@@ -8909,7 +9122,7 @@ Generated snapshot date: 2026-09-20
 - Details: Unpack the ZIP at bundlePath into a new temporary subdirectory. Returns the path to the temp dir on success or an empty string + error. bundlePath Input parameter. error Input/output parameter. Return value. Calls: zip_open(), c_str(), zip_error_init_with_code(), std::string(), zip_error_strerror(), zip_error_fini(), makeTempDirPath(), fs::create_directories().
 
 #### `PluginBundleLoadResult loadBundle(const std::string &bundlePath, ModuleLoader &loader)`
-- Source: `include/themis/base/module_loader.h`:1124
+- Source: `include/themis/base/module_loader.h`:1144
 - Brief: Load a PluginBundle archive and delegate to a ModuleLoader.
 - Parameters:
   - `bundlePath` (const std::string &): Input parameter.
@@ -8918,13 +9131,13 @@ Generated snapshot date: 2026-09-20
 - Details: Load Bundle. bundlePath Path to the .tdb (ZIP) bundle file. loader ModuleLoader instance used for the final native- library load step. PluginBundleLoadResult indicating success/failure and details. bundlePath Input parameter. loader Input/output parameter. Return value. Calls: extractToTempDir(), empty(), spdlog::error(), spdlog::debug(), tempGuard(), fs::path(), manifestFile(), is_open().
 
 #### `PluginBundleLoader & operator=(const PluginBundleLoader &)=delete`
-- Source: `include/themis/base/module_loader.h`:1081
+- Source: `include/themis/base/module_loader.h`:1100
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const PluginBundleLoader &): n/a
 
 #### `bool parseManifest(const std::string &jsonText, PluginBundleManifest &manifest, std::string &error)`
-- Source: `include/themis/base/module_loader.h`:1138
+- Source: `include/themis/base/module_loader.h`:1158
 - Brief: Parse a PluginBundleManifest from raw JSON text.
 - Parameters:
   - `jsonText` (const std::string &): Input parameter.
@@ -8934,21 +9147,21 @@ Generated snapshot date: 2026-09-20
 - Details: Parse Manifest. Exposed as a public static helper to facilitate unit testing without requiring a real ZIP archive. jsonText Contents of manifest.json. manifest Output: populated on success. error Output: human-readable error message on failure. true if parsing succeeded and the manifest is valid. jsonText Input parameter. manifest Input/output parameter. error Input/output parameter. True when the operation succeeds. Calls: nlohmann::json::parse(), contains(), is_string(), empty(), is_object(), items(), std::string(), what().
 
 #### `void setAllowUnsignedBundles(bool allow)`
-- Source: `include/themis/base/module_loader.h`:1106
+- Source: `include/themis/base/module_loader.h`:1126
 - Brief: Explicitly allow loading bundles without a signature.
 - Parameters:
   - `allow` (bool): Input parameter.
 - Details: Set Allow Unsigned Bundles. By default (allow = false) loadBundle() fails when no public key has been configured, so that unsigned bundles are never silently accepted. Pass allow = true only in development / testing environments where you intentionally want to skip signature verification. allow If true, unsigned bundles are accepted when no public key is set. If false (default), missing public key is an error. allow Input parameter. Implements setAllowUnsignedBundles without additional internal calls.
 
 #### `void setPublicKey(const std::string &publicKeyPem)`
-- Source: `include/themis/base/module_loader.h`:1093
+- Source: `include/themis/base/module_loader.h`:1113
 - Brief: Set the PEM-encoded Ed25519 public key used to verify bundle signatures.
 - Parameters:
   - `publicKeyPem` (const std::string &): Input parameter.
-- Details: Set Public Key. When no key is set (the default) signature verification is skipped, which is only suitable for development / unit-testing. In production, always set a public key before calling loadBundle(). publicKeyPem PEM-encoded Ed25519 public key. publicKeyPem Input parameter. Implements setPublicKey without additional internal calls.
+- Details: Set Public Key. A missing key does not skip verification: loadBundle() fails unless setAllowUnsignedBundles(true) was explicitly called. That opt-in is intended for development / testing only; production callers should configure a trusted key before loading a bundle. publicKeyPem PEM-encoded Ed25519 public key. publicKeyPem Input parameter. Implements setPublicKey without additional internal calls.
 
 #### `bool verifyEd25519Signature(const uint8_t *message, size_t messageLen, const std::vector< uint8_t > &signatureBytes, const std::string &publicKeyPem, std::string &error)`
-- Source: `include/themis/base/module_loader.h`:1152
+- Source: `include/themis/base/module_loader.h`:1172
 - Brief: Verify an Ed25519 signature over a message.
 - Parameters:
   - `message` (const uint8_t *): Input parameter.
@@ -8960,14 +9173,14 @@ Generated snapshot date: 2026-09-20
 - Details: Verify Ed25519 Signature. message Pointer to the data that was signed. messageLen Length of the data in bytes. signatureBytes Raw 64-byte Ed25519 signature. publicKeyPem PEM-encoded Ed25519 public key. error Output: error description on failure. true if the signature is valid; false otherwise. message Input parameter. messageLen Input parameter. signatureBytes Input parameter. publicKeyPem Input parameter. error Input/output parameter. True when the operation succeeds. Calls: size(), std::to_string(), BIO_new_mem_buf(), data(), PEM_read_bio_PUBKEY(), BIO_free(), opensslLastError(), EVP_MD_CTX_new().
 
 #### `~PluginBundleLoader()`
-- Source: `include/themis/base/module_loader.h`:1078
+- Source: `include/themis/base/module_loader.h`:1097
 - Brief: n/a
 - Parameters: none
 
 ### themis::modules::PluginBundleManifest
 
 #### `bool isValid() const`
-- Source: `include/themis/base/module_loader.h`:1030
+- Source: `include/themis/base/module_loader.h`:1043
 - Brief: Returns true when the mandatory fields (name, version) are non-empty.
 - Parameters: none
 
@@ -10263,42 +10476,42 @@ Generated snapshot date: 2026-09-20
 ### themis::wire
 
 #### `void setWireAqlExecFn(WireAqlExecFn fn)`
-- Source: `src/themis/wire_protocol_server.cpp`:88
+- Source: `src/themis/wire_protocol_server.cpp`:414
 - Brief: Register the AQL execution bridge for the Protobuf wire protocol.
 - Parameters:
   - `fn` (WireAqlExecFn): Input parameter.
 - Details: Set Wire Aql Exec Fn. Thread-safe. Pass nullptr to clear. Registered once at server startup. DeprecatedUse WireProtocolServer::setAqlQueryFn() for per-server wiring or WireProtocolSession::setQueryAqlFn() for the process-global Protobuf fallback hook. fn Input parameter. Calls: lock(), std::move().
 
 #### `void setWireCursorCloseFn(WireCursorCloseFn fn)`
-- Source: `src/themis/wire_protocol_server.cpp`:106
+- Source: `src/themis/wire_protocol_server.cpp`:432
 - Brief: Register the cursor close bridge for the Protobuf wire protocol. Thread-safe. Pass nullptr to clear.
 - Parameters:
   - `fn` (WireCursorCloseFn): Input parameter.
 - Details: Set Wire Cursor Close Fn. DeprecatedUse WireProtocolServer::setCursorCloseFn() instead. fn Input parameter. Calls: lock(), std::move().
 
 #### `void setWireCursorNextFn(WireCursorNextFn fn)`
-- Source: `src/themis/wire_protocol_server.cpp`:97
+- Source: `src/themis/wire_protocol_server.cpp`:423
 - Brief: Register the cursor next-page bridge for the Protobuf wire protocol. Thread-safe. Pass nullptr to clear.
 - Parameters:
   - `fn` (WireCursorNextFn): Input parameter.
 - Details: Set Wire Cursor Next Fn. DeprecatedUse WireProtocolServer::setCursorNextFn() instead. fn Input parameter. Calls: lock(), std::move().
 
 #### `void setWireGeoQueryFn(WireGeoQueryFn fn)`
-- Source: `src/themis/wire_protocol_server.cpp`:115
+- Source: `src/themis/wire_protocol_server.cpp`:441
 - Brief: Register the geospatial query bridge for the Protobuf wire protocol. Thread-safe. Pass nullptr to clear.
 - Parameters:
   - `fn` (WireGeoQueryFn): Input parameter.
 - Details: Set Wire Geo Query Fn. DeprecatedUse WireProtocolServer::setGeoQueryFn() for per-server wiring or WireProtocolSession::setGeoQueryFn() for the process-global Protobuf fallback hook. fn Input parameter. Calls: lock(), std::move().
 
 #### `void setWireGraphTraversalFn(WireGraphTraversalFn fn)`
-- Source: `src/themis/wire_protocol_server.cpp`:133
+- Source: `src/themis/wire_protocol_server.cpp`:459
 - Brief: Register the graph traversal bridge for the Protobuf wire protocol. Thread-safe. Pass nullptr to clear.
 - Parameters:
   - `fn` (WireGraphTraversalFn): Input parameter.
 - Details: Set Wire Graph Traversal Fn. DeprecatedUse WireProtocolServer::setGraphTraverseFn() for per-server wiring or WireProtocolSession::setGraphTraverseFn() for the process-global Protobuf fallback hook. fn Input parameter. Calls: lock(), std::move().
 
 #### `void setWireTSQueryFn(WireTSQueryFn fn)`
-- Source: `src/themis/wire_protocol_server.cpp`:124
+- Source: `src/themis/wire_protocol_server.cpp`:450
 - Brief: Register the time-series query bridge for the Protobuf wire protocol. Thread-safe. Pass nullptr to clear.
 - Parameters:
   - `fn` (WireTSQueryFn): Input parameter.
@@ -10307,7 +10520,7 @@ Generated snapshot date: 2026-09-20
 ### themis::wire::MessageDispatcher
 
 #### `void dispatch(WireProtocolSession &session, OpCode opcode, const std::vector< uint8_t > &payload)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:646
+- Source: `include/themis/network/wire_protocol_server.hpp`:916
 - Brief: Dispatch.
 - Parameters:
   - `session` (WireProtocolSession &): Input/output parameter.
@@ -10316,7 +10529,7 @@ Generated snapshot date: 2026-09-20
 - Details: session Input/output parameter. opcode Input parameter. payload Input parameter. Calls: find(), end(), second().
 
 #### `void register_handler(OpCode opcode, handler_fn handler)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:645
+- Source: `include/themis/network/wire_protocol_server.hpp`:915
 - Brief: Register handler.
 - Parameters:
   - `opcode` (OpCode): Input parameter.
@@ -10528,32 +10741,48 @@ Generated snapshot date: 2026-09-20
 ### themis::wire::WireFrameHeader
 
 #### `OpCode get_opcode() const`
-- Source: `include/themis/network/wire_protocol_server.hpp`:182
+- Source: `include/themis/network/wire_protocol_server.hpp`:194
 - Brief: n/a
 - Parameters: none
 
 #### `bool has_flag(MessageFlags flag) const`
-- Source: `include/themis/network/wire_protocol_server.hpp`:186
+- Source: `include/themis/network/wire_protocol_server.hpp`:198
 - Brief: n/a
 - Parameters:
   - `flag` (MessageFlags): n/a
 
 #### `bool is_valid() const`
-- Source: `include/themis/network/wire_protocol_server.hpp`:178
+- Source: `include/themis/network/wire_protocol_server.hpp`:190
 - Brief: n/a
 - Parameters: none
 
 ### themis::wire::WireProtocolServer
 
+#### `WireProtocolServer(boost::asio::io_context &io_context, endpoint_t endpoint)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:774
+- Brief: Construct a listener on an explicit IPv4 or IPv6 endpoint.
+- Parameters:
+  - `io_context` (boost::asio::io_context &): Boost.Asio I/O context for async network operations.
+  - `endpoint` (endpoint_t): Requested bind address and port; port zero selects an available ephemeral port.
+- Details: io_context Boost.Asio I/O context for async network operations. endpoint Requested bind address and port; port zero selects an available ephemeral port. Binding occurs during construction, so invalid or occupied endpoints throw a boost::system::system_error.
+
+#### `WireProtocolServer(boost::asio::io_context &io_context, endpoint_t endpoint, WireEngineConfig engines)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:787
+- Brief: Engine-injected constructor for an explicit listener endpoint.
+- Parameters:
+  - `io_context` (boost::asio::io_context &): n/a
+  - `endpoint` (endpoint_t): n/a
+  - `engines` (WireEngineConfig): n/a
+
 #### `WireProtocolServer(boost::asio::io_context &io_context, uint16_t port)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:570
+- Source: `include/themis/network/wire_protocol_server.hpp`:765
 - Brief: Minimal constructor (no engine injection; all advanced handlers return redirect errors).
 - Parameters:
   - `io_context` (boost::asio::io_context &): n/a
   - `port` (uint16_t): n/a
 
 #### `WireProtocolServer(boost::asio::io_context &io_context, uint16_t port, WireEngineConfig engines)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:579
+- Source: `include/themis/network/wire_protocol_server.hpp`:784
 - Brief: Engine-injected constructor.
 - Parameters:
   - `io_context` (boost::asio::io_context &): Boost.Asio I/O context for async network operations.
@@ -10562,137 +10791,257 @@ Generated snapshot date: 2026-09-20
 - Details: io_context Boost.Asio I/O context for async network operations. port TCP port to listen on. engines Engine references to wire into session handlers.
 
 #### `size_t active_sessions() const`
-- Source: `include/themis/network/wire_protocol_server.hpp`:588
+- Source: `include/themis/network/wire_protocol_server.hpp`:807
 - Brief: n/a
 - Parameters: none
 
 #### `void async_accept()`
-- Source: `include/themis/network/wire_protocol_server.hpp`:612
+- Source: `include/themis/network/wire_protocol_server.hpp`:871
 - Brief: Async accept.
 - Parameters: none
 - Details: Calls: std::move(), lock(), bindSessionCallbacksLocked(), handle_accept().
 
 #### `void bindSessionCallbacksLocked(WireProtocolSession &session) const`
-- Source: `include/themis/network/wire_protocol_server.hpp`:614
+- Source: `include/themis/network/wire_protocol_server.hpp`:873
 - Brief: n/a
 - Parameters:
   - `session` (WireProtocolSession &): n/a
 
+#### `uint16_t bound_port() const`
+- Source: `include/themis/network/wire_protocol_server.hpp`:811
+- Brief: Bound listener port; zero only before a port is available.
+- Parameters: none
+
+#### `void enableTls(const WireTlsConfig &config)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:857
+- Brief: Enable listener-owned TLS for all accepted connections.
+- Parameters:
+  - `config` (const WireTlsConfig &): Certificate, client-verification, and handshake-timeout settings. All TLS/mTLS failures terminate the connection.
+- Throws:
+  - std::invalid_argument: for incomplete or contradictory settings.
+  - std::runtime_error: when certificate material cannot be loaded.
+- Details: config Certificate, client-verification, and handshake-timeout settings. All TLS/mTLS failures terminate the connection. std::invalid_argument for incomplete or contradictory settings. std::runtime_error when certificate material cannot be loaded. Must be called before start(); there is no plaintext downgrade.
+
 #### `void handle_accept(std::shared_ptr< WireProtocolSession > session, const boost::system::error_code &error)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:613
+- Source: `include/themis/network/wire_protocol_server.hpp`:872
 - Brief: Handle accept.
 - Parameters:
   - `session` (std::shared_ptr< WireProtocolSession >): Input parameter.
   - `error` (const boost::system::error_code &): Input parameter.
 - Details: session Input parameter. error Input parameter. Calls: set_disconnect_callback(), lock(), erase(), session_id(), start(), close(), async_accept().
 
+#### `void reloadTls(const WireTlsConfig &config)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:868
+- Brief: Atomically replace TLS material for subsequently accepted sessions.
+- Parameters:
+  - `config` (const WireTlsConfig &): Complete replacement TLS configuration.
+- Throws:
+  - std::invalid_argument: for incomplete or contradictory settings.
+  - std::logic_error: when listener-owned TLS was not enabled.
+  - std::runtime_error: when replacement certificate material is invalid.
+- Details: config Complete replacement TLS configuration. std::invalid_argument for incomplete or contradictory settings. std::logic_error when listener-owned TLS was not enabled. std::runtime_error when replacement certificate material is invalid. Existing sessions retain their negotiated transport. Validation completes before replacement, so a failed reload leaves the current listener context unchanged.
+
+#### `void setAqlQueryContextFn(WireProtocolSession::AqlQueryContextFn fn)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:831
+- Brief: n/a
+- Parameters:
+  - `fn` (WireProtocolSession::AqlQueryContextFn): n/a
+
 #### `void setAqlQueryFn(WireProtocolSession::AqlQueryFn fn)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:599
+- Source: `include/themis/network/wire_protocol_server.hpp`:820
 - Brief: Inject AQL query executor into all new sessions.
 - Parameters:
   - `fn` (WireProtocolSession::AqlQueryFn): Input parameter.
 - Details: Set Aql Query Fn. fn Input parameter. Calls: lock(), std::move().
 
+#### `void setAuthenticationFn(WireAuthenticationFn fn)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:844
+- Brief: Configure the fail-closed credential provider for new sessions.
+- Parameters:
+  - `fn` (WireAuthenticationFn): n/a
+
+#### `void setAuthorizationFn(WireAuthorizationFn fn)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:846
+- Brief: Configure the required authorization provider for new sessions.
+- Parameters:
+  - `fn` (WireAuthorizationFn): n/a
+
+#### `void setBpmnQueryContextFn(WireProtocolSession::BpmnQueryContextFn fn)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:841
+- Brief: n/a
+- Parameters:
+  - `fn` (WireProtocolSession::BpmnQueryContextFn): n/a
+
+#### `void setBpmnStartContextFn(WireProtocolSession::BpmnStartContextFn fn)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:837
+- Brief: n/a
+- Parameters:
+  - `fn` (WireProtocolSession::BpmnStartContextFn): n/a
+
+#### `void setBpmnTaskCompleteContextFn(WireProtocolSession::BpmnTaskCompleteContextFn fn)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:839
+- Brief: n/a
+- Parameters:
+  - `fn` (WireProtocolSession::BpmnTaskCompleteContextFn): n/a
+
+#### `void setCredentialTransportTrusted(bool trusted)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:848
+- Brief: Declare trusted encrypted transport for newly accepted sessions.
+- Parameters:
+  - `trusted` (bool): n/a
+
 #### `void setCursorCloseFn(WireProtocolSession::CursorCloseFn fn)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:603
+- Source: `include/themis/network/wire_protocol_server.hpp`:824
 - Brief: Inject cursor-close executor into all new sessions.
 - Parameters:
   - `fn` (WireProtocolSession::CursorCloseFn): Input parameter.
 - Details: Set Cursor Close Fn. fn Input parameter. Calls: lock(), std::move().
 
 #### `void setCursorNextFn(WireProtocolSession::CursorNextFn fn)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:601
+- Source: `include/themis/network/wire_protocol_server.hpp`:822
 - Brief: Inject cursor-next executor into all new sessions.
 - Parameters:
   - `fn` (WireProtocolSession::CursorNextFn): Input parameter.
 - Details: Set Cursor Next Fn. fn Input parameter. Calls: lock(), std::move().
 
+#### `void setGeoQueryContextFn(WireProtocolSession::GeoQueryContextFn fn)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:832
+- Brief: n/a
+- Parameters:
+  - `fn` (WireProtocolSession::GeoQueryContextFn): n/a
+
 #### `void setGeoQueryFn(WireProtocolSession::GeoQueryFn fn)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:605
+- Source: `include/themis/network/wire_protocol_server.hpp`:826
 - Brief: Inject geospatial query executor into all new sessions.
 - Parameters:
   - `fn` (WireProtocolSession::GeoQueryFn): Input parameter.
 - Details: Set Geo Query Fn. fn Input parameter. Calls: lock(), std::move().
 
+#### `void setGraphTraverseContextFn(WireProtocolSession::GraphTraverseContextFn fn)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:835
+- Brief: n/a
+- Parameters:
+  - `fn` (WireProtocolSession::GraphTraverseContextFn): n/a
+
 #### `void setGraphTraverseFn(WireProtocolSession::GraphTraverseFn fn)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:609
+- Source: `include/themis/network/wire_protocol_server.hpp`:830
 - Brief: Inject graph traversal executor into all new sessions.
 - Parameters:
   - `fn` (WireProtocolSession::GraphTraverseFn): Input parameter.
 - Details: Set Graph Traverse Fn. fn Input parameter. Calls: lock(), std::move().
 
+#### `void setTimeseriesQueryContextFn(WireProtocolSession::TimeseriesQueryContextFn fn)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:833
+- Brief: n/a
+- Parameters:
+  - `fn` (WireProtocolSession::TimeseriesQueryContextFn): n/a
+
 #### `void setTimeseriesQueryFn(WireProtocolSession::TimeseriesQueryFn fn)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:607
+- Source: `include/themis/network/wire_protocol_server.hpp`:828
 - Brief: Inject time-series query executor into all new sessions.
 - Parameters:
   - `fn` (WireProtocolSession::TimeseriesQueryFn): Input parameter.
 - Details: Set Timeseries Query Fn. fn Input parameter. Calls: lock(), std::move().
 
 #### `void start()`
-- Source: `include/themis/network/wire_protocol_server.hpp`:584
+- Source: `include/themis/network/wire_protocol_server.hpp`:793
 - Brief: Start.
 - Parameters: none
 - Details: Calls: lock(), collectProtobufBootstrapState(), network::wire_bootstrap::validateRequiredBackends(), async_accept().
 
+#### `bool startSecure(std::string &diagnostic)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:803
+- Brief: Start the bounded secure AQL listener contract.
+- Parameters:
+  - `diagnostic` (std::string &): Output describing the first missing prerequisite.
+- Return: True after listener acceptance starts; false without mutating listener state when listener TLS, providers, or the AQL adapter is missing.
+- Details: diagnostic Output describing the first missing prerequisite. True after listener acceptance starts; false without mutating listener state when listener TLS, providers, or the AQL adapter is missing. The secure AQL backend is invoked only with a provider-derived principal after effective TLS and exact action/resource authorization. Other domain operations are not admitted by this bounded contract.
+
 #### `void stop()`
-- Source: `include/themis/network/wire_protocol_server.hpp`:585
+- Source: `include/themis/network/wire_protocol_server.hpp`:804
 - Brief: Stop.
 - Parameters: none
 - Details: Calls: lock(), push_back(), clear(), close().
 
 #### `uint64_t total_connections() const`
-- Source: `include/themis/network/wire_protocol_server.hpp`:589
+- Source: `include/themis/network/wire_protocol_server.hpp`:808
 - Brief: n/a
 - Parameters: none
 
 #### `uint64_t total_messages() const`
-- Source: `include/themis/network/wire_protocol_server.hpp`:590
+- Source: `include/themis/network/wire_protocol_server.hpp`:809
 - Brief: n/a
 - Parameters: none
 
 #### `~WireProtocolServer()`
-- Source: `include/themis/network/wire_protocol_server.hpp`:582
+- Source: `include/themis/network/wire_protocol_server.hpp`:791
 - Brief: n/a
 - Parameters: none
 
 ### themis::wire::WireProtocolSession
 
 #### `WireProtocolSession(socket_t socket)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:390
+- Source: `include/themis/network/wire_protocol_server.hpp`:514
 - Brief: n/a
 - Parameters:
   - `socket` (socket_t): n/a
 
+#### `WireProtocolSession(socket_t socket, std::shared_ptr< detail::WireTlsContext > tls_context, std::chrono::milliseconds handshake_timeout)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:647
+- Brief: n/a
+- Parameters:
+  - `socket` (socket_t): n/a
+  - `tls_context` (std::shared_ptr< detail::WireTlsContext >): n/a
+  - `handshake_timeout` (std::chrono::milliseconds): n/a
+
 #### `void async_read_header()`
-- Source: `include/themis/network/wire_protocol_server.hpp`:483
+- Source: `include/themis/network/wire_protocol_server.hpp`:653
 - Brief: - async read pipeline -
 - Parameters: none
 - Details: Calls: shared_from_this(), resize(), net::async_read(), net::buffer(), message(), close(), deserializeHeader(), data().
 
 #### `void async_read_payload(const WireFrameHeader &header)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:484
+- Source: `include/themis/network/wire_protocol_server.hpp`:654
 - Brief: Async read payload.
 - Parameters:
   - `header` (const WireFrameHeader &): Input parameter.
 - Details: header Input parameter. Calls: shared_from_this(), has_flag(), get_opcode(), defined(), send_error(), handle_ping(), handle_close(), async_read_header().
 
+#### `void async_write_bytes(std::vector< uint8_t > bytes)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:686
+- Brief: n/a
+- Parameters:
+  - `bytes` (std::vector< uint8_t >): n/a
+
+#### `void async_write_next_locked()`
+- Source: `include/themis/network/wire_protocol_server.hpp`:687
+- Brief: n/a
+- Parameters: none
+
 #### `void async_write_response(OpCode opcode, const google::protobuf::Message &message)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:485
+- Source: `include/themis/network/wire_protocol_server.hpp`:655
 - Brief: Async write response.
 - Parameters:
   - `opcode` (OpCode): Input parameter.
   - `message` (const google::protobuf::Message &): Input parameter.
 - Details: opcode Input parameter. message Input parameter. Calls: defined(), SerializeToString(), send_error(), size(), serializeHeader(), crc32Compute(), data(), htonl().
 
+#### `std::optional< WireRequestContext > authorizeRequest(std::string_view action, std::string_view resource)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:682
+- Brief: n/a
+- Parameters:
+  - `action` (std::string_view): n/a
+  - `resource` (std::string_view): n/a
+
 #### `void close(const std::string &reason="")`
-- Source: `include/themis/network/wire_protocol_server.hpp`:394
+- Source: `include/themis/network/wire_protocol_server.hpp`:518
 - Brief: Close.
 - Parameters:
   - `reason` (const std::string &): n/a
 - Details: param Input parameter. Calls: void(), lock(), is_open(), shutdown(), disconnect_callback().
 
 #### `std::vector< uint8_t > compress_lz4(const std::vector< uint8_t > &data)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:518
+- Source: `include/themis/network/wire_protocol_server.hpp`:694
 - Brief: Compress lz4.
 - Parameters:
   - `data` (const std::vector< uint8_t > &): Input parameter.
@@ -10700,7 +11049,7 @@ Generated snapshot date: 2026-09-20
 - Details: data Input parameter. Return value. Implements compress_lz4 without additional internal calls.
 
 #### `uint32_t compute_checksum(const WireFrameHeader &header, const std::vector< uint8_t > &payload)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:514
+- Source: `include/themis/network/wire_protocol_server.hpp`:690
 - Brief: Compute checksum.
 - Parameters:
   - `header` (const WireFrameHeader &): Input parameter.
@@ -10709,7 +11058,7 @@ Generated snapshot date: 2026-09-20
 - Details: header Input parameter. payload Input parameter. Return value. Calls: serializeHeader().
 
 #### `std::vector< uint8_t > decompress_lz4(const std::vector< uint8_t > &compressed)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:517
+- Source: `include/themis/network/wire_protocol_server.hpp`:693
 - Brief: Decompress lz4.
 - Parameters:
   - `compressed` (const std::vector< uint8_t > &): Input parameter.
@@ -10717,144 +11066,155 @@ Generated snapshot date: 2026-09-20
 - Details: compressed Input parameter. Return value. Implements decompress_lz4 without additional internal calls.
 
 #### `void handle_auth_response(const v1::AuthResponse &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:489
+- Source: `include/themis/network/wire_protocol_server.hpp`:659
 - Brief: n/a
 - Parameters:
   - `req` (const v1::AuthResponse &): n/a
 
 #### `void handle_batch_get(const v1::BatchGetRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:493
+- Source: `include/themis/network/wire_protocol_server.hpp`:663
 - Brief: n/a
 - Parameters:
   - `req` (const v1::BatchGetRequest &): n/a
 
 #### `void handle_batch_put(const v1::BatchPutRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:494
+- Source: `include/themis/network/wire_protocol_server.hpp`:664
 - Brief: n/a
 - Parameters:
   - `req` (const v1::BatchPutRequest &): n/a
 
 #### `void handle_bpmn_query_instance(const v1::BpmnQueryInstanceRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:507
+- Source: `include/themis/network/wire_protocol_server.hpp`:677
 - Brief: n/a
 - Parameters:
   - `req` (const v1::BpmnQueryInstanceRequest &): n/a
 
 #### `void handle_bpmn_start(const v1::BpmnStartProcessRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:505
+- Source: `include/themis/network/wire_protocol_server.hpp`:675
 - Brief: n/a
 - Parameters:
   - `req` (const v1::BpmnStartProcessRequest &): n/a
 
 #### `void handle_bpmn_task_complete(const v1::BpmnTaskCompleteRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:506
+- Source: `include/themis/network/wire_protocol_server.hpp`:676
 - Brief: n/a
 - Parameters:
   - `req` (const v1::BpmnTaskCompleteRequest &): n/a
 
 #### `void handle_close(const v1::CloseRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:509
+- Source: `include/themis/network/wire_protocol_server.hpp`:679
 - Brief: n/a
 - Parameters:
   - `req` (const v1::CloseRequest &): n/a
 
 #### `void handle_cursor_close(const v1::CursorCloseRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:497
+- Source: `include/themis/network/wire_protocol_server.hpp`:667
 - Brief: n/a
 - Parameters:
   - `req` (const v1::CursorCloseRequest &): n/a
 
 #### `void handle_cursor_next(const v1::CursorNextRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:496
+- Source: `include/themis/network/wire_protocol_server.hpp`:666
 - Brief: n/a
 - Parameters:
   - `req` (const v1::CursorNextRequest &): n/a
 
 #### `void handle_delete(const v1::DeleteRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:492
+- Source: `include/themis/network/wire_protocol_server.hpp`:662
 - Brief: n/a
 - Parameters:
   - `req` (const v1::DeleteRequest &): n/a
 
 #### `void handle_geo_query(const v1::GeoQueryRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:503
+- Source: `include/themis/network/wire_protocol_server.hpp`:673
 - Brief: n/a
 - Parameters:
   - `req` (const v1::GeoQueryRequest &): n/a
 
 #### `void handle_get(const v1::GetRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:490
+- Source: `include/themis/network/wire_protocol_server.hpp`:660
 - Brief: n/a
 - Parameters:
   - `req` (const v1::GetRequest &): n/a
 
 #### `void handle_graph_traverse(std::string_view raw_payload)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:502
+- Source: `include/themis/network/wire_protocol_server.hpp`:672
 - Brief: n/a
 - Parameters:
   - `raw_payload` (std::string_view): n/a
 
 #### `void handle_hello(const v1::HelloRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:488
+- Source: `include/themis/network/wire_protocol_server.hpp`:658
 - Brief: n/a
 - Parameters:
   - `req` (const v1::HelloRequest &): n/a
 
 #### `void handle_ping(const v1::PingRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:508
+- Source: `include/themis/network/wire_protocol_server.hpp`:678
 - Brief: n/a
 - Parameters:
   - `req` (const v1::PingRequest &): n/a
 
 #### `void handle_put(const v1::PutRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:491
+- Source: `include/themis/network/wire_protocol_server.hpp`:661
 - Brief: n/a
 - Parameters:
   - `req` (const v1::PutRequest &): n/a
 
 #### `void handle_query_aql(const v1::QueryRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:495
+- Source: `include/themis/network/wire_protocol_server.hpp`:665
 - Brief: n/a
 - Parameters:
   - `req` (const v1::QueryRequest &): n/a
 
 #### `void handle_timeseries_query(const v1::TimeSeriesQueryRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:504
+- Source: `include/themis/network/wire_protocol_server.hpp`:674
 - Brief: n/a
 - Parameters:
   - `req` (const v1::TimeSeriesQueryRequest &): n/a
 
 #### `void handle_transaction_abort(const v1::TransactionAbortRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:500
+- Source: `include/themis/network/wire_protocol_server.hpp`:670
 - Brief: n/a
 - Parameters:
   - `req` (const v1::TransactionAbortRequest &): n/a
 
 #### `void handle_transaction_begin(const v1::TransactionBeginRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:498
+- Source: `include/themis/network/wire_protocol_server.hpp`:668
 - Brief: n/a
 - Parameters:
   - `req` (const v1::TransactionBeginRequest &): n/a
 
 #### `void handle_transaction_commit(const v1::TransactionCommitRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:499
+- Source: `include/themis/network/wire_protocol_server.hpp`:669
 - Brief: n/a
 - Parameters:
   - `req` (const v1::TransactionCommitRequest &): n/a
 
 #### `void handle_vector_search(const v1::VectorSearchRequest &req)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:501
+- Source: `include/themis/network/wire_protocol_server.hpp`:671
 - Brief: n/a
 - Parameters:
   - `req` (const v1::VectorSearchRequest &): n/a
 
-#### `bool is_authenticated() const`
-- Source: `include/themis/network/wire_protocol_server.hpp`:409
+#### `bool isRequestContextCurrent(const WireRequestContext &context) const`
+- Source: `include/themis/network/wire_protocol_server.hpp`:684
 - Brief: n/a
+- Parameters:
+  - `context` (const WireRequestContext &): n/a
+
+#### `bool is_authenticated() const`
+- Source: `include/themis/network/wire_protocol_server.hpp`:569
+- Brief: True only when a protocol version has completed verified authentication.
+- Parameters: none
+
+#### `std::optional< WirePrincipal > principal() const`
+- Source: `include/themis/network/wire_protocol_server.hpp`:575
+- Brief: Provider-derived principal; absent until authentication succeeds.
 - Parameters: none
 
 #### `void send_error(uint32_t error_code, const std::string &message)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:512
+- Source: `include/themis/network/wire_protocol_server.hpp`:688
 - Brief: - utility methods -
 - Parameters:
   - `error_code` (uint32_t): n/a
@@ -10862,43 +11222,106 @@ Generated snapshot date: 2026-09-20
 - Details: err_code Input parameter. message Input parameter. Calls: payload(), size(), htonl(), std::memcpy(), data(), serializeHeader(), clear(), insert().
 
 #### `void send_ok(const std::string &message="")`
-- Source: `include/themis/network/wire_protocol_server.hpp`:513
+- Source: `include/themis/network/wire_protocol_server.hpp`:689
 - Brief: Send ok.
 - Parameters:
   - `message` (const std::string &): Input parameter.
 - Details: message Input parameter. Calls: size(), serializeHeader(), clear(), insert(), end(), begin(), shared_from_this(), net::async_write().
 
 #### `const std::string & session_id() const`
-- Source: `include/themis/network/wire_protocol_server.hpp`:408
+- Source: `include/themis/network/wire_protocol_server.hpp`:567
 - Brief: n/a
 - Parameters: none
 
+#### `void setAqlQueryContextFn(AqlQueryContextFn fn)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:534
+- Brief: Set the context-aware AQL backend used by authenticated requests.
+- Parameters:
+  - `fn` (AqlQueryContextFn): n/a
+
+#### `void setAuthenticationFn(WireAuthenticationFn fn)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:525
+- Brief: Install the provider that verifies credentials for this session.
+- Parameters:
+  - `fn` (WireAuthenticationFn): Bounded provider callback; empty denies all authentication.
+- Details: fn Bounded provider callback; empty denies all authentication.
+
+#### `void setAuthorizationFn(WireAuthorizationFn fn)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:531
+- Brief: Install the required per-operation authorization callback.
+- Parameters:
+  - `fn` (WireAuthorizationFn): Policy callback; empty denies all protected operations.
+- Details: fn Policy callback; empty denies all protected operations.
+
+#### `void setBpmnQueryContextFn(BpmnQueryContextFn fn)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:543
+- Brief: n/a
+- Parameters:
+  - `fn` (BpmnQueryContextFn): n/a
+
+#### `void setBpmnStartContextFn(BpmnStartContextFn fn)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:541
+- Brief: n/a
+- Parameters:
+  - `fn` (BpmnStartContextFn): n/a
+
+#### `void setBpmnTaskCompleteContextFn(BpmnTaskCompleteContextFn fn)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:542
+- Brief: n/a
+- Parameters:
+  - `fn` (BpmnTaskCompleteContextFn): n/a
+
+#### `void setCredentialTransportTrusted(bool trusted)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:554
+- Brief: Mark the transport as terminated by a trusted encrypted ingress.
+- Parameters:
+  - `trusted` (bool): Must be true only when TLS/mTLS is established upstream and the peer cannot bypass that boundary.
+- Details: trusted Must be true only when TLS/mTLS is established upstream and the peer cannot bypass that boundary. The default false value rejects credential-bearing authentication. Changing an authenticated session to false immediately revokes its principal and clears cursor state; protected operations must await a new authentication attempt over trusted transport.
+
+#### `void setGeoQueryContextFn(GeoQueryContextFn fn)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:536
+- Brief: Set the context-aware geospatial backend.
+- Parameters:
+  - `fn` (GeoQueryContextFn): n/a
+
+#### `void setGraphTraverseContextFn(GraphTraverseContextFn fn)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:540
+- Brief: Set the context-aware graph backend.
+- Parameters:
+  - `fn` (GraphTraverseContextFn): n/a
+
+#### `void setTimeseriesQueryContextFn(TimeseriesQueryContextFn fn)`
+- Source: `include/themis/network/wire_protocol_server.hpp`:538
+- Brief: Set the context-aware time-series backend.
+- Parameters:
+  - `fn` (TimeseriesQueryContextFn): n/a
+
 #### `void set_disconnect_callback(std::function< void(const std::string &)> callback)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:395
+- Source: `include/themis/network/wire_protocol_server.hpp`:519
 - Brief: n/a
 - Parameters:
   - `callback` (std::function< void(const std::string &)>): n/a
 
 #### `void set_engines(const WireEngineConfig *engines) noexcept`
-- Source: `include/themis/network/wire_protocol_server.hpp`:404
+- Source: `include/themis/network/wire_protocol_server.hpp`:563
 - Brief: Inject engine references for stub #281.
 - Parameters:
   - `engines` (const WireEngineConfig *): n/a
 - Details: Called by WireProtocolServer immediately after session construction. The pointer is non-owning (the WireProtocolServer's engines_ field owns the WireEngineConfig).
 
 #### `void start()`
-- Source: `include/themis/network/wire_protocol_server.hpp`:393
+- Source: `include/themis/network/wire_protocol_server.hpp`:517
 - Brief: Start.
 - Parameters: none
 - Details: Calls: async_read_header().
 
 #### `const std::string & username() const`
-- Source: `include/themis/network/wire_protocol_server.hpp`:410
-- Brief: n/a
+- Source: `include/themis/network/wire_protocol_server.hpp`:572
+- Brief: Provider-verified principal name; empty until authentication succeeds.
 - Parameters: none
 
 #### `bool verify_checksum(const WireFrameHeader &header, const std::vector< uint8_t > &payload, uint32_t checksum)`
-- Source: `include/themis/network/wire_protocol_server.hpp`:515
+- Source: `include/themis/network/wire_protocol_server.hpp`:691
 - Brief: Verify checksum.
 - Parameters:
   - `header` (const WireFrameHeader &): Input parameter.
@@ -10908,6 +11331,212 @@ Generated snapshot date: 2026-09-20
 - Details: header Input parameter. payload Input parameter. checksum Input parameter. True when the operation succeeds. Calls: compute_checksum().
 
 #### `~WireProtocolSession()`
-- Source: `include/themis/network/wire_protocol_server.hpp`:391
+- Source: `include/themis/network/wire_protocol_server.hpp`:515
+- Brief: n/a
+- Parameters: none
+
+### themis::wire::detail
+
+#### `void eraseServerTlsState(const WireProtocolServer *server)`
+- Source: `src/themis/wire_protocol_server.cpp`:385
+- Brief: n/a
+- Parameters:
+  - `server` (const WireProtocolServer *): n/a
+
+#### `void eraseSessionTransport(const WireProtocolSession *session)`
+- Source: `src/themis/wire_protocol_server.cpp`:370
+- Brief: n/a
+- Parameters:
+  - `session` (const WireProtocolSession *): n/a
+
+#### `void registerSessionTransport(const WireProtocolSession *session, std::shared_ptr< WireSessionTransport > transport)`
+- Source: `src/themis/wire_protocol_server.cpp`:354
+- Brief: n/a
+- Parameters:
+  - `session` (const WireProtocolSession *): n/a
+  - `transport` (std::shared_ptr< WireSessionTransport >): n/a
+
+#### `std::optional< WireServerTlsState > serverTlsState(const WireProtocolServer *server)`
+- Source: `src/themis/wire_protocol_server.cpp`:375
+- Brief: n/a
+- Parameters:
+  - `server` (const WireProtocolServer *): n/a
+
+#### `std::shared_ptr< WireSessionTransport > sessionTransport(const WireProtocolSession *session)`
+- Source: `src/themis/wire_protocol_server.cpp`:361
+- Brief: n/a
+- Parameters:
+  - `session` (const WireProtocolSession *): n/a
+
+### themis::wire::detail::PlainWireSessionTransport
+
+#### `PlainWireSessionTransport(tcp::socket socket)`
+- Source: `src/themis/wire_protocol_server.cpp`:217
+- Brief: n/a
+- Parameters:
+  - `socket` (tcp::socket): n/a
+
+#### `void async_read(net::mutable_buffer buffer, completion_t completion) override`
+- Source: `src/themis/wire_protocol_server.cpp`:223
+- Brief: n/a
+- Parameters:
+  - `buffer` (net::mutable_buffer): n/a
+  - `completion` (completion_t): n/a
+
+#### `void async_server_handshake(std::chrono::milliseconds, handshake_completion_t completion) override`
+- Source: `src/themis/wire_protocol_server.cpp`:233
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (std::chrono::milliseconds): n/a
+  - `completion` (handshake_completion_t): n/a
+
+#### `void async_write(net::const_buffer buffer, completion_t completion) override`
+- Source: `src/themis/wire_protocol_server.cpp`:228
+- Brief: n/a
+- Parameters:
+  - `buffer` (net::const_buffer): n/a
+  - `completion` (completion_t): n/a
+
+#### `void close() noexcept override`
+- Source: `src/themis/wire_protocol_server.cpp`:239
+- Brief: n/a
+- Parameters: none
+
+#### `bool is_tls() const noexcept override`
+- Source: `src/themis/wire_protocol_server.cpp`:220
+- Brief: n/a
+- Parameters: none
+
+#### `const tcp::socket & socket() const override`
+- Source: `src/themis/wire_protocol_server.cpp`:221
+- Brief: n/a
+- Parameters: none
+
+### themis::wire::detail::TlsWireSessionTransport
+
+#### `TlsWireSessionTransport(tcp::socket socket, std::shared_ptr< WireTlsContext > tls_context, std::chrono::milliseconds handshake_timeout)`
+- Source: `src/themis/wire_protocol_server.cpp`:254
+- Brief: n/a
+- Parameters:
+  - `socket` (tcp::socket): n/a
+  - `tls_context` (std::shared_ptr< WireTlsContext >): n/a
+  - `handshake_timeout` (std::chrono::milliseconds): n/a
+
+#### `void async_read(net::mutable_buffer buffer, completion_t completion) override`
+- Source: `src/themis/wire_protocol_server.cpp`:268
+- Brief: n/a
+- Parameters:
+  - `buffer` (net::mutable_buffer): n/a
+  - `completion` (completion_t): n/a
+
+#### `void async_server_handshake(std::chrono::milliseconds, handshake_completion_t completion) override`
+- Source: `src/themis/wire_protocol_server.cpp`:278
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (std::chrono::milliseconds): n/a
+  - `completion` (handshake_completion_t): n/a
+
+#### `void async_write(net::const_buffer buffer, completion_t completion) override`
+- Source: `src/themis/wire_protocol_server.cpp`:273
+- Brief: n/a
+- Parameters:
+  - `buffer` (net::const_buffer): n/a
+  - `completion` (completion_t): n/a
+
+#### `void close() noexcept override`
+- Source: `src/themis/wire_protocol_server.cpp`:318
+- Brief: n/a
+- Parameters: none
+
+#### `bool is_tls() const noexcept override`
+- Source: `src/themis/wire_protocol_server.cpp`:263
+- Brief: n/a
+- Parameters: none
+
+#### `const tcp::socket & socket() const override`
+- Source: `src/themis/wire_protocol_server.cpp`:264
+- Brief: n/a
+- Parameters: none
+
+### themis::wire::detail::WireSessionTransport
+
+#### `void async_read(net::mutable_buffer buffer, completion_t completion)=0`
+- Source: `src/themis/wire_protocol_server.cpp`:205
+- Brief: n/a
+- Parameters:
+  - `buffer` (net::mutable_buffer): n/a
+  - `completion` (completion_t): n/a
+
+#### `void async_server_handshake(std::chrono::milliseconds timeout, handshake_completion_t completion)=0`
+- Source: `src/themis/wire_protocol_server.cpp`:209
+- Brief: n/a
+- Parameters:
+  - `timeout` (std::chrono::milliseconds): n/a
+  - `completion` (handshake_completion_t): n/a
+
+#### `void async_write(net::const_buffer buffer, completion_t completion)=0`
+- Source: `src/themis/wire_protocol_server.cpp`:207
+- Brief: n/a
+- Parameters:
+  - `buffer` (net::const_buffer): n/a
+  - `completion` (completion_t): n/a
+
+#### `void close() noexcept=0`
+- Source: `src/themis/wire_protocol_server.cpp`:212
+- Brief: n/a
+- Parameters: none
+
+#### `bool is_tls() const noexcept=0`
+- Source: `src/themis/wire_protocol_server.cpp`:203
+- Brief: n/a
+- Parameters: none
+
+#### `const tcp::socket & socket() const =0`
+- Source: `src/themis/wire_protocol_server.cpp`:204
+- Brief: n/a
+- Parameters: none
+
+#### `~WireSessionTransport()=default`
+- Source: `src/themis/wire_protocol_server.cpp`:201
+- Brief: n/a
+- Parameters: none
+
+### themis::wire::detail::WireTlsContext
+
+#### `WireTlsContext(const WireTlsConfig &config)`
+- Source: `src/themis/wire_protocol_server.cpp`:80
+- Brief: n/a
+- Parameters:
+  - `config` (const WireTlsConfig &): n/a
+
+### themis_module_security_fixture.cpp
+
+#### `THEMIS_TEST_EXPORT std::uint32_t themis_api_version_major()`
+- Source: `tests/themis/themis_module_security_fixture.cpp`:30
+- Brief: n/a
+- Parameters: none
+
+#### `THEMIS_TEST_EXPORT std::uint32_t themis_api_version_minor()`
+- Source: `tests/themis/themis_module_security_fixture.cpp`:31
+- Brief: n/a
+- Parameters: none
+
+#### `THEMIS_TEST_EXPORT std::uint32_t themis_api_version_patch()`
+- Source: `tests/themis/themis_module_security_fixture.cpp`:32
+- Brief: n/a
+- Parameters: none
+
+#### `THEMIS_TEST_EXPORT const char * themis_module_abi_version()`
+- Source: `tests/themis/themis_module_security_fixture.cpp`:28
+- Brief: n/a
+- Parameters: none
+
+#### `THEMIS_TEST_EXPORT const char * themis_module_build_id()`
+- Source: `tests/themis/themis_module_security_fixture.cpp`:29
+- Brief: n/a
+- Parameters: none
+
+#### `THEMIS_TEST_EXPORT const char * themis_module_version()`
+- Source: `tests/themis/themis_module_security_fixture.cpp`:27
 - Brief: n/a
 - Parameters: none

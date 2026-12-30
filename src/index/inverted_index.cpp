@@ -37,8 +37,7 @@ std::optional<std::vector<uint8_t>> checkedInvertedRead(
     RocksDBWrapper& db, std::string_view key) {
     auto read = db.get(key);
     if (!read) {
-        throw std::runtime_error(
-            "InvertedIndex storage read failed: " + read.error().message());
+        throw StorageReadException(read.error());
     }
     return std::move(read.value());
 }
@@ -244,8 +243,11 @@ InvertedIndex::getConfig(std::string_view table,
                 }
         }
         return cfg;
-    } catch (...) {
-        return Config{}; // legacy or corrupt – return safe defaults
+    } catch (const std::exception& error) {
+        throw StorageReadException(Error(
+            errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+            "corrupt inverted-index metadata for " + std::string(table) +
+                "." + std::string(column) + ": " + error.what()));
     }
 }
 
@@ -464,7 +466,16 @@ InvertedIndex::computeBM25_(std::string_view table, std::string_view column,
                               std::string(table) + "." + std::string(column)),
                 {}};
 
-    auto config  = getConfig(table, column).value_or(Config{});
+    const auto config_read = getConfig(table, column);
+    if (!config_read) {
+        return {
+            Status::StorageError(
+                "InvertedIndex::search: invalid index metadata",
+                Error(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                      "active inverted index metadata is missing")),
+            {}};
+    }
+    auto config  = *config_read;
     auto tokens  = tokenize(query, config);
     if (tokens.empty()) return {Status::OK(), {}};
 
@@ -473,18 +484,31 @@ InvertedIndex::computeBM25_(std::string_view table, std::string_view column,
     postings.reserve(tokens.size());
     for (const auto& tok : tokens) {
         std::unordered_set<std::string> pks;
+        const auto prefix = makeIndexPrefix(table, column, tok);
+        bool malformed = false;
         const auto scan = db_.scanPrefix(
-            makeIndexPrefix(table, column, tok),
-            [&pks](std::string_view key, std::string_view) {
-                auto pos = key.rfind(':');
-                if (pos != std::string_view::npos)
-                    pks.insert(std::string(key.substr(pos + 1)));
+            prefix,
+            [&pks, &prefix, &malformed](std::string_view key, std::string_view) {
+                if (!key.starts_with(prefix) || key.size() == prefix.size()) {
+                    malformed = true;
+                    return false;
+                }
+                pks.insert(std::string(key.substr(prefix.size())));
                 return true;
             });
         if (!scan) {
-            return {Status::Error("InvertedIndex::search: posting scan failed: " +
-                                  scan.error().message()),
+            return {Status::StorageError(
+                        "InvertedIndex::search: posting scan failed",
+                        scan.error()),
                     {}};
+        }
+        if (malformed) {
+            return {
+                Status::StorageError(
+                    "InvertedIndex::search: malformed posting key",
+                    Error(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                          "posting key is missing its primary-key suffix")),
+                {}};
         }
         postings.push_back(std::move(pks));
     }
@@ -517,11 +541,31 @@ InvertedIndex::computeBM25_(std::string_view table, std::string_view column,
     for (const auto& pk : universe) {
         auto v = checkedInvertedRead(
             db_, makeDocLenKey(table, column, pk));
-        double dl = 0.0;
-        if (v && !v->empty()) {
-            std::string s(v->begin(), v->end());
-            try { dl = static_cast<double>(std::stoull(s)); } catch (...) {}
+        if (!v || v->empty()) {
+            return {
+                Status::StorageError(
+                    "InvertedIndex::search: document length is missing",
+                    Error(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                          "missing document length for PK=" + pk)),
+                {}};
         }
+        const std::string s(v->begin(), v->end());
+        size_t parsed = 0;
+        uint64_t parsed_length = 0;
+        try {
+            parsed_length = std::stoull(s, &parsed);
+        } catch (...) {
+            parsed = 0;
+        }
+        if (parsed != s.size()) {
+            return {
+                Status::StorageError(
+                    "InvertedIndex::search: document length is malformed",
+                    Error(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                          "malformed document length for PK=" + pk)),
+                {}};
+        }
+        const double dl = static_cast<double>(parsed_length);
         docLen[pk]  = dl;
         totalLen   += dl;
     }
@@ -551,11 +595,31 @@ InvertedIndex::computeBM25_(std::string_view table, std::string_view column,
             double idf = std::log((N - df + 0.5) / (df + 0.5) + 1.0);
             auto tfv = checkedInvertedRead(
                 db_, makeTFKey(table, column, tokens[i], pk));
-            double tf = 1.0;
-            if (tfv && !tfv->empty()) {
-                std::string s(tfv->begin(), tfv->end());
-                try { tf = static_cast<double>(std::stoul(s)); } catch (...) {}
+            if (!tfv || tfv->empty()) {
+                return {
+                    Status::StorageError(
+                        "InvertedIndex::search: term frequency is missing",
+                        Error(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                              "missing term frequency for PK=" + pk)),
+                    {}};
             }
+            const std::string s(tfv->begin(), tfv->end());
+            size_t parsed = 0;
+            unsigned long parsed_tf = 0;
+            try {
+                parsed_tf = std::stoul(s, &parsed);
+            } catch (...) {
+                parsed = 0;
+            }
+            if (parsed != s.size()) {
+                return {
+                    Status::StorageError(
+                        "InvertedIndex::search: term frequency is malformed",
+                        Error(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                              "malformed term frequency for PK=" + pk)),
+                    {}};
+            }
+            const double tf = static_cast<double>(parsed_tf);
             double denom = tf + k1 * (1.0 - b + b * (dl / avgdl));
             if (denom <= 0.0) {
               denom = tf + k1;
@@ -583,7 +647,13 @@ InvertedIndex::computeBM25_(std::string_view table, std::string_view column,
 std::pair<InvertedIndex::Status, std::vector<InvertedIndex::SearchResult>>
 InvertedIndex::search(std::string_view table, std::string_view column,
                       std::string_view query, size_t limit) const {
-    return computeBM25_(table, column, query, limit);
+    try {
+        return computeBM25_(table, column, query, limit);
+    } catch (const StorageReadException& error) {
+        return {
+            Status::StorageError("InvertedIndex::search", error.error()),
+            {}};
+    }
 }
 
 // ============================================================================
@@ -593,33 +663,55 @@ InvertedIndex::search(std::string_view table, std::string_view column,
 std::pair<InvertedIndex::Status, std::vector<InvertedIndex::SearchResult>>
 InvertedIndex::searchPhrase(std::string_view table, std::string_view column,
                              std::string_view phrase, size_t limit) const {
-    if (!exists(table, column))
-        return {Status::Error("InvertedIndex::searchPhrase: no index for " +
-                              std::string(table) + "." + std::string(column)),
-                {}};
-    if (phrase.empty()) return {Status::OK(), {}};
+    try {
+        if (!exists(table, column))
+            return {Status::Error("InvertedIndex::searchPhrase: no index for " +
+                                   std::string(table) + "." + std::string(column)),
+                    {}};
+        if (phrase.empty()) return {Status::OK(), {}};
 
-    auto config = getConfig(table, column).value_or(Config{});
-    auto tokens = tokenize(phrase, config);
-    if (tokens.empty()) return {Status::OK(), {}};
+        const auto config_read = getConfig(table, column);
+        if (!config_read) {
+            return {
+                Status::StorageError(
+                    "InvertedIndex::searchPhrase: invalid index metadata",
+                    Error(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                          "active inverted index metadata is missing")),
+                {}};
+        }
+        auto config = *config_read;
+        auto tokens = tokenize(phrase, config);
+        if (tokens.empty()) return {Status::OK(), {}};
 
     // Candidate documents: AND of all token postings
     std::vector<std::unordered_set<std::string>> postings;
     for (const auto& tok : tokens) {
         std::unordered_set<std::string> pks;
+        const auto prefix = makeIndexPrefix(table, column, tok);
+        bool malformed = false;
         const auto scan = db_.scanPrefix(
-            makeIndexPrefix(table, column, tok),
-            [&pks](std::string_view key, std::string_view) {
-                auto pos = key.rfind(':');
-                if (pos != std::string_view::npos)
-                    pks.insert(std::string(key.substr(pos + 1)));
+            prefix,
+            [&pks, &prefix, &malformed](std::string_view key, std::string_view) {
+                if (!key.starts_with(prefix) || key.size() == prefix.size()) {
+                    malformed = true;
+                    return false;
+                }
+                pks.insert(std::string(key.substr(prefix.size())));
                 return true;
             });
         if (!scan) {
-            return {Status::Error(
-                        "InvertedIndex::searchPhrase: posting scan failed: " +
-                        scan.error().message()),
+            return {Status::StorageError(
+                        "InvertedIndex::searchPhrase: posting scan failed",
+                        scan.error()),
                     {}};
+        }
+        if (malformed) {
+            return {
+                Status::StorageError(
+                    "InvertedIndex::searchPhrase: malformed posting key",
+                    Error(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                          "posting key is missing its primary-key suffix")),
+                {}};
         }
         postings.push_back(std::move(pks));
     }
@@ -649,14 +741,24 @@ InvertedIndex::searchPhrase(std::string_view table, std::string_view column,
         auto blob = checkedInvertedRead(
             db_, KeySchema::makeRelationalKey(table, pk));
         if (!blob || blob->empty()) {
-          continue;
+            return {
+                Status::StorageError(
+                    "InvertedIndex::searchPhrase: entity is missing",
+                    Error(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                          "posting refers to missing PK=" + pk)),
+                {}};
         }
         try {
             BaseEntity::Blob beBlob(blob->begin(), blob->end());
             auto entity = BaseEntity::deserialize(pk, beBlob);
             auto maybeVal = entity.getFieldAsString(column);
             if (!maybeVal) {
-              continue;
+                return {
+                    Status::StorageError(
+                        "InvertedIndex::searchPhrase: indexed field is missing",
+                        Error(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                              "indexed field is missing for PK=" + pk)),
+                    {}};
             }
             std::string field = *maybeVal;
             if (config.normalize_umlauts)
@@ -665,14 +767,26 @@ InvertedIndex::searchPhrase(std::string_view table, std::string_view column,
                            [](unsigned char c) { return std::tolower(c); });
             if (field.find(phraseNorm) != std::string::npos)
                 results.push_back({pk, 1.0});
-        } catch (...) {
-            // skip unreadable documents
+        } catch (const std::exception& error) {
+            return {
+                Status::StorageError(
+                    "InvertedIndex::searchPhrase: entity is corrupt",
+                    Error(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                          "entity deserialization failed for PK=" + pk +
+                              ": " + error.what())),
+                {}};
         }
         if (results.size() >= limit) {
           break;
         }
     }
-    return {Status::OK(), std::move(results)};
+        return {Status::OK(), std::move(results)};
+    } catch (const StorageReadException& error) {
+        return {
+            Status::StorageError(
+                "InvertedIndex::searchPhrase", error.error()),
+            {}};
+    }
 }
 
 // ============================================================================
@@ -716,21 +830,32 @@ std::pair<InvertedIndex::Status, std::vector<InvertedIndex::SearchResult>>
 InvertedIndex::searchFuzzy(std::string_view table, std::string_view column,
                             std::string_view query, int maxDistance,
                             size_t limit) const {
-    if (!exists(table, column))
-        return {Status::Error("InvertedIndex::searchFuzzy: no index for " +
-                              std::string(table) + "." + std::string(column)),
-                {}};
-    if (query.empty() || maxDistance < 0) return {Status::OK(), {}};
+    try {
+        if (!exists(table, column))
+            return {Status::Error("InvertedIndex::searchFuzzy: no index for " +
+                                  std::string(table) + "." + std::string(column)),
+                    {}};
+        if (query.empty() || maxDistance < 0) return {Status::OK(), {}};
 
-    auto config      = getConfig(table, column).value_or(Config{});
-    auto queryTokens = tokenize(query, config);
-    if (queryTokens.empty()) return {Status::OK(), {}};
+        const auto config_read = getConfig(table, column);
+        if (!config_read) {
+            return {
+                Status::StorageError(
+                    "InvertedIndex::searchFuzzy: invalid index metadata",
+                    Error(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                          "active inverted index metadata is missing")),
+                {}};
+        }
+        auto config      = *config_read;
+        auto queryTokens = tokenize(query, config);
+        if (queryTokens.empty()) return {Status::OK(), {}};
 
     // Single prefix scan over all entries for this table/column
     std::string prefix =
         "ftidx:" + std::string(table) + ":" + std::string(column) + ":";
 
     std::unordered_map<std::string, double> pkScores;
+    bool malformed = false;
 
     const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view) {
         // Key format: ftidx:table:column:token:pk
@@ -739,13 +864,17 @@ InvertedIndex::searchFuzzy(std::string_view table, std::string_view column,
         // separator between token and pk (tokens never contain ':' because the
         // tokeniser splits on punctuation).
         size_t lastColon = key.rfind(':');
-        if (lastColon == std::string_view::npos || lastColon <= prefix.size())
-            return true;
+        if (lastColon == std::string_view::npos || lastColon <= prefix.size() ||
+            lastColon + 1 >= key.size()) {
+            malformed = true;
+            return false;
+        }
 
         std::string tok(key.substr(prefix.size(), lastColon - prefix.size()));
         std::string pk(key.substr(lastColon + 1));
         if (tok.empty() || pk.empty()) {
-          return true;
+          malformed = true;
+          return false;
         }
 
         for (const auto& qt : queryTokens) {
@@ -762,9 +891,18 @@ InvertedIndex::searchFuzzy(std::string_view table, std::string_view column,
         return true;
     });
     if (!scan) {
-        return {Status::Error("InvertedIndex::searchFuzzy: index scan failed: " +
-                              scan.error().message()),
+        return {Status::StorageError(
+                    "InvertedIndex::searchFuzzy: index scan failed",
+                    scan.error()),
                 {}};
+    }
+    if (malformed) {
+        return {
+            Status::StorageError(
+                "InvertedIndex::searchFuzzy: malformed posting key",
+                Error(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                      "posting key is missing its token or primary-key suffix")),
+            {}};
     }
 
     std::vector<SearchResult> results = {};
@@ -781,7 +919,13 @@ InvertedIndex::searchFuzzy(std::string_view table, std::string_view column,
     if (results.size() > limit) {
       results.resize(limit);
     }
-    return {Status::OK(), std::move(results)};
+        return {Status::OK(), std::move(results)};
+    } catch (const StorageReadException& error) {
+        return {
+            Status::StorageError(
+                "InvertedIndex::searchFuzzy", error.error()),
+            {}};
+    }
 }
 
 } // namespace themis

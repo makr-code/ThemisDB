@@ -129,15 +129,18 @@ public:
 
     /// @brief Lookup by exact value
     /// @param value The value to look up
-    /// @return Vector of matching primary keys
-    [[nodiscard]] virtual std::vector<std::string> lookup(std::string_view value) const = 0;
+    /// @return Matching primary keys, or the original typed index/storage
+    ///         error. Backend failure is distinct from a confirmed empty match.
+    [[nodiscard]] virtual Result<std::vector<std::string>> lookup(
+        std::string_view value) const = 0;
 
     /// @brief Range scan [start_value, end_value)
     /// @param start_value Start of range (inclusive)
     /// @param end_value End of range (exclusive)
     /// @param order Scan order
-    /// @return Vector of matching primary keys in requested order
-    [[nodiscard]] virtual std::vector<std::string> rangeScan(
+    /// @return Matching primary keys in requested order, or the original
+    ///         typed index/storage error. Partial scan results are not exposed.
+    [[nodiscard]] virtual Result<std::vector<std::string>> rangeScan(
         std::string_view start_value,
         std::string_view end_value,
         ScanOrder order = ScanOrder::ASCENDING) const = 0;

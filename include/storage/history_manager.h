@@ -161,10 +161,10 @@ public:
      * @param base_key  The live key that was written.
      * @param value     The value that was written.
      * @param txn_id    Originating transaction ID (0 if unknown).
-     * @return The HLC timestamp assigned to this history entry, or std::nullopt
-     *         if the history write failed (caller should treat the operation as failed).
+     * @return The HLC timestamp assigned after staging succeeds, or the exact
+     *         typed staging/storage failure.
      */
-    std::optional<HLCTimestamp> recordPut(
+    [[nodiscard]] Result<HLCTimestamp> recordPut(
         RocksDBWrapper::TransactionWrapper& txn,
         std::string_view base_key,
         const std::vector<uint8_t>& value,
@@ -177,10 +177,10 @@ public:
      * @param txn      Active RocksDB transaction.
      * @param base_key The live key that was deleted.
      * @param txn_id   Originating transaction ID (0 if unknown).
-     * @return The HLC timestamp assigned to this history entry, or std::nullopt
-     *         if the history write failed (caller should treat the operation as failed).
+     * @return The HLC timestamp assigned after staging succeeds, or the exact
+     *         typed staging/storage failure.
      */
-    std::optional<HLCTimestamp> recordDel(
+    [[nodiscard]] Result<HLCTimestamp> recordDel(
         RocksDBWrapper::TransactionWrapper& txn,
         std::string_view base_key,
         uint64_t txn_id = 0

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-15"
-Last Updated: "2026-12-28"
+Last Updated: "2026-12-29"
 Status: "active"
 AI_Used: false
 AI_Models: "unknown"
@@ -339,7 +339,7 @@ Explicit open/in-progress entries: 24; all extracted entries: 24.
 
 ### `llm`
 
-Explicit open/in-progress entries: 158; all extracted entries: 159.
+Explicit open/in-progress entries: 159; all extracted entries: 160.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** Embedding\- und Query\-Cache Version Governance vereinheitlichen \(Target: Q4 2026\) — Context: LLM Module \- Future Enhancements &gt; RAG\-Readiness Audit Backlog \(2026\-09\-23\) — `src/llm/FUTURE_ENHANCEMENTS.md:895`
@@ -636,7 +636,7 @@ Explicit open/in-progress entries: 70; all extracted entries: 70.
 
 ### `transaction`
 
-Explicit open/in-progress entries: 106; all extracted entries: 113.
+Explicit open/in-progress entries: 105; all extracted entries: 112.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** Transaction state transitions must remain deterministic and fail\-safe under partial failures \(Target: ongoing\) — Context: Transaction Module \- Future Enhancements &gt; Design Constraints — `src/transaction/FUTURE_ENHANCEMENTS.md:15`

@@ -666,17 +666,17 @@ current status.
   scan/read stage. No incomplete count or unapplied filter may be reported as
   complete success; configurable limits must expose truncation explicitly.
 - [ ] **P0: Preserve status across secondary-index consumers**
-  (Target: v2.5.0). `ISecondaryIndex::lookup` and `rangeScan` return only key
-  vectors; `SecondaryIndexAdapter` logs manager errors and maps them to empty
-  vectors. `AutocompleteEngine::suggestByPrefix` likewise maps range errors to
-  an empty list and uses the primary key as suggestion text if lookup by the
-  indexed `"id"` field fails. Define an error-carrying result contract across
-  these consumers, including the distinction between no matches, missing
-  capability, cancellation/deadline and backend failure. Review the public
-  interface migration before implementation; do not add a silent compatibility
-  fallback. Acceptance: inject each failure and prove it remains observable
-  from adapter/autocomplete callers; test values where primary key differs from
-  the indexed field and where no `"id"` index exists.
+  (Target: v2.5.0). `ISecondaryIndex::lookup` and `rangeScan` now return
+  `Result<std::vector<std::string>>`, and `SecondaryIndexAdapter` preserves
+  typed storage/index failures; a confirmed no-match is an empty successful
+  result. No compatibility overload remains. `AutocompleteEngine::suggestByPrefix`
+  still maps lower-level range errors to an empty list and uses the primary key
+  as suggestion text if lookup by the indexed `"id"` field fails. Finish the
+  error-carrying result migration for autocomplete, including the distinction
+  between no matches, missing capability, cancellation/deadline and backend
+  failure. Acceptance: inject each failure and prove it remains observable from
+  autocomplete callers; test values where primary key differs from the indexed
+  field and where no `"id"` index exists.
 - [~] **EPIC #5423 Phase 4 — Integration Tests** (Target: Q3 2026): wire real layer implementations into `LayeredRetrievalOrchestrator`; replace gmock NiceMock with production adapters.
 - [~] **EPIC #5423 Phase 5 — Performance & Hardening** (Target: Q3 2026): latency baselines, timeout enforcement, memory profiling, distributed tracing.
 - [~] **HybridSearch Production Hardening (#1323)** (Target: Q3 2026): `SearchStats` extension, configurable metrics, `PerQueryRetrievalGuardrails`.

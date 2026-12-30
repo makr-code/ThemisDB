@@ -5516,6 +5516,7 @@ SecondaryIndexManager::scanGeoBox(
 	const std::string prefix = std::string("gidx:") + std::string(table) + ":" + std::string(column) + ":";
 	
 	size_t count = 0;
+	bool malformed = false;
 	auto scan = db_.scanPrefix(prefix, [&](std::string_view key,
 											 [[maybe_unused]] std::string_view value) {
 		if (count >= limit) {
@@ -5525,12 +5526,14 @@ SecondaryIndexManager::scanGeoBox(
 		// Extract PK from key: gidx:table:column:geohash:PK
 		size_t lastColon = key.rfind(':');
 		if (lastColon == std::string_view::npos) {
-		  return true;
+		  malformed = true;
+		  return false;
 		}
 		
 		size_t secondLastColon = key.rfind(':', lastColon - 1);
 		if (secondLastColon == std::string_view::npos) {
-		  return true;
+		  malformed = true;
+		  return false;
 		}
 		
 		std::string_view geohash = key.substr(secondLastColon + 1, lastColon - secondLastColon - 1);
@@ -5546,6 +5549,15 @@ SecondaryIndexManager::scanGeoBox(
 	if (!scan) {
 		return {Status::StorageError(
 			"scanGeoBox: index scan failed", scan.error()), {}};
+	}
+	if (malformed) {
+		return {
+			Status::StorageError(
+				"scanGeoBox: matching index key is malformed",
+				Error(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"geo key is missing its primary-key suffix")),
+			{}};
 	}
 	
 	return {Status::OK(), std::move(results)};
@@ -5582,6 +5594,7 @@ SecondaryIndexManager::scanGeoRadius(
 	const std::string prefix = std::string("gidx:") + std::string(table) + ":" + std::string(column) + ":";
 	
 	size_t count = 0;
+	bool malformed = false;
 	auto scan = db_.scanPrefix(prefix, [&](std::string_view key,
 											 [[maybe_unused]] std::string_view value) {
 		if (count >= limit) {
@@ -5591,12 +5604,14 @@ SecondaryIndexManager::scanGeoRadius(
 		// Extract geohash and PK
 		size_t lastColon = key.rfind(':');
 		if (lastColon == std::string_view::npos) {
-		  return true;
+		  malformed = true;
+		  return false;
 		}
 		
 		size_t secondLastColon = key.rfind(':', lastColon - 1);
 		if (secondLastColon == std::string_view::npos) {
-		  return true;
+		  malformed = true;
+		  return false;
 		}
 		
 		std::string_view geohash = key.substr(secondLastColon + 1, lastColon - secondLastColon - 1);
@@ -5618,6 +5633,15 @@ SecondaryIndexManager::scanGeoRadius(
 	if (!scan) {
 		return {Status::StorageError(
 			"scanGeoRadius: index scan failed", scan.error()), {}};
+	}
+	if (malformed) {
+		return {
+			Status::StorageError(
+				"scanGeoRadius: matching index key is malformed",
+				Error(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"geo key is missing its primary-key suffix")),
+			{}};
 	}
 	
 	return {Status::OK(), std::move(results)};
@@ -5840,6 +5864,7 @@ SecondaryIndexManager::computeBM25Scores_(
 		std::string prefix = makeFulltextIndexPrefix(table, column, token);
 		std::unordered_set<std::string> pks;
 		bool scan_stopped = false;
+		bool malformed = false;
 		auto scan = db_.scanPrefix(prefix, [&](std::string_view key,
 												[[maybe_unused]] std::string_view val) {
 			if (pollPeriodically()) {
@@ -5847,10 +5872,12 @@ SecondaryIndexManager::computeBM25Scores_(
 				return false;
 			}
 			// Extract PK from ftidx:table:column:token:PK
-			size_t lastColon = key.rfind(':');
-			if (lastColon != std::string_view::npos) {
-				pks.insert(std::string(key.substr(lastColon + 1)));
+			const auto pk = decodeIndexPrimaryKeySuffix(prefix, key);
+			if (!pk) {
+				malformed = true;
+				return false;
 			}
+			pks.insert(*pk);
 			return true;
 		});
 		if (scan_stopped || pollStop()) {
@@ -5859,6 +5886,15 @@ SecondaryIndexManager::computeBM25Scores_(
 		if (!scan) {
 			return {Status::StorageError(
 				"computeBM25Scores_: index scan failed", scan.error()), {}};
+		}
+		if (malformed) {
+			return {
+				Status::StorageError(
+					"computeBM25Scores_: matching posting key is malformed",
+					Error(
+						errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+						"posting key is missing its primary-key suffix")),
+				{}};
 		}
 		
 		tokenResults.emplace_back(std::move(pks));

@@ -351,9 +351,12 @@ TEST_F(GrpcBatchTransactionTest,
     grpc::ClientContext missing_context;
     missing_context.AddMetadata("authorization", "Bearer test-reader");
     themis::api::GetDocumentResponse missing_response;
+    std::cerr << "grpc-debug: before missing GetDocument\n";
     const auto missing_status =
         server.stub().GetDocument(
             &missing_context, missing, &missing_response);
+    std::cerr << "grpc-debug: after missing GetDocument status="
+              << missing_status.error_code() << "\n";
     ASSERT_TRUE(missing_status.ok()) << missing_status.error_message();
     EXPECT_FALSE(missing_response.success());
     EXPECT_EQ(missing_response.error().code(), 404);
@@ -363,9 +366,12 @@ TEST_F(GrpcBatchTransactionTest,
     grpc::ClientContext corrupt_context;
     corrupt_context.AddMetadata("authorization", "Bearer test-reader");
     themis::api::GetDocumentResponse corrupt_response;
+    std::cerr << "grpc-debug: before corrupt GetDocument\n";
     const auto corrupt_status =
         server.stub().GetDocument(
             &corrupt_context, corrupt, &corrupt_response);
+    std::cerr << "grpc-debug: after corrupt GetDocument status="
+              << corrupt_status.error_code() << "\n";
     EXPECT_EQ(corrupt_status.error_code(), grpc::StatusCode::INTERNAL);
     EXPECT_NE(corrupt_status.error_message().find("corrupt"),
               std::string::npos);
@@ -391,6 +397,9 @@ TEST_F(GrpcBatchTransactionTest,
     EXPECT_TRUE(batch_transaction->isFinished());
 
     const auto invalid_id = transactions_->beginTransaction(kEntityTenant);
+    const auto invalid_transaction =
+        transactions_->getTransaction(invalid_id);
+    ASSERT_NE(invalid_transaction, nullptr);
     themis::api::GetDocumentRequest invalid = missing;
     invalid.set_transaction_id(std::to_string(invalid_id));
     invalid.set_collection("items:invalid");
@@ -402,7 +411,7 @@ TEST_F(GrpcBatchTransactionTest,
             &invalid_context, invalid, &invalid_response).error_code(),
         grpc::StatusCode::INVALID_ARGUMENT);
 
-    ASSERT_TRUE(transactions_->rollbackTransaction(invalid_id));
+    EXPECT_TRUE(invalid_transaction->isFinished());
 }
 
 TEST_F(GrpcBatchTransactionTest,

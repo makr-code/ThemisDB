@@ -23,6 +23,37 @@
 
 using namespace themis;
 
+using SecondaryIndexResult = Result<std::vector<std::string>>;
+using SecondaryIndexLookupSignature =
+    SecondaryIndexResult (ISecondaryIndex::*)(std::string_view) const;
+using SecondaryIndexRangeSignature =
+    SecondaryIndexResult (ISecondaryIndex::*)(
+        std::string_view, std::string_view, ScanOrder) const;
+
+template <typename T>
+concept HasLegacySecondaryLookup = requires {
+    static_cast<std::vector<std::string> (T::*)(std::string_view) const>(
+        &T::lookup);
+};
+
+template <typename T>
+concept HasLegacySecondaryRangeScan = requires {
+    static_cast<std::vector<std::string> (T::*)(
+        std::string_view, std::string_view, ScanOrder) const>(
+        &T::rangeScan);
+};
+
+static_assert(std::is_same_v<
+              decltype(static_cast<SecondaryIndexLookupSignature>(
+                  &ISecondaryIndex::lookup)),
+              SecondaryIndexLookupSignature>);
+static_assert(std::is_same_v<
+              decltype(static_cast<SecondaryIndexRangeSignature>(
+                  &ISecondaryIndex::rangeScan)),
+              SecondaryIndexRangeSignature>);
+static_assert(!HasLegacySecondaryLookup<ISecondaryIndex>);
+static_assert(!HasLegacySecondaryRangeScan<ISecondaryIndex>);
+
 // =============================================================================
 // Compile-time / abstract-class Tests
 // =============================================================================
@@ -197,15 +228,18 @@ public:
         return true;
     }
 
-    std::vector<std::string> lookup(std::string_view value) const override {
+    Result<std::vector<std::string>> lookup(
+        std::string_view value) const override {
         auto it = index_.find(std::string(value));
-        if (it == index_.end()) return {};
-        return it->second;
+        if (it == index_.end()) {
+            return Ok(std::vector<std::string>{});
+        }
+        return Ok(it->second);
     }
 
-    std::vector<std::string> rangeScan(
+    Result<std::vector<std::string>> rangeScan(
         std::string_view start, std::string_view end,
-        ScanOrder /*order*/ = ScanOrder::ASCENDING) const override {
+        ScanOrder order = ScanOrder::ASCENDING) const override {
         std::vector<std::string> result;
         std::string s(start), e(end);
         for (const auto& [k, pks] : index_) {
@@ -213,7 +247,10 @@ public:
                 result.insert(result.end(), pks.begin(), pks.end());
             }
         }
-        return result;
+        if (order == ScanOrder::DESCENDING) {
+            std::reverse(result.begin(), result.end());
+        }
+        return Ok(std::move(result));
     }
 
     std::string getName() const override { return "mock_secondary"; }
@@ -509,20 +546,24 @@ TEST(MockSecondaryIndex, InsertAndLookup) {
     EXPECT_TRUE(idx.insert("alice", "pk2"));
 
     auto pks = idx.lookup("alice");
-    EXPECT_EQ(pks.size(), 2u);
+    ASSERT_TRUE(pks);
+    EXPECT_EQ(pks->size(), 2u);
 }
 
 TEST(MockSecondaryIndex, LookupMissingValue) {
     MockSecondaryIndex idx;
     auto pks = idx.lookup("ghost");
-    EXPECT_TRUE(pks.empty());
+    ASSERT_TRUE(pks);
+    EXPECT_TRUE(pks->empty());
 }
 
 TEST(MockSecondaryIndex, RemoveEntry) {
     MockSecondaryIndex idx;
     idx.insert("bob", "pk10");
     EXPECT_TRUE(idx.remove("bob", "pk10"));
-    EXPECT_TRUE(idx.lookup("bob").empty());
+    auto lookup = idx.lookup("bob");
+    ASSERT_TRUE(lookup);
+    EXPECT_TRUE(lookup->empty());
 }
 
 TEST(MockSecondaryIndex, RemoveNonexistentReturnsFalse) {
@@ -530,14 +571,37 @@ TEST(MockSecondaryIndex, RemoveNonexistentReturnsFalse) {
     EXPECT_FALSE(idx.remove("none", "pk0"));
 }
 
-TEST(MockSecondaryIndex, RangeScan) {
+TEST(MockSecondaryIndex, RangeScanAscending) {
     MockSecondaryIndex idx;
     idx.insert("b_entry", "pk1");
     idx.insert("c_entry", "pk2");
     idx.insert("z_entry", "pk3");
 
-    auto result = idx.rangeScan("b", "d");
-    EXPECT_EQ(result.size(), 2u);
+    auto result =
+        idx.rangeScan("b", "d", ScanOrder::ASCENDING);
+    ASSERT_TRUE(result);
+    EXPECT_EQ(*result, (std::vector<std::string>{"pk1", "pk2"}));
+}
+
+TEST(MockSecondaryIndex, RangeScanDescending) {
+    MockSecondaryIndex idx;
+    idx.insert("b_entry", "pk1");
+    idx.insert("c_entry", "pk2");
+    idx.insert("z_entry", "pk3");
+
+    auto result =
+        idx.rangeScan("b", "d", ScanOrder::DESCENDING);
+    ASSERT_TRUE(result);
+    EXPECT_EQ(*result, (std::vector<std::string>{"pk2", "pk1"}));
+}
+
+TEST(MockSecondaryIndex, RangeScanNoMatchReturnsEmptySuccess) {
+    MockSecondaryIndex idx;
+    idx.insert("b_entry", "pk1");
+
+    auto result = idx.rangeScan("x", "z");
+    ASSERT_TRUE(result);
+    EXPECT_TRUE(result->empty());
 }
 
 TEST(MockSecondaryIndex, Metadata) {

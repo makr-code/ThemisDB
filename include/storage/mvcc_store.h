@@ -240,6 +240,15 @@ public:
     HLCTimestamp put(std::string_view key, const std::vector<uint8_t>& value);
 
     /**
+     * @brief Write a new version and preserve the exact storage failure.
+     * @return Assigned timestamp only after persistence is confirmed.
+     * @note The HLC advances before staging; a failure does not publish a
+     *       success timestamp.
+     */
+    [[nodiscard]] Result<HLCTimestamp> putChecked(
+        std::string_view key, const std::vector<uint8_t>& value);
+
+    /**
      * @brief Write a versioned history entry for @p key within an existing transaction.
      *
      * Both the live-key write and this call share @p txn so they commit
@@ -345,6 +354,16 @@ public:
      *         still advance.
      */
     void putWithTimestamp(
+        std::string_view key,
+        const std::vector<uint8_t>& value,
+        HLCTimestamp ts
+    );
+
+    /**
+     * @brief Persist an explicitly timestamped version with typed failure.
+     * @return Success only after the RocksDB transaction commits.
+     */
+    [[nodiscard]] Result<void> putWithTimestampChecked(
         std::string_view key,
         const std::vector<uint8_t>& value,
         HLCTimestamp ts
