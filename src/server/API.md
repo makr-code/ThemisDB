@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-25"
+Last Updated: "2026-12-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -1772,9 +1772,12 @@ acceptance.
   absent alias, while a string performs compare-and-swap against the current
   version. A stale expectation returns 409; a missing target returns 404 and
   a tombstoned target returns 410. Alias records are tenant-scoped BaseEntities,
-  and resolution does not fall back to another version. This API stores opaque
-  bytes only and does not validate model formats, automatically activate the
-  in-memory serving cache, or enforce per-tenant storage quotas.
+  and resolution does not fall back to another version. Publication accepts
+  only trained `automl` and fitted `forecast` snapshots; unsupported kinds,
+  malformed snapshots and untrained/metadata-only payloads return 422.
+  Promotion and resolution reject incompatible stored legacy targets with 422.
+  The API does not automatically activate the in-memory serving cache or
+  enforce per-tenant storage quotas.
 - Query masking processes serialized JSON object/array result rows as structured
   values before re-serializing them. Masked rows remain valid JSON strings and
   field-based masking applies within them; scalar rows retain their existing form.

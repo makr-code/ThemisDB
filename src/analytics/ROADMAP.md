@@ -348,8 +348,11 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   are rejected. Request
   bodies use the existing `THEMIS_MAX_BODY_BYTES` bound; list size is
   configurable with `THEMIS_ANALYTICS_ARTIFACT_MAX_PAGE_SIZE` (default 100).
-  This adapter persists opaque bytes only: it does not validate model
-  serialization/schema, and `ACTIVE` means retrievable rather than serveable.
+  The adapter now admits only trained AutoML and fitted forecast snapshots.
+  Unsupported kinds, malformed payloads and metadata-only snapshots fail before
+  publication; alias promotion and resolution reject incompatible legacy
+  targets. `ACTIVE` is digest-verified and kind-compatible, not automatic
+  activation in the serving cache.
   Per-tenant cardinality/total-byte quotas and request-duration limits remain
   open. Focused real-RocksDB tests assert the BaseEntity representation and
   restart behavior; HTTP adapter tests cover tenant scope, immutable CRUD,
@@ -564,9 +567,11 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
 ### Phase 1: Design / API Contract
 - [x] freeze analytics runtime contracts for critical execution paths (Completed 2026-07-29)
 - [x] define explicit failure classes for unsupported dependency/capability states (Completed 2026-07-29)
-- [ ] approve ML artifact identity, tenant authorization source, durable
+- [x] approve ML artifact identity, tenant authorization source, durable
   dataset-revision provider, blob/metadata commit-recovery contract and CRUD
-  error/state semantics before adding a public API (Target: v2.5.0)
+  error/state semantics before adding a public API (Completed 2026-12-30;
+  approval accepts the canonical BaseEntity-backed first slice and explicit
+  remaining external-blob/provider gates)
 
 ### Phase 2: Core Implementation
 - [x] streaming window runtime limits (max_open_windows, max_records_per_window/session, eviction) implemented

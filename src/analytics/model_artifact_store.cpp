@@ -839,14 +839,6 @@ ModelArtifactStore::PutStatus ModelArtifactStore::put(
         static_cast<uint64_t>(payload.size()) > max_payload_bytes_) {
         return PutStatus::InvalidInput;
     }
-    const auto payload_validation =
-        validateArtifactPayload(identity.artifact_kind, payload);
-    if (payload_validation == PayloadValidation::UnsupportedKind) {
-        return PutStatus::UnsupportedKind;
-    }
-    if (payload_validation == PayloadValidation::Incompatible) {
-        return PutStatus::IncompatiblePayload;
-    }
     if (!storage_ || !storage_->isOpen()) {
         return PutStatus::StorageError;
     }
@@ -896,6 +888,17 @@ ModelArtifactStore::PutStatus ModelArtifactStore::put(
         }
         transaction->rollback();
         return PutStatus::Unchanged;
+    }
+
+    const auto payload_validation =
+        validateArtifactPayload(identity.artifact_kind, payload);
+    if (payload_validation == PayloadValidation::UnsupportedKind) {
+        transaction->rollback();
+        return PutStatus::UnsupportedKind;
+    }
+    if (payload_validation == PayloadValidation::Incompatible) {
+        transaction->rollback();
+        return PutStatus::IncompatiblePayload;
     }
 
     const Metadata metadata{

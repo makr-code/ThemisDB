@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
 #include "analytics/model_artifact_store.h"
+#include "analytics/automl.h"
+#include "analytics/forecasting.h"
 #include "server/model_artifact_api_handler.h"
 #include "storage/base_entity.h"
 
@@ -18,6 +20,40 @@
 namespace {
 
 namespace http = boost::beast::http;
+
+std::string validAutoMLPayload(double offset = 0.0) {
+    std::vector<themisdb::analytics::DataPoint> rows;
+    for (int index = 0; index < 8; ++index) {
+        themisdb::analytics::DataPoint row;
+        row.set("x", static_cast<double>(index));
+        row.set("target", offset + 2.0 * static_cast<double>(index));
+        rows.push_back(std::move(row));
+    }
+    themisdb::analytics::AutoMLConfig config;
+    config.target = "target";
+    config.task = themisdb::analytics::AutoMLTask::REGRESSION;
+    config.metric = themisdb::analytics::AutoMLMetric::R2;
+    config.max_trials = 1;
+    config.cv_folds = 2;
+    config.feature_engineering = false;
+    config.ensemble = false;
+    config.algorithms = {themisdb::analytics::ModelAlgorithm::LINEAR_REGRESSION};
+    themisdb::analytics::AutoML automl;
+    return automl.trainRegressor(rows, config).serialize();
+}
+
+std::string validForecastPayload() {
+    themisdb::analytics::TimeSeries series;
+    for (int index = 0; index < 12; ++index) {
+        series.push(
+            1'700'000'000'000LL + static_cast<int64_t>(index) * 60'000,
+            10.0 + static_cast<double>(index));
+    }
+    themisdb::analytics::ForecastModel model(
+        themisdb::analytics::ForecastMethod::LINEAR_REGRESSION);
+    model.fit(series);
+    return model.serialize();
+}
 
 class CapturingAuditLogger final : public themis::utils::AuditLogger {
 public:
@@ -60,7 +96,7 @@ protected:
                  {"analytics:artifacts:read", "analytics:artifacts:write"});
         audit_ = std::make_shared<CapturingAuditLogger>();
         handler_ = std::make_unique<themis::server::ModelArtifactApiHandler>(
-            storage_, auth_, 4, 1, 1, audit_);
+            storage_, auth_, 1024 * 1024, 1, 1, audit_);
     }
 
     void TearDown() override {
@@ -105,18 +141,20 @@ protected:
 };
 
 TEST_F(ModelArtifactApiHandlerTest, ProvidesTenantScopedBoundedImmutableCrud) {
+    const auto payload = validAutoMLPayload();
     auto put = makeRequest(
-        http::verb::put, "/api/v1/ml/artifacts/automl/risk/v1", "writer-a", "data");
+        http::verb::put, "/api/v1/ml/artifacts/automl/risk/v1", "writer-a", payload);
     put.set(http::field::content_type, "application/octet-stream");
     EXPECT_EQ(handler_->handle(put).result(), http::status::created);
 
     auto retry = makeRequest(
-        http::verb::put, "/api/v1/ml/artifacts/automl/risk/v1", "writer-a", "data");
+        http::verb::put, "/api/v1/ml/artifacts/automl/risk/v1", "writer-a", payload);
     retry.set(http::field::content_type, "application/octet-stream");
     EXPECT_EQ(handler_->handle(retry).result(), http::status::ok);
 
     auto conflict = makeRequest(
-        http::verb::put, "/api/v1/ml/artifacts/automl/risk/v1", "writer-a", "diff");
+        http::verb::put, "/api/v1/ml/artifacts/automl/risk/v1", "writer-a",
+        validAutoMLPayload(1.0));
     conflict.set(http::field::content_type, "application/octet-stream");
     EXPECT_EQ(handler_->handle(conflict).result(), http::status::conflict);
 
@@ -124,7 +162,7 @@ TEST_F(ModelArtifactApiHandlerTest, ProvidesTenantScopedBoundedImmutableCrud) {
         http::verb::get, "/api/v1/ml/artifacts/automl/risk/v1", "writer-a");
     const auto read_response = handler_->handle(read);
     EXPECT_EQ(read_response.result(), http::status::ok);
-    EXPECT_EQ(read_response.body(), "data");
+    EXPECT_EQ(read_response.body(), payload);
     EXPECT_FALSE(read_response[http::field::etag].empty());
     EXPECT_EQ(read_response[http::field::cache_control], "no-store");
 
@@ -148,7 +186,8 @@ TEST_F(ModelArtifactApiHandlerTest, ProvidesTenantScopedBoundedImmutableCrud) {
 
 TEST_F(ModelArtifactApiHandlerTest, RetainsTenantScopedCrudAndTombstoneAcrossRestart) {
     const std::string target = "/api/v1/ml/artifacts/automl/risk/v1";
-    auto put = makeRequest(http::verb::put, target, "writer-a", "data");
+    const auto payload = validAutoMLPayload();
+    auto put = makeRequest(http::verb::put, target, "writer-a", payload);
     put.set(http::field::content_type, "application/octet-stream");
     ASSERT_EQ(handler_->handle(put).result(), http::status::created);
 
@@ -163,7 +202,7 @@ TEST_F(ModelArtifactApiHandlerTest, RetainsTenantScopedCrudAndTombstoneAcrossRes
             return false;
         }
         handler_ = std::make_unique<themis::server::ModelArtifactApiHandler>(
-            storage_, auth_, 4, 1, 1, audit_);
+            storage_, auth_, 1024 * 1024, 1, 1, audit_);
         return true;
     };
     ASSERT_TRUE(reopen());
@@ -173,7 +212,7 @@ TEST_F(ModelArtifactApiHandlerTest, RetainsTenantScopedCrudAndTombstoneAcrossRes
     auto read_b = makeRequest(http::verb::get, target, "writer-b");
     const auto read_response = handler_->handle(read_a);
     EXPECT_EQ(read_response.result(), http::status::ok);
-    EXPECT_EQ(read_response.body(), "data");
+    EXPECT_EQ(read_response.body(), payload);
     EXPECT_EQ(handler_->handle(read_b).result(), http::status::not_found);
     auto remove = makeRequest(http::verb::delete_, target, "writer-a");
     ASSERT_EQ(handler_->handle(remove).result(), http::status::ok);
@@ -197,17 +236,20 @@ TEST_F(ModelArtifactApiHandlerTest, FailsClosedAndRejectsUnsupportedBoundsAndMed
     EXPECT_EQ(handler_->handle(tenantless).result(), http::status::forbidden);
 
     auto read_only_write = makeRequest(
-        http::verb::put, "/api/v1/ml/artifacts/automl/risk/v1", "reader-a", "data");
+        http::verb::put, "/api/v1/ml/artifacts/automl/risk/v1", "reader-a",
+        validAutoMLPayload());
     read_only_write.set(http::field::content_type, "application/octet-stream");
     EXPECT_EQ(handler_->handle(read_only_write).result(), http::status::forbidden);
 
     auto oversized = makeRequest(
-        http::verb::put, "/api/v1/ml/artifacts/automl/risk/v1", "writer-a", "large");
+        http::verb::put, "/api/v1/ml/artifacts/automl/risk/v1", "writer-a",
+        std::string(1024 * 1024 + 1, 'x'));
     oversized.set(http::field::content_type, "application/octet-stream");
     EXPECT_EQ(handler_->handle(oversized).result(), http::status::payload_too_large);
 
     auto wrong_type = makeRequest(
-        http::verb::put, "/api/v1/ml/artifacts/automl/risk/v1", "writer-a", "data");
+        http::verb::put, "/api/v1/ml/artifacts/automl/risk/v1", "writer-a",
+        validAutoMLPayload());
     wrong_type.set(http::field::content_type, "application/json");
     EXPECT_EQ(handler_->handle(wrong_type).result(), http::status::unsupported_media_type);
 
@@ -219,9 +261,37 @@ TEST_F(ModelArtifactApiHandlerTest, FailsClosedAndRejectsUnsupportedBoundsAndMed
         std::invalid_argument);
 }
 
+TEST_F(ModelArtifactApiHandlerTest, RejectsUnsupportedAndIncompatibleModelPayloads) {
+    auto unsupported = makeRequest(
+        http::verb::put, "/api/v1/ml/artifacts/onnx/risk/v1", "writer-a",
+        validAutoMLPayload());
+    unsupported.set(http::field::content_type, "application/octet-stream");
+    EXPECT_EQ(handler_->handle(unsupported).result(),
+              http::status::unprocessable_entity);
+
+    auto malformed = makeRequest(
+        http::verb::put, "/api/v1/ml/artifacts/automl/risk/v1", "writer-a",
+        "not-a-model");
+    malformed.set(http::field::content_type, "application/octet-stream");
+    EXPECT_EQ(handler_->handle(malformed).result(),
+              http::status::unprocessable_entity);
+
+    auto cross_kind = makeRequest(
+        http::verb::put, "/api/v1/ml/artifacts/forecast/risk/v1", "writer-a",
+        validAutoMLPayload());
+    cross_kind.set(http::field::content_type, "application/octet-stream");
+    EXPECT_EQ(handler_->handle(cross_kind).result(),
+              http::status::unprocessable_entity);
+
+    const auto valid = makeRequest(
+        http::verb::get, "/api/v1/ml/artifacts/automl/risk/v1", "writer-a");
+    EXPECT_EQ(handler_->handle(valid).result(), http::status::not_found);
+}
+
 TEST_F(ModelArtifactApiHandlerTest, DistinguishesCorruptionAndLoweredStoredPayloadLimit) {
     const std::string target = "/api/v1/ml/artifacts/automl/risk/v1";
-    auto put = makeRequest(http::verb::put, target, "writer-a", "data");
+    const auto payload = validAutoMLPayload();
+    auto put = makeRequest(http::verb::put, target, "writer-a", payload);
     put.set(http::field::content_type, "application/octet-stream");
     ASSERT_EQ(handler_->handle(put).result(), http::status::created);
 
@@ -232,7 +302,7 @@ TEST_F(ModelArtifactApiHandlerTest, DistinguishesCorruptionAndLoweredStoredPaylo
     EXPECT_EQ(handler_->handle(shorter).result(), http::status::payload_too_large);
 
     handler_ = std::make_unique<themis::server::ModelArtifactApiHandler>(
-        storage_, auth_, 4, 1, 1, audit_);
+        storage_, auth_, 1024 * 1024, 1, 1, audit_);
     const std::string key = "_ml_model_artifacts:74656e616e742d61/6175746f6d6c/7269736b/7631";
     const auto bytes = storage_->get(key);
     ASSERT_TRUE(bytes);
@@ -243,10 +313,11 @@ TEST_F(ModelArtifactApiHandlerTest, DistinguishesCorruptionAndLoweredStoredPaylo
 }
 
 TEST_F(ModelArtifactApiHandlerTest, AcceptsEncodedCursorAndKeepsPaginationTenantScoped) {
+    const auto payload = validForecastPayload();
     for (const auto* version : {"v1", "v2"}) {
         auto put = makeRequest(http::verb::put,
             std::string("/api/v1/ml/artifacts/forecast/sales/") + version,
-            "writer-a", "data");
+            "writer-a", payload);
         put.set(http::field::content_type, "application/octet-stream");
         ASSERT_EQ(handler_->handle(put).result(), http::status::created);
     }
@@ -282,10 +353,10 @@ TEST_F(ModelArtifactApiHandlerTest, AcceptsEncodedCursorAndKeepsPaginationTenant
 }
 
 TEST_F(ModelArtifactApiHandlerTest, PurgesOnlyTombstonedRetentionElapsedArtifact) {
-    themisdb::analytics::ModelArtifactStore store(storage_, 4096, 1);
+    themisdb::analytics::ModelArtifactStore store(storage_, 1024 * 1024, 1);
     const themisdb::analytics::ModelArtifactIdentity identity{
         "tenant-a", "automl", "risk", "v1"};
-    ASSERT_EQ(store.put(identity, "data"),
+    ASSERT_EQ(store.put(identity, validAutoMLPayload()),
               themisdb::analytics::ModelArtifactStore::PutStatus::Stored);
     ASSERT_EQ(store.tombstone(identity),
               themisdb::analytics::ModelArtifactStore::TombstoneStatus::Tombstoned);
@@ -325,10 +396,10 @@ TEST_F(ModelArtifactApiHandlerTest, PurgesOnlyTombstonedRetentionElapsedArtifact
 }
 
 TEST_F(ModelArtifactApiHandlerTest, PurgeRequiresDedicatedScope) {
-    themisdb::analytics::ModelArtifactStore store(storage_, 4096, 1);
+    themisdb::analytics::ModelArtifactStore store(storage_, 1024 * 1024, 1);
     const themisdb::analytics::ModelArtifactIdentity identity{
         "tenant-a", "automl", "risk", "v1"};
-    ASSERT_EQ(store.put(identity, "data"),
+    ASSERT_EQ(store.put(identity, validAutoMLPayload()),
               themisdb::analytics::ModelArtifactStore::PutStatus::Stored);
     ASSERT_EQ(store.tombstone(identity),
               themisdb::analytics::ModelArtifactStore::TombstoneStatus::Tombstoned);
@@ -488,9 +559,11 @@ TEST_F(ModelArtifactApiHandlerTest, PromotesAndReadsTenantScopedVersionAliases) 
     const std::string v2_path = "/api/v1/ml/artifacts/automl/risk/v2";
     const std::string alias_path =
         "/api/v1/ml/artifacts/automl/risk/aliases/production";
+    const auto old_payload = validAutoMLPayload();
+    const auto new_payload = validAutoMLPayload(1.0);
     for (const auto& [path, payload] :
          std::vector<std::pair<std::string, std::string>>{
-             {v1_path, "old"}, {v2_path, "new"}}) {
+             {v1_path, old_payload}, {v2_path, new_payload}}) {
         auto put = makeRequest(http::verb::put, path, "writer-a", payload);
         put.set(http::field::content_type, "application/octet-stream");
         ASSERT_EQ(handler_->handle(put).result(), http::status::created);
@@ -529,7 +602,7 @@ TEST_F(ModelArtifactApiHandlerTest, PromotesAndReadsTenantScopedVersionAliases) 
     auto read = makeRequest(http::verb::get, alias_path, "reader-a");
     auto response = handler_->handle(read);
     EXPECT_EQ(response.result(), http::status::ok);
-    EXPECT_EQ(response.body(), "new");
+    EXPECT_EQ(response.body(), new_payload);
     EXPECT_EQ(response[http::field::content_type], "application/octet-stream");
     EXPECT_EQ(response["X-Themis-Artifact-Version"], "v2");
     EXPECT_FALSE(response[http::field::etag].empty());
@@ -545,10 +618,10 @@ TEST_F(ModelArtifactApiHandlerTest, PromotesAndReadsTenantScopedVersionAliases) 
     storage_ = std::make_shared<themis::RocksDBWrapper>(config);
     ASSERT_TRUE(storage_->open());
     handler_ = std::make_unique<themis::server::ModelArtifactApiHandler>(
-        storage_, auth_, 4, 1, 1, audit_);
+        storage_, auth_, 1024 * 1024, 1, 1, audit_);
     response = handler_->handle(read);
     EXPECT_EQ(response.result(), http::status::ok);
-    EXPECT_EQ(response.body(), "new");
+    EXPECT_EQ(response.body(), new_payload);
     EXPECT_EQ(response["X-Themis-Artifact-Version"], "v2");
 
     auto remove = makeRequest(http::verb::delete_, v2_path, "writer-a");

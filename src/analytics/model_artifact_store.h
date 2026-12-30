@@ -232,7 +232,6 @@ public:
         Found,
         NotFound,
         InvalidInput,
-        ArtifactIncompatible,
         Corrupt,
         StorageError
     };
@@ -297,6 +296,7 @@ public:
         InvalidTransition,
         NotFound,
         InvalidInput,
+        ArtifactIncompatible,
         Corrupt,
         StorageError
     };

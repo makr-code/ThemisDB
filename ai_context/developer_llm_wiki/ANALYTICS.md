@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-07"
-Last Updated: "2026-12-14"
+Last Updated: "2026-12-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -43,14 +43,17 @@ boundaries and component limitations.
 
 ## AutoML artifact integration
 
-The current internal `ModelArtifactStore` persists immutable model artifact
-metadata and opaque bytes together in one `BaseEntity` value. It provides
+The current internal `ModelArtifactStore` is the approved local repository and
+lifecycle provider for immutable AutoML/forecast artifacts. It persists model
+metadata and payload bytes together in one `BaseEntity` value. It provides
 tenant-keyed read/write/list/tombstone operations, SHA-256 integrity checking,
 and compare-and-swap alias promotion/resolution. Tenant key separation is not
 authentication; the HTTP host derives tenant identity from the authenticated
 principal and applies the artifact read/write or dedicated purge scope. An
-`ACTIVE` artifact is
-retrievable, not proof that its model format is valid or loaded for serving.
+`ACTIVE` artifact is retrievable, digest-verified and kind-compatible, but is
+not automatically loaded for serving. Publication admits only trained `automl`
+and fitted `forecast` payloads; alias promotion and resolution reject
+incompatible legacy targets.
 SHA-256 detects content changes but does not establish signer provenance.
 
 Authenticated AQL exposes pinned, read-only `AUTOML_PREDICT` inference. The
