@@ -63,7 +63,8 @@ The research supports strengthening source traceability, evaluation, and lifecyc
 - [ ] Build a human-reviewed artifact-discovery corpus with gold source paths and evaluate search/index quality separately from any generated answer quality (Target: v3.0.0).
 - [x] Add a trendable benchmark for 1,000- and 10,000-artifact corpora with recorded artifact sizes, runner, repeated-run p50/p95 latency, and peak memory; after a baseline exists, hold p95 regression to at most 15% on the same runner (Target: v3.0.0). The [compactor benchmark](../../benchmarks/ai_working/README.md) enforces the limit when a compatible reviewed baseline is supplied; baseline capture remains open.
 - [x] Add explicit artifact lifecycle, provenance, source-authority, and review-state reporting; keep automated freshness findings advisory unless maintainers validate their false-positive rate (Target: v3.0.0).
-- [ ] Consider LLM-assisted artifact discovery or summarization only after a separate threat-model and data-boundary approval; require source citations and human review, and do not add a public C++ API without a demonstrated runtime requirement (Target: v3.0.0).
+- [?] Consider LLM-assisted artifact discovery or summarization only after a separate threat-model and data-boundary approval; require source citations and human review, and do not add a public C++ API without a demonstrated runtime requirement (Target: v3.0.0).
+  - Blocked: no separate LLM-specific threat-model and data-boundary approval is evidenced in the module documents. A maintainer must identify the security/data owner and record that approval before this consideration can proceed; the existing [security scope](SECURITY.md) covers committed artifacts, not LLM access.
 
 ## Implementation Phases
 
