@@ -459,7 +459,8 @@ jobs:
 
           cache_signature="${{ inputs.build_mode }}-${{ inputs.preset }}-${{ inputs.vcpkg_triplet }}-${{ inputs.cache_compiler }}-${{ inputs.configure_flags }}"
           cache_signature="$(printf '%s' "${cache_signature}" | tr ':/ ' '__' | tr -cd 'A-Za-z0-9_.-')"
-          cache_generation="$(date -u +%Y-%m-%dT%H-%M-%S)"
+          cache_generation="$(date -u +%Y-%m-%d)"
+          cache_write_generation="$(date -u +%Y-%m-%dT%H-%M-%S)"
 
           # Keep the build-tree cache stable across equivalent same-lane configure variants.
           # The full configure-signature is still recorded for diagnostics, but the restore key
@@ -492,6 +493,7 @@ jobs:
             echo "THEMIS_CACHE_SCOPE=${cache_scope}"
             echo "THEMIS_CACHE_SIGNATURE=${cache_signature}"
             echo "THEMIS_CACHE_GENERATION=${cache_generation}"
+            echo "THEMIS_CACHE_WRITE_GENERATION=${cache_write_generation}"
           } >> "$GITHUB_ENV"
 
       - name: Restore CMake build caches
@@ -504,9 +506,9 @@ jobs:
             ${{ env.THEMIS_SCCACHE_DIR }}
             ${{ env.THEMIS_VCPKG_DOWNLOADS_DIR }}
             ${{ env.THEMIS_VCPKG_CACHE_DIR }}
-          key: ${{ inputs.dependency_cache_key || (inputs.windows_dependency_mode == 'off' && inputs.enable_sccache_gha && format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-gha-{6}', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE, env.THEMIS_CACHE_GENERATION) || format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-{6}{7}', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE, env.THEMIS_CACHE_GENERATION, inputs.windows_dependency_mode != 'off' && '-prepare' || '')) }}
+          key: ${{ inputs.dependency_cache_key || (inputs.windows_dependency_mode == 'off' && inputs.enable_sccache_gha && format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-gha-{6}-probe', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE, env.THEMIS_CACHE_GENERATION) || format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-{6}{7}-probe', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE, env.THEMIS_CACHE_GENERATION, inputs.windows_dependency_mode != 'off' && '-prepare' || '')) }}
           restore-keys: |
-            ${{ inputs.windows_dependency_mode == 'off' && inputs.enable_sccache_gha && format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-gha-', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE) || '' }}
+            ${{ inputs.windows_dependency_mode == 'off' && inputs.enable_sccache_gha && format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-gha-{6}-', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE, env.THEMIS_CACHE_GENERATION) || '' }}
             ${{ inputs.windows_dependency_mode != 'consume' && format('cmake-cache-{0}-{1}-', runner.os, env.THEMIS_CACHE_TAG) || '' }}
           enableCrossOsArchive: false
 
@@ -1207,7 +1209,7 @@ jobs:
             ${{ env.THEMIS_SCCACHE_DIR }}
             ${{ env.THEMIS_VCPKG_DOWNLOADS_DIR }}
             ${{ env.THEMIS_VCPKG_CACHE_DIR }}
-          key: ${{ inputs.windows_dependency_mode == 'consume' && format('{0}-compile-{1}', inputs.dependency_cache_key, env.THEMIS_CACHE_GENERATION) || steps.restore_cmake_cache.outputs.cache-primary-key }}
+          key: ${{ inputs.windows_dependency_mode == 'consume' && format('{0}-compile-{1}', inputs.dependency_cache_key, env.THEMIS_CACHE_WRITE_GENERATION) || format('{0}-incremental-{1}', steps.restore_cmake_cache.outputs.cache-primary-key, env.THEMIS_CACHE_WRITE_GENERATION) }}
           enableCrossOsArchive: false
 
       - name: Validation

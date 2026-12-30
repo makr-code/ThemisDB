@@ -34,11 +34,11 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "03446caf9d2df943"
+        "signature": "db723986a4dc65d0"
       },
       "run-wave4-release-gates": {
         "class": "error-summary",
-        "signature": "5cda9ee1aa1a9299"
+        "signature": "d59c4bb48d474907"
       }
     },
     "benchmark-performance-gate.yml": {
@@ -52,11 +52,11 @@
       },
       "report": {
         "class": "error-summary",
-        "signature": "d2de6d0473f2658f"
+        "signature": "56881acf31bc1da1"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "e76fad7ba6d2abb0"
+        "signature": "bedc83ba2aaa3511"
       }
     },
     "benchmark-thematic-suites.yml": {
@@ -66,7 +66,7 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "738fb59f3ead86ae"
+        "signature": "f06b71f552af4bba"
       },
       "thematic-suite-daily": {
         "class": "error-summary",
@@ -80,51 +80,51 @@
     "build-benchmarks.yml": {
       "critical-module-baselines": {
         "class": "error-summary",
-        "signature": "c782eff101a4d14e"
+        "signature": "93a59b5e605b25de"
       },
       "gpu-bench-cpu-fallback": {
         "class": "error-summary",
-        "signature": "8ac95cd030a572d2"
+        "signature": "3ec1a3d19dab1fc8"
       },
       "gpu-bench-cuda": {
         "class": "error-summary",
-        "signature": "d766923f2229cce0"
+        "signature": "739196d6a0a9eb7f"
       },
       "gpu-bench-hip": {
         "class": "error-summary",
-        "signature": "5c155442014a27fa"
+        "signature": "16c8a605fe29ccfc"
       },
       "nightly-benchmark-sweep": {
         "class": "error-issue",
-        "signature": "0917e0f8239a6f32"
+        "signature": "624b642e7956fc5c"
       },
       "preflight-build-status": {
         "class": "error-issue",
-        "signature": "19f09a441eed6419"
+        "signature": "6e835df8a721398b"
       },
       "sharding-release-gates": {
         "class": "error-summary",
-        "signature": "a8c110b4ac827bc4"
+        "signature": "14f40123ce51b2b4"
       },
       "voice-benchmarks": {
         "class": "error-issue",
-        "signature": "45923afe492b67b0"
+        "signature": "f0c208845ebfc010"
       },
       "wave-a-flow-benchmark-gates": {
         "class": "error-issue",
-        "signature": "9e29238fd9e2511c"
+        "signature": "93be72ed17526ed5"
       },
       "wave-a-longrun-evidence": {
         "class": "error-summary",
-        "signature": "29447afcaceb874c"
+        "signature": "6c664db0e9365443"
       },
       "wave-d-observability-gates": {
         "class": "error-summary",
-        "signature": "bd0fb18fdeee8fbf"
+        "signature": "2e63c609cee3d1ca"
       },
       "wave-d-soak-tests": {
         "class": "error-issue",
-        "signature": "b92b2ec18e60d226"
+        "signature": "0dea47cb6dbc7d1e"
       }
     },
     "build-clang-fast.yml": {
@@ -134,53 +134,53 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "7b1b0773e8493cee"
+        "signature": "345dac108411622d"
       }
     },
     "build-content-regression.yml": {
       "content-regression": {
         "class": "error-summary",
-        "signature": "5ac30be8f2e448cc"
+        "signature": "3ea010ce026700f2"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "eb74a2f75866a9d9"
+        "signature": "29298e6343a86d70"
       },
       "wave-d-soak": {
         "class": "error-summary",
-        "signature": "fd1d007d59f3daff"
+        "signature": "2b1a0083ec070122"
       }
     },
     "build-llama-submodule.yml": {
       "patched-training": {
         "class": "error-summary",
-        "signature": "6165346f1878ec9c"
+        "signature": "00ba32fcc7b8a686"
       }
     },
     "build-llm-inference.yml": {
       "build-doku-db": {
         "class": "error-issue",
-        "signature": "9446de9b8007e9ae"
+        "signature": "74cdbf21407bc795"
       },
       "build-with-llm-tests": {
         "class": "error-issue",
-        "signature": "f2ea97e3ba5c9f8b"
+        "signature": "c30e6831b7737041"
       },
       "report": {
         "class": "error-summary",
-        "signature": "1ba6a324620c2ed2"
+        "signature": "ceda1ed28125a9b1"
       },
       "run-adalora-suite": {
         "class": "error-summary",
-        "signature": "1d564ef8c62c63df"
+        "signature": "680bfeab5caf9f7a"
       },
       "run-inference-suite": {
         "class": "error-summary",
-        "signature": "2bc936c0b95eae36"
+        "signature": "323617a4583bf489"
       },
       "run-rag-suite": {
         "class": "error-summary",
-        "signature": "616ee3c2490bba0e"
+        "signature": "d6141a6052f564c0"
       },
       "setup-and-download": {
         "class": "error-summary",
@@ -190,7 +190,7 @@
     "build-mainline.yml": {
       "mark-build-pending": {
         "class": "error-issue",
-        "signature": "34b34f98ae866632"
+        "signature": "e0047bc75488c670"
       },
       "step2-platform-matrix": {
         "class": "error-summary",
@@ -198,27 +198,27 @@
       },
       "update-build-labels": {
         "class": "info-summary",
-        "signature": "0941e6aad2af8242"
+        "signature": "508ba25f05dd77e4"
       },
       "validation-gates": {
         "class": "error-issue",
-        "signature": "df114124949c16ff"
+        "signature": "dc8504f8d1771824"
       }
     },
     "build-ollama-router.yml": {
       "ci": {
         "class": "error-summary",
-        "signature": "6f0243dd057a79c8"
+        "signature": "78e1b762e618e992"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "6eab23768985bc54"
+        "signature": "603d7c11698e96e5"
       }
     },
     "build-sanitizer-nightly.yml": {
       "run-summary": {
         "class": "error-summary",
-        "signature": "5d34d5c4139b63ea"
+        "signature": "3bebd0cd2fa0e8d8"
       },
       "sanitizer-build": {
         "class": "error-issue",
@@ -236,31 +236,31 @@
       },
       "compile-tests": {
         "class": "error-issue",
-        "signature": "7bea24bffb873329"
+        "signature": "46b313da6eac6d4e"
       },
       "configure": {
         "class": "error-summary",
-        "signature": "5cb055983e3897e4"
+        "signature": "b436a20fd55bcef7"
       },
       "cuda-audit": {
         "class": "error-summary",
-        "signature": "3d91553e306a6311"
+        "signature": "ac731fba8432113c"
       },
       "full-gpu-test-suite": {
         "class": "error-issue",
-        "signature": "d7c52a680f3dbe0a"
+        "signature": "4215cea69bc0aaf3"
       },
       "publish-results": {
         "class": "error-summary",
-        "signature": "2b5f66615aaa9191"
+        "signature": "68e97ef8ed7c56d4"
       },
       "representative-hardware-baselines": {
         "class": "error-summary",
-        "signature": "e1372291b422c2fd"
+        "signature": "9567d94b39c26d4b"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "f00785d15117a57d"
+        "signature": "d59faf6f542851b8"
       },
       "verify-results": {
         "class": "error-summary",
@@ -274,17 +274,17 @@
       },
       "hardware-detection": {
         "class": "error-summary",
-        "signature": "a40ca4046d63418e"
+        "signature": "db42ae28693c3e2a"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "a3b3efae86411b5a"
+        "signature": "70a2856c3b2e8f7c"
       }
     },
     "build-wave-b-transaction.yml": {
       "chaos-recovery-evidence": {
         "class": "error-summary",
-        "signature": "7eb043ca7f3b4fd4"
+        "signature": "da0fac9b4e8c6f70"
       },
       "check-results": {
         "class": "error-summary",
@@ -296,45 +296,45 @@
       },
       "compile-tests": {
         "class": "error-issue",
-        "signature": "1cb5fc2bb907f5e8"
+        "signature": "5b12882d3a9318fa"
       },
       "configure": {
         "class": "error-summary",
-        "signature": "ff5c9b59168dd7ee"
+        "signature": "36cebad330bf56f6"
       },
       "full-transaction-test-suite": {
         "class": "error-issue",
-        "signature": "5b5dea1c4477cc72"
+        "signature": "5ba2ddf31fcb2b42"
       },
       "phase4-benchmark-baseline": {
         "class": "error-issue",
-        "signature": "64f59a59096921bc"
+        "signature": "4335d2c17baab0d7"
       },
       "publish-results": {
         "class": "error-summary",
-        "signature": "48eaf73611268199"
+        "signature": "ad3ac1f9f1786fc1"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "a421fc3b59f36f07"
+        "signature": "d59242f871ac3f80"
       },
       "smoke-tests": {
         "class": "error-issue",
-        "signature": "e54ae33c25d96e9d"
+        "signature": "b846d0777bd6dd4f"
       }
     },
     "build-widget.yml": {
       "download-release-assets": {
         "class": "error-summary",
-        "signature": "0dc09a3c18b772e5"
+        "signature": "8ffec4f17c34028e"
       },
       "generate-checksums": {
         "class": "error-summary",
-        "signature": "72da4cbbd6804909"
+        "signature": "b013bb68000922ef"
       },
       "generate-manifests": {
         "class": "error-summary",
-        "signature": "12cb7d4f29989d22"
+        "signature": "b382a51cfa3e1ca3"
       },
       "notify": {
         "class": "info-summary",
@@ -342,33 +342,33 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "1bdab77f2d56bdb5"
+        "signature": "c00640a9bd31a0d8"
       },
       "submit-winget-pr": {
         "class": "error-summary",
-        "signature": "7562ac7827fc3348"
+        "signature": "1e54a607d4bd972e"
       },
       "validate-manifests": {
         "class": "error-issue",
-        "signature": "42335b779897d7ed"
+        "signature": "9d856ba5ab74cf7b"
       }
     },
     "compliance-governance-gates.yml": {
       "branch-protection-drift": {
         "class": "error-summary",
-        "signature": "00ced75779b47619"
+        "signature": "414fead59d734548"
       },
       "doxygen-waiver-commands": {
         "class": "error-summary",
-        "signature": "381eb8e48f62c1fd"
+        "signature": "28a830a718a4728e"
       },
       "gate-audit-summary": {
         "class": "info-summary",
-        "signature": "204b90a85f94ea2b"
+        "signature": "fdb1551803ab26a4"
       },
       "gate-command-help": {
         "class": "error-summary",
-        "signature": "44d0276c42f65ca9"
+        "signature": "9702762c1a5dbf47"
       },
       "gate-event-context": {
         "class": "error-summary",
@@ -376,45 +376,45 @@
       },
       "maturity-verification": {
         "class": "error-summary",
-        "signature": "c067cb8ff95d8043"
+        "signature": "28018cfc8da590be"
       },
       "merge-gate-enforcer": {
         "class": "error-summary",
-        "signature": "8efd98acd50e27dd"
+        "signature": "b254520ca435a223"
       },
       "module-phase-gate": {
         "class": "error-summary",
-        "signature": "7721793f1f747a7d"
+        "signature": "f564f022fab8ef98"
       },
       "rc-validation": {
         "class": "error-issue",
-        "signature": "018b6726b557cad9"
+        "signature": "b67d31a3d98f5506"
       },
       "sbom-hash-verification": {
         "class": "error-summary",
-        "signature": "c5e75140997ee8f5"
+        "signature": "25171ea5e3ccb1ac"
       },
       "waiver-expiration-check": {
         "class": "error-summary",
-        "signature": "15f787808e5bd74d"
+        "signature": "9f323dac6ad8e4ad"
       },
       "wave-gate-automation": {
         "class": "error-summary",
-        "signature": "e63bb1d10a7af10c"
+        "signature": "d172d0cb3fb5cb27"
       }
     },
     "compliance-supply-chain.yml": {
       "c5-evidence-manifest": {
         "class": "error-summary",
-        "signature": "be9db33c16d85c0e"
+        "signature": "5da8b5588ee72459"
       },
       "dependency-freshness": {
         "class": "error-summary",
-        "signature": "5bf54260cf8fbfab"
+        "signature": "bb021cfcab1f6d72"
       },
       "license-gate": {
         "class": "error-summary",
-        "signature": "dee0fbba6e10b4eb"
+        "signature": "54ac236d80de04f0"
       },
       "license-release-assets": {
         "class": "error-summary",
@@ -422,33 +422,33 @@
       },
       "sbom": {
         "class": "error-summary",
-        "signature": "76e49b6326873df2"
+        "signature": "87c2ed529d0c59d0"
       },
       "soc2-evidence": {
         "class": "error-summary",
-        "signature": "55c27cd70c82a282"
+        "signature": "8ddb7dfc0bb5d47a"
       }
     },
     "copilot-setup-steps.yml": {
       "copilot-setup-steps": {
         "class": "error-summary",
-        "signature": "29076a716c59bb87"
+        "signature": "045f3d2aaa53a412"
       }
     },
     "coverage-report-nightly.yml": {
       "coverage-collection": {
         "class": "error-summary",
-        "signature": "7482f4cbcbb2e3b3"
+        "signature": "47462399b41ec914"
       }
     },
     "crda.yml": {
       "crda-scan": {
         "class": "error-issue",
-        "signature": "81128b458a5ddbcb"
+        "signature": "99662f154dcca02e"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "f70c3531c640fced"
+        "signature": "801e0e88bb19f881"
       }
     },
     "edition-hyperscaler-ci.yml": {
@@ -458,23 +458,23 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "51f1a6cb9fb97eca"
+        "signature": "c7b74c6e59264f04"
       }
     },
     "ga-promotion-signoff.yml": {
       "finalize-signoff": {
         "class": "error-summary",
-        "signature": "7ea98b444505fb47"
+        "signature": "fd23be187dc4048e"
       },
       "request-validation": {
         "class": "error-issue",
-        "signature": "66e74014f986c289"
+        "signature": "7a3e7f65d20ff306"
       }
     },
     "gate-copilot-regression.yml": {
       "copilot-regression-guard": {
         "class": "error-summary",
-        "signature": "a2b60302f48825ca"
+        "signature": "12f339c51a540383"
       },
       "gate-feedback": {
         "class": "info-summary",
@@ -482,7 +482,7 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "dd220ac79145df1a"
+        "signature": "7cdde1367f9ca162"
       }
     },
     "gate-distributed-knowledge.yml": {
@@ -492,25 +492,25 @@
       },
       "gate-feedback": {
         "class": "info-summary",
-        "signature": "c73c30a99b53b68f"
+        "signature": "53cd97dcb7eba856"
       },
       "validate-benchmarks": {
         "class": "error-issue",
-        "signature": "9f7daba7698600bc"
+        "signature": "a01b7b5e50bb68e9"
       },
       "validate-unit-tests": {
         "class": "error-issue",
-        "signature": "fa1700cf59d40b17"
+        "signature": "4953a86bb4543854"
       },
       "verify-gap-closure": {
         "class": "error-summary",
-        "signature": "9476673e2a0fb47b"
+        "signature": "4c976150c4310d1b"
       }
     },
     "gate-pr-benchmark-ctest.yml": {
       "benchmark-ctest-coverage": {
         "class": "error-issue",
-        "signature": "494527ede212617f"
+        "signature": "a81401a32d26973f"
       },
       "gate-feedback": {
         "class": "info-summary",
@@ -518,13 +518,13 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "01ee2d278ef4c8fd"
+        "signature": "53bab3cf9bda3a25"
       }
     },
     "gate-pr-community-failclosed.yml": {
       "community-fail-closed-validation": {
         "class": "error-issue",
-        "signature": "638185202278819c"
+        "signature": "70342a6f2578e728"
       },
       "human-loop-escalation": {
         "class": "error-summary",
@@ -542,7 +542,7 @@
       },
       "community-pipeline-policy": {
         "class": "error-summary",
-        "signature": "dbb363882b6552be"
+        "signature": "3fb214936e057b22"
       },
       "gates-summary": {
         "class": "error-summary",
@@ -550,69 +550,69 @@
       },
       "high-exception-record": {
         "class": "error-summary",
-        "signature": "195b7cdb76075ef4"
+        "signature": "24e09869480cfd2a"
       },
       "manifest-edition-gates": {
         "class": "error-summary",
-        "signature": "16154f15f9301c80"
+        "signature": "6690944db3e97727"
       },
       "preflight-ci-policy": {
         "class": "error-summary",
-        "signature": "d32f182d307f8950"
+        "signature": "7ea5f071b6bfc2e5"
       },
       "private-credential-scan": {
         "class": "error-issue",
-        "signature": "7bc34c77a06ec498"
+        "signature": "303583d156567840"
       },
       "private-plugin-boundary": {
         "class": "error-summary",
-        "signature": "3225800e94e3c8ff"
+        "signature": "769b005453690286"
       },
       "reproducible-builds": {
         "class": "error-issue",
-        "signature": "2cb7d2a04ea76e4b"
+        "signature": "36b41ad9cbe17991"
       },
       "scanner-delta-report": {
         "class": "error-issue",
-        "signature": "1da7541218b5e85d"
+        "signature": "34278fff75f36ff3"
       },
       "scoped-checkout-validation": {
         "class": "error-issue",
-        "signature": "dcb9d220a8ba15f9"
+        "signature": "1c81889466d43fc0"
       },
       "secret-scan": {
         "class": "error-issue",
-        "signature": "dfad07cc8913ced5"
+        "signature": "113c1ccb24c5b63b"
       },
       "submodule-commit-pins": {
         "class": "error-summary",
-        "signature": "35dafddd4b90b33a"
+        "signature": "46ce03ce901b0662"
       },
       "workflow-boundary-guard": {
         "class": "error-summary",
-        "signature": "ba7e4895a4509dc9"
+        "signature": "3fe9e0e2fa483e84"
       }
     },
     "gate-pr-doc-metadata.yml": {
       "doc-metadata-gate": {
         "class": "error-summary",
-        "signature": "636b042cf007f43c"
+        "signature": "b81f102b09ffe4b6"
       }
     },
     "gate-pr-doxygen-governance.yml": {
       "doxygen-governance": {
         "class": "error-summary",
-        "signature": "3a4f475bbdc97523"
+        "signature": "580e2dcf263f9c0b"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "ec949d2b93e7f47d"
+        "signature": "171d0fe354f91597"
       }
     },
     "gate-pr-edition-license.yml": {
       "edition-license-validation": {
         "class": "error-issue",
-        "signature": "2242a9e63134d053"
+        "signature": "2f0555ee8337927e"
       },
       "human-loop-escalation": {
         "class": "error-summary",
@@ -630,7 +630,7 @@
       },
       "gate-feedback": {
         "class": "info-summary",
-        "signature": "797515a0ef545641"
+        "signature": "17eb58d4b68d26f2"
       },
       "gate-summary": {
         "class": "info-summary",
@@ -640,21 +640,21 @@
     "gate-pr-final-runtime-api.yml": {
       "final-runtime-api-gate": {
         "class": "error-summary",
-        "signature": "b1793e54da694cbc"
+        "signature": "7d66c78d69e12d6f"
       },
       "llm-docsdb-inference-gate": {
         "class": "error-summary",
-        "signature": "2fd9538e6c0f857e"
+        "signature": "6ac41e9a1bbf1a27"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "40da4b5c5bc91d22"
+        "signature": "802ef75fb6b24859"
       }
     },
     "gate-pr-hash-sbom.yml": {
       "hash-sbom-validation": {
         "class": "error-issue",
-        "signature": "04d74a02d2505201"
+        "signature": "c06cd53725c44aec"
       },
       "human-loop-escalation": {
         "class": "error-summary",
@@ -688,7 +688,7 @@
       },
       "merge-readiness": {
         "class": "error-summary",
-        "signature": "89f2d9d561a095e6"
+        "signature": "459236d95d28e0e1"
       }
     },
     "gate-pr-module-doxygen-xml.yml": {
@@ -698,7 +698,7 @@
       },
       "module-doxygen-xml": {
         "class": "error-summary",
-        "signature": "9db057bb5af9005d"
+        "signature": "8887cea24dcb4b29"
       }
     },
     "gate-pr-plugin-boundary.yml": {
@@ -712,23 +712,23 @@
       },
       "private-plugin-boundary-check": {
         "class": "error-summary",
-        "signature": "7a2315e9b9f37548"
+        "signature": "0a1cbc3ff20ab1b2"
       }
     },
     "gate-pr-primary-doc-structure.yml": {
       "gate-feedback": {
         "class": "info-summary",
-        "signature": "eb91cbb78c29fd87"
+        "signature": "1076daaa47c7c847"
       },
       "primary-doc-structure-gate": {
         "class": "error-summary",
-        "signature": "30cc08432e743f70"
+        "signature": "f62091bbeaf8ec45"
       }
     },
     "gate-pr-rag-eval.yml": {
       "eval_contract_validation": {
         "class": "error-issue",
-        "signature": "79f67ba38537c8ad"
+        "signature": "cef23ab944105c02"
       },
       "gate_status": {
         "class": "error-summary",
@@ -810,11 +810,11 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "8b2c8d81cfe09c77"
+        "signature": "72451d55cc5a5ed5"
       },
       "security_guardrails_validation": {
         "class": "error-issue",
-        "signature": "1b2bc83b67ed3a71"
+        "signature": "8e56eb7be4ab0fce"
       }
     },
     "gate-pr-rag-version.yml": {
@@ -832,11 +832,11 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "f813bb1a2679b28c"
+        "signature": "fa6931264c948a32"
       },
       "version_governance_validation": {
         "class": "error-issue",
-        "signature": "f27616c06207c3e2"
+        "signature": "9465781f34c5f18b"
       }
     },
     "gate-pr-version-targeting.yml": {
@@ -846,17 +846,17 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "ac52f9ca505cb09d"
+        "signature": "e50254f7d6076725"
       },
       "validate-target-version": {
         "class": "error-issue",
-        "signature": "d8e107a454bd74b8"
+        "signature": "4c1eb1566bb8262e"
       }
     },
     "gate-release-benchmark-validation.yml": {
       "audit_benchmarks": {
         "class": "error-issue",
-        "signature": "9235b9adb879b055"
+        "signature": "6d5b036cf134ccf0"
       },
       "gate_summary": {
         "class": "error-summary",
@@ -864,7 +864,7 @@
       },
       "release_gate_decision": {
         "class": "error-summary",
-        "signature": "34144111a851eb06"
+        "signature": "ca424b603e25b633"
       }
     },
     "gate-wave-closure.yml": {
@@ -874,89 +874,89 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "6b6ce7f620aa63d9"
+        "signature": "ce85113fa92284d1"
       },
       "validate-wave-closure-packages": {
         "class": "error-issue",
-        "signature": "0864ca92e21bc7a9"
+        "signature": "58278f22d53ef748"
       }
     },
     "gate-workflow-guidelines.yml": {
       "validate-workflow-guidelines": {
         "class": "error-issue",
-        "signature": "121f36f600dbd92f"
+        "signature": "3070e9e87ac85a02"
       }
     },
     "maintenance-ai-working.yml": {
       "ai-working-compact": {
         "class": "error-summary",
-        "signature": "8b4450e8bd31b7e1"
+        "signature": "ff34e33d44fb4a27"
       },
       "llm-wiki-sync": {
         "class": "error-summary",
-        "signature": "5ad8cd42d1252b4a"
+        "signature": "64763d90f4aa5da7"
       }
     },
     "maintenance-architecture-ci.yml": {
       "generate-architecture": {
         "class": "error-summary",
-        "signature": "ee99414546fa1db2"
+        "signature": "97e313f207d09346"
       },
       "publish-architecture": {
         "class": "error-summary",
-        "signature": "56692896f82516d8"
+        "signature": "914cb0db977f73f4"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "b5be7d3edb6aa602"
+        "signature": "c3c635c0567622ba"
       }
     },
     "maintenance-build-issues.yml": {
       "aggregate-build-errors": {
         "class": "error-issue",
-        "signature": "a305fa5fc5465852"
+        "signature": "3bdf4c421f1e0176"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "6a2d0138a270c2cc"
+        "signature": "950bf4e369038f7f"
       }
     },
     "maintenance-ci-health.yml": {
       "ci-health-dashboard": {
         "class": "error-summary",
-        "signature": "75030f6409fc9387"
+        "signature": "e52384c659e03c34"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "99b3f17166a4d96f"
+        "signature": "c95fe2f6ccff9ed0"
       },
       "update-chronic-issue": {
         "class": "error-summary",
-        "signature": "94f1749afc8222f1"
+        "signature": "ab4bdf05dd674d3c"
       }
     },
     "maintenance-compendium-sync.yml": {
       "drift-scan": {
         "class": "error-issue",
-        "signature": "da97f95e710c59ec"
+        "signature": "17f123d64334dde2"
       },
       "no-drift-close-issue": {
         "class": "error-summary",
-        "signature": "c5717b203e21669e"
+        "signature": "15e80b9f79d62898"
       },
       "open-tracker-issue": {
         "class": "error-summary",
-        "signature": "46b0936a27139b0b"
+        "signature": "5daf078d497c9053"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "0394c75da00096af"
+        "signature": "af494fdedb8a93bb"
       }
     },
     "maintenance-copilot-roadmap-queue.yml": {
       "queue": {
         "class": "error-summary",
-        "signature": "62c45dc92e9c9250"
+        "signature": "6c2491987ed0d23f"
       }
     },
     "maintenance-ctest-evidence-monitor.yml": {
@@ -972,27 +972,27 @@
       },
       "documentation-pr": {
         "class": "error-summary",
-        "signature": "2a686f2e1a32a9f9"
+        "signature": "61c4338e8b474cd8"
       },
       "issue-preview": {
         "class": "error-summary",
-        "signature": "c859397b5f53ba2c"
+        "signature": "682476ac668f6fac"
       },
       "issue-sync": {
         "class": "error-summary",
-        "signature": "79e7241dfaf8dcc3"
+        "signature": "39493c5a6c0c90ad"
       },
       "render": {
         "class": "error-summary",
-        "signature": "7ae8555677594821"
+        "signature": "beab2d65f21a9fb8"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "b531789846c34420"
+        "signature": "305bf81e0858fe8c"
       },
       "scan": {
         "class": "error-issue",
-        "signature": "ca00d911b7709339"
+        "signature": "acebd53b9eb71db6"
       }
     },
     "maintenance-docs-db-build.yml": {
@@ -1002,57 +1002,57 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "44f081dc99f3c1f4"
+        "signature": "78e7d09fa244c434"
       }
     },
     "maintenance-docs.yml": {
       "ai-context-sync": {
         "class": "error-summary",
-        "signature": "084dbeadc98c853a"
+        "signature": "09b01565855eaf12"
       },
       "ai-working-hygiene": {
         "class": "error-summary",
-        "signature": "286c8ac955377db3"
+        "signature": "2553356af386d75b"
       },
       "code-maturity": {
         "class": "error-summary",
-        "signature": "cb787992f1f73513"
+        "signature": "aa7bb37bc955f209"
       },
       "code-maturity-commit": {
         "class": "error-summary",
-        "signature": "6e86b3214055273e"
+        "signature": "e53b24f6378f40a9"
       },
       "developer-llm-wiki": {
         "class": "error-summary",
-        "signature": "56ac6b9e4ac1c411"
+        "signature": "dd71c6ee8eda88f6"
       },
       "docs-audit-issue-seed": {
         "class": "error-summary",
-        "signature": "56988b0e4ef3b556"
+        "signature": "c4ec0f26afa1b5ab"
       },
       "docs-orphan-check": {
         "class": "error-summary",
-        "signature": "7e44148149a9d88b"
+        "signature": "913037997a874ef8"
       },
       "docs-reconciliation": {
         "class": "error-summary",
-        "signature": "3358715e86724037"
+        "signature": "081db3d171228797"
       },
       "doxygen-api-extraction": {
         "class": "error-summary",
-        "signature": "addfa261c85d0805"
+        "signature": "4252cc2be25b9e19"
       },
       "roadmap-status-drift": {
         "class": "error-summary",
-        "signature": "f19bf789834a6a78"
+        "signature": "b76de9343fe15595"
       },
       "root-docs-hygiene": {
         "class": "error-summary",
-        "signature": "287b821892533f64"
+        "signature": "aa89411383bd023c"
       },
       "src-docs-alignment": {
         "class": "error-summary",
-        "signature": "6d3a1bd5905ea8dc"
+        "signature": "994ba6fa49ce3b42"
       }
     },
     "maintenance-housekeeping.yml": {
@@ -1062,121 +1062,121 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "756c86d87ecf341b"
+        "signature": "fd7bd60d4023f9c2"
       }
     },
     "maintenance-issues.yml": {
       "doxygen-header-update": {
         "class": "error-summary",
-        "signature": "405307c57ec92054"
+        "signature": "6e156c73995dc87e"
       },
       "gs3-gap-triage": {
         "class": "error-summary",
-        "signature": "d0c075b21d5d7b97"
+        "signature": "c5ba102d99fa25fb"
       },
       "security-alert-triage": {
         "class": "error-issue",
-        "signature": "bdb8d733e304ac43"
+        "signature": "b8d5877c7e9c604c"
       }
     },
     "maintenance-label-aliases.yml": {
       "migrate": {
         "class": "error-summary",
-        "signature": "0c9ed8ac80759a84"
+        "signature": "4d5ea1bec992cec1"
       }
     },
     "maintenance-labels-canonical.yml": {
       "sync": {
         "class": "error-summary",
-        "signature": "33da2818c67e2529"
+        "signature": "613998917697e06e"
       }
     },
     "maintenance-milestones-canonical.yml": {
       "sync": {
         "class": "error-summary",
-        "signature": "e7ee84a4324821e3"
+        "signature": "ceab942f7bfa1aeb"
       }
     },
     "maintenance-pr-failure-diagnosis.yml": {
       "diagnose-pr-failure": {
         "class": "error-summary",
-        "signature": "d05d6e9ea16ceace"
+        "signature": "db11715ef504b9a4"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "343af59dbe857a9f"
+        "signature": "a0357b5516a2e70a"
       }
     },
     "maintenance-soll-ist-gap-issues.yml": {
       "run-summary": {
         "class": "info-summary",
-        "signature": "16258dd6e3b243d5"
+        "signature": "f627dbf384db95a3"
       },
       "soll_ist_sync": {
         "class": "error-summary",
-        "signature": "51c3de459ab4f09f"
+        "signature": "0257fa3097169fa7"
       }
     },
     "maintenance-source-audit.yml": {
       "dispatch": {
         "class": "error-summary",
-        "signature": "13300cf5171ff597"
+        "signature": "cdb439f4fe5fdb93"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "1f3538c26196d169"
+        "signature": "80be6c50444765b4"
       },
       "scan": {
         "class": "error-issue",
-        "signature": "0378a11964fdd237"
+        "signature": "cd40796821abbd46"
       }
     },
     "maintenance-workflow-guardrails-observe.yml": {
       "run-summary": {
         "class": "info-summary",
-        "signature": "6caf7d39d2aee04f"
+        "signature": "bc427e88bf55a904"
       },
       "workflow-guardrails": {
         "class": "error-summary",
-        "signature": "908a3e5d1fe25271"
+        "signature": "c962e191d63c7bbb"
       }
     },
     "msvc.yml": {
       "analyze": {
         "class": "error-summary",
-        "signature": "0c7ebee796ced667"
+        "signature": "d0e387e844a64546"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "262e80204fed9410"
+        "signature": "4ef3df31024e92b9"
       }
     },
     "nightly-governance-audit.yml": {
       "governance-audit": {
         "class": "error-summary",
-        "signature": "b9224c2d76ca93e4"
+        "signature": "f4df7fca5e5e886a"
       }
     },
     "postgres-jdbc-benchbase-smoke.yml": {
       "bounded-smoke": {
         "class": "error-issue",
-        "signature": "5cfb92343291a0e1"
+        "signature": "d1ea4528a7cf18f6"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "2331b86dce4dc02f"
+        "signature": "7caed7b2ebf7f4df"
       }
     },
     "publish-wiki.yml": {
       "publish-wiki": {
         "class": "error-summary",
-        "signature": "81ea35d461123279"
+        "signature": "a59bb44ec2d57ded"
       }
     },
     "release-build-matrix.yml": {
       "linux-release": {
         "class": "error-summary",
-        "signature": "fd8c2969cf9b1e59"
+        "signature": "98208b480993db5d"
       },
       "prepare-release-matrix": {
         "class": "error-summary",
@@ -1188,11 +1188,11 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "854612200966c9ac"
+        "signature": "0e2c0a6e84eef9f5"
       },
       "runtime-artifact-gate": {
         "class": "error-summary",
-        "signature": "ca62c7c40e9448f2"
+        "signature": "26cac9e7826adc54"
       },
       "windows-dependencies": {
         "class": "error-summary",
@@ -1200,27 +1200,27 @@
       },
       "windows-release": {
         "class": "error-summary",
-        "signature": "7c2a9130c550173d"
+        "signature": "3eec75aff9d9087c"
       }
     },
     "release-changelog.yml": {
       "backfill": {
         "class": "error-summary",
-        "signature": "b665059111e22d70"
+        "signature": "eb9976470d08e9db"
       },
       "update": {
         "class": "error-summary",
-        "signature": "b5d3f0b8eeaa544d"
+        "signature": "0a5e69d882adbd5a"
       }
     },
     "release-devdb-vscode.yml": {
       "build": {
         "class": "error-issue",
-        "signature": "a239c2d95d7d904d"
+        "signature": "9cc7d6eabf3d5fcf"
       },
       "publish": {
         "class": "error-summary",
-        "signature": "1ae465b0244535b9"
+        "signature": "8a948a5e3faf885d"
       }
     },
     "release-docker-image.yml": {
@@ -1234,19 +1234,19 @@
       },
       "finalize-release-status": {
         "class": "info-summary",
-        "signature": "cdf85369795a2165"
+        "signature": "a7a9594b32e344d5"
       },
       "mark-release-pending": {
         "class": "info-summary",
-        "signature": "1871e4d4f0ad2863"
+        "signature": "2b31b54de73e9e24"
       },
       "merge-image-manifest": {
         "class": "error-summary",
-        "signature": "38181fdbfe1c577d"
+        "signature": "4382d9da83032bd1"
       },
       "prepare-release-context": {
         "class": "error-summary",
-        "signature": "c01ad36ebc1d2077"
+        "signature": "c57afa87d9c0fd03"
       },
       "publication-gate": {
         "class": "error-summary",
@@ -1254,31 +1254,31 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "f6ea5cdd00be31c4"
+        "signature": "efe57dea52d27421"
       }
     },
     "release-evidence-chain.yml": {
       "capture-evidence": {
         "class": "error-summary",
-        "signature": "7eb003908991e4da"
+        "signature": "4ffb60a270e949bb"
       }
     },
     "release-linux-distribution.yml": {
       "detect-release": {
         "class": "error-summary",
-        "signature": "a118f2036c3c7f7c"
+        "signature": "aae52f62fa767dfa"
       },
       "download-assets": {
         "class": "error-summary",
-        "signature": "9437bb748dcf44ee"
+        "signature": "04e04c7a0b00b731"
       },
       "finalize-release-status": {
         "class": "info-summary",
-        "signature": "da20ecae5f2298ac"
+        "signature": "1261035ca45c882f"
       },
       "mark-release-pending": {
         "class": "info-summary",
-        "signature": "6944c1d3d56d5566"
+        "signature": "ec32a7371463ef12"
       },
       "prepare-linux-distro-bundle": {
         "class": "error-summary",
@@ -1294,17 +1294,17 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "6e45ac4a9f1dea4c"
+        "signature": "e9fb845d6228a7a5"
       }
     },
     "release-mainline-approval.yml": {
       "release_publish_from_issue": {
         "class": "error-summary",
-        "signature": "b15508256492378c"
+        "signature": "9d5b193e990e2359"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "145e7c85bede15a8"
+        "signature": "c8749f7165bf33f9"
       }
     },
     "release-mainline.yml": {
@@ -1322,39 +1322,39 @@
       },
       "finalize-release-status": {
         "class": "info-summary",
-        "signature": "4ba085e94f226614"
+        "signature": "b78ed4684c3e15eb"
       },
       "llm-inference-gate": {
         "class": "error-summary",
-        "signature": "e9fd8cf847f2361d"
+        "signature": "6e60a490dc642e14"
       },
       "mark-release-pending": {
         "class": "info-summary",
-        "signature": "a6ad2c61c3a62754"
+        "signature": "8b63dd92f2cf0653"
       },
       "package": {
         "class": "error-issue",
-        "signature": "4e5f136a6ea97b2e"
+        "signature": "ff3ad96d7824b5f6"
       },
       "preflight-release-policy": {
         "class": "error-summary",
-        "signature": "b86d8cba486379c1"
+        "signature": "f583511bf6ead30a"
       },
       "publish-community": {
         "class": "error-summary",
-        "signature": "c3f6302826e6a666"
+        "signature": "e55423ba9adb3e6a"
       },
       "publish-private": {
         "class": "error-summary",
-        "signature": "afc75a2d4da24b8e"
+        "signature": "3979e17fcfe2952a"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "b214a35db5ea423c"
+        "signature": "31dda82820c0204b"
       },
       "validate-release-manifest": {
         "class": "error-issue",
-        "signature": "1d03e11a59c72dca"
+        "signature": "947324972fa0d770"
       }
     },
     "release-nightly.yml": {
@@ -1364,19 +1364,19 @@
       },
       "check-changes": {
         "class": "error-summary",
-        "signature": "e524051e821bf8f9"
+        "signature": "9b01aa95f8a8386b"
       },
       "finalize-release-status": {
         "class": "info-summary",
-        "signature": "7dfd91b90c5d97f9"
+        "signature": "154f99489acef633"
       },
       "generate-metadata": {
         "class": "error-summary",
-        "signature": "208d1a6257ea606d"
+        "signature": "0bd2a4f40afad753"
       },
       "mark-release-pending": {
         "class": "info-summary",
-        "signature": "410b8a81d232eec9"
+        "signature": "0fc8e6f707b3308d"
       },
       "notify": {
         "class": "info-summary",
@@ -1384,15 +1384,15 @@
       },
       "publish-docker": {
         "class": "error-summary",
-        "signature": "4cbc247603379301"
+        "signature": "4abdc491bf52d05c"
       },
       "publish-docker-manifest": {
         "class": "error-summary",
-        "signature": "fe4a60c59684a98f"
+        "signature": "89b5fa144d529aa2"
       },
       "publish-release": {
         "class": "error-summary",
-        "signature": "7a5ce34167d07cff"
+        "signature": "64b94e1e38cc508b"
       },
       "reuse-mainline-packages": {
         "class": "error-issue",
@@ -1400,29 +1400,29 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "e676a5640c6ea5f7"
+        "signature": "a271f286cd6dcf29"
       },
       "set-release-type": {
         "class": "error-summary",
-        "signature": "c8b274647c034d60"
+        "signature": "24f10261992486e6"
       },
       "track-downstream": {
         "class": "error-summary",
-        "signature": "0419f8297d521612"
+        "signature": "72ff8709eb007a41"
       }
     },
     "release-promote.yml": {
       "bump-version": {
         "class": "error-summary",
-        "signature": "0fbc8da755de4438"
+        "signature": "d309f515b84735c2"
       },
       "create-release-pr": {
         "class": "error-summary",
-        "signature": "4f9441b095dee415"
+        "signature": "6e6ad72a34c0bf88"
       },
       "extract-release-context": {
         "class": "error-summary",
-        "signature": "0ca0a3ae1a825e2f"
+        "signature": "72495ba8fe70b613"
       },
       "notify": {
         "class": "info-summary",
@@ -1430,11 +1430,11 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "6d729b4d73a83781"
+        "signature": "54819b37da792447"
       },
       "update-changelog": {
         "class": "error-summary",
-        "signature": "d4fb6796eab021fe"
+        "signature": "200fceb41b09560b"
       }
     },
     "release-publication-approval.yml": {
@@ -1448,7 +1448,7 @@
       },
       "summary": {
         "class": "info-summary",
-        "signature": "f5f95874da33725e"
+        "signature": "566e4fe2556c9ecc"
       },
       "windows-distro-publish": {
         "class": "error-summary",
@@ -1462,7 +1462,7 @@
     "release-rollback.yml": {
       "create-rollback-pr": {
         "class": "error-summary",
-        "signature": "4e5b87deabe3c7f8"
+        "signature": "ca73e24dc9362f6b"
       },
       "delete-docker-tags": {
         "class": "error-summary",
@@ -1482,7 +1482,7 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "f9b5f14999298b96"
+        "signature": "80e926d0d5cfc878"
       },
       "validate-rollback": {
         "class": "error-issue",
@@ -1492,11 +1492,11 @@
     "release-windows-distribution.yml": {
       "detect-release": {
         "class": "error-summary",
-        "signature": "24b23335bcb5676d"
+        "signature": "d961dc942cddee9d"
       },
       "download-assets": {
         "class": "error-summary",
-        "signature": "5e53b582992825c5"
+        "signature": "00d45d62f6717cfd"
       },
       "finalize-release-status": {
         "class": "info-summary",
@@ -1504,7 +1504,7 @@
       },
       "mark-release-pending": {
         "class": "info-summary",
-        "signature": "929924280f18f8d2"
+        "signature": "4311c350398b6b39"
       },
       "prepare-windows-distro-bundle": {
         "class": "error-summary",
@@ -1520,17 +1520,17 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "890bc27bdbee0eb6"
+        "signature": "e7d5b3e9817d9b18"
       }
     },
     "release-winget.yml": {
       "create-fork-pr": {
         "class": "error-summary",
-        "signature": "743cb992c4552ff9"
+        "signature": "fe369928710d8eb7"
       },
       "detect-release": {
         "class": "error-summary",
-        "signature": "a79b94c7230ad760"
+        "signature": "e2174b37278ac49c"
       },
       "download-artifacts": {
         "class": "error-summary",
@@ -1538,19 +1538,19 @@
       },
       "finalize-release-status": {
         "class": "info-summary",
-        "signature": "bb37d6a84a8e376a"
+        "signature": "17646eae51c6c04c"
       },
       "generate-checksums": {
         "class": "error-summary",
-        "signature": "867c794a153c5fac"
+        "signature": "4da249957aa8abc3"
       },
       "generate-manifests": {
         "class": "error-summary",
-        "signature": "8ec485d36a975e3d"
+        "signature": "a679c11ee2b646fc"
       },
       "mark-release-pending": {
         "class": "info-summary",
-        "signature": "73279a05fad46295"
+        "signature": "b39309ce9d07c926"
       },
       "notify": {
         "class": "info-summary",
@@ -1562,57 +1562,57 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "a2a8fac0e1ea87eb"
+        "signature": "9fe4c563380bc326"
       },
       "validate-manifests": {
         "class": "error-issue",
-        "signature": "8807db475d11d5fe"
+        "signature": "b62b5b32c82fd886"
       }
     },
     "release-wordpress-press.yml": {
       "finalize-release-status": {
         "class": "info-summary",
-        "signature": "050c445d31837275"
+        "signature": "1e6342a7e2418b98"
       },
       "mark-release-pending": {
         "class": "info-summary",
-        "signature": "e028a63e56ea23ea"
+        "signature": "c7a858ac24e502a6"
       },
       "wordpress-press": {
         "class": "error-summary",
-        "signature": "4709bad4040f142d"
+        "signature": "fcaba3f80056183d"
       }
     },
     "reusable-benchmark-build-run-report.yml": {
       "benchmark-pipeline": {
         "class": "error-issue",
-        "signature": "98c0c68acbebac53"
+        "signature": "4e90c611b629cb80"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "00d4ffd6c12a1452"
+        "signature": "5c3ae259bd83a1e2"
       }
     },
     "reusable-benchmark-runner.yml": {
       "run-benchmarks": {
         "class": "error-issue",
-        "signature": "009d7e4efed9effd"
+        "signature": "de1b61af5fdfa420"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "5f7632281cc68a0c"
+        "signature": "221f28f8f2e10839"
       }
     },
     "reusable-cmake-build.yml": {
       "build": {
         "class": "error-summary",
-        "signature": "73108c06b9c167d9"
+        "signature": "fa38c7d54c2b6e3b"
       }
     },
     "reusable-docker-image-platform.yml": {
       "build": {
         "class": "error-issue",
-        "signature": "bb0baae58de1fdd0"
+        "signature": "afb6468cba092cb1"
       },
       "prepare-llm-model-cache": {
         "class": "error-summary",
@@ -1620,35 +1620,35 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "7e460021d27d8402"
+        "signature": "aaf90ad572223db3"
       }
     },
     "reusable-docs-db-builder.yml": {
       "build-db": {
         "class": "error-issue",
-        "signature": "ef5cf354d75d6896"
+        "signature": "08f2a9c8321dd0a4"
       }
     },
     "reusable-llm-model-cache.yml": {
       "prepare": {
         "class": "error-summary",
-        "signature": "72448e75ea207cdf"
+        "signature": "55c975a4af1eeb75"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "7ed255491bc9f75a"
+        "signature": "4232f06665a64486"
       }
     },
     "reusable-mainline-job-status.yml": {
       "project": {
         "class": "error-summary",
-        "signature": "613422895db32db3"
+        "signature": "b352afd178bd6c12"
       }
     },
     "reusable-mainline-validation-gates.yml": {
       "benchmarks": {
         "class": "error-issue",
-        "signature": "1c8925225d25a7f0"
+        "signature": "e436c31090ebc4d2"
       },
       "gate-summary": {
         "class": "info-summary",
@@ -1656,11 +1656,11 @@
       },
       "linux-ctest": {
         "class": "error-issue",
-        "signature": "c4ff97d27c83e8fc"
+        "signature": "76e4052701217083"
       },
       "macos-kqueue": {
         "class": "error-summary",
-        "signature": "6fada845203d3c9b"
+        "signature": "d315337af04f043d"
       },
       "windows-ctest": {
         "class": "error-issue",
@@ -1682,17 +1682,17 @@
       },
       "release-critical-tests": {
         "class": "error-issue",
-        "signature": "e12f7b47edc2bb25"
+        "signature": "71e444d784c9899d"
       },
       "server-authorization-inventory": {
         "class": "error-summary",
-        "signature": "32cbabb7aab89432"
+        "signature": "385281aaa16362fd"
       }
     },
     "reusable-pr-file-size.yml": {
       "validate-file-size": {
         "class": "error-issue",
-        "signature": "c5aa918a45b6c1fa"
+        "signature": "90d33b2156b7c10a"
       }
     },
     "reusable-rag-phase-gate.yml": {
@@ -1710,7 +1710,7 @@
       },
       "phase_validation": {
         "class": "error-issue",
-        "signature": "dfa6d668d9b5a132"
+        "signature": "7d8f6b1b133852ea"
       }
     },
     "reusable-release-approval-comment-gate.yml": {
@@ -1740,25 +1740,25 @@
     "reusable-status-flags-and-issues.yml": {
       "run-summary": {
         "class": "info-summary",
-        "signature": "642e2ac77bd7f3fa"
+        "signature": "7e0f6beea4bfa65b"
       },
       "status": {
         "class": "error-summary",
-        "signature": "7864b3e6f01dab3f"
+        "signature": "a69570a28573440f"
       }
     },
     "security-codeql.yml": {
       "analyze": {
         "class": "error-summary",
-        "signature": "afc943ec0723a0e4"
+        "signature": "b4b6c91f4b4e8ff1"
       },
       "analyze-csharp": {
         "class": "error-summary",
-        "signature": "71107f5fb46f2815"
+        "signature": "6d13a7147ca8b2e4"
       },
       "analyze-rust": {
         "class": "error-summary",
-        "signature": "8ca43c698649961b"
+        "signature": "2509873905ac52fe"
       },
       "codeql-gate": {
         "class": "error-summary",
@@ -1770,31 +1770,31 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "253d66cbaa045926"
+        "signature": "d85d0dd26161e57c"
       }
     },
     "security-consolidated.yml": {
       "gitleaks": {
         "class": "error-summary",
-        "signature": "ec99a7e9848b7e2a"
+        "signature": "2dbc7dcc45777ace"
       },
       "kubesec": {
         "class": "error-summary",
-        "signature": "a7860c39a9f648b1"
+        "signature": "dda6c1bd36e45741"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "1231a0616f407f2c"
+        "signature": "1983eff9f6a27df5"
       },
       "trivy": {
         "class": "error-summary",
-        "signature": "1b32a93d1bff6aaf"
+        "signature": "266110f5e39742a0"
       }
     },
     "security-dast-zap.yml": {
       "run-summary": {
         "class": "info-summary",
-        "signature": "2a22dedcc55f97f8"
+        "signature": "e94f425982e90843"
       },
       "validate-inputs": {
         "class": "error-issue",
@@ -1802,25 +1802,25 @@
       },
       "zap-api-scan": {
         "class": "error-issue",
-        "signature": "e046d1d12b911de1"
+        "signature": "4cdd7e2129590fe6"
       },
       "zap-baseline": {
         "class": "error-summary",
-        "signature": "fcb7724ba1a0d49b"
+        "signature": "2e21f3f9c6bafd05"
       },
       "zap-full-scan": {
         "class": "error-issue",
-        "signature": "034471caf4c1fa74"
+        "signature": "b9f0a6b8c337e3d9"
       }
     },
     "security-fortify.yml": {
       "Fortify-AST-Scan": {
         "class": "error-issue",
-        "signature": "aaf451593dbba0bd"
+        "signature": "93abdfda0e485863"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "3a088d505dabe515"
+        "signature": "b59f4e15d8445c78"
       }
     },
     "security-fuzzing.yml": {
@@ -1834,11 +1834,11 @@
       },
       "pr-fuzz": {
         "class": "error-issue",
-        "signature": "b2d9f93ea41242dc"
+        "signature": "c9de3aa6443c4552"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "e18ddafb5f478d22"
+        "signature": "693d5c9e015f4166"
       }
     },
     "security-pentest-quarterly.yml": {
@@ -1848,7 +1848,7 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "1ecbf77de6e66f1b"
+        "signature": "075104638f05639a"
       }
     },
     "status-mainline-benchmarks.yml": {
@@ -1884,11 +1884,11 @@
     "test-helm-chart.yml": {
       "config-version-integrity": {
         "class": "error-summary",
-        "signature": "e21423cadb62cbde"
+        "signature": "96886152c25d997f"
       },
       "detect-changes": {
         "class": "error-summary",
-        "signature": "2d9e495ed58e8388"
+        "signature": "ce601bca1da038d4"
       },
       "gate-feedback": {
         "class": "info-summary",
@@ -1896,25 +1896,25 @@
       },
       "helm-chart": {
         "class": "error-summary",
-        "signature": "74a909e126150938"
+        "signature": "04bdfeeb49c892e1"
       }
     },
     "wave-a-gpu-ci-execution.yml": {
       "phase1-health-check": {
         "class": "error-summary",
-        "signature": "16922c082c0e42b6"
+        "signature": "6cf45fe1e201a085"
       },
       "phase2-build-gpu-module": {
         "class": "error-issue",
-        "signature": "4e32d1838269acd7"
+        "signature": "08121ec4bcb8f3ae"
       },
       "phase3-test-execution": {
         "class": "error-issue",
-        "signature": "6c8da59cdf083884"
+        "signature": "2fabe736e820cb56"
       },
       "phase4-baseline-validation": {
         "class": "error-issue",
-        "signature": "4b6aff752da51daf"
+        "signature": "5e84cd890bd141f9"
       },
       "phase5-summary": {
         "class": "info-summary",
@@ -1922,49 +1922,49 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "e6d151f0fd1c2ba3"
+        "signature": "63ffc14b7fc1c565"
       }
     },
     "wave-a-gpu-phase3-baseline-execution.yml": {
       "phase3-consolidate": {
         "class": "error-summary",
-        "signature": "5bd80140d241ff5c"
+        "signature": "2d3cb36c5fee8098"
       },
       "phase3-cpu-measurement": {
         "class": "error-summary",
-        "signature": "f7a0d355ce251850"
+        "signature": "8e53e36e4a0d0182"
       },
       "phase3-gpu-measurement": {
         "class": "error-summary",
-        "signature": "1d902d6effc3003f"
+        "signature": "23bfbb45cc75a39a"
       },
       "phase3-report": {
         "class": "error-summary",
-        "signature": "0d17f15141dfd47e"
+        "signature": "8e9b371bbf036ab5"
       },
       "phase3-setup": {
         "class": "error-summary",
-        "signature": "0035f95bd822556e"
+        "signature": "1ed14ec337bdedce"
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "fd7a6c18f276c03f"
+        "signature": "78b6a52099be41f1"
       }
     },
     "wiki-pr-gate.yml": {
       "wiki_pr_gate": {
         "class": "error-summary",
-        "signature": "0120fc9a55d696ef"
+        "signature": "6fb745e36b9dbdb9"
       }
     },
     "wiki-publish-from-issue.yml": {
       "run-summary": {
         "class": "info-summary",
-        "signature": "76fc1388fe7917a7"
+        "signature": "3a54b9c145cd2948"
       },
       "wiki_publish_from_issue": {
         "class": "error-summary",
-        "signature": "c5b478f9e53a376f"
+        "signature": "cd53a05ac55653a7"
       }
     }
   }

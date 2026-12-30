@@ -20,7 +20,7 @@ In scope:
 Out of scope:
 - Runtime C++ source code implementation (no production code in this module)
 - Module-internal API headers
-- Test or benchmark executables
+- C++ test or benchmark executables
 
 ## Module Layout
 
@@ -29,7 +29,7 @@ Out of scope:
 | `ai_working/` (root) | AI working artifacts, wave plans, execution reports |
 | `src/ai_working/` | Module governance documentation |
 | `tests/ai_working/` | Standard-library Python tests; no C++ tests or CTest target |
-| `benchmarks/ai_working/` | README only; no benchmark code or target |
+| `benchmarks/ai_working/` | Script-only compactor benchmark and runner instructions; no CMake target |
 
 ## Developer Quickstart
 

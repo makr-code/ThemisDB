@@ -1,16 +1,16 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-04-06"
-Last Updated: "2026-12-21"
+Last Updated: "2026-12-29"
 Status: "active"
 AI_Used: true
-AI_Models: "unknown"
+AI_Models: "MAI Code 2"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Team"
 ---
 
-Exact model backend not verifiable from final document text alone.
+Exact model backend: MAI Code 2 (`mai-code-2`).
 
 # GitHub CI/CD Architecture
 
@@ -153,9 +153,11 @@ execution evidence.
 
 Privileged `workflow_run` consumers restore caches for reuse but set
 `cache_write_enabled=false`, so they cannot save new cache entries. Push/manual
-producers remain the trusted cache writers. CMake and dependency cache keys use
-one daily immutable lane generation, restore compatible older entries by prefix,
-and save only after a content fingerprint changes and no exact key was restored.
+producers remain the trusted cache writers. CMake and dependency caches restore
+from one daily immutable lane generation and compatible older prefixes. A
+content-changed rebuild is saved under an incremental write key, preserving
+completed work from a failed build without duplicating an unchanged exact
+restore.
 Final release packages receive GitHub build-provenance attestations and are
 verified with `gh attestation verify` before publication.
 
@@ -164,16 +166,23 @@ BuildKit accounts for 5.94 GiB across 63 entries and Windows vcpkg for 1.32
 GiB; this leaves the CMake compiler caches exposed to quota eviction.
 Use `tools/ci/report_ci_cache_metrics.py` to refresh this measurement.
 
-Windows CTest is scoped by event: push/manual Mainline builds
+Linux and Windows CTest are scoped by event: push/manual Mainline builds
 `themis_release_critical_tests` and runs the `release_critical` label; the
-scheduled Mainline retains the full Windows inventory. Both scopes disable
+scheduled Mainline retains the full inventories. All scopes disable
 on-demand CTest builds and publish commit-linked artifacts.
+
+Mainline benchmark pushes build only the Wave A benchmark aggregates for
+server/LLM, query/storage/transaction, and sharding/transaction. Scheduled
+Mainline retains the complete eligible benchmark inventory. The benchmark
+runner uses the GitHub-backed sccache transport, so cache entries remain
+package-sharp at compiler-input granularity instead of archiving CMake object
+directories.
 
 Windows compiler caching now persists across the split dependency-preparation
 and compile lanes. The prepare job restores the newest lane-compatible daily
 snapshot; the consume/build job may save a changed post-compile snapshot under
-the matching `-compile-<generation>` identity. Exact hits do not create another
-snapshot. Run summaries report cache backend, compiler
+an incremental `-compile-<generation>` identity. Exact unchanged restores do
+not create another snapshot. Run summaries report cache backend, compiler
 requests/hits/misses/rate, dependency-cache state, and restored vcpkg archive
 count.
 

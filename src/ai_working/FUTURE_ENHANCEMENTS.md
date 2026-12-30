@@ -32,7 +32,7 @@
 
 - v2.5.0 is limited to focused tests for current file operations, a reproducible performance baseline, and an approved minimal manifest plus path/schema validation.
 - v3.0.0 may add discovery-quality evaluation, lifecycle evidence, and scale hardening after the manifest and human-reviewed evaluation corpus exist.
-- Benchmark 1,000- and 10,000-artifact corpora with recorded artifact sizes and runner; report repeated-run p50/p95 latency and peak memory. The roadmap's 15% p95 regression limit is conditional on first capturing a same-runner baseline.
+- The [compactor benchmark](../../benchmarks/ai_working/README.md) records 1,000- and 10,000-artifact corpus sizes, runner, repeated-run p50/p95 latency, and peak process RSS. Capture and review a controlled same-runner baseline to apply its 15% p95 regression check.
 - Keep any semantic freshness validator advisory until its false-positive/false-negative behavior has been evaluated and maintainers approve a blocking gate.
 - Research grounding: the RAG evaluation survey and RAGAS separate retrieval from generation quality, but neither directly benchmarks the current file compactor ([Yu et al.](https://arxiv.org/abs/2405.07437); [Es et al.](https://arxiv.org/abs/2309.15217)). NIST AI 600-1, OWASP LLM Top 10 2025, and NIST SP 800-92 inform conditional AI-risk, sensitive-data, and lifecycle/audit controls; they do not establish module compliance.
 
@@ -48,7 +48,7 @@
 
 - No runtime latency or throughput target applies to the present documentation-only module.
 - Capture a baseline before setting absolute limits. For a stable 1,000- and 10,000-artifact corpus, document runner, corpus size/bytes, 20 repeated runs, p50/p95 elapsed time, and peak memory.
-- Proposed v3.0.0 regression gate: p95 elapsed time no more than 15% above the same-runner baseline. This is a target, not a measured result.
+- When a compatible baseline is supplied, the compactor benchmark fails if p95 elapsed time exceeds it by more than 15%. A reviewed baseline and automated CI gate are not yet established.
 
 ## Security / Reliability
 
