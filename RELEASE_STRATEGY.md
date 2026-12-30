@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-03-15"
-Last Updated: "2026-12-27"
+Last Updated: "2026-12-30"
 Status: "active"
 AI_Used: true
 AI_Models: "MAI Code 2"
@@ -39,6 +39,15 @@ Exact model backend not verifiable from final document text alone.
 - Pull requests and routine development use fast, targeted validation to minimize resource usage and keep velocity high.
 - Scheduled nightly builds perform the deeper full validation pass for integration, packaging, and distribution readiness.
 - Regular release publication remains human-gated and is not triggered by every merge or push; nightly GitHub prereleases and validated Docker manifests use the automatic flow in §8.
+- A Nightly prerelease receives a unique source-build identity. Its
+  runtime-validated package, checksum, SBOM and provenance assets are immutable
+  after publication; rebuilds use a new build number and never silently replace
+  the package set of an existing release.
+- Full CTest and benchmark evidence may complete after Nightly publication.
+  Mainline appends a build-numbered evidence asset and release-body status
+  (`passed`, `failed` or `incomplete`) without changing the published binaries.
+  Stable release publication remains blocked on its governed approval and
+  release-readiness evidence.
 - The separately governed DevDB VS Code extension is published by
   `release-devdb-vscode.yml` from a nightly 06:00 UTC `develop` build as an
   independently versioned stable release. Build/test/package/digest

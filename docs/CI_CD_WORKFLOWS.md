@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-04-06"
-Last Updated: "2026-12-29"
+Last Updated: "2026-12-30"
 Status: "active"
 AI_Used: true
 AI_Models: "MAI Code 2"
@@ -30,19 +30,19 @@ edition branches defined in
 
 ## Audit Snapshot
 
-Repository inventory measured on 2026-12-21:
+Repository inventory generated on 2026-12-30:
 
 | Metric | Current state |
 |---|---:|
-| YAML workflow files in `.github/workflows/` | 112 |
+| YAML workflow files in `.github/workflows/` | 116 |
 | Workflow-call entry points | 28 |
-| Top-level job declarations | 426 |
-| Lines across workflow YAML | 44,055 |
-| `pull_request` workflows | 31 |
-| `push` workflows | 16 |
-| Scheduled workflows | 40 |
-| Manual workflows | 77 |
-| `workflow_run` consumers | 12 |
+| Top-level job declarations | 429 |
+| Lines across workflow YAML | 44,894 |
+| `pull_request` workflows | 30 |
+| `push` workflows | 15 |
+| Scheduled workflows | 45 |
+| Manual workflows | 82 |
+| `workflow_run` consumers | 10 |
 | Files containing direct CMake/CTest text | 48 |
 | Local reusable-workflow call sites | 70 |
 
@@ -52,16 +52,13 @@ conclusion. This is a bounded operational sample, not a release-readiness
 decision: it includes PR branches, releases, maintenance runs, and expected
 event chains.
 
-The initial GitHub workflow API inventory returned 124 active entries. Ten
-confirmed stale paths were disabled after branch-content, Ruleset, and run
-history checks. The current state is 121 active entries: 112 local workflow
-paths, five superseded paths awaiting post-merge cutover, and four
-platform/dynamic entries. This document does not claim that every active API
-entry executes.
+The generated source inventory is authoritative for the checked-out revision:
+116 workflows and 429 jobs. The previous GitHub API inventory is historical
+cutover evidence and is not treated as proof of the current remote registry.
 
 The live job count includes five `status-mainline-*` projectors and their
-reusable job. The checked-in outcome manifest covers the same 112 workflows and
-426 top-level jobs and is drift-gated by the PR policy.
+reusable job. The checked-in outcome manifest covers the same 116 workflows and
+429 top-level jobs and is drift-gated by the PR policy.
 
 Downstream publication workflows target named protected Environments and the
 reusable approval policy is designed to query the selected Environment before
@@ -108,7 +105,7 @@ flowchart TD
     DEV["develop push or schedule"] --> M["Build: Mainline"]
     M --> BM["Release build matrix"]
     M --> VG["Reusable validation gates"]
-    M --> N["Release: Nightly"]
+    BM --> N["Release: Nightly (scheduled package-gate dispatch)"]
     M --> P["Release: Packaging"]
     P --> A["Approval and downstream consumers"]
     A --> D["Docker / WinGet / Linux / Windows"]
@@ -152,8 +149,10 @@ macOS kqueue gate, and are badge/status projections rather than retained
 execution evidence.
 
 Privileged `workflow_run` consumers restore caches for reuse but set
-`cache_write_enabled=false`, so they cannot save new cache entries. Push/manual
-producers remain the trusted cache writers. CMake and dependency caches restore
+`cache_write_enabled=false`, so they cannot save new cache entries. Scheduled
+Nightly publication is no longer a `workflow_run` consumer: the package matrix
+explicitly dispatches it after runtime evidence exists. Push/manual producers
+remain the trusted cache writers. CMake and dependency caches restore
 from one daily immutable lane generation and compatible older prefixes. A
 content-changed rebuild is saved under an incremental write key, preserving
 completed work from a failed build without duplicating an unchanged exact
@@ -188,10 +187,26 @@ count.
 
 ### Packaging and nightly consumers
 
-`release-mainline.yml` and `release-nightly.yml` react to successful Mainline
-completion. Their first choice is validated Mainline output. When output is
-absent or incompatible, they perform the explicitly documented fallback build;
-that fallback must remain visible and auditable.
+`release-nightly.yml` is dispatched by a scheduled Mainline only after its
+canonical package matrix has successful packaged-runtime evidence. It receives
+the exact upstream run ID, run number and source SHA, then downloads and
+revalidates the matching package and runtime-evidence artifacts. The long
+full-suite CTest, benchmark and macOS evidence jobs remain visible in Mainline,
+but do not delay or invalidate a Nightly whose produced packages passed the
+runtime gate. Push and manual Mainline runs never create skipped-only Nightly
+workflow runs.
+
+The package set is immutable after publication: a retry or later validation does
+not replace package, checksum, SBOM or provenance assets. Once CTest and
+benchmark jobs finish, Mainline appends a build-numbered
+`release-evidence-<tag>.json` asset and a managed release-body section recording
+`passed`, `failed`, or `incomplete` per-gate results. A failed full suite
+therefore remains visible on the corresponding unstable Nightly instead of
+being hidden by the earlier package-admission success.
+
+`release-mainline.yml` still represents the manual, governance-gated regular
+release path. Manual Nightly dispatch without a source run performs the
+documented fallback build and remains dry-run by default.
 
 `release-mainline.yml` is the canonical packaging orchestrator. Docker, WinGet,
 Linux, and Windows workflows are downstream consumers and must not create a
@@ -230,7 +245,7 @@ every PR synchronization unless changed paths make that check necessary.
 
 ## Known Complexity Risks
 
-1. **Scale:** 112 YAML files and 426 jobs exceed the size at
+1. **Scale:** 116 YAML files and 429 jobs exceed the size at
    which manual inspection alone is reliable.
 2. **Remote cutover drift:** ten confirmed stale paths are now disabled;
    removed local approval/file-size workflows remain active remotely until the
@@ -250,7 +265,7 @@ every PR synchronization unless changed paths make that check necessary.
 7. **Registry ambiguity:** the inventory contains historical redesign prose
    and duplicate explanatory rows; workflow counts must be generated, not
    maintained by hand.
-8. **Dynamic transitivity:** twelve `workflow_run` consumers make outcome
+8. **Dynamic transitivity:** ten `workflow_run` consumers make outcome
     changes in one producer affect packaging, diagnosis, release evidence,
     and wiki publication.
 
@@ -283,7 +298,7 @@ python tools/ci/check_workflow_fail_open.py
 python tools/ci/workflow_job_outcomes.py
 ```
 
-The outcome-manifest command validates all 426 jobs, including every
+The outcome-manifest command validates all 429 jobs, including every
 status-projector job, against `.github/workflow-job-outcomes.json`.
 
 Remote event behavior, branch protection, OIDC, environments, secrets,

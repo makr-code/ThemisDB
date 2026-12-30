@@ -283,7 +283,14 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             workflow = load_workflow(name)
             matrix = workflow["jobs"]["build-matrix"]
             self.assertIn("cache_write_enabled", matrix["with"])
-            self.assertIn("github.event_name != 'workflow_run'", matrix["with"]["cache_write_enabled"])
+            if name == "release-nightly.yml":
+                self.assertIs(matrix["with"]["cache_write_enabled"], True)
+                self.assertIn("inputs.source_run_id == ''", matrix["if"])
+            else:
+                self.assertIn(
+                    "github.event_name != 'workflow_run'",
+                    matrix["with"]["cache_write_enabled"],
+                )
 
         matrix = load_workflow("release-build-matrix.yml")
         self.assertIn("cache_write_enabled", matrix[True]["workflow_call"]["inputs"])
@@ -309,43 +316,62 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertLessEqual(job["timeout-minutes"], 240)
         self.assertLessEqual(build["timeout-minutes"], job["timeout-minutes"] - 15)
 
-    def test_nightly_release_requires_successful_scheduled_mainline(self) -> None:
+    def test_nightly_release_is_explicitly_dispatched_by_package_gate(self) -> None:
         nightly = load_workflow("release-nightly.yml")
-        condition = nightly["jobs"]["check-changes"]["if"]
-        self.assertIn("workflow_run.event == 'schedule'", condition)
-        guard = nightly["jobs"]["check-changes"]["steps"][0]
+        guard = next(
+            step for step in nightly["jobs"]["check-changes"]["steps"]
+            if step.get("name") == "Validate scheduled Mainline dispatch identity"
+        )
         self.assertEqual(
-            guard["name"],
-            "Require successful scheduled Mainline producer",
+            guard["if"],
+            "inputs.source_run_id != ''",
         )
-        self.assertIn(
-            "github.event.workflow_run.conclusion",
-            guard["env"]["UPSTREAM_CONCLUSION"],
-        )
+        self.assertIn("inputs.source_run_id", guard["env"]["SOURCE_RUN_ID"])
+        self.assertIn('.event == "schedule"', guard["run"])
+        self.assertIn('.head_branch == "develop"', guard["run"])
+        self.assertIn('.head_sha == $sha', guard["run"])
         self.assertIn("exit 1", guard["run"])
-        self.assertIn('!= "success"', guard["run"])
-        mainline = load_workflow("release-mainline.yml")
-        triggers = mainline.get(True, mainline.get("on", {}))
+        triggers = nightly.get(True, nightly.get("on", {}))
         self.assertNotIn("workflow_run", triggers)
+        mainline = load_workflow("build-mainline.yml")
+        dispatch = mainline["jobs"]["dispatch-nightly-release"]
+        self.assertIn("github.event_name == 'schedule'", dispatch["if"])
+        self.assertIn(
+            "needs.step2-platform-matrix.outputs.runtime_gate_result == 'success'",
+            dispatch["if"],
+        )
 
     def test_nightly_reuses_exact_mainline_run_packages(self) -> None:
         nightly = load_workflow("release-nightly.yml")
         jobs = nightly["jobs"]
         build = jobs["build-matrix"]
         reuse = jobs["reuse-mainline-packages"]
-        self.assertIn("github.event_name == 'workflow_dispatch'", build["if"])
-        self.assertIn("github.event.workflow_run.conclusion == 'success'", reuse["if"])
+        self.assertIn("inputs.source_run_id == ''", build["if"])
+        self.assertIn("inputs.source_run_id != ''", reuse["if"])
         download = next(
             step for step in reuse["steps"]
             if step.get("name") == "Download exact Mainline package artifacts"
         )
-        self.assertIn("github.event.workflow_run.run_number", download["with"]["pattern"])
-        self.assertEqual(download["with"]["run-id"], "${{ github.event.workflow_run.id }}")
+        self.assertIn("inputs.source_run_number", download["with"]["pattern"])
+        self.assertEqual(download["with"]["run-id"], "${{ inputs.source_run_id }}")
         verify = next(
             step for step in reuse["steps"]
             if step.get("name") == "Verify reusable package identity"
         )
-        self.assertIn("github.event.workflow_run.head_sha", verify["env"]["SOURCE_SHA"])
+        self.assertIn("inputs.source_sha", verify["env"]["SOURCE_SHA"])
+        self.assertIn("reused-runtime-evidence", verify["run"])
+        self.assertIn("runtime-smoke.json", verify["run"])
+
+        mainline = load_workflow("build-mainline.yml")
+        evidence = mainline["jobs"]["update-nightly-release-evidence"]
+        self.assertIn("dispatch-nightly-release", evidence["needs"])
+        self.assertIn("validation-gates", evidence["needs"])
+        script = evidence["steps"][0]["with"]["script"]
+        self.assertIn("release-evidence-${tag}.json", script)
+        self.assertIn("deleteReleaseAsset", script)
+        self.assertIn("uploadReleaseAsset", script)
+        self.assertIn("immutable release package set", script)
+        self.assertNotIn("packages-", script)
 
     def test_scheduled_coverage_push_failures_are_visible(self) -> None:
         workflow = load_workflow("coverage-report-nightly.yml")
@@ -1521,7 +1547,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
 
         jobs = workflow["jobs"]
         self.assertIn("inputs.dry_run != true", jobs["mark-release-pending"]["if"])
-        self.assertIn("'schedule'", jobs["mark-release-pending"]["if"])
+        self.assertIn("inputs.source_run_id != ''", jobs["reuse-mainline-packages"]["if"])
 
         release_steps = jobs["publish-release"]["steps"]
         create_release = next(step for step in release_steps if step.get("name") == "Create GitHub Release")

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-09"
-Last Updated: "2026-12-29"
+Last Updated: "2026-12-30"
 Status: "active"
 AI_Used: true
 AI_Models: "MAI Code 2"
@@ -33,19 +33,18 @@ Canonical references:
 
 ## Measured Baseline
 
-The local source tree contains 112 workflow YAML files with 426 jobs and
-44,055 lines. The trigger graph includes 31 PR workflows, 16 push workflows,
-40 scheduled workflows, 77 dispatch workflows, 28 reusable entry points, and
-12 `workflow_run` consumers. No workflow accepts both `push` and
+The local source tree contains 116 workflow YAML files with 429 jobs and
+44,894 lines. The trigger graph includes 30 PR workflows, 15 push workflows,
+45 scheduled workflows, 82 dispatch workflows, 28 reusable entry points, and
+10 `workflow_run` consumers. No workflow accepts both `push` and
 `pull_request`; validation and post-merge paths are now separated.
 
-The checked-in job-outcome manifest covers all 112 workflows and 426 jobs.
+The checked-in job-outcome manifest covers all 116 workflows and 429 jobs.
 
 The initial GitHub API inventory returned 124 active entries on 2026-12-19.
-Ten confirmed stale paths were then disabled. The current live inventory is
-121 active entries: 112 local workflows, five superseded paths awaiting cutover
-after merge, and four platform/dynamic entries. This discrepancy is a
-cutover checklist, not evidence that all active entries execute.
+Ten confirmed stale paths were then disabled. That remote inventory is retained
+as historical cutover evidence; the checked-out source inventory is now
+116 workflows and must be rechecked remotely before publication-state claims.
 
 ## Optimization Objective
 
@@ -197,7 +196,7 @@ Each optimization change must prove:
 
 | Priority | Candidate | Gate before change |
 |---|---|---|
-| P0 | Generate registry and workflow-call graph from source | Compare generated output with 112-file inventory |
+| P0 | Generate registry and workflow-call graph from source | Compare generated output with 116-file inventory |
 | P1 | Normalize Mainline, Nightly, and Packaging artifact reuse and fallback reporting | Producer/consumer contract tests |
 | P1 | Route remaining eligible direct CMake/CTest jobs through the reusable build engine | Hardware/tooling exception review |
 | P2 | Split oversized mixed-responsibility workflows into reusable policy/build/report stages | No increase in top-level entry points without owner approval |
@@ -229,11 +228,11 @@ Each optimization change must prove:
   lanes, while preserving existing budgets.
 - The deprecated `codeql.yml` no-op stub was removed; `security-codeql.yml`
   remains the sole local CodeQL workflow.
-- `tools/ci/analyze_workflows.py` now generates the complete 112-workflow
+- `tools/ci/analyze_workflows.py` now generates the complete 116-workflow
   inventory, including timeout budgets, and three unreferenced composite
   actions (`setup-python-script`, `capture-build-errors`,
   `manage-governance-issue`) were retired in favor of canonical tools/actions.
-- All 112 workflows now have an explicit concurrency contract. The Mainline
+- All 116 workflows now have an explicit concurrency contract. The Mainline
   validation and status-projector reusables use source-run/ref-stable grouping
   with cancellation disabled to preserve running evidence.
 - Mainline push and protected/scheduled runs use separate concurrency groups;
@@ -254,9 +253,18 @@ Each optimization change must prove:
 - Housekeeping's three Monday schedules were collapsed into one run; one
   schedule now executes labels, milestones, and closure recommendations once
   instead of repeating all three jobs three times.
-- Privileged release consumers restore existing caches but set
-  `cache_write_enabled=false` on `workflow_run`; reusable cache saves are
-  therefore read-only for the untrusted downstream event while push/manual
+- Scheduled Nightly publication is explicitly dispatched by the Mainline
+  package gate after packaged-runtime evidence succeeds. It reuses the exact
+  package and evidence artifacts by source run identity, while unrelated
+  long-running full-suite CTest and benchmark evidence remains independent.
+  Push Mainline events no longer create skipped-only Nightly workflow runs.
+- Nightly package, checksum, SBOM and provenance assets are immutable admission
+  artifacts. Mainline later appends a build-numbered evidence JSON and managed
+  release-body status for CTest/benchmark outcomes, so failed or incomplete
+  evidence is explicit without replacing the shipped binary identity.
+- Privileged `workflow_run` release consumers other than Nightly restore
+  existing caches but set `cache_write_enabled=false`; reusable cache saves are
+  therefore read-only for the untrusted downstream event while trusted
   producers remain cache writers.
 - Canonical release packages receive SLSA build-provenance attestations and
   `gh attestation verify` succeeds before publication.
@@ -316,7 +324,7 @@ Each optimization change must prove:
 - `gate-pr-rag-security.yml` and `gate-pr-rag-version.yml` now call
   `reusable-cmake-build.yml`; their target-help and CTest-registration checks
   remain fail-closed. `tools/ci/generate_cmake_reuse_audit.py` and the
-  checked-in CSV cover all 112 workflows.
+  checked-in CSV cover all 116 workflows.
 - Mainline Linux and Windows CTest are event-scoped: `release_critical` for
   push/manual runs and the full inventory for scheduled evidence. Push Mainline
   benchmarks build only canonical Wave A aggregate targets; scheduled Mainline

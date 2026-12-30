@@ -130,6 +130,195 @@ jobs:
       contents: read
       actions: read
 
+  dispatch-nightly-release:
+    name: "Release: Dispatch Runtime-Validated Nightly"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: step2-platform-matrix
+    if: >-
+      always() && !cancelled() &&
+      github.event_name == 'schedule' &&
+      (needs.step2-platform-matrix.result == 'success' ||
+       (needs.step2-platform-matrix.result == 'failure' &&
+        needs.step2-platform-matrix.outputs.runtime_gate_result == 'success'))
+    permissions:
+      actions: write
+      contents: read
+    outputs:
+      nightly_tag: ${{ steps.dispatch.outputs.nightly-tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Dispatch Nightly from validated Mainline package artifacts
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ github.run_id }}
+          SOURCE_RUN_NUMBER: ${{ github.run_number }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "${SOURCE_RUN_ID}" =~ ^[0-9]+$ ]]
+          [[ "${SOURCE_RUN_NUMBER}" =~ ^[0-9]+$ ]]
+          [[ "${SOURCE_SHA}" =~ ^[0-9a-f]{40}$ ]]
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          NIGHTLY_TAG="v${VERSION}-nightly.$(date -u +%Y%m%d).${SOURCE_RUN_NUMBER}"
+          gh workflow run release-nightly.yml \
+            --ref develop \
+            -f force=true \
+            -f dry_run=false \
+            -f source_run_id="${SOURCE_RUN_ID}" \
+            -f source_run_number="${SOURCE_RUN_NUMBER}" \
+            -f source_sha="${SOURCE_SHA}" \
+            -f nightly_tag="${NIGHTLY_TAG}"
+          echo "nightly-tag=${NIGHTLY_TAG}" >> "$GITHUB_OUTPUT"
+
+  update-nightly-release-evidence:
+    name: "Release: Append Mainline Evidence"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    needs: [dispatch-nightly-release, step2-platform-matrix, validation-gates]
+    if: >-
+      always() && !cancelled() &&
+      github.event_name == 'schedule' &&
+      needs.dispatch-nightly-release.result == 'success'
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Attach post-publication Mainline evidence
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v9.0.0
+        env:
+          NIGHTLY_TAG: ${{ needs.dispatch-nightly-release.outputs.nightly_tag }}
+          SOURCE_SHA: ${{ github.sha }}
+          MATRIX_RESULT: ${{ needs.step2-platform-matrix.result }}
+          MATRIX_RUNTIME_GATE_RESULT: ${{ needs.step2-platform-matrix.outputs.runtime_gate_result }}
+          VALIDATION_RESULT: ${{ needs.validation-gates.result }}
+          CTEST_RESULT: ${{ needs.validation-gates.outputs.ctest_result }}
+          WINDOWS_CTEST_RESULT: ${{ needs.validation-gates.outputs.windows_ctest_result }}
+          BENCHMARK_RESULT: ${{ needs.validation-gates.outputs.benchmark_result }}
+          MACOS_RESULT: ${{ needs.validation-gates.outputs.macos_kqueue_result }}
+        with:
+          script: |
+            const tag = process.env.NIGHTLY_TAG;
+            const sha = process.env.SOURCE_SHA;
+            if (!/^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$/.test(tag) ||
+                !/^[0-9a-f]{40}$/.test(sha)) {
+              throw new Error('Invalid nightly tag or source SHA for evidence update');
+            }
+            const repo = context.repo;
+            let release;
+            const deadline = Date.now() + 30 * 60 * 1000;
+            while (!release) {
+              try {
+                release = (await github.rest.repos.getReleaseByTag({...repo, tag})).data;
+              } catch (error) {
+                if (error.status !== 404) throw error;
+                if (Date.now() >= deadline) {
+                  throw new Error(`Nightly release ${tag} was not published before the evidence timeout`);
+                }
+                await new Promise(resolve => setTimeout(resolve, 60000));
+              }
+            }
+            if (release.draft || !release.prerelease || release.tag_name !== tag) {
+              throw new Error('Nightly release identity changed before evidence attachment');
+            }
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+              ...repo, run_id: context.runId, per_page: 100,
+            });
+            const artifacts = await github.paginate(
+              github.rest.actions.listWorkflowRunArtifacts,
+              {...repo, run_id: context.runId, per_page: 100},
+            );
+            const results = {
+              matrix: process.env.MATRIX_RESULT,
+              matrix_runtime_gate: process.env.MATRIX_RUNTIME_GATE_RESULT,
+              validation: process.env.VALIDATION_RESULT,
+              linux_ctest: process.env.CTEST_RESULT,
+              windows_ctest: process.env.WINDOWS_CTEST_RESULT,
+              benchmarks: process.env.BENCHMARK_RESULT,
+              macos_kqueue: process.env.MACOS_RESULT,
+            };
+            const failed = Object.entries(results)
+              .filter(([, value]) => value === 'failure' || value === 'cancelled')
+              .map(([name, value]) => ({name, result: value}));
+            const incomplete = Object.entries(results)
+              .filter(([, value]) => value !== 'success')
+              .map(([name, value]) => ({name, result: value}));
+            const status = failed.length
+              ? 'failed'
+              : (incomplete.length ? 'incomplete' : 'passed');
+            const evidence = {
+              schema_version: 1,
+              release: {tag, type: 'nightly-prerelease'},
+              source: {
+                sha,
+                workflow_run_id: context.runId,
+                workflow_run_number: process.env.GITHUB_RUN_NUMBER,
+              },
+              status,
+              results,
+              jobs: jobs.map(job => ({
+                id: job.id,
+                name: job.name,
+                status: job.status,
+                conclusion: job.conclusion,
+                started_at: job.started_at,
+                completed_at: job.completed_at,
+                html_url: job.html_url,
+              })),
+              artifacts: artifacts.map(artifact => ({
+                id: artifact.id,
+                name: artifact.name,
+                size_in_bytes: artifact.size_in_bytes,
+                expired: artifact.expired,
+                created_at: artifact.created_at,
+                expires_at: artifact.expires_at,
+              })),
+              interpretation:
+                'Packages and their runtime checks were admitted before this evidence update. ' +
+                'Failure or incompleteness in later full-suite jobs is preserved here and does ' +
+                'not silently replace the immutable release package set.',
+            };
+            const filename = `release-evidence-${tag}.json`;
+            const payload = JSON.stringify(evidence, null, 2) + '\n';
+            const assets = await github.paginate(github.rest.repos.listReleaseAssets, {
+              ...repo, release_id: release.id, per_page: 100,
+            });
+            const previous = assets.find(asset => asset.name === filename);
+            if (previous) {
+              await github.rest.repos.deleteReleaseAsset({...repo, asset_id: previous.id});
+            }
+            await github.rest.repos.uploadReleaseAsset({
+              ...repo,
+              release_id: release.id,
+              name: filename,
+              data: Buffer.from(payload),
+              headers: {'content-type': 'application/json'},
+            });
+            const markerStart = '<!-- mainline-evidence:start -->';
+            const markerEnd = '<!-- mainline-evidence:end -->';
+            const marker = `${markerStart}\n` +
+              `## Post-publication Mainline evidence: **${status}**\n\n` +
+              `- Source run: [${context.runId}](${process.env.GITHUB_SERVER_URL}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})\n` +
+              `- Linux CTest: \`${results.linux_ctest}\`\n` +
+              `- Windows CTest: \`${results.windows_ctest}\`\n` +
+              `- Benchmarks: \`${results.benchmarks}\`\n` +
+              `- macOS kqueue: \`${results.macos_kqueue}\`\n` +
+              `- Detailed evidence: \`${filename}\`\n\n` +
+              `${markerEnd}`;
+            const escapedStart = markerStart.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const escapedEnd = markerEnd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const body = `${String(release.body || '').replace(
+              new RegExp(`${escapedStart}[\\s\\S]*?${escapedEnd}\\n*`, 'g'), ''
+            ).trim()}\n\n${marker}`.trim();
+            await github.rest.repos.updateRelease({
+              ...repo, release_id: release.id, body,
+            });
+
   update-build-labels:
     continue-on-error: true
     name: "Build: Update build-status labels"

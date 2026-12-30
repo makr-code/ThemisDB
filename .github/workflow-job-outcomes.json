@@ -188,6 +188,10 @@
       }
     },
     "build-mainline.yml": {
+      "dispatch-nightly-release": {
+        "class": "error-summary",
+        "signature": "56d1d7e9237dce23"
+      },
       "mark-build-pending": {
         "class": "error-issue",
         "signature": "e0047bc75488c670"
@@ -199,6 +203,10 @@
       "update-build-labels": {
         "class": "info-summary",
         "signature": "508ba25f05dd77e4"
+      },
+      "update-nightly-release-evidence": {
+        "class": "error-summary",
+        "signature": "45b197467c112150"
       },
       "validation-gates": {
         "class": "error-issue",
@@ -1360,23 +1368,23 @@
     "release-nightly.yml": {
       "build-matrix": {
         "class": "error-issue",
-        "signature": "00a8ae72b3ae98a6"
+        "signature": "f5061a2a21fd9aa3"
       },
       "check-changes": {
         "class": "error-summary",
-        "signature": "9b01aa95f8a8386b"
+        "signature": "038398d53a1a0f97"
       },
       "finalize-release-status": {
         "class": "info-summary",
-        "signature": "154f99489acef633"
+        "signature": "df00661836151c23"
       },
       "generate-metadata": {
         "class": "error-summary",
-        "signature": "0bd2a4f40afad753"
+        "signature": "038e8effb4cf5439"
       },
       "mark-release-pending": {
         "class": "info-summary",
-        "signature": "0fc8e6f707b3308d"
+        "signature": "466f31c5bd9b58bb"
       },
       "notify": {
         "class": "info-summary",
@@ -1384,7 +1392,7 @@
       },
       "publish-docker": {
         "class": "error-summary",
-        "signature": "4abdc491bf52d05c"
+        "signature": "c868876d8723790d"
       },
       "publish-docker-manifest": {
         "class": "error-summary",
@@ -1392,11 +1400,11 @@
       },
       "publish-release": {
         "class": "error-summary",
-        "signature": "64b94e1e38cc508b"
+        "signature": "5347103c8da8bda1"
       },
       "reuse-mainline-packages": {
         "class": "error-issue",
-        "signature": "54215ab69eaec9a3"
+        "signature": "b8041e4d4498f6dc"
       },
       "run-summary": {
         "class": "info-summary",
@@ -1404,7 +1412,7 @@
       },
       "set-release-type": {
         "class": "error-summary",
-        "signature": "24f10261992486e6"
+        "signature": "3b64d8e101a39322"
       },
       "track-downstream": {
         "class": "error-summary",
