@@ -524,7 +524,13 @@ class WorkflowDryRunContractTests(unittest.TestCase):
 
             def run(command: str) -> subprocess.CompletedProcess:
                 return subprocess.run(
-                    ["bash", "-c", command], cwd=root, env=env, capture_output=True, text=True,
+                    ["bash", "-c", command.replace(
+                        "${{ inputs.linux_full_suite }}", "true"
+                    )],
+                    cwd=root,
+                    env=env,
+                    capture_output=True,
+                    text=True,
                 )
 
             built = run(gate["build_command"])
@@ -573,7 +579,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                 self.assertEqual(summary_job["permissions"], {"contents": "read"})
 
                 steps = summary_job["steps"]
-                self.assertEqual(steps[0]["uses"], "actions/checkout@v5")
+                self.assertEqual(steps[0]["uses"], "actions/checkout@v7")
                 self.assertIs(steps[0]["with"]["persist-credentials"], False)
                 self.assertEqual(steps[1]["uses"], "./.github/actions/write-run-summary")
                 self.assertEqual(steps[1]["with"]["job-results"], "${{ toJSON(needs) }}")
@@ -2160,7 +2166,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             with self.subTest(job=job_name):
                 checkout = next(
                     step for step in workflow["jobs"][job_name]["steps"]
-                    if step.get("uses") == "actions/checkout@v5"
+                    if step.get("uses") == "actions/checkout@v7"
                 )
                 self.assertEqual(checkout["with"]["ref"], base_ref)
                 self.assertIs(checkout["with"]["persist-credentials"], False)

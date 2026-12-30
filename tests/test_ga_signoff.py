@@ -182,7 +182,7 @@ class GASignoffTests(unittest.TestCase):
     def test_pr_validation_checkout_does_not_persist_credentials(self) -> None:
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
         validation_job = workflow.split("  request-validation:", 1)[1].split("  finalize-signoff:", 1)[0]
-        checkout_step = validation_job.split("      - uses: actions/checkout@v5", 1)[1].split("      - uses:", 1)[0]
+        checkout_step = validation_job.split("      - uses: actions/checkout@v7", 1)[1].split("      - uses:", 1)[0]
         self.assertIn("persist-credentials: false", checkout_step)
 
     def test_review_signoff_ref_uses_pull_request_event_context(self) -> None:
