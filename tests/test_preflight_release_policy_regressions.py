@@ -525,8 +525,10 @@ class PreflightReleasePolicyRegressionTests(unittest.TestCase):
         release_job = extract_yaml_job_block(workflow_text, "publish-release")
         docker_manifest_job = extract_yaml_job_block(workflow_text, "publish-docker-manifest")
 
-        self.assertIn("Require successful scheduled Mainline producer", change_job)
-        self.assertIn('"$UPSTREAM_CONCLUSION" != "success"', change_job)
+        self.assertIn("Validate scheduled Mainline dispatch identity", change_job)
+        self.assertIn('.event == "schedule"', change_job)
+        self.assertIn('.head_branch == "develop"', change_job)
+        self.assertIn("inputs.source_run_id != ''", change_job)
         for job_block in (metadata_job, release_job):
             self.assertIn("needs.build-matrix.result == 'failure'", job_block)
             self.assertIn("needs.build-matrix.outputs.runtime_gate_result == 'success'", job_block)

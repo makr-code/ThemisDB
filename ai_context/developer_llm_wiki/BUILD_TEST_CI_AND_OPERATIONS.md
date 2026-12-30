@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-29"
+Last Updated: "2026-12-30"
 Status: "active"
 AI_Used: true
 AI_Models: "MAI Code 2"
@@ -14,16 +14,15 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-29
+Datum: 2026-12-30
 Status: Active
 
 ## CI/CD topology audit (2026-12-21)
 
-- The local inventory contains 112 workflow YAML files, 426 jobs, and 44,055
-  lines. It declares 28 `workflow_call` entry points, 31 `pull_request`
-  triggers, 16 `push` triggers, 40 schedules, 77 dispatch triggers and seven
-  `workflow_run` consumers plus the five pending status projectors, for 12
-  total; these are additive trigger counts.
+- The local inventory contains 116 workflow YAML files, 429 jobs, and 44,894
+  lines. It declares 28 `workflow_call` entry points, 30 `pull_request`
+  triggers, 15 `push` triggers, 45 schedules, 82 dispatch triggers and 10
+  `workflow_run` consumers; these are additive trigger counts.
 - No workflow uses both `push` and `pull_request`; seven duplicate validation
   triggers and one inert Housekeeping PR trigger were removed. After the
   cutover audit, eleven confirmed stale workflows are disabled, five superseded
@@ -77,9 +76,15 @@ Status: Active
   Query registration calls back into LLM, so the static query and LLM targets
   declare both dependency edges and CMake repeats the archives for GNU linking.
 - Mainline push and protected/scheduled runs use separate concurrency groups
-  without unsupported `queue: max`. A failed scheduled Mainline producer makes
-  `release-nightly.yml` fail explicitly; skipped-only Nightly runs cannot report
-  successful publication after a failed upstream build.
+  without unsupported `queue: max`. A scheduled Mainline explicitly dispatches
+  Nightly only after the canonical package matrix has successful runtime
+  evidence, passing the exact source run ID, run number and commit SHA. Push
+  Mainline runs no longer create skipped-only Nightly workflow runs, and
+  unrelated full-suite CTest/benchmark tails do not delay an otherwise
+  runtime-validated prerelease. After those tails finish, Mainline appends a
+  build-numbered evidence JSON and managed release-body status; package,
+  checksum, SBOM and provenance assets remain immutable, while failed or
+  incomplete CTest/benchmark evidence stays explicit.
 - The reusable CMake producer persists compiler/dependency caches after Build
   and before Validation. Build, Validation and Package are separate phases:
   Package runs after a successful Build even if Validation fails, and each
@@ -136,12 +141,12 @@ Status: Active
 - The deprecated CodeQL no-op workflow `codeql.yml` was removed.
   `security-codeql.yml` is the sole local CodeQL producer and remains
   unchanged as the active policy.
-- The workflow inventory is generated for all 112 workflows, including
+- The workflow inventory is generated for all 116 workflows, including
   job timeout budgets, by `tools/ci/analyze_workflows.py`. The unreferenced
   `setup-python-script`, `capture-build-errors`, and
   `manage-governance-issue` actions were retired; tracker mutation remains on
   `status-flags-and-issues`.
-- All 112 workflows declare concurrency. Mainline validation uses
+- All 116 workflows declare concurrency. Mainline validation uses
   `mainline-validation-${{ github.ref }}` with `cancel-in-progress: false`.
 - Mainline separates push and protected/scheduled concurrency groups. New push
   revisions cancel superseded push runs, while protected scheduled evidence is
@@ -151,8 +156,8 @@ Status: Active
 - The RAG security and embedding-version test lanes now use the canonical
   `reusable-cmake-build.yml` while preserving target-help and CTest
   registration guards. `.github/workflows/cmake-reuse-audit.csv` is generated
-  across the live 112 workflows by
-  `tools/ci/generate_cmake_reuse_audit.py`; the checked-in CSV covers all 112
+  across the live 116 workflows by
+  `tools/ci/generate_cmake_reuse_audit.py`; the checked-in CSV covers all 116
   workflows, including the five status projectors and their reusable reader.
 - Scheduled-workflow collisions were removed without changing job logic.
   The 40 scheduled workflows use unique exact cron slots; the Wiki PR gate now
@@ -895,7 +900,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 - Release publishing metadata is centralized in `packaging/PUBLISHING_METADATA.json`: GitHub release title/overview, Docker Hub short/full description, immutable-tag policy, categories/logo, and WinGet publisher/identifier/tag defaults share one product SOT. Portal-only avatar/source/collaborator/visibility/automated-build settings are explicitly human-check items rather than falsely claimed as automated.
 - WinGet uses the version on its issue, not the latest release. For a suffix or a GitHub Release marked prerelease, set `**WinGet prerelease opt-in:** true` on that issue; missing or false opts out, while invalid or duplicate fields fail. The downstream workflow attempts a draft PR to `microsoft/winget-pkgs`; package availability requires upstream review, merge and verification. Manual/reusable calls retain their explicit `allow_prerelease` opt-in and dry-run defaults.
 - WinGet release notes come from the GitHub Release body when present, otherwise from the exact version section in `CHANGELOG.md`; an absent match fails resolution. Windows ZIP packaging also fails closed if required root documentation files are missing. Sources: `scripts/release/resolve_release_metadata.py`, `cmake/packaging/CreateZipPackage.cmake`, `tests/test_release_metadata_resolver.py`.
-- The checked-in `.github/workflow-job-outcomes.json` assigns every one of its 426 job entries to a hard-error, summary-only, warning, or informational class and records a source signature. `tools/ci/workflow_job_outcomes.py` and `gate-pr-core.yml` reject future projector/lane/job drift until the manifest is regenerated and reviewed. Sources: `.github/docs/WORKFLOW_JOB_OUTCOMES.md`, `tools/ci/workflow_job_outcomes.py`, `tools/tests/test_workflow_job_outcomes.py`.
+- The checked-in `.github/workflow-job-outcomes.json` assigns every one of its 429 job entries to a hard-error, summary-only, warning, or informational class and records a source signature. `tools/ci/workflow_job_outcomes.py` and `gate-pr-core.yml` reject future projector/lane/job drift until the manifest is regenerated and reviewed. Sources: `.github/docs/WORKFLOW_JOB_OUTCOMES.md`, `tools/ci/workflow_job_outcomes.py`, `tools/tests/test_workflow_job_outcomes.py`.
 - Five read-only `workflow_run` status projectors give README badges distinct Linux AMD64, Linux ARM64, Windows AMD64, CTest and benchmark states. They inspect exact Mainline jobs and do not repeat builds; `status-mainline-*.yml` fails if the required job is missing, skipped, cancelled or failed.
 - Docker, WinGet, Linux and Windows consumers use `reusable-release-publication-gate.yml` as the single final environment stop after build, scan and payload validation. The following publication job cannot run without the gate's `approved=true`; Docker Hub overwrite additionally requires an explicit reason. Sources: `.github/workflows/reusable-release-publication-gate.yml`, release consumer workflows, and `RELEASE_STRATEGY.md`.
 - Reusable WinGet calls require an explicit version. Manual dispatch may omit it and resolves the exact version from the canonical `VERSION` and `RELEASE_TYPE` manager, including nightly tag construction. The exact published release must contain one non-empty Windows x64/amd64 ZIP, which WinGet downloads and validates with `--validate-runtime-asset windows-zip`; validation failures never select another release. WinGet permits a missing compiled `data/docs.db` for both stable and Preview ZIPs, but still requires TinyLlama. Opted-out prereleases skip payload downloads and submission. Sources: `.github/workflows/release-winget.yml`, `.github/scripts/version-release-type-manager.sh`, `scripts/release/validate_runtime_payload.py`, `tests/test_release_metadata_resolver.py`, `tests/test_deployment_workflow_regressions.py`.

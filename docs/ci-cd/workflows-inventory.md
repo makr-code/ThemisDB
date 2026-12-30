@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-21"
-Last Updated: "2026-12-25"
+Last Updated: "2026-12-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 # GitHub Actions Workflows Inventory
 
-**Generated:** 2026-12-25 07:55:47
+**Generated:** 2026-12-30 08:08:23
 
 **Total Workflows:** 116
 
@@ -29,8 +29,8 @@ Exact model backend not verifiable from final document text alone.
 ## Summary Statistics
 
 - **Total Workflows:** 116
-- **Total Jobs:** 427
-- **Unique Actions Used:** 66
+- **Total Jobs:** 429
+- **Unique Actions Used:** 68
 
 ### Workflows by Category
 
@@ -534,13 +534,17 @@ Exact model backend not verifiable from final document text alone.
 - Paths: 21 path filters
 - Schedule: 5 2 * * *
 
-**Jobs (4):**
+**Jobs (6):**
 - `mark-build-pending`: Build: Mark Pending State (runs-on: ubuntu-24.04)
   - Timeout: `5` minutes
 - `step2-platform-matrix`: Build: Step 2 · Matrix (Mainline Orchestration) (runs-on: N/A)
   - Reusable workflow: `./.github/workflows/release-build-matrix.yml`
 - `validation-gates`: Gate: Mainline CTest, Benchmarks, and macOS (runs-on: N/A)
   - Reusable workflow: `./.github/workflows/reusable-mainline-validation-gates.yml`
+- `dispatch-nightly-release`: Release: Dispatch Runtime-Validated Nightly (runs-on: ubuntu-24.04)
+  - Timeout: `5` minutes
+- `update-nightly-release-evidence`: Release: Append Mainline Evidence (runs-on: ubuntu-24.04)
+  - Timeout: `45` minutes
 - `update-build-labels`: Build: Update build-status labels (runs-on: ubuntu-24.04)
   - Timeout: `5` minutes
 
@@ -553,11 +557,11 @@ Exact model backend not verifiable from final document text alone.
 **Concurrency:**
 - group: ci-build-mainline-${{ github.event_name == 'push' && 'push' || 'protected' }}-${{ github.ref }}-matrix.mainline
 - cancel-in-progress: ${{ github.event_name == 'push' }}
-- queue: max
 
-**Actions Used (4):**
+**Actions Used (5):**
 - `./.github/actions/status-flags-and-issues`
 - `actions/checkout`
+- `actions/github-script`
 - `workflow:./.github/workflows/release-build-matrix.yml`
 - `workflow:./.github/workflows/reusable-mainline-validation-gates.yml`
 
@@ -929,7 +933,7 @@ Exact model backend not verifiable from final document text alone.
 - `copilot-setup-steps`: copilot-setup-steps (runs-on: ubuntu-24.04)
   - Timeout: `45` minutes
 
-**Technologies:** CMake, Python, vcpkg
+**Technologies:** CMake, LoRA/LLM, Python, vcpkg
 
 **Permissions:**
 - contents: read
@@ -2234,10 +2238,10 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\maintenance-copilot-roadmap-queue.yml`
 
 **Triggers:**
-- Events: schedule, push, pull_request, issue_comment, workflow_run, workflow_dispatch
-- Branches: develop, develop
-- Schedule: 15 * * * *
-- Types: ready_for_review, closed, created, completed
+- Events: schedule, push, workflow_run, workflow_dispatch
+- Branches: develop
+- Schedule: 0 */2 * * *
+- Types: completed
 
 **Jobs (1):**
 - `queue`: Route: One Copilot Roadmap Issue (runs-on: ubuntu-latest)
@@ -2250,7 +2254,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Concurrency:**
 - group: copilot-roadmap-queue
-- cancel-in-progress: False
+- cancel-in-progress: True
 
 **Actions Used (2):**
 - `actions/checkout`
@@ -2369,7 +2373,7 @@ Exact model backend not verifiable from final document text alone.
 **Triggers:**
 - Events: push, schedule, workflow_dispatch
 - Branches: develop, community
-- Paths: 29 path filters
+- Paths: 30 path filters
 - Schedule: 5 7 * * *, 10 5 * * 1
 
 **Jobs (12):**
@@ -2408,9 +2412,9 @@ Exact model backend not verifiable from final document text alone.
 - cancel-in-progress: False
 
 **Actions Used (4):**
+- `./.github/actions/setup-ci-python`
 - `./.github/actions/status-flags-and-issues`
 - `actions/checkout`
-- `actions/setup-python`
 - `actions/upload-artifact`
 
 ---
@@ -2928,23 +2932,24 @@ Exact model backend not verifiable from final document text alone.
 
 **Jobs (2):**
 - `build`: build (runs-on: ubuntu-latest)
-  - Timeout: `180` minutes
+  - Timeout: `20` minutes
 - `publish`: publish (runs-on: ubuntu-latest)
-  - Timeout: `180` minutes
+  - Timeout: `15` minutes
 
 **Technologies:** Node.js, Python
 
 **Permissions:**
 - contents: read
+- actions: read
 
 **Concurrency:**
 - group: devdb-vscode-marketplace-nightly
 - cancel-in-progress: False
 
 **Actions Used (4):**
+- `./.github/actions/setup-devdb-vsix`
 - `actions/checkout`
 - `actions/download-artifact`
-- `actions/setup-node`
 - `actions/upload-artifact`
 
 ---
@@ -3157,7 +3162,7 @@ Exact model backend not verifiable from final document text alone.
 - group: ci-release-matrix.${{ github.ref_name || github.ref }}-${{ inputs.scope_profile || 'standard' }}-${{ inputs.scope_profile == 'custom' && inputs.build_matrix || 'preset' }}-${{ inputs.scope_profile == 'custom' && inputs.os || 'preset' }}-${{ inputs.scope_profile == 'custom' && inputs.architecture || 'preset' }}
 - cancel-in-progress: False
 
-**Actions Used (13):**
+**Actions Used (14):**
 - `./.github/actions/bootstrap-build-tracker`
 - `./.github/actions/build-telemetry`
 - `./.github/actions/check-build-status`
@@ -3168,7 +3173,7 @@ Exact model backend not verifiable from final document text alone.
 - `actions/checkout`
 - `actions/download-artifact`
 - `actions/github-script`
-- ... and 3 more
+- ... and 4 more
 
 ---
 
@@ -3179,9 +3184,7 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\release-nightly.yml`
 
 **Triggers:**
-- Events: workflow_run, workflow_dispatch
-- Branches: develop
-- Types: completed
+- Events: workflow_dispatch
 
 **Jobs (13):**
 - `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
@@ -3551,11 +3554,12 @@ Exact model backend not verifiable from final document text alone.
 - group: ${{ github.workflow }}-${{ github.ref }}
 - cancel-in-progress: False
 
-**Actions Used (4):**
+**Actions Used (5):**
 - `./.github/actions/build-telemetry`
 - `./.github/actions/write-run-summary`
 - `actions/checkout`
 - `actions/upload-artifact`
+- `mozilla-actions/sccache-action`
 
 ---
 
@@ -4512,8 +4516,8 @@ Exact model backend not verifiable from final document text alone.
 - `actions/checkout`: used in 104 workflows
 - `actions/upload-artifact`: used in 65 workflows
 - `./.github/actions/write-run-summary`: used in 59 workflows
-- `actions/setup-python`: used in 34 workflows
-- `actions/github-script`: used in 32 workflows
+- `actions/setup-python`: used in 33 workflows
+- `actions/github-script`: used in 33 workflows
 - `./.github/actions/status-flags-and-issues`: used in 28 workflows
 - `actions/download-artifact`: used in 22 workflows
 - `./.github/actions/build-telemetry`: used in 21 workflows
@@ -4530,7 +4534,7 @@ Exact model backend not verifiable from final document text alone.
 - Python: 75 workflows
 - CMake: 44 workflows
 - Go: 38 workflows
-- LoRA/LLM: 35 workflows
+- LoRA/LLM: 36 workflows
 - vcpkg: 27 workflows
 - Docker: 19 workflows
 - Rust: 11 workflows
@@ -4548,7 +4552,7 @@ Exact model backend not verifiable from final document text alone.
 ### Runner Distribution
 
 - ubuntu-latest: 273 jobs
-- ubuntu-24.04: 53 jobs
+- ubuntu-24.04: 55 jobs
 - ubuntu-22.04: 13 jobs
 - windows-latest: 6 jobs
 - self-hosted: 4 jobs
@@ -4564,10 +4568,10 @@ Exact model backend not verifiable from final document text alone.
 
 ## Actions Usage Summary
 
-**Total Unique Actions:** 66
+**Total Unique Actions:** 68
 
 - GitHub Official Actions: 12
-- Third-Party Actions: 33
+- Third-Party Actions: 35
 - Reusable Workflows: 21
 
 ### GitHub Official Actions
