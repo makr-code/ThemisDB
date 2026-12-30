@@ -46,13 +46,6 @@ name: "Publish: GitHub Wiki"
 #   3. The wiki-production Environment must require makr-code as a reviewer.
 
 on:
-  workflow_run:
-    workflows:
-      - "Maintenance: Docs"
-      - "Maintenance: AI Working Cleanup - LLM Wiki"
-    types: [completed]
-    branches: [develop]
-
   schedule:
     - cron: '5 1 * * *'   # Nightly 01:05 UTC (staggered nightly slot)
 
