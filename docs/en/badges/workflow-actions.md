@@ -1,8 +1,22 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-10-09"
+Last Updated: "2026-12-30"
+Status: "active"
+AI_Used: true
+AI_Models: "MAI Code 2"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend: MAI Code 2 (`mai-code-2`).
+
 # Workflow Actions Badges
 
 This page provides a badge for every workflow in `.github/workflows/`.
 
-**Total workflows:** 112
+**Total workflows:** 114
 
 | Workflow File | Workflow Name | Badge |
 |---|---|---|

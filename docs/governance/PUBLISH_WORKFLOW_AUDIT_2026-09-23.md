@@ -2,7 +2,7 @@
 Author: "ThemisDB Contributors"
 Created: "2026-09-23"
 Last Updated: "2026-12-30"
-Status: "historical"
+Status: "archived"
 AI_Used: true
 AI_Models: "MAI Code 2"
 AI_Contributor: "GitHub Copilot"
