@@ -98,9 +98,13 @@ TEST_F(AQLProcessMiningQueryEngineTest, ProcessMiningFunctionsRunThroughAql) {
         *engine);
 
     ASSERT_TRUE(result.has_value()) << result.error().message();
-    ASSERT_TRUE(result->is_array()) << result->dump();
-    ASSERT_EQ(result->size(), 1u);
-    const auto& output = result->front();
+    ASSERT_TRUE(result->is_object()) << result->dump();
+    ASSERT_EQ(result->value("type", ""), "join") << result->dump();
+    ASSERT_TRUE(result->contains("results")) << result->dump();
+    const auto& rows = result->at("results");
+    ASSERT_TRUE(rows.is_array()) << result->dump();
+    ASSERT_EQ(rows.size(), 1u);
+    const auto& output = rows.front();
     EXPECT_EQ(output["event_count"], 9);
     ASSERT_TRUE(output["model"].is_object()) << output.dump();
     EXPECT_FALSE(output["model"].contains("error")) << output.dump();
@@ -127,11 +131,15 @@ TEST_F(AQLProcessMiningQueryEngineTest, ProcessMiningCollectionReadHonorsAccessP
         *engine);
 
     ASSERT_TRUE(result.has_value()) << result.error().message();
-    ASSERT_TRUE(result->is_array()) << result->dump();
-    ASSERT_EQ(result->size(), 1u);
-    ASSERT_TRUE(result->front().is_object());
-    EXPECT_TRUE(result->front().contains("error")) << result->front().dump();
-    EXPECT_NE(result->front()["error"].get<std::string>().find("access denied"),
+    ASSERT_TRUE(result->is_object()) << result->dump();
+    ASSERT_EQ(result->value("type", ""), "join") << result->dump();
+    ASSERT_TRUE(result->contains("results")) << result->dump();
+    const auto& rows = result->at("results");
+    ASSERT_TRUE(rows.is_array()) << result->dump();
+    ASSERT_EQ(rows.size(), 1u);
+    ASSERT_TRUE(rows.front().is_object());
+    EXPECT_TRUE(rows.front().contains("error")) << rows.front().dump();
+    EXPECT_NE(rows.front()["error"].get<std::string>().find("access denied"),
               std::string::npos);
 }
 
