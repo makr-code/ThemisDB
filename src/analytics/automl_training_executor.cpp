@@ -327,6 +327,14 @@ AutoMLTrainingRunResult executeAutoMLTrainingRun(
                 return fail(AutoMLTrainingRunStatus::ArtifactConflict,
                             "Output artifact or completed run conflicts");
             }
+            if (finalized ==
+                ModelArtifactStore::TrainingRunFinalizeStatus::ArtifactIncompatible) {
+                const auto persisted = store.failTrainingRun(
+                    request.identity, "Output artifact is not inference-ready");
+                (void)persisted;
+                return fail(AutoMLTrainingRunStatus::ArtifactIncompatible,
+                            "Output artifact is not inference-ready");
+            }
             return fail(AutoMLTrainingRunStatus::StorageError,
                         "Unable to publish training result");
         }

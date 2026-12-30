@@ -249,6 +249,8 @@ http::status aliasReadStatusToHttp(
         case AliasReadStatus::NotFound:
         case AliasReadStatus::TargetNotFound: return http::status::not_found;
         case AliasReadStatus::TargetTombstoned: return http::status::gone;
+        case AliasReadStatus::TargetIncompatible:
+            return http::status::unprocessable_entity;
         case AliasReadStatus::TooLarge: return http::status::payload_too_large;
         case AliasReadStatus::InvalidInput: return http::status::bad_request;
         case AliasReadStatus::Corrupt: return http::status::internal_server_error;
@@ -846,6 +848,9 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
             case AliasPromoteStatus::TargetTombstoned:
                 return makeErrorResponse(http::status::gone,
                     "Target model artifact is tombstoned", req);
+            case AliasPromoteStatus::TargetIncompatible:
+                return makeErrorResponse(http::status::unprocessable_entity,
+                    "Target model artifact is not inference-ready for its kind", req);
             case AliasPromoteStatus::TooLarge:
                 return makeErrorResponse(http::status::payload_too_large,
                     "Target model artifact exceeds the configured maximum", req);
@@ -1012,6 +1017,12 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
             case PutStatus::TooLarge:
                 return makeErrorResponse(http::status::payload_too_large,
                     "Stored artifact exceeds the configured maximum", req);
+            case PutStatus::UnsupportedKind:
+                return makeErrorResponse(http::status::unprocessable_entity,
+                    "Artifact kind must be automl or forecast", req);
+            case PutStatus::IncompatiblePayload:
+                return makeErrorResponse(http::status::unprocessable_entity,
+                    "Model artifact payload is malformed or not inference-ready", req);
             case PutStatus::InvalidInput:
                 return makeErrorResponse(http::status::bad_request,
                     "Invalid artifact identity or payload", req);

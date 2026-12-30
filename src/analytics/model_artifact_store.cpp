@@ -4,6 +4,8 @@
  */
 #include "analytics/model_artifact_store.h"
 
+#include "analytics/automl.h"
+#include "analytics/forecasting.h"
 #include "storage/base_entity.h"
 #include "training/training_interfaces.h"
 
@@ -54,6 +56,36 @@ struct DecodedArtifact {
     Metadata metadata;
     std::optional<std::vector<uint8_t>> payload;
 };
+
+enum class PayloadValidation {
+    Valid,
+    UnsupportedKind,
+    Incompatible
+};
+
+PayloadValidation validateArtifactPayload(
+    std::string_view artifact_kind,
+    std::string_view payload) {
+    try {
+        if (artifact_kind == "automl") {
+            const auto model = AutoMLModel::deserialize(std::string(payload));
+            return model.isTrained()
+                ? PayloadValidation::Valid
+                : PayloadValidation::Incompatible;
+        }
+        if (artifact_kind == "forecast") {
+            const auto model = ForecastModel::deserialize(std::string(payload));
+            return model.isFitted()
+                ? PayloadValidation::Valid
+                : PayloadValidation::Incompatible;
+        }
+    } catch (const std::exception&) {
+        return PayloadValidation::Incompatible;
+    } catch (...) {
+        return PayloadValidation::Incompatible;
+    }
+    return PayloadValidation::UnsupportedKind;
+}
 
 std::string encodeKeyComponent(std::string_view value) {
     constexpr char hex[] = "0123456789abcdef";
@@ -807,6 +839,14 @@ ModelArtifactStore::PutStatus ModelArtifactStore::put(
         static_cast<uint64_t>(payload.size()) > max_payload_bytes_) {
         return PutStatus::InvalidInput;
     }
+    const auto payload_validation =
+        validateArtifactPayload(identity.artifact_kind, payload);
+    if (payload_validation == PayloadValidation::UnsupportedKind) {
+        return PutStatus::UnsupportedKind;
+    }
+    if (payload_validation == PayloadValidation::Incompatible) {
+        return PutStatus::IncompatiblePayload;
+    }
     if (!storage_ || !storage_->isOpen()) {
         return PutStatus::StorageError;
     }
@@ -1113,6 +1153,12 @@ ModelArtifactStore::AliasPromoteStatus ModelArtifactStore::promoteAlias(
         sha256Hex(byteView(*target->payload)) != target->metadata.sha256) {
         transaction->rollback();
         return AliasPromoteStatus::Corrupt;
+    }
+    if (validateArtifactPayload(
+            identity.artifact_kind, byteView(*target->payload)) !=
+        PayloadValidation::Valid) {
+        transaction->rollback();
+        return AliasPromoteStatus::TargetIncompatible;
     }
 
     const bool expected_matches = expected_version
@@ -1577,6 +1623,11 @@ ModelArtifactStore::AliasReadResult ModelArtifactStore::getAlias(
         target->payload->size() != target->metadata.payload_size ||
         sha256Hex(byteView(*target->payload)) != target->metadata.sha256) {
         return {AliasReadStatus::Corrupt, std::nullopt};
+    }
+    if (validateArtifactPayload(
+            identity.artifact_kind, byteView(*target->payload)) !=
+        PayloadValidation::Valid) {
+        return {AliasReadStatus::TargetIncompatible, std::nullopt};
     }
 
     return {
@@ -2112,6 +2163,11 @@ ModelArtifactStore::completeTrainingRun(
         output_identity.tenant_id != identity.tenant_id ||
         serialized_model.empty() || serialized_model.size() > max_payload_bytes_) {
         return TrainingRunFinalizeStatus::InvalidInput;
+    }
+    if (validateArtifactPayload(
+            output_identity.artifact_kind, serialized_model) !=
+        PayloadValidation::Valid) {
+        return TrainingRunFinalizeStatus::ArtifactIncompatible;
     }
     if (!storage_ || !storage_->isOpen()) {
         return TrainingRunFinalizeStatus::StorageError;

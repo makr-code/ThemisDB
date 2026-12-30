@@ -77,7 +77,8 @@ enum class AutoMLTrainingRunStatus {
     CorruptSnapshot,
     TrainingFailed,
     StorageError,
-    ArtifactConflict
+    ArtifactConflict,
+    ArtifactIncompatible
 };
 
 struct AutoMLTrainingRunResult {
@@ -111,7 +112,8 @@ using AutoMLTrainingRequestFactory =
  * @param store Shared lifecycle store; must remain valid for the call.
  * @param request Tenant/run identity, training config and exact output artifact identity.
  * @return Succeeded after artifact+run finalization, AlreadyFinished for an
- *         idempotent terminal retry, or an explicit lifecycle failure.
+ *         idempotent terminal retry, or an explicit lifecycle failure including
+ *         incompatible serialized output.
  * @note A `QUEUED` run is CAS-claimed; `RUNNING` is resumed after restart. Failure
  *       is persisted when the snapshot is present and run state is writable.
  *       This trusted synchronous function is intended for a worker boundary and
