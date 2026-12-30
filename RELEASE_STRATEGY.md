@@ -26,7 +26,9 @@ Exact model backend not verifiable from final document text alone.
 - `develop` is the working branch.
 - The canonical branch and edition model is defined in `BRANCHING_STRATEGY.md`.
 - Release branches are optional and short-lived.
-- Regular releases require release-manager review; nightly prereleases use the automated flow in §8.
+- Regular and nightly releases require repository-owner Environment review
+  before the external publication side effect; package builds and dry-runs may
+  complete automatically before that boundary.
 - One source tag identifies one released source state.
 - A release may contain multiple artefacts, but those artefacts are produced once by the canonical CPack-backed release build matrix.
 - Package availability is evaluated per OS/architecture lane. A failed lane does not block publication of other lanes when at least one distributable package exists and all produced packages pass runtime validation; the aggregate workflow status remains failed to expose the incomplete platform set.
@@ -38,7 +40,14 @@ Exact model backend not verifiable from final document text alone.
 - GitHub Issues for a release must be linked via the corresponding milestone.
 - Pull requests and routine development use fast, targeted validation to minimize resource usage and keep velocity high.
 - Scheduled nightly builds perform the deeper full validation pass for integration, packaging, and distribution readiness.
-- Regular release publication remains human-gated and is not triggered by every merge or push; nightly GitHub prereleases and validated Docker manifests use the automatic flow in §8.
+- Release publication remains human-gated and is not triggered by every merge
+  or push. Nightly package admission and evidence remain automated, while the
+  final GitHub/Docker publication waits for its protected owner Environment.
+- Every externally publishing release workflow uses a protected GitHub
+  Environment with `makr-code` as the only required reviewer and administrator
+  bypass disabled. The reviewer approves the completed build/run, not an
+  issue/PR substitute. This includes GitHub Release, Nightly, Docker, package
+  channels, DevDB Marketplace, WordPress press publication and GitHub Wiki.
 - A Nightly prerelease receives a unique source-build identity. Its
   runtime-validated package, checksum, SBOM and provenance assets are immutable
   after publication; rebuilds use a new build number and never silently replace

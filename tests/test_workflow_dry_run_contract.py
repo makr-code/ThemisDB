@@ -620,7 +620,6 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             "release-linux-distribution.yml",
             "release-windows-distribution.yml",
             "release-winget.yml",
-            "wiki-pr-gate.yml",
         )
         reusable_workflows = (
             "release-changelog.yml",
@@ -1957,16 +1956,46 @@ class WorkflowDryRunContractTests(unittest.TestCase):
 
     def test_wiki_dry_run_still_builds_and_validates_without_mutation(self) -> None:
         workflow = load_workflow("publish-wiki.yml")
-        steps = workflow["jobs"]["publish-wiki"]["steps"]
+        build_job = workflow["jobs"]["build-wiki"]
+        steps = build_job["steps"]
         build = next(step for step in steps if step.get("id") == "build")
         validation = next(step for step in steps if step.get("id") == "linkcheck")
 
         self.assertIn("--output /tmp/wiki-staging", build["run"])
+        self.assertEqual(
+            steps[0]["with"]["ref"],
+            "${{ github.event.workflow_run.head_sha || github.sha }}",
+        )
         self.assertNotIn("--dry-run", build["run"])
         self.assertNotIn("if", validation)
+        self.assertEqual(build_job["permissions"], {"contents": "read"})
+        artifact = next(
+            step for step in steps if step.get("name") == "Upload validated wiki staging"
+        )
+        self.assertEqual(artifact["uses"], "actions/upload-artifact@v5")
+        self.assertEqual(artifact["with"]["path"], "/tmp/wiki-publication/")
+        self.assertNotIn("issues: write", str(build_job))
 
-        publish = next(step for step in steps if step.get("id") == "publish")
-        self.assertIn("steps.build.outputs.is_dry_run != 'true'", publish["if"])
+        publish_job = workflow["jobs"]["publish-wiki"]
+        self.assertEqual(publish_job["environment"], {"name": "wiki-production"})
+        self.assertIn("inputs.dry_run != true", publish_job["if"])
+        self.assertEqual(publish_job["needs"], "build-wiki")
+        self.assertEqual(publish_job["permissions"], {"contents": "write", "actions": "read"})
+        policy = publish_job["steps"][1]
+        self.assertEqual(
+            policy["uses"],
+            "./.github/actions/verify-owner-environment",
+        )
+        self.assertEqual(policy["with"]["environment-name"], "wiki-production")
+        download = publish_job["steps"][2]
+        self.assertEqual(download["uses"], "actions/download-artifact@v5")
+        self.assertEqual(
+            download["with"]["name"],
+            "${{ needs.build-wiki.outputs.staging_artifact }}",
+        )
+        publish = next(step for step in publish_job["steps"] if step.get("id") == "publish")
+        self.assertIn('WIKI_STAGING_DIR="/tmp/wiki-approved/staging"', publish["run"])
+        self.assertNotIn("build_wiki.py", publish["run"])
 
     def test_architecture_dry_run_still_generates_and_validates(self) -> None:
         workflow = load_workflow("maintenance-architecture-ci.yml")
@@ -2103,20 +2132,6 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             self.assertNotEqual(conflict.returncode, 0)
             self.assertIn("unrelated conflicts", conflict.stdout)
             self.assertEqual(git("rev-parse", f"refs/remotes/origin/{branch}"), branch_tip)
-
-    def test_manual_wiki_gate_dry_run_suppresses_issue_mutations(self) -> None:
-        workflow = load_workflow("wiki-pr-gate.yml")
-        steps = workflow["jobs"]["wiki_pr_gate"]["steps"]
-        issue_steps = [
-            step for step in steps
-            if step.get("uses") == "./.github/actions/status-flags-and-issues"
-        ]
-
-        self.assertEqual(len(issue_steps), 3)
-        for step in issue_steps:
-            with self.subTest(step=step["name"]):
-                self.assertIn("inputs.dry_run == true", step["if"])
-                self.assertIn("workflow_dispatch", step["if"])
 
     def test_housekeeping_dry_run_previews_recommendation_comments(self) -> None:
         workflow = load_workflow("maintenance-housekeeping.yml")
@@ -2554,33 +2569,12 @@ async function exercise(operation, existing, allowMissing = false, existingState
         )
         self.assertEqual(issue_sync["jobs"]["run-summary"]["permissions"], {"contents": "read"})
 
-        wiki_publish = load_workflow("wiki-publish-from-issue.yml")
+        wiki_publish = load_workflow("publish-wiki.yml")
         self.assertEqual(wiki_publish["permissions"], {"contents": "read"})
         self.assertEqual(
-            wiki_publish["jobs"]["wiki_publish_from_issue"]["permissions"],
-            {"contents": "write", "issues": "write"},
+            wiki_publish["jobs"]["publish-wiki"]["permissions"],
+            {"contents": "write", "actions": "read"},
         )
-        self.assertEqual(wiki_publish["jobs"]["run-summary"]["permissions"], {"contents": "read"})
-
-    def test_wiki_publish_uses_only_trusted_bot_branch_metadata(self) -> None:
-        workflow = load_workflow("wiki-publish-from-issue.yml")
-        steps = workflow["jobs"]["wiki_publish_from_issue"]["steps"]
-        extraction = next(
-            step for step in steps
-            if step.get("id") == "extract_branch"
-        )
-        script = extraction["with"]["script"]
-        self.assertIn("comment.user?.login === 'github-actions[bot]'", script)
-        self.assertIn("wiki-run-[0-9]+", script)
-        self.assertIn("core.setFailed", script)
-        build = next(step for step in steps if step.get("name") == "Build wiki staging")
-        self.assertEqual(
-            build["env"]["SOURCE_BRANCH"],
-            "${{ steps.extract_branch.outputs.source_branch }}",
-        )
-        self.assertNotIn("${{ steps.extract_branch.outputs.source_branch }}", build["run"])
-        self.assertIn('git check-ref-format --branch "$SOURCE_BRANCH"', build["run"])
-        self.assertIn("refs/heads/${SOURCE_BRANCH}", build["run"])
 
     def test_maintenance_issue_triage_dry_run_preserves_analysis_and_scheduled_writes(self) -> None:
         workflow = load_workflow("maintenance-issues.yml")

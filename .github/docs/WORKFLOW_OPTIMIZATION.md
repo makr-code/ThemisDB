@@ -33,18 +33,18 @@ Canonical references:
 
 ## Measured Baseline
 
-The local source tree contains 116 workflow YAML files with 429 jobs and
-44,894 lines. The trigger graph includes 30 PR workflows, 15 push workflows,
-45 scheduled workflows, 82 dispatch workflows, 28 reusable entry points, and
-10 `workflow_run` consumers. No workflow accepts both `push` and
+The local source tree contains 114 workflow YAML files with 427 jobs and
+44,364 lines. The trigger graph includes 30 PR workflows, 15 push workflows,
+45 scheduled workflows, 81 dispatch workflows, 28 reusable entry points, and
+9 `workflow_run` consumers. No workflow accepts both `push` and
 `pull_request`; validation and post-merge paths are now separated.
 
-The checked-in job-outcome manifest covers all 116 workflows and 429 jobs.
+The checked-in job-outcome manifest covers all 114 workflows and 427 jobs.
 
 The initial GitHub API inventory returned 124 active entries on 2026-12-19.
 Ten confirmed stale paths were then disabled. That remote inventory is retained
 as historical cutover evidence; the checked-out source inventory is now
-116 workflows and must be rechecked remotely before publication-state claims.
+114 workflows and must be rechecked remotely before publication-state claims.
 
 ## Optimization Objective
 
@@ -196,7 +196,7 @@ Each optimization change must prove:
 
 | Priority | Candidate | Gate before change |
 |---|---|---|
-| P0 | Generate registry and workflow-call graph from source | Compare generated output with 116-file inventory |
+| P0 | Generate registry and workflow-call graph from source | Compare generated output with 114-file inventory |
 | P1 | Normalize Mainline, Nightly, and Packaging artifact reuse and fallback reporting | Producer/consumer contract tests |
 | P1 | Route remaining eligible direct CMake/CTest jobs through the reusable build engine | Hardware/tooling exception review |
 | P2 | Split oversized mixed-responsibility workflows into reusable policy/build/report stages | No increase in top-level entry points without owner approval |
@@ -228,11 +228,11 @@ Each optimization change must prove:
   lanes, while preserving existing budgets.
 - The deprecated `codeql.yml` no-op stub was removed; `security-codeql.yml`
   remains the sole local CodeQL workflow.
-- `tools/ci/analyze_workflows.py` now generates the complete 116-workflow
+- `tools/ci/analyze_workflows.py` now generates the complete 114-workflow
   inventory, including timeout budgets, and three unreferenced composite
   actions (`setup-python-script`, `capture-build-errors`,
   `manage-governance-issue`) were retired in favor of canonical tools/actions.
-- All 116 workflows now have an explicit concurrency contract. The Mainline
+- All 114 workflows now have an explicit concurrency contract. The Mainline
   validation and status-projector reusables use source-run/ref-stable grouping
   with cancellation disabled to preserve running evidence.
 - Mainline push and protected/scheduled runs use separate concurrency groups;
@@ -266,6 +266,11 @@ Each optimization change must prove:
   existing caches but set `cache_write_enabled=false`; reusable cache saves are
   therefore read-only for the untrusted downstream event while trusted
   producers remain cache writers.
+- Every external publication boundary uses an owner-only Environment with
+  administrator bypass disabled. The final job verifies the exact owner
+  reviewer policy before publishing. Wiki staging is uploaded first and the
+  protected `wiki-production` job pushes that immutable artifact directly,
+  removing the prior issue-comment and tracking-issue workflows.
 - Canonical release packages receive SLSA build-provenance attestations and
   `gh attestation verify` succeeds before publication.
 - Release lanes emit source/binary identities for Windows PE, Linux ELF, and
@@ -324,7 +329,7 @@ Each optimization change must prove:
 - `gate-pr-rag-security.yml` and `gate-pr-rag-version.yml` now call
   `reusable-cmake-build.yml`; their target-help and CTest-registration checks
   remain fail-closed. `tools/ci/generate_cmake_reuse_audit.py` and the
-  checked-in CSV cover all 116 workflows.
+  checked-in CSV cover all 114 workflows.
 - Mainline Linux and Windows CTest are event-scoped: `release_critical` for
   push/manual runs and the full inventory for scheduled evidence. Push Mainline
   benchmarks build only canonical Wave A aggregate targets; scheduled Mainline

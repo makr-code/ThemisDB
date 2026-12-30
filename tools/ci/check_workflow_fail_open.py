@@ -21,7 +21,6 @@ GATE_WORKFLOW_NAMES = {
     "build-wave-b-transaction.yml",
     "compliance-governance-gates.yml",
     "release-evidence-chain.yml",
-    "wiki-pr-gate.yml",
 }
 OUTCOME_MANIFEST_PATH = Path(".github/workflow-job-outcomes.json")
 

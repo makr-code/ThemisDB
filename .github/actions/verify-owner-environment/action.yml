@@ -1,0 +1,39 @@
+name: Verify owner-only publication environment
+description: Fail unless the protected Environment requires only the repository owner and disallows administrator bypass.
+inputs:
+  environment-name:
+    description: GitHub Environment whose protection policy must be verified.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v9.0.0
+      env:
+        ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+      with:
+        script: |
+          const {data} = await github.request(
+            'GET /repos/{owner}/{repo}/environments/{environment_name}',
+            {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              environment_name: process.env.ENVIRONMENT_NAME,
+            },
+          );
+          const reviewers = (data.protection_rules || [])
+            .filter(rule => rule.type === 'required_reviewers')
+            .flatMap(rule => rule.reviewers || [])
+            .filter(entry => entry.type === 'User')
+            .map(entry => entry.reviewer.login);
+          if (data.can_admins_bypass !== false ||
+              reviewers.length !== 1 ||
+              reviewers[0] !== context.repo.owner) {
+            throw new Error(
+              `Environment ${process.env.ENVIRONMENT_NAME} must require only ` +
+              `${context.repo.owner} and must not allow administrator bypass.`,
+            );
+          }
+          core.info(
+            `Verified owner-only approval for ${process.env.ENVIRONMENT_NAME}: ` +
+            `${reviewers[0]}.`,
+          );

@@ -443,6 +443,8 @@ jobs:
     if: ${{ always() && !cancelled() && needs.check-changes.result == 'success' && needs.generate-metadata.result == 'success' && ((inputs.source_run_id == '' && (needs.build-matrix.result == 'success' || (needs.build-matrix.result == 'failure' && needs.build-matrix.outputs.runtime_gate_result == 'success'))) || (inputs.source_run_id != '' && needs.reuse-mainline-packages.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    environment:
+      name: nightly-release-production
     permissions:
       actions: read
       contents: write
@@ -452,6 +454,11 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ inputs.source_sha || github.sha }}
+
+      - name: Verify Nightly release approval policy
+        uses: ./.github/actions/verify-owner-environment
+        with:
+          environment-name: nightly-release-production
 
       - name: Download build metadata
         uses: actions/download-artifact@87c55149d96e628cc2ef7e6fc2aab372015aec85

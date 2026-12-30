@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Team
 **Created:** 2026-10-31
-**Last Updated:** 2026-12-07
+**Last Updated:** 2026-12-30
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -635,10 +635,12 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
     der Retention-Monitor setzt keine zusätzliche Frischefrist.
   - Exit: CTest-Volllauf auf `develop` für Linux und Windows mit JUnit-Artefakt, Pass-Rate je Modul, Retention ≥ 90 Tage,
     eingebunden in `.github/workflows/release-evidence-chain.yml`.
-- [ ] **P0 · OPS-01/CI-03 – Gate-Workflows ohne stille Toleranz** (Target: M0 · 2026-11-20)
+- [x] **P0 · OPS-01/CI-03 – Gate-Workflows ohne stille Toleranz** (Target: M0 · 2026-11-20)
   - `continue-on-error: true` und `|| true` aus allen `gate-*`-Workflows, `compliance-governance-gates.yml:157` und
-    `wiki-pr-gate.yml:83` entfernen; verbleibende Ausnahmen nur über Allowlist mit Begründung und Ablaufdatum.
+    den früheren Wiki-Review-Gate toleranzfrei ersetzen; verbleibende Ausnahmen nur über Allowlist mit Begründung und Ablaufdatum.
   - Guard-Check: fail-open lint tracks gate workflows and their local reusable dependencies; unclassified or stale tolerances fail.
+  - 2026-12-30: `wiki-pr-gate.yml` was retired; its issue-comment path is
+    replaced by `publish-wiki.yml` with a protected Owner Environment gate.
   - [x] 2026-11-19: Der Guard verfolgt lokale reusable-Aufrufe transitiv und klassifiziert die dort vorhandenen Toleranzen exakt; aktivierte `*_continue_on_error`-Inputs in Gate-Aufrufen werden erfasst.
   - [x] 2026-11-30: Die Benchmark-Release-Entscheidung lehnt fehlgeschlagene Audit-Jobs und unbekannte Gate-Status ab; der Summary-Required-Check propagiert Audit- und Entscheidungsfehler. Regressionstests führen die tatsächlichen Workflow-Shellschritte für PASS/WARN/FAIL/UNKNOWN und Report-only aus (`python3 -m unittest tools.tests.test_release_benchmark_gate_fail_closed -v`).
   - [ ] Gesamtstatus bleibt offen bis die betroffenen Workflow-Gates nachweislich laufen und Maintainer-Freigabe vorliegt; fehlende Plattform-Artefakte gelten nicht als PASS.

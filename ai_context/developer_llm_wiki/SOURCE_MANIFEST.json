@@ -1,274 +1,274 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-12-28T09:43:46+00:00",
-  "source_count": 9770,
+  "generated_at": "2026-12-30T10:10:34+00:00",
+  "source_count": 9766,
   "sources": [
     {
       "path": ".github/workflows/benchmark-gate.yml",
       "category": "build_test_ci",
       "size": 4905,
-      "sha256": "f1e582eefe6cd40b7c243b5c4336211ac3d89404f38e338065d65087d5d68da2",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "309853bfd5cb3404f0d3660f0c09c8eb8764c7254340d5b2a631437b6854f63f",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/benchmark-performance-gate.yml",
       "category": "build_test_ci",
       "size": 11489,
-      "sha256": "c59940494b907b0a47e3aff8ff3ff913806a0dae4e830bf86bbe472b862c237a",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "d8d5b67b7db5a7e761c1e6454fcc10435b841baa7cda5705bd386e0a4ece1653",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/benchmark-thematic-suites.yml",
       "category": "build_test_ci",
       "size": 4806,
-      "sha256": "a409863829cdf50ec5e525ecbf2c804f0b34c06799711992ac988a63a4619ece",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "3ab6e09c82cf28d50fd67844adb086af6ce4a794b23d18e07f2ab3fe13f9b3d5",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/build-benchmarks.yml",
       "category": "build_test_ci",
       "size": 53757,
-      "sha256": "df1c712625af39a8cf4760ccdd81b32429bff7a80b05b6a7c6ca9a6e85edf866",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "bab231bbf89c1fb2ce6fa0337ecc5bfa6347080287ec64df950acffa0518a002",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/build-clang-fast.yml",
       "category": "build_test_ci",
       "size": 3988,
-      "sha256": "38f65b559577e8b2d55a81fb766d43722c9ea2aa2a4fe532d0f63b8fae7b1cf0",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "15b9b52665ee7c0a104fa54fb935741f3e5bbc413989100d657d28273eb8ecaf",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/build-content-regression.yml",
       "category": "build_test_ci",
       "size": 11400,
-      "sha256": "926b6ea0382f4c8bb8287767b9ea97307f2ed90a6d2d10bf3759f1dbbcee0ad0",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "f994e19edeb4b8c4d0e1f3e9065e9c94771b0e8c93f3fff4252bdb7652a459fe",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/build-llama-submodule.yml",
       "category": "build_test_ci",
       "size": 3156,
-      "sha256": "6ab0a958a6cd8f0915555de66287aa70ecc8a9fae04c3d9f1d3b0e2e787f3818",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "faeaf60b5d4092e5e01ab26ef0ca55e6f5399b59a4823216c011d89db8acce98",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/build-llm-inference.yml",
       "category": "build_test_ci",
       "size": 33149,
-      "sha256": "f146e22f64ba1900266111ed71e7b2876ae96bad24b5761925a311200d07b524",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "9de642155a11ae9560268f703cddab75db670a98e945baf1130a10e739f7a129",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/build-mainline.yml",
       "category": "build_test_ci",
-      "size": 9965,
-      "sha256": "d10df3705caa442e166acadffdd6ce514a3f41326a4ccb098f09b9ed356f064e",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "size": 18969,
+      "sha256": "862b1f462515f979a7cf63e47ad2d02d27d306e120023e624905c6fe20685b5b",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/build-ollama-router.yml",
       "category": "build_test_ci",
       "size": 2045,
-      "sha256": "7421da40773d5c24bd35450f831837a86b8850f151a246a83ff0544814a5f4cb",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "bd8c284606516b4a4148bd571bf6878ff9c416d62d4acfab1586689160259f32",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/build-sanitizer-nightly.yml",
       "category": "build_test_ci",
       "size": 12531,
-      "sha256": "ad354b4161daebae89372c6715a55392f53bc6d3f0986ab251265fbc51b0ab03",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "a4b466e879d093fb4f15523ca6916ea7b342f8ea34ac2d1ae2d94567f1a0961a",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/build-wave-a-gpu.yml",
       "category": "build_test_ci",
       "size": 26445,
-      "sha256": "6b4da06640449c5fe81824b87cc5ea6a2e26d4a0c885ee67e2adaf63f36b7bdc",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "fc00bbc80630d16a0334a042a5cd5aec058a0010e6aab010bdb35d384226245b",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/build-wave-b-llm-benchmarks.yml",
       "category": "build_test_ci",
       "size": 3309,
-      "sha256": "03c3ea3f35d13c56248b1ca551704081e4027ade70fe7922d41fc28c2f9a9128",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "70187c54ec2a0c62eafb4c2af0cb7f55f3dc93698aafeeda2c94eca9bd28781e",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/build-wave-b-transaction.yml",
       "category": "build_test_ci",
       "size": 38034,
-      "sha256": "6eff0c76644206a249ef2b50a8a42f4f572608bb257adeddef3b85b8480d1273",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "11638149a4e2e90d3a2cac0e2ca0a354889bca9242dc78f7c8403e445fe68193",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/build-widget.yml",
       "category": "build_test_ci",
       "size": 25984,
-      "sha256": "8e37d3ecb2f0b43a8c0e8fad8288d18abaf7f1264d776c89ad8681e1a6b310de",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "333dca1d67704b884b6f80e71b44fe9330f3bd0d0428c40ebcfa7a66ba57081a",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/compliance-governance-gates.yml",
       "category": "build_test_ci",
       "size": 57930,
-      "sha256": "aa69f0f34ade388115bbfd5e49268a69af8eabbd49969f60572d0bf44188812a",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "787343b5c6744e9f73503ffd2475c1100e321cf74ce2c959e35ca657671d8105",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/compliance-supply-chain.yml",
       "category": "build_test_ci",
       "size": 28802,
-      "sha256": "f6542078fc4b11cbbb5f77bb6ada00ff1931d77e33a667fb7e6e4ad16ea06d82",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "5dbcddb3bfffb4cfb523d5c57e150b979aaad16ee6c918890e262ae6905b2f0b",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/copilot-setup-steps.yml",
       "category": "build_test_ci",
       "size": 3355,
-      "sha256": "8df7fce34e79cbf9afb3b6895cc345921f823df38b3363266b311c704655f026",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "36b42d96f79f1154ace647f02f4ee059c1091b129b9e5d7ee0793055e6938d9b",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/coverage-report-nightly.yml",
       "category": "build_test_ci",
-      "size": 67302,
-      "sha256": "d239f9704626a7b01c760d547b1558ee989ae2485909a731cf9b53074f13bfbb",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "size": 67306,
+      "sha256": "37f2d909e65d2279624df9e520cf47b1fb16a23d18f70de4240e5fada6b718f0",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/crda.yml",
       "category": "build_test_ci",
       "size": 7005,
-      "sha256": "eba291462f928202d6bc5b0e646bd50f952b86a7dbd18d954a39b417ded2ee64",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "509bb89c7ce7b29bb79de745fbc8d5762b4ef12fafdd7fee00f05cf5c5e56a1a",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/edition-hyperscaler-ci.yml",
       "category": "build_test_ci",
       "size": 4147,
-      "sha256": "2ae7f0dfb130b91308ead83664e4fd0806c347ab1b45241b74f5a58b71e2409e",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "28226e12f220a5aa5e4722ae7eeb5d5f66f45778192507adc6b292f8b7344cf0",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/ga-promotion-signoff.yml",
       "category": "build_test_ci",
       "size": 20756,
-      "sha256": "12754aec171561e49a976b7ec94d4ba795d3d369958a2fcb65e2957a6c9879b6",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "0504f6c35f3b5483ffba8ffd99512c2b0a87dacc5076176a2657d0c806e0a83b",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-copilot-regression.yml",
       "category": "build_test_ci",
       "size": 7425,
-      "sha256": "c00c8484f6ea01ca0c23f4abce9cdb73af38d76088ca7ed3bfbc7e5c3f3c25a1",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "3e82800074d2f920e4db3dab24918f5686986d6e77b0c678cecfb3a74226cdf2",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-distributed-knowledge.yml",
       "category": "build_test_ci",
       "size": 13864,
-      "sha256": "feddc9729cb84faea1196ffa0c1048412278c2eb0541cf6a731dc50018933aee",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "c7e5532fe414c0932d06d19af398943eab51feafa25cb385407160780cd1801a",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-benchmark-ctest.yml",
       "category": "build_test_ci",
       "size": 14579,
-      "sha256": "a212584c23f417afef4277ceb4b097c0bcf3c48b0f3716df26b780184c5a77b0",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "6a3006d44f82554591db707a8c53d1377282204894c75bc3fb2fa1881851f01b",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-community-failclosed.yml",
       "category": "build_test_ci",
       "size": 15416,
-      "sha256": "7514579b278e50e65ef54dd9f28bad154c6ca85ff59f31f32a7f776c261c2978",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "691a813ef1b4aeaf0676b139eb303e6f8b9972c1e55a28c44dd1485bb2429059",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-core.yml",
       "category": "build_test_ci",
       "size": 55170,
-      "sha256": "b9e4666dcf68b5ac88f02993cb4c53ca21bb9b6fe5a41935a79eab9d70525469",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "523ff899466e77f50d095dce8142c96acd2a89dd1a245437a2133f3d5528bd37",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-doc-metadata.yml",
       "category": "build_test_ci",
       "size": 17196,
-      "sha256": "fce01f3a40c0954c7a66b6e896b0894ac423e74a124a2a18b901f53466943f43",
-      "modified_utc": "2026-12-19T18:54:53+00:00"
+      "sha256": "f96497c58ed7ffdee971ac4c7a0743a9c5fad82d4d4402da3e0813efa0e55abf",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-doxygen-governance.yml",
       "category": "build_test_ci",
       "size": 17696,
-      "sha256": "a722c28b075257fa9c17ecb452307bbae3761dcc2c4da2ccc085265b00d7dd39",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "479982314e27ab84be77f62dd77e6da0f9b8b772a25acb9acb4af325b9bdc8c1",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-edition-license.yml",
       "category": "build_test_ci",
       "size": 11009,
-      "sha256": "8c508978f04664d79502bc8ecd52ce0e10dcfed34b5f465b2b97809f22d62751",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "fcbbcd8d3862017e426819efbba6de1e7867c5a5b1965b425424a928b5ba6ee0",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-file-size.yml",
       "category": "build_test_ci",
       "size": 3007,
-      "sha256": "4288bcdd314850faef6b2bb8e7fef6cb7b0efa211e205bc3456c604a99a9e69a",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "135d950f54f828523b9cc39942def562f2d7568da47d3e7951968adda95494a4",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-final-runtime-api.yml",
       "category": "build_test_ci",
       "size": 10754,
-      "sha256": "1e8b44f9e14cca31c2645d586ff2db835dcf8e9bf236227352061d611d4b6b2e",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "bd036cb6dc61780371306b5973453cbcc5d43e821842084014765ca2ec5c3e36",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-hash-sbom.yml",
       "category": "build_test_ci",
       "size": 11021,
-      "sha256": "32e1915ebe79c5b8ce0798d320cf2b34ff41399e4da071357cdcd118d0c69965",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "7fd779099ad05acf493313417063ddd30aaf02aa72b9a3b2c0a227dbb2a8cde6",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-merge-readiness.yml",
       "category": "build_test_ci",
       "size": 10792,
-      "sha256": "da04d82813e21ea28ca3ac88fb654e0c7d61a3f400013f25c9b2847b640bb221",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "93c8b14e778547eb4e320f3099505c75a42c42810989e6bb83cefc1e9f984553",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-module-doxygen-xml.yml",
       "category": "build_test_ci",
       "size": 18205,
-      "sha256": "6250baaed14167f7e2deb4a69a841c28d27caa50bab93fae7378b191d7400347",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "c1f3ad7608a14ce0b960cfbb80d3d855758941ed1c73b6acb59e54374ad995b2",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-plugin-boundary.yml",
       "category": "build_test_ci",
       "size": 10279,
-      "sha256": "893726259c7569a2e33211dce8e9b9c8fb301775db0ee0e250d5dfd813f247f0",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "2c15d581ef6a54eeff09641b7cec55aa171468197b511b14b0197acc52be7447",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-primary-doc-structure.yml",
       "category": "build_test_ci",
       "size": 5749,
-      "sha256": "d30e01eaa6eb6b843425a05006009750626558c9c3e9aa6531286d18a48d796e",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "b2a4d2b95c1e64789b1d46f1f835e7d21dd707cdb338e297c2a5347a6145d365",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-rag-eval.yml",
       "category": "build_test_ci",
       "size": 12761,
-      "sha256": "54216297c04d9eb8082a264cdba1757e17c748abbfc9635288b7b07ad64fe8ce",
-      "modified_utc": "2026-12-19T18:54:53+00:00"
+      "sha256": "47f58bc6602bde3a25f589e04ae0d199bf8007963cbb38f8ad106972818bd992",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-rag-phase10.yml",
@@ -302,85 +302,85 @@
       "path": ".github/workflows/gate-pr-rag-security.yml",
       "category": "build_test_ci",
       "size": 14705,
-      "sha256": "3fcd9566c3c3009f280c9d9f5dcf2053a46e9509098b20973df5443b2ce2a715",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "10400bfd3301a95999528f8a24bb5f773bd8b003152da002b216c6bf41acc136",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-rag-version.yml",
       "category": "build_test_ci",
       "size": 14474,
-      "sha256": "8640c9b4661ad6bff7baa64195be45dd9d4ac7b078b148c4971fef8d4f794d65",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "0996b818299147be1ac0df3f372b7ec34428a629ae419c7f92a2abdab36a6f5f",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-version-targeting.yml",
       "category": "build_test_ci",
       "size": 6925,
-      "sha256": "5ed325175e4d0e152ee917809fec03061f3a2f347335a61159519f272efda771",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "12c13bdd414845a612316c7b3a96bcb2d6fa091b675a276cd0a6019f7c54e86d",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-release-benchmark-validation.yml",
       "category": "build_test_ci",
       "size": 21048,
-      "sha256": "c84c6ed71dc03245621d1cf96d10dbbc2a3f1db81f2e02b378bd695c3357b2bd",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "b566fb9b506dabe20f96ca163224d2b67e0e5e475b024ddbbbd2fc771b3defcf",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-wave-closure.yml",
       "category": "build_test_ci",
       "size": 3205,
-      "sha256": "f51ca6fe2af70fd62a309df81441c62df02cdd11ef97835b6e6e5e181d9f6333",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "9f54b1f2d511283bb59ceb883823b2c92938d9e10748dcf6b6b8fd98f57dbf91",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/gate-workflow-guidelines.yml",
       "category": "build_test_ci",
       "size": 16080,
-      "sha256": "cd87aad3ffe50aad707c062095281ac3ccc87d9d51575e64e80d700861599f74",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "00e5a15fff76820071eef021fbdbdc9b00e612b1ac8f1fe602480be3cc287bec",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/maintenance-ai-working.yml",
       "category": "build_test_ci",
       "size": 14979,
-      "sha256": "7fdaa4672410be7572df612247bacd0ff133da8890c29e4b2d57bd0b392c9e2f",
-      "modified_utc": "2026-12-19T18:54:53+00:00"
+      "sha256": "7c4ae809c5a90465dbcdf221a872261cc6f606066392a268912bcd86faf4a9e4",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/maintenance-architecture-ci.yml",
       "category": "build_test_ci",
       "size": 8408,
-      "sha256": "adea92e4d0ca2ac065868032237d82c8037b5406d637c94d4ae65917bdc0eeb9",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "5de7dc9f02ca5b0aad4e202d2a2c52be04561ed484b962922b02aa6b5a857540",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/maintenance-build-issues.yml",
       "category": "build_test_ci",
       "size": 34318,
-      "sha256": "be7578da7660f00f39c336f3ea1538b700a7a68f5d99c589d18a7ee09522096b",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "49016090895e244c75aac5488808b8e9aa523f8e3d7b99e35ecd73fd30994727",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/maintenance-ci-health.yml",
       "category": "build_test_ci",
       "size": 18619,
-      "sha256": "ce774ca43003273f3ef17344cd75b47173f477600d5d529f8f75d5e278c0c48b",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "669d063886d74e46b0587cc5dced36e1aaffc96f4b736d0c8e1ee17c347f19ba",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/maintenance-compendium-sync.yml",
       "category": "build_test_ci",
       "size": 16981,
-      "sha256": "58cf92928cee0de67449993d12d4be321296a5cf8ecb35da850177deb82e87f3",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "508be017b1d19c86b5b41a55b483ccb9e4f535623bcd67b3e717c7c35dc77953",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/maintenance-copilot-roadmap-queue.yml",
       "category": "build_test_ci",
       "size": 4013,
-      "sha256": "a9b4b258594a61361e11b5bd18a108d86c708b69631a8d52b3500819679a559b",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "538189db7e6b9232ff4d2148c5524879773c2fc47f5fdbdc507377e87aaa6a8e",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/maintenance-ctest-evidence-monitor.yml",
@@ -393,295 +393,295 @@
       "path": ".github/workflows/maintenance-developer-diaries.yml",
       "category": "build_test_ci",
       "size": 22307,
-      "sha256": "f6d1a6a96b8b22f525f63248f457d354b1601d4a1ec9e6a9df5db08e1ff59b04",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "26637f6d00d534c11233256d06b97eee291ee93a3ea8e015aab2af846396657e",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/maintenance-docs-db-build.yml",
       "category": "build_test_ci",
       "size": 4399,
-      "sha256": "3e88ffa8ab29af7e81ac14c8d97c96ae0fb8c94de1c4ddce17cf0af6019df012",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "37587af533fb23e531d9acba6814a0921927398ee93fad73bc6784b2c67b97bb",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/maintenance-docs.yml",
       "category": "build_test_ci",
       "size": 69180,
-      "sha256": "8a7daea6b20bcab0d3b78d023111b93e96e48e1406f28001d49b5c6ad861e6fa",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "2d65dac9b2c8cb180e107b1d8246080c8a78ce9a705c47691abb22ccc31f2dbd",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/maintenance-housekeeping.yml",
       "category": "build_test_ci",
       "size": 10675,
-      "sha256": "6dea7e8e8f495a5678b7059c3703d5c834321b1a8969a809e2b2f24c81303d22",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "742a5362664e9e9075547348154fa4d03d9384d41f83b498f43b9f90becfd342",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/maintenance-issues.yml",
       "category": "build_test_ci",
       "size": 47541,
-      "sha256": "1d22506bf696239e095ec25a57f6ef228b446b0fa3f780f5cffcbb77c40bbf54",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "e0e85a53d7345766bbcc9192c8e82fe2c2414b5eb1c440185d2117be9cb5d1b0",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/maintenance-label-aliases.yml",
       "category": "build_test_ci",
       "size": 3041,
-      "sha256": "ac57cb1dca0904451b1faec7aea2ab26bf71155aaa97841411b73df1de92dfd9",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "d067528b2d3d7bdf27a6d625300388e7f270da8692930c7ebc5a42698ef611f3",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/maintenance-labels-canonical.yml",
       "category": "build_test_ci",
       "size": 2222,
-      "sha256": "e2093120c4bbbaee0c359d0a0e08fc9c346ec339482b4adcec1cecbcbaa45757",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "97ce335034a75e2b065f811fddf971f2b37e030ac35a48e5c1d57e03978eb2e4",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/maintenance-milestones-canonical.yml",
       "category": "build_test_ci",
       "size": 3272,
-      "sha256": "8db65160a91c08c9ae017d638cd012587b6b0b118d91d6533fa68cd51084b73c",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "701af900599ea99f58e08765ffd05f61eb85a79956ac7b53c1ba5baa3d73071d",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/maintenance-pr-failure-diagnosis.yml",
       "category": "build_test_ci",
       "size": 12991,
-      "sha256": "8ec7fc90348b7b95d5f847b1ea49a4366d2d44a2728c3b6f56ce83cddd1ff21a",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "b79589fd7d1fe9cd428df4ef673c8fcb5799ec9385515cd629feb338305caa9c",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/maintenance-soll-ist-gap-issues.yml",
       "category": "build_test_ci",
       "size": 3914,
-      "sha256": "e41aa7ae53fdb8a8d501edd4496db00eacda95053189acf419b9c68b8409a7a3",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "510c48e9d9aea86c32a6f6fa88f6ee6d074cc7192929869c8a282c535f45c6bb",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/maintenance-source-audit.yml",
       "category": "build_test_ci",
       "size": 15408,
-      "sha256": "66820cb5922b27c05037970e92a799f07343369785f30462eeb052a01c3cc05b",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "ed3be1a8e71cef79619d69c91f015296f22624901e73c9a8c9417d69f06862ea",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/maintenance-workflow-guardrails-observe.yml",
       "category": "build_test_ci",
       "size": 9467,
-      "sha256": "ee128afd4a32c522815754d19aad30ea9a4603e495262acbaed8af6113d34a12",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "14e4ba9cb73973f34fea6ce94eee7e5f86f85f2f85b6f8b720febd4373fe360a",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/msvc.yml",
       "category": "build_test_ci",
       "size": 12195,
-      "sha256": "f0a0d9a5521d9f71138524b4a2935a726fc981c93c7769389903e171bff65c9b",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "19ffd10d05209ad86f0457ed4e41c403b08ed210e5f9a41250972d2adbccb4b6",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/nightly-governance-audit.yml",
       "category": "build_test_ci",
       "size": 5965,
-      "sha256": "af8d46ffa8429afc8079d4b89de688a22b189ed5d47655c8f98c687eb294ef59",
-      "modified_utc": "2026-12-19T18:54:53+00:00"
+      "sha256": "0f7321058469063b5f6c6bf619ff61d5c6027598b7d4fd4321ee9b09bbd21450",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/postgres-jdbc-benchbase-smoke.yml",
       "category": "build_test_ci",
-      "size": 5174,
-      "sha256": "4314cb15e3da971ef83291d1ea4ea641dfef3ac2f2be7fd5617a14909150536c",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "size": 5178,
+      "sha256": "258d1d0748a66e2a809c245cf157d0da6086ec6a12da5050434d49de66fb59b9",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/publish-wiki.yml",
       "category": "build_test_ci",
-      "size": 23074,
-      "sha256": "3d5ff867ae658bc868e0d85785337cf67e0e7b74ddacd83e643efe53a3cffa22",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "size": 20655,
+      "sha256": "5f1bb894ba1f047189585df44abfe7ea36a5dffa2dc278c5e0b38442e0245628",
+      "modified_utc": "2026-12-30T10:09:31+00:00"
     },
     {
       "path": ".github/workflows/release-build-matrix.yml",
       "category": "build_test_ci",
       "size": 50541,
-      "sha256": "47631917a7229e9b451fb1a56e6aff731d78a5e4941f57513d4bb3057c5c42e8",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "7521f334e2210de98809de62c3fa5c544465861e154d5e5029b1c1687d0ee17d",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/release-changelog.yml",
       "category": "build_test_ci",
       "size": 13029,
-      "sha256": "1b3f5c049297437541f4b87c28274e20df930e4229b3b0a37425dda39595dbf2",
-      "modified_utc": "2026-12-19T18:54:53+00:00"
+      "sha256": "ea55755e9ba1cf51fd6c33b2f706cc9db939ea1197137276930d682b66696426",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/release-devdb-vscode.yml",
       "category": "build_test_ci",
-      "size": 7318,
-      "sha256": "c8398f281b7ecb668f63ddf66555ab1ba7d8afe2d4e7491fa179cf0bfb7cf34b",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "size": 7554,
+      "sha256": "77250212b10ec85af367332b11a5aed718d377c005c56b1e93db179d59ef2682",
+      "modified_utc": "2026-12-30T10:02:25+00:00"
     },
     {
       "path": ".github/workflows/release-docker-image.yml",
       "category": "build_test_ci",
       "size": 52803,
-      "sha256": "acf7cb873054c93ab31d6a5f34f08721d5fa5945d629083b8ae6d5ad1301246c",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "616812bbc4a7b3fd2bbc05324756ef3b9fd5e4d4d033ee287217bb4bc46824df",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/release-evidence-chain.yml",
       "category": "build_test_ci",
-      "size": 16618,
-      "sha256": "b4d356065a31158564c415a5dc7cc0035b5f6cd02a3a87503529f6bc22524b6e",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "size": 16622,
+      "sha256": "e29a6e23481252bff21ef5cb603a7e4c9f6277d2aac6f80746567561022aa0ab",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/release-linux-distribution.yml",
       "category": "build_test_ci",
       "size": 31683,
-      "sha256": "ab356264625436df94c2c6f6b46858a06614504b371209e68d0bb42cdfa93f61",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "51ca12aaecf9d806b02d25343e7359c4136a3a69f08200b449211c81828e0493",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/release-mainline-approval.yml",
       "category": "build_test_ci",
-      "size": 28953,
-      "sha256": "bf4f91ec4ab5d635a048fb469cb05c681ab733a3c209badaa1b2a088ef7c6984",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "size": 29272,
+      "sha256": "0c52927fd55000ec68d0e118f932389c37906806312452cff484c2d5d59dc931",
+      "modified_utc": "2026-12-30T10:02:20+00:00"
     },
     {
       "path": ".github/workflows/release-mainline.yml",
       "category": "build_test_ci",
-      "size": 44110,
-      "sha256": "2f6256d9bc5ee12b0de232d5f266e023f5f938fcf689f562bab2a6c457755286",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "size": 49589,
+      "sha256": "369b018c0f8e5bf3f9004f923c0edfd952276af0091194a2c5bfe8e35146accc",
+      "modified_utc": "2026-12-30T10:02:20+00:00"
     },
     {
       "path": ".github/workflows/release-nightly.yml",
       "category": "build_test_ci",
-      "size": 46000,
-      "sha256": "27665a1a75575882e68684a85527e3cf1dd36ac6b0f3f78312f0da3c015673d6",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "size": 51541,
+      "sha256": "dfb9908c3ebd5f94ad5294aebfd949fba40522a469b7c18d10486734329cf357",
+      "modified_utc": "2026-12-30T10:02:20+00:00"
     },
     {
       "path": ".github/workflows/release-promote.yml",
       "category": "build_test_ci",
       "size": 17475,
-      "sha256": "3fb6137102d2a28691b5ae59423b7d660e61d35cb56f266b3901ff472fd90dff",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "eccd997ccd5f7f593a22e188f135275969b21a156da07bcf566942eae00d4bae",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/release-publication-approval.yml",
       "category": "build_test_ci",
       "size": 6768,
-      "sha256": "74d1e6771d25a67ed3043b12121160b996289dcbd00fd87661ebaa6bef6dd9ac",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "43c812feab95d1d7a9b12337908976b964a1cf114389473b59eafeb52d5a2bcd",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/release-rollback.yml",
       "category": "build_test_ci",
       "size": 15685,
-      "sha256": "a468f1e1280b071d2a7da95e7c206e5e07a68dd26b9b5be980802335603e84ab",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "467b9d6b6bd4b330422a53017e301ef79d152f857d7c331196e6337bb1d6f4fc",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/release-windows-distribution.yml",
       "category": "build_test_ci",
       "size": 28070,
-      "sha256": "142800e60728dfcb7e68a0838fa7cb94e9429b3629e1c86d891c73e69a0b56c6",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "d9ccf3f50a56b86f204d11c043a984658480a4e59ffb8e90480402de8425d25e",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/release-winget.yml",
       "category": "build_test_ci",
       "size": 31059,
-      "sha256": "b0c2e4d89ad9130a3870f653d2741c0377ed4b92a77b6b45275ed4e786e0e080",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "f85cd0bda04bb94d87adfa5b4945e5ec35c7027eaa8cf42c0c846b1bfdb565e3",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/release-wordpress-press.yml",
       "category": "build_test_ci",
-      "size": 33460,
-      "sha256": "6aea060c698326a09070fb6b223bcad0ce2d13a0d8af30104dc10cad4217cfb1",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "size": 33856,
+      "sha256": "4fa4a0148405be090f739d3380345f46f06921f8959681ec9937cd4a07ebfbd5",
+      "modified_utc": "2026-12-30T10:07:17+00:00"
     },
     {
       "path": ".github/workflows/reusable-benchmark-build-run-report.yml",
       "category": "build_test_ci",
       "size": 17544,
-      "sha256": "e36178284b54719450dcd26d3d80ce22b8b82b120d733e2e340b725e844097ab",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "63cdad74a97b59b498fd541679e8e857a9100a38e59d74e5ecd2ec97a2c8feca",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/reusable-benchmark-runner.yml",
       "category": "build_test_ci",
-      "size": 9653,
-      "sha256": "272257afc5f3c7ed36e4cdfc8e2219d97a4994bd902249983e44bd214f572a55",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "size": 10683,
+      "sha256": "c4030812b04eb4ba354fe12390996341ed606bba8e838e62be2cf714ce930106",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/reusable-cmake-build.yml",
       "category": "build_test_ci",
-      "size": 69487,
-      "sha256": "08c43e23e07021b1d0fad473cad389d1eddba17faa5c7aac765e05490fadf5c6",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "size": 72425,
+      "sha256": "a438f170e5cadea58ac097d831fb318e1eff9f78b5c6e28bd989d7c348e0ba90",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/reusable-docker-image-platform.yml",
       "category": "build_test_ci",
       "size": 29693,
-      "sha256": "6146a8cdf8316a056cd35ff0fbfd79a9b1ececba52722cfe55b471eea89ebf99",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "f265ac4e4e83b64b98509aa3f1229b3b8fa58ebf51cb39e9cce353981b42f70c",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/reusable-docs-db-builder.yml",
       "category": "build_test_ci",
       "size": 11368,
-      "sha256": "33c2d22f2916b5de4df12cd03a92ec20dece1355c12aed8db7cae9d3291d3529",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "11b134c91e5ba345b7e930c1110e6c0f461789d22ab730ed2e7e1310c9e424eb",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/reusable-llm-model-cache.yml",
       "category": "build_test_ci",
       "size": 6888,
-      "sha256": "0f5efc1bb69faa2ea9e8356c59ece49905750cda265e4a40dea57f2477515a01",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "3e6553b11116a8ef300290a85fadedfdd4133a4c2d2f345ebd96290786fa3636",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/reusable-mainline-job-status.yml",
       "category": "build_test_ci",
       "size": 1965,
-      "sha256": "a43f99588278167ea091151f71577108fe27e68f8d42416444574fdc3f72938e",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "d77582faa2be91b9cfb4ae875b354ef6f3f654a03c42dad92f5f502d462b9000",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/reusable-mainline-validation-gates.yml",
       "category": "build_test_ci",
-      "size": 15001,
-      "sha256": "48ecf20b9d9ec6a09cf05fbc99df986de5695b23261b42d207fa3d14f3963a25",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "size": 16173,
+      "sha256": "81e9bcfc70fc1dbcdd51f877472daf63f7eb7167182ba7250b8288ccaf38136e",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/reusable-pr-build-components-gate.yml",
       "category": "build_test_ci",
       "size": 13244,
-      "sha256": "55f1c42fdad367989ec9f156ac5ab6048eb9a48c9ca0e865f79d25abb9682a9a",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "23c092d16856fc17086f438abb0bd7ccc973dc4fb1f2f89bc0159a0560417f5d",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/reusable-pr-file-size.yml",
       "category": "build_test_ci",
       "size": 1594,
-      "sha256": "233b2551783eabcf3eee3424b164ad9c4a477ad24707faf10b9bb8e7e5bcac10",
-      "modified_utc": "2026-12-19T18:54:53+00:00"
+      "sha256": "0c27127d1041b399ec0acd19ce6aa92560e1c31a9d156bf10c65d412e7186237",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/reusable-rag-phase-gate.yml",
       "category": "build_test_ci",
       "size": 10908,
-      "sha256": "7f1059f3a92e556be4c7df13c637562063d4f11f3f061c79ad7ceb76da667f5e",
-      "modified_utc": "2026-12-19T18:54:53+00:00"
+      "sha256": "bb873aa798977497a755df37f97ba952285698ed66f96e38ecc1fcbd0b4e6136",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/reusable-release-approval-comment-gate.yml",
@@ -693,58 +693,58 @@
     {
       "path": ".github/workflows/reusable-release-publication-gate.yml",
       "category": "build_test_ci",
-      "size": 4388,
-      "sha256": "bf3c65d4c0f153c8bf6e70771ea39a12aac1474afadb589f176807c94ba85322",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "size": 4732,
+      "sha256": "a82385a324fdd1177686a3c8e935b0637c0a62ab8c3fecc5e5669f6e1665b0db",
+      "modified_utc": "2026-12-30T10:01:48+00:00"
     },
     {
       "path": ".github/workflows/reusable-status-flags-and-issues.yml",
       "category": "build_test_ci",
       "size": 4785,
-      "sha256": "31c21174a3ea539948fd29af0aaec573dc94f418162ce274ff647643a0b11d99",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "4c30d005c5bfe9eaa79c1c5ec2fb0815a66d524db997588f3f5b8c72a8149605",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/security-codeql.yml",
       "category": "build_test_ci",
       "size": 17381,
-      "sha256": "9586c61edc17a70d51323c3bc69f8754b892a4d2fccf1213fc87ddd3dbbf1bd9",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "4351b3f0deea54d795802a6cf9eac0836ee78bdc3ec10f87f9c6bb7e535384d4",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/security-consolidated.yml",
       "category": "build_test_ci",
       "size": 10700,
-      "sha256": "ba6c2b441cba7b490083fb85928026784d0643974a2df5157ea1666e49a03757",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "b11e7bb2b3127470721582e4d72d0644afe96a0e866ab70b47b51cf4667968d6",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/security-dast-zap.yml",
       "category": "build_test_ci",
       "size": 28293,
-      "sha256": "b2c78af1f109a97c31e0055d3807d212c693ad82eb1d17253b2b8eaf742790da",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "f6c9f8c541cce8c937b901e3de76a196d68434dbf101d10633893c4b610b7ecf",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/security-fortify.yml",
       "category": "build_test_ci",
       "size": 13516,
-      "sha256": "c6ecccc242b067472b681d720a54b405510cf5ac35ea0d3a876387ffd86a3902",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "4f54d89150bc11a06cba2b06c14a4a3d7f343eb2d4c04af6c88c04e878776283",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/security-fuzzing.yml",
       "category": "build_test_ci",
       "size": 19319,
-      "sha256": "d569a338329d06ade69871815e9651e983a74f3df50ebc206dc79320c000b6e4",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "2c21b9978ad83f8c829618547b466c2e000fcf0be96a292dfff55dedcc77dc1b",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/security-pentest-quarterly.yml",
       "category": "build_test_ci",
       "size": 1934,
-      "sha256": "b347f12841c1d6dd40b124a0fc96f5497d5719789b1cd698ac4e73defdbb42b2",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "f575275762afd3e6d1c708da287f9d7aa91c1db9f2778e2503cd2dbae1c01852",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/status-mainline-benchmarks.yml",
@@ -785,36 +785,22 @@
       "path": ".github/workflows/test-helm-chart.yml",
       "category": "build_test_ci",
       "size": 9887,
-      "sha256": "429f53a3e7627bfdd19b631a038095d8e997c51e24c961c3814cfd101493c391",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
+      "sha256": "4cdfa8325c7f68e7062cb108d153430535bdf67f2d14b02fd74b13980f216711",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/wave-a-gpu-ci-execution.yml",
       "category": "build_test_ci",
       "size": 15196,
-      "sha256": "50e5a03559a70853064a9af6f2e07223368975ff79bb5a53d257754f483efc76",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "c436e2fd9bf93da4e037d8cdb1caac364085a9d470350013791371776723957d",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": ".github/workflows/wave-a-gpu-phase3-baseline-execution.yml",
       "category": "build_test_ci",
       "size": 20123,
-      "sha256": "49da7501ababf45c1d94fd163642c027e48c22e3a2cf10d251cd43cb56963cc1",
-      "modified_utc": "2026-12-21T10:40:53+00:00"
-    },
-    {
-      "path": ".github/workflows/wiki-pr-gate.yml",
-      "category": "build_test_ci",
-      "size": 10345,
-      "sha256": "22d9f2fb616e4d81037d1b58cec10a9386fe46d956d7dd4b78df8a720ef977dd",
-      "modified_utc": "2026-12-19T18:54:53+00:00"
-    },
-    {
-      "path": ".github/workflows/wiki-publish-from-issue.yml",
-      "category": "build_test_ci",
-      "size": 13333,
-      "sha256": "f4b8f75cb93a5db97a4fa98bd506e9125e936536c0d164919dce8774f4f8966a",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "sha256": "d76fbaff8e07c6a83f521290b52b8e0f65b6e8dad1bc4e0f62b43c9d4088c3fb",
+      "modified_utc": "2026-12-30T09:51:13+00:00"
     },
     {
       "path": "AI_WIKI_INTEGRATION_PLAYBOOK.md",
@@ -861,9 +847,9 @@
     {
       "path": "RELEASE_STRATEGY.md",
       "category": "governance_and_docs",
-      "size": 55304,
-      "sha256": "961f0614b9559143e981d69caa77dfb6f2798f86e3cce1c96cc22e1b0c7b5616",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "size": 58155,
+      "sha256": "293e05d5c88a1f3fd027a49cb034a2bbf14aa002bf5de055957e210f14049d9a",
+      "modified_utc": "2026-12-30T10:06:47+00:00"
     },
     {
       "path": "ROADMAP.md",
@@ -987,9 +973,9 @@
     {
       "path": "ai_context/KNOWLEDGE_LINT_REPORT.md",
       "category": "governance_and_docs",
-      "size": 2673,
-      "sha256": "4f8243087a17789417365d729319b621e9da63823f94108b42f52a70bb88d22f",
-      "modified_utc": "2026-12-13T11:21:38+00:00"
+      "size": 454,
+      "sha256": "715d4a10254e985683bb2a2cde8da9cd5fa82dfe2471131dfcb89fc078b752d4",
+      "modified_utc": "2026-12-30T10:03:57+00:00"
     },
     {
       "path": "ai_context/MODULES_AND_NAMESPACES.md",
@@ -1113,9 +1099,9 @@
     {
       "path": "ai_context/developer_llm_wiki/AI_WORKING.md",
       "category": "governance_and_docs",
-      "size": 4788,
-      "sha256": "758e69b0058279d362c5c49093f30d9c8ee83bc7c963709dbc85d960fe52f76d",
-      "modified_utc": "2026-12-28T09:43:42+00:00"
+      "size": 5386,
+      "sha256": "3cb4ce3e0bf64cb652b25667a9f3f99b7080a3f42444e937f9fee5b9d7899a80",
+      "modified_utc": "2026-12-30T09:51:15+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/ANALYTICS.md",
@@ -6590,13 +6576,6 @@
       "size": 12914,
       "sha256": "74dff09c668317860a9963147be973c52794a273b0e63b10d374abf62172f1b2",
       "modified_utc": "2026-08-27T19:47:50+00:00"
-    },
-    {
-      "path": "docs/ARCHIVED/ai-working-history/PHASE3_IMPLEMENTATION_SUMMARY.md",
-      "category": "governance_and_docs",
-      "size": 11885,
-      "sha256": "4f9c8fd29805db954db24d9b6a9eb6d5e12c3eab1363d7f6f77b21dfb332c9cf",
-      "modified_utc": "2026-12-21T10:40:54+00:00"
     },
     {
       "path": "docs/ARCHIVED/ai-working-history/PHASE3_IMPLEMENTATION_SUMMARY_2945.md",
@@ -16933,9 +16912,9 @@
     {
       "path": "docs/CI_CD_WORKFLOWS.md",
       "category": "governance_and_docs",
-      "size": 13671,
-      "sha256": "7da2dbc932ae1467dd63b92b83fa60a9d2f79d2b9f97066079d8a39030f2c462",
-      "modified_utc": "2026-12-28T09:43:43+00:00"
+      "size": 15642,
+      "sha256": "6fc768e4eff43255ba93db33592a32e66b6d3f1f1dbec46ad7e6d64a7b4566ad",
+      "modified_utc": "2026-12-30T10:05:04+00:00"
     },
     {
       "path": "docs/CMAKE_BEST_PRACTICES_ANALYSIS.md",
@@ -19213,13 +19192,6 @@
       "modified_utc": "2026-08-27T19:47:56+00:00"
     },
     {
-      "path": "docs/audit/DOCS_INVENTORY_2026-Q3.md",
-      "category": "governance_and_docs",
-      "size": 20304,
-      "sha256": "4c6577d3c4c46546ab4a897e507572f8a55438b77e50f6706ddb5265e5f01565",
-      "modified_utc": "2026-12-21T10:40:54+00:00"
-    },
-    {
       "path": "docs/audits/README.md",
       "category": "governance_and_docs",
       "size": 578,
@@ -19964,9 +19936,9 @@
     {
       "path": "docs/ci-cd/workflows-inventory.md",
       "category": "governance_and_docs",
-      "size": 133126,
-      "sha256": "ca6c0ee61d3546861f662bdc2b5c3b98930074c2e15de886d84693d8e11fd872",
-      "modified_utc": "2026-12-28T09:43:43+00:00"
+      "size": 136969,
+      "sha256": "adf2f6dc68b18a43d0ccdf3c2da726e4a7d48e69f39aaa87d31b3b57a0f7b892",
+      "modified_utc": "2026-12-30T10:10:33+00:00"
     },
     {
       "path": "docs/ci-cd/workflows/01-core/ci-scope-classifier.md",
@@ -21546,9 +21518,9 @@
     {
       "path": "docs/code_maturity_report.md",
       "category": "governance_and_docs",
-      "size": 2757527,
-      "sha256": "2f354f90e772454a92ae6c41362738c689f1692b3b892097fedf0d5b89cfb544",
-      "modified_utc": "2026-12-28T09:43:43+00:00"
+      "size": 2757978,
+      "sha256": "2f1eff293370e814190886d15adeed8c831438ea95b89734bfcf76406e97c4a2",
+      "modified_utc": "2026-12-30T09:51:23+00:00"
     },
     {
       "path": "docs/community/Supporters.md",
@@ -31017,9 +30989,9 @@
     {
       "path": "docs/en/badges/workflow-actions.md",
       "category": "governance_and_docs",
-      "size": 31787,
-      "sha256": "73187e36592a779ed6dbb3fb86c4c2101a0b728b6dcd822085fcc617c2252731",
-      "modified_utc": "2026-12-21T10:40:54+00:00"
+      "size": 31269,
+      "sha256": "a2d789056794ac52906621fe7bc0c4268703db227ac14dbdd61ab782b3a857dd",
+      "modified_utc": "2026-12-30T09:58:13+00:00"
     },
     {
       "path": "docs/en/base/PRIMARY_SOURCES.md",
@@ -31864,9 +31836,9 @@
     {
       "path": "docs/en/llm/LLM_BENCHMARKING_GUIDE.md",
       "category": "governance_and_docs",
-      "size": 9113,
-      "sha256": "8b2d45deb584fb24fbcfa01da8508a1ef524ae65f16fb654b10b69bb5478f793",
-      "modified_utc": "2026-12-13T11:22:07+00:00"
+      "size": 12372,
+      "sha256": "b651ff0611c65b1cb5758ba2ce215c2ef7103d2ad9711bd37115519f6a2c1bea",
+      "modified_utc": "2026-12-30T09:51:25+00:00"
     },
     {
       "path": "docs/en/llm/LLM_CORE_AUDIT_REPORT.md",
@@ -33670,9 +33642,9 @@
     {
       "path": "docs/governance/PUBLISH_WORKFLOW_AUDIT_2026-09-23.md",
       "category": "governance_and_docs",
-      "size": 4149,
-      "sha256": "5539045ed9ccfa30cdf6fdfbec78d6da48f4755a66bca7bc55c7ecd28eb06874",
-      "modified_utc": "2026-12-13T11:22:08+00:00"
+      "size": 4698,
+      "sha256": "b09299527fa833d1b751a30842d05fa657dcac3e77fef35fd233ece816f2af5a",
+      "modified_utc": "2026-12-30T10:00:51+00:00"
     },
     {
       "path": "docs/governance/QUERY_MODULE_STATUS.md",
@@ -33691,9 +33663,9 @@
     {
       "path": "docs/governance/RELEASE_GOVERNANCE.md",
       "category": "governance_and_docs",
-      "size": 26803,
-      "sha256": "e60077b0644dc80d7a9d3bbd5f95b28b0d9fb95c51de08134426326583aafabb",
-      "modified_utc": "2026-12-19T18:54:53+00:00"
+      "size": 27221,
+      "sha256": "13ade1d482dcf24035e2af6e84a4e8c12dced404d047b08e807d872eff55d2e1",
+      "modified_utc": "2026-12-30T09:59:31+00:00"
     },
     {
       "path": "docs/governance/RELEASE_PROMOTION_GATE_POLICY.md",
@@ -33796,9 +33768,9 @@
     {
       "path": "docs/governance/WIKI_PUBLISH_TRACKING_GUIDE.md",
       "category": "governance_and_docs",
-      "size": 10629,
-      "sha256": "6fd0a48d3808c66784db3b530c8586f36c4b1864f027028b4adbcc558d982229",
-      "modified_utc": "2026-12-19T18:54:53+00:00"
+      "size": 5386,
+      "sha256": "e04ebae2cf8ccda59fe942a5f0a2bf16a5442b3a7649d122e0b82b62d5493da1",
+      "modified_utc": "2026-12-30T10:09:24+00:00"
     },
     {
       "path": "docs/governance/documentation-history/CONTINUOUS_DOCUMENTATION_PROCESS.md",
@@ -44275,9 +44247,9 @@
     {
       "path": "include/index/inverted_index.h",
       "category": "modules_and_api",
-      "size": 10035,
-      "sha256": "145f994e1389c69e9c058283541e25d3509260546edd5b8168ce81a49deea897",
-      "modified_utc": "2026-12-13T11:22:14+00:00"
+      "size": 11541,
+      "sha256": "205201f55d7777635a9b973c043119f7d9cc71ec0b7e352be29ff7206c018213",
+      "modified_utc": "2026-12-30T09:51:28+00:00"
     },
     {
       "path": "include/index/learnable_rope.h",
@@ -44380,9 +44352,9 @@
     {
       "path": "include/index/secondary_index.h",
       "category": "modules_and_api",
-      "size": 43979,
-      "sha256": "0fc42ec59359831efda3836c998e03eb57dd58a6f9a016b277c990006ab7fec8",
-      "modified_utc": "2026-12-28T09:43:43+00:00"
+      "size": 44372,
+      "sha256": "a396e175a9c2157892516b715e3a12ab45ad32ba2f27a35cb24cd437f326c268",
+      "modified_utc": "2026-12-30T09:51:28+00:00"
     },
     {
       "path": "include/index/secondary_index_metadata_cache.h",
@@ -45395,9 +45367,9 @@
     {
       "path": "include/llm/lookup_table.h",
       "category": "modules_and_api",
-      "size": 3434,
-      "sha256": "42d319292b31f3b7a4d4e6fe266e2e9dc091da849ac302e41235d0d66b4b8145",
-      "modified_utc": "2026-12-28T09:43:43+00:00"
+      "size": 3530,
+      "sha256": "fd8c1a919fbdf1a3f3e5c9c01a7d8b763d835b445ee01a574305072351445bc5",
+      "modified_utc": "2026-12-30T09:51:29+00:00"
     },
     {
       "path": "include/llm/lora_certificate_store.h",
@@ -48930,16 +48902,16 @@
     {
       "path": "include/query/query_compiler.h",
       "category": "modules_and_api",
-      "size": 7484,
-      "sha256": "63f4ae1926167e246ab56ab23529dd8a79dcfee38c9f1104aee3d478be09c3cb",
-      "modified_utc": "2026-12-28T09:43:43+00:00"
+      "size": 7545,
+      "sha256": "81e78e786fafa470f564da92ae2a36307e0b2509876a29c06f281280239aaf9e",
+      "modified_utc": "2026-12-30T09:51:29+00:00"
     },
     {
       "path": "include/query/query_engine.h",
       "category": "modules_and_api",
-      "size": 54059,
-      "sha256": "06139870919b34e0835ba18ac9aa833eb5977b6889213d1dac4dfb6be5cc8b5c",
-      "modified_utc": "2026-12-28T09:43:43+00:00"
+      "size": 56244,
+      "sha256": "44b0379b5605c6e136cec46c4c09413446af0ecdea3da76eb649591a404523e8",
+      "modified_utc": "2026-12-30T09:51:29+00:00"
     },
     {
       "path": "include/query/query_executor.h",
@@ -52927,9 +52899,9 @@
     {
       "path": "include/storage/history_manager.h",
       "category": "modules_and_api",
-      "size": 14604,
-      "sha256": "4ac7a3260a90ec994df1d3fe0ff059ef74ea7074a7c70528f1debf49f2a21b72",
-      "modified_utc": "2026-12-15T09:41:08+00:00"
+      "size": 14526,
+      "sha256": "59c6d6602e8ba5a836fab5af42ee30438433d8506ed387b72b1df0a1af997bf4",
+      "modified_utc": "2026-12-30T09:51:30+00:00"
     },
     {
       "path": "include/storage/hlc.h",
@@ -52983,9 +52955,9 @@
     {
       "path": "include/storage/mvcc_store.h",
       "category": "modules_and_api",
-      "size": 27551,
-      "sha256": "7f2b01223586e257f948eed8e5e66742444c8878f748e8c59a641cd983a353a9",
-      "modified_utc": "2026-12-28T09:43:43+00:00"
+      "size": 28257,
+      "sha256": "9277544d3fd151d512146a1dc5ce22a8a756c4665be8e348d63a53cd33c1c65a",
+      "modified_utc": "2026-12-30T09:51:30+00:00"
     },
     {
       "path": "include/storage/nlp_metadata_extractor.h",
@@ -53032,9 +53004,9 @@
     {
       "path": "include/storage/rocksdb_wrapper.h",
       "category": "modules_and_api",
-      "size": 70213,
-      "sha256": "6d2821be70b7de46827293cfdea2b09bc496752a0f048b385017f413db4cdaad",
-      "modified_utc": "2026-12-28T09:43:43+00:00"
+      "size": 71842,
+      "sha256": "7937f192b9a0075d5e84fcd9e1173818adf90d76ee936603dca57b829489e6ac",
+      "modified_utc": "2026-12-30T09:51:30+00:00"
     },
     {
       "path": "include/storage/schema_dead_weight_detector.h",
@@ -53578,9 +53550,9 @@
     {
       "path": "include/themis/base/interfaces/index_interface.h",
       "category": "modules_and_api",
-      "size": 17773,
-      "sha256": "12beec5d2b6c57cb701abd05cfd41505929a2f044c907a0f997da3d5289a4f2f",
-      "modified_utc": "2026-12-18T10:23:39+00:00"
+      "size": 17994,
+      "sha256": "a4ec2920f5c2f4e2faeddea2533b642eaf04e6aaae27dac8a8fc853370ba7c45",
+      "modified_utc": "2026-12-30T09:51:30+00:00"
     },
     {
       "path": "include/themis/base/interfaces/query_interface.h",
@@ -54684,9 +54656,9 @@
     {
       "path": "include/transaction/transaction_manager.h",
       "category": "modules_and_api",
-      "size": 68188,
-      "sha256": "9beda4854acf64d6332f83a6b51c4ef8266b9de1c3315c332acda37b40f25d3a",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "size": 70522,
+      "sha256": "f24f19d1333d91bc5335ece34cd55d9b9aa2a06c25601b2ed3ec8ce86a546c89",
+      "modified_utc": "2026-12-30T09:51:30+00:00"
     },
     {
       "path": "include/transaction/transaction_semantic_advisor.h",
@@ -55776,9 +55748,9 @@
     {
       "path": "scripts/ai-working-compact.py",
       "category": "build_test_ci",
-      "size": 22941,
-      "sha256": "af5c65d27b077f39b60431f80ad60ab4982825d287b7b8564792dc88d82361e7",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "size": 24690,
+      "sha256": "ad3a397b3f100d1b17d14589f76f37690b96e2e35ffb071f174c5526ea35c6b8",
+      "modified_utc": "2026-12-30T09:51:55+00:00"
     },
     {
       "path": "scripts/apply-pr-alignment-batch.py",
@@ -55790,9 +55762,9 @@
     {
       "path": "scripts/archive_ai_working.py",
       "category": "build_test_ci",
-      "size": 11879,
-      "sha256": "57d8c844e0d1fff7837359ec731c051a43ec88740232e2c36cea3cd804570c33",
-      "modified_utc": "2026-12-13T11:22:20+00:00"
+      "size": 16067,
+      "sha256": "469346e3e94727a5395a336529175336be3175395fda23730012eb66830143b0",
+      "modified_utc": "2026-12-30T09:51:55+00:00"
     },
     {
       "path": "scripts/assign-issue-priorities.py",
@@ -55895,9 +55867,9 @@
     {
       "path": "scripts/copilot_roadmap_queue.py",
       "category": "build_test_ci",
-      "size": 47543,
-      "sha256": "5060652ae6a497d55e4510ae73be19c871d887399e2b64ff25cfe1727736f885",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "size": 48820,
+      "sha256": "241fbf85728cc7a6d1c2da2203bd2ae138dfdef900c449961dc0ad205733b365",
+      "modified_utc": "2026-12-30T09:51:55+00:00"
     },
     {
       "path": "scripts/create_docs_audit_issues.py",
@@ -56540,15 +56512,15 @@
       "path": "src/DEVELOPER_DIARIES.md",
       "category": "modules_and_api",
       "size": 76180,
-      "sha256": "c4bbf533a43eddd74b1e0a83c4fb76fb63325d47658f6dbf8aa9929ca63f10d8",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "sha256": "974c77323d62e8ef32d28fd6dce05b7f8d4aeb5268413ad1464b0a83af98e96d",
+      "modified_utc": "2026-12-30T09:51:55+00:00"
     },
     {
       "path": "src/FUTURE_ENHANCEMENTS.md",
       "category": "modules_and_api",
       "size": 11477,
-      "sha256": "75db1f3379f2f1ca6c3588dd14de926ca1a4fbbe31b833219f66611a0717e211",
-      "modified_utc": "2026-12-19T18:54:56+00:00"
+      "sha256": "0fe283f0c3ebb8a4c81d98b59cf2b77ed30413e2ea6d36f1dfdce04985570292",
+      "modified_utc": "2026-12-30T09:51:55+00:00"
     },
     {
       "path": "src/MODULE_FUNCTION_USAGE_MAP.md",
@@ -56582,8 +56554,8 @@
       "path": "src/ROADMAP.md",
       "category": "modules_and_api",
       "size": 8738,
-      "sha256": "b5239b9fd9ef41171f0df3da5c430538a3ecf35b491c8bad5c103477237cbb43",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "sha256": "c4df4b5f285d8f61d8630ee96ba4b9d43cbf388a967d55bc07e11bbe4292d4f3",
+      "modified_utc": "2026-12-30T09:51:55+00:00"
     },
     {
       "path": "src/SECURITY.md",
@@ -57134,16 +57106,16 @@
     {
       "path": "src/ai_working/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 8485,
-      "sha256": "b03b6f08cf2ca01b206a9670fc6f6703099ea13c9cce6952bdd8cfc4f5f78572",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "size": 9057,
+      "sha256": "4c671e2b1c4af00389006b59dfea5fe262cb1a542c04b903e01e972420b27919",
+      "modified_utc": "2026-12-30T09:51:55+00:00"
     },
     {
       "path": "src/ai_working/AUDIT.md",
       "category": "modules_and_api",
-      "size": 4237,
-      "sha256": "7b2d822e5d8c90502b01fb35fae009210eca832cbdbb80f26b167f83d52faf8a",
-      "modified_utc": "2026-12-13T11:22:21+00:00"
+      "size": 4284,
+      "sha256": "6865502431894c094455d9b258d98b1371da26a0bcc12b07b8950143c34599ac",
+      "modified_utc": "2026-12-30T09:51:55+00:00"
     },
     {
       "path": "src/ai_working/CHANGELOG.md",
@@ -57155,23 +57127,23 @@
     {
       "path": "src/ai_working/FUTURE_ENHANCEMENTS.md",
       "category": "modules_and_api",
-      "size": 5809,
-      "sha256": "696aa7c1aae61562e182f25ef93dcbc5e268abb54e77ad6373e47a484561c626",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "size": 5936,
+      "sha256": "802bbbb9841710e6b1ad7abd2c5e5a8087af10fc9882fb07944b2577db6dc04b",
+      "modified_utc": "2026-12-30T09:51:55+00:00"
     },
     {
       "path": "src/ai_working/MODULE_GAPS.md",
       "category": "modules_and_api",
-      "size": 1426,
-      "sha256": "f6dca1c3f1146b8150dd5c8ac6de869415851858ba719a86faaedac55486cfce",
-      "modified_utc": "2026-12-13T11:22:21+00:00"
+      "size": 1478,
+      "sha256": "c9fd59367d32a475c7c93c5bcd2efcf85e051bb54eb54cb94af34b48003b2eb3",
+      "modified_utc": "2026-12-30T09:51:55+00:00"
     },
     {
       "path": "src/ai_working/PERFORMANCE_EXPECTATIONS.md",
       "category": "modules_and_api",
-      "size": 1665,
-      "sha256": "6d11a78d0db2ac37237d51b3068d518cf7fbbb30a531b3c4920d43298b16d912",
-      "modified_utc": "2026-12-13T11:22:21+00:00"
+      "size": 1905,
+      "sha256": "c7157bdba152b5238962c8a698c39955894dba7c3cb5b3e31c6665ef8b8ba120",
+      "modified_utc": "2026-12-30T09:51:55+00:00"
     },
     {
       "path": "src/ai_working/PRODUCTION_REQUIREMENTS.md",
@@ -57183,16 +57155,16 @@
     {
       "path": "src/ai_working/README.md",
       "category": "modules_and_api",
-      "size": 6588,
-      "sha256": "1863d7f709fa45874d6df1137ea3758e2295e13e2f394bde56983afbc96041ee",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "size": 8358,
+      "sha256": "3e252e77150de6c4ae9edf8a28f37244a75646e0673ea85466408cde8ae0e5aa",
+      "modified_utc": "2026-12-30T09:51:55+00:00"
     },
     {
       "path": "src/ai_working/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 18094,
-      "sha256": "6345bf19a2c0e56432881b39beaa44c403fb14f873472d89c12d08647420f829",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "size": 18498,
+      "sha256": "b567e14359f8e8e67fdeb05b2be44c07da7bcc4b9930bd76b851d923f311a51d",
+      "modified_utc": "2026-12-30T09:51:55+00:00"
     },
     {
       "path": "src/ai_working/SECURITY.md",
@@ -57883,9 +57855,9 @@
     {
       "path": "src/base/DOXYGEN.md",
       "category": "modules_and_api",
-      "size": 204166,
-      "sha256": "c4f05be2ea43bd5c8b04ff54d4fe36129f1c6c1ec3a6b415884731a9f2eba536",
-      "modified_utc": "2026-12-13T11:22:22+00:00"
+      "size": 247344,
+      "sha256": "7e423757188c90f6a7c5c431f232459bb09b1f61f8327adcb84cebcc2ac232ce",
+      "modified_utc": "2026-12-30T09:51:55+00:00"
     },
     {
       "path": "src/base/EMBEDDING.md",
@@ -58268,9 +58240,9 @@
     {
       "path": "src/cdc/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 72360,
-      "sha256": "1386a2083245ce01d91eee67b73e8a1fb418af313eaf8ba314fb19d6188b26b6",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "size": 74127,
+      "sha256": "301ce58dc357b1cae2b109bd8efe987feca5aab7b34e2aae702158ce34e82058",
+      "modified_utc": "2026-12-30T09:51:56+00:00"
     },
     {
       "path": "src/cdc/RUNBOOK.md",
@@ -61439,9 +61411,9 @@
     {
       "path": "src/index/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 97636,
-      "sha256": "42828291ecd909343bb13617306b584dd85d1f90d34eb35ef668cd0204193373",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "size": 97998,
+      "sha256": "ecc350ccd1d63903f1fb0e0a0b10f8074af7a1eee26dfe6ea37e17fff52f1fd5",
+      "modified_utc": "2026-12-30T09:51:56+00:00"
     },
     {
       "path": "src/index/RUNBOOK.md",
@@ -61803,9 +61775,9 @@
     {
       "path": "src/llm/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 59602,
-      "sha256": "7c9fc7f13663f949d7e4344d2ccabcffa3e26599eb29b88e4d474e8fe36b2da7",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "size": 61206,
+      "sha256": "aec907ec32676637a64eaa7bedf85e234c8e34133cfad0125bea328a4e773ef8",
+      "modified_utc": "2026-12-30T09:51:57+00:00"
     },
     {
       "path": "src/llm/AUDIT.md",
@@ -61852,9 +61824,9 @@
     {
       "path": "src/llm/DOXYGEN.md",
       "category": "modules_and_api",
-      "size": 2689205,
-      "sha256": "ff558a0fb6a93dc4b116a85eef61c2c3f1191d961593ef2fbecf0a39bf13d2ce",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "size": 2689175,
+      "sha256": "a887b2d0ce47ef9fba231bc2bdb01f45b63de2bc9528ae6b64f442bf8434039e",
+      "modified_utc": "2026-12-30T09:51:57+00:00"
     },
     {
       "path": "src/llm/EMBEDDING.md",
@@ -62027,9 +61999,9 @@
     {
       "path": "src/llm/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 105569,
-      "sha256": "c3c3ab9b981ce2216cf847924cd5c51fcf0203c892c1ef5fa2455c546f7ba9ca",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "size": 106241,
+      "sha256": "4916ebee2e4870d92addb11626bb312407e9b5f8f7d438dd4c81a0ea8b6eabdd",
+      "modified_utc": "2026-12-30T09:51:57+00:00"
     },
     {
       "path": "src/llm/RUNBOOK.md",
@@ -64302,9 +64274,9 @@
     {
       "path": "src/query/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 72178,
-      "sha256": "74e09b41c19666008ee57d9324d6c91467dff935d71872187d2cf042ddb673f9",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "size": 73769,
+      "sha256": "6ef46068a5e2129f663c2b6e83e1364ef90318da3112aa73890b95498489bd68",
+      "modified_utc": "2026-12-30T09:51:58+00:00"
     },
     {
       "path": "src/query/RUNBOOK.md",
@@ -65352,16 +65324,16 @@
     {
       "path": "src/search/API.md",
       "category": "modules_and_api",
-      "size": 17787,
-      "sha256": "d9fcdcc59c4c9e169cb6e36dc3ae3c4fc776a150f8c82bccf73cff308ec3c2d3",
-      "modified_utc": "2026-12-13T11:22:27+00:00"
+      "size": 17911,
+      "sha256": "57caed8068d07ab3212642d4143fb40abb32e628c6353bdfe6c1ac8cab8b29a5",
+      "modified_utc": "2026-12-30T09:51:58+00:00"
     },
     {
       "path": "src/search/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 9773,
-      "sha256": "15f3fe9f7e504abd58c9447c309f3713e9e873905e0a0cb94c8c2cdabc579b70",
-      "modified_utc": "2026-12-13T11:22:27+00:00"
+      "size": 9856,
+      "sha256": "d5e2e06d56045ac2523c56fcf5d8c83ba3f9ab71091dcf0ea2775df79e345934",
+      "modified_utc": "2026-12-30T09:51:58+00:00"
     },
     {
       "path": "src/search/AUDIT.md",
@@ -65513,9 +65485,9 @@
     {
       "path": "src/search/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 63690,
-      "sha256": "83360ab9cf727b3ac0c7202afe1ce3546f3262c0f1767b3e16d28425f6666aeb",
-      "modified_utc": "2026-12-13T11:22:27+00:00"
+      "size": 63683,
+      "sha256": "e65595ed5df829dc90b320e8554b08b261164cedc5e926d7186b9c78640fe420",
+      "modified_utc": "2026-12-30T09:51:58+00:00"
     },
     {
       "path": "src/search/RUNBOOK.md",
@@ -65863,9 +65835,9 @@
     {
       "path": "src/server/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 168035,
-      "sha256": "8875440da63472a0fb7362a8c2c05f028d72118edc8fd3264384ed146c97fff9",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "size": 168381,
+      "sha256": "9f104e4a505e443718d2f4a897cdc326802e950a559fd3f67531669461481483",
+      "modified_utc": "2026-12-30T09:51:58+00:00"
     },
     {
       "path": "src/server/RUNBOOK.md",
@@ -66290,9 +66262,9 @@
     {
       "path": "src/storage/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 95344,
-      "sha256": "5c66502755771e9d3910e20461e0f51dbea98198d5680b730a3488fa6f2090e5",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "size": 96005,
+      "sha256": "ad312e25a4176fb7c51b46c05cb05f4ea5b3a007960839ff4947f353f0bb000e",
+      "modified_utc": "2026-12-30T09:51:59+00:00"
     },
     {
       "path": "src/storage/RUNBOOK.md",
@@ -66689,9 +66661,9 @@
     {
       "path": "src/themis/DOXYGEN.md",
       "category": "modules_and_api",
-      "size": 487843,
-      "sha256": "34aa8bda41fe70bbdd02ae93caf9b773581ed4203a86ab6857dac4c1631692d3",
-      "modified_utc": "2026-12-13T11:22:28+00:00"
+      "size": 527035,
+      "sha256": "8f44deb7e9fa78f992ec4df7af3ba5805677fe27e70896795efc7af901a1489a",
+      "modified_utc": "2026-12-30T09:51:59+00:00"
     },
     {
       "path": "src/themis/EMBEDDING.md",
@@ -67487,9 +67459,9 @@
     {
       "path": "src/transaction/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 109511,
-      "sha256": "6acae7fda38cb593d60079f2173a3f697a1ea6b4ab2e06abe8bec2e62f3db0a0",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "size": 110797,
+      "sha256": "f5ac651c7d3587c318bc7ec33dce97fe6420852a95b2f0faf2592b485b6b624f",
+      "modified_utc": "2026-12-30T09:51:59+00:00"
     },
     {
       "path": "src/transaction/RUNBOOK.md",

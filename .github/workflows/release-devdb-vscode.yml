@@ -149,10 +149,15 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
           sparse-checkout: |
+            .github/actions/verify-owner-environment
             .github/actions/setup-devdb-vsix
             tools/themisdb-devdb-vscode/package.json
             tools/themisdb-devdb-vscode/package-lock.json
           sparse-checkout-cone-mode: false
+      - name: Verify DevDB publication approval policy
+        uses: ./.github/actions/verify-owner-environment
+        with:
+          environment-name: devdb-marketplace-production
       - uses: actions/download-artifact@v5
         with:
           name: devdb-vsix-${{ needs.build.outputs.version }}

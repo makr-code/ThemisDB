@@ -676,6 +676,8 @@ jobs:
       needs.validate-release-manifest.result == 'success' &&
       github.event_name == 'workflow_dispatch' &&
       inputs.edition == 'community'
+    environment:
+      name: community-release-production
     permissions:
       contents: write   # required: create/update GitHub Releases and upload assets
       packages: write
@@ -684,6 +686,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+
+      - name: Verify Community release approval policy
+        uses: ./.github/actions/verify-owner-environment
+        with:
+          environment-name: community-release-production
 
       - name: Download release packages
         uses: actions/download-artifact@87c55149d96e628cc2ef7e6fc2aab372015aec85  # v4.1.3
@@ -731,6 +738,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+
+      - name: Verify private release approval policy
+        uses: ./.github/actions/verify-owner-environment
+        with:
+          environment-name: ${{ startsWith(github.ref_name, 'enterprise-v') && 'enterprise-release' || startsWith(github.ref_name, 'hyperscaler-v') && 'hyperscaler-release' || startsWith(github.ref_name, 'military-v') && 'military-release' || startsWith(github.ref_name, 'minimal-v') && 'minimal-release' || inputs.edition == 'enterprise' && 'enterprise-release' || inputs.edition == 'hyperscaler' && 'hyperscaler-release' || inputs.edition == 'military' && 'military-release' || inputs.edition == 'minimal' && 'minimal-release' || 'private-release' }}
 
       - name: Download release packages
         uses: actions/download-artifact@87c55149d96e628cc2ef7e6fc2aab372015aec85  # v4.1.3
