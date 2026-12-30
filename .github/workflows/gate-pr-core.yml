@@ -78,6 +78,10 @@ on:
       - .github/actions/**/*.py
       - .github/scripts/**/*.py
       - .github/scripts/**/*.sh
+      - tests/test_workflow_dry_run_contract.py
+      - tests/test_deployment_workflow_regressions.py
+      - tests/test_registry_approval_gate.py
+      - tests/test_ga_signoff.py
       - .github/WORKFLOW_GUIDELINES.md
       - .github/WORKFLOW_REGISTRY.md
       - tools/ci/**/*.py
