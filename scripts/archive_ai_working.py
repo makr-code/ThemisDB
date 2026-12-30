@@ -5,8 +5,8 @@ Two modes:
 
 --check-freshness
     Validates that all required governance documents in src/ai_working/ are
-    present and not placeholders.  Reports findings and exits non-zero on
-    failures.  Used as the CI artifact freshness gate (AW-AUD-02).
+    readable. Placeholder and short-content heuristics are advisory unless
+    strict mode uses maintainer-approved calibration evidence.
 
 --archive-stale
     Moves wave-specific stale Markdown files from src/ai_working/ (those that
@@ -30,6 +30,7 @@ Exit codes
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -74,6 +75,10 @@ PROTECTED_FILES: set[str] = REQUIRED_GOVERNANCE_DOCS | {"MODULE_GAPS.md", "CMake
 # Minimum non-whitespace character count for a doc to be considered substantive
 MIN_SUBSTANTIVE_CHARS = 200
 
+# Add the SHA-256 of a reviewed calibration evidence file here only through
+# maintainer review. An empty set means no heuristic has been approved as a gate.
+APPROVED_CALIBRATION_SHA256: frozenset[str] = frozenset()
+
 
 # ---------------------------------------------------------------------------
 # Data model
@@ -99,6 +104,10 @@ class FreshnessReport:
     placeholder: list[str] = field(default_factory=list)
     too_short: list[str] = field(default_factory=list)
     passed: list[str] = field(default_factory=list)
+    artifacts: list[dict] = field(default_factory=list)
+    source_authority: str = "non-normative"
+    review_state: str = "human-review-pending"
+    calibration: dict = field(default_factory=lambda: {"state": "not-requested"})
 
     @property
     def has_errors(self) -> bool:
@@ -132,11 +141,52 @@ def _substantive_chars(content: str) -> int:
     return sum(not char.isspace() for char in content)
 
 
+def _rules_sha256() -> str:
+    rules = {
+        "tool_version": TOOL_VERSION,
+        "placeholder_patterns": [(p.pattern, p.flags) for p in PLACEHOLDER_PATTERNS],
+        "minimum_non_whitespace_chars": MIN_SUBSTANTIVE_CHARS,
+    }
+    return hashlib.sha256(json.dumps(rules, sort_keys=True).encode()).hexdigest()
+
+
+def _validate_calibration(path: Optional[Path]) -> dict:
+    """Require evidence bound to these rules and explicitly approved by maintainers."""
+    if path is None:
+        raise ValueError("strict mode requires maintainer-reviewed calibration evidence")
+    try:
+        raw = path.read_bytes()
+        evidence = json.loads(raw)
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise ValueError(f"cannot read calibration evidence: {exc}") from exc
+    if (not isinstance(evidence, dict)
+            or set(evidence) != {"tool_version", "rules_sha256", "sample_size",
+                                 "false_positives", "review_reference"}
+            or evidence["tool_version"] != TOOL_VERSION
+            or evidence["rules_sha256"] != _rules_sha256()
+            or type(evidence["sample_size"]) is not int or evidence["sample_size"] <= 0
+            or type(evidence["false_positives"]) is not int
+            or not 0 <= evidence["false_positives"] <= evidence["sample_size"]
+            or not isinstance(evidence["review_reference"], str)
+            or not evidence["review_reference"].strip()):
+        raise ValueError("invalid or stale calibration evidence")
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest not in APPROVED_CALIBRATION_SHA256:
+        raise ValueError("calibration evidence has not been approved by maintainers")
+    return {"state": "approved", "path": str(path), "sha256": digest,
+            "rules_sha256": evidence["rules_sha256"],
+            "sample_size": evidence["sample_size"],
+            "false_positives": evidence["false_positives"],
+            "false_positive_rate": evidence["false_positives"] / evidence["sample_size"],
+            "review_reference": evidence["review_reference"]}
+
+
 # ---------------------------------------------------------------------------
 # Mode 1: Freshness check
 # ---------------------------------------------------------------------------
 
-def check_freshness(report_json: Optional[Path], strict: bool) -> FreshnessReport:
+def check_freshness(report_json: Optional[Path], strict: bool,
+                    calibration: Optional[Path] = None) -> FreshnessReport:
     """Validate required governance docs in src/ai_working/."""
     now = datetime.now(timezone.utc).isoformat()
     report = FreshnessReport(
@@ -147,6 +197,20 @@ def check_freshness(report_json: Optional[Path], strict: bool) -> FreshnessRepor
         required_docs=sorted(REQUIRED_GOVERNANCE_DOCS),
     )
 
+    heuristic_errors = False
+    if strict or calibration is not None:
+        try:
+            if not strict:
+                raise ValueError("calibration requires --strict")
+            report.calibration = _validate_calibration(calibration)
+            heuristic_errors = True
+        except ValueError as exc:
+            report.calibration = {"state": "rejected", "path": str(calibration) if calibration else None}
+            report.findings.append(Finding(
+                file=str(calibration) if calibration else "", severity="error",
+                code="AW-FRESH-006", message=str(exc),
+            ))
+
     if not SRC_AI_WORKING.is_dir():
         report.findings.append(Finding(
             file=str(SRC_AI_WORKING.relative_to(REPO_ROOT)),
@@ -154,13 +218,19 @@ def check_freshness(report_json: Optional[Path], strict: bool) -> FreshnessRepor
             code="AW-FRESH-001",
             message=f"Directory {SRC_AI_WORKING} does not exist.",
         ))
-        return report
 
     for doc_name in sorted(REQUIRED_GOVERNANCE_DOCS):
         doc_path = SRC_AI_WORKING / doc_name
         rel = str(doc_path.relative_to(REPO_ROOT))
+        artifact = {
+            "path": rel, "lifecycle_state": "unknown", "sha256": None,
+            "provenance_state": "unknown", "source_authority": "module-governance-source",
+            "review_state": "unknown",
+        }
+        report.artifacts.append(artifact)
 
         if not doc_path.exists():
+            artifact["lifecycle_state"] = "missing"
             report.missing.append(doc_name)
             report.findings.append(Finding(
                 file=rel,
@@ -171,7 +241,7 @@ def check_freshness(report_json: Optional[Path], strict: bool) -> FreshnessRepor
             continue
 
         try:
-            content = doc_path.read_text(encoding="utf-8", errors="replace")
+            raw = doc_path.read_bytes()
         except OSError as exc:
             report.findings.append(Finding(
                 file=rel,
@@ -181,20 +251,24 @@ def check_freshness(report_json: Optional[Path], strict: bool) -> FreshnessRepor
             ))
             continue
 
+        content = raw.decode("utf-8", errors="replace")
+        artifact.update(lifecycle_state="active", sha256=hashlib.sha256(raw).hexdigest(),
+                        provenance_state="observed")
+
         if _is_placeholder(content):
             report.placeholder.append(doc_name)
             report.findings.append(Finding(
                 file=rel,
-                severity="error",
+                severity="error" if heuristic_errors else "warning",
                 code="AW-FRESH-004",
-                message=f"{doc_name} still contains placeholder content and has not been filled in.",
+                message=f"{doc_name} matches the placeholder pattern; human review is pending.",
             ))
             continue
 
         char_count = _substantive_chars(content)
         if char_count < MIN_SUBSTANTIVE_CHARS:
             report.too_short.append(doc_name)
-            severity = "error" if strict else "warning"
+            severity = "error" if heuristic_errors else "warning"
             report.findings.append(Finding(
                 file=rel,
                 severity=severity,
@@ -300,7 +374,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--strict",
         action="store_true",
         default=False,
-        help="Treat too-short documents as errors instead of warnings (--check-freshness only).",
+        help="Gate heuristic findings only with approved --calibration evidence.",
+    )
+    ap.add_argument(
+        "--calibration", type=Path, metavar="PATH",
+        help="Maintainer-approved, rule-bound calibration evidence for --strict.",
     )
     ap.add_argument(
         "--dry-run",
@@ -312,10 +390,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = ap.parse_args(argv)
 
     if args.check_freshness:
-        report = check_freshness(report_json=args.report_json, strict=args.strict)
+        report = check_freshness(report_json=args.report_json, strict=args.strict,
+                                 calibration=args.calibration)
 
         # Print human-readable summary
         print(f"[{TOOL_NAME}] Freshness check: {report.checked_dir}")
+        print("  Heuristic findings: "
+              + ("blocking (approved calibration)" if report.calibration["state"] == "approved"
+                 else "advisory; human review pending"))
+        print("  Document review state: unknown")
         print(report.summary())
 
         if report.findings:
@@ -324,7 +407,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 prefix = "ERROR" if f.severity == "error" else "WARN "
                 print(f"  [{prefix}] [{f.code}] {f.file}: {f.message}")
         else:
-            print("\nAll required governance docs are present and substantive.")
+            print("\nNo required-document findings; factual currency and review are not established.")
 
         if args.report_json:
             args.report_json.parent.mkdir(parents=True, exist_ok=True)

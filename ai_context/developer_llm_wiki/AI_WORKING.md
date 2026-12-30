@@ -37,6 +37,10 @@ artifact-maintenance scripts, a Python compactor benchmark, and their supporting
   It is non-normative, is not an archive history, and can become stale after
   external changes. See the [README](../../src/ai_working/README.md) for
   scope, lifecycle ordering, symlink restrictions, and recovery.
+- The successful run summary reports actual compaction, archive, and removal
+  transitions with source paths and hashes, destinations, non-normative
+  authority, and pending review. It is overwritten per run, not a history;
+  dry-run writes no report and failures may leave unreported partial changes.
 - Default archive/cleanup thresholds are 90 and 365 days. `--dry-run` previews
   compaction, archive, and cleanup operations without writing. `--all` cleanup
   can immediately delete newly archived files under the existing age policy;
@@ -47,9 +51,13 @@ artifact-maintenance scripts, a Python compactor benchmark, and their supporting
 - `scripts/archive_ai_working.py --archive-stale` selects all unprotected
   top-level Markdown files under `src/ai_working/`; it does not determine
   semantic staleness. Its `--check-freshness` check is structural: required
-  file presence, one placeholder pattern, and minimum size. Missing,
-  unreadable, or placeholder docs fail; short docs warn unless `--strict` is
-  set. It does not check links, dates, or factual currency.
+  file presence, one placeholder pattern, and minimum size. Missing or
+  unreadable docs fail; placeholder and short-content findings are advisory
+  unless `--strict` has maintainer-approved rule-bound calibration. No
+  calibration is currently approved. JSON reports observed paths and hashes,
+  lifecycle, source authority and unknown document review states; it never
+  infers human approval from content. See the README for calibration evidence.
+  It does not check links, dates, or factual currency.
 
 ## Operations and failure boundaries
 
@@ -62,13 +70,12 @@ artifact-maintenance scripts, a Python compactor benchmark, and their supporting
   on `develop` completed successfully on 2026-11-17. Compaction, archive, and
   freshness steps passed with no commit to create; wiki sync was skipped. This
   is not evidence of semantic freshness, secret scanning, or wiki publication.
-- The wiki health file generated on 2026-11-17 reports 8,103 sources and a
-  delta of 0 added, 0 removed, and 3 changed. It is not module runtime or
+- The wiki health file generated on 2026-12-28 reports 9,770 sources and a
+  delta of 49 added, 7 removed, and 241 changed. It is not module runtime or
   release-status evidence.
 - An incremental sync validated locally on 2026-11-18 with zero findings but
   reported 3 added, 12 removed, and more than 1,100 changed sources across the repository.
-  Its broad generated inventory refresh was not retained; the checked-in source
-  manifest and status remain the 2026-11-17 snapshot.
+  Its broad generated inventory refresh was not retained.
 - Invalid capability/trust/configuration runtime states, runtime fallback,
   and recovery do not apply because this module has no application runtime.
 
