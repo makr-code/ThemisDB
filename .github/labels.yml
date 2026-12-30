@@ -1346,10 +1346,6 @@
   color: "ededed"
   description: ""
 
-- name: "wiki-review"
-  color: "2BAC15"
-  description: "Auto-created by workflow status interface for wiki-review"
-
 - name: "quality/observability"
   color: "ededed"
   description: ""

@@ -2,13 +2,13 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-12-22
+> Last Updated: 2026-12-30
 > Update Note: Mainline CTest evidence now includes Linux and Windows full-suite artifacts; both are checked against the current `develop` commit daily.
 > Update Note: PR CI runs one release-critical build, one final-runtime gate, and path-filtered ASan+UBSan for core-module changes; full sanitizer and Wave B transaction campaigns retain nightly/manual scope.
 > Update Note: The patched llama.cpp submodule build is registered with its native training verification.
 > Update Note: Weekly source, test, benchmark, and coverage evidence audit creates one delta-gated tracker with authoritative Copilot assignment.
 > Status: active
-> Total Workflows: 116 YAML files (verified 2026-12-22)
+> Total Workflows: 114 YAML files (verified 2026-12-30)
 > AI_Used: true
 > AI_Models: "GitHub Copilot agent; exact model backend not verifiable from final document text alone"
 > AI_Contributor: "GitHub Copilot"
@@ -425,9 +425,7 @@ Build-/Validation-Kommandos.
 | `nightly-governance-audit.yml` | Governance: Nightly Audit Scope (Nightly governance artifact and checklist audit) | governance |
 | `maintenance-docs-db-build.yml` | Maintenance: Docs-to-ThemisDB Database Build (Documentation database sync) | automation |
 | `maintenance-compendium-sync.yml` | Maintenance: Compendium Sync (Compendium documentation sync) | automation |
-| `wiki-pr-gate.yml` | Maintenance: Wiki PR Gate (GitHub Wiki PR validation) | docs |
-| `wiki-publish-from-issue.yml` | Wiki: Publish from Issue Approval (Wiki auto-publish from issues) | automation |
-| `publish-wiki.yml` | Publish: GitHub Wiki (Wiki content publishing) | publication |
+| `publish-wiki.yml` | Publish: GitHub Wiki (build, validate, owner Environment approval, and publication) | publication |
 | `compliance-governance-gates.yml` | Compliance: Governance Gates (Multi-layer compliance validation) | compliance |
 | `compliance-supply-chain.yml` | Compliance: Supply Chain (Supply chain security validation) | compliance |
 | `gate-copilot-regression.yml` | Gate: Copilot Regression (Copilot code review regression detection) | quality |

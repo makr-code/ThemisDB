@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-09-23"
+Last Updated: "2026-12-30"
+Status: "historical"
+AI_Used: true
+AI_Models: "MAI Code 2"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend: MAI Code 2 (`mai-code-2`).
+
 # Publish Workflow Audit — 2026-09-23
 
 ## Executive Summary
@@ -6,7 +20,10 @@ Audit of all publish/release workflows identified **5 workflows with governance 
 
 - **3 Critical:** Automatic publishing to external registries without approval (WinGet, Docker, GitHub Release)
 - **2 Partial:** Manual publishing without tracking/approval mechanism (Linux/Windows distributions)
-- **1 Already Fixed:** Wiki publishing (wiki-publish-from-issue.yml implemented)
+- **1 Already Fixed:** Wiki publishing (owner-approved Environment publication)
+- **Superseded 2026-12-30:** Wiki publication now uses the protected
+  `wiki-production` Environment with repository-owner approval; issue-based
+  approval workflows were removed.
 - **1 Good:** Changelog (manual workflow_dispatch only)
 
 ## Workflows Audited
@@ -54,7 +71,7 @@ Audit of all publish/release workflows identified **5 workflows with governance 
 ## Recommended Implementation
 
 ### Phase 1: Critical Fixes
-1. Create `release-winget-approval.yml` (similar to wiki-publish-from-issue.yml)
+1. Create `release-winget-approval.yml` with a protected publication Environment
 2. Change Docker default: `push_to_registry: false`
 3. Create `release-mainline-approval.yml` for GitHub Release publish gate
 
@@ -68,9 +85,10 @@ Audit of all publish/release workflows identified **5 workflows with governance 
 
 ## Pattern for All Approval Workflows
 
-Based on successful implementation of `wiki-publish-from-issue.yml`:
+Based on the protected publication Environment pattern:
 
-1. **Trigger:** `issue_comment` on tracking issue
+1. **Trigger:** the target workflow or its explicit release command
+2. **Authorization:** a protected GitHub Environment with an owner reviewer
 2. **Keywords:** `/publish`, `/approve`, `/publish-<registry>`
 3. **Permission Check:** Maintainer-only (admin/maintain roles)
 4. **Action:** Rebuild/validate with fresh inputs

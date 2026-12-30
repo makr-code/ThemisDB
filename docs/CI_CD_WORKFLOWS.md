@@ -34,15 +34,15 @@ Repository inventory generated on 2026-12-30:
 
 | Metric | Current state |
 |---|---:|
-| YAML workflow files in `.github/workflows/` | 116 |
+| YAML workflow files in `.github/workflows/` | 114 |
 | Workflow-call entry points | 28 |
-| Top-level job declarations | 429 |
-| Lines across workflow YAML | 44,894 |
+| Top-level job declarations | 427 |
+| Lines across workflow YAML | 44,364 |
 | `pull_request` workflows | 30 |
 | `push` workflows | 15 |
 | Scheduled workflows | 45 |
-| Manual workflows | 82 |
-| `workflow_run` consumers | 10 |
+| Manual workflows | 81 |
+| `workflow_run` consumers | 9 |
 | Files containing direct CMake/CTest text | 48 |
 | Local reusable-workflow call sites | 70 |
 
@@ -53,12 +53,12 @@ decision: it includes PR branches, releases, maintenance runs, and expected
 event chains.
 
 The generated source inventory is authoritative for the checked-out revision:
-116 workflows and 429 jobs. The previous GitHub API inventory is historical
+114 workflows and 427 jobs. The previous GitHub API inventory is historical
 cutover evidence and is not treated as proof of the current remote registry.
 
 The live job count includes five `status-mainline-*` projectors and their
-reusable job. The checked-in outcome manifest covers the same 116 workflows and
-429 top-level jobs and is drift-gated by the PR policy.
+reusable job. The checked-in outcome manifest covers the same 114 workflows and
+427 top-level jobs and is drift-gated by the PR policy.
 
 Downstream publication workflows target named protected Environments and the
 reusable approval policy is designed to query the selected Environment before
@@ -216,6 +216,14 @@ competing artifact identity. Their maintainer commands are routed by one
 separately stopped by `reusable-release-publication-gate.yml` at a protected
 Environment; the publication job requires `approved=true`.
 
+All externally publishing workflows now use owner-only protected Environments.
+The repository owner is the single required reviewer and administrator bypass
+is disabled for GitHub Release, Nightly, Docker, WinGet, Linux, Windows, DevDB,
+private-edition and Wiki publication. Final publication jobs verify that policy
+again before the external write. Wiki publication is direct:
+`publish-wiki.yml` builds an artifact, waits in `wiki-production`, and pushes
+the approved artifact without an issue or pull request.
+
 `packaging/PUBLISHING_METADATA.json` is the one-source catalog for GitHub
 release titles/overview, Docker Hub descriptions/categories/policy, and WinGet
 identities/tags. `scripts/release/validate_publishing_metadata.py` validates the
@@ -245,7 +253,7 @@ every PR synchronization unless changed paths make that check necessary.
 
 ## Known Complexity Risks
 
-1. **Scale:** 116 YAML files and 429 jobs exceed the size at
+1. **Scale:** 114 YAML files and 427 jobs exceed the size at
    which manual inspection alone is reliable.
 2. **Remote cutover drift:** ten confirmed stale paths are now disabled;
    removed local approval/file-size workflows remain active remotely until the
@@ -265,7 +273,7 @@ every PR synchronization unless changed paths make that check necessary.
 7. **Registry ambiguity:** the inventory contains historical redesign prose
    and duplicate explanatory rows; workflow counts must be generated, not
    maintained by hand.
-8. **Dynamic transitivity:** ten `workflow_run` consumers make outcome
+8. **Dynamic transitivity:** nine `workflow_run` consumers make outcome
     changes in one producer affect packaging, diagnosis, release evidence,
     and wiki publication.
 
@@ -298,7 +306,7 @@ python tools/ci/check_workflow_fail_open.py
 python tools/ci/workflow_job_outcomes.py
 ```
 
-The outcome-manifest command validates all 429 jobs, including every
+The outcome-manifest command validates all 427 jobs, including every
 status-projector job, against `.github/workflow-job-outcomes.json`.
 
 Remote event behavior, branch protection, OIDC, environments, secrets,

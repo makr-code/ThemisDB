@@ -16,7 +16,7 @@ build-wave-b-transaction.yml,no,yes,direct/inline CMake-or-CTest
 build-widget.yml,no,no,exception-or-not-relevant
 compliance-governance-gates.yml,no,no,exception-or-not-relevant
 compliance-supply-chain.yml,no,no,exception-or-not-relevant
-copilot-setup-steps.yml,no,yes,direct/inline CMake-or-CTest
+copilot-setup-steps.yml,no,no,exception-or-not-relevant
 coverage-report-nightly.yml,no,yes,direct/inline CMake-or-CTest
 crda.yml,no,no,exception-or-not-relevant
 edition-hyperscaler-ci.yml,yes,no,uses reusable-cmake-build.yml
@@ -113,5 +113,3 @@ status-mainline-windows-amd64.yml,no,no,exception-or-not-relevant
 test-helm-chart.yml,no,no,exception-or-not-relevant
 wave-a-gpu-ci-execution.yml,no,yes,direct/inline CMake-or-CTest
 wave-a-gpu-phase3-baseline-execution.yml,no,no,exception-or-not-relevant
-wiki-pr-gate.yml,no,no,exception-or-not-relevant
-wiki-publish-from-issue.yml,no,no,exception-or-not-relevant

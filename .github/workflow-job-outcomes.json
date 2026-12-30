@@ -1176,9 +1176,13 @@
       }
     },
     "publish-wiki.yml": {
+      "build-wiki": {
+        "class": "error-issue",
+        "signature": "70ac6c0c9e49e981"
+      },
       "publish-wiki": {
         "class": "error-summary",
-        "signature": "a59bb44ec2d57ded"
+        "signature": "896163776fba841c"
       }
     },
     "release-build-matrix.yml": {
@@ -1228,7 +1232,7 @@
       },
       "publish": {
         "class": "error-summary",
-        "signature": "8a948a5e3faf885d"
+        "signature": "278e57f2f1cf1b09"
       }
     },
     "release-docker-image.yml": {
@@ -1308,7 +1312,7 @@
     "release-mainline-approval.yml": {
       "release_publish_from_issue": {
         "class": "error-summary",
-        "signature": "9d5b193e990e2359"
+        "signature": "4a12fa11309187b3"
       },
       "run-summary": {
         "class": "info-summary",
@@ -1350,11 +1354,11 @@
       },
       "publish-community": {
         "class": "error-summary",
-        "signature": "e55423ba9adb3e6a"
+        "signature": "b1056b3931a5cf52"
       },
       "publish-private": {
         "class": "error-summary",
-        "signature": "3979e17fcfe2952a"
+        "signature": "78d74df8e2e2c84d"
       },
       "run-summary": {
         "class": "info-summary",
@@ -1400,7 +1404,7 @@
       },
       "publish-release": {
         "class": "error-summary",
-        "signature": "5347103c8da8bda1"
+        "signature": "13692f7074c56963"
       },
       "reuse-mainline-packages": {
         "class": "error-issue",
@@ -1588,7 +1592,7 @@
       },
       "wordpress-press": {
         "class": "error-summary",
-        "signature": "fcaba3f80056183d"
+        "signature": "ce6305c5dbe7b72f"
       }
     },
     "reusable-benchmark-build-run-report.yml": {
@@ -1742,7 +1746,7 @@
     "reusable-release-publication-gate.yml": {
       "approve": {
         "class": "error-summary",
-        "signature": "a75eeb8f459c6f61"
+        "signature": "d4ec33aeefea2403"
       }
     },
     "reusable-status-flags-and-issues.yml": {
@@ -1957,22 +1961,6 @@
       "run-summary": {
         "class": "info-summary",
         "signature": "78b6a52099be41f1"
-      }
-    },
-    "wiki-pr-gate.yml": {
-      "wiki_pr_gate": {
-        "class": "error-summary",
-        "signature": "6fb745e36b9dbdb9"
-      }
-    },
-    "wiki-publish-from-issue.yml": {
-      "run-summary": {
-        "class": "info-summary",
-        "signature": "3a54b9c145cd2948"
-      },
-      "wiki_publish_from_issue": {
-        "class": "error-summary",
-        "signature": "cd53a05ac55653a7"
       }
     }
   }

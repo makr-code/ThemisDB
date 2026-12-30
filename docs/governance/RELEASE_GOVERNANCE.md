@@ -2,7 +2,7 @@
 
 Author: ThemisDB Contributors
 Created: 2026-09-23
-Last Updated: 2026-12-19
+Last Updated: 2026-12-30
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -14,7 +14,7 @@ Purpose: Centralized reference for all release publishing approval workflows, ke
 Exact model backend not verifiable from final document text alone.
 
 This document is the single source of truth for:
-- All approval gate workflows and their triggers
+- All - All publication gates and their GitHub Environments
 - Maintainer permission requirements
 - Issue tracking and labeling conventions
 - Tracking issue templates and lifecycle
@@ -36,10 +36,16 @@ Docker, Linux distro, Windows distro, and WinGet issue comments enter one
 `.github/workflows/reusable-release-approval-comment-gate.yml`. The reusable
 approval job validates the issue label and command, requires an `admin` or
 `maintain` commenter, and passes through the target-specific GitHub Environment
-before dispatch. The approval job also queries the Environment through GitHub
-and fails closed unless the `required_reviewers` protection contains at least
-one reviewer. Required reviewers and optional wait timers remain GitHub-side
-configuration, but missing protection can no longer be bypassed by the workflow.
+before dispatch. The final publication gate queries the Environment through
+GitHub and fails closed unless `makr-code` is the only required reviewer and
+administrator bypass is disabled.
+
+The same invariant applies to direct publication workflows for the GitHub
+Release, Nightly, DevDB Marketplace, Community/private release staging, and the
+GitHub Wiki. Wiki publication uses `wiki-production` directly and does not use
+an issue or pull request as authorization. The final publish job is the only job
+that waits for the Environment approval; build, validation, scanning, and
+dry-run work can complete before it.
 
 Workflow-level permissions are read-only. Issue and workflow-dispatch writes
 are granted only to the reusable approval job and its router job; the summary
@@ -53,6 +59,7 @@ and human-escalation jobs receive only the permissions they need.
 | Trigger Type | Issue comment |
 | Trigger Labels | `release-review` |
 | Trigger Keywords | `/publish-release`, `/approve-release`, `@publish-release` |
+| GitHub Environment | `github-release-production` |
 | Requires Permission | `admin` or `maintain` |
 | Command Help | `/gate-help` returns the canonical comment-command catalog for all PR gate interactions |
 | Action | Ensures the GitHub Release is public and creates tracking issues for downstream registries |
@@ -63,10 +70,10 @@ and human-escalation jobs receive only the permissions they need.
 1. Validate maintainer permission via GitHub API
 2. Extract version from issue body (pattern: `## Release Version: X.Y.Z`)
 3. Fetch existing release by tag
-4. Create tracking issues for downstream registries (WinGet, Docker, Linux Distro, Windows Distro)
-5. Ensure the release is public (`gh release edit <tag> --draft=false`; safe no-op if already public)
-6. Comment approval status with next-steps
-7. Close tracking issue with success status
+4. Wait for repository-owner approval in `github-release-production`
+5. Create tracking issues for downstream registries (WinGet, Docker, Linux Distro, Windows Distro)
+6. Ensure the release is public (`gh release edit <tag> --draft=false`; safe no-op if already public)
+7. Comment approval status with next-steps
 
 **Tracking Issue Template:**
 ```markdown
@@ -414,7 +421,7 @@ These keywords work in any tracking issue with the appropriate label:
 | `/reject-windows` | `windows-distro-review` | `release-publication-approval.yml` | Reject Windows distro publication |
 | `/cancel-windows` | `windows-distro-review` | `release-publication-approval.yml` | Alias for `/reject-windows` |
 | `/rollback-windows` | `windows-distro-review` | `release-publication-approval.yml` | Request Windows rollback or hold |
-| `/publish` | `wiki-review` | `wiki-publish-from-issue.yml` | Publish wiki (different system) |
+| Wiki publication | GitHub Environment | `publish-wiki.yml` | Requires the `wiki-production` owner review; no issue comment |
 
 ### Multi-Word Approval Context
 If a comment contains multiple approval keywords, only the first recognized one is processed:

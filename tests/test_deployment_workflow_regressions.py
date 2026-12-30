@@ -2020,6 +2020,53 @@ class DeploymentWorkflowTests(unittest.TestCase):
         platform = workflow("reusable-docker-image-platform.yml")["jobs"]["build"]
         self.assertNotIn("environment", platform)
 
+        approval = workflow("reusable-release-publication-gate.yml")["jobs"]["approve"]
+        policy = next(
+            step for step in approval["steps"]
+            if step.get("name") == "Verify repository-owner approval policy"
+        )
+        self.assertEqual(
+            policy["uses"],
+            "./.github/actions/verify-owner-environment",
+        )
+        self.assertEqual(
+            policy["with"]["environment-name"],
+            "${{ inputs.environment_name }}",
+        )
+
+        direct_publication_environments = {
+            ("release-mainline.yml", "publish-community"):
+                {"name": "community-release-production"},
+            ("release-mainline-approval.yml", "release_publish_from_issue"):
+                {"name": "github-release-production"},
+            ("release-nightly.yml", "publish-release"):
+                {"name": "nightly-release-production"},
+            ("release-devdb-vscode.yml", "publish"): "devdb-marketplace-production",
+            ("release-wordpress-press.yml", "wordpress-press"):
+                {
+                    "name": "${{ (github.event_name == 'release' || inputs.dry_run != true) && 'wordpress-production' || 'wordpress-validation' }}"
+                },
+        }
+        for (workflow_name, job_name), expected in direct_publication_environments.items():
+            with self.subTest(workflow=workflow_name, job=job_name):
+                job = workflow(workflow_name)["jobs"][job_name]
+                self.assertEqual(job["environment"], expected)
+                verification = next(
+                    step for step in job["steps"]
+                    if step.get("uses") == "./.github/actions/verify-owner-environment"
+                )
+                self.assertIn("environment-name", verification["with"])
+
+        action = yaml.safe_load(
+            (ROOT / ".github/actions/verify-owner-environment/action.yml").read_text(
+                encoding="utf-8"
+            )
+        )
+        script = action["runs"]["steps"][0]["with"]["script"]
+        self.assertIn("data.can_admins_bypass !== false", script)
+        self.assertIn("reviewers.length !== 1", script)
+        self.assertIn("reviewers[0] !== context.repo.owner", script)
+
     def test_release_docker_cache_has_one_writer_and_legacy_read_fallback(self):
         steps = workflow("reusable-docker-image-platform.yml")["jobs"]["build"]["steps"]
         build = next(step for step in steps if step.get("id") == "build-candidate")
