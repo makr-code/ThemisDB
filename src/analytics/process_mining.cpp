@@ -2603,8 +2603,12 @@ ProcessMining::findSimilarPatterns(const std::vector<std::string> &pattern, cons
     std::sort(freq_sorted.begin(), freq_sorted.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
 
     // Convert to results
+    if (k <= 0) {
+        return {Status::OK(), {}};
+    }
+    const auto result_limit = static_cast<std::size_t>(k);
     for (const auto &[freq, data] : freq_sorted) {
-        if (results.size() >= k) {
+        if (results.size() >= result_limit) {
             break;
         }
         SimilarFragment frag;
@@ -2722,4 +2726,3 @@ void registerFunctions() {
 } // namespace ProcessMiningFunctions
 
 } // namespace themis
-

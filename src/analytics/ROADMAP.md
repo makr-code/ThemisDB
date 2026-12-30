@@ -93,11 +93,11 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   native provider. Define the supported
   AQL function surface and exact input/result/partial-error types, require
   collection authorization, and preserve tenant/collection/revision scope.
-  **Acceptance:** in configured core and Windows-stub builds, one real AQL
-  extract/discovery/conformance path or an explicit unsupported result is
-  discoverable and registered; malformed/missing documents produce explicit
-  completeness metadata; no stub is reported as a normal implementation.
-  A restart test and configured CTest result are required before closing.
+  **Acceptance:** configured native Linux and Windows builds execute one real
+  AQL extract/discovery/conformance path through parser registration; denied
+  collections return explicit access errors, and malformed/missing documents
+  produce explicit completeness metadata. A configured CTest result and a
+  restart test are required before closing.
   On 2026-12-07, CMake Tools could discover the module targets after activating
   `vscode-windows-debug`; the focused `themis_query`,
   `module_process_test_process_mining_extended_focused`, and

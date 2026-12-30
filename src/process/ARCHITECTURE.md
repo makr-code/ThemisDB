@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-04
+Last Updated: 2026-12-30
 Status: review
 Source_Level: level 1
 SOT_Domain: architecture-governance
@@ -189,13 +189,14 @@ is a general workflow orchestration service.
 
 3. **Collection events → analytics mining → saved model.**
    [`ProcessMining`](../../include/analytics/process_mining.h) borrows the DB.
-   Its non-stub [`extractEventLog`](../analytics/process_mining.cpp) scans
+   Its native [`extractEventLog`](../analytics/process_mining.cpp) scans
    `<collection>:` `BaseEntity` values and needs string case ID and activity
    plus integer timestamp milliseconds selected by `EventLogConfig`; resource
    and lifecycle are optional strings. It groups by case, stable-sorts by
    timestamp (ties retain scan order), and derives activity-sequence variants.
    An event has no event ID or model revision; missing fields and malformed
-   documents are skipped, with no completeness result. Its discovery and
+   documents are skipped and reported as aggregate completeness counts. Its
+   discovery and
    conformance APIs consume owned `EventLog`/`DiscoveredProcess` values;
    conformance maps node IDs to names and compares event activities to names.
    `saveAsProcessDefinition` writes BaseEntity records under
@@ -203,8 +204,8 @@ is a general workflow orchestration service.
    `proc:def:` JSON or the deployed `process:*` keys. Node/edge writes are
    unchecked and no cleanup is performed on replacement. Consequently this
    successful save alone does not supply the process manager or deployed
-   graph. The optional Windows stub returns explicit unsupported; current AQL
-   registration and extraction completeness are separately tracked by
+   graph. Linux and Windows use the same native mining implementation;
+   configured AQL execution and authorization evidence are tracked by
    [analytics](../analytics/ROADMAP.md#in-progress). The specific cross-owner
    model handoff is [PROC-FLOW-04](ROADMAP.md#process-functional-contract-follow-ups).
 
