@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-06"
-Last Updated: "2026-12-14"
+Last Updated: "2026-12-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -494,7 +494,17 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   has a separate implementation. Test the selected build configurations
   through the real AQL consumer, including error propagation and collection
   authorization; do not infer availability from headers or historic task
-  completion.
+  completion. Source review on 2026-12-30 found that
+  `tests/geo/test_aql_st_queryengine.cpp` exercises extraction, discovery,
+  conformance and collection denial through `QueryEngine::executeJoin` using
+  constructed ASTs, but skips the entire fixture on Windows. It therefore
+  proves neither Windows configuration nor parser-to-query execution.
+  `THEMIS_PROCESS_MINING_WINDOWS_STUB` is tested in the implementation, but
+  no CMake option or target definition for it was found. A Linux diagnostic
+  configure for focused testing failed at missing fmt; RocksDB was also
+  missing. Windows execution and a configured dependency set are still needed
+  before selecting and verifying the supported build matrix; this item remains
+  open and depends on the real AQL/provider integration tracked above.
 - [x] hardening of streaming and distributed runtime limits under sustained load (Target: Q3 2026)
   - [x] `max_open_windows` / `max_records_per_window` runtime limits added to TumblingWindow, SlidingWindow, HoppingWindow
   - [x] `max_open_sessions` / `max_records_per_session` runtime limits added to SessionWindow
