@@ -495,16 +495,17 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   through the real AQL consumer, including error propagation and collection
   authorization; do not infer availability from headers or historic task
   completion. Source review on 2026-12-30 found that
-  `tests/geo/test_aql_st_queryengine.cpp` exercises extraction, discovery,
-  conformance and collection denial through `QueryEngine::executeJoin` using
-  constructed ASTs, but skips the entire fixture on Windows. It therefore
-  proves neither Windows configuration nor parser-to-query execution.
-  `THEMIS_PROCESS_MINING_WINDOWS_STUB` is tested in the implementation, but
-  no CMake option or target definition for it was found. A Linux diagnostic
-  configure for focused testing failed at missing fmt; RocksDB was also
-  missing. Windows execution and a configured dependency set are still needed
-  before selecting and verifying the supported build matrix; this item remains
-  open and depends on the real AQL/provider integration tracked above.
+  `tests/geo/test_aql_st_queryengine.cpp` previously skipped its entire fixture
+  on Windows and exercised process mining only with constructed ASTs. The
+  process-mining tests now use `executeAql()` with parsed AQL and a separate
+  fixture, so native Windows builds are no longer skipped; the explicit stub
+  profile is not tested because no CMake option or target definition for
+  `THEMIS_PROCESS_MINING_WINDOWS_STUB` was found. It is not an advertised
+  supported build configuration; supported Windows builds are expected to
+  use the native implementation. Linux focused build configuration succeeds
+  in diagnostic mode after installing system dependencies, but the focused
+  target and Windows execution remain unverified. Keep this item open until
+  focused tests pass on Linux and the supported native Windows build.
 - [x] hardening of streaming and distributed runtime limits under sustained load (Target: Q3 2026)
   - [x] `max_open_windows` / `max_records_per_window` runtime limits added to TumblingWindow, SlidingWindow, HoppingWindow
   - [x] `max_open_sessions` / `max_records_per_session` runtime limits added to SessionWindow

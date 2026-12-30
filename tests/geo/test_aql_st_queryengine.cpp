@@ -90,27 +90,17 @@ TEST_F(AQLProcessMiningQueryEngineTest, ProcessMiningFunctionsRunThroughAql) {
     const auto result = executeAql(
         "FOR seed IN seeds "
         "LET event_log = PM_EXTRACT_LOG(\"events\") "
-#if defined(_WIN32) && defined(THEMIS_PROCESS_MINING_WINDOWS_STUB)
-        "RETURN event_log",
-#else
         "LET model = PM_DISCOVER_PROCESS(event_log) "
         "LET conformance = PM_CONFORMANCE(event_log, model) "
         "LET bpmn = PM_EXPORT_BPMN(model) "
         "RETURN {event_count: event_log.total_events, model: model, "
         "conformance: conformance, bpmn: bpmn}",
-#endif
         *engine);
 
     ASSERT_TRUE(result.has_value()) << result.error().message();
     ASSERT_TRUE(result->is_array()) << result->dump();
     ASSERT_EQ(result->size(), 1u);
     const auto& output = result->front();
-#if defined(_WIN32) && defined(THEMIS_PROCESS_MINING_WINDOWS_STUB)
-    ASSERT_TRUE(output.is_object()) << output.dump();
-    ASSERT_TRUE(output.contains("error")) << output.dump();
-    EXPECT_NE(output["error"].get<std::string>().find("not supported on Windows"),
-              std::string::npos);
-#else
     EXPECT_EQ(output["event_count"], 9);
     ASSERT_TRUE(output["model"].is_object()) << output.dump();
     EXPECT_FALSE(output["model"].contains("error")) << output.dump();
@@ -118,7 +108,6 @@ TEST_F(AQLProcessMiningQueryEngineTest, ProcessMiningFunctionsRunThroughAql) {
     EXPECT_TRUE(output["conformance"].contains("fitness")) << output.dump();
     ASSERT_TRUE(output["bpmn"].is_string()) << output.dump();
     EXPECT_NE(output["bpmn"].get<std::string>().find("definitions"), std::string::npos);
-#endif
 }
 
 TEST_F(AQLProcessMiningQueryEngineTest, ProcessMiningCollectionReadHonorsAccessPolicy) {
