@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-12-29"
+Last Updated: "2026-12-29"
+Status: "evidence"
+AI_Used: true
+AI_Models: "MAI Code 2"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend: MAI Code 2 (`mai-code-2`).
+
 # ThemisDB Release Baseline 12gb-vulkan-20261229
 
 - Commit: `2a00f8623384a1c5a5866040fdd7727442205834`
