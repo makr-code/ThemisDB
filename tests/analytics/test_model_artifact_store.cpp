@@ -1,11 +1,13 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,6 +19,8 @@
 #include "analytics/automl_training_executor.h"
 #include "storage/base_entity.h"
 #include "training/training_interfaces.h"
+
+#include <openssl/evp.h>
 
 using themis::RocksDBWrapper;
 using themisdb::analytics::ModelArtifactIdentity;
@@ -42,6 +46,58 @@ std::vector<uint8_t> toBytes(std::string_view value) {
     return {value.begin(), value.end()};
 }
 
+std::string validAutoMLPayload(double offset = 0.0) {
+    std::vector<themisdb::analytics::DataPoint> rows;
+    for (int index = 0; index < 8; ++index) {
+        themisdb::analytics::DataPoint row;
+        row.set("x", static_cast<double>(index));
+        row.set("target", offset + 2.0 * static_cast<double>(index));
+        rows.push_back(std::move(row));
+    }
+    themisdb::analytics::AutoMLConfig config;
+    config.target = "target";
+    config.task = themisdb::analytics::AutoMLTask::REGRESSION;
+    config.metric = themisdb::analytics::AutoMLMetric::R2;
+    config.max_trials = 1;
+    config.cv_folds = 2;
+    config.feature_engineering = false;
+    config.ensemble = false;
+    config.algorithms = {themisdb::analytics::ModelAlgorithm::LINEAR_REGRESSION};
+    themisdb::analytics::AutoML automl;
+    return automl.trainRegressor(rows, config).serialize();
+}
+
+std::string validForecastPayload() {
+    themisdb::analytics::TimeSeries series;
+    for (int index = 0; index < 12; ++index) {
+        series.push(
+            1'700'000'000'000LL + static_cast<int64_t>(index) * 60'000,
+            10.0 + static_cast<double>(index));
+    }
+    themisdb::analytics::ForecastModel model(
+        themisdb::analytics::ForecastMethod::LINEAR_REGRESSION);
+    model.fit(series);
+    return model.serialize();
+}
+
+std::string sha256Hex(std::string_view value) {
+    std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
+    unsigned int digest_size = 0;
+    if (EVP_Digest(
+            value.data(), value.size(), digest.data(), &digest_size,
+            EVP_sha256(), nullptr) != 1) {
+        throw std::runtime_error("SHA-256 failed");
+    }
+    constexpr char hex[] = "0123456789abcdef";
+    std::string encoded;
+    encoded.reserve(digest_size * 2);
+    for (unsigned int index = 0; index < digest_size; ++index) {
+        encoded.push_back(hex[digest[index] >> 4]);
+        encoded.push_back(hex[digest[index] & 0x0f]);
+    }
+    return encoded;
+}
+
 class ModelArtifactStoreTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -53,7 +109,7 @@ protected:
                                         .time_since_epoch().count()) +
                      "_" + std::to_string(id))).string();
         ASSERT_TRUE(openDatabase());
-        store_ = std::make_unique<ModelArtifactStore>(db_, 1024, 2);
+        store_ = std::make_unique<ModelArtifactStore>(db_, 1024 * 1024, 2);
     }
 
     void TearDown() override {
@@ -100,14 +156,14 @@ protected:
 
 TEST_F(ModelArtifactStoreTest, PersistsAndVerifiesImmutablePayloadAcrossRestart) {
     const ModelArtifactIdentity identity{"tenant-a", "automl", "classifier", "v1"};
-    const std::string payload("model\0bytes", 11);
+    const auto payload = validAutoMLPayload();
 
     EXPECT_EQ(store_->put(identity, payload), ModelArtifactStore::PutStatus::Stored);
     EXPECT_EQ(store_->put(identity, payload), ModelArtifactStore::PutStatus::Unchanged);
-    EXPECT_EQ(store_->put(identity, "different"),
+    EXPECT_EQ(store_->put(identity, validAutoMLPayload(1.0)),
               ModelArtifactStore::PutStatus::Conflict);
 
-    auto read = store_->get(identity, 1024);
+    auto read = store_->get(identity, 1024 * 1024);
     ASSERT_EQ(read.status, ModelArtifactStore::ReadStatus::Found);
     ASSERT_TRUE(read.artifact);
     EXPECT_EQ(read.artifact->payload, toBytes(payload));
@@ -116,12 +172,54 @@ TEST_F(ModelArtifactStoreTest, PersistsAndVerifiesImmutablePayloadAcrossRestart)
     store_.reset();
     db_.reset();
     ASSERT_TRUE(openDatabase());
-    store_ = std::make_unique<ModelArtifactStore>(db_, 1024, 2);
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024 * 1024, 2);
 
-    read = store_->get(identity, 1024);
+    read = store_->get(identity, 1024 * 1024);
     ASSERT_EQ(read.status, ModelArtifactStore::ReadStatus::Found);
     ASSERT_TRUE(read.artifact);
     EXPECT_EQ(read.artifact->payload, toBytes(payload));
+}
+
+TEST_F(ModelArtifactStoreTest, AdmitsOnlyInferenceReadyModelsForApprovedKinds) {
+    EXPECT_EQ(
+        store_->put({"tenant-a", "onnx", "model", "v1"},
+                    validAutoMLPayload()),
+        ModelArtifactStore::PutStatus::UnsupportedKind);
+    EXPECT_EQ(
+        store_->put({"tenant-a", "automl", "model", "v1"}, "not-an-automl-model"),
+        ModelArtifactStore::PutStatus::IncompatiblePayload);
+    EXPECT_EQ(
+        store_->put({"tenant-a", "forecast", "model", "v1"}, "not-a-forecast-model"),
+        ModelArtifactStore::PutStatus::IncompatiblePayload);
+    EXPECT_EQ(
+        store_->put(
+            {"tenant-a", "forecast", "forged", "v1"},
+            "method=0\nfitted=1\ntrain_n=0\n"
+            "lin_alpha=1\nlin_beta=1\nlin_sigma=0\n"),
+        ModelArtifactStore::PutStatus::IncompatiblePayload);
+    EXPECT_EQ(
+        store_->put(
+            {"tenant-a", "forecast", "too-short", "v1"},
+            "method=0\nfitted=1\ntrain_n=1\nts_0=1\n"
+            "lin_alpha=1\nlin_beta=1\nlin_sigma=0\n"),
+        ModelArtifactStore::PutStatus::IncompatiblePayload);
+    EXPECT_EQ(
+        store_->put(
+            {"tenant-a", "forecast", "oversized", "v1"},
+            "method=0\nfitted=1\ntrain_n=2147483647\n"),
+        ModelArtifactStore::PutStatus::IncompatiblePayload);
+
+    auto metadata_only = validAutoMLPayload();
+    const auto snapshot_start = metadata_only.find("snapshot_format=");
+    ASSERT_NE(snapshot_start, std::string::npos);
+    metadata_only.erase(snapshot_start);
+    EXPECT_EQ(
+        store_->put({"tenant-a", "automl", "metadata-only", "v1"}, metadata_only),
+        ModelArtifactStore::PutStatus::IncompatiblePayload);
+
+    EXPECT_EQ(
+        store_->get({"tenant-a", "automl", "model", "v1"}, 1024 * 1024).status,
+        ModelArtifactStore::ReadStatus::NotFound);
 }
 
 TEST_F(ModelArtifactStoreTest, RestoresForecastPredictionsAfterEntityRestart) {
@@ -551,17 +649,19 @@ TEST_F(ModelArtifactStoreTest, RestoresKNNServingAfterEntityRestart) {
 TEST_F(ModelArtifactStoreTest, TenantIdentitySeparatesOtherwiseIdenticalArtifactKeys) {
     const ModelArtifactIdentity tenant_a{"tenant-a", "automl", "model", "v1"};
     const ModelArtifactIdentity tenant_b{"tenant-b", "automl", "model", "v1"};
-    ASSERT_EQ(store_->put(tenant_a, "first"),
+    const auto first = validAutoMLPayload();
+    const auto second = validAutoMLPayload(1.0);
+    ASSERT_EQ(store_->put(tenant_a, first),
               ModelArtifactStore::PutStatus::Stored);
-    ASSERT_EQ(store_->put(tenant_b, "second"),
+    ASSERT_EQ(store_->put(tenant_b, second),
               ModelArtifactStore::PutStatus::Stored);
 
-    auto read_a = store_->get(tenant_a, 1024);
-    auto read_b = store_->get(tenant_b, 1024);
+    auto read_a = store_->get(tenant_a, 1024 * 1024);
+    auto read_b = store_->get(tenant_b, 1024 * 1024);
     ASSERT_EQ(read_a.status, ModelArtifactStore::ReadStatus::Found);
     ASSERT_EQ(read_b.status, ModelArtifactStore::ReadStatus::Found);
-    EXPECT_EQ(read_a.artifact->payload, toBytes("first"));
-    EXPECT_EQ(read_b.artifact->payload, toBytes("second"));
+    EXPECT_EQ(read_a.artifact->payload, toBytes(first));
+    EXPECT_EQ(read_b.artifact->payload, toBytes(second));
 
     const auto page = store_->listPage("tenant-a", 2);
     ASSERT_EQ(page.status, ModelArtifactStore::ListStatus::Ok);
@@ -572,25 +672,28 @@ TEST_F(ModelArtifactStoreTest, TenantIdentitySeparatesOtherwiseIdenticalArtifact
 TEST_F(ModelArtifactStoreTest, ArtifactKindIsPartOfImmutableIdentity) {
     const ModelArtifactIdentity automl{"tenant-a", "automl", "model", "v1"};
     const ModelArtifactIdentity forecast{"tenant-a", "forecast", "model", "v1"};
-    ASSERT_EQ(store_->put(automl, "automl bytes"),
+    const auto automl_payload = validAutoMLPayload();
+    const auto forecast_payload = validForecastPayload();
+    ASSERT_EQ(store_->put(automl, automl_payload),
               ModelArtifactStore::PutStatus::Stored);
-    ASSERT_EQ(store_->put(forecast, "forecast bytes"),
+    ASSERT_EQ(store_->put(forecast, forecast_payload),
               ModelArtifactStore::PutStatus::Stored);
 
-    const auto automl_read = store_->get(automl, 1024);
-    const auto forecast_read = store_->get(forecast, 1024);
+    const auto automl_read = store_->get(automl, 1024 * 1024);
+    const auto forecast_read = store_->get(forecast, 1024 * 1024);
     ASSERT_EQ(automl_read.status, ModelArtifactStore::ReadStatus::Found);
     ASSERT_EQ(forecast_read.status, ModelArtifactStore::ReadStatus::Found);
-    EXPECT_EQ(automl_read.artifact->payload, toBytes("automl bytes"));
-    EXPECT_EQ(forecast_read.artifact->payload, toBytes("forecast bytes"));
+    EXPECT_EQ(automl_read.artifact->payload, toBytes(automl_payload));
+    EXPECT_EQ(forecast_read.artifact->payload, toBytes(forecast_payload));
 }
 
 TEST_F(ModelArtifactStoreTest, ListsBoundedPagesInStableKeyOrder) {
-    ASSERT_EQ(store_->put({"tenant-a", "automl", "model", "v1"}, "one"),
+    const auto payload = validAutoMLPayload();
+    ASSERT_EQ(store_->put({"tenant-a", "automl", "model", "v1"}, payload),
               ModelArtifactStore::PutStatus::Stored);
-    ASSERT_EQ(store_->put({"tenant-a", "automl", "model", "v2"}, "two"),
+    ASSERT_EQ(store_->put({"tenant-a", "automl", "model", "v2"}, payload),
               ModelArtifactStore::PutStatus::Stored);
-    ASSERT_EQ(store_->put({"tenant-a", "automl", "model", "v3"}, "three"),
+    ASSERT_EQ(store_->put({"tenant-a", "automl", "model", "v3"}, payload),
               ModelArtifactStore::PutStatus::Stored);
 
     const auto first_page = store_->listPage("tenant-a", 2);
@@ -615,20 +718,21 @@ TEST_F(ModelArtifactStoreTest, ListsBoundedPagesInStableKeyOrder) {
 
 TEST_F(ModelArtifactStoreTest, TombstoneHidesArtifactAndPreventsRecreation) {
     const ModelArtifactIdentity identity{"tenant-a", "automl", "model", "v1"};
-    ASSERT_EQ(store_->put(identity, "payload"), ModelArtifactStore::PutStatus::Stored);
+    const auto payload = validAutoMLPayload();
+    ASSERT_EQ(store_->put(identity, payload), ModelArtifactStore::PutStatus::Stored);
 
     EXPECT_EQ(store_->tombstone(identity),
               ModelArtifactStore::TombstoneStatus::Tombstoned);
     store_.reset();
     db_.reset();
     ASSERT_TRUE(openDatabase());
-    store_ = std::make_unique<ModelArtifactStore>(db_, 1024, 2);
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024 * 1024, 2);
 
     EXPECT_EQ(store_->tombstone(identity),
               ModelArtifactStore::TombstoneStatus::AlreadyTombstoned);
-    EXPECT_EQ(store_->get(identity, 1024).status,
+    EXPECT_EQ(store_->get(identity, 1024 * 1024).status,
               ModelArtifactStore::ReadStatus::Tombstoned);
-    EXPECT_EQ(store_->put(identity, "payload"),
+    EXPECT_EQ(store_->put(identity, payload),
               ModelArtifactStore::PutStatus::Conflict);
 
     const auto page = store_->listPage("tenant-a", 2);
@@ -641,7 +745,8 @@ TEST_F(ModelArtifactStoreTest, RetentionGateIsFailClosedAndSurvivesRestart) {
     using Status = ModelArtifactStore::RetentionStatus;
     using Policy = themisdb::analytics::ModelArtifactRetentionPolicy;
     const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
-    ASSERT_EQ(store_->put(id, "payload"), ModelArtifactStore::PutStatus::Stored);
+    const auto payload = validAutoMLPayload();
+    ASSERT_EQ(store_->put(id, payload), ModelArtifactStore::PutStatus::Stored);
     EXPECT_EQ(store_->assessRetention(id), Status::NotTombstoned);
     EXPECT_EQ(store_->assessRetention(id, Policy{0}), Status::InvalidInput);
     ASSERT_EQ(store_->tombstone(id), ModelArtifactStore::TombstoneStatus::Tombstoned);
@@ -666,10 +771,11 @@ TEST_F(ModelArtifactStoreTest, RetentionGateIsFailClosedAndSurvivesRestart) {
     store_.reset();
     db_.reset();
     ASSERT_TRUE(openDatabase());
-    store_ = std::make_unique<ModelArtifactStore>(db_, 1024, 2);
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024 * 1024, 2);
     EXPECT_EQ(store_->assessRetention(id, Policy{1}), Status::Elapsed);
     EXPECT_EQ(store_->assessRetention(id), Status::Retained);
-    EXPECT_EQ(store_->get(id, 1024).status, ModelArtifactStore::ReadStatus::Tombstoned);
+    EXPECT_EQ(store_->get(id, 1024 * 1024).status,
+              ModelArtifactStore::ReadStatus::Tombstoned);
 
     entity.setField("tombstoned_at_unix_ms", std::numeric_limits<int64_t>::max());
     ASSERT_TRUE(db_->put(key, entity.serialize()));
@@ -682,7 +788,8 @@ TEST_F(ModelArtifactStoreTest, RetentionGateIsFailClosedAndSurvivesRestart) {
 TEST_F(ModelArtifactStoreTest, UndatedTombstonesDoNotPassFiniteRetention) {
     using Status = ModelArtifactStore::RetentionStatus;
     const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
-    ASSERT_EQ(store_->put(id, "payload"), ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->put(id, validAutoMLPayload()),
+              ModelArtifactStore::PutStatus::Stored);
     const auto key = artifactKey(id);
     const auto bytes = db_->get(key);
     ASSERT_TRUE(bytes);
@@ -700,7 +807,8 @@ TEST_F(ModelArtifactStoreTest, RemovesOnlyExpectedAliasEvenWhenTargetIsTombstone
     const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
     const ModelArtifactAliasIdentity alias{"tenant-a", "automl", "model", "prod"};
     const ModelArtifactAliasIdentity other{"tenant-b", "automl", "model", "prod"};
-    ASSERT_EQ(store_->put(id, "payload"), ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->put(id, validAutoMLPayload()),
+              ModelArtifactStore::PutStatus::Stored);
     ASSERT_EQ(store_->promoteAlias(alias, "v1", std::nullopt),
               ModelArtifactStore::AliasPromoteStatus::Promoted);
     ASSERT_EQ(store_->tombstone(id), ModelArtifactStore::TombstoneStatus::Tombstoned);
@@ -711,15 +819,17 @@ TEST_F(ModelArtifactStoreTest, RemovesOnlyExpectedAliasEvenWhenTargetIsTombstone
     store_.reset();
     db_.reset();
     ASSERT_TRUE(openDatabase());
-    store_ = std::make_unique<ModelArtifactStore>(db_, 1024, 2);
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024 * 1024, 2);
     EXPECT_EQ(store_->removeAlias(alias, "v1"), Status::NotFound);
-    EXPECT_EQ(store_->get(id, 1024).status, ModelArtifactStore::ReadStatus::Tombstoned);
+    EXPECT_EQ(store_->get(id, 1024 * 1024).status,
+              ModelArtifactStore::ReadStatus::Tombstoned);
 }
 
 TEST_F(ModelArtifactStoreTest, ServingLeasesBlockPurgeAndExpireWithoutBlocking) {
     using Policy = themisdb::analytics::ModelArtifactRetentionPolicy;
     const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
-    ASSERT_EQ(store_->put(id, "payload"), ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->put(id, validAutoMLPayload()),
+              ModelArtifactStore::PutStatus::Stored);
     ASSERT_EQ(store_->tombstone(id), ModelArtifactStore::TombstoneStatus::Tombstoned);
 
     const auto key = artifactKey(id);
@@ -732,7 +842,7 @@ TEST_F(ModelArtifactStoreTest, ServingLeasesBlockPurgeAndExpireWithoutBlocking) 
               ModelArtifactStore::ServingLeaseStatus::Tombstoned);
 
     ASSERT_EQ(store_->put(
-                  {"tenant-a", "automl", "model", "v2"}, "payload"),
+                  {"tenant-a", "automl", "model", "v2"}, validAutoMLPayload()),
               ModelArtifactStore::PutStatus::Stored);
     EXPECT_EQ(store_->acquireServingLease(
                   {"tenant-a", "automl", "model", "v2"}, "lease-live", 60 * 1000),
@@ -755,7 +865,7 @@ TEST_F(ModelArtifactStoreTest, ServingLeasesBlockPurgeAndExpireWithoutBlocking) 
                   {"tenant-a", "automl", "model", "v2"}, Policy{1}),
               ModelArtifactStore::PurgeStatus::Purged);
     EXPECT_EQ(store_->get(
-                  {"tenant-a", "automl", "model", "v2"}, 1024).status,
+                  {"tenant-a", "automl", "model", "v2"}, 1024 * 1024).status,
               ModelArtifactStore::ReadStatus::NotFound);
 }
 
@@ -764,7 +874,8 @@ TEST_F(ModelArtifactStoreTest, PurgeRejectsAliasReferenceAndAllowsAliasFreeArtif
     const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
     const ModelArtifactAliasIdentity alias{
         "tenant-a", "automl", "model", "production"};
-    ASSERT_EQ(store_->put(id, "payload"), ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->put(id, validAutoMLPayload()),
+              ModelArtifactStore::PutStatus::Stored);
     ASSERT_EQ(store_->promoteAlias(alias, "v1", std::nullopt),
               ModelArtifactStore::AliasPromoteStatus::Promoted);
     ASSERT_EQ(store_->tombstone(id), ModelArtifactStore::TombstoneStatus::Tombstoned);
@@ -784,21 +895,24 @@ TEST_F(ModelArtifactStoreTest, PurgeRejectsAliasReferenceAndAllowsAliasFreeArtif
 
 TEST_F(ModelArtifactStoreTest, EnforcesPayloadAndReadLimitsAndDetectsCorruption) {
     const ModelArtifactIdentity identity{"tenant-a", "automl", "model", "v1"};
-    EXPECT_EQ(store_->put(identity, std::string(1025, 'x')),
+    store_ = std::make_unique<ModelArtifactStore>(db_, 4, 2);
+    EXPECT_EQ(store_->put(identity, std::string(5, 'x')),
               ModelArtifactStore::PutStatus::InvalidInput);
-    ASSERT_EQ(store_->put(identity, "payload"),
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024 * 1024, 2);
+    ASSERT_EQ(store_->put(identity, validAutoMLPayload()),
               ModelArtifactStore::PutStatus::Stored);
     EXPECT_EQ(store_->get(identity, 3).status,
               ModelArtifactStore::ReadStatus::TooLarge);
 
     ASSERT_TRUE(db_->put(artifactKey(identity), toBytes("modified")));
-    EXPECT_EQ(store_->get(identity, 1024).status,
+    EXPECT_EQ(store_->get(identity, 1024 * 1024).status,
               ModelArtifactStore::ReadStatus::Corrupt);
 }
 
 TEST_F(ModelArtifactStoreTest, AppliesCurrentPayloadBoundBeforeReturningStoredBytes) {
     const ModelArtifactIdentity identity{"tenant-a", "automl", "model", "v1"};
-    ASSERT_EQ(store_->put(identity, "payload"),
+    const auto payload = validAutoMLPayload();
+    ASSERT_EQ(store_->put(identity, payload),
               ModelArtifactStore::PutStatus::Stored);
 
     store_.reset();
@@ -806,21 +920,22 @@ TEST_F(ModelArtifactStoreTest, AppliesCurrentPayloadBoundBeforeReturningStoredBy
     ASSERT_TRUE(openDatabase());
     store_ = std::make_unique<ModelArtifactStore>(db_, 3, 2);
 
-    EXPECT_EQ(store_->get(identity, 1024).status,
+    EXPECT_EQ(store_->get(identity, 1024 * 1024).status,
               ModelArtifactStore::ReadStatus::TooLarge);
     EXPECT_EQ(store_->put(identity, "new"),
               ModelArtifactStore::PutStatus::TooLarge);
     EXPECT_EQ(store_->tombstone(identity),
               ModelArtifactStore::TombstoneStatus::TooLarge);
 
-    store_ = std::make_unique<ModelArtifactStore>(db_, 1024, 2);
-    EXPECT_EQ(store_->put(identity, "payload"),
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024 * 1024, 2);
+    EXPECT_EQ(store_->put(identity, payload),
               ModelArtifactStore::PutStatus::Unchanged);
 }
 
 TEST_F(ModelArtifactStoreTest, DetectsCorruptionBeforeDifferentLengthConflict) {
     const ModelArtifactIdentity identity{"tenant-a", "automl", "model", "v1"};
-    ASSERT_EQ(store_->put(identity, "payload"), ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->put(identity, validAutoMLPayload()),
+              ModelArtifactStore::PutStatus::Stored);
     const auto key = artifactKey(identity);
     const auto bytes = db_->get(key);
     ASSERT_TRUE(bytes);
@@ -828,31 +943,36 @@ TEST_F(ModelArtifactStoreTest, DetectsCorruptionBeforeDifferentLengthConflict) {
     entity.setField("payload", toBytes("damaged"));
     ASSERT_TRUE(db_->put(key, entity.serialize()));
 
-    EXPECT_EQ(store_->put(identity, "new"), ModelArtifactStore::PutStatus::Corrupt);
-    EXPECT_EQ(store_->get(identity, 1024).status, ModelArtifactStore::ReadStatus::Corrupt);
+    EXPECT_EQ(store_->put(identity, validAutoMLPayload(1.0)),
+              ModelArtifactStore::PutStatus::Corrupt);
+    EXPECT_EQ(store_->get(identity, 1024 * 1024).status,
+              ModelArtifactStore::ReadStatus::Corrupt);
     const auto after = db_->get(key);
     ASSERT_TRUE(after);
     EXPECT_EQ(*after, entity.serialize());
 }
 
 TEST_F(ModelArtifactStoreTest, DistinguishesMissingAndUnavailableStorage) {
-    EXPECT_EQ(store_->get({"tenant-a", "automl", "model", "missing"}, 1024).status,
+    EXPECT_EQ(store_->get(
+                  {"tenant-a", "automl", "model", "missing"}, 1024 * 1024).status,
               ModelArtifactStore::ReadStatus::NotFound);
     EXPECT_EQ(store_->tombstone({"tenant-a", "automl", "model", "missing"}),
               ModelArtifactStore::TombstoneStatus::NotFound);
 
     db_->close();
-    EXPECT_EQ(store_->get({"tenant-a", "automl", "model", "v1"}, 1024).status,
+    EXPECT_EQ(store_->get(
+                  {"tenant-a", "automl", "model", "v1"}, 1024 * 1024).status,
               ModelArtifactStore::ReadStatus::StorageError);
     EXPECT_EQ(store_->listPage("tenant-a", 1).status,
               ModelArtifactStore::ListStatus::StorageError);
-    EXPECT_EQ(store_->put({"tenant-a", "automl", "model", "v1"}, "payload"),
+    EXPECT_EQ(store_->put(
+                  {"tenant-a", "automl", "model", "v1"}, validAutoMLPayload()),
               ModelArtifactStore::PutStatus::StorageError);
 }
 
 TEST_F(ModelArtifactStoreTest, PersistsArtifactAsOneBaseEntityWithBinaryPayload) {
     const ModelArtifactIdentity identity{"tenant-a", "forecast", "sales", "v7"};
-    const std::string payload("serialized\0model", 16);
+    const auto payload = validForecastPayload();
     ASSERT_EQ(store_->put(identity, payload), ModelArtifactStore::PutStatus::Stored);
 
     const auto entity_bytes = db_->get(artifactKey(identity));
@@ -893,8 +1013,10 @@ TEST_F(ModelArtifactStoreTest, CompareAndSwapsAliasAndResolvesExactVersionAcross
     const ModelArtifactIdentity v1{"tenant-a", "automl", "risk", "v1"};
     const ModelArtifactIdentity v2{"tenant-a", "automl", "risk", "v2"};
     const ModelArtifactAliasIdentity alias{"tenant-a", "automl", "risk", "production"};
-    ASSERT_EQ(store_->put(v1, "old"), ModelArtifactStore::PutStatus::Stored);
-    ASSERT_EQ(store_->put(v2, "new"), ModelArtifactStore::PutStatus::Stored);
+    const auto old_payload = validAutoMLPayload();
+    const auto new_payload = validAutoMLPayload(1.0);
+    ASSERT_EQ(store_->put(v1, old_payload), ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->put(v2, new_payload), ModelArtifactStore::PutStatus::Stored);
 
     EXPECT_EQ(store_->promoteAlias(alias, "missing", std::nullopt),
               ModelArtifactStore::AliasPromoteStatus::TargetNotFound);
@@ -921,45 +1043,81 @@ TEST_F(ModelArtifactStoreTest, CompareAndSwapsAliasAndResolvesExactVersionAcross
               std::optional<std::string>("v2"));
     EXPECT_FALSE(alias_entity.hasField("payload"));
 
-    const auto resolved = store_->getAlias(alias, 1024);
+    const auto resolved = store_->getAlias(alias, 1024 * 1024);
     ASSERT_EQ(resolved.status, ModelArtifactStore::AliasReadStatus::Found);
     ASSERT_TRUE(resolved.artifact);
     EXPECT_EQ(resolved.artifact->identity.tenant_id, v2.tenant_id);
     EXPECT_EQ(resolved.artifact->identity.artifact_kind, v2.artifact_kind);
     EXPECT_EQ(resolved.artifact->identity.model_id, v2.model_id);
     EXPECT_EQ(resolved.artifact->identity.version, v2.version);
-    EXPECT_EQ(resolved.artifact->payload, toBytes("new"));
+    EXPECT_EQ(resolved.artifact->payload, toBytes(new_payload));
 
     const ModelArtifactAliasIdentity other_tenant{
         "tenant-b", "automl", "risk", "production"};
-    EXPECT_EQ(store_->getAlias(other_tenant, 1024).status,
+    EXPECT_EQ(store_->getAlias(other_tenant, 1024 * 1024).status,
               ModelArtifactStore::AliasReadStatus::NotFound);
 
     store_.reset();
     db_.reset();
     ASSERT_TRUE(openDatabase());
-    store_ = std::make_unique<ModelArtifactStore>(db_, 1024, 2);
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024 * 1024, 2);
 
-    const auto restored = store_->getAlias(alias, 1024);
+    const auto restored = store_->getAlias(alias, 1024 * 1024);
     ASSERT_EQ(restored.status, ModelArtifactStore::AliasReadStatus::Found);
     ASSERT_TRUE(restored.artifact);
     EXPECT_EQ(restored.artifact->identity.tenant_id, v2.tenant_id);
     EXPECT_EQ(restored.artifact->identity.artifact_kind, v2.artifact_kind);
     EXPECT_EQ(restored.artifact->identity.model_id, v2.model_id);
     EXPECT_EQ(restored.artifact->identity.version, v2.version);
-    EXPECT_EQ(restored.artifact->payload, toBytes("new"));
+    EXPECT_EQ(restored.artifact->payload, toBytes(new_payload));
+}
+
+TEST_F(ModelArtifactStoreTest, RejectsLegacyIncompatibleAliasTargets) {
+    const ModelArtifactIdentity identity{"tenant-a", "automl", "risk", "legacy"};
+    const ModelArtifactAliasIdentity alias{
+        "tenant-a", "automl", "risk", "production"};
+    ASSERT_EQ(store_->put(identity, validAutoMLPayload()),
+              ModelArtifactStore::PutStatus::Stored);
+
+    const auto key = artifactKey(identity);
+    auto entity = themis::BaseEntity::deserialize(key, *db_->get(key));
+    const std::string incompatible = "legacy metadata only";
+    entity.setField("payload", toBytes(incompatible));
+    entity.setField("payload_size", static_cast<int64_t>(incompatible.size()));
+    entity.setField("sha256", sha256Hex(incompatible));
+    ASSERT_TRUE(db_->put(key, entity.serialize()));
+
+    EXPECT_EQ(store_->promoteAlias(alias, "legacy", std::nullopt),
+              ModelArtifactStore::AliasPromoteStatus::TargetIncompatible);
+
+    const auto alias_entity = themis::BaseEntity::fromJson(
+        aliasKey(alias),
+        nlohmann::json{
+            {"_type", "ML_MODEL_ARTIFACT_ALIAS"},
+            {"tenant_id", "tenant-a"},
+            {"artifact_kind", "automl"},
+            {"model_id", "risk"},
+            {"alias", "production"},
+            {"version", "legacy"},
+            {"schema_version", int64_t{1}}
+        }.dump());
+    ASSERT_TRUE(db_->put(aliasKey(alias), alias_entity.serialize()));
+    EXPECT_EQ(store_->getAlias(alias, 1024 * 1024).status,
+              ModelArtifactStore::AliasReadStatus::TargetIncompatible);
 }
 
 TEST_F(ModelArtifactStoreTest, TombstonedTargetsCannotBePromotedOrResolved) {
     const ModelArtifactIdentity identity{"tenant-a", "automl", "risk", "v1"};
     const ModelArtifactAliasIdentity alias{"tenant-a", "automl", "risk", "production"};
-    ASSERT_EQ(store_->put(identity, "data"), ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->put(identity, validAutoMLPayload()),
+              ModelArtifactStore::PutStatus::Stored);
     ASSERT_EQ(store_->tombstone(identity), ModelArtifactStore::TombstoneStatus::Tombstoned);
     EXPECT_EQ(store_->promoteAlias(alias, "v1", std::nullopt),
               ModelArtifactStore::AliasPromoteStatus::TargetTombstoned);
 
     const ModelArtifactIdentity active{"tenant-a", "automl", "risk", "v2"};
-    ASSERT_EQ(store_->put(active, "next"), ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->put(active, validAutoMLPayload(1.0)),
+              ModelArtifactStore::PutStatus::Stored);
     ASSERT_EQ(store_->promoteAlias(alias, "v2", std::nullopt),
               ModelArtifactStore::AliasPromoteStatus::Promoted);
     ASSERT_EQ(store_->tombstone(active), ModelArtifactStore::TombstoneStatus::Tombstoned);
@@ -1460,10 +1618,34 @@ TEST_F(ModelArtifactStoreTest, TrainingRunTransitionsAreRestrictedAndCompareAndS
               Transition::Updated);
 }
 
+TEST_F(ModelArtifactStoreTest, IncompatibleTrainingOutputDoesNotPublishOrCompleteRun) {
+    using themis::training::JobStatus;
+    const TrainingRunIdentity run{"tenant-a", "invalid-output"};
+    const ModelArtifactIdentity output{
+        "tenant-a", "automl", "risk", "v-incompatible"};
+    ASSERT_EQ(store_->createTrainingRun(
+                  run, InternalDatasetRevisionRef{"events", "revision-1"}),
+              ModelArtifactStore::TrainingRunCreateStatus::Created);
+    ASSERT_EQ(store_->transitionTrainingRun(
+                  run, JobStatus::Queued, JobStatus::Running),
+              ModelArtifactStore::TrainingRunTransitionStatus::Updated);
+
+    EXPECT_EQ(store_->completeTrainingRun(run, output, "invalid model"),
+              ModelArtifactStore::TrainingRunFinalizeStatus::ArtifactIncompatible);
+    EXPECT_EQ(store_->get(output, 1024 * 1024).status,
+              ModelArtifactStore::ReadStatus::NotFound);
+    const auto stored = store_->getTrainingRun(run);
+    ASSERT_EQ(stored.status, ModelArtifactStore::TrainingRunReadStatus::Found);
+    ASSERT_TRUE(stored.run);
+    EXPECT_EQ(stored.run->status, JobStatus::Running);
+    EXPECT_FALSE(stored.run->output_artifact);
+}
+
 TEST_F(ModelArtifactStoreTest, CorruptTargetsCannotBePromoted) {
     const ModelArtifactIdentity identity{"tenant-a", "automl", "risk", "v1"};
     const ModelArtifactAliasIdentity alias{"tenant-a", "automl", "risk", "production"};
-    ASSERT_EQ(store_->put(identity, "data"), ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->put(identity, validAutoMLPayload()),
+              ModelArtifactStore::PutStatus::Stored);
     const auto key = artifactKey(identity);
     const auto bytes = db_->get(key);
     ASSERT_TRUE(bytes);
@@ -1473,7 +1655,7 @@ TEST_F(ModelArtifactStoreTest, CorruptTargetsCannotBePromoted) {
 
     EXPECT_EQ(store_->promoteAlias(alias, "v1", std::nullopt),
               ModelArtifactStore::AliasPromoteStatus::Corrupt);
-    EXPECT_EQ(store_->getAlias(alias, 1024).status,
+    EXPECT_EQ(store_->getAlias(alias, 1024 * 1024).status,
               ModelArtifactStore::AliasReadStatus::NotFound);
 }
 

@@ -19,6 +19,7 @@
 #include "analytics/forecasting.h"
 
 #include <cmath>
+#include <stdexcept>
 #include <vector>
 
 using namespace themisdb::analytics;
@@ -1130,4 +1131,26 @@ TEST(ForecastingBatchStreamingTests, AutoTune_HW_ProducesFiniteForecast) {
         EXPECT_FALSE(std::isnan(fp.value));
         EXPECT_FALSE(std::isinf(fp.value));
     }
+}
+
+TEST(ForecastingSerializationTests, RejectsForgedAndUnboundedFittedState) {
+    EXPECT_THROW(
+        ForecastModel::deserialize(
+            "method=0\nfitted=1\ntrain_n=0\n"
+            "lin_alpha=1\nlin_beta=1\nlin_sigma=0\n"),
+        std::runtime_error);
+    EXPECT_THROW(
+        ForecastModel::deserialize(
+            "method=0\nfitted=1\ntrain_n=1\nts_0=1\n"
+            "lin_alpha=1\nlin_beta=1\nlin_sigma=0\n"),
+        std::runtime_error);
+    EXPECT_THROW(
+        ForecastModel::deserialize(
+            "method=0\nfitted=1\ntrain_n=2147483647\n"),
+        std::runtime_error);
+    EXPECT_THROW(
+        ForecastModel::deserialize(
+            "method=0\nfitted=1\ntrain_n=1\nts_0=1\n"
+            "lin_alpha=inf\nlin_beta=1\nlin_sigma=0\n"),
+        std::exception);
 }

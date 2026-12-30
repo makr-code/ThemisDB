@@ -321,9 +321,15 @@ public:
      */
     std::string serialize() const;
     /**
-     * @brief Deserialize.
-     * @param[in] data Input parameter.
-     * @return Return value.
+     * @brief Restores a serialized forecast model with bounded structural validation.
+     * @param data Key/value forecast snapshot with finite values and element counts
+     *        bounded by the number of records in the supplied payload.
+     * @return Restored model; fitted snapshots require training timestamps and the
+     *         method-specific state fields.
+     * @throws std::runtime_error for checksum mismatch, malformed or unsupported
+     *         values, missing fitted-model state, or impossible vector counts.
+     * @note Legacy snapshots without a checksum remain supported for compatibility,
+     *       but still pass structural and finite-value validation.
      */
     static ForecastModel deserialize(const std::string& data);
 

@@ -297,8 +297,9 @@ skipped. The end-to-end regression test covers training, canonical
 `BaseEntity` persistence, database reopen, digest-verified read, serving load
 and prediction parity.
 
-This store is only the persistence core, not the complete lifecycle or
-transport-facing provider. The HTTP server now exposes an authenticated,
+This store is the internal RocksDB repository and lifecycle provider for the
+approved immutable AutoML/forecast slice; it is not a public C++ or transport
+provider. The HTTP server exposes an authenticated,
 tenant-scoped CRUD adapter over this store at `/api/v1/ml/artifacts`; the host
 derives tenant identity from the authorized token context and does not accept a
 caller-selected tenant. It also exposes compare-and-swap alias promotion and
@@ -307,9 +308,12 @@ metadata is a separate BaseEntity, and resolution returns digest-verified bytes
 for the exact target version without fallback. Request/response payloads use
 the existing `THEMIS_MAX_BODY_BYTES` bound, and list pages use
 `THEMIS_ANALYTICS_ARTIFACT_MAX_PAGE_SIZE` (default 100). Payload transfer is
-buffered, and the adapter accepts opaque bytes without model-format validation.
-Thus store state `ACTIVE` means retrievable and digest-verified, not validated
-or automatically loaded into `ModelServingEngine`. Authenticated AQL provides
+buffered. Publication admits only deserialized, trained `automl` snapshots and
+fitted `forecast` snapshots. Alias promotion and resolution repeat the
+kind-aware inference-readiness check, and incompatible legacy targets fail
+closed. Thus store state `ACTIVE` means retrievable, digest-verified and
+admission-compatible, but not automatically loaded into `ModelServingEngine`.
+Authenticated AQL provides
 pinned read-only inference, while `automl-artifact-inference` is caller-side
 Skill guidance only. Per-tenant cardinality/total-byte quotas, authoritative
 dataset lineage, automatic serving activation, retention, purge and recovery

@@ -138,8 +138,8 @@ This section is a target contract, not a declaration of an existing public API.
 its keys are exact `(name, version)` pairs, including when either contains
 colons. The `makeModelKey()` display string is not an identity key.
 `ForecastModel::serialize()` is a snapshot, not durable storage. The internal
-`src/analytics/model_artifact_store.*` supplies a bounded RocksDB
-create/read/list/tombstone slice. Each artifact's metadata and binary payload
+`src/analytics/model_artifact_store.*` supplies the internal artifact repository
+and lifecycle provider. Each artifact's metadata and binary payload
 are fields in one canonical `BaseEntity` record. The HTTP server now exposes a
 bounded adapter at `GET /api/v1/ml/artifacts`,
 `GET|PUT|DELETE /api/v1/ml/artifacts/{kind}/{model_id}/{version}`. `PUT`
@@ -162,8 +162,14 @@ authenticated tenant fails closed. `THEMIS_MAX_BODY_BYTES` bounds buffered
 request/response payloads, and
 `THEMIS_ANALYTICS_ARTIFACT_MAX_PAGE_SIZE` sets the list cap (default 100).
 These limits do not establish a model-size SLO or per-tenant storage quota.
-The adapter treats the bytes as opaque: it does not validate serializer
-format/schema and stored `ACTIVE` means readable, not approved for inference.
+Publication is fail-closed by approved artifact kind. `automl` accepts only a
+successfully deserialized, trained AutoML snapshot; `forecast` accepts only a
+successfully deserialized, fitted forecast snapshot. Unknown kinds and
+malformed, unsupported, or metadata-only snapshots return 422 and are not
+stored. Existing immutable identities still return 409 when a different payload
+is submitted. `ACTIVE` means digest-verified and admission-compatible, but it
+does not automatically load the in-memory serving registry or establish signer
+provenance.
 `AutoMLModel::serialize()` stores versioned inference snapshots for trained
 `LINEAR_REGRESSION`, `LOGISTIC_REGRESSION`, `DECISION_TREE`, `RANDOM_FOREST`
 and `KNN` models. Gradient-boosting snapshots preserve the base value,
@@ -182,9 +188,10 @@ values and feature importance; deserialization validates dimensions, tree
 topology, boosting stages, KNN row/target consistency, task/class identity
 and finite values before restoring them. Unsupported algorithms and legacy
 metadata-only snapshots remain untrained and are rejected by
-`ModelServingEngine`, even when their SHA-256 matches. The HTTP adapter does not
-validate snapshot compatibility or automatically activate artifacts in the
-serving registry.
+`ModelServingEngine`, even when their SHA-256 matches. The repository validates
+the same artifact-kind compatibility before publication and again when
+promoting or resolving a serving alias. It does not automatically activate the
+in-memory serving registry.
 Direct AutoML prediction and explanation also throw `std::logic_error` for
 untrained or moved-from instances, including empty batch requests.
 Inference maps the original feature names by their training positions; a

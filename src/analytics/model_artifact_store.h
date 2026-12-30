@@ -100,6 +100,8 @@ public:
         Unchanged,
         Conflict,
         InvalidInput,
+        UnsupportedKind,
+        IncompatiblePayload,
         Corrupt,
         StorageError,
         TooLarge
@@ -155,6 +157,7 @@ public:
         Conflict,
         TargetNotFound,
         TargetTombstoned,
+        TargetIncompatible,
         TooLarge,
         InvalidInput,
         Corrupt,
@@ -170,6 +173,7 @@ public:
         NotFound,
         TargetNotFound,
         TargetTombstoned,
+        TargetIncompatible,
         TooLarge,
         InvalidInput,
         Corrupt,
@@ -292,6 +296,7 @@ public:
         InvalidTransition,
         NotFound,
         InvalidInput,
+        ArtifactIncompatible,
         Corrupt,
         StorageError
     };
@@ -354,14 +359,16 @@ public:
      *        each at most 1024 bytes.
      * @param payload Complete serialized payload; its byte size must not exceed the store limit.
      * @return Stored for new content, Unchanged for an identical retry, Conflict for a
-     *         different payload at an existing identity, Corrupt for inconsistent stored
-     *         metadata/payload, TooLarge when an existing active artifact exceeds the
-     *         current store limit, or an explicit validation/storage error.
+     *         different payload at an existing identity, UnsupportedKind for a kind outside
+     *         the approved AutoML/forecast contract, IncompatiblePayload for malformed or
+     *         non-inference-ready snapshots, Corrupt for inconsistent stored metadata/payload,
+     *         TooLarge when an artifact exceeds the limit, or an explicit validation/storage
+     *         error.
      * @throws std::runtime_error if SHA-256 computation fails.
      * @note Replays with identical bytes are idempotent and do not rewrite the entity. A
      *       tombstoned identity cannot be recreated or overwritten. Payload format is not
-     *       deserialized or validated here; the storage layer can accept an empty byte sequence.
-     *       Oversized existing payloads are not integrity-verified.
+     *       accepted before writing. Only trained AutoML and fitted forecast snapshots are
+     *       admitted. Oversized existing payloads are not integrity-verified.
      */
     [[nodiscard]] PutStatus put(
         const ModelArtifactIdentity& identity,
@@ -418,10 +425,11 @@ public:
      * @param expected_version Expected prior alias version, or nullopt to create an
      *        absent alias. It must match even when the requested target is already current.
      * @return Promoted or Unchanged on success; Conflict for a failed compare-and-swap;
-     *         target, integrity, validation and storage failures remain distinct.
+     *         target compatibility, integrity, validation and storage failures remain distinct.
      * @throws std::runtime_error if SHA-256 computation fails while validating the target.
      * @note Alias metadata is a BaseEntity and the target must remain readable at the
-     *       transaction snapshot. This does not load the in-memory serving cache.
+     *       transaction snapshot. The target must deserialize as a trained AutoML or fitted
+     *       forecast model for its kind. This does not load the in-memory serving cache.
      */
     [[nodiscard]] AliasPromoteStatus promoteAlias(
         const ModelArtifactAliasIdentity& identity,
@@ -489,7 +497,7 @@ public:
      *        value and the store's configured payload limit.
      * @return Found with the exact immutable version and verified bytes, or a status
      *         distinguishing missing aliases/targets, tombstones, size, corruption and
-     *         storage failures. No stale-version fallback is performed.
+     *         compatibility and storage failures. No stale-version fallback is performed.
      * @throws std::runtime_error if SHA-256 computation fails.
      */
     [[nodiscard]] AliasReadResult getAlias(
@@ -618,9 +626,10 @@ public:
      * @brief Atomically publishes one exact model artifact and completes its run.
      * @param identity Tenant-scoped run currently in `RUNNING`.
      * @param output_identity Exact immutable artifact identity in the same tenant.
-     * @param serialized_model Trained and serializable model bytes.
-     * @return Updated, Conflict for stale run/artifact state, or an explicit
-     *         validation, corruption or storage outcome.
+     * @param serialized_model Trained and serializable model bytes for the output kind.
+     * @return Updated, Conflict for stale run/artifact state, ArtifactIncompatible
+     *         for malformed or untrained output, or an explicit validation,
+     *         corruption or storage outcome.
      * @note Existing identical bytes are accepted for crash/restart retry. A
      *       different artifact payload or a tombstoned identity conflicts.
      */
