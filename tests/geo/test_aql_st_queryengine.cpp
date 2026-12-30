@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "query/aql_runner.h"
 #include "query/aql_parser.h"
 #include "query/query_engine.h"
 #include "query/functions/process_mining_functions.h"
@@ -11,7 +12,7 @@
 using namespace themis;
 using namespace themis::query;
 
-class AQLSTQueryEngineTest : public ::testing::Test {
+class AQLQueryEngineTestBase : public ::testing::Test {
 protected:
     static void SetUpTestSuite() {
         themis::query::functions::registerProcessMiningFunctions(
@@ -19,9 +20,6 @@ protected:
     }
 
     void SetUp() override {
-#ifdef _WIN32
-        GTEST_SKIP() << "Skipping unstable AQL ST query engine tests on Windows";
-#endif
         std::filesystem::remove_all("data/themis_aql_st_test");
 
         RocksDBWrapper::Config cfg;
@@ -47,9 +45,9 @@ protected:
     }
 
     void TearDown() override {
-#ifdef _WIN32
-        return; // SetUp() was skipped on Windows; nothing to clean up
-#endif
+        if (!db) {
+            return;
+        }
         engine.reset();
         secIdx.reset();
         db.reset();
@@ -61,7 +59,19 @@ protected:
     std::unique_ptr<QueryEngine> engine;
 };
 
-TEST_F(AQLSTQueryEngineTest, ProcessMiningFunctionsRunThroughLetEvaluator) {
+class AQLSTQueryEngineTest : public AQLQueryEngineTestBase {
+protected:
+    void SetUp() override {
+#ifdef _WIN32
+        GTEST_SKIP() << "Skipping spatial AQL query engine tests on Windows";
+#endif
+        AQLQueryEngineTestBase::SetUp();
+    }
+};
+
+class AQLProcessMiningQueryEngineTest : public AQLQueryEngineTestBase {};
+
+TEST_F(AQLProcessMiningQueryEngineTest, ProcessMiningFunctionsRunThroughAql) {
     BaseEntity seed("seed");
     seed.setField("value", std::string("once"));
     ASSERT_TRUE(secIdx->put("seeds", seed).ok);
@@ -77,47 +87,30 @@ TEST_F(AQLSTQueryEngineTest, ProcessMiningFunctionsRunThroughLetEvaluator) {
         }
     }
 
-    auto collection = std::make_shared<LiteralExpr>(
-        LiteralValue(std::string("events")));
-    auto extract_log = std::make_shared<FunctionCallExpr>(
-        "PM_EXTRACT_LOG",
-        std::vector<std::shared_ptr<Expression>>{collection});
-    auto discover = std::make_shared<FunctionCallExpr>(
-        "PM_DISCOVER_PROCESS",
-        std::vector<std::shared_ptr<Expression>>{std::make_shared<VariableExpr>("event_log")});
-    auto conformance = std::make_shared<FunctionCallExpr>(
-        "PM_CONFORMANCE",
-        std::vector<std::shared_ptr<Expression>>{
-            std::make_shared<VariableExpr>("event_log"),
-            std::make_shared<VariableExpr>("model")});
-    auto export_bpmn = std::make_shared<FunctionCallExpr>(
-        "PM_EXPORT_BPMN",
-        std::vector<std::shared_ptr<Expression>>{std::make_shared<VariableExpr>("model")});
-
-    std::vector<LetNode> lets{
-        LetNode{"event_log", extract_log},
-        LetNode{"model", discover},
-        LetNode{"conformance", conformance},
-        LetNode{"bpmn", export_bpmn}
-    };
-    std::vector<ForNode> fors(1);
-    fors[0].variable = "seed";
-    fors[0].collection = "seeds";
-
-    auto result_expr = std::make_shared<ObjectConstructExpr>(
-        std::vector<std::pair<std::string, std::shared_ptr<Expression>>>{
-            {"event_count", std::make_shared<FieldAccessExpr>(
-                std::make_shared<VariableExpr>("event_log"), "total_events")},
-            {"model", std::make_shared<VariableExpr>("model")},
-            {"conformance", std::make_shared<VariableExpr>("conformance")},
-            {"bpmn", std::make_shared<VariableExpr>("bpmn")}
-        });
-    auto result = engine->executeJoin(
-        fors, {}, lets, std::make_shared<ReturnNode>(result_expr), nullptr, nullptr);
+    const auto result = executeAql(
+        "FOR seed IN seeds "
+        "LET event_log = PM_EXTRACT_LOG(\"events\") "
+#if defined(_WIN32) && defined(THEMIS_PROCESS_MINING_WINDOWS_STUB)
+        "RETURN event_log",
+#else
+        "LET model = PM_DISCOVER_PROCESS(event_log) "
+        "LET conformance = PM_CONFORMANCE(event_log, model) "
+        "LET bpmn = PM_EXPORT_BPMN(model) "
+        "RETURN {event_count: event_log.total_events, model: model, "
+        "conformance: conformance, bpmn: bpmn}",
+#endif
+        *engine);
 
     ASSERT_TRUE(result.has_value()) << result.error().message();
+    ASSERT_TRUE(result->is_array()) << result->dump();
     ASSERT_EQ(result->size(), 1u);
     const auto& output = result->front();
+#if defined(_WIN32) && defined(THEMIS_PROCESS_MINING_WINDOWS_STUB)
+    ASSERT_TRUE(output.is_object()) << output.dump();
+    ASSERT_TRUE(output.contains("error")) << output.dump();
+    EXPECT_NE(output["error"].get<std::string>().find("not supported on Windows"),
+              std::string::npos);
+#else
     EXPECT_EQ(output["event_count"], 9);
     ASSERT_TRUE(output["model"].is_object()) << output.dump();
     EXPECT_FALSE(output["model"].contains("error")) << output.dump();
@@ -125,9 +118,10 @@ TEST_F(AQLSTQueryEngineTest, ProcessMiningFunctionsRunThroughLetEvaluator) {
     EXPECT_TRUE(output["conformance"].contains("fitness")) << output.dump();
     ASSERT_TRUE(output["bpmn"].is_string()) << output.dump();
     EXPECT_NE(output["bpmn"].get<std::string>().find("definitions"), std::string::npos);
+#endif
 }
 
-TEST_F(AQLSTQueryEngineTest, ProcessMiningCollectionReadHonorsAccessPolicy) {
+TEST_F(AQLProcessMiningQueryEngineTest, ProcessMiningCollectionReadHonorsAccessPolicy) {
     BaseEntity seed("seed");
     seed.setField("value", std::string("once"));
     ASSERT_TRUE(secIdx->put("seeds", seed).ok);
@@ -137,24 +131,19 @@ TEST_F(AQLSTQueryEngineTest, ProcessMiningCollectionReadHonorsAccessPolicy) {
         },
         "test-user");
 
-    auto extract_log = std::make_shared<FunctionCallExpr>(
-        "PM_EXTRACT_LOG",
-        std::vector<std::shared_ptr<Expression>>{
-            std::make_shared<LiteralExpr>(LiteralValue(std::string("events")))});
-    std::vector<LetNode> lets{LetNode{"event_log", extract_log}};
-    std::vector<ForNode> fors(1);
-    fors[0].variable = "seed";
-    fors[0].collection = "seeds";
-
-    auto result = engine->executeJoin(
-        fors, {}, lets,
-        std::make_shared<ReturnNode>(std::make_shared<VariableExpr>("event_log")),
-        nullptr, nullptr);
+    const auto result = executeAql(
+        "FOR seed IN seeds "
+        "LET event_log = PM_EXTRACT_LOG(\"events\") "
+        "RETURN event_log",
+        *engine);
 
     ASSERT_TRUE(result.has_value()) << result.error().message();
+    ASSERT_TRUE(result->is_array()) << result->dump();
     ASSERT_EQ(result->size(), 1u);
     ASSERT_TRUE(result->front().is_object());
     EXPECT_TRUE(result->front().contains("error")) << result->front().dump();
+    EXPECT_NE(result->front()["error"].get<std::string>().find("access denied"),
+              std::string::npos);
 }
 
 // FILTER with ST_*: ST_Within(ST_GeomFromGeoJSON(doc.geom), ST_GeomFromText("POLYGON(...))")
