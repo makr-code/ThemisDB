@@ -500,9 +500,18 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   fixture, so native Windows builds are no longer skipped. The production
   Windows stub has been removed, eliminating the unsupported alternate
   implementation and its unregistered macro. The query fixture also verifies
-  malformed-document completeness and access-denied error results. Keep this
-  item open until the focused test passes on Linux and a configured native
-  Windows build.
+  malformed-document completeness and access-denied error results. The native
+  extraction paths now use the canonical `KeySchema::makeRelationalKey()`
+  boundary used by `SecondaryIndexManager` instead of legacy
+  `collection:id` keys; the registry contract also declares the optional
+  extraction config and object-shaped event log consumed by conformance.
+  On 2026-12-30, the focused Linux target
+  `module_geo_test_aql_st_queryengine_focused` passed all 7 tests, including
+  parsed AQL extraction/discovery/conformance, malformed completeness and
+  collection denial. The process-pattern target passed 36 tests and the
+  process-mining AQL contract subset passed 15 tests; canonical graph and
+  reference extraction added 2 passing regressions. Keep this item open
+  until the same focused coverage passes in a configured native Windows build.
 - [x] hardening of streaming and distributed runtime limits under sustained load (Target: Q3 2026)
   - [x] `max_open_windows` / `max_records_per_window` runtime limits added to TumblingWindow, SlidingWindow, HoppingWindow
   - [x] `max_open_sessions` / `max_records_per_session` runtime limits added to SessionWindow

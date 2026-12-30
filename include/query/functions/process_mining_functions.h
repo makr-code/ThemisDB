@@ -131,8 +131,8 @@ public:
             "Extract event log from a collection for process mining",
             {
                 {"collection", ArgType::STRING, true, nullptr, "Collection name"},
-                {"config", ArgType::OBJECT, true, nullptr,
-                 "Configuration with case_id_field, activity_field, timestamp_field"}
+                {"config", ArgType::OBJECT, false, nlohmann::json::object(),
+                 "Optional configuration with case_id_field, activity_field, timestamp_field"}
             },
             ArgType::OBJECT,
             true, false,
@@ -327,14 +327,14 @@ public:
             "ProcessMining",
             "Calculate conformance score between actual process and model",
             {
-                {"case_id", ArgType::STRING, true, nullptr, "Process case ID"},
+                {"event_log", ArgType::OBJECT, true, nullptr, "Event log object"},
                 {"model", ArgType::OBJECT, true, nullptr, "Process model or model ID"}
             },
             ArgType::OBJECT,
             true, false,
             {
-                "PM_CONFORMANCE('V-001', model)",
-                "PM_CONFORMANCE(case.id, PM_LOAD_ADMIN_MODEL('bauantrag_standard'))"
+                "PM_CONFORMANCE(event_log, model)",
+                "PM_CONFORMANCE(event_log, PM_LOAD_ADMIN_MODEL('bauantrag_standard'))"
             },
             {CostComplexity::LINEAR, 15.0, 3.0, true, false, "process"}
         };

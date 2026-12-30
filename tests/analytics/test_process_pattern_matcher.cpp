@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include "storage/key_schema.h"
 #include <filesystem>
 #include <memory>
 
@@ -80,7 +81,8 @@ protected:
                                     {"activity", activities[i]},
                                     {"timestamp", static_cast<int64_t>(i + 1)}});
             const auto blob = event.serialize();
-            db_->put("events:" + event.getPrimaryKey(), {blob.begin(), blob.end()});
+            db_->put(KeySchema::makeRelationalKey("events", event.getPrimaryKey()),
+                     {blob.begin(), blob.end()});
         }
     }
 
@@ -133,7 +135,8 @@ protected:
         };
         for (const auto& e : events) {
             auto blob = e.serialize();
-            db_->put("events:" + e.getPrimaryKey(), {blob.begin(), blob.end()});
+            db_->put(KeySchema::makeRelationalKey("events", e.getPrimaryKey()),
+                     {blob.begin(), blob.end()});
         }
     }
 

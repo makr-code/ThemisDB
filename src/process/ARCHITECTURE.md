@@ -190,7 +190,7 @@ is a general workflow orchestration service.
 3. **Collection events → analytics mining → saved model.**
    [`ProcessMining`](../../include/analytics/process_mining.h) borrows the DB.
    Its native [`extractEventLog`](../analytics/process_mining.cpp) scans
-   `<collection>:` `BaseEntity` values and needs string case ID and activity
+   canonical `rel:<collection>:` `BaseEntity` values and needs string case ID and activity
    plus integer timestamp milliseconds selected by `EventLogConfig`; resource
    and lifecycle are optional strings. It groups by case, stable-sorts by
    timestamp (ties retain scan order), and derives activity-sequence variants.

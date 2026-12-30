@@ -20,6 +20,7 @@
 #include <unordered_set>
 
 #include "analytics/process_mining.h"
+#include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
 #include "utils/logger.h"
 
@@ -47,7 +48,7 @@ std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLog(std::s
     std::unordered_map<std::string, std::vector<ProcessEvent>> cases;
     std::set<std::string> activities;
 
-    std::string prefix = std::string(collection) + ":";
+    const std::string prefix = KeySchema::makeRelationalKey(collection, "");
     const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
         ++log.scanned_documents;
         try {
@@ -57,9 +58,7 @@ std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLog(std::s
              * @param[in] key Input parameter.
              * @return Return value.
              */
-            std::string keyStr(key);
-            size_t colonPos   = keyStr.find(':');
-            std::string docId = colonPos != std::string::npos ? keyStr.substr(colonPos + 1) : keyStr;
+            const std::string docId(key.substr(prefix.size()));
 
             BaseEntity::Blob blob(value.begin(), value.end());
             BaseEntity entity = BaseEntity::deserialize(docId, blob);
@@ -231,7 +230,7 @@ std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLogFromGra
     std::unordered_map<std::string, std::vector<ProcessEvent>> cases;
     std::set<std::string> activities;
 
-    std::string prefix = std::string(edge_collection) + ":";
+    const std::string prefix = KeySchema::makeRelationalKey(edge_collection, "");
     const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
         try {
             BaseEntity::Blob blob(value.begin(), value.end());
@@ -240,9 +239,7 @@ std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLogFromGra
              * @param[in] key Input parameter.
              * @return Return value.
              */
-            std::string keyStr(key);
-            size_t colonPos   = keyStr.find(':');
-            std::string docId = colonPos != std::string::npos ? keyStr.substr(colonPos + 1) : keyStr;
+            const std::string docId(key.substr(prefix.size()));
 
             BaseEntity entity = BaseEntity::deserialize(docId, blob);
 
@@ -328,7 +325,7 @@ ProcessMining::extractEventLogFromReferences(std::string_view start_collection,
     std::set<std::string> activities;
 
     // Scan starting collection
-    std::string prefix = std::string(start_collection) + ":";
+    const std::string prefix = KeySchema::makeRelationalKey(start_collection, "");
     const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
         try {
             BaseEntity::Blob blob(value.begin(), value.end());
@@ -337,9 +334,7 @@ ProcessMining::extractEventLogFromReferences(std::string_view start_collection,
              * @param[in] key Input parameter.
              * @return Return value.
              */
-            std::string keyStr(key);
-            size_t colonPos   = keyStr.find(':');
-            std::string docId = colonPos != std::string::npos ? keyStr.substr(colonPos + 1) : keyStr;
+            const std::string docId(key.substr(prefix.size()));
 
             BaseEntity startEntity = BaseEntity::deserialize(docId, blob);
             std::string caseId     = docId;
@@ -384,7 +379,8 @@ ProcessMining::extractEventLogFromReferences(std::string_view start_collection,
                 }
 
                 // Load referenced entity
-                std::string nextKey = std::string(start_collection) + ":" + nextRef;
+                const std::string nextKey =
+                    KeySchema::makeRelationalKey(start_collection, nextRef);
                 const auto nextRead = db_.getString(nextKey);
                 if (!nextRead) {
                     throw std::runtime_error(
