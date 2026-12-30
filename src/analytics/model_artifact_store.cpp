@@ -1405,9 +1405,19 @@ ModelArtifactStore::PurgeStatus ModelArtifactStore::purge(
             const auto tenant = readEntityField<std::string>(entity, "tenant_id");
             const auto kind = readEntityField<std::string>(entity, "artifact_kind");
             const auto model = readEntityField<std::string>(entity, "model_id");
+            const auto alias = readEntityField<std::string>(entity, "alias");
             const auto version = readEntityField<std::string>(entity, "version");
-            if (tenant && kind && model && version &&
-                *tenant == identity.tenant_id &&
+            if (!tenant || !kind || !model || !alias || !version) {
+                return PurgeStatus::Corrupt;
+            }
+            const ModelArtifactAliasIdentity alias_identity{
+                *tenant, *kind, *model, *alias};
+            if (!validAliasIdentity(alias_identity) ||
+                aliasKey(alias_identity) != key ||
+                !decodeAlias(key, bytes, alias_identity)) {
+                return PurgeStatus::Corrupt;
+            }
+            if (*tenant == identity.tenant_id &&
                 *kind == identity.artifact_kind &&
                 *model == identity.model_id &&
                 *version == identity.version) {
@@ -1448,8 +1458,16 @@ ModelArtifactStore::PurgeStatus ModelArtifactStore::purge(
             const auto kind = readEntityField<std::string>(entity, "artifact_kind");
             const auto model = readEntityField<std::string>(entity, "model_id");
             const auto version = readEntityField<std::string>(entity, "version");
+            const auto lease_id = readEntityField<std::string>(entity, "lease_id");
             const auto expires = readEntityField<int64_t>(entity, "expires_at_unix_ms");
-            if (!tenant || !kind || !model || !version || !expires) {
+            if (!tenant || !kind || !model || !version || !lease_id || !expires) {
+                return PurgeStatus::Corrupt;
+            }
+            const ModelArtifactIdentity lease_identity{
+                *tenant, *kind, *model, *version};
+            if (!validIdentity(lease_identity) || !validIdentifier(*lease_id) ||
+                makeServingLeaseKey(lease_identity, *lease_id) != key ||
+                !decodeServingLease(key, bytes, lease_identity, *lease_id)) {
                 return PurgeStatus::Corrupt;
             }
             if (*tenant == identity.tenant_id &&
@@ -1525,9 +1543,21 @@ ModelArtifactStore::PurgeStatus ModelArtifactStore::purge(
             const auto tenant = readEntityField<std::string>(entity, "tenant_id");
             const auto kind = readEntityField<std::string>(entity, "artifact_kind");
             const auto model = readEntityField<std::string>(entity, "model_id");
+            const auto alias = readEntityField<std::string>(entity, "alias");
             const auto version = readEntityField<std::string>(entity, "version");
-            if (tenant && kind && model && version &&
-                *tenant == identity.tenant_id &&
+            if (!tenant || !kind || !model || !alias || !version) {
+                transaction->rollback();
+                return PurgeStatus::Corrupt;
+            }
+            const ModelArtifactAliasIdentity alias_identity{
+                *tenant, *kind, *model, *alias};
+            if (!validAliasIdentity(alias_identity) ||
+                aliasKey(alias_identity) != key ||
+                !decodeAlias(key, bytes, alias_identity)) {
+                transaction->rollback();
+                return PurgeStatus::Corrupt;
+            }
+            if (*tenant == identity.tenant_id &&
                 *kind == identity.artifact_kind &&
                 *model == identity.model_id &&
                 *version == identity.version) {

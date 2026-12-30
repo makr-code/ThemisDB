@@ -232,7 +232,8 @@ invokes only worker-policy-approved requests. It is not an HTTP route,
 background thread, queue or cross-process ownership mechanism.
 HTTP hard purge uses the dedicated purge scope and an empty JSON request body.
 The server owns the configured retention duration and rejects caller overrides;
-recovery and cross-process reference coordination remain open.
+malformed alias or lease records block purge even when associated with another
+artifact. Recovery and cross-process reference coordination remain open.
 Successful HTTP run metadata creation and transition, artifact publication and
 alias promotion emit `DATA_WRITE`; tombstone and physical purge emit `DATA_DELETE`. Events
 contain the authenticated actor, tenant, operation outcome and correlation

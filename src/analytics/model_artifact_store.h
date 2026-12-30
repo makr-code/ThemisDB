@@ -485,6 +485,8 @@ public:
      * @note This operation is destructive and does not use an external blob provider.
      *       It is the production purge primitive for BaseEntity payloads stored locally
      *       in RocksDB. It must only be called by an authorized retention operator.
+     *       Malformed alias or lease records block purge, even for another artifact,
+     *       because their references cannot be determined safely.
      */
     [[nodiscard]] PurgeStatus purge(
         const ModelArtifactIdentity& identity,
