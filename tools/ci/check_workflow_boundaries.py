@@ -12,6 +12,7 @@ import yaml
 
 ACTIVE_WORKFLOWS_DIR = ".github/workflows/"
 QUARANTINE_WORKFLOWS_DIR = ".github/no_workflows/"
+WORKFLOW_SUFFIXES = (".yml", ".yaml")
 GUIDELINES_FILE = ".github/WORKFLOW_GUIDELINES.md"
 REGISTRY_FILE = ".github/WORKFLOW_REGISTRY.md"
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -44,6 +45,13 @@ ALL_PATH_PULL_REQUEST_WORKFLOWS = {
 
 def _normalize(path: str) -> str:
     return path.replace("\\", "/").strip()
+
+
+def _is_active_workflow_path(path: str) -> bool:
+    normalized = _normalize(path)
+    return normalized.startswith(ACTIVE_WORKFLOWS_DIR) and normalized.endswith(
+        WORKFLOW_SUFFIXES
+    )
 
 
 def _load_workflow(path: Path) -> dict:
@@ -304,12 +312,13 @@ def _reactivated_targets(entries: list[dict[str, str]], repo_root: Path) -> set[
         if entry["status"].startswith("R"):
             old_path = entry.get("old", "")
             new_path = entry.get("new", "")
-            if old_path.startswith(QUARANTINE_WORKFLOWS_DIR) and new_path.startswith(ACTIVE_WORKFLOWS_DIR):
+            if (old_path.startswith(QUARANTINE_WORKFLOWS_DIR) and
+                    _is_active_workflow_path(new_path)):
                 targets.add(new_path)
             continue
 
         path = entry.get("path", "")
-        if entry["status"] == "A" and path.startswith(ACTIVE_WORKFLOWS_DIR):
+        if entry["status"] == "A" and _is_active_workflow_path(path):
             quarantine_peer = repo_root / QUARANTINE_WORKFLOWS_DIR / Path(path).name
             if quarantine_peer.exists():
                 targets.add(path)
@@ -321,11 +330,11 @@ def _active_workflow_changes(entries: list[dict[str, str]]) -> set[str]:
     for entry in entries:
         if entry["status"].startswith("R"):
             new_path = entry.get("new", "")
-            if new_path.startswith(ACTIVE_WORKFLOWS_DIR):
+            if _is_active_workflow_path(new_path):
                 targets.add(new_path)
             continue
         path = entry.get("path", "")
-        if path.startswith(ACTIVE_WORKFLOWS_DIR):
+        if _is_active_workflow_path(path):
             targets.add(path)
     return targets
 
