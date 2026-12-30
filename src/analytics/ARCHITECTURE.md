@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -55,9 +55,8 @@ when a database and LET expressions are present.
 manager; the host must keep them alive. It materializes all events in the
 requested sequence range before applying diff options, so a response limit
 alone is not a bound on event memory. The query-local process miner borrows
-the database; its status-returning operations fail as unsupported in the
-`_WIN32` plus `THEMIS_PROCESS_MINING_WINDOWS_STUB` branch. Neither component
-establishes host authorization by itself.
+the database and uses the same native implementation on every supported
+platform. Neither component establishes host authorization by itself.
 
 The diff result is currently inferred from event values and sequence ranges,
 not guaranteed to be an exact before/after state comparison. Timestamp lookup
@@ -156,10 +155,10 @@ shared analytics base class or service locator.
 3. `ProcessMining` scans collection records and builds `EventLog`,
    `ProcessTrace`, DFG, variants and discovered-process structures
    ([`src/analytics/process_mining.cpp:480-641`](process_mining.cpp)).
-4. The normal implementation supplies discovery and conformance operations;
-   `_WIN32` plus `THEMIS_PROCESS_MINING_WINDOWS_STUB` replaces every public
-   operation with an explicit unsupported status
-   ([`src/analytics/process_mining.cpp:12-88`](process_mining.cpp)).
+4. The native implementation supplies discovery and conformance operations on
+   Linux and Windows; process mining has no production platform-stub fallback.
+   The platform boundary is the configured RocksDB-backed AQL consumer, not a
+   conditional implementation selection.
 
 **Data contract:** `EventLogConfig` defines case ID, activity, timestamp,
 optional resource/lifecycle fields and time/activity filters. `MiningConfig`
@@ -170,16 +169,16 @@ and a caller receives only aggregate status/result.
 **Ownership and authorization:** the RocksDB wrapper is borrowed and retained
 for the lifetime of the query-local engine. Process mining must not claim
 collection authorization itself; the AQL consumer must supply and enforce the
-collection access callback. The normal public function registration path logs
-planned names instead of registering parser-callable functions
-([`src/analytics/process_mining.cpp:3101-3130`](process_mining.cpp)).
+collection access callback. Parser-callable process-mining functions are
+registered by the query function registry through
+`registerProcessMiningFunctions()`. The analytics namespace's logging helper
+is diagnostic output, not the consumer registry.
 
 **Failure and performance:** database-not-open and malformed records return
 or skip according to the implementation. Timestamp sorting and variant/trace
 materialization require full log data in memory. Cancellation, per-operation
 limits and partial-extraction completeness are not represented by the public
-`Status` contract. Windows is an explicit unsupported provider, not an
-algorithmically equivalent fallback.
+`Status` contract. Linux and Windows use the same provider implementation.
 
 ### Flow 2: time-series consumer to forecasting model
 

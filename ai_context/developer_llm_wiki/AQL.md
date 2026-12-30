@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -69,8 +69,8 @@ do not override root release status.
 - Core AQL `LET` function execution belongs to `query`: Process Mining functions
   receive a query-local engine and collection-access callback from
   `QueryEngine::executeJoin()`. Collection-read denial and mining failures are
-  function errors, not empty-result fallbacks; this does not remove the
-  platform-specific Process Mining implementation limitations.
+  function errors, not empty-result fallbacks. Linux and Windows use the same
+  native Process Mining implementation; no platform-stub fallback is available.
 - `ConjunctiveQuery` range predicates with required indexes use an exact
   collection scan; `ORDER BY` also scans and sorts exact values rather than
   trusting the legacy range-key ordering. Numeric-looking strings and typed

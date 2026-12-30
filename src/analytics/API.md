@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-14"
+Last Updated: "2026-12-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -94,9 +94,9 @@ join workload evidence. There is currently no mapped `HashJoin` or
 `ProcessMining` is a real provider for collection and graph extraction,
 directly-follows graphs and discovery algorithms. AQL/LET integration is a
 query-consumer seam that forwards a query-local engine and collection access
-callback; the public process-mining function registration itself remains
-logging-only for planned names rather than a parser-registered function
-contract. A Windows opt-in stub returns unsupported status for all operations.
+callback. `registerProcessMiningFunctions()` registers the parser-callable
+functions in the query registry. The same native provider implementation is
+used on Linux and Windows; there is no platform stub fallback.
 Collection extraction must receive caller authorization and collection scope;
 event fields and timestamp semantics are not an automatic tenant or workspace
 identity.

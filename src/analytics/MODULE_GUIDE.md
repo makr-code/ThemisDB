@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -82,5 +82,5 @@ from the changed files.
 - Keep performance claims tied to a named benchmark and baseline artifact.
 - Keep security requirements in [SECURITY.md](./SECURITY.md),
   [TRUST.md](./TRUST.md), and `PRODUCTION_REQUIREMENTS.md` aligned.
-- If changing process mining, account for the explicitly enabled Windows stub
-  build documented in [IMPLEMENTATION.md](./IMPLEMENTATION.md).
+- If changing process mining, verify the same native Linux and Windows provider
+  path through the registered AQL consumer and its authorization/error tests.

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-12-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -64,10 +64,9 @@ when the selected contract promises fail-closed behavior.
 - Registry lock scope, window state, and shard state follow the ownership rules
   in their headers. In particular, do not hold shared registry locks across
   inference or external I/O.
-- The process-mining implementation has an explicit Windows stub build behind
-  `THEMIS_PROCESS_MINING_WINDOWS_STUB`; that build returns unsupported errors
-  rather than performing mining. Do not mistake it for the normal
-  implementation.
+- Process mining uses one native implementation on Linux and Windows. Do not
+  add a platform simulation or unsupported fallback that could be mistaken for
+  a completed operation.
 
 ## Failure handling
 

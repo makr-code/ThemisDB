@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 #include "query/functions/function_registry.h"
+#include "storage/key_schema.h"
 #include "analytics/process_mining.h"
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
@@ -759,7 +760,8 @@ TEST(NewProcessMiningCompletenessTest, ExtractLogReportsMalformedAndFilteredDocu
     for (const auto& entity : {valid, malformed}) {
         const auto blob = entity.serialize();
         ASSERT_TRUE(db.put(
-            "events:" + entity.getPrimaryKey(),
+            themis::KeySchema::makeRelationalKey(
+                "events", entity.getPrimaryKey()),
             {blob.begin(), blob.end()}));
     }
 
