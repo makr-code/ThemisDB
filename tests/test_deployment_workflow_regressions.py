@@ -1451,7 +1451,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
         policy_checkout = next(
             item for item in steps if item.get("name") == "Checkout workflow revision for release policy"
         )
-        self.assertEqual(policy_checkout["uses"], "actions/checkout@v5")
+        self.assertEqual(policy_checkout["uses"], "actions/checkout@v7")
         self.assertEqual(policy_checkout["with"]["ref"], "${{ github.workflow_sha }}")
         self.assertEqual(policy_checkout["with"]["path"], "release-policy")
 
