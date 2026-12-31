@@ -1,6 +1,6 @@
 /**
  * @file bench_streaming_window.cpp
- * @brief Google Benchmark performance tests for streaming window runtime limit hardening.
+ * @brief Analytics workload fixtures and streaming window runtime-limit benchmarks.
  *
  * Covers the Q3 2026 roadmap item: "hardening of streaming and distributed runtime limits
  * under sustained load" (src/analytics/ROADMAP.md).
@@ -13,6 +13,9 @@
  *   - BM_SlidingWindow_RecordLimitDrop        – throughput with max_records_per_window enforced
  *   - BM_SessionWindow_IngestThroughput       – baseline throughput, multi-key
  *   - BM_SessionWindow_BoundedSessions        – throughput with max_open_sessions=50 (eviction)
+ *   - BM_DeterministicColumnarGroupBy         – in-memory columnar GROUP BY
+ *   - BM_DeterministicKeyedSessions           – keyed session ingestion and flush
+ *   - BM_DeterministicMultiShardMerge         – merge of preaggregated shard results
  *
  * Measurement hygiene:
  *   - Canonical seed: 42
@@ -23,6 +26,7 @@
 #include <benchmark/benchmark.h>
 
 #include <analytics/columnar_execution.h>
+#include <analytics/distributed_analytics.h>
 #include <analytics/streaming_window.h>
 
 #include <chrono>
@@ -168,6 +172,67 @@ static void BM_DeterministicKeyedSessions(benchmark::State &state) {
     state.SetLabel("fixture=analytics-v1; keyed sessions; in-memory");
 }
 BENCHMARK(BM_DeterministicKeyedSessions)->UseRealTime();
+
+static void BM_DeterministicMultiShardMerge(benchmark::State &state) {
+    constexpr int64_t shards = 4;
+    themis::analytics::OLAPQuery query;
+    query.dimensions.push_back({"key", "", true});
+    themis::analytics::Measure measure;
+    measure.name = "total";
+    measure.field = "value";
+    measure.function = themis::analytics::Measure::Function::Sum;
+    query.measures.push_back(measure);
+
+    std::vector<themis::analytics::OLAPResult> partials(shards);
+    std::unordered_set<std::string> expected_keys;
+    for (auto &partial : partials) {
+        partial.columns = {"key", "total"};
+        for (int64_t key = 0; key < kFixtureKeys; ++key) {
+            themis::analytics::OLAPResult::Row row;
+            row.values["key"] = std::to_string(key);
+            row.values["total"] = static_cast<double>(kFixtureRows / shards / kFixtureKeys);
+            expected_keys.insert(std::to_string(key));
+            partial.rows.push_back(std::move(row));
+        }
+        partial.total_rows = kFixtureKeys;
+        partial.grand_totals["total"] = kFixtureRows / shards;
+    }
+
+    for (auto _ : state) {
+        const auto result = themisdb::analytics::DistributedAnalyticsSharding::mergeResults(partials, query);
+        state.PauseTiming();
+        std::unordered_set<std::string> seen;
+        const auto grand_total = result.grand_totals.find("total");
+        bool valid = result.rows.size() == static_cast<size_t>(kFixtureKeys) &&
+                     grand_total != result.grand_totals.end() && grand_total->second == kFixtureRows;
+        for (const auto &row : result.rows) {
+            const auto key = row.values.find("key");
+            const auto total = row.values.find("total");
+            if (key == row.values.end() || total == row.values.end() ||
+                !std::holds_alternative<std::string>(key->second) ||
+                !std::holds_alternative<double>(total->second)) {
+                valid = false;
+                break;
+            }
+            const auto &name = std::get<std::string>(key->second);
+            valid = expected_keys.count(name) == 1 && seen.insert(name).second &&
+                    std::get<double>(total->second) == kFixtureRows / kFixtureKeys && valid;
+        }
+        state.ResumeTiming();
+        if (!valid) {
+            state.SkipWithError("multi-shard fixture produced incorrect group totals");
+            break;
+        }
+    }
+    state.SetItemsProcessed(state.iterations() * shards * kFixtureKeys);
+    state.counters["rows"] = kFixtureRows;
+    state.counters["partial_rows"] = shards * kFixtureKeys;
+    state.counters["cardinality"] = kFixtureKeys;
+    state.counters["concurrency"] = 1;
+    state.counters["shards"] = shards;
+    state.SetLabel("fixture=analytics-v1; multi-shard merge only; preaggregated in-memory inputs");
+}
+BENCHMARK(BM_DeterministicMultiShardMerge)->UseRealTime();
 
 // ═══════════════════════════════════════════════════════════
 // TumblingWindow benchmarks
