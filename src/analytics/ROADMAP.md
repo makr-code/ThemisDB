@@ -603,9 +603,14 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   - [x] stricter LLM JSON schema validation for high-risk tasks (Completed 2026-08-19)
   - [x] consistent `spdlog::debug` late-record diagnostics added to SlidingWindow, SessionWindow, HoppingWindow (TumblingWindow was already done) (Completed 2026-08-19)
   - [x] OLAP input validation diagnostics (empty collection, GroupingSets mode) already present (Verified 2026-08-19)
-- [ ] add idempotent retries, crash reconciliation, integrity/schema rejection,
+- [x] add idempotent retries, crash reconciliation, integrity/schema rejection,
   tenant isolation and tombstone-versus-in-flight serving behavior for
-  artifact CRUD (Target: v3.0.0)
+  artifact CRUD (Completed 2026-12-31; canonical BaseEntity scope)
+  - [x] immutable PUT, tombstone, alias, run and purge retries are idempotent
+  - [x] startup reconciliation validates artifact/alias/lease schemas, key
+    identity, digest and model compatibility and removes expired leases only
+  - [x] authenticated tenant-derived artifact identity and AQL serving leases
+    prevent new use after tombstone while protecting already-pinned inference
 
 ### Phase 4: Tests
 - [x] expand focused regressions for high-load streaming, distributed merge, and integration failure paths (Completed 2026-07-29 — test_analytics_contract_hardening_focused.cpp, ANC-01..ANC-16)

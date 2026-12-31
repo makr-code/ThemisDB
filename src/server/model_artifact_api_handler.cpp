@@ -305,6 +305,17 @@ ModelArtifactApiHandler::ModelArtifactApiHandler(
         throw std::invalid_argument(
             "purge_min_retention_ms must be a positive integer");
     }
+    const auto reconciliation = store_.reconcile();
+    if (reconciliation.status ==
+            themisdb::analytics::ModelArtifactStore::ReconciliationStatus::Corrupt) {
+        throw std::runtime_error(
+            "Analytics model artifact reconciliation rejected corrupt lifecycle state");
+    }
+    if (reconciliation.status ==
+            themisdb::analytics::ModelArtifactStore::ReconciliationStatus::StorageError) {
+        throw std::runtime_error(
+            "Analytics model artifact reconciliation could not read durable lifecycle state");
+    }
 }
 
 http::response<http::string_body> ModelArtifactApiHandler::handle(

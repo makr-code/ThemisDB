@@ -178,6 +178,9 @@ TEST_F(ModelArtifactStoreTest, PersistsAndVerifiesImmutablePayloadAcrossRestart)
     ASSERT_EQ(read.status, ModelArtifactStore::ReadStatus::Found);
     ASSERT_TRUE(read.artifact);
     EXPECT_EQ(read.artifact->payload, toBytes(payload));
+    EXPECT_EQ(store_->put(identity, payload), ModelArtifactStore::PutStatus::Unchanged);
+    EXPECT_EQ(store_->put(identity, validAutoMLPayload(1.0)),
+              ModelArtifactStore::PutStatus::Conflict);
 }
 
 TEST_F(ModelArtifactStoreTest, AdmitsOnlyInferenceReadyModelsForApprovedKinds) {
@@ -247,7 +250,7 @@ TEST_F(ModelArtifactStoreTest, RestoresForecastPredictionsAfterEntityRestart) {
     const auto entity_bytes = db_->get(artifactKey(identity));
     ASSERT_TRUE(entity_bytes);
     const auto entity =
-        themis::BaseEntity::deserialize(artifactKey(identity), *entity_bytes);
+        themis::BaseEntity::deserialize(artifactKey(identity), **entity_bytes);
     EXPECT_EQ(entity.getFieldAsString("tenant_id"),
               std::optional<std::string>("tenant-a"));
     EXPECT_EQ(entity.getFieldAsString("artifact_kind"),
@@ -754,7 +757,7 @@ TEST_F(ModelArtifactStoreTest, RetentionGateIsFailClosedAndSurvivesRestart) {
     const auto key = artifactKey(id);
     const auto bytes = db_->get(key);
     ASSERT_TRUE(bytes);
-    auto entity = themis::BaseEntity::deserialize(key, *bytes);
+    auto entity = themis::BaseEntity::deserialize(key, **bytes);
     const auto timestamp = entity.getFieldAsInt("tombstoned_at_unix_ms");
     ASSERT_TRUE(timestamp);
     EXPECT_GT(*timestamp, 0);
@@ -793,7 +796,7 @@ TEST_F(ModelArtifactStoreTest, UndatedTombstonesDoNotPassFiniteRetention) {
     const auto key = artifactKey(id);
     const auto bytes = db_->get(key);
     ASSERT_TRUE(bytes);
-    auto entity = themis::BaseEntity::deserialize(key, *bytes);
+    auto entity = themis::BaseEntity::deserialize(key, **bytes);
     entity.setField("state", std::string("TOMBSTONED"));
     ASSERT_TRUE(db_->put(key, entity.serialize()));
     EXPECT_EQ(store_->assessRetention(id, {1}), Status::UnknownTombstoneTime);
@@ -834,7 +837,7 @@ TEST_F(ModelArtifactStoreTest, ServingLeasesBlockPurgeAndExpireWithoutBlocking) 
 
     const auto key = artifactKey(id);
     auto entity = themis::BaseEntity::deserialize(
-        key, *db_->get(key));
+        key, **db_->get(key));
     entity.setField("tombstoned_at_unix_ms", int64_t{1});
     ASSERT_TRUE(db_->put(key, entity.serialize()));
 
@@ -852,7 +855,7 @@ TEST_F(ModelArtifactStoreTest, ServingLeasesBlockPurgeAndExpireWithoutBlocking) 
 
     auto v2_key = artifactKey({"tenant-a", "automl", "model", "v2"});
     auto v2_entity = themis::BaseEntity::deserialize(
-        v2_key, *db_->get(v2_key));
+        v2_key, **db_->get(v2_key));
     v2_entity.setField("tombstoned_at_unix_ms", int64_t{1});
     ASSERT_TRUE(db_->put(v2_key, v2_entity.serialize()));
     EXPECT_EQ(store_->purge(
@@ -869,6 +872,121 @@ TEST_F(ModelArtifactStoreTest, ServingLeasesBlockPurgeAndExpireWithoutBlocking) 
               ModelArtifactStore::ReadStatus::NotFound);
 }
 
+TEST_F(ModelArtifactStoreTest, ReconcilesExpiredLeasesAfterRestart) {
+    const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
+    ASSERT_EQ(store_->put(id, validAutoMLPayload()),
+              ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->acquireServingLease(id, "lease-live", 60 * 1000),
+              ModelArtifactStore::ServingLeaseStatus::Acquired);
+    ASSERT_EQ(store_->acquireServingLease(id, "lease-expired", 60 * 1000),
+              ModelArtifactStore::ServingLeaseStatus::Acquired);
+
+    const auto expired_key = "_ml_model_artifact_leases:" +
+        encodeKeyComponent(id.tenant_id) + "/" + encodeKeyComponent(id.artifact_kind) +
+        "/" + encodeKeyComponent(id.model_id) + "/" + encodeKeyComponent(id.version) +
+        "/" + encodeKeyComponent("lease-expired");
+    auto expired = themis::BaseEntity::deserialize(
+        expired_key, **db_->get(expired_key));
+    expired.setField("expires_at_unix_ms", int64_t{1});
+    ASSERT_TRUE(db_->put(expired_key, expired.serialize()));
+
+    store_.reset();
+    db_.reset();
+    ASSERT_TRUE(openDatabase());
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024 * 1024, 2);
+
+    const auto repaired = store_->reconcile();
+    EXPECT_EQ(repaired.status,
+              ModelArtifactStore::ReconciliationStatus::Repaired);
+    EXPECT_EQ(repaired.artifacts_checked, 1U);
+    EXPECT_EQ(repaired.live_leases_checked, 1U);
+    EXPECT_EQ(repaired.expired_leases_removed, 1U);
+    const auto expired_read = db_->get(expired_key);
+    ASSERT_TRUE(expired_read);
+    EXPECT_FALSE(*expired_read);
+
+    const auto clean = store_->reconcile();
+    EXPECT_EQ(clean.status, ModelArtifactStore::ReconciliationStatus::Clean);
+    EXPECT_EQ(clean.live_leases_checked, 1U);
+    EXPECT_EQ(clean.expired_leases_removed, 0U);
+    const auto live_read = db_->get("_ml_model_artifact_leases:" +
+        encodeKeyComponent(id.tenant_id) + "/" + encodeKeyComponent(id.artifact_kind) +
+        "/" + encodeKeyComponent(id.model_id) + "/" + encodeKeyComponent(id.version) +
+        "/" + encodeKeyComponent("lease-live"));
+    ASSERT_TRUE(live_read);
+    EXPECT_TRUE(*live_read);
+}
+
+TEST_F(ModelArtifactStoreTest, ReconcileRejectsDanglingAndCorruptReferences) {
+    const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
+    const ModelArtifactAliasIdentity alias{
+        "tenant-a", "automl", "model", "production"};
+    ASSERT_EQ(store_->put(id, validAutoMLPayload()),
+              ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->promoteAlias(alias, "v1", std::nullopt),
+              ModelArtifactStore::AliasPromoteStatus::Promoted);
+
+    const auto alias_key = aliasKey(alias);
+    const auto valid_alias = db_->get(alias_key);
+    ASSERT_TRUE(valid_alias);
+    auto wrong_tenant = themis::BaseEntity::deserialize(alias_key, **valid_alias);
+    wrong_tenant.setField("tenant_id", std::string("tenant-b"));
+    ASSERT_TRUE(db_->put(alias_key, wrong_tenant.serialize()));
+    EXPECT_EQ(store_->reconcile().status,
+              ModelArtifactStore::ReconciliationStatus::Corrupt);
+    ASSERT_TRUE(db_->put(alias_key, **valid_alias));
+
+    ASSERT_TRUE(db_->del(artifactKey(id)));
+    EXPECT_EQ(store_->reconcile().status,
+              ModelArtifactStore::ReconciliationStatus::Corrupt);
+    const auto alias_read = db_->get(alias_key);
+    ASSERT_TRUE(alias_read);
+    EXPECT_TRUE(*alias_read);
+}
+
+TEST_F(ModelArtifactStoreTest, ReconcileDoesNotTreatConfiguredReadLimitAsCorruption) {
+    const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
+    ASSERT_EQ(store_->put(id, validAutoMLPayload()),
+              ModelArtifactStore::PutStatus::Stored);
+
+    store_ = std::make_unique<ModelArtifactStore>(db_, 3, 2);
+    const auto result = store_->reconcile();
+    EXPECT_EQ(result.status, ModelArtifactStore::ReconciliationStatus::Clean);
+    EXPECT_EQ(result.artifacts_checked, 1U);
+    EXPECT_EQ(result.oversized_artifacts, 1U);
+    EXPECT_EQ(store_->get(id, 1024 * 1024).status,
+              ModelArtifactStore::ReadStatus::TooLarge);
+}
+
+TEST_F(ModelArtifactStoreTest, ReconcilePreservesLiveLeaseAcrossTombstoneAndRestart) {
+    using Policy = themisdb::analytics::ModelArtifactRetentionPolicy;
+    const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
+    ASSERT_EQ(store_->put(id, validAutoMLPayload()),
+              ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->acquireServingLease(id, "in-flight", 60 * 1000),
+              ModelArtifactStore::ServingLeaseStatus::Acquired);
+    ASSERT_EQ(store_->tombstone(id),
+              ModelArtifactStore::TombstoneStatus::Tombstoned);
+    const auto key = artifactKey(id);
+    auto entity = themis::BaseEntity::deserialize(key, **db_->get(key));
+    entity.setField("tombstoned_at_unix_ms", int64_t{1});
+    ASSERT_TRUE(db_->put(key, entity.serialize()));
+
+    store_.reset();
+    db_.reset();
+    ASSERT_TRUE(openDatabase());
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024 * 1024, 2);
+
+    const auto result = store_->reconcile();
+    EXPECT_EQ(result.status, ModelArtifactStore::ReconciliationStatus::Clean);
+    EXPECT_EQ(result.live_leases_checked, 1U);
+    EXPECT_EQ(store_->purge(id, Policy{1}),
+              ModelArtifactStore::PurgeStatus::ServingLeaseReferenced);
+    EXPECT_EQ(store_->releaseServingLease(id, "in-flight"),
+              ModelArtifactStore::ServingLeaseStatus::Released);
+    EXPECT_EQ(store_->purge(id, Policy{1}), ModelArtifactStore::PurgeStatus::Purged);
+}
+
 TEST_F(ModelArtifactStoreTest, PurgeRejectsAliasReferenceAndAllowsAliasFreeArtifact) {
     using Policy = themisdb::analytics::ModelArtifactRetentionPolicy;
     const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
@@ -881,7 +999,7 @@ TEST_F(ModelArtifactStoreTest, PurgeRejectsAliasReferenceAndAllowsAliasFreeArtif
     ASSERT_EQ(store_->tombstone(id), ModelArtifactStore::TombstoneStatus::Tombstoned);
 
     const auto key = artifactKey(id);
-    auto entity = themis::BaseEntity::deserialize(key, *db_->get(key));
+    auto entity = themis::BaseEntity::deserialize(key, **db_->get(key));
     entity.setField("tombstoned_at_unix_ms", int64_t{1});
     ASSERT_TRUE(db_->put(key, entity.serialize()));
 
@@ -891,6 +1009,68 @@ TEST_F(ModelArtifactStoreTest, PurgeRejectsAliasReferenceAndAllowsAliasFreeArtif
               ModelArtifactStore::AliasRemoveStatus::Removed);
     EXPECT_EQ(store_->purge(id, Policy{1}),
               ModelArtifactStore::PurgeStatus::Purged);
+}
+
+TEST_F(ModelArtifactStoreTest, PurgeRejectsCorruptAliasMetadata) {
+    using Policy = themisdb::analytics::ModelArtifactRetentionPolicy;
+    const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
+    const ModelArtifactAliasIdentity alias{"tenant-a", "automl", "model", "prod"};
+    ASSERT_EQ(store_->put(id, validAutoMLPayload()), ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->promoteAlias(alias, "v1", std::nullopt),
+              ModelArtifactStore::AliasPromoteStatus::Promoted);
+    ASSERT_EQ(store_->tombstone(id), ModelArtifactStore::TombstoneStatus::Tombstoned);
+    const auto key = artifactKey(id);
+    auto artifact = themis::BaseEntity::deserialize(key, **db_->get(key));
+    artifact.setField("tombstoned_at_unix_ms", int64_t{1});
+    ASSERT_TRUE(db_->put(key, artifact.serialize()));
+
+    const auto alias_key = aliasKey(alias);
+    const auto alias_bytes = db_->get(alias_key);
+    ASSERT_TRUE(alias_bytes);
+    for (const auto& field : {"version", "schema_version", "tenant_id"}) {
+        auto corrupted = themis::BaseEntity::deserialize(alias_key, **alias_bytes);
+        corrupted.setField(field, int64_t{2});
+        ASSERT_TRUE(db_->put(alias_key, corrupted.serialize()));
+        EXPECT_EQ(store_->purge(id, Policy{1}), ModelArtifactStore::PurgeStatus::Corrupt);
+        EXPECT_EQ(store_->get(id, 1024 * 1024).status,
+                  ModelArtifactStore::ReadStatus::Tombstoned);
+    }
+    auto wrong_tenant = themis::BaseEntity::deserialize(alias_key, **alias_bytes);
+    wrong_tenant.setField("tenant_id", std::string("tenant-b"));
+    ASSERT_TRUE(db_->put(alias_key, wrong_tenant.serialize()));
+    EXPECT_EQ(store_->purge(id, Policy{1}), ModelArtifactStore::PurgeStatus::Corrupt);
+}
+
+TEST_F(ModelArtifactStoreTest, PurgeRejectsCorruptLeaseMetadata) {
+    using Policy = themisdb::analytics::ModelArtifactRetentionPolicy;
+    const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
+    ASSERT_EQ(store_->put(id, validAutoMLPayload()), ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->acquireServingLease(id, "lease", 60000),
+              ModelArtifactStore::ServingLeaseStatus::Acquired);
+    ASSERT_EQ(store_->tombstone(id), ModelArtifactStore::TombstoneStatus::Tombstoned);
+    const auto key = artifactKey(id);
+    auto artifact = themis::BaseEntity::deserialize(key, **db_->get(key));
+    artifact.setField("tombstoned_at_unix_ms", int64_t{1});
+    ASSERT_TRUE(db_->put(key, artifact.serialize()));
+
+    const auto lease_key = "_ml_model_artifact_leases:" +
+        encodeKeyComponent(id.tenant_id) + "/" + encodeKeyComponent(id.artifact_kind) +
+        "/" + encodeKeyComponent(id.model_id) + "/" + encodeKeyComponent(id.version) +
+        "/" + encodeKeyComponent("lease");
+    const auto lease_bytes = db_->get(lease_key);
+    ASSERT_TRUE(lease_bytes);
+    for (const auto& field : {"expires_at_unix_ms", "schema_version"}) {
+        auto corrupted = themis::BaseEntity::deserialize(lease_key, **lease_bytes);
+        corrupted.setField(field, int64_t{0});
+        ASSERT_TRUE(db_->put(lease_key, corrupted.serialize()));
+        EXPECT_EQ(store_->purge(id, Policy{1}), ModelArtifactStore::PurgeStatus::Corrupt);
+        EXPECT_EQ(store_->get(id, 1024 * 1024).status,
+                  ModelArtifactStore::ReadStatus::Tombstoned);
+    }
+    auto wrong_version = themis::BaseEntity::deserialize(lease_key, **lease_bytes);
+    wrong_version.setField("version", std::string("v2"));
+    ASSERT_TRUE(db_->put(lease_key, wrong_version.serialize()));
+    EXPECT_EQ(store_->purge(id, Policy{1}), ModelArtifactStore::PurgeStatus::Corrupt);
 }
 
 TEST_F(ModelArtifactStoreTest, EnforcesPayloadAndReadLimitsAndDetectsCorruption) {
@@ -939,7 +1119,7 @@ TEST_F(ModelArtifactStoreTest, DetectsCorruptionBeforeDifferentLengthConflict) {
     const auto key = artifactKey(identity);
     const auto bytes = db_->get(key);
     ASSERT_TRUE(bytes);
-    auto entity = themis::BaseEntity::deserialize(key, *bytes);
+    auto entity = themis::BaseEntity::deserialize(key, **bytes);
     entity.setField("payload", toBytes("damaged"));
     ASSERT_TRUE(db_->put(key, entity.serialize()));
 
@@ -978,7 +1158,7 @@ TEST_F(ModelArtifactStoreTest, PersistsArtifactAsOneBaseEntityWithBinaryPayload)
     const auto entity_bytes = db_->get(artifactKey(identity));
     ASSERT_TRUE(entity_bytes);
     const auto artifact =
-        themis::BaseEntity::deserialize(artifactKey(identity), *entity_bytes);
+        themis::BaseEntity::deserialize(artifactKey(identity), **entity_bytes);
     const auto entity_type = artifact.getField("_type");
     ASSERT_TRUE(entity_type);
     const auto* entity_type_name = std::get_if<std::string>(&*entity_type);
@@ -1034,7 +1214,7 @@ TEST_F(ModelArtifactStoreTest, CompareAndSwapsAliasAndResolvesExactVersionAcross
     const auto alias_bytes = db_->get(aliasKey(alias));
     ASSERT_TRUE(alias_bytes);
     const auto alias_entity =
-        themis::BaseEntity::deserialize(aliasKey(alias), *alias_bytes);
+        themis::BaseEntity::deserialize(aliasKey(alias), **alias_bytes);
     EXPECT_EQ(alias_entity.getFieldAsString("_type"),
               std::optional<std::string>("ML_MODEL_ARTIFACT_ALIAS"));
     EXPECT_EQ(alias_entity.getFieldAsString("tenant_id"),
@@ -1080,7 +1260,7 @@ TEST_F(ModelArtifactStoreTest, RejectsLegacyIncompatibleAliasTargets) {
               ModelArtifactStore::PutStatus::Stored);
 
     const auto key = artifactKey(identity);
-    auto entity = themis::BaseEntity::deserialize(key, *db_->get(key));
+    auto entity = themis::BaseEntity::deserialize(key, **db_->get(key));
     const std::string incompatible = "legacy metadata only";
     entity.setField("payload", toBytes(incompatible));
     entity.setField("payload_size", static_cast<int64_t>(incompatible.size()));
@@ -1138,7 +1318,7 @@ TEST_F(ModelArtifactStoreTest, PersistsTenantScopedTrainingRunAsBaseEntityAcross
     const auto key = trainingRunKey(identity);
     const auto entity_bytes = db_->get(key);
     ASSERT_TRUE(entity_bytes);
-    const auto entity = themis::BaseEntity::deserialize(key, *entity_bytes);
+    const auto entity = themis::BaseEntity::deserialize(key, **entity_bytes);
     EXPECT_EQ(entity.getFieldAsString("_type"),
               std::optional<std::string>("ML_TRAINING_RUN"));
     EXPECT_EQ(entity.getFieldAsInt("schema_version"),
@@ -1649,7 +1829,7 @@ TEST_F(ModelArtifactStoreTest, CorruptTargetsCannotBePromoted) {
     const auto key = artifactKey(identity);
     const auto bytes = db_->get(key);
     ASSERT_TRUE(bytes);
-    auto entity = themis::BaseEntity::deserialize(key, *bytes);
+    auto entity = themis::BaseEntity::deserialize(key, **bytes);
     entity.setField("payload", toBytes("bad!"));
     ASSERT_TRUE(db_->put(key, entity.serialize()));
 
