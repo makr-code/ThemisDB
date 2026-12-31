@@ -233,7 +233,17 @@ background thread, queue or cross-process ownership mechanism.
 HTTP hard purge uses the dedicated purge scope and an empty JSON request body.
 The server owns the configured retention duration and rejects caller overrides;
 malformed alias or lease records block purge even when associated with another
-artifact. Recovery and cross-process reference coordination remain open.
+artifact. The HTTP adapter reconciles the BaseEntity lifecycle at startup:
+artifact payload/digest/schema identity, aliases, and leases are validated; only
+expired serving leases are removed durably. Malformed, incompatible, dangling,
+cross-tenant or key/entity-mismatched records fail closed and keep the server
+from admitting artifact operations. Cross-backend blob reconciliation and
+cross-process reference coordination remain open.
+
+Authenticated AQL inference acquires a bounded durable lease before deserializing
+the pinned immutable model and releases it when request execution finishes.
+Tombstoning blocks new leases while an already-pinned inference remains
+protected from physical purge until its lease expires or is released.
 Successful HTTP run metadata creation and transition, artifact publication and
 alias promotion emit `DATA_WRITE`; tombstone and physical purge emit `DATA_DELETE`. Events
 contain the authenticated actor, tenant, operation outcome and correlation

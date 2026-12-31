@@ -872,6 +872,107 @@ TEST_F(ModelArtifactStoreTest, ServingLeasesBlockPurgeAndExpireWithoutBlocking) 
               ModelArtifactStore::ReadStatus::NotFound);
 }
 
+TEST_F(ModelArtifactStoreTest, ReconcilesExpiredLeasesAfterRestart) {
+    const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
+    ASSERT_EQ(store_->put(id, validAutoMLPayload()),
+              ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->acquireServingLease(id, "lease-live", 60 * 1000),
+              ModelArtifactStore::ServingLeaseStatus::Acquired);
+    ASSERT_EQ(store_->acquireServingLease(id, "lease-expired", 60 * 1000),
+              ModelArtifactStore::ServingLeaseStatus::Acquired);
+
+    const auto expired_key = "_ml_model_artifact_leases:" +
+        encodeKeyComponent(id.tenant_id) + "/" + encodeKeyComponent(id.artifact_kind) +
+        "/" + encodeKeyComponent(id.model_id) + "/" + encodeKeyComponent(id.version) +
+        "/" + encodeKeyComponent("lease-expired");
+    auto expired = themis::BaseEntity::deserialize(
+        expired_key, *db_->get(expired_key));
+    expired.setField("expires_at_unix_ms", int64_t{1});
+    ASSERT_TRUE(db_->put(expired_key, expired.serialize()));
+
+    store_.reset();
+    db_.reset();
+    ASSERT_TRUE(openDatabase());
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024 * 1024, 2);
+
+    const auto repaired = store_->reconcile();
+    EXPECT_EQ(repaired.status,
+              ModelArtifactStore::ReconciliationStatus::Repaired);
+    EXPECT_EQ(repaired.artifacts_checked, 1U);
+    EXPECT_EQ(repaired.live_leases_checked, 1U);
+    EXPECT_EQ(repaired.expired_leases_removed, 1U);
+    const auto expired_read = db_->get(expired_key);
+    ASSERT_TRUE(expired_read);
+    EXPECT_FALSE(*expired_read);
+
+    const auto clean = store_->reconcile();
+    EXPECT_EQ(clean.status, ModelArtifactStore::ReconciliationStatus::Clean);
+    EXPECT_EQ(clean.live_leases_checked, 1U);
+    EXPECT_EQ(clean.expired_leases_removed, 0U);
+    const auto live_read = db_->get("_ml_model_artifact_leases:" +
+        encodeKeyComponent(id.tenant_id) + "/" + encodeKeyComponent(id.artifact_kind) +
+        "/" + encodeKeyComponent(id.model_id) + "/" + encodeKeyComponent(id.version) +
+        "/" + encodeKeyComponent("lease-live"));
+    ASSERT_TRUE(live_read);
+    EXPECT_TRUE(*live_read);
+}
+
+TEST_F(ModelArtifactStoreTest, ReconcileRejectsDanglingAndCorruptReferences) {
+    const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
+    const ModelArtifactAliasIdentity alias{
+        "tenant-a", "automl", "model", "production"};
+    ASSERT_EQ(store_->put(id, validAutoMLPayload()),
+              ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->promoteAlias(alias, "v1", std::nullopt),
+              ModelArtifactStore::AliasPromoteStatus::Promoted);
+
+    const auto alias_key = aliasKey(alias);
+    const auto valid_alias = db_->get(alias_key);
+    ASSERT_TRUE(valid_alias);
+    auto wrong_tenant = themis::BaseEntity::deserialize(alias_key, *valid_alias);
+    wrong_tenant.setField("tenant_id", std::string("tenant-b"));
+    ASSERT_TRUE(db_->put(alias_key, wrong_tenant.serialize()));
+    EXPECT_EQ(store_->reconcile().status,
+              ModelArtifactStore::ReconciliationStatus::Corrupt);
+    ASSERT_TRUE(db_->put(alias_key, *valid_alias));
+
+    ASSERT_TRUE(db_->del(artifactKey(id)).ok);
+    EXPECT_EQ(store_->reconcile().status,
+              ModelArtifactStore::ReconciliationStatus::Corrupt);
+    const auto alias_read = db_->get(alias_key);
+    ASSERT_TRUE(alias_read);
+    EXPECT_TRUE(*alias_read);
+}
+
+TEST_F(ModelArtifactStoreTest, ReconcilePreservesLiveLeaseAcrossTombstoneAndRestart) {
+    using Policy = themisdb::analytics::ModelArtifactRetentionPolicy;
+    const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
+    ASSERT_EQ(store_->put(id, validAutoMLPayload()),
+              ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->acquireServingLease(id, "in-flight", 60 * 1000),
+              ModelArtifactStore::ServingLeaseStatus::Acquired);
+    ASSERT_EQ(store_->tombstone(id),
+              ModelArtifactStore::TombstoneStatus::Tombstoned);
+    const auto key = artifactKey(id);
+    auto entity = themis::BaseEntity::deserialize(key, *db_->get(key));
+    entity.setField("tombstoned_at_unix_ms", int64_t{1});
+    ASSERT_TRUE(db_->put(key, entity.serialize()));
+
+    store_.reset();
+    db_.reset();
+    ASSERT_TRUE(openDatabase());
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024 * 1024, 2);
+
+    const auto result = store_->reconcile();
+    EXPECT_EQ(result.status, ModelArtifactStore::ReconciliationStatus::Clean);
+    EXPECT_EQ(result.live_leases_checked, 1U);
+    EXPECT_EQ(store_->purge(id, Policy{1}),
+              ModelArtifactStore::PurgeStatus::ServingLeaseReferenced);
+    EXPECT_EQ(store_->releaseServingLease(id, "in-flight"),
+              ModelArtifactStore::ServingLeaseStatus::Released);
+    EXPECT_EQ(store_->purge(id, Policy{1}), ModelArtifactStore::PurgeStatus::Purged);
+}
+
 TEST_F(ModelArtifactStoreTest, PurgeRejectsAliasReferenceAndAllowsAliasFreeArtifact) {
     using Policy = themisdb::analytics::ModelArtifactRetentionPolicy;
     const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};

@@ -217,6 +217,23 @@ public:
         StorageError
     };
 
+    /** @brief Outcome of fail-closed startup reconciliation. */
+    enum class ReconciliationStatus {
+        Clean,
+        Repaired,
+        Corrupt,
+        StorageError
+    };
+
+    /** @brief Durable lifecycle counts produced by one reconciliation pass. */
+    struct ReconciliationResult {
+        ReconciliationStatus status = ReconciliationStatus::StorageError;
+        std::size_t artifacts_checked = 0;
+        std::size_t aliases_checked = 0;
+        std::size_t live_leases_checked = 0;
+        std::size_t expired_leases_removed = 0;
+    };
+
     /** @brief Outcomes when creating an initially Queued training-run record. */
     enum class TrainingRunCreateStatus {
         Created,
@@ -491,6 +508,18 @@ public:
     [[nodiscard]] PurgeStatus purge(
         const ModelArtifactIdentity& identity,
         const ModelArtifactRetentionPolicy& policy = {});
+
+    /**
+     * @brief Reconciles the canonical BaseEntity lifecycle after process restart.
+     * @return Clean when every owned record is valid, Repaired when expired serving
+     *         leases were durably removed, or a distinct corruption/storage failure.
+     * @note Artifact and alias records are never rewritten. Malformed, incompatible,
+     *       dangling, cross-tenant or key/entity-mismatched records fail closed and
+     *       are not silently repaired. A crash cannot leave a partial artifact because
+     *       metadata and payload share one RocksDB transaction; this pass validates that
+     *       invariant and removes only expired durable serving leases.
+     */
+    [[nodiscard]] ReconciliationResult reconcile();
 
     /**
      * @brief Resolves an alias to verified bytes from one consistent RocksDB snapshot.
