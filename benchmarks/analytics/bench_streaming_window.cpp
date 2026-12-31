@@ -22,11 +22,13 @@
 
 #include <benchmark/benchmark.h>
 
+#include <analytics/columnar_execution.h>
 #include <analytics/streaming_window.h>
 
 #include <chrono>
 #include <random>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -38,6 +40,8 @@ namespace {
 constexpr uint64_t kCanonicalSeed     = 42;
 constexpr int64_t  kNumRecords        = 1'000'000;
 constexpr int      kNumPartitionKeys  = 100;
+constexpr int64_t  kFixtureRows       = 4096;
+constexpr int64_t  kFixtureKeys       = 64;
 
 // ═══════════════════════════════════════════════════════════
 // Test Data Generation
@@ -76,6 +80,94 @@ std::vector<themisdb::analytics::StreamRecord> makeRecords(int64_t n,
     }
     return records;
 }
+
+static void BM_DeterministicColumnarGroupBy(benchmark::State &state) {
+    using namespace themisdb::analytics;
+    ColumnBatch batch;
+    auto key = std::make_shared<Column>("key", ColumnType::Int64);
+    auto value = std::make_shared<Column>("value", ColumnType::Double);
+    for (int64_t i = 0; i < kFixtureRows; ++i) {
+        key->appendInt64(i % kFixtureKeys);
+        value->appendDouble(1.0);
+    }
+    batch.addColumn(key);
+    batch.addColumn(value);
+    AggregateOperator aggregate({{"total", "value", AggregateSpec::Function::Sum, {"key"}}});
+
+    for (auto _ : state) {
+        auto result = aggregate.execute(batch);
+        state.PauseTiming();
+        const auto keys = result.getColumn("key");
+        const auto totals = result.getColumn("total");
+        std::unordered_set<int64_t> seen;
+        bool valid = result.rowCount() == static_cast<size_t>(kFixtureKeys) && keys && totals;
+        if (valid) {
+            for (size_t i = 0; i < result.rowCount(); ++i) {
+                const auto group = std::get<int64_t>(keys->get(i));
+                valid = valid && group >= 0 && group < kFixtureKeys &&
+                        seen.insert(group).second &&
+                        std::get<double>(totals->get(i)) == kFixtureRows / kFixtureKeys;
+            }
+        }
+        state.ResumeTiming();
+        if (!valid) {
+            state.SkipWithError("columnar fixture produced incorrect group totals");
+            break;
+        }
+    }
+    state.SetItemsProcessed(state.iterations() * kFixtureRows);
+    state.counters["rows"] = kFixtureRows;
+    state.counters["cardinality"] = kFixtureKeys;
+    state.counters["concurrency"] = 1;
+    state.SetLabel("fixture=analytics-v1; columnar GROUP BY; in-memory");
+}
+BENCHMARK(BM_DeterministicColumnarGroupBy)->UseRealTime();
+
+static void BM_DeterministicKeyedSessions(benchmark::State &state) {
+    using namespace themisdb::analytics;
+    using namespace std::chrono;
+    std::vector<StreamRecord> records;
+    std::unordered_set<std::string> expected_keys;
+    records.reserve(kFixtureRows);
+    for (int64_t i = 0; i < kFixtureRows; ++i) {
+        StreamRecord record;
+        record.event_time = system_clock::time_point{} + seconds(1) + microseconds(i);
+        record.partition_key = "key_" + std::to_string(i % kFixtureKeys);
+        expected_keys.insert(record.partition_key);
+        records.push_back(std::move(record));
+    }
+    for (auto _ : state) {
+        SessionWindowConfig cfg;
+        cfg.gap = hours(1);
+        cfg.session_expiry_check_interval_ms = hours(1);
+        uint64_t sessions = 0;
+        std::unordered_set<std::string> seen;
+        bool valid = true;
+        auto window = createSessionWindow(cfg);
+        window->setResultCallback([&](WindowResult result) {
+            ++sessions;
+            valid = valid && expected_keys.count(result.partition_key) == 1 &&
+                    seen.insert(result.partition_key).second &&
+                    result.record_count == kFixtureRows / kFixtureKeys;
+        });
+        for (const auto &record : records) {
+            valid = window->ingest(record) && valid;
+        }
+        window->flush();
+        const auto stats = window->getStats();
+        if (!valid || sessions != kFixtureKeys || stats.records_ingested != kFixtureRows ||
+            stats.records_dropped != 0) {
+            state.SkipWithError("keyed fixture lost records or produced incorrect sessions");
+            break;
+        }
+    }
+    state.SetItemsProcessed(state.iterations() * kFixtureRows);
+    state.counters["rows"] = kFixtureRows;
+    state.counters["cardinality"] = kFixtureKeys;
+    state.counters["concurrency"] = 1;
+    state.SetLabel("fixture=analytics-v1; keyed sessions; in-memory");
+}
+BENCHMARK(BM_DeterministicKeyedSessions)->UseRealTime();
 
 // ═══════════════════════════════════════════════════════════
 // TumblingWindow benchmarks
