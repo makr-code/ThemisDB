@@ -191,7 +191,19 @@ public:
     UrlPolicy(const std::vector<std::string>& whitelist,
               const std::vector<std::string>& blacklist);
 
-    bool isAllowed(const std::string& url) const;
+    /// @brief Returns true when an explicit URL allowlist is configured.
+    [[nodiscard]] bool hasWhitelist() const noexcept {
+        return !whitelist_.empty();
+    }
+
+    /**
+     * @brief Evaluates a URL against scheme, restricted-host and list rules.
+     * @param[in] url Candidate absolute HTTP(S) URL.
+     * @return True only for an allowed non-local target.
+     * @note Literal/private, link-local, loopback, localhost and internal
+     *       addresses are rejected even when the configured lists allow them.
+     */
+    [[nodiscard]] bool isAllowed(const std::string& url) const;
 
 private:
     static bool matchesPattern(const std::string& url,

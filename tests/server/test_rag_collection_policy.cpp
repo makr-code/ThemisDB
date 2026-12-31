@@ -663,7 +663,7 @@ TEST(RagCollectionPolicyTest, ExactResourceModeRequiresLiteralListedCollection) 
     EXPECT_EQ(wildcard.reason, "no_matching_policy");
 }
 
-TEST(RagCollectionPolicyTest, StrictAuthorizationHonorsOPAAndFailsClosedOnFallback) {
+TEST(RagCollectionPolicyTest, StrictAuthorizationHonorsOPAAndFailsClosedOnUnavailable) {
     PolicyEngine opa_allow_engine;
     FixedPolicyEvaluator opa_allow(PolicyEngine::Decision{
         true, "opa-rag-allow", "matched_opa_policy"});
@@ -679,7 +679,7 @@ TEST(RagCollectionPolicyTest, StrictAuthorizationHonorsOPAAndFailsClosedOnFallba
     const auto fallback_decision = fallback_engine.authorizeWithEmptyPolicyDefault(
         "reader", "data.read", "docs", std::nullopt, std::nullopt, false, true);
     EXPECT_FALSE(fallback_decision.allowed);
-    EXPECT_EQ(fallback_decision.reason, "no_policies_fail_closed");
+    EXPECT_EQ(fallback_decision.reason, "opa_unavailable_fail_closed");
 
     PolicyEngine local_fallback_engine;
     local_fallback_engine.addPolicy(collectionPolicy(true));
@@ -687,8 +687,9 @@ TEST(RagCollectionPolicyTest, StrictAuthorizationHonorsOPAAndFailsClosedOnFallba
     const auto local_fallback_decision =
         local_fallback_engine.authorizeWithEmptyPolicyDefault(
             "reader", "data.read", "docs", std::nullopt, std::nullopt, false, true);
-    EXPECT_TRUE(local_fallback_decision.allowed);
-    EXPECT_EQ(local_fallback_decision.policy_id, "rag-collection");
+    EXPECT_FALSE(local_fallback_decision.allowed);
+    EXPECT_EQ(local_fallback_decision.reason, "opa_unavailable_fail_closed");
+    EXPECT_TRUE(local_fallback_decision.policy_id.empty());
 }
 
 TEST(RagCollectionPolicyHttpTest, EmptyPolicySetDeniesAuthenticatedRagRequest) {

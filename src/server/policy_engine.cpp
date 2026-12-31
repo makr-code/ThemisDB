@@ -500,10 +500,14 @@ PolicyEngine::Decision PolicyEngine::authorizeWithEmptyPolicyDefault(
             }
             return *opa_result;
         }
-        // OPA unavailable – fall through to native evaluation.
+        // A configured external policy source is part of the authorization
+        // contract. Its failure must not silently weaken the decision to a
+        // native allow or an empty-policy default allow.
         metrics_.opa_fallback_total++;
+        metrics_.policy_deny_total++;
         observability::MetricsCollector::getInstance().addCounter(
             "governance_opa_fallback_total", 1, {{"source", "policy_engine"}});
+        return {false, "", "opa_unavailable_fail_closed"};
     }
 
     /**

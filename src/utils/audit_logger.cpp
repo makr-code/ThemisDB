@@ -27,6 +27,7 @@
 #include <iomanip>
 #include <cmath>
 #include <algorithm>
+#include <array>
 #include <curl/curl.h>
 
 #ifdef _WIN32
@@ -41,9 +42,9 @@
 #include <unistd.h>
 #endif
 
-#ifndef _WIN32
 namespace {
 
+#ifndef _WIN32
 struct FdGuard {
     explicit FdGuard(int fd) noexcept : fd_(fd) {}
     ~FdGuard() noexcept { if (fd_ >= 0) ::close(fd_); }
@@ -52,16 +53,162 @@ struct FdGuard {
     int fd_;
 };
 
-inline void flushFdToDisk(int fd) noexcept {
+inline void flushFdToDisk(int fd) {
 #if defined(__APPLE__)
-    (void)::fsync(fd);
+    if (::fsync(fd) != 0) {
+        throw std::runtime_error("AuditLogger: fsync failed");
+    }
 #else
-    (void)::fdatasync(fd);
+    if (::fdatasync(fd) != 0) {
+        throw std::runtime_error("AuditLogger: fdatasync failed");
+    }
+#endif
+}
+#endif
+
+void syncFileToDisk(const std::string& path) {
+#ifdef _WIN32
+    HANDLE handle = CreateFileA(
+        path.c_str(), GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        throw std::runtime_error("Unable to open audit file for durability sync");
+    }
+    const bool synced = FlushFileBuffers(handle) != FALSE;
+    CloseHandle(handle);
+    if (!synced) {
+        throw std::runtime_error("Audit durability sync failed");
+    }
+#else
+    const int fd = ::open(path.c_str(), O_RDWR | O_APPEND | O_CREAT, 0600);
+    if (fd < 0) {
+        throw std::runtime_error("Unable to open audit file for durability sync");
+    }
+    FdGuard guard(fd);
+#if defined(__APPLE__)
+    if (::fsync(guard.fd_) != 0) {
+#else
+    if (::fdatasync(guard.fd_) != 0) {
+#endif
+        throw std::runtime_error("Audit durability sync failed");
+    }
+#endif
+}
+
+class AuditDurabilityHandle {
+public:
+    explicit AuditDurabilityHandle(const std::string& path) {
+#ifdef _WIN32
+        handle_ = CreateFileA(
+            path.c_str(), GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle_ == INVALID_HANDLE_VALUE) {
+            throw std::runtime_error(
+                "Unable to pre-open audit file for durability sync");
+        }
+#else
+        handle_ = ::open(path.c_str(), O_WRONLY | O_APPEND | O_CREAT, 0600);
+        if (handle_ < 0) {
+            throw std::runtime_error(
+                "Unable to pre-open audit file for durability sync");
+        }
+#endif
+    }
+
+    AuditDurabilityHandle(const AuditDurabilityHandle&) = delete;
+    AuditDurabilityHandle& operator=(const AuditDurabilityHandle&) = delete;
+
+    ~AuditDurabilityHandle() noexcept {
+#ifdef _WIN32
+        if (handle_ != INVALID_HANDLE_VALUE) {
+            CloseHandle(handle_);
+        }
+#else
+        if (handle_ >= 0) {
+            ::close(handle_);
+        }
+#endif
+    }
+
+    void sync() const {
+#ifdef _WIN32
+        if (FlushFileBuffers(handle_) == FALSE) {
+            throw std::runtime_error("Audit durability sync failed");
+        }
+#else
+#if defined(__APPLE__)
+        if (::fsync(handle_) != 0) {
+#else
+        if (::fdatasync(handle_) != 0) {
+#endif
+            throw std::runtime_error("Audit durability sync failed");
+        }
+#endif
+    }
+
+private:
+#ifdef _WIN32
+    HANDLE handle_ = INVALID_HANDLE_VALUE;
+#else
+    int handle_ = -1;
+#endif
+};
+
+struct AuditFileSnapshot {
+    bool existed = false;
+    std::uintmax_t size = 0;
+};
+
+AuditFileSnapshot snapshotAuditFile(const std::string& path) {
+    std::error_code error;
+    const bool existed = std::filesystem::exists(path, error);
+    if (error) {
+        throw std::runtime_error("Unable to inspect audit file before append");
+    }
+    AuditFileSnapshot snapshot;
+    snapshot.existed = existed;
+    if (existed) {
+        snapshot.size = std::filesystem::file_size(path, error);
+        if (error) {
+            throw std::runtime_error(
+                "Unable to size audit file before append");
+        }
+    }
+    return snapshot;
+}
+
+void rollbackAuditAppend(
+    const std::string& path, const AuditFileSnapshot& snapshot) {
+    std::error_code error;
+    if (snapshot.existed) {
+        std::filesystem::resize_file(path, snapshot.size, error);
+    } else {
+        std::filesystem::remove(path, error);
+    }
+    if (error) {
+        throw std::runtime_error(
+            "Unable to roll back partial audit file append");
+    }
+}
+
+void replaceAuditFile(
+    const std::filesystem::path& temporary,
+    const std::filesystem::path& destination) {
+#ifdef _WIN32
+    if (MoveFileExA(
+            temporary.string().c_str(), destination.string().c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) == FALSE) {
+        throw std::runtime_error(
+            "Unable to atomically replace audit metadata file");
+    }
+#else
+    std::filesystem::rename(temporary, destination);
 #endif
 }
 
 } // anonymous namespace
-#endif
 
 namespace themis {
 namespace utils {
@@ -86,6 +233,160 @@ namespace {
 std::string auditFileLabel(const std::string& path) {
     (void)path;
     return "[redacted audit file]";
+}
+
+struct DerivedAuditChainState {
+    std::string head_hash = std::string(64, '0');
+    std::uint64_t entry_count = 0;
+    std::chrono::system_clock::time_point last_timestamp =
+        std::chrono::system_clock::now();
+};
+
+std::string hashAuditRecord(
+    const std::string& previous_hash, const nlohmann::json& record) {
+    std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
+    const std::string material = previous_hash + record.dump();
+    ::SHA256(reinterpret_cast<const unsigned char*>(material.data()),
+             material.size(), digest.data());
+    return themis::hash::bytes_to_hex(digest.data(), digest.size());
+}
+
+DerivedAuditChainState deriveAuditChainState(std::istream& input) {
+    DerivedAuditChainState result;
+    std::string line;
+    std::string expected_previous(64, '0');
+    while (std::getline(input, line)) {
+        if (line.empty()) {
+            throw std::runtime_error("Audit log contains an empty chain entry");
+        }
+        const auto record = nlohmann::json::parse(line);
+        if (!record.is_object() ||
+            !record.contains("ts") || !record.at("ts").is_number_integer() ||
+            !record.contains("chain_entry") ||
+            !record.at("chain_entry").is_number_integer() ||
+            !record.contains("prev_hash") ||
+            !record.at("prev_hash").is_string()) {
+            throw std::runtime_error("Audit log contains malformed chain metadata");
+        }
+        const auto sequence = record.at("chain_entry").get<std::uint64_t>();
+        const auto previous = record.at("prev_hash").get<std::string>();
+        if (sequence != result.entry_count || previous != expected_previous) {
+            throw std::runtime_error("Audit log chain anchoring is invalid");
+        }
+        result.head_hash = hashAuditRecord(previous, record);
+        expected_previous = result.head_hash;
+        const auto timestamp_ms = record.at("ts").get<std::int64_t>();
+        if (timestamp_ms < 0) {
+            throw std::runtime_error("Audit log contains a negative timestamp");
+        }
+        result.last_timestamp = std::chrono::system_clock::time_point(
+            std::chrono::milliseconds(timestamp_ms));
+        ++result.entry_count;
+    }
+    return result;
+}
+
+DerivedAuditChainState deriveAuditChainState(const std::string& log_path) {
+    std::ifstream input(log_path, std::ios::binary);
+    if (!input.is_open()) {
+        throw std::runtime_error("Audit log is unavailable for chain verification");
+    }
+    return deriveAuditChainState(input);
+}
+
+void recoverUncommittedAuditLog(
+    const std::string& log_path, const nlohmann::json& anchor) {
+    const std::uint64_t committed_count =
+        anchor.is_null() ? 0ULL : anchor.value("entry_count", 0ULL);
+    const std::string committed_head =
+        anchor.is_null() ? std::string(64, '0') :
+                           anchor.value("head_hash", std::string());
+    std::ifstream input(log_path, std::ios::binary);
+    if (!input.is_open()) {
+        throw std::runtime_error(
+            "Audit log is unavailable for crash recovery");
+    }
+
+    DerivedAuditChainState committed;
+    std::uintmax_t committed_offset = 0;
+    std::size_t trailing_lines = 0;
+    std::string line;
+    std::string expected_previous(64, '0');
+    while (std::getline(input, line)) {
+        if (committed.entry_count == committed_count) {
+            ++trailing_lines;
+            if (trailing_lines > 1) {
+                throw std::runtime_error(
+                    "Audit log contains multiple uncommitted records");
+            }
+            continue;
+        }
+        if (line.empty()) {
+            throw std::runtime_error(
+                "Audit log contains an empty committed chain entry");
+        }
+        const auto record = nlohmann::json::parse(line);
+        if (!record.is_object() ||
+            record.value("chain_entry", committed.entry_count + 1) !=
+                committed.entry_count ||
+            record.value("prev_hash", std::string()) != expected_previous ||
+            !record.contains("ts") ||
+            !record.at("ts").is_number_integer()) {
+            throw std::runtime_error(
+                "Audit log committed prefix is invalid");
+        }
+        committed.head_hash = hashAuditRecord(expected_previous, record);
+        expected_previous = committed.head_hash;
+        committed.last_timestamp =
+            std::chrono::system_clock::time_point(
+                std::chrono::milliseconds(
+                    record.at("ts").get<std::int64_t>()));
+        ++committed.entry_count;
+        committed_offset += line.size() + 1;
+    }
+    if (committed.entry_count != committed_count ||
+        committed.head_hash != committed_head) {
+        throw std::runtime_error(
+            "Audit log committed prefix diverged from the external anchor");
+    }
+    if (trailing_lines == 0) {
+        return;
+    }
+    input.close();
+    std::filesystem::resize_file(log_path, committed_offset);
+    syncFileToDisk(log_path);
+}
+
+void syncDirectoryToDisk(const std::filesystem::path& path) {
+    const auto directory =
+        path.parent_path().empty() ? std::filesystem::path(".") :
+                                     path.parent_path();
+#ifdef _WIN32
+    HANDLE handle = CreateFileA(
+        directory.string().c_str(), GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        throw std::runtime_error(
+            "Unable to open audit directory for durability sync");
+    }
+    const bool synced = FlushFileBuffers(handle) != FALSE;
+    CloseHandle(handle);
+    if (!synced) {
+        throw std::runtime_error("Audit directory durability sync failed");
+    }
+#else
+    const int fd = ::open(
+        directory.string().c_str(), O_RDONLY | O_DIRECTORY);
+    if (fd < 0) {
+        throw std::runtime_error(
+            "Unable to open audit directory for durability sync");
+    }
+    FdGuard guard(fd);
+    if (::fsync(guard.fd_) != 0) {
+        throw std::runtime_error("Audit directory durability sync failed");
+    }
+#endif
 }
 
 } // namespace
@@ -177,20 +478,274 @@ AuditLogger::AuditLogger(std::shared_ptr<themis::FieldEncryption> enc,
                          std::shared_ptr<VCCPKIClient> pki,
                          AuditLoggerConfig cfg)
     : enc_(std::move(enc)), pki_(std::move(pki)), cfg_(std::move(cfg)) {
-    
-    // Load hash chain state if tamper-proofing is enabled
-    if (cfg_.enable_hash_chain) {
-        loadChainState();
-        
-        // Verify chain integrity on startup
-        if (entry_count_ > 0) {
-            THEMIS_INFO("Verifying audit log chain integrity...");
-            if (!verifyChainIntegrity()) {
-                THEMIS_ERROR("Audit log chain integrity check FAILED - possible tampering detected!");
-            } else {
-                THEMIS_INFO("Audit log chain integrity verified OK ({} entries)", entry_count_);
+
+    if (cfg_.enabled) {
+        if (cfg_.log_path.empty()) {
+            throw std::invalid_argument("Audit log path must not be empty");
+        }
+        if (cfg_.encrypt_then_sign && !enc_) {
+            throw std::invalid_argument(
+                "Encrypted audit logging requires an encryption provider");
+        }
+        if (!pki_) {
+            throw std::invalid_argument(
+                "Audit logging requires a PKI signing provider");
+        }
+        if (cfg_.encrypt_then_sign) {
+            try {
+                enc_->encrypt("themis-audit-readiness", cfg_.key_id);
+            } catch (const std::exception& error) {
+                throw std::runtime_error(
+                    std::string("Audit encryption readiness failed: ") +
+                    error.what());
             }
         }
+        const std::string readiness =
+            "themis-audit-signing-readiness";
+        const std::vector<std::uint8_t> readiness_bytes(
+            readiness.begin(), readiness.end());
+        const auto signature = pki_->signHash(sha256(readiness_bytes));
+        if (!signature.ok) {
+            throw std::runtime_error(
+                "Audit PKI signing readiness failed");
+        }
+        if (!pki_->verifyHash(sha256(readiness_bytes), signature)) {
+            throw std::runtime_error(
+                "Audit PKI signer verification readiness failed");
+        }
+
+        const auto parent = std::filesystem::path(cfg_.log_path).parent_path();
+        if (!parent.empty()) {
+            std::filesystem::create_directories(parent);
+        }
+        std::ofstream probe(cfg_.log_path, std::ios::app | std::ios::binary);
+        probe.flush();
+        if (!probe) {
+            throw std::runtime_error("Audit log backend is not writable");
+        }
+        probe.close();
+        if (cfg_.enable_fsync) {
+            syncFileToDisk(cfg_.log_path);
+        }
+    }
+
+    // Load hash chain state if tamper-proofing is enabled
+    if (cfg_.enable_hash_chain) {
+        if (cfg_.chain_state_file.empty()) {
+            throw std::invalid_argument(
+                "Audit hash chaining requires a chain state path");
+        }
+        if (cfg_.checkpoint_anchor_path.empty()) {
+            throw std::invalid_argument(
+                "Audit hash chaining requires an external checkpoint anchor path");
+        }
+        const auto log_directory =
+            std::filesystem::path(cfg_.log_path).parent_path().lexically_normal();
+        const auto anchor_directory =
+            std::filesystem::path(cfg_.checkpoint_anchor_path)
+                .parent_path().lexically_normal();
+        if (anchor_directory == log_directory) {
+            throw std::invalid_argument(
+                "Audit checkpoint anchor must use an independently protected directory");
+        }
+        std::error_code anchor_error;
+        const auto anchor_status =
+            std::filesystem::symlink_status(
+                cfg_.checkpoint_anchor_path, anchor_error);
+        if (anchor_error ||
+            !std::filesystem::is_regular_file(anchor_status) ||
+            std::filesystem::is_symlink(anchor_status)) {
+            throw std::runtime_error(
+                "Operator-provisioned audit checkpoint anchor is unavailable");
+        }
+        recoverPurgeCrash();
+        loadChainState();
+
+        if (std::filesystem::exists(cfg_.log_path)) {
+            THEMIS_INFO("Verifying audit log chain integrity...");
+            const auto checkpoint = loadLastCheckpoint();
+            const auto external_anchor = loadCheckpointAnchor();
+            const auto committed_checkpoint =
+                !checkpoint.is_null() ? checkpoint : external_anchor;
+            recoverUncommittedAuditLog(
+                cfg_.log_path, committed_checkpoint);
+            const auto derived = deriveAuditChainState(cfg_.log_path);
+            if (derived.entry_count != 0 || entry_count_ != 0 ||
+                !checkpoint.is_null()) {
+                if (checkpoint.is_null() ||
+                    checkpoint.value("head_hash", std::string()) !=
+                        derived.head_hash ||
+                    checkpoint.value("entry_count", 0ULL) !=
+                        derived.entry_count) {
+                    throw std::runtime_error(
+                        "Audit log diverged from the external monotonic checkpoint");
+                }
+            }
+            {
+                std::lock_guard<std::mutex> lock(chain_mu_);
+                const bool state_missing =
+                    !std::filesystem::exists(cfg_.chain_state_file);
+                const bool state_changed =
+                    last_hash_ != derived.head_hash ||
+                    entry_count_ != derived.entry_count ||
+                    last_timestamp_ != derived.last_timestamp;
+                if (state_missing || state_changed) {
+                    THEMIS_WARN(
+                        "Reconciling audit chain state from verified log head");
+                    last_hash_ = derived.head_hash;
+                    entry_count_ = derived.entry_count;
+                    last_timestamp_ = derived.last_timestamp;
+                    saveChainState(false);
+                }
+            }
+            THEMIS_INFO(
+                "Audit log chain integrity verified OK ({} entries)",
+                derived.entry_count);
+        }
+    }
+}
+
+void AuditLogger::provisionCheckpointAnchor(
+    std::shared_ptr<VCCPKIClient> pki,
+    const AuditLoggerConfig& cfg) {
+    if (!pki) {
+        throw std::invalid_argument(
+            "Audit checkpoint provisioning requires a signing provider");
+    }
+    if (cfg.checkpoint_anchor_path.empty()) {
+        throw std::invalid_argument(
+            "Audit checkpoint provisioning requires an anchor path");
+    }
+    const auto anchor_path =
+        std::filesystem::path(cfg.checkpoint_anchor_path);
+    const auto log_directory =
+        std::filesystem::path(cfg.log_path).parent_path().lexically_normal();
+    const auto anchor_directory =
+        anchor_path.parent_path().lexically_normal();
+    if (anchor_directory == log_directory) {
+        throw std::invalid_argument(
+            "Audit checkpoint anchor must use an independently protected directory");
+    }
+    std::error_code error;
+    const auto parent_status =
+        std::filesystem::symlink_status(anchor_directory, error);
+    if (error ||
+        !std::filesystem::is_directory(parent_status) ||
+        std::filesystem::is_symlink(parent_status)) {
+        throw std::runtime_error(
+            "Audit checkpoint anchor parent must be operator-provisioned");
+    }
+    if (std::filesystem::exists(anchor_path, error)) {
+        if (error) {
+            throw std::runtime_error(
+                "Unable to inspect audit checkpoint anchor");
+        }
+        throw std::runtime_error(
+            "Audit checkpoint anchor already exists");
+    }
+
+    nlohmann::json checkpoint = {
+        {"generation", 0ULL},
+        {"operation", "genesis"},
+        {"head_hash", std::string(64, '0')},
+        {"entry_count", 0ULL},
+        {"last_timestamp_ms", 0}
+    };
+    const auto payload = checkpoint.dump();
+    const std::vector<std::uint8_t> payload_bytes(
+        payload.begin(), payload.end());
+    const auto signature = pki->signHash(sha256(payload_bytes));
+    if (!signature.ok || signature.signature_b64.empty()) {
+        throw std::runtime_error(
+            "Unable to sign audit genesis checkpoint");
+    }
+    checkpoint["signature"] = {
+        {"signature_id", signature.signature_id},
+        {"algorithm", signature.algorithm},
+        {"signature_b64", signature.signature_b64},
+        {"cert_serial", signature.cert_serial}
+    };
+
+    const auto temporary =
+        std::filesystem::path(cfg.checkpoint_anchor_path + ".provision.tmp");
+    std::ofstream output(
+        temporary, std::ios::trunc | std::ios::binary);
+    output << checkpoint.dump();
+    output.flush();
+    if (!output) {
+        throw std::runtime_error(
+            "Unable to persist audit genesis checkpoint");
+    }
+    output.close();
+    if (cfg.enable_fsync) {
+        syncFileToDisk(temporary.string());
+    }
+    replaceAuditFile(temporary, anchor_path);
+    if (cfg.enable_fsync) {
+        syncDirectoryToDisk(anchor_path);
+    }
+}
+
+void AuditLogger::verifyAuditLogSnapshotAgainstCheckpointAnchor(
+    std::shared_ptr<VCCPKIClient> pki,
+    const std::string& log_snapshot,
+    const std::string& checkpoint_anchor_path) {
+    if (!pki) {
+        throw std::runtime_error(
+            "Audit checkpoint verification provider is unavailable");
+    }
+    std::ifstream anchor_input(
+        checkpoint_anchor_path, std::ios::binary);
+    if (!anchor_input.is_open()) {
+        throw std::runtime_error(
+            "Operator-provisioned audit checkpoint anchor is unavailable");
+    }
+    nlohmann::json anchor;
+    anchor_input >> anchor;
+    if (!anchor.is_object() ||
+        !anchor.contains("signature") ||
+        !anchor.at("signature").is_object() ||
+        !anchor.contains("head_hash") ||
+        !anchor.at("head_hash").is_string() ||
+        !anchor.contains("entry_count") ||
+        !anchor.at("entry_count").is_number_unsigned()) {
+        throw std::runtime_error(
+            "Audit checkpoint anchor is malformed");
+    }
+    const auto& encoded_signature = anchor.at("signature");
+    if (!encoded_signature.contains("signature_b64") ||
+        !encoded_signature.at("signature_b64").is_string() ||
+        !encoded_signature.contains("algorithm") ||
+        !encoded_signature.at("algorithm").is_string()) {
+        throw std::runtime_error(
+            "Audit checkpoint signature is malformed");
+    }
+    auto signed_anchor = anchor;
+    signed_anchor.erase("signature");
+    const auto payload = signed_anchor.dump();
+    SignatureResult signature;
+    signature.ok = true;
+    signature.signature_id =
+        encoded_signature.value("signature_id", std::string());
+    signature.algorithm =
+        encoded_signature.at("algorithm").get<std::string>();
+    signature.signature_b64 =
+        encoded_signature.at("signature_b64").get<std::string>();
+    signature.cert_serial =
+        encoded_signature.value("cert_serial", std::string());
+    const std::vector<std::uint8_t> payload_bytes(
+        payload.begin(), payload.end());
+    if (signature.signature_b64.empty() ||
+        !pki->verifyHash(sha256(payload_bytes), signature)) {
+        throw std::runtime_error(
+            "Audit checkpoint signature verification failed");
+    }
+    std::istringstream snapshot(log_snapshot);
+    const auto derived = deriveAuditChainState(snapshot);
+    if (derived.entry_count != anchor.value("entry_count", 0ULL) ||
+        derived.head_hash != anchor.value("head_hash", std::string())) {
+        throw std::runtime_error(
+            "Audit log diverged from the external monotonic checkpoint");
     }
 }
 
@@ -214,11 +769,17 @@ std::vector<uint8_t> AuditLogger::sha256(const std::vector<uint8_t>& data) {
  */
 void AuditLogger::appendJsonLine(const nlohmann::json& j) {
     std::scoped_lock lk(file_mu_);
-    std::filesystem::create_directories(
-        std::filesystem::path(cfg_.log_path).parent_path());
+    const auto primary_parent =
+        std::filesystem::path(cfg_.log_path).parent_path();
+    if (!primary_parent.empty()) {
+        std::filesystem::create_directories(primary_parent);
+    }
     if (!cfg_.secondary_log_path.empty()) {
-        std::filesystem::create_directories(
-            std::filesystem::path(cfg_.secondary_log_path).parent_path());
+        const auto secondary_parent =
+            std::filesystem::path(cfg_.secondary_log_path).parent_path();
+        if (!secondary_parent.empty()) {
+            std::filesystem::create_directories(secondary_parent);
+        }
     }
 
     // Bounded queue check: enforce max_queued_events before the file write so
@@ -242,81 +803,94 @@ void AuditLogger::appendJsonLine(const nlohmann::json& j) {
     rotateLogIfNeeded();
 
     const std::string line = j.dump() + "\n";
+    const auto primary_snapshot = snapshotAuditFile(cfg_.log_path);
+    const auto secondary_snapshot =
+        cfg_.secondary_log_path.empty()
+            ? AuditFileSnapshot{}
+            : snapshotAuditFile(cfg_.secondary_log_path);
 
-    // Write primary log file (fail-closed: surface write failures to caller)
-    {
-        std::ofstream ofs(cfg_.log_path, std::ios::app | std::ios::binary);
-        if (!ofs) {
-            auto ctx = themis::utils::makeErrorContext(
-                themis::utils::ErrorCode::AUDIT_PERSISTENCE_FAILED,
-                "Failed to open audit log file for append – backend unavailable; file=" +
-                    auditFileLabel(cfg_.log_path),
-                "AuditLogger::appendJsonLine",
-                themis::utils::ErrorSeverity::Critical,
-                false);
-            themis::utils::logErrorWithContext(ctx);
-            throw std::runtime_error(
-                "AuditLogger: cannot open log file '" + auditFileLabel(cfg_.log_path) +
-                "' – audit backend unavailable");
-        }
-        ofs << line;
-        ofs.flush();
-        if (!ofs) {
-            auto ctx = themis::utils::makeErrorContext(
-                themis::utils::ErrorCode::AUDIT_WRITE_FAILED,
-                "Write to audit log file failed; file=" + auditFileLabel(cfg_.log_path),
-                "AuditLogger::appendJsonLine",
-                themis::utils::ErrorSeverity::Critical,
-                false);
-            themis::utils::logErrorWithContext(ctx);
-            throw std::runtime_error(
-                "AuditLogger: write failure on log file '" +
-                auditFileLabel(cfg_.log_path) + "'");
-        }
-    }
-
-    // Flush kernel page-cache to stable storage for crash durability
+    std::optional<AuditDurabilityHandle> primary_durability;
+    std::optional<AuditDurabilityHandle> secondary_durability;
     if (cfg_.enable_fsync) {
-#ifndef _WIN32
-        int fd = ::open(cfg_.log_path.c_str(), O_WRONLY | O_APPEND | O_CREAT, 0600);
-        if (fd >= 0) {
-            FdGuard guard(fd);
-            flushFdToDisk(guard.fd_);
+        primary_durability.emplace(cfg_.log_path);
+        if (!cfg_.secondary_log_path.empty()) {
+            secondary_durability.emplace(cfg_.secondary_log_path);
         }
-#else
-        HANDLE h = CreateFileA(cfg_.log_path.c_str(), GENERIC_WRITE,
-                               FILE_SHARE_READ | FILE_SHARE_WRITE,
-                               nullptr, OPEN_EXISTING, 0, nullptr);
-        if (h != INVALID_HANDLE_VALUE) {
-            FlushFileBuffers(h);
-            CloseHandle(h);
-        }
-#endif
     }
 
-    // Mirror to secondary path (redundancy against primary storage failure)
+    // Open every configured durable sink before writing the primary record.
+    std::ofstream secondary;
     if (!cfg_.secondary_log_path.empty()) {
+        secondary.open(cfg_.secondary_log_path, std::ios::app | std::ios::binary);
+        if (!secondary) {
+            throw std::runtime_error("AuditLogger: secondary backend unavailable");
+        }
+    }
+
+    try {
+        // Write primary log file (fail-closed: surface write failures to caller).
         {
-            std::ofstream sec(cfg_.secondary_log_path, std::ios::app | std::ios::binary);
-            sec << line;
+            std::ofstream ofs(cfg_.log_path, std::ios::app | std::ios::binary);
+            if (!ofs) {
+                auto ctx = themis::utils::makeErrorContext(
+                    themis::utils::ErrorCode::AUDIT_PERSISTENCE_FAILED,
+                    "Failed to open audit log file for append – backend unavailable; file=" +
+                        auditFileLabel(cfg_.log_path),
+                    "AuditLogger::appendJsonLine",
+                    themis::utils::ErrorSeverity::Critical,
+                    false);
+                themis::utils::logErrorWithContext(ctx);
+                throw std::runtime_error(
+                    "AuditLogger: cannot open log file '" + auditFileLabel(cfg_.log_path) +
+                    "' – audit backend unavailable");
+            }
+            ofs << line;
+            ofs.flush();
+            if (!ofs) {
+                auto ctx = themis::utils::makeErrorContext(
+                    themis::utils::ErrorCode::AUDIT_WRITE_FAILED,
+                    "Write to audit log file failed; file=" + auditFileLabel(cfg_.log_path),
+                    "AuditLogger::appendJsonLine",
+                    themis::utils::ErrorSeverity::Critical,
+                    false);
+                themis::utils::logErrorWithContext(ctx);
+                throw std::runtime_error(
+                    "AuditLogger: write failure on log file '" +
+                    auditFileLabel(cfg_.log_path) + "'");
+            }
         }
+
+        // Flush kernel page-cache to stable storage for crash durability.
         if (cfg_.enable_fsync) {
-#ifndef _WIN32
-            int fd2 = ::open(cfg_.secondary_log_path.c_str(), O_WRONLY | O_APPEND | O_CREAT, 0600);
-            if (fd2 >= 0) {
-                FdGuard guard2(fd2);
-                flushFdToDisk(guard2.fd_);
-            }
-#else
-            HANDLE h2 = CreateFileA(cfg_.secondary_log_path.c_str(), GENERIC_WRITE,
-                                    FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                    nullptr, OPEN_EXISTING, 0, nullptr);
-            if (h2 != INVALID_HANDLE_VALUE) {
-                FlushFileBuffers(h2);
-                CloseHandle(h2);
-            }
-#endif
+            primary_durability->sync();
         }
+
+        // Mirror to secondary path (redundancy against primary storage failure).
+        if (!cfg_.secondary_log_path.empty()) {
+            secondary << line;
+            secondary.flush();
+            if (!secondary) {
+                throw std::runtime_error("AuditLogger: secondary write failed");
+            }
+            secondary.close();
+            if (cfg_.enable_fsync) {
+                secondary_durability->sync();
+            }
+        }
+    } catch (...) {
+        secondary.close();
+        try {
+            rollbackAuditAppend(cfg_.log_path, primary_snapshot);
+            if (!cfg_.secondary_log_path.empty()) {
+                rollbackAuditAppend(
+                    cfg_.secondary_log_path, secondary_snapshot);
+            }
+        } catch (const std::exception& rollback_error) {
+            throw std::runtime_error(
+                std::string("Audit append failed and rollback was not durable: ") +
+                rollback_error.what());
+        }
+        throw;
     }
 }
 
@@ -377,7 +951,6 @@ void AuditLogger::logEvent(const nlohmann::json& event) {
     if (!cfg_.enabled) {
       return;
     }
-
     try {
         // ─────────────────────────────────────────────────────────────────────
         // Bounded Resource Check: Event size validation (Phase 2.9)
@@ -393,13 +966,11 @@ void AuditLogger::logEvent(const nlohmann::json& event) {
             );
             err_ctx.resource_limit = kMaxEventSize;
             err_ctx.resource_current = plain.size();
-            err_ctx.severity = ErrorSeverity::Warning;
-            err_ctx.is_recoverable = true;
-            err_ctx.recovery_hint = "Event will be truncated to fit maximum size";
+            err_ctx.severity = ErrorSeverity::Critical;
+            err_ctx.is_recoverable = false;
+            err_ctx.recovery_hint = "Event rejected; reduce event size";
             logErrorContext(err_ctx);
-            
-            // Truncate event to fit within bounds (Phase 2.8: Graceful Degradation)
-            plain = plain.substr(0, kMaxEventSize - 1000); // Leave room for metadata
+            throw std::runtime_error("Audit event exceeds maximum size");
         }
 
         nlohmann::json record;
@@ -416,7 +987,8 @@ void AuditLogger::logEvent(const nlohmann::json& event) {
             enc_err.is_recoverable = false;
             enc_err.recovery_hint = "Event rejected; plaintext fallback is prohibited";
             std::cerr << enc_err.toJSON() << std::endl;
-            return;
+            throw std::runtime_error(
+                "AuditLogger: encryption provider is unavailable");
         }
 
         if (cfg_.encrypt_then_sign) {
@@ -434,30 +1006,10 @@ void AuditLogger::logEvent(const nlohmann::json& event) {
 
                 auto hash = sha256(to_hash);
                 SignatureResult sig = {};
-                if (pki_) {
-                    try { 
-                        sig = pki_->signHash(hash); 
-                    }
-                    catch (const std::exception&) {
-                        sig.ok = false;
-                        
-                        // Log PKI failure with error context (Phase 2.3)
-                        ErrorContext pki_err(
-                            themis::utils::ErrorCode::AUDIT_SIGNATURE_FAILED,
-                            "PKI signing failed while preparing encrypted audit payload",
-                            "AuditLogger::logEvent[encryption]"
-                        );
-                        pki_err.severity = ErrorSeverity::Warning;
-                        pki_err.is_recoverable = true;
-                        pki_err.recovery_hint = "Continuing without signature verification";
-                        logErrorContext(pki_err);
-                    }
-                    catch (const std::string &) { 
-                        sig.ok = false;
-                    }
-                    catch (const char *) { 
-                        sig.ok = false;
-                    }
+                sig = pki_->signHash(hash);
+                if (!sig.ok) {
+                    throw std::runtime_error(
+                        "PKI failed to sign encrypted audit event");
                 }
 
                 auto jblob = themis::EncryptedBlob{blob}.toJson();
@@ -488,32 +1040,19 @@ void AuditLogger::logEvent(const nlohmann::json& event) {
                 enc_err.is_recoverable = false;
                 enc_err.recovery_hint = "Event rejected; plaintext fallback is prohibited";
                 std::cerr << enc_err.toJSON() << std::endl;
-                return;
+                throw std::runtime_error(
+                    "AuditLogger: encryption of audit event failed");
             }
         } else {
-            // No encryption: sign plaintext bytes (if PKI available)
+            // Plaintext is still mandatory sign-before-persist.
             try {
                 std::vector<uint8_t> bytes(plain.begin(), plain.end());
                 auto hash = sha256(bytes);
                 SignatureResult sig = {};
-                if (pki_) {
-                    try { 
-                        sig = pki_->signHash(hash); 
-                    }
-                    catch (const std::exception&) { 
-                        sig.ok = false;
-                        
-                        ErrorContext pki_err(
-                            themis::utils::ErrorCode::AUDIT_SIGNATURE_FAILED,
-                            "PKI signing failed while preparing plaintext audit payload",
-                            "AuditLogger::logEvent[plaintext]"
-                        );
-                        pki_err.severity = ErrorSeverity::Warning;
-                        logErrorContext(pki_err);
-                    }
-                    catch (...) { 
-                        sig.ok = false; 
-                    }
+                sig = pki_->signHash(hash);
+                if (!sig.ok) {
+                    throw std::runtime_error(
+                        "PKI failed to sign plaintext audit event");
                 }
                 record["payload"] = {
                     {"type", "plaintext"},
@@ -535,7 +1074,7 @@ void AuditLogger::logEvent(const nlohmann::json& event) {
                 );
                 err.severity = ErrorSeverity::Error;
                 logErrorContext(err);
-                return; // Unable to proceed
+                throw;
             }
         }
         
@@ -548,13 +1087,53 @@ void AuditLogger::logEvent(const nlohmann::json& event) {
                 next_hash = computeEntryHash(record);
             }
 
+            const auto primary_snapshot = snapshotAuditFile(cfg_.log_path);
+            const auto secondary_snapshot =
+                cfg_.secondary_log_path.empty()
+                    ? AuditFileSnapshot{}
+                    : snapshotAuditFile(cfg_.secondary_log_path);
+            const auto state_snapshot =
+                snapshotAuditFile(cfg_.chain_state_file);
+            const auto journal_snapshot =
+                snapshotAuditFile(checkpointJournalPath());
+            const auto previous_hash = last_hash_;
+            const auto previous_entry_count = entry_count_;
+            const auto previous_timestamp = last_timestamp_;
+            const auto previous_checkpoint = last_checkpoint_;
+
             appendJsonLine(record);
 
             if (cfg_.enable_hash_chain) {
-                last_hash_ = std::move(next_hash);
-                entry_count_++;
-                last_timestamp_ = std::chrono::system_clock::now();
-                saveChainState();
+                try {
+                    last_hash_ = std::move(next_hash);
+                    entry_count_++;
+                    last_timestamp_ = std::chrono::system_clock::now();
+                    saveChainState();
+                } catch (...) {
+                    try {
+                        rollbackAuditAppend(
+                            checkpointJournalPath(), journal_snapshot);
+                        rollbackAuditAppend(
+                            cfg_.chain_state_file, state_snapshot);
+                        rollbackAuditAppend(
+                            cfg_.log_path, primary_snapshot);
+                        if (!cfg_.secondary_log_path.empty()) {
+                            rollbackAuditAppend(
+                                cfg_.secondary_log_path, secondary_snapshot);
+                        }
+                    } catch (const std::exception& rollback_error) {
+                        throw std::runtime_error(
+                            std::string(
+                                "Audit event persistence rollback failed: ") +
+                            rollback_error.what());
+                    }
+                    last_hash_ = previous_hash;
+                    entry_count_ = previous_entry_count;
+                    last_timestamp_ = previous_timestamp;
+                    last_checkpoint_ = previous_checkpoint;
+                    last_checkpoint_loaded_ = true;
+                    throw;
+                }
             }
         }
         
@@ -573,6 +1152,8 @@ void AuditLogger::logEvent(const nlohmann::json& event) {
         fatal_err.severity = ErrorSeverity::Fatal;
         fatal_err.is_recoverable = false;
         std::cerr << fatal_err.toJSON() << std::endl;
+        throw std::runtime_error(
+            "AuditLogger: persistence failed");
     }
 }
 
@@ -755,6 +1336,405 @@ void AuditLogger::logSecurityEvent(
     logEvent(event);
 }
 
+std::string AuditLogger::checkpointJournalPath() const {
+    return cfg_.chain_state_file + ".journal";
+}
+
+nlohmann::json AuditLogger::loadLastCheckpoint() const {
+    if (last_checkpoint_loaded_) {
+        return last_checkpoint_;
+    }
+
+    const auto anchor = loadCheckpointAnchor();
+    const auto journal_path = checkpointJournalPath();
+    std::error_code error;
+    if (!std::filesystem::exists(journal_path, error)) {
+        if (error) {
+            throw std::runtime_error(
+                "Unable to inspect audit checkpoint journal");
+        }
+        if (!anchor.is_null() &&
+            (anchor.value("generation", 1ULL) != 0ULL ||
+             anchor.value("operation", std::string()) != "genesis" ||
+             anchor.value("entry_count", 1ULL) != 0ULL ||
+             anchor.value("head_hash", std::string()) !=
+                 std::string(64, '0'))) {
+            throw std::runtime_error(
+                "Audit checkpoint journal is missing behind an external anchor");
+        }
+        last_checkpoint_ = nullptr;
+        last_checkpoint_loaded_ = true;
+        return nullptr;
+    }
+
+    std::ifstream input(journal_path, std::ios::binary);
+    if (!input.is_open()) {
+        throw std::runtime_error(
+            "Unable to open audit checkpoint journal");
+    }
+    nlohmann::json last = nullptr;
+    std::uint64_t expected_generation = 1;
+    bool anchor_matched = false;
+    std::uintmax_t anchor_offset = 0;
+    std::uintmax_t journal_offset = 0;
+    std::size_t uncommitted_records = 0;
+    std::size_t records_seen = 0;
+    std::string line;
+    while (std::getline(input, line)) {
+        ++records_seen;
+        if (anchor_matched) {
+            ++uncommitted_records;
+            if (uncommitted_records > 1) {
+                throw std::runtime_error(
+                    "Audit checkpoint journal contains multiple uncommitted records");
+            }
+        }
+        if (line.empty()) {
+            if (anchor_matched) {
+                break;
+            }
+            throw std::runtime_error(
+                "Audit checkpoint journal contains an empty record");
+        }
+        nlohmann::json checkpoint;
+        try {
+            checkpoint = nlohmann::json::parse(line);
+        } catch (...) {
+            if (anchor_matched && uncommitted_records == 1) {
+                break;
+            }
+            throw;
+        }
+        if (!checkpoint.is_object() ||
+            checkpoint.value("generation", 0ULL) != expected_generation ||
+            !checkpoint.contains("head_hash") ||
+            !checkpoint.at("head_hash").is_string() ||
+            !checkpoint.contains("entry_count") ||
+            !checkpoint.at("entry_count").is_number_unsigned() ||
+            !checkpoint.contains("operation") ||
+            !checkpoint.at("operation").is_string() ||
+            !checkpoint.contains("last_timestamp_ms") ||
+            !checkpoint.at("last_timestamp_ms").is_number_integer() ||
+            !checkpoint.contains("signature") ||
+            !checkpoint.at("signature").is_object()) {
+            throw std::runtime_error(
+                "Audit checkpoint journal is malformed or non-monotonic");
+        }
+        verifyCheckpointSignature(checkpoint);
+        last = checkpoint;
+        journal_offset += line.size() + 1;
+        if (anchor.is_object() && checkpoint == anchor) {
+            anchor_matched = true;
+            anchor_offset = journal_offset;
+        }
+        ++expected_generation;
+    }
+    const bool anchor_is_genesis =
+        !anchor.is_null() &&
+        anchor.value("generation", 1ULL) == 0ULL &&
+        anchor.value("operation", std::string()) == "genesis" &&
+        anchor.value("entry_count", 1ULL) == 0ULL;
+    if (anchor.is_null()) {
+        throw std::runtime_error(
+            "Audit checkpoint external anchor is unavailable");
+    }
+    if (!anchor_is_genesis && !anchor_matched) {
+        throw std::runtime_error(
+            "Audit checkpoint journal diverged from the external anchor");
+    }
+    if (anchor_matched && (uncommitted_records != 0 || last != anchor)) {
+        input.close();
+        std::filesystem::resize_file(journal_path, anchor_offset);
+        syncFileToDisk(journal_path);
+        last = anchor;
+    } else if (anchor_is_genesis && !last.is_null()) {
+        input.close();
+        if (records_seen > 1) {
+            throw std::runtime_error(
+                "Audit checkpoint journal contains multiple uncommitted records");
+        }
+        std::filesystem::resize_file(journal_path, 0);
+        syncFileToDisk(journal_path);
+        last = nullptr;
+    }
+    last_checkpoint_ = last;
+    last_checkpoint_loaded_ = true;
+    return last;
+}
+
+void AuditLogger::verifyCheckpointSignature(
+    const nlohmann::json& checkpoint) const {
+    if (!checkpoint.contains("signature") ||
+        !checkpoint.at("signature").is_object()) {
+        throw std::runtime_error("Audit checkpoint signature is malformed");
+    }
+    const auto& encoded_signature = checkpoint.at("signature");
+    if (!encoded_signature.contains("signature_id") ||
+        !encoded_signature.at("signature_id").is_string() ||
+        !encoded_signature.contains("algorithm") ||
+        !encoded_signature.at("algorithm").is_string() ||
+        !encoded_signature.contains("signature_b64") ||
+        !encoded_signature.at("signature_b64").is_string() ||
+        !encoded_signature.contains("cert_serial") ||
+        !encoded_signature.at("cert_serial").is_string()) {
+        throw std::runtime_error("Audit checkpoint signature is malformed");
+    }
+    if (!pki_) {
+        throw std::runtime_error(
+            "Audit checkpoint verification provider is unavailable");
+    }
+    auto signed_checkpoint = checkpoint;
+    signed_checkpoint.erase("signature");
+    const auto payload = signed_checkpoint.dump();
+    const std::vector<std::uint8_t> payload_bytes(
+        payload.begin(), payload.end());
+    SignatureResult signature;
+    signature.ok = true;
+    signature.signature_id =
+        encoded_signature.at("signature_id").get<std::string>();
+    signature.algorithm =
+        encoded_signature.at("algorithm").get<std::string>();
+    signature.signature_b64 =
+        encoded_signature.at("signature_b64").get<std::string>();
+    signature.cert_serial =
+        encoded_signature.at("cert_serial").get<std::string>();
+    if (signature.signature_b64.empty() ||
+        !pki_->verifyHash(sha256(payload_bytes), signature)) {
+        throw std::runtime_error(
+            "Audit checkpoint signature verification failed");
+    }
+}
+
+nlohmann::json AuditLogger::loadCheckpointAnchor() const {
+    std::error_code error;
+    if (!std::filesystem::exists(cfg_.checkpoint_anchor_path, error)) {
+        if (error) {
+            throw std::runtime_error(
+                "Unable to inspect audit checkpoint anchor");
+        }
+        return nullptr;
+    }
+    std::ifstream input(
+        cfg_.checkpoint_anchor_path, std::ios::binary);
+    if (!input.is_open()) {
+        throw std::runtime_error(
+            "Unable to open audit checkpoint anchor");
+    }
+    nlohmann::json anchor;
+    input >> anchor;
+    verifyCheckpointSignature(anchor);
+    return anchor;
+}
+
+void AuditLogger::appendCheckpoint(
+    const std::string& operation,
+    const std::string& head_hash,
+    std::uint64_t entry_count,
+    std::int64_t last_timestamp_ms) {
+    const auto journal_path = checkpointJournalPath();
+    std::filesystem::create_directories(
+        std::filesystem::path(journal_path).parent_path());
+    const auto previous = loadLastCheckpoint();
+    const auto external_anchor = loadCheckpointAnchor();
+    if (operation == "append") {
+        const auto anchored_count =
+            external_anchor.value("entry_count", 0ULL);
+        const auto anchored_generation =
+            external_anchor.value("generation", 0ULL);
+        if (external_anchor.is_null() ||
+            entry_count != anchored_count + 1 ||
+            (previous.is_null() && anchored_generation != 0ULL) ||
+            (!previous.is_null() && previous != external_anchor)) {
+            throw std::runtime_error(
+                "Audit append checkpoint is not a monotonic advance");
+        }
+    } else if (operation == "purge") {
+        if (external_anchor.is_null() ||
+            previous.is_null() ||
+            previous != external_anchor ||
+            entry_count >= external_anchor.value("entry_count", 0ULL)) {
+            throw std::runtime_error(
+                "Audit purge checkpoint is not bound to the current anchor");
+        }
+    }
+    nlohmann::json checkpoint = {
+        {"generation", previous.is_null()
+                           ? 1ULL
+                           : previous.at("generation").get<std::uint64_t>() + 1},
+        {"operation", operation},
+        {"head_hash", head_hash},
+        {"entry_count", entry_count},
+        {"last_timestamp_ms", last_timestamp_ms}
+    };
+    if (!pki_) {
+        throw std::runtime_error(
+            "Audit checkpoint signing provider is unavailable");
+    }
+    const auto payload = checkpoint.dump();
+    const std::vector<std::uint8_t> payload_bytes(
+        payload.begin(), payload.end());
+    const auto signature = pki_->signHash(sha256(payload_bytes));
+    if (!signature.ok || signature.signature_b64.empty()) {
+        throw std::runtime_error(
+            "Unable to sign audit checkpoint");
+    }
+    checkpoint["signature"] = {
+        {"signature_id", signature.signature_id},
+        {"algorithm", signature.algorithm},
+        {"signature_b64", signature.signature_b64},
+        {"cert_serial", signature.cert_serial}
+    };
+    const auto journal_snapshot = snapshotAuditFile(journal_path);
+    const auto anchor_snapshot =
+        snapshotAuditFile(cfg_.checkpoint_anchor_path);
+    try {
+        std::ofstream output(journal_path, std::ios::app | std::ios::binary);
+        if (!output) {
+            throw std::runtime_error(
+                "Unable to open audit checkpoint journal");
+        }
+        output << checkpoint.dump() << '\n';
+        output.flush();
+        if (!output) {
+            throw std::runtime_error(
+                "Unable to persist audit checkpoint");
+        }
+        output.close();
+        if (cfg_.enable_fsync) {
+            syncFileToDisk(journal_path);
+        }
+
+        const auto anchor_path =
+            std::filesystem::path(cfg_.checkpoint_anchor_path);
+        const auto anchor_parent = anchor_path.parent_path();
+        if (!anchor_parent.empty()) {
+            std::filesystem::create_directories(anchor_parent);
+        }
+        const auto anchor_temporary =
+            std::filesystem::path(cfg_.checkpoint_anchor_path + ".tmp");
+        std::ofstream anchor_output(
+            anchor_temporary, std::ios::trunc | std::ios::binary);
+        if (!anchor_output) {
+            throw std::runtime_error(
+                "Unable to open audit checkpoint anchor");
+        }
+        anchor_output << checkpoint.dump();
+        anchor_output.flush();
+        if (!anchor_output) {
+            throw std::runtime_error(
+                "Unable to persist audit checkpoint anchor");
+        }
+        anchor_output.close();
+        if (cfg_.enable_fsync) {
+            syncFileToDisk(anchor_temporary.string());
+        }
+        replaceAuditFile(anchor_temporary, anchor_path);
+        if (cfg_.enable_fsync) {
+            syncDirectoryToDisk(anchor_path);
+        }
+        last_checkpoint_ = checkpoint;
+        last_checkpoint_loaded_ = true;
+    } catch (...) {
+        std::error_code ignored;
+        std::filesystem::remove(
+            std::filesystem::path(cfg_.checkpoint_anchor_path + ".tmp"),
+            ignored);
+        try {
+            rollbackAuditAppend(journal_path, journal_snapshot);
+            rollbackAuditAppend(
+                cfg_.checkpoint_anchor_path, anchor_snapshot);
+        } catch (const std::exception& rollback_error) {
+            throw std::runtime_error(
+                std::string("Audit checkpoint rollback failed: ") +
+                rollback_error.what());
+        }
+        throw;
+    }
+}
+
+void AuditLogger::recoverPurgeCrash() {
+    const auto log_backup =
+        std::filesystem::path(cfg_.log_path + ".purge.backup");
+    const auto state_backup =
+        std::filesystem::path(cfg_.chain_state_file + ".purge.backup");
+    const auto log_temporary =
+        std::filesystem::path(cfg_.log_path + ".purge.tmp");
+    const auto state_temporary =
+        std::filesystem::path(cfg_.chain_state_file + ".purge.tmp");
+    const bool has_log_backup = std::filesystem::exists(log_backup);
+    const bool has_state_backup = std::filesystem::exists(state_backup);
+    if (!has_log_backup && has_state_backup) {
+        throw std::runtime_error(
+            "Audit purge recovery found orphaned chain-state backup");
+    }
+
+    if (has_log_backup) {
+        const auto checkpoint = loadLastCheckpoint();
+        const auto backup = deriveAuditChainState(log_backup.string());
+        const bool checkpoint_is_backup =
+            !checkpoint.is_null() &&
+            checkpoint.value("head_hash", std::string()) == backup.head_hash &&
+            checkpoint.value("entry_count", 0ULL) == backup.entry_count;
+
+        const bool active_is_commit =
+            std::filesystem::exists(cfg_.log_path) &&
+            [&] {
+                try {
+                    const auto active =
+                        deriveAuditChainState(cfg_.log_path);
+                    return !checkpoint.is_null() &&
+                           checkpoint.value("head_hash", std::string()) ==
+                               active.head_hash &&
+                           checkpoint.value("entry_count", 0ULL) ==
+                               active.entry_count;
+                } catch (...) {
+                    return false;
+                }
+            }();
+
+        if (active_is_commit && !checkpoint_is_backup) {
+            std::filesystem::remove(log_backup);
+            if (has_state_backup) {
+                std::filesystem::remove(state_backup);
+            }
+        } else {
+            std::error_code error;
+            std::filesystem::remove(cfg_.log_path, error);
+            std::filesystem::rename(log_backup, cfg_.log_path, error);
+            if (error) {
+                throw std::runtime_error(
+                    "Unable to roll back interrupted audit purge log");
+            }
+            if (has_state_backup) {
+                std::filesystem::remove(cfg_.chain_state_file, error);
+                std::filesystem::rename(
+                    state_backup, cfg_.chain_state_file, error);
+                if (error) {
+                    throw std::runtime_error(
+                        "Unable to roll back interrupted audit purge state");
+                }
+            }
+        }
+        if (cfg_.enable_fsync) {
+            syncFileToDisk(cfg_.log_path);
+            if (std::filesystem::exists(cfg_.chain_state_file)) {
+                syncFileToDisk(cfg_.chain_state_file);
+            }
+            syncDirectoryToDisk(std::filesystem::path(cfg_.log_path));
+            syncDirectoryToDisk(
+                std::filesystem::path(cfg_.chain_state_file));
+        }
+    }
+
+    std::error_code ignored;
+    std::filesystem::remove(log_temporary, ignored);
+    std::filesystem::remove(state_temporary, ignored);
+    if (cfg_.enable_fsync) {
+        syncDirectoryToDisk(log_temporary);
+        syncDirectoryToDisk(state_temporary);
+    }
+}
+
 
 /**
  * @brief Load Chain State.
@@ -794,11 +1774,13 @@ void AuditLogger::loadChainState() {
         THEMIS_INFO("Loaded audit chain state: {} entries, last_hash={}...", 
             entry_count_, last_hash_.substr(0, 16));
     } catch (const std::exception&) {
-        THEMIS_ERROR("Failed to load audit chain state file {}",
-                     auditFileLabel(cfg_.chain_state_file));
-        // Reset to genesis
+        THEMIS_WARN(
+            "Audit chain state {} is invalid; startup will reconcile it "
+            "from the verified log head",
+            auditFileLabel(cfg_.chain_state_file));
         last_hash_ = std::string(64, '0');
         entry_count_ = 0;
+        last_timestamp_ = std::chrono::system_clock::now();
     }
 }
 
@@ -806,7 +1788,7 @@ void AuditLogger::loadChainState() {
  * @brief Save Chain State.
  * @details Calls: time_since_epoch(), count(), std::filesystem::path(), std::filesystem::create_directories(), parent_path(), ofs(), dump(), THEMIS_ERROR().
  */
-void AuditLogger::saveChainState() {
+void AuditLogger::saveChainState(bool publish_checkpoint) {
     // Assumes chain_mu_ is already locked by caller
     nlohmann::json state = {
         {"last_hash", last_hash_},
@@ -819,11 +1801,28 @@ void AuditLogger::saveChainState() {
         auto path = std::filesystem::path(cfg_.chain_state_file);
         std::filesystem::create_directories(path.parent_path());
         
-        std::ofstream ofs(cfg_.chain_state_file);
+        std::ofstream ofs(cfg_.chain_state_file, std::ios::trunc | std::ios::binary);
         ofs << state.dump(2);
+        ofs.flush();
+        if (!ofs) {
+            throw std::runtime_error("Audit chain state write failed");
+        }
+        ofs.close();
+        if (cfg_.enable_fsync) {
+            syncFileToDisk(cfg_.chain_state_file);
+        }
+        if (publish_checkpoint) {
+            appendCheckpoint(
+                "append",
+                last_hash_,
+                entry_count_,
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    last_timestamp_.time_since_epoch()).count());
+        }
     } catch (const std::exception&) {
         THEMIS_ERROR("Failed to save audit chain state file {}",
                      auditFileLabel(cfg_.chain_state_file));
+        throw;
     }
 }
 
@@ -876,8 +1875,9 @@ bool AuditLogger::verifyChainIntegrity() {
             nlohmann::json entry = nlohmann::json::parse(line);
             
             if (!entry.contains("chain_entry") || !entry.contains("prev_hash")) {
-                THEMIS_WARN("Entry {} missing chain fields", line_num);
-                continue; // Skip entries without chain data (backward compat)
+                THEMIS_ERROR(
+                    "Entry {} missing required chain fields", line_num);
+                return false;
             }
             
             std::string prev_hash = entry["prev_hash"];
@@ -1283,96 +2283,222 @@ size_t AuditLogger::archiveOldEntries(std::chrono::system_clock::time_point olde
  * @details Calls: lock(), std::filesystem::exists(), ifs(), std::getline(), empty(), nlohmann::json::parse(), contains(), std::chrono::system_clock::time_point().
  */
 size_t AuditLogger::purgeOldEntries(std::chrono::system_clock::time_point older_than) {
-    std::scoped_lock lock(file_mu_);
+    std::scoped_lock lock(chain_mu_, file_mu_);
 
-    std::error_code file_status_error;
-    if (!std::filesystem::exists(cfg_.log_path, file_status_error)) {
-        if (file_status_error) {
-            THEMIS_ERROR("Unable to inspect audit log file {}",
-                         auditFileLabel(cfg_.log_path));
-        }
+    const auto original = deriveAuditChainState(cfg_.log_path);
+    if (original.entry_count == 0) {
         return 0;
     }
-    
+    const auto checkpoint = loadLastCheckpoint();
+    const auto external_anchor = loadCheckpointAnchor();
+    if (checkpoint.is_null() ||
+        checkpoint != external_anchor ||
+        checkpoint.value("head_hash", std::string()) != original.head_hash ||
+        checkpoint.value("entry_count", 0ULL) != original.entry_count ||
+        last_hash_ != original.head_hash ||
+        entry_count_ != original.entry_count) {
+        throw std::runtime_error(
+            "Audit purge source diverged from the external checkpoint");
+    }
+
+    std::ifstream input(cfg_.log_path, std::ios::binary);
+    if (!input.is_open()) {
+        throw std::runtime_error("Audit log is unavailable for purge");
+    }
+
+    std::vector<std::string> rewritten_entries;
+    std::size_t purged_count = 0;
+    std::string previous_hash(64, '0');
+    std::int64_t last_timestamp_ms = 0;
+    std::string line;
+    while (std::getline(input, line)) {
+        if (line.empty()) {
+            throw std::runtime_error("Audit purge found an empty record");
+        }
+        auto record = nlohmann::json::parse(line);
+        if (!record.is_object() ||
+            !record.contains("ts") || !record.at("ts").is_number_integer()) {
+            throw std::runtime_error(
+                "Audit purge found a record with invalid timestamp");
+        }
+        const auto timestamp_ms = record.at("ts").get<std::int64_t>();
+        const auto timestamp = std::chrono::system_clock::time_point(
+            std::chrono::milliseconds(timestamp_ms));
+        if (timestamp < older_than) {
+            ++purged_count;
+            continue;
+        }
+
+        record["chain_entry"] =
+            static_cast<std::uint64_t>(rewritten_entries.size());
+        record["prev_hash"] = previous_hash;
+        const auto rewritten = record.dump();
+        rewritten_entries.push_back(rewritten);
+        previous_hash = hashAuditRecord(previous_hash, record);
+        last_timestamp_ms = timestamp_ms;
+    }
+    input.close();
+
+    if (purged_count == 0) {
+        return 0;
+    }
+
+    const auto log_path = std::filesystem::path(cfg_.log_path);
+    const auto state_path = std::filesystem::path(cfg_.chain_state_file);
+    const auto temporary_log =
+        log_path.string() + ".purge.tmp";
+    const auto temporary_state =
+        state_path.string() + ".purge.tmp";
+    const auto backup_log =
+        log_path.string() + ".purge.backup";
+    const auto backup_state =
+        state_path.string() + ".purge.backup";
+    const auto journal_snapshot =
+        snapshotAuditFile(checkpointJournalPath());
+    const auto anchor_snapshot =
+        snapshotAuditFile(cfg_.checkpoint_anchor_path);
+    const auto previous_checkpoint = last_checkpoint_;
+    std::error_code ignored;
+    std::filesystem::remove(temporary_log, ignored);
+    std::filesystem::remove(temporary_state, ignored);
+    std::filesystem::remove(backup_log, ignored);
+    std::filesystem::remove(backup_state, ignored);
+
+    {
+        std::ofstream output(
+            temporary_log, std::ios::trunc | std::ios::binary);
+        if (!output) {
+            throw std::runtime_error("Audit purge cannot create replacement log");
+        }
+        for (const auto& record : rewritten_entries) {
+            output << record << '\n';
+        }
+        output.flush();
+        if (!output) {
+            throw std::runtime_error("Audit purge replacement log write failed");
+        }
+    }
+    if (cfg_.enable_fsync) {
+        syncFileToDisk(temporary_log);
+    }
+
+    const auto new_entry_count =
+        static_cast<std::uint64_t>(rewritten_entries.size());
+    const nlohmann::json state = {
+        {"last_hash", previous_hash},
+        {"entry_count", new_entry_count},
+        {"last_timestamp_ms",
+         new_entry_count == 0
+             ? 0
+             : last_timestamp_ms}
+    };
+    {
+        std::ofstream output(
+            temporary_state, std::ios::trunc | std::ios::binary);
+        if (!output) {
+            throw std::runtime_error(
+                "Audit purge cannot create replacement chain state");
+        }
+        output << state.dump(2);
+        output.flush();
+        if (!output) {
+            throw std::runtime_error(
+                "Audit purge replacement chain state write failed");
+        }
+    }
+    if (cfg_.enable_fsync) {
+        syncFileToDisk(temporary_state);
+    }
+
+    std::filesystem::rename(log_path, backup_log);
+    bool state_backed_up = false;
     try {
-        // Read all entries
-        std::ifstream ifs(cfg_.log_path);
-        std::string line = {};
-        std::vector<std::string> kept_entries;
-        size_t purged_count = 0;
-        
-        while (std::getline(ifs, line)) {
-            if (line.empty()) {
-              continue;
-            }
-            
-            try {
-                nlohmann::json record = nlohmann::json::parse(line);
-                
-                // Extract timestamp
-                std::chrono::system_clock::time_point entry_ts;
-                if (record.contains("ts")) {
-                    auto ts_ms = record["ts"].get<uint64_t>();
-                    entry_ts = std::chrono::system_clock::time_point(
-                        std::chrono::milliseconds(ts_ms));
-                } else {
-                    // If no timestamp, keep the entry (don't purge unknown)
-                    kept_entries.push_back(line);
-                    continue;
-                }
-                
-                // Check if entry should be purged
-                if (entry_ts < older_than) {
-                    purged_count++;
-                    // Entry is purged (not added to kept_entries)
-                } else {
-                    kept_entries.push_back(line);
-                }
-                
-            } catch (const nlohmann::json::exception &) {
-                // Keep unparseable entries to avoid data loss
-                kept_entries.push_back(line);
-            } catch (const std::exception &) {
-                // Keep unparseable entries to avoid data loss
-                kept_entries.push_back(line);
-            } catch (const std::string &) {
-                // Keep unparseable entries to avoid data loss
-                kept_entries.push_back(line);
-            } catch (const char *) {
-                // Keep unparseable entries to avoid data loss
-                kept_entries.push_back(line);
-            }
+        if (std::filesystem::exists(state_path)) {
+            std::filesystem::rename(state_path, backup_state);
+            state_backed_up = true;
         }
-        ifs.close();
-        
-        // If nothing to purge, return early
-        if (purged_count == 0) {
-            return 0;
+        std::filesystem::rename(temporary_log, log_path);
+        std::filesystem::rename(temporary_state, state_path);
+        if (cfg_.enable_fsync) {
+            syncFileToDisk(cfg_.log_path);
+            syncFileToDisk(cfg_.chain_state_file);
         }
-        
-        // Rewrite main log file with only kept entries
-        std::ofstream main_ofs(cfg_.log_path, std::ios::trunc);
-        if (!main_ofs.is_open() || !main_ofs.good()) {
-            THEMIS_ERROR("Failed to open main audit log file for rewriting: {}",
-                         auditFileLabel(cfg_.log_path));
-            return 0;
+        const auto verified = deriveAuditChainState(cfg_.log_path);
+        if (verified.head_hash != previous_hash ||
+            verified.entry_count != new_entry_count) {
+            throw std::runtime_error(
+                "Audit purge produced an invalid chain");
         }
-        
-        for (const auto& entry : kept_entries) {
-            main_ofs << entry << "\n";
+        appendCheckpoint(
+            "purge",
+            previous_hash,
+            new_entry_count,
+            new_entry_count == 0 ? 0 : last_timestamp_ms);
+        if (cfg_.enable_fsync) {
+            syncDirectoryToDisk(log_path);
+            syncDirectoryToDisk(state_path);
         }
-        main_ofs.close();
-        
-        THEMIS_INFO("Purged {} audit log entries (kept {} entries)", 
-                    purged_count,kept_entries.size());
-        
-        return purged_count;
-        
-    } catch (const std::exception&) {
-        THEMIS_ERROR("Failed to purge audit entries from {}",
-                     auditFileLabel(cfg_.log_path));
-        return 0;
+    } catch (...) {
+        std::error_code rollback_error;
+        std::filesystem::remove(log_path, rollback_error);
+        std::filesystem::rename(backup_log, log_path, rollback_error);
+        if (state_backed_up) {
+            std::filesystem::remove(state_path, rollback_error);
+            std::filesystem::rename(backup_state, state_path, rollback_error);
+        } else {
+            std::filesystem::remove(state_path, rollback_error);
+        }
+        if (rollback_error) {
+            throw std::runtime_error(
+                "Audit purge replacement failed and rollback was incomplete");
+        }
+        try {
+            rollbackAuditAppend(
+                checkpointJournalPath(), journal_snapshot);
+            rollbackAuditAppend(
+                cfg_.checkpoint_anchor_path, anchor_snapshot);
+        } catch (const std::exception& rollback_error) {
+            throw std::runtime_error(
+                std::string(
+                    "Audit purge checkpoint rollback failed: ") +
+                rollback_error.what());
+        }
+        last_checkpoint_ = previous_checkpoint;
+        last_checkpoint_loaded_ = true;
+        throw std::runtime_error(
+            "Audit purge replacement failed; original files restored");
     }
+
+    std::error_code cleanup_error;
+    std::filesystem::remove(backup_log, cleanup_error);
+    if (cleanup_error) {
+        throw std::runtime_error(
+            "Audit purge committed but backup cleanup failed");
+    }
+    if (state_backed_up) {
+        cleanup_error.clear();
+        std::filesystem::remove(backup_state, cleanup_error);
+        if (cleanup_error) {
+            throw std::runtime_error(
+                "Audit purge committed but state backup cleanup failed");
+        }
+    }
+    if (cfg_.enable_fsync) {
+        syncFileToDisk(cfg_.log_path);
+        syncFileToDisk(cfg_.chain_state_file);
+        syncDirectoryToDisk(log_path);
+        syncDirectoryToDisk(state_path);
+    }
+    last_hash_ = previous_hash;
+    entry_count_ = new_entry_count;
+    last_timestamp_ = new_entry_count == 0
+        ? std::chrono::system_clock::now()
+        : std::chrono::system_clock::time_point(
+              std::chrono::milliseconds(last_timestamp_ms));
+    THEMIS_INFO(
+        "Purged {} audit log entries atomically (kept {} entries)",
+        purged_count, rewritten_entries.size());
+    return purged_count;
 }
 
 

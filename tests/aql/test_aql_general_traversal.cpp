@@ -271,6 +271,43 @@ TEST_F(AQLGeneralTraversalTest, DepthZeroIncludesStart) {
             foundAliceAtDepth0 = true;
             break;
         }
+
+        TEST_F(AQLGeneralTraversalTest, TypeAndGraphScopeReachExecution) {
+            BaseEntity likes("e6");
+            likes.setField("id", "e6");
+            likes.setField("_from", "users/alice");
+            likes.setField("_to", "users/mallory");
+            likes.setField("_graph", "social");
+            likes.setField("_type", "likes");
+            ASSERT_TRUE(graphIdx->addEdge(likes).ok);
+
+            BaseEntity foreign("e7");
+            foreign.setField("id", "e7");
+            foreign.setField("_from", "users/alice");
+            foreign.setField("_to", "users/intruder");
+            foreign.setField("_graph", "other");
+            foreign.setField("_type", "follows");
+            ASSERT_TRUE(graphIdx->addEdge(foreign).ok);
+
+            const auto result = executeAql(
+                R"(FOR v IN 1..1 OUTBOUND "users/alice" TYPE "follows" GRAPH "social" RETURN v)",
+                *engine);
+            ASSERT_TRUE(result) << result.error().message();
+            const auto& rows = (*result)["results"];
+            ASSERT_EQ(rows.size(), 2u);
+            EXPECT_TRUE(
+                std::any_of(rows.begin(), rows.end(),
+                            [](const auto& row) { return row["vertex"] == "users/bob"; }));
+            EXPECT_TRUE(
+                std::any_of(rows.begin(), rows.end(),
+                            [](const auto& row) { return row["vertex"] == "users/eve"; }));
+            EXPECT_FALSE(
+                std::any_of(rows.begin(), rows.end(),
+                            [](const auto& row) {
+                                return row["vertex"] == "users/mallory" ||
+                                       row["vertex"] == "users/intruder";
+                            }));
+        }
     }
     EXPECT_TRUE(foundAliceAtDepth0);
 }

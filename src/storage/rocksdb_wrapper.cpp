@@ -4319,6 +4319,7 @@ RocksDBWrapper::TransactionWrapper::commitWithOutcome() {
         txn_.reset();
         staged_values_.clear();
         staged_values_savepoints_.clear();
+        runCommitPublications();
         // close() may destroy RocksDB as soon as the lifetime guard drops.
         // Release the scoped lock before that point so terminal cleanup cannot
         // continue against wrapper-owned synchronization state after close.
@@ -4400,6 +4401,10 @@ bool RocksDBWrapper::TransactionWrapper::rollbackWithStatus() {
         txn_.reset();
         staged_values_.clear();
         staged_values_savepoints_.clear();
+        runAbortPublications();
+        commit_publications_.clear();
+        abort_publications_.clear();
+        commit_publication_savepoints_.clear();
         rejected_secondary_index_write_ = false;
         releaseSecondaryIndexWriteLock();
         releaseGraphWriteCapability();
@@ -4465,6 +4470,7 @@ void RocksDBWrapper::TransactionWrapper::setSavePoint() {
       return;
     }
     staged_values_savepoints_.push_back(staged_values_);
+    commit_publication_savepoints_.push_back(commit_publications_.size());
     txn_->SetSavePoint();
 }
 
@@ -4494,6 +4500,16 @@ bool RocksDBWrapper::TransactionWrapper::rollbackToSavePoint() {
     }
     staged_values_ = std::move(staged_values_savepoints_.back());
     staged_values_savepoints_.pop_back();
+    if (commit_publication_savepoints_.empty()) {
+        THEMIS_ERROR(
+            "TransactionWrapper::rollbackToSavePoint: publication savepoint "
+            "stack is inconsistent");
+        return false;
+    }
+    commit_publications_.resize(commit_publication_savepoints_.back());
+    runAbortPublications(commit_publication_savepoints_.back());
+    abort_publications_.resize(commit_publication_savepoints_.back());
+    commit_publication_savepoints_.pop_back();
     return true;
 }
 
@@ -4518,7 +4534,57 @@ bool RocksDBWrapper::TransactionWrapper::popSavePoint() {
     if (!staged_values_savepoints_.empty()) {
         staged_values_savepoints_.pop_back();
     }
+    if (!commit_publication_savepoints_.empty()) {
+        commit_publication_savepoints_.pop_back();
+    }
     return true;
+}
+
+void RocksDBWrapper::TransactionWrapper::registerCommitPublication(
+    CommitPublicationCallback commit_callback,
+    CommitPublicationCallback abort_callback) {
+    if (!commit_callback || !abort_callback || state_ != State::Active) {
+        throw std::runtime_error(
+            "cannot register publication for an inactive transaction");
+    }
+    commit_publications_.push_back(std::move(commit_callback));
+    try {
+        abort_publications_.push_back(std::move(abort_callback));
+    } catch (...) {
+        commit_publications_.pop_back();
+        throw;
+    }
+}
+
+void RocksDBWrapper::TransactionWrapper::runCommitPublications() noexcept {
+    auto publications = std::move(commit_publications_);
+    abort_publications_.clear();
+    commit_publication_savepoints_.clear();
+    for (auto& publication : publications) {
+        try {
+            publication();
+        } catch (const std::exception& ex) {
+            THEMIS_ERROR(
+                "Post-commit storage publication failed: {}", ex.what());
+        } catch (...) {
+            THEMIS_ERROR("Post-commit storage publication failed");
+        }
+    }
+
+    void RocksDBWrapper::TransactionWrapper::runAbortPublications(
+        std::size_t begin) noexcept {
+        if (begin >= abort_publications_.size()) return;
+        for (auto index = abort_publications_.size(); index > begin; --index) {
+            try {
+                abort_publications_[index - 1]();
+            } catch (const std::exception& ex) {
+                THEMIS_ERROR(
+                    "Aborted transaction publication cleanup failed: {}", ex.what());
+            } catch (...) {
+                THEMIS_ERROR("Aborted transaction publication cleanup failed");
+            }
+        }
+    }
 }
 
 /**

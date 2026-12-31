@@ -12,6 +12,7 @@
 #include "index/spatial_index.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
+#include "storage/key_schema.h"
 #include <nlohmann/json.hpp>
 
 using namespace themis;
@@ -30,14 +31,16 @@ TEST(HybridDebugTest, CheckDataPresence) {
     img1.setField("embedding", std::vector<float>{0.1f, 0.2f, 0.3f});
     img1.setField("location", std::string(R"({"type":"Point","coordinates":[13.405,52.52]})"));
     auto blob = img1.serialize();
-    db.put("images:img1", blob);
+    const auto entity_key = KeySchema::makeRelationalKey("images", "img1");
+    db.put(entity_key, blob);
     
     // Check if data is there
-    auto val = db.get("images:img1");
-    ASSERT_TRUE(val.has_value());
+    auto val = db.get(entity_key);
+    ASSERT_TRUE(val);
+    ASSERT_TRUE(val.value());
     
     // Parse it back
-    auto entity = BaseEntity::deserialize("img1", *val);
+    auto entity = BaseEntity::deserialize("img1", *val.value());
     auto loc = entity.extractField("location");
     ASSERT_TRUE(loc.has_value());
     std::cout << "Location field: " << *loc << std::endl;

@@ -2970,9 +2970,15 @@ TransactionManager::Status TransactionManager::Transaction::addVector(const Base
       return Status::Error("addVector: transaction is read-only");
     }
     
-    (void)entity;
-    (void)vectorField;
-    return Status::Error("addVector: external vector writes require commit-aware publication");
+    const auto status = vecIdx_.addEntity(entity, *mvcc_txn_, vectorField);
+    if (!status.ok) {
+        auto result = Status::Error("addVector: " + status.message);
+        if (status.write_staged) {
+            result.message += "; transaction must be rolled back";
+        }
+        return result;
+    }
+    return Status::OK();
 }
 
 /**
@@ -2994,9 +3000,11 @@ TransactionManager::Status TransactionManager::Transaction::updateVector(const B
       return Status::Error("updateVector: transaction is read-only");
     }
     
-    (void)entity;
-    (void)vectorField;
-    return Status::Error("updateVector: external vector writes require commit-aware publication");
+    const auto status = vecIdx_.updateEntity(entity, *mvcc_txn_, vectorField);
+    if (!status.ok) {
+        return Status::Error("updateVector: " + status.message);
+    }
+    return Status::OK();
 }
 
 /**
@@ -3017,8 +3025,11 @@ TransactionManager::Status TransactionManager::Transaction::removeVector(std::st
       return Status::Error("removeVector: transaction is read-only");
     }
     
-    (void)pk;
-    return Status::Error("removeVector: external vector writes require commit-aware publication");
+    const auto status = vecIdx_.removeByPk(pk, *mvcc_txn_);
+    if (!status.ok) {
+        return Status::Error("removeVector: " + status.message);
+    }
+    return Status::OK();
 }
 
 TransactionManager::Status TransactionManager::Transaction::stageEntityPut(

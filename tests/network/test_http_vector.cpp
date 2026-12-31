@@ -129,7 +129,12 @@ protected:
         const std::string prefix = themis::KeySchema::makeVectorKey(vector_index_->getObjectName(), "");
         std::vector<std::string> pks;
         storage_->scanPrefix(prefix, [&](std::string_view key, std::string_view) {
-            pks.push_back(themis::KeySchema::extractPrimaryKey(key));
+            const auto parsed = themis::KeySchema::parseKey(key);
+            EXPECT_TRUE(parsed.has_value()) << key;
+            if (!parsed) {
+                return false;
+            }
+            pks.emplace_back(parsed->primary_key);
             return true;
         });
         for (const auto& pk : pks) {

@@ -119,8 +119,16 @@ public:
             std::string_view end_value,
             ScanOrder order = ScanOrder::ASCENDING) const override {
         bool reversed = (order == ScanOrder::DESCENDING);
-        auto lower = std::optional<std::string>(std::string(start_value));
-        auto upper = std::optional<std::string>(std::string(end_value));
+        const auto encoded_lower =
+            BaseEntity::encodeScalarIndexValue(
+                Value{std::string(start_value)});
+        const auto encoded_upper =
+            BaseEntity::encodeScalarIndexValue(
+                Value{std::string(end_value)});
+        const auto lower =
+            std::optional<std::string>(encoded_lower.value());
+        const auto upper =
+            std::optional<std::string>(encoded_upper.value());
         auto [st, keys] = manager_->scanKeysRange(
             table_name_, field_name_,
             lower, upper,

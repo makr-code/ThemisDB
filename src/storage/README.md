@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-18"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-31"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -44,6 +44,18 @@ claim; those depend on the component, configuration, backend, and caller.
 The module covers the storage engine and RocksDB wrapper, versioned storage,
 WAL facilities, and separate backup, blob, tiering, and maintenance components.
 See the [component interfaces](ARCHITECTURE.md#components-and-public-interfaces).
+
+## Canonical storage keys
+
+`KeySchema::parseKey()` is the strict reader for the supported `rel:`, `doc:`,
+`node:`, `edge:`, `vec:`, `idx:`, and `graph:` grammars. Unknown, unprefixed,
+incomplete, and extra-component keys return no parse result. Formatters throw
+for components containing the reserved `:` separator. Scan-prefix formatting
+continues to allow an empty trailing primary-key component, but that prefix is
+not itself a valid complete key. The length-prefixed `graph:v2:` codec and
+PropertyGraph's scoped keys are explicitly separate graph-owned domains;
+consumers use `GraphIndexManager::readNodeDocument()` rather than
+reconstructing them through `KeySchema`.
 
 ## Scalar secondary-index encoding
 

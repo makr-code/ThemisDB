@@ -11,7 +11,47 @@
 
 #include "storage/key_schema.h"
 
+#include <array>
+#include <stdexcept>
+
 namespace themis {
+namespace {
+
+void validateComponent(std::string_view component, std::string_view name) {
+    if (component.find(':') != std::string_view::npos) {
+        throw std::invalid_argument(
+            "KeySchema component '" + std::string(name) +
+            "' contains the reserved ':' separator");
+    }
+}
+
+void validateRequiredComponent(std::string_view component, std::string_view name) {
+    if (component.empty()) {
+        throw std::invalid_argument(
+            "KeySchema component '" + std::string(name) + "' is empty");
+    }
+    validateComponent(component, name);
+}
+
+template <std::size_t Count>
+[[nodiscard]] bool splitCanonicalComponents(
+    std::string_view key, std::array<std::string_view, Count>& components) {
+    for (std::size_t i = 0; i + 1 < Count; ++i) {
+        const auto separator = key.find(':');
+        if (separator == std::string_view::npos) {
+            return false;
+        }
+        components[i] = key.substr(0, separator);
+        key.remove_prefix(separator + 1);
+    }
+    if (key.find(':') != std::string_view::npos) {
+        return false;
+    }
+    components.back() = key;
+    return true;
+}
+
+} // namespace
 
 bool KeySchema::isValidNamespaceComponent(std::string_view value) {
     if (value.empty() || value.size() > 1024) {
@@ -33,6 +73,8 @@ bool KeySchema::isValidNamespaceComponent(std::string_view value) {
  * @details Calls: reserve(), size().
  */
 std::string KeySchema::makeRelationalKey(std::string_view table, std::string_view pk) {
+    validateRequiredComponent(table, "table");
+    validateComponent(pk, "pk");
     std::string key = {};
     key.reserve(4 + table.size() + pk.size() );
     key += "rel";
@@ -51,6 +93,8 @@ std::string KeySchema::makeRelationalKey(std::string_view table, std::string_vie
  * @details Calls: reserve(), size().
  */
 std::string KeySchema::makeDocumentKey(std::string_view collection, std::string_view pk) {
+    validateRequiredComponent(collection, "collection");
+    validateComponent(pk, "pk");
     std::string key = {};
     key.reserve(4 + collection.size() + pk.size() );
     key += "doc";
@@ -68,6 +112,7 @@ std::string KeySchema::makeDocumentKey(std::string_view collection, std::string_
  * @details Calls: reserve(), size().
  */
 std::string KeySchema::makeGraphNodeKey(std::string_view pk) {
+    validateRequiredComponent(pk, "pk");
     std::string key = {};
     key.reserve(5 + pk.size() );
     key += "node";
@@ -83,6 +128,7 @@ std::string KeySchema::makeGraphNodeKey(std::string_view pk) {
  * @details Calls: reserve(), size().
  */
 std::string KeySchema::makeGraphEdgeKey(std::string_view pk) {
+    validateRequiredComponent(pk, "pk");
     std::string key = {};
     key.reserve(5 + pk.size() );
     key += "edge";
@@ -99,6 +145,8 @@ std::string KeySchema::makeGraphEdgeKey(std::string_view pk) {
  * @details Calls: reserve(), size().
  */
 std::string KeySchema::makeVectorKey(std::string_view object_name, std::string_view pk) {
+    validateRequiredComponent(object_name, "object_name");
+    validateComponent(pk, "pk");
     std::string key = {};
     key.reserve(4 + object_name.size() + pk.size() );
     key += "vec";
@@ -124,6 +172,10 @@ std::string KeySchema::makeSecondaryIndexKey(
     std::string_view value,
     std::string_view pk
 ) {
+    validateRequiredComponent(table, "table");
+    validateRequiredComponent(column, "column");
+    validateComponent(value, "value");
+    validateComponent(pk, "pk");
     std::string key = {};
     key.reserve(5 + table.size() + column.size() + value.size() + pk.size() );
     key += "idx";
@@ -146,6 +198,8 @@ std::string KeySchema::makeSecondaryIndexKey(
  * @details Calls: reserve(), size().
  */
 std::string KeySchema::makeGraphOutdexKey(std::string_view pk_start, std::string_view pk_edge) {
+    validateRequiredComponent(pk_start, "pk_start");
+    validateRequiredComponent(pk_edge, "pk_edge");
     std::string key = {};
     key.reserve(10 + pk_start.size() + pk_edge.size() );
     key += "graph";
@@ -166,6 +220,8 @@ std::string KeySchema::makeGraphOutdexKey(std::string_view pk_start, std::string
  * @details Calls: reserve(), size().
  */
 std::string KeySchema::makeGraphIndexKey(std::string_view pk_target, std::string_view pk_edge) {
+    validateRequiredComponent(pk_target, "pk_target");
+    validateRequiredComponent(pk_edge, "pk_edge");
     std::string key = {};
     key.reserve(9 + pk_target.size() + pk_edge.size() );
     key += "graph";
@@ -178,64 +234,61 @@ std::string KeySchema::makeGraphIndexKey(std::string_view pk_target, std::string
     return key;
 }
 
-/**
- * @brief Parse Key Type.
- * @param[in] key Input parameter.
- * @return Return value.
- * @details Calls: starts_with().
- */
-KeySchema::KeyType KeySchema::parseKeyType(std::string_view key) {
-    // Check for specific prefixed key types
+std::optional<KeySchema::ParsedKey> KeySchema::parseKey(std::string_view key) {
+    std::array<std::string_view, 5> parts{};
     if (key.starts_with("idx:")) {
-      return KeyType::SECONDARY_INDEX;
+        if (!splitCanonicalComponents(key, parts) ||
+            parts[0] != "idx" || parts[1].empty() || parts[2].empty() ||
+            parts[4].empty()) {
+            return std::nullopt;
+        }
+        return ParsedKey{KeyType::SECONDARY_INDEX, parts[1], parts[4]};
     }
+
+    std::array<std::string_view, 4> graph_parts{};
     if (key.starts_with("graph:out:")) {
-      return KeyType::GRAPH_OUTDEX;
+        if (!splitCanonicalComponents(key, graph_parts) ||
+            graph_parts[0] != "graph" || graph_parts[1] != "out" ||
+            graph_parts[2].empty() || graph_parts[3].empty()) {
+            return std::nullopt;
+        }
+        return ParsedKey{KeyType::GRAPH_OUTDEX, graph_parts[2], graph_parts[3]};
     }
     if (key.starts_with("graph:in:")) {
-      return KeyType::GRAPH_INDEX;
+        if (!splitCanonicalComponents(key, graph_parts) ||
+            graph_parts[0] != "graph" || graph_parts[1] != "in" ||
+            graph_parts[2].empty() || graph_parts[3].empty()) {
+            return std::nullopt;
+        }
+        return ParsedKey{KeyType::GRAPH_INDEX, graph_parts[2], graph_parts[3]};
     }
-    if (key.starts_with("node:")) {
-      return KeyType::GRAPH_NODE;
-    }
-    if (key.starts_with("edge:")) {
-      return KeyType::GRAPH_EDGE;
-    }
-    if (key.starts_with("rel:")) {
-      return KeyType::RELATIONAL;
-    }
-    if (key.starts_with("doc:")) {
-      return KeyType::DOCUMENT;
-    }
-    if (key.starts_with("vec:")) {
-      return KeyType::VECTOR;
-    }
-    
-    // legacy_duplication scanner alert: the following fallback is an intentional
-    // backward-compatibility path for pre-prefix keys written by older versions;
-    // removal would break existing data — this path must remain.
-    // Fallback for legacy keys without prefixes
-    // Assume DOCUMENT for backward compatibility (was more common in early versions)
-    return KeyType::DOCUMENT;
-}
 
-/**
- * @brief Extract Primary Key.
- * @param[in] key Input parameter.
- * @return Return value.
- * @details Calls: rfind(), std::string(), substr().
- */
-std::string KeySchema::extractPrimaryKey(std::string_view key) {
-    // For keys with prefixes (rel:, doc:, vec:, node:, edge:, idx:, graph:),
-    // the PK is always the last component after the final separator
-    auto last_sep = key.rfind(SEPARATOR);
-    if (last_sep != std::string_view::npos) {
-        return std::string(key.substr(last_sep + 1));
+    std::array<std::string_view, 3> entity_parts{};
+    if (key.starts_with("rel:") || key.starts_with("doc:") ||
+        key.starts_with("vec:")) {
+        if (!splitCanonicalComponents(key, entity_parts) ||
+            entity_parts[1].empty() || entity_parts[2].empty()) {
+            return std::nullopt;
+        }
+        const auto type = entity_parts[0] == "rel" ? KeyType::RELATIONAL
+            : entity_parts[0] == "doc" ? KeyType::DOCUMENT
+            : KeyType::VECTOR;
+        return ParsedKey{type, entity_parts[1], entity_parts[2]};
     }
-    // legacy_duplication scanner alert: same backward-compatibility rationale
-    // as above — the separator-less path handles pre-prefix legacy keys.
-    // If no separator, return the entire key (edge case/legacy)
-    return std::string(key);
+
+    std::array<std::string_view, 2> graph_entity_parts{};
+    if (key.starts_with("node:") || key.starts_with("edge:")) {
+        if (!splitCanonicalComponents(key, graph_entity_parts) ||
+            graph_entity_parts[1].empty()) {
+            return std::nullopt;
+        }
+        const auto type = graph_entity_parts[0] == "node"
+            ? KeyType::GRAPH_NODE
+            : KeyType::GRAPH_EDGE;
+        return ParsedKey{type, {}, graph_entity_parts[1]};
+    }
+
+    return std::nullopt;
 }
 
 } // namespace themis

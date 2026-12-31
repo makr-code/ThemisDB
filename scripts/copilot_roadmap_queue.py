@@ -1267,6 +1267,7 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
                 fields={"body": body},
             )
             pull["body"] = body
+            visible_body = _visible_pr_body(body)
             missing_contract = []
     if missing_contract:
         if _request_pr_work_order(
@@ -1289,8 +1290,14 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
             "pull_request": number,
             "missing": missing_contract,
         }
-    summary_start = body.casefold().rfind(PR_CONTRACT_HEADING.casefold())
-    summary = body[summary_start:] if summary_start >= 0 else body
+    summary_start = visible_body.casefold().rfind(
+        PR_CONTRACT_HEADING.casefold()
+    )
+    summary = (
+        visible_body[summary_start:]
+        if summary_start >= 0
+        else visible_body
+    )
     completion_issues = _pr_contract_issues(summary)
     if completion_issues:
         if _request_pr_completion_recovery(

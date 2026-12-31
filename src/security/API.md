@@ -77,6 +77,13 @@ be verified in the corresponding implementation and tests.
   verified principal groups, persisted `<field>_group`, and schema
   `allowed_groups`; they must complete that preflight before calling this
   existing-key API.
+- `PKIKeyProvider(std::shared_ptr<RocksDBWrapper>, const std::string&)` is the
+  sole construction API. Its key authority is the supplied RocksDB: IKM, the
+  active version, and encrypted DEK versions are local records. No
+  `VCCPKIClient` or certificate-file constructor participates. Rotation
+  atomically stores the new encrypted DEK and active-version record; old DEKs
+  remain retrievable by version. Construction rejects missing or corrupt
+  active-version state for an initialized database.
 
 ## Access and request policy
 

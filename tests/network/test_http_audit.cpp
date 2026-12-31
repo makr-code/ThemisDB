@@ -55,22 +55,14 @@ protected:
         server_->start();
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
 
-        // Create a sample audit log line (plaintext payload JSON string)
-        const auto audit_log_path = themis::test::central_log_path("audit.jsonl");
-        std::ofstream ofs(audit_log_path, std::ios::app | std::ios::binary);
-            // Minimal event: user alice CREATE user entity
-            nlohmann::json event = {
-                {"user", "alice"},
-                {"action", "CREATE"},
-                {"entity_type", "user"},
-                {"entity_id", "alice"},
-                {"success", true}
-            };
-            nlohmann::json line = {
-                {"ts", 1730860000000LL},
-                {"payload", event.dump()}
-            };
-            ofs << line.dump() << "\n";
+        ASSERT_NE(server_->getAuditLogger(), nullptr);
+        server_->getAuditLogger()->logEvent({
+            {"user", "alice"},
+            {"action", "CREATE"},
+            {"entity_type", "user"},
+            {"entity_id", "alice"},
+            {"success", true}
+        });
     }
 
     void TearDown() override {
@@ -161,24 +153,13 @@ TEST_F(AuditHttpApiTest, CsvExportReturnsHeaderAndRow) {
 }
 
 TEST_F(AuditHttpApiTest, UrlDecodingAndIso8601RangeAndRateLimit) {
-    // Append an entry with special chars and a known action
-    const auto audit_log_path = themis::test::central_log_path("audit.jsonl");
-    std::filesystem::create_directories(audit_log_path.parent_path());
-    {
-        std::ofstream ofs(audit_log_path, std::ios::app | std::ios::binary);
-        nlohmann::json ev = {
-            {"user", "alice+admin"},
-            {"action", "VIEW/ACCESS"},
-            {"entity_type", "user"},
-            {"entity_id", "alice"},
-            {"success", true}
-        };
-        nlohmann::json line = {
-            {"ts", 1730860000000LL},
-            {"payload", ev.dump()}
-        };
-        ofs << line.dump() << "\n";
-    }
+    server_->getAuditLogger()->logEvent({
+        {"user", "alice+admin"},
+        {"action", "VIEW/ACCESS"},
+        {"entity_type", "user"},
+        {"entity_id", "alice"},
+        {"success", true}
+    });
     // URL decode: %2B -> '+', %2F -> '/'; ISO8601 with Z and offset
     auto res = http_get("127.0.0.1", "18111",
         "/api/audit?user=alice%2Badmin&action=VIEW%2FACCESS&start=1969-12-31T00:00:00Z&end=2100-01-01T00:00:00%2B02:00&page=1&page_size=10");

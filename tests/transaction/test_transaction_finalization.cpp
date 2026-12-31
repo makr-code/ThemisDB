@@ -183,11 +183,22 @@ protected:
     rocksdb::Env* testEnv() override { return &env_; }
     void configureDb(RocksDBWrapper::Config& config) override {
         config.write_policy = RocksDBWrapper::Config::WritePolicy::WriteCommitted;
+        config.force_sync_on_write = true;
     }
 
     void armWalFailure() noexcept { failure_.arm(); }
     void disarmWalFailure() noexcept { failure_.disarm(); }
     bool walFailureTriggered() const noexcept { return failure_.triggered(); }
+    bool primeOutboxSequenceReservation() {
+        const auto id = manager_->beginTransaction();
+        auto txn = manager_->getTransaction(id);
+        if (!txn) {
+            return false;
+        }
+        BaseEntity entity("wal-failure-primer");
+        return txn->putEntity("users", entity).ok &&
+            manager_->commitTransaction(id).ok;
+    }
 
 private:
     WalAppendFailure failure_;
@@ -459,11 +470,11 @@ TEST_F(
     const auto events = changefeed.listEvents();
     ASSERT_EQ(events.size(), seed_event_count + 2u);
     const auto entity_event = std::find_if(
-        events.begin(), events.end(),
+        events.rbegin(), events.rend(),
         [](const auto& event) {
             return event.key == "users:mixed-entity";
         });
-    ASSERT_NE(entity_event, events.end());
+    ASSERT_NE(entity_event, events.rend());
     EXPECT_EQ(entity_event->metadata.value("collection", ""), "users");
     EXPECT_EQ(entity_event->metadata.value("pk", ""), "mixed-entity");
     EXPECT_EQ(
@@ -1590,6 +1601,8 @@ TEST_F(TransactionFinalizationTest,
 
 TEST_F(TransactionWalFailureTest, CommitWalFailureIsNotReportedAsSuccess) {
     manager_->enableCrashRecovery((test_dir_ / "recovery.log").string(), false);
+    ASSERT_TRUE(primeOutboxSequenceReservation());
+    const auto committed_before_failure = manager_->getStats().total_committed;
     const auto id = manager_->beginTransaction();
     auto txn = manager_->getTransaction(id);
     ASSERT_NE(txn, nullptr);
@@ -1610,7 +1623,7 @@ TEST_F(TransactionWalFailureTest, CommitWalFailureIsNotReportedAsSuccess) {
               TransactionManager::FinalizationOutcome::CleanupFailedOrUnknown);
     EXPECT_EQ(manager_->getTransaction(id), txn);
     const auto failed_stats = manager_->getStats();
-    EXPECT_EQ(failed_stats.total_committed, 0u);
+    EXPECT_EQ(failed_stats.total_committed, committed_before_failure);
     EXPECT_EQ(failed_stats.total_aborted, 0u);
     EXPECT_EQ(failed_stats.active_count, 1u);
     EXPECT_EQ(compensation_count, 0u)
@@ -1632,7 +1645,7 @@ TEST_F(TransactionWalFailureTest, CommitWalFailureIsNotReportedAsSuccess) {
     EXPECT_EQ(manager_->getTransaction(id), txn)
         << "confirmed cleanup does not resolve an indeterminate commit";
     const auto unresolved_stats = manager_->getStats();
-    EXPECT_EQ(unresolved_stats.total_committed, 0u);
+    EXPECT_EQ(unresolved_stats.total_committed, committed_before_failure);
     EXPECT_EQ(unresolved_stats.total_aborted, 0u);
     EXPECT_EQ(unresolved_stats.active_count, 1u);
     EXPECT_EQ(
@@ -1840,6 +1853,7 @@ TEST_F(TransactionFinalizationTest, DirectTransactionsMoveIdAndStateTogether) {
 
 TEST_F(TransactionWalFailureTest,
        DirectMovePreservesIndeterminateCommitState) {
+    ASSERT_TRUE(primeOutboxSequenceReservation());
     auto source = manager_->begin();
     const auto source_id = source.getId();
     std::size_t compensation_count = 0;
@@ -1880,6 +1894,7 @@ TEST_F(TransactionWalFailureTest,
 
 TEST_F(TransactionWalFailureTest,
        MoveAssignmentRejectsUnresolvedDestinationWithoutMutation) {
+    ASSERT_TRUE(primeOutboxSequenceReservation());
     auto destination = manager_->begin();
     const auto destination_id = destination.getId();
     std::size_t destination_compensation_count = 0;

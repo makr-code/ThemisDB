@@ -903,6 +903,8 @@ public:
         CommitFailureType getLastCommitFailureType() const { return last_commit_failure_type_; }
 
     private:
+        using CommitPublicationCallback = std::function<void()>;
+
         bool acquireSecondaryIndexWriteLock();
         void releaseSecondaryIndexWriteLock() noexcept;
         void rejectSecondaryIndexWrite() noexcept;
@@ -919,6 +921,11 @@ public:
         /** @brief Stage a graph-key deletion through the acquired capability. */
         bool delGraph(std::string_view key);
         void releaseGraphWriteCapability() noexcept;
+        void registerCommitPublication(
+            CommitPublicationCallback commit_callback,
+            CommitPublicationCallback abort_callback);
+        void runCommitPublications() noexcept;
+        void runAbortPublications(std::size_t begin = 0) noexcept;
 
         RocksDBWrapper* db_;
         std::unique_ptr<OperationGuard> operation_guard_;
@@ -939,6 +946,9 @@ public:
             std::unordered_map<
                 std::string, std::optional<std::vector<uint8_t>>>>
             staged_values_savepoints_;
+        std::vector<CommitPublicationCallback> commit_publications_;
+        std::vector<CommitPublicationCallback> abort_publications_;
+        std::vector<std::size_t> commit_publication_savepoints_;
         bool secondary_index_write_locked_ = false;
         CommitFailureType last_commit_failure_type_ = CommitFailureType::None;
         LocalWriteDurability durability_ = LocalWriteDurability::AsyncWal;
@@ -948,6 +958,7 @@ public:
         friend class SecondaryIndexManager;
         friend class GraphIndexManager;
         friend class PropertyGraphManager;
+        friend class VectorIndexManager;
     };
 
     /**

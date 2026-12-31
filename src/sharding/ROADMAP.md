@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-22
+Last Updated: 2026-12-31
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -1448,28 +1448,34 @@ open/in-progress work here.
 
 ### Repair worker lifetime and inventory
 
-- [ ] **SH-REPAIR-01 — Keep repair workers and dependencies alive until quiescent**
+- [x] **SH-REPAIR-01 — Keep repair workers and dependencies alive until quiescent**
   (Owner: sharding with server; Target: v2.5.0). `ShardRepairEngine::start()`
-  launches worker lambdas capturing `this`. `stop()` clears the run state,
-  wakes the scan and repair condition variables, then directly joins both
-  workers; it no longer returns after a bounded wait or detaches a worker.
-  `main_server.cpp` now stops HTTP intake, stops and joins repair before
-  releasing the server, transaction manager or RocksDB. This removes the
-  documented owner-ordering defect, but a callback already in progress is not
-  cancellable and the direct join can block indefinitely. Keep this item open
-  until the stop contract reports truthful outcomes and either supports safe
-  cancellation/deadlines or explicitly guarantees owner retention until every
-  callback completes. On Windows Debug, `RSRepairParallelisationFocusedTests`
-  passed with 73 registered tests, including a test that holds a repair callback
-  while `stop()` joins it and a test that checks prompt wakeup from a periodic
-  scan wait. These are in-process lifecycle checks; they do not prove process
-  teardown while callbacks are active or dependency destruction safety. Add
-  blocked scan-callback and destruction-order coverage before closing this
-  item. Coordinate host ordering with
+  uses an explicit lifecycle state and a serialized admission gate. A call to
+  `stop()` closes admission, wakes workers, drains every already-admitted job,
+  waits for any active scan band and callback, and joins both workers before
+  returning. Accepted work cannot be abandoned by the stopping transition,
+  and request handlers receive a service-unavailable response instead of a
+  false queued result when admission is closed. The repair queue consumer is
+  started for manual requests even when automatic repair enqueue is disabled.
+  Job completion is published under the job mutex after callback execution,
+  avoiding concurrent map-record mutation through a borrowed reference.
+  The wait is intentionally unbounded and truthful: the engine and its
+  borrowed ring/topology/storage dependencies must remain alive until `stop()`
+  or destruction completes; no worker or scan-band future is detached.
+  `main_server.cpp` stops HTTP intake and the engine before releasing the
+  server, transaction manager, or RocksDB. Repeated start while running,
+  repeated stop, restart after a completed stop, and destruction follow the
+  same joined/quiescent lifecycle. The focused Windows Debug CMake target now
+  links `themis_sharding` in modular builds. `RSRepairParallelisationFocusedTests`
+  passed, and direct lifecycle tests passed blocked repair and periodic-scan
+  callbacks, rejection during stop, queued-job drain, stop/restart idempotence,
+  and blocked-callback destruction. The production
+  `ShardRepairApiHandler` was exercised with a POST `/v1/admin/repair` Beast
+  HTTP request while a callback-held `stop()` was in `Stopping`; the response
+  was 503 with the `stopping or stopped` outcome. This focused Windows Debug
+  handler transition test and the exact `RSRepairParallelisationFocusedTests`
+  CTest both passed. Coordinate host ordering with
   [SVR-LIFE-01](../server/ROADMAP.md#process-worker-and-storage-shutdown).
-  Test blocked scan and repair callbacks across stop and destruction; assert
-  that no worker accesses destroyed engine/database state, no worker is
-  detached, and an unbounded wait or deadline failure is reported truthfully.
 - [ ] **SH-REPAIR-02 — Make anti-entropy inventory complete, bounded and measurable**
   (Target: Q1 2027). The `main_server.cpp` document-list provider performs a
   full `scanAll()` and filters every key for each shard, materializing

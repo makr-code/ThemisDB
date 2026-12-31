@@ -80,7 +80,7 @@ private:
         std::string& actor_id,
         http::response<http::string_body>& error) const;
 
-    void auditLifecycleEvent(
+    [[nodiscard]] bool auditLifecycleEvent(
         ::themis::utils::SecurityEventType event_type,
         const std::string& actor_id,
         const std::string& resource,

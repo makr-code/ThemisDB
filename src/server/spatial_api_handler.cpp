@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
+#include "storage/key_schema.h"
 #include "index/spatial_index.h"
 #include "server/auth_middleware.h"
 #include "utils/logger.h"
@@ -152,16 +153,23 @@ http::response<http::string_body> SpatialApiHandler::handleIndexRebuild(
                 "Failed to re-create spatial index: " + create_status.message, req);
         }
 
-        // Step 3: scan all entities stored under prefix "{table}:" and re-insert geometry
+        // Step 3: scan canonical relational entities and re-insert geometry
         size_t indexed = 0;
         size_t skipped = 0;
-        const std::string scan_prefix = table + ":";
+        const std::string scan_prefix = KeySchema::makeRelationalKey(table, "");
         if (storage_) {
             std::vector<std::pair<std::string, geo::GeoSidecar>> entries_to_index;
+            bool malformed_key = false;
             const auto scan = storage_->scanPrefix(scan_prefix, [&](std::string_view key, std::string_view value) -> bool {
                 try {
+                    const auto parsed = KeySchema::parseKey(key);
+                    if (!parsed || parsed->type != KeySchema::KeyType::RELATIONAL ||
+                        parsed->namespace_component != table) {
+                        malformed_key = true;
+                        return false;
+                    }
                     // Deserialize entity and look up geometry field
-                    auto entity = BaseEntity::fromJson(key, value);
+                    auto entity = BaseEntity::fromJson(parsed->primary_key, value);
                     auto doc = nlohmann::json::parse(entity.toJson());
                     if (!doc.contains(geometry_column)) { ++skipped; return true; }
 
@@ -201,12 +209,8 @@ http::response<http::string_body> SpatialApiHandler::handleIndexRebuild(
 
                     // Build sidecar and insert
                     auto sidecar = geo::EWKBParser::computeSidecar(geom_info);
-                    // Extract the primary key (strip table prefix from RocksDB key)
-                    std::string_view pk = key;
-                    if (pk.size() > scan_prefix.size()) {
-                        pk = pk.substr(scan_prefix.size());
-                    }
-                    entries_to_index.emplace_back(std::string(pk), std::move(sidecar));
+                    entries_to_index.emplace_back(
+                        std::string(parsed->primary_key), std::move(sidecar));
                 } catch (const std::exception& ex) {
                     THEMIS_WARN("SpatialRebuild: skipping key={} – {}", key, ex.what());
                     ++skipped;
@@ -217,6 +221,13 @@ http::response<http::string_body> SpatialApiHandler::handleIndexRebuild(
                 span.setStatus(false, scan.error().message());
                 return makeErrorResponse(http::status::internal_server_error,
                     "Spatial rebuild scan failed: " + scan.error().message(), req);
+            }
+            if (malformed_key) {
+                span.setStatus(false, "Non-canonical relational key");
+                return makeErrorResponse(
+                    http::status::internal_server_error,
+                    "Spatial rebuild encountered a non-canonical relational key",
+                    req);
             }
             for (const auto& [pk, sidecar] : entries_to_index) {
                 auto ins = spatial_index.insert(table, pk, sidecar);

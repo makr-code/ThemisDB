@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-29"
+Last Updated: "2026-12-31"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -228,6 +228,14 @@ separate execution gates.
     exact `test_api_aql_fulltext_deadline_api_FocusedTests` CTest **1/1**;
     direct GoogleTest execution passed **34/34**, and the final reviewer
     reported no findings. This closes only the bounded item above.
+  - Delivered (2026-12-31, graph-v2 query boundary slice): traversal `TYPE`
+    now survives parser/translation and all AQL runner dispatch branches.
+    Recursive BFS/path reconstruction keeps the exact graph scope, and general
+    traversal reads mode-aware scoped edge/node documents through
+    `GraphIndexManager`. Focused legacy and FreshV2 tests cover exact graph
+    selection, edge type filtering, hydration and separator-bearing IDs. This
+    does not close tenant authorization, bounded QueryEngine traversal budgets
+    or broader HTTP graph release gates.
 - [ ] **P0: Validate broader AQL dispatch and release gates**
   (Target: v2.5.0). Keep other AQL shapes, SSE terminal metadata,
   unsorted/repeated-page behavior, heterogeneous scalar ranges, 24/72-hour
@@ -333,8 +341,8 @@ separate execution gates.
   canonical parser and one-time migration decision in
   [`STO-KEY-01`](../storage/ROADMAP.md); do not retain a query-time dual-read
   path.
-  - **Scope / evidence:** `readHybridEntityBlobs()` in
-    `src/query/query_engine.cpp` first `multiGet`s canonical
+  - **Scope / evidence (pre-cutover):** `readHybridEntityBlobs()` in
+    `src/query/query_engine.cpp` first `multiGet`ed canonical
     `rel:<table>:<pk>` keys, then performs a serial `<table>:<pk>` read for
     every missing result; it may subsequently read the explicit `vec:` key
     when the vector index object matches the table. `scanHybridEntities()`
@@ -342,12 +350,12 @@ separate execution gates.
     so a continuing scan traverses the second prefix even when there are no
     legacy rows. Graph-spatial hydration builds only `<table>:<vertex>` keys;
     graph traversal tries `node:` and relational keys before its bare-key
-    fallback. The root `tests/test_hybrid_queries.cpp` fixture writes entities
-    through `SecondaryIndexManager::put()` but its debug read uses
+    fallback. The root     `tests/test_hybrid_queries.cpp` fixture wrote entities
+    through `SecondaryIndexManager::put()` but its debug read used
     `images:img1`; the canonical writer stores `rel:images:img1`. The root test
     source is in the aggregate test glob, while its `tests/legacy` duplicate
     is excluded from that glob.
-  - **Required change:** after storage defines and completes any required
+  - **Completed runtime change:** after storage defined the strict parser,
     one-time migration, remove bare `<table>:<pk>` reads and scans from
     QueryEngine. Make graph-spatial hydration use the supported canonical
     graph-node or relational key contract; preserve the `vec:` lookup only
@@ -361,10 +369,15 @@ separate execution gates.
     and after reopen. Cover legacy-only keys through the explicit migration
     test, not the query reader; confirm a query does not return unmigrated
     legacy-only rows. Assert that a continuing hybrid full scan performs one
-    canonical prefix scan, not the current second bare-prefix scan, and that
+    canonical prefix scan, not a second bare-prefix scan, and that
     canonical point reads issue no per-key legacy fallback. Record visited-key
     counts and p50/p95 before and after on the same workload; do not claim a
     speedup without measurements.
+  - **Partial implementation evidence (2026-12-31):** the production
+    QueryEngine bare point-read, scan, graph-spatial, and traversal fallback
+    code was removed as part of `STO-KEY-01`; migrated hybrid fixtures now
+    address `rel:` keys. The item remains open until its independent reopen,
+    migration-oracle, visited-key, and p50/p95 acceptance evidence is recorded.
 - [ ] **P1: Resolve concrete versus injected execution boundaries**
   (Target: v3.0.0). Inventory which `QueryEngine` operations require
   `RocksDBWrapper`/concrete index managers despite the interface constructor;

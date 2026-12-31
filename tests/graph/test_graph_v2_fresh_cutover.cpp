@@ -1,6 +1,10 @@
 #include "index/detail/graph_key_codec.h"
 #include "index/graph_index.h"
 #include "index/property_graph.h"
+#include "index/secondary_index.h"
+#include "query/aql_parser.h"
+#include "query/aql_runner.h"
+#include "query/query_engine.h"
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
@@ -97,12 +101,11 @@ TEST_F(GraphV2FreshCutoverTest, WritesAndReadsSeparatorBearingComponentsOnlyInV2
     EXPECT_TRUE(hasRawKey(document));
     EXPECT_TRUE(hasRawKey(outgoing));
     EXPECT_TRUE(hasRawKey(incoming));
-    EXPECT_FALSE(hasRawKey(themis::KeySchema::makeGraphEdgeKey("edge:a")));
-    EXPECT_FALSE(hasRawKey(
-        themis::KeySchema::makeGraphOutdexKey("root:b", "edge:a")));
+    EXPECT_FALSE(hasRawKey("edge:edge:a"));
+    EXPECT_FALSE(hasRawKey("graph:out:root:b:edge:a"));
     ASSERT_TRUE(graph_->readEdgeDocument("edge:a"));
     const auto legacyOnly = edge("legacy-only", "legacy:root", "legacy:target");
-    ASSERT_TRUE(rawPut(themis::KeySchema::makeGraphEdgeKey("legacy-only"),
+    ASSERT_TRUE(rawPut("edge:legacy-only",
                        legacyOnly.serialize()));
     EXPECT_FALSE(graph_->readEdgeDocument("legacy-only"));
 
@@ -112,6 +115,40 @@ TEST_F(GraphV2FreshCutoverTest, WritesAndReadsSeparatorBearingComponentsOnlyInV2
     EXPECT_EQ(adjacency[0].edgeId, "edge:a");
     EXPECT_EQ(adjacency[0].targetPk, "target:c");
     EXPECT_EQ(adjacency[0].graphId, "assets");
+}
+
+TEST_F(GraphV2FreshCutoverTest, QueryHydrationUsesExactFreshV2KeysWithSeparators) {
+    activate();
+
+    BaseEntity from("root:a");
+    from.setField("name", "root");
+    BaseEntity to("target:b");
+    to.setField("name", "target");
+    ASSERT_TRUE(graph_->putNode(from).ok);
+    ASSERT_TRUE(graph_->putNode(to).ok);
+    ASSERT_TRUE(graph_->addEdge(edge("edge:c", "root:a", "target:b")).ok);
+
+    themis::SecondaryIndexManager secondary(*db_);
+    themis::query::QueryEngine query(*db_, secondary, *graph_);
+    themis::query::RecursivePathQuery request;
+    request.start_node = "root:a";
+    request.end_node = "target:b";
+    request.max_depth = 2;
+    request.graph_id = "assets";
+    themis::query::RecursivePathQuery::SpatialConstraint spatial;
+    spatial.vertex_geom_field = "unused";
+    spatial.spatial_filter = std::make_shared<themis::query::LiteralExpr>(
+        themis::query::LiteralValue(true));
+    request.spatial_constraint = spatial;
+
+    const auto result = query.executeRecursivePathQuery(request);
+    ASSERT_TRUE(result) << result.error().message();
+    ASSERT_EQ(result->size(), 1u);
+    EXPECT_EQ(result->front().front(), "root:a");
+    EXPECT_EQ(result->front().back(), "target:b");
+
+    EXPECT_FALSE(themis::KeySchema::parseKey(
+        graphKey(GraphKeyFamily::index, GraphKeyKind::node, {"root:a"})));
 }
 
 TEST_F(GraphV2FreshCutoverTest, SeparatorBearingComponentsDoNotCollide) {
@@ -129,6 +166,38 @@ TEST_F(GraphV2FreshCutoverTest, SeparatorBearingComponentsDoNotCollide) {
         graphKey(GraphKeyFamily::index, GraphKeyKind::out, {"a", "b:c"}));
 }
 
+TEST_F(GraphV2FreshCutoverTest, AqlTypeTraversalUsesExactV2GraphAndHydratesNodes) {
+    activate();
+
+    BaseEntity from("root:a");
+    from.setField("name", "root");
+    BaseEntity linkTarget("target:b");
+    linkTarget.setField("name", "linked");
+    BaseEntity ignoredTarget("other:c");
+    ignoredTarget.setField("name", "ignored");
+    ASSERT_TRUE(graph_->putNode(from).ok);
+    ASSERT_TRUE(graph_->putNode(linkTarget).ok);
+    ASSERT_TRUE(graph_->putNode(ignoredTarget).ok);
+    ASSERT_TRUE(graph_->addEdge(
+        edge("link:1", "root:a", "target:b", "assets:one")).ok);
+
+    auto ignored = edge(
+        "like:1", "root:a", "other:c", "assets:one");
+    ignored.setField("_type", std::string("LIKE"));
+    ASSERT_TRUE(graph_->addEdge(ignored).ok);
+
+    themis::SecondaryIndexManager secondary(*db_);
+    themis::query::QueryEngine query(*db_, secondary, *graph_);
+    const auto result = themis::query::executeAql(
+        R"(FOR v IN 1..1 OUTBOUND "root:a" TYPE "LINK" GRAPH "assets:one" RETURN v)",
+        query);
+    ASSERT_TRUE(result) << result.error().message();
+    const auto& rows = (*result)["results"];
+    ASSERT_EQ(rows.size(), 1u);
+    EXPECT_EQ(rows[0]["vertex"], "target:b");
+    EXPECT_EQ(rows[0]["data"]["name"], "linked");
+}
+
 TEST_F(GraphV2FreshCutoverTest, DisablesPropertyGraphOnV2Database) {
     themis::PropertyGraphManager propertyBeforeActivation(*db_);
     activate();
@@ -139,7 +208,7 @@ TEST_F(GraphV2FreshCutoverTest, DisablesPropertyGraphOnV2Database) {
         std::runtime_error);
     BaseEntity node("node-before-cutover");
     node.setField("id", "node-before-cutover");
-    ASSERT_TRUE(rawPut(themis::KeySchema::makeGraphNodeKey("raw:legacy"),
+    ASSERT_TRUE(rawPut("node:raw:legacy",
                        node.serialize()));
     EXPECT_EQ(graph_->getNodeProperties("raw:legacy").status,
               GraphIndexManager::NodePropertiesStatus::NotFound);
@@ -207,7 +276,7 @@ TEST_F(GraphV2FreshCutoverTest, RefusesUnmarkedNonEmptyAndLegacyMarkedDatabases)
     activate();
     graph_.reset();
     const auto legacy = edge("old:edge", "old:from", "old:to").serialize();
-    ASSERT_TRUE(rawPut(themis::KeySchema::makeGraphEdgeKey("old:edge"), legacy));
+    ASSERT_TRUE(rawPut("edge:old:edge", legacy));
     EXPECT_THROW({
         auto manager = std::make_unique<GraphIndexManager>(
             *db_, GraphIndexManager::StorageMode::FreshV2);

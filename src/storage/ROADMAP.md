@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-19"
-Last Updated: "2026-12-28"
+Last Updated: "2026-12-31"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -251,7 +251,7 @@ roadmap until executed host evidence exists.
 
 ### Core-to-client contract hardening (source review 2026-11-30)
 
-- [ ] **STO-KEY-01: Remove silent legacy key parsing and enforce the canonical grammar** (Target: v2.5.0 beta).
+- [~] **STO-KEY-01: Remove silent legacy key parsing and enforce the canonical grammar** (Target: v2.5.0 beta).
   - **Scope / owners:** storage owns `include/storage/key_schema.h` and
     `src/storage/key_schema.cpp`; update direct readers in
     `src/index/vector_index.cpp`, `src/index/secondary_index.cpp`,
@@ -259,14 +259,14 @@ roadmap until executed host evidence exists.
     Query owns removal of its unprefixed reads under `QRY-KEY-01`
     ([query roadmap](../query/ROADMAP.md)); coordinate entity-schema discovery
     with [`META-CONTRACT-01`](../metadata/ROADMAP.md#meta-contract-01-keyspace-bound-discovery).
-  - **Source evidence:** `KeySchema::parseKeyType()` currently classifies every
+  - **Source evidence (pre-cutover):** `KeySchema::parseKeyType()` classified every
     unrecognized key as `DOCUMENT`; `extractPrimaryKey()` returns an
-    unseparated key unchanged. The public header documents pre-1.5 bare keys,
-    the implementation comments say the fallback must remain, and
+    unseparated key unchanged. The public header documented pre-1.5 bare keys,
+    the implementation comments retained the fallback, and
     `tests/test_key_schema.cpp` asserts that behavior. The HTTP entity writer
     instead persists `rel:<table>:<pk>` through `SecondaryIndexManager::put`.
-    `tests/metadata/test_schema_manager.cpp` still seeds bare `<table>:<pk>`
-    keys, so its discovery tests do not exercise that production format.
+    `tests/metadata/test_schema_manager.cpp` seeded bare `<table>:<pk>`
+    keys, so its discovery tests did not exercise that production format.
     `makeDocumentKey()` has no production caller in `src/`; query code reads
     `doc:` prefixes, while `VectorIndexManager` uses `vec:` keys. Query also
     retains direct legacy reads in `src/query/query_engine.cpp`: the hybrid
@@ -275,7 +275,7 @@ roadmap until executed host evidence exists.
     hydration constructs only `<table>:<vertex>` keys; traversal hydration
     tries a bare `<table>:<vertex>` key after graph-node and relational keys.
     These consumers are separately tracked as `QRY-KEY-01`.
-  - **Required change:** define an explicit invalid-key outcome and use the
+  - **Completed change:** define an explicit invalid-key outcome and use the
     canonical prefixed grammar at readers; remove the default-to-DOCUMENT and
     separatorless extraction fallbacks, their source comments, and tests that
     preserve them. Inventory persisted bare keys and establish their ownership
@@ -307,6 +307,37 @@ roadmap until executed host evidence exists.
     runtime fallback. Measure key parsing and representative query/vector
     scans against a recorded pre-change p50/p95 baseline; report any regression
     rather than claiming an unmeasured speedup.
+  - **Implementation evidence (2026-12-31):** `KeySchema::parseKey()` is the
+    single strict parser for its documented non-graph-v2 delimiter domain; the
+    length-prefixed `graph:v2:` domain remains owned by the graph codec and
+    PropertyGraph scoped keys remain owned by `PropertyGraphManager`. The removed `parseKeyType()` /
+    `extractPrimaryKey()` fallbacks have no remaining C++ call sites. Formatters
+    reject reserved separators with `std::invalid_argument`; malformed,
+    unprefixed, and incomplete keys return `std::nullopt`. Vector, query,
+    relational SQL, spatial rebuild, and the vector-encryption tool consumers
+    use the canonical result directly. QueryEngine no longer performs bare
+    point reads or scans and hydrates graph vertices through the selected
+    `GraphIndexManager` exact read mode, including graph-v2 separator IDs.
+    Metadata and hybrid fixtures now use canonical
+    relational writers/formatters. Added the exact
+    `KeySchemaCanonicalTests` CTest with all key kinds, primary-key round
+    trips, invalid grammar, prefix-only, and reserved-separator cases. Local
+    Windows Release evidence: focused target
+    `test_key_schema_focused` built and the registered CTest passed 1/1 in
+    0.07 seconds. Focused graph test sources cover actual PropertyGraph scoped
+    keys, FreshV2 encoded keys with separator-bearing IDs, and QueryEngine
+    hydration through those exact owners. The changed production consumers
+    and those focused test objects compiled with their generated MSVC
+    commands; linked graph-test execution was not completed in this review
+    because the registered target expands through 1,383 unrelated module
+    objects in the shared worktree build. The independent full
+    secondary-index target was not used as completion evidence because it
+    expands to the unrelated monolithic dependency graph. No timing speedup
+    claim is made. The item remains `[~]` until persisted-key inventory,
+    deterministic migration and collision reporting, reopen/rollback evidence,
+    and representative vector/query pre-change p50/p95 measurements are
+    executed; source-level ownership and focused cutover tests alone do not
+    complete those acceptance gates.
 
 - [ ] **P1: Re-evaluate graph-lock serialization for non-graph batch commits**
   (Target: v2.5.0). `WriteBatchWrapper::commit` and

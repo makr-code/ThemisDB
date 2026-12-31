@@ -51,17 +51,15 @@ von noch offenen Rotations-/Persistenzverträgen.
 ### 2.1 Komponenten
 
 - **EncryptedBlob.key_version**: Jeder verschlüsselte Blob speichert seine Schlüssel-Version
-- **PKIKeyProvider::rotateDEK()**: Erhöht die aktive Version im Provider-Prozess und legt die neue DEK-Wrap-Version in RocksDB ab; aktive Version wird nicht für Neustarts restauriert
+- **PKIKeyProvider::rotateDEK()**: Persistiert die neue gewrappte DEK und die
+  aktive Version atomar in RocksDB und stellt sie nach Neustart wieder her
 - **PKIKeyProvider::rotateGroupDEK(group)**: Rotation für Gruppen-Schlüssel
 
-`current_dek_version_` startet bei 1 im Speicher. Eine Rotation schreibt
-neuerstellte DEKs unter Versionsschlüsseln in RocksDB, persistiert aber keinen
-aktiven Versionszeiger. Nach erneutem Erzeugen des Providers wird deshalb
-Version 1 als aktuell angenommen; vorhandene vN-Datensätze allein stellen die
-vorherige aktuelle Version nicht wieder her. Alte Versionen können im laufenden
-Provider über Cache oder expliziten Versionszugriff verwendet werden, solange
-der gespeicherte Wrap vorhanden und lesbar ist. Für den Neustart-/Altversions-
-pfad ist hier kein Ausführungsnachweis vorhanden. Siehe
+`current_dek_version_` wird aus `dek:active-version` wiederhergestellt. Eine
+Rotation persistiert die neue DEK und diesen Zeiger in einem atomaren
+WriteBatch; vorhandene ältere DEK-Wraps bleiben unter ihren Versionsschlüsseln
+erhalten. Konstruktionsfehler blockieren fehlenden oder korrupten Zustand statt
+stillschweigend auf v1 zurückzufallen. Siehe
 [Quellvertrag](../../../src/security/ARCHITECTURE.md#field-encryption-provider-and-consumer-contract)
 und [offene Aufgabe](../../../src/security/ROADMAP.md#in-progress).
 
@@ -70,16 +68,14 @@ und [offene Aufgabe](../../../src/security/ROADMAP.md#in-progress).
 ```cpp
 // 1. Neue DEK-Version erstellen
 uint32_t new_version = key_provider_->rotateKey("dek");
-// → current_dek_version_ steigt im laufenden Provider-Prozess
-// → neue zufällige DEK wird gewrappt unter dek:encrypted:vN in RocksDB abgelegt
-// → der aktive Versionszeiger wird nicht für einen Neustart persistiert
+// → neue zufällige DEK wird unter dek:encrypted:vN abgelegt
+// → dek:active-version wird atomar zusammen mit der DEK aktualisiert
 
 // 2. Neue Verschlüsselungen nutzen im selben Provider-Prozess die aktuelle Version
 auto blob = field_encryption_->encryptWithKey(data, "dek", new_version, key_v2);
 // blob.key_version = 2
 
-// 3. Expliziter Zugriff auf eine gespeicherte alte Version ist kein Nachweis,
-//    dass nach Neustart die richtige aktive Version wiederhergestellt wurde.
+// 3. Gespeicherte alte Versionen bleiben auch nach Neustart lesbar.
 auto plaintext = field_encryption_->decryptWithKey(old_blob, key_v1);
 // old_blob.key_version = 1 → nutzt dek_cache_[1]
 ```

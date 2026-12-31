@@ -62,16 +62,40 @@ ShardRepairEngine::~ShardRepairEngine() {
  */
 void ShardRepairEngine::start() {
     std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
-    if (running_.exchange(true)) {
-        return;  // already running
+    if (lifecycle_state_.load() == LifecycleState::Running) {
+        return;
     }
 
-    if (config_.enable_periodic_scan) {
-        scan_thread_ = std::thread([this]() { scanLoop(); });
+    {
+        std::lock_guard<std::mutex> admission_lock(admission_mutex_);
+        lifecycle_state_.store(LifecycleState::Running);
     }
 
-    if (config_.enable_auto_repair) {
+    try {
+        if (config_.enable_periodic_scan) {
+            scan_thread_ = std::thread([this]() { scanLoop(); });
+        }
+
+        // The repair loop is the canonical queue consumer for both automatic
+        // and on-demand work. enable_auto_repair only gates automatic enqueue,
+        // it does not disable accepted HTTP/manager requests.
         repair_thread_ = std::thread([this]() { repairLoop(); });
+    } catch (...) {
+        {
+            std::lock_guard<std::mutex> admission_lock(admission_mutex_);
+            lifecycle_state_.store(LifecycleState::Stopping);
+        }
+        scan_cv_.notify_all();
+        repair_cv_.notify_all();
+        if (scan_thread_.joinable()) {
+            scan_thread_.join();
+        }
+        if (repair_thread_.joinable()) {
+            repair_thread_.join();
+        }
+        rejectPendingJobs("Repair engine failed to start");
+        lifecycle_state_.store(LifecycleState::Stopped);
+        throw;
     }
 
     spdlog::info("ShardRepairEngine started (scan_interval={}s, auto_repair={})",
@@ -85,12 +109,22 @@ void ShardRepairEngine::start() {
 void ShardRepairEngine::stop() {
     std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
     {
-        std::scoped_lock wake_lock(scan_wait_mutex_, jobs_mutex_);
-        running_.store(false);
+        std::lock_guard<std::mutex> admission_lock(admission_mutex_);
+        const auto state = lifecycle_state_.load();
+        if (state == LifecycleState::Stopped) {
+            return;
+        }
+        lifecycle_state_.store(LifecycleState::Stopping);
+        if (state == LifecycleState::NeverStarted) {
+            lifecycle_state_.store(LifecycleState::Stopped);
+            rejectPendingJobs("Repair engine stopped before starting");
+            return;
+        }
     }
 
-    // Wake every interruptible worker wait. Workers already executing callbacks
-    // are intentionally joined before storage dependencies can be released.
+    // Close admission before joining. Workers drain every admitted job and
+    // finish every active callback; borrowed dependencies therefore remain
+    // valid for the entire unbounded join.
     scan_cv_.notify_all();
     repair_cv_.notify_all();
 
@@ -101,6 +135,7 @@ void ShardRepairEngine::stop() {
         repair_thread_.join();
     }
 
+    lifecycle_state_.store(LifecycleState::Stopped);
     spdlog::info("ShardRepairEngine stopped");
 }
 
@@ -156,6 +191,38 @@ std::string ShardRepairEngine::generateJobId() const {
     return oss.str();
 }
 
+std::string ShardRepairEngine::enqueueJob(RepairJob job) {
+    std::lock_guard<std::mutex> admission_lock(admission_mutex_);
+    const auto state = lifecycle_state_.load();
+    if (state == LifecycleState::Stopping ||
+        state == LifecycleState::Stopped) {
+        return {};
+    }
+
+    {
+        std::lock_guard<std::timed_mutex> lock(jobs_mutex_);
+        jobs_[job.job_id] = job;
+        job_queue_.push(job.job_id);
+    }
+    repair_cv_.notify_one();
+    return job.job_id;
+}
+
+void ShardRepairEngine::rejectPendingJobs(const std::string& error_message) {
+    std::lock_guard<std::timed_mutex> lock(jobs_mutex_);
+    while (!job_queue_.empty()) {
+        auto it = jobs_.find(job_queue_.front());
+        job_queue_.pop();
+        if (it == jobs_.end() || it->second.completed) {
+            continue;
+        }
+        it->second.completed = true;
+        it->second.success = false;
+        it->second.completed_at = std::chrono::system_clock::now();
+        it->second.error_message = error_message;
+    }
+}
+
 /**
  * @brief Trigger Repair.
  * @param[in] shard_id Identifier of the shard.
@@ -170,12 +237,10 @@ std::string ShardRepairEngine::triggerRepair(const std::string& shard_id) {
     job.is_full_scan = shard_id.empty();
     job.submitted_at = std::chrono::system_clock::now();
 
-    {
-        std::lock_guard<std::timed_mutex> lock(jobs_mutex_);
-        jobs_[job.job_id] = job;
-        job_queue_.push(job.job_id);
+    job.job_id = enqueueJob(std::move(job));
+    if (job.job_id.empty()) {
+        return {};
     }
-    repair_cv_.notify_one();
 
     spdlog::info("ShardRepairEngine: enqueued repair job {} (shard='{}')",
                  job.job_id, shard_id.empty() ? "<all>" : shard_id);
@@ -194,12 +259,10 @@ std::string ShardRepairEngine::triggerFullScan() {
     job.collection = config_.default_collection;
     job.submitted_at = std::chrono::system_clock::now();
 
-    {
-        std::lock_guard<std::timed_mutex> lock(jobs_mutex_);
-        jobs_[job.job_id] = job;
-        job_queue_.push(job.job_id);
+    job.job_id = enqueueJob(std::move(job));
+    if (job.job_id.empty()) {
+        return {};
     }
-    repair_cv_.notify_one();
 
     spdlog::info("ShardRepairEngine: enqueued full-scan job {}", job.job_id);
     return job.job_id;
@@ -226,12 +289,10 @@ std::string ShardRepairEngine::triggerDocumentRepair(const std::string& document
     job.collection = collection.empty() ? config_.default_collection : collection;
     job.submitted_at = std::chrono::system_clock::now();
 
-    {
-        std::lock_guard<std::timed_mutex> lock(jobs_mutex_);
-        jobs_[job.job_id] = job;
-        job_queue_.push(job.job_id);
+    job.job_id = enqueueJob(std::move(job));
+    if (job.job_id.empty()) {
+        return {};
     }
-    repair_cv_.notify_one();
 
     spdlog::info("ShardRepairEngine: enqueued document repair job {} (doc='{}')",
                  job.job_id, document_id);
@@ -394,16 +455,18 @@ themis::Result<std::string> ShardRepairEngine::runConsistencyCheck() const {
  * @details Calls: load(), performAntiEntropyScan(), spdlog::error(), what(), std::chrono::seconds(), std::this_thread::sleep_for().
  */
 void ShardRepairEngine::scanLoop() {
-    while (running_.load()) {
+    while (lifecycle_state_.load() == LifecycleState::Running) {
         try {
             performAntiEntropyScan();
         } catch (const std::exception& e) {
             spdlog::error("ShardRepairEngine scanLoop exception: {}", e.what());
+        } catch (...) {
+            spdlog::error("ShardRepairEngine scanLoop failed with unknown exception");
         }
 
         std::unique_lock<std::mutex> lock(scan_wait_mutex_);
         scan_cv_.wait_for(lock, config_.scan_interval, [this] {
-            return !running_.load();
+            return lifecycle_state_.load() != LifecycleState::Running;
         });
     }
 }
@@ -413,45 +476,49 @@ void ShardRepairEngine::scanLoop() {
  * @details Calls: load(), lock(), wait_for(), empty(), front(), pop(), find(), end().
  */
 void ShardRepairEngine::repairLoop() {
-    while (running_.load()) {
+    for (;;) {
         std::unique_lock<std::timed_mutex> lock(jobs_mutex_);
-        repair_cv_.wait_for(lock, config_.repair_poll_interval, [this]() {
-            return !job_queue_.empty() || !running_.load();
+        repair_cv_.wait(lock, [this]() {
+            return !job_queue_.empty() ||
+                   lifecycle_state_.load() != LifecycleState::Running;
         });
 
-        if (!running_.load()) {
-          break;
+        if (job_queue_.empty()) {
+            break;
         }
 
-        // Drain up to repair_batch_size jobs
-        uint32_t processed = 0;
-        while (!job_queue_.empty() && processed < config_.repair_batch_size) {
-            std::string job_id = job_queue_.front();
-            job_queue_.pop();
+        const std::string job_id = job_queue_.front();
+        job_queue_.pop();
 
-            auto it = jobs_.find(job_id);
-            if (it == jobs_.end()) {
-              continue;
-            }
+        auto it = jobs_.find(job_id);
+        if (it == jobs_.end()) {
+            continue;
+        }
 
-            RepairJob& job = it->second;
-            lock.unlock();
+        RepairJob job = it->second;
+        lock.unlock();
 
-            try {
-                executeRepairJob(job);
-            } catch (const std::exception& e) {
-                job.completed = true;
-                job.success = false;
-                job.error_message = e.what();
-                job.completed_at = std::chrono::system_clock::now();
-                spdlog::error("ShardRepairEngine: job {} failed: {}", job_id, e.what());
-            }
+        try {
+            executeRepairJob(job);
+        } catch (const std::exception& e) {
+            job.completed = true;
+            job.success = false;
+            job.error_message = e.what();
+            job.completed_at = std::chrono::system_clock::now();
+            spdlog::error("ShardRepairEngine: job {} failed: {}", job_id, e.what());
+        } catch (...) {
+            job.completed = true;
+            job.success = false;
+            job.error_message = "Unknown repair job failure";
+            job.completed_at = std::chrono::system_clock::now();
+            spdlog::error("ShardRepairEngine: job {} failed with unknown exception", job_id);
+        }
 
-            ++processed;
-            if (!lock.try_lock_for(config_.repair_poll_interval)) {
-                spdlog::warn("ShardRepairEngine: timed out re-acquiring jobs_mutex_ after job {}; stopping batch",
-                             job_id);
-                break;
+        {
+            std::lock_guard<std::timed_mutex> commit_lock(jobs_mutex_);
+            auto committed = jobs_.find(job_id);
+            if (committed != jobs_.end()) {
+                committed->second = std::move(job);
             }
         }
     }
@@ -536,9 +603,6 @@ void ShardRepairEngine::performAntiEntropyScan() {
     auto& pool_mgr = themis::utils::getThreadPoolManager();
 
     for (uint32_t w = 0; w < num_workers; ++w) {
-        if (!running_.load()) {
-          break;
-        }
         if (bands[w].empty()) {
           continue;
         }
@@ -546,19 +610,30 @@ void ShardRepairEngine::performAntiEntropyScan() {
         auto promise = std::make_shared<std::promise<void>>();
         band_futures.push_back(promise->get_future());
 
-        bool submitted = pool_mgr.submitTask(
-            themis::utils::ThreadPoolManager::PoolType::CPU,
-            [this, band = bands[w], scan_job_id, total_shards, promise]() {
-                try {
-                    scanShardBand(band, scan_job_id, total_shards);
-                } catch (const std::exception& e) {
-                    spdlog::error("ShardRepairEngine: scan band exception: {}", e.what());
-                }
-                promise->set_value();
-            },
-            "repair-scan-band-" + std::to_string(w),
-            themis::utils::Task::Priority::NORMAL
-        );
+        bool submitted = false;
+        try {
+            submitted = pool_mgr.submitTask(
+                themis::utils::ThreadPoolManager::PoolType::CPU,
+                [this, band = bands[w], scan_job_id, total_shards, promise]() {
+                    try {
+                        scanShardBand(band, scan_job_id, total_shards);
+                    } catch (const std::exception& e) {
+                        spdlog::error("ShardRepairEngine: scan band exception: {}", e.what());
+                    } catch (...) {
+                        spdlog::error("ShardRepairEngine: scan band failed with unknown exception");
+                    }
+                    promise->set_value();
+                },
+                "repair-scan-band-" + std::to_string(w),
+                themis::utils::Task::Priority::NORMAL
+            );
+        } catch (const std::exception& e) {
+            spdlog::warn("ShardRepairEngine: scan task submission for band {} failed: {}; running inline",
+                         w, e.what());
+        } catch (...) {
+            spdlog::warn("ShardRepairEngine: scan task submission for band {} failed with unknown exception; running inline",
+                         w);
+        }
 
         if (!submitted) {
             // Pool rejected the task – run inline and fulfill the promise directly
@@ -610,10 +685,6 @@ void ShardRepairEngine::scanShardBand(const std::vector<ShardInfo>& band,
                                        const std::string& scan_job_id,
                                        uint64_t total_shards) {
     for (const auto& shard_info : band) {
-        if (!running_.load()) {
-          break;
-        }
-
         const std::string& shard_id = shard_info.shard_id;
 
         ShardHealthReport report;
@@ -633,10 +704,6 @@ void ShardRepairEngine::scanShardBand(const std::vector<ShardInfo>& band,
         }
 
         for (const auto& doc_id : doc_ids) {
-            if (!running_.load()) {
-              break;
-            }
-
             // Enforce the IOPS budget – back-off if the token bucket is empty.
             if (resource_manager_ &&
                 !resource_manager_->acquireRepairIOToken(1.0, config_.repair_poll_interval)) {
@@ -763,10 +830,6 @@ void ShardRepairEngine::executeRepairJob(RepairJob& job) {
     }
 
     for (const auto& shard_info : shards_to_repair) {
-        if (!running_.load()) {
-          break;
-        }
-
         std::vector<std::string> doc_ids = {};
 
         if (doc_list_provider_) {

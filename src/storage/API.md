@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-31"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -24,15 +24,21 @@ Related milestone: DOC-WEEKLY-2026-W49
 ## Public surfaces
 
 - `KeySchema` formats prefixed storage keys (`rel:`, `doc:`, `node:`, `edge:`,
-  `vec:`, and index/graph namespaces) and extracts primary-key components.
-  Its current public behavior still classifies every unrecognized key as
-  `DOCUMENT` and returns a separatorless key unchanged; the header and focused
-  unit test preserve these legacy fallbacks. Treat this as a breaking-contract
-  gap, not a supported migration strategy: the planned change removes silent
-  fallback behavior and requires an explicit inventory/migration decision.
-  `makeDocumentKey()` is implemented, but no production caller was found in
-  `src/`; query-side `doc:` prefix reads do not establish a document writer.
-  See [`STO-KEY-01`](ROADMAP.md)
+  `vec:`, and index/graph namespaces). `parseKey()` is the single strict
+  parser: it returns `std::nullopt` for unknown, incomplete, unprefixed, or
+  separator-bearing keys and otherwise exposes the key type, namespace, and
+  primary-key views. Formatter components reject `':'` with
+  `std::invalid_argument`; trailing empty primary keys are accepted only to
+  build scan prefixes and do not parse as complete keys. `parseKey()` must be
+  checked before its non-owning views are used. The former default-to-document
+  and separatorless extraction APIs have been removed. Its grammar does not
+  include the length-prefixed `graph:v2:` domain or PropertyGraph's scoped
+  delimiter keys; those are decoded and validated only by the graph subsystem.
+  This is an explicit ownership boundary, not a fallback: `QueryEngine` asks
+  `GraphIndexManager` for exact graph documents in its selected storage mode.
+  `makeDocumentKey()` is retained as an exact canonical formatter, but no
+  production document writer was found in `src/`; query-side `doc:` reads
+  therefore do not establish a writer contract. See [`STO-KEY-01`](ROADMAP.md)
   and the [metadata discovery contract](../metadata/ROADMAP.md#meta-contract-01-keyspace-bound-discovery).
 - `RocksDBWrapper::open()` rejects `Config::read_only=true` with an error and
   returns false before closing an existing DB or accessing DB/WAL paths. The

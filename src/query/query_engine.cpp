@@ -507,20 +507,29 @@ Result<std::vector<std::string>> QueryEngine::listCollectionsChecked() const {
         }
         std::unordered_set<std::string> seen;
         static constexpr std::array<std::string_view, 2> kCollectionPrefixes{"doc:", "rel:"};
+        std::string malformed_key;
         for (const auto prefix : kCollectionPrefixes) {
             const auto scan = storage_->scanPrefix(
                 prefix,
                 [&](std::string_view key, std::string_view) {
-                    const std::string_view remainder = key.substr(prefix.size());
-                    const auto separator = remainder.find(':');
-                    if (separator != std::string_view::npos) {
-                        seen.emplace(remainder.substr(0, separator));
+                    const auto parsed = KeySchema::parseKey(key);
+                    if (!parsed || (parsed->type != KeySchema::KeyType::DOCUMENT &&
+                                    parsed->type != KeySchema::KeyType::RELATIONAL)) {
+                        malformed_key = std::string(key);
+                        return false;
                     }
+                    seen.emplace(parsed->namespace_component);
                     return true;
                 });
             if (!scan) {
                 return Err<std::vector<std::string>>(
                     scan.error().code(), scan.error().context());
+            }
+            if (!malformed_key.empty()) {
+                return Err<std::vector<std::string>>(
+                    errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                    "Collection scan encountered a non-canonical key: " +
+                        malformed_key);
             }
         }
         std::vector<std::string> result(seen.begin(), seen.end());
@@ -534,21 +543,29 @@ Result<std::vector<std::string>> QueryEngine::listCollectionsChecked() const {
     }
     std::unordered_set<std::string> seen;
 	static constexpr std::array<std::string_view, 2> kCollectionPrefixes{"doc:", "rel:"};
+    std::string malformed_key;
     // Key schema: "doc:<collection>:<pk>" or "rel:<table>:<pk>"
     // We scan all keys and extract the second segment.
 	for (const auto prefix : kCollectionPrefixes) {
         const auto scan = db_->scanPrefix(prefix, [&](std::string_view key, std::string_view /*value*/) {
-            // key looks like "doc:name:pk" — extract "name"
-            std::string_view remainder = key.substr(prefix.size());
-            auto sep = remainder.find(':');
-            if (sep != std::string_view::npos) {
-                seen.emplace(remainder.substr(0, sep));
+            const auto parsed = KeySchema::parseKey(key);
+            if (!parsed || (parsed->type != KeySchema::KeyType::DOCUMENT &&
+                            parsed->type != KeySchema::KeyType::RELATIONAL)) {
+                malformed_key = std::string(key);
+                return false;
             }
+            seen.emplace(parsed->namespace_component);
             return true;  // continue iteration
         });
         if (!scan) {
             return Err<std::vector<std::string>>(
                 scan.error().code(), scan.error().context());
+        }
+        if (!malformed_key.empty()) {
+            return Err<std::vector<std::string>>(
+                errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                "Collection scan encountered a non-canonical key: " +
+                    malformed_key);
         }
     }
     std::vector<std::string> result(seen.begin(), seen.end());
@@ -4361,7 +4378,12 @@ Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 				return false;
 			}
 			++scanned_entries;
-			auto pk = KeySchema::extractPrimaryKey(key);
+			const auto parsed_key = KeySchema::parseKey(key);
+			if (!parsed_key) {
+				deserialization_failed = true;
+				return false;
+			}
+			const std::string pk(parsed_key->primary_key);
 			std::vector<uint8_t> blob(value.begin(), value.end());
 			try {
 				auto entity = BaseEntity::deserialize(pk, blob);
@@ -4414,14 +4436,25 @@ Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 
 	std::vector<RawEntry> raw_entries;
 
+	bool key_parse_failed = false;
 	auto scan_result = db_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
-		std::string pk = KeySchema::extractPrimaryKey(key);
-		raw_entries.emplace_back(RawEntry{std::move(pk), {value.begin(), value.end()}});
+		const auto parsed_key = KeySchema::parseKey(key);
+		if (!parsed_key) {
+			key_parse_failed = true;
+			return false;
+		}
+		raw_entries.emplace_back(
+			RawEntry{std::string(parsed_key->primary_key), {value.begin(), value.end()}});
 		return true;
 	});
 	if (!scan_result) {
 		return Err<std::vector<std::string>>(
 			scan_result.error().code(), scan_result.error().context());
+	}
+	if (key_parse_failed) {
+		return Err<std::vector<std::string>>(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+			"Full scan encountered a non-canonical storage key");
 	}
 
 	const size_t n = raw_entries.size();
@@ -5701,7 +5734,13 @@ Result<std::vector<nlohmann::json>> QueryEngine::loadAqlForRows_(
 			return false;
 		}
 		++scanned_entries;
-		const auto pk = KeySchema::extractPrimaryKey(key);
+		const auto parsed_key = KeySchema::parseKey(key);
+		if (!parsed_key) {
+			corrupt = true;
+			corrupt_pk = std::string(key);
+			return false;
+		}
+		const std::string pk(parsed_key->primary_key);
 		try {
 			auto entity = BaseEntity::deserialize(
 				pk, std::vector<std::uint8_t>(value.begin(), value.end()));
@@ -6939,46 +6978,23 @@ QueryEngine::executeRecursivePathQuery(const RecursivePathQuery& q) const {
 			std::vector<std::string> filteredPath;
 			bool pathValid = true;
 			
-			// Batch load all vertices in path
-			std::vector<std::string> vertexKeys = {};
-
-			vertexKeys.reserve(pathResult.path.size());
+			std::vector<std::optional<std::vector<std::uint8_t>>> vertexDataList;
+			vertexDataList.reserve(pathResult.path.size());
 			for (const auto& vertexPk : pathResult.path) {
-				// Extract table from PK format "collection/id" -> DB key is "collection:collection/id"
-				std::string table = {};
-				auto slashPos = vertexPk.find('/');
-				if (slashPos != std::string::npos) {
-					table = vertexPk.substr(0, slashPos);
-				} else {
-					table = "default"; // fallback
-				}
-				vertexKeys.emplace_back(table + ":" + vertexPk);
-			}
-			
-			auto vertexDataResult = db_->multiGet(vertexKeys);
-			if (!vertexDataResult) {
-				return Err<std::vector<std::vector<std::string>>>(
-					vertexDataResult.error().code(),
-					vertexDataResult.error().context());
-			}
-			const auto& vertexDataList = vertexDataResult.value();
-			for (const auto& read : vertexDataList) {
-				if (!read) {
+				const auto [readStatus, value] =
+					graphIdx_->readNodeDocument(vertexPk, graphId);
+				if (!readStatus.ok) {
 					return Err<std::vector<std::vector<std::string>>>(
-						read.error().code(), read.error().context());
+						ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+						readStatus.message);
 				}
+				vertexDataList.emplace_back(std::move(value));
 			}
 			
 			// Evaluate spatial filter for each vertex
 			for (size_t i = 0; i <pathResult.path.size(); ++i) {
 				const auto& vertexPk = pathResult.path[i];
-				const auto& vertexDataRead = vertexDataList[i];
-				if (!vertexDataRead) {
-					return Err<std::vector<std::vector<std::string>>>(
-						vertexDataRead.error().code(),
-						vertexDataRead.error().context());
-				}
-				const auto& vertexDataOpt = vertexDataRead.value();
+				const auto& vertexDataOpt = vertexDataList[i];
 				
 				if (!vertexDataOpt.has_value()) {
 					pathValid = false;
@@ -7035,7 +7051,8 @@ QueryEngine::executeRecursivePathQuery(const RecursivePathQuery& q) const {
 			st = status;
 			reachableNodes = std::move(nodes);
 		} else {
-			auto [status, nodes] = graphIdx_->bfs(q.start_node, bfsDepth);
+			auto [status, nodes] =
+				graphIdx_->bfs(q.start_node, bfsDepth, "", graphId);
 			st = status;
 			reachableNodes = std::move(nodes);
 		}
@@ -7051,33 +7068,17 @@ QueryEngine::executeRecursivePathQuery(const RecursivePathQuery& q) const {
 			const auto& sc = *q.spatial_constraint;
 			std::vector<std::string> filteredNodes;
 			
-			// Batch load all reachable vertices - need to add table prefix
-			std::vector<std::string> vertexKeys = {};
-
-			vertexKeys.reserve(reachableNodes.size());
+			std::vector<std::optional<std::vector<std::uint8_t>>> vertexDataList;
+			vertexDataList.reserve(reachableNodes.size());
 			for (const auto& vertexPk : reachableNodes) {
-				// Extract table from PK format "collection/id" -> DB key is "collection:collection/id"
-				std::string table = {};
-				auto slashPos = vertexPk.find('/');
-				if (slashPos != std::string::npos) {
-					table = vertexPk.substr(0, slashPos);
-				} else {
-					table = "default"; // fallback
-				}
-				vertexKeys.emplace_back(table + ":" + vertexPk);
-			}
-			auto vertexDataResult = db_->multiGet(vertexKeys);
-			if (!vertexDataResult) {
-				return Err<std::vector<std::vector<std::string>>>(
-					vertexDataResult.error().code(),
-					vertexDataResult.error().context());
-			}
-			const auto& vertexDataList = vertexDataResult.value();
-			for (const auto& read : vertexDataList) {
-				if (!read) {
+				const auto [readStatus, value] =
+					graphIdx_->readNodeDocument(vertexPk, graphId);
+				if (!readStatus.ok) {
 					return Err<std::vector<std::vector<std::string>>>(
-						read.error().code(), read.error().context());
+						ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+						readStatus.message);
 				}
+				vertexDataList.emplace_back(std::move(value));
 			}
 			
 			// Evaluate spatial filter for each vertex (parallel)
@@ -7094,8 +7095,7 @@ QueryEngine::executeRecursivePathQuery(const RecursivePathQuery& q) const {
 					buf.reserve(end - start);
 					for (size_t i = start; i < end; ++i) {
 						const auto& vertexPk = reachableNodes[i];
-						const auto& vertexDataRead = vertexDataList[i];
-						const auto& vertexDataOpt = vertexDataRead.value();
+						const auto& vertexDataOpt = vertexDataList[i];
 						if (!vertexDataOpt.has_value()) {
 						  continue;
 						}
@@ -7146,7 +7146,8 @@ QueryEngine::executeRecursivePathQuery(const RecursivePathQuery& q) const {
 					st = dijkstraResult.first;
 					pathResult = std::move(dijkstraResult.second);
 				} else {
-					auto dijkstraResult = graphIdx_->dijkstra(q.start_node, node);
+					auto dijkstraResult = graphIdx_->dijkstra(
+						q.start_node, node, "", graphId);
 					st = dijkstraResult.first;
 					pathResult = std::move(dijkstraResult.second);
 				}
@@ -7390,25 +7391,14 @@ QueryEngine::executeGeneralTraversal(
 		}
 
 		const auto load_vertex = [&]() -> Result<std::optional<std::vector<uint8_t>>> {
-			std::vector<std::string> keys{
-				KeySchema::makeGraphNodeKey(current.vertex)};
-			if (slashPos != std::string::npos) {
-				keys.emplace_back(KeySchema::makeRelationalKey(
-					table, current.vertex.substr(slashPos + 1)));
+			const auto [status, value] =
+				graphIdx_->readNodeDocument(current.vertex, graphId);
+			if (!status.ok) {
+				return Err<std::optional<std::vector<uint8_t>>>(
+					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+					status.message);
 			}
-			keys.emplace_back(
-				KeySchema::makeRelationalKey(table, current.vertex));
-			keys.emplace_back(table + ":" + current.vertex);
-			for (const auto& key : keys) {
-				auto read = checkedStorageRead(*db_, key);
-				if (!read) {
-					return tl::unexpected(read.error());
-				}
-				if (read.value()) {
-					return std::move(read.value());
-				}
-			}
-			return std::optional<std::vector<uint8_t>>{};
+			return Ok(value);
 		};
 
 		nlohmann::json authorized_vertex_data;
@@ -7498,30 +7488,38 @@ QueryEngine::executeGeneralTraversal(
 		switch (direction) {
 			case TraversalDirection::OUTBOUND: {
 				auto [st, adj] = graphIdx_->outAdjacency(current.vertex);
-				if (st.ok) {
-				  neighbors = std::move(adj);
+				if (!st.ok) {
+					return Err<std::vector<TraversalResult>>(
+						ErrorCode::ERR_QUERY_EXECUTION_FAILED, st.message);
 				}
+				neighbors = std::move(adj);
 				break;
 			}
 			case TraversalDirection::INBOUND: {
 				auto [st, adj] = graphIdx_->inAdjacency(current.vertex);
-				if (st.ok) {
-				  neighbors = std::move(adj);
+				if (!st.ok) {
+					return Err<std::vector<TraversalResult>>(
+						ErrorCode::ERR_QUERY_EXECUTION_FAILED, st.message);
 				}
+				neighbors = std::move(adj);
 				break;
 			}
 			case TraversalDirection::ANY: {
 				// Get both outbound and inbound neighbors
 				auto [st1, adj1] = graphIdx_->outAdjacency(current.vertex);
 				auto [st2, adj2] = graphIdx_->inAdjacency(current.vertex);
-				if (st1.ok) {
-				  neighbors = std::move(adj1);
+				if (!st1.ok) {
+					return Err<std::vector<TraversalResult>>(
+						ErrorCode::ERR_QUERY_EXECUTION_FAILED, st1.message);
 				}
-				if (st2.ok) {
-					neighbors.insert(neighbors.end(), 
-					                std::make_move_iterator(adj2.begin()),
-					                std::make_move_iterator(adj2.end()));
+				if (!st2.ok) {
+					return Err<std::vector<TraversalResult>>(
+						ErrorCode::ERR_QUERY_EXECUTION_FAILED, st2.message);
 				}
+				neighbors = std::move(adj1);
+				neighbors.insert(neighbors.end(),
+					std::make_move_iterator(adj2.begin()),
+					std::make_move_iterator(adj2.end()));
 				break;
 			}
 		}
@@ -7537,15 +7535,38 @@ QueryEngine::executeGeneralTraversal(
 			return a.graphId < b.graphId;
 		});
 		for (const auto& adj : neighbors) {
-			// Filter by graph ID - adj.graphId contains the graph namespace
-			if (!graphId.empty() && graphId != "default" && !adj.graphId.empty() && adj.graphId != graphId) {
+			const std::string adjacencyGraph =
+				adj.graphId.empty() ? "default" : adj.graphId;
+			if (adjacencyGraph != graphId) {
 				continue;
 			}
 
-			// Edge type filter: adj.graphId doubles as edge type identifier
-			// (same convention as RecursivePathQuery::edge_type).
-			if (!edgeTypeFilter.empty() && !adj.graphId.empty() && adj.graphId != edgeTypeFilter) {
-				continue;
+			if (!edgeTypeFilter.empty()) {
+				const auto [readStatus, edgeBytes] =
+					graphIdx_->readEdgeDocument(adj.edgeId, adjacencyGraph);
+				if (!readStatus.ok) {
+					return Err<std::vector<TraversalResult>>(
+						ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+						readStatus.message);
+				}
+				if (!edgeBytes) {
+					return Err<std::vector<TraversalResult>>(
+						ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+						"Graph traversal edge document is missing");
+				}
+				std::optional<std::string> storedType;
+				try {
+					const auto edge =
+						BaseEntity::deserialize(adj.edgeId, *edgeBytes);
+					storedType = edge.getFieldAsString("_type");
+				} catch (const std::exception&) {
+					return Err<std::vector<TraversalResult>>(
+						ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+						"Graph traversal edge document is malformed");
+				}
+				if (!storedType || *storedType != edgeTypeFilter) {
+					continue;
+				}
 			}
 			
 			// Skip already visited vertices (cycle prevention)
@@ -7748,7 +7769,7 @@ enum class VGPlan { SpatialThenVector, VectorThenSpatial };
 
 namespace {
 
-// Hybrid access paths prefer canonical relational keys while retaining legacy reads.
+// Hybrid access paths use only canonical key namespaces.
 Result<std::vector<std::optional<std::vector<uint8_t>>>> readHybridEntityBlobs(
     RocksDBWrapper& db, const std::string& table, const std::vector<std::string>& pks,
     const VectorIndexManager* vector_index = nullptr) {
@@ -7770,11 +7791,6 @@ Result<std::vector<std::optional<std::vector<uint8_t>>>> readHybridEntityBlobs(
 		blobs.push_back(read.value());
 	}
 	for (std::size_t i = 0; i < pks.size(); ++i) {
-		if (!blobs[i]) {
-			auto legacy = checkedStorageRead(db, table + ":" + pks[i]);
-			if (!legacy) return tl::unexpected(legacy.error());
-			blobs[i] = std::move(legacy.value());
-		}
 		if (!blobs[i] && vector_index && vector_index->getObjectName() == table) {
 			auto vector = checkedStorageRead(
 				db, KeySchema::makeVectorKey(table, pks[i]));
@@ -7788,26 +7804,27 @@ Result<std::vector<std::optional<std::vector<uint8_t>>>> readHybridEntityBlobs(
 Result<void> scanHybridEntities(
     RocksDBWrapper& db, const std::string& table,
     const std::function<bool(const std::string&, std::string_view)>& visit) {
-	std::unordered_set<std::string> seen;
-	for (const auto& prefix : {KeySchema::makeRelationalKey(table, ""), table + ":"}) {
-		bool keep_scanning = true;
-		const auto scan = db.scanPrefix(
-			prefix, [&](std::string_view key, std::string_view value) {
-			const std::string pk(key.substr(prefix.size()));
-			if (!seen.insert(pk).second) {
-				return true;
-			}
-			keep_scanning = visit(pk, value);
-			return keep_scanning;
-		});
-		if (!scan) {
-			return tl::unexpected(scan.error());
-		}
-		if (!keep_scanning) {
-			break;
-		}
-	}
-	return OkVoid();
+    const auto prefix = KeySchema::makeRelationalKey(table, "");
+    bool malformed_key = false;
+    const auto scan = db.scanPrefix(
+        prefix, [&](std::string_view key, std::string_view value) {
+        const auto parsed = KeySchema::parseKey(key);
+        if (!parsed || parsed->type != KeySchema::KeyType::RELATIONAL ||
+            parsed->namespace_component != table) {
+            malformed_key = true;
+            return false;
+        }
+        return visit(std::string(parsed->primary_key), value);
+    });
+    if (!scan) {
+        return tl::unexpected(scan.error());
+    }
+    if (malformed_key) {
+        return Err<void>(
+            errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+            "Hybrid scan encountered a non-canonical storage key");
+    }
+    return OkVoid();
 }
 
 } // namespace

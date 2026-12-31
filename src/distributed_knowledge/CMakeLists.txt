@@ -35,8 +35,6 @@ endif()
 
 if(TARGET yaml-cpp::yaml-cpp)
     target_link_libraries(themis_distributed_knowledge PRIVATE yaml-cpp::yaml-cpp)
-elseif(TARGET yaml-cpp)
-    target_link_libraries(themis_distributed_knowledge PRIVATE yaml-cpp)
 endif()
 
 if(TARGET themis_core)

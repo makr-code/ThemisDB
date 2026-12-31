@@ -2,10 +2,10 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-13
-**Last Updated:** 2026-12-12
+**Last Updated:** 2026-12-31
 **Status:** active
-**Repository Metadata:** `VERSION=2.4.0-alpha`
-**Evidence Snapshot:** v2.4.0-rc1 GA-hardening trail on `develop` *(audit-evidence snapshot; distinct from current repo `VERSION=2.4.0-alpha`)*
+**Repository Metadata:** `VERSION=2.4.5-alpha`
+**Evidence Snapshot:** 2026 year-end reality check on `develop`; the historical v2.4.0-rc1 sections below remain explicitly non-current snapshots
 **Scope:** Root audit summary across current module, compliance, and release-readiness evidence
 
 <!--
@@ -16,6 +16,15 @@ Human_Review: false
 Human_Author: "ThemisDB Team"
 Exact model backend not verifiable from final document text alone.
 -->
+
+> **YEAR-END 2026 REALITY CHECK:** The current development posture remains
+> `2.4.5-alpha`. The new
+> [`SOC_SOURCECODE_REALITY_CHECK_2026-12-31.md`](SOC_SOURCECODE_REALITY_CHECK_2026-12-31.md)
+> records the 365-day delivery trend (24,063 all-refs commits, 2,799
+> `develop` First-Parent entries, 978 PR-merge integrations), current
+> audit/PKI remediation evidence and a scenario forecast through 2028.
+> Delivery growth is not release closure: Wave C C3/C4 and Wave D D2–D4
+> remain open, and the forecast does not claim SOC-2 certification or GA.
 
 > **CURRENT IMPLEMENTATION STATUS (2026-12-12):** The deterministic source inventory pinned to [`develop` at `95ea8d9dff642216d616cdae15c9c219a09879ec`](source/IMPLEMENTATION_AUDIT_2026-12-12.md) records module source, marker candidates, static registration mappings, and evidence limits. Source presence is unverified runtime behavior; execution, acceptance, and human sign-off remain independent. This inventory is not a security audit, certification, or release approval. The latest commit-pinned delta, F-01–F-06 reconciliation, live CI/artifact observations and evidence limits remain in [`DELTA_AUDIT_2026-12-08.md`](DELTA_AUDIT_2026-12-08.md), against the [2026-12-01 reference audit](IMPLEMENTATION_AUDIT_2026-12-01.md). Historical percentages, maturity tables and gate PASS rows are snapshots only, not current measurements, certifications or release approvals.
 > **BASELINE SYNC (2026-09-30):** This undated canonical document was refreshed to align with `IMPLEMENTATION_AUDIT_2026-09-30.md` and the source-verified audit baseline of that date.

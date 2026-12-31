@@ -596,6 +596,46 @@ GraphIndexManager::readEdgeDocument(std::string_view edgeId) const {
 	return checkedGraphRead(db_, edgeKey_(edgeId));
 }
 
+std::pair<GraphIndexManager::Status, std::optional<std::vector<uint8_t>>>
+GraphIndexManager::readEdgeDocument(
+	std::string_view edgeId, std::string_view graphId) const {
+	constexpr std::size_t max_component_bytes = 1024;
+	const auto validComponent = [this](std::string_view value) {
+		return !value.empty() && value.size() <= max_component_bytes &&
+			(storage_mode_ == StorageMode::FreshV2 ||
+			 value.find(':') == std::string_view::npos) &&
+			!hasGraphIdControlCharacter(value);
+	};
+	if (!validComponent(edgeId) || !validComponent(graphId)) {
+		return {
+			Status::Error(
+				"readEdgeDocument(graph): invalid graph scope or edge ID"),
+			std::nullopt
+		};
+	}
+	if (!db_.isOpen()) {
+		return {
+			Status::Error("readEdgeDocument(graph): database is not open"),
+			std::nullopt
+		};
+	}
+	const std::string key =
+		storage_mode_ == StorageMode::FreshV2
+			? edgeKey_(edgeId)
+			: (graphId == "default"
+				? edgeKey_(edgeId)
+				: "edge:" + std::string(graphId) + ":" + std::string(edgeId));
+	const auto read = db_.get(key);
+	if (!read) {
+		return {
+			Status::Error(
+				"readEdgeDocument(graph): " + read.error().message()),
+			std::nullopt
+		};
+	}
+	return {Status::OK(), read.value()};
+}
+
 std::optional<std::vector<uint8_t>>
 GraphIndexManager::readNodeDocument(std::string_view vertexId) const {
 	return checkedGraphRead(db_, nodeKey_(vertexId));

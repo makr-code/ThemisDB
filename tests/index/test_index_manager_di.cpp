@@ -182,6 +182,11 @@ TEST(IndexManagerDI, SecondaryIndexAdapter_RangeScanOrdersAndBoundaries) {
     ASSERT_TRUE(descending) << descending.error().message();
     EXPECT_EQ(*descending, (std::vector<std::string>{"pk_gamma", "pk_beta"}));
 
+    auto exclusive =
+        idx->rangeScan("beta", "gamma", ScanOrder::ASCENDING);
+    ASSERT_TRUE(exclusive) << exclusive.error().message();
+    EXPECT_EQ(*exclusive, (std::vector<std::string>{"pk_beta"}));
+
     auto no_match = idx->rangeScan("x", "z", ScanOrder::ASCENDING);
     ASSERT_TRUE(no_match) << no_match.error().message();
     EXPECT_TRUE(no_match->empty());

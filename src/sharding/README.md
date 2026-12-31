@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-15
+Last Updated: 2026-12-31
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -129,6 +129,18 @@ lock-ordering or automatic failover policy. The API contract header documents in
 semantics, while the implementation and focused test must be checked for the component being
 changed. **TODO:** document a lock hierarchy only where it is backed by the corresponding current
 class implementation and test.
+
+`ShardRepairEngine` closes request admission before shutdown, drains jobs
+accepted before that transition, waits for active scan-band futures and
+callbacks, and joins its scan and repair workers. `stop()` is intentionally
+unbounded; returning is the quiescent point after which borrowed ring,
+topology, strategy, and storage dependencies may be released. Host shutdown
+therefore stops HTTP intake and repair work before database teardown. No repair
+worker or scan task is detached, and API admission racing with stop receives
+an unavailable outcome rather than a false queued acknowledgement. Focused
+Windows Debug evidence exercises the production `ShardRepairApiHandler` with a
+POST `/v1/admin/repair` Beast HTTP request while `stop()` is blocked on an
+active callback and verifies HTTP 503 with the `stopping or stopped` message.
 
 Do not infer that a quorum loss automatically blocks every write path, a failed consensus adapter
 automatically switches to another, or a migration automatically triggers repair. Those effects

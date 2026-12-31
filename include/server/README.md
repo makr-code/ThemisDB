@@ -506,7 +506,6 @@ Real-time change streaming for data synchronization.
 - **ethics_api_handler.h** - AI ethics
 - **compliance_reporting_api_handler.h** - Compliance
 - **bpmn_api_handler.h** - BPMN workflows
-- **saga_api_handler.h** - Distributed sagas
 - **buffer_api_handler.h** - Buffer management
 - **rope_api_handler.h** - Rope operations
 - **hot_reload_api_handler.h** - Hot reload

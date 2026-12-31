@@ -182,6 +182,11 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         message(STATUS "Skipping ${_target}: THEMIS_ENABLE_HTTP_SERVER is unavailable")
         continue()
     endif()
+    if(_stem STREQUAL "test_saga_audit_http" AND
+       (NOT THEMIS_ENABLE_HTTP_SERVER OR NOT TARGET themis_network))
+        message(STATUS "Skipping ${_target}: HTTP server support is unavailable")
+        continue()
+    endif()
     if(_stem STREQUAL "test_mcp_network" AND NOT THEMIS_ENABLE_WEBSOCKET)
         message(STATUS "Skipping ${_target}: THEMIS_ENABLE_WEBSOCKET is unavailable")
         continue()
@@ -227,6 +232,7 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     # These tests do not use GMock; its Windows DLL can carry a separate GTest registry.
     if((_stem STREQUAL "test_api_integration"
         OR _stem STREQUAL "test_rag_collection_policy"
+        OR _stem STREQUAL "test_saga_audit_http"
         OR _stem STREQUAL "test_content_fulltext_authorization"
         OR _stem STREQUAL "test_cdc_websocket_network"
         OR _stem STREQUAL "test_cdc_http_authorization_network"
@@ -251,7 +257,11 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         list(REMOVE_ITEM _server_test_libs ${TEST_GMOCK_LIB})
     endif()
     set(_server_production_test_lib themis_core)
-    if(_stem STREQUAL "test_route_authorization_matrix" AND TARGET themis_security)
+    if(_stem STREQUAL "test_audit_startup_fail_closed" AND TARGET themis_network)
+        set(_server_production_test_lib themis_network)
+    elseif(_stem STREQUAL "test_saga_audit_http" AND TARGET themis_network)
+        set(_server_production_test_lib themis_network)
+    elseif(_stem STREQUAL "test_route_authorization_matrix" AND TARGET themis_security)
         # This matrix exercises real authentication, not the storage/query/server
         # composition. Keep its focused build independent of unrelated modules.
         set(_server_production_test_lib themis_security)
@@ -313,6 +323,9 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     if(_stem STREQUAL "test_cdc_websocket_network")
         target_link_libraries(${_target} PRIVATE themis_network)
     endif()
+    if(_stem STREQUAL "test_saga_audit_http")
+        target_link_libraries(${_target} PRIVATE themis_network)
+    endif()
     if(_stem STREQUAL "test_cdc_http_authorization_network")
         target_link_libraries(${_target} PRIVATE themis_network)
     endif()
@@ -322,6 +335,12 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     endif()
     if(_stem STREQUAL "test_api_gateway_enhancements")
         target_link_libraries(${_target} PRIVATE nlohmann_json::nlohmann_json)
+    endif()
+    if(_stem STREQUAL "test_api_gateway" AND TARGET themis_network)
+        target_link_libraries(${_target} PRIVATE themis_network)
+        target_sources(${_target} PRIVATE
+            api_gateway_sharding_stub.cpp
+            "${THEMIS_ROOT_DIR}/src/sharding/urn.cpp")
     endif()
     if(_stem STREQUAL "test_server_phase2_focused")
         if(_server_benchmark_target)
@@ -571,6 +590,15 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TIER unit
             TIMEOUT 240
             LABELS automl_lifecycle server api
+        )
+    elseif(_stem STREQUAL "test_audit_startup_fail_closed")
+        themis_register_module_focused_test(
+            MODULE server
+            NAME ${_ctest}
+            TARGET ${_target}
+            TIER integration
+            TIMEOUT 180
+            LABELS release_critical security audit startup readiness retention
         )
     else()
         themis_register_module_focused_test(

@@ -515,6 +515,9 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_sharding_repair.cpp")
     # This suite does not use GMock; its Windows DLL can register tests in a
     # different GoogleTest instance than the one used by gtest_main.
     target_link_libraries(test_rs_repair_parallelisation_focused PRIVATE GTest::gtest GTest::gtest_main themis_core spdlog::spdlog nlohmann_json::nlohmann_json Threads::Threads)
+    if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
+        target_link_libraries(test_rs_repair_parallelisation_focused PRIVATE themis_sharding)
+    endif()
     target_compile_definitions(test_rs_repair_parallelisation_focused PRIVATE THEMIS_TEST_BUILD=1)
     themis_register_module_focused_test(MODULE sharding NAME RSRepairParallelisationFocusedTests TARGET test_rs_repair_parallelisation_focused TIER unit TIMEOUT 120 LABELS repair reed-solomon parallelisation slo iops gpu)
     message(STATUS "  RSRepairParallelisation: parallel scan bands, SLO progress, IOPS throttle, GPU flag")

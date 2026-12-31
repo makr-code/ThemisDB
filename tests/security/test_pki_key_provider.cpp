@@ -20,13 +20,26 @@ protected:
         db_ = std::make_shared<themis::RocksDBWrapper>(config);
         ASSERT_TRUE(db_->open());
         provider_ = std::make_unique<themis::security::PKIKeyProvider>(
-            std::shared_ptr<themis::utils::VCCPKIClient>{}, db_, "test-service");
+            db_, "test-service");
     }
 
     void TearDown() override {
         provider_.reset();
-        db_.reset();
+        if (db_) {
+            db_->close();
+            db_.reset();
+        }
         std::filesystem::remove_all(path_);
+    }
+
+    void ReopenDatabase() {
+        ASSERT_NE(db_, nullptr);
+        ASSERT_TRUE(db_->close());
+        db_.reset();
+        themis::RocksDBWrapper::Config config;
+        config.db_path = path_.string();
+        db_ = std::make_shared<themis::RocksDBWrapper>(config);
+        ASSERT_TRUE(db_->open());
     }
 
     std::filesystem::path path_;
@@ -49,13 +62,68 @@ TEST_F(PKIKeyProviderTest, KeyLookupAndRotationDoNotDeadlock) {
     EXPECT_NE(provider_->getKey("audit"), field);
 }
 
+TEST_F(PKIKeyProviderTest, RotationPersistsActiveVersionAndPreservesOldDEKAfterRestart) {
+    const auto v1 = provider_->getKey("dek");
+    const auto v2_number = provider_->rotateDEK();
+    const auto v2 = provider_->getKey("dek");
+    ASSERT_EQ(v2_number, 2u);
+    ASSERT_NE(v2, v1);
+
+    provider_.reset();
+    ReopenDatabase();
+    provider_ =
+        std::make_unique<themis::security::PKIKeyProvider>(db_, "test-service");
+
+    EXPECT_EQ(provider_->getCurrentDEKVersion(), v2_number);
+    EXPECT_EQ(provider_->getKey("dek"), v2);
+    EXPECT_EQ(provider_->getKey("dek", 1), v1);
+    EXPECT_TRUE(db_->get("dek:encrypted:v1").value());
+    EXPECT_TRUE(db_->get("dek:encrypted:v2").value());
+    const auto active = db_->get("dek:active-version");
+    ASSERT_TRUE(active);
+    ASSERT_TRUE(active.value());
+    EXPECT_EQ(std::string(active.value()->begin(), active.value()->end()), "2");
+}
+
+TEST_F(PKIKeyProviderTest, ConstructionFailsWhenActiveVersionStateIsMissing) {
+    ASSERT_EQ(provider_->rotateDEK(), 2u);
+    provider_.reset();
+    ASSERT_TRUE(db_->del("dek:active-version"));
+
+    EXPECT_THROW(
+        std::make_unique<themis::security::PKIKeyProvider>(db_, "test-service"),
+        std::runtime_error);
+}
+
+TEST_F(PKIKeyProviderTest, ConstructionFailsWhenActiveVersionStateIsCorrupt) {
+    provider_.reset();
+    const std::string corrupt = "not-a-version";
+    ASSERT_TRUE(db_->put(
+        "dek:active-version",
+        std::vector<uint8_t>(corrupt.begin(), corrupt.end())));
+
+    EXPECT_THROW(
+        std::make_unique<themis::security::PKIKeyProvider>(db_, "test-service"),
+        std::runtime_error);
+}
+
+TEST_F(PKIKeyProviderTest, ConstructionFailsWhenActiveVersionReferencesMissingDEK) {
+    ASSERT_EQ(provider_->rotateDEK(), 2u);
+    provider_.reset();
+    ASSERT_TRUE(db_->del("dek:encrypted:v2"));
+
+    EXPECT_THROW(
+        std::make_unique<themis::security::PKIKeyProvider>(db_, "test-service"),
+        std::runtime_error);
+}
+
 TEST_F(PKIKeyProviderTest, ExistingGroupDEKLookupReturnsPersistedKeyAfterReopen) {
     const auto original = provider_->getGroupDEK("investigations");
     ASSERT_EQ(original.size(), 32u);
 
     provider_.reset();
     provider_ = std::make_unique<themis::security::PKIKeyProvider>(
-        std::shared_ptr<themis::utils::VCCPKIClient>{}, db_, "test-service");
+        db_, "test-service");
 
     const auto restored = provider_->getExistingGroupDEK("investigations");
     ASSERT_TRUE(restored);
@@ -109,7 +177,7 @@ TEST_F(PKIKeyProviderTest, ExistingGroupDEKLookupRejectsMalformedRecordWithoutWr
     ASSERT_TRUE(metadata_before.value());
 
     provider_ = std::make_unique<themis::security::PKIKeyProvider>(
-        std::shared_ptr<themis::utils::VCCPKIClient>{}, db_, "test-service");
+        db_, "test-service");
     EXPECT_THROW(
         (void)provider_->getExistingGroupDEK("damaged-group"),
         std::runtime_error);

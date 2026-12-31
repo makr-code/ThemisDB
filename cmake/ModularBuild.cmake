@@ -720,6 +720,7 @@ set(THEMIS_QUERY_SOURCES
     ../src/query/query_engine.cpp
     ../src/query/query_operation_input.cpp
     ../src/query/query_read_operation.cpp
+    ../src/query/cross_domain_read_operation.cpp
     ../src/query/query_explain_operation.cpp
     ../src/query/query_executor.cpp
     ../src/search/hybrid_search.cpp
@@ -2122,7 +2123,6 @@ set(THEMIS_NETWORK_SOURCES
     ../src/server/wal_api_handler.cpp
     ../src/server/audit_api_handler.cpp
     ../src/server/pki_api_handler.cpp
-    ../src/server/saga_api_handler.cpp
     ../src/server/pii_api_handler.cpp
     ../src/server/retention_api_handler.cpp
     ../src/server/keys_api_handler.cpp
@@ -2303,6 +2303,7 @@ if(THEMIS_ENABLE_MCP)
         ../src/graph/endpoints/mcp_graph_node_read.cpp
         ../src/graph/endpoints/mcp_graph_traversal.cpp
         ../src/query/endpoints/mcp_query_read.cpp
+        ../src/query/endpoints/mcp_cross_domain_read.cpp
         ../src/query/endpoints/mcp_query_explain.cpp)
 endif()
 

@@ -499,21 +499,19 @@ public:
             TransactionId& operation_id);
         
         // Vector
-        /// @brief Rejects a transactional vector add before staging.
+        /// @brief Stages a transactional vector add.
         /// @param entity Entity to add.
         /// @param vectorField Vector field name.
-        /// @return Error; prior transaction writes remain staged. Commit-aware
-        ///         vector cache publication is not implemented.
+        /// @return OK only after record and scoped metadata are staged.
         Status addVector(const BaseEntity& entity, std::string_view vectorField = "embedding");
-        /// @brief Rejects a transactional vector update before staging.
+        /// @brief Stages a transactional vector update.
         /// @param entity Entity to update.
         /// @param vectorField Vector field name.
-        /// @return Error; prior transaction writes remain staged.
         Status updateVector(const BaseEntity& entity, std::string_view vectorField = "embedding");
         /**
-         * @brief Rejects a transactional vector removal before staging.
+         * @brief Stages a transactional vector removal.
          * @param[in] pk Primary key to remove.
-         * @return Error; prior transaction writes remain staged.
+         * @return OK only after delete and scoped metadata are staged.
          */
         Status removeVector(std::string_view pk);
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-06-01"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-31"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -56,6 +56,12 @@ format decoding, portal result formats, one-time RowDescription and
 `maxRows` pagination. AQL remains canonical; this session does not own a
 second SQL or transaction engine.
 
+SAGA audit HTTP is not a server-owned handler anymore. The stable public
+provider declaration is
+[`../plugins/saga_audit_provider.h`](../plugins/saga_audit_provider.h), which
+externalizes logger, integrity, persistence and lifecycle ownership. `HttpServer`
+retains only the versioned provider identity and returns 503 when it is absent.
+
 ### 2.2 API Handlers (REST)
 
 | Header | Public Type | Area |
@@ -68,7 +74,6 @@ second SQL or transaction engine.
 | `schema_api_handler.h` | `SchemaApiHandler` | Schema DDL |
 | `transaction_api_handler.h` | `TransactionApiHandler` | Local transaction REST API |
 | `distributed_txn_api_handler.h` | `DistributedTxnApiHandler` | Distributed transaction REST API |
-| `saga_api_handler.h` | `SagaApiHandler` | Saga lifecycle API |
 | `cache_api_handler.h` | `CacheApiHandler` | Cache management |
 | `cache_admin_api_handler.h` | `CacheAdminApiHandler` | Cache administration |
 | `monitoring_api_handler.h` | `MonitoringApiHandler` | /stats / /metrics endpoints |

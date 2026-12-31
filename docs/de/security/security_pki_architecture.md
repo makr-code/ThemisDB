@@ -33,15 +33,11 @@ Remote-PKI oder erfolgreiche Tests.
 
 ## Feldverschlüsselung: lokaler Key-Pfad
 
-`HttpServer` konstruiert `PKIKeyProvider` mit Storage, Service-ID
-`"themisdb"` und einem `themis::utils::VCCPKIClient`, der mit leerem
-`themis::utils::PKIConfig{}` erzeugt wird
-([HTTP-Komposition](../../../src/server/http_server.cpp#L1049-L1054)). Der Provider
-speichert dieses Client-Objekt in `pki_`; seine Schlüsseloperationen rufen es
-nicht auf ([Konstruktor](../../../src/security/pki_key_provider.cpp#L58-L79),
-[Provider-Implementierung](../../../src/security/pki_key_provider.cpp#L174)).
-Daher ist die Key-Authority dieses Host-Pfads lokal, nicht ein externer
-PKI-Dienst, Vault oder HSM.
+`HttpServer` konstruiert `PKIKeyProvider` ausschließlich mit RocksDB-Storage
+und Service-ID `"themisdb"`. Die API nimmt keinen PKI-Client, kein Zertifikat
+und keinen externen Schlüsseldienst entgegen. Daher ist die Key-Authority
+dieses Providers RocksDB-lokal; weder ein externer PKI-Dienst, Vault noch HSM
+liefert diese DEKs.
 
 Der Pfad in `PKIKeyProvider`:
 
@@ -50,7 +46,8 @@ Der Pfad in `PKIKeyProvider`:
 2. Leitet daraus mit HKDF den KEK für die Service-ID ab.
 3. Erzeugt DEKs lokal; speichert sie AES-256-GCM-gewrappt unter
    `dek:encrypted:v{version}` in RocksDB.
-4. Leitet Feldschlüssel mit HKDF aus dem aktuellen DEK ab.
+4. Persistiert die aktive Version unter `dek:active-version`.
+5. Leitet Feldschlüssel mit HKDF aus dem aktuellen DEK ab.
 
 Quellreferenzen: [IKM/KEK](../../../src/security/pki_key_provider.cpp#L174),
 [DEK load/create](../../../src/security/pki_key_provider.cpp#L231),
@@ -60,17 +57,17 @@ beschreiben diesen HTTP-Host-Pfad nicht.
 
 ### Aktive DEK-Version und Neustart
 
-`current_dek_version_` wird im Objekt auf 1 initialisiert. Der Konstruktor
-lädt oder erzeugt die DEK dieser Version; eine persistierte aktive
-Versionsnummer wird beim Neustart nicht wiederhergestellt
-([Deklaration](../../../include/security/pki_key_provider.h#L171),
-[Initialisierung](../../../src/security/pki_key_provider.cpp#L58)).
-Rotation erhöht die In-Memory-Version und legt die neue gewrappte DEK in
-RocksDB ab; das macht die aktive Versionsauswahl nicht restart-persistent
-([Rotation](../../../src/security/pki_key_provider.cpp#L541)). Deshalb ist
-die Aussage „alte und aktuelle Version bleiben nach Neustart verfügbar“ nicht
-belegt. Die offene Implementierungs- und Testarbeit steht in der
-[Security-Roadmap](../../../src/security/ROADMAP.md#in-progress).
+Bei der ersten Initialisierung werden DEK v1 und die aktive Version atomar
+committet. `rotateDEK()` committet eine neue gewrappte DEK und
+`dek:active-version` ebenfalls in einem RocksDB-WriteBatch. Der Konstruktor
+liest und validiert diese Nummer, lädt die referenzierte DEK und stellt sie
+als aktuelle Version wieder her. Alte `dek:encrypted:v{version}`-Datensätze
+werden bei Rotation nicht gelöscht und bleiben versionsspezifisch lesbar.
+
+Fehlender, nicht-dezimaler oder nullwertiger Zustand sowie ein Zustand, der
+auf eine fehlende/korrupte DEK zeigt, führt zum expliziten Konstruktionsfehler.
+Die einzige Ausnahme ist eine vollständig neue Datenbank, in der IKM, v1 und
+aktive Version gemeinsam initialisiert werden.
 
 ## Audit-Signierung: separat konfigurierter HTTP-Client
 

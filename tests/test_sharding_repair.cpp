@@ -22,6 +22,7 @@
 #include "sharding/shard_topology.h"
 #include "sharding/prometheus_metrics.h"
 #include "server/sharding_metrics_handler.h"
+#include "server/shard_repair_api_handler.h"
 #include "../src/server/process_worker_stop.h"
 #include <future>
 #include <map>
@@ -315,6 +316,43 @@ TEST_F(ShardRepairEngineTest, DoubleStartIsIdempotent) {
     engine_->stop();
 }
 
+TEST_F(ShardRepairEngineTest, StopIsIdempotentAndEngineCanRestart) {
+    engine_->start();
+    engine_->stop();
+    engine_->stop();
+    EXPECT_FALSE(engine_->isRunning());
+
+    engine_->start();
+    const auto job_id = engine_->triggerRepair("shard_1");
+    EXPECT_FALSE(job_id.empty());
+    engine_->stop();
+
+    const auto job = engine_->getJobStatus(job_id);
+    EXPECT_TRUE(job.completed);
+    EXPECT_TRUE(job.success);
+    EXPECT_FALSE(engine_->isRunning());
+}
+
+TEST_F(ShardRepairEngineTest, StopDrainsEveryAdmittedJob) {
+    engine_->start();
+    const std::vector<std::string> job_ids = {
+        engine_->triggerRepair("shard_1"),
+        engine_->triggerRepair("shard_2"),
+        engine_->triggerRepair("shard_3")
+    };
+
+    engine_->stop();
+
+    for (const auto& job_id : job_ids) {
+        ASSERT_FALSE(job_id.empty());
+        const auto job = engine_->getJobStatus(job_id);
+        EXPECT_TRUE(job.completed) << job_id;
+        EXPECT_TRUE(job.success) << job_id;
+        EXPECT_TRUE(job.error_message.empty()) << job_id;
+    }
+    EXPECT_TRUE(engine_->getActiveJobs().empty());
+}
+
 TEST_F(ShardRepairEngineTest, TriggerRepairEnqueuesJob) {
     engine_->start();
     std::string job_id = engine_->triggerRepair("shard_1");
@@ -468,6 +506,14 @@ TEST(ShardRepairEngineShutdownTest, StopWaitsForActiveDatabaseCallback) {
     });
     const auto stop_before_release =
         stop_future.wait_for(std::chrono::milliseconds(100));
+    const auto stopping_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (engine.isRunning() &&
+           std::chrono::steady_clock::now() < stopping_deadline) {
+        std::this_thread::yield();
+    }
+    ASSERT_FALSE(engine.isRunning());
+    EXPECT_TRUE(engine.triggerRepair("rejected-during-stop").empty());
     release_callback.set_value();
     const auto stop_after_release =
         stop_future.wait_for(std::chrono::seconds(2));
@@ -478,6 +524,149 @@ TEST(ShardRepairEngineShutdownTest, StopWaitsForActiveDatabaseCallback) {
     EXPECT_EQ(stop_before_release, std::future_status::timeout);
     EXPECT_EQ(stop_after_release, std::future_status::ready);
     EXPECT_FALSE(engine.isRunning());
+}
+
+TEST(ShardRepairEngineShutdownTest, StopWaitsForBlockedPeriodicScanCallback) {
+    ShardTopology::Config topology_config;
+    topology_config.enable_health_checks = false;
+    ShardTopology topology(topology_config);
+    ShardInfo shard;
+    shard.shard_id = "blocked-scan-shard";
+    shard.primary_endpoint = "unused";
+    shard.is_healthy = true;
+    topology.addShard(shard);
+
+    ConsistentHashRing ring;
+    ring.addShard(shard.shard_id, 1);
+
+    RedundancyConfig redundancy_config;
+    redundancy_config.mode = RedundancyMode::MIRROR;
+    redundancy_config.replication_factor = 1;
+    redundancy_config.write_quorum = 1;
+    RedundancyStrategy strategy(redundancy_config);
+
+    RepairConfig repair_config;
+    repair_config.enable_periodic_scan = true;
+    repair_config.enable_auto_repair = false;
+    repair_config.scan_interval = std::chrono::hours(1);
+    repair_config.num_parallel_workers = 1;
+
+    ShardRepairEngine engine(
+        repair_config,
+        strategy,
+        ring,
+        topology,
+        kNullReadHandler,
+        kAlwaysSucceedWriteHandler);
+
+    std::promise<void> callback_entered;
+    auto callback_entered_future = callback_entered.get_future();
+    std::promise<void> release_callback;
+    auto release_callback_future = release_callback.get_future().share();
+    engine.setDocumentListProvider(
+        [&callback_entered,
+         release_callback_future](const std::string&) mutable {
+            callback_entered.set_value();
+            release_callback_future.wait();
+            return std::vector<std::string>{};
+        });
+
+    engine.start();
+    const auto callback_status =
+        callback_entered_future.wait_for(std::chrono::seconds(2));
+    if (callback_status != std::future_status::ready) {
+        release_callback.set_value();
+        engine.stop();
+        FAIL() << "scan callback did not start";
+        return;
+    }
+
+    auto stop_future = std::async(std::launch::async, [&engine] {
+        engine.stop();
+    });
+    const auto stop_before_release =
+        stop_future.wait_for(std::chrono::milliseconds(100));
+    release_callback.set_value();
+    const auto stop_after_release =
+        stop_future.wait_for(std::chrono::seconds(2));
+    if (stop_after_release != std::future_status::ready) {
+        stop_future.wait();
+    }
+
+    EXPECT_EQ(stop_before_release, std::future_status::timeout);
+    EXPECT_EQ(stop_after_release, std::future_status::ready);
+    EXPECT_FALSE(engine.isRunning());
+}
+
+TEST(ShardRepairEngineShutdownTest, DestructionWaitsForActiveRepairCallback) {
+    ShardTopology::Config topology_config;
+    topology_config.enable_health_checks = false;
+    ShardTopology topology(topology_config);
+    ShardInfo shard;
+    shard.shard_id = "destruction-shard";
+    shard.primary_endpoint = "unused";
+    shard.is_healthy = true;
+    topology.addShard(shard);
+
+    ConsistentHashRing ring;
+    ring.addShard(shard.shard_id, 1);
+
+    RedundancyConfig redundancy_config;
+    redundancy_config.mode = RedundancyMode::MIRROR;
+    redundancy_config.replication_factor = 1;
+    redundancy_config.write_quorum = 1;
+    RedundancyStrategy strategy(redundancy_config);
+
+    RepairConfig repair_config;
+    repair_config.enable_periodic_scan = false;
+    repair_config.enable_auto_repair = true;
+
+    auto engine = std::make_unique<ShardRepairEngine>(
+        repair_config,
+        strategy,
+        ring,
+        topology,
+        kNullReadHandler,
+        kAlwaysSucceedWriteHandler);
+
+    auto callback_entered = std::make_shared<std::promise<void>>();
+    auto callback_entered_future = callback_entered->get_future();
+    std::promise<void> release_callback;
+    auto release_callback_future = release_callback.get_future().share();
+    engine->setDocumentListProvider(
+        [callback_entered,
+         release_callback_future](const std::string&) mutable {
+            callback_entered->set_value();
+            release_callback_future.wait();
+            return std::vector<std::string>{};
+        });
+
+    engine->start();
+    const auto job_id = engine->triggerRepair(shard.shard_id);
+    ASSERT_FALSE(job_id.empty());
+    const auto callback_status =
+        callback_entered_future.wait_for(std::chrono::seconds(2));
+    if (callback_status != std::future_status::ready) {
+        release_callback.set_value();
+        engine->stop();
+        FAIL() << "repair callback did not start";
+        return;
+    }
+
+    auto destruction = std::async(std::launch::async, [e = std::move(engine)]() mutable {
+        e.reset();
+    });
+    const auto destruction_before_release =
+        destruction.wait_for(std::chrono::milliseconds(100));
+    release_callback.set_value();
+    const auto destruction_after_release =
+        destruction.wait_for(std::chrono::seconds(2));
+    if (destruction_after_release != std::future_status::ready) {
+        destruction.wait();
+    }
+
+    EXPECT_EQ(destruction_before_release, std::future_status::timeout);
+    EXPECT_EQ(destruction_after_release, std::future_status::ready);
 }
 
 TEST(ShardRepairEngineShutdownTest, StopWakesLongPeriodicScanWait) {
@@ -525,6 +714,95 @@ TEST(ShardRepairEngineShutdownTest, StopWakesLongPeriodicScanWait) {
     EXPECT_TRUE(scan_started);
     EXPECT_EQ(stop_status, std::future_status::ready);
     EXPECT_FALSE(engine.isRunning());
+}
+
+TEST(ShardRepairEngineShutdownTest, HttpAdmissionReturnsUnavailableWhileStopping) {
+    ShardTopology::Config topology_config;
+    topology_config.enable_health_checks = false;
+    auto topology = std::make_shared<ShardTopology>(topology_config);
+    ShardInfo shard;
+    shard.shard_id = "http-stopping-shard";
+    shard.primary_endpoint = "unused";
+    shard.is_healthy = true;
+    topology->addShard(shard);
+
+    auto ring = std::make_shared<ConsistentHashRing>();
+    ring->addShard(shard.shard_id, 1);
+
+    RedundancyConfig redundancy_config;
+    redundancy_config.mode = RedundancyMode::MIRROR;
+    redundancy_config.replication_factor = 1;
+    redundancy_config.write_quorum = 1;
+    auto strategy = std::make_shared<RedundancyStrategy>(redundancy_config);
+
+    RepairConfig repair_config;
+    repair_config.enable_periodic_scan = false;
+    repair_config.enable_auto_repair = true;
+
+    auto engine = std::make_shared<ShardRepairEngine>(
+        repair_config,
+        *strategy,
+        *ring,
+        *topology,
+        kNullReadHandler,
+        kAlwaysSucceedWriteHandler);
+
+    std::promise<void> callback_entered;
+    auto callback_entered_future = callback_entered.get_future();
+    std::promise<void> release_callback;
+    auto release_callback_future = release_callback.get_future().share();
+    engine->setDocumentListProvider(
+        [&callback_entered,
+         release_callback_future](const std::string&) mutable {
+            callback_entered.set_value();
+            release_callback_future.wait();
+            return std::vector<std::string>{};
+        });
+
+    engine->start();
+    ASSERT_FALSE(engine->triggerRepair(shard.shard_id).empty());
+    const auto callback_status =
+        callback_entered_future.wait_for(std::chrono::seconds(2));
+    if (callback_status != std::future_status::ready) {
+        release_callback.set_value();
+        engine->stop();
+        FAIL() << "repair callback did not start";
+        return;
+    }
+
+    auto stop_future = std::async(std::launch::async, [engine] {
+        engine->stop();
+    });
+    const auto stopping_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (engine->isRunning() &&
+           std::chrono::steady_clock::now() < stopping_deadline) {
+        std::this_thread::yield();
+    }
+    ASSERT_FALSE(engine->isRunning());
+    ASSERT_EQ(stop_future.wait_for(std::chrono::milliseconds(20)),
+              std::future_status::timeout);
+
+    themis::server::ShardRepairApiHandler handler(engine, nullptr);
+    boost::beast::http::request<boost::beast::http::string_body> request{
+        boost::beast::http::verb::post,
+        "/v1/admin/repair",
+        11};
+    request.set(boost::beast::http::field::content_type, "application/json");
+    request.body() = R"({"shard_id":"late-request"})";
+    request.prepare_payload();
+
+    const auto response = handler.handleTriggerRepair(request);
+    EXPECT_EQ(response.result(),
+              boost::beast::http::status::service_unavailable);
+    EXPECT_NE(response.body().find("stopping or stopped"),
+              std::string::npos);
+
+    release_callback.set_value();
+    ASSERT_EQ(stop_future.wait_for(std::chrono::seconds(2)),
+              std::future_status::ready);
+    stop_future.get();
+    EXPECT_FALSE(engine->isRunning());
 }
 
 // ============================================================================

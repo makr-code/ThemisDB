@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-25"
+Last Updated: "2026-12-31"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -37,7 +37,10 @@ Additional canonical references for outgoing HTTP responses and SSE buffering: `
 Additional canonical references for HTTP and wire-protocol WebSocket boundaries: `include/server/route_auth_policy.h`, `include/server/http_server.h`, `include/server/websocket_session.h`, `src/server/http_server.cpp`, `src/api/ws_handler.cpp`, `src/server/websocket_session.cpp`, `src/network/wire_protocol_server_ws.cpp`, `include/network/wire_protocol_websocket.h`, `cmake/CMakeLists.txt`, `cmake/EditionMatrix.cmake`, `src/network/ROADMAP.md`, `tests/CMakeLists.txt`, `tests/network/test_ws_handler.cpp`, `tests/network/test_wire_protocol_websocket.cpp`
 Additional canonical references for HTTP index DDL: `include/server/route_auth_policy.inc`, `include/server/index_api_handler.h`, `src/server/index_api_handler.cpp`, `src/server/http_server.cpp`, `src/server/request_validation_middleware.cpp`, `src/utils/input_validator.cpp`, `include/index/secondary_index.h`, `src/index/secondary_index.cpp`, `tests/network/test_http_range_index.cpp`
 Additional canonical references for index query consumers: `src/server/query_api_handler.cpp`, `src/server/mcp_server.cpp`, `src/server/rpc/rpc_service_impl.cpp`, `src/query/query_engine.cpp`, `include/storage/rocksdb_wrapper.h`, `src/storage/rocksdb_wrapper.cpp`
-Additional canonical references for SAGA audit batch routes: `include/server/saga_api_handler.h`, `include/utils/saga_logger.h`, `src/server/saga_api_handler.cpp`, `src/utils/saga_logger.cpp`, `tests/test_saga_logger.cpp`, and `tests/CMakeLists.txt`
+Additional canonical references for SAGA audit batch routes:
+`include/plugins/saga_audit_provider.h`, `include/server/http_server.h`,
+`src/server/http_server.cpp`, `tests/server/test_saga_audit_http.cpp`, and
+`tests/server/CMakeLists.txt`
 Related issues: #7093, #7167
 Related milestone: DOC-WEEKLY-2026-W49
 Additional canonical references for transaction rollback outcomes: `include/server/transaction_api_handler.h`, `src/server/transaction_api_handler.cpp`, `include/transaction/transaction_manager.h`, `include/transaction/crash_recovery_manager.h`, `src/transaction/transaction_manager.cpp`, `src/transaction/crash_recovery_manager.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/server/test_api_integration.cpp`
@@ -2104,33 +2107,45 @@ multi-tenant or collection isolation.
 
 ## SAGA audit batch API
 
-`HttpServer` constructs `SAGALogger` and `SAGAApiHandler` with hard-coded
-`data/logs/saga.jsonl` and `data/logs/saga_signatures.jsonl` paths. These
-endpoints expose signed-batch administration, not SAGA workflow execution or
-restart recovery. The host has no production call site for
-`SAGALogger::logStep()`, so its own request composition does not populate new
-workflow events; pre-existing files can still be listed.
+SAGA audit HTTP behavior is a plugin boundary. The public
+`plugins::ISagaAuditProvider` contract is versioned in
+`include/plugins/saga_audit_provider.h`; a host registers one implementation in
+`HttpServer::Config::saga_audit_provider` before listener publication. The
+provider owns its logger, persisted format, integrity checks, signing, handler,
+producer semantics, synchronization and lifecycle. `HttpServer` does not
+construct, load, emulate, or fall back to an in-tree SAGA implementation.
+No external SAGA plugin repository or implementation is provisioned in this
+workspace. Production composition therefore leaves the provider absent and the
+routes fail explicitly with HTTP 503 until the external dependency is supplied.
 
 | Method and path | Handler | Access gate | Current response behavior |
 |---|---|---|---|
-| `GET /api/saga/batches` | `listBatches()` | `audit:read` | JSON batch list; logger errors are encoded in JSON |
-| `GET /api/saga/batches/{id}` | `getBatchDetail()` | `audit:read` | JSON detail; missing batch is an error object |
-| `POST /api/saga/batches/{id}/verify` | `verifyBatch()` | `audit:read` | JSON boolean; `false` is reported as possible tampering even when the file or batch is absent |
-| `POST /api/saga/flush` | `flushCurrentBatch()` | `admin` | Flush result; exceptions are encoded in JSON |
+| `GET /api/saga/batches` | `ISagaAuditProvider::listBatches()` | `audit:read` | Exact provider status/body |
+| `GET /api/saga/batches/{id}` | `ISagaAuditProvider::getBatchDetail()` | `audit:read` | Exact provider status/body |
+| `POST /api/saga/batches/{id}/verify` | `ISagaAuditProvider::verifyBatch()` | `audit:read` | Exact provider status/body |
+| `POST /api/saga/flush` | `ISagaAuditProvider::flushCurrentBatch()` | `admin` | Exact provider status/body |
 
-If the handler is unavailable, dispatch returns 503. Otherwise the route
-dispatcher currently wraps handler results with HTTP 200, including error
-objects for missing batches and failed flushes. Treat response status and
-error-body mapping as unresolved until the contract is corrected and verified
-through HTTP ingress. The `audit:read` and `admin` requirements are passed to
-`requireAccess`; effective enforcement depends on the active server
-authentication/policy configuration. See
-[`SVR-SAGA-AUDIT-01`](ROADMAP.md#in-progress).
-The logger also maps an unreadable signature file to an empty batch list, and
-its boolean verification result conflates absent/unavailable records with
-signature or hash failure. These outcomes must not be presented as confirmed
-tampering; the utility contract is tracked by
-[`UTL-SAGA-LOG-01`](../utils/ROADMAP.md#short-term-3-6-months).
+The host rejects absent or unsupported-contract providers, informational or
+redirect statuses, 204/205, invalid or empty/non-object JSON bodies, 4xx/5xx
+responses without an `error`, and error-shaped 2xx responses. Provider exceptions
+(including non-standard exceptions) and contract violations deterministically
+return 502; absent or unsupported providers return 503. The external
+plugin contract requires distinct JSON/status outcomes for empty history,
+unavailable history/data, missing batches, malformed metadata, hash/signature
+integrity failure, and persistence/flush failure. These persistence semantics
+cannot be implemented or claimed in this repository until the external plugin is
+provisioned. `audit:read` and `admin` remain enforced by `requireAccess()` before
+provider admission. The focused live route test exercises only the host boundary
+with a test-local provider; it is not evidence for an external implementation.
+See [`SVR-SAGA-AUDIT-01`](ROADMAP.md#in-progress).
+On 2026-12-31, the isolated Windows Debug target
+`module_server_test_saga_audit_http_focused` built with
+`THEMIS_PLUGIN_SCRAPER=OFF`, and
+`test_saga_audit_http_server_FocusedTests` passed 5/5 live HTTP boundary cases,
+including rejected 1xx/204/304/status-body mismatches and deterministic
+provider-exception mapping to 502.
+This validates host admission, authorization and status publication only; it
+does not qualify an external SAGA plugin.
 
 ## Time-series query HTTP contract
 

@@ -179,6 +179,11 @@ struct AuditLoggerConfig {
     // Hash chain for tamper-proofing
     bool enable_hash_chain = true;
     std::string chain_state_file = "data/logs/audit_chain.json";
+    /// Independently protected monotonic checkpoint anchor. In production this
+    /// path must be on storage with distinct write/delete permissions from the
+    /// audit log directory (for example an operator-owned WORM volume).
+    std::string checkpoint_anchor_path =
+        "data/security/audit_checkpoint.anchor";
     
     // SIEM integration
     bool enable_siem = false;
@@ -199,7 +204,7 @@ struct AuditLoggerConfig {
     double anomaly_threshold = 2.0; // Standard deviations from baseline
 
     // Loss-protection settings
-    bool enable_fsync = false;          ///< fdatasync after each write for crash durability
+    bool enable_fsync = true;           ///< sync each write to stable storage for crash durability
     uint64_t max_file_size_bytes = 0;   ///< rotate when file reaches this size (0 = disabled)
     size_t max_rotated_files = 5;       ///< number of rotated log files to keep
     std::string secondary_log_path;     ///< mirror path for redundancy (empty = disabled)
@@ -237,6 +242,34 @@ public:
     AuditLogger(std::shared_ptr<themis::FieldEncryption> enc,
                 std::shared_ptr<VCCPKIClient> pki,
                 AuditLoggerConfig cfg);
+    /**
+     * @brief Provision the independently protected genesis checkpoint anchor.
+     * @param pki Operational signing provider whose trust identity must remain
+     *        available to the runtime audit verifier.
+     * @param cfg Audit configuration containing a distinct anchor path whose
+     *        parent directory has already been provisioned by the operator.
+     * @throws std::invalid_argument for an absent signing provider or an anchor
+     *         in the audit-log directory.
+     * @throws std::runtime_error if the protected directory is unavailable,
+     *         symlinked, or already contains an anchor.
+     * @note This is an explicit one-time operator action. Audit runtime startup
+     *       never recreates a missing anchor and fails closed instead.
+     */
+    static void provisionCheckpointAnchor(
+        std::shared_ptr<VCCPKIClient> pki,
+        const AuditLoggerConfig& cfg);
+    /**
+     * @brief Verify that an audit log exactly matches its external signed anchor.
+     * @param pki Provider used to verify checkpoint authenticity.
+     * @param log_snapshot Immutable bytes of the retained JSONL audit log.
+     * @param checkpoint_anchor_path Operator-provisioned external anchor.
+     * @throws std::runtime_error for missing, corrupt, tampered, truncated,
+     *         or mismatched log/anchor evidence.
+     */
+    static void verifyAuditLogSnapshotAgainstCheckpointAnchor(
+        std::shared_ptr<VCCPKIClient> pki,
+        const std::string& log_snapshot,
+        const std::string& checkpoint_anchor_path);
 
     void enable(bool enabled = true) noexcept { cfg_.enabled = enabled; }
     void disable() noexcept { cfg_.enabled = false; }
@@ -255,7 +288,8 @@ public:
      * 
      * @param event JSON object containing event data
      * 
-     * @return No value. Failures are logged but not propagated to the caller.
+     * @return No value. Encryption, signature, chain-state, and persistence
+     *         failures throw after emitting a sanitized diagnostic.
      * @note When encryption is enabled, a missing provider or encryption failure
      *       rejects the event and never writes its plaintext; a sanitized
      *       diagnostic is emitted to stderr, outside the audit log.
@@ -272,7 +306,8 @@ public:
      * | Encryption provider missing or encryption fails | AUDIT_ENCRYPTION_FAILED (9015) | Critical | Generic diagnostic | Reject event; never fall back to plaintext |
      * | Log rotation fails | AUDIT_ROTATION_FAILED (9013) | Error | path-free label + rotated count | Continue, skip rotation |
      *
-     * @degradation fail-closed – persistence failures reject the event and emit a safe diagnostic
+     * @degradation fail-closed – events are never truncated and unsigned or
+     *               non-durable fallback is prohibited.
      * @bounded_resources
      * - Buffer capacity: cfg.max_buffer_size (default: 1GB)
      * - Event size: Individual events capped at 10MB
@@ -409,6 +444,10 @@ public:
      * @brief Purge audit log entries older than specified timestamp
      * @param older_than Purge entries created before this timestamp
      * @return Number of entries purged
+     * @throws std::runtime_error if the source chain is invalid or the
+     *         reanchored log/chain-state replacement cannot be durably committed
+     * @note No deletion is acknowledged until the replacement log and durable
+     *       chain state have both been installed and verified.
      */
     size_t purgeOldEntries(std::chrono::system_clock::time_point older_than);
 
@@ -550,6 +589,8 @@ private:
     uint64_t entry_count_ = 0;
     std::chrono::system_clock::time_point last_timestamp_;
     mutable std::mutex chain_mu_;
+    mutable bool last_checkpoint_loaded_ = false;
+    mutable nlohmann::json last_checkpoint_ = nullptr;
     
     // Task scheduler baseline metrics for anomaly detection
     struct TaskBaseline {
@@ -566,8 +607,18 @@ private:
     void appendJsonLine(const nlohmann::json& j);
     void rotateLogIfNeeded(); ///< rotate primary log when max_file_size_bytes is reached (file_mu_ must be held)
     void forwardToSiem(const nlohmann::json& event);
+    std::string checkpointJournalPath() const;
+    nlohmann::json loadLastCheckpoint() const;
+    void verifyCheckpointSignature(const nlohmann::json& checkpoint) const;
+    nlohmann::json loadCheckpointAnchor() const;
+    void appendCheckpoint(
+        const std::string& operation,
+        const std::string& head_hash,
+        std::uint64_t entry_count,
+        std::int64_t last_timestamp_ms);
+    void recoverPurgeCrash();
     void loadChainState();
-    void saveChainState();
+    void saveChainState(bool publish_checkpoint = true);
     std::string computeEntryHash(const nlohmann::json& entry) const;
     static std::string securityEventTypeToString(SecurityEventType type);
     [[nodiscard]] ComplianceReportWithEntries scanComplianceReportWithEntries(

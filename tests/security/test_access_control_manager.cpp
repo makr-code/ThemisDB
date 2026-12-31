@@ -419,7 +419,7 @@ TEST_F(AccessControlManagerTest, ABACMissingAndEmptyPolicyDeny) {
 
     auto decision = acm.authorize(ctx, "data", "write");
     EXPECT_FALSE(decision.granted);
-    EXPECT_NE(decision.reason.find("no_policies_fail_closed"), std::string::npos);
+    EXPECT_NE(decision.reason.find("opa_unavailable_fail_closed"), std::string::npos);
 
     const auto empty_policy_path = temp_dir_ / "empty-abac-policy.json";
     std::ofstream empty_policy_file(empty_policy_path);
@@ -579,7 +579,7 @@ TEST_F(AccessControlManagerTest, ABACProviderFailureDeniesFailClosed) {
 
     auto decision = acm.authorize(ctx, "data", "write");
     EXPECT_FALSE(decision.granted);
-    EXPECT_NE(decision.reason.find("no_policies_fail_closed"), std::string::npos);
+    EXPECT_NE(decision.reason.find("opa_unavailable_fail_closed"), std::string::npos);
     EXPECT_EQ(acm.getABACEngine().getMetrics().opa_fallback_total.load(), 1u);
 }
 

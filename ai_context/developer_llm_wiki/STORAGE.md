@@ -151,21 +151,24 @@ transaction or durability path:
   formatter/parser, not another storage wrapper. Relational writes use
   `rel:<table>:<pk>` and vector-index paths use `vec:<object>:<pk>`.
   `makeDocumentKey()` exists but has no production caller found under `src/`;
-  query-side `doc:` reads alone do not prove a document writer. Current
-  `parseKeyType()` and `extractPrimaryKey()` still preserve legacy fallbacks
-  (unknown keys become `DOCUMENT`; separatorless keys are returned unchanged).
-  [`STO-KEY-01`](../../src/storage/ROADMAP.md) tracks their removal and the
-  required persisted-data inventory; no runtime dual-read fallback should be
-  added. Query consumers have separate removal work in
-  [`QRY-KEY-01`](../../src/query/ROADMAP.md): hybrid point reads retry bare
-  keys serially for misses, hybrid scans traverse a second bare prefix, and
-  graph-spatial hydration/traversal still construct or retry unprefixed keys.
-  These are direct query-consumer paths, not a shared wrapper; see the
+  query-side `doc:` reads alone do not prove a document writer. `parseKey()`
+  is strict: unknown, unprefixed, incomplete, extra-component, and
+  separator-bearing keys return `std::nullopt`. Formatter components reject
+  reserved colons, with an empty trailing primary key allowed only for scan
+  prefix construction. The former `parseKeyType()` /
+  `extractPrimaryKey()` fallback APIs are removed. No runtime dual-read
+  fallback is retained. Length-prefixed `graph:v2:` keys and PropertyGraph
+  scoped keys are explicitly outside this grammar: the graph codec and graph
+  managers own exact encoding and validation, and QueryEngine obtains vertex
+  documents through `GraphIndexManager::readNodeDocument()`. Query consumers
+  were migrated in
+  [`QRY-KEY-01`](../../src/query/ROADMAP.md): hybrid point reads and scans use
+  only canonical `rel:` keys, while graph-spatial hydration and traversal use
+  canonical graph/node and relational namespaces. Independent reopen,
+  migration-oracle, and performance evidence remains tracked there. See the
   [query architecture](../../src/query/ARCHITECTURE.md#query-side-storage-key-paths).
-  The root hybrid-query fixture writes through the canonical relational writer
-  but has a bare-key debug assertion
-  ([source](../../tests/test_hybrid_queries.cpp)); that mismatch is not test-pass
-  evidence.
+  The root hybrid-query fixture now asserts through the canonical relational
+  formatter.
 - [`WALStorage`](../../include/storage/wal_storage.h) is a separate
   append/replay/checkpoint/flush facility. Its `fsync_on_write` option defaults
   to true but is configurable. Do not infer that every `StorageEngine` write

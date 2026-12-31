@@ -397,10 +397,10 @@ vector_entity.setField("metadata_encrypted", enc_meta);     // 🔐 ENCRYPTED
 
 ### 5.1 Phase 1: lokaler PKIKeyProvider und separater Audit-Signing-Client
 
-`PKIKeyProvider` wird im HTTP-Host mit RocksDB und einem
-`themis::utils::VCCPKIClient` aus leerem `PKIConfig` konstruiert. Er speichert
-den Client, verwendet ihn aber nicht für Key-Operationen: IKM und DEKs werden
-lokal verwaltet. Der HTTP-Host konfiguriert separat einen
+`PKIKeyProvider` wird mit RocksDB und Service-ID konstruiert. Seine API nimmt
+keinen `themis::utils::VCCPKIClient` und keine Zertifikatsdateien entgegen:
+IKM, aktive Version und DEKs werden lokal in RocksDB verwaltet. Der HTTP-Host
+konfiguriert separat einen
 `themis::utils::VCCPKIClient` mit `THEMIS_PKI_ENDPOINT`, `THEMIS_PKI_CERT`,
 `THEMIS_PKI_KEY`, `THEMIS_PKI_KEY_PASSPHRASE` und `THEMIS_PKI_SIG_ALG` und
 übergibt ihn an `AuditLogger`, nicht an den Key-Provider.

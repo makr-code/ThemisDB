@@ -26,6 +26,8 @@
 #include <boost/beast/http.hpp>
 #include <nlohmann/json.hpp>
 
+namespace themis { class PolicyEngine; }
+
 namespace themis::server {
 
 namespace beast = boost::beast;
@@ -79,22 +81,46 @@ public:
         FEDERATION      // Execute federated query across shards
     };
     
+    /**
+     * @brief Constructs a gateway using the legacy aggregate rate limiter.
+     * @param[in] config Routing and resilience configuration.
+     * @param[in] auth Authentication provider; distributed routes require it.
+     * @param[in] rate_limiter Legacy rate limiter.
+     * @param[in] load_shedder Optional load-shedding component.
+     * @param[in] shard_router Router used by distributed routes.
+     * @param[in] metrics Optional routing metrics collector.
+     * @param[in] policy_engine Borrowed exact-policy engine; distributed routes
+     *        fail closed when it is absent. Its lifetime must exceed the gateway.
+     */
     APIGateway(
         const Config& config,
         std::shared_ptr<AuthMiddleware> auth,
         std::shared_ptr<RateLimiter> rate_limiter,
         std::shared_ptr<LoadShedder> load_shedder,
         std::shared_ptr<sharding::ShardRouter> shard_router = nullptr,
-        std::shared_ptr<sharding::PrometheusMetrics> metrics = nullptr
+        std::shared_ptr<sharding::PrometheusMetrics> metrics = nullptr,
+        ::themis::PolicyEngine* policy_engine = nullptr
     );
     
+    /**
+     * @brief Constructs a gateway using the per-client rate limiter.
+     * @param[in] config Routing and resilience configuration.
+     * @param[in] auth Authentication provider; distributed routes require it.
+     * @param[in] rate_limiter_v2 Per-client rate limiter.
+     * @param[in] load_shedder Optional load-shedding component.
+     * @param[in] shard_router Router used by distributed routes.
+     * @param[in] metrics Optional routing metrics collector.
+     * @param[in] policy_engine Borrowed exact-policy engine; distributed routes
+     *        fail closed when it is absent. Its lifetime must exceed the gateway.
+     */
     APIGateway(
         const Config& config,
         std::shared_ptr<AuthMiddleware> auth,
         std::shared_ptr<PerClientRateLimiter> rate_limiter_v2,
         std::shared_ptr<LoadShedder> load_shedder,
         std::shared_ptr<sharding::ShardRouter> shard_router = nullptr,
-        std::shared_ptr<sharding::PrometheusMetrics> metrics = nullptr
+        std::shared_ptr<sharding::PrometheusMetrics> metrics = nullptr,
+        ::themis::PolicyEngine* policy_engine = nullptr
     );
     
     http::response<http::string_body> handleRequest(
@@ -130,6 +156,14 @@ public:
      * @param[in] config New access control configuration.
      */
     void updateConfig(const Config& config);
+
+    /**
+     * @brief Installs the authorization engine used for distributed routes.
+     * @param[in] policy_engine Non-owning policy engine whose lifetime must exceed
+     *        this gateway instance. A missing engine makes shard and
+     *        scatter-gather routes fail closed.
+     */
+    void setPolicyEngine(::themis::PolicyEngine* policy_engine) noexcept;
     
     void registerHandler(
         const std::string& pattern,
@@ -154,6 +188,7 @@ private:
     std::shared_ptr<LoadShedder> load_shedder_;
     std::shared_ptr<sharding::ShardRouter> shard_router_;
     std::shared_ptr<sharding::PrometheusMetrics> metrics_;
+    ::themis::PolicyEngine* policy_engine_ = nullptr;
     std::shared_ptr<APIVersionManager> version_manager_;
     
     // Circuit breakers per backend
@@ -315,6 +350,21 @@ private:
         const sharding::URN& urn,
         const http::request<http::string_body>& req
     );
+
+    /**
+     * @brief Authorizes a shard or scatter-gather route before distributed work.
+     * @param[in] req Original normalized request.
+     * @param[in] target Distributed route selected by the gateway.
+     * @param[in] urn Parsed entity URN, present for entity routes.
+     * @return A denial response when authentication, scope, tenant binding or
+     *         exact collection policy checks fail; nullopt when authorized.
+     * @note Distributed routes never inherit the local handler's authorization.
+     */
+    [[nodiscard]] std::optional<http::response<http::string_body>>
+    authorizeDistributedRoute(
+        const http::request<http::string_body>& req,
+        RouteTarget target,
+        const std::optional<sharding::URN>& urn);
 
     /**
      * @brief Record Metrics.

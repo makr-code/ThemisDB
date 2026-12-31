@@ -38,8 +38,8 @@ target_compile_features(scraper_plugin PUBLIC cxx_std_17)
 
 # ── Optional: yaml-cpp ──────────────────────────────────────────────────────
 find_package(yaml-cpp QUIET)
-if(yaml-cpp_FOUND)
-    target_link_libraries(scraper_plugin PUBLIC yaml-cpp)
+if(TARGET yaml-cpp::yaml-cpp)
+    target_link_libraries(scraper_plugin PUBLIC yaml-cpp::yaml-cpp)
     target_compile_definitions(scraper_plugin PUBLIC THEMIS_ENABLE_YAML=1)
     message(STATUS "  scraper_plugin: yaml-cpp found – YAML config enabled")
 else()

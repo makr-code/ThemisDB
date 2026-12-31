@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-15"
-Last Updated: "2026-12-29"
+Last Updated: "2026-12-31"
 Status: "active"
 AI_Used: false
 AI_Models: "unknown"
@@ -17,7 +17,7 @@ Automatically refreshed from module roadmaps and explicitly supported task docum
 <!-- developer-diary-managed:start -->
 
 Scan inventory: 75 module directories, 1691 Markdown files, 239 supported task sources.
-Tasks: 2834 open, 747 in progress, 101 uncertain/blocked, 13 issue/PR-linked.
+Tasks: 2838 open, 752 in progress, 101 uncertain/blocked, 13 issue/PR-linked.
 
 Priority order is explicit source priority only (critical, high, medium, low); unspecified items remain unranked.
 This is a derived index, not a module contract or completion/status assertion. Module-local sources remain authoritative.
@@ -60,7 +60,7 @@ Explicit open/in-progress entries: 37; all extracted entries: 37.
 
 ### `ai_working`
 
-Explicit open/in-progress entries: 12; all extracted entries: 12.
+Explicit open/in-progress entries: 11; all extracted entries: 11.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** Maintainer confirms owners, release placement, effort ranges, and whether a structured index is needed \(Target: v2\.5\.0 planning gate\)\. — Context: ROADMAP — ai\_working Module &gt; In Progress — `src/ai_working/ROADMAP.md:49`
@@ -270,9 +270,9 @@ Explicit open/in-progress entries: 49; all extracted entries: 50.
 Explicit open/in-progress entries: 12; all extracted entries: 12.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
-- [ ] **unranked** \*\*P1: Establish policy\-provider ownership at server boundaries\*\* — Context: Governance Module Roadmap &gt; In Progress / Planned Features — `src/governance/ROADMAP.md:75`
-- [~] **unranked** \*\*GOV\-DATA\-01 — Coherent policy publication and identity\*\* \(P1; — Context: Governance Module Roadmap &gt; In Progress / Planned Features &gt; Governance data contract follow\-ups — `src/governance/ROADMAP.md:92`
-- [ ] **unranked** \*\*GOV\-DATA\-02 — Defined decision and classification precedence\*\* \(P1; — Context: Governance Module Roadmap &gt; In Progress / Planned Features &gt; Governance data contract follow\-ups — `src/governance/ROADMAP.md:116`
+- [ ] **unranked** \*\*P1: Establish policy\-provider ownership at server boundaries\*\* — Context: Governance Module Roadmap &gt; In Progress / Planned Features — `src/governance/ROADMAP.md:89`
+- [~] **unranked** \*\*GOV\-DATA\-01 — Coherent policy publication and identity\*\* \(P1; — Context: Governance Module Roadmap &gt; In Progress / Planned Features &gt; Governance data contract follow\-ups — `src/governance/ROADMAP.md:106`
+- [ ] **unranked** \*\*GOV\-DATA\-02 — Defined decision and classification precedence\*\* \(P1; — Context: Governance Module Roadmap &gt; In Progress / Planned Features &gt; Governance data contract follow\-ups — `src/governance/ROADMAP.md:130`
 
 ### `gpu`
 
@@ -537,7 +537,7 @@ Explicit open/in-progress entries: 44; all extracted entries: 44.
 
 ### `security`
 
-Explicit open/in-progress entries: 82; all extracted entries: 84.
+Explicit open/in-progress entries: 85; all extracted entries: 87.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** Security\-critical paths must fail closed on invalid state and dependency failures \(Target: ongoing\) — Context: Security Module \- Future Enhancements &gt; Design Constraints — `src/security/FUTURE_ENHANCEMENTS.md:14`
@@ -546,7 +546,7 @@ Explicit open/in-progress entries: 82; all extracted entries: 84.
 
 ### `server`
 
-Explicit open/in-progress entries: 90; all extracted entries: 90.
+Explicit open/in-progress entries: 97; all extracted entries: 97.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** OpenAPI and JSON\-schema validation must remain source\-driven from handler contracts \(Target: Q4 2026\) — Context: Server Module \- Future Enhancements &gt; Design Constraints — `src/server/FUTURE_ENHANCEMENTS.md:29`

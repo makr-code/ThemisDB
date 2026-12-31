@@ -480,7 +480,7 @@ static Result<nlohmann::json> executeAqlImpl(
     if (tr.traversal.has_value()) {
         const auto &tv = *tr.traversal;
         if (tv.shortestPath) {
-            RecursivePathQuery rq; rq.start_node = tv.startVertex; rq.end_node = tv.endVertex; rq.graph_id = tv.graphName; rq.max_depth = tv.maxDepth; rq.edge_type = ""; // edge_type placeholder
+            RecursivePathQuery rq; rq.start_node = tv.startVertex; rq.end_node = tv.endVertex; rq.graph_id = tv.graphName; rq.max_depth = tv.maxDepth; rq.edge_type = tv.edgeType;
             auto result = engine.executeRecursivePathQuery(rq);
             if (shouldStop()) {
                 return stopped();
@@ -523,7 +523,8 @@ static Result<nlohmann::json> executeAqlImpl(
             tv.minDepth,
             tv.maxDepth,
             dir,
-            tv.graphName.empty() ? "default" : tv.graphName
+            tv.graphName.empty() ? "default" : tv.graphName,
+            tv.edgeType
         );
         if (shouldStop()) {
             return stopped();
@@ -1064,6 +1065,7 @@ Result<nlohmann::json> executeMultiStatementAql(const std::string& aql, query::Q
                 rq.end_node   = tv.endVertex;
                 rq.graph_id   = tv.graphName;
                 rq.max_depth  = tv.maxDepth;
+                rq.edge_type  = tv.edgeType;
                 auto res = engine.executeRecursivePathQuery(rq);
                 if (!res) {
                     return Err<nlohmann::json>(res.error().code(),
@@ -1089,7 +1091,8 @@ Result<nlohmann::json> executeMultiStatementAql(const std::string& aql, query::Q
                 }
                 auto res = engine.executeGeneralTraversal(
                     tv.startVertex, tv.minDepth, tv.maxDepth, dir,
-                    tv.graphName.empty() ? "default" : tv.graphName);
+                    tv.graphName.empty() ? "default" : tv.graphName,
+                    tv.edgeType);
                 if (!res) {
                     return Err<nlohmann::json>(res.error().code(),
                         fmt::format("Execution error for statement {} in transaction block: {}",
@@ -1321,6 +1324,7 @@ Result<nlohmann::json> executeMultiStatementAql(const std::string&              
                     rq.end_node   = tv.endVertex;
                     rq.graph_id   = tv.graphName;
                     rq.max_depth  = tv.maxDepth;
+                    rq.edge_type  = tv.edgeType;
                     auto res = engine.executeRecursivePathQuery(rq);
                     if (!res) {
                         if (txn_ctx) {
@@ -1349,7 +1353,8 @@ Result<nlohmann::json> executeMultiStatementAql(const std::string&              
                     }
                     auto res = engine.executeGeneralTraversal(
                         tv.startVertex, tv.minDepth, tv.maxDepth, dir,
-                        tv.graphName.empty() ? "default" : tv.graphName);
+                        tv.graphName.empty() ? "default" : tv.graphName,
+                        tv.edgeType);
                     if (!res) {
                         if (txn_ctx) {
                           txn_ctx->rollback();

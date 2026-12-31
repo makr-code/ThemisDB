@@ -1219,6 +1219,57 @@ Reuse the existing dispatcher.
         self.assertIn(queue.PR_CONTRACT_HEADING, result["missing"])
         checks.assert_not_called()
 
+    def test_hidden_stale_summary_does_not_override_visible_completion(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        stale_summary = CONTRACT_BODY.replace(
+            "- TODOs: [x] inspect, [x] implement, [x] verify",
+            "- TODOs: [x] inspect, [ ] implement, [ ] verify",
+        ).replace(
+            "- Research: inspected repository evidence",
+            "- Research: pending",
+        )
+        body = (
+            CONTRACT_BODY
+            + "\n\n<!-- START COPILOT CODING AGENT SUFFIX -->\n"
+            "<details>\n<summary>Original prompt</summary>\n"
+            + stale_summary
+            + "\n</details>\n\nFixes #1"
+        )
+        pull = {
+            "state": "open",
+            "draft": True,
+            "body": body,
+            "changed_files": 1,
+            "mergeable_state": "clean",
+            "head": {"sha": "head-sha"},
+            "base": {"sha": "base-sha"},
+        }
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(
+                queue,
+                "_checks",
+                return_value=[
+                    {"workflow": "Gate: PR Core", "result": "success"},
+                ],
+            ),
+            patch.object(queue, "_copilot_comment_contract", return_value=None),
+            patch.object(queue, "_request_pr_completion_recovery") as recover,
+            patch.object(queue, "_pull_request_files", return_value=["src/query/a.cpp"]),
+        ):
+            result = queue.process_queue(self.root, "owner/repo")
+
+        self.assertNotEqual(result["action"], "would_request_completion_recovery")
+        recover.assert_not_called()
+
     def test_existing_work_order_marker_prevents_repeated_requests(self):
         active = issue(
             1,

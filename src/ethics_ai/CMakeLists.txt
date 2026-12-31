@@ -34,8 +34,8 @@ target_include_directories(ethics_ai_plugin
 )
 
 find_package(yaml-cpp QUIET)
-if(yaml-cpp_FOUND)
-    target_link_libraries(ethics_ai_plugin PRIVATE yaml-cpp)
+if(TARGET yaml-cpp::yaml-cpp)
+    target_link_libraries(ethics_ai_plugin PRIVATE yaml-cpp::yaml-cpp)
     target_compile_definitions(ethics_ai_plugin PRIVATE HAVE_YAML_CPP)
     message(STATUS "  - yaml-cpp found: Enabling YAML philosophy profiles")
 else()

@@ -75,8 +75,8 @@ if(NOT WIN32)
     target_link_libraries(themis_docs_builder PRIVATE pthread)
 endif()
 
-if(WITH_YAML AND yaml-cpp_FOUND)
-    target_link_libraries(themis_docs_builder PRIVATE yaml-cpp)
+if(WITH_YAML AND TARGET yaml-cpp::yaml-cpp)
+    target_link_libraries(themis_docs_builder PRIVATE yaml-cpp::yaml-cpp)
 endif()
 
 # Compiler warnings

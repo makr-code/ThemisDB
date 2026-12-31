@@ -9,6 +9,37 @@ endif()
 # The nonmodular registration remains in tests/CMakeLists.txt. In modular
 # builds, GlobalTransactionManager, TrueTime and WALManager belong to sharding.
 if(THEMIS_BUILD_MODULAR AND TARGET themis_transaction AND TARGET themis_storage)
+    add_executable(test_cross_domain_commit_vector_focused
+        test_cross_domain_commit_vector.cpp
+    )
+    target_include_directories(test_cross_domain_commit_vector_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+        ${THEMIS_ROOT_DIR}/src
+    )
+    target_link_libraries(test_cross_domain_commit_vector_focused PRIVATE
+        GTest::gtest
+        GTest::gtest_main
+        themis_transaction
+        themis_storage
+        themis_security
+        themis_base
+        RocksDB::rocksdb
+        spdlog::spdlog
+        Threads::Threads
+    )
+    target_compile_definitions(test_cross_domain_commit_vector_focused PRIVATE
+        THEMIS_TEST_BUILD=1
+    )
+    themis_register_module_test(
+        MODULE transaction
+        NAME CrossDomainCommitVectorFocusedTests
+        TARGET test_cross_domain_commit_vector_focused
+        TIER integration
+        KIND focused
+        TIMEOUT 120
+        LABELS transaction vector graph relational rocksdb commit-publication
+    )
+
     add_executable(test_savepoints_focused
         ${THEMIS_ROOT_DIR}/tests/test_savepoints.cpp
     )

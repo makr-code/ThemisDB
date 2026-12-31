@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-20"
+Last Updated: "2026-12-31"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -12,7 +12,7 @@ Human_Author: "ThemisDB Contributors"
 
 Exact model backend not verifiable from final document text alone.
 
-Source level: 1; SOT domain: module-behavior. Canonical references: `include/transaction/transaction_manager.h`, `include/transaction/crash_recovery_manager.h`, `include/transaction/distributed_transaction_manager.h`, `include/transaction/lock_manager.h`, `include/transaction/saga.h`, `include/transaction/saga_orchestrator.h`, `include/transaction/distributed_saga.h`, `include/transaction/saga_plugin_bridge.h`, `include/server/saga_api_handler.h`, `include/storage/history_manager.h`, `include/storage/rocksdb_wrapper.h`, `src/transaction/transaction_manager.cpp`, `src/transaction/crash_recovery_manager.cpp`, `src/transaction/distributed_transaction_manager.cpp`, `src/transaction/saga.cpp`, `src/transaction/saga_orchestrator.cpp`, `src/transaction/distributed_saga.cpp`, `src/transaction/saga_plugin_bridge.cpp`, `src/storage/history_manager.cpp`, `src/storage/rocksdb_wrapper.cpp`, `src/main_server.cpp`, `src/sharding/entity_wal_outbox.cpp`, `src/server/http_server.cpp`, `src/server/saga_api_handler.cpp`, `src/server/transaction_api_handler.cpp`, `tests/test_time_travel_queries.cpp`, `tests/test_savepoints.cpp`, `tests/test_mvcc_history.cpp`, `tests/test_distributed_saga.cpp`, `tests/transaction/test_saga_orchestration_hardening.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/wal/test_entity_wal_outbox.cpp`, and `tests/server/test_api_integration.cpp`. Related issue: #7390.
+Source level: 1; SOT domain: module-behavior. Canonical references: `include/transaction/transaction_manager.h`, `include/transaction/crash_recovery_manager.h`, `include/transaction/distributed_transaction_manager.h`, `include/transaction/lock_manager.h`, `include/transaction/saga.h`, `include/transaction/saga_orchestrator.h`, `include/transaction/distributed_saga.h`, `include/transaction/saga_plugin_bridge.h`, `include/plugins/saga_audit_provider.h`, `include/storage/history_manager.h`, `include/storage/rocksdb_wrapper.h`, `src/transaction/transaction_manager.cpp`, `src/transaction/crash_recovery_manager.cpp`, `src/transaction/distributed_transaction_manager.cpp`, `src/transaction/saga.cpp`, `src/transaction/saga_orchestrator.cpp`, `src/transaction/distributed_saga.cpp`, `src/transaction/saga_plugin_bridge.cpp`, `src/storage/history_manager.cpp`, `src/storage/rocksdb_wrapper.cpp`, `src/main_server.cpp`, `src/sharding/entity_wal_outbox.cpp`, `src/server/http_server.cpp`, `src/server/transaction_api_handler.cpp`, `tests/test_time_travel_queries.cpp`, `tests/test_savepoints.cpp`, `tests/test_mvcc_history.cpp`, `tests/test_distributed_saga.cpp`, `tests/transaction/test_saga_orchestration_hardening.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/wal/test_entity_wal_outbox.cpp`, `tests/server/test_saga_audit_http.cpp`, and `tests/server/test_api_integration.cpp`. Related issue: #7390.
 
 > **Architecture note:** Verify classes/types/namespaces against current source. Mark unresolved implementation-level claims with `TODO` rather than inferring them.
 
@@ -249,13 +249,13 @@ their implementation and the plugin bridge. The plugin and bridge establish
 loadable components, not host startup, operation admission, or a production
 consumer. Durable recovery, side-effect outcome, timeout, concurrency, and
 host-wiring requirements are tracked in the [transaction roadmap](ROADMAP.md).
-The server's `SAGAApiHandler` exposes `SAGALogger` batch listing, verification,
-and flush operations; it is a logging API, not an execution adapter for either
-orchestrator. `HttpServer` passes `audit:read` to `requireAccess` for
-reads/verification and `admin` for flush; effective enforcement depends on
-server auth/policy configuration. The repository has no production
-`SAGALogger::logStep()` producer, so the endpoints do not establish an active
-transaction-SAGA audit feed; see the
+The server no longer contains a concrete SAGA audit HTTP handler. Its batch
+listing, verification and flush routes consume only the external
+`plugins::ISagaAuditProvider` boundary. `HttpServer` retains the `audit:read`
+gate for reads/verification and `admin` for flush, but owns no logger,
+execution adapter, producer, persisted format or lifecycle. No external provider
+is provisioned in this repository, so the endpoints return 503 and do not
+establish an active transaction-SAGA audit feed; see the
 [server API contract](../server/API.md#saga-audit-batch-api) and
 [server roadmap](../server/ROADMAP.md#in-progress).
 

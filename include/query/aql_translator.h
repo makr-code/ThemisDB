@@ -73,6 +73,7 @@ public:
             Direction direction = Direction::Outbound;
             std::string startVertex;
             std::string graphName;
+            std::string edgeType;
             bool shortestPath = false;
             std::string endVertex; // gesetzt wenn shortestPath
         };

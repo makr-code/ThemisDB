@@ -12,6 +12,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -30,15 +31,20 @@ namespace themis {
 /// - GRAPH_OUTDEX:    graph:out:pk_start:pk_edge
 /// - GRAPH_INDEX:     graph:in:pk_target:pk_edge
 ///
+/// The graph subsystem's length-prefixed `graph:v2:` keys are a separate binary
+/// domain owned by `src/index/detail/graph_key_codec.h`. They may contain
+/// arbitrary separator-bearing identifiers and are intentionally not parsed or
+/// decoded through this delimiter grammar. PropertyGraph's graph-scoped legacy
+/// `node:<graph>:<pk>`, `edge:<graph>:<pk>`, and adjacency/label/type keys are
+/// also owned and validated by PropertyGraphManager, not reinterpreted here.
+///
 /// IMPORTANT: All key components (table_name, collection_name, object_name, column,
 /// value, pk_value, pk_start, pk_edge, pk_target) MUST NOT contain the separator
 /// character ':' (see SEPARATOR below). Keys containing ':' in any component are
 /// not supported and will result in incorrect parsing. Applications must validate
 /// or sanitize input to ensure no ':' characters appear in key components.
 ///
-/// Legacy Format (pre-1.5.0, deprecated):
-/// - table_name:pk_value or collection_name:pk_value (ambiguous, assumed DOCUMENT)
-///   The same restriction on ':' in components applies to legacy keys.
+/// Unprefixed keys are not part of the grammar and are rejected by parseKey().
 class KeySchema {
 public:
     /// @brief Validates one tenant, collection, or primary-key namespace component.
@@ -48,10 +54,10 @@ public:
     ///       and `rel:tenant:` from colliding with user-visible components.
     [[nodiscard]] static bool isValidNamespaceComponent(std::string_view value);
 
-    /// Key types for different data models
+    /// Canonical key types for different data models.
     enum class KeyType : uint8_t {
-        RELATIONAL,   // table_name:pk_value
-        DOCUMENT,     // collection_name:pk_value
+        RELATIONAL,
+        DOCUMENT,
         GRAPH_NODE,   // node:pk_value
         GRAPH_EDGE,   // edge:pk_value
         VECTOR,       // object_name:pk_value
@@ -62,22 +68,49 @@ public:
         GRAPH_INDEX,      // graph:in:pk_target:pk_edge
     };
 
-    /// Construct key for relational table row
+    /// A non-owning view of one successfully parsed canonical key.
+    /// @note The views remain valid only while the input to parseKey() remains valid.
+    struct ParsedKey {
+        KeyType type;
+        std::string_view namespace_component;
+        std::string_view primary_key;
+    };
+
+    /// @brief Constructs a relational row key.
+    /// @param table Non-empty table name without ':'.
+    /// @param pk Primary key without ':'; empty is reserved for constructing scan prefixes.
+    /// @return The canonical `rel:<table>:<pk>` key.
+    /// @throws std::invalid_argument if a component contains the reserved ':' separator.
     static std::string makeRelationalKey(std::string_view table, std::string_view pk);
     
-    /// Construct key for document
+    /// @brief Constructs a document key.
+    /// @param collection Non-empty collection name without ':'.
+    /// @param pk Primary key without ':'; empty is reserved for constructing scan prefixes.
+    /// @return The canonical `doc:<collection>:<pk>` key.
+    /// @throws std::invalid_argument if a component contains the reserved ':' separator.
     static std::string makeDocumentKey(std::string_view collection, std::string_view pk);
     
-    /// Construct key for graph node
+    /// @brief Constructs a graph-node key.
+    /// @param pk Non-empty primary key without ':'.
+    /// @return The canonical `node:<pk>` key.
+    /// @throws std::invalid_argument if pk contains the reserved ':' separator.
     static std::string makeGraphNodeKey(std::string_view pk);
     
-    /// Construct key for graph edge
+    /// @brief Constructs a graph-edge key.
+    /// @param pk Non-empty primary key without ':'.
+    /// @return The canonical `edge:<pk>` key.
+    /// @throws std::invalid_argument if pk contains the reserved ':' separator.
     static std::string makeGraphEdgeKey(std::string_view pk);
     
-    /// Construct key for vector object
+    /// @brief Constructs a vector key.
+    /// @param object_name Non-empty vector object name without ':'.
+    /// @param pk Primary key without ':'; empty is reserved for constructing scan prefixes.
+    /// @return The canonical `vec:<object_name>:<pk>` key.
+    /// @throws std::invalid_argument if a component contains the reserved ':' separator.
     static std::string makeVectorKey(std::string_view object_name, std::string_view pk);
     
-    /// Construct key for secondary index entry
+    /// @brief Constructs a secondary-index key.
+    /// @throws std::invalid_argument if table, column, value, or pk contains ':'.
     static std::string makeSecondaryIndexKey(
         std::string_view table,
         std::string_view column,
@@ -85,23 +118,25 @@ public:
         std::string_view pk
     );
     
-    /// Construct key for graph outdex (outgoing edges)
+    /// @brief Constructs a graph outgoing-edge index key.
     static std::string makeGraphOutdexKey(
         std::string_view pk_start,
         std::string_view pk_edge
     );
     
-    /// Construct key for graph index (incoming edges)
+    /// @brief Constructs a graph incoming-edge index key.
     static std::string makeGraphIndexKey(
         std::string_view pk_target,
         std::string_view pk_edge
     );
     
-    /// Parse key type from key string
-    static KeyType parseKeyType(std::string_view key);
-    
-    /// Extract primary key from any key type
-    static std::string extractPrimaryKey(std::string_view key);
+    /// @brief Strictly parses one complete canonical storage key.
+    /// @param key Key to validate and classify.
+    /// @return Parsed views into key, or std::nullopt for unknown, malformed,
+    ///         incomplete, unprefixed, empty-identity, reserved-separator, and
+    ///         keys from the separately owned graph-v2 domain.
+    /// @thread_safety Safe for concurrent calls.
+    [[nodiscard]] static std::optional<ParsedKey> parseKey(std::string_view key);
     
 private:
     static constexpr char SEPARATOR = ':';

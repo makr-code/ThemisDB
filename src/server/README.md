@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-31"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -97,6 +97,9 @@ commands are listed below. For request and gateway contracts, see
 - `/index/rebuild` always uses the atomic shadow path and returns an explicit
   outcome for success, in-progress, unsupported, or failure. The legacy
   `online=false` input does not select a non-atomic implementation.
+- `/api/saga/*` routes consume only the versioned external
+  `plugins::ISagaAuditProvider`. No in-tree provider or HTTP fallback is owned by
+  `HttpServer`; absent/unsupported providers fail with HTTP 503.
 - Group-context entity and query decryption now requires exact agreement
   between verified principal groups, persisted `<field>_group`, and schema
   `allowed_groups` before a group DEK is read. Unauthorized/malformed/missing

@@ -37,6 +37,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <functional>
 #include <future>
 #include <map>
@@ -165,8 +166,20 @@ struct RepairMetrics {
  *   4. Call triggerRepair() / triggerFullScan() for on-demand operations.
  *   5. Query getRepairMetrics() / exportPrometheusMetrics() for observability.
  *   6. Call stop() on shutdown.
+ *
+ * @thread_safety Lifecycle, trigger, and status methods are safe for
+ * concurrent callers. Injected strategy, topology, ring, and callback
+ * dependencies are borrowed and must remain alive until stop() returns.
  */
 class ShardRepairEngine {
+private:
+    enum class LifecycleState : uint8_t {
+        NeverStarted,
+        Running,
+        Stopping,
+        Stopped
+    };
+
 public:
     /// Callback that returns the list of document IDs stored on a shard.
     using DocumentListProvider =
@@ -185,17 +198,27 @@ public:
 
     // ── Lifecycle ────────────────────────────────────────────────────────────
 
-    /** @brief Start periodic scan and repair worker loops according to config. */
+    /**
+     * @brief Start periodic scan and repair worker loops according to config.
+     * @note Repeated calls while the same lifecycle is running are no-ops.
+     *       A completed stop may be followed by a new start cycle.
+     * @throws std::system_error if a required worker thread cannot be created;
+     *         any worker already created for that attempt is joined first.
+     */
     void start();
     /**
-     * @brief Stop scan/repair loops and join every worker before returning.
+     * @brief Reject new work, drain accepted jobs, and join every worker.
      * @note This wait is intentionally unbounded: a worker executing a read,
      *       write, or scan callback may keep teardown blocked, because
      *       detaching it would allow use-after-free access to the engine and
-     *       its storage dependencies.
+     *       its borrowed storage dependencies. Returning means all accepted
+     *       jobs and callbacks are quiescent. Repeated calls are no-ops.
      */
     void stop();
-    bool isRunning() const { return running_.load(); }
+    /** @brief Return true while the engine accepts and processes new work. */
+    [[nodiscard]] bool isRunning() const {
+        return lifecycle_state_.load() == LifecycleState::Running;
+    }
 
     // ── Providers ────────────────────────────────────────────────────────────
 
@@ -230,26 +253,31 @@ public:
     // ── On-demand triggers (API / CLI) ────────────────────────────────────────
 
     /**
-     * Enqueue a repair job for a specific shard (or all shards if empty).
-     * Returns the job ID that can be used with getJobStatus().
+     * @brief Enqueue a repair job for a specific shard.
+     * @param shard_id Target shard, or empty for a full-cluster repair.
+     * @return Job ID when admitted, or an empty string while stopping/stopped.
+     * @note Admission is serialized with stop(); an admitted job is drained
+     *       before stop() returns.
      */
-    std::string triggerRepair(const std::string& shard_id = "");
+    [[nodiscard]] std::string triggerRepair(const std::string& shard_id = "");
 
     /**
-     * Enqueue a full cluster-wide anti-entropy scan + repair.
-     * Returns the job ID.
+     * @brief Enqueue a full cluster-wide anti-entropy scan and repair.
+     * @return Job ID when admitted, or an empty string while stopping/stopped.
      */
-    std::string triggerFullScan();
+    [[nodiscard]] std::string triggerFullScan();
 
     /**
      * Enqueue repair of a single document.
      * @param document_id Document ID to repair (non-empty required)
      * @param collection Collection name; if empty, uses default collection
-     * @return Job ID if enqueued successfully, empty string if document_id is empty (fail-closed)
+     * @return Job ID if admitted, or an empty string for an empty document ID
+     *         or when the engine is stopping/stopped.
      * @note Rejects empty document_id fail-closed to prevent silent repair failures
      */
-    std::string triggerDocumentRepair(const std::string& document_id,
-                                      const std::string& collection = "");
+    [[nodiscard]] std::string triggerDocumentRepair(
+        const std::string& document_id,
+        const std::string& collection = "");
 
     // ── Status / reporting ────────────────────────────────────────────────────
 
@@ -322,6 +350,10 @@ private:
 
     /** @brief Generate unique repair job identifier string. */
     std::string generateJobId() const;
+    /** @brief Admit and enqueue one job unless shutdown has closed admission. */
+    std::string enqueueJob(RepairJob job);
+    /** @brief Give never-started queued work a truthful terminal outcome. */
+    void rejectPendingJobs(const std::string& error_message);
     /** @brief Update aggregate repair metrics after one repair attempt. */
     void updateMetricsAfterRepair(bool success, std::chrono::milliseconds duration);
 
@@ -341,10 +373,11 @@ private:
     /// Optional resource manager for IOPS throttle and GPU feature-flag queries.
     std::shared_ptr<ShardResourceManager> resource_manager_;
 
-    std::atomic<bool> running_{false};
+    std::atomic<LifecycleState> lifecycle_state_{LifecycleState::NeverStarted};
     std::thread scan_thread_;
     std::thread repair_thread_;
     std::mutex lifecycle_mutex_;
+    std::mutex admission_mutex_;
     std::condition_variable scan_cv_;
     std::mutex scan_wait_mutex_;
 

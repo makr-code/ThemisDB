@@ -2457,6 +2457,8 @@ VectorIndexManager::incrementalReindex([[maybe_unused]] float rebuild_threshold,
  */
 VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, std::string_view vectorField) {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (pending_transaction_publications_ != 0) return Status::Error(
+		"addEntity: transaction publication is pending");
 	if (cache_inconsistent_) return Status::Error("addEntity: vector cache is inconsistent");
 	if (ann_inconsistent_) return Status::Error("addEntity: ANN state is inconsistent");
 	if (hnsw_inconsistent_) return Status::Error("addEntity: HNSW state is inconsistent");
@@ -2752,6 +2754,8 @@ VectorIndexManager::Status VectorIndexManager::updateEntity(const BaseEntity& e,
  */
 VectorIndexManager::Status VectorIndexManager::removeByPk(std::string_view pk) {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (pending_transaction_publications_ != 0) return Status::Error(
+		"removeByPk: transaction publication is pending");
 	if (cache_inconsistent_) return Status::Error("removeByPk: vector cache is inconsistent");
 	if (ann_inconsistent_) return Status::Error("removeByPk: ANN state is inconsistent");
 	if (hnsw_inconsistent_) return Status::Error("removeByPk: HNSW state is inconsistent");
@@ -2966,7 +2970,13 @@ VectorIndexManager::bruteForceSearch_(const std::vector<float>& query, size_t k,
 					return false;
 				}
 				try {
-					std::string pk = KeySchema::extractPrimaryKey(key);
+					const auto parsed_key = KeySchema::parseKey(key);
+					if (!parsed_key) {
+						scanFailure = "vector search scan encountered a non-canonical key: " +
+							std::string(key);
+						return false;
+					}
+					const std::string pk(parsed_key->primary_key);
 					std::vector<uint8_t> bytes(value.begin(), value.end());
 					BaseEntity e = BaseEntity::deserialize(pk, bytes);
 					std::vector<float> v = {};
@@ -3164,6 +3174,13 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 	 */
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
 	if (auto readable = checkHnswReadable_(); !readable.ok) return {readable, {}};
+	if (pending_transaction_publications_ != 0) {
+		return {
+			Status::Error(
+				"searchKnn: vector cache publication is pending a transaction decision"),
+			{}
+		};
+	}
 	if (!advanced_configuration_error_.empty()) {
 		return {Status::Error(
 			"searchKnn: selected advanced backend is unavailable: " +
@@ -4274,6 +4291,13 @@ VectorIndexManager::searchKnnRadius(
 	 */
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
 	if (auto readable = checkHnswReadable_(); !readable.ok) return {readable, {}};
+	if (pending_transaction_publications_ != 0) {
+		return {
+			Status::Error(
+				"searchKnnRadius: vector cache publication is pending a transaction decision"),
+			{}
+		};
+	}
 	if (dim_ <= 0) {
 		return {Status::Error("searchKnnRadius: Invalid index dimension"), std::vector<Result>()};
 	}
@@ -5037,10 +5061,199 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
  */
 VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, RocksDBWrapper::TransactionWrapper& txn,
                                                           std::string_view vectorField) {
-	(void)e;
-	(void)txn;
-	(void)vectorField;
-	return Status::Error("addEntity(mvcc): external vector writes require commit-aware publication");
+	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (!txn.isActive()) {
+		return Status::Error("addEntity(mvcc): transaction is not active");
+	}
+	if (cache_inconsistent_) return Status::Error("addEntity(mvcc): vector cache is inconsistent");
+	if (ann_inconsistent_) return Status::Error("addEntity(mvcc): ANN state is inconsistent");
+	if (hnsw_inconsistent_) return Status::Error("addEntity(mvcc): HNSW state is inconsistent");
+	if (objectName_.empty()) {
+		return Status::Error("addEntity(mvcc): manager is not initialized");
+	}
+	if (ann_backend_ || advanced_index_) {
+		return Status::Error("addEntity(mvcc): transactional alternative ANN publication is unsupported");
+	}
+	if (auto validation = validateVectorWrite(e, vectorField, dim_); !validation.ok) {
+		return validation;
+	}
+	const auto pk = e.getPrimaryKey();
+	auto vector = e.extractVector(vectorField);
+	if (!vector) {
+		return Status::Error("addEntity(mvcc): vector field is missing or invalid");
+	}
+	if (scoped_namespace_) {
+		std::optional<std::vector<float>> scopedVector;
+		if (auto status = validateScopedEntity_(e, pk, scopedVector); !status.ok) {
+			return status;
+		}
+	}
+
+	bool encrypted = false;
+	if (auto status = readVectorEncryptionSetting(encrypted); !status.ok) {
+		return status;
+	}
+	if (encrypted) {
+		return Status::Error(
+			"addEntity(mvcc): encrypted vector persistence requires a direct manager write");
+	}
+
+	const std::string storageKey = makeObjectKey(pk);
+	const auto existing = txn.getForUpdateChecked(storageKey);
+	if (!existing) {
+		return Status::Error(
+			"addEntity(mvcc): cannot lock current vector: " +
+			existing.error().message());
+	}
+	std::optional<VectorOwnership> existingOwnership;
+	const bool existingRecord = existing.value().has_value();
+	if (existingRecord) {
+		try {
+			const auto stored = BaseEntity::deserialize(pk, *existing.value());
+			if (auto status = decodeEntityOwnership(
+					stored, pk, existingOwnership); !status.ok) {
+				return status;
+			}
+		} catch (const std::exception& ex) {
+			return Status::Error(
+				"addEntity(mvcc): existing vector cannot be decoded: " +
+				std::string(ex.what()));
+		}
+	}
+	std::optional<VectorOwnership> incomingOwnership;
+	if (auto status = decodeEntityOwnership(e, pk, incomingOwnership); !status.ok) {
+		return status;
+	}
+	if (scoped_namespace_ &&
+		(!incomingOwnership ||
+		 incomingOwnership->tenant_id != scoped_namespace_->tenant_id ||
+		 incomingOwnership->collection != scoped_namespace_->collection)) {
+		return Status::Error(
+			"addEntity(mvcc): scoped TVOWN v1 ownership does not match");
+	}
+	if (auto status = compareEntityOwnership(
+			existingRecord, existingOwnership, incomingOwnership);
+		!status.ok) {
+		return status;
+	}
+
+	std::vector<uint8_t> serialized = e.serialize();
+	std::optional<uint64_t> nextGeneration;
+	std::optional<uint64_t> nextEntryCount;
+	std::optional<std::string> nextContentSha256;
+	std::optional<std::string> generationKey;
+	std::optional<std::string> manifestKey;
+	if (scoped_namespace_) {
+		if (!scoped_write_guard_) {
+			return Status::Error("addEntity(mvcc): scoped writer lease is unavailable");
+		}
+		manifestKey = makeScopedVectorManifestKey(
+			*scoped_namespace_, objectName_);
+		generationKey = makeScopedVectorGenerationKey(*manifestKey);
+		txn.scoped_vector_writer_ = scoped_write_guard_.get();
+
+		const auto generation = txn.getForUpdateChecked(*generationKey);
+		if (!generation || !generation.value()) {
+			return Status::Error(
+				"addEntity(mvcc): cannot lock scoped generation");
+		}
+		uint64_t stagedGeneration = 0;
+		const std::string generationText(
+			reinterpret_cast<const char*>(generation.value()->data()),
+			generation.value()->size());
+		if (auto status = decodeScopedVectorGeneration(
+				generationText, stagedGeneration); !status.ok) {
+			return status;
+		}
+		if (stagedGeneration == std::numeric_limits<uint64_t>::max()) {
+			return Status::Error("addEntity(mvcc): scoped generation is exhausted");
+		}
+		const auto manifest = txn.getForUpdateChecked(*manifestKey);
+		if (!manifest || !manifest.value()) {
+			return Status::Error("addEntity(mvcc): cannot lock scoped manifest");
+		}
+		uint64_t ignoredCount = 0;
+		std::string ignoredDigest;
+		VectorGenerationContract manifestContract;
+		const std::string manifestText(
+			reinterpret_cast<const char*>(manifest.value()->data()),
+			manifest.value()->size());
+		if (auto status = validateScopedVectorManifest(
+				manifestText, *scoped_namespace_, objectName_, dim_,
+				scopedVectorMetricName(metric_), ignoredCount, ignoredDigest,
+				manifestContract); !status.ok) {
+			return status;
+		}
+		if (!manifestContract.isBound() ||
+			manifestContract != scoped_generation_contract_) {
+			return Status::Error(
+				"addEntity(mvcc): scoped generation contract does not match");
+		}
+		nextGeneration = stagedGeneration + 1;
+		const auto prefix = makeScopedVectorPrefix(
+			*scoped_namespace_, objectName_);
+		std::map<std::string, std::optional<std::vector<uint8_t>>> mutations;
+		for (const auto& [key, value] : txn.staged_values_) {
+			if (key.starts_with(prefix)) {
+				mutations.emplace(key, value);
+			}
+		}
+		mutations.insert_or_assign(storageKey, serialized);
+		uint64_t entryCount = 0;
+		std::string contentSha256;
+		if (auto status = buildScopedManifestState(
+				db_, prefix, mutations, entryCount, contentSha256); !status.ok) {
+			return status;
+		}
+		nextEntryCount = entryCount;
+		nextContentSha256 = std::move(contentSha256);
+	}
+
+	if (auto staged = txn.putChecked(storageKey, serialized); !staged) {
+		return Status::Error(
+			"addEntity(mvcc): storage staging failed: " +
+			staged.error().message());
+	}
+	bool metadataStaged = false;
+	if (scoped_namespace_) {
+		const auto manifestValue = makeScopedVectorManifestValue(
+			*scoped_namespace_, objectName_, dim_,
+			scopedVectorMetricName(metric_), *nextEntryCount,
+			*nextContentSha256, scoped_generation_contract_);
+		const auto genStaged = txn.putChecked(
+			*generationKey, encodeScopedVectorGeneration(*nextGeneration));
+		if (!genStaged) {
+			return Status::StagedError(
+				"addEntity(mvcc): generation staging failed: " +
+				genStaged.error().message());
+		}
+		metadataStaged = true;
+		const auto manifestStaged = txn.putChecked(
+			*manifestKey,
+			std::vector<uint8_t>(manifestValue.begin(), manifestValue.end()));
+		if (!manifestStaged) {
+			return Status::StagedError(
+				"addEntity(mvcc): manifest staging failed: " +
+				manifestStaged.error().message());
+		}
+	}
+	(void)metadataStaged;
+	try {
+		txn.registerCommitPublication(
+			[this, pk, vector = std::move(*vector), nextGeneration,
+			 nextEntryCount, nextContentSha256]() mutable {
+				publishCommittedTransactionMutation_(
+					std::move(pk), std::move(vector), nextGeneration,
+					nextEntryCount, nextContentSha256);
+			},
+			[this] { abortTransactionPublication_(); });
+		++pending_transaction_publications_;
+	} catch (const std::exception& ex) {
+		return Status::StagedError(
+			"addEntity(mvcc): publication registration failed: " +
+			std::string(ex.what()));
+	}
+	return Status::OK();
 }
 
 /**
@@ -5052,10 +5265,7 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, Ro
  */
 VectorIndexManager::Status VectorIndexManager::updateEntity(const BaseEntity& e, RocksDBWrapper::TransactionWrapper& txn,
                                                              std::string_view vectorField) {
-	(void)e;
-	(void)txn;
-	(void)vectorField;
-	return Status::Error("updateEntity(mvcc): external vector writes require commit-aware publication");
+	return addEntity(e, txn, vectorField);
 }
 
 /**
@@ -5065,9 +5275,218 @@ VectorIndexManager::Status VectorIndexManager::updateEntity(const BaseEntity& e,
  * @return Error with write_staged=false until commit-aware publication exists.
  */
 VectorIndexManager::Status VectorIndexManager::removeByPk(std::string_view pk, RocksDBWrapper::TransactionWrapper& txn) {
-	(void)pk;
-	(void)txn;
-	return Status::Error("removeByPk(mvcc): external vector writes require commit-aware publication");
+	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (!txn.isActive()) {
+		return Status::Error("removeByPk(mvcc): transaction is not active");
+	}
+	if (cache_inconsistent_) return Status::Error("removeByPk(mvcc): vector cache is inconsistent");
+	if (ann_inconsistent_) return Status::Error("removeByPk(mvcc): ANN state is inconsistent");
+	if (hnsw_inconsistent_) return Status::Error("removeByPk(mvcc): HNSW state is inconsistent");
+	if (ann_backend_ || advanced_index_) {
+		return Status::Error("removeByPk(mvcc): transactional alternative ANN publication is unsupported");
+	}
+	const std::string storageKey = makeObjectKey(pk);
+	const auto existing = txn.getForUpdateChecked(storageKey);
+	if (!existing) {
+		return Status::Error(
+			"removeByPk(mvcc): cannot lock current vector: " +
+			existing.error().message());
+	}
+	if (scoped_namespace_ && existing.value()) {
+		try {
+			const auto entity = BaseEntity::deserialize(
+				std::string(pk), *existing.value());
+			std::optional<std::vector<float>> ignored;
+			if (auto status = validateScopedEntity_(entity, pk, ignored);
+				!status.ok) {
+				return status;
+			}
+		} catch (const std::exception& ex) {
+			return Status::Error(
+				"removeByPk(mvcc): invalid scoped entity: " +
+				std::string(ex.what()));
+		}
+	}
+
+	std::optional<uint64_t> nextGeneration;
+	std::optional<uint64_t> nextEntryCount;
+	std::optional<std::string> nextContentSha256;
+	std::optional<std::string> generationKey;
+	std::optional<std::string> manifestKey;
+	if (scoped_namespace_) {
+		if (!scoped_write_guard_) {
+			return Status::Error("removeByPk(mvcc): scoped writer lease is unavailable");
+		}
+		manifestKey = makeScopedVectorManifestKey(
+			*scoped_namespace_, objectName_);
+		generationKey = makeScopedVectorGenerationKey(*manifestKey);
+		txn.scoped_vector_writer_ = scoped_write_guard_.get();
+		const auto generation = txn.getForUpdateChecked(*generationKey);
+		if (!generation || !generation.value()) {
+			return Status::Error(
+				"removeByPk(mvcc): cannot lock scoped generation");
+		}
+		uint64_t stagedGeneration = 0;
+		const std::string generationText(
+			reinterpret_cast<const char*>(generation.value()->data()),
+			generation.value()->size());
+		if (auto status = decodeScopedVectorGeneration(
+				generationText, stagedGeneration); !status.ok) {
+			return status;
+		}
+		if (stagedGeneration == std::numeric_limits<uint64_t>::max()) {
+			return Status::Error("removeByPk(mvcc): scoped generation is exhausted");
+		}
+		const auto manifest = txn.getForUpdateChecked(*manifestKey);
+		if (!manifest || !manifest.value()) {
+			return Status::Error(
+				"removeByPk(mvcc): cannot lock scoped manifest");
+		}
+		uint64_t ignoredCount = 0;
+		std::string ignoredDigest;
+		VectorGenerationContract manifestContract;
+		const std::string manifestText(
+			reinterpret_cast<const char*>(manifest.value()->data()),
+			manifest.value()->size());
+		if (auto status = validateScopedVectorManifest(
+				manifestText, *scoped_namespace_, objectName_, dim_,
+				scopedVectorMetricName(metric_), ignoredCount, ignoredDigest,
+				manifestContract); !status.ok) {
+			return status;
+		}
+		if (manifestContract != scoped_generation_contract_) {
+			return Status::Error(
+				"removeByPk(mvcc): scoped generation contract does not match");
+		}
+		nextGeneration = stagedGeneration + 1;
+		const auto prefix = makeScopedVectorPrefix(
+			*scoped_namespace_, objectName_);
+		std::map<std::string, std::optional<std::vector<uint8_t>>> mutations;
+		for (const auto& [key, value] : txn.staged_values_) {
+			if (key.starts_with(prefix)) mutations.emplace(key, value);
+		}
+		mutations.insert_or_assign(storageKey, std::nullopt);
+		uint64_t entryCount = 0;
+		std::string contentSha256;
+		if (auto status = buildScopedManifestState(
+				db_, prefix, mutations, entryCount, contentSha256); !status.ok) {
+			return status;
+		}
+		nextEntryCount = entryCount;
+		nextContentSha256 = std::move(contentSha256);
+	}
+
+	if (auto staged = txn.delChecked(storageKey); !staged) {
+		return Status::Error(
+			"removeByPk(mvcc): delete staging failed: " +
+			staged.error().message());
+	}
+	if (scoped_namespace_) {
+		const auto manifestValue = makeScopedVectorManifestValue(
+			*scoped_namespace_, objectName_, dim_,
+			scopedVectorMetricName(metric_), *nextEntryCount,
+			*nextContentSha256, scoped_generation_contract_);
+		if (auto staged = txn.putChecked(
+				*generationKey,
+				encodeScopedVectorGeneration(*nextGeneration)); !staged) {
+			return Status::StagedError(
+				"removeByPk(mvcc): generation staging failed: " +
+				staged.error().message());
+		}
+		if (auto staged = txn.putChecked(
+				*manifestKey,
+				std::vector<uint8_t>(
+					manifestValue.begin(), manifestValue.end())); !staged) {
+			return Status::StagedError(
+				"removeByPk(mvcc): manifest staging failed: " +
+				staged.error().message());
+		}
+	}
+	try {
+		txn.registerCommitPublication(
+			[this, pk = std::string(pk), nextGeneration, nextEntryCount,
+			 nextContentSha256]() mutable {
+				publishCommittedTransactionMutation_(
+					std::move(pk), std::nullopt, nextGeneration,
+					nextEntryCount, nextContentSha256);
+			},
+			[this] { abortTransactionPublication_(); });
+		++pending_transaction_publications_;
+	} catch (const std::exception& ex) {
+		return Status::StagedError(
+			"removeByPk(mvcc): publication registration failed: " +
+			std::string(ex.what()));
+	}
+	return Status::OK();
+}
+
+void VectorIndexManager::publishCommittedTransactionMutation_(
+	std::string pk, std::optional<std::vector<float>> vector,
+	std::optional<uint64_t> generation,
+	std::optional<uint64_t> entryCount,
+	std::optional<std::string> contentSha256) noexcept {
+	try {
+		std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+		if (generation) {
+			if (scoped_generation_ == std::numeric_limits<uint64_t>::max() ||
+				*generation != scoped_generation_ + 1) {
+				cache_inconsistent_ = true;
+				ann_inconsistent_ = true;
+				hnsw_inconsistent_ = true;
+				THEMIS_ERROR(
+					"Vector commit publication observed unexpected scoped generation");
+				if (pending_transaction_publications_ != 0) {
+					--pending_transaction_publications_;
+				}
+				return;
+			}
+		}
+		cache_inconsistent_ = true;
+		if (useHnsw_) hnsw_inconsistent_ = true;
+		if (vector) {
+			auto published = std::move(*vector);
+			if (metric_ == Metric::COSINE) normalizeL2(published);
+			cache_[pk] = published;
+			publishHnswAdd_(pk, published);
+		} else {
+			cache_.erase(pk);
+			publishHnswRemove_(pk);
+		}
+		if (generation) {
+			scoped_generation_ = *generation;
+			scoped_entry_count_ = *entryCount;
+			scoped_content_sha256_ = std::move(*contentSha256);
+		}
+		cache_inconsistent_ = false;
+		hnsw_inconsistent_ = false;
+		ann_inconsistent_ = false;
+		if (pending_transaction_publications_ != 0) {
+			--pending_transaction_publications_;
+		}
+	} catch (const std::exception& ex) {
+		cache_inconsistent_ = true;
+		ann_inconsistent_ = true;
+		hnsw_inconsistent_ = true;
+		THEMIS_ERROR("Vector commit publication failed: {}", ex.what());
+		if (pending_transaction_publications_ != 0) {
+			--pending_transaction_publications_;
+		}
+	} catch (...) {
+		cache_inconsistent_ = true;
+		ann_inconsistent_ = true;
+		hnsw_inconsistent_ = true;
+		THEMIS_ERROR("Vector commit publication failed");
+		if (pending_transaction_publications_ != 0) {
+			--pending_transaction_publications_;
+		}
+	}
+}
+
+void VectorIndexManager::abortTransactionPublication_() noexcept {
+	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (pending_transaction_publications_ != 0) {
+		--pending_transaction_publications_;
+	}
 }
 
 // =============================================================================
@@ -5086,6 +5505,8 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 	std::string_view vectorField
 ) {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (pending_transaction_publications_ != 0) return Status::Error(
+		"addBatch: transaction publication is pending");
 	if (cache_inconsistent_) return Status::Error("addBatch: vector cache is inconsistent");
 	if (ann_inconsistent_) return Status::Error("addBatch: ANN state is inconsistent");
 	if (hnsw_inconsistent_) return Status::Error("addBatch: HNSW state is inconsistent");
@@ -5357,6 +5778,8 @@ VectorIndexManager::Status VectorIndexManager::removeBatch(
 	const std::vector<std::string>& pks
 ) {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (pending_transaction_publications_ != 0) return Status::Error(
+		"removeBatch: transaction publication is pending");
 	if (cache_inconsistent_) return Status::Error("removeBatch: vector cache is inconsistent");
 	if (ann_inconsistent_) return Status::Error("removeBatch: ANN state is inconsistent");
 	if (hnsw_inconsistent_) return Status::Error("removeBatch: HNSW state is inconsistent");
@@ -6080,27 +6503,42 @@ VectorIndexManager::searchWithRotation(
 }
 
 std::optional<std::vector<float>> VectorIndexManager::getVectorByPk(std::string_view pk) const {
-	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
-	if (cache_inconsistent_) {
-		THEMIS_ERROR("getVectorByPk: vector cache is inconsistent");
-		return std::nullopt;
-	}
-	if (ann_inconsistent_) {
-		THEMIS_ERROR("getVectorByPk: ANN state is inconsistent");
-		return std::nullopt;
-	}
-	if (hnsw_inconsistent_) {
-		THEMIS_ERROR("getVectorByPk: HNSW state is inconsistent");
-		return std::nullopt;
-	}
-	auto [status, vector] = readVectorByPk_(pk);
+	const auto [status, vector] = readVectorByPk(pk);
 	if (!status.ok) THEMIS_ERROR("getVectorByPk: {}", status.message);
 	return vector;
+}
+
+std::pair<VectorIndexManager::Status, std::optional<std::vector<float>>>
+VectorIndexManager::readVectorByPk(std::string_view pk) const {
+	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (pending_transaction_publications_ != 0) {
+		return {
+			Status::Error(
+				"vector point read: publication is pending a transaction decision"),
+			std::nullopt};
+	}
+	if (cache_inconsistent_) {
+		return {
+			Status::Error("vector point read: vector cache is inconsistent"),
+			std::nullopt};
+	}
+	if (ann_inconsistent_) {
+		return {
+			Status::Error("vector point read: ANN state is inconsistent"),
+			std::nullopt};
+	}
+	if (hnsw_inconsistent_) {
+		return {
+			Status::Error("vector point read: HNSW state is inconsistent"),
+			std::nullopt};
+	}
+	return readVectorByPk_(pk);
 }
 
 std::vector<std::string> VectorIndexManager::listPrimaryKeys() const {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
 	if (cache_inconsistent_ || ann_inconsistent_ || hnsw_inconsistent_ ||
+		pending_transaction_publications_ != 0 ||
 		objectName_.empty() || dim_ <= 0) {
 		return {};
 	}

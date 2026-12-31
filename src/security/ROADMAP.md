@@ -1,3 +1,21 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-08-17"
+Last Updated: "2026-12-31"
+Status: "review"
+Source Level: "level1"
+SOT Domain: "module-behavior"
+Canonical References: "src/security and include/security sources; tests/security/CMakeLists.txt; tests/audit/CMakeLists.txt; audit/evidence/security_release_evidence_contract_manifest.md; root ROADMAP.md"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+Related: "DOC-WEEKLY-2026-W53"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 > **Roadmap-Hinweis:** Vage Bullets ohne Akzeptanzkriterien in Checkbox-Tasks ueberfuehren. Format: `- [ ] <Task> (Target: <Q/Jahr>)`.
 
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
@@ -29,8 +47,17 @@ Security provides transport/auth/access-control, encryption/key-management, audi
     > evidence: the HTTP host audit logger has separate synchronous append,
     > chain-state, and best-effort SIEM behavior
     > ([host wiring](../server/http_server.cpp),
-    > [logger implementation](../utils/audit_logger.cpp)). The current
-    > source trace did not execute runtime tests; Wave C evidence remains open.
+    > [logger implementation](../utils/audit_logger.cpp)). Final focused
+    > execution on `F:\CopilotSessionBuilds\ThemisDB` now bounds the current
+    > audit consumer evidence: `AuditSecurityFindingsTests` passed 15 cases,
+    > including CSV injection, purge source binding, external anchor deletion,
+    > checkpoint tamper, and crash rollback; and
+    > `AuditWaveCIntegrityExportFocusedTests` passed 18 cases. Strict Wave-C
+    > fixtures are migrated. On the final checked-out source,
+    > `AuditWaveCIntegrityExportLoadTests` passed 1/1 for 14,000 events in
+    > 2317.10 seconds on `F:\CopilotSessionBuilds\ThemisDB`. The bounded
+    > focused evidence is complete, and the final security review reports no
+    > findings; human release sign-off remains open.
     - [~] High-volume stress tests for audit export reliability (Target: Q4 2026)
       - [x] EXPORT-STRESS-01..EXPORT-STRESS-10: 10 focused stress test cases in `src/security/test_audit_export_stress_focused.cpp` (2026-08-18)
       - [x] Sustained load validation: 1000+ events/sec for 5 seconds (2026-08-18)
@@ -97,7 +124,23 @@ Security provides transport/auth/access-control, encryption/key-management, audi
 
 - [ ] **Define version-aware derived-key lifecycle, revocation, direct-helper, and HTTP key-management contracts** (Target: v2.5.0). `PKIKeyProvider` reports non-DEK derived keys as version 1/ACTIVE, ignores requested non-DEK versions, and implements non-DEK deletion as cache removal; the derived key can be recreated. The content caller also uses `FieldEncryption::encryptWithKey()`/`decryptWithKey()`, which bypass the in-class runtime-license gate and operation metrics. Define explicit version retention/readability and revocation semantics for derived keys, durable/process-local cache invalidation expectations, and the intended license/metrics behavior of direct helpers. The HTTP host exposes only `GET /keys` and `POST /keys/rotate`, both under `admin:all`, over a shared provider without tenant ownership/filtering. The version router/classifier have an unresolved source-level path mismatch, and handler status values, lifecycle audit coverage, and handler-level tests need an explicit contract. Define whether tenant/owner scoping is required for multi-tenant deployment and do not infer route availability from source inspection. Acceptance: focused provider tests exercise old/new DEK readability across rotation, revoked/deleted-key behavior (including re-derivation), cache invalidation, and direct-helper license/metrics contracts; handler/API tests cover list, rotate, missing/unavailable/provider errors, HTTP status mapping, versioned/unversioned dispatch, authorization and lifecycle audit behavior. Resolve the route mismatch, document the tenant/owner decision, and record test results from execution, not inferred registration. Coordinate content-specific persisted copies and fail-closed write requirements with the [content roadmap](../content/ROADMAP.md).
 
-- [ ] **Define the PKIKeyProvider authority and active-DEK restart contract** (Target: v2.5.0). Decide explicitly whether field-encryption keys remain locally rooted in RocksDB or require a remote PKI authority; the current HTTP host passes an empty-config `themis::utils::VCCPKIClient`, which `PKIKeyProvider` stores but does not call. Also define and implement active-version persistence/restoration: `current_dek_version_` initializes to 1 after construction even when rotation has persisted newer DEKs. Acceptance: focused provider tests prove the configured key source, rotate to vN, reopen the provider, and read with the correct old/current version, including explicit failure behavior for missing/corrupt state. If remote PKI is required, the production path must make a real configured client call and tests must cover failure, timeout, and HTTP-status handling; if not required, record the local-authority decision and remove any implication that external PKI/Vault/HSM supplies these keys. Record test execution results separately; registration/build is not pass evidence.
+- [x] **Define the PKIKeyProvider authority and active-DEK restart contract**
+  (Target: v2.5.0; source-complete 2026-12-30, bounded). The provider now
+  declares the supplied RocksDB as its field-encryption key authority; the
+  unused external `VCCPKIClient` provider path was removed. Active DEK version
+  state is persisted atomically with rotation, restored on reopen, and required
+  to reference a present DEK. Missing or corrupt active-version state and an
+  active version that references a missing DEK fail explicitly; old DEKs remain
+  readable after rotation and restart. Final focused CTest
+  `test_pki_key_provider_SecurityFocusedTests` passed **1/1**, with no scoped
+  security findings. Canonical evidence is
+  [provider implementation](pki_key_provider.cpp),
+  [provider contract](../../include/security/pki_key_provider.h), and
+  [focused provider tests](../../tests/security/test_pki_key_provider.cpp).
+  This closes only the documented local-authority and active-DEK restart
+  boundary; release certification, cross-platform qualification, hardware
+  baselines, and production external-signer/key-provisioning policy remain
+  open.
 
 - [ ] **Resolve and verify the production security composition boundary** (Target: v2.5.0). Decide whether `SecurityLayerBuilder` becomes part of `HttpServer` startup or remains a non-production factory with requirements and labels corrected to avoid implying host use. Reconcile provider, Auth/JWT, RBAC/`PolicyEngine`, TLS and audit controls; production-mode gates; fail-open/fail-closed behavior; configuration and instance ownership; and startup-failure unwind/shutdown lifecycle. Acceptance: production-startup integration tests assert required controls are active and reject missing required configuration; evidence proves one authoritative configuration/owner source and verifies failure behavior and shutdown. If the builder remains non-production, explicitly align `PRODUCTION_REQUIREMENTS.md` and builder-facing labels. For the host PolicyEngine path, acceptance must also establish the effective posture for absent/invalid startup policy input, OPA outage fallback, trusted-proxy provenance for policy client IP, and an explicit reload lifecycle (or documented absence of live reload); caller-specific empty-policy defaults and route-scope versus handler-policy coverage must not be collapsed into a global fail-closed claim. Trusted-proxy remediation must define one verified policy across HTTP/1, HTTP/2 and HTTP/3, enforce the configured proxy allowlist in the actual request path, normalize the selected client address, and include executed behavior tests separately for each protocol proving allowed proxy handling and that forwarded metadata from peers outside the allowlist cannot alter the normalized address. **Remove the legacy `PolicyEngine::authorize()` default-allow contract; do not retain a compatibility alias or fallback for it. Audit and migrate every production caller and protected route to strict fail-closed behavior. Missing, invalid, malformed or empty required policy configuration must fail startup or deny protected production access, never silently authorize it. Update regression tests to prove empty/malformed/unavailable policy cannot permit protected production access and verify OPA outage fallback under strict behavior; preserve any non-security/test-only exception only with source evidence and explicit separation.** Record executed test evidence, not registration alone; coordinate overall closure with the existing [root Wave-C security evidence task](../../ROADMAP.md#wave-c-security-production-validation-q4-2026). Source trace and design boundary: [security architecture](ARCHITECTURE.md#production-http-startup-composition-source-trace-2026-12-04).
 
@@ -201,15 +244,34 @@ Wave C begins only after Wave B exit criteria are met.
 See [`../../ROADMAP.md`](../../ROADMAP.md) for the full Wave A → B → C → D gate model and exit criteria.
 
 ### Wave C Scope for `security`
-- [x] Security: complete Vault/HSM/PKI integration validation, provider failover, real RLS/query workloads, concurrent policy updates, and policy-conflict edge cases (`tests/security/test_security_wavec_production_validation_focused.cpp`) (Target: Q4 2026, done: 2026-08-17)
+- [~] Security: bounded Vault/HSM/PKI integration, provider failover, RLS/query,
+  concurrent policy, and policy-conflict evidence is retained
+  (`tests/security/test_security_wavec_production_validation_focused.cpp`).
+  The audit strict-fixture migration is complete: final focused builds on
+  `F:\CopilotSessionBuilds\ThemisDB` passed 15
+  `AuditSecurityFindingsTests` cases and 18
+  `AuditWaveCIntegrityExportFocusedTests` cases, and the final security review
+  reports no findings. On the final checked-out source,
+  `AuditWaveCIntegrityExportLoadTests` passed 1/1 for 14,000 events in
+  2317.10 seconds on that build path. The bounded focused evidence is complete;
+  human release sign-off remains open, and overall module release acceptance is
+  not complete. (Target: Q4 2026)
 
 ### Wave C Entry Gate (prerequisite from Wave B)
 - [ ] Wave B gate is closed: retrieval chain baselines stable, ACM observability gates closed, hardware baselines confirmed (Target: Q4 2026)
 
 ### Wave C Exit Criteria (this module's contribution)
-- [x] Production-style security integration evidence complete (`tests/security/test_security_wavec_production_validation_focused.cpp`) (Target: Q4 2026, done: 2026-08-17)
-- [x] Integrity and reliability verified under sustained load (`tests/security/test_security_wavec_production_validation_focused.cpp`) (Target: Q4 2026, done: 2026-08-17)
-- [x] Policy gates consistently block boundary/license/hash/SBOM regressions (`tests/security/test_security_wavec_production_validation_focused.cpp`) (Target: Q4 2026, done: 2026-08-17)
+- [~] Production-style security integration evidence remains bounded. Current
+  final focused audit evidence passes 15 findings cases and 18 strict Wave-C
+  integrity/export cases; strict fixtures are migrated and the final security
+  review reports no findings. The final checked-out source
+  `AuditWaveCIntegrityExportLoadTests` passed 1/1 for 14,000 events in
+  2317.10 seconds, completing the bounded focused evidence; human release
+  sign-off remains open (Target: Q4 2026).
+- [ ] Integrity, reliability, long-duration, cross-platform and target-hardware
+  evidence is accepted for the release profile (Target: Q4 2026).
+- [~] Bounded policy-gate cases pass, but project-wide Wave C acceptance and
+  release sign-off remain open (Target: Q4 2026).
 
 ### Dependencies on Later Waves
 - Wave D operability hardening depends on stable Wave C security controls.

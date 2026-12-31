@@ -12,7 +12,6 @@
 #include <stdexcept>
 #include "storage/base_entity.h"
 #include "storage/security_signature_manager.h"
-#include "security/mock_key_provider.h"
 #include <spdlog/spdlog.h>
 #include <nlohmann/json.hpp>
 #include <fstream>
@@ -53,19 +52,13 @@ public:
         
         // Initialize encryption if enabled
         if (config_.enable_encryption && !encryption_) {
-            try {
-                // Use configured key provider (Vault/HSM) or fallback to Mock
-                std::shared_ptr<KeyProvider> key_provider = config_.key_provider;
-                if (!key_provider) {
-                    spdlog::warn("No key provider configured, using MockKeyProvider");
-                    spdlog::warn("PRODUCTION WARNING: Use VaultKeyProvider or HSMProvider in production!");
-                    key_provider = std::make_shared<MockKeyProvider>();
-                }
-                encryption_ = std::make_shared<FieldEncryption>(key_provider);
-                spdlog::info("  Encryption service initialized with key provider");
-            } catch (const std::exception& e) {
-                spdlog::warn("  Failed to initialize encryption: {}", e.what());
+            if (!config_.key_provider) {
+                throw std::invalid_argument(
+                    "LLM model encryption requires an explicit key provider");
             }
+            encryption_ = std::make_shared<FieldEncryption>(
+                config_.key_provider);
+            spdlog::info("  Encryption service initialized with key provider");
         }
         
         // Validate configuration

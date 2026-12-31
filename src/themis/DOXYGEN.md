@@ -2056,8 +2056,8 @@ source_weight: 60
   - `start_value` (std::string_view): Start of range (inclusive)
   - `end_value` (std::string_view): End of range (exclusive)
   - `order` (ScanOrder): Scan order
-- Return: Matching primary keys in requested order, or the original typed index/storage error. Partial scan results are not exposed.
-- Details: start_value Start of range (inclusive) end_value End of range (exclusive) order Scan order Matching primary keys in requested order, or the original typed index/storage error. Partial scan results are not exposed.
+- Return: `Result` containing matching primary keys in requested order, or the original typed index/storage error. Partial scan results are not exposed.
+- Details: start_value Start of range (inclusive) end_value End of range (exclusive) order Scan order The `Result` contains matching primary keys in requested order, or the original typed index/storage error. Partial scan results are not exposed.
 
 #### `bool remove(std::string_view indexed_value, std::string_view primary_key)=0`
 - Source: `include/themis/base/interfaces/index_interface.h`:127

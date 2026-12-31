@@ -49,9 +49,6 @@ foreach(_src IN LISTS ETHICS_MODULE_TEST_SOURCES)
         if(TARGET yaml-cpp::yaml-cpp)
             target_link_libraries(${_target} PRIVATE yaml-cpp::yaml-cpp)
             target_compile_definitions(${_target} PRIVATE HAVE_YAML_CPP)
-        elseif(TARGET yaml-cpp)
-            target_link_libraries(${_target} PRIVATE yaml-cpp)
-            target_compile_definitions(${_target} PRIVATE HAVE_YAML_CPP)
         endif()
     else()
         # If the Ethics AI plugin is available in this modular build, link it
@@ -77,9 +74,11 @@ foreach(_src IN LISTS ETHICS_MODULE_TEST_SOURCES)
                 )
                 target_include_directories(${_target} PRIVATE ${_ethics_plugin_src_dir})
                 # Match compile defs used by the plugin build to ensure consistent symbols
-                if(yaml-cpp_FOUND)
+                if(TARGET yaml-cpp::yaml-cpp)
                     target_compile_definitions(${_target} PRIVATE THEMIS_PLUGIN_EXPORTS HAVE_YAML_CPP)
-                    target_link_libraries(${_target} PRIVATE yaml-cpp themis_core)
+                    target_link_libraries(
+                        ${_target}
+                        PRIVATE yaml-cpp::yaml-cpp themis_core)
                 else()
                     target_compile_definitions(${_target} PRIVATE THEMIS_PLUGIN_EXPORTS)
                     target_link_libraries(${_target} PRIVATE themis_core)

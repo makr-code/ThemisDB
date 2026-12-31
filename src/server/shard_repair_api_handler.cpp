@@ -348,6 +348,12 @@ http::response<http::string_body> ShardRepairApiHandler::handleTriggerRepair(
         std::string kind = {};
         if (body.contains("document_id") && body["document_id"].is_string()) {
             const std::string collection = body.value("collection", std::string{});
+            const std::string document_id = body["document_id"].get<std::string>();
+            if (document_id.empty()) {
+                return makeErrorResponse(
+                    http::status::bad_request,
+                    "document_id must not be empty", req);
+            }
             
             // QW-46 Guard: Fail-closed collection name validation
             if (!collection.empty()) {
@@ -359,12 +365,18 @@ http::response<http::string_body> ShardRepairApiHandler::handleTriggerRepair(
                 }
             }
             
-            job_id = repair_engine.triggerDocumentRepair(body["document_id"].get<std::string>(), collection);
+            job_id = repair_engine.triggerDocumentRepair(document_id, collection);
             kind = "document";
         } else {
             const std::string shard_id = body.value("shard_id", std::string{});
             job_id = repair_engine.triggerRepair(shard_id);
             kind = shard_id.empty() ? "cluster" : "shard";
+        }
+
+        if (job_id.empty()) {
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "Shard repair engine is stopping or stopped", req);
         }
 
         json response = {
@@ -398,6 +410,11 @@ http::response<http::string_body> ShardRepairApiHandler::handleTriggerFullScan(
     }
     auto& repair_engine = *repair_engine_;
     const std::string job_id = repair_engine.triggerFullScan();
+    if (job_id.empty()) {
+        return makeErrorResponse(
+            http::status::service_unavailable,
+            "Shard repair engine is stopping or stopped", req);
+    }
     json response = {
         {"job_id", job_id},
         {"status", "queued"},

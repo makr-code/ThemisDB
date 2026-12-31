@@ -351,12 +351,9 @@ TEST_F(GrpcBatchTransactionTest,
     grpc::ClientContext missing_context;
     missing_context.AddMetadata("authorization", "Bearer test-reader");
     themis::api::GetDocumentResponse missing_response;
-    std::cerr << "grpc-debug: before missing GetDocument\n";
     const auto missing_status =
         server.stub().GetDocument(
             &missing_context, missing, &missing_response);
-    std::cerr << "grpc-debug: after missing GetDocument status="
-              << missing_status.error_code() << "\n";
     ASSERT_TRUE(missing_status.ok()) << missing_status.error_message();
     EXPECT_FALSE(missing_response.success());
     EXPECT_EQ(missing_response.error().code(), 404);
@@ -366,12 +363,9 @@ TEST_F(GrpcBatchTransactionTest,
     grpc::ClientContext corrupt_context;
     corrupt_context.AddMetadata("authorization", "Bearer test-reader");
     themis::api::GetDocumentResponse corrupt_response;
-    std::cerr << "grpc-debug: before corrupt GetDocument\n";
     const auto corrupt_status =
         server.stub().GetDocument(
             &corrupt_context, corrupt, &corrupt_response);
-    std::cerr << "grpc-debug: after corrupt GetDocument status="
-              << corrupt_status.error_code() << "\n";
     EXPECT_EQ(corrupt_status.error_code(), grpc::StatusCode::INTERNAL);
     EXPECT_NE(corrupt_status.error_message().find("corrupt"),
               std::string::npos);

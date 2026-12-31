@@ -18,9 +18,16 @@
 #include <gtest/gtest.h>
 
 #include "security/encryption.h"
-#include "security/mock_key_provider.h"
+#include "security/key_provider.h"
+#include "security/pki_key_provider.h"
+#include "storage/rocksdb_wrapper.h"
 #include "utils/audit_logger.h"
 #include "utils/pki_client.h"
+
+#include <openssl/crypto.h>
+#include <openssl/evp.h>
+#include <openssl/hmac.h>
+#include <openssl/rand.h>
 
 #include <atomic>
 #include <chrono>
@@ -29,6 +36,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -43,6 +51,45 @@ using namespace themis::utils;
 
 namespace {
 
+class FailingKeyProvider final : public themis::KeyProvider {
+public:
+    std::vector<uint8_t> getKey(const std::string&) override {
+        throw std::runtime_error("Audit key material unavailable");
+    }
+
+    std::vector<uint8_t> getKey(const std::string&, uint32_t) override {
+        throw std::runtime_error("Audit key material unavailable");
+    }
+
+    uint32_t rotateKey(const std::string&) override {
+        throw std::runtime_error("Audit key material unavailable");
+    }
+
+    std::vector<themis::KeyMetadata> listKeys() override {
+        return {};
+    }
+
+    themis::KeyMetadata getKeyMetadata(
+        const std::string& key_id, uint32_t version) override {
+        themis::KeyMetadata metadata;
+        metadata.key_id = key_id;
+        metadata.version = version;
+        return metadata;
+    }
+
+    void deleteKey(const std::string&, uint32_t) override {}
+
+    bool hasKey(const std::string&, uint32_t) override {
+        return false;
+    }
+
+    uint32_t createKeyFromBytes(
+        const std::string&, const std::vector<uint8_t>&,
+        const themis::KeyMetadata&) override {
+        throw std::runtime_error("Audit key material unavailable");
+    }
+};
+
 AuditLoggerConfig makeConfig(const fs::path& log_path,
                              const fs::path& chain_state_path,
                              bool enable_fsync = false) {
@@ -52,6 +99,8 @@ AuditLoggerConfig makeConfig(const fs::path& log_path,
     cfg.log_path = log_path.string();
     cfg.enable_hash_chain = true;
     cfg.chain_state_file = chain_state_path.string();
+    cfg.checkpoint_anchor_path =
+        (log_path.parent_path() / "protected" / "audit.anchor").string();
     cfg.enable_siem = false;
     cfg.enable_fsync = enable_fsync;
     cfg.max_file_size_bytes = 0;
@@ -86,6 +135,24 @@ void writeLines(const fs::path& path, const std::vector<std::string>& lines) {
     for (const auto& line : lines) {
         out << line << '\n';
     }
+}
+
+std::string encodeBase64(const std::vector<uint8_t>& input) {
+    if (input.size() > static_cast<std::size_t>(
+                          std::numeric_limits<int>::max())) {
+        throw std::overflow_error("Signature exceeds EVP base64 input limit");
+    }
+    const auto encoded_size =
+        static_cast<std::size_t>(4 * ((input.size() + 2) / 3));
+    std::string output(encoded_size, '\0');
+    const int written = EVP_EncodeBlock(
+        reinterpret_cast<unsigned char*>(output.data()),
+        input.data(), static_cast<int>(input.size()));
+    if (written < 0) {
+        throw std::runtime_error("Failed to encode audit signature");
+    }
+    output.resize(static_cast<std::size_t>(written));
+    return output;
 }
 
 std::string decodeBase64(std::string_view input) {
@@ -200,21 +267,92 @@ protected:
         fs::create_directories(tmp_dir_);
         log_path_ = tmp_dir_ / "audit.jsonl";
         chain_state_path_ = tmp_dir_ / "audit_chain.json";
+
+        signing_key_ = std::make_shared<std::vector<uint8_t>>(32);
+        ASSERT_EQ(RAND_bytes(
+                      signing_key_->data(),
+                      static_cast<int>(signing_key_->size())), 1);
+
+        VCCPKIClient::setSignHashFn(
+            [key = signing_key_](
+                const std::vector<uint8_t>& hash) -> SignatureResult {
+                SignatureResult result;
+                result.algorithm = "HMAC-SHA256";
+                result.cert_serial = "WAVEC-TEST-CERT";
+                std::vector<uint8_t> signature(EVP_MD_size(EVP_sha256()));
+                unsigned int signature_size = 0;
+                if (HMAC(
+                        EVP_sha256(), key->data(),
+                        static_cast<int>(key->size()), hash.data(),
+                        hash.size(), signature.data(),
+                        &signature_size) == nullptr) {
+                    return result;
+                }
+                signature.resize(signature_size);
+                result.signature_b64 = encodeBase64(signature);
+                result.ok = true;
+                return result;
+            });
+        VCCPKIClient::setVerifyHashFn(
+            [key = signing_key_](
+                const std::vector<uint8_t>& hash,
+                const SignatureResult& signature) {
+                const auto decoded = decodeBase64(signature.signature_b64);
+                std::vector<uint8_t> expected(EVP_MD_size(EVP_sha256()));
+                unsigned int expected_size = 0;
+                if (HMAC(
+                        EVP_sha256(), key->data(),
+                        static_cast<int>(key->size()), hash.data(),
+                        hash.size(), expected.data(),
+                        &expected_size) == nullptr) {
+                    return false;
+                }
+                expected.resize(expected_size);
+                return decoded.size() == expected.size() &&
+                       CRYPTO_memcmp(
+                           decoded.data(), expected.data(),
+                           expected.size()) == 0;
+            });
+        PKIConfig pki_config;
+        pki_config.signature_algorithm = "HMAC-SHA256";
+        pki_ = std::make_shared<VCCPKIClient>(std::move(pki_config));
+        fs::create_directories(tmp_dir_ / "protected");
+        ASSERT_NO_THROW(AuditLogger::provisionCheckpointAnchor(
+            pki_, makeConfig(log_path_, chain_state_path_)));
+
+        themis::RocksDBWrapper::Config db_config;
+        db_config.db_path = (tmp_dir_ / "keys").string();
+        db_ = std::make_shared<themis::RocksDBWrapper>(db_config);
+        ASSERT_TRUE(db_->open());
+        key_provider_ = std::make_shared<themis::security::PKIKeyProvider>(
+            db_, "audit-wavec-production-test");
+        encryption_ = std::make_shared<themis::FieldEncryption>(key_provider_);
     }
 
     void TearDown() override {
+        VCCPKIClient::setSignHashFn({});
+        VCCPKIClient::setVerifyHashFn({});
+        encryption_.reset();
+        key_provider_.reset();
+        db_.reset();
+        signing_key_.reset();
         fs::remove_all(tmp_dir_);
     }
 
     AuditLogger makeLogger(bool enable_fsync = false) const {
-        return AuditLogger(std::shared_ptr<themis::FieldEncryption>{},
-                           std::shared_ptr<VCCPKIClient>{},
+        return AuditLogger(encryption_,
+                           pki_,
                            makeConfig(log_path_, chain_state_path_, enable_fsync));
     }
 
     fs::path tmp_dir_;
     fs::path log_path_;
     fs::path chain_state_path_;
+    std::shared_ptr<VCCPKIClient> pki_;
+    std::shared_ptr<themis::RocksDBWrapper> db_;
+    std::shared_ptr<themis::security::PKIKeyProvider> key_provider_;
+    std::shared_ptr<themis::FieldEncryption> encryption_;
+    std::shared_ptr<std::vector<uint8_t>> signing_key_;
 };
 
 TEST_F(AuditWaveCProductionTest, VerifierRedactsNonFilePathsFromErrors) {
@@ -236,12 +374,15 @@ TEST_F(AuditWaveCProductionTest, ErrorContextRedactsFilesystemPaths) {
         ASSERT_TRUE(file.good());
     }
 
-    auto config = makeConfig(blocking_file / "audit.jsonl", tmp_dir_ / "chain.json");
-    AuditLogger logger({}, {}, std::move(config));
+    auto config = makeConfig(log_path_, tmp_dir_ / "chain.json");
+    config.secondary_log_path = (blocking_file / "audit.jsonl").string();
+    AuditLogger logger({}, pki_, std::move(config));
     const auto original_stderr = std::cerr.rdbuf();
     std::ostringstream error_output;
     std::cerr.rdbuf(error_output.rdbuf());
-    logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read"));
+    EXPECT_THROW(
+        logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read")),
+        std::runtime_error);
     std::cerr.rdbuf(original_stderr);
 
     EXPECT_NE(error_output.str().find("Unexpected error in logEvent while persisting audit data"),
@@ -250,71 +391,70 @@ TEST_F(AuditWaveCProductionTest, ErrorContextRedactsFilesystemPaths) {
 }
 
 TEST_F(AuditWaveCProductionTest, EncryptedPkiDiagnosticRedactsExceptionPaths) {
-    auto key_provider = std::make_shared<themis::MockKeyProvider>();
-    key_provider->createKey("audit", 1);
-    auto encryption = std::make_shared<themis::FieldEncryption>(key_provider);
-
     themis::utils::PKIConfig pki_config;
     pki_config.service_id = "audit-redaction-test";
     auto pki = std::make_shared<VCCPKIClient>(pki_config);
 
     const auto private_path = (tmp_dir_ / "private" / "signing-key.pem").string();
-    VCCPKIClient::setSignHashFn([private_path](const std::vector<uint8_t>&) -> SignatureResult {
+    std::atomic<int> signing_attempts{0};
+    VCCPKIClient::setSignHashFn(
+        [private_path, &signing_attempts](
+            const std::vector<uint8_t>&) -> SignatureResult {
+        if (++signing_attempts <= 2) {
+            SignatureResult ready;
+            ready.ok = true;
+            ready.signature_b64 = "test-readiness-signature";
+            return ready;
+        }
         throw std::runtime_error("Unable to read signing key: " + private_path);
     });
     struct ResetSignHashCallback {
         ~ResetSignHashCallback() { VCCPKIClient::setSignHashFn({}); }
     } reset_callback;
+    VCCPKIClient::setVerifyHashFn(
+        [](const std::vector<uint8_t>&, const SignatureResult& signature) {
+            return signature.ok;
+        });
+    struct ResetVerifyHashCallback {
+        ~ResetVerifyHashCallback() { VCCPKIClient::setVerifyHashFn({}); }
+    } reset_verify_callback;
 
     auto config = makeConfig(log_path_, chain_state_path_);
     config.encrypt_then_sign = true;
     config.key_id = "audit";
-    AuditLogger logger(encryption, pki, std::move(config));
-    logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read"));
+    AuditLogger logger(encryption_, pki, std::move(config));
+    EXPECT_THROW(
+        logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read")),
+        std::runtime_error);
 
     std::ifstream log_file(log_path_);
     ASSERT_TRUE(log_file.good());
     const std::string contents((std::istreambuf_iterator<char>(log_file)),
                                std::istreambuf_iterator<char>());
-    EXPECT_NE(contents.find("DIAGNOSTIC_ERROR"), std::string::npos);
     EXPECT_EQ(contents.find(private_path), std::string::npos);
-    EXPECT_NE(contents.find("PKI signing failed while preparing encrypted audit payload"),
-              std::string::npos);
+    EXPECT_TRUE(contents.empty());
 }
 
 TEST_F(AuditWaveCProductionTest, EncryptionFailureNeverFallsBackToPlaintext) {
-    auto key_provider = std::make_shared<themis::MockKeyProvider>();
-    auto encryption = std::make_shared<themis::FieldEncryption>(key_provider);
-
+    auto failing_encryption = std::make_shared<themis::FieldEncryption>(
+        std::make_shared<FailingKeyProvider>());
     auto config = makeConfig(log_path_, chain_state_path_);
     config.encrypt_then_sign = true;
-    config.key_id = "missing-audit-key";
-    AuditLogger logger(encryption, {}, std::move(config));
-
-    std::ostringstream error_output;
-    const auto original_stderr = std::cerr.rdbuf(error_output.rdbuf());
-    EXPECT_NO_THROW(logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read")));
-    std::cerr.rdbuf(original_stderr);
-    EXPECT_FALSE(fs::exists(log_path_));
-    EXPECT_NE(error_output.str().find("Encryption failed while preparing encrypted audit payload"),
-              std::string::npos);
-    EXPECT_EQ(error_output.str().find("tester"), std::string::npos);
+    config.key_id = "audit";
+    EXPECT_THROW(
+        (AuditLogger(failing_encryption, pki_, std::move(config))),
+        std::runtime_error);
+    EXPECT_EQ(countNonEmptyLines(log_path_), 0u);
 }
 
 TEST_F(AuditWaveCProductionTest, MissingEncryptionProviderNeverFallsBackToPlaintext) {
     auto config = makeConfig(log_path_, chain_state_path_);
     config.encrypt_then_sign = true;
     config.key_id = "audit";
-    AuditLogger logger({}, {}, std::move(config));
-
-    std::ostringstream error_output;
-    const auto original_stderr = std::cerr.rdbuf(error_output.rdbuf());
-    EXPECT_NO_THROW(logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read")));
-    std::cerr.rdbuf(original_stderr);
+    EXPECT_THROW(
+        (AuditLogger({}, {}, std::move(config))),
+        std::invalid_argument);
     EXPECT_FALSE(fs::exists(log_path_));
-    EXPECT_NE(error_output.str().find("no encryption provider is available"),
-              std::string::npos);
-    EXPECT_EQ(error_output.str().find("tester"), std::string::npos);
 }
 
 TEST_F(AuditWaveCProductionTest, EncryptionFailureLeavesExistingAuditChainUnchanged) {
@@ -326,8 +466,9 @@ TEST_F(AuditWaveCProductionTest, EncryptionFailureLeavesExistingAuditChainUnchan
 
     auto config = makeConfig(log_path_, chain_state_path_);
     config.encrypt_then_sign = true;
-    AuditLogger logger({}, {}, std::move(config));
-    logger.logEvent(makeEvent("AUDIT_TEST", "rejected", "resource", "read"));
+    EXPECT_THROW(
+        (AuditLogger({}, pki_, std::move(config))),
+        std::invalid_argument);
 
     EXPECT_EQ(readLines(log_path_), before);
     EXPECT_TRUE(existing_logger.verifyChainIntegrity());
@@ -415,28 +556,35 @@ TEST_F(AuditWaveCProductionTest, RecoveryAfterPartialLogTruncationDetectsTamper)
     lines.erase(lines.begin() + 5);
     writeLines(log_path_, lines);
 
-    auto verifier = makeLogger();
-    EXPECT_FALSE(verifier.verifyChainIntegrity());
+    EXPECT_THROW(makeLogger(), std::runtime_error);
+}
+
+TEST_F(AuditWaveCProductionTest, ConstructionFailsClosedForTamperedChain) {
+    auto logger = makeLogger();
+    logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read"));
+    logger.logEvent(makeEvent("AUDIT_TEST", "tester2", "resource", "write"));
+    auto lines = readLines(log_path_);
+    ASSERT_EQ(lines.size(), 2u);
+
+    auto first = nlohmann::json::parse(lines.front());
+    first["payload"]["data_b64"] = "e30=";
+    writeLines(log_path_, {first.dump(), lines[1]});
+
+    EXPECT_THROW(makeLogger(), std::runtime_error);
 }
 
 TEST_F(AuditWaveCProductionTest, VerifiesExistingChainAndDetectsModifiedPayload) {
-    nlohmann::json first = {
-        {"chain_entry", 1},
-        {"payload", {{"data", {{"action", "read"}}}, {"type", "plaintext"}}},
-        {"prev_hash", std::string(64, '0')},
-        {"ts", 1}
-    };
-    const nlohmann::json second = {
-        {"chain_entry", 2},
-        {"prev_hash", "43dad5f825821b99fc7b2f57c9f7253e54785217cd69d774955ca25ea03e0076"},
-        {"ts", 2}
-    };
-    writeLines(log_path_, {first.dump(), second.dump()});
     auto logger = makeLogger();
+    logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read"));
+    logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "write"));
     ASSERT_TRUE(logger.verifyChainIntegrity());
+    auto lines = readLines(log_path_);
+    ASSERT_EQ(lines.size(), 2u);
+    auto first = nlohmann::json::parse(lines[0]);
+    const auto second = lines[1];
 
-    first["payload"]["data"]["action"] = "write";
-    writeLines(log_path_, {first.dump(), second.dump()});
+    first["payload"]["data_b64"] = "e30=";
+    writeLines(log_path_, {first.dump(), second});
     EXPECT_FALSE(logger.verifyChainIntegrity());
 
     const auto report = logger.generateComplianceReport(
@@ -528,7 +676,7 @@ TEST_F(AuditWaveCProductionTest, ExportQueueBoundedGrowthUnderBackpressure) {
     AuditLoggerConfig cfg = makeConfig(log_path_, chain_state_path_);
     cfg.max_queued_events = 64;
     AuditLogger logger(std::shared_ptr<themis::FieldEncryption>{},
-                       std::shared_ptr<VCCPKIClient>{},
+                       pki_,
                        cfg);
 
     for (int i = 0; i < 64; ++i) {
@@ -543,8 +691,10 @@ TEST_F(AuditWaveCProductionTest, ExportQueueBoundedGrowthUnderBackpressure) {
     const auto before = readLines(log_path_);
     ASSERT_EQ(before.size(), cfg.max_queued_events);
     const auto state_before = logger.getChainState();
-    logger.logEvent(makeEvent("BULK_EXPORT", "load_generator",
-                              "/export/overflow", "export"));
+    EXPECT_THROW(
+        logger.logEvent(makeEvent("BULK_EXPORT", "load_generator",
+                                  "/export/overflow", "export")),
+        std::runtime_error);
 
     EXPECT_EQ(readLines(log_path_), before);
     EXPECT_EQ(logger.getChainState(), state_before);
@@ -558,17 +708,15 @@ TEST_F(AuditWaveCProductionTest, FailedAppendDoesNotAdvanceChain) {
         ASSERT_TRUE(file.good());
     }
 
-    auto config = makeConfig(blocking_file / "audit.jsonl", chain_state_path_);
-    AuditLogger logger({}, {}, std::move(config));
+    auto config = makeConfig(log_path_, chain_state_path_);
+    config.secondary_log_path = (blocking_file / "audit.jsonl").string();
+    AuditLogger logger({}, pki_, std::move(config));
     const auto before = logger.getChainState();
-    logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read"));
+    EXPECT_THROW(
+        logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read")),
+        std::runtime_error);
     EXPECT_EQ(logger.getChainState(), before);
-    EXPECT_FALSE(fs::exists(chain_state_path_));
-
-    ASSERT_TRUE(fs::remove(blocking_file));
-    logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read"));
-    EXPECT_EQ(logger.getChainState().value("entry_count", 0u), 1u);
-    EXPECT_TRUE(logger.verifyChainIntegrity());
+    EXPECT_TRUE(fs::exists(chain_state_path_));
 }
 
 TEST_F(AuditWaveCProductionTest, ConcurrentWritersPreserveChainOrder) {
@@ -600,11 +748,14 @@ TEST_F(AuditWaveCProductionTest, InvalidMirrorPathDoesNotAppendPrimaryRecord) {
 
     auto config = makeConfig(log_path_, chain_state_path_);
     config.secondary_log_path = (blocking_file / "mirror.jsonl").string();
-    AuditLogger logger({}, {}, std::move(config));
+    AuditLogger logger({}, pki_, std::move(config));
     const auto before = logger.getChainState();
-    logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read"));
+    EXPECT_THROW(
+        logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read")),
+        std::runtime_error);
 
-    EXPECT_FALSE(fs::exists(log_path_));
+    EXPECT_TRUE(fs::exists(log_path_));
+    EXPECT_TRUE(readLines(log_path_).empty());
     EXPECT_EQ(logger.getChainState(), before);
 }
 

@@ -387,6 +387,79 @@ TEST_F(APIGatewayTest, ShardRouteWithInvalidUrnFallsBackToLocal) {
     EXPECT_TRUE(local_called);
 }
 
+TEST_F(APIGatewayTest, DistributedRouteRejectsMissingScope) {
+    namespace http = boost::beast::http;
+
+    themis::AuthMiddleware::TokenConfig token;
+    token.token = "read-only-token";
+    token.user_id = "reader";
+    token.tenant_id = "tenant-a";
+    token.scopes = {"data:read"};
+    auth_->addToken(token);
+
+    APIGateway::Config config;
+    config.enable_sharding = true;
+    config.enable_rate_limiting = false;
+    config.enable_load_shedding = false;
+    auto router = std::make_shared<themis::sharding::ShardRouter>(
+        nullptr, nullptr, themis::sharding::ShardRouter::Config{});
+    auto gw = std::make_unique<APIGateway>(
+        config, auth_, rate_limiter_, load_shedder_, router);
+
+    http::request<http::string_body> req{
+        http::verb::put,
+        "/entities/urn:themis:relational:tenant-a:users:"
+        "550e8400-e29b-41d4-a716-446655440000",
+        11};
+    req.set(http::field::authorization, "Bearer read-only-token");
+    bool local_called = false;
+    auto response = gw->handleRequest(
+        req,
+        [&local_called](const auto& r) {
+            local_called = true;
+            return http::response<http::string_body>{
+                http::status::ok, r.version()};
+        });
+
+    EXPECT_EQ(response.result(), http::status::forbidden);
+    EXPECT_FALSE(local_called);
+}
+
+TEST_F(APIGatewayTest, DistributedRouteRequiresExactPolicyEngine) {
+    namespace http = boost::beast::http;
+
+    themis::AuthMiddleware::TokenConfig token;
+    token.token = "writer-token";
+    token.user_id = "writer";
+    token.tenant_id = "tenant-a";
+    token.scopes = {"data:write"};
+    auth_->addToken(token);
+
+    APIGateway::Config config;
+    config.enable_sharding = true;
+    config.enable_rate_limiting = false;
+    config.enable_load_shedding = false;
+    auto router = std::make_shared<themis::sharding::ShardRouter>(
+        nullptr, nullptr, themis::sharding::ShardRouter::Config{});
+    auto gw = std::make_unique<APIGateway>(
+        config, auth_, rate_limiter_, load_shedder_, router);
+
+    http::request<http::string_body> req{
+        http::verb::put,
+        "/entities/urn:themis:relational:tenant-a:users:"
+        "550e8400-e29b-41d4-a716-446655440000",
+        11};
+    req.set(http::field::authorization, "Bearer writer-token");
+    auto response = gw->handleRequest(
+        req,
+        [](const auto& r) {
+            return http::response<http::string_body>{
+                http::status::ok, r.version()};
+        });
+
+    EXPECT_EQ(response.result(), http::status::service_unavailable);
+}
+
 
 /**
  * @brief Regression test: deprecation headers must fire even when the request
