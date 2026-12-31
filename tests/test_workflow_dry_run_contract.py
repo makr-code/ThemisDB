@@ -155,9 +155,12 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         script = (ROOT / "scripts" / "run_wave_a_gpu_tests.sh").read_text(
             encoding="utf-8"
         )
-        self.assertIn("unset CMAKE_TOOLCHAIN_FILE VCPKG_ROOT", script)
-        self.assertGreaterEqual(script.count("-DTHEMIS_ENABLE_LLM=OFF"), 2)
-        self.assertGreaterEqual(script.count("-DCMAKE_TOOLCHAIN_FILE="), 2)
+        self.assertIn('set -euo pipefail', script)
+        self.assertIn("-DTHEMIS_BUILD_TESTS=ON", script)
+        self.assertIn("-DTHEMIS_ENABLE_LLM=OFF", script)
+        self.assertIn('ctest --test-dir "$build_dir"', script)
+        self.assertIn("--output", script)
+        self.assertNotIn("|| true", script)
 
     def test_heavy_analysis_uses_periodic_triggers_not_all_pushes(self) -> None:
         for name in ("msvc.yml", "build-sanitizer-nightly.yml", "wave-a-gpu-ci-execution.yml"):
@@ -204,11 +207,36 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertEqual(workflow["permissions"], {"actions": "read", "contents": "read"})
         job = workflow["jobs"]["inspect-latest-develop-evidence"]
         script = job["steps"][0]["run"]
-        self.assertIn("current develop commit", script)
-        self.assertIn(".head_sha == $sha", script)
+        self.assertIn("Current develop commit", script)
+        self.assertNotIn(".head_sha == $sha", script)
+        self.assertIn("Evidence commit", script)
         self.assertIn("Missing required CTest evidence artifact", script)
         self.assertIn("expired or has no expiry metadata", script)
         self.assertIn("for platform in linux windows", script)
+
+    def test_latest_ci_failure_contracts_are_explicit(self) -> None:
+        coverage = (
+            WORKFLOWS / "coverage-report-nightly.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("libtbb-dev", coverage)
+
+        sanitizer = load_workflow("build-sanitizer-nightly.yml")
+        self.assertIs(sanitizer["concurrency"]["cancel-in-progress"], False)
+        sanitizer_text = (WORKFLOWS / "build-sanitizer-nightly.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("--parallel 4", sanitizer_text)
+        self.assertNotIn("--parallel 8", sanitizer_text)
+
+        governance = (
+            WORKFLOWS / "compliance-governance-gates.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("--observe-only", governance)
+
+        cmake_dependencies = (
+            ROOT / "cmake" / "Dependencies.cmake"
+        ).read_text(encoding="utf-8")
+        self.assertIn("oneTBB is required when THEMIS_ENABLE_LLM=ON", cmake_dependencies)
 
     def test_mainline_windows_ctest_scopes_pushes_and_preserves_scheduled_full_suite(self) -> None:
         workflow = load_workflow("reusable-mainline-validation-gates.yml")
@@ -829,7 +857,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_run'", advance["run"])
         self.assertIn("inputs.dry_run == false", advance["run"])
         self.assertIn("--apply", advance["run"])
-        self.assertEqual(advance["env"]["GH_TOKEN"], "${{ github.token }}")
+        self.assertEqual(advance["env"]["GH_TOKEN"], "${{ secrets.THEMIS_TOKEN }}")
         self.assertEqual(
             advance["env"]["COPILOT_OAUTH_TOKEN"],
             "${{ secrets.THEMIS_TOKEN }}",

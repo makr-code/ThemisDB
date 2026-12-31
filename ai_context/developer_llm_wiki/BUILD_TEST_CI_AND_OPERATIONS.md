@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-30"
+Last Updated: "2026-12-31"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-30
+Datum: 2026-12-31
 Status: Active
 
 ## CI/CD topology audit (2026-12-21)
@@ -70,6 +70,14 @@ Status: Active
   revision does not provide an `x-gha` binary source. CMake summaries report
   compiler backend, requests/hits/misses/rate, dependency state and restored
   vcpkg archive count.
+- CTest evidence retention validates the newest successful `develop` Mainline
+  run and reports branch-tip lag instead of failing while the current SHA is
+  still building. Benchmark coverage uses explicit module registration and no
+  retained migrated root copies. Wave A CPU fallback execution produces a named
+  result for each registered suite and fails on missing binaries/results.
+- Scheduled maturity and exit-criteria jobs use `--observe-only` to retain an
+  explicit `NOT READY` report without converting ordinary `develop` monitoring
+  into a GA gate. Release/RC verification remains fail-closed.
 - Mainline modular query no longer owns
   `src/aql/docs_assistant_functions.cpp`. The AQL registration and
   `src/llm/docs_assistant.cpp` implementation are owned by `themis_llm` core.
@@ -989,7 +997,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/build-sanitizer-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `a4b466e879d093fb`
+- Hash: `f1f1d35e301ee4da`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-wave-a-gpu.yml
@@ -1014,7 +1022,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/compliance-governance-gates.yml
 - Kategorie: build_test_ci
-- Hash: `787343b5c6744e9f`
+- Hash: `19b2b1637baae2d0`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/compliance-supply-chain.yml
@@ -1029,7 +1037,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/coverage-report-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `37f2d909e65d2279`
+- Hash: `0995ae5e89b27657`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/crda.yml
@@ -1069,7 +1077,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/gate-pr-core.yml
 - Kategorie: build_test_ci
-- Hash: `523ff899466e77f5`
+- Hash: `43a5e2e79db86c3c`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-doc-metadata.yml
@@ -1204,12 +1212,12 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/maintenance-copilot-roadmap-queue.yml
 - Kategorie: build_test_ci
-- Hash: `538189db7e6b9232`
+- Hash: `64dc67aa9af934b5`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-ctest-evidence-monitor.yml
 - Kategorie: build_test_ci
-- Hash: `6b3c98ad3762868f`
+- Hash: `5f97cff6751cf9f2`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-developer-diaries.yml
@@ -1289,7 +1297,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/publish-wiki.yml
 - Kategorie: build_test_ci
-- Hash: `5f1bb894ba1f0471`
+- Hash: `8a8da7e0b349e7dd`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-build-matrix.yml

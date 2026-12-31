@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-21"
-Last Updated: "2026-12-30"
+Last Updated: "2026-12-31"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 # GitHub Actions Workflows Inventory
 
-**Generated:** 2026-12-30 11:10:33
+**Generated:** 2026-12-31 09:02:00
 
 **Total Workflows:** 114
 
@@ -624,7 +624,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Concurrency:**
 - group: ci-sanitizer-nightly-${{ github.ref }}
-- cancel-in-progress: True
+- cancel-in-progress: False
 
 **Actions Used (4):**
 - `./.github/actions/write-run-summary`
@@ -1242,7 +1242,7 @@ Exact model backend not verifiable from final document text alone.
 **Triggers:**
 - Events: pull_request, workflow_dispatch
 - Branches: develop, community, enterprise, hyperscaler, military, minimal
-- Paths: 56 path filters
+- Paths: 60 path filters
 - Types: opened, edited, synchronize, reopened
 
 **Jobs (14):**
@@ -2818,10 +2818,8 @@ Exact model backend not verifiable from final document text alone.
 **Path:** `.github\workflows\publish-wiki.yml`
 
 **Triggers:**
-- Events: workflow_run, schedule, workflow_dispatch
-- Branches: develop
+- Events: schedule, workflow_dispatch
 - Schedule: 5 1 * * *
-- Types: completed
 
 **Jobs (2):**
 - `build-wiki`: Validate: Build staged wiki (runs-on: ubuntu-24.04)

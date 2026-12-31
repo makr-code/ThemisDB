@@ -1678,7 +1678,7 @@ TEST_F(ApiIntegrationTest, NdjsonOneConcernPublishesTransactionalWalOutbox) {
     config.feature_replication = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        nullptr, nullptr, nullptr, config, nullptr,
         wal_manager);
 
     http::request<http::string_body> request{
@@ -2517,7 +2517,7 @@ TEST_F(ApiIntegrationTest,
     config.feature_replication = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        field_encryption, key_provider, nullptr, config, nullptr, nullptr,
+        field_encryption, key_provider, nullptr, config, nullptr,
         wal_manager, replication_coordinator);
 
     http::request<http::string_body> seed_request{
@@ -2583,7 +2583,7 @@ TEST_F(ApiIntegrationTest,
     config.trusted_single_tenant_mode = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        nullptr, nullptr, nullptr, config, nullptr,
         wal_manager);
 
     http::request<http::string_body> seed_request{
@@ -2662,7 +2662,7 @@ TEST_F(ApiIntegrationTest,
     config.feature_replication = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        nullptr, nullptr, nullptr, config, nullptr,
         wal_manager, coordinator, nullptr, nullptr, nullptr, nullptr,
         relay);
 
@@ -2719,7 +2719,7 @@ TEST_F(ApiIntegrationTest,
     config.feature_replication = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        nullptr, nullptr, nullptr, config, nullptr,
         wal_manager, coordinator, nullptr, nullptr, nullptr, nullptr,
         relay);
 
@@ -2769,7 +2769,7 @@ TEST_F(ApiIntegrationTest,
     config.feature_replication = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        nullptr, nullptr, nullptr, config, nullptr,
         wal_manager, replication_coordinator);
 
     http::request<http::string_body> request{
@@ -2823,7 +2823,7 @@ TEST_F(ApiIntegrationTest, EntityBatch_OneConcernPublishesWalLocally) {
     config.feature_replication = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        nullptr, nullptr, nullptr, config, nullptr,
         wal_manager);
 
     http::request<http::string_body> request{
@@ -2902,7 +2902,7 @@ TEST_F(ApiIntegrationTest,
     config.trusted_single_tenant_mode = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        nullptr, nullptr, nullptr, config, nullptr,
         wal_manager);
 
     http::request<http::string_body> request{
@@ -3123,7 +3123,7 @@ TEST_F(ApiIntegrationTest, EntityPutLogicalWalUsesEncryptedRepresentation) {
     config.feature_replication = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        field_encryption, key_provider, nullptr, config, nullptr, nullptr,
+        field_encryption, key_provider, nullptr, config, nullptr,
         wal_manager, replication_coordinator);
 
     http::request<http::string_body> request{
@@ -3290,7 +3290,7 @@ TEST_F(ApiIntegrationTest,
     config.feature_replication = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        nullptr, nullptr, nullptr, config, nullptr,
         wal_manager, replication_coordinator);
 
     http::request<http::string_body> one_put_request{

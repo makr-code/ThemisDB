@@ -87,12 +87,6 @@
       "canonical_sha256": "1bd4628ef8082bb40640a3008fb3e53a768db35d5bb6edfb4d70d03926d4e50c"
     },
     {
-      "root": "bench_changefeed_throughput.cpp",
-      "canonical": "cdc/bench_changefeed_throughput.cpp",
-      "root_sha256": "73235f74b81db7f76703c2888b6c4679bb666b74634f0639892f043d7cd6619a",
-      "canonical_sha256": "2c879762478ee98c291724674ff76a53cd452d6dc468274b3680423a5b01aff7"
-    },
-    {
       "root": "bench_compliance_security_governance.cpp",
       "canonical": "security/bench_compliance_security_governance.cpp",
       "root_sha256": "adbe431e61575756323516bcc153eb7d876a16ee5325b5772a26173af2d8c676",
@@ -537,12 +531,6 @@
       "canonical_sha256": "74994e321204857ef502d974171722dd84756ebfc0d3aece883cc49b01a14535"
     },
     {
-      "root": "bench_scalability_comprehensive.cpp",
-      "canonical": "base/bench_scalability_comprehensive.cpp",
-      "root_sha256": "1034e915782cc537e4840b524ba251d3f1062ae22bd10a06e67fa3be3954111a",
-      "canonical_sha256": "6ed71455f3363ad1635192a8a8c787cbdf66f3f1350470e47fca44f1e13bcfd1"
-    },
-    {
       "root": "bench_shard_resource_manager.cpp",
       "canonical": "sharding/bench_shard_resource_manager.cpp",
       "root_sha256": "31602ce12c26efe07130a291b46e7230a5243ac9031376fa912f785eb7e1329d",
@@ -601,12 +589,6 @@
       "canonical": "scheduler/bench_thread_pool_saturation.cpp",
       "root_sha256": "c6a17dfd92fbfde51633116af5417cdf32f596606fee8125b3b4b9dd0d7b91eb",
       "canonical_sha256": "1151009b992ea7416c92586acfc43b382e70c117f9dfba45e124cdd686757fe4"
-    },
-    {
-      "root": "bench_tpcc.cpp",
-      "canonical": "tpc/bench_tpcc.cpp",
-      "root_sha256": "9fb66eac768ddd1c4c08539ef2b8ce5221fe94f3fcf75dd6e1ebb7f956f68075",
-      "canonical_sha256": "2ac41234af08781075b2a523a61d72c7ca95263c43af6145bbc01750f7fa70bc"
     },
     {
       "root": "bench_tpch.cpp",
@@ -673,12 +655,6 @@
       "canonical": "storage/bench_wal_stress.cpp",
       "root_sha256": "c5cca139bdedc77863087241d774837caa3cfac067a51cc1340f131cba904d34",
       "canonical_sha256": "274fc9ded21fecc04069c8530f2095d95c808171ee448af7b2ebdda8a4a8d565"
-    },
-    {
-      "root": "bench_ycsb.cpp",
-      "canonical": "ycsb/bench_ycsb.cpp",
-      "root_sha256": "c7a69705bdb0f9ea95033fab9abc9785cb446dc710c46e2df4dcb04701510175",
-      "canonical_sha256": "06c4f8c84fc77db20f50e5983cb6f80d9658b0ec22b748a79462a14021365d05"
     },
     {
       "root": "benchmark_distributed_hybrid_search.cpp",

@@ -1,7 +1,7 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-12-30T10:10:34+00:00",
+  "generated_at": "2026-12-31T08:02:01+00:00",
   "source_count": 9766,
   "sources": [
     {
@@ -77,9 +77,9 @@
     {
       "path": ".github/workflows/build-sanitizer-nightly.yml",
       "category": "build_test_ci",
-      "size": 12531,
-      "sha256": "a4b466e879d093fb4f15523ca6916ea7b342f8ea34ac2d1ae2d94567f1a0961a",
-      "modified_utc": "2026-12-30T09:51:13+00:00"
+      "size": 12532,
+      "sha256": "f1f1d35e301ee4dac363ee3678ef74c7d3033cb1ede86d161b1efd12a3f69f28",
+      "modified_utc": "2026-12-31T06:33:02+00:00"
     },
     {
       "path": ".github/workflows/build-wave-a-gpu.yml",
@@ -112,9 +112,9 @@
     {
       "path": ".github/workflows/compliance-governance-gates.yml",
       "category": "build_test_ci",
-      "size": 57930,
-      "sha256": "787343b5c6744e9f73503ffd2475c1100e321cf74ce2c959e35ca657671d8105",
-      "modified_utc": "2026-12-30T09:51:13+00:00"
+      "size": 57959,
+      "sha256": "19b2b1637baae2d0dc894cb2ef1b42a64dd8c7a6bfe29a57dd6639ad7fce8fa1",
+      "modified_utc": "2026-12-31T06:33:31+00:00"
     },
     {
       "path": ".github/workflows/compliance-supply-chain.yml",
@@ -133,9 +133,9 @@
     {
       "path": ".github/workflows/coverage-report-nightly.yml",
       "category": "build_test_ci",
-      "size": 67306,
-      "sha256": "37f2d909e65d2279624df9e520cf47b1fb16a23d18f70de4240e5fada6b718f0",
-      "modified_utc": "2026-12-30T09:51:13+00:00"
+      "size": 67317,
+      "sha256": "0995ae5e89b27657691120d6b0e1b9a8cbb8eedd06cbcb4ca47ce9be1bb80a93",
+      "modified_utc": "2026-12-31T06:31:39+00:00"
     },
     {
       "path": ".github/workflows/crda.yml",
@@ -189,9 +189,9 @@
     {
       "path": ".github/workflows/gate-pr-core.yml",
       "category": "build_test_ci",
-      "size": 55170,
-      "sha256": "523ff899466e77f50d095dce8142c96acd2a89dd1a245437a2133f3d5528bd37",
-      "modified_utc": "2026-12-30T09:51:13+00:00"
+      "size": 55350,
+      "sha256": "43a5e2e79db86c3cdf84c8432bcbe379ee149e7e5e82f1a0e6347344ef69c3c6",
+      "modified_utc": "2026-12-31T06:17:53+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-doc-metadata.yml",
@@ -378,16 +378,16 @@
     {
       "path": ".github/workflows/maintenance-copilot-roadmap-queue.yml",
       "category": "build_test_ci",
-      "size": 4013,
-      "sha256": "538189db7e6b9232ff4d2148c5524879773c2fc47f5fdbdc507377e87aaa6a8e",
-      "modified_utc": "2026-12-30T09:51:13+00:00"
+      "size": 4021,
+      "sha256": "64dc67aa9af934b57d8f762ec65f4ae7c265aa319dd0d2c5ae9151c5c048c3a3",
+      "modified_utc": "2026-12-31T06:33:01+00:00"
     },
     {
       "path": ".github/workflows/maintenance-ctest-evidence-monitor.yml",
       "category": "build_test_ci",
-      "size": 2785,
-      "sha256": "6b3c98ad3762868f60e35fff1f767687d9250d77734ef064069d6581c64a4b7a",
-      "modified_utc": "2026-12-19T18:54:53+00:00"
+      "size": 3072,
+      "sha256": "5f97cff6751cf9f2648a127973e8e9631c0cac13865492e1db8d46fb44601866",
+      "modified_utc": "2026-12-31T06:33:01+00:00"
     },
     {
       "path": ".github/workflows/maintenance-developer-diaries.yml",
@@ -497,9 +497,9 @@
     {
       "path": ".github/workflows/publish-wiki.yml",
       "category": "build_test_ci",
-      "size": 20655,
-      "sha256": "5f1bb894ba1f047189585df44abfe7ea36a5dffa2dc278c5e0b38442e0245628",
-      "modified_utc": "2026-12-30T10:09:31+00:00"
+      "size": 20495,
+      "sha256": "8a8da7e0b349e7dd32f3a8a64d4c62b504d69c301da0b2fbbfe9a88d483e129a",
+      "modified_utc": "2026-12-31T06:17:53+00:00"
     },
     {
       "path": ".github/workflows/release-build-matrix.yml",
@@ -791,9 +791,9 @@
     {
       "path": ".github/workflows/wave-a-gpu-ci-execution.yml",
       "category": "build_test_ci",
-      "size": 15196,
-      "sha256": "c436e2fd9bf93da4e037d8cdb1caac364085a9d470350013791371776723957d",
-      "modified_utc": "2026-12-30T09:51:13+00:00"
+      "size": 15222,
+      "sha256": "276f6f7eb93b87071d4636c4a9c275c88f25e09ef162fb82e83b7678cfa829c1",
+      "modified_utc": "2026-12-31T06:32:36+00:00"
     },
     {
       "path": ".github/workflows/wave-a-gpu-phase3-baseline-execution.yml",
@@ -973,9 +973,9 @@
     {
       "path": "ai_context/KNOWLEDGE_LINT_REPORT.md",
       "category": "governance_and_docs",
-      "size": 454,
-      "sha256": "715d4a10254e985683bb2a2cde8da9cd5fa82dfe2471131dfcb89fc078b752d4",
-      "modified_utc": "2026-12-30T10:03:57+00:00"
+      "size": 440,
+      "sha256": "6ed655fe3b54d93c0c3d0060d44bfb95e8ffa87a36655d3b2f42bdb3abe7ae60",
+      "modified_utc": "2026-12-31T06:17:56+00:00"
     },
     {
       "path": "ai_context/MODULES_AND_NAMESPACES.md",
@@ -1106,16 +1106,16 @@
     {
       "path": "ai_context/developer_llm_wiki/ANALYTICS.md",
       "category": "governance_and_docs",
-      "size": 8203,
-      "sha256": "a91f4f715fa7d540c24e156c0662086df1be4aa3da0c56967fdf4986e5f80292",
-      "modified_utc": "2026-12-15T10:52:21+00:00"
+      "size": 8443,
+      "sha256": "af7ac20ab269ead80ab14a7a5088f5018ffc98e9db3ba1f0d07985d7a68a59e5",
+      "modified_utc": "2026-12-31T06:17:56+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/AQL.md",
       "category": "governance_and_docs",
-      "size": 9732,
-      "sha256": "b5f2d73b8499713eb0550bba23a8da35b8f8ab933f86f876eef302d96dedfb85",
-      "modified_utc": "2026-12-13T11:21:38+00:00"
+      "size": 9755,
+      "sha256": "01666569d27f2969932edf26f206958e77d4d77329fe8a2bba07dcf9b4149d3d",
+      "modified_utc": "2026-12-31T06:17:56+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/DEVELOPER_DOC_REFRESH_CONTRACT.md",
@@ -16912,9 +16912,9 @@
     {
       "path": "docs/CI_CD_WORKFLOWS.md",
       "category": "governance_and_docs",
-      "size": 15642,
-      "sha256": "6fc768e4eff43255ba93db33592a32e66b6d3f1f1dbec46ad7e6d64a7b4566ad",
-      "modified_utc": "2026-12-30T10:05:04+00:00"
+      "size": 16283,
+      "sha256": "3698f734fa46995f59c536bef436fb13f538a28323467a1e8102b344a444f156",
+      "modified_utc": "2026-12-31T07:59:57+00:00"
     },
     {
       "path": "docs/CMAKE_BEST_PRACTICES_ANALYSIS.md",
@@ -19936,9 +19936,9 @@
     {
       "path": "docs/ci-cd/workflows-inventory.md",
       "category": "governance_and_docs",
-      "size": 136969,
-      "sha256": "adf2f6dc68b18a43d0ccdf3c2da726e4a7d48e69f39aaa87d31b3b57a0f7b892",
-      "modified_utc": "2026-12-30T10:10:33+00:00"
+      "size": 136915,
+      "sha256": "280cf8d3e7875a19b758500dfc61d6a39345e84a09b25372eb652e6f6ed0b83a",
+      "modified_utc": "2026-12-31T08:02:00+00:00"
     },
     {
       "path": "docs/ci-cd/workflows/01-core/ci-scope-classifier.md",
@@ -21518,9 +21518,9 @@
     {
       "path": "docs/code_maturity_report.md",
       "category": "governance_and_docs",
-      "size": 2757978,
-      "sha256": "2f1eff293370e814190886d15adeed8c831438ea95b89734bfcf76406e97c4a2",
-      "modified_utc": "2026-12-30T09:51:23+00:00"
+      "size": 2757471,
+      "sha256": "c14152c65f19b0e318aa3c8d05ebc7e7cfb598d641fee38f532c3482fde6ea8f",
+      "modified_utc": "2026-12-31T06:18:03+00:00"
     },
     {
       "path": "docs/community/Supporters.md",
@@ -30989,9 +30989,9 @@
     {
       "path": "docs/en/badges/workflow-actions.md",
       "category": "governance_and_docs",
-      "size": 31269,
-      "sha256": "a2d789056794ac52906621fe7bc0c4268703db227ac14dbdd61ab782b3a857dd",
-      "modified_utc": "2026-12-30T09:58:13+00:00"
+      "size": 31554,
+      "sha256": "0bbb9c08d6443e03aaa6464e0bc47a1ba8a3b48ee4d1cbb86e69cb21a0d021aa",
+      "modified_utc": "2026-12-31T06:18:04+00:00"
     },
     {
       "path": "docs/en/base/PRIMARY_SOURCES.md",
@@ -33642,9 +33642,9 @@
     {
       "path": "docs/governance/PUBLISH_WORKFLOW_AUDIT_2026-09-23.md",
       "category": "governance_and_docs",
-      "size": 4698,
-      "sha256": "b09299527fa833d1b751a30842d05fa657dcac3e77fef35fd233ece816f2af5a",
-      "modified_utc": "2026-12-30T10:00:51+00:00"
+      "size": 4696,
+      "sha256": "c03640a43af4f8c940d5efde604f5a7d5dc79b3bd177f355ee03cef98ac88c69",
+      "modified_utc": "2026-12-31T06:18:04+00:00"
     },
     {
       "path": "docs/governance/QUERY_MODULE_STATUS.md",
@@ -33768,9 +33768,9 @@
     {
       "path": "docs/governance/WIKI_PUBLISH_TRACKING_GUIDE.md",
       "category": "governance_and_docs",
-      "size": 5386,
-      "sha256": "e04ebae2cf8ccda59fe942a5f0a2bf16a5442b3a7649d122e0b82b62d5493da1",
-      "modified_utc": "2026-12-30T10:09:24+00:00"
+      "size": 5239,
+      "sha256": "e0adcde3883aec020672608b4422f3501e095c3d3481525b50b70660bbb6baef",
+      "modified_utc": "2026-12-31T06:18:04+00:00"
     },
     {
       "path": "docs/governance/documentation-history/CONTINUOUS_DOCUMENTATION_PROCESS.md",
@@ -36939,9 +36939,9 @@
     {
       "path": "docs/operations/MATURITY_AUTOMATION_RUNBOOK.md",
       "category": "governance_and_docs",
-      "size": 11371,
-      "sha256": "2f998251264b55d95b4e4eea701d1cf81441970ead4ae81ff50c46f6a96e4db2",
-      "modified_utc": "2026-12-13T11:22:11+00:00"
+      "size": 11660,
+      "sha256": "92fd31458420c181da9ed3eddc92c2a52684efe88924140272a183bb20773cdd",
+      "modified_utc": "2026-12-31T07:59:33+00:00"
     },
     {
       "path": "docs/operations/OPERATIONS_HANDBOOK.md",
@@ -40376,9 +40376,9 @@
     {
       "path": "include/analytics/forecasting.h",
       "category": "modules_and_api",
-      "size": 13295,
-      "sha256": "fc922e99bdee835a1a1384a4127de56e9febc69d80679f1e70c96429d4443b10",
-      "modified_utc": "2026-12-21T10:40:54+00:00"
+      "size": 13887,
+      "sha256": "515cf0c3f5e70c42bc8412c813262f1d603654bd53e41dbfae9cb06ac1c91c8f",
+      "modified_utc": "2026-12-31T06:18:08+00:00"
     },
     {
       "path": "include/analytics/incremental_view.h",
@@ -48685,9 +48685,9 @@
     {
       "path": "include/query/functions/process_mining_functions.h",
       "category": "modules_and_api",
-      "size": 17712,
-      "sha256": "cf070a271272e2a06bf45589865df4c72652fa10e95ab4dfa8078234c0239e0d",
-      "modified_utc": "2026-12-21T10:40:55+00:00"
+      "size": 17746,
+      "sha256": "9b97f6a14c7187eebceeaeb1f83bc4322d0ee15c814b66bd79a21217ece4e1d4",
+      "modified_utc": "2026-12-31T06:18:09+00:00"
     },
     {
       "path": "include/query/functions/relational_functions.h",
@@ -57176,16 +57176,16 @@
     {
       "path": "src/analytics/API.md",
       "category": "modules_and_api",
-      "size": 20152,
-      "sha256": "0eda7b76792e9a2d75849b301efd867a3b3e5a008c774d88e93fec53914df278",
-      "modified_utc": "2026-12-15T10:52:21+00:00"
+      "size": 20631,
+      "sha256": "7e88f331da8de88bb227f913876ef979b8454720c764d298cfbde78857e0869c",
+      "modified_utc": "2026-12-31T06:18:11+00:00"
     },
     {
       "path": "src/analytics/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 22401,
-      "sha256": "1f6a5d1065453eb82281b5c6dc00fdb670e1d4bd7b6a99568aa0838300885d2d",
-      "modified_utc": "2026-12-13T11:22:21+00:00"
+      "size": 22591,
+      "sha256": "8b2867be5d1e967c854dd4e9841b29ee23d42d18845e4298ea7c4c0a9b560743",
+      "modified_utc": "2026-12-31T06:18:11+00:00"
     },
     {
       "path": "src/analytics/AUDIT.md",
@@ -57197,9 +57197,9 @@
     {
       "path": "src/analytics/CHANGELOG.md",
       "category": "modules_and_api",
-      "size": 5332,
-      "sha256": "13142719703cebed4667b325d847bdfaa9e2fb3a177b165cb4577b64586f60f4",
-      "modified_utc": "2026-12-13T11:22:21+00:00"
+      "size": 5704,
+      "sha256": "182b5fc408118c815b292a1c17eff9824a57265f187f57470b71f7caf4799b8f",
+      "modified_utc": "2026-12-31T06:18:11+00:00"
     },
     {
       "path": "src/analytics/CLOSURE_CHECKLIST.md",
@@ -57232,16 +57232,16 @@
     {
       "path": "src/analytics/FUTURE_ENHANCEMENTS.md",
       "category": "modules_and_api",
-      "size": 12287,
-      "sha256": "c012c6bbb3aee53d73f9384d181a706194b3211480e47edcc01574a65c267ecc",
-      "modified_utc": "2026-12-15T10:52:21+00:00"
+      "size": 12775,
+      "sha256": "f0d9af9d4bb7af647350a63acb8ece83247f2e0906d33cf1f4e39b904a0a6697",
+      "modified_utc": "2026-12-31T06:18:11+00:00"
     },
     {
       "path": "src/analytics/IMPLEMENTATION.md",
       "category": "modules_and_api",
-      "size": 4932,
-      "sha256": "37bae42c2c3adfcb5db8e5e4c8146f2d6178815c5f7a8185ce3a3a2e594c6894",
-      "modified_utc": "2026-12-13T11:22:21+00:00"
+      "size": 4873,
+      "sha256": "a5358cfa9b953c094ee248ee529efa3376780551d78489e2c8fed49eeae4ffd2",
+      "modified_utc": "2026-12-31T06:18:11+00:00"
     },
     {
       "path": "src/analytics/MODELING.md",
@@ -57267,16 +57267,16 @@
     {
       "path": "src/analytics/MODULE_GUIDE.md",
       "category": "modules_and_api",
-      "size": 3878,
-      "sha256": "b68489d57a9c7f0ecbfcf7bab4b1c8a7e95ea8eeeaeee13edce79c99779b4f85",
-      "modified_utc": "2026-12-13T11:22:21+00:00"
+      "size": 3894,
+      "sha256": "e6716cd9b7150f7e4429ff2e2353154c79d48a124610eb35ca58c4d59e10e8d2",
+      "modified_utc": "2026-12-31T06:18:11+00:00"
     },
     {
       "path": "src/analytics/OPERATIONS.md",
       "category": "modules_and_api",
-      "size": 3480,
-      "sha256": "83d0fd557273193d610bddd5adcce6b504632348d8a0eb1284c7b7d98c4d353a",
-      "modified_utc": "2026-12-13T11:22:21+00:00"
+      "size": 3555,
+      "sha256": "17bf1a4ce7a02eb24d8b8f7a92fb3d075259b62f50025e05f50e19939688ad72",
+      "modified_utc": "2026-12-31T06:18:11+00:00"
     },
     {
       "path": "src/analytics/PERFORMANCE_EXPECTATIONS.md",
@@ -57316,9 +57316,9 @@
     {
       "path": "src/analytics/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 79583,
-      "sha256": "1ee47435deeaa15a29a19ee4be4ff6978d13f890a4d5495fd550dfa8081562ec",
-      "modified_utc": "2026-12-15T10:52:21+00:00"
+      "size": 81111,
+      "sha256": "b0c8d967f28ed2c3a53da2770ef54f60a1c565a95ef5d27c454628edbbe8cdcf",
+      "modified_utc": "2026-12-31T06:18:12+00:00"
     },
     {
       "path": "src/analytics/RUNBOOK.md",
@@ -63602,9 +63602,9 @@
     {
       "path": "src/process/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 18275,
-      "sha256": "e1ab204eb898c4e3d6eae2d08a603ac3c9867053008e92f5ccb3f7c9aa88b1dc",
-      "modified_utc": "2026-12-13T11:22:25+00:00"
+      "size": 18300,
+      "sha256": "d9e49bfb1d40bc522b144fbf25aee74c235b69f5fcb1f207b5e9522835528512",
+      "modified_utc": "2026-12-31T06:18:14+00:00"
     },
     {
       "path": "src/process/AUDIT.md",
@@ -65702,9 +65702,9 @@
     {
       "path": "src/server/API.md",
       "category": "modules_and_api",
-      "size": 166049,
-      "sha256": "db27eaee601ff74dcbfdbd2ac273da3f5618affeace52e1d6a610b18bae20314",
-      "modified_utc": "2026-12-28T09:43:44+00:00"
+      "size": 166240,
+      "sha256": "88414a8af17413d9cb20f32549a5f94222c9a109920e7bd0f5f7a99f93466d34",
+      "modified_utc": "2026-12-31T06:18:15+00:00"
     },
     {
       "path": "src/server/ARCHITECTURE.md",

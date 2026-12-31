@@ -3265,6 +3265,7 @@ function(themis_build_modular)
         if(TARGET themis_query)
             target_link_libraries(themis_query PUBLIC themis_llm)
         endif()
+        target_link_libraries(themis_llm PUBLIC TBB::tbb)
         target_link_libraries(themis_llm PUBLIC themis_agent_skills)
         if(THEMIS_MODULE_LLM_SPLIT AND THEMIS_LLM_EXT_SOURCES)
             themis_add_module(llm_ext

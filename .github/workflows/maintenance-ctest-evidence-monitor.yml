@@ -33,15 +33,19 @@ jobs:
             gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/build-mainline.yml/runs?branch=develop&status=completed&per_page=100"
           )"
           run_json="$(
-            jq -c --arg sha "$commit_sha" \
-              '[.workflow_runs[] | select(.conclusion == "success" and .head_branch == "develop" and .head_sha == $sha)] | sort_by(.created_at) | last' \
+            jq -c \
+              '[.workflow_runs[] | select(.conclusion == "success" and .head_branch == "develop")] | sort_by(.created_at) | last' \
               <<<"$runs_json"
           )"
           test -n "$run_json" && test "$run_json" != "null" || {
-            echo "::error::No successful Build: Mainline run exists for current develop commit ${commit_sha}"
+            echo "::error::No successful Build: Mainline run exists for develop"
             exit 1
           }
           run_id="$(jq -er '.id' <<<"$run_json")"
+          evidence_sha="$(jq -er '.head_sha' <<<"$run_json")"
+          if [[ "$evidence_sha" != "$commit_sha" ]]; then
+            echo "::warning::Current develop ${commit_sha} has no completed successful Mainline run; validating retained evidence from ${evidence_sha}."
+          fi
           artifacts_json="$(
             gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts?per_page=100"
           )"
@@ -49,10 +53,11 @@ jobs:
             echo "## CTest evidence retention monitor"
             echo ""
             echo "- Run: [${run_id}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${run_id})"
-            echo "- Commit: \`${commit_sha}\`"
+            echo "- Current develop commit: \`${commit_sha}\`"
+            echo "- Evidence commit: \`${evidence_sha}\`"
           } >> "$GITHUB_STEP_SUMMARY"
           for platform in linux windows; do
-            expected_name="ctest-evidence-${platform}-${commit_sha}-${run_id}"
+            expected_name="ctest-evidence-${platform}-${evidence_sha}-${run_id}"
             artifact="$(
               jq -c --arg expected "$expected_name" \
                 '.artifacts[] | select(.name == $expected) | {name,expired,expires_at,id}' \

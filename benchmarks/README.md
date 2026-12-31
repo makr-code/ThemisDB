@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-01-03
-Last Updated: 2026-11-18
+Last Updated: 2026-12-31
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -24,6 +24,13 @@ Benchmark-Sammlung für Performance-, Skalierungs- und Integrationsmessungen.
 - Python/Script-Orchestrierung: `*.py`, `*.sh`, `*.ps1`
 - Teilbereiche: `ai/`, `analytics/`, `aql/`, `core/`, `query/`, `rag/`, `server/`, `transaction/`, `tpc/`, `ycsb/`, `mmdb/`, `ann/`, `ldbc/`, `chimera/`
 - Roadmap-Scaffolds für die neuen Architektur-Epics: `epic1_retrieval/`, `epic2_evaluation/`, `epic3_distributed_tensor/`
+- Root-Level-Benchmarkkopien sind Migrationen, keine parallele Registrierungs-
+  oder Ausführungsschnittstelle. Nach Abschluss einer Migration werden die
+  Root-Dateien entfernt und die modulnahe kanonische Quelle bleibt alleiniger
+  CMake-/CTest-Eintrag.
+- Dynamische Benchmark-Globs werden für neue Module nicht als Registrierungs-SOT
+  verwendet; jeder Source ist statisch in CMake erkennbar, damit
+  `audit_benchmark_coverage.py` dieselbe Source-Menge sieht.
 
 ## Reproduzierbare Basiskommandos
 
@@ -36,7 +43,7 @@ ctest --preset linux-release
 Registrierungs-Audit:
 
 ```bash
-python3 benchmarks/scripts/audit_benchmark_registration.py
+python3 tools/ci/audit_benchmark_coverage.py --output benchmark-coverage.json
 ```
 
 Direkte Script-Läufe (Beispiele):

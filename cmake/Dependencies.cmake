@@ -779,11 +779,14 @@ else()
     message(WARNING "simdjson not found - some features may be disabled")
 endif()
 
-find_package(TBB CONFIG)
+find_package(TBB CONFIG QUIET)
 if(TBB_FOUND)
     message(STATUS "TBB found")
+elseif(THEMIS_ENABLE_LLM)
+    message(FATAL_ERROR
+        "oneTBB is required when THEMIS_ENABLE_LLM=ON; install TBB or provide a CMake package")
 else()
-    message(WARNING "TBB not found - using fallback threading")
+    message(STATUS "TBB not found; LLM is disabled, so the TBB dependency is not required")
 endif()
 
 # fmt: Try CONFIG first (vcpkg), fall back to MODULE/system and manual import.
