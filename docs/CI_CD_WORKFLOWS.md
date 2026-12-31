@@ -170,12 +170,23 @@ Linux and Windows CTest are scoped by event: push/manual Mainline builds
 scheduled Mainline retains the full inventories. All scopes disable
 on-demand CTest builds and publish commit-linked artifacts.
 
+The CTest evidence retention monitor validates the newest successful
+`develop` Mainline run instead of requiring the mutable current branch tip to
+have completed first. It reports a lagging branch SHA explicitly while still
+testing the retained Linux and Windows evidence for expiry.
+
 Mainline benchmark pushes build only the Wave A benchmark aggregates for
 server/LLM, query/storage/transaction, and sharding/transaction. Scheduled
 Mainline retains the complete eligible benchmark inventory. The benchmark
 runner uses the GitHub-backed sccache transport, so cache entries remain
 package-sharp at compiler-input granularity instead of archiving CMake object
 directories.
+
+Benchmark registration is source-derived and static: migrated root copies are
+removed, and module CMake files use explicit source registration so the coverage
+audit sees the same target graph as CMake. Google Benchmark parameter cases
+consume one `State` iterator path per binary; they do not restart an exhausted
+benchmark state for multiple data sizes.
 
 Windows compiler caching now persists across the split dependency-preparation
 and compile lanes. The prepare job restores the newest lane-compatible daily

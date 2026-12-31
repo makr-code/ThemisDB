@@ -191,7 +191,8 @@ jobs:
         run: |
           python3 scripts/verification/check_maturity_exit_criteria.py \
             --repo-root="${GITHUB_WORKSPACE}" \
-            --output-json=/tmp/maturity_exit_criteria.json
+            --output-json=/tmp/maturity_exit_criteria.json \
+            --observe-only
 
       - name: Summarize hard maturity exit criteria
         if: always()

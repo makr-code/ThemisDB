@@ -220,34 +220,36 @@ BENCHMARK(BenchVectorizedComplexPipeline_1M)->Unit(benchmark::kMillisecond);
 // ─────────────────────────────────────────────────────────────────────────────
 
 static void BenchMemoryEnvelope_VariousSizes(benchmark::State& state) {
-    // Scale from 100K to 10M rows to measure memory behavior
-    for (size_t num_rows : {100'000, 500'000, 1'000'000}) {
-        auto data = generateOLAPData(num_rows);
-        VectorizedExecutionEngine engine{VectorizedExecutionEngine::Config{
-            .batch_size = 1024,
-            .enable_simd = true,
-            .max_memory_bytes = 1024ULL * 1024 * 1024,  // 1 GB soft limit
-        }};
-        
-        for (auto _ : state) {
-            state.PauseTiming();
-            engine.resetStats();
-            state.ResumeTiming();
-            
-            VectorizedQueryPlan plan;
-            plan.addFilter({VectorizedPredicate::ge("amount", 0.0)});
-            
-            auto result = engine.execute(data, plan);
-            benchmark::DoNotOptimize(result);
-            
-            state.PauseTiming();
-            // TODO: In production, measure actual resident set size
-            // For now, we track rows processed
-            state.ResumeTiming();
-        }
+    const auto num_rows = static_cast<size_t>(state.range(0));
+    auto data = generateOLAPData(num_rows);
+    VectorizedExecutionEngine engine{VectorizedExecutionEngine::Config{
+        .batch_size = 1024,
+        .enable_simd = true,
+        .max_memory_bytes = 1024ULL * 1024 * 1024,  // 1 GB soft limit
+    }};
+
+    for (auto _ : state) {
+        state.PauseTiming();
+        engine.resetStats();
+        state.ResumeTiming();
+
+        VectorizedQueryPlan plan;
+        plan.addFilter({VectorizedPredicate::ge("amount", 0.0)});
+
+        auto result = engine.execute(data, plan);
+        benchmark::DoNotOptimize(result);
+
+        state.PauseTiming();
+        // TODO: In production, measure actual resident set size
+        // For now, we track rows processed
+        state.ResumeTiming();
     }
 }
-BENCHMARK(BenchMemoryEnvelope_VariousSizes)->Unit(benchmark::kMillisecond);
+BENCHMARK(BenchMemoryEnvelope_VariousSizes)
+    ->Arg(100'000)
+    ->Arg(500'000)
+    ->Arg(1'000'000)
+    ->Unit(benchmark::kMillisecond);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Benchmark: GATE-P4-03 — JIT Equivalence Overhead

@@ -223,7 +223,16 @@
     "@typescript-eslint/parser": "^8.77.0",
     "eslint": "^9.0.0",
     "mocha": "^12.0.3",
-    "typescript": "^7.1.2",
+    "typescript": "^5.9.3",
     "typescript-eslint": "^8.59.0"
+  },
+  "overrides": {
+    "mocha": {
+      "glob": "15.0.14",
+      "minimatch": "11.0.25"
+    },
+    "glob": {
+      "minimatch": "11.0.25"
+    }
   }
 }

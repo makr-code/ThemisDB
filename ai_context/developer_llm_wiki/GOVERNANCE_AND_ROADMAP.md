@@ -1,6 +1,6 @@
 # Developer LLM Wiki — Governance and Roadmap
 
-Datum: 2026-12-30
+Datum: 2026-12-31
 Status: Active
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
@@ -221,7 +221,7 @@ Status: Active
 
 ## ai_context/KNOWLEDGE_LINT_REPORT.md
 - Kategorie: governance_and_docs
-- Hash: `715d4a10254e9856`
+- Hash: `6ed655fe3b54d93c`
 - Titel: (no heading)
 - Auszug:
   - ------------------------------------------------------------------------
@@ -392,7 +392,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/ANALYTICS.md
 - Kategorie: governance_and_docs
-- Hash: `a91f4f715fa7d540`
+- Hash: `af7ac20ab269ead8`
 - Titel: Analytics — Developer LLM Wiki
 - Auszug:
   - ---
@@ -401,7 +401,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/AQL.md
 - Kategorie: governance_and_docs
-- Hash: `b5f2d73b8499713e`
+- Hash: `01666569d27f2969`
 - Titel: AQL — Developer LLM Wiki
 - Auszug:
   - ---

@@ -24,12 +24,6 @@ themis_register_module_focused_test(
     LABELS gpu graph bfs dfs cpu-fallback
 )
 
-# Only build GPU tests if GPU support is enabled
-if(NOT THEMIS_ENABLE_GPU)
-    message(STATUS "GPU tests disabled (THEMIS_ENABLE_GPU=OFF) - retaining CPU-fallback graph traversal test")
-    return()
-endif()
-
 file(GLOB GPU_MODULE_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp"
 )
@@ -68,14 +62,21 @@ foreach(_src IN LISTS GPU_MODULE_TEST_SOURCES)
     set(_target "module_gpu_${_stem}_focused")
     set(_ctest "${_stem}_gpu_FocusedTests")
 
-    # Temporarily quarantine suites that still target a superseded
-    # GPUErrorHandler API surface.
+    # Keep CPU-only CI on the canonical Wave A suites that do not require a
+    # physical device. Hardware-specific suites remain GPU-gated.
+    if(NOT THEMIS_ENABLE_GPU AND
+       NOT (_stem STREQUAL "test_gpu_fallback_all_paths"
+            OR _stem STREQUAL "test_gpu_kernel_timeout_enforcer"
+            OR _stem STREQUAL "test_gpu_resource_exhaustion"
+            OR _stem STREQUAL "test_gpu_wave_a_timeout_closure"))
+        continue()
+    endif()
+
      if(_stem STREQUAL "test_gpu_error_handling"
          OR _stem STREQUAL "test_gpu_error_handling_comprehensive"
          OR _stem STREQUAL "test_gpu_memory_raii_batch1"
          OR _stem STREQUAL "test_gpu_phase_c_integration"
-         OR _stem STREQUAL "test_gpu_phase2_phase3_focused"
-         OR _stem STREQUAL "test_gpu_resource_exhaustion")
+         OR _stem STREQUAL "test_gpu_phase2_phase3_focused")
         continue()
     endif()
 
@@ -131,6 +132,18 @@ foreach(_src IN LISTS GPU_MODULE_TEST_SOURCES)
         endif()
     endif()
     target_compile_definitions(${_target} PRIVATE THEMIS_TEST_BUILD=1)
+    if(NOT THEMIS_ENABLE_GPU)
+        if(_stem STREQUAL "test_gpu_fallback_all_paths"
+           OR _stem STREQUAL "test_gpu_resource_exhaustion"
+           OR _stem STREQUAL "test_gpu_wave_a_timeout_closure")
+            target_sources(${_target} PRIVATE
+                ${THEMIS_ROOT_DIR}/src/gpu/gpu_error.cpp)
+        elseif(_stem STREQUAL "test_gpu_kernel_timeout_enforcer")
+            target_sources(${_target} PRIVATE
+                ${THEMIS_ROOT_DIR}/src/gpu/kernel_timeout_enforcer.cpp
+                ${THEMIS_ROOT_DIR}/src/gpu/gpu_safe_raii.cpp)
+        endif()
+    endif()
 
     # Suppress compiler warnings for test targets (per-target to avoid
     # cl D9025: '/W4' overwritten by '/W0' when global flags conflict).

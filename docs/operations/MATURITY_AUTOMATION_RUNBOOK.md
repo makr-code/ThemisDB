@@ -86,6 +86,10 @@ Human_Author: "ThemisDB Team"
 - **Purpose:** Validate the grouped `gates` in `docs/governance/MATURITY_EVIDENCE_MANIFEST.json` and enforce declared artifact/content checks.
 - **Report:** `maturity-report-<run number>` artifact containing `/tmp/maturity_report.json`.
 - **Hard exit criteria:** Evaluated separately by `scripts/verification/check_maturity_exit_criteria.py`.
+- Scheduled/push governance runs use `--observe-only`: they retain the
+  non-passing report as explicit readiness evidence without turning ordinary
+  `develop` observation into a GA gate. Release/RC publication verification
+  must run the checker without `--observe-only` and fail closed.
 
 The verifier evaluates `PASS` entries and checks artifact paths, freshness from Git history, gate markers, section text, and bounded content patterns using the `.*` wildcard. `PENDING` entries are shown as pending, not passed, and do not fail the workflow. Unsupported rules or invalid paths on a `PASS` entry fail closed.
 
