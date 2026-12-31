@@ -60,11 +60,11 @@ class CMakeRegistrationContracts(unittest.TestCase):
             root,
         )
 
-    def test_embedded_llm_stub_defines_lora_manager_contract(self):
+    def test_embedded_llm_uses_canonical_facade_contract(self):
         header = (ROOT / "include" / "llm" / "embedded_llm.h").read_text(
             encoding="utf-8"
         )
-        stub = (ROOT / "src" / "llm" / "embedded_llm_stub.cpp").read_text(
+        implementation = (ROOT / "src" / "llm" / "embedded_llm.cpp").read_text(
             encoding="utf-8"
         )
         modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(
@@ -79,16 +79,18 @@ class CMakeRegistrationContracts(unittest.TestCase):
             header,
         )
         self.assertRegex(
-            stub,
+            implementation,
             r"MultiLoRAManager\*\s+EmbeddedLLM::loraManager\(\)\s+noexcept\s*"
-            r"\{\s*return nullptr;\s*\}",
+            r"\{\s*return wrapper_ \? wrapper_->loraManager\(\) : nullptr;\s*\}",
         )
         self.assertRegex(
-            stub,
+            implementation,
             r"const MultiLoRAManager\*\s+EmbeddedLLM::loraManager\(\)\s+const\s+"
-            r"noexcept\s*\{\s*return nullptr;\s*\}",
+            r"noexcept\s*\{\s*return wrapper_ \? static_cast<const LlamaWrapper&>"
+            r"\(\*wrapper_\)\.loraManager\(\) : nullptr;\s*\}",
         )
-        self.assertIn("../src/llm/embedded_llm_stub.cpp", modular)
+        self.assertIn("../src/llm/embedded_llm.cpp", modular)
+        self.assertNotIn("../src/llm/embedded_llm_stub.cpp", modular)
 
     def test_windows_autofocused_tests_keep_gtest_main_in_executable(self):
         module_files = (
@@ -736,6 +738,7 @@ endfunction()
 project(ModuleRegistrationContracts NONE)
 set(THEMIS_ROOT_DIR [[{ROOT}]])
 add_library(themis_core INTERFACE)
+add_library(scraper_plugin INTERFACE)
 add_library(spdlog::spdlog INTERFACE IMPORTED)
 add_library(Threads::Threads INTERFACE IMPORTED)
 add_library(nlohmann_json::nlohmann_json INTERFACE IMPORTED)

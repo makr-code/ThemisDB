@@ -3262,6 +3262,7 @@ function(themis_build_modular)
         )
         # Query registration calls into LLM; declare both static archive edges
         # so CMake repeats them for one-pass linkers.
+        target_link_libraries(themis_query PUBLIC themis_llm_api)
         if(TARGET themis_query)
             target_link_libraries(themis_query PUBLIC themis_llm)
         endif()
