@@ -1686,20 +1686,24 @@ ModelArtifactStore::ReconciliationResult ModelArtifactStore::reconcile() {
     const auto validate_artifact =
         [this](std::string_view key,
                std::vector<uint8_t> bytes,
-               const ModelArtifactIdentity& identity) -> bool {
+               const ModelArtifactIdentity& identity,
+               bool* oversized) -> bool {
         if (!validIdentity(identity) || artifactKey(identity) != key) {
             return false;
         }
         const auto artifact = decodeArtifact(
-            key, std::move(bytes), identity, true, max_payload_bytes_);
-        return artifact && artifact->payload &&
-               artifact->metadata.payload_size <= max_payload_bytes_ &&
+            key, std::move(bytes), identity, true);
+        const bool valid = artifact && artifact->payload &&
                artifact->payload->size() == artifact->metadata.payload_size &&
                sha256Hex(byteView(*artifact->payload)) ==
                    artifact->metadata.sha256 &&
                validateArtifactPayload(
                    identity.artifact_kind, byteView(*artifact->payload)) ==
                    PayloadValidation::Valid;
+        if (valid && oversized) {
+            *oversized = artifact->metadata.payload_size > max_payload_bytes_;
+        }
+        return valid;
     };
 
     auto artifact_snapshot = storage_->createSnapshot();
@@ -1723,11 +1727,14 @@ ModelArtifactStore::ReconciliationResult ModelArtifactStore::reconcile() {
             const auto kind = readEntityField<std::string>(entity, "artifact_kind");
             const auto model = readEntityField<std::string>(entity, "model_id");
             const auto version = readEntityField<std::string>(entity, "version");
+            bool oversized = false;
             if (!tenant || !kind || !model || !version ||
-                !validate_artifact(key, bytes, {*tenant, *kind, *model, *version})) {
+                !validate_artifact(
+                    key, bytes, {*tenant, *kind, *model, *version}, &oversized)) {
                 result.status = ReconciliationStatus::Corrupt;
                 return result;
             }
+            result.oversized_artifacts += oversized ? 1 : 0;
             ++result.artifacts_checked;
         } catch (const std::runtime_error&) {
             result.status = ReconciliationStatus::Corrupt;
@@ -1780,7 +1787,7 @@ ModelArtifactStore::ReconciliationResult ModelArtifactStore::reconcile() {
             }
             if (!*target_read ||
                 !validate_artifact(
-                    target_key, std::move(**target_read), target)) {
+                    target_key, std::move(**target_read), target, nullptr)) {
                 result.status = ReconciliationStatus::Corrupt;
                 return result;
             }
@@ -1842,7 +1849,7 @@ ModelArtifactStore::ReconciliationResult ModelArtifactStore::reconcile() {
             }
             if (!*target_read ||
                 !validate_artifact(
-                    target_key, std::move(**target_read), identity)) {
+                    target_key, std::move(**target_read), identity, nullptr)) {
                 result.status = ReconciliationStatus::Corrupt;
                 return result;
             }

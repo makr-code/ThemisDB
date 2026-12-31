@@ -232,6 +232,7 @@ public:
         std::size_t aliases_checked = 0;
         std::size_t live_leases_checked = 0;
         std::size_t expired_leases_removed = 0;
+        std::size_t oversized_artifacts = 0;
     };
 
     /** @brief Outcomes when creating an initially Queued training-run record. */
@@ -515,9 +516,11 @@ public:
      *         leases were durably removed, or a distinct corruption/storage failure.
      * @note Artifact and alias records are never rewritten. Malformed, incompatible,
      *       dangling, cross-tenant or key/entity-mismatched records fail closed and
-     *       are not silently repaired. A crash cannot leave a partial artifact because
-     *       metadata and payload share one RocksDB transaction; this pass validates that
-     *       invariant and removes only expired durable serving leases.
+     *       are not silently repaired. Valid artifacts larger than the current runtime
+     *       payload limit are integrity-checked but remain unreadable under that limit.
+     *       A crash cannot leave a partial artifact because metadata and payload share
+     *       one RocksDB transaction; this pass validates that invariant and removes only
+     *       expired durable serving leases.
      */
     [[nodiscard]] ReconciliationResult reconcile();
 

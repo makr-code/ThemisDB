@@ -944,6 +944,20 @@ TEST_F(ModelArtifactStoreTest, ReconcileRejectsDanglingAndCorruptReferences) {
     EXPECT_TRUE(*alias_read);
 }
 
+TEST_F(ModelArtifactStoreTest, ReconcileDoesNotTreatConfiguredReadLimitAsCorruption) {
+    const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
+    ASSERT_EQ(store_->put(id, validAutoMLPayload()),
+              ModelArtifactStore::PutStatus::Stored);
+
+    store_ = std::make_unique<ModelArtifactStore>(db_, 3, 2);
+    const auto result = store_->reconcile();
+    EXPECT_EQ(result.status, ModelArtifactStore::ReconciliationStatus::Clean);
+    EXPECT_EQ(result.artifacts_checked, 1U);
+    EXPECT_EQ(result.oversized_artifacts, 1U);
+    EXPECT_EQ(store_->get(id, 1024 * 1024).status,
+              ModelArtifactStore::ReadStatus::TooLarge);
+}
+
 TEST_F(ModelArtifactStoreTest, ReconcilePreservesLiveLeaseAcrossTombstoneAndRestart) {
     using Policy = themisdb::analytics::ModelArtifactRetentionPolicy;
     const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
