@@ -275,7 +275,7 @@ class RegistryApprovalGateTests(unittest.TestCase):
     def test_wrapper_summaries_and_dispatch_language(self):
         summary = APPROVAL_WORKFLOW["jobs"]["summary"]
         self.assertEqual(set(summary["needs"]), set(WRAPPERS.values()))
-        self.assertEqual(summary["steps"][0]["uses"], "actions/checkout@v5")
+        self.assertEqual(summary["steps"][0]["uses"], "actions/checkout@v7")
         self.assertFalse(summary["steps"][0]["with"]["persist-credentials"])
         shared = summary["steps"][1]
         self.assertEqual(shared["uses"], "./.github/actions/write-run-summary")

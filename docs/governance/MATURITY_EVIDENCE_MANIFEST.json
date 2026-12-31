@@ -14,7 +14,7 @@
         "baseline_file": "benchmarks/performance/GATE_BASELINE_PERF-01.json",
         "validation_rule": "file_exists AND file_modified_within(7_days) AND contains_gate_id",
         "last_verified": "2026-08-04T14:30:00Z",
-        "status": "PASS",
+        "status": "PENDING",
         "owner": "performance_lead"
       },
       {
@@ -27,7 +27,7 @@
         "baseline_file": "benchmarks/performance/GATE_BASELINE_PERF-02.json",
         "validation_rule": "file_exists AND file_modified_within(7_days) AND contains_gate_id",
         "last_verified": "2026-08-04T14:30:00Z",
-        "status": "PASS",
+        "status": "PENDING",
         "owner": "performance_lead"
       },
       {
@@ -40,7 +40,7 @@
         "baseline_file": "benchmarks/performance/GATE_BASELINE_PERF-03.json",
         "validation_rule": "file_exists AND file_modified_within(7_days) AND contains_gate_id",
         "last_verified": "2026-08-04T14:30:00Z",
-        "status": "PASS",
+        "status": "PENDING",
         "owner": "performance_lead"
       },
       {
@@ -53,7 +53,7 @@
         "baseline_file": "benchmarks/performance/GATE_BASELINE_PERF-04.json",
         "validation_rule": "file_exists AND file_modified_within(7_days) AND contains_gate_id",
         "last_verified": "2026-08-04T14:30:00Z",
-        "status": "PASS",
+        "status": "PENDING",
         "owner": "performance_lead"
       },
       {
@@ -66,7 +66,7 @@
         "baseline_file": "benchmarks/resilience/GATE_BASELINE_REPL-01.json",
         "validation_rule": "file_exists AND file_modified_within(7_days) AND contains_gate_id",
         "last_verified": "2026-08-04T14:30:00Z",
-        "status": "PASS",
+        "status": "PENDING",
         "owner": "performance_lead"
       },
       {
@@ -79,7 +79,7 @@
         "baseline_file": "benchmarks/resilience/GATE_BASELINE_RECOVERY-01.json",
         "validation_rule": "file_exists AND file_modified_within(7_days) AND contains_gate_id",
         "last_verified": "2026-08-04T14:30:00Z",
-        "status": "PASS",
+        "status": "PENDING",
         "owner": "performance_lead"
       }
     ],
@@ -94,7 +94,7 @@
         "section_marker": "## 4.1 AddressSanitizer",
         "validation_rule": "file_exists AND file_modified_within(30_days) AND section_contains('PASS')",
         "last_verified": "2026-08-07T10:15:00Z",
-        "status": "PASS",
+        "status": "PENDING",
         "owner": "security_lead"
       },
       {
@@ -107,7 +107,7 @@
         "section_marker": "## 4.2 UndefinedBehaviorSanitizer",
         "validation_rule": "file_exists AND file_modified_within(30_days) AND section_contains('PASS')",
         "last_verified": "2026-08-07T10:15:00Z",
-        "status": "PASS",
+        "status": "PENDING",
         "owner": "security_lead"
       },
       {
@@ -120,7 +120,7 @@
         "section_marker": "## 4.3 ThreadSanitizer",
         "validation_rule": "file_exists AND file_modified_within(30_days) AND section_contains('PASS')",
         "last_verified": "2026-08-07T10:15:00Z",
-        "status": "PASS",
+        "status": "PENDING",
         "owner": "security_lead"
       },
       {
@@ -133,7 +133,7 @@
         "section_marker": "## 9 Findings Summary",
         "validation_rule": "file_exists AND file_modified_within(90_days) AND section_contains('PASS')",
         "last_verified": "2026-08-07T10:15:00Z",
-        "status": "PASS",
+        "status": "PENDING",
         "owner": "security_lead"
       }
     ],
@@ -148,7 +148,7 @@
         "baseline_file": "benchmarks/resilience/GATE_BASELINE_CHAOS-01.json",
         "validation_rule": "file_exists AND file_modified_within(14_days) AND contains_gate_id",
         "last_verified": "2026-08-07T14:30:00Z",
-        "status": "PASS",
+        "status": "PENDING",
         "owner": "operations_lead"
       },
       {
@@ -160,7 +160,7 @@
         "expected_freshness_days": 14,
         "validation_rule": "file_exists AND file_modified_within(14_days)",
         "last_verified": "2026-08-07T14:30:00Z",
-        "status": "PASS",
+        "status": "PENDING",
         "owner": "performance_lead"
       },
       {
@@ -172,7 +172,7 @@
         "expected_freshness_days": 14,
         "validation_rule": "file_exists AND file_modified_within(14_days)",
         "last_verified": "2026-08-07T14:30:00Z",
-        "status": "PASS",
+        "status": "PENDING",
         "owner": "operations_lead"
       },
       {
@@ -184,7 +184,7 @@
         "expected_freshness_days": 14,
         "validation_rule": "file_exists AND file_modified_within(14_days)",
         "last_verified": "2026-08-07T14:30:00Z",
-        "status": "PASS",
+        "status": "PENDING",
         "owner": "operations_lead"
       },
       {
@@ -196,7 +196,7 @@
         "expected_freshness_days": 30,
         "validation_rule": "file_exists AND file_modified_within(30_days)",
         "last_verified": "2026-08-04T14:30:00Z",
-        "status": "PASS",
+        "status": "PENDING",
         "owner": "operations_lead"
       },
       {
@@ -208,7 +208,7 @@
         "expected_freshness_days": 30,
         "validation_rule": "file_exists AND file_modified_within(30_days)",
         "last_verified": "2026-08-07T14:30:00Z",
-        "status": "PASS",
+        "status": "PENDING",
         "owner": "operations_lead"
       }
     ],

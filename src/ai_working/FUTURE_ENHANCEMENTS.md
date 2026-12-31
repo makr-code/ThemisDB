@@ -31,7 +31,7 @@
 ## Implementation Notes
 
 - v2.5.0 is limited to focused tests for current file operations, a reproducible performance baseline, and an approved minimal manifest plus path/schema validation.
-- v3.0.0 may add discovery-quality evaluation, lifecycle evidence, and scale hardening after the manifest and human-reviewed evaluation corpus exist.
+- v3.0.0 may add discovery-quality evaluation and further lifecycle and scale hardening after the manifest and human-reviewed evaluation corpus exist. Current per-run reports are not a history ledger.
 - The [compactor benchmark](../../benchmarks/ai_working/README.md) records 1,000- and 10,000-artifact corpus sizes, runner, repeated-run p50/p95 latency, and peak process RSS. Capture and review a controlled same-runner baseline to apply its 15% p95 regression check.
 - Keep any semantic freshness validator advisory until its false-positive/false-negative behavior has been evaluated and maintainers approve a blocking gate.
 - Research grounding: the RAG evaluation survey and RAGAS separate retrieval from generation quality, but neither directly benchmarks the current file compactor ([Yu et al.](https://arxiv.org/abs/2405.07437); [Es et al.](https://arxiv.org/abs/2309.15217)). NIST AI 600-1, OWASP LLM Top 10 2025, and NIST SP 800-92 inform conditional AI-risk, sensitive-data, and lifecycle/audit controls; they do not establish module compliance.

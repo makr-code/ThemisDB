@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-03-12"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -13,6 +13,12 @@ Human_Author: "ThemisDB Team"
 Exact model backend not verifiable from final document text alone.
 
 > WARNING: Historical changelog entries describe implementation state at the time they were recorded.
+
+- Completed the approved internal artifact repository/lifecycle admission slice:
+  trained AutoML and fitted forecast payloads are the only publishable kinds.
+  Unknown, malformed and metadata-only payloads fail closed, immutable payloads
+  are never overwritten, and alias promotion/resolution rejects incompatible
+  legacy targets. HTTP maps admission failures to 422.
 
 <!-- Status: current | validated: 2026-12-02 -->
 <!-- Links: README.md · ARCHITECTURE.md · ROADMAP.md · MODULE_EVIDENCE.md -->

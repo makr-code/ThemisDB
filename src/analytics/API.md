@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-14"
+Last Updated: "2026-12-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -94,9 +94,9 @@ join workload evidence. There is currently no mapped `HashJoin` or
 `ProcessMining` is a real provider for collection and graph extraction,
 directly-follows graphs and discovery algorithms. AQL/LET integration is a
 query-consumer seam that forwards a query-local engine and collection access
-callback; the public process-mining function registration itself remains
-logging-only for planned names rather than a parser-registered function
-contract. A Windows opt-in stub returns unsupported status for all operations.
+callback. `registerProcessMiningFunctions()` registers the parser-callable
+functions in the query registry. The same native provider implementation is
+used on Linux and Windows; there is no platform stub fallback.
 Collection extraction must receive caller authorization and collection scope;
 event fields and timestamp semantics are not an automatic tenant or workspace
 identity.
@@ -138,8 +138,8 @@ This section is a target contract, not a declaration of an existing public API.
 its keys are exact `(name, version)` pairs, including when either contains
 colons. The `makeModelKey()` display string is not an identity key.
 `ForecastModel::serialize()` is a snapshot, not durable storage. The internal
-`src/analytics/model_artifact_store.*` supplies a bounded RocksDB
-create/read/list/tombstone slice. Each artifact's metadata and binary payload
+`src/analytics/model_artifact_store.*` supplies the internal artifact repository
+and lifecycle provider. Each artifact's metadata and binary payload
 are fields in one canonical `BaseEntity` record. The HTTP server now exposes a
 bounded adapter at `GET /api/v1/ml/artifacts`,
 `GET|PUT|DELETE /api/v1/ml/artifacts/{kind}/{model_id}/{version}`. `PUT`
@@ -162,8 +162,14 @@ authenticated tenant fails closed. `THEMIS_MAX_BODY_BYTES` bounds buffered
 request/response payloads, and
 `THEMIS_ANALYTICS_ARTIFACT_MAX_PAGE_SIZE` sets the list cap (default 100).
 These limits do not establish a model-size SLO or per-tenant storage quota.
-The adapter treats the bytes as opaque: it does not validate serializer
-format/schema and stored `ACTIVE` means readable, not approved for inference.
+Publication is fail-closed by approved artifact kind. `automl` accepts only a
+successfully deserialized, trained AutoML snapshot; `forecast` accepts only a
+successfully deserialized, fitted forecast snapshot. Unknown kinds and
+malformed, unsupported, or metadata-only snapshots return 422 and are not
+stored. Existing immutable identities still return 409 when a different payload
+is submitted. `ACTIVE` means digest-verified and admission-compatible, but it
+does not automatically load the in-memory serving registry or establish signer
+provenance.
 `AutoMLModel::serialize()` stores versioned inference snapshots for trained
 `LINEAR_REGRESSION`, `LOGISTIC_REGRESSION`, `DECISION_TREE`, `RANDOM_FOREST`
 and `KNN` models. Gradient-boosting snapshots preserve the base value,
@@ -182,9 +188,10 @@ values and feature importance; deserialization validates dimensions, tree
 topology, boosting stages, KNN row/target consistency, task/class identity
 and finite values before restoring them. Unsupported algorithms and legacy
 metadata-only snapshots remain untrained and are rejected by
-`ModelServingEngine`, even when their SHA-256 matches. The HTTP adapter does not
-validate snapshot compatibility or automatically activate artifacts in the
-serving registry.
+`ModelServingEngine`, even when their SHA-256 matches. The repository validates
+the same artifact-kind compatibility before publication and again when
+promoting or resolving a serving alias. It does not automatically activate the
+in-memory serving registry.
 Direct AutoML prediction and explanation also throw `std::logic_error` for
 untrained or moved-from instances, including empty batch requests.
 Inference maps the original feature names by their training positions; a
@@ -225,7 +232,18 @@ invokes only worker-policy-approved requests. It is not an HTTP route,
 background thread, queue or cross-process ownership mechanism.
 HTTP hard purge uses the dedicated purge scope and an empty JSON request body.
 The server owns the configured retention duration and rejects caller overrides;
-recovery and cross-process reference coordination remain open.
+malformed alias or lease records block purge even when associated with another
+artifact. The HTTP adapter reconciles the BaseEntity lifecycle at startup:
+artifact payload/digest/schema identity, aliases, and leases are validated; only
+expired serving leases are removed durably. Malformed, incompatible, dangling,
+cross-tenant or key/entity-mismatched records fail closed and keep the server
+from admitting artifact operations. Cross-backend blob reconciliation and
+cross-process reference coordination remain open.
+
+Authenticated AQL inference acquires a bounded durable lease before deserializing
+the pinned immutable model and releases it when request execution finishes.
+Tombstoning blocks new leases while an already-pinned inference remains
+protected from physical purge until its lease expires or is released.
 Successful HTTP run metadata creation and transition, artifact publication and
 alias promotion emit `DATA_WRITE`; tombstone and physical purge emit `DATA_DELETE`. Events
 contain the authenticated actor, tenant, operation outcome and correlation

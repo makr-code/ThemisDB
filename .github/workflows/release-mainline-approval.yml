@@ -61,6 +61,8 @@ jobs:
 
   release_publish_from_issue:
     name: "Publish: GitHub Release on Approval Comment"
+    environment:
+      name: github-release-production
     permissions:
       contents: write
       issues: write
@@ -80,6 +82,15 @@ jobs:
     timeout-minutes: 10
 
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Verify GitHub Release approval policy
+        uses: ./.github/actions/verify-owner-environment
+        with:
+          environment-name: github-release-production
+
       - name: Verify commenter is a maintainer
         id: check_maintainer
         uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea

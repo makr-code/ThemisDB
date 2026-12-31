@@ -188,6 +188,10 @@
       }
     },
     "build-mainline.yml": {
+      "dispatch-nightly-release": {
+        "class": "error-summary",
+        "signature": "56d1d7e9237dce23"
+      },
       "mark-build-pending": {
         "class": "error-issue",
         "signature": "e0047bc75488c670"
@@ -199,6 +203,10 @@
       "update-build-labels": {
         "class": "info-summary",
         "signature": "508ba25f05dd77e4"
+      },
+      "update-nightly-release-evidence": {
+        "class": "error-summary",
+        "signature": "45b197467c112150"
       },
       "validation-gates": {
         "class": "error-issue",
@@ -222,11 +230,11 @@
       },
       "sanitizer-build": {
         "class": "error-issue",
-        "signature": "6d6bae65c105eff2"
+        "signature": "a9e1145de930b680"
       },
       "tsan-build": {
         "class": "error-issue",
-        "signature": "a49315ffba463262"
+        "signature": "49924335e190f356"
       }
     },
     "build-wave-a-gpu.yml": {
@@ -376,7 +384,7 @@
       },
       "maturity-verification": {
         "class": "error-summary",
-        "signature": "28018cfc8da590be"
+        "signature": "f3ee2a0d831af166"
       },
       "merge-gate-enforcer": {
         "class": "error-summary",
@@ -438,7 +446,7 @@
     "coverage-report-nightly.yml": {
       "coverage-collection": {
         "class": "error-summary",
-        "signature": "47462399b41ec914"
+        "signature": "aa93d7a64e7e135e"
       }
     },
     "crda.yml": {
@@ -956,13 +964,13 @@
     "maintenance-copilot-roadmap-queue.yml": {
       "queue": {
         "class": "error-summary",
-        "signature": "6c2491987ed0d23f"
+        "signature": "676021045be98686"
       }
     },
     "maintenance-ctest-evidence-monitor.yml": {
       "inspect-latest-develop-evidence": {
         "class": "error-issue",
-        "signature": "8db0a6b79ccf9562"
+        "signature": "69f9e93fe80e2312"
       }
     },
     "maintenance-developer-diaries.yml": {
@@ -1168,9 +1176,13 @@
       }
     },
     "publish-wiki.yml": {
+      "build-wiki": {
+        "class": "error-issue",
+        "signature": "70ac6c0c9e49e981"
+      },
       "publish-wiki": {
         "class": "error-summary",
-        "signature": "a59bb44ec2d57ded"
+        "signature": "896163776fba841c"
       }
     },
     "release-build-matrix.yml": {
@@ -1220,7 +1232,7 @@
       },
       "publish": {
         "class": "error-summary",
-        "signature": "8a948a5e3faf885d"
+        "signature": "278e57f2f1cf1b09"
       }
     },
     "release-docker-image.yml": {
@@ -1300,7 +1312,7 @@
     "release-mainline-approval.yml": {
       "release_publish_from_issue": {
         "class": "error-summary",
-        "signature": "9d5b193e990e2359"
+        "signature": "4a12fa11309187b3"
       },
       "run-summary": {
         "class": "info-summary",
@@ -1342,11 +1354,11 @@
       },
       "publish-community": {
         "class": "error-summary",
-        "signature": "e55423ba9adb3e6a"
+        "signature": "b1056b3931a5cf52"
       },
       "publish-private": {
         "class": "error-summary",
-        "signature": "3979e17fcfe2952a"
+        "signature": "78d74df8e2e2c84d"
       },
       "run-summary": {
         "class": "info-summary",
@@ -1360,23 +1372,23 @@
     "release-nightly.yml": {
       "build-matrix": {
         "class": "error-issue",
-        "signature": "00a8ae72b3ae98a6"
+        "signature": "f5061a2a21fd9aa3"
       },
       "check-changes": {
         "class": "error-summary",
-        "signature": "9b01aa95f8a8386b"
+        "signature": "038398d53a1a0f97"
       },
       "finalize-release-status": {
         "class": "info-summary",
-        "signature": "154f99489acef633"
+        "signature": "df00661836151c23"
       },
       "generate-metadata": {
         "class": "error-summary",
-        "signature": "0bd2a4f40afad753"
+        "signature": "038e8effb4cf5439"
       },
       "mark-release-pending": {
         "class": "info-summary",
-        "signature": "0fc8e6f707b3308d"
+        "signature": "466f31c5bd9b58bb"
       },
       "notify": {
         "class": "info-summary",
@@ -1384,7 +1396,7 @@
       },
       "publish-docker": {
         "class": "error-summary",
-        "signature": "4abdc491bf52d05c"
+        "signature": "c868876d8723790d"
       },
       "publish-docker-manifest": {
         "class": "error-summary",
@@ -1392,11 +1404,11 @@
       },
       "publish-release": {
         "class": "error-summary",
-        "signature": "64b94e1e38cc508b"
+        "signature": "13692f7074c56963"
       },
       "reuse-mainline-packages": {
         "class": "error-issue",
-        "signature": "54215ab69eaec9a3"
+        "signature": "b8041e4d4498f6dc"
       },
       "run-summary": {
         "class": "info-summary",
@@ -1404,7 +1416,7 @@
       },
       "set-release-type": {
         "class": "error-summary",
-        "signature": "24f10261992486e6"
+        "signature": "3b64d8e101a39322"
       },
       "track-downstream": {
         "class": "error-summary",
@@ -1580,7 +1592,7 @@
       },
       "wordpress-press": {
         "class": "error-summary",
-        "signature": "fcaba3f80056183d"
+        "signature": "ce6305c5dbe7b72f"
       }
     },
     "reusable-benchmark-build-run-report.yml": {
@@ -1734,7 +1746,7 @@
     "reusable-release-publication-gate.yml": {
       "approve": {
         "class": "error-summary",
-        "signature": "a75eeb8f459c6f61"
+        "signature": "d4ec33aeefea2403"
       }
     },
     "reusable-status-flags-and-issues.yml": {
@@ -1910,7 +1922,7 @@
       },
       "phase3-test-execution": {
         "class": "error-issue",
-        "signature": "2fabe736e820cb56"
+        "signature": "5d962a9885c56a45"
       },
       "phase4-baseline-validation": {
         "class": "error-issue",
@@ -1949,22 +1961,6 @@
       "run-summary": {
         "class": "info-summary",
         "signature": "78b6a52099be41f1"
-      }
-    },
-    "wiki-pr-gate.yml": {
-      "wiki_pr_gate": {
-        "class": "error-summary",
-        "signature": "6fb745e36b9dbdb9"
-      }
-    },
-    "wiki-publish-from-issue.yml": {
-      "run-summary": {
-        "class": "info-summary",
-        "signature": "3a54b9c145cd2948"
-      },
-      "wiki_publish_from_issue": {
-        "class": "error-summary",
-        "signature": "cd53a05ac55653a7"
       }
     }
   }

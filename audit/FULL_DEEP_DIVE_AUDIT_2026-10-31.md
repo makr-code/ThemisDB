@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Team
 **Created:** 2026-10-31
-**Last Updated:** 2026-10-31
+**Last Updated:** 2026-12-30
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -466,7 +466,7 @@ Zusammengeführte Agent-IDs sind in Klammern angegeben.
 | <a id="qry-01"></a>QRY-01 | Query / Ressourcen | `src/query/vectorized_execution.cpp:274-277` | `LIMIT` wird erst nach vollständiger Materialisierung aller Operatoren angewendet → Speicher/Latenz proportional zur Gesamtmenge. | LIMIT-/Top-K-Pushdown in Scan/Sort, Early-Termination, Speicherbudget pro Query; Benchmark „LIMIT 10 auf 10⁷ Zeilen“. | M | ✅ |
 | <a id="qry-03"></a>QRY-03 | Query / Semantik | `src/tensor/utr_converter.cpp:294-306` | Stiller Fallback auf lexikalische Pseudo-Embeddings, wenn kein Embedding-Provider verfügbar ist. | Fallback nur explizit; Ergebnis-Metadaten `degraded=true`; im Produktionsprofil Fehler statt Fallback. | S | 🔎 |
 | <a id="sec-13"></a>SEC-13 | AuthZ / Test-Gap | `src/server/` (90.590 LOC, 24 Testdateien), `src/api/` | Kein automatisierter Nachweis, dass **jede** HTTP/gRPC/WebSocket/GraphQL-Route unauthentifizierte, mandantenfremde und Scope-unzureichende Aufrufe ablehnt. | Routen-Registry-getriebener AuthZ-Matrix-Test (alle Routen × {anon, falscher Tenant, fehlender Scope}); neue Route ohne Policy = Build-/Testfehler. | L | 🔎 |
-| <a id="ops-01"></a>OPS-01 | CI-Gates (OPS-01/02/03) | `.github/workflows/wiki-pr-gate.yml:83`, `compliance-governance-gates.yml:157`, `gate-release-benchmark-validation.yml:111` | Gate-Workflows tolerieren Fehler (`continue-on-error: true` bzw. `\|\| true`); repo-weit 26× `continue-on-error: true` in 15 Workflows, 149× `\|\| true`. | Gates fail-closed; Toleranz nur mit Begründungskommentar + Ablaufdatum; Lint-Regel für neue Vorkommen ([CI-03](#ci-03)). | M | ✅ |
+| <a id="ops-01"></a>OPS-01 | CI-Gates (OPS-01/02/03) | ehemaliger `.github/workflows/wiki-pr-gate.yml`, `compliance-governance-gates.yml:157`, `gate-release-benchmark-validation.yml:111` | Gate-Workflows tolerierten Fehler (`continue-on-error: true` bzw. `\|\| true`); repo-weit 26× `continue-on-error: true` in 15 Workflows, 149× `\|\| true`. Der Wiki-Workflow wurde 2026-12-30 entfernt und durch einen Owner-Environment-Gate ersetzt. | Gates fail-closed; Toleranz nur mit Begründungskommentar + Ablaufdatum; Lint-Regel für neue Vorkommen ([CI-03](#ci-03)). | M | ✅ |
 | <a id="ops-06"></a>OPS-06 | CI / Sanitizer | `.github/workflows/build-clang-fast.yml:5`, `build-sanitizer-nightly.yml` | ASan/UBSan nur nightly; PR-Lane explizit „without sanitizer overhead“. Speicherfehler werden erst nach Merge entdeckt. | Schlanke ASan+UBSan-PR-Lane für Core-Module (`storage`, `transaction`, `network`, `query`, `auth`), TSan nightly verpflichtend. | M | ✅ |
 | <a id="ops-07"></a>OPS-07 | CI / Fuzzing | `.github/workflows/security-fuzzing.yml:5-9` | Fuzzing nur `schedule`/`workflow_dispatch`; Parser-Änderungen werden auf PRs nicht gefuzzt. | 60–120 s Fuzz-Smoke je betroffenem Parser-Target auf PRs (Pfadfilter), Korpus-Cache; Crash = Fail. | M | ✅ |
 | <a id="ops-09"></a>OPS-09 | Kubernetes / HA | `helm/themisdb/values.yaml:4`, `:241`; `helm/themisdb/templates/` | `replicaCount: 1`, **kein** PodDisruptionBudget-Template, NetworkPolicy `enabled: false`. | PDB-Template, HA-Values-Profil (≥ 3 Replikas, Anti-Affinity, TopologySpread), NetworkPolicy im Produktionsprofil aktiv. | M | ✅ |

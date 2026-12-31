@@ -57,6 +57,7 @@
 #include "server/excerpt_publication_store.h"
 #include "server/excerpt_draft_store.h"
 #include "excerpt/source_provider.h"
+#include "analytics/automl.h"
 #include "analytics/model_artifact_store.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/entity_wal_outbox_schema.h"
@@ -1677,7 +1678,7 @@ TEST_F(ApiIntegrationTest, NdjsonOneConcernPublishesTransactionalWalOutbox) {
     config.feature_replication = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        nullptr, nullptr, nullptr, config, nullptr,
         wal_manager);
 
     http::request<http::string_body> request{
@@ -1957,8 +1958,27 @@ TEST_F(AuthenticatedApiIntegrationTest, ModelArtifactPurgeUsesAuthenticatedHttpI
     const std::string purge_path = artifact_path + "/purge";
     const themisdb::analytics::ModelArtifactIdentity identity{
         "tenant-alpha", "automl", "purge-flow", "v1"};
-    themisdb::analytics::ModelArtifactStore store(storage_, 1024, 4);
-    ASSERT_EQ(store.put(identity, "payload"),
+    std::vector<themisdb::analytics::DataPoint> rows;
+    for (int index = 0; index < 8; ++index) {
+        themisdb::analytics::DataPoint row;
+        row.set("x", static_cast<double>(index));
+        row.set("target", 2.0 * static_cast<double>(index));
+        rows.push_back(std::move(row));
+    }
+    themisdb::analytics::AutoMLConfig config;
+    config.target = "target";
+    config.task = themisdb::analytics::AutoMLTask::REGRESSION;
+    config.metric = themisdb::analytics::AutoMLMetric::R2;
+    config.max_trials = 1;
+    config.cv_folds = 2;
+    config.feature_engineering = false;
+    config.ensemble = false;
+    config.algorithms = {themisdb::analytics::ModelAlgorithm::LINEAR_REGRESSION};
+    themisdb::analytics::AutoML automl;
+    const auto payload = automl.trainRegressor(rows, config).serialize();
+
+    themisdb::analytics::ModelArtifactStore store(storage_, 1024 * 1024, 4);
+    ASSERT_EQ(store.put(identity, payload),
               themisdb::analytics::ModelArtifactStore::PutStatus::Stored);
     const themisdb::analytics::ModelArtifactAliasIdentity alias{
         "tenant-alpha", "automl", "purge-flow", "production"};
@@ -2497,7 +2517,7 @@ TEST_F(ApiIntegrationTest,
     config.feature_replication = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        field_encryption, key_provider, nullptr, config, nullptr, nullptr,
+        field_encryption, key_provider, nullptr, config, nullptr,
         wal_manager, replication_coordinator);
 
     http::request<http::string_body> seed_request{
@@ -2563,7 +2583,7 @@ TEST_F(ApiIntegrationTest,
     config.trusted_single_tenant_mode = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        nullptr, nullptr, nullptr, config, nullptr,
         wal_manager);
 
     http::request<http::string_body> seed_request{
@@ -2642,7 +2662,7 @@ TEST_F(ApiIntegrationTest,
     config.feature_replication = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        nullptr, nullptr, nullptr, config, nullptr,
         wal_manager, coordinator, nullptr, nullptr, nullptr, nullptr,
         relay);
 
@@ -2699,7 +2719,7 @@ TEST_F(ApiIntegrationTest,
     config.feature_replication = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        nullptr, nullptr, nullptr, config, nullptr,
         wal_manager, coordinator, nullptr, nullptr, nullptr, nullptr,
         relay);
 
@@ -2749,7 +2769,7 @@ TEST_F(ApiIntegrationTest,
     config.feature_replication = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        nullptr, nullptr, nullptr, config, nullptr,
         wal_manager, replication_coordinator);
 
     http::request<http::string_body> request{
@@ -2803,7 +2823,7 @@ TEST_F(ApiIntegrationTest, EntityBatch_OneConcernPublishesWalLocally) {
     config.feature_replication = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        nullptr, nullptr, nullptr, config, nullptr,
         wal_manager);
 
     http::request<http::string_body> request{
@@ -2882,7 +2902,7 @@ TEST_F(ApiIntegrationTest,
     config.trusted_single_tenant_mode = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        nullptr, nullptr, nullptr, config, nullptr,
         wal_manager);
 
     http::request<http::string_body> request{
@@ -3103,7 +3123,7 @@ TEST_F(ApiIntegrationTest, EntityPutLogicalWalUsesEncryptedRepresentation) {
     config.feature_replication = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        field_encryption, key_provider, nullptr, config, nullptr, nullptr,
+        field_encryption, key_provider, nullptr, config, nullptr,
         wal_manager, replication_coordinator);
 
     http::request<http::string_body> request{
@@ -3270,7 +3290,7 @@ TEST_F(ApiIntegrationTest,
     config.feature_replication = true;
     themis::server::EntityApiHandler handler(
         storage_, secondary_index_, graph_index_, tx_manager_,
-        nullptr, nullptr, nullptr, config, nullptr, nullptr,
+        nullptr, nullptr, nullptr, config, nullptr,
         wal_manager, replication_coordinator);
 
     http::request<http::string_body> one_put_request{

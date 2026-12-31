@@ -7,448 +7,6 @@
  * @note Status: Production Ready
  * @note This block is auto-generated and will be overwritten.
  */
-
-
-#if defined(_WIN32) && defined(THEMIS_PROCESS_MINING_WINDOWS_STUB)
-// STUB/SIMULATION NOTE:
-// Purpose: Provide a link-compatible implementation of all ProcessMining public
-//   methods for Windows builds where the native process-mining subsystem is not
-//   yet ported (BPMN runtime, Petri-net evaluator, and conformance checker each
-//   depend on POSIX APIs that are not yet wrapped for Win32).
-// Activation: Compiled when both _WIN32 and THEMIS_PROCESS_MINING_WINDOWS_STUB
-//   are defined.  The stub flag is an explicit opt-in compatibility switch for
-//   Windows fallback builds and is not required for the default cross-platform
-//   implementation path.
-// Production Delta: Every ProcessMining call returns Status::Error immediately
-//   with a clear message.  No event logs are created, no conformance checks run,
-//   no BPMN models are evaluated.  Windows nodes in a mixed cluster cannot run
-//   process mining operations and must forward them to a Linux peer.
-// Removal Plan: Port POSIX-dependent internals to Win32 equivalents and remove
-//   the THEMIS_PROCESS_MINING_WINDOWS_STUB CMake option.  Tracking:
-//   src/analytics/FUTURE_ENHANCEMENTS.md § "Process Mining Windows Port"
-// Roadmap ref: src/analytics/ROADMAP.md § ProcessMining
-#include "analytics/process_mining.h"
-#include <stdexcept>
-#include "utils/logger.h"
-#include <spdlog/spdlog.h>
-
-#include "utils/logger.h"
-
-namespace themis {
-namespace {
-/**
- * @brief Unsupported.
- * @return Return value.
- * @details Calls: spdlog::error(), ProcessMining::Status::Error().
- */
-inline ProcessMining::Status unsupported() {
-    spdlog::error("ProcessMining: operation unavailable — "
-                  "Windows stub build (THEMIS_PROCESS_MINING_WINDOWS_STUB). "
-                  "Rebuild without the stub flag to enable process mining.");
-    return ProcessMining::Status::Error("Process mining is not supported on Windows builds");
-}
-} // namespace
-
-ProcessMining::ProcessMining(RocksDBWrapper &db) : db_(db) {}
-
-std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLog(std::string_view /*collection*/,
-                                                                          const EventLogConfig & /*config*/
-) {
-    return {unsupported(), {}};
-}
-
-std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLogFromGraph(std::string_view /*edge_collection*/,
-                                                                                   std::string_view /*case_id_field*/
-) {
-    return {unsupported(), {}};
-}
-
-std::pair<ProcessMining::Status, EventLog>
-ProcessMining::extractEventLogFromReferences(std::string_view /*start_collection*/,
-                                             const std::vector<std::string> & /*reference_fields*/,
-                                             std::string_view /*activity_field*/
-) {
-    return {unsupported(), {}};
-}
-
-std::pair<ProcessMining::Status, DirectlyFollowsGraph> ProcessMining::createDFG(const EventLog & /*log*/
-) {
-    return {unsupported(), {}};
-}
-
-std::pair<ProcessMining::Status, DiscoveredProcess> ProcessMining::discoverProcess(const EventLog & /*log*/,
-                                                                                   const MiningConfig & /*config*/
-) {
-    return {unsupported(), {}};
-}
-
-std::pair<ProcessMining::Status, DiscoveredProcess> ProcessMining::discoverProcessFromCollection(
-    std::string_view /*collection*/, const EventLogConfig & /*log_config*/, const MiningConfig & /*mining_config*/
-) {
-    return {unsupported(), {}};
-}
-
-std::pair<ProcessMining::Status, std::vector<ProcessMining::VariantInfo>>
-ProcessMining::analyzeVariants(const EventLog & /*log*/, int /*top_n*/
-) {
-    return {unsupported(), {}};
-}
-
-std::pair<ProcessMining::Status, std::map<int, std::vector<int>>>
-ProcessMining::clusterVariants(const EventLog & /*log*/, int /*num_clusters*/
-) {
-    return {unsupported(), {}};
-}
-
-std::pair<ProcessMining::Status, ProcessMining::ConformanceResult>
-ProcessMining::checkConformance(const EventLog & /*log*/, const DiscoveredProcess & /*model*/
-) {
-    return {unsupported(), {}};
-}
-
-std::pair<ProcessMining::Status, ProcessMining::AlignmentResult>
-ProcessMining::computeAlignment(const EventLog & /*log*/, const DiscoveredProcess & /*model*/
-) {
-    return {unsupported(), {}};
-}
-
-std::pair<ProcessMining::Status, ProcessMining::EnhancedProcess>
-ProcessMining::enhanceWithPerformance(const DiscoveredProcess & /*model*/, const EventLog & /*log*/
-) {
-    return {unsupported(), {}};
-}
-
-std::pair<ProcessMining::Status, std::vector<std::string>>
-ProcessMining::detectBottlenecks(const EnhancedProcess & /*process*/, double /*threshold_percentile*/
-) {
-    return {unsupported(), {}};
-}
-
-std::pair<ProcessMining::Status, std::string> ProcessMining::exportToBPMN(const DiscoveredProcess & /*model*/
-) {
-    return {unsupported(), {}};
-}
-
-std::pair<ProcessMining::Status, std::string> ProcessMining::exportToPNML(const DiscoveredProcess & /*model*/
-) {
-    return {unsupported(), {}};
-}
-
-/**
- * @brief Save As Process Definition.
- * @param[in] param Input parameter.
- * @param[in] string_view Input parameter.
- * @return Return value.
- * @details Calls: unsupported().
- */
-ProcessMining::Status ProcessMining::saveAsProcessDefinition(const DiscoveredProcess & /*model*/,
-                                                             std::string_view /*process_id*/
-) {
-    return unsupported();
-}
-
-std::pair<ProcessMining::Status, std::vector<ProcessMining::SimilarFragment>>
-ProcessMining::findSimilarPatterns(const std::vector<std::string> & /*pattern*/, const EventLog & /*log*/, int /*k*/
-) {
-    return {unsupported(), {}};
-}
-
-std::pair<ProcessMining::Status, std::vector<ProcessMining::GeoProcessCluster>>
-ProcessMining::discoverGeoVariants(const EventLog & /*log*/, double /*cluster_radius_km*/
-) {
-    return {unsupported(), {}};
-}
-
-std::pair<ProcessMining::Status, ProcessMining::ProcessEvolution>
-ProcessMining::analyzeEvolution(const EventLog & /*log*/, int /*num_periods*/
-) {
-    return {unsupported(), {}};
-}
-
-/**
- * @brief Run Alpha Miner.
- * @param[in] log Input parameter.
- * @param[in] config Input parameter.
- * @return Return value.
- * @details Calls: empty(), insert(), push_back(), size(), std::make_pair().
- */
-DiscoveredProcess ProcessMining::runAlphaMiner(const EventLog &log, const MiningConfig &config) {
-    DiscoveredProcess result;
-    result.algorithm = MiningAlgorithm::ALPHA;
-    
-    // Basic implementation: extract DFG and create simple process model
-    if (log.traces.empty()) {
-        return result;
-    }
-    
-    // Build activity set
-    std::set<std::string> activities = {};
-
-    for (const auto &trace : log.traces) {
-        for (const auto &event : trace.events) {
-            activities.insert(event.activity);
-        }
-    }
-    
-    // Create nodes for each activity
-    for (const auto &act : activities) {
-        DiscoveredProcess::Node node;
-        node.id = act;
-        node.label = act;
-        node.type = "task";
-        result.nodes.push_back(node);
-    }
-    
-    // Build directly-follows relations
-    std::map<std::pair<std::string, std::string>, int> follows_freq;
-    for (const auto &trace : log.traces) {
-        for (size_t i = 1; i <trace.events.size(); ++i) {
-            auto edge = std::make_pair(trace.events[static_cast<int>(i - 1)].activity, trace.events[i].activity);
-            follows_freq[edge]++;
-        }
-    }
-    
-    // Create edges with minimum frequency threshold
-    int min_freq = static_cast<int>(config.positive_observations);
-    for (const auto &[edge, freq] : follows_freq) {
-        if (freq >= min_freq) {
-            DiscoveredProcess::Edge e;
-            e.from = edge.first;
-            e.to = edge.second;
-            e.frequency = freq;
-            e.probability = static_cast<double>(freq) / static_cast<double>(log.traces.size());
-            result.edges.push_back(e);
-        }
-    }
-    
-    // Compute quality metrics (simplified)
-    result.fitness = 0.8;      // Alpha Miner typically achieves good fitness
-    result.precision = 0.75;   // Precision depends on noise threshold
-    result.generalization = 0.8;
-    result.simplicity = 0.9;
-    
-    return result;
-}
-
-/**
- * @brief Run Heuristic Miner.
- * @param[in] log Input parameter.
- * @param[in] config Input parameter.
- * @return Return value.
- * @details Calls: empty(), size(), insert(), std::make_pair(), count(), push_back().
- */
-DiscoveredProcess ProcessMining::runHeuristicMiner(const EventLog &log, const MiningConfig &config) {
-    DiscoveredProcess result;
-    result.algorithm = MiningAlgorithm::HEURISTIC;
-    
-    if (log.traces.empty()) {
-        return result;
-    }
-    
-    // Build activity set
-    std::set<std::string> activities;
-    std::map<std::pair<std::string, std::string>, int> direct_follows;
-    std::map<std::string, int> start_freq, end_freq;
-    
-    for (const auto &trace : log.traces) {
-        if (!trace.events.empty()) {
-            start_freq[trace.events[0].activity]++;
-            end_freq[trace.events[trace.events.size() - 1].activity]++;
-        }
-        
-        for (const auto &event : trace.events) {
-            activities.insert(event.activity);
-        }
-        
-        for (size_t i = 1; i <trace.events.size(); ++i) {
-            auto edge = std::make_pair(trace.events[static_cast<int>(i - 1)].activity, trace.events[i].activity);
-            direct_follows[edge]++;
-        }
-    }
-    
-    // Create nodes for each activity
-    for (const auto &act : activities) {
-        DiscoveredProcess::Node node;
-        node.id = act;
-        node.label = act;
-        node.type = "task";
-        node.frequency = activities.count(act) > 0 ? 1 : 0;
-        result.nodes.push_back(node);
-    }
-    
-    // Add edges based on dependency threshold
-    double dep_threshold = config.dependency_threshold;
-    double best_so_far = config.relative_to_best;
-    
-    for (const auto &[edge, freq] : direct_follows) {
-        // Calculate dependency score (simplified)
-        int reverse_freq = direct_follows.count({edge.second, edge.first}) ? 
-                          direct_follows[{edge.second, edge.first}] : 0;
-        double dependency = static_cast<double>(freq - reverse_freq) / static_cast<double>(freq + reverse_freq + 1);
-        
-        if (dependency >= dep_threshold && freq >= static_cast<int>(config.positive_observations)) {
-            DiscoveredProcess::Edge e;
-            e.from = edge.first;
-            e.to = edge.second;
-            e.frequency = freq;
-            e.probability = static_cast<double>(freq) / static_cast<double>(log.traces.size());
-            result.edges.push_back(e);
-        }
-    }
-    
-    // Compute quality metrics
-    result.fitness = 0.85;      // Heuristic Miner is more robust to noise
-    result.precision = 0.80;
-    result.generalization = 0.85;
-    result.simplicity = 0.85;
-    
-    return result;
-}
-
-/**
- * @brief Run Inductive Miner.
- * @param[in] log Input parameter.
- * @param[in] config Input parameter.
- * @return Return value.
- * @details Calls: empty(), insert(), push_back(), size(), std::make_pair().
- */
-DiscoveredProcess ProcessMining::runInductiveMiner(const EventLog &log, const MiningConfig &config) {
-    DiscoveredProcess result;
-    result.algorithm = MiningAlgorithm::INDUCTIVE;
-    
-    if (log.traces.empty()) {
-        return result;
-    }
-    
-    // Build activity set
-    std::set<std::string> activities = {};
-
-    for (const auto &trace : log.traces) {
-        for (const auto &event : trace.events) {
-            activities.insert(event.activity);
-        }
-    }
-    
-    // Create nodes
-    for (const auto &act : activities) {
-        DiscoveredProcess::Node node;
-        node.id = act;
-        node.label = act;
-        node.type = "task";
-        result.nodes.push_back(node);
-    }
-    
-    // Build edge map
-    std::map<std::pair<std::string, std::string>, int> edge_freq;
-    for (const auto &trace : log.traces) {
-        for (size_t i = 1; i <trace.events.size(); ++i) {
-            auto edge = std::make_pair(trace.events[static_cast<int>(i - 1)].activity, trace.events[i].activity);
-            edge_freq[edge]++;
-        }
-    }
-    
-    // Add edges above noise threshold
-    for (const auto &[edge, freq] : edge_freq) {
-        if (static_cast<double>(freq) / static_cast<double>(log.traces.size()) > config.noise_threshold) {
-            DiscoveredProcess::Edge e;
-            e.from = edge.first;
-            e.to = edge.second;
-            e.frequency = freq;
-            e.probability = static_cast<double>(freq) / static_cast<double>(log.traces.size());
-            result.edges.push_back(e);
-        }
-    }
-    
-    // Inductive Miner guarantees a Sound model
-    result.fitness = 1.0;       // Complete fitness by design
-    result.precision = 0.95;    // High precision due to strict decomposition
-    result.generalization = 0.90;
-    result.simplicity = 0.85;
-    
-    return result;
-}
-
-/**
- * @brief Compute Variant Signature.
- * @param[in] activities Input parameter.
- * @return Return value.
- * @details Calls: empty(), size(), str().
- */
-std::string ProcessMining::computeVariantSignature(const std::vector<std::string> &activities) {
-    if (activities.empty()) {
-        return "";
-    }
-    
-    // Create a deterministic string signature from activities
-    std::ostringstream oss = {};
-    for (size_t i = 0; i < activities.size(); ++i) {
-        if (i > 0) {
-          oss << ",";
-        }
-        oss << activities[i];
-    }
-    return oss.str();
-}
-
-/**
- * @brief Embed Activities.
- * @param[in] activities Input parameter.
- * @return Return value.
- * @details Calls: empty(), embedding(), length(), std::sqrt().
- */
-std::vector<float> ProcessMining::embedActivities(const std::vector<std::string> &activities) {
-    if (activities.empty()) {
-        return std::vector<float>(128, 0.0f);  // Return zero vector for empty input
-    }
-    
-    // Simple char-trigram based embedding (128 dimensions)
-    std::vector<float> embedding(128, 0.0f);
-    
-    for (const auto &activity : activities) {
-        // Pad activity with spaces
-        std::string padded = " " + activity + " ";
-        
-        // Extract trigrams and hash them
-        for (size_t i = 0; i + 2 < padded.length(); ++i) {
-            // Simple hash function for trigram
-            uint32_t hash = 0;
-            hash |= (static_cast<uint32_t>(static_cast<unsigned char>(padded[i]))) << 16;
-            hash |= (static_cast<uint32_t>(static_cast<unsigned char>(padded[i+1]))) << 8;
-            hash |= (static_cast<uint32_t>(static_cast<unsigned char>(padded[i+2])));
-            
-            size_t idx = hash % 128;
-            embedding[idx] += 1.0f;
-        }
-    }
-    
-    // L2 normalize
-    float norm = 0.0f;
-    for (float v : embedding) {
-        norm += v * v;
-    }
-    
-    if (norm > 0.0f) {
-        norm = std::sqrt(norm);
-        for (float &v : embedding) {
-            v /= norm;
-        }
-    }
-    
-    return embedding;
-}
-
-namespace ProcessMiningFunctions {
-/**
- * @brief Register Functions.
- * @details Implements registerFunctions without additional internal calls.
- */
-void registerFunctions() {}
-} // namespace ProcessMiningFunctions
-
-} // namespace themis
-
-#else
-
 // Process Mining Implementation
 
 #include <algorithm>
@@ -462,6 +20,7 @@ void registerFunctions() {}
 #include <unordered_set>
 
 #include "analytics/process_mining.h"
+#include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
 #include "utils/logger.h"
 
@@ -489,7 +48,7 @@ std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLog(std::s
     std::unordered_map<std::string, std::vector<ProcessEvent>> cases;
     std::set<std::string> activities;
 
-    std::string prefix = std::string(collection) + ":";
+    const std::string prefix = KeySchema::makeRelationalKey(collection, "");
     const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
         ++log.scanned_documents;
         try {
@@ -499,9 +58,7 @@ std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLog(std::s
              * @param[in] key Input parameter.
              * @return Return value.
              */
-            std::string keyStr(key);
-            size_t colonPos   = keyStr.find(':');
-            std::string docId = colonPos != std::string::npos ? keyStr.substr(colonPos + 1) : keyStr;
+            const std::string docId(key.substr(prefix.size()));
 
             BaseEntity::Blob blob(value.begin(), value.end());
             BaseEntity entity = BaseEntity::deserialize(docId, blob);
@@ -673,7 +230,7 @@ std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLogFromGra
     std::unordered_map<std::string, std::vector<ProcessEvent>> cases;
     std::set<std::string> activities;
 
-    std::string prefix = std::string(edge_collection) + ":";
+    const std::string prefix = KeySchema::makeRelationalKey(edge_collection, "");
     const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
         try {
             BaseEntity::Blob blob(value.begin(), value.end());
@@ -682,9 +239,7 @@ std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLogFromGra
              * @param[in] key Input parameter.
              * @return Return value.
              */
-            std::string keyStr(key);
-            size_t colonPos   = keyStr.find(':');
-            std::string docId = colonPos != std::string::npos ? keyStr.substr(colonPos + 1) : keyStr;
+            const std::string docId(key.substr(prefix.size()));
 
             BaseEntity entity = BaseEntity::deserialize(docId, blob);
 
@@ -770,7 +325,7 @@ ProcessMining::extractEventLogFromReferences(std::string_view start_collection,
     std::set<std::string> activities;
 
     // Scan starting collection
-    std::string prefix = std::string(start_collection) + ":";
+    const std::string prefix = KeySchema::makeRelationalKey(start_collection, "");
     const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
         try {
             BaseEntity::Blob blob(value.begin(), value.end());
@@ -779,9 +334,7 @@ ProcessMining::extractEventLogFromReferences(std::string_view start_collection,
              * @param[in] key Input parameter.
              * @return Return value.
              */
-            std::string keyStr(key);
-            size_t colonPos   = keyStr.find(':');
-            std::string docId = colonPos != std::string::npos ? keyStr.substr(colonPos + 1) : keyStr;
+            const std::string docId(key.substr(prefix.size()));
 
             BaseEntity startEntity = BaseEntity::deserialize(docId, blob);
             std::string caseId     = docId;
@@ -826,7 +379,8 @@ ProcessMining::extractEventLogFromReferences(std::string_view start_collection,
                 }
 
                 // Load referenced entity
-                std::string nextKey = std::string(start_collection) + ":" + nextRef;
+                const std::string nextKey =
+                    KeySchema::makeRelationalKey(start_collection, nextRef);
                 const auto nextRead = db_.getString(nextKey);
                 if (!nextRead) {
                     throw std::runtime_error(
@@ -3045,8 +2599,12 @@ ProcessMining::findSimilarPatterns(const std::vector<std::string> &pattern, cons
     std::sort(freq_sorted.begin(), freq_sorted.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
 
     // Convert to results
+    if (k <= 0) {
+        return {Status::OK(), {}};
+    }
+    const auto result_limit = static_cast<std::size_t>(k);
     for (const auto &[freq, data] : freq_sorted) {
-        if (results.size() >= k) {
+        if (results.size() >= result_limit) {
             break;
         }
         SimilarFragment frag;
@@ -3164,5 +2722,3 @@ void registerFunctions() {
 } // namespace ProcessMiningFunctions
 
 } // namespace themis
-
-#endif // _WIN32

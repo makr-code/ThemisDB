@@ -39,14 +39,21 @@ def test_scheduled_workflows_avoid_top_of_hour_starts() -> None:
     assert minute_zero == []
 
 
-def test_redundant_wiki_schedule_is_removed() -> None:
+def test_wiki_owner_approval_replaces_issue_gate() -> None:
+    workflow_dir = WORKFLOWS
+    assert not (workflow_dir / "wiki-pr-gate.yml").exists()
+    assert not (workflow_dir / "wiki-publish-from-issue.yml").exists()
     workflow = yaml.load(
-        (WORKFLOWS / "wiki-pr-gate.yml").read_text(encoding="utf-8"),
+        (workflow_dir / "publish-wiki.yml").read_text(encoding="utf-8"),
         Loader=yaml.BaseLoader,
     )
-    events = workflow.get("on") or {}
-    assert "workflow_run" in events
-    assert "schedule" not in events
+    assert "workflow_dispatch" in workflow["on"]
+    assert "schedule" in workflow["on"]
+    assert workflow["on"]["workflow_run"]["workflows"] == [
+        "Maintenance: Docs",
+        "Maintenance: AI Working Cleanup - LLM Wiki",
+    ]
+    assert workflow["jobs"]["publish-wiki"]["environment"] == {"name": "wiki-production"}
 
 
 def test_every_workflow_has_a_concurrency_contract() -> None:

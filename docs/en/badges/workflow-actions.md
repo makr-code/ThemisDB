@@ -1,8 +1,22 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-10-09"
+Last Updated: "2026-12-30"
+Status: "active"
+AI_Used: true
+AI_Models: "MAI Code 2"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend: MAI Code 2 (`mai-code-2`).
+
 # Workflow Actions Badges
 
 This page provides a badge for every workflow in `.github/workflows/`.
 
-**Total workflows:** 112
+**Total workflows:** 114
 
 | Workflow File | Workflow Name | Badge |
 |---|---|---|
@@ -116,5 +130,3 @@ This page provides a badge for every workflow in `.github/workflows/`.
 | `test-helm-chart.yml` | Gate: Helm Chart | [![test-helm-chart.yml](https://github.com/makr-code/ThemisDB/actions/workflows/test-helm-chart.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/test-helm-chart.yml) |
 | `wave-a-gpu-ci-execution.yml` | Build: Wave A GPU CI Execution (GPU + CPU Fallback) | [![wave-a-gpu-ci-execution.yml](https://github.com/makr-code/ThemisDB/actions/workflows/wave-a-gpu-ci-execution.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/wave-a-gpu-ci-execution.yml) |
 | `wave-a-gpu-phase3-baseline-execution.yml` | Build: Wave A GPU Phase 3 Baseline Capture & Measurement | [![wave-a-gpu-phase3-baseline-execution.yml](https://github.com/makr-code/ThemisDB/actions/workflows/wave-a-gpu-phase3-baseline-execution.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/wave-a-gpu-phase3-baseline-execution.yml) |
-| `wiki-pr-gate.yml` | Maintenance: Wiki PR Gate | [![wiki-pr-gate.yml](https://github.com/makr-code/ThemisDB/actions/workflows/wiki-pr-gate.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/wiki-pr-gate.yml) |
-| `wiki-publish-from-issue.yml` | Publish: Wiki from Issue Approval | [![wiki-publish-from-issue.yml](https://github.com/makr-code/ThemisDB/actions/workflows/wiki-publish-from-issue.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/wiki-publish-from-issue.yml) |

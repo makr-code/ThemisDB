@@ -14327,8 +14327,8 @@ add_geo_focused_test(
     test_aql_st_queryengine_focused
     geo/test_aql_st_queryengine.cpp
     AqlStQueryengineFocusedTests
-    "geo;aql;query-engine;st-functions;focused;unit"
-    "AqlStQueryengine: full AQL query execution with spatial predicates and geo index"
+    "geo;aql;query-engine;st-functions;process-mining;focused;unit"
+    "AqlStQueryengine: parsed AQL execution with spatial predicates and process-mining functions"
 )
 
 add_geo_focused_test(

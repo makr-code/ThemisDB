@@ -59,6 +59,7 @@
 #include "utils/input_validator.h"
 #include "utils/cursor.h"
 #include "utils/type_conversion.h"
+#include "utils/uuid.h"
 
 #include <queue>
 #include <ctime>
@@ -79,6 +80,42 @@ namespace server {
 using json = nlohmann::json;
 
 namespace {
+
+class ModelArtifactServingLease final {
+public:
+    using Store = themisdb::analytics::ModelArtifactStore;
+
+    ModelArtifactServingLease(
+        std::shared_ptr<Store> store,
+        themisdb::analytics::ModelArtifactIdentity identity,
+        int64_t ttl_ms)
+        : store_(std::move(store))
+        , identity_(std::move(identity))
+        , lease_id_("query-" + ::utils::generate_uuid_v4())
+        , status_(store_->acquireServingLease(identity_, lease_id_, ttl_ms)) {
+    }
+
+    ModelArtifactServingLease(const ModelArtifactServingLease&) = delete;
+    ModelArtifactServingLease& operator=(
+        const ModelArtifactServingLease&) = delete;
+
+    ~ModelArtifactServingLease() {
+        if (status_ == Store::ServingLeaseStatus::Acquired ||
+            status_ == Store::ServingLeaseStatus::Renewed) {
+            (void)store_->releaseServingLease(identity_, lease_id_);
+        }
+    }
+
+    [[nodiscard]] Store::ServingLeaseStatus status() const noexcept {
+        return status_;
+    }
+
+private:
+    std::shared_ptr<Store> store_;
+    themisdb::analytics::ModelArtifactIdentity identity_;
+    std::string lease_id_;
+    Store::ServingLeaseStatus status_;
+};
 
 std::optional<std::vector<uint8_t>> checkedQueryApiRead(
     RocksDBWrapper& storage, std::string_view key) {
@@ -1558,9 +1595,37 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
             const themisdb::analytics::ModelArtifactIdentity identity{
                 artifact_authorization.tenant_id, "automl",
                 automl_usage.model_id, automl_usage.immutable_version};
-            themisdb::analytics::ModelArtifactStore store(
-                storage_, kMaxAqlAutoMLArtifactBytes, 1);
-            const auto read = store.get(identity, kMaxAqlAutoMLArtifactBytes);
+            auto artifact_store =
+                std::make_shared<themisdb::analytics::ModelArtifactStore>(
+                    storage_, kMaxAqlAutoMLArtifactBytes, 1);
+            const int64_t lease_ttl_ms =
+                std::max<int64_t>(
+                    600'000,
+                    static_cast<int64_t>(resource_limits.timeout_ms) + 60'000);
+            auto serving_lease = std::make_shared<ModelArtifactServingLease>(
+                artifact_store, identity, lease_ttl_ms);
+            const auto lease_status = serving_lease->status();
+            if (lease_status !=
+                    themisdb::analytics::ModelArtifactStore::ServingLeaseStatus::Acquired &&
+                lease_status !=
+                    themisdb::analytics::ModelArtifactStore::ServingLeaseStatus::Renewed) {
+                auto status = http::status::internal_server_error;
+                if (lease_status ==
+                        themisdb::analytics::ModelArtifactStore::ServingLeaseStatus::NotFound) {
+                    status = http::status::not_found;
+                } else if (lease_status ==
+                        themisdb::analytics::ModelArtifactStore::ServingLeaseStatus::Tombstoned) {
+                    status = http::status::gone;
+                } else if (lease_status ==
+                        themisdb::analytics::ModelArtifactStore::ServingLeaseStatus::InvalidInput) {
+                    status = http::status::bad_request;
+                }
+                span.setStatus(false, "Pinned AutoML artifact lease acquisition failed");
+                return makeErrorResponse(
+                    status, "Pinned AutoML artifact version is unavailable or invalid", req);
+            }
+            const auto read =
+                artifact_store->get(identity, kMaxAqlAutoMLArtifactBytes);
             if (read.status !=
                     themisdb::analytics::ModelArtifactStore::ReadStatus::Found ||
                 !read.artifact) {
@@ -1612,7 +1677,8 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
             automl_predictor =
                 [expected_model_id = automl_usage.model_id,
                  expected_version = automl_usage.immutable_version,
-                 inference_model = std::move(inference_model)](
+                 inference_model = std::move(inference_model),
+                 serving_lease = std::move(serving_lease)](
                     const std::string& model_id,
                     const std::string& immutable_version,
                     const nlohmann::json& features) -> nlohmann::json {

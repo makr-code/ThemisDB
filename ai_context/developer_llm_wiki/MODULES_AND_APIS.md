@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-28"
+Last Updated: "2026-12-31"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Modules and APIs
 
-Datum: 2026-12-28
+Datum: 2026-12-31
 Status: Active
 
 ## Curated module contexts
@@ -697,7 +697,7 @@ Status: Active
 
 ## include/analytics/forecasting.h
 - Kategorie: modules_and_api
-- Hash: `fc922e99bdee835a`
+- Hash: `515cf0c3f5e70c42`
 - Titel: (binary or unreadable)
 
 ## include/analytics/incremental_view.h

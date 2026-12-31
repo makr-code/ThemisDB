@@ -1,6 +1,6 @@
 # Developer LLM Wiki — Governance and Roadmap
 
-Datum: 2026-12-28
+Datum: 2026-12-31
 Status: Active
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
@@ -59,7 +59,7 @@ Status: Active
 
 ## RELEASE_STRATEGY.md
 - Kategorie: governance_and_docs
-- Hash: `961f0614b9559143`
+- Hash: `293e05d5c88a1f3f`
 - Titel: ThemisDB Release Strategy
 - Auszug:
   - ---
@@ -221,12 +221,12 @@ Status: Active
 
 ## ai_context/KNOWLEDGE_LINT_REPORT.md
 - Kategorie: governance_and_docs
-- Hash: `4f8243087a177894`
-- Titel: KNOWLEDGE Lint Report
+- Hash: `6ed655fe3b54d93c`
+- Titel: (no heading)
 - Auszug:
-  - Datum: 2026-10-29
-  - Status: Active
-  - Bezug: Automatisierter AI-Context-Lintlauf
+  - ------------------------------------------------------------------------
+  - ThemisDB Developer LLM Wiki Sync  ·  ai-dev-llm-wiki-sync v1.0.0
+  - ------------------------------------------------------------------------
 
 ## ai_context/MODULES_AND_NAMESPACES.md
 - Kategorie: governance_and_docs
@@ -383,7 +383,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/AI_WORKING.md
 - Kategorie: governance_and_docs
-- Hash: `758e69b0058279d3`
+- Hash: `3cb4ce3e0bf64cb6`
 - Titel: ai_working — Developer LLM Wiki
 - Auszug:
   - ---
@@ -392,7 +392,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/ANALYTICS.md
 - Kategorie: governance_and_docs
-- Hash: `a91f4f715fa7d540`
+- Hash: `af7ac20ab269ead8`
 - Titel: Analytics — Developer LLM Wiki
 - Auszug:
   - ---
@@ -401,7 +401,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/AQL.md
 - Kategorie: governance_and_docs
-- Hash: `b5f2d73b8499713e`
+- Hash: `01666569d27f2969`
 - Titel: AQL — Developer LLM Wiki
 - Auszug:
   - ---

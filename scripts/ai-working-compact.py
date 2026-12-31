@@ -113,6 +113,7 @@ class Stats:
     archived: int = 0
     removed: int = 0
     topics: int = 0
+    transitions: list[dict] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -144,9 +145,12 @@ def _extract_headers(text: str, max_lines: int = 60) -> str:
     return "\n".join(out)
 
 
-def _safe_read(p: Path) -> str:
+def _safe_read(p: Path, sources: Optional[list] = None) -> str:
     try:
-        return p.read_text(encoding="utf-8", errors="replace")
+        content = p.read_bytes()
+        if sources is not None:
+            sources.append({"path": p.as_posix(), "sha256": hashlib.sha256(content).hexdigest()})
+        return content.decode("utf-8", errors="replace")
     except OSError as exc:
         raise RuntimeError(f"Unable to read compaction source {p}: {exc}") from exc
 
@@ -319,15 +323,22 @@ def compact(dry_run: bool, stats: Stats) -> None:
     pages = []
     for topic, entries in sorted(by_topic.items()):
         entries.sort(key=lambda e: e.mtime, reverse=True)
-        page = _build_compact_page(topic, entries, now_str)
+        sources = []
+        page = _build_compact_page(topic, entries, now_str, sources)
         dest = COMPACT_DIR / f"{topic}.md"
         _check_path(dest)
         if dest.exists():
             _regular_file(dest)
-        pages.append((dest, page, len(entries)))
-    for dest, page, count in pages:
+        pages.append((dest, page, len(entries), sources))
+    for dest, page, count, sources in pages:
         if _write_if_changed(dest, page, dry_run):
             stats.compacted += 1
+            if not dry_run:
+                for source in sources:
+                    stats.transitions.append({
+                        "action": "compacted", "from_state": "active", "to_state": "active",
+                        "source": source, "destination": dest.as_posix(),
+                    })
             print(f"  [compact] wrote {dest}  ({count} sources)")
 
     # Always regenerate index
@@ -335,7 +346,8 @@ def compact(dry_run: bool, stats: Stats) -> None:
     print(f"  [compact] {stats.compacted} pages updated, {stats.topics} topics")
 
 
-def _build_compact_page(topic: str, entries: List[FileEntry], date: str) -> str:
+def _build_compact_page(topic: str, entries: List[FileEntry], date: str,
+                        sources: Optional[list] = None) -> str:
     """Build a Karpathy-style LLM wiki page for a topic."""
     lines: List[str] = [
         f"# ai_working compact — {topic}",
@@ -362,7 +374,7 @@ def _build_compact_page(topic: str, entries: List[FileEntry], date: str) -> str:
 
     inline_count = 0
     for fe in entries:
-        text = _safe_read(fe.path)
+        text = _safe_read(fe.path, sources)
         if not text.strip():
             continue
 
@@ -471,7 +483,12 @@ def archive(archive_days: int, dry_run: bool, stats: Stats) -> None:
                 while target.exists():
                     target = dest_dir / f"{p.stem}_dup_{counter}{p.suffix}"
                     counter += 1
+            source = {"path": p.as_posix(), "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
             p.rename(target)
+            stats.transitions.append({
+                "action": "archived", "from_state": "active", "to_state": "archived",
+                "source": source, "destination": target.as_posix(),
+            })
         stats.archived += 1
 
     print(f"  [archive] moved {stats.archived} files")
@@ -495,7 +512,12 @@ def cleanup(cleanup_days: int, dry_run: bool, stats: Stats) -> None:
         if p.stat().st_size == 0:
             print(f"  [cleanup] remove empty: {p}")
             if not dry_run:
+                source = {"path": p.as_posix(), "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
                 p.unlink()
+                stats.transitions.append({
+                    "action": "removed", "from_state": "active", "to_state": "removed",
+                    "source": source, "destination": None,
+                })
             stats.removed += 1
 
     # Remove very old files inside ARCHIVE_ dirs
@@ -510,7 +532,12 @@ def cleanup(cleanup_days: int, dry_run: bool, stats: Stats) -> None:
             if _mtime(p) < cutoff:
                 print(f"  [cleanup] remove old archive entry: {p}")
                 if not dry_run:
+                    source = {"path": p.as_posix(), "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
                     p.unlink()
+                    stats.transitions.append({
+                        "action": "removed", "from_state": "archived", "to_state": "removed",
+                        "source": source, "destination": None,
+                    })
                 stats.removed += 1
 
     print(f"  [cleanup] removed {stats.removed} files")
@@ -598,6 +625,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "version": TOOL_VERSION,
         "date": datetime.now(UTC).isoformat(),
         "dry_run": args.dry_run,
+        "source_authority": "non-normative",
+        "review_state": "human-review-pending",
+        "transitions": stats.transitions,
         "stats": {
             "topics": stats.topics,
             "compact_pages_updated": stats.compacted,

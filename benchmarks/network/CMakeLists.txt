@@ -1,5 +1,6 @@
 # benchmarks/network/CMakeLists.txt
-# Auto-glob all bench_*.cpp files and register them as standard benchmarks.
+# Explicit registration keeps the static benchmark audit and CMake source
+# inventory on the same authoritative path.
 
 if(NOT THEMIS_BUILD_BENCHMARKS)
     return()
@@ -12,7 +13,32 @@ endif()
 
 message(STATUS "[benchmarks/network] Configuring network benchmark targets")
 
-file(GLOB NET_BENCH_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/bench_*.cpp")
+set(NET_BENCH_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/bench_network_protocol_path.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/bench_network_release_gates.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/bench_network_routing_gates.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/bench_resp3_gates.cpp"
+)
+
+if(THEMIS_ENABLE_RESP3)
+    themis_add_standard_benchmark(
+        bench_network_bench_resp3_gates
+        bench_resp3_gates.cpp
+    )
+    target_compile_definitions(bench_network_bench_resp3_gates PRIVATE
+        THEMIS_ENABLE_RESP3=1
+        THEMIS_BENCHMARK_BUILD=1
+    )
+    if(TARGET themis_network)
+        target_link_libraries(bench_network_bench_resp3_gates PRIVATE themis_network)
+    endif()
+    themis_register_benchmark_ctest(
+        NAME    bench_network_bench_resp3_gates
+        TARGET  bench_network_bench_resp3_gates
+        MODULE  network
+        TIMEOUT 120
+    )
+endif()
 
 foreach(_src IN LISTS NET_BENCH_SOURCES)
     get_filename_component(_stem "${_src}" NAME_WE)

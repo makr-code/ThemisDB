@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-10"
-Last Updated: "2026-12-14"
+Last Updated: "2026-12-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -109,6 +109,13 @@ Exact model backend not verifiable from final document text alone.
   requires a tombstoned, retention-elapsed, alias-free, lease-free artifact.
   It deletes only the local RocksDB BaseEntity payload;
   staged blob-provider recovery and cross-process reference coordination remain open.
+- The approved first-slice lifecycle provider is the existing internal
+  `ModelArtifactStore`, backed by canonical RocksDB BaseEntities. Publication
+  is kind-aware: only inference-ready AutoML and fitted forecast snapshots are
+  admitted. Alias promotion and resolution repeat that validation, so legacy
+  incompatible records cannot become pinned serving targets. Immutable
+  identities never overwrite published payloads; identical retries are
+  idempotent and changed bytes conflict.
 - Successful HTTP run creation and transition, artifact publication and alias
   promotion emit correlated DATA_WRITE records; tombstone and physical purge emit
   DATA_DELETE.

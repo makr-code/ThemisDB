@@ -2567,7 +2567,15 @@ ForecastModel ForecastModel::deserialize(const std::string &data) {
     };
     auto readD = [&](const std::string &key) -> double {
         const auto &v = readS(key);
-        return v.empty() ? 0.0 : std::stod(v);
+        if (v.empty()) {
+            return 0.0;
+        }
+        const double value = std::stod(v);
+        if (!std::isfinite(value)) {
+            throw std::runtime_error(
+                "ForecastModel deserialize rejected non-finite value: " + key);
+        }
+        return value;
     };
     auto readI = [&](const std::string &key) -> int {
         const auto &v = readS(key);
@@ -2577,9 +2585,44 @@ ForecastModel ForecastModel::deserialize(const std::string &data) {
         const auto &v = readS(key);
         return v.empty() ? int64_t{0} : static_cast<int64_t>(std::stoll(v));
     };
+    auto readCount = [&](const std::string& key) -> std::size_t {
+        const auto value = readI(key);
+        if (value < 0 ||
+            static_cast<std::uint64_t>(value) > kv.size()) {
+            throw std::runtime_error(
+                "ForecastModel deserialize rejected invalid element count: " + key);
+        }
+        return static_cast<std::size_t>(value);
+    };
+    auto requireKey = [&](std::string_view key) {
+        if (!kv.contains(std::string(key))) {
+            throw std::runtime_error(
+                "ForecastModel deserialize is missing required key: " +
+                std::string(key));
+        }
+    };
+    auto requireKeys = [&](std::initializer_list<std::string_view> keys) {
+        for (const auto key : keys) {
+            requireKey(key);
+        }
+    };
 
-    model.impl_->method                = static_cast<ForecastMethod>(readI("method"));
-    model.impl_->fitted                = (readI("fitted") == 1);
+    requireKeys({"method", "fitted", "train_n"});
+    const auto serialized_method = readI("method");
+    if (serialized_method <
+            static_cast<int>(ForecastMethod::LINEAR_REGRESSION) ||
+        serialized_method > static_cast<int>(ForecastMethod::PROPHET)) {
+        throw std::runtime_error(
+            "ForecastModel deserialize rejected unsupported method");
+    }
+    const auto serialized_fitted = readI("fitted");
+    if (serialized_fitted != 0 && serialized_fitted != 1) {
+        throw std::runtime_error(
+            "ForecastModel deserialize rejected invalid fitted state");
+    }
+    model.impl_->method =
+        static_cast<ForecastMethod>(serialized_method);
+    model.impl_->fitted                = (serialized_fitted == 1);
     model.impl_->config.alpha          = readD("alpha");
     model.impl_->config.beta           = readD("beta");
     model.impl_->config.gamma          = readD("gamma");
@@ -2606,53 +2649,52 @@ ForecastModel ForecastModel::deserialize(const std::string &data) {
     model.impl_->hw_p.gamma           = model.impl_->config.gamma;
     model.impl_->hw_p.m               = model.impl_->config.seasonality;
     model.impl_->hw_p.multiplicative  = model.impl_->config.multiplicative;
-    int hw_s_size                     = readI("hw_S_size");
-    model.impl_->hw_p.S.resize(static_cast<size_t>(hw_s_size));
-    for (int i = 0; i < hw_s_size; ++i) {
-        if (static_cast<size_t>(i) < model.impl_->hw_p.S.size()) {  // bounds check
-            model.impl_->hw_p.S[static_cast<size_t>(i)] = readD("hw_S_" + std::to_string(i));
-        }
+    const auto hw_s_size = readCount("hw_S_size");
+    model.impl_->hw_p.S.reserve(hw_s_size);
+    for (std::size_t i = 0; i < hw_s_size; ++i) {
+        requireKey("hw_S_" + std::to_string(i));
+        model.impl_->hw_p.S.push_back(
+            readD("hw_S_" + std::to_string(i)));
     }
     // ARIMA
     model.impl_->arima_p.mean_diff       = readD("ar_mean_diff");
     model.impl_->arima_p.last_obs        = readD("ar_last_obs");
     model.impl_->arima_p.d               = readI("ar_d");
     model.impl_->arima_p.residual_stddev = readD("ar_sigma");
-    int ar_n                             = readI("ar_coeffs_n");
-    model.impl_->arima_p.ar_coeffs.resize(static_cast<size_t>(ar_n));
-    for (int i = 0; i < ar_n; ++i) {
-        if (static_cast<size_t>(i) < model.impl_->arima_p.ar_coeffs.size()) {  // bounds check
-            model.impl_->arima_p.ar_coeffs[static_cast<size_t>(i)] = readD("ar_c_" + std::to_string(i));
-        }
+    const auto ar_n = readCount("ar_coeffs_n");
+    model.impl_->arima_p.ar_coeffs.reserve(ar_n);
+    for (std::size_t i = 0; i < ar_n; ++i) {
+        requireKey("ar_c_" + std::to_string(i));
+        model.impl_->arima_p.ar_coeffs.push_back(
+            readD("ar_c_" + std::to_string(i)));
     }
-    int ma_n = readI("ma_coeffs_n");
-    model.impl_->arima_p.ma_coeffs.resize(static_cast<size_t>(ma_n));
-    for (int i = 0; i < ma_n; ++i) {
-        if (static_cast<size_t>(i) < model.impl_->arima_p.ma_coeffs.size()) {  // bounds check
-            model.impl_->arima_p.ma_coeffs[static_cast<size_t>(i)] = readD("ma_c_" + std::to_string(i));
-        }
+    const auto ma_n = readCount("ma_coeffs_n");
+    model.impl_->arima_p.ma_coeffs.reserve(ma_n);
+    for (std::size_t i = 0; i < ma_n; ++i) {
+        requireKey("ma_c_" + std::to_string(i));
+        model.impl_->arima_p.ma_coeffs.push_back(
+            readD("ma_c_" + std::to_string(i)));
     }
-    int win_n = readI("ar_win_n");
-    model.impl_->arima_p.last_window.resize(static_cast<size_t>(win_n));
-    for (int i = 0; i < win_n; ++i) {
-        if (static_cast<size_t>(i) < model.impl_->arima_p.last_window.size()) {  // bounds check
-            model.impl_->arima_p.last_window[static_cast<size_t>(i)] = readD("ar_w_" + std::to_string(i));
-        }
+    const auto win_n = readCount("ar_win_n");
+    model.impl_->arima_p.last_window.reserve(win_n);
+    for (std::size_t i = 0; i < win_n; ++i) {
+        requireKey("ar_w_" + std::to_string(i));
+        model.impl_->arima_p.last_window.push_back(
+            readD("ar_w_" + std::to_string(i)));
     }
-    int res_n = readI("ar_res_n");
-    model.impl_->arima_p.last_resid.resize(static_cast<size_t>(res_n));
-    for (int i = 0; i < res_n; ++i) {
-        if (static_cast<size_t>(i) < model.impl_->arima_p.last_resid.size()) {  // bounds check
-            model.impl_->arima_p.last_resid[static_cast<size_t>(i)] = readD("ar_r_" + std::to_string(i));
-        }
+    const auto res_n = readCount("ar_res_n");
+    model.impl_->arima_p.last_resid.reserve(res_n);
+    for (std::size_t i = 0; i < res_n; ++i) {
+        requireKey("ar_r_" + std::to_string(i));
+        model.impl_->arima_p.last_resid.push_back(
+            readD("ar_r_" + std::to_string(i)));
     }
     // Training timestamps
-    int train_n = readI("train_n");
-    model.impl_->train_ts.resize(static_cast<size_t>(train_n));
-    for (int i = 0; i < train_n; ++i) {
-        if (static_cast<size_t>(i) < model.impl_->train_ts.size()) {  // bounds check
-            model.impl_->train_ts[static_cast<size_t>(i)] = readL("ts_" + std::to_string(i));
-        }
+    const auto train_n = readCount("train_n");
+    model.impl_->train_ts.reserve(train_n);
+    for (std::size_t i = 0; i < train_n; ++i) {
+        requireKey("ts_" + std::to_string(i));
+        model.impl_->train_ts.push_back(readL("ts_" + std::to_string(i)));
     }
 
     // SARIMA params
@@ -2664,40 +2706,35 @@ ForecastModel ForecastModel::deserialize(const std::string &data) {
         sp.mean_diff       = readD("sarima_mean_diff");
         sp.last_obs        = readD("sarima_last_obs");
         sp.residual_stddev = readD("sarima_sigma");
-        int sar_n          = readI("sarima_ar_n");
-        sp.ar_coeffs.resize(static_cast<size_t>(sar_n));
-        for (int i = 0; i < sar_n; ++i) {
-            if (static_cast<size_t>(i) < sp.ar_coeffs.size()) {  // bounds check
-                sp.ar_coeffs[static_cast<size_t>(i)] = readD("sarima_ar_" + std::to_string(i));
-            }
+        const auto sar_n = readCount("sarima_ar_n");
+        sp.ar_coeffs.reserve(sar_n);
+        for (std::size_t i = 0; i < sar_n; ++i) {
+            requireKey("sarima_ar_" + std::to_string(i));
+            sp.ar_coeffs.push_back(readD("sarima_ar_" + std::to_string(i)));
         }
-        int sma_n = readI("sarima_ma_n");
-        sp.ma_coeffs.resize(static_cast<size_t>(sma_n));
-        for (int i = 0; i < sma_n; ++i) {
-            if (static_cast<size_t>(i) < sp.ma_coeffs.size()) {  // bounds check
-                sp.ma_coeffs[static_cast<size_t>(i)] = readD("sarima_ma_" + std::to_string(i));
-            }
+        const auto sma_n = readCount("sarima_ma_n");
+        sp.ma_coeffs.reserve(sma_n);
+        for (std::size_t i = 0; i < sma_n; ++i) {
+            requireKey("sarima_ma_" + std::to_string(i));
+            sp.ma_coeffs.push_back(readD("sarima_ma_" + std::to_string(i)));
         }
-        int swin_n = readI("sarima_win_n");
-        sp.last_window.resize(static_cast<size_t>(swin_n));
-        for (int i = 0; i < swin_n; ++i) {
-            if (static_cast<size_t>(i) < sp.last_window.size()) {  // bounds check
-                sp.last_window[static_cast<size_t>(i)] = readD("sarima_w_" + std::to_string(i));
-            }
+        const auto swin_n = readCount("sarima_win_n");
+        sp.last_window.reserve(swin_n);
+        for (std::size_t i = 0; i < swin_n; ++i) {
+            requireKey("sarima_w_" + std::to_string(i));
+            sp.last_window.push_back(readD("sarima_w_" + std::to_string(i)));
         }
-        int sres_n = readI("sarima_res_n");
-        sp.last_resid.resize(static_cast<size_t>(sres_n));
-        for (int i = 0; i < sres_n; ++i) {
-            if (static_cast<size_t>(i) < sp.last_resid.size()) {  // bounds check
-                sp.last_resid[static_cast<size_t>(i)] = readD("sarima_r_" + std::to_string(i));
-            }
+        const auto sres_n = readCount("sarima_res_n");
+        sp.last_resid.reserve(sres_n);
+        for (std::size_t i = 0; i < sres_n; ++i) {
+            requireKey("sarima_r_" + std::to_string(i));
+            sp.last_resid.push_back(readD("sarima_r_" + std::to_string(i)));
         }
-        int sbuf_n = readI("sarima_sbuf_n");
-        sp.seasonal_buffer.resize(static_cast<size_t>(sbuf_n));
-        for (int i = 0; i < sbuf_n; ++i) {
-            if (static_cast<size_t>(i) < sp.seasonal_buffer.size()) {  // bounds check
-                sp.seasonal_buffer[static_cast<size_t>(i)] = readD("sarima_sb_" + std::to_string(i));
-            }
+        const auto sbuf_n = readCount("sarima_sbuf_n");
+        sp.seasonal_buffer.reserve(sbuf_n);
+        for (std::size_t i = 0; i < sbuf_n; ++i) {
+            requireKey("sarima_sb_" + std::to_string(i));
+            sp.seasonal_buffer.push_back(readD("sarima_sb_" + std::to_string(i)));
         }
     }
 
@@ -2712,28 +2749,79 @@ ForecastModel ForecastModel::deserialize(const std::string &data) {
         pp.last_ts_ms           = readL("prophet_last_ts");
         pp.fourier_order_weekly = readI("prophet_fw_order");
         pp.fourier_order_yearly = readI("prophet_fy_order");
-        int cp_n                = readI("prophet_cp_n");
-        pp.changepoints_t.resize(static_cast<size_t>(cp_n));
-        pp.deltas.resize(static_cast<size_t>(cp_n));
-        for (int i = 0; i < cp_n; ++i) {
-            if (static_cast<size_t>(i) < pp.changepoints_t.size() && static_cast<size_t>(i) < pp.deltas.size()) {  // bounds check
-                pp.changepoints_t[static_cast<size_t>(i)] = readD("prophet_cp_" + std::to_string(i));
-                pp.deltas[static_cast<size_t>(i)]         = readD("prophet_delta_" + std::to_string(i));
-            }
+        const auto cp_n = readCount("prophet_cp_n");
+        pp.changepoints_t.reserve(cp_n);
+        pp.deltas.reserve(cp_n);
+        for (std::size_t i = 0; i < cp_n; ++i) {
+            requireKey("prophet_cp_" + std::to_string(i));
+            requireKey("prophet_delta_" + std::to_string(i));
+            pp.changepoints_t.push_back(
+                readD("prophet_cp_" + std::to_string(i)));
+            pp.deltas.push_back(
+                readD("prophet_delta_" + std::to_string(i)));
         }
-        int fw_n = readI("prophet_fw_n");
-        pp.fourier_weekly.resize(static_cast<size_t>(fw_n));
-        for (int i = 0; i < fw_n; ++i) {
-            if (static_cast<size_t>(i) < pp.fourier_weekly.size()) {  // bounds check
-                pp.fourier_weekly[static_cast<size_t>(i)] = readD("prophet_fw_" + std::to_string(i));
-            }
+        const auto fw_n = readCount("prophet_fw_n");
+        pp.fourier_weekly.reserve(fw_n);
+        for (std::size_t i = 0; i < fw_n; ++i) {
+            requireKey("prophet_fw_" + std::to_string(i));
+            pp.fourier_weekly.push_back(
+                readD("prophet_fw_" + std::to_string(i)));
         }
-        int fy_n = readI("prophet_fy_n");
-        pp.fourier_yearly.resize(static_cast<size_t>(fy_n));
-        for (int i = 0; i < fy_n; ++i) {
-            if (static_cast<size_t>(i) < pp.fourier_yearly.size()) {  // bounds check
-                pp.fourier_yearly[static_cast<size_t>(i)] = readD("prophet_fy_" + std::to_string(i));
-            }
+        const auto fy_n = readCount("prophet_fy_n");
+        pp.fourier_yearly.reserve(fy_n);
+        for (std::size_t i = 0; i < fy_n; ++i) {
+            requireKey("prophet_fy_" + std::to_string(i));
+            pp.fourier_yearly.push_back(
+                readD("prophet_fy_" + std::to_string(i)));
+        }
+    }
+
+    if (model.impl_->fitted) {
+        if (model.impl_->train_ts.size() < 2) {
+            throw std::runtime_error(
+                "ForecastModel fitted snapshot requires at least two training timestamps");
+        }
+        switch (model.impl_->method) {
+            case ForecastMethod::LINEAR_REGRESSION:
+                requireKeys({"lin_alpha", "lin_beta", "lin_sigma"});
+                break;
+            case ForecastMethod::EXP_SMOOTHING:
+                requireKeys({"ses_alpha", "ses_level", "ses_sigma"});
+                break;
+            case ForecastMethod::HOLT_WINTERS:
+                requireKeys({
+                    "hw_L", "hw_T", "hw_sigma", "hw_S_size",
+                    "alpha", "beta", "gamma", "seasonality"});
+                if (model.impl_->hw_p.S.empty()) {
+                    throw std::runtime_error(
+                        "ForecastModel fitted Holt-Winters snapshot has no season state");
+                }
+                break;
+            case ForecastMethod::ARIMA:
+                requireKeys({
+                    "ar_mean_diff", "ar_last_obs", "ar_d", "ar_sigma",
+                    "ar_coeffs_n", "ma_coeffs_n", "ar_win_n", "ar_res_n"});
+                break;
+            case ForecastMethod::ENSEMBLE:
+                requireKeys({
+                    "lin_alpha", "lin_beta", "lin_sigma",
+                    "ses_alpha", "ses_level", "ses_sigma",
+                    "hw_L", "hw_T", "hw_sigma", "ar_mean_diff",
+                    "ar_last_obs", "ar_d", "ar_sigma"});
+                break;
+            case ForecastMethod::SARIMA:
+                requireKeys({
+                    "sarima_m", "sarima_d", "sarima_D",
+                    "sarima_mean_diff", "sarima_last_obs", "sarima_sigma",
+                    "sarima_ar_n", "sarima_ma_n", "sarima_win_n",
+                    "sarima_res_n", "sarima_sbuf_n"});
+                break;
+            case ForecastMethod::PROPHET:
+                requireKeys({
+                    "prophet_k", "prophet_m_off", "prophet_t_max",
+                    "prophet_sigma", "prophet_interval_ms", "prophet_last_ts",
+                    "prophet_cp_n", "prophet_fw_n", "prophet_fy_n"});
+                break;
         }
     }
 

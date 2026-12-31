@@ -10,4 +10,4 @@
 python -m unittest discover -s tests/ai_working -p 'test_*.py'
 ```
 
-These focused checks do not comprehensively cover the separate `scripts/archive_ai_working.py` governance checker, concurrent operations, the full compaction lifecycle, or performance. The directory is not registered as a CTest target.
+These focused checks also cover governance report states, advisory versus structural errors, calibration rejection, and compaction/archive/removal reporting. They do not comprehensively cover the governance checker, concurrent operations, interruption, or performance. The directory is not registered as a CTest target.

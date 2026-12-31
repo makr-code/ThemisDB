@@ -72,6 +72,14 @@ jobs:
       approved: ${{ steps.decision.outputs.approved }}
       overwrite: ${{ steps.decision.outputs.overwrite }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify repository-owner approval policy
+        uses: ./.github/actions/verify-owner-environment
+        with:
+          environment-name: ${{ inputs.environment_name }}
+
       - name: Validate publication decision
         id: decision
         shell: bash
@@ -107,6 +115,7 @@ jobs:
             echo "| Subject | ${SUBJECT} |"
             echo "| Version | \`${VERSION}\` |"
             echo "| Environment | \`${ENVIRONMENT_NAME}\` |"
+            echo "| Required reviewer | \`${GITHUB_REPOSITORY_OWNER}\` |"
             echo "| Overwrite | ${OVERWRITE_REQUESTED} |"
             echo "| Evidence | ${EVIDENCE:-Build and validation jobs completed successfully.} |"
             if [[ "${OVERWRITE_REQUESTED}" == "true" ]]; then

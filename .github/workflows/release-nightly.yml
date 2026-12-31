@@ -2,7 +2,8 @@ name: "Release: Nightly"
 
 # Rechenaufwand-Score: R=6 (K=6, L=6, N=6) | last-calibrated: 2026-09-04
 # Trigger policy: repo framework score calibration for workflow cost controls.
-# Automatic nightly builds and releases: every night + manual dispatch.
+# Automatic nightly builds and releases: explicit dispatch after a scheduled
+# Mainline package gate + manual dispatch.
 #
 # Pipeline stages:
 #   check-changes → set-release-type → build-matrix → generate-metadata
@@ -23,10 +24,6 @@ name: "Release: Nightly"
 # Example: VERSION=2.4.0 → v2.4.0-nightly.20260904.1234
 
 on:
-  workflow_run:
-    workflows: ["Build: Mainline"]
-    types: [completed]
-    branches: [develop]
   workflow_dispatch:
     inputs:
       force:
@@ -42,6 +39,26 @@ on:
         required: false
         default: true
         type: boolean
+      source_run_id:
+        description: "Scheduled Build: Mainline run whose validated packages must be reused"
+        required: false
+        default: ""
+        type: string
+      source_run_number:
+        description: "Run number of the scheduled Build: Mainline source run"
+        required: false
+        default: ""
+        type: string
+      source_sha:
+        description: "Exact develop commit used by the scheduled Build: Mainline source run"
+        required: false
+        default: ""
+        type: string
+      nightly_tag:
+        description: "Deterministic Nightly tag derived from the source Mainline build number"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -80,8 +97,7 @@ jobs:
       needs.check-changes.result == 'success' &&
       (needs.check-changes.outputs.has-changes == 'true' ||
        (github.event_name == 'workflow_dispatch' && github.event.inputs.force == 'true')) &&
-      ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'schedule') ||
-       (github.event_name == 'workflow_dispatch' && inputs.dry_run != true))
+      inputs.dry_run != true
     permissions:
       contents: read
       issues: write
@@ -102,14 +118,14 @@ jobs:
 
             Current status: **⏳ pending**
 
-            Last run: [${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}) at `${{ github.event.workflow_run.head_sha || github.sha }}`
+            Last run: [${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}) at `${{ inputs.source_sha || github.sha }}`
 
             _This issue tracks nightly release publication health for the develop branch._
             _Labels: `status/release-pending` = nightly release running; final state is applied after workflow completion._
           labels-to-add: 'status/release-pending'
           source-workflow: ${{ github.workflow }}
           source-run-id: ${{ github.run_id }}
-          source-sha: ${{ github.event.workflow_run.head_sha || github.sha }}
+          source-sha: ${{ inputs.source_sha || github.sha }}
 
   check-changes:
     name: "Validate: Changes Since Last Nightly"
@@ -119,23 +135,43 @@ jobs:
       has-changes: ${{ steps.check.outputs.has-changes }}
       last-nightly-tag: ${{ steps.check.outputs.last-nightly-tag }}
       commit-count: ${{ steps.check.outputs.commit-count }}
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'schedule'
     steps:
-      - name: Require successful scheduled Mainline producer
-        if: github.event_name == 'workflow_run'
+      - name: Validate scheduled Mainline dispatch identity
+        if: inputs.source_run_id != ''
         env:
-          UPSTREAM_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-          UPSTREAM_URL: ${{ github.event.workflow_run.html_url }}
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          SOURCE_RUN_NUMBER: ${{ inputs.source_run_number }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
-          if [ "$UPSTREAM_CONCLUSION" != "success" ]; then
-            echo "::error::Scheduled Mainline did not succeed; Nightly package/publication is blocked: $UPSTREAM_URL"
+          set -euo pipefail
+          [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$SOURCE_RUN_NUMBER" =~ ^[0-9]+$ ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          run_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${SOURCE_RUN_ID}")"
+          if ! jq -e \
+            --arg sha "$SOURCE_SHA" \
+            --argjson run_number "$SOURCE_RUN_NUMBER" \
+            '.name == "Build: Mainline" and
+             .event == "schedule" and
+             .head_branch == "develop" and
+             .head_sha == $sha and
+             .run_number == $run_number and
+             (.status == "in_progress" or .conclusion == "success" or .conclusion == "failure")' \
+            <<<"$run_json" >/dev/null; then
+            echo "::error::Nightly source run does not match the exact scheduled Mainline producer."
             exit 1
           fi
+      - name: Reject partial Mainline source identity
+        if: inputs.source_run_id == '' && (inputs.source_run_number != '' || inputs.source_sha != '')
+        run: |
+          echo "::error::source_run_number and source_sha require source_run_id."
+          exit 1
       - name: Checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ inputs.source_sha || github.sha }}
 
       - name: Check for commits since last nightly
         id: check
@@ -198,7 +234,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ inputs.source_sha || github.sha }}
 
       - name: Validate canonical version contract
         run: |
@@ -221,20 +257,17 @@ jobs:
   build-matrix:
     name: "Build: Nightly (Matrix)"
     needs: set-release-type
-    if: github.event_name == 'workflow_dispatch'
+    if: inputs.source_run_id == ''
     uses: ./.github/workflows/release-build-matrix.yml
     with:
       build_matrix: community-only
-      source_sha: ${{ github.event.workflow_run.head_sha || github.sha }}
+      source_sha: ${{ inputs.source_sha || github.sha }}
       release_type_override: nightly
-      cache_write_enabled: ${{ github.event_name != 'workflow_run' }}
+      cache_write_enabled: true
 
   reuse-mainline-packages:
     name: "Reuse: Validated Mainline Packages"
-    if: >-
-      github.event_name == 'workflow_run' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'schedule'
+    if: inputs.source_run_id != ''
     needs: set-release-type
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -245,15 +278,22 @@ jobs:
       - name: Download exact Mainline package artifacts
         uses: actions/download-artifact@v5
         with:
-          pattern: packages-*-release-${{ github.event.workflow_run.run_number }}
+          pattern: packages-*-release-${{ inputs.source_run_number }}
           merge-multiple: true
           path: reused-packages
-          run-id: ${{ github.event.workflow_run.id }}
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+      - name: Download exact Mainline runtime evidence
+        uses: actions/download-artifact@v5
+        with:
+          pattern: packaged-runtime-smoke-*-${{ inputs.source_run_number }}
+          path: reused-runtime-evidence
+          run-id: ${{ inputs.source_run_id }}
           github-token: ${{ github.token }}
       - name: Verify reusable package identity
         env:
-          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
-          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -265,6 +305,42 @@ jobs:
             exit 1
           }
           sha256sum "${packages[@]}" | tee "reused-packages-SHA256SUMS.txt"
+          mapfile -t reports < <(find reused-runtime-evidence -type f -name 'runtime-smoke.json' -print | sort)
+          ((${#reports[@]} > 0)) || {
+            echo "::error::Mainline run $SOURCE_RUN_ID produced packages without packaged runtime evidence"
+            exit 1
+          }
+          python3 - "${packages[@]}" "${reports[@]}" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          packages = [pathlib.Path(value) for value in sys.argv[1:]]
+          reports = []
+          for value in packages:
+              if value.name == "runtime-smoke.json":
+                  break
+              reports.append(value)
+          evidence_offset = len(reports)
+          package_paths = packages[:evidence_offset]
+          evidence_paths = [pathlib.Path(value) for value in sys.argv[1 + evidence_offset:]]
+          validated = set()
+          for report_path in evidence_paths:
+              report = json.loads(report_path.read_text(encoding="utf-8"))
+              checks = report.get("checks")
+              if not isinstance(checks, list) or not checks:
+                  raise SystemExit(f"Invalid packaged runtime evidence: {report_path}")
+              for check in checks:
+                  if check.get("ok") is True:
+                      validated.add(pathlib.Path(check.get("artifact", "")).name)
+                  else:
+                      raise SystemExit(
+                          f"Packaged runtime evidence contains a failed check: {report_path}"
+                      )
+          missing = sorted(path.name for path in package_paths if path.name not in validated)
+          if missing:
+              raise SystemExit("Packages lack successful runtime evidence: " + ", ".join(missing))
+          PY
           {
             echo "source_run_id=$SOURCE_RUN_ID"
             echo "source_sha=$SOURCE_SHA"
@@ -275,6 +351,7 @@ jobs:
           name: nightly-reused-packages-${{ github.run_number }}
           path: |
             reused-packages/
+            reused-runtime-evidence/
             reused-packages-SHA256SUMS.txt
             reuse-identity.env
           retention-days: 30
@@ -282,7 +359,7 @@ jobs:
   generate-metadata:
     name: "Release: Generate Build Metadata"
     needs: [build-matrix, reuse-mainline-packages]
-    if: ${{ always() && !cancelled() && ((github.event_name == 'workflow_dispatch' && (needs.build-matrix.result == 'success' || (needs.build-matrix.result == 'failure' && needs.build-matrix.outputs.runtime_gate_result == 'success'))) || (github.event_name == 'workflow_run' && needs.reuse-mainline-packages.result == 'success')) }}
+    if: ${{ always() && !cancelled() && ((inputs.source_run_id == '' && (needs.build-matrix.result == 'success' || (needs.build-matrix.result == 'failure' && needs.build-matrix.outputs.runtime_gate_result == 'success'))) || (inputs.source_run_id != '' && needs.reuse-mainline-packages.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     outputs:
@@ -294,7 +371,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: develop
+          ref: ${{ inputs.source_sha || github.sha }}
 
       - name: Override RELEASE_TYPE for nightly metadata
         run: |
@@ -306,16 +383,49 @@ jobs:
         with:
           output-path: build-metadata.json
 
+      - name: Record package producer build identity
+        env:
+          SOURCE_RUN_ID: ${{ inputs.source_run_id || github.run_id }}
+          SOURCE_RUN_NUMBER: ${{ inputs.source_run_number || github.run_number }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$SOURCE_RUN_NUMBER" =~ ^[0-9]+$ ]]
+          jq \
+            --arg id "$SOURCE_RUN_ID" \
+            --arg number "$SOURCE_RUN_NUMBER" \
+            --arg url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${SOURCE_RUN_ID}" \
+            '.source_build = {
+              id: $id,
+              number: ($number | tonumber),
+              url: $url
+            }' \
+            build-metadata.json > build-metadata.next.json
+          mv build-metadata.next.json build-metadata.json
+
       - name: Generate nightly version tag
         id: version
+        env:
+          SOURCE_RUN_NUMBER: ${{ inputs.source_run_number }}
         run: |
           set -euo pipefail
           VERSION=$(cat VERSION | tr -d '[:space:]')
           DATE=$(date +%Y%m%d)
-          RUN_NUM=${{ github.run_number }}
-          
-          # Format: v2.4.0-nightly.20260904.1234
-          NIGHTLY_TAG="v${VERSION}-nightly.${DATE}.${RUN_NUM}"
+          if [ -n "${{ inputs.nightly_tag }}" ]; then
+            NIGHTLY_TAG="${{ inputs.nightly_tag }}"
+          else
+            # Format: v2.4.0-nightly.20260904.1234
+            NIGHTLY_TAG="v${VERSION}-nightly.${DATE}.${{ github.run_number }}"
+          fi
+          [[ "$NIGHTLY_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$ ]]
+          [[ "$NIGHTLY_TAG" == v"$VERSION"-nightly.* ]] || {
+            echo "::error::Nightly tag does not match the source VERSION"
+            exit 1
+          }
+          if [ -n "$SOURCE_RUN_NUMBER" ] && [[ "$NIGHTLY_TAG" != *."$SOURCE_RUN_NUMBER" ]]; then
+            echo "::error::Nightly tag does not match the source Mainline build number"
+            exit 1
+          fi
           
           echo "nightly-tag=$NIGHTLY_TAG" >> "$GITHUB_OUTPUT"
           echo "::notice::Nightly tag: $NIGHTLY_TAG"
@@ -330,9 +440,11 @@ jobs:
   publish-release:
     name: "Publish: GitHub Release"
     needs: [check-changes, generate-metadata, build-matrix, reuse-mainline-packages]
-    if: ${{ always() && !cancelled() && needs.check-changes.result == 'success' && needs.generate-metadata.result == 'success' && ((github.event_name == 'workflow_dispatch' && (needs.build-matrix.result == 'success' || (needs.build-matrix.result == 'failure' && needs.build-matrix.outputs.runtime_gate_result == 'success'))) || (github.event_name == 'workflow_run' && needs.reuse-mainline-packages.result == 'success')) }}
+    if: ${{ always() && !cancelled() && needs.check-changes.result == 'success' && needs.generate-metadata.result == 'success' && ((inputs.source_run_id == '' && (needs.build-matrix.result == 'success' || (needs.build-matrix.result == 'failure' && needs.build-matrix.outputs.runtime_gate_result == 'success'))) || (inputs.source_run_id != '' && needs.reuse-mainline-packages.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    environment:
+      name: nightly-release-production
     permissions:
       actions: read
       contents: write
@@ -341,7 +453,12 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ inputs.source_sha || github.sha }}
+
+      - name: Verify Nightly release approval policy
+        uses: ./.github/actions/verify-owner-environment
+        with:
+          environment-name: nightly-release-production
 
       - name: Download build metadata
         uses: actions/download-artifact@87c55149d96e628cc2ef7e6fc2aab372015aec85
@@ -363,41 +480,53 @@ jobs:
                 per_page: 100,
               },
             );
+            const reused = '${{ inputs.source_run_id }}' !== '';
+            const expected = reused
+              ? `nightly-reused-packages-${process.env.RUN_NUMBER}`
+              : null;
             const suffix = `-release-${process.env.RUN_NUMBER}`;
-            const found = artifacts.some(
-              (artifact) => artifact.name.startsWith('packages-') &&
-                artifact.name.endsWith(suffix) && !artifact.expired,
+            const found = artifacts.some((artifact) =>
+              !artifact.expired && (expected
+                ? artifact.name === expected
+                : artifact.name.startsWith('packages-') && artifact.name.endsWith(suffix)),
             );
             if (!found) {
               core.setFailed('No successful OS lane produced a distributable package.');
             }
 
       - name: Download build artifacts
-        if: github.event_name == 'workflow_dispatch'
+        if: inputs.source_run_id == ''
         uses: actions/download-artifact@87c55149d96e628cc2ef7e6fc2aab372015aec85
         with:
           pattern: packages-*-release-${{ github.run_number }}
           merge-multiple: true
           path: release-artifacts
       - name: Download reused Mainline artifacts
-        if: github.event_name == 'workflow_run'
+        if: inputs.source_run_id != ''
         uses: actions/download-artifact@v5
         with:
           name: nightly-reused-packages-${{ github.run_number }}
           path: reused-mainline
       - name: Stage reused Mainline artifacts
-        if: github.event_name == 'workflow_run'
+        if: inputs.source_run_id != ''
         run: |
           set -euo pipefail
           mkdir -p release-artifacts
           find reused-mainline/reused-packages -maxdepth 1 -type f -exec cp {} release-artifacts/ \;
           cp reused-mainline/reused-packages-SHA256SUMS.txt release-artifacts/
+          while IFS= read -r report; do
+            lane="$(basename "$(dirname "$report")")"
+            cp "$report" "release-artifacts/${lane}.json"
+          done < <(find reused-mainline/reused-runtime-evidence -type f \
+            -name 'runtime-smoke.json' -print | sort)
 
       - name: Generate nightly release notes
         id: release-notes
         env:
           LAST_NIGHTLY: ${{ needs.check-changes.outputs.last-nightly-tag }}
-          SOURCE_BRANCH: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+          SOURCE_BRANCH: ${{ inputs.source_sha != '' && 'develop' || github.ref_name }}
+          SOURCE_BUILD_NUMBER: ${{ inputs.source_run_number || github.run_number }}
+          SOURCE_BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ inputs.source_run_id || github.run_id }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -424,7 +553,8 @@ jobs:
               f"- Documentation: {product['documentation_url']}\n"
               f"- Support: {product['support_url']}\n"
               f"- Source: {product['source_url']}\n\n"
-              f"**Build Number:** `{os.environ['GITHUB_RUN_NUMBER']}`  \n"
+              f"**Package Build Number:** `{os.environ['SOURCE_BUILD_NUMBER']}`  \n"
+              f"**Package Build:** [run]({os.environ['SOURCE_BUILD_URL']})  \n"
               f"**Commit:** [`{git('rev-parse', '--short', 'HEAD')}`]"
               f"({os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/commit/{sha})  \n"
               f"**Branch:** `{os.environ['SOURCE_BRANCH']}`\n\n"
@@ -445,7 +575,7 @@ jobs:
         if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
         uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v9.0.0
         env:
-          SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
           NIGHTLY_TAG: ${{ needs.generate-metadata.outputs.nightly-tag }}
           BUILD_VERSION: ${{ needs.generate-metadata.outputs.version }}
           EXPECTED_LAST_NIGHTLY_TAG: ${{ needs.check-changes.outputs.last-nightly-tag }}
@@ -660,7 +790,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
 
       - name: Prepare Docker build context
@@ -960,7 +1090,7 @@ jobs:
             Reason: `${{ steps.status.outputs.status_reason }}`
             Marker: `${{ steps.status.outputs.status_markers || 'none' }}`
 
-            Last run: [${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}) at `${{ github.event.workflow_run.head_sha || github.sha }}`
+            Last run: [${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}) at `${{ inputs.source_sha || github.sha }}`
 
             _This issue tracks nightly release publication health for the develop branch._
             _Labels: `status/release-pending` = nightly release running; `ci/build-failed` = nightly release gate failed._
@@ -977,7 +1107,7 @@ jobs:
           status-group: 'ci/build-ok,ci/build-failed,status/release-pending'
           source-workflow: ${{ github.workflow }}
           source-run-id: ${{ github.run_id }}
-          source-sha: ${{ github.event.workflow_run.head_sha || github.sha }}
+          source-sha: ${{ inputs.source_sha || github.sha }}
 
       - name: Comment nightly release status
         uses: ./.github/actions/status-flags-and-issues
@@ -987,10 +1117,10 @@ jobs:
           issue-number: ${{ steps.nightly_tracker.outputs.issue-number }}
           issue-title: '[Release] Status tracker — nightly'
           issue-marker: '<!-- release-nightly:type:release-status -->'
-          issue-body: '${{ steps.status.outputs.status_icon }} Nightly release `${{ github.event.workflow_run.head_sha || github.sha }}` — [run ${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})'
+          issue-body: '${{ steps.status.outputs.status_icon }} Nightly release `${{ inputs.source_sha || github.sha }}` — [run ${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})'
           source-workflow: ${{ github.workflow }}
           source-run-id: ${{ github.run_id }}
-          source-sha: ${{ github.event.workflow_run.head_sha || github.sha }}
+          source-sha: ${{ inputs.source_sha || github.sha }}
 
   notify:
     continue-on-error: true
