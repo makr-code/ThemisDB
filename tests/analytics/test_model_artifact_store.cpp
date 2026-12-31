@@ -1122,11 +1122,22 @@ TEST_F(ModelArtifactStoreTest, DetectsCorruptionBeforeDifferentLengthConflict) {
     auto entity = themis::BaseEntity::deserialize(key, **bytes);
     entity.setField("payload", toBytes("damaged"));
     ASSERT_TRUE(db_->put(key, entity.serialize()));
+    EXPECT_EQ(store_->put(identity, validAutoMLPayload(1.0)),
+              ModelArtifactStore::PutStatus::Corrupt);
+    EXPECT_EQ(store_->get(identity, 1024 * 1024).status,
+              ModelArtifactStore::ReadStatus::Corrupt);
+
+    store_.reset();
+    db_.reset();
+    ASSERT_TRUE(openDatabase());
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024 * 1024, 2);
 
     EXPECT_EQ(store_->put(identity, validAutoMLPayload(1.0)),
               ModelArtifactStore::PutStatus::Corrupt);
     EXPECT_EQ(store_->get(identity, 1024 * 1024).status,
               ModelArtifactStore::ReadStatus::Corrupt);
+    EXPECT_EQ(store_->reconcile().status,
+              ModelArtifactStore::ReconciliationStatus::Corrupt);
     const auto after = db_->get(key);
     ASSERT_TRUE(after);
     EXPECT_EQ(*after, entity.serialize());
