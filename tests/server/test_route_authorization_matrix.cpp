@@ -66,10 +66,10 @@ TEST(RouteAuthorizationRegistry, ExcerptDisclosureScopesAreReadAndWriteSeparate)
     EXPECT_EQ(publication_write->scope, "data:write");
 }
 
-TEST(RouteAuthorizationRegistry, ModelArtifactPurgeUsesWriteScopeAtIngress) {
+TEST(RouteAuthorizationRegistry, ModelArtifactPurgeUsesDedicatedScopeAtIngress) {
     const auto* policy = findRouteAuthPolicy("ModelArtifactPurgePost");
     ASSERT_NE(policy, nullptr);
-    EXPECT_EQ(policy->scope, "analytics:artifacts:write");
+    EXPECT_EQ(policy->scope, "analytics:artifacts:purge");
 }
 
 TEST(RouteAuthorizationRegistry, UpgradePathsAreExactAndFailClosed) {
