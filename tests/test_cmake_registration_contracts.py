@@ -539,7 +539,7 @@ endforeach()
             (source / "CMakeLists.txt").write_text(
                 f"""cmake_minimum_required(VERSION 3.20)
 project(AdapterRegistration NONE)
-set(THEMIS_ROOT_DIR [[{ROOT}]])
+file(TO_CMAKE_PATH [[{ROOT}]] THEMIS_ROOT_DIR)
 {selection}
 if(EXISTS "${{THEMIS_ROOT_DIR}}/tests/test_adapter_sync.cpp")
     message(FATAL_ERROR "Retired adapter sender test source still exists")
@@ -564,7 +564,9 @@ get_property(registered GLOBAL PROPERTY registered_adapter_test)
 if(NOT "${{THEMIS_ROOT_DIR}}/tests/adapter/test_adapter_consistency_checker.cpp" IN_LIST checker_sources
    OR NOT "${{THEMIS_ROOT_DIR}}/src/llm/lora_framework/adapter_consistency_checker.cpp" IN_LIST checker_sources
    OR NOT registered STREQUAL "adapter_consistency_checker_FocusedTests;module_adapter_consistency_checker_focused")
-    message(FATAL_ERROR "Adapter consistency checker coverage is missing")
+    message(FATAL_ERROR
+        "Adapter consistency checker coverage is missing: "
+        "sources=${{checker_sources}} registered=${{registered}}")
 endif()
 """,
                 encoding="utf-8",
