@@ -4,13 +4,13 @@ Created: "2026-04-06"
 Last Updated: "2027-01-01"
 Status: "active"
 AI_Used: true
-AI_Models: "MAI Code 2"
+AI_Models: "MAI Code 2; current update model unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Team"
 ---
 
-Exact model backend: MAI Code 2 (`mai-code-2`).
+Exact model backend for the current update is not verifiable from final document text alone.
 
 # GitHub CI/CD Architecture
 
@@ -69,8 +69,9 @@ The latest fixes address four concrete failure classes:
   lanes;
 - stale or unmigrated test call sites in Mainline and coverage;
 - Windows package paths being compared as if they were POSIX paths in Nightly;
-- per-job sccache keys that prevented Wave B jobs from reusing each other's
-  compiler output.
+- Wave B compiler-cache writes racing under one exact cache key. Configuration
+  now restores only; compiler-producing jobs use distinct source-fingerprinted
+  save keys and share a runner/architecture restore prefix.
 
 Scheduled Mainline remains intentionally broad and therefore long: the current
 scheduled run exceeded five hours and the preceding completed run took 543.9

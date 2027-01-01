@@ -34,11 +34,12 @@ Status: Active
   capacity failures: the Wave A CPU lane omitted `libtbb-dev`; benchmark
   runners omitted Protobuf/GTest development packages. Mainline and coverage
   also exposed stale root test copies and incomplete C++ call-site migrations.
-- The Wave B transaction workflow used a per-job sccache key, preventing one
-  job from restoring another job's compiler results. Its transaction cache is
-  now shared by runner OS/architecture plus the transaction/test/benchmark
-  source hash. CTest remains fail-closed; failed transaction assertions are
-  product regressions, not cache or scheduling evidence.
+- Wave B uses a shared sccache restore prefix by runner OS/architecture and
+  source fingerprints for transaction code, tests, and benchmarks. Configuration
+  is restore-only; compiler-producing jobs save with distinct job-specific keys
+  to avoid concurrent cache writers while reusing restored compiler results.
+  CTest remains fail-closed; failed transaction assertions are product
+  regressions, not cache or scheduling evidence.
 - Mainline produced valid Windows package runtime evidence, but Nightly
   compared Windows artifact paths with `pathlib.Path` on Linux. Backslashes were
   treated as ordinary characters, so MSI and ZIP basenames did not match.

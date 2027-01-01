@@ -89,10 +89,10 @@ jobs:
             libcpp-httplib-dev libcurl4-openssl-dev libgtest-dev libpugixml-dev libyaml-cpp-dev
 
       - name: "Cache sccache"
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: ${{ env.SCCACHE_DIR }}
-          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/transaction/**', 'tests/transaction/**', 'benchmarks/transaction/**') }}
+          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('src/transaction/**', 'tests/transaction/**', 'benchmarks/transaction/**') }}
           restore-keys: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-
 
       - name: "Install sccache"
@@ -158,7 +158,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ env.SCCACHE_DIR }}
-          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/transaction/**', 'tests/transaction/**', 'benchmarks/transaction/**') }}
+          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('src/transaction/**', 'tests/transaction/**', 'benchmarks/transaction/**') }}
           restore-keys: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-
 
       - name: "Install sccache"
@@ -227,7 +227,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ env.SCCACHE_DIR }}
-          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/transaction/**', 'tests/transaction/**', 'benchmarks/transaction/**') }}
+          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('src/transaction/**', 'tests/transaction/**', 'benchmarks/transaction/**') }}
           restore-keys: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-
 
       - name: "Install sccache"
@@ -307,7 +307,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ env.SCCACHE_DIR }}
-          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/transaction/**', 'tests/transaction/**', 'benchmarks/transaction/**') }}
+          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('src/transaction/**', 'tests/transaction/**', 'benchmarks/transaction/**') }}
           restore-keys: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-
 
       - name: "Install sccache"
@@ -407,7 +407,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ env.SCCACHE_DIR }}
-          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/transaction/**', 'tests/transaction/**', 'benchmarks/transaction/**') }}
+          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('src/transaction/**', 'tests/transaction/**', 'benchmarks/transaction/**') }}
           restore-keys: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-
 
       - name: "Install sccache"
@@ -513,7 +513,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ env.SCCACHE_DIR }}
-          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/transaction/**', 'tests/transaction/**', 'benchmarks/transaction/**') }}
+          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('src/transaction/**', 'tests/transaction/**', 'benchmarks/transaction/**') }}
           restore-keys: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-
 
       - name: "Install sccache"

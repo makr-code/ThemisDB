@@ -43,12 +43,9 @@ using namespace themis;
 using namespace themis::server;
 using namespace themis::sharding;
 
-class EntityApiRaidIntegrationTest : public ::testing::Test {
+class EntityApiRaidIntegrationFixture : public ::testing::Test {
 protected:
     void SetUp() override {
-#ifdef _WIN32
-        GTEST_SKIP() << "Skipping unstable entity RAID integration tests on Windows";
-#endif
         // Create temporary directory for test database with unique suffix
         test_db_path_ = std::filesystem::temp_directory_path() / 
                        ("themis_raid_test_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(getpid()));
@@ -124,6 +121,18 @@ protected:
     std::shared_ptr<ShardTopology> shard_topology_;
     std::shared_ptr<CollectionRedundancyManager> redundancy_manager_;
 };
+
+class EntityApiRaidIntegrationTest : public EntityApiRaidIntegrationFixture {
+protected:
+    void SetUp() override {
+#ifdef _WIN32
+        GTEST_SKIP() << "Skipping unstable entity RAID integration tests on Windows";
+#endif
+        EntityApiRaidIntegrationFixture::SetUp();
+    }
+};
+
+class EntityApiRaidFailureTest : public EntityApiRaidIntegrationFixture {};
 
 TEST_F(EntityApiRaidIntegrationTest, RaidDisabledByDefault) {
     // Create handler with RAID components but feature disabled
@@ -216,7 +225,7 @@ TEST_F(EntityApiRaidIntegrationTest, RaidEnabledWithComponents) {
     // Replication factor one is satisfied by the configured primary/local ack.
 }
 
-TEST_F(EntityApiRaidIntegrationTest, AllConcernFailsWhenReplicaEndpointIsMissing) {
+TEST_F(EntityApiRaidFailureTest, AllConcernFailsWhenReplicaEndpointIsMissing) {
     auto multi_shard_ring = std::make_shared<ConsistentHashRing>(100);
     multi_shard_ring->addNode("shard-0");
     multi_shard_ring->addNode("shard-1");
@@ -240,6 +249,7 @@ TEST_F(EntityApiRaidIntegrationTest, AllConcernFailsWhenReplicaEndpointIsMissing
     EntityApiConfig config;
     config.feature_raid = true;
     config.local_shard_id = "shard-0";
+    config.trusted_single_tenant_mode = true;
     EntityApiHandler handler(
         storage_,
         secondary_index_,
@@ -272,7 +282,7 @@ TEST_F(EntityApiRaidIntegrationTest, AllConcernFailsWhenReplicaEndpointIsMissing
         << "A failed ALL response must disclose that the primary may already be committed";
 }
 
-TEST_F(EntityApiRaidIntegrationTest, AllConcernFailsClosedWhenStrategyConstructionThrows) {
+TEST_F(EntityApiRaidFailureTest, AllConcernFailsClosedWhenStrategyConstructionThrows) {
     auto manager = std::make_shared<CollectionRedundancyManager>();
     RedundancyConfig invalid_config;
     invalid_config.mode = RedundancyMode::MIRROR;
@@ -283,6 +293,7 @@ TEST_F(EntityApiRaidIntegrationTest, AllConcernFailsClosedWhenStrategyConstructi
     EntityApiConfig config;
     config.feature_raid = true;
     config.local_shard_id = "shard-0";
+    config.trusted_single_tenant_mode = true;
     EntityApiHandler handler(
         storage_,
         secondary_index_,
