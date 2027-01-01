@@ -389,6 +389,8 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("inputs.source_sha", verify["env"]["SOURCE_SHA"])
         self.assertIn("reused-runtime-evidence", verify["run"])
         self.assertIn("runtime-smoke.json", verify["run"])
+        self.assertIn('raw_artifact.replace("\\\\", "/")', verify["run"])
+        self.assertIn("PurePosixPath", verify["run"])
 
         mainline = load_workflow("build-mainline.yml")
         evidence = mainline["jobs"]["update-nightly-release-evidence"]
@@ -400,6 +402,30 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("uploadReleaseAsset", script)
         self.assertIn("immutable release package set", script)
         self.assertNotIn("packages-", script)
+
+    def test_specialized_builds_install_required_contract_dependencies(self) -> None:
+        wave_a = load_workflow("wave-a-gpu-ci-execution.yml")
+        phase2 = next(
+            step for step in wave_a["jobs"]["phase2-build-gpu-module"]["steps"]
+            if step.get("name") == "Setup build environment"
+        )
+        self.assertIn("libtbb-dev", phase2["run"])
+
+        benchmarks = load_workflow("reusable-benchmark-runner.yml")
+        dependencies = next(
+            step for step in benchmarks["jobs"]["run-benchmarks"]["steps"]
+            if step.get("name") == "Install system dependencies"
+        )
+        self.assertIn("libprotobuf-dev", dependencies["run"])
+        self.assertIn("protobuf-compiler-grpc", dependencies["run"])
+
+        wave_b = load_workflow("build-wave-b-transaction.yml")
+        phase4 = wave_b["jobs"]["phase4-benchmark-baseline"]
+        benchmark_deps = next(
+            step for step in phase4["steps"]
+            if step.get("name") == "Setup benchmark build environment"
+        )
+        self.assertIn("libgtest-dev", benchmark_deps["run"])
 
     def test_scheduled_coverage_push_failures_are_visible(self) -> None:
         workflow = load_workflow("coverage-report-nightly.yml")

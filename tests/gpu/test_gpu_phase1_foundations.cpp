@@ -244,7 +244,6 @@ TEST_F(KernelSLAGuardTest, DefaultSLAIs5Seconds) {
   KernelSLAGuard guard;  // Default constructor
   auto duration = guard.getSLADuration();
   
-  EXPECT_EQ(duration.count(), 5) << "Default SLA should be 5 seconds";
   EXPECT_EQ(duration, 5s) << "Default SLA duration should equal 5 seconds";
 }
 

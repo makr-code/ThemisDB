@@ -959,7 +959,7 @@ int runParticipantProcess(const fs::path& root,
 
     std::unique_ptr<ParticipantRaftDatabase> raft_db;
     std::shared_ptr<themisdb::sharding::RaftShardManager> raft_manager;
-    ApplyOperationsCallback raft_apply;
+    themis::sharding::ApplyOperationsCallback raft_apply;
     const bool crash_during_db_publication =
         behavior == "raft_db_crash_during_publication";
     const bool uses_raft_db =

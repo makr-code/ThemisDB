@@ -43,12 +43,9 @@ using namespace themis;
 using namespace themis::server;
 using namespace themis::sharding;
 
-class EntityApiRaidIntegrationTest : public ::testing::Test {
+class EntityApiRaidIntegrationFixture : public ::testing::Test {
 protected:
     void SetUp() override {
-#ifdef _WIN32
-        GTEST_SKIP() << "Skipping unstable entity RAID integration tests on Windows";
-#endif
         // Create temporary directory for test database with unique suffix
         test_db_path_ = std::filesystem::temp_directory_path() / 
                        ("themis_raid_test_" + std::to_string(std::time(nullptr)) + "_" + std::to_string(getpid()));
@@ -125,6 +122,18 @@ protected:
     std::shared_ptr<CollectionRedundancyManager> redundancy_manager_;
 };
 
+class EntityApiRaidIntegrationTest : public EntityApiRaidIntegrationFixture {
+protected:
+    void SetUp() override {
+#ifdef _WIN32
+        GTEST_SKIP() << "Skipping unstable entity RAID integration tests on Windows";
+#endif
+        EntityApiRaidIntegrationFixture::SetUp();
+    }
+};
+
+class EntityApiRaidFailureTest : public EntityApiRaidIntegrationFixture {};
+
 TEST_F(EntityApiRaidIntegrationTest, RaidDisabledByDefault) {
     // Create handler with RAID components but feature disabled
     EntityApiConfig config;
@@ -140,7 +149,6 @@ TEST_F(EntityApiRaidIntegrationTest, RaidDisabledByDefault) {
         auth_,
         config,
         nullptr,  // spatial_index
-        nullptr,  // changefeed
         nullptr,  // wal_manager
         nullptr,  // replication_coordinator
         nullptr,  // multi_primary_coordinator
@@ -188,7 +196,6 @@ TEST_F(EntityApiRaidIntegrationTest, RaidEnabledWithComponents) {
         auth_,
         config,
         nullptr,  // spatial_index
-        nullptr,  // changefeed
         nullptr,  // wal_manager
         nullptr,  // replication_coordinator
         nullptr,  // multi_primary_coordinator
@@ -218,6 +225,108 @@ TEST_F(EntityApiRaidIntegrationTest, RaidEnabledWithComponents) {
     // Replication factor one is satisfied by the configured primary/local ack.
 }
 
+TEST_F(EntityApiRaidFailureTest, AllConcernFailsWhenReplicaEndpointIsMissing) {
+    auto multi_shard_ring = std::make_shared<ConsistentHashRing>(100);
+    multi_shard_ring->addNode("shard-0");
+    multi_shard_ring->addNode("shard-1");
+    auto multi_shard_topology = std::make_shared<ShardTopology>();
+    ShardInfo local_shard;
+    local_shard.shard_id = "shard-0";
+    local_shard.is_healthy = true;
+    multi_shard_topology->addShard(local_shard);
+    ShardInfo missing_endpoint_shard;
+    missing_endpoint_shard.shard_id = "shard-1";
+    missing_endpoint_shard.is_healthy = true;
+    multi_shard_topology->addShard(missing_endpoint_shard);
+
+    auto manager = std::make_shared<CollectionRedundancyManager>();
+    RedundancyConfig raid_config;
+    raid_config.mode = RedundancyMode::MIRROR;
+    raid_config.replication_factor = 2;
+    raid_config.write_concern = WriteConcern::ALL;
+    manager->setCollectionConfig("users", raid_config);
+
+    EntityApiConfig config;
+    config.feature_raid = true;
+    config.local_shard_id = "shard-0";
+    config.trusted_single_tenant_mode = true;
+    EntityApiHandler handler(
+        storage_,
+        secondary_index_,
+        graph_index_,
+        tx_manager_,
+        field_encryption_,
+        key_provider_,
+        auth_,
+        config,
+        nullptr,
+        nullptr,
+        nullptr,
+        nullptr,
+        manager,
+        multi_shard_ring,
+        multi_shard_topology
+    );
+
+    boost::beast::http::request<boost::beast::http::string_body> req;
+    req.method(boost::beast::http::verb::put);
+    req.target("/entities/users:partial");
+    req.set(boost::beast::http::field::content_type, "application/json");
+    req.body() = R"({"key":"users:partial","blob":"{\"name\":\"Partial\"}"})";
+    req.prepare_payload();
+
+    const auto response = handler.handlePut(req);
+    EXPECT_EQ(response.result(), boost::beast::http::status::service_unavailable);
+    EXPECT_NE(response.body().find("indeterminate"), std::string::npos);
+    EXPECT_TRUE(storage_->get(KeySchema::makeRelationalKey("users", "partial")).has_value())
+        << "A failed ALL response must disclose that the primary may already be committed";
+}
+
+TEST_F(EntityApiRaidFailureTest, AllConcernFailsClosedWhenStrategyConstructionThrows) {
+    auto manager = std::make_shared<CollectionRedundancyManager>();
+    RedundancyConfig invalid_config;
+    invalid_config.mode = RedundancyMode::MIRROR;
+    invalid_config.replication_factor = 0;
+    invalid_config.write_concern = WriteConcern::ALL;
+    manager->setCollectionConfig("users", invalid_config);
+
+    EntityApiConfig config;
+    config.feature_raid = true;
+    config.local_shard_id = "shard-0";
+    config.trusted_single_tenant_mode = true;
+    EntityApiHandler handler(
+        storage_,
+        secondary_index_,
+        graph_index_,
+        tx_manager_,
+        field_encryption_,
+        key_provider_,
+        auth_,
+        config,
+        nullptr,
+        nullptr,
+        nullptr,
+        nullptr,
+        manager,
+        hash_ring_,
+        shard_topology_
+    );
+
+    boost::beast::http::request<boost::beast::http::string_body> req;
+    req.method(boost::beast::http::verb::put);
+    req.target("/entities/users:strategy-failure");
+    req.set(boost::beast::http::field::content_type, "application/json");
+    req.body() = R"({"key":"users:strategy-failure","blob":"{\"name\":\"Strategy failure\"}"})";
+    req.prepare_payload();
+
+    const auto response = handler.handlePut(req);
+    EXPECT_EQ(response.result(), boost::beast::http::status::service_unavailable);
+    EXPECT_NE(response.body().find("indeterminate"), std::string::npos);
+    EXPECT_TRUE(
+        storage_->get(KeySchema::makeRelationalKey("users", "strategy-failure")).has_value())
+        << "A failed ALL response must disclose that the primary may already be committed";
+}
+
 TEST_F(EntityApiRaidIntegrationTest, RaidDisabledWhenComponentsMissing) {
     // Create handler with feature enabled but no RAID components
     EntityApiConfig config;
@@ -233,7 +342,6 @@ TEST_F(EntityApiRaidIntegrationTest, RaidDisabledWhenComponentsMissing) {
         auth_,
         config,
         nullptr,  // spatial_index
-        nullptr,  // changefeed
         nullptr,  // wal_manager
         nullptr,  // replication_coordinator
         nullptr,  // multi_primary_coordinator
