@@ -25,6 +25,18 @@ class DependabotSubmoduleTests(unittest.TestCase):
                     f"{path} is declared in .gitmodules but is not a tracked gitlink",
                 )
 
+    def test_tracked_npm_lockfiles_have_matching_manifests(self):
+        lockfiles = subprocess.check_output(
+            ["git", "ls-files", "-z", "--", "**/package-lock.json"],
+            cwd=ROOT,
+        ).decode().split("\0")
+        for lockfile in filter(None, lockfiles):
+            with self.subTest(lockfile=lockfile):
+                self.assertTrue(
+                    (ROOT / lockfile).with_name("package.json").is_file(),
+                    f"{lockfile} is missing its package.json manifest",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
