@@ -1,7 +1,17 @@
 ---
+Author: "ThemisDB Team"
+Last Updated: "2027-01-01"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
 description: "Use when editing C/C++ files to enforce mandatory documentation quality without CI gating dependencies."
 applyTo: "**/*.{c,cc,cpp,cxx,h,hh,hpp,hxx,ipp,tpp}"
 ---
+
+Exact model backend not verifiable from final document text alone.
 
 # C++ Documentation Enforcement Instructions (Doxygen-aware, no CI gate dependency)
 
@@ -63,7 +73,6 @@ Good example:
 /// @return Number of records accepted and stored, or 0 if the input is empty.
 /// @throws std::invalid_argument if max_batch_size is zero or negative.
 /// @note This API is not thread-safe; callers must serialize access to the writer.
-/// @note The returned handle remains valid until the underlying writer is destroyed.
 [[nodiscard]] std::size_t storeRecords(std::span<const Record> records, std::size_t max_batch_size);
 ```
 

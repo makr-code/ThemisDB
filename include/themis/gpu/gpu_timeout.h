@@ -12,19 +12,23 @@
 namespace themis {
 namespace gpu {
 
-// Enforces a maximum kernel execution time and provides diagnostic helpers.
-// Default SLA: 5 seconds.
+/// @brief Enforces a kernel execution deadline while preserving the exact
+///        configured SLA precision.
+/// @note Guards are non-copyable and independent. Moved guards retain the
+///       original start time and deadline.
 class KernelSLAGuard {
  public:
-  using TimeoutDuration = std::chrono::seconds;
+  using TimeoutDuration = std::chrono::steady_clock::duration;
+  static constexpr auto DEFAULT_SLA_DURATION = std::chrono::seconds{5};
 
-  static constexpr TimeoutDuration DEFAULT_SLA_DURATION{5};
-
+  /// @brief Starts tracking a kernel timeout budget.
+  /// @param timeout_duration Positive or zero SLA duration; sub-second
+  ///        precision is retained.
   explicit KernelSLAGuard(
       std::chrono::steady_clock::duration timeout_duration = DEFAULT_SLA_DURATION) noexcept
       : start_time_(std::chrono::steady_clock::now()),
         deadline_(start_time_ + timeout_duration),
-        timeout_duration_(std::chrono::duration_cast<TimeoutDuration>(timeout_duration)) {}
+        timeout_duration_(timeout_duration) {}
 
   KernelSLAGuard(const KernelSLAGuard&) = delete;
   KernelSLAGuard& operator=(const KernelSLAGuard&) = delete;
@@ -58,6 +62,8 @@ class KernelSLAGuard {
     return deadline_ - std::chrono::steady_clock::now();
   }
 
+  /// @brief Returns the original SLA duration without truncating its precision.
+  /// @return Configured deadline duration in the steady-clock duration type.
   TimeoutDuration getSLADuration() const noexcept {
     return timeout_duration_;
   }

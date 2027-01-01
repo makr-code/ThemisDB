@@ -417,6 +417,36 @@ TEST_F(SessionWindowTest, MultiplePartitionsAreIndependent) {
     EXPECT_EQ(counts["bob"], 1u);
 }
 
+TEST_F(SessionWindowTest, DeterministicBenchmarkFixtureAndRecordLimit) {
+    auto config = cfg(std::chrono::hours(1));
+    config.session_expiry_check_interval_ms = std::chrono::hours(1);
+    config.max_records_per_session = 64;
+    std::map<std::string, uint64_t> counts;
+    auto win = createSessionWindow(config);
+    win->setResultCallback([&](WindowResult result) {
+        counts.emplace(result.partition_key, result.record_count);
+    });
+    for (int64_t i = 0; i < 4096; ++i) {
+        StreamRecord record;
+        record.event_time = std::chrono::system_clock::time_point{} +
+                            std::chrono::seconds(1) + std::chrono::microseconds(i);
+        record.partition_key = "key_" + std::to_string(i % 64);
+        ASSERT_TRUE(win->ingest(record));
+    }
+    StreamRecord overflow;
+    overflow.event_time = std::chrono::system_clock::time_point{} + std::chrono::seconds(2);
+    overflow.partition_key = "key_0";
+    EXPECT_FALSE(win->ingest(overflow));
+    win->flush();
+    ASSERT_EQ(counts.size(), 64u);
+    for (int i = 0; i < 64; ++i) {
+        ASSERT_EQ(counts.count("key_" + std::to_string(i)), 1u);
+        EXPECT_EQ(counts.at("key_" + std::to_string(i)), 64u);
+    }
+    EXPECT_EQ(win->getStats().records_ingested, 4096u);
+    EXPECT_EQ(win->getStats().records_dropped, 1u);
+}
+
 TEST_F(SessionWindowTest, TimerDrivenExpiry) {
     std::atomic<int> fired{0};
     auto win = createSessionWindow(cfg(100ms)); // 100ms gap for fast expiry in test

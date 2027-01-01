@@ -83,7 +83,8 @@ public:
         logger_ = std::make_shared<spdlog::logger>("themis_utils", sink);
         logger_->set_level(spdlog::level::trace);
         logger_->set_pattern("%v");
-        spdlog::register_or_replace(logger_);
+        spdlog::drop(logger_->name());
+        spdlog::register_logger(logger_);
         spdlog::set_default_logger(logger_);
 
         if (previous_themis_logger_) {
@@ -109,14 +110,12 @@ public:
         if (initialized_themis_logger_) {
             Logger::shutdown();
         }
-        if (previous_default_) {
-            spdlog::register_or_replace(previous_default_);
-        }
-        spdlog::set_default_logger(previous_default_);
+        spdlog::drop(logger_->name());
         if (previous_named_) {
-            spdlog::register_or_replace(previous_named_);
-        } else {
-            spdlog::drop("themis_utils");
+            spdlog::register_logger(previous_named_);
+        }
+        if (previous_default_) {
+            spdlog::set_default_logger(previous_default_);
         }
     }
 

@@ -28,6 +28,7 @@
 #include <cstdlib>
 #include <limits>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 using namespace themisdb::analytics;
@@ -565,6 +566,34 @@ TEST(AggregateOperatorTest, CountGroupBy) {
     }
     EXPECT_NEAR(3.0, counts["A"], 1e-9);
     EXPECT_NEAR(2.0, counts["B"], 1e-9);
+}
+
+TEST(AggregateOperatorTest, DeterministicBenchmarkFixture) {
+    ColumnBatch batch;
+    auto key = std::make_shared<Column>("key", ColumnType::Int64);
+    auto value = std::make_shared<Column>("value", ColumnType::Double);
+    for (int64_t i = 0; i < 4096; ++i) {
+        key->appendInt64(i % 64);
+        value->appendDouble(1.0);
+    }
+    batch.addColumn(key);
+    batch.addColumn(value);
+    AggregateOperator op({{"total", "value", AggregateSpec::Function::Sum, {"key"}}});
+    const auto result = op.execute(batch);
+    ASSERT_EQ(result.rowCount(), 64u);
+    const auto keys = result.getColumn("key");
+    const auto totals = result.getColumn("total");
+    ASSERT_NE(keys, nullptr);
+    ASSERT_NE(totals, nullptr);
+    std::unordered_map<int64_t, double> groups;
+    for (size_t i = 0; i < result.rowCount(); ++i) {
+        groups.emplace(std::get<int64_t>(keys->get(i)), std::get<double>(totals->get(i)));
+    }
+    ASSERT_EQ(groups.size(), 64u);
+    for (int64_t i = 0; i < 64; ++i) {
+        ASSERT_TRUE(groups.count(i));
+        EXPECT_DOUBLE_EQ(groups.at(i), 64.0);
+    }
 }
 
 TEST(AggregateOperatorTest, EmptyBatch) {

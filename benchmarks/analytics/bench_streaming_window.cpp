@@ -1,6 +1,6 @@
 /**
  * @file bench_streaming_window.cpp
- * @brief Google Benchmark performance tests for streaming window runtime limit hardening.
+ * @brief Analytics workload fixtures and streaming window runtime-limit benchmarks.
  *
  * Covers the Q3 2026 roadmap item: "hardening of streaming and distributed runtime limits
  * under sustained load" (src/analytics/ROADMAP.md).
@@ -13,6 +13,9 @@
  *   - BM_SlidingWindow_RecordLimitDrop        – throughput with max_records_per_window enforced
  *   - BM_SessionWindow_IngestThroughput       – baseline throughput, multi-key
  *   - BM_SessionWindow_BoundedSessions        – throughput with max_open_sessions=50 (eviction)
+ *   - BM_DeterministicColumnarGroupBy         – in-memory columnar GROUP BY
+ *   - BM_DeterministicKeyedSessions           – keyed session ingestion and flush
+ *   - BM_DeterministicMultiShardDispatchAndMerge – concurrent shard dispatch and merge
  *
  * Measurement hygiene:
  *   - Canonical seed: 42
@@ -22,11 +25,16 @@
 
 #include <benchmark/benchmark.h>
 
+#include <analytics/columnar_execution.h>
+#include <analytics/distributed_analytics.h>
 #include <analytics/streaming_window.h>
 
+#include <atomic>
 #include <chrono>
 #include <random>
 #include <string>
+#include <thread>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -38,6 +46,9 @@ namespace {
 constexpr uint64_t kCanonicalSeed     = 42;
 constexpr int64_t  kNumRecords        = 1'000'000;
 constexpr int      kNumPartitionKeys  = 100;
+constexpr int64_t  kFixtureRows       = 4096;
+constexpr int64_t  kFixtureKeys       = 64;
+constexpr int64_t  kFixtureShards     = 4;
 
 // ═══════════════════════════════════════════════════════════
 // Test Data Generation
@@ -76,6 +87,215 @@ std::vector<themisdb::analytics::StreamRecord> makeRecords(int64_t n,
     }
     return records;
 }
+
+static void BM_DeterministicColumnarGroupBy(benchmark::State &state) {
+    using namespace themisdb::analytics;
+    ColumnBatch batch;
+    auto key = std::make_shared<Column>("key", ColumnType::Int64);
+    auto value = std::make_shared<Column>("value", ColumnType::Double);
+    for (int64_t i = 0; i < kFixtureRows; ++i) {
+        key->appendInt64(i % kFixtureKeys);
+        value->appendDouble(1.0);
+    }
+    batch.addColumn(key);
+    batch.addColumn(value);
+    AggregateOperator aggregate({{"total", "value", AggregateSpec::Function::Sum, {"key"}}});
+
+    for (auto _ : state) {
+        auto result = aggregate.execute(batch);
+        state.PauseTiming();
+        const auto keys = result.getColumn("key");
+        const auto totals = result.getColumn("total");
+        std::unordered_set<int64_t> seen;
+        bool valid = result.rowCount() == static_cast<size_t>(kFixtureKeys) && keys && totals;
+        if (valid) {
+            for (size_t i = 0; i < result.rowCount(); ++i) {
+                const auto group = std::get<int64_t>(keys->get(i));
+                valid = valid && group >= 0 && group < kFixtureKeys &&
+                        seen.insert(group).second &&
+                        std::get<double>(totals->get(i)) == kFixtureRows / kFixtureKeys;
+            }
+        }
+        state.ResumeTiming();
+        if (!valid) {
+            state.SkipWithError("columnar fixture produced incorrect group totals");
+            break;
+        }
+    }
+    state.SetItemsProcessed(state.iterations() * kFixtureRows);
+    state.counters["rows"] = kFixtureRows;
+    state.counters["source_rows"] = kFixtureRows;
+    state.counters["cardinality"] = kFixtureKeys;
+    state.counters["concurrency"] = 1;
+    state.SetLabel("fixture=analytics-v1; columnar GROUP BY; in-memory");
+}
+BENCHMARK(BM_DeterministicColumnarGroupBy)->UseRealTime();
+
+static void BM_DeterministicKeyedSessions(benchmark::State &state) {
+    using namespace themisdb::analytics;
+    using namespace std::chrono;
+    std::vector<StreamRecord> records;
+    std::unordered_set<std::string> expected_keys;
+    records.reserve(kFixtureRows);
+    for (int64_t i = 0; i < kFixtureRows; ++i) {
+        StreamRecord record;
+        record.event_time = system_clock::time_point{} + seconds(1) + microseconds(i);
+        record.partition_key = "key_" + std::to_string(i % kFixtureKeys);
+        expected_keys.insert(record.partition_key);
+        records.push_back(std::move(record));
+    }
+    for (auto _ : state) {
+        SessionWindowConfig cfg;
+        cfg.gap = hours(1);
+        cfg.session_expiry_check_interval_ms = hours(1);
+        uint64_t sessions = 0;
+        std::unordered_set<std::string> seen;
+        bool valid = true;
+        auto window = createSessionWindow(cfg);
+        window->setResultCallback([&](WindowResult result) {
+            ++sessions;
+            valid = valid && expected_keys.count(result.partition_key) == 1 &&
+                    seen.insert(result.partition_key).second &&
+                    result.record_count == kFixtureRows / kFixtureKeys;
+        });
+        for (const auto &record : records) {
+            valid = window->ingest(record) && valid;
+        }
+        window->flush();
+        const auto stats = window->getStats();
+        if (!valid || sessions != kFixtureKeys || stats.records_ingested != kFixtureRows ||
+            stats.records_dropped != 0) {
+            state.SkipWithError("keyed fixture lost records or produced incorrect sessions");
+            break;
+        }
+    }
+    state.SetItemsProcessed(state.iterations() * kFixtureRows);
+    state.counters["rows"] = kFixtureRows;
+    state.counters["source_rows"] = kFixtureRows;
+    state.counters["cardinality"] = kFixtureKeys;
+    state.counters["concurrency"] = 1;
+    state.SetLabel("fixture=analytics-v1; keyed sessions; in-memory");
+}
+BENCHMARK(BM_DeterministicKeyedSessions)->UseRealTime();
+
+class DeterministicShardExecutor final
+    : public themisdb::analytics::ShardQueryExecutor {
+public:
+    themis::analytics::OLAPResult execute(
+        const std::string &,
+        const themis::analytics::OLAPQuery &) override {
+        const int current = active_.fetch_add(1, std::memory_order_relaxed) + 1;
+        auto peak = peak_.load(std::memory_order_relaxed);
+        while (peak < current &&
+               !peak_.compare_exchange_weak(peak, current, std::memory_order_relaxed)) {
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        active_.fetch_sub(1, std::memory_order_relaxed);
+
+        themis::analytics::OLAPResult partial;
+        partial.columns = {"key", "total"};
+        for (int64_t key = 0; key < kFixtureKeys; ++key) {
+            themis::analytics::OLAPResult::Row row;
+            row.values["key"] = std::to_string(key);
+            row.values["total"] =
+                static_cast<double>(kFixtureRows / kFixtureShards / kFixtureKeys);
+            partial.rows.push_back(std::move(row));
+        }
+        partial.total_rows = kFixtureKeys;
+        partial.grand_totals["total"] = kFixtureRows / kFixtureShards;
+        return partial;
+    }
+
+    int peakConcurrency() const {
+        return peak_.load(std::memory_order_relaxed);
+    }
+
+private:
+    std::atomic<int> active_{0};
+    std::atomic<int> peak_{0};
+};
+
+static void BM_DeterministicMultiShardDispatchAndMerge(benchmark::State &state) {
+    using themisdb::analytics::DistributedAnalyticsSharding;
+
+    const auto hardware_threads = std::thread::hardware_concurrency();
+    const int64_t available_workers =
+        hardware_threads == 0 ? 1 : std::min<int64_t>(hardware_threads, 16);
+    const int64_t effective_concurrency = std::min(kFixtureShards, available_workers);
+    DistributedAnalyticsSharding::Config config;
+    config.enable_circuit_breaker = false;
+    config.max_parallel_shards = kFixtureShards;
+    config.retry_config.max_retries = 0;
+    config.shard_execution_timeout_ms = 1000;
+    auto coordinator = std::make_shared<DistributedAnalyticsSharding>(config);
+    auto executor = std::make_shared<DeterministicShardExecutor>();
+    for (int64_t shard = 0; shard < kFixtureShards; ++shard) {
+        coordinator->addShard("fixture-" + std::to_string(shard), executor);
+    }
+
+    themis::analytics::OLAPQuery query;
+    query.collection = "analytics_fixture";
+    query.tenant_id = "benchmark";
+    query.dimensions.push_back({"key", "", true});
+    themis::analytics::Measure measure;
+    measure.name = "total";
+    measure.field = "value";
+    measure.function = themis::analytics::Measure::Function::Sum;
+    query.measures.push_back(measure);
+
+    std::unordered_set<std::string> expected_keys;
+    for (int64_t key = 0; key < kFixtureKeys; ++key) {
+        expected_keys.insert(std::to_string(key));
+    }
+
+    for (auto _ : state) {
+        const auto distributed = coordinator->executeDistributed(query);
+        const auto &result = distributed.merged;
+        state.PauseTiming();
+        std::unordered_set<std::string> seen;
+        const auto grand_total = result.grand_totals.find("total");
+        bool valid = distributed.total_shards == static_cast<size_t>(kFixtureShards) &&
+                     distributed.successful_shards == static_cast<size_t>(kFixtureShards) &&
+                     distributed.failure_class == "none" &&
+                     result.rows.size() == static_cast<size_t>(kFixtureKeys) &&
+                     grand_total != result.grand_totals.end() && grand_total->second == kFixtureRows;
+        for (const auto &row : result.rows) {
+            const auto key = row.values.find("key");
+            const auto total = row.values.find("total");
+            if (key == row.values.end() || total == row.values.end() ||
+                !std::holds_alternative<std::string>(key->second) ||
+                !std::holds_alternative<double>(total->second)) {
+                valid = false;
+                break;
+            }
+            const auto &name = std::get<std::string>(key->second);
+            valid = expected_keys.count(name) == 1 && seen.insert(name).second &&
+                    std::get<double>(total->second) == kFixtureRows / kFixtureKeys && valid;
+        }
+        state.ResumeTiming();
+        if (!valid) {
+            state.SkipWithError("multi-shard fixture produced incorrect group totals");
+            break;
+        }
+    }
+    const auto peak_concurrency = executor->peakConcurrency();
+    if (peak_concurrency < 1 || peak_concurrency > effective_concurrency) {
+        state.SkipWithError("multi-shard fixture did not exercise concurrent dispatch");
+    }
+    state.SetItemsProcessed(state.iterations() * kFixtureShards * kFixtureKeys);
+    state.counters["rows"] = kFixtureRows;
+    state.counters["source_rows"] = kFixtureRows;
+    state.counters["partial_rows"] = kFixtureShards * kFixtureKeys;
+    state.counters["cardinality"] = kFixtureKeys;
+    state.counters["concurrency"] = kFixtureShards;
+    state.counters["configured_concurrency"] = kFixtureShards;
+    state.counters["effective_concurrency"] = effective_concurrency;
+    state.counters["observed_peak_concurrency"] = peak_concurrency;
+    state.counters["synthetic_shard_delay_ms"] = 1;
+    state.counters["shards"] = kFixtureShards;
+    state.SetLabel("fixture=analytics-v1; multi-shard dispatch and merge; in-memory fixture executors");
+}
+BENCHMARK(BM_DeterministicMultiShardDispatchAndMerge)->UseRealTime();
 
 // ═══════════════════════════════════════════════════════════
 // TumblingWindow benchmarks

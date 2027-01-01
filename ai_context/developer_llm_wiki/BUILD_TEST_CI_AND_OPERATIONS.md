@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-31"
+Last Updated: "2027-01-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,6 +16,39 @@ Human_Author: "ThemisDB Team"
 
 Datum: 2026-12-31
 Status: Active
+
+## CI/CD runtime audit (2027-01-01)
+
+- A bounded sample of 120 GitHub runs from the current observation window
+  contained 58 successes, 27 skips, 16 `action_required`, 9 failures, 7
+  cancellations and 3 runs without a final conclusion. The skipped Mainline
+  component runs are status-projector outputs created by `workflow_run`; they
+  consume approximately one second and are not package or test evidence.
+- The long pole is scheduled Mainline validation: the current full run exceeded
+  five hours and the preceding completed run took 543.9 minutes. It retains the
+  full Linux CTest and benchmark inventories as release evidence by design;
+  push/manual runs remain scoped. The active GitHub cache was 7.77 GB across
+  nine entries, while sccache reported a transient hosted-cache outage and
+  correctly fell back to local compilation.
+- Current CMake-generation failures were dependency-contract defects, not
+  capacity failures: the Wave A CPU lane omitted `libtbb-dev`; benchmark
+  runners omitted Protobuf/GTest development packages. Mainline and coverage
+  also exposed stale root test copies and incomplete C++ call-site migrations.
+- Wave B uses a shared sccache restore prefix by runner OS/architecture and
+  source fingerprints for transaction code, tests, and benchmarks. Configuration
+  is restore-only; compiler-producing jobs save with distinct job-specific keys
+  to avoid concurrent cache writers while reusing restored compiler results.
+  CTest remains fail-closed; failed transaction assertions are product
+  regressions, not cache or scheduling evidence.
+- Mainline produced valid Windows package runtime evidence, but Nightly
+  compared Windows artifact paths with `pathlib.Path` on Linux. Backslashes were
+  treated as ordinary characters, so MSI and ZIP basenames did not match.
+  Runtime evidence paths are normalized to POSIX separators before basename
+  comparison; publication still fails unless every package has a successful
+  exact-run evidence record.
+- The sanitizer run ended with runner shutdown exit 143 rather than a compiler
+  or sanitizer finding. This is infrastructure evidence only and must not be
+  reported as a sanitizer pass.
 
 ## CI/CD topology audit (2026-12-21)
 
