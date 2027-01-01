@@ -759,11 +759,13 @@ def test_specialized_sccache_restore_prefixes_match_source_change_keys(
             assert "${{ runner.arch }}" in prefix
             if share_across_jobs:
                 assert "${{ github.job }}" not in prefix
+                assert key.split("${{ hashFiles", 1)[0] == (
+                    prefix + "${{ github.job }}-"
+                )
             else:
                 assert "${{ github.job }}" in prefix
+                assert key.split("${{ hashFiles", 1)[0] == prefix
             assert "hashFiles" not in prefix
-            # A source change must still restore the previous job/architecture cache.
-            assert key.split("${{ hashFiles", 1)[0] == prefix
     assert count == expected_count
 
 
