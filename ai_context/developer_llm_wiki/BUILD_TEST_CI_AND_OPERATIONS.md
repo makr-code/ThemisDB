@@ -763,6 +763,11 @@ wiring is not a substitute for a green workflow run on the target commit.
   `build-llama-submodule.yml` provides Linux/Windows native patch checks.
   Parent schedules activate only after merge; local configuration is not
   evidence of a successful scheduled run.
+- Every tracked npm `package-lock.json` must have a sibling `package.json`.
+  Orphan locks are removed rather than given a reconstructed manifest.
+  `tests/test_dependabot_submodules.py` checks the invariant before Dependabot
+  can reach an incomplete npm dependency graph. Private plugin checkout access
+  remains a separate GitHub-side Dependabot permission boundary.
 - Operational source of truth: `cmake/README.md`,
   `cmake/LlamaCppSubmodule.cmake`, `.github/dependabot.yml`.
   This integration alone does not establish AdaLoRA/Raft E2E completion.

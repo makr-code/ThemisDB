@@ -273,6 +273,12 @@ Heavy scans, fuzzing, penetration-test cadence, coverage, documentation
 generation, issue synchronization, and CI-health reporting should not run on
 every PR synchronization unless changed paths make that check necessary.
 
+Dependabot requires every tracked npm `package-lock.json` to have a sibling
+`package.json`. Orphan lockfiles must be removed rather than reconstructed
+without an active manifest; `tests/test_dependabot_submodules.py` enforces this
+boundary. Private plugin submodule credentials remain a separate GitHub
+Dependabot repository-access concern.
+
 ## Resource-Use Rules
 
 | Resource decision | Current rule |
