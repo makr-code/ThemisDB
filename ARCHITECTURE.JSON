@@ -283,6 +283,12 @@
       "type": "report"
     },
     {
+      "name": "CI_AUDIT_2027_01_01_PLAN.md",
+      "sha256_prefix": "98bae70252ce90da",
+      "size_bytes": "1220",
+      "type": "design"
+    },
+    {
       "name": "CI_CD_MARKETPLACE_OPTIMIZATION_PLAN.md",
       "sha256_prefix": "08059dc8495552b6",
       "size_bytes": "1718",
@@ -398,14 +404,14 @@
     },
     {
       "name": "CROSS_DOMAIN_READ_E2E_01_PLAN.md",
-      "sha256_prefix": "394d0416ab3c4992",
-      "size_bytes": "2029",
+      "sha256_prefix": "cd7880037a953bba",
+      "size_bytes": "2953",
       "type": "design"
     },
     {
       "name": "CROSS_DOMAIN_TX_VECTOR_01_PLAN.md",
-      "sha256_prefix": "9347e5d2f90cf3ff",
-      "size_bytes": "1576",
+      "sha256_prefix": "4f2c82f3f5af0272",
+      "size_bytes": "1804",
       "type": "design"
     },
     {
@@ -626,8 +632,8 @@
     },
     {
       "name": "GRAPH_V2_BOUNDARY_PLAN.md",
-      "sha256_prefix": "88dff998d568b3f9",
-      "size_bytes": "1055",
+      "sha256_prefix": "b7230100d2e4c1fe",
+      "size_bytes": "1479",
       "type": "design"
     },
     {
@@ -1099,6 +1105,12 @@
       "type": "design"
     },
     {
+      "name": "PITR_COMPLETE_ISOLATED_REVERSIBLE_PLAN.md",
+      "sha256_prefix": "e94e4eab2ee6b8bd",
+      "size_bytes": "1590",
+      "type": "design"
+    },
+    {
       "name": "PLAN_DOCS_DB_TINYLLAMA_ADALORA.md",
       "sha256_prefix": "4cd3be90f7f7a6d6",
       "size_bytes": "1780",
@@ -1415,6 +1427,12 @@
       "sha256_prefix": "5d1026c9d81e8c0a",
       "size_bytes": "926",
       "type": "report"
+    },
+    {
+      "name": "THEMIS_CORE_MANAGER_TRANSACTION_PLAN.md",
+      "sha256_prefix": "1b82cfbc2e78ec8b",
+      "size_bytes": "2017",
+      "type": "design"
     },
     {
       "name": "THEMIS_CORE_QUICKWINS_KICKOFF_2026-06-09.md",
@@ -3593,12 +3611,12 @@
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "6c651744a91e87c6"
+      "sha256_prefix": "fcd307936ebdd82e"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "9ecb38a671d3d635"
+      "sha256_prefix": "21ba238c23253878"
     },
     {
       "category": "governance",
@@ -3713,7 +3731,7 @@
     {
       "category": "docs",
       "path": "docs/CI_CD_WORKFLOWS.md",
-      "sha256_prefix": "3698f734fa46995f"
+      "sha256_prefix": "e6d34e93d9d6838f"
     },
     {
       "category": "docs",
@@ -5563,7 +5581,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "3e1506b311656bf7"
+      "sha256_prefix": "bae188313f999d1a"
     },
     {
       "category": "docs",
@@ -10106,7 +10124,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2027-01-01T12:29:00.605677+00:00",
+  "generated_at": "2027-01-01T18:07:43.491191+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -10436,9 +10454,9 @@
         {
           "api": "Backup and PITR",
           "errors": "",
-          "input_contract": "STR-13–15 use a `MockPitrManager`; the focused contract suite does not exercise actual backup artifacts or restore through the storage components.",
+          "input_contract": "`PITRManager` now uses identity-complete reverse events and one durable primary/index/history/OCC transaction, and requested auto-backup is a real RocksDB checkpoint. Focused real-RocksDB failure, reopen and process-crash tests are added.",
           "namespace": "Consistent snapshots, timestamp restore rules, retention, and concurrency limits.",
-          "output_contract": "Not demonstrated end to end. Exercise real backup, concurrent writes, restore, and invalid timestamps."
+          "output_contract": "Current-build execution remains required before end-to-end closure; filesystem power-loss and deployment qualification remain separate gates."
         },
         {
           "api": "Tiering",
@@ -12013,18 +12031,18 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "6c651744a91e87c6",
+    "ARCHITECTURE.md": "fcd307936ebdd82e",
     "FUTURE_ENHANCEMENTS.md": "4871a78dde9d6355",
-    "ROADMAP.md": "9ecb38a671d3d635",
+    "ROADMAP.md": "21ba238c23253878",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "1a2927624982591a",
-    "ai_context/api_contracts/": "575cace3a94de55a",
-    "ai_context/developer_llm_wiki/": "c6f8ea1fbc84ea8a",
-    "ai_working/": "40b887f10fb3dd33",
-    "docs/": "d7888bc0ac2e85a3"
+    "ai_context/api_contracts/": "02d64a2b8b186102",
+    "ai_context/developer_llm_wiki/": "d952960e6c9bfa68",
+    "ai_working/": "61f771aa5c1a8d6f",
+    "docs/": "8e536eb74a3bb248"
   },
   "statistics": {
-    "ai_working_artifact_count": 506,
+    "ai_working_artifact_count": 509,
     "documentation_source_count": 1303,
     "isolated_module_count": 31,
     "modules_with_api_contracts": 6,
