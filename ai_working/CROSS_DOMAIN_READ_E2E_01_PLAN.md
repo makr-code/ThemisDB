@@ -20,22 +20,36 @@ publication implementation.
    composing checked relational, exact scoped-vector, and bounded graph reads.
 3. Publish a query-module MCP host endpoint with typed failures and no
    owner/tenant field accepted from the client.
-4. Test one managed entity+graph+vector transaction, host read/restart,
+4. Capture one committed RocksDB snapshot and bind relational point lookup,
+   scoped-vector point lookup, graph traversal and node hydration to that same
+   snapshot. Revalidate authorization before publication only; authorization
+   is not the data consistency fence.
+5. Test one managed entity+graph+vector transaction, host read/restart,
    cross-tenant denial, missing provider and corrupt storage.
-5. Keep transaction publication owned by `CROSS_DOMAIN_TX_VECTOR_01`; add no
+6. Test a transaction commit after snapshot capture and prove all returned
+   domains remain on the same pre-commit generation; then verify the next read
+   sees the committed generation.
+7. Keep transaction publication owned by `CROSS_DOMAIN_TX_VECTOR_01`; add no
    read fallback, endpoint alias or second publication path.
 
 ## Verification
 
 - Isolated MCP/WebSocket-enabled Debug configure completed.
-- `module_query_test_cross_domain_read_e2e_focused` linked.
-- `CrossDomainReadE2EFocusedTests` passed 4/4 in 9.75 s, covering atomic
-  write/read/restart, denial, missing provider, owner rejection and corruption.
-- The transaction-agent target built, but its
-  `CrossDomainCommitVectorFocusedTests` ran 4 cases with 2 failures:
-  `CommitPublishesOneAtomicCrossDomainSlice` rejects an edge fixture lacking the
-  now-required exact edge identity field, and
-  `CommitFailureDoesNotPublishVector` observes the injected commit as successful.
-  The write-agent must correct or resolve those exact fixture/fault outcomes;
-  this stream does not duplicate that implementation.
+- `module_query_test_cross_domain_read_e2e_focused` linked with its test
+  registrations retained.
+- `CrossDomainReadE2EFocusedTests` passed 7/7:
+  atomic write/read/restart, cross-tenant and missing-provider denial, storage
+  corruption, a pending vector transaction decision reported as
+  `CROSS_DOMAIN_PROVIDER_TEMPORARILY_UNAVAILABLE` (not corruption), client
+  owner rejection, and a concurrent post-snapshot entity/vector/graph commit
+  that proves the first result remains wholly pre-commit while the next result
+  is wholly post-commit. The direct binary run completed in 1.697 s.
+- Rebuilt `CrossDomainCommitVectorFocusedTests` passed 10/10 in 89.946 s on the
+  coordinated current transaction/vector implementation.
+- A pending publication never yields domain data. Checked vector status is
+  typed at the index boundary and mapped to transient provider unavailability;
+  persisted malformed/invalid vector records remain storage-corruption
+  outcomes, while other checked failures remain backend failures.
+- No compatibility endpoint, alternate vector provider, global fallback or
+  duplicate read implementation was added.
 

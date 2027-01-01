@@ -44,6 +44,22 @@ themis::BaseEntity ownedVector(std::string primary_key,
   return entity;
 }
 
+themis::VectorGenerationContract generationContract() {
+  themis::VectorGenerationContract contract;
+  contract.embedding_model_id = "cross-domain-read-model";
+  contract.embedding_model_hash = "sha256-cross-domain-read-model";
+  contract.embedding_dim = 3;
+  contract.chunking_profile_id = "cross-domain-read-profile";
+  contract.chunking_profile_hash = "sha256-cross-domain-read-profile";
+  contract.index_schema_version = "2.0";
+#ifdef THEMIS_HNSW_ENABLED
+  contract.ann_backend = "hnsw";
+#else
+  contract.ann_backend = "brute-force";
+#endif
+  return contract;
+}
+
 themis::BaseEntity node(std::string primary_key, std::string name) {
   themis::BaseEntity entity(std::move(primary_key));
   entity.setField("id", entity.getPrimaryKey());
@@ -134,7 +150,8 @@ protected:
         std::make_shared<themis::VectorIndexManager>(*database_);
     const auto initialized = scoped_vector_->initScoped(
         {tenant_id_, collection_}, "documents-vectors", 3,
-        themis::VectorIndexManager::Metric::L2);
+        themis::VectorIndexManager::Metric::L2, 16, 100, 64, "",
+        generationContract());
     ASSERT_TRUE(initialized.ok) << initialized.message;
     registry_ =
         std::make_shared<themis::server::ScopedVectorWriterRegistry>();
@@ -148,7 +165,7 @@ protected:
     token.token = "cross-domain-reader";
     token.user_id = principal_;
     token.tenant_id = tenant_id_;
-    token.scopes = {"data:read", "data:write"};
+    token.scopes = {"admin", "data:read", "data:write"};
     auth_->addToken(token);
     const auto authorization =
         auth_->authorize(token.token, "data:read");
@@ -171,7 +188,7 @@ protected:
     graph_operation_ = themis::graph::makeGraphTraversalOperation(
         graph_, policies_, auth_, tenant_id_);
     operation_ = std::make_shared<themis::query::CrossDomainReadOperation>(
-        entity_operations_, registry_, graph_operation_, tenant_id_);
+        database_, entity_operations_, registry_, graph_operation_, tenant_id_);
   }
 
   void publishFixture() {
@@ -184,7 +201,7 @@ protected:
                         collection_,
                         themis::BaseEntity::fromJson(
                             "root",
-                            R"({"name":"root","kind":"relational"})"))
+                            R"({"name":"root","kind":"relational","generation":1})"))
                     .ok);
     ASSERT_TRUE(transaction->putNode(node("root", "root-node")).ok);
     ASSERT_TRUE(transaction->putNode(node("child", "child-node")).ok);
@@ -257,9 +274,15 @@ protected:
 };
 
 TEST_F(CrossDomainReadE2ETest, ReadsAllDomainsAndSurvivesRestart) {
+  const auto direct = operation_->execute(
+      {principal_, tenant_id_, credential_revision_, "direct",
+       std::nullopt, std::stop_token{}},
+      {collection_, "root", 1, 100});
+  ASSERT_TRUE(direct.succeeded())
+      << (direct.error ? direct.error->message : std::string{});
   startHost();
   auto result = body(call());
-  ASSERT_EQ(result.at("status"), "success");
+  ASSERT_EQ(result.at("status"), "success") << result.dump();
   EXPECT_EQ(result.at("entity").at("name"), "root");
   EXPECT_EQ(result.at("vector").at("index"), "documents-vectors");
   ASSERT_EQ(result.at("vector").at("embedding").size(), 3u);
@@ -275,33 +298,79 @@ TEST_F(CrossDomainReadE2ETest, ReadsAllDomainsAndSurvivesRestart) {
             "child-node");
 }
 
+TEST_F(CrossDomainReadE2ETest,
+       ConcurrentCommitAfterSnapshotDoesNotProduceMixedGeneration) {
+  operation_->setTestAfterSnapshot([&] {
+    const auto transaction_id =
+        transactions_->beginTransaction(tenant_id_);
+    auto transaction = transactions_->getTransaction(transaction_id);
+    ASSERT_TRUE(transaction);
+    auto updated = themis::BaseEntity::fromJson(
+        "root",
+        R"({"name":"root-v2","kind":"relational","generation":2})");
+    ASSERT_TRUE(transaction->putEntity(collection_, updated).ok);
+
+    themis::BaseEntity updated_node("root");
+    updated_node.setField("id", "root");
+    updated_node.setField("name", "root-node-v2");
+    ASSERT_TRUE(transaction->putNode(updated_node).ok);
+
+    themis::BaseEntity updated_vector =
+        ownedVector("root", tenant_id_, collection_);
+    updated_vector.setField(
+        "embedding", std::vector<float>{0.75F, 0.5F, 0.25F});
+    ASSERT_TRUE(transaction->updateVector(updated_vector).ok);
+    ASSERT_TRUE(transactions_->commitTransaction(transaction_id).ok);
+  });
+
+  startHost();
+  const auto coherent_old = body(call());
+  ASSERT_EQ(coherent_old.at("status"), "success") << coherent_old.dump();
+  EXPECT_EQ(coherent_old.at("entity").at("generation"), 1);
+  EXPECT_FLOAT_EQ(
+      coherent_old.at("vector").at("embedding")[0].get<float>(), 0.25F);
+  EXPECT_EQ(
+      coherent_old.at("graph").at("nodes")[0].at("properties").at("name"),
+      "root-node");
+
+  operation_->setTestAfterSnapshot({});
+  const auto latest = body(call());
+  ASSERT_EQ(latest.at("status"), "success") << latest.dump();
+  EXPECT_EQ(latest.at("entity").at("generation"), 2);
+  EXPECT_FLOAT_EQ(
+      latest.at("vector").at("embedding")[0].get<float>(), 0.75F);
+  EXPECT_EQ(
+      latest.at("graph").at("nodes")[0].at("properties").at("name"),
+      "root-node-v2");
+}
+
 TEST_F(CrossDomainReadE2ETest, RejectsCrossTenantAndMissingProviderWithoutPartialData) {
   startHost();
-  const auto denied = body(themis::server::McpServerTestAccess::
-                               dispatchAuthenticated(
-                                   *server_,
-                                   {{"jsonrpc", "2.0"},
-                                    {"id", 2},
-                                    {"method", "tools/call"},
-                                    {"params",
-                                     {{"name", "cross_domain_read"},
-                                      {"arguments",
-                                       {{"collection", collection_},
-                                         {"primary_key", "root"}}},
-                                      {"_meta",
-                                       {{"io.modelcontextprotocol/protocolVersion",
-                                         "2026-07-28"},
-                                        {"io.modelcontextprotocol/clientCapabilities",
-                                         json::object()}}}}}},
-                                   principal_, "tenant-b", {},
-                                   credential_revision_));
-  EXPECT_EQ(denied.at("error_code"), "MCP_TENANT_MISMATCH");
-  EXPECT_FALSE(denied.contains("entity"));
-  EXPECT_FALSE(denied.contains("vector"));
-  EXPECT_FALSE(denied.contains("graph"));
+  const auto denied_response =
+      themis::server::McpServerTestAccess::dispatchAuthenticated(
+          *server_,
+          {{"jsonrpc", "2.0"},
+           {"id", 2},
+           {"method", "tools/call"},
+           {"params",
+            {{"name", "cross_domain_read"},
+             {"arguments",
+              {{"collection", collection_}, {"primary_key", "root"}}},
+             {"_meta",
+              {{"io.modelcontextprotocol/protocolVersion", "2026-07-28"},
+               {"io.modelcontextprotocol/clientCapabilities",
+                json::object()}}}}}},
+          principal_, "tenant-b", {}, credential_revision_);
+  ASSERT_TRUE(denied_response.contains("error")) << denied_response.dump();
+  EXPECT_EQ(
+      denied_response.at("error").at("data").at("error_code"),
+      "MCP_CREDENTIAL_STALE");
+  EXPECT_FALSE(denied_response.contains("entity"));
+  EXPECT_FALSE(denied_response.contains("vector"));
+  EXPECT_FALSE(denied_response.contains("graph"));
 
   themis::query::CrossDomainReadOperation missing(
-      entity_operations_, nullptr, graph_operation_, tenant_id_);
+      database_, entity_operations_, nullptr, graph_operation_, tenant_id_);
   const auto unavailable = missing.execute(
       {principal_, tenant_id_, credential_revision_, "trace",
        std::nullopt, std::stop_token{}},
@@ -313,8 +382,8 @@ TEST_F(CrossDomainReadE2ETest, RejectsCrossTenantAndMissingProviderWithoutPartia
 }
 
 TEST_F(CrossDomainReadE2ETest, CorruptRelationalStorageFailsWithoutPublication) {
-  const auto key = "tenant:" + tenant_id_ +
-                   ":rel:" + collection_ + ":root";
+  const auto key =
+      "rel:tenant:" + tenant_id_ + ":" + collection_ + ":root";
   ASSERT_TRUE(database_->put(
       key, std::vector<std::uint8_t>{0x01, 0x02, 0xff}));
   startHost();
@@ -324,6 +393,21 @@ TEST_F(CrossDomainReadE2ETest, CorruptRelationalStorageFailsWithoutPublication) 
   EXPECT_FALSE(result.contains("entity"));
   EXPECT_FALSE(result.contains("vector"));
   EXPECT_FALSE(result.contains("graph"));
+}
+
+TEST_F(CrossDomainReadE2ETest, OversizedRelationalSnapshotReturnsLimitError) {
+  startHost();
+  themis::query::CrossDomainReadOperation bounded(
+      database_, entity_operations_, registry_, graph_operation_, tenant_id_,
+      themis::query::CrossDomainReadLimits{1, 100, 1});
+  const auto result = bounded.execute(
+      {principal_, tenant_id_, credential_revision_, "trace",
+       std::nullopt, std::stop_token{}},
+      {collection_, "root", 1, 100});
+  ASSERT_TRUE(result.error);
+  EXPECT_EQ(result.error->code,
+            themis::query::CrossDomainReadErrorCode::limit_exceeded);
+  EXPECT_FALSE(result.result);
 }
 
 TEST_F(CrossDomainReadE2ETest,

@@ -167,9 +167,12 @@ data-loss risk takes precedence over this ordering.
    transaction staging and post-commit publication now provide the write
    prerequisite for the separate canonical `cross_domain_read` host operation.
    The operation is all-or-error and performs exact relational, scoped-vector
-   and bounded hydrated-graph reads without global fallback. The isolated real
-   RocksDB host CTest passed 4/4 including reopen and
-   corruption/denial/no-partial-response cases. Production-ingress and the
+   and bounded hydrated-graph reads without global fallback. One committed
+   RocksDB snapshot binds all three domains and node hydration. The isolated
+   real RocksDB host CTest passed 6/6 including reopen, a pending vector decision
+   typed as temporary provider unavailability, and
+   corruption/denial/no-partial-response cases and a deterministic concurrent
+   post-snapshot commit with no mixed generation. Production-ingress and the
    transaction-agent fault matrix remain required before closing this gate.
 2. **Storage, index and CDC:** establish commit, index and change-publication
    boundaries; prove staged checkpoint restore and recovery under failure and
@@ -732,7 +735,7 @@ current module roadmaps supersede any older blanket completion claims.
 | LLM | IndexStore source delivered; plugin closure separate | Current source review | `WikiIndexStore` work belongs to the LLM/RAG source path; the root result must not be interpreted as end-to-end `llm_wiki` plugin wiring. See `src/llm/ROADMAP.md` for the owning module status. |
 | RAG / LLM Wiki | LLM Wiki closure unverified | Current source review (2026-12-07) | `src/llm_wiki/ROADMAP.md` describes prototype/pre-production behavior: bounded file ingestion, process-local lexical queries, explicit unsupported Wikipedia dump ingestion, and open durability/index/authorization evidence. The historical `WAVE_B_CLOSURE_EVIDENCE_BUNDLE.md` is absent, so no LLM Wiki Phase A+B closure is claimed. RAG/IndexStore targets remain tracked separately. |
 | GPU/CUDA | CUDA Audit COMPLETE | Source gaps ~70% resolved | CUDA-call audit complete 2026-08-24, RAII guards created (`include/gpu/cuda_raii.h`), 340→~100 unchecked calls remaining per `src/gpu/WAVE_A_CLOSURE_EVIDENCE_BUNDLE.md`; Phase C/D: representative-hardware baselines, break-even benchmarks, and resource exhaustion tests pending Q4 2026 |
-| storage | Historical phase work; recovery gates open | Implementation and evidence gaps | Staged, failure-safe checkpoint restore and recovery evidence remain open; source presence and historical phase claims are not a completed restore contract. See `src/storage/ROADMAP.md`. |
+| storage | Historical phase work; PITR source contract remediated, evidence gate open | Implementation and evidence gaps | Reverse PITR now has strict identity/before-image validation, wrapper/changefeed isolation, one durable primary/index/history/OCC transaction, and real checkpoint auto-backup; focused failure/reopen/process-crash evidence must pass before closure. See `src/storage/ROADMAP.md`. |
 | access_model | Implementation present; validation incomplete | Current source review 2026-11-06 | Phase 5-6 observability and focused test sources are present, but current source does not substantiate the historical GATE-ACM-01..06, p99/RSS, or end-to-end benchmark-pass assertions. Benchmark gate closure and runtime/build/hardware verification require revalidation; the historically referenced `PHASE_5_6_ACCEPTANCE_REPORT.md` is absent. See [`src/access_model/ROADMAP.md`](src/access_model/ROADMAP.md), [`src/access_model/PERFORMANCE_EXPECTATIONS.md`](src/access_model/PERFORMANCE_EXPECTATIONS.md), [`src/access_model/WAVE_B_BENCHMARK_EVIDENCE_BUNDLE.md`](src/access_model/WAVE_B_BENCHMARK_EVIDENCE_BUNDLE.md), [`benchmarks/access_model/bench_access_coordinator_gates.cpp`](benchmarks/access_model/bench_access_coordinator_gates.cpp), and [`tests/access_model/`](tests/access_model/) |
 | **ai** | **Wave A–C COMPLETE, Wave D PLANNED** | **REMEDIATED 2026-09-16** | Wave A (runtime reliability: validation, retry, fail-closed, output-field validation) ✅; Wave B (Self-RAG/RotatE KGC/Multi-Task LoRA) ✅ SIGNED OFF 2026-09-09 (#6286); Wave C (CAI safety/federated learning/graph phase gate) ✅; Wave D (operability: runbook, observability, soak tests, hardware baselines) 🟡 planned Q1 2027 — see `src/ai/WAVE_A_CLOSURE_EVIDENCE_BUNDLE.md`, `src/ai/WAVE_B_CLOSURE_EVIDENCE_BUNDLE.md`, `src/ai/WAVE_C_CLOSURE_EVIDENCE_BUNDLE.md`, `src/ai/WAVE_D_ROADMAP.md` |
 

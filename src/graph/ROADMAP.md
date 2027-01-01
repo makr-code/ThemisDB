@@ -78,11 +78,15 @@ presence does not establish feature parity, production readiness, or passing tes
   through translation and runner dispatch.
 - [x] QueryEngine uses `GraphIndexManager` mode-aware scoped edge/node readers
   for traversal filtering and hydration. FreshV2 separator-bearing IDs stay in
-  the `graph:v2:` key domain; no legacy/FreshV2 fallback is used.
+  the `graph:v2:` key domain; scoped edge reads verify stored `_graph`
+  identity and return absence without bytes for a wrong graph scope. No
+  legacy/FreshV2 fallback is used.
 - [x] Recursive BFS and path reconstruction preserve graph scope for
   `RecursivePathQuery` execution.
-- [~] Focused legacy/FreshV2 graph tests are added, but this bounded slice does
-  not claim QueryEngine traversal work/time budgets, tenant authorization,
+- [x] Focused AQL and FreshV2 CTests passed on 2027-01-01:
+  `test_aql_general_traversal_AqlFocusedTests` and
+  `test_graph_v2_fresh_cutover_GraphFocusedTests` (**2/2**). This bounded slice
+  does not claim QueryEngine traversal work/time budgets, tenant authorization,
   migration, or the broader HTTP graph release gates.
 - [~] The cross-domain host read composes this exact bounded traversal and node
   hydration with the canonical relational and exact scoped-vector providers
@@ -91,6 +95,9 @@ presence does not establish feature parity, production readiness, or passing tes
   coordinates with the graph-owned operation validation and no legacy fallback
   is introduced by the host composition. The isolated host CTest passed graph
   hydration and restart; broader transport evidence remains open.
+  Bounded BFS/shortest-path and node-document readers accept a caller-owned
+  RocksDB snapshot, so cross-domain topology, edge records and node hydration
+  share one committed sequence.
 
 ## L0 Verification Status (2026-06-25) — **0 REAL GAPS**
 

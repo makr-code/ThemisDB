@@ -36,6 +36,8 @@ namespace rocksdb {
 
 namespace themis {
 
+class PITRManager;
+
 namespace cdc {
 class OutboxRelay;
 }
@@ -407,8 +409,28 @@ public:
     void unsubscribe(uint64_t subscription_id) noexcept;
 
 private:
+    class ReplayGuard {
+    public:
+        ReplayGuard(ReplayGuard&&) noexcept = default;
+        ReplayGuard& operator=(ReplayGuard&&) noexcept = delete;
+        ReplayGuard(const ReplayGuard&) = delete;
+        ReplayGuard& operator=(const ReplayGuard&) = delete;
+
+    private:
+        explicit ReplayGuard(Changefeed& feed)
+            : lock_(feed.sequence_persist_mutex_) {}
+
+        std::unique_lock<std::mutex> lock_;
+        friend class Changefeed;
+    };
+
+    [[nodiscard]] ReplayGuard acquireReplayGuard() {
+        return ReplayGuard(*this);
+    }
+
     friend class cdc::OutboxRelay;
     friend class ChangefeedBuffer;
+    friend class themis::PITRManager;
 
     rocksdb::TransactionDB* db_;
     rocksdb::ColumnFamilyHandle* cf_;

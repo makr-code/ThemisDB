@@ -61,10 +61,10 @@ void registerCrossDomainReadMcpEndpoint(
     server::McpServer &server,
     std::shared_ptr<CrossDomainReadOperation> operation) {
   server.registerMcpToolEndpoint(
-      {"cross_domain_read",
+      {"query",
        "cross_domain.read",
        "v1",
-       "entity",
+       "cross_domain_read",
        "Read one exact relational entity, scoped vector, and graph subtree",
        {{"type", "object"},
         {"properties",

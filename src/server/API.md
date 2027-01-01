@@ -1152,6 +1152,12 @@ acceptance.
   traversal operation. Missing or inconsistent exact bindings, missing rows,
   graph/storage corruption, or any provider failure suppress the entire
   response. There is no global-vector fallback or inferred graph owner.
+  A vector provider awaiting a transaction decision returns
+  `CROSS_DOMAIN_PROVIDER_TEMPORARILY_UNAVAILABLE`; it is distinct from
+  `CROSS_DOMAIN_STORAGE_CORRUPTION` for malformed persisted records.
+  Relational lookup, vector point read, graph traversal and node hydration all
+  use one committed RocksDB snapshot. Snapshot-establishment failure is
+  all-or-error; authorization revalidation is not a data-generation fence.
   `/mcp/ws` accepts text JSON-RPC frames only. A binary frame receives
   WebSocket close code 1003 using an asynchronous close handshake; the
   connection read loop is not restarted while that handshake is in progress,

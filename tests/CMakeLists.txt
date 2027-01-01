@@ -5588,6 +5588,32 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/pitr/test_pitr_manager_comprehensive.cpp"
     )
     
     message(STATUS "  PITR Manager Comprehensive: point-in-time recovery, changefeed replay, snapshots, consistency")
+
+    add_executable(test_pitr_crash_worker
+        pitr/pitr_crash_worker.cpp
+    )
+    target_link_libraries(test_pitr_crash_worker PRIVATE
+        ${TEST_LIBS}
+        themis_core
+        RocksDB::rocksdb
+        spdlog::spdlog
+        Threads::Threads
+    )
+    target_compile_definitions(test_pitr_crash_worker PRIVATE
+        THEMIS_TEST_BUILD=1
+    )
+    if(Python3_EXECUTABLE)
+        add_test(
+            NAME PITRProcessCrashRecoveryTests
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/pitr/test_pitr_process_crash.py"
+                --worker "$<TARGET_FILE:test_pitr_crash_worker>"
+        )
+        set_tests_properties(PITRProcessCrashRecoveryTests PROPERTIES
+            LABELS "storage;pitr;recovery;process;crash;focused"
+            TIMEOUT 180
+        )
+    endif()
 else()
     message(STATUS "PITR Manager comprehensive tests not found at ${CMAKE_CURRENT_SOURCE_DIR}/pitr/test_pitr_manager_comprehensive.cpp")
 endif()

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-12-30"
-Last Updated: "2026-12-31"
+Last Updated: "2027-01-01"
 Status: "review"
 AI_Used: true
 AI_Models: "MAI Code 2"
@@ -44,6 +44,78 @@ weitere Security-/Audit-Remediationen, die bereits durch fokussierte Tests
 bestätigt wurden, aber noch nicht commit- bzw. revisionsgebunden sind. Diese
 zweite Stufe verbessert die technische Evidenz, schließt jedoch noch keine
 Release-, Compliance- oder Betriebsabnahme.
+
+## Nachtrag 2027-01-01: CI/CD-Reality Check
+
+Dieser Nachtrag aktualisiert ausschließlich die CI-/Evidenzaussage. Er ändert
+den Jahresendstichtag, das Quell-Audit-Baseline-Datum und die Releasebewertung
+nicht.
+
+- Der Remote-`develop`-Stand `e9efaa4de0b0da26a4c6e306448d27fec2a89d0c` wurde
+  gegen die jüngsten GitHub-Actions-Runs geprüft. Eine Stichprobe von 120 Runs
+  enthielt 58 Erfolge, 27 `skipped`, 16 `action_required`, 9 Fehlschläge,
+  7 Abbrüche und 3 noch nicht abgeschlossene Runs. Diese Zählung ist keine
+  Release- oder Sicherheitsaussage.
+- Der CI-Remediations-PR `#9535` ist am 2027-01-01T12:34Z weiterhin ein
+  **Draft** und nicht gemergt. Er beseitigt reproduzierbare Build-/Workflow-
+  Defekte, macht aus ihnen jedoch keine retrospektive Evidenz für den
+  ursprünglichen Jahresendstand.
+- Im PR-Stand sind 40 Checks erfolgreich, 7 übersprungen und 0 fehlgeschlagen;
+  der `release_critical`-Build, der TinyLlama-/`docs.db`-Inference-Gate und der
+  C++-CodeQL-Lauf waren bei der Beobachtung noch aktiv. Diese Werte sind
+  zeitgebundene PR-Prüfdaten und kein Abschluss des Nachweises.
+- Reproduzierte CI-Blocker waren unter anderem fehlende TBB-, Protobuf-, GTest-
+  und GMock-Entwicklungsabhängigkeiten, veraltete Test-Callsites,
+  Windows-Pfadabweichungen im Nightly-Evidenzvergleich und durch Job-Namen
+  isolierte `sccache`-Keys. Der PR führt die Korrekturen aus, ohne CTest-,
+  Benchmark-, Runtime- oder Human-Approval-Gates abzuschwächen.
+- Zehn Produkt-/Workflow-Grenzen bleiben ausdrücklich offen: 12
+  Transaktionsassertionen im Wave-B-Lauf, externe Sanitizer-/TSan-Abbrüche mit
+  Exit 143, der über fünf Stunden laufende vollständige Mainline-Tail sowie die
+  weiterhin nicht vorliegenden revisionsgebundenen C3/C4-, Wave-D-, Pentest-,
+  Plattform- und Human-Sign-off-Artefakte.
+- Erwartete `workflow_run`-Statusprojektoren mit `skipped`-Ergebnis sind keine
+  CTest-, Benchmark- oder Paket-Evidenz. Ebenso ist ein vorhandenes Paket ohne
+  exakte, erfolgreiche `runtime-smoke.json` nicht reuse- oder publish-fähig.
+
+Der Nachtrag bestätigt die bestehende Gesamtbewertung: Die
+**CI-Korrekturfähigkeit verbessert sich**, Release- oder SOC-Attestierungs-
+Readiness wird dadurch nicht erreicht.
+
+## Nachtrag 2027-01-01: Cross-Domain E2E Source-Reality
+
+Dieser Nachtrag beschreibt ausschließlich den unveröffentlichten Arbeitsbaum
+bei `8fd854f041e5` plus 33 Statuspfaden. Er ersetzt weder die Jahresendbasis
+noch eine Release-/GA-Entscheidung.
+
+- **Relational + Vector + Graph Write:** `TransactionManager` kann scoped
+  Vector-Daten mit TVOWN, Generation und Manifest zusammen mit relationalen
+  Entitäten und Graph-Mutationen in derselben RocksDB-Transaktion stagen.
+  Cache/HNSW-Publikation erfolgt erst nach bestätigtem Commit; Rollback,
+  Savepoint-Rollback, partielles Staging, Tenant-Mismatch und Commitfehler
+  verwerfen die Veröffentlichung.
+- **Cross-Domain Read:** Der kanonische `CrossDomainReadOperation`-Pfad erfasst
+  genau einen RocksDB-Snapshot und verwendet ihn für relationale Point-Reads,
+  scoped Vector-Reads, Graph-Traversal, Edge-Reads und Node-Hydration. Die
+  Autorisierung wird separat revalidiert; Credential-Fencing wird nicht als
+  Datensnapshot missverstanden. Alle Fehler bleiben all-or-error und liefern
+  kein Teilresultat.
+- **Graph-v2:** FreshV2-Edge-Reads prüfen zusätzlich `id` und `_graph` gegen
+  den angeforderten Scope. Separator-tragende IDs und die AQL-`TYPE`-
+  Propagation durch Traversal-/Shortest-Path-Pfade sind in den Produktions-
+  und Testquellen vorhanden. Der legacy Schlüsselpfad wird nicht als
+  Kompatibilitätsfallback für FreshV2 verwendet.
+- **Fokussierte Evidenz:** `CrossDomainCommitVectorFocusedTests` erreichte
+  10/10 direkte GTests und 1/1 CTest; `CrossDomainReadE2EFocusedTests`
+  erreichte 7/7 direkte GTests und 1/1 CTest; der AQL-General-Traversal-CTest
+  war 1/1. Der Graph-v2-Fresh-Cutover-CTest war in einem isolierten Agentenlauf
+  1/1, während ein späterer Lauf im gemeinsam genutzten F:-Baum trotz
+  erfolgreichem Link mit `0xC0000139` an kollidierenden Debug-CRT-DLLs endete.
+  Der Fehler ist eine Laufzeitumgebungsgrenze, kein GoogleTest-Resultat.
+- **Nicht geschlossen:** Produktions-Ingress-/Sustained-Qualifikation,
+  TSan/Sanitizer und Abrupt-Kill zwischen RocksDB-Commit und
+  Post-Commit-Vectorpublikation bleiben offen. Der Nachtrag begründet weder
+  Release- noch Cluster-, Multi-Node-, Recovery- oder SOC-Abnahme.
 
 ## Prüfidentität und Evidenzmodell
 

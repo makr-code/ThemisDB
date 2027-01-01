@@ -1053,6 +1053,19 @@ public:
      */
     std::shared_ptr<Transaction> getTransaction(TransactionId id);
 
+    enum class SessionState {
+        Unknown,
+        Active,
+        Completed,
+    };
+
+    /**
+     * @brief Classify a manager-owned session without exposing its handle.
+     * @return Active for a registered live handle, Completed for a retained
+     *         terminal handle, or Unknown when the manager never owned the ID.
+     */
+    [[nodiscard]] SessionState getSessionState(TransactionId id) const;
+
     /**
      * @brief Require exact canonical logical-WAL coverage for entity and graph mutations.
      * @param required True for a host with canonical replication enabled.

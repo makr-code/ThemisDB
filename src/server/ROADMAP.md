@@ -149,9 +149,13 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   exact collection grants; rejects client identity/owner fields; resolves only
   the exact configured scoped vector binding; and hydrates graph topology
   through the canonical bounded graph operation. Relational, vector and graph
-  values are published together or not at all. The isolated MCP-enabled
-  real-RocksDB host CTest passed 4/4 with restart and failure coverage;
-  production-ingress evidence remains required before closure.
+  values are published together or not at all. Pending vector publication maps
+  to typed temporary provider unavailability rather than storage corruption.
+  One committed RocksDB snapshot now spans relational, vector, graph topology
+  and graph-node hydration. The isolated MCP-enabled real-RocksDB host CTest
+  passed 7/7 with restart, pending-decision, storage-failure and deterministic
+  concurrent-commit/no-mixed-generation coverage. Production-ingress evidence
+  remains required before closure.
 
 On 2026-12-08, `themis_server` began constructing one process-shared
 `LoRAOrchestrator`, registering it with the lightweight LoRA factory and

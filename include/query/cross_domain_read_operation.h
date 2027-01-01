@@ -18,12 +18,14 @@
 #include <stop_token>
 #include <string>
 #include <vector>
+#include <functional>
 
 #include <nlohmann/json.hpp>
 
 namespace themis::server {
 class ScopedVectorWriterRegistry;
 }
+namespace themis { class RocksDBWrapper; }
 
 namespace themis::query {
 
@@ -95,15 +97,16 @@ struct CrossDomainReadOutcome {
 /**
  * @brief One exact authorized relational/vector/graph read.
  *
- * The collection is authorized once and the entity authorization publication
- * lease is retained across all provider calls. Vector lookup uses only the
- * host-owned exact scoped registry. Graph and relational providers receive the
- * same middleware-issued principal, tenant and collection. No global lookup,
- * inferred owner, fallback provider, or partial result is used.
+ * The collection is authorized once, then one RocksDB committed snapshot is
+ * captured and used for relational, exact scoped-vector and graph reads.
+ * Authorization is revalidated before publication. No global lookup, inferred
+ * owner, fallback provider, separate provider snapshot, or partial result is
+ * used.
  */
 class CrossDomainReadOperation {
 public:
   CrossDomainReadOperation(
+      std::shared_ptr<RocksDBWrapper> storage,
       std::shared_ptr<server::TenantEntityOperationService> entity_operations,
       std::shared_ptr<server::ScopedVectorWriterRegistry> vector_registry,
       std::shared_ptr<graph::GraphTraversalOperation> graph_operation,
@@ -115,11 +118,22 @@ public:
           const CrossDomainReadRequest &request) const;
 
 private:
+  [[nodiscard]] CrossDomainReadOutcome
+  executeImpl(const CrossDomainReadContext &context,
+              const CrossDomainReadRequest &request) const;
+  std::shared_ptr<RocksDBWrapper> storage_;
   std::shared_ptr<server::TenantEntityOperationService> entity_operations_;
   std::shared_ptr<server::ScopedVectorWriterRegistry> vector_registry_;
   std::shared_ptr<graph::GraphTraversalOperation> graph_operation_;
   std::string database_tenant_id_;
   CrossDomainReadLimits limits_;
+#ifdef THEMIS_TEST_BUILD
+  std::function<void()> test_after_snapshot_;
+public:
+  void setTestAfterSnapshot(std::function<void()> callback) {
+    test_after_snapshot_ = std::move(callback);
+  }
+#endif
 };
 
 } // namespace themis::query

@@ -17,6 +17,7 @@
 #include <optional>
 #include <cstdint>
 #include <memory>
+#include <atomic>
 #include <nlohmann/json.hpp>
 
 #include "cdc/changefeed.h"
@@ -52,12 +53,12 @@ class RocksDBWrapper;
  * Implementation:
  * - Uses Changefeed events for backward replay
  * - Reverses operations: PUT→DELETE, DELETE→PUT
- * - Maintains transaction atomicity
+ * - Stages primary/index/history/OCC effects in one durable transaction
  * 
  * Thread-safety:
- * - NOT thread-safe: Restore operations should be single-threaded
- * - Concurrent reads/writes during restore are blocked
- * - Use external locking for production environments
+ * - Restore admission is single-owner and process-local.
+ * - `RocksDBWrapper` drains and fences admitted operations for the restore.
+ * - `Changefeed` appends are fenced by its replay ownership lease.
  */
 class PITRManager {
 public:
@@ -69,7 +70,7 @@ public:
         bool create_backup = true;                      // Auto-backup before restore
         bool abort_on_first_error = true;              // Stop immediately on first replay error; otherwise continue scanning but still fail closed at end
         std::vector<std::string> tables;               // Empty = all tables, otherwise selective
-        uint64_t max_events_to_replay = 0;             // 0 = unlimited, otherwise limit
+        uint64_t max_events_to_replay = 0;             // 0 = full range; a smaller limit is rejected (no partial restore)
         std::string backup_tag = "before_pitr_restore"; // Tag name for auto-backup
     };
 
@@ -269,10 +270,21 @@ public:
      */
     std::optional<uint64_t> getSequenceForTimestamp(int64_t timestamp_ms) const;
 
+#ifdef THEMIS_TEST_BUILD
+    struct TestHooks {
+        static void pauseBeforeCommit();
+        static bool waitUntilCommitPaused(int timeout_ms);
+        static void resumeCommit();
+        static void clear() noexcept;
+    };
+#endif
+
 private:
     RocksDBWrapper* db_;
     Changefeed* changefeed_;
     transaction::SnapshotManager* snapshot_mgr_;
+    std::unique_ptr<std::atomic<bool>> restore_owner_{
+        std::make_unique<std::atomic<bool>>(false)};
     
     // Progress tracking (mutable for thread-safe updates)
     mutable RestoreProgress progress_;
@@ -294,16 +306,6 @@ private:
      */
     Status replayBackward(uint64_t from_sequence, uint64_t to_sequence, 
                          const RestoreOptions& options);
-
-    /**
-     * @brief Apply a single event in reverse
-     * 
-     * - PUT event → Delete the key
-    * - DELETE event → Restore previous value (requires value or before_snapshot)
-    * 
-    * Fails closed when the previous value is unavailable.
-     */
-    Status applyEventReverse(const Changefeed::ChangeEvent& event);
 
     /**
      * @brief Create automatic backup before restore
