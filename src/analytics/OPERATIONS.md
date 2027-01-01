@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-12-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -36,8 +36,9 @@ for the service's storage, query, server, or model-provider runbooks.
 - Verify authorization for analytics export and authentication middleware for
   Arrow Flight at the owning server boundary, as required by
   [`PRODUCTION_REQUIREMENTS.md`](./PRODUCTION_REQUIREMENTS.md).
-- For process mining, verify the binary was not built with
-  `THEMIS_PROCESS_MINING_WINDOWS_STUB` if mining operations are required.
+- For process mining, verify the focused AQL extraction/discovery/conformance
+  test for the target platform. Linux and Windows use the same native provider;
+  there is no unsupported stub profile to select.
 
 ## Monitor
 

@@ -55,7 +55,7 @@ jobs:
       issues: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Set WordPress release tracker pending label
         uses: ./.github/actions/status-flags-and-issues
@@ -83,11 +83,19 @@ jobs:
     name: "Publish: WordPress Press Post"
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    environment:
+      name: ${{ (github.event_name == 'release' || inputs.dry_run != true) && 'wordpress-production' || 'wordpress-validation' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Verify WordPress publication approval policy
+        if: github.event_name == 'release' || inputs.dry_run != true
+        uses: ./.github/actions/verify-owner-environment
+        with:
+          environment-name: wordpress-production
 
       - name: Collect release context
         id: context
@@ -723,7 +731,7 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Resolve final WordPress outcome

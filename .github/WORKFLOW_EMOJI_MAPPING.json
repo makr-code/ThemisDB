@@ -190,22 +190,6 @@
       "new_name": "\ud83d\udcc5\ud83d\udee1\ufe0f\ud83e\uddea Security: Quarterly Pentest Cadence"
     },
     {
-      "filename": "wiki-pr-gate.yml",
-      "current_name": "Maintenance: Wiki PR Gate",
-      "triggers": [
-        "schedule",
-        "workflow_dispatch"
-      ],
-      "primary_trigger": "schedule",
-      "secondary_tags": [
-        "documentation",
-        "governance",
-        "testing"
-      ],
-      "recommended_emoji": "\ud83d\udcc5\ud83d\udcdd\ud83c\udfaf\ud83e\uddea",
-      "new_name": "\ud83d\udcc5\ud83d\udcdd\ud83c\udfaf\ud83e\uddea Maintenance: Wiki PR Gate"
-    },
-    {
       "filename": "copilot-setup-steps.yml",
       "current_name": "Automation: Copilot Setup Steps",
       "triggers": [
@@ -905,17 +889,6 @@
       "secondary_tags": [],
       "recommended_emoji": "",
       "new_name": "Reusable: Status Flags and Issues"
-    },
-    {
-      "filename": "wiki-publish-from-issue.yml",
-      "current_name": "Wiki: Publish from Issue Approval",
-      "triggers": [],
-      "primary_trigger": null,
-      "secondary_tags": [
-        "documentation"
-      ],
-      "recommended_emoji": "\ud83d\udcdd",
-      "new_name": "\ud83d\udcdd Wiki: Publish from Issue Approval"
     }
   ],
   "emoji_scheme": {

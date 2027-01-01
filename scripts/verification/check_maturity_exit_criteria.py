@@ -258,6 +258,14 @@ def main() -> int:
         default="artifacts/maturity_exit_criteria.json",
         help="Output JSON path (absolute or relative to repo root).",
     )
+    parser.add_argument(
+        "--observe-only",
+        action="store_true",
+        help=(
+            "Record a non-passing maturity state as evidence without making "
+            "the workflow fail; release publication gates must not use this mode."
+        ),
+    )
     args = parser.parse_args()
 
     repo_root = Path(args.repo_root).resolve()
@@ -285,6 +293,11 @@ def main() -> int:
             + ", ".join(result["details"]["placeholder_modules"])
         )
 
+    if args.observe_only and not result["pass"]:
+        _print_console(
+            "Observation mode: maturity remains NOT READY; this run records evidence only."
+        )
+        return 0
     return 0 if result["pass"] else 1
 
 

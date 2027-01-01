@@ -8,15 +8,15 @@
 
 ## Current Status
 
-`ai_working` is a documentation and working-artifact governance area, not a runtime module. Source review found no implementation files under `src/ai_working/`, no public headers under `include/ai_working/`, no C++ test target under `tests/ai_working/`, and no benchmark code or target under `benchmarks/ai_working/`. Standard-library Python tests cover selected compactor safety and manifest cases. Do not infer product runtime maturity, API readiness, or performance from this module.
+`ai_working` is a documentation and working-artifact governance area, not a runtime module. There are no implementation files under `src/ai_working/`, public headers under `include/ai_working/`, or C++ test target under `tests/ai_working/`. Standard-library Python tests cover selected compactor safety and manifest cases; a script-only compactor benchmark exists under `benchmarks/ai_working/`. Do not infer product runtime maturity, API readiness, or performance from this module.
 
 | Area | Verified state | Planning maturity* |
 |---|---|---:|
 | Runtime/API | No C++ runtime, public API, or module build target | N/A |
 | Artifact lifecycle | Separate root `ai_working/` compaction/rotation and `src/ai_working/` archive flows | 2/5 |
 | Governance check | `scripts/archive_ai_working.py --check-freshness` checks nine required docs for presence, one placeholder pattern, and minimum size; it does not check factual freshness | 2/5 |
-| Tests | Focused Python tests include selected lifecycle and manifest cases; no C++ target, CTest registration, or structural-check failure matrix | 1/5 |
-| Benchmarks | README only; no benchmark implementation or measured baseline | 0/5 |
+| Tests | Focused Python tests include selected lifecycle, manifest and structural-check failure cases; no C++ target or CTest registration | 1/5 |
+| Benchmarks | Script-only compactor benchmark and conditional baseline comparison; no reviewed baseline | 1/5 |
 | Security evidence | Secret scanning exists at repository level, but this module's maintenance workflow does not itself establish scan coverage for these artifacts | 1/5 |
 
 *\*Planning maturity is a qualitative 0–5 checklist (0 = no evidence, 5 = repeatable measured controls), not an audit or compliance score. Ratings describe available evidence only.*
@@ -28,10 +28,10 @@ The root artifact compactor groups eligible files by filename-derived topic, ord
 | Evidence | Observed result | Boundary |
 |---|---|---|
 | [Maintenance workflow run #89](https://github.com/makr-code/ThemisDB/actions/runs/44165966484), `develop`, revision `11ea223d`, 2026-11-17 | Compaction, archive, and required-document check steps succeeded; no generated changes were committed | The wiki-sync job was skipped on this push. Success is not semantic freshness, secret-scan coverage, or proof that generated changes were pushed. Workflow artifact retention is 14 days. |
-| `ai_context/developer_llm_wiki/WIKI_STATUS.json`, generated 2026-11-17 19:54 UTC | Incremental snapshot: 8,103 sources; 0 added, 0 removed, 3 changed | Wiki health/delta metadata only; it does not report ai_working runtime or release status. |
-| Focused local test suite | Standard-library tests cover manifest and selected lifecycle safety cases | No structural-check failure matrix, exhaustive interruption or performance test. |
+| `ai_context/developer_llm_wiki/WIKI_STATUS.json`, generated 2026-12-28 09:43 UTC | Incremental snapshot: 9,770 sources; 49 added, 7 removed, 241 changed | Wiki health/delta metadata only; it does not report ai_working runtime or release status. |
+| Focused local test suite | Standard-library tests cover manifest and selected lifecycle and structural-check failure cases | No exhaustive interruption or performance test. |
 
-The push paths for the maintenance workflow do not include `src/ai_working/**` or `scripts/archive_ai_working.py`; this documentation change's compactor-script path does trigger the workflow, while other module-document changes rely on schedule/manual execution or another watched path. The freshness gate is structural only: missing/unreadable/placeholder docs fail, while documents under 200 non-whitespace characters warn unless strict mode is selected. No C++ invalid-input, degraded runtime, capability/trust configuration, fallback, or recovery semantics exist for this module. Each workflow push loop is bounded to three total attempts on non-fast-forward; only the compaction job treats protected-branch refusal as a warning/skip.
+The push paths for the maintenance workflow do not include `src/ai_working/**` or `scripts/archive_ai_working.py`; this documentation change's compactor-script path does trigger the workflow, while other module-document changes rely on schedule/manual execution or another watched path. Missing/unreadable docs fail; placeholder and short-content findings are advisory unless maintainers approve rule-bound calibration for strict mode. No C++ invalid-input, degraded runtime, capability/trust configuration, fallback, or recovery semantics exist for this module. Each workflow push loop is bounded to three total attempts on non-fast-forward; only the compaction job treats protected-branch refusal as a warning/skip.
 
 ### Research and gap analysis
 
@@ -41,7 +41,7 @@ The research supports strengthening source traceability, evaluation, and lifecyc
 - NIST's Generative AI Profile recommends lifecycle risk management; OWASP's 2025 LLM Top 10 highlights prompt injection, sensitive information disclosure, data/model poisoning, and unbounded consumption. These become direct runtime threat requirements only if an LLM is later given access to artifacts; today the relevant controls are provenance, access/review boundaries, secret scanning, and safe archival ([NIST AI 600-1](https://doi.org/10.6028/NIST.AI.600-1); [OWASP Top 10 for LLM Applications 2025](https://genai.owasp.org/llm-top-10/)).
 - NIST SP 800-92's lifecycle-oriented log-management guidance is a useful operational precedent for recording artifact movement and retention decisions, not a claim that the module is subject to that standard ([NIST SP 800-92](https://csrc.nist.gov/pubs/sp/800/92/final)).
 
-**Gap:** structural presence/length checks can pass stale content; archive selection is not semantic; focused tests do not cover every failure; no benchmark quantifies scale; and the active-source manifest is neither a historical lineage ledger nor complete per-page source lineage. No current performance result or compliance percentage is available.
+**Gap:** structural presence/length checks can pass stale content; archive selection is not semantic; focused tests do not cover every failure; a controlled, reviewed performance baseline is not yet available; and the active-source manifest is neither a historical lineage ledger nor complete per-page source lineage. No current reviewed performance result or compliance percentage is available.
 
 ## In Progress
 
@@ -61,9 +61,10 @@ The research supports strengthening source traceability, evaluation, and lifecyc
 ### v3.0.0 — Measured discovery and lifecycle governance (priority: P1, conditional)
 
 - [ ] Build a human-reviewed artifact-discovery corpus with gold source paths and evaluate search/index quality separately from any generated answer quality (Target: v3.0.0).
-- [ ] Add a trendable benchmark for 1,000- and 10,000-artifact corpora with recorded artifact sizes, runner, repeated-run p50/p95 latency, and peak memory; after a baseline exists, hold p95 regression to at most 15% on the same runner (Target: v3.0.0).
-- [ ] Add explicit artifact lifecycle, provenance, source-authority, and review-state reporting; keep automated freshness findings advisory unless maintainers validate their false-positive rate (Target: v3.0.0).
-- [ ] Consider LLM-assisted artifact discovery or summarization only after a separate threat-model and data-boundary approval; require source citations and human review, and do not add a public C++ API without a demonstrated runtime requirement (Target: v3.0.0).
+- [x] Add a trendable benchmark for 1,000- and 10,000-artifact corpora with recorded artifact sizes, runner, repeated-run p50/p95 latency, and peak memory; after a baseline exists, hold p95 regression to at most 15% on the same runner (Target: v3.0.0). The [compactor benchmark](../../benchmarks/ai_working/README.md) enforces the limit when a compatible reviewed baseline is supplied; baseline capture remains open.
+- [x] Add explicit artifact lifecycle, provenance, source-authority, and review-state reporting; keep automated freshness findings advisory unless maintainers validate their false-positive rate (Target: v3.0.0).
+- [?] Consider LLM-assisted artifact discovery or summarization only after a separate threat-model and data-boundary approval; require source citations and human review, and do not add a public C++ API without a demonstrated runtime requirement (Target: v3.0.0).
+  - Blocked: no separate LLM-specific threat-model and data-boundary approval is evidenced in the module documents. A maintainer must identify the security/data owner and record that approval before this consideration can proceed; the existing [security scope](SECURITY.md) covers committed artifacts, not LLM access.
 
 ## Implementation Phases
 
@@ -133,11 +134,11 @@ The research supports strengthening source traceability, evaluation, and lifecyc
 
 ## Known Issues and Limitations
 
-- No C++ implementation, public header, test case, or benchmark target exists in the scoped module directories.
+- No C++ implementation, public header, C++ test case, or CMake benchmark target exists in the scoped module directories.
 - The freshness check is structural, not semantic or date-based; `--archive-stale` does not identify semantic staleness.
 - The root artifact compactor is distinct from the `src/ai_working/` archive helper. A current CI run/result was not verified as part of this documentation task.
-- The latest checked-in wiki health snapshot is dated 2026-11-17 and reports 8,103 sources with 0 added, 0 removed, and 3 changed; this is a wiki delta signal, not current module status.
-- A local incremental wiki-sync validation on 2026-11-18 reported 3 added, 12 removed, and more than 1,100 changed sources with zero validation findings. The broad generated refresh was not retained because it would rewrite unrelated module inventories; the checked-in manifest/status therefore remain the 2026-11-17 snapshot.
+- The checked-in wiki health snapshot is dated 2026-12-28 and reports 9,770 sources with 49 added, 7 removed, and 241 changed; this is a wiki delta signal, not current module status.
+- A historical local incremental wiki-sync validation on 2026-11-18 reported 3 added, 12 removed, and more than 1,100 changed sources with zero validation findings. That broad generated refresh was not retained.
 - The latest recorded maintenance run (#89) succeeded, but its wiki-sync job was skipped and its logs/reports expire after 14 days. Current evidence is a bounded snapshot, not durable execution-history storage.
 - The freshness gate does not validate links or semantic currency; a short document only warns in the scheduled workflow's default non-strict mode.
 - There are no current C++ runtime invalid/degraded/fallback/recovery states. The compactor prepares pages before writing, but lifecycle and output changes are not transactional; a failure after writing the `updating` marker and before the complete snapshot leaves that marker until a successful rerun.

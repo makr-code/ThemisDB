@@ -10,12 +10,14 @@ import jsonschema
 from benchmarks import benchmark_batch_operations as batch
 from benchmarks import core_http_aql_index as aql
 from benchmarks import core_http_mix as mix
+from benchmarks import llm_http_e2e as llm_e2e
 
 
 ROOT = Path(__file__).resolve().parents[2]
 BENCHMARKS = ROOT / "benchmarks"
 CRUD_ID = "themisdb:e2e/core-http-crud-mix@1"
 AQL_ID = "themisdb:e2e/core-http-aql-index-equality@1"
+LLM_E2E_ID = "themisdb:e2e/llm-http-native-inference@1"
 
 
 def load(name):
@@ -31,7 +33,10 @@ def cli_defaults(script):
                 and isinstance(node.args[0], ast.Constant)):
             for keyword in node.keywords:
                 if keyword.arg == "default":
-                    defaults[node.args[0].value] = ast.literal_eval(keyword.value)
+                    try:
+                        defaults[node.args[0].value] = ast.literal_eval(keyword.value)
+                    except (TypeError, ValueError):
+                        pass
     return defaults
 
 
@@ -58,7 +63,11 @@ class WorkloadProfilesTests(unittest.TestCase):
                          "bench_(crud|mvcc|wal_stress|simple_insert_test|cross_functional_end_to_end|latency_comprehensive|scalability_comprehensive)")
         self.assertEqual(self.suite_map["suites"]["index"]["binary_regex"],
                          "bench_(ann_.*|cuda_vs_cpu|simd_distance|category_b_gpu_cpu_parity|tensor_cpu_gpu_dispatch|gpu_backends)")
-        expected = {"core": {CRUD_ID, AQL_ID}, "index": {AQL_ID}}
+        expected = {
+            "core": {CRUD_ID, AQL_ID},
+            "index": {AQL_ID},
+            "llm": {LLM_E2E_ID},
+        }
         for name, suite in self.suite_map["suites"].items():
             binary_ids = suite["workload_profile_ids"]
             http_ids = suite.get("related_http_workload_profile_ids", [])
@@ -66,7 +75,7 @@ class WorkloadProfilesTests(unittest.TestCase):
                 self.assertEqual(len(ids), len(set(ids)), name)
                 self.assertTrue(set(ids) <= self.profiles.keys(), name)
             self.assertEqual(set(http_ids), expected.get(name, set()))
-            self.assertFalse(set(binary_ids) & {CRUD_ID, AQL_ID})
+            self.assertFalse(set(binary_ids) & {CRUD_ID, AQL_ID, LLM_E2E_ID})
 
     def test_observed_case_links_are_exact_source_verified_targets(self):
         links = self.suite_map["observed_case_workload_links"]
@@ -118,6 +127,24 @@ class WorkloadProfilesTests(unittest.TestCase):
         for profile in (crud, indexed):
             self.assertIn("Optional", profile["metrics"]["process_resources"])
             self.assertIn("--server-pid", profile["evidence_outputs"][1]["availability"])
+
+    def test_llm_http_profile_matches_runner_defaults_and_contract(self):
+        profile = self.profiles[LLM_E2E_ID]
+        defaults = cli_defaults("llm_http_e2e.py")
+        self.assertEqual(profile["status"], "source-described")
+        self.assertTrue(profile["semantics"]["production_path"])
+        self.assertFalse(profile["semantics"]["external_comparison_ready"])
+        self.assertEqual(profile["concurrency"]["default"], defaults["--concurrency"])
+        self.assertEqual(profile["concurrency"]["maximum"], llm_e2e.MAX_CONCURRENCY)
+        self.assertEqual(
+            profile["duration"]["request_timeout_seconds_default"],
+            defaults["--timeout"],
+        )
+        contract = load("baselines/contracts/themis-llm-http-e2e-v1.json")
+        self.assertEqual(contract["workload"]["id"], LLM_E2E_ID)
+        self.assertEqual(contract["execution"]["min_repetitions"], 10)
+        for source in profile["sources"]:
+            self.assertTrue((ROOT / source).is_file(), source)
 
     def test_http_profiles_documented_and_linked(self):
         catalog_doc = (BENCHMARKS / "SOURCE_CATALOG.md").read_text(encoding="utf-8")

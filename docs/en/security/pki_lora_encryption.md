@@ -4,66 +4,32 @@ This guide describes how to configure certificate-based encryption for LoRA adap
 
 ## Overview
 
-The PKIKeyProvider enables certificate-based key management for LoRA adapter encryption without requiring external services like HashiCorp Vault or Hardware Security Modules (HSMs). This is suitable for:
+The PKIKeyProvider name is retained for the LoRA encryption selection, but its
+key authority is RocksDB-local. It does not call a PKI client or consume a
+certificate/private-key pair. This is suitable for:
 
-- Organizations with existing PKI infrastructure
 - Development and testing environments
 - Air-gapped deployments
-- Certificate-based key distribution
+- Deployments that back up and protect the local RocksDB authority
 
 ## Key Derivation Architecture
 
 The PKIKeyProvider uses a 3-tier key hierarchy:
 
-1. **KEK (Key Encryption Key)**: Derived from the certificate's public key using HKDF-SHA256
+1. **KEK (Key Encryption Key)**: Derived with HKDF-SHA256 from a random IKM persisted once in RocksDB
 2. **DEK (Data Encryption Key)**: Random 256-bit AES key, encrypted with KEK and stored in RocksDB
 3. **Field Keys**: Derived from DEK using HKDF with field-specific context
 
 This architecture enables:
-- **Certificate rotation**: Update certificate and re-encrypt DEK (no data re-encryption needed)
-- **Key versioning**: Multiple DEK versions for gradual migration
+- **Key versioning**: Multiple DEK versions retained after rotation
 - **Persistent encryption**: Keys remain stable across service restarts
 
-## Certificate Generation
+## Local Authority Preparation
 
-### Development: Self-Signed Certificate
-
-For development and testing, generate a self-signed certificate:
-
-```bash
-# Generate 4096-bit RSA private key
-openssl genrsa -out lora-encryption.key 4096
-
-# Generate self-signed certificate (valid for 365 days)
-openssl req -new -x509 -key lora-encryption.key \
-  -out lora-encryption.crt -days 365 \
-  -subj "/CN=ThemisDB-LoRA-Encryption/O=ThemisDB/C=DE"
-
-# Verify certificate
-openssl x509 -in lora-encryption.crt -text -noout
-```
-
-**Security Note**: Self-signed certificates are suitable for development only. Use CA-signed certificates in production.
-
-### Production: CA-Signed Certificate
-
-For production environments, obtain a certificate from your Certificate Authority:
-
-```bash
-# Generate private key (if not already generated)
-openssl genrsa -out lora-encryption.key 4096
-
-# Generate Certificate Signing Request (CSR)
-openssl req -new -key lora-encryption.key \
-  -out lora-encryption.csr \
-  -subj "/CN=themisdb-lora.example.com/O=YourOrg/C=DE"
-
-# Submit CSR to your CA (process varies by CA)
-# Receive signed certificate: lora-encryption.crt
-
-# Verify certificate chain
-openssl verify -CAfile ca-bundle.crt lora-encryption.crt
-```
+No certificate generation is required. The supplied RocksDB must be writable
+and must be protected, backed up, and restored as the durable local key
+authority. Never replace it with an empty database while encrypted adapter
+records still exist.
 
 ## Configuration
 
@@ -82,10 +48,6 @@ config.db = rocksdb_instance;  // Your RocksDB instance
 // Enable PKI-based encryption
 config.enable_encryption = true;
 config.use_pki_for_encryption = true;
-config.pki_cert_path = "/etc/themis/certs/lora-encryption.crt";
-config.pki_private_key_path = "/etc/themis/keys/lora-encryption.key";
-config.pki_verify_certificate = true;  // Validate certificate expiration
-
 // Initialize storage service
 themis::llm::lora::LoRAStorageService storage(config);
 ```
@@ -100,11 +62,8 @@ lora_storage:
   collection_name: lora_adapters
   enable_encryption: true
   
-  # PKI Configuration
+  # Select the RocksDB-local PKIKeyProvider (certificate fields are unused)
   use_pki_for_encryption: true
-  pki_cert_path: /etc/themis/certs/lora-encryption.crt
-  pki_private_key_path: /etc/themis/keys/lora-encryption.key
-  pki_verify_certificate: true
 ```
 
 ### Environment Variables
@@ -114,77 +73,30 @@ Configuration can also be provided via environment variables:
 ```bash
 export THEMIS_LORA_ENABLE_ENCRYPTION=true
 export THEMIS_LORA_USE_PKI=true
-export THEMIS_LORA_PKI_CERT_PATH=/etc/themis/certs/lora-encryption.crt
-export THEMIS_LORA_PKI_KEY_PATH=/etc/themis/keys/lora-encryption.key
 ```
 
-## Certificate Management
+## Key State Management
 
-### File Permissions
+### DEK Rotation
 
-Protect your private key with appropriate file permissions:
-
-```bash
-# Set secure permissions
-chmod 600 /etc/themis/keys/lora-encryption.key
-chmod 644 /etc/themis/certs/lora-encryption.crt
-
-# Set ownership (run as appropriate user)
-chown themis:themis /etc/themis/keys/lora-encryption.key
-chown themis:themis /etc/themis/certs/lora-encryption.crt
-```
-
-### Certificate Expiration
-
-Monitor certificate expiration to avoid service disruption:
-
-```bash
-# Check certificate expiration
-openssl x509 -in /etc/themis/certs/lora-encryption.crt -noout -dates
-
-# Check days until expiration
-openssl x509 -in /etc/themis/certs/lora-encryption.crt -noout -checkend $((30*86400))
-```
-
-**Recommendation**: Set up monitoring alerts 30, 14, and 7 days before expiration.
-
-### Certificate Rotation
-
-When rotating certificates (e.g., before expiration):
-
-1. **Generate new certificate** (as shown above)
-2. **Update configuration** with new certificate path
-3. **Restart service** to load new certificate
-4. **Verify encryption** works with new certificate
-
-**Important**: The PKIKeyProvider derives the KEK from the certificate's public key. When you rotate certificates:
-- The KEK will change
-- Existing DEKs (encrypted with old KEK) will need to be re-encrypted
-- Data encrypted with old DEKs remains accessible (DEKs are cached in RocksDB)
-
-To minimize disruption, plan certificate rotation during maintenance windows.
+DEK rotation atomically writes the new encrypted DEK and active-version record.
+Old encrypted DEK versions remain in RocksDB and are available for decryption
+after restart. Certificate rotation is not a PKIKeyProvider operation because
+the provider has no certificate authority dependency.
 
 ## Security Best Practices
 
-### Certificate Storage
+### RocksDB Protection
 
-- Store private keys in secure directories with restricted permissions (600)
-- Never commit private keys to version control
-- Use hardware security modules (HSMs) for private key storage in high-security environments
-- Consider using encrypted filesystems for key storage
+- Restrict RocksDB filesystem permissions to the ThemisDB service identity.
+- Protect the IKM, active-version state, and encrypted DEKs in database backups.
+- Never copy an active encryption database without its associated key records.
+- Use encrypted storage and operational access controls for RocksDB.
 
-### Certificate Validation
+### Fail-Closed State Validation
 
-Always enable certificate validation in production:
-
-```cpp
-config.pki_verify_certificate = true;  // Default: true
-```
-
-This ensures:
-- Certificate has not expired
-- Certificate is not yet valid (future-dated)
-- Certificate is properly formatted
+Provider construction rejects missing or corrupt active-DEK state instead of
+silently selecting version 1.
 
 ### Key Rotation
 

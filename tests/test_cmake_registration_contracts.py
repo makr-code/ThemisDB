@@ -60,11 +60,11 @@ class CMakeRegistrationContracts(unittest.TestCase):
             root,
         )
 
-    def test_embedded_llm_stub_defines_lora_manager_contract(self):
+    def test_embedded_llm_uses_canonical_facade_contract(self):
         header = (ROOT / "include" / "llm" / "embedded_llm.h").read_text(
             encoding="utf-8"
         )
-        stub = (ROOT / "src" / "llm" / "embedded_llm_stub.cpp").read_text(
+        implementation = (ROOT / "src" / "llm" / "embedded_llm.cpp").read_text(
             encoding="utf-8"
         )
         modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(
@@ -79,16 +79,18 @@ class CMakeRegistrationContracts(unittest.TestCase):
             header,
         )
         self.assertRegex(
-            stub,
+            implementation,
             r"MultiLoRAManager\*\s+EmbeddedLLM::loraManager\(\)\s+noexcept\s*"
-            r"\{\s*return nullptr;\s*\}",
+            r"\{\s*return wrapper_ \? wrapper_->loraManager\(\) : nullptr;\s*\}",
         )
         self.assertRegex(
-            stub,
+            implementation,
             r"const MultiLoRAManager\*\s+EmbeddedLLM::loraManager\(\)\s+const\s+"
-            r"noexcept\s*\{\s*return nullptr;\s*\}",
+            r"noexcept\s*\{\s*return wrapper_ \? static_cast<const LlamaWrapper&>"
+            r"\(\*wrapper_\)\.loraManager\(\) : nullptr;\s*\}",
         )
-        self.assertIn("../src/llm/embedded_llm_stub.cpp", modular)
+        self.assertIn("../src/llm/embedded_llm.cpp", modular)
+        self.assertNotIn("../src/llm/embedded_llm_stub.cpp", modular)
 
     def test_windows_autofocused_tests_keep_gtest_main_in_executable(self):
         module_files = (
@@ -537,7 +539,7 @@ endforeach()
             (source / "CMakeLists.txt").write_text(
                 f"""cmake_minimum_required(VERSION 3.20)
 project(AdapterRegistration NONE)
-set(THEMIS_ROOT_DIR [[{ROOT}]])
+file(TO_CMAKE_PATH [[{ROOT}]] THEMIS_ROOT_DIR)
 {selection}
 if(EXISTS "${{THEMIS_ROOT_DIR}}/tests/test_adapter_sync.cpp")
     message(FATAL_ERROR "Retired adapter sender test source still exists")
@@ -562,7 +564,9 @@ get_property(registered GLOBAL PROPERTY registered_adapter_test)
 if(NOT "${{THEMIS_ROOT_DIR}}/tests/adapter/test_adapter_consistency_checker.cpp" IN_LIST checker_sources
    OR NOT "${{THEMIS_ROOT_DIR}}/src/llm/lora_framework/adapter_consistency_checker.cpp" IN_LIST checker_sources
    OR NOT registered STREQUAL "adapter_consistency_checker_FocusedTests;module_adapter_consistency_checker_focused")
-    message(FATAL_ERROR "Adapter consistency checker coverage is missing")
+    message(FATAL_ERROR
+        "Adapter consistency checker coverage is missing: "
+        "sources=${{checker_sources}} registered=${{registered}}")
 endif()
 """,
                 encoding="utf-8",
@@ -736,6 +740,7 @@ endfunction()
 project(ModuleRegistrationContracts NONE)
 set(THEMIS_ROOT_DIR [[{ROOT}]])
 add_library(themis_core INTERFACE)
+add_library(scraper_plugin INTERFACE)
 add_library(spdlog::spdlog INTERFACE IMPORTED)
 add_library(Threads::Threads INTERFACE IMPORTED)
 add_library(nlohmann_json::nlohmann_json INTERFACE IMPORTED)

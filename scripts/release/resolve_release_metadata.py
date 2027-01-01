@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import os
 import re
 import subprocess
 import sys
@@ -63,9 +64,10 @@ def warn(message: str) -> None:
 
 def gh_api(path: str) -> Any:
     """Call ``gh api`` and return parsed JSON; raise MetadataError on failure."""
+    gh_cli = os.environ.get("THEMIS_GH_CLI", "gh")
     try:
         result = subprocess.run(
-            ["gh", "api", "-H", "Accept: application/vnd.github+json", path],
+            [gh_cli, "api", "-H", "Accept: application/vnd.github+json", path],
             check=False,
             capture_output=True,
             text=True,
@@ -367,8 +369,9 @@ def validate_runtime_asset(
     if Path(name).name != name or name in {".", ".."} or "\\" in name:
         raise MetadataError(f"Unsafe runtime asset name: {name}")
     with tempfile.TemporaryDirectory(prefix="themis-release-") as directory:
+        gh_cli = os.environ.get("THEMIS_GH_CLI", "gh")
         download = subprocess.run(
-            ["gh", "release", "download", tag, "--repo", repo, "--pattern", name, "--dir", directory],
+            [gh_cli, "release", "download", tag, "--repo", repo, "--pattern", name, "--dir", directory],
             check=False, capture_output=True, text=True,
         )
         if download.returncode:

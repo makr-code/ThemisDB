@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-26"
+Last Updated: "2026-12-31"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,16 +14,15 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-21
+Datum: 2026-12-31
 Status: Active
 
 ## CI/CD topology audit (2026-12-21)
 
-- The local inventory contains 112 workflow YAML files, 426 jobs, and 44,055
-  lines. It declares 28 `workflow_call` entry points, 31 `pull_request`
-  triggers, 16 `push` triggers, 40 schedules, 77 dispatch triggers and seven
-  `workflow_run` consumers plus the five pending status projectors, for 12
-  total; these are additive trigger counts.
+- The local inventory contains 114 workflow YAML files, 427 jobs, and 44,364
+  lines. It declares 28 `workflow_call` entry points, 30 `pull_request`
+  triggers, 15 `push` triggers, 45 schedules, 81 dispatch triggers and 9
+  `workflow_run` consumers; these are additive trigger counts.
 - No workflow uses both `push` and `pull_request`; seven duplicate validation
   triggers and one inert Housekeeping PR trigger were removed. After the
   cutover audit, eleven confirmed stale workflows are disabled, five superseded
@@ -58,24 +57,42 @@ Status: Active
 - Mainline uses `release-build-matrix.yml` as the sole runtime/package
   producer. The previous post-matrix fast compile and duplicate Linux build
   were removed; CTest/benchmark lanes remain as distinct evidence profiles.
-- Push/manual Mainline Windows CTest is now limited to
+- Push/manual Mainline Linux and Windows CTest are now limited to
   `themis_release_critical_tests` and the `release_critical` label; scheduled
-  Mainline retains the full Windows inventory and 90-day evidence.
+  Mainline retains the full inventories and 90-day evidence.
+- Push/manual Mainline benchmarks now build the canonical Wave A aggregate
+  targets only; scheduled Mainline retains the complete eligible benchmark
+  inventory. The benchmark runner uses GitHub-backed sccache without uploading
+  CMake object directories.
 - Mainline Linux AMD64, Linux ARM64 and Windows release compilation use
   sccache's GitHub Actions cache backend directly. Windows dependency
   preparation keeps the file-based vcpkg binary snapshot; the installed vcpkg
   revision does not provide an `x-gha` binary source. CMake summaries report
   compiler backend, requests/hits/misses/rate, dependency state and restored
   vcpkg archive count.
+- CTest evidence retention validates the newest successful `develop` Mainline
+  run and reports branch-tip lag instead of failing while the current SHA is
+  still building. Benchmark coverage uses explicit module registration and no
+  retained migrated root copies. Wave A CPU fallback execution produces a named
+  result for each registered suite and fails on missing binaries/results.
+- Scheduled maturity and exit-criteria jobs use `--observe-only` to retain an
+  explicit `NOT READY` report without converting ordinary `develop` monitoring
+  into a GA gate. Release/RC verification remains fail-closed.
 - Mainline modular query no longer owns
   `src/aql/docs_assistant_functions.cpp`. The AQL registration and
   `src/llm/docs_assistant.cpp` implementation are owned by `themis_llm` core.
   Query registration calls back into LLM, so the static query and LLM targets
   declare both dependency edges and CMake repeats the archives for GNU linking.
 - Mainline push and protected/scheduled runs use separate concurrency groups
-  without unsupported `queue: max`. A failed scheduled Mainline producer makes
-  `release-nightly.yml` fail explicitly; skipped-only Nightly runs cannot report
-  successful publication after a failed upstream build.
+  without unsupported `queue: max`. A scheduled Mainline explicitly dispatches
+  Nightly only after the canonical package matrix has successful runtime
+  evidence, passing the exact source run ID, run number and commit SHA. Push
+  Mainline runs no longer create skipped-only Nightly workflow runs, and
+  unrelated full-suite CTest/benchmark tails do not delay an otherwise
+  runtime-validated prerelease. After those tails finish, Mainline appends a
+  build-numbered evidence JSON and managed release-body status; package,
+  checksum, SBOM and provenance assets remain immutable, while failed or
+  incomplete CTest/benchmark evidence stays explicit.
 - The reusable CMake producer persists compiler/dependency caches after Build
   and before Validation. Build, Validation and Package are separate phases:
   Package runs after a successful Build even if Validation fails, and each
@@ -95,9 +112,10 @@ Status: Active
   snapshot survived LRU eviction. The measured Mainline compiler hit rates
   were 14.38% AMD64 and 1.28% ARM64 despite zero non-cacheable calls; this is
   cache absence, not compiler-cache incompatibility.
-- CMake dependency snapshot keys are now daily, source-SHA independent and one
-  per lane;
-  exact hits do not create another snapshot, and local sccache is capped at
+- CMake dependency restore keys are daily, source-SHA independent and one per
+  lane. Content-changed compiler/dependency progress is saved under an
+  incremental timestamped key, preserving completed work from failed builds
+  without duplicating unchanged exact restores. Local sccache is capped at
   4 GiB. Docker writes one shared architecture/model BuildKit scope and only
   reads the legacy per-ref lane scope. This removes the dominant quota churn
   while preserving older-cache fallback.
@@ -120,15 +138,23 @@ Status: Active
 - Final release packages are attested with build provenance and verified before
   publication. All 49 scheduled entries now use non-zero start minutes to
   avoid GitHub's top-of-hour queue contention.
+- Release provenance is cross-platform: tracked first-party source files are
+  inventoried with stable manufacturer-bound UUIDv5 IDs and raw/LF-normalized
+  SHA-256; each lane records native PE/ELF/Mach-O binaries from its install
+  tree; and `release-mainline.yml` aggregates and Sigstore-signs the exact
+  source commit's source, binary, package, and checksum identities. The
+  manufacturer GUID is public metadata, never a signing key. Validation checks
+  the GitHub Actions OIDC certificate and the GitHub SLSA attestations before
+  publication.
 - The deprecated CodeQL no-op workflow `codeql.yml` was removed.
   `security-codeql.yml` is the sole local CodeQL producer and remains
   unchanged as the active policy.
-- The workflow inventory is generated for all 112 workflows, including
+- The workflow inventory is generated for all 114 workflows, including
   job timeout budgets, by `tools/ci/analyze_workflows.py`. The unreferenced
   `setup-python-script`, `capture-build-errors`, and
   `manage-governance-issue` actions were retired; tracker mutation remains on
   `status-flags-and-issues`.
-- All 112 workflows declare concurrency. Mainline validation uses
+- All 114 workflows declare concurrency. Mainline validation uses
   `mainline-validation-${{ github.ref }}` with `cancel-in-progress: false`.
 - Mainline separates push and protected/scheduled concurrency groups. New push
   revisions cancel superseded push runs, while protected scheduled evidence is
@@ -138,8 +164,8 @@ Status: Active
 - The RAG security and embedding-version test lanes now use the canonical
   `reusable-cmake-build.yml` while preserving target-help and CTest
   registration guards. `.github/workflows/cmake-reuse-audit.csv` is generated
-  across the live 112 workflows by
-  `tools/ci/generate_cmake_reuse_audit.py`; the checked-in CSV covers all 112
+  across the live 114 workflows by
+  `tools/ci/generate_cmake_reuse_audit.py`; the checked-in CSV covers all 114
   workflows, including the five status projectors and their reusable reader.
 - Scheduled-workflow collisions were removed without changing job logic.
   The 40 scheduled workflows use unique exact cron slots; the Wiki PR gate now
@@ -287,11 +313,12 @@ Status: Active
   `npm ci --ignore-scripts`; no unlocked `npm install` remains in the
   publication job. OIDC requires the
   external `devdb-marketplace-production` Trusted Publishing policy; no token is
-  stored in the repository. External environment review rules must not gate the
-  job if publication after every successful build is required.
-- On 2026-12-16 the environment had no required reviewers or wait timer and a
-  custom branch policy allowing exactly `develop`; the Marketplace Trusted
-  Publishing policy itself remains publisher-owned external configuration.
+  stored in the repository. The final publication job waits for the
+  repository-owner Environment approval after build and package validation.
+- On 2026-12-30 `devdb-marketplace-production` requires only the repository
+  owner, disables administrator bypass and allows exactly `develop`; the
+  Marketplace Trusted Publishing policy remains publisher-owned external
+  configuration.
 - The Marketplace identity is verified: extension
   `makr-code.themisdb-devdb-vscode-preview` exists at `0.1.0`; the generated
   CI versions are above the checked-in `0.1.20` base.
@@ -882,9 +909,9 @@ wiring is not a substitute for a green workflow run on the target commit.
 - Release publishing metadata is centralized in `packaging/PUBLISHING_METADATA.json`: GitHub release title/overview, Docker Hub short/full description, immutable-tag policy, categories/logo, and WinGet publisher/identifier/tag defaults share one product SOT. Portal-only avatar/source/collaborator/visibility/automated-build settings are explicitly human-check items rather than falsely claimed as automated.
 - WinGet uses the version on its issue, not the latest release. For a suffix or a GitHub Release marked prerelease, set `**WinGet prerelease opt-in:** true` on that issue; missing or false opts out, while invalid or duplicate fields fail. The downstream workflow attempts a draft PR to `microsoft/winget-pkgs`; package availability requires upstream review, merge and verification. Manual/reusable calls retain their explicit `allow_prerelease` opt-in and dry-run defaults.
 - WinGet release notes come from the GitHub Release body when present, otherwise from the exact version section in `CHANGELOG.md`; an absent match fails resolution. Windows ZIP packaging also fails closed if required root documentation files are missing. Sources: `scripts/release/resolve_release_metadata.py`, `cmake/packaging/CreateZipPackage.cmake`, `tests/test_release_metadata_resolver.py`.
-- The checked-in `.github/workflow-job-outcomes.json` assigns every one of its 426 job entries to a hard-error, summary-only, warning, or informational class and records a source signature. `tools/ci/workflow_job_outcomes.py` and `gate-pr-core.yml` reject future projector/lane/job drift until the manifest is regenerated and reviewed. Sources: `.github/docs/WORKFLOW_JOB_OUTCOMES.md`, `tools/ci/workflow_job_outcomes.py`, `tools/tests/test_workflow_job_outcomes.py`.
+- The checked-in `.github/workflow-job-outcomes.json` assigns every one of its 427 job entries to a hard-error, summary-only, warning, or informational class and records a source signature. `tools/ci/workflow_job_outcomes.py` and `gate-pr-core.yml` reject future projector/lane/job drift until the manifest is regenerated and reviewed. Sources: `.github/docs/WORKFLOW_JOB_OUTCOMES.md`, `tools/ci/workflow_job_outcomes.py`, `tools/tests/test_workflow_job_outcomes.py`.
 - Five read-only `workflow_run` status projectors give README badges distinct Linux AMD64, Linux ARM64, Windows AMD64, CTest and benchmark states. They inspect exact Mainline jobs and do not repeat builds; `status-mainline-*.yml` fails if the required job is missing, skipped, cancelled or failed.
-- Docker, WinGet, Linux and Windows consumers use `reusable-release-publication-gate.yml` as the single final environment stop after build, scan and payload validation. The following publication job cannot run without the gate's `approved=true`; Docker Hub overwrite additionally requires an explicit reason. Sources: `.github/workflows/reusable-release-publication-gate.yml`, release consumer workflows, and `RELEASE_STRATEGY.md`.
+- Docker, WinGet, Linux and Windows consumers use `reusable-release-publication-gate.yml` as the single final environment stop after build, scan and payload validation. GitHub Release, Nightly, DevDB, private-edition and Wiki jobs use equivalent direct owner-only Environments. Every final publication job verifies that the Environment requires only the repository owner and disables administrator bypass. The Wiki path no longer uses issue/PR approval: it uploads the validated staging artifact and pushes only after `wiki-production` approval. Sources: `.github/workflows/reusable-release-publication-gate.yml`, release consumer workflows, `publish-wiki.yml`, and `RELEASE_STRATEGY.md`.
 - Reusable WinGet calls require an explicit version. Manual dispatch may omit it and resolves the exact version from the canonical `VERSION` and `RELEASE_TYPE` manager, including nightly tag construction. The exact published release must contain one non-empty Windows x64/amd64 ZIP, which WinGet downloads and validates with `--validate-runtime-asset windows-zip`; validation failures never select another release. WinGet permits a missing compiled `data/docs.db` for both stable and Preview ZIPs, but still requires TinyLlama. Opted-out prereleases skip payload downloads and submission. Sources: `.github/workflows/release-winget.yml`, `.github/scripts/version-release-type-manager.sh`, `scripts/release/validate_runtime_payload.py`, `tests/test_release_metadata_resolver.py`, `tests/test_deployment_workflow_regressions.py`.
 - Issue reconciliation is idempotent, but repeated new approval comments can dispatch multiple runs. Failures are visible in workflow results and escalation issues; if GitHub publication succeeded before tracking reconciliation failed, the release remains public. Summaries report scoped job outcomes (`PASS`, `PASS WITH SKIPS`, `CANCELLED`, or `FAIL`), not the status of an asynchronously dispatched run.
 
@@ -920,192 +947,192 @@ wiring is not a substitute for a green workflow run on the target commit.
 - Titel: (binary or unreadable)
 ## .github/workflows/benchmark-gate.yml
 - Kategorie: build_test_ci
-- Hash: `f1e582eefe6cd40b`
+- Hash: `309853bfd5cb3404`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/benchmark-performance-gate.yml
 - Kategorie: build_test_ci
-- Hash: `c59940494b907b0a`
+- Hash: `d8d5b67b7db5a7e7`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/benchmark-thematic-suites.yml
 - Kategorie: build_test_ci
-- Hash: `a409863829cdf50e`
+- Hash: `3ab6e09c82cf28d5`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-benchmarks.yml
 - Kategorie: build_test_ci
-- Hash: `542e0cf4da468cda`
+- Hash: `bab231bbf89c1fb2`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-clang-fast.yml
 - Kategorie: build_test_ci
-- Hash: `38f65b559577e8b2`
+- Hash: `15b9b52665ee7c0a`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-content-regression.yml
 - Kategorie: build_test_ci
-- Hash: `926b6ea0382f4c8b`
+- Hash: `f994e19edeb4b8c4`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-llama-submodule.yml
 - Kategorie: build_test_ci
-- Hash: `d9f40556a7cc2507`
+- Hash: `faeaf60b5d4092e5`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-llm-inference.yml
 - Kategorie: build_test_ci
-- Hash: `80cfee7a2f846c04`
+- Hash: `9de642155a11ae95`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-mainline.yml
 - Kategorie: build_test_ci
-- Hash: `2690854c599b9e99`
+- Hash: `862b1f462515f979`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-ollama-router.yml
 - Kategorie: build_test_ci
-- Hash: `7421da40773d5c24`
+- Hash: `bd8c284606516b4a`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-sanitizer-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `568825235d187d19`
+- Hash: `f1f1d35e301ee4da`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-wave-a-gpu.yml
 - Kategorie: build_test_ci
-- Hash: `6b4da06640449c5f`
+- Hash: `fc00bbc80630d16a`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-wave-b-llm-benchmarks.yml
 - Kategorie: build_test_ci
-- Hash: `03c3ea3f35d13c56`
+- Hash: `70187c54ec2a0c62`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-wave-b-transaction.yml
 - Kategorie: build_test_ci
-- Hash: `6eff0c76644206a2`
+- Hash: `11638149a4e2e90d`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-widget.yml
 - Kategorie: build_test_ci
-- Hash: `8e37d3ecb2f0b43a`
+- Hash: `333dca1d67704b88`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/compliance-governance-gates.yml
 - Kategorie: build_test_ci
-- Hash: `c64e560c791a16b3`
+- Hash: `19b2b1637baae2d0`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/compliance-supply-chain.yml
 - Kategorie: build_test_ci
-- Hash: `a4c98d9a1bc43698`
+- Hash: `5dbcddb3bfffb4cf`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/copilot-setup-steps.yml
 - Kategorie: build_test_ci
-- Hash: `6891719d327c907d`
-- Titel: Copilot Setup Steps
+- Hash: `36b42d96f79f1154`
+- Titel: (binary or unreadable)
 
 ## .github/workflows/coverage-report-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `ad8e708400f91a8f`
+- Hash: `0995ae5e89b27657`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/crda.yml
 - Kategorie: build_test_ci
-- Hash: `b01f236b6ab51947`
+- Hash: `509bb89c7ce7b29b`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/edition-hyperscaler-ci.yml
 - Kategorie: build_test_ci
-- Hash: `2ae7f0dfb130b913`
+- Hash: `28226e12f220a5aa`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/ga-promotion-signoff.yml
 - Kategorie: build_test_ci
-- Hash: `12754aec171561e4`
+- Hash: `0504f6c35f3b5483`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-copilot-regression.yml
 - Kategorie: build_test_ci
-- Hash: `c00c8484f6ea01ca`
+- Hash: `3e82800074d2f920`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-distributed-knowledge.yml
 - Kategorie: build_test_ci
-- Hash: `feddc9729cb84fae`
+- Hash: `c7e5532fe414c093`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-benchmark-ctest.yml
 - Kategorie: build_test_ci
-- Hash: `a212584c23f417af`
+- Hash: `6a3006d44f825545`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-community-failclosed.yml
 - Kategorie: build_test_ci
-- Hash: `7514579b278e50e6`
+- Hash: `691a813ef1b4aeaf`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-core.yml
 - Kategorie: build_test_ci
-- Hash: `bcee950f1e7b6f7d`
+- Hash: `43a5e2e79db86c3c`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-doc-metadata.yml
 - Kategorie: build_test_ci
-- Hash: `fce01f3a40c0954c`
+- Hash: `f96497c58ed7ffde`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-doxygen-governance.yml
 - Kategorie: build_test_ci
-- Hash: `a722c28b075257fa`
+- Hash: `479982314e27ab84`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-edition-license.yml
 - Kategorie: build_test_ci
-- Hash: `8c508978f04664d7`
+- Hash: `fcbbcd8d3862017e`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-file-size.yml
 - Kategorie: build_test_ci
-- Hash: `4288bcdd314850fa`
+- Hash: `135d950f54f82852`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-final-runtime-api.yml
 - Kategorie: build_test_ci
-- Hash: `f50447bac8036d73`
+- Hash: `bd036cb6dc617803`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-hash-sbom.yml
 - Kategorie: build_test_ci
-- Hash: `32e1915ebe79c5b8`
+- Hash: `7fd779099ad05acf`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-merge-readiness.yml
 - Kategorie: build_test_ci
-- Hash: `da04d82813e21ea2`
+- Hash: `93c8b14e778547eb`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-module-doxygen-xml.yml
 - Kategorie: build_test_ci
-- Hash: `6250baaed14167f7`
+- Hash: `c1f3ad7608a14ce0`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-plugin-boundary.yml
 - Kategorie: build_test_ci
-- Hash: `893726259c7569a2`
+- Hash: `2c15d581ef6a54ee`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-primary-doc-structure.yml
 - Kategorie: build_test_ci
-- Hash: `d30e01eaa6eb6b84`
+- Hash: `b2a4d2b95c1e6478`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-rag-eval.yml
 - Kategorie: build_test_ci
-- Hash: `54216297c04d9eb8`
+- Hash: `47f58bc6602bde3a`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-rag-phase10.yml
@@ -1130,190 +1157,190 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/gate-pr-rag-security.yml
 - Kategorie: build_test_ci
-- Hash: `3fcd9566c3c3009f`
+- Hash: `10400bfd3301a959`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-rag-version.yml
 - Kategorie: build_test_ci
-- Hash: `8640c9b4661ad6bf`
+- Hash: `0996b818299147be`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-version-targeting.yml
 - Kategorie: build_test_ci
-- Hash: `5ed325175e4d0e15`
+- Hash: `12c13bdd414845a6`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-release-benchmark-validation.yml
 - Kategorie: build_test_ci
-- Hash: `c84c6ed71dc03245`
+- Hash: `b566fb9b506dabe2`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-wave-closure.yml
 - Kategorie: build_test_ci
-- Hash: `f51ca6fe2af70fd6`
+- Hash: `9f54b1f2d511283b`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-workflow-guidelines.yml
 - Kategorie: build_test_ci
-- Hash: `a227c67ebbbd9a68`
+- Hash: `00e5a15fff768200`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-ai-working.yml
 - Kategorie: build_test_ci
-- Hash: `7fdaa4672410be75`
+- Hash: `7c4ae809c5a90465`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-architecture-ci.yml
 - Kategorie: build_test_ci
-- Hash: `adea92e4d0ca2ac0`
+- Hash: `5de7dc9f02ca5b0a`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-build-issues.yml
 - Kategorie: build_test_ci
-- Hash: `be7578da7660f00f`
+- Hash: `49016090895e244c`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-ci-health.yml
 - Kategorie: build_test_ci
-- Hash: `ce774ca43003273f`
+- Hash: `669d063886d74e46`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-compendium-sync.yml
 - Kategorie: build_test_ci
-- Hash: `58cf92928cee0de6`
+- Hash: `508be017b1d19c86`
+- Titel: (binary or unreadable)
+
+## .github/workflows/maintenance-copilot-roadmap-queue.yml
+- Kategorie: build_test_ci
+- Hash: `64dc67aa9af934b5`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-ctest-evidence-monitor.yml
 - Kategorie: build_test_ci
-- Hash: `6b3c98ad3762868f`
+- Hash: `5f97cff6751cf9f2`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-developer-diaries.yml
 - Kategorie: build_test_ci
-- Hash: `5d20fc59d9fba507`
+- Hash: `26637f6d00d534c1`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-docs-db-build.yml
 - Kategorie: build_test_ci
-- Hash: `3e88ffa8ab29af7e`
+- Hash: `37587af533fb23e5`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-docs.yml
 - Kategorie: build_test_ci
-- Hash: `23e81d5d73a01249`
+- Hash: `2d65dac9b2c8cb18`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-housekeeping.yml
 - Kategorie: build_test_ci
-- Hash: `f031f19d63322078`
+- Hash: `742a5362664e9e90`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-issues.yml
 - Kategorie: build_test_ci
-- Hash: `1d22506bf696239e`
+- Hash: `e0e85a53d7345766`
+- Titel: (binary or unreadable)
+
+## .github/workflows/maintenance-label-aliases.yml
+- Kategorie: build_test_ci
+- Hash: `d067528b2d3d7bdf`
+- Titel: (binary or unreadable)
+
+## .github/workflows/maintenance-labels-canonical.yml
+- Kategorie: build_test_ci
+- Hash: `97ce335034a75e2b`
+- Titel: (binary or unreadable)
+
+## .github/workflows/maintenance-milestones-canonical.yml
+- Kategorie: build_test_ci
+- Hash: `701af900599ea99f`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-pr-failure-diagnosis.yml
 - Kategorie: build_test_ci
-- Hash: `8ec7fc90348b7b95`
+- Hash: `b79589fd7d1fe9cd`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-soll-ist-gap-issues.yml
 - Kategorie: build_test_ci
-- Hash: `e41aa7ae53fdb8a8`
+- Hash: `510c48e9d9aea86c`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-source-audit.yml
 - Kategorie: build_test_ci
-- Hash: `90f5e748f3b924ad`
+- Hash: `ed3be1a8e71cef79`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-workflow-guardrails-observe.yml
 - Kategorie: build_test_ci
-- Hash: `ee128afd4a32c522`
+- Hash: `14e4ba9cb73973f3`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/msvc.yml
 - Kategorie: build_test_ci
-- Hash: `872b58e818015e3c`
+- Hash: `19ffd10d05209ad8`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/nightly-governance-audit.yml
 - Kategorie: build_test_ci
-- Hash: `af8d46ffa8429afc`
+- Hash: `0f7321058469063b`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/postgres-jdbc-benchbase-smoke.yml
 - Kategorie: build_test_ci
-- Hash: `4314cb15e3da971e`
+- Hash: `258d1d0748a66e2a`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/publish-wiki.yml
 - Kategorie: build_test_ci
-- Hash: `286479eec5b4465a`
+- Hash: `8a8da7e0b349e7dd`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-build-matrix.yml
 - Kategorie: build_test_ci
-- Hash: `08005f07df3e0bcf`
+- Hash: `7521f334e2210de9`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-changelog.yml
 - Kategorie: build_test_ci
-- Hash: `1b3f5c0492974375`
+- Hash: `ea55755e9ba1cf51`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-devdb-vscode.yml
 - Kategorie: build_test_ci
-- Hash: `0dc2072461bdf6d7`
+- Hash: `77250212b10ec85a`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-docker-image.yml
 - Kategorie: build_test_ci
-- Hash: `77b600e8a6d1cb0d`
+- Hash: `616812bbc4a7b3fd`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-evidence-chain.yml
 - Kategorie: build_test_ci
-- Hash: `b4d356065a311585`
+- Hash: `e29a6e23481252bf`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-linux-distribution.yml
 - Kategorie: build_test_ci
-- Hash: `ab356264625436df`
+- Hash: `51ca12aaecf9d806`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-mainline-approval.yml
 - Kategorie: build_test_ci
-- Hash: `bf4f91ec4ab5d635`
+- Hash: `0c52927fd55000ec`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-mainline.yml
 - Kategorie: build_test_ci
-- Hash: `e7d596079df5e536`
+- Hash: `369b018c0f8e5bf3`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `d621be4a8c8d6d0b`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-promote.yml
-- Kategorie: build_test_ci
-- Hash: `3fb6137102d2a286`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-publication-approval.yml
-- Kategorie: build_test_ci
-- Hash: `74d1e6771d25a67e`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-rollback.yml
-- Kategorie: build_test_ci
-- Hash: `a468f1e1280b071d`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-windows-distribution.yml
-- Kategorie: build_test_ci
-- Hash: `142800e60728dfcb`
+- Hash: `dfb9908c3ebd5f94`
 - Titel: (binary or unreadable)

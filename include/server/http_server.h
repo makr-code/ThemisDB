@@ -75,7 +75,7 @@
 #include "server/changefeed_api_handler.h"
 #include "cdc/kafka_cdc_producer.h"
 #include "cdc/consumer_group.h"
-#include "server/saga_api_handler.h"
+#include "plugins/saga_audit_provider.h"
 #include "server/geo_topology_api_handler.h"
 #include "server/replication_topology_api_handler.h"
 #include "server/cache_api_handler.h"
@@ -103,6 +103,9 @@ namespace themis { namespace server { class FeedbackAPIHandler; } }
 #include "server/graphql_api_handler.h"
 #include "server/grpc_web_proxy_handler.h"
 #include "server/serverless_function_api_handler.h"
+
+namespace themis::security { class PKIKeyProvider; }
+namespace themis::utils { class VCCPKIClient; }
 
 // Forward declaration for AI Safety Layer HILG approval endpoints (ASL-6).
 // Docs: docs/de/security/ai_safety/AI_SAFETY_OPERATION_GUARD.md
@@ -238,6 +241,7 @@ class PITRManager;
 class TaskScheduler;
 namespace query {
 class QueryEngine;
+class CrossDomainReadOperation;
 class QueryExplainOperation;
 class QueryReadOperation;
 }
@@ -389,6 +393,21 @@ public:
          *       failures cannot be reported as pending.
          */
         std::shared_ptr<HostReadiness> host_readiness;
+        /** Host-owned PKI signer shared by the key provider and audit logger. */
+        std::shared_ptr<themis::utils::VCCPKIClient> audit_signer;
+        /** Authoritative host key provider; no compatibility provider is used. */
+        std::shared_ptr<themis::security::PKIKeyProvider> key_provider;
+        /** Field encryption instance backed by the authoritative key provider. */
+        std::shared_ptr<themis::FieldEncryption> field_encryption;
+        /** Authoritative host logger; retention and HTTP consume this identity. */
+        std::shared_ptr<themis::utils::AuditLogger> audit_logger;
+        /**
+         * @brief External SAGA audit HTTP provider.
+         * @note Null is explicit absence: SAGA routes return 503. HttpServer does
+         *       not construct or fall back to an in-tree logger/handler.
+         */
+        std::shared_ptr<themis::plugins::ISagaAuditProvider>
+            saga_audit_provider;
         size_t max_connections = 0; // 0 = unlimited; enforce max concurrent TCP connections
         // Feature flags
         bool feature_semantic_cache = false;
@@ -2181,6 +2200,7 @@ private:
     std::unique_ptr<themis::server::RangerClient> ranger_client_;
     
     // Audit Logger
+    std::shared_ptr<themis::utils::VCCPKIClient> audit_signer_;
     std::shared_ptr<themis::utils::AuditLogger> audit_logger_;
     // Field encryption for PII mappings
     std::shared_ptr<themis::FieldEncryption> field_encryption_;
@@ -2189,9 +2209,6 @@ private:
     // PII Pseudonymizer (for reveal/erase operations)
     std::shared_ptr<themis::utils::PIIPseudonymizer> pii_pseudonymizer_;
     std::mutex pii_init_mutex_; // For lazy initialization thread-safety
-    
-    // SAGA Logger
-    std::shared_ptr<themis::utils::SAGALogger> saga_logger_;
     
     // Audit API Handler
     std::unique_ptr<themis::server::AuditApiHandler> audit_api_;
@@ -2250,6 +2267,9 @@ private:
     bool mcp_batch_b9_registered_{false};
     bool mcp_batch_b10_registered_{false};
     bool mcp_batch_b11_registered_{false};
+    bool mcp_cross_domain_read_registered_{false};
+    std::shared_ptr<query::CrossDomainReadOperation>
+        cross_domain_read_operation_;
     std::shared_ptr<TenantEntityOperationService>
         tenant_entity_operation_service_;
     std::shared_ptr<graph::GraphTraversalOperation>
@@ -2294,9 +2314,6 @@ private:
     // Changefeed API Handler
     std::unique_ptr<themis::server::ChangefeedApiHandler> changefeed_api_;
     
-    // SAGA API Handler
-    std::unique_ptr<themis::server::SAGAApiHandler> saga_api_;
-
     // Cache API Handler
     std::unique_ptr<themis::server::CacheApiHandler> cache_api_;
 
@@ -2582,9 +2599,12 @@ private:
     void recordLatency(std::chrono::microseconds duration);
     
     /**
-     * @brief Extract Client IP.
-     * @param[in] req Input parameter.
-     * @return Return value.
+     * @brief Extract the rate-limit client identity from a request.
+     * @param[in] req Request containing an optional forwarding header and the
+     *        session-stamped transport peer.
+     * @return Forwarded address when present, otherwise the transport peer.
+     * @note Authorization must not use this helper because forwarding headers
+     *       are client-controlled unless a trusted-proxy configuration exists.
      */
     std::string extractClientIP(const http::request<http::string_body>& req) const;
     

@@ -3,6 +3,7 @@
 #include "query/aql_parser.h"
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
+#include "index/property_graph.h"
 #include "index/vector_index.h"
 #include "index/spatial_index.h"
 #include "api/geo_index_hooks.h"
@@ -123,10 +124,12 @@ protected:
 
         // Graph + Geo: Locations connected by roads
         {
+            PropertyGraphManager property_graph(*db);
             BaseEntity loc1("locations/berlin");
             loc1.setField("name", std::string("Berlin"));
             loc1.setField("location", std::string(R"({"type":"Point","coordinates":[13.405,52.52]})"));
             secIdx->put("locations", loc1);
+            ASSERT_TRUE(property_graph.addNode(loc1).ok);
             auto blob1 = loc1.serialize();
             api::GeoIndexHooks::onEntityPut(*db, spatialIdx.get(), "locations", "locations/berlin", blob1);
 
@@ -134,6 +137,7 @@ protected:
             loc2.setField("name", std::string("Potsdam"));
             loc2.setField("location", std::string(R"({"type":"Point","coordinates":[13.06,52.39]})"));
             secIdx->put("locations", loc2);
+            ASSERT_TRUE(property_graph.addNode(loc2).ok);
             auto blob2 = loc2.serialize();
             api::GeoIndexHooks::onEntityPut(*db, spatialIdx.get(), "locations", "locations/potsdam", blob2);
 
@@ -141,6 +145,7 @@ protected:
             loc3.setField("name", std::string("Dresden"));
             loc3.setField("location", std::string(R"({"type":"Point","coordinates":[13.74,51.05]})"));
             secIdx->put("locations", loc3);
+            ASSERT_TRUE(property_graph.addNode(loc3).ok);
             auto blob3 = loc3.serialize();
             api::GeoIndexHooks::onEntityPut(*db, spatialIdx.get(), "locations", "locations/dresden", blob3);
 
@@ -148,6 +153,7 @@ protected:
             loc4.setField("name", std::string("Paris"));
             loc4.setField("location", std::string(R"({"type":"Point","coordinates":[2.35,48.86]})"));
             secIdx->put("locations", loc4);
+            ASSERT_TRUE(property_graph.addNode(loc4).ok);
             auto blob4 = loc4.serialize();
             api::GeoIndexHooks::onEntityPut(*db, spatialIdx.get(), "locations", "locations/paris", blob4);
 
@@ -220,11 +226,12 @@ TEST_F(HybridQueriesTest, VectorGeo_SpatialFilteredANN_BerlinRegion)
 
     // DEBUG: Test spatial filter directly on img1
     {
-        auto val = db->get("images:img1");
-        ASSERT_TRUE(val.has_value()) << "img1 not in DB";
+        auto val = db->get(KeySchema::makeRelationalKey("images", "img1"));
+        ASSERT_TRUE(val) << val.error().message();
+        ASSERT_TRUE(val.value()) << "img1 not in DB";
         
         // Deserialize entity from MessagePack blob
-        auto entity = BaseEntity::deserialize("img1", *val);
+        auto entity = BaseEntity::deserialize("img1", *val.value());
         nlohmann::json doc = nlohmann::json::parse(entity.toJson());
         
         // Manually evaluate spatial_filter with img1

@@ -15,14 +15,9 @@
 
 #include <openssl/rand.h>
 #include <openssl/evp.h>
-#include <openssl/pem.h>
-#include <openssl/x509.h>
-#include <openssl/x509v3.h>
-#include <openssl/bio.h>
 #include <charconv>
+#include <limits>
 #include <stdexcept>
-#include <fstream>
-#include <sstream>
 #include <memory>
 #include <spdlog/spdlog.h>
 
@@ -41,27 +36,10 @@ std::optional<std::vector<uint8_t>> checkedPkiStorageRead(
 }
 
 // ── RAII Wrappers for OpenSSL objects ─────────────────────────────────────────
-struct PKI_BIO_Deleter {
-    void operator()(BIO* p) const { if (p) BIO_free(p); }
-};
-struct PKI_X509_Deleter {
-    void operator()(X509* p) const { if (p) X509_free(p); }
-};
-struct PKI_EVP_PKEY_Deleter {
-    void operator()(EVP_PKEY* p) const { if (p) EVP_PKEY_free(p); }
-};
 struct PKI_EVP_CIPHER_CTX_Deleter {
     void operator()(EVP_CIPHER_CTX* p) const { if (p) EVP_CIPHER_CTX_free(p); }
 };
-struct PKI_OPENSSL_free_Deleter {
-    void operator()(void* p) const { if (p) OPENSSL_free(p); }
-};
-
-using PKI_BIO_ptr = std::unique_ptr<BIO, PKI_BIO_Deleter>;
-using PKI_X509_ptr = std::unique_ptr<X509, PKI_X509_Deleter>;
-using PKI_EVP_PKEY_ptr = std::unique_ptr<EVP_PKEY, PKI_EVP_PKEY_Deleter>;
 using PKI_EVP_CIPHER_CTX_ptr = std::unique_ptr<EVP_CIPHER_CTX, PKI_EVP_CIPHER_CTX_Deleter>;
-using PKI_OPENSSL_str_ptr = std::unique_ptr<void, PKI_OPENSSL_free_Deleter>;
 
 uint32_t parseGroupDEKVersion(const std::vector<uint8_t>& metadata) {
     const std::string encoded(metadata.begin(), metadata.end());
@@ -99,114 +77,16 @@ uint32_t parseGroupDEKVersion(const std::vector<uint8_t>& metadata) {
 
 } // anonymous namespace
 
-PKIKeyProvider::PKIKeyProvider(std::shared_ptr<utils::VCCPKIClient> pki,
-                               std::shared_ptr<themis::RocksDBWrapper> db,
+PKIKeyProvider::PKIKeyProvider(std::shared_ptr<themis::RocksDBWrapper> db,
                                const std::string& service_id)
-    : pki_(std::move(pki))
-    , db_(std::move(db))
+    : db_(std::move(db))
     , service_id_(service_id) {
-    
-    // Derive KEK from PKI certificate
-    kek_ = deriveKEK();
-    
-    // Load or create initial DEK
-    loadOrCreateDEK(current_dek_version_);
-}
+    if (!db_) {
+        throw std::runtime_error("PKIKeyProvider requires an open RocksDB");
+    }
 
-// File-based constructor
-PKIKeyProvider::PKIKeyProvider(const std::string& cert_path,
-                               const std::string& /*private_key_path*/,
-                               std::shared_ptr<themis::RocksDBWrapper> db,
-                               const std::string& service_id,
-                               bool validate_cert)
-    : pki_(nullptr)  // No VCC-PKI client in file-based mode
-    , db_(std::move(db))
-    , service_id_(service_id) {
-    
-    spdlog::info("PKIKeyProvider: Initializing with certificate file: {}", cert_path);
-    
-    /**
-     * @brief Load and validate certificate
-     * @param[in] cert_path Path to the cert.
-     * @return Return value.
-     */
-    std::ifstream cert_file(cert_path);
-    if (!cert_file.is_open()) {
-        throw std::runtime_error("Failed to open certificate file: " + cert_path);
-    }
-    
-    std::stringstream cert_stream = {};
-    cert_stream << cert_file.rdbuf();
-    std::string cert_pem = cert_stream.str();
-    cert_file.close();
-    
-    if (cert_pem.empty()) {
-        throw std::runtime_error("Certificate file is empty: " + cert_path);
-    }
-    
-    // Parse certificate using OpenSSL
-    PKI_BIO_ptr bio(BIO_new_mem_buf(cert_pem.data(), static_cast<int>(cert_pem.size())));
-    if (!bio) {
-        throw std::runtime_error("Failed to create BIO for certificate");
-    }
-    
-    PKI_X509_ptr cert(PEM_read_bio_X509(bio.get(), nullptr, nullptr, nullptr));
-    
-    if (!cert) {
-        throw std::runtime_error("Failed to parse X.509 certificate from: " + cert_path);
-    }
-    
-    // Validate certificate if requested
-    if (validate_cert) {
-        // Check if certificate has expired
-        int result = X509_cmp_current_time(X509_get0_notAfter(cert.get()));
-        if (result < 0) {
-            throw std::runtime_error("Certificate has expired: " + cert_path);
-        }
-        
-        // Check if certificate is not yet valid
-        result = X509_cmp_current_time(X509_get0_notBefore(cert.get()));
-        if (result > 0) {
-            throw std::runtime_error("Certificate is not yet valid: " + cert_path);
-        }
-        
-        spdlog::info("PKIKeyProvider: Certificate validation passed");
-    }
-    
-    // Extract public key from certificate
-    PKI_EVP_PKEY_ptr pkey(X509_get_pubkey(cert.get()));
-    if (!pkey) {
-        throw std::runtime_error("Failed to extract public key from certificate");
-    }
-    
-    // Serialize public key to DER format for key derivation
-    unsigned char* pubkey_der = nullptr;
-    int pubkey_len = i2d_PUBKEY(pkey.get(), &pubkey_der);
-    if (pubkey_len <= 0 || !pubkey_der) {
-        throw std::runtime_error("Failed to serialize public key");
-    }
-    
-    /**
-     * @brief Wrap DER pointer for automatic cleanup
-     * @param[in] pubkey_der Input parameter.
-     * @return Return value.
-     */
-    PKI_OPENSSL_str_ptr pubkey_der_guard(pubkey_der);
-    
-    // Derive KEK from public key using HKDF
-    std::vector<uint8_t> pubkey_bytes(pubkey_der, pubkey_der + pubkey_len);
-    
-    // Use HKDF to derive KEK from certificate's public key
-    std::string info = "PKI-KEK:" + service_id_;
-    std::vector<uint8_t> salt;  // Empty salt
-    kek_ = utils::HKDFHelper::derive(pubkey_bytes, salt, info, 32);
-    
-    spdlog::info("PKIKeyProvider: KEK derived from certificate public key ({} bytes)",kek_.size());
-    
-    // Load or create initial DEK
-    loadOrCreateDEK(current_dek_version_);
-    
-    spdlog::info("PKIKeyProvider: Initialization complete with certificate-based encryption");
+    kek_ = deriveKEK();
+    initializeActiveDEK();
 }
 
 /**
@@ -251,7 +131,12 @@ std::vector<uint8_t> PKIKeyProvider::deriveKEK() {
             hex.push_back(hex_chars[(b >> 4) & 0xF]);
             hex.push_back(hex_chars[b & 0xF]);
         }
-        db_->put(ikm_db_key, std::vector<uint8_t>(hex.begin(), hex.end()));
+        if (!db_->put(
+                ikm_db_key,
+                std::vector<uint8_t>(hex.begin(), hex.end()))) {
+            throw std::runtime_error("Failed to persist local key authority IKM");
+        }
+        ikm_created_during_construction_ = true;
     }
 
     // HKDF zur Ableitung des KEK aus IKM + service_id Kontext
@@ -263,6 +148,105 @@ std::vector<uint8_t> PKIKeyProvider::deriveKEK() {
 
 std::string PKIKeyProvider::dekDbKey(uint32_t version) const {
     return "dek:encrypted:v" + std::to_string(version);
+}
+
+std::string PKIKeyProvider::activeDEKDbKey() const {
+    return "dek:active-version";
+}
+
+uint32_t PKIKeyProvider::parseActiveDEKVersion(
+    const std::vector<uint8_t>& state) {
+    const std::string encoded(state.begin(), state.end());
+    uint32_t version = 0;
+    const auto [ptr, ec] =
+        std::from_chars(encoded.data(), encoded.data() + encoded.size(), version);
+    if (encoded.empty() || ec != std::errc{} ||
+        ptr != encoded.data() + encoded.size() || version == 0) {
+        throw std::runtime_error("Corrupt active DEK version state");
+    }
+    return version;
+}
+
+std::vector<uint8_t> PKIKeyProvider::encryptDEK(
+    const std::vector<uint8_t>& dek) {
+    if (dek.size() != 32) {
+        throw std::runtime_error("Invalid DEK length");
+    }
+    std::vector<uint8_t> iv(12);
+    if (RAND_bytes(iv.data(), static_cast<int>(iv.size())) != 1) {
+        throw std::runtime_error("Failed to generate IV for DEK encryption");
+    }
+
+    PKI_EVP_CIPHER_CTX_ptr ctx(EVP_CIPHER_CTX_new());
+    if (!ctx ||
+        EVP_EncryptInit_ex(
+            ctx.get(), EVP_aes_256_gcm(), nullptr, kek_.data(), iv.data()) != 1) {
+        throw std::runtime_error("Failed to initialize DEK encryption");
+    }
+
+    std::vector<uint8_t> ciphertext(dek.size() + 16);
+    int len = 0;
+    int final_len = 0;
+    if (EVP_EncryptUpdate(
+            ctx.get(), ciphertext.data(), &len, dek.data(),
+            static_cast<int>(dek.size())) != 1 ||
+        EVP_EncryptFinal_ex(ctx.get(), ciphertext.data() + len, &final_len) != 1) {
+        throw std::runtime_error("Failed to encrypt DEK");
+    }
+    ciphertext.resize(len + final_len);
+
+    std::vector<uint8_t> tag(16);
+    if (EVP_CIPHER_CTX_ctrl(
+            ctx.get(), EVP_CTRL_GCM_GET_TAG,
+            static_cast<int>(tag.size()), tag.data()) != 1) {
+        throw std::runtime_error("Failed to authenticate encrypted DEK");
+    }
+
+    themis::EncryptedBlob blob;
+    blob.iv = std::move(iv);
+    blob.ciphertext = std::move(ciphertext);
+    blob.tag = std::move(tag);
+    const auto json = blob.toJson().dump();
+    return std::vector<uint8_t>(json.begin(), json.end());
+}
+
+void PKIKeyProvider::initializeActiveDEK() {
+    const auto active_state = checkedPkiStorageRead(*db_, activeDEKDbKey());
+    if (active_state) {
+        current_dek_version_ = parseActiveDEKVersion(*active_state);
+        const auto encrypted =
+            checkedPkiStorageRead(*db_, dekDbKey(current_dek_version_));
+        if (!encrypted) {
+            throw std::runtime_error(
+                "Active DEK version state references a missing DEK");
+        }
+        loadOrCreateDEK(current_dek_version_);
+        return;
+    }
+
+    const auto initial_dek =
+        checkedPkiStorageRead(*db_, dekDbKey(current_dek_version_));
+    if (initial_dek || !ikm_created_during_construction_) {
+        throw std::runtime_error(
+            "Missing active DEK version state for an initialized provider");
+    }
+
+    std::vector<uint8_t> dek(32);
+    if (RAND_bytes(dek.data(), static_cast<int>(dek.size())) != 1) {
+        throw std::runtime_error("Failed to generate initial random DEK");
+    }
+    const std::string version_text = std::to_string(current_dek_version_);
+    const std::vector<themis::RocksDBWrapper::KeyValuePair> records{
+        {dekDbKey(current_dek_version_), encryptDEK(dek)},
+        {activeDEKDbKey(),
+         std::vector<uint8_t>(version_text.begin(), version_text.end())}
+    };
+    if (db_->putBatchWithOutcome(records) !=
+        themis::RocksDBWrapper::CommitOutcome::Committed) {
+        throw std::runtime_error(
+            "Failed to atomically persist initial DEK and active version");
+    }
+    dek_cache_[current_dek_version_] = std::move(dek);
 }
 
 /**
@@ -342,56 +326,18 @@ std::vector<uint8_t> PKIKeyProvider::loadOrCreateDEK(uint32_t version) {
             throw std::runtime_error("Failed to decrypt DEK v" + std::to_string(version) + ": " + e.what());
         }
     } else {
-        // Generate new DEK
+        // Generate new DEK (used for explicit version reads only; active
+        // versions are created atomically by initializeActiveDEK/rotateDEK).
         std::vector<uint8_t> dek(32); // 256-bit
         if (RAND_bytes(dek.data(), dek.size()) != 1) {
             throw std::runtime_error("Failed to generate random DEK");
         }
         
-        // Encrypt DEK with KEK using AES-GCM
-        std::vector<uint8_t> iv(12);
-        if (RAND_bytes(iv.data(), iv.size()) != 1) {
-            throw std::runtime_error("Failed to generate IV for DEK encryption");
+        const auto encrypted_record = encryptDEK(dek);
+        if (!db_->put(db_key_str, encrypted_record)) {
+            throw std::runtime_error(
+                "Failed to persist generated DEK v" + std::to_string(version));
         }
-         
-        PKI_EVP_CIPHER_CTX_ptr ctx(EVP_CIPHER_CTX_new());
-        if (!ctx) {
-          throw std::runtime_error("Failed to create cipher context");
-        }
-         
-        if (EVP_EncryptInit_ex(ctx.get(), EVP_aes_256_gcm(), nullptr, kek_.data(), iv.data()) != 1) {
-            throw std::runtime_error("EncryptInit failed");
-        }
-         
-        std::vector<uint8_t> ciphertext(dek.size() + 16);
-        int len = 0;
-         
-        if (EVP_EncryptUpdate(ctx.get(), ciphertext.data(), &len, dek.data(), dek.size()) != 1) {
-            throw std::runtime_error("EncryptUpdate failed");
-        }
-         
-        int final_len = 0;
-        if (EVP_EncryptFinal_ex(ctx.get(), ciphertext.data() + len, &final_len) != 1) {
-            throw std::runtime_error("EncryptFinal failed");
-        }
-         
-        ciphertext.resize(len + final_len);
-         
-        std::vector<uint8_t> tag(16);
-        if (EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_GCM_GET_TAG, tag.size(), tag.data()) != 1) {
-            throw std::runtime_error("Get tag failed");
-        }
-        
-        // Store encrypted DEK
-        themis::EncryptedBlob blob;
-        blob.iv = iv;
-        blob.ciphertext = ciphertext;
-        blob.tag = tag;
-        
-        auto encrypted_json = blob.toJson();
-        std::string json_str = encrypted_json.dump();
-        std::vector<uint8_t> json_bytes(json_str.begin(), json_str.end());
-        db_->put(db_key_str, json_bytes);
          
         dek_cache_[version] = dek;
         return dek;
@@ -584,10 +530,30 @@ uint32_t PKIKeyProvider::createKeyFromBytes(
  */
 uint32_t PKIKeyProvider::rotateDEK() {
     std::scoped_lock lk(mu_);
-    
-    ++current_dek_version_;
-    loadOrCreateDEK(current_dek_version_);
-    
+
+    if (current_dek_version_ == std::numeric_limits<uint32_t>::max()) {
+        throw std::runtime_error("DEK version space exhausted");
+    }
+    const uint32_t new_version = current_dek_version_ + 1;
+    std::vector<uint8_t> dek(32);
+    if (RAND_bytes(dek.data(), static_cast<int>(dek.size())) != 1) {
+        throw std::runtime_error("Failed to generate rotated DEK");
+    }
+    const auto encrypted_record = encryptDEK(dek);
+    const std::string version_text = std::to_string(new_version);
+    const std::vector<themis::RocksDBWrapper::KeyValuePair> records{
+        {dekDbKey(new_version), encrypted_record},
+        {activeDEKDbKey(),
+         std::vector<uint8_t>(version_text.begin(), version_text.end())}
+    };
+    if (db_->putBatchWithOutcome(records) !=
+        themis::RocksDBWrapper::CommitOutcome::Committed) {
+        throw std::runtime_error(
+            "Failed to atomically persist rotated DEK and active version");
+    }
+    current_dek_version_ = new_version;
+    dek_cache_[new_version] = std::move(dek);
+
     // Clear field key cache (will be re-derived with new DEK)
     field_key_cache_.clear();
     

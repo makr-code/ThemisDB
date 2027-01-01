@@ -88,8 +88,7 @@ static void append_crc32(std::vector<uint8_t>& buf) {
 static std::optional<std::string_view> verify_crc32(std::string_view data) {
     constexpr size_t kCrcSize = 4;
     if (data.size() < kCrcSize) {
-        // Too short for CRC trailer — treat as legacy (no checksum).
-        return data;
+        return std::nullopt;
     }
     const size_t payload_size = data.size() - kCrcSize;
     const uint8_t* crc_bytes  = reinterpret_cast<const uint8_t*>(data.data()) + payload_size;
@@ -99,9 +98,7 @@ static std::optional<std::string_view> verify_crc32(std::string_view data) {
     }
     uint32_t computed = history_crc32(data.data(), payload_size);
     if (computed != stored_crc) {
-        // CRC mismatch — either corrupted data or a legacy record without
-        // the trailer.  Return the full span so JSON parsing can try.
-        return data;
+        return std::nullopt;
     }
     return std::string_view(data.data(), payload_size);
 }
@@ -136,6 +133,7 @@ static std::vector<uint8_t> hexToBytes(const std::string& hex) {
     if (hex.size() % 2 != 0) {
       return out;
     }
+
     out.reserve(hex.size() / 2);
     for (size_t i = 0; i < hex.size(); i += 2) {
         auto hi = hex[i];
@@ -155,6 +153,24 @@ static std::vector<uint8_t> hexToBytes(const std::string& hex) {
         out.push_back(static_cast<uint8_t>((nibble(hi) << 4) | nibble(lo)));
     }
     return out;
+}
+
+static std::optional<std::vector<uint8_t>> decodeHex(
+    const std::string& hex) {
+    if ((hex.size() & 1u) != 0) {
+        return std::nullopt;
+    }
+    const auto valid_nibble = [](char c) {
+        return (c >= '0' && c <= '9') ||
+               (c >= 'a' && c <= 'f') ||
+               (c >= 'A' && c <= 'F');
+    };
+    for (const char c : hex) {
+        if (!valid_nibble(c)) {
+            return std::nullopt;
+        }
+    }
+    return hexToBytes(hex);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -242,12 +258,20 @@ std::optional<HistoryRecord> HistoryManager::deserializeHistoryRecord(std::strin
         }
         auto j = nlohmann::json::parse(payload->begin(), payload->end());
         HistoryRecord rec;
-        rec.version   = j.value("v", 1);
-        rec.base_key  = j.value("base_key", std::string{});
-        rec.timestamp = HLCTimestamp(j.value("ts", uint64_t{0}));
-        rec.op        = j.value("op", std::string{"put"});
-        rec.value     = hexToBytes(j.value("value", std::string{}));
-        rec.txn_id    = j.value("txn_id", uint64_t{0});
+        rec.version   = j.at("v").get<int>();
+        rec.base_key  = j.at("base_key").get<std::string>();
+        rec.timestamp = HLCTimestamp(j.at("ts").get<uint64_t>());
+        rec.op        = j.at("op").get<std::string>();
+        const auto decoded_value =
+            decodeHex(j.at("value").get<std::string>());
+        if (!decoded_value || rec.version != 1 || rec.base_key.empty() ||
+            rec.timestamp.value == 0 ||
+            (rec.op != "put" && rec.op != "del") ||
+            (rec.op == "del" && !decoded_value->empty())) {
+            return std::nullopt;
+        }
+        rec.value  = *decoded_value;
+        rec.txn_id = j.at("txn_id").get<uint64_t>();
         return rec;
     } catch (...) {
         THEMIS_WARN("history_manager: unhandled exception caught");
@@ -265,12 +289,17 @@ std::optional<HistoryRecord> HistoryManager::deserializeHistoryRecord(std::strin
  * @details Calls: now(), std::string(), historyKey(), serializeHistoryRecord(), put().
  */
 
-std::optional<HLCTimestamp> HistoryManager::recordPut(
+Result<HLCTimestamp> HistoryManager::recordPut(
     RocksDBWrapper::TransactionWrapper& txn,
     std::string_view base_key,
     const std::vector<uint8_t>& value,
     uint64_t txn_id
 ) {
+    if (base_key.empty()) {
+        return Err<HLCTimestamp>(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "History put requires a non-empty base key");
+    }
     HLCTimestamp ts = clock_->now();
     HistoryRecord rec;
     rec.base_key  = std::string(base_key);
@@ -280,10 +309,11 @@ std::optional<HLCTimestamp> HistoryManager::recordPut(
     rec.txn_id    = txn_id;
     auto hkey  = historyKey(base_key, ts);
     auto hval  = serializeHistoryRecord(rec);
-    if (!txn.put(hkey, hval)) {
-        return std::nullopt;
+    auto staged = txn.putChecked(hkey, hval);
+    if (!staged) {
+        return tl::unexpected(staged.error());
     }
-    return ts;
+    return Ok(ts);
 }
 
 /**
@@ -294,11 +324,16 @@ std::optional<HLCTimestamp> HistoryManager::recordPut(
  * @return Return value.
  * @details Calls: now(), std::string(), historyKey(), serializeHistoryRecord(), put().
  */
-std::optional<HLCTimestamp> HistoryManager::recordDel(
+Result<HLCTimestamp> HistoryManager::recordDel(
     RocksDBWrapper::TransactionWrapper& txn,
     std::string_view base_key,
     uint64_t txn_id
 ) {
+    if (base_key.empty()) {
+        return Err<HLCTimestamp>(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "History delete requires a non-empty base key");
+    }
     HLCTimestamp ts = clock_->now();
     HistoryRecord rec;
     rec.base_key  = std::string(base_key);
@@ -307,10 +342,11 @@ std::optional<HLCTimestamp> HistoryManager::recordDel(
     rec.txn_id    = txn_id;
     auto hkey  = historyKey(base_key, ts);
     auto hval  = serializeHistoryRecord(rec);
-    if (!txn.put(hkey, hval)) {
-        return std::nullopt;
+    auto staged = txn.putChecked(hkey, hval);
+    if (!staged) {
+        return tl::unexpected(staged.error());
     }
-    return ts;
+    return Ok(ts);
 }
 
 // ── Time-travel reads ─────────────────────────────────────────────────────────
@@ -344,6 +380,10 @@ Result<std::optional<HistoryRecord>> HistoryManager::getAtTimestamp(
     }
 
     it.Seek(seek_key);
+    auto seek_status = it.status();
+    if (!seek_status) {
+        return tl::unexpected(seek_status.error());
+    }
 
     if (!it.Valid()) {
         it.SeekToLast();
@@ -501,15 +541,30 @@ std::optional<ConflictRecord> ConflictManager::deserializeConflictRecord(std::st
         }
         auto j = nlohmann::json::parse(payload->begin(), payload->end());
         ConflictRecord rec;
-        rec.version      = j.value("v", 1);
-        rec.conflict_id  = j.value("conflict_id", std::string{});
-        rec.base_key     = j.value("base_key", std::string{});
-        rec.detected_at  = HLCTimestamp(j.value("detected_at", uint64_t{0}));
-        rec.txn_id       = j.value("txn_id", uint64_t{0});
-        rec.base_value   = hexToBytes(j.value("base_hex", std::string{}));
-        rec.ours_value   = hexToBytes(j.value("ours_hex", std::string{}));
-        rec.theirs_value = hexToBytes(j.value("theirs_hex", std::string{}));
-        rec.type         = j.value("type", std::string{});
+        rec.version     = j.at("v").get<int>();
+        rec.conflict_id = j.at("conflict_id").get<std::string>();
+        rec.base_key    = j.at("base_key").get<std::string>();
+        rec.detected_at =
+            HLCTimestamp(j.at("detected_at").get<uint64_t>());
+        rec.txn_id = j.at("txn_id").get<uint64_t>();
+        const auto base_value =
+            decodeHex(j.at("base_hex").get<std::string>());
+        const auto ours_value =
+            decodeHex(j.at("ours_hex").get<std::string>());
+        const auto theirs_value =
+            decodeHex(j.at("theirs_hex").get<std::string>());
+        rec.type = j.at("type").get<std::string>();
+        if (!base_value || !ours_value || !theirs_value ||
+            rec.version != 1 || rec.conflict_id.empty() ||
+            rec.base_key.empty() ||
+            (!rec.type.empty() &&
+             rec.type != "busy" && rec.type != "timeout" &&
+             rec.type != "try_again" && rec.type != "commit_error")) {
+            return std::nullopt;
+        }
+        rec.base_value = *base_value;
+        rec.ours_value = *ours_value;
+        rec.theirs_value = *theirs_value;
         return rec;
     } catch (...) {
         THEMIS_WARN("history_manager: unhandled exception caught");
@@ -525,21 +580,29 @@ std::optional<ConflictRecord> ConflictManager::deserializeConflictRecord(std::st
  */
 
 Result<std::string> ConflictManager::storeConflict(ConflictRecord& record) {
-    if (record.conflict_id.empty()) {
-        // Generate a unique ID from the HLC clock.
-        HLCTimestamp ts = clock_->now();
-        record.conflict_id = std::to_string(ts.physical()) + "_" +
-                             std::to_string(ts.logical());
-        record.detected_at = ts;
-    }
-    auto ckey = conflictKey(record.conflict_id);
-    auto cval = serializeConflictRecord(record);
-    if (!db_->put(ckey, cval)) {
+    if (record.version != 1 || record.base_key.empty() ||
+        (!record.type.empty() &&
+         record.type != "busy" && record.type != "timeout" &&
+         record.type != "try_again" && record.type != "commit_error")) {
         return Err<std::string>(
-            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
-            "Failed to persist conflict " + record.conflict_id);
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "Invalid conflict record");
     }
-    return record.conflict_id;
+    ConflictRecord persisted_record = record;
+    if (persisted_record.conflict_id.empty()) {
+        persisted_record.detected_at = clock_->now();
+        persisted_record.conflict_id =
+            std::to_string(persisted_record.detected_at.physical()) + "_" +
+            std::to_string(persisted_record.detected_at.logical());
+    }
+    const auto ckey = conflictKey(persisted_record.conflict_id);
+    const auto cval = serializeConflictRecord(persisted_record);
+    auto persisted = db_->putChecked(ckey, cval);
+    if (!persisted) {
+        return tl::unexpected(persisted.error());
+    }
+    record = std::move(persisted_record);
+    return Ok(record.conflict_id);
 }
 
 // ── Read ──────────────────────────────────────────────────────────────────────
@@ -557,7 +620,7 @@ Result<std::optional<ConflictRecord>> ConflictManager::getConflict(
     const auto& bytes = raw.value().value();
     auto record = deserializeConflictRecord(
         std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
-    if (!record) {
+    if (!record || record->conflict_id != std::string(conflict_id)) {
         return Err<std::optional<ConflictRecord>>(
             errors::ErrorCode::ERR_STORAGE_CORRUPTION,
             "Malformed conflict " + std::string(conflict_id));
@@ -568,9 +631,9 @@ Result<std::optional<ConflictRecord>> ConflictManager::getConflict(
 Result<std::vector<ConflictRecord>> ConflictManager::listConflicts() const {
     std::vector<ConflictRecord> result;
     std::optional<Error> decode_error;
-    auto scan = db_->scanPrefix("conflict:", [&](std::string_view /*key*/, std::string_view val) -> bool {
+    auto scan = db_->scanPrefix("conflict:", [&](std::string_view key, std::string_view val) -> bool {
         auto rec = deserializeConflictRecord(val);
-        if (!rec) {
+        if (!rec || key != conflictKey(rec->conflict_id)) {
           decode_error.emplace(
               errors::ErrorCode::ERR_STORAGE_CORRUPTION,
               "Malformed conflict record");
@@ -623,12 +686,18 @@ std::optional<ConflictSet> ConflictManager::deserializeConflictSet(std::string_v
         }
         auto j = nlohmann::json::parse(payload->begin(), payload->end());
         ConflictSet set;
-        set.version           = j.value("v", 1);
-        set.conflict_set_id   = j.value("conflict_set_id", std::string{});
-        set.detected_at       = HLCTimestamp(j.value("detected_at", uint64_t{0}));
-        set.txn_id            = j.value("txn_id", uint64_t{0});
-        set.conflict_record_ids = j.value("conflict_record_ids", std::vector<std::string>{});
-        set.affected_keys     = j.value("affected_keys", std::vector<std::string>{});
+        set.version = j.at("v").get<int>();
+        set.conflict_set_id = j.at("conflict_set_id").get<std::string>();
+        set.detected_at =
+            HLCTimestamp(j.at("detected_at").get<uint64_t>());
+        set.txn_id = j.at("txn_id").get<uint64_t>();
+        set.conflict_record_ids =
+            j.at("conflict_record_ids").get<std::vector<std::string>>();
+        set.affected_keys =
+            j.at("affected_keys").get<std::vector<std::string>>();
+        if (set.version != 1 || set.conflict_set_id.empty()) {
+            return std::nullopt;
+        }
         return set;
     } catch (...) {
         THEMIS_WARN("history_manager: unhandled exception caught");
@@ -644,20 +713,26 @@ std::optional<ConflictSet> ConflictManager::deserializeConflictSet(std::string_v
  */
 
 Result<std::string> ConflictManager::storeConflictSet(ConflictSet& set) {
-    if (set.conflict_set_id.empty()) {
-        HLCTimestamp ts = clock_->now();
-        set.conflict_set_id = std::to_string(ts.physical()) + "_" +
-                              std::to_string(ts.logical());
-        set.detected_at = ts;
-    }
-    auto ckey = conflictSetKey(set.conflict_set_id);
-    auto cval = serializeConflictSet(set);
-    if (!db_->put(ckey, cval)) {
+    if (set.version != 1) {
         return Err<std::string>(
-            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
-            "Failed to persist conflict set " + set.conflict_set_id);
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "Invalid conflict set");
     }
-    return set.conflict_set_id;
+    ConflictSet persisted_set = set;
+    if (persisted_set.conflict_set_id.empty()) {
+        persisted_set.detected_at = clock_->now();
+        persisted_set.conflict_set_id =
+            std::to_string(persisted_set.detected_at.physical()) + "_" +
+            std::to_string(persisted_set.detected_at.logical());
+    }
+    const auto ckey = conflictSetKey(persisted_set.conflict_set_id);
+    const auto cval = serializeConflictSet(persisted_set);
+    auto persisted = db_->putChecked(ckey, cval);
+    if (!persisted) {
+        return tl::unexpected(persisted.error());
+    }
+    set = std::move(persisted_set);
+    return Ok(set.conflict_set_id);
 }
 
 Result<std::optional<ConflictSet>> ConflictManager::getConflictSet(
@@ -673,7 +748,7 @@ Result<std::optional<ConflictSet>> ConflictManager::getConflictSet(
     const auto& bytes = raw.value().value();
     auto set = deserializeConflictSet(
         std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
-    if (!set) {
+    if (!set || set->conflict_set_id != std::string(conflict_set_id)) {
         return Err<std::optional<ConflictSet>>(
             errors::ErrorCode::ERR_STORAGE_CORRUPTION,
             "Malformed conflict set " + std::string(conflict_set_id));
@@ -684,9 +759,9 @@ Result<std::optional<ConflictSet>> ConflictManager::getConflictSet(
 Result<std::vector<ConflictSet>> ConflictManager::listConflictSets() const {
     std::vector<ConflictSet> result;
     std::optional<Error> decode_error;
-    auto scan = db_->scanPrefix("conflictset:", [&](std::string_view /*key*/, std::string_view val) -> bool {
+    auto scan = db_->scanPrefix("conflictset:", [&](std::string_view key, std::string_view val) -> bool {
         auto set = deserializeConflictSet(val);
-        if (!set) {
+        if (!set || key != conflictSetKey(set->conflict_set_id)) {
           decode_error.emplace(
               errors::ErrorCode::ERR_STORAGE_CORRUPTION,
               "Malformed conflict set record");

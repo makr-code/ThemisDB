@@ -7,7 +7,7 @@
  * - URL building from config
  * - OPA response JSON parsing (allow / deny / malformed)
  * - PolicyEngine: no OPA evaluator → native evaluation unchanged
- * - PolicyEngine: OPA unavailable → fallback to native + opa_fallback_total++
+ * - PolicyEngine: OPA unavailable → fail closed + opa_fallback_total++
  * - PolicyEngine: OPA evaluator overrides native result
  */
 
@@ -154,10 +154,10 @@ TEST(PolicyEngineOpaTest, NoEvaluator_NativeDenyPolicyWorks) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// PolicyEngine: OPA evaluator unavailable → fallback to native + counter
+// PolicyEngine: OPA evaluator unavailable → fail closed + counter
 // ─────────────────────────────────────────────────────────────────────────────
 
-TEST(PolicyEngineOpaTest, OpaUnavailable_FallsBackToNativeAllow) {
+TEST(PolicyEngineOpaTest, OpaUnavailable_DeniesInsteadOfNativeAllow) {
     PolicyEngine engine;
     engine.addPolicy(makeAllowPolicy("allow-alice", "alice"));
 
@@ -165,11 +165,12 @@ TEST(PolicyEngineOpaTest, OpaUnavailable_FallsBackToNativeAllow) {
     engine.setOpaEvaluator(&stub);
 
     auto d = engine.authorize("alice", "read", "/data/x");
-    EXPECT_TRUE(d.allowed) << "Native fallback should allow alice";
+    EXPECT_FALSE(d.allowed);
+    EXPECT_EQ(d.reason, "opa_unavailable_fail_closed");
     EXPECT_EQ(engine.getMetrics().opa_fallback_total.load(), 1u);
 }
 
-TEST(PolicyEngineOpaTest, OpaUnavailable_FallsBackToNativeDeny) {
+TEST(PolicyEngineOpaTest, OpaUnavailable_DeniesWithNativeDeny) {
     PolicyEngine engine;
     engine.addPolicy(makeDenyPolicy("deny-alice", "alice"));
 
@@ -177,7 +178,8 @@ TEST(PolicyEngineOpaTest, OpaUnavailable_FallsBackToNativeDeny) {
     engine.setOpaEvaluator(&stub);
 
     auto d = engine.authorize("alice", "read", "/data/x");
-    EXPECT_FALSE(d.allowed) << "Native fallback should deny alice";
+    EXPECT_FALSE(d.allowed);
+    EXPECT_EQ(d.reason, "opa_unavailable_fail_closed");
     EXPECT_EQ(engine.getMetrics().opa_fallback_total.load(), 1u);
 }
 

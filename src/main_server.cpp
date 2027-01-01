@@ -124,6 +124,7 @@
 #include "server/server_listen_settings.h"
 #include "server/rocksdb_startup_config.h"
 #include "server/host_readiness.h"
+#include "server/audit_startup.h"
 #include "server/raid_config.h"
 #include "server/policy_engine.h"
 #include "server/process_worker_stop.h"
@@ -167,7 +168,7 @@
 #include "utils/audit_logger.h"
 #include "utils/pki_client.h"
 #include "security/encryption.h"
-#include "security/mock_key_provider.h"
+#include "security/pki_key_provider.h"
 #include "security/hsm_provider.h"
 #include "security/hsm_startup_policy.h"
 #include "security/hsm_security_checker.h"
@@ -5660,6 +5661,85 @@ int main(int argc, char* argv[]) {
         server_config.query_engine = host_query_engine;
         server_config.host_readiness = host_readiness;
 
+        host_readiness->declare(
+            "security.key_provider", true,
+            "Persistent PKI key provider required");
+        host_readiness->declare(
+            "security.audit", true, "Durable audit backend required");
+        themis::utils::PKIConfig host_pki_config;
+        host_pki_config.service_id = "themisdb";
+        auto read_pki_environment =
+            [](const char* name) -> std::optional<std::string> {
+                const char* value = std::getenv(name);
+                return value && *value
+                    ? std::optional<std::string>(value)
+                    : std::nullopt;
+            };
+        if (auto value = read_pki_environment("THEMIS_PKI_ENDPOINT")) {
+            host_pki_config.endpoint = *value;
+        }
+        if (auto value = read_pki_environment("THEMIS_PKI_CERT")) {
+            host_pki_config.cert_path = *value;
+        }
+        if (auto value = read_pki_environment("THEMIS_PKI_KEY")) {
+            host_pki_config.key_path = *value;
+        }
+        if (auto value =
+                read_pki_environment("THEMIS_PKI_KEY_PASSPHRASE")) {
+            host_pki_config.key_passphrase = *value;
+        }
+        if (auto value = read_pki_environment("THEMIS_PKI_SIG_ALG")) {
+            host_pki_config.signature_algorithm = *value;
+        }
+
+        std::shared_ptr<themis::security::PKIKeyProvider>
+            host_key_provider;
+        std::shared_ptr<themis::FieldEncryption> host_field_encryption;
+        std::shared_ptr<themis::utils::VCCPKIClient> host_audit_signer;
+        std::shared_ptr<themis::utils::AuditLogger> host_audit_logger;
+        try {
+            host_audit_signer =
+                std::make_shared<themis::utils::VCCPKIClient>(
+                    std::move(host_pki_config));
+            host_key_provider =
+                std::make_shared<themis::security::PKIKeyProvider>(
+                    db, "themisdb");
+            host_field_encryption =
+                std::make_shared<themis::FieldEncryption>(
+                    host_key_provider);
+            host_readiness->reportReady(
+                "security.key_provider",
+                "Persistent PKI key provider ready");
+
+            themis::utils::AuditLoggerConfig host_audit_config;
+            host_audit_config.log_path = "data/logs/audit.jsonl";
+            host_audit_config.enabled = true;
+            host_audit_config.enable_fsync = true;
+            host_audit_config.encrypt_then_sign =
+                themis::edition::FEATURE_FIELD_ENCRYPTION;
+            host_audit_logger =
+                std::make_shared<themis::utils::AuditLogger>(
+                    host_field_encryption,
+                    host_audit_signer,
+                    std::move(host_audit_config));
+            host_readiness->reportReady(
+                "security.audit",
+                "Durable signed audit backend ready");
+        } catch (const std::exception& exception) {
+            host_readiness->reportFailed(
+                host_key_provider ? "security.audit"
+                                  : "security.key_provider",
+                exception.what());
+            throw std::runtime_error(
+                std::string(
+                    "Required host key/audit initialization failed: ") +
+                exception.what());
+        }
+
+        server_config.audit_signer = host_audit_signer;
+        server_config.key_provider = host_key_provider;
+        server_config.field_encryption = host_field_encryption;
+        server_config.audit_logger = host_audit_logger;
         g_server = std::make_shared<server::HttpServer>(
             server_config,
             db,
@@ -6528,62 +6608,24 @@ int main(int argc, char* argv[]) {
             try {
                 // Instantiate retention manager with configured YAML path
                 auto retention_mgr = std::make_shared<vcc::RetentionManager>(retention_policies_path);
-                
-                // Setup audit logging for retention actions.
-                // For the retention-specific log (retention_audit.jsonl) we need
-                // field encryption — use MockKeyProvider as a fallback.  The main
-                // audit logger (audit.jsonl) is reused from the HttpServer when
-                // available so that both paths write to the same, properly keyed
-                // logger instead of spawning a second MockKeyProvider instance.
-                auto key_provider = std::make_shared<themis::MockKeyProvider>();
-                key_provider->createKey("retention_audit_key", 32);
-                auto field_enc = std::make_shared<themis::FieldEncryption>(key_provider);
-                
-                themis::utils::PKIConfig pki_cfg;
-                pki_cfg.service_id = "themis-retention";
-                pki_cfg.endpoint = "https://pki.example.com";
-                pki_cfg.signature_algorithm = "RSA-SHA256";
-                if (const char* k = std::getenv("THEMIS_PKI_PRIVATE_KEY")) { pki_cfg.key_path = k; }
-                if (const char* c = std::getenv("THEMIS_PKI_CERTIFICATE")) { pki_cfg.cert_path = c; }
-                if (const char* p = std::getenv("THEMIS_PKI_PRIVATE_KEY_PASSPHRASE")) { pki_cfg.key_passphrase = p; }
-                auto pki_client = std::make_shared<themis::utils::VCCPKIClient>(pki_cfg);
-                
-                themis::utils::AuditLoggerConfig audit_cfg;
-                audit_cfg.enabled = true;
-                audit_cfg.encrypt_then_sign = true;
-                audit_cfg.log_path = "../logs/retention_audit.jsonl";
-                audit_cfg.key_id = "retention_audit_key";
-                auto audit_logger = std::make_shared<themis::utils::AuditLogger>(field_enc, pki_client, audit_cfg);
-                
+
                 // Capture db and secondary_index for entity enumeration
                 auto db_ptr = db;
                 auto sec_idx_ptr = secondary_index;
-                
-                // Prefer the HttpServer's shared AuditLogger (backed by the server's
-                // own key provider and PKI client) over a second MockKeyProvider
-                // instance.  Fall back to a locally created logger only when the
-                // server is not available (e.g. HTTP disabled at build time).
+
+                std::shared_ptr<themis::utils::AuditLogger> main_audit_logger;
+                std::shared_ptr<themis::utils::AuditLogger> audit_logger;
 #ifdef THEMIS_ENABLE_HTTP_SERVER
-                std::shared_ptr<themis::utils::AuditLogger> main_audit_logger =
-                    (g_server ? g_server->getAuditLogger() : nullptr);
-                if (!main_audit_logger) {
-                    THEMIS_WARN("[Retention] HttpServer AuditLogger unavailable — falling back to local MockKeyProvider-backed logger");
-                    themis::utils::AuditLoggerConfig main_audit_cfg;
-                    main_audit_cfg.enabled = true;
-                    main_audit_cfg.encrypt_then_sign = true;
-                    main_audit_cfg.log_path = "../logs/audit.jsonl";
-                    main_audit_cfg.key_id = "saga_log";
-                    main_audit_logger = std::make_shared<themis::utils::AuditLogger>(field_enc, pki_client, main_audit_cfg);
-                } else {
-                    THEMIS_INFO("[Retention] Using HttpServer AuditLogger for main audit log");
-                }
+                main_audit_logger =
+                    themis::server::detail::requireRetentionAuditIdentity(
+                        host_audit_logger,
+                        g_server ? g_server->getAuditLogger() : nullptr,
+                        *host_readiness);
+                audit_logger = main_audit_logger;
+                THEMIS_INFO("[Retention] Using the required server AuditLogger");
 #else
-                themis::utils::AuditLoggerConfig main_audit_cfg;
-                main_audit_cfg.enabled = true;
-                main_audit_cfg.encrypt_then_sign = true;
-                main_audit_cfg.log_path = "../logs/audit.jsonl";
-                main_audit_cfg.key_id = "saga_log";
-                auto main_audit_logger = std::make_shared<themis::utils::AuditLogger>(field_enc, pki_client, main_audit_cfg);
+                throw std::runtime_error(
+                    "Retention audit logging requires the HTTP server build");
 #endif
                 
                 retention_thread.thread = std::thread([retention_mgr, &retention_stop, retention_interval_hours, db_ptr, sec_idx_ptr, audit_logger, main_audit_logger]() {
@@ -6718,20 +6760,15 @@ int main(int argc, char* argv[]) {
                                         
                                         THEMIS_INFO("[Retention] Archived {} audit log entries to {}", archived, archive_path);
                                         
-                                        // Log the archival action
-                                        try {
-                                            nlohmann::json audit_event;
-                                            audit_event["action"] = "AUDIT_LOG_ARCHIVE";
-                                            audit_event["archived_count"] = archived;
-                                            audit_event["archive_path"] = archive_path;
-                                            audit_event["timestamp"] = std::chrono::duration_cast<std::chrono::seconds>(
-                                                now.time_since_epoch()
-                                            ).count();
-                                            audit_event["classification"] = "retention_lifecycle";
-                                            audit_logger->logEvent(audit_event);
-                                        } catch (...) {
-                                            THEMIS_WARN("[Retention] Failed to audit-log archive operation");
-                                        }
+                                        nlohmann::json audit_event;
+                                        audit_event["action"] = "AUDIT_LOG_ARCHIVE";
+                                        audit_event["archived_count"] = archived;
+                                        audit_event["archive_path"] = archive_path;
+                                        audit_event["timestamp"] = std::chrono::duration_cast<std::chrono::seconds>(
+                                            now.time_since_epoch()
+                                        ).count();
+                                        audit_event["classification"] = "retention_lifecycle";
+                                        audit_logger->logEvent(audit_event);
                                         
                                         return true; // Report success even if 0 archived
                                     } catch (const std::exception& e) {
@@ -6792,20 +6829,15 @@ int main(int argc, char* argv[]) {
                                     archive_ofs << archived_entity.dump() << "\n";
                                     archive_ofs.close();
                                     
-                                    // Audit log the archival action
-                                    try {
-                                        nlohmann::json audit_event;
-                                        audit_event["action"] = "RETENTION_ARCHIVE";
-                                        audit_event["entity_id"] = entity_id;
-                                        audit_event["archive_path"] = archive_file;
-                                        audit_event["timestamp"] = std::chrono::duration_cast<std::chrono::seconds>(
-                                            now.time_since_epoch()
-                                        ).count();
-                                        audit_event["classification"] = "retention_lifecycle";
-                                        audit_logger->logEvent(audit_event);
-                                    } catch (...) {
-                                        THEMIS_WARN("[Retention] Failed to audit-log archive for {}", entity_id);
-                                    }
+                                    nlohmann::json audit_event;
+                                    audit_event["action"] = "RETENTION_ARCHIVE";
+                                    audit_event["entity_id"] = entity_id;
+                                    audit_event["archive_path"] = archive_file;
+                                    audit_event["timestamp"] = std::chrono::duration_cast<std::chrono::seconds>(
+                                        now.time_since_epoch()
+                                    ).count();
+                                    audit_event["classification"] = "retention_lifecycle";
+                                    audit_logger->logEvent(audit_event);
                                     
                                     THEMIS_INFO("[Retention] Successfully archived entity {} to {}", entity_id, archive_file);
                                     return true;
@@ -6838,23 +6870,20 @@ int main(int argc, char* argv[]) {
                                         auto now = std::chrono::system_clock::now();
                                         auto purge_threshold = now - policy->retention_period;
                                         
-                                        size_t purged = main_audit_logger->purgeOldEntries(purge_threshold);
-                                        
+                                        nlohmann::json purge_event;
+                                        purge_event["action"] = "AUDIT_LOG_PURGE";
+                                        purge_event["purge_before_ms"] =
+                                            std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                purge_threshold.time_since_epoch()).count();
+                                        purge_event["timestamp"] =
+                                            std::chrono::duration_cast<std::chrono::seconds>(
+                                                now.time_since_epoch()).count();
+                                        purge_event["classification"] = "retention_lifecycle";
+                                        audit_logger->logEvent(purge_event);
+
+                                        size_t purged =
+                                            main_audit_logger->purgeOldEntries(purge_threshold);
                                         THEMIS_INFO("[Retention] Purged {} audit log entries", purged);
-                                        
-                                        // Log the purge action
-                                        try {
-                                            nlohmann::json audit_event;
-                                            audit_event["action"] = "AUDIT_LOG_PURGE";
-                                            audit_event["purged_count"] = purged;
-                                            audit_event["timestamp"] = std::chrono::duration_cast<std::chrono::seconds>(
-                                                now.time_since_epoch()
-                                            ).count();
-                                            audit_event["classification"] = "retention_lifecycle";
-                                            audit_logger->logEvent(audit_event);
-                                        } catch (...) {
-                                            THEMIS_WARN("[Retention] Failed to audit-log purge operation");
-                                        }
                                         
                                         return true; // Report success even if 0 purged
                                     } catch (const std::exception& e) {
@@ -6866,21 +6895,22 @@ int main(int argc, char* argv[]) {
                                 // Regular entity purge
                                 THEMIS_INFO("[Retention] Purge entity {}", entity_id);
                                 
-                                // Audit log the purge action
+                                nlohmann::json audit_event;
+                                audit_event["action"] = "RETENTION_PURGE";
+                                audit_event["entity_id"] = entity_id;
+                                audit_event["timestamp"] =
+                                    std::chrono::duration_cast<std::chrono::seconds>(
+                                        std::chrono::system_clock::now().time_since_epoch())
+                                        .count();
+                                audit_event["classification"] = "retention_lifecycle";
                                 try {
-                                    nlohmann::json audit_event;
-                                    audit_event["action"] = "RETENTION_PURGE";
-                                    audit_event["entity_id"] = entity_id;
-                                    audit_event["timestamp"] = std::chrono::duration_cast<std::chrono::seconds>(
-                                        std::chrono::system_clock::now().time_since_epoch()
-                                    ).count();
-                                    audit_event["classification"] = "retention_lifecycle";
                                     audit_logger->logEvent(audit_event);
-                                } catch (...) {
-                                    THEMIS_WARN("[Retention] Failed to audit-log purge for {}", entity_id);
+                                } catch (const std::exception& error) {
+                                    THEMIS_ERROR(
+                                        "[Retention] Required purge audit persistence failed: {}",
+                                        error.what());
+                                    return false;
                                 }
-                                
-                                // Delete from DB
                                 return db_ptr->del(entity_id);
                             };
                             
@@ -6901,10 +6931,12 @@ int main(int argc, char* argv[]) {
             } catch (const std::exception& e) {
                 THEMIS_ERROR("Failed to start retention worker: {}", e.what());
                 host_readiness->reportFailed("worker.retention", e.what());
+                throw;
             } catch (...) {
                 THEMIS_ERROR("Failed to start retention worker: unknown error");
                 host_readiness->reportFailed(
                     "worker.retention", "Unknown retention startup error");
+                throw;
             }
         } else {
             THEMIS_INFO("Retention worker disabled (enable via config.json features.retention.enabled)");

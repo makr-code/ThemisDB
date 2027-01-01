@@ -321,7 +321,7 @@ jobs:
           esac
 
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: ${{ inputs.fetch_depth }}
           ref: ${{ inputs.source_sha || github.sha }}
@@ -335,7 +335,7 @@ jobs:
 
       - name: Checkout cache tooling for pinned release sources
         if: inputs.source_sha != ''
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
           path: .ci-cache-tools
@@ -343,9 +343,11 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/scripts/cache-directory-fingerprint.sh
+            .github/source-provenance-policy.json
             .github/actions/build-telemetry/action.yml
             tools/ci/install_build_telemetry_wrappers.py
             tools/ci/build_telemetry_wrapper.py
+            scripts/ci/release_provenance.py
             scripts/ci/release_build_artifact.py
             scripts/prepare-windows-dependencies.py
             triplets/x64-windows.cmake
@@ -368,8 +370,8 @@ jobs:
         continue-on-error: true
         shell: bash
         env:
-          RELEASE_BUILD_MANIFEST: ${{ inputs.release_manifest_json }}
           PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
+          RELEASE_BUILD_MANIFEST: ${{ inputs.release_manifest_json }}
         run: |
           set -euo pipefail
           expected_path="$RUNNER_TEMP/release-build-expected.json"
@@ -457,7 +459,8 @@ jobs:
 
           cache_signature="${{ inputs.build_mode }}-${{ inputs.preset }}-${{ inputs.vcpkg_triplet }}-${{ inputs.cache_compiler }}-${{ inputs.configure_flags }}"
           cache_signature="$(printf '%s' "${cache_signature}" | tr ':/ ' '__' | tr -cd 'A-Za-z0-9_.-')"
-          cache_generation="$(date -u +%Y-%m-%dT%H-%M-%S)"
+          cache_generation="$(date -u +%Y-%m-%d)"
+          cache_write_generation="$(date -u +%Y-%m-%dT%H-%M-%S)"
 
           # Keep the build-tree cache stable across equivalent same-lane configure variants.
           # The full configure-signature is still recorded for diagnostics, but the restore key
@@ -490,6 +493,7 @@ jobs:
             echo "THEMIS_CACHE_SCOPE=${cache_scope}"
             echo "THEMIS_CACHE_SIGNATURE=${cache_signature}"
             echo "THEMIS_CACHE_GENERATION=${cache_generation}"
+            echo "THEMIS_CACHE_WRITE_GENERATION=${cache_write_generation}"
           } >> "$GITHUB_ENV"
 
       - name: Restore CMake build caches
@@ -502,9 +506,9 @@ jobs:
             ${{ env.THEMIS_SCCACHE_DIR }}
             ${{ env.THEMIS_VCPKG_DOWNLOADS_DIR }}
             ${{ env.THEMIS_VCPKG_CACHE_DIR }}
-          key: ${{ inputs.dependency_cache_key || (inputs.windows_dependency_mode == 'off' && inputs.enable_sccache_gha && format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-gha-{6}', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE, env.THEMIS_CACHE_GENERATION) || format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-{6}{7}', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE, env.THEMIS_CACHE_GENERATION, inputs.windows_dependency_mode != 'off' && '-prepare' || '')) }}
+          key: ${{ inputs.dependency_cache_key || (inputs.windows_dependency_mode == 'off' && inputs.enable_sccache_gha && format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-gha-{6}-probe', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE, env.THEMIS_CACHE_GENERATION) || format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-{6}{7}-probe', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE, env.THEMIS_CACHE_GENERATION, inputs.windows_dependency_mode != 'off' && '-prepare' || '')) }}
           restore-keys: |
-            ${{ inputs.windows_dependency_mode == 'off' && inputs.enable_sccache_gha && format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-gha-', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE) || '' }}
+            ${{ inputs.windows_dependency_mode == 'off' && inputs.enable_sccache_gha && format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-gha-{6}-', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE, env.THEMIS_CACHE_GENERATION) || '' }}
             ${{ inputs.windows_dependency_mode != 'consume' && format('cmake-cache-{0}-{1}-', runner.os, env.THEMIS_CACHE_TAG) || '' }}
           enableCrossOsArchive: false
 
@@ -832,6 +836,43 @@ jobs:
             cmake-build-tree-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache_compiler || 'default' }}-${{ inputs.vcpkg_triplet || 'default' }}-${{ steps.resolve_mode.outputs.resolved_build_mode }}-
             cmake-build-tree-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache_compiler || 'default' }}-${{ inputs.vcpkg_triplet || 'default' }}-
           enableCrossOsArchive: false
+
+      - name: Validate restored CMake build tree
+        if: steps.reuse_validate.outcome != 'success' && inputs.windows_dependency_mode == 'off' && steps.resolve_mode.outputs.resolved_build_dir != ''
+        shell: bash
+        env:
+          BUILD_DIRECTORY: ${{ steps.resolve_mode.outputs.resolved_build_dir }}
+        run: |
+          set -euo pipefail
+          build_dir="$BUILD_DIRECTORY"
+          if [[ -z "$build_dir" || "$build_dir" == "." || "$build_dir" == "/" ]]; then
+            echo "::error::Refusing to inspect an unsafe CMake build directory."
+            exit 1
+          fi
+          cache_file="$build_dir/CMakeCache.txt"
+          if [ ! -f "$cache_file" ]; then
+            exit 0
+          fi
+          cached_source="$(sed -n 's/^CMAKE_HOME_DIRECTORY:[^=]*=//p' "$cache_file" | tail -n 1)"
+          toolchain_file="$(sed -n 's/^CMAKE_TOOLCHAIN_FILE:[^=]*=//p' "$cache_file" | tail -n 1)"
+          invalid_reason=""
+          if [ -n "$cached_source" ] && [ ! -e "$cached_source" ]; then
+            invalid_reason="cached source directory is unavailable"
+          elif [ -n "$cached_source" ] &&
+               [ "$(readlink -f "$cached_source")" != "$(readlink -f "$GITHUB_WORKSPACE")" ]; then
+            invalid_reason="source directory changed"
+          elif [ -n "$toolchain_file" ] && [ ! -f "$toolchain_file" ]; then
+            invalid_reason="cached toolchain is unavailable"
+          fi
+          if [ -n "$invalid_reason" ]; then
+            echo "::warning::Discarding restored CMake build tree: ${invalid_reason}."
+            rm -f "$cache_file" \
+              "$build_dir/build.ninja" \
+              "$build_dir/compile_commands.json" \
+              "$build_dir/.ninja_deps" \
+              "$build_dir/.ninja_log"
+            rm -rf "$build_dir/CMakeFiles"
+          fi
 
       - name: Ensure vcpkg archive cache is available when build caches miss
         if: ${{ steps.reuse_validate.outcome != 'success' && steps.restore_build_dir_cache.outputs.cache-hit != 'true' && steps.restore_cmake_cache.outputs.cache-hit != 'true' }}
@@ -1168,7 +1209,7 @@ jobs:
             ${{ env.THEMIS_SCCACHE_DIR }}
             ${{ env.THEMIS_VCPKG_DOWNLOADS_DIR }}
             ${{ env.THEMIS_VCPKG_CACHE_DIR }}
-          key: ${{ inputs.windows_dependency_mode == 'consume' && format('{0}-compile-{1}', inputs.dependency_cache_key, env.THEMIS_CACHE_GENERATION) || steps.restore_cmake_cache.outputs.cache-primary-key }}
+          key: ${{ inputs.windows_dependency_mode == 'consume' && format('{0}-compile-{1}', inputs.dependency_cache_key, env.THEMIS_CACHE_WRITE_GENERATION) || format('{0}-incremental-{1}', steps.restore_cmake_cache.outputs.cache-primary-key, env.THEMIS_CACHE_WRITE_GENERATION) }}
           enableCrossOsArchive: false
 
       - name: Validation
@@ -1289,14 +1330,27 @@ jobs:
         if: ${{ always() && !cancelled() && inputs.release_manifest_json != '' && steps.reuse_validate.outcome != 'success' && (inputs.package_command == '' || steps.package.outcome == 'success') }}
         shell: bash
         env:
+          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
           RELEASE_BUILD_MANIFEST: ${{ inputs.release_manifest_json }}
         run: |
           set -euo pipefail
           rm -rf packages/_CPack_Packages
           identity_path="${RUNNER_TEMP}/release-build-identity.json"
+          source_manifest_path="${RUNNER_TEMP}/source-provenance.json"
           printf '%s\n' "$RELEASE_BUILD_MANIFEST" > "$identity_path"
-          python3 "${GITHUB_WORKSPACE}/${THEMIS_CACHE_TOOLS_PREFIX}scripts/ci/release_build_artifact.py" \
-            create --packages-dir packages --identity-json "$identity_path"
+          "$PYTHON" "${GITHUB_WORKSPACE}/${THEMIS_CACHE_TOOLS_PREFIX}scripts/ci/release_provenance.py" \
+            generate-source \
+            --repo-root "${GITHUB_WORKSPACE}" \
+            --policy "${GITHUB_WORKSPACE}/${THEMIS_CACHE_TOOLS_PREFIX}.github/source-provenance-policy.json" \
+            --output "${source_manifest_path}"
+          "$PYTHON" "${GITHUB_WORKSPACE}/${THEMIS_CACHE_TOOLS_PREFIX}scripts/ci/release_build_artifact.py" \
+            create \
+            --packages-dir packages \
+            --identity-json "$identity_path" \
+            --source-manifest "$source_manifest_path" \
+            --binary-root "${{ inputs.build_directory }}/install"
+          cp packages/release-build-manifest.json \
+            "packages/release-build-manifest-${{ inputs.release_platform }}.json"
 
       - name: Validate and summarize full CTest evidence
         if: always() && inputs.ctest_junit_path != ''

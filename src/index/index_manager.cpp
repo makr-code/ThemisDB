@@ -79,7 +79,8 @@ public:
         return manager_->erase(table_name_, primary_key).ok;
     }
 
-    std::vector<std::string> lookup(std::string_view value) const override {
+    Result<std::vector<std::string>> lookup(
+        std::string_view value) const override {
         const auto encoded =
             themis::BaseEntity::encodeScalarIndexValue(
                 themis::Value{std::string(value)}).value_or("");
@@ -87,37 +88,63 @@ public:
             auto [st, keys] = manager_->scanKeysEqualPartial(
                 table_name_, field_name_, encoded);
             if (!st.ok) {
-                THEMIS_WARN("SecondaryIndexAdapter::lookup: scanKeysEqualPartial failed for {}.{}", table_name_, field_name_);
-                return {};
+                if (st.storage_error) {
+                    return tl::unexpected(*st.storage_error);
+                }
+                return Err<std::vector<std::string>>(
+                    errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                    fmt::format(
+                        "Secondary index lookup failed for '{}.{}': {}",
+                        table_name_, field_name_, st.message));
             }
-            return keys;
+            return Ok(std::move(keys));
         }
         auto [st, keys] =
             manager_->scanKeysEqual(table_name_, field_name_, encoded);
         if (!st.ok) {
-            THEMIS_WARN("SecondaryIndexAdapter::lookup: scanKeysEqual failed for {}.{}", table_name_, field_name_);
-            return {};
+            if (st.storage_error) {
+                return tl::unexpected(*st.storage_error);
+            }
+            return Err<std::vector<std::string>>(
+                errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                fmt::format(
+                    "Secondary index lookup failed for '{}.{}': {}",
+                    table_name_, field_name_, st.message));
         }
-        return keys;
+        return Ok(std::move(keys));
     }
 
-    std::vector<std::string> rangeScan(
+    Result<std::vector<std::string>> rangeScan(
             std::string_view start_value,
             std::string_view end_value,
             ScanOrder order = ScanOrder::ASCENDING) const override {
         bool reversed = (order == ScanOrder::DESCENDING);
-        auto lower = std::optional<std::string>(std::string(start_value));
-        auto upper = std::optional<std::string>(std::string(end_value));
+        const auto encoded_lower =
+            BaseEntity::encodeScalarIndexValue(
+                Value{std::string(start_value)});
+        const auto encoded_upper =
+            BaseEntity::encodeScalarIndexValue(
+                Value{std::string(end_value)});
+        const auto lower =
+            std::optional<std::string>(encoded_lower.value());
+        const auto upper =
+            std::optional<std::string>(encoded_upper.value());
         auto [st, keys] = manager_->scanKeysRange(
             table_name_, field_name_,
             lower, upper,
             /*includeLower=*/true, /*includeUpper=*/false,
             kDefaultRangeScanLimit, reversed);
         if (!st.ok) {
-            THEMIS_WARN("SecondaryIndexAdapter::rangeScan: scanKeysRange failed for {}.{}", table_name_, field_name_);
-            return {};
+            if (st.storage_error) {
+                return tl::unexpected(*st.storage_error);
+            }
+            return Err<std::vector<std::string>>(
+                errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                fmt::format(
+                    "Secondary range scan failed for '{}.{}': {}",
+                    table_name_, field_name_, st.message));
         }
-        return keys;
+        return Ok(std::move(keys));
     }
 
     std::string getName() const override { return table_name_; }
@@ -808,6 +835,9 @@ Result<std::vector<std::string>> IndexManager::lookupSecondaryIndex(
     auto [status, keys] = secondary_manager_->scanKeysEqual(
         table, field, encoded_value);
     if (!status.ok) {
+        if (status.storage_error) {
+            return tl::unexpected(*status.storage_error);
+        }
         return Err<std::vector<std::string>>(
             errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
             fmt::format("Secondary index scan failed for '{}.{}': {}",

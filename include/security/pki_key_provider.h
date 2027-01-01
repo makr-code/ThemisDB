@@ -12,7 +12,6 @@
 #pragma once
 
 #include "security/encryption.h"
-#include "utils/pki_client.h"
 #include "storage/rocksdb_wrapper.h"
 #include <memory>
 #include <mutex>
@@ -24,15 +23,18 @@ namespace security {
 
 class PKIKeyProvider : public KeyProvider {
 public:
-    PKIKeyProvider(std::shared_ptr<utils::VCCPKIClient> pki,
-                   std::shared_ptr<themis::RocksDBWrapper> db,
+    /**
+     * @brief Construct a provider whose key authority is the supplied RocksDB.
+     * @param db Open RocksDB used for the persistent IKM, active-version state,
+     *        and encrypted DEK versions.
+     * @param service_id Stable key-derivation and IKM namespace.
+     * @throws std::runtime_error if persisted active-version state is missing,
+     *         corrupt, or references an unavailable/corrupt DEK.
+     * @note No certificate, VCC-PKI client, HSM, or Vault participates in key
+     *       derivation or DEK persistence for this provider.
+     */
+    PKIKeyProvider(std::shared_ptr<themis::RocksDBWrapper> db,
                    const std::string& service_id);
-    
-    PKIKeyProvider(const std::string& cert_path,
-                   const std::string& private_key_path,
-                   std::shared_ptr<themis::RocksDBWrapper> db,
-                   const std::string& service_id,
-                   bool validate_cert = true);
     
     /**
      * @brief Retrieve a DEK or derive a field key using the current DEK.
@@ -62,8 +64,9 @@ public:
         const KeyMetadata& metadata = KeyMetadata()) override;
     
     /**
-     * @brief Rotate DEK.
-     * @return Return value.
+     * @brief Atomically persist a new DEK and make its version active.
+     * @return The newly active DEK version.
+     * @note Previous encrypted DEKs remain persisted and readable.
      */
     uint32_t rotateDEK();
     
@@ -134,6 +137,14 @@ private:
      * @return Return value.
      */
     std::vector<uint8_t> deriveKEK();
+    /** @brief Load, validate, or initialize the active DEK state. */
+    void initializeActiveDEK();
+    /** @brief Encrypt a generated or supplied 32-byte DEK for persistence. */
+    std::vector<uint8_t> encryptDEK(const std::vector<uint8_t>& dek);
+    /** @brief Parse the canonical decimal active-DEK version value. */
+    static uint32_t parseActiveDEKVersion(const std::vector<uint8_t>& state);
+    /** @brief RocksDB key containing the active DEK version. */
+    std::string activeDEKDbKey() const;
     /**
      * @brief Load Or Create DEK.
      * @param[in] version Input parameter.
@@ -184,9 +195,9 @@ private:
      */
     std::string groupMetadataDbKey(const std::string& group_name) const;
     
-    std::shared_ptr<utils::VCCPKIClient> pki_;
     std::shared_ptr<themis::RocksDBWrapper> db_;
     std::string service_id_;
+    bool ikm_created_during_construction_ = false;
     
     mutable std::mutex mu_;
     std::vector<uint8_t> kek_;

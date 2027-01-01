@@ -163,7 +163,14 @@ data-loss risk takes precedence over this ordering.
    fault/reopen, race and retained-handle results before closing the P0 gates.
    Focused test source does not establish execution or full acceptance. See
    [storage](src/storage/ROADMAP.md), [transaction](src/transaction/ROADMAP.md)
-   and [server](src/server/ROADMAP.md).
+   and [server](src/server/ROADMAP.md). Source-complete strict scoped-vector
+   transaction staging and post-commit publication now provide the write
+   prerequisite for the separate canonical `cross_domain_read` host operation.
+   The operation is all-or-error and performs exact relational, scoped-vector
+   and bounded hydrated-graph reads without global fallback. The isolated real
+   RocksDB host CTest passed 4/4 including reopen and
+   corruption/denial/no-partial-response cases. Production-ingress and the
+   transaction-agent fault matrix remain required before closing this gate.
 2. **Storage, index and CDC:** establish commit, index and change-publication
    boundaries; prove staged checkpoint restore and recovery under failure and
    restart. A local commit, event capture, remote delivery and ownership

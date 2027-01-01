@@ -43,6 +43,7 @@ class ReadControlState {
 public:
     std::atomic<bool> block_reads{false};
     std::atomic<bool> fail_reads{false};
+    std::atomic<bool> fail_next_read{false};
     std::atomic<bool> read_started{false};
     std::atomic<bool> release_read{false};
     std::mutex mutex;
@@ -61,6 +62,11 @@ public:
         char* scratch) const override {
         if (control_->fail_reads.load(std::memory_order_acquire)) {
             return rocksdb::Status::IOError("deterministic test read failure");
+        }
+        if (control_->fail_next_read.exchange(
+                false, std::memory_order_acq_rel)) {
+            return rocksdb::Status::IOError(
+                "deterministic one-shot test read failure");
         }
         if (control_->block_reads.load(std::memory_order_acquire)) {
             control_->read_started.store(true, std::memory_order_release);
@@ -555,6 +561,386 @@ TEST_F(RocksDbTypedReadLifecycleTest,
     ASSERT_FALSE(async_reverse);
     EXPECT_EQ(async_reverse.error().code(),
               errors::ErrorCode::ERR_STORAGE_IO_ERROR);
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       ConsumerPointIterationAndListPreserveInjectedIoIdentity) {
+    auto control = std::make_shared<ReadControlState>();
+    ControlledReadEnv env(control);
+    auto cfg = config();
+    cfg.env = &env;
+    cfg.disable_wal_for_benchmark = true;
+    auto db = std::make_shared<RocksDBWrapper>(cfg);
+    ASSERT_TRUE(db->open());
+
+    themis::MVCCStore mvcc(db);
+    themis::HistoryManager history(db);
+    themis::ConflictManager conflicts(db);
+
+    const auto mvcc_ts =
+        mvcc.putChecked("fault-mvcc", std::vector<uint8_t>{1, 2});
+    ASSERT_TRUE(mvcc_ts);
+    themis::HistoryRecord history_record;
+    history_record.base_key = "fault-history";
+    history_record.timestamp = themis::HLCTimestamp(1234);
+    history_record.op = "put";
+    history_record.value = {3, 4};
+    ASSERT_TRUE(db->putChecked(
+        themis::HistoryManager::historyKey(
+            history_record.base_key, history_record.timestamp),
+        themis::HistoryManager::serializeHistoryRecord(history_record)));
+
+    themis::ConflictRecord conflict;
+    conflict.conflict_id = "fault-conflict";
+    conflict.base_key = "fault-conflict-key";
+    conflict.detected_at = themis::HLCTimestamp(1235);
+    ASSERT_TRUE(db->putChecked(
+        themis::ConflictManager::conflictKey(conflict.conflict_id),
+        themis::ConflictManager::serializeConflictRecord(conflict)));
+    db->flush();
+    ASSERT_TRUE(db->close());
+    ASSERT_TRUE(db->open());
+
+    control->fail_reads.store(true, std::memory_order_release);
+    const auto mvcc_read = mvcc.getAtTimestamp(
+        "fault-mvcc", mvcc_ts.value());
+    ASSERT_FALSE(mvcc_read);
+    EXPECT_EQ(mvcc_read.error().code(),
+              errors::ErrorCode::ERR_STORAGE_IO_ERROR);
+    try {
+        mvcc.scanVersions(
+            "fault-mvcc",
+            [](const themis::MVCCStore::VersionEntry&) { return true; });
+        FAIL() << "MVCC iteration discarded the injected read failure";
+    } catch (const themis::StorageReadException& error) {
+        EXPECT_EQ(error.error().code(),
+                  errors::ErrorCode::ERR_STORAGE_IO_ERROR);
+    }
+
+    const auto history_read =
+        history.getAtTimestamp("fault-history", themis::HLCTimestamp(UINT64_MAX));
+    ASSERT_FALSE(history_read);
+    EXPECT_EQ(history_read.error().code(),
+              errors::ErrorCode::ERR_STORAGE_IO_ERROR);
+    const auto history_list = history.listVersions("fault-history");
+    ASSERT_FALSE(history_list);
+    EXPECT_EQ(history_list.error().code(),
+              errors::ErrorCode::ERR_STORAGE_IO_ERROR);
+
+    const auto conflict_read = conflicts.getConflict("fault-conflict");
+    ASSERT_FALSE(conflict_read);
+    EXPECT_EQ(conflict_read.error().code(),
+              errors::ErrorCode::ERR_STORAGE_IO_ERROR);
+    const auto conflict_list = conflicts.listConflicts();
+    ASSERT_FALSE(conflict_list);
+    EXPECT_EQ(conflict_list.error().code(),
+              errors::ErrorCode::ERR_STORAGE_IO_ERROR);
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       HistorySeekFailureIsNotReplacedBySeekToLastSuccess) {
+    auto control = std::make_shared<ReadControlState>();
+    ControlledReadEnv env(control);
+    auto cfg = config();
+    cfg.env = &env;
+    cfg.disable_wal_for_benchmark = true;
+    auto db = std::make_shared<RocksDBWrapper>(cfg);
+    ASSERT_TRUE(db->open());
+
+    themis::HistoryRecord record;
+    record.base_key = "one-shot-history";
+    record.timestamp = themis::HLCTimestamp(50);
+    record.op = "put";
+    record.value = {1};
+    ASSERT_TRUE(db->putChecked(
+        themis::HistoryManager::historyKey(
+            record.base_key, record.timestamp),
+        themis::HistoryManager::serializeHistoryRecord(record)));
+    db->flush();
+    ASSERT_TRUE(db->close());
+    ASSERT_TRUE(db->open());
+
+    control->fail_next_read.store(true, std::memory_order_release);
+    themis::HistoryManager history(db);
+    const auto result = history.getAtTimestamp(
+        record.base_key, themis::HLCTimestamp(UINT64_MAX));
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().code(),
+              errors::ErrorCode::ERR_STORAGE_IO_ERROR);
+    EXPECT_FALSE(control->fail_next_read.load(std::memory_order_acquire));
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       CheckedWritesAndArtifactsPreserveIoWithoutPublishingGeneratedIds) {
+    WalSyncFailure failure;
+    WalSyncFaultEnv env(failure);
+    auto cfg = config();
+    cfg.env = &env;
+    cfg.force_sync_on_write = true;
+    auto db = std::make_shared<RocksDBWrapper>(cfg);
+    ASSERT_TRUE(db->open());
+
+    failure.arm();
+    const auto wrapper_write =
+        db->putChecked("write-fault", std::vector<uint8_t>{1});
+    ASSERT_FALSE(wrapper_write);
+    EXPECT_EQ(wrapper_write.error().code(),
+              errors::ErrorCode::ERR_STORAGE_IO_ERROR);
+
+    themis::MVCCStore mvcc(db);
+    failure.arm();
+    const auto mvcc_write =
+        mvcc.putChecked("mvcc-write-fault", std::vector<uint8_t>{2});
+    ASSERT_FALSE(mvcc_write);
+    EXPECT_EQ(mvcc_write.error().code(),
+              errors::ErrorCode::ERR_STORAGE_IO_ERROR);
+
+    themis::ConflictManager conflicts(db);
+    themis::ConflictRecord conflict;
+    conflict.base_key = "artifact-key";
+    conflict.type = "busy";
+    failure.arm();
+    const auto artifact = conflicts.storeConflict(conflict);
+    ASSERT_FALSE(artifact);
+    EXPECT_EQ(artifact.error().code(),
+              errors::ErrorCode::ERR_STORAGE_IO_ERROR);
+    EXPECT_TRUE(conflict.conflict_id.empty());
+    EXPECT_EQ(conflict.detected_at.value, 0u);
+
+    themis::ConflictSet conflict_set;
+    conflict_set.affected_keys = {"artifact-key"};
+    failure.arm();
+    const auto set_artifact = conflicts.storeConflictSet(conflict_set);
+    ASSERT_FALSE(set_artifact);
+    EXPECT_EQ(set_artifact.error().code(),
+              errors::ErrorCode::ERR_STORAGE_IO_ERROR);
+    EXPECT_TRUE(conflict_set.conflict_set_id.empty());
+    EXPECT_EQ(conflict_set.detected_at.value, 0u);
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       MalformedHistoryAndConflictRecordsAreCorruptionNotAbsence) {
+    auto db = std::make_shared<RocksDBWrapper>(config());
+    ASSERT_TRUE(db->open());
+    themis::HistoryManager history(db);
+    themis::ConflictManager conflicts(db);
+
+    const auto history_key = themis::HistoryManager::historyKey(
+        "malformed-history", themis::HLCTimestamp(7));
+    auto malformed_history = themis::HistoryManager::serializeHistoryRecord({
+        1, "malformed-history", themis::HLCTimestamp(7), "put", {1}, 0});
+    malformed_history.back() ^= 0x80;
+    ASSERT_TRUE(db->putChecked(history_key, malformed_history));
+
+    themis::ConflictRecord conflict;
+    conflict.conflict_id = "malformed-conflict";
+    conflict.base_key = "key";
+    conflict.detected_at = themis::HLCTimestamp(8);
+    auto malformed_conflict =
+        themis::ConflictManager::serializeConflictRecord(conflict);
+    malformed_conflict.back() ^= 0x80;
+    ASSERT_TRUE(db->putChecked(
+        themis::ConflictManager::conflictKey(conflict.conflict_id),
+        malformed_conflict));
+
+    themis::ConflictSet conflict_set;
+    conflict_set.conflict_set_id = "malformed-set";
+    conflict_set.detected_at = themis::HLCTimestamp(9);
+    auto malformed_set =
+        themis::ConflictManager::serializeConflictSet(conflict_set);
+    malformed_set.back() ^= 0x80;
+    ASSERT_TRUE(db->putChecked(
+        themis::ConflictManager::conflictSetKey(
+            conflict_set.conflict_set_id),
+        malformed_set));
+
+    for (const auto& outcome :
+         {history.getAtTimestamp(
+              "malformed-history", themis::HLCTimestamp(UINT64_MAX)),
+          history.getAtTimestamp("absent-history",
+                                 themis::HLCTimestamp(UINT64_MAX))}) {
+        if (outcome) {
+            EXPECT_FALSE(outcome.value());
+        } else {
+            EXPECT_EQ(outcome.error().code(),
+                      errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+        }
+    }
+    const auto history_list = history.listVersions("malformed-history");
+    ASSERT_FALSE(history_list);
+    EXPECT_EQ(history_list.error().code(),
+              errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+    const auto conflict_read = conflicts.getConflict("malformed-conflict");
+    ASSERT_FALSE(conflict_read);
+    EXPECT_EQ(conflict_read.error().code(),
+              errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+    const auto conflict_list = conflicts.listConflicts();
+    ASSERT_FALSE(conflict_list);
+    EXPECT_EQ(conflict_list.error().code(),
+              errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+    const auto set_read = conflicts.getConflictSet("malformed-set");
+    ASSERT_FALSE(set_read);
+    EXPECT_EQ(set_read.error().code(),
+              errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+    const auto set_list = conflicts.listConflictSets();
+    ASSERT_FALSE(set_list);
+    EXPECT_EQ(set_list.error().code(),
+              errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       InvalidPayloadIdentifiersAndMetadataAreRejected) {
+    themis::HistoryRecord invalid_history;
+    invalid_history.base_key = "history-key";
+    invalid_history.timestamp = themis::HLCTimestamp(10);
+    invalid_history.op = "put";
+
+    invalid_history.version = 2;
+    auto encoded =
+        themis::HistoryManager::serializeHistoryRecord(invalid_history);
+    EXPECT_FALSE(themis::HistoryManager::deserializeHistoryRecord(
+        std::string_view(
+            reinterpret_cast<const char*>(encoded.data()), encoded.size())));
+
+    invalid_history.version = 1;
+    invalid_history.op = "invalid";
+    encoded = themis::HistoryManager::serializeHistoryRecord(invalid_history);
+    EXPECT_FALSE(themis::HistoryManager::deserializeHistoryRecord(
+        std::string_view(
+            reinterpret_cast<const char*>(encoded.data()), encoded.size())));
+
+    themis::ConflictRecord invalid_conflict;
+    invalid_conflict.base_key = "conflict-key";
+    auto conflict_bytes =
+        themis::ConflictManager::serializeConflictRecord(invalid_conflict);
+    EXPECT_FALSE(themis::ConflictManager::deserializeConflictRecord(
+        std::string_view(
+            reinterpret_cast<const char*>(conflict_bytes.data()),
+            conflict_bytes.size())));
+
+    themis::ConflictSet invalid_set;
+    auto set_bytes =
+        themis::ConflictManager::serializeConflictSet(invalid_set);
+    EXPECT_FALSE(themis::ConflictManager::deserializeConflictSet(
+        std::string_view(
+            reinterpret_cast<const char*>(set_bytes.data()),
+            set_bytes.size())));
+
+    auto db = std::make_shared<RocksDBWrapper>(config());
+    ASSERT_TRUE(db->open());
+    themis::HistoryManager history(db);
+    themis::ConflictManager conflicts(db);
+
+    themis::HistoryRecord stored_history;
+    stored_history.base_key = "payload-history";
+    stored_history.timestamp = themis::HLCTimestamp(11);
+    stored_history.op = "put";
+    ASSERT_TRUE(db->putChecked(
+        themis::HistoryManager::historyKey(
+            "key-history", stored_history.timestamp),
+        themis::HistoryManager::serializeHistoryRecord(stored_history)));
+    auto history_read =
+        history.getAtTimestamp("key-history", themis::HLCTimestamp(11));
+    ASSERT_FALSE(history_read);
+    EXPECT_EQ(history_read.error().code(),
+              errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+
+    themis::ConflictRecord stored_conflict;
+    stored_conflict.conflict_id = "payload-conflict";
+    stored_conflict.base_key = "conflict-key";
+    ASSERT_TRUE(db->putChecked(
+        themis::ConflictManager::conflictKey("key-conflict"),
+        themis::ConflictManager::serializeConflictRecord(stored_conflict)));
+    auto conflict_read = conflicts.getConflict("key-conflict");
+    ASSERT_FALSE(conflict_read);
+    EXPECT_EQ(conflict_read.error().code(),
+              errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+
+    themis::ConflictSet stored_set;
+    stored_set.conflict_set_id = "payload-set";
+    ASSERT_TRUE(db->putChecked(
+        themis::ConflictManager::conflictSetKey("key-set"),
+        themis::ConflictManager::serializeConflictSet(stored_set)));
+    auto set_read = conflicts.getConflictSet("key-set");
+    ASSERT_FALSE(set_read);
+    EXPECT_EQ(set_read.error().code(),
+              errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       InvalidHistoryAndConflictWritesFailBeforePersistence) {
+    auto db = std::make_shared<RocksDBWrapper>(config());
+    ASSERT_TRUE(db->open());
+    themis::HistoryManager history(db);
+
+    auto txn = db->beginTransaction();
+    ASSERT_TRUE(txn);
+    const auto empty_put =
+        history.recordPut(*txn, "", std::vector<uint8_t>{1});
+    ASSERT_FALSE(empty_put);
+    EXPECT_EQ(empty_put.error().code(),
+              errors::ErrorCode::ERR_STORAGE_INVALID_STATE);
+    const auto empty_del = history.recordDel(*txn, "");
+    ASSERT_FALSE(empty_del);
+    EXPECT_EQ(empty_del.error().code(),
+              errors::ErrorCode::ERR_STORAGE_INVALID_STATE);
+    txn->rollback();
+
+    themis::ConflictManager conflicts(db);
+    themis::ConflictRecord empty_base;
+    empty_base.conflict_id = "invalid-empty-base";
+    empty_base.type = "busy";
+    const auto invalid_base = conflicts.storeConflict(empty_base);
+    ASSERT_FALSE(invalid_base);
+    EXPECT_EQ(invalid_base.error().code(),
+              errors::ErrorCode::ERR_STORAGE_INVALID_STATE);
+
+    themis::ConflictRecord invalid_type;
+    invalid_type.conflict_id = "invalid-type";
+    invalid_type.base_key = "key";
+    invalid_type.type = "unknown";
+    const auto invalid_type_result =
+        conflicts.storeConflict(invalid_type);
+    ASSERT_FALSE(invalid_type_result);
+    EXPECT_EQ(invalid_type_result.error().code(),
+              errors::ErrorCode::ERR_STORAGE_INVALID_STATE);
+
+    const auto empty_base_read =
+        conflicts.getConflict("invalid-empty-base");
+    ASSERT_TRUE(empty_base_read);
+    EXPECT_FALSE(empty_base_read.value());
+    const auto invalid_type_read =
+        conflicts.getConflict("invalid-type");
+    ASSERT_TRUE(invalid_type_read);
+    EXPECT_FALSE(invalid_type_read.value());
+    const auto versions = history.listVersions("");
+    ASSERT_TRUE(versions);
+    EXPECT_TRUE(versions.value().empty());
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       StorageEngineUnavailableIsDistinctFromMissing) {
+    auto engine = themis::StorageEngine::createDefault();
+    ASSERT_TRUE(engine->open(path_.string() + "-engine-outcomes"));
+    const auto absent = engine->get("absent");
+    ASSERT_FALSE(absent);
+    EXPECT_EQ(absent.error().code(),
+              errors::ErrorCode::ERR_STORAGE_FILE_NOT_FOUND);
+
+    engine->close();
+    const auto unavailable_read = engine->get("absent");
+    ASSERT_FALSE(unavailable_read);
+    EXPECT_EQ(unavailable_read.error().code(),
+              errors::ErrorCode::ERR_STORAGE_NOT_OPEN);
+    const auto unavailable_write = engine->put("key", "value");
+    ASSERT_FALSE(unavailable_write);
+    EXPECT_EQ(unavailable_write.error().code(),
+              errors::ErrorCode::ERR_STORAGE_NOT_OPEN);
+    const auto unavailable_scan = engine->scanPrefix(
+        "key", [](std::string_view, std::string_view) { return true; });
+    ASSERT_FALSE(unavailable_scan);
+    EXPECT_EQ(unavailable_scan.error().code(),
+              errors::ErrorCode::ERR_STORAGE_NOT_OPEN);
 }
 
 TEST_F(RocksDbTypedReadLifecycleTest,

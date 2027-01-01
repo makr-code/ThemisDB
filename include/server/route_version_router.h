@@ -194,6 +194,8 @@ inline bool RouteVersionRouter::isExemptFromRedirect(
         "/api/audit",
         "/api/audit/",
         "/api/audit/export/",
+        "/api/saga",
+        "/api/saga/",
         "/indexes",
         "/index/",
         "/spatial/",

@@ -47,26 +47,27 @@ TEST(KeySchemaTest, MakeGraphIndexKey) {
 }
 
 TEST(KeySchemaTest, ExtractPrimaryKey) {
-    // v1.5.0+ format with prefixes
-    std::string pk = KeySchema::extractPrimaryKey("rel:users:123");
-    EXPECT_EQ(pk, "123");
-    
-    pk = KeySchema::extractPrimaryKey("idx:users:age:30:user_456");
-    EXPECT_EQ(pk, "user_456");
+    const auto relational = KeySchema::parseKey("rel:users:123");
+    ASSERT_TRUE(relational.has_value());
+    EXPECT_EQ(relational->primary_key, "123");
+
+    const auto index = KeySchema::parseKey("idx:users:age:30:user_456");
+    ASSERT_TRUE(index.has_value());
+    EXPECT_EQ(index->primary_key, "user_456");
 }
 
 TEST(KeySchemaTest, ParseKeyType) {
-    // v1.5.0+ format tests
-    EXPECT_EQ(KeySchema::parseKeyType("rel:users:123"), KeySchema::KeyType::RELATIONAL);
-    EXPECT_EQ(KeySchema::parseKeyType("doc:orders:456"), KeySchema::KeyType::DOCUMENT);
-    EXPECT_EQ(KeySchema::parseKeyType("idx:users:age:30:pk"), KeySchema::KeyType::SECONDARY_INDEX);
-    EXPECT_EQ(KeySchema::parseKeyType("graph:out:alice:e1"), KeySchema::KeyType::GRAPH_OUTDEX);
-    EXPECT_EQ(KeySchema::parseKeyType("graph:in:bob:e1"), KeySchema::KeyType::GRAPH_INDEX);
-    EXPECT_EQ(KeySchema::parseKeyType("node:alice"), KeySchema::KeyType::GRAPH_NODE);
-    EXPECT_EQ(KeySchema::parseKeyType("edge:e1"), KeySchema::KeyType::GRAPH_EDGE);
-    
-    // Legacy format (pre-1.5.0) - defaults to DOCUMENT for backward compatibility
-    EXPECT_EQ(KeySchema::parseKeyType("users:123"), KeySchema::KeyType::DOCUMENT);
+    EXPECT_EQ(KeySchema::parseKey("rel:users:123")->type, KeySchema::KeyType::RELATIONAL);
+    EXPECT_EQ(KeySchema::parseKey("doc:orders:456")->type, KeySchema::KeyType::DOCUMENT);
+    EXPECT_EQ(KeySchema::parseKey("idx:users:age:30:pk")->type,
+              KeySchema::KeyType::SECONDARY_INDEX);
+    EXPECT_EQ(KeySchema::parseKey("graph:out:alice:e1")->type,
+              KeySchema::KeyType::GRAPH_OUTDEX);
+    EXPECT_EQ(KeySchema::parseKey("graph:in:bob:e1")->type,
+              KeySchema::KeyType::GRAPH_INDEX);
+    EXPECT_EQ(KeySchema::parseKey("node:alice")->type, KeySchema::KeyType::GRAPH_NODE);
+    EXPECT_EQ(KeySchema::parseKey("edge:e1")->type, KeySchema::KeyType::GRAPH_EDGE);
+    EXPECT_FALSE(KeySchema::parseKey("users:123").has_value());
 }
 
 // ----------------- SecondaryIndex integration tests -----------------
@@ -447,7 +448,7 @@ TEST(SecondaryIndexTest, PartialIndex_DeleteRemovesEntry) {
 TEST(KeySchemaOptTest, RelationalKey_Parity) {
     // The optimized append-path must produce identical output to the old format
     EXPECT_EQ(KeySchema::makeRelationalKey("users", "u123"), "rel:users:u123");
-    EXPECT_EQ(KeySchema::makeRelationalKey("", "pk"), "rel::pk");
+    EXPECT_THROW(KeySchema::makeRelationalKey("", "pk"), std::invalid_argument);
     EXPECT_EQ(KeySchema::makeRelationalKey("t", ""), "rel:t:");
 }
 

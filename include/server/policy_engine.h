@@ -250,14 +250,13 @@ public:
      * @param[in] resource_path Requested resource path.
      * @param[in] client_ip Optional client IP used by policy conditions.
      * @param[in] user_agent Optional user agent used by policy conditions.
-     * @param[in] allow_when_empty When false, an unavailable OPA evaluator and
-     *        empty local policy set produce a denial.
+     * @param[in] allow_when_empty Applies only when no external evaluator is
+     *        configured and the local policy set is empty.
      * @param[in] exact_resource_match When true, a local rule must list the
      *        principal and resource exactly; wildcard subjects/resources are
      *        not accepted.
      * @return The external or local policy decision. OPA decisions take
-     *         precedence; unavailable OPA falls back to local rules and then
-     *         applies the requested empty-policy behavior.
+     *         precedence; an unavailable configured OPA evaluator denies.
      */
     Decision authorizeWithEmptyPolicyDefault(
         const std::string& user_id,

@@ -20,7 +20,7 @@ foreach(_src IN LISTS TTS_PREFIX_TEST_SOURCES)
     )
     target_link_libraries(${_target} PRIVATE
         ${TEST_LIBS}
-        themis_core
+        themis_content
         spdlog::spdlog
         Threads::Threads
     )

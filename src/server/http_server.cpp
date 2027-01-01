@@ -69,7 +69,6 @@
 #include "prompt_engineering/feedback_collector.h"
 #include "rag/continuous_learning_orchestrator.h"
 #include "security/key_provider.h"
-#include "security/mock_key_provider.h"
 #include "security/pki_key_provider.h"
 #include "security/encryption.h"
 #include "utils/audit_logger.h"
@@ -84,6 +83,7 @@
 // Sprint A features - include BEFORE http_server.h to have complete types
 #include "llm/llm_interaction_store.h"
 #include "llm/llm_plugin_manager.h"
+#include "llm/openai_compat_adapter.h"
 #include "llm/detail/default_model_path.h"
 #include "llm/docs_assistant.h"
 #include "llm/rag_helpers.h"
@@ -141,6 +141,8 @@
 #include "query/query_explain_operation.h"
 #include "query/query_read_endpoints.h"
 #include "query/query_read_operation.h"
+#include "query/cross_domain_read_endpoints.h"
+#include "query/cross_domain_read_operation.h"
 #include "index/vector_index_inventory_operation.h"
 #include "index/vector_index_list_read_operation.h"
 
@@ -1167,6 +1169,11 @@ HttpServer::HttpServer(
     if (host_readiness_) {
         host_readiness_->declare("transport.http", true, "HTTP listener");
         host_readiness_->declare(
+            "security.key_provider", true,
+            "Persistent PKI key provider required");
+        host_readiness_->declare(
+            "security.audit", true, "Durable audit backend required");
+        host_readiness_->declare(
             "provider.health_error",
             config_.health_error_service_enabled,
             config_.health_error_service_enabled
@@ -1884,17 +1891,76 @@ HttpServer::HttpServer(
             "explicit trusted-proxy deployment");
     }
 
-    // Initialize security components  
-    key_provider_ = std::make_shared<themis::security::PKIKeyProvider>(
-        std::make_shared<themis::utils::VCCPKIClient>(themis::utils::PKIConfig{}),
-        storage_,
-        "themisdb"
-    );
-    THEMIS_INFO("PKIKeyProvider initialized with persistent KEK/DEK");
+    const bool has_host_security =
+        config_.audit_signer || config_.key_provider ||
+        config_.field_encryption || config_.audit_logger;
+    if (has_host_security &&
+        (!config_.audit_signer || !config_.key_provider ||
+         !config_.field_encryption || !config_.audit_logger)) {
+        throw std::invalid_argument(
+            "HTTP host security configuration is incomplete");
+    }
 
-    // Field encryption for PII and schema-based encryption
-    field_encryption_ = std::make_shared<themis::FieldEncryption>(key_provider_);
-    THEMIS_INFO("FieldEncryption initialized");
+    try {
+        if (has_host_security) {
+            audit_signer_ = config_.audit_signer;
+            key_provider_ = config_.key_provider;
+            field_encryption_ = config_.field_encryption;
+            audit_logger_ = config_.audit_logger;
+        } else {
+            themis::utils::PKIConfig pki_cfg;
+            pki_cfg.service_id = "themisdb";
+            auto getenv_opt =
+                [](const char* name) -> std::optional<std::string> {
+                    const char* value = std::getenv(name);
+                    return value && *value
+                        ? std::optional<std::string>(value)
+                        : std::nullopt;
+                };
+            if (auto value = getenv_opt("THEMIS_PKI_ENDPOINT")) {
+                pki_cfg.endpoint = *value;
+            }
+            if (auto value = getenv_opt("THEMIS_PKI_CERT")) {
+                pki_cfg.cert_path = *value;
+            }
+            if (auto value = getenv_opt("THEMIS_PKI_KEY")) {
+                pki_cfg.key_path = *value;
+            }
+            if (auto value = getenv_opt("THEMIS_PKI_KEY_PASSPHRASE")) {
+                pki_cfg.key_passphrase = *value;
+            }
+            if (auto value = getenv_opt("THEMIS_PKI_SIG_ALG")) {
+                pki_cfg.signature_algorithm = *value;
+            }
+            audit_signer_ =
+                std::make_shared<themis::utils::VCCPKIClient>(pki_cfg);
+            key_provider_ =
+                std::make_shared<themis::security::PKIKeyProvider>(
+                    storage_, "themisdb");
+            field_encryption_ =
+                std::make_shared<themis::FieldEncryption>(key_provider_);
+        }
+        if (!key_provider_ || !field_encryption_ || !audit_signer_) {
+            throw std::runtime_error(
+                "Required host security identity is unavailable");
+        }
+        if (host_readiness_) {
+            host_readiness_->reportReady(
+                "security.key_provider",
+                "Persistent PKI key provider ready");
+        }
+        THEMIS_INFO(
+            "PKIKeyProvider initialized with RocksDB-local KEK/DEK authority");
+        THEMIS_INFO("FieldEncryption initialized");
+    } catch (const std::exception& exception) {
+        if (host_readiness_) {
+            host_readiness_->reportFailed(
+                "security.key_provider", exception.what());
+        }
+        throw std::runtime_error(
+            std::string("Required key provider initialization failed: ") +
+            exception.what());
+    }
 
     // Initialize ContentManager and register built-in processors (now with encryption)
     // CRITICAL FIX: null_dereference + resource_leaked_in_exception + uncaught_exception
@@ -1950,10 +2016,6 @@ HttpServer::HttpServer(
     // Initialize API Key Management Handler
     api_key_mgmt_ = std::make_unique<themis::server::ApiKeyMgmtHandler>(auth_);
     THEMIS_INFO("API Key Management Handler initialized");
-    // Initialize Session Management Handler
-    session_manager_ = std::make_shared<themis::auth::SessionManager>();
-    session_api_ = std::make_unique<themis::server::SessionApiHandler>(auth_, session_manager_, audit_logger_);
-    THEMIS_INFO("Session Management Handler initialized");
     // Initialize PKI API Handler using a SigningService backed by the KeyProvider
     try {
         pki_api_ = std::make_unique<themis::server::PkiApiHandler>(themis::createKeyProviderSigningService(key_provider_));
@@ -1979,55 +2041,50 @@ HttpServer::HttpServer(
             audit_rate_limit_per_minute_ = config_.audit_rate_limit_per_minute;
         }
         THEMIS_INFO("Audit rate limit per minute set to {}", audit_rate_limit_per_minute_);
-        themis::utils::PKIConfig pki_cfg;
-        pki_cfg.service_id = "themisdb";
-        // Optional: allow configuring PKI certificate/key via env for real signing
-        auto getenv_opt = [](const char* n) -> std::optional<std::string> {
-            const char* v = std::getenv(n);
-            if (v && *v) {
-              return std::string(v);
-            }
-            return std::nullopt;
-        };
-        if (auto v = getenv_opt("THEMIS_PKI_ENDPOINT")) {
-          pki_cfg.endpoint = *v;
-        }
-        if (auto v = getenv_opt("THEMIS_PKI_CERT")) {
-          pki_cfg.cert_path = *v;
-        }
-        if (auto v = getenv_opt("THEMIS_PKI_KEY")) {
-          pki_cfg.key_path = *v;
-        }
-        if (auto v = getenv_opt("THEMIS_PKI_KEY_PASSPHRASE")) {
-          pki_cfg.key_passphrase = *v;
-        }
-        if (auto v = getenv_opt("THEMIS_PKI_SIG_ALG")) {
-          pki_cfg.signature_algorithm = *v;
-        }
-
-        auto pki_client = std::make_shared<themis::utils::VCCPKIClient>(pki_cfg);
-
         // Minimal AuditLogger setup
         themis::utils::AuditLoggerConfig audit_cfg;
         audit_cfg.log_path = "data/logs/audit.jsonl";
         audit_cfg.enabled = true;
+        audit_cfg.enable_fsync = true;
         audit_cfg.encrypt_then_sign = themis::edition::FEATURE_FIELD_ENCRYPTION;
         if (!audit_cfg.encrypt_then_sign) {
             THEMIS_WARN(
                 "Field encryption is unavailable in this edition; audit payloads will be stored "
                 "in explicit plaintext mode. Protect the audit log directory.");
         }
-        audit_logger_ = std::make_shared<themis::utils::AuditLogger>(
-            field_encryption_, pki_client, audit_cfg);
+        if (!audit_logger_) {
+            audit_logger_ = std::make_shared<themis::utils::AuditLogger>(
+                field_encryption_, audit_signer_, audit_cfg);
+        }
+        if (!audit_logger_) {
+            throw std::runtime_error(
+                "Required audit logger is unavailable");
+        }
         THEMIS_INFO("Audit Logger initialized (path: {})", audit_cfg.log_path);
 
         // Audit API Handler reads/decrypts/filters audit logs
         audit_api_ = std::make_unique<themis::server::AuditApiHandler>(
-            field_encryption_, pki_client, audit_cfg.log_path);
+            field_encryption_, audit_signer_, audit_cfg.log_path,
+            audit_cfg.checkpoint_anchor_path);
         THEMIS_INFO("Audit API Handler initialized");
+        if (host_readiness_) {
+            host_readiness_->reportReady(
+                "security.audit", "Durable signed audit backend ready");
+        }
     } catch (const std::exception& e) {
-        THEMIS_WARN("Failed to initialize Audit components: {}", e.what());
+        if (host_readiness_) {
+            host_readiness_->reportFailed("security.audit", e.what());
+        }
+        throw std::runtime_error(
+            std::string("Required audit component initialization failed: ") +
+            e.what());
     }
+
+    // Initialize Session Management after required audit readiness is established.
+    session_manager_ = std::make_shared<themis::auth::SessionManager>();
+    session_api_ = std::make_unique<themis::server::SessionApiHandler>(
+        auth_, session_manager_, audit_logger_);
+    THEMIS_INFO("Session Management Handler initialized");
 
     // Wire AuditLogger into VectorIndexManager and GraphIndexManager
     // so that vector and graph operations are recorded for security auditing.
@@ -2920,39 +2977,6 @@ HttpServer::HttpServer(
         retention_api_ = std::make_unique<server::RetentionApiHandler>(retention_mgr);
         THEMIS_INFO("RetentionApiHandler initialized (endpoints: /api/retention/*), using {}",
                     resolved.value_or(retention_path));
-    }
-
-    // Initialize SAGA Audit Log API Handler
-    {
-        try {
-            themis::utils::SAGALoggerConfig saga_cfg;
-            saga_cfg.enabled = true;
-            saga_cfg.encrypt_then_sign = true;
-            saga_cfg.log_path = "data/logs/saga.jsonl";
-            saga_cfg.signature_path = "data/logs/saga_signatures.jsonl";
-            saga_cfg.key_id = "saga_lek";
-
-            themis::utils::PKIConfig saga_pki_cfg;
-            saga_pki_cfg.service_id = "themis-saga";
-            if (const char* k = std::getenv("THEMIS_PKI_PRIVATE_KEY")) {
-              saga_pki_cfg.key_path = k;
-            }
-            if (const char* c = std::getenv("THEMIS_PKI_CERTIFICATE")) {
-              saga_pki_cfg.cert_path = c;
-            }
-            if (const char* p = std::getenv("THEMIS_PKI_PRIVATE_KEY_PASSPHRASE")) {
-              saga_pki_cfg.key_passphrase = p;
-            }
-            auto saga_pki = std::make_shared<themis::utils::VCCPKIClient>(saga_pki_cfg);
-
-            auto saga_logger = std::make_shared<themis::utils::SAGALogger>(
-                field_encryption_, saga_pki, saga_cfg);
-            saga_logger_ = saga_logger;  // retain shared ownership via HttpServer member
-            saga_api_ = std::make_unique<server::SAGAApiHandler>(saga_logger);
-            THEMIS_INFO("SAGAApiHandler initialized (endpoints: /api/saga/*)");
-        } catch (const std::exception& e) {
-            THEMIS_WARN("SAGAApiHandler init failed: {} — SAGA endpoints disabled", e.what());
-        }
     }
 
     // Initialize Policy Engine (Governance)
@@ -4004,6 +4028,17 @@ void HttpServer::start() {
                 *mcp_server_, graph_traversal_operation_);
             mcp_batch_b11_registered_ = true;
         }
+        if (!mcp_cross_domain_read_registered_) {
+            cross_domain_read_operation_ =
+                std::make_shared<query::CrossDomainReadOperation>(
+                    tenant_entity_operation_service_,
+                    scoped_vector_writer_registry_,
+                    graph_traversal_operation_,
+                    config_.entity_tenant_id);
+            query::registerCrossDomainReadMcpEndpoint(
+                *mcp_server_, cross_domain_read_operation_);
+            mcp_cross_domain_read_registered_ = true;
+        }
         if (!mcp_batch_b4_registered_) {
             metadata::registerSchemaValidationMcpEndpoint(
                 *mcp_server_, schema_validation_operation_);
@@ -4270,6 +4305,10 @@ void HttpServer::stop(StorageShutdownPolicy storage_policy) {
     }
     lifecycle_state_ = LifecycleState::Stopping;
     lifecycle_lock.unlock();
+    if (host_readiness_) {
+        host_readiness_->reportFailed(
+            "transport.http", "HTTP listener is shutting down");
+    }
     try {
         stopInternal(storage_policy);
         lifecycle_lock.lock();
@@ -8687,8 +8726,22 @@ http::response<http::string_body> HttpServer::routeRequest(
                         applyGovernanceHeaders(req, response);
                         return response;
                     }
+                    if (!payload.is_object()) {
+                        auto response = makeErrorResponse(
+                            http::status::bad_request,
+                            "request body must be a JSON object", req);
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    }
 
-                    const std::string prompt = payload.value("prompt", std::string{});
+                    const auto prompt_it = payload.find("prompt");
+                    if (prompt_it == payload.end() || !prompt_it->is_string()) {
+                        auto response = makeErrorResponse(http::status::bad_request,
+                            "prompt is required", req);
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    }
+                    const std::string prompt = prompt_it->get<std::string>();
                     if (prompt.empty()) {
                         auto response = makeErrorResponse(http::status::bad_request,
                             "prompt is required", req);
@@ -8696,11 +8749,66 @@ http::response<http::string_body> HttpServer::routeRequest(
                         return response;
                     }
 
+                    const auto model_it = payload.find("model");
+                    if (model_it != payload.end() && !model_it->is_string()) {
+                        auto response = makeErrorResponse(http::status::bad_request,
+                            "model must be a string", req);
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    }
+                    const auto max_tokens_it = payload.find("max_tokens");
+                    int max_tokens = 256;
+                    if (max_tokens_it != payload.end()) {
+                        if (max_tokens_it->is_number_unsigned()) {
+                            const auto raw = max_tokens_it->get<std::uint64_t>();
+                            max_tokens = raw <= 4096
+                                ? static_cast<int>(raw)
+                                : -1;
+                        } else if (max_tokens_it->is_number_integer()) {
+                            const auto raw = max_tokens_it->get<std::int64_t>();
+                            max_tokens = raw > 0 && raw <= 4096
+                                ? static_cast<int>(raw)
+                                : -1;
+                        } else {
+                            max_tokens = -1;
+                        }
+                    }
+                    const auto temperature_it = payload.find("temperature");
+                    const auto top_p_it = payload.find("top_p");
+                    const double temperature_value =
+                        temperature_it == payload.end()
+                            ? 0.7
+                            : (temperature_it->is_number()
+                                ? temperature_it->get<double>()
+                                : std::nan(""));
+                    const double top_p_value =
+                        top_p_it == payload.end()
+                            ? 0.9
+                            : (top_p_it->is_number()
+                                ? top_p_it->get<double>()
+                                : std::nan(""));
+                    if (max_tokens < 1 || max_tokens > 4096 ||
+                        !std::isfinite(temperature_value) ||
+                        temperature_value < 0.0 || temperature_value > 2.0 ||
+                        !std::isfinite(top_p_value) ||
+                        top_p_value < 0.0 || top_p_value > 1.0) {
+                        auto response = makeErrorResponse(
+                            http::status::bad_request,
+                            "invalid inference sampling parameters", req);
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    }
+
                     themis::llm::InferenceRequest llm_request;
                     llm_request.prompt = prompt;
-                    llm_request.model_id = payload.value("model", std::string{"default"});
-                    llm_request.max_tokens = payload.value("max_tokens", 256);
-                    llm_request.temperature = static_cast<float>(payload.value("temperature", 0.7));
+                    llm_request.model_id =
+                        model_it == payload.end()
+                            ? std::string{"default"}
+                            : model_it->get<std::string>();
+                    llm_request.max_tokens = max_tokens;
+                    llm_request.temperature =
+                        static_cast<float>(temperature_value);
+                    llm_request.top_p = static_cast<float>(top_p_value);
 
                     themis::llm::InferenceResponse llm_response;
                     try {
@@ -8718,25 +8826,49 @@ http::response<http::string_body> HttpServer::routeRequest(
                         applyGovernanceHeaders(req, response);
                         return response;
                     }
+                    if (!llm_response.success) {
+                        auto response = makeErrorResponse(
+                            http::status::bad_gateway,
+                            llm_response.error_message.empty()
+                                ? "LLM provider inference failed"
+                                : llm_response.error_message,
+                            req);
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    }
                     const std::string resolved_model =
                         llm_response.model_id.empty() ? llm_request.model_id : llm_response.model_id;
                     const int tokens_generated = llm_response.tokens_generated;
                     const double inference_time_ms = llm_response.inference_time_ms;
-                    const int safe_tokens_generated = tokens_generated > 0 ? tokens_generated : 1;
-                    const double safe_inference_time_ms = inference_time_ms > 0.0 ? inference_time_ms : 1.0;
                     const double tokens_per_second =
-                        static_cast<double>(tokens_generated) * 1000.0 / safe_inference_time_ms;
+                        inference_time_ms > 0.0
+                            ? static_cast<double>(tokens_generated) * 1000.0 / inference_time_ms
+                            : 0.0;
                     const double ms_per_token =
-                        static_cast<double>(inference_time_ms) / static_cast<double>(safe_tokens_generated);
+                        tokens_generated > 0
+                            ? inference_time_ms / static_cast<double>(tokens_generated)
+                            : 0.0;
                     const int max_tokens_requested = llm_request.max_tokens;
                     const bool hit_max_tokens_limit =
                         max_tokens_requested > 0 && tokens_generated >= max_tokens_requested;
                     const bool non_empty_text = !llm_response.text.empty();
+                    if (!non_empty_text || tokens_generated <= 0 || inference_time_ms <= 0.0) {
+                        auto response = makeErrorResponse(
+                            http::status::bad_gateway,
+                            "LLM provider returned an incomplete inference result", req);
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    }
+
+                    json telemetry =
+                        themis::llm::OpenAICompatAdapter::buildTelemetry(llm_response);
+                    telemetry["model"] = resolved_model;
 
                     json body = {
                         {"text", llm_response.text},
                         {"model", resolved_model},
                         {"tokens_generated", tokens_generated},
+                        {"prompt_tokens", llm_response.tokens_prompt},
                         {"inference_time_ms", inference_time_ms},
                         {"max_tokens_requested", max_tokens_requested},
                         {"hit_max_tokens_limit", hit_max_tokens_limit},
@@ -8744,7 +8876,8 @@ http::response<http::string_body> HttpServer::routeRequest(
                         {"prompt_length", prompt.size()},
                         {"generated_length", llm_response.text.size()},
                         {"tokens_per_second", tokens_per_second},
-                        {"ms_per_token", ms_per_token}
+                        {"ms_per_token", ms_per_token},
+                        {"themis", {{"telemetry", telemetry}}}
                     };
 
                     http::response<http::string_body> response = makeResponse(http::status::ok, body.dump(), req);
@@ -9587,6 +9720,51 @@ http::response<http::string_body> HttpServer::routeRequest(
     }
 
     http::response<http::string_body> response;
+    const auto publishSagaAuditResult = [&](auto&& invoke) {
+        const auto provider = config_.saga_audit_provider;
+        if (!provider) {
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "SAGA audit provider plugin is not registered", req);
+        }
+        try {
+            if (provider->contractVersion() !=
+                themis::plugins::kSagaAuditProviderContractVersion) {
+                return makeErrorResponse(
+                    http::status::service_unavailable,
+                    "SAGA audit provider contract version is unsupported",
+                    req);
+            }
+            const auto result = invoke(*provider);
+            const bool is_success =
+                result.status_code >= 200 && result.status_code < 300;
+            const bool is_error =
+                result.status_code >= 400 && result.status_code <= 599;
+            const bool has_body =
+                result.body.is_object() && !result.body.empty();
+            const bool has_error =
+                result.body.is_object() && result.body.contains("error");
+            if ((!is_success && !is_error) ||
+                !has_body ||
+                (is_success && (has_error ||
+                    result.status_code == 204 ||
+                    result.status_code == 205)) ||
+                (is_error && !has_error)) {
+                return makeErrorResponse(
+                    http::status::bad_gateway,
+                    "SAGA audit provider returned an invalid HTTP outcome",
+                    req);
+            }
+            return makeResponse(
+                static_cast<http::status>(result.status_code),
+                result.body.dump(), req);
+        } catch (...) {
+            return makeErrorResponse(
+                http::status::bad_gateway,
+                "SAGA audit provider failed while publishing the request",
+                req);
+        }
+    };
 
     // W1-FIX(data_race): Snapshot handler pointers that are flagged as
     // potentially racing (api_handlers_mutex_ documents this intent).
@@ -12857,7 +13035,7 @@ http::response<http::string_body> HttpServer::routeRequest(
                                 entry["user_id"]    = authz.user_id;
                                 entry["authorized"] = true;
                                 entry["reason"]     = authz.reason;
-                                try { audit_logger_->logEvent(entry); } catch (...) {}
+                                audit_logger_->logEvent(entry);
                             }
                         } else if (audit_logger_) {
                             nlohmann::json entry;
@@ -12866,7 +13044,7 @@ http::response<http::string_body> HttpServer::routeRequest(
                             entry["user_id"]    = authz.user_id;
                             entry["authorized"] = false;
                             entry["reason"]     = authz.reason;
-                            try { audit_logger_->logEvent(entry); } catch (...) {}
+                            audit_logger_->logEvent(entry);
                         }
                     }
                 }
@@ -13088,7 +13266,7 @@ http::response<http::string_body> HttpServer::routeRequest(
                                 entry["user_id"]    = authz.user_id;
                                 entry["authorized"] = true;
                                 entry["reason"]     = authz.reason;
-                                try { audit_logger_->logEvent(entry); } catch (...) {}
+                                audit_logger_->logEvent(entry);
                             }
                         } else if (audit_logger_) {
                             nlohmann::json entry;
@@ -13098,7 +13276,7 @@ http::response<http::string_body> HttpServer::routeRequest(
                             entry["user_id"]    = authz.user_id;
                             entry["authorized"] = false;
                             entry["reason"]     = authz.reason;
-                            try { audit_logger_->logEvent(entry); } catch (...) {}
+                            audit_logger_->logEvent(entry);
                         }
                     }
                 }
@@ -13630,14 +13808,10 @@ http::response<http::string_body> HttpServer::routeRequest(
                                               "/api/saga/batches")) {
                 response = *auth_err; break;
             }
-            if (!saga_api_) {
-                response = makeErrorResponse(http::status::service_unavailable,
-                                             "SAGA API not initialized", req);
-                break;
-            }
-            auto& saga_api = *saga_api_;
-            response = makeResponse(http::status::ok,
-                                    saga_api.listBatches().dump(), req);
+            response = publishSagaAuditResult(
+                [](themis::plugins::ISagaAuditProvider& provider) {
+                    return provider.listBatches();
+                });
             break;
         }
 
@@ -13646,12 +13820,6 @@ http::response<http::string_body> HttpServer::routeRequest(
                                               "/api/saga/batches")) {
                 response = *auth_err; break;
             }
-            if (!saga_api_) {
-                response = makeErrorResponse(http::status::service_unavailable,
-                                             "SAGA API not initialized", req);
-                break;
-            }
-            auto& saga_api = *saga_api_;
             std::string request_target = std::string(req.target());
             static constexpr std::string_view kPrefix = "/api/saga/batches/";
             std::string batch_id = request_target.substr(kPrefix.size());
@@ -13664,8 +13832,10 @@ http::response<http::string_body> HttpServer::routeRequest(
                                              "Missing batch ID in path", req);
                 break;
             }
-            response = makeResponse(http::status::ok,
-                                    saga_api.getBatchDetail(batch_id).dump(), req);
+            response = publishSagaAuditResult(
+                [&batch_id](themis::plugins::ISagaAuditProvider& provider) {
+                    return provider.getBatchDetail(batch_id);
+                });
             break;
         }
 
@@ -13674,12 +13844,6 @@ http::response<http::string_body> HttpServer::routeRequest(
                                               "/api/saga/batches")) {
                 response = *auth_err; break;
             }
-            if (!saga_api_) {
-                response = makeErrorResponse(http::status::service_unavailable,
-                                             "SAGA API not initialized", req);
-                break;
-            }
-            auto& saga_api = *saga_api_;
             // Extract batch_id from path /api/saga/batches/{id}/verify
             std::string request_target = std::string(req.target());
             static constexpr std::string_view kVPrefix = "/api/saga/batches/";
@@ -13696,8 +13860,10 @@ http::response<http::string_body> HttpServer::routeRequest(
                                              "Missing batch ID in path", req);
                 break;
             }
-            response = makeResponse(http::status::ok,
-                                    saga_api.verifyBatch(batch_id).dump(), req);
+            response = publishSagaAuditResult(
+                [&batch_id](themis::plugins::ISagaAuditProvider& provider) {
+                    return provider.verifyBatch(batch_id);
+                });
             break;
         }
 
@@ -13706,14 +13872,10 @@ http::response<http::string_body> HttpServer::routeRequest(
                                               "/api/saga/flush")) {
                 response = *auth_err; break;
             }
-            if (!saga_api_) {
-                response = makeErrorResponse(http::status::service_unavailable,
-                                             "SAGA API not initialized", req);
-                break;
-            }
-            auto& saga_api = *saga_api_;
-            response = makeResponse(http::status::ok,
-                                    saga_api.flushCurrentBatch().dump(), req);
+            response = publishSagaAuditResult(
+                [](themis::plugins::ISagaAuditProvider& provider) {
+                    return provider.flushCurrentBatch();
+                });
             break;
         }
 
@@ -15595,7 +15757,8 @@ http::response<http::string_body> HttpServer::handleAuditExportCsv(
             } catch (...) {}
         }
 
-        auto csv = audit_api.exportAuditLogsCsv(f);
+        themis::server::AuditVerificationSummary verification;
+        auto csv = audit_api.exportAuditLogsCsv(f, &verification);
         http::response<http::string_body> res{http::status::ok, req.version()};
 #ifdef THEMIS_VERSION_STRING
         res.set(http::field::server, std::string("THEMIS/") + THEMIS_VERSION_STRING);
@@ -15604,6 +15767,11 @@ http::response<http::string_body> HttpServer::handleAuditExportCsv(
 #endif
         res.set(http::field::content_type, "text/csv");
         res.set(http::field::content_disposition, "attachment; filename=themis_audit_export.csv");
+        res.set("X-Themis-Audit-Verification", verification.status());
+        res.set("X-Themis-Audit-Verified-Count",
+                std::to_string(verification.verified));
+        res.set("X-Themis-Audit-Failed-Count",
+                std::to_string(verification.failed));
         res.keep_alive(req.keep_alive());
         res.body() = std::move(csv);
         applyGovernanceHeaders(req, res);
@@ -15715,7 +15883,7 @@ http::response<http::string_body> HttpServer::handleConfig(
                     entry["resource"] = "config";
                     entry["action"]   = "config.write";
                     entry["path"]     = path_only;
-                    try { audit_logger_->logEvent(entry); } catch (...) {}
+                    audit_logger_->logEvent(entry);
                 }
                 return *resp;
             }
@@ -15725,7 +15893,7 @@ http::response<http::string_body> HttpServer::handleConfig(
                 entry["resource"] = "config";
                 entry["action"]   = "config.write";
                 entry["path"]     = path_only;
-                try { audit_logger_->logEvent(entry); } catch (...) {}
+                audit_logger_->logEvent(entry);
             }
         } else {
             if (auto resp = requireAccess(req, "config:read", "config.read", path_only)) {
@@ -15735,7 +15903,7 @@ http::response<http::string_body> HttpServer::handleConfig(
                     entry["resource"] = "config";
                     entry["action"]   = "config.read";
                     entry["path"]     = path_only;
-                    try { audit_logger_->logEvent(entry); } catch (...) {}
+                    audit_logger_->logEvent(entry);
                 }
                 return *resp;
             }
@@ -15787,7 +15955,7 @@ http::response<http::string_body> HttpServer::handleConfig(
                             entry["requested_enabled"] = requested;
                             entry["startup_enabled"] = startup_enabled;
                             entry["reason"]          = "startup_only";
-                            try { audit_logger_->logEvent(entry); } catch (...) {}
+                            audit_logger_->logEvent(entry);
                         }
                         THEMIS_WARN(
                             "Hot-reload rejected for startup-only feature_cdc: "
@@ -15810,7 +15978,7 @@ http::response<http::string_body> HttpServer::handleConfig(
                         nlohmann::json entry;
                         entry["event"]        = "logging_level_updated";
                         entry["level"]        = lvl;
-                        try { audit_logger_->logEvent(entry); } catch (...) {}
+                        audit_logger_->logEvent(entry);
                     }
                     THEMIS_INFO("Hot-reload: logging.level set to {}", lvl);
                 }
@@ -15830,7 +15998,7 @@ http::response<http::string_body> HttpServer::handleConfig(
                         nlohmann::json entry;
                         entry["event"]        = "logging_format_updated";
                         entry["format"]       = fmt;
-                        try { audit_logger_->logEvent(entry); } catch (...) {}
+                        audit_logger_->logEvent(entry);
                     }
                     THEMIS_INFO("Hot-reload: logging.format set to {}", fmt);
                 }
@@ -15848,7 +16016,7 @@ http::response<http::string_body> HttpServer::handleConfig(
                         nlohmann::json entry;
                         entry["event"]        = "request_timeout_updated";
                         entry["timeout_ms"]   = timeout;
-                        try { audit_logger_->logEvent(entry); } catch (...) {}
+                        audit_logger_->logEvent(entry);
                     }
                     THEMIS_INFO("Hot-reload: request_timeout_ms set to {}", timeout);
                 } else {
@@ -15857,7 +16025,7 @@ http::response<http::string_body> HttpServer::handleConfig(
                         entry["event"]        = "request_timeout_invalid";
                         entry["requested_ms"] = timeout;
                         entry["valid_range"]  = "1000-300000";
-                        try { audit_logger_->logEvent(entry); } catch (...) {}
+                        audit_logger_->logEvent(entry);
                     }
                     return makeErrorResponse(http::status::bad_request, "request_timeout_ms must be 1000-300000", req);
                 }
@@ -15876,7 +16044,7 @@ http::response<http::string_body> HttpServer::handleConfig(
                         entry["event"]      = "feature_flag_updated";
                         entry["feature"]    = "semantic_cache";
                         entry["enabled"]    = enabled;
-                        try { audit_logger_->logEvent(entry); } catch (...) {}
+                        audit_logger_->logEvent(entry);
                     }
                     THEMIS_INFO("Hot-reload: feature_semantic_cache set to {}", enabled);
                 }
@@ -15888,7 +16056,7 @@ http::response<http::string_body> HttpServer::handleConfig(
                         entry["event"]      = "feature_flag_updated";
                         entry["feature"]    = "llm_store";
                         entry["enabled"]    = enabled;
-                        try { audit_logger_->logEvent(entry); } catch (...) {}
+                        audit_logger_->logEvent(entry);
                     }
                     THEMIS_INFO("Hot-reload: feature_llm_store set to {}", enabled);
                 }
@@ -15900,7 +16068,7 @@ http::response<http::string_body> HttpServer::handleConfig(
                         entry["event"]      = "feature_flag_updated";
                         entry["feature"]    = "timeseries";
                         entry["enabled"]    = enabled;
-                        try { audit_logger_->logEvent(entry); } catch (...) {}
+                        audit_logger_->logEvent(entry);
                     }
                     THEMIS_INFO("Hot-reload: feature_timeseries set to {}", enabled);
                 }
@@ -15918,7 +16086,7 @@ http::response<http::string_body> HttpServer::handleConfig(
                         entry["event"]      = "config_cdc_retention_invalid";
                         entry["requested_hours"] = hours;
                         entry["valid_range"] = "1-8760";
-                        try { audit_logger_->logEvent(entry); } catch (...) {}
+                        audit_logger_->logEvent(entry);
                     }
                     return makeErrorResponse(http::status::bad_request, "cdc_retention_hours must be 1-8760", req);
                 }
@@ -15932,7 +16100,7 @@ http::response<http::string_body> HttpServer::handleConfig(
                     nlohmann::json entry;
                     entry["event"]      = "config_cdc_retention_updated";
                     entry["retention_hours"] = hours;
-                    try { audit_logger_->logEvent(entry); } catch (...) {}
+                    audit_logger_->logEvent(entry);
                 }
                 THEMIS_INFO("Hot-reload: cdc_retention_hours set to {} and retention policy enabled", hours);
             }
@@ -16117,7 +16285,7 @@ std::optional<http::response<http::string_body>> HttpServer::requireScope(
         entry["user_id"]    = ar.user_id;
         entry["authorized"] = ar.authorized;
         entry["reason"]     = ar.reason;
-        try { audit_logger_->logEvent(entry); } catch (...) {}
+        audit_logger_->logEvent(entry);
     }
     if (!ar.authorized) {
         http::response<http::string_body> res{static_cast<http::status>(ar.httpStatus()), req.version()};
@@ -16371,39 +16539,23 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
                 entry["user_id"]    = user_id;
                 entry["resource"]   = resource;
                 entry["action"]     = action;
-                try { audit_logger_->logEvent(entry); } catch (...) {}
+                audit_logger_->logEvent(entry);
             }
             return std::nullopt;
         }
 
-        // MCP supplies the verified transport peer; other routes retain their
-        // existing forwarded-header behavior.
+        // MCP supplies its verified transport peer explicitly. For normal HTTP
+        // traffic use only the peer stamped from the accepted socket; forwarding
+        // headers are client-controlled unless a separate trusted-proxy contract
+        // is configured.
         std::optional<std::string> client_ip = {};
 
         if (client_ip_override) {
             client_ip = std::string(*client_ip_override);
         } else {
-            for (const auto& h : req) {
-                auto name = h.name_string();
-                if (beast::iequals(name, "x-forwarded-for")) {
-                    std::string v = std::string(h.value());
-                    // take first value before ','
-                    auto comma = v.find(',');
-                    if (comma != std::string::npos) {
-                        v = v.substr(0, comma);
-                    }
-                    // trim spaces
-                    auto start = v.find_first_not_of(" \t");
-                    auto end = v.find_last_not_of(" \t");
-                    if (start != std::string::npos) {
-                        v = v.substr(start, end - start + 1);
-                        client_ip = v;
-                    }
-                    break;
-                } else if (beast::iequals(name, "x-real-ip")) {
-                    std::string v = std::string(h.value());
-                    client_ip = v;
-                }
+            const auto transport_peer = req.find("X-Themis-Peer-Addr");
+            if (transport_peer != req.end() && !transport_peer->value().empty()) {
+                client_ip = std::string(transport_peer->value());
             }
         }
 
@@ -20135,25 +20287,20 @@ http::response<http::string_body> HttpServer::handleIndexClearPatterns(
 // ============================================================================
 
 std::string HttpServer::extractClientIP(const http::request<http::string_body>& req) const {
-    // Try X-Forwarded-For header first (for proxied requests)
+    // Rate limiting preserves the existing forwarded-header behavior for
+    // deployments behind an explicit ingress. Authorization never consumes this
+    // helper; it uses X-Themis-Peer-Addr directly.
     if (req.find("X-Forwarded-For") != req.end()) {
-        std::string xff = std::string(req["X-Forwarded-For"]);
-        // Take first IP in comma-separated list
-        auto comma_pos = xff.find(',');
-        if (comma_pos != std::string::npos) {
-            return xff.substr(0, comma_pos);
+        std::string forwarded = std::string(req["X-Forwarded-For"]);
+        const auto comma = forwarded.find(',');
+        if (comma != std::string::npos) {
+            return forwarded.substr(0, comma);
         }
-        return xff;
+        return forwarded;
     }
-
-    // Try X-Real-IP header
     if (req.find("X-Real-IP") != req.end()) {
         return std::string(req["X-Real-IP"]);
     }
-
-    // Fall back to the socket peer address injected by Session::processRequest /
-    // SslSession::processRequest.  The injection site strips any client-supplied
-    // value before setting it, so this header cannot be spoofed.
     if (req.find("X-Themis-Peer-Addr") != req.end()) {
         return std::string(req["X-Themis-Peer-Addr"]);
     }

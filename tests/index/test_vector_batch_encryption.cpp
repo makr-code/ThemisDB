@@ -1838,8 +1838,7 @@ TEST_F(VectorBatchEncryption, WhitelistSearchDecodesStoredVectorsWithoutPopulati
 TEST_F(VectorBatchEncryption, FlatRebuildRejectsUnverifiedStorageWithoutChangingCache) {
     index->setVectorEncryptionEnabled(false);
     ASSERT_TRUE(index->addEntity(vectorEntity("one", {1, 0, 0})).ok);
-    const auto key = KeySchema::makeVectorKey("docs", "nested:other");
-    ASSERT_EQ(key, KeySchema::makeVectorKey("docs:nested", "other"));
+    const std::string key = "vec:docs:nested:other";
     ASSERT_TRUE(db->put(key, vectorEntity("other", {0, 1, 0}).serialize()));
 
     const auto status = index->rebuildFromStorage();
@@ -1855,8 +1854,7 @@ TEST_F(VectorBatchEncryption, FlatRebuildRejectsUnverifiedStorageWithoutChanging
 TEST_F(VectorBatchEncryption, FlatReindexRejectsUnverifiedStorageWithoutChangingCache) {
     index->setVectorEncryptionEnabled(false);
     ASSERT_TRUE(index->addEntity(vectorEntity("one", {1, 0, 0})).ok);
-    const auto key = KeySchema::makeVectorKey("docs", "nested:other");
-    ASSERT_EQ(key, KeySchema::makeVectorKey("docs:nested", "other"));
+    const std::string key = "vec:docs:nested:other";
     ASSERT_TRUE(db->put(key, vectorEntity("other", {0, 1, 0}).serialize()));
 
     const auto [status, stats] = index->incrementalReindex();
@@ -2238,8 +2236,7 @@ TEST_F(VectorBatchEncryption, HnswReindexRejectsAmbiguousAndUnreadableStorageWit
     ASSERT_TRUE(index->isHnswEnabled());
     index->setVectorEncryptionEnabled(false);
     ASSERT_TRUE(index->addEntity(vectorEntity("one", {1, 0, 0})).ok);
-    const auto ambiguous = KeySchema::makeVectorKey("docs", "nested:other");
-    ASSERT_EQ(ambiguous, KeySchema::makeVectorKey("docs:nested", "other"));
+    const std::string ambiguous = "vec:docs:nested:other";
     ASSERT_TRUE(db->put(ambiguous, vectorEntity("other", {0, 1, 0}).serialize()));
     ASSERT_TRUE(db->put(KeySchema::makeVectorKey("docs", "corrupt"), std::string_view("not-an-entity")));
     EXPECT_FALSE(index->rebuildFromStorage().ok);

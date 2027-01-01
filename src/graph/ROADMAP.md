@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-26
+Last Updated: 2026-12-31
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -71,6 +71,26 @@ presence does not establish feature parity, production readiness, or passing tes
   pass on the feature worktree. Added real HTTP/WebSocket tests compile, but
   full network/server execution remains separately blocked by unrelated
   pre-existing LLM/CDC worktree link and dependency failures.
+
+### Query-to-index graph-v2 boundary (2026-12-31)
+
+- [x] AQL traversal preserves parsed `TYPE`, exact graph scope and direction
+  through translation and runner dispatch.
+- [x] QueryEngine uses `GraphIndexManager` mode-aware scoped edge/node readers
+  for traversal filtering and hydration. FreshV2 separator-bearing IDs stay in
+  the `graph:v2:` key domain; no legacy/FreshV2 fallback is used.
+- [x] Recursive BFS and path reconstruction preserve graph scope for
+  `RecursivePathQuery` execution.
+- [~] Focused legacy/FreshV2 graph tests are added, but this bounded slice does
+  not claim QueryEngine traversal work/time budgets, tenant authorization,
+  migration, or the broader HTTP graph release gates.
+- [~] The cross-domain host read composes this exact bounded traversal and node
+  hydration with the canonical relational and exact scoped-vector providers
+  under one authenticated collection grant. A graph/provider failure suppresses
+  the complete cross-domain publication. Fresh-v2 separator support still
+  coordinates with the graph-owned operation validation and no legacy fallback
+  is introduced by the host composition. The isolated host CTest passed graph
+  hydration and restart; broader transport evidence remains open.
 
 ## L0 Verification Status (2026-06-25) — **0 REAL GAPS**
 

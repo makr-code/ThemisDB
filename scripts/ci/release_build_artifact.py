@@ -15,6 +15,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+try:
+    from .release_provenance import inventory_binaries, read_json
+except ImportError:
+    from release_provenance import inventory_binaries, read_json
+
 
 MANIFEST_NAME = "release-build-manifest.json"
 REQUIRED_IDENTITY_FIELDS = {
@@ -99,7 +104,12 @@ def _vcpkg_revision() -> str:
     return fields[2] if len(fields) >= 3 and fields[0] == "160000" else "not-used"
 
 
-def create_manifest(directory: Path, raw_identity: dict[str, Any]) -> None:
+def create_manifest(
+    directory: Path,
+    raw_identity: dict[str, Any],
+    source_manifest_path: Path,
+    binary_roots: list[Path],
+) -> None:
     identity = _identity(raw_identity)
     configuration = raw_identity.get("configuration")
     if not isinstance(configuration, dict):
@@ -118,10 +128,26 @@ def create_manifest(directory: Path, raw_identity: dict[str, Any]) -> None:
             f"{identity['source_sha']}"
         )
     packages = _package_files(directory)
+    source_manifest = read_json(source_manifest_path)
+    source_hash = hashlib.sha256(source_manifest_path.read_bytes()).hexdigest()
+    if source_manifest.get("kind") != "themisdb.source-provenance-manifest":
+        raise ValueError("Source manifest kind is invalid")
+    if source_manifest.get("commit_sha") != identity["source_sha"]:
+        raise ValueError("Source manifest commit does not match the artifact identity")
+    binaries = inventory_binaries(binary_roots)
+    if not binaries:
+        raise ValueError("No native binaries were found in the release install roots")
     manifest = {
         "format_version": 1,
         "identity": identity,
         "configuration": configuration,
+        "source_provenance": {
+            "name": source_manifest_path.name,
+            "sha256": source_hash,
+            "manufacturer_guid": source_manifest.get("manufacturer_guid"),
+            "source_count": source_manifest.get("source_count"),
+        },
+        "binaries": binaries,
         "producer": {
             "runner": platform.platform(),
             "compiler_version": _command_output("c++", "--version"),
@@ -166,6 +192,27 @@ def validate_manifest(directory: Path, expected: dict[str, Any]) -> dict[str, An
         for field in ("runner", "compiler_version", "cmake_version", "vcpkg_revision")
     ):
         raise ValueError(f"Incomplete toolchain provenance in {manifest_path}")
+    source = manifest.get("source_provenance")
+    if not isinstance(source, dict):
+        raise ValueError(f"Missing source provenance in {manifest_path}")
+    source_fields = ("name", "sha256", "manufacturer_guid", "source_count")
+    if any(not source.get(field) for field in source_fields):
+        raise ValueError(f"Incomplete source provenance in {manifest_path}")
+    if not re.fullmatch(r"[0-9a-f]{64}", str(source["sha256"])):
+        raise ValueError(f"Invalid source manifest SHA-256 in {manifest_path}")
+    binaries = manifest.get("binaries")
+    if not isinstance(binaries, list) or not binaries:
+        raise ValueError(f"Missing native binary inventory in {manifest_path}")
+    for record in binaries:
+        if (
+            not isinstance(record, dict)
+            or str(record.get("format", "")) not in {"pe", "elf", "macho"}
+            or not str(record.get("path", "")).strip()
+            or not re.fullmatch(r"[0-9a-f]{64}", str(record.get("sha256", "")))
+            or not isinstance(record.get("size_bytes"), int)
+            or record["size_bytes"] <= 0
+        ):
+            raise ValueError(f"Invalid native binary inventory in {manifest_path}")
 
     records = manifest.get("packages")
     if not isinstance(records, list) or not records:
@@ -242,6 +289,8 @@ def main() -> int:
     create_parser = subparsers.add_parser("create")
     create_parser.add_argument("--packages-dir", type=Path, required=True)
     create_parser.add_argument("--identity-json", type=Path, required=True)
+    create_parser.add_argument("--source-manifest", type=Path, required=True)
+    create_parser.add_argument("--binary-root", type=Path, action="append", required=True)
     validate_parser = subparsers.add_parser("validate-set")
     validate_parser.add_argument("--artifact-root", type=Path, required=True)
     validate_parser.add_argument("--output-dir", type=Path, required=True)
@@ -254,7 +303,12 @@ def main() -> int:
 
     try:
         if args.command == "create":
-            create_manifest(args.packages_dir, _read_json(args.identity_json))
+            create_manifest(
+                args.packages_dir,
+                _read_json(args.identity_json),
+                args.source_manifest,
+                args.binary_root,
+            )
         elif args.command == "validate-set":
             expected = _read_json(args.expected_json)
             validate_set(

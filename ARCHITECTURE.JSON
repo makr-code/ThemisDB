@@ -109,6 +109,24 @@
       "type": "wave_report"
     },
     {
+      "name": "BATCH_B16_MCP_DATABASE_INTROSPECTION_PLAN.md",
+      "sha256_prefix": "d5f713e12a017d3b",
+      "size_bytes": "3154",
+      "type": "wave_report"
+    },
+    {
+      "name": "BATCH_B17_MCP_SNAPSHOT_CLEANUP_GATE.md",
+      "sha256_prefix": "d55d85d875c557db",
+      "size_bytes": "2374",
+      "type": "wave_report"
+    },
+    {
+      "name": "BATCH_B18_MCP_LLM_MODE_CATALOG_PLAN.md",
+      "sha256_prefix": "43cddec3f09ebce2",
+      "size_bytes": "2598",
+      "type": "wave_report"
+    },
+    {
       "name": "BATCH_B2_MCP_ENTITY_READ_PLAN.md",
       "sha256_prefix": "e891107233f97982",
       "size_bytes": "2129",
@@ -277,6 +295,18 @@
       "type": "design"
     },
     {
+      "name": "CI_MAINLINE_CACHE_PERFORMANCE_PLAN.md",
+      "sha256_prefix": "a996b154155b7888",
+      "size_bytes": "1328",
+      "type": "design"
+    },
+    {
+      "name": "CI_NIGHTLY_RELEASE_DISPATCH_PLAN.md",
+      "sha256_prefix": "ee3ac1af9ac14547",
+      "size_bytes": "1575",
+      "type": "design"
+    },
+    {
       "name": "CLEANUP_2026-06-02.md",
       "sha256_prefix": "12cd073cc120b219",
       "size_bytes": "2721",
@@ -343,6 +373,12 @@
       "type": "report"
     },
     {
+      "name": "CORE_ERROR_CONTRACT_PARALLEL_BATCH.md",
+      "sha256_prefix": "350517f7ebc4a460",
+      "size_bytes": "1573",
+      "type": "wave_report"
+    },
+    {
       "name": "CORE_NEAR_PARALLEL_BATCH_PLAN.md",
       "sha256_prefix": "ea189ae27410a60f",
       "size_bytes": "1506",
@@ -358,6 +394,24 @@
       "name": "CORE_QUICKWIN_PLAN_2026-05-31_NEXT_BLOCKS.md",
       "sha256_prefix": "48ee548cabe2b1d2",
       "size_bytes": "14943",
+      "type": "design"
+    },
+    {
+      "name": "CROSS_DOMAIN_READ_E2E_01_PLAN.md",
+      "sha256_prefix": "394d0416ab3c4992",
+      "size_bytes": "2029",
+      "type": "design"
+    },
+    {
+      "name": "CROSS_DOMAIN_TX_VECTOR_01_PLAN.md",
+      "sha256_prefix": "9347e5d2f90cf3ff",
+      "size_bytes": "1576",
+      "type": "design"
+    },
+    {
+      "name": "CROSS_PLATFORM_SOURCE_PROVENANCE_PLAN.md",
+      "sha256_prefix": "8f882c84afade8d9",
+      "size_bytes": "2811",
       "type": "design"
     },
     {
@@ -394,6 +448,12 @@
       "name": "DEVDB_REPOSITORY_SNAPSHOT_PLAN.md",
       "sha256_prefix": "55132c2dd61116d6",
       "size_bytes": "1661",
+      "type": "design"
+    },
+    {
+      "name": "DEVDB_VSIX_LOCAL_INFERENCE_CRUD_ARCHITECTURE_PLAN.md",
+      "sha256_prefix": "69e1903727bb2c82",
+      "size_bytes": "13117",
       "type": "design"
     },
     {
@@ -565,6 +625,12 @@
       "type": "report"
     },
     {
+      "name": "GRAPH_V2_BOUNDARY_PLAN.md",
+      "sha256_prefix": "88dff998d568b3f9",
+      "size_bytes": "1055",
+      "type": "design"
+    },
+    {
       "name": "GRPC_QUERY_AUTH_IMPLEMENTATION.md",
       "sha256_prefix": "ae568294aca9dfe7",
       "size_bytes": "2521",
@@ -667,6 +733,12 @@
       "type": "design"
     },
     {
+      "name": "LATEST_CI_FAILURES_PLAN.md",
+      "sha256_prefix": "2fd4ec1b63decc99",
+      "size_bytes": "1450",
+      "type": "design"
+    },
+    {
       "name": "LAUNCH_STATUS_SUMMARY.txt",
       "sha256_prefix": "cd4fba0bf35ca41e",
       "size_bytes": "10392",
@@ -688,6 +760,42 @@
       "name": "LLM_EFFICIENT_INFERENCE_ARCHITECTURE_IMPLEMENTATION_PLAN.md",
       "sha256_prefix": "64f27196a5cb029e",
       "size_bytes": "22719",
+      "type": "design"
+    },
+    {
+      "name": "LLM_HTTP_E2E_12GB_VULKAN_BASELINE.json",
+      "sha256_prefix": "881793389f734d30",
+      "size_bytes": "8914",
+      "type": "json"
+    },
+    {
+      "name": "LLM_HTTP_E2E_12GB_VULKAN_BASELINE.md",
+      "sha256_prefix": "f6387c3c913de344",
+      "size_bytes": "956",
+      "type": "report"
+    },
+    {
+      "name": "LLM_HTTP_E2E_12GB_VULKAN_EVIDENCE.json",
+      "sha256_prefix": "fc6758d0a3112a32",
+      "size_bytes": "6709",
+      "type": "json"
+    },
+    {
+      "name": "LLM_HTTP_E2E_12GB_VULKAN_EVIDENCE.md",
+      "sha256_prefix": "fe24803a72fe430c",
+      "size_bytes": "4544",
+      "type": "report"
+    },
+    {
+      "name": "LLM_HTTP_E2E_12GB_VULKAN_EVIDENCE_RUN2.json",
+      "sha256_prefix": "bddf5f6a93518034",
+      "size_bytes": "6724",
+      "type": "json"
+    },
+    {
+      "name": "LLM_HTTP_E2E_BENCHMARK_PLAN.md",
+      "sha256_prefix": "305e23c9725acaac",
+      "size_bytes": "2584",
       "type": "design"
     },
     {
@@ -1033,6 +1141,12 @@
       "type": "wave_report"
     },
     {
+      "name": "QUERY_AQL_DISPATCH_UNIFICATION_PLAN.md",
+      "sha256_prefix": "13b094ce105a13ed",
+      "size_bytes": "2030",
+      "type": "design"
+    },
+    {
       "name": "QUICKSTART.md",
       "sha256_prefix": "46648e0e24323a1a",
       "size_bytes": "6073",
@@ -1213,6 +1327,12 @@
       "type": "report"
     },
     {
+      "name": "SECURITY_RELEASE_EVIDENCE_BATCH.md",
+      "sha256_prefix": "861713bfc6095249",
+      "size_bytes": "1420",
+      "type": "wave_report"
+    },
+    {
       "name": "SECURITY_REMEDIATION_PHASE_5184_COMPLETE.md",
       "sha256_prefix": "7fe511345bec0d67",
       "size_bytes": "11351",
@@ -1229,6 +1349,12 @@
       "sha256_prefix": "3d4f5c967e28d268",
       "size_bytes": "7948",
       "type": "session_summary"
+    },
+    {
+      "name": "SH_REPAIR_01_PLAN.md",
+      "sha256_prefix": "ade126c73565f70a",
+      "size_bytes": "2725",
+      "type": "design"
     },
     {
       "name": "SMART_HEADER_FORMAT_GUIDE.md",
@@ -1258,6 +1384,18 @@
       "name": "STORAGE_ROCKSDB_ERROR_E2E_PLAN.md",
       "sha256_prefix": "0b0c76e57b4c1cf6",
       "size_bytes": "3769",
+      "type": "design"
+    },
+    {
+      "name": "STO_KEY_01_IMPLEMENTATION_PLAN.md",
+      "sha256_prefix": "d6fae9a49221f204",
+      "size_bytes": "1993",
+      "type": "design"
+    },
+    {
+      "name": "SVR-SAGA-AUDIT-01-plan.md",
+      "sha256_prefix": "5067cb011e4d340f",
+      "size_bytes": "1617",
       "type": "design"
     },
     {
@@ -1306,6 +1444,12 @@
       "name": "TRANSACTION_BOUNDED_FINALIZATION_PLAN.md",
       "sha256_prefix": "3979336795b33f36",
       "size_bytes": "825",
+      "type": "design"
+    },
+    {
+      "name": "TRANSACTION_READ_FAILURE_VERIFICATION_PLAN.md",
+      "sha256_prefix": "b7d75d1324ec2944",
+      "size_bytes": "1466",
       "type": "design"
     },
     {
@@ -1475,6 +1619,12 @@
       "sha256_prefix": "9edaa3c36e18a337",
       "size_bytes": "7739",
       "type": "checklist"
+    },
+    {
+      "name": "WIKI_OWNER_ENVIRONMENT_APPROVAL_PLAN.md",
+      "sha256_prefix": "505d7d9b7237a8d6",
+      "size_bytes": "1224",
+      "type": "design"
     },
     {
       "name": "WORKFLOW_ACTIVATION_REPORT.md",
@@ -3433,22 +3583,22 @@
     ]
   },
   "developer_wiki": {
-    "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-12-21\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `e73a3ba4977fe9fc`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
+    "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-12-31\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `e73a3ba4977fe9fc`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
     "module_api_count": 80,
-    "source_count": 9728,
-    "wiki_generated_at": "2026-12-21T10:40:56+00:00",
-    "wiki_source_hash": "6d81a92b6721b0b2d8a27dd8f2bba19ff9a54a24927f748fde8d060dea12b85f"
+    "source_count": 9766,
+    "wiki_generated_at": "2026-12-31T08:02:01+00:00",
+    "wiki_source_hash": "8f598f533342d2106edb0fc6b49fa34199fe2480100249175b7e2df853b2c5ea"
   },
   "documentation_sources": [
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "0a147aa9c8ba798f"
+      "sha256_prefix": "6c651744a91e87c6"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "df5bc7908a5ec443"
+      "sha256_prefix": "9ecb38a671d3d635"
     },
     {
       "category": "governance",
@@ -3463,7 +3613,7 @@
     {
       "category": "governance",
       "path": "RELEASE_STRATEGY.md",
-      "sha256_prefix": "961f0614b9559143"
+      "sha256_prefix": "293e05d5c88a1f3f"
     },
     {
       "category": "governance",
@@ -3563,7 +3713,7 @@
     {
       "category": "docs",
       "path": "docs/CI_CD_WORKFLOWS.md",
-      "sha256_prefix": "7da2dbc932ae1467"
+      "sha256_prefix": "3698f734fa46995f"
     },
     {
       "category": "docs",
@@ -5408,12 +5558,12 @@
     {
       "category": "docs",
       "path": "docs/ci-cd/workflows-inventory.md",
-      "sha256_prefix": "ca6c0ee61d354686"
+      "sha256_prefix": "29e83f85c650f5ca"
     },
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "92bc79f7bcd5ba54"
+      "sha256_prefix": "3e1506b311656bf7"
     },
     {
       "category": "docs",
@@ -6468,7 +6618,7 @@
     {
       "category": "docs",
       "path": "docs/governance/PUBLISH_WORKFLOW_AUDIT_2026-09-23.md",
-      "sha256_prefix": "5539045ed9ccfa30"
+      "sha256_prefix": "c03640a43af4f8c9"
     },
     {
       "category": "docs",
@@ -6483,7 +6633,7 @@
     {
       "category": "docs",
       "path": "docs/governance/RELEASE_GOVERNANCE.md",
-      "sha256_prefix": "e60077b0644dc80d"
+      "sha256_prefix": "13ade1d482dcf240"
     },
     {
       "category": "docs",
@@ -6558,7 +6708,7 @@
     {
       "category": "docs",
       "path": "docs/governance/WIKI_PUBLISH_TRACKING_GUIDE.md",
-      "sha256_prefix": "6fd0a48d3808c667"
+      "sha256_prefix": "e0adcde3883aec02"
     },
     {
       "category": "docs",
@@ -8183,7 +8333,7 @@
     {
       "category": "docs",
       "path": "docs/operations/MATURITY_AUTOMATION_RUNBOOK.md",
-      "sha256_prefix": "2f998251264b55d9"
+      "sha256_prefix": "92fd31458420c181"
     },
     {
       "category": "docs",
@@ -9233,7 +9383,7 @@
     {
       "category": "docs",
       "path": "docs/security/DOXYGEN_DOCUMENTATION_STATUS.md",
-      "sha256_prefix": "1f536528cacdef03"
+      "sha256_prefix": "840facdceecc23e4"
     },
     {
       "category": "docs",
@@ -9956,7 +10106,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-28T07:11:44.462724+00:00",
+  "generated_at": "2027-01-01T12:29:00.605677+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -11863,18 +12013,18 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "0a147aa9c8ba798f",
+    "ARCHITECTURE.md": "6c651744a91e87c6",
     "FUTURE_ENHANCEMENTS.md": "4871a78dde9d6355",
-    "ROADMAP.md": "df5bc7908a5ec443",
+    "ROADMAP.md": "9ecb38a671d3d635",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "1a2927624982591a",
     "ai_context/api_contracts/": "575cace3a94de55a",
-    "ai_context/developer_llm_wiki/": "19785180711473e5",
-    "ai_working/": "f6cc77daa550013b",
-    "docs/": "e7c765dcc0ba8e07"
+    "ai_context/developer_llm_wiki/": "c6f8ea1fbc84ea8a",
+    "ai_working/": "40b887f10fb3dd33",
+    "docs/": "d7888bc0ac2e85a3"
   },
   "statistics": {
-    "ai_working_artifact_count": 481,
+    "ai_working_artifact_count": 506,
     "documentation_source_count": 1303,
     "isolated_module_count": 31,
     "modules_with_api_contracts": 6,

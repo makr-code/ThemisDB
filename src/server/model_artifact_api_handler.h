@@ -36,8 +36,9 @@ public:
      *        non-empty tenant-bound collection to be captured from one RocksDB snapshot;
      *        verification failures reject the request.
      * @throws std::invalid_argument if the storage is unavailable or a limit is not positive.
-     * @note This adapter derives tenant scope only from an authorized token result. It does
-     *       not validate model serialization formats or make stored bytes serveable.
+     * @note This adapter derives tenant scope only from an authorized token result. The
+     *       lifecycle store admits only trained AutoML and fitted forecast snapshots;
+     *       publication does not automatically activate the in-memory serving registry.
      *       Physical purge requires the separate `analytics:artifacts:purge` scope.
      */
     ModelArtifactApiHandler(
@@ -80,7 +81,7 @@ private:
         std::string& actor_id,
         http::response<http::string_body>& error) const;
 
-    void auditLifecycleEvent(
+    [[nodiscard]] bool auditLifecycleEvent(
         ::themis::utils::SecurityEventType event_type,
         const std::string& actor_id,
         const std::string& resource,

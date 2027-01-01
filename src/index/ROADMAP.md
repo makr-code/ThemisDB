@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-26"
+Last Updated: "2026-12-28"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -357,6 +357,11 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   mixed batch/transaction waiting. Raw-storage writers, multiple wrapper
   instances over the same database and injected iterator/staging/commit fault
   evidence remain outside this bounded closure.
+  Progress (2026-12-28): the exact index-focused CTest passed 43/43 cases,
+  refreshing bounded staged-write, uniqueness, failure-poisoning and reopen
+  evidence. The item remains `[~]` because raw-storage writers, multiple
+  wrapper instances, sanitizer/power-loss, cross-process/deployment and full
+  release-hardware gates are not closed by this focused run.
 - [~] **P0: Fail closed on unique-index scan errors** (Target: v2.5.0).
   `updateIndexesForPut_` previously used an unchecked prefix-scan outcome in
   both batch and transaction overloads when checking regular, composite,
@@ -743,23 +748,26 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
     authoritative source records, reject unowned legacy vectors (no dual-read
     or key parsing), and prove same-PK/cross-collection candidate, score, and
     document non-interference before widening candidates.
-  - Transactional cache publication remains open. A correct design must tie
-    committed storage and all search-visible cache/HNSW/ANN state to a shared,
-    namespace-safe generation or equivalent ordering mechanism, across manager
-    instances and every writer. `getRawDB()` and `getDB()` expose writes that
-    bypass wrapper hooks; a wrapper-only callback cannot fence those writes.
-    Legacy vector-key prefixes cannot alone establish namespace ownership.
-  - External batch and MVCC staging must not publish. Current manager overloads
-    reject add/update/delete before staging for every backend; preserve this
-    fail-closed boundary until commit-aware publication is implemented.
-    Successful commits must
-    become visible in storage commit order, not staging or callback order;
-    rollback, failed commit, destruction, nested savepoint rollback and
-    savepoint pop must preserve the corresponding staged write set. The design
-    must also order pending encrypted direct writes, handle wrapper/manager/DB
-    lifetimes, and define a lock order avoiding manager-to-storage versus
-    storage-to-manager deadlocks. Search must not observe the interval between
-    storage commit and publication, including publication failures.
+  - The first bounded transactional slice is implemented for strict scoped
+    vectors: the manager-owned `TransactionDB` path stages TVOWN record,
+    generation and manifest together, and publishes cache/HNSW only after a
+    confirmed commit. Reads fail closed while a transaction decision is
+    pending; rollback, savepoint rollback and confirmed commit-failure cleanup
+    discard publication callbacks. Focused real-RocksDB cross-domain commit,
+    rollback, restart and fault-injection tests are registered.
+    The separate host read operation consumes the same exact scoped binding
+    through a checked point read: confirmed absence, malformed ownership,
+    storage/corruption and manager inconsistency are distinct from success.
+    It does not use the unscoped/global manager or fall back to another index.
+    The isolated cross-domain host restart/failure CTest passed; production
+    ingress and multi-collection lifecycle evidence remain execution-gated.
+  - Broader cache-publication acceptance remains open across manager
+    instances, raw `getRawDB()`/`getDB()` writers, external write batches,
+    alternative ANN backends, encrypted direct-write buffering and process
+    migration. `getRawDB()` and `getDB()` still bypass wrapper hooks, and legacy
+    vector-key prefixes cannot establish namespace ownership. Do not widen the
+    transactional contract until those lifetimes, fences and publication
+    failures are covered.
   - Invalidating a local cache is not a complete recovery: the non-HNSW scan
     uses a different prefix and cannot prove ownership, HNSW rebuild is guarded,
     and `IAnnIndex` has no replace/delete operation. A solution needs verified

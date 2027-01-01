@@ -43,8 +43,6 @@
     {"file": ".github/workflows/reusable-release-approval-comment-gate.yml", "kind": "issue-comment", "owner": "Release Team", "removal_target": "P1 feedback-router migration"},
     {"file": ".github/workflows/reusable-release-approval-comment-gate.yml", "kind": "issue-label-add", "owner": "Release Team", "removal_target": "P1 feedback-router migration"},
     {"file": ".github/workflows/test-helm-chart.yml", "kind": "issue-comment", "owner": "CI Team", "removal_target": "P1 feedback-router migration"},
-    {"file": ".github/workflows/wave-a-gpu-phase3-baseline-execution.yml", "kind": "issue-comment", "owner": "GPU Team", "removal_target": "P1 feedback-router migration"},
-    {"file": ".github/workflows/wiki-publish-from-issue.yml", "kind": "issue-comment", "owner": "Documentation Team", "removal_target": "P1 feedback-router migration"},
-    {"file": ".github/workflows/wiki-publish-from-issue.yml", "kind": "issue-update", "owner": "Documentation Team", "removal_target": "P1 feedback-router migration"}
+    {"file": ".github/workflows/wave-a-gpu-phase3-baseline-execution.yml", "kind": "issue-comment", "owner": "GPU Team", "removal_target": "P1 feedback-router migration"}
   ]
 }

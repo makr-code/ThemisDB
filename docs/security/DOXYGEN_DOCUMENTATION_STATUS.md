@@ -145,8 +145,8 @@ HSMSignatureResult sign(const std::vector<uint8_t>& data,
 **Documentation Coverage:** ✅ **100%**
 
 **Key Functions Documented:**
-- `PKIKeyProvider::PKIKeyProvider()` - Constructor with PKI client
-- `PKIKeyProvider::rotateDEK()` - Rotate Data Encryption Key
+- `PKIKeyProvider::PKIKeyProvider()` - RocksDB-local authority constructor
+- `PKIKeyProvider::rotateDEK()` - Atomically rotate and persist the active DEK
 - `PKIKeyProvider::getCurrentDEKVersion()` - Get current DEK version
 - `PKIKeyProvider::getGroupDEK()` - Get group-specific DEK
 - `PKIKeyProvider::rotateGroupDEK()` - Rotate group DEK

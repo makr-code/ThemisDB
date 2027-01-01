@@ -3,7 +3,7 @@
 #include "server/policy_engine.h"
 #if THEMIS_ENABLE_LLM
 #include "llm/agent_skills_host_runtime.h"
-#include "llm/llm_plugin_manager.h"
+#include "../llm/runtime_slot_test_support.h"
 #endif
 #include "storage/rocksdb_wrapper.h"
 #include "index/secondary_index.h"
@@ -190,24 +190,27 @@ private:
     std::shared_ptr<AgentSkillsInferenceCapture> capture_;
 };
 
-class AgentSkillsTestPluginRegistration final {
+class AgentSkillsTestRuntimeRegistration final {
 public:
-    explicit AgentSkillsTestPluginRegistration(
+    AgentSkillsTestRuntimeRegistration(
+        std::shared_ptr<themis::llm::AgentSkillsHostRuntime> runtime,
         std::shared_ptr<AgentSkillsInferenceCapture> capture)
-        : manager_(themis::llm::LLMPluginManager::instance()) {
-        manager_.registerPlugin(
-            name_, std::make_unique<AgentSkillsHttpFakePlugin>(
-                       std::move(capture)));
-        manager_.setDefaultPlugin(name_);
+        : runtime_(std::move(runtime)) {
+        auto plugin = std::make_shared<AgentSkillsHttpFakePlugin>(
+            std::move(capture));
+        manager_ = themis::llm::test::makeRuntimePlugin(
+            std::move(plugin), "default", runtime_slot_id_);
+        runtime_->setRuntimeSlotManager(manager_, runtime_slot_id_);
     }
 
-    ~AgentSkillsTestPluginRegistration() {
-        manager_.unregisterPlugin(name_);
+    ~AgentSkillsTestRuntimeRegistration() {
+        runtime_->setRuntimeSlotManager(nullptr, {});
     }
 
 private:
-    themis::llm::LLMPluginManager& manager_;
-    const std::string name_ = "agent-skills-http-route-test";
+    std::shared_ptr<themis::llm::AgentSkillsHostRuntime> runtime_;
+    std::shared_ptr<themis::llm::RuntimeSlotManager> manager_;
+    const std::string runtime_slot_id_ = "agent-skills-http-route-test";
 };
 #endif
 
@@ -830,7 +833,8 @@ TEST_F(RouteAuthorizationIngress, AgentSkillsRoutesRequirePolicyAndPinRevisions)
     auto stale_revision = catalog->front().revision_sha256;
     stale_revision.front() = stale_revision.front() == '0' ? '1' : '0';
     auto capture = std::make_shared<AgentSkillsInferenceCapture>();
-    AgentSkillsTestPluginRegistration plugin_registration(capture);
+    AgentSkillsTestRuntimeRegistration runtime_registration(
+        skills_runtime_, capture);
     http::request<http::string_body> post{
         http::verb::post, "/api/v1/agent/skills", 11};
     post.set(http::field::authorization, "Bearer skills");
@@ -987,7 +991,8 @@ TEST_F(RouteAuthorizationIngress, AgentSkillsInferenceDrainsBeforeServerStopRetu
 
     auto capture = std::make_shared<AgentSkillsInferenceCapture>();
     capture->block_inference = true;
-    AgentSkillsTestPluginRegistration plugin_registration(capture);
+    AgentSkillsTestRuntimeRegistration runtime_registration(
+        skills_runtime_, capture);
     server_->start();
 
     constexpr std::size_t request_count = 2;

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-31"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -50,6 +50,23 @@ The manager also supports listing, `autoLoadPlugins()`, hot-plug controls,
 reload listeners, diagnostics, and attaching a non-owning health monitor. See
 [`plugin_manager.h`](../../include/plugins/plugin_manager.h) for parameter
 contracts and ownership notes.
+
+## SAGA audit HTTP provider
+
+[`saga_audit_provider.h`](../../include/plugins/saga_audit_provider.h) defines
+public contract version 1. `ISagaAuditProvider::contractVersion()` must equal
+`kSagaAuditProviderContractVersion`; `HttpServer` rejects a mismatched provider
+before any operation. The four operations return
+`SagaAuditHttpResult { status_code, body }` for list, detail, verify, and flush.
+The external provider owns persistence, signing/verification, producer wiring,
+and lifecycle and must be safe for concurrent request calls.
+
+An implementation is registered through
+`HttpServer::Config::saga_audit_provider` before listener publication. This
+repository intentionally contains no concrete implementation or fallback.
+The server applies the route auth gates and publishes a valid provider
+status/body exactly; absent/unsupported providers are 503, provider exceptions
+or contract violations are 502, and an error-shaped 2xx result is rejected.
 
 ## Manifest and lifecycle contract
 

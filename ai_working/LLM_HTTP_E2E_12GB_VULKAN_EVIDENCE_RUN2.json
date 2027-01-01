@@ -1,0 +1,189 @@
+{
+  "context": {
+    "date": "2026-12-29T17:48:25.257281Z",
+    "host_name": "DESKTOP-712S8LO",
+    "num_cpus": 20,
+    "mhz_per_cpu": null,
+    "caches": {},
+    "library_version": "themisdb-llm-http-e2e-v1",
+    "library_build_type": "unknown",
+    "json_schema_version": 1,
+    "themisdb": {
+      "source_commit": "6e86716f278233c2488c6e1418f4398ecd9c875c",
+      "source_dirty": false,
+      "endpoint": "http://127.0.0.1:18765",
+      "server_binary_sha256": "3f2decab227fef1486d801b285b4c89703b8d906eb55fb22f5ffee5cded0f831",
+      "model_sha256": "1194192cf2a187eb02722edcc3f77b11d21f537048ce04b67ccf8ba78863006a",
+      "request_sha256": "6c4f08e81c0d55bb8dc596fe330404b2c6bfed5df505bb2ccf830aaac4f02c44",
+      "workload_id": "themisdb:e2e/llm-http-native-inference@1"
+    }
+  },
+  "benchmarks": [
+    {
+      "name": "ThemisLLMHttpE2E/NativeInference/concurrency_1/max_tokens_16",
+      "run_name": "ThemisLLMHttpE2E/NativeInference/concurrency_1/max_tokens_16",
+      "run_type": "iteration",
+      "repetition_index": 0,
+      "real_time": 54767.57459999499,
+      "time_unit": "ms",
+      "client_e2e_ms": 54767.57459999499,
+      "backend_e2e_ms": 54762.7421875,
+      "e2e_ms": 54762.7421875,
+      "ttft_ms": 23174.9905,
+      "tpot_ms": 1974.2065625,
+      "generated_tokens": 16,
+      "prompt_tokens": 9,
+      "generated_tokens_per_second": 0.292169451713562,
+      "items_per_second": 0.01825897910038345,
+      "finish_reason": "length",
+      "http_status": 200
+    },
+    {
+      "name": "ThemisLLMHttpE2E/NativeInference/concurrency_1/max_tokens_16",
+      "run_name": "ThemisLLMHttpE2E/NativeInference/concurrency_1/max_tokens_16",
+      "run_type": "iteration",
+      "repetition_index": 1,
+      "real_time": 59783.90110000328,
+      "time_unit": "ms",
+      "client_e2e_ms": 59783.90110000328,
+      "backend_e2e_ms": 59779.12109375,
+      "e2e_ms": 59779.12109375,
+      "ttft_ms": 30392.6998,
+      "tpot_ms": 1836.62034375,
+      "generated_tokens": 16,
+      "prompt_tokens": 9,
+      "generated_tokens_per_second": 0.2676519751548767,
+      "items_per_second": 0.016726911118216493,
+      "finish_reason": "length",
+      "http_status": 200
+    },
+    {
+      "name": "ThemisLLMHttpE2E/NativeInference/concurrency_1/max_tokens_16",
+      "run_name": "ThemisLLMHttpE2E/NativeInference/concurrency_1/max_tokens_16",
+      "run_type": "iteration",
+      "repetition_index": 2,
+      "real_time": 53918.36560000229,
+      "time_unit": "ms",
+      "client_e2e_ms": 53918.36560000229,
+      "backend_e2e_ms": 53912.8203125,
+      "e2e_ms": 53912.8203125,
+      "ttft_ms": 23232.1755,
+      "tpot_ms": 1917.5074,
+      "generated_tokens": 16,
+      "prompt_tokens": 9,
+      "generated_tokens_per_second": 0.2967754304409027,
+      "items_per_second": 0.01854655624056894,
+      "finish_reason": "length",
+      "http_status": 200
+    },
+    {
+      "name": "ThemisLLMHttpE2E/NativeInference/concurrency_1/max_tokens_16",
+      "run_name": "ThemisLLMHttpE2E/NativeInference/concurrency_1/max_tokens_16",
+      "run_type": "iteration",
+      "repetition_index": 3,
+      "real_time": 57106.12240000046,
+      "time_unit": "ms",
+      "client_e2e_ms": 57106.12240000046,
+      "backend_e2e_ms": 57100.25390625,
+      "e2e_ms": 57100.25390625,
+      "ttft_ms": 24654.4899,
+      "tpot_ms": 2027.82541875,
+      "generated_tokens": 16,
+      "prompt_tokens": 9,
+      "generated_tokens_per_second": 0.28020891547203064,
+      "items_per_second": 0.017511257251814245,
+      "finish_reason": "length",
+      "http_status": 200
+    },
+    {
+      "name": "ThemisLLMHttpE2E/NativeInference/concurrency_1/max_tokens_16",
+      "run_name": "ThemisLLMHttpE2E/NativeInference/concurrency_1/max_tokens_16",
+      "run_type": "iteration",
+      "repetition_index": 4,
+      "real_time": 61012.022299997625,
+      "time_unit": "ms",
+      "client_e2e_ms": 61012.022299997625,
+      "backend_e2e_ms": 61004.84765625,
+      "e2e_ms": 61004.84765625,
+      "ttft_ms": 30900.7204,
+      "tpot_ms": 1881.4535625,
+      "generated_tokens": 16,
+      "prompt_tokens": 9,
+      "generated_tokens_per_second": 0.26227423548698425,
+      "items_per_second": 0.016390212327055398,
+      "finish_reason": "length",
+      "http_status": 200
+    }
+  ],
+  "themisdb_llm_e2e": {
+    "schema_version": 1,
+    "kind": "themisdb.llm-http-e2e",
+    "workload_id": "themisdb:e2e/llm-http-native-inference@1",
+    "source": {
+      "repository": "ThemisDB-llm-e2e-benchmarks",
+      "commit": "6e86716f278233c2488c6e1418f4398ecd9c875c",
+      "dirty": false
+    },
+    "server": {
+      "endpoint": "http://127.0.0.1:18765",
+      "binary_sha256": "3f2decab227fef1486d801b285b4c89703b8d906eb55fb22f5ffee5cded0f831",
+      "reported_names": [
+        "THEMIS/0.1.0"
+      ]
+    },
+    "model_manifest": {
+      "model_id": "qwen3-coder_latest",
+      "aliases": [
+        "qwen3-coder-latest",
+        "qwen3-coder-30b-a3b"
+      ],
+      "sha256": "1194192cf2a187eb02722edcc3f77b11d21f537048ce04b67ccf8ba78863006a",
+      "architecture": "qwen3moe",
+      "quantization": "Q4_K_M",
+      "parameters": 30532122624
+    },
+    "model_file_sha256": "1194192cf2a187eb02722edcc3f77b11d21f537048ce04b67ccf8ba78863006a",
+    "hardware_manifest": {
+      "name": "windows-rtx3060-12gb-vulkan",
+      "platform": "Windows 11 Pro",
+      "cpu": "Intel(R) Core(TM) i9-10900K CPU @ 3.70GHz",
+      "gpu": "NVIDIA GeForce RTX 3060",
+      "gpu_memory_bytes": 12884901888,
+      "ram_bytes": 68645400576,
+      "backend": "Vulkan",
+      "driver": "32.0.16.1088",
+      "logical_processors": 20
+    },
+    "request": {
+      "sha256": "6c4f08e81c0d55bb8dc596fe330404b2c6bfed5df505bb2ccf830aaac4f02c44",
+      "prompt_sha256": "ee4a726dab6e1b3f1310fbbab9650e1f2c8e106754660dcc34d297d7519d8fd5",
+      "model": "qwen3-coder_latest",
+      "max_tokens": 16,
+      "temperature": 0.0,
+      "top_p": 1.0,
+      "route": "/api/v1/llm/inference",
+      "warmup_requests": 1,
+      "measured_requests": 5,
+      "concurrency": 1
+    },
+    "summary": {
+      "latency_ms_p50": 57106.12240000046,
+      "latency_ms_p95": 61012.022299997625,
+      "latency_ms_p99": 61012.022299997625,
+      "ttft_ms_p50": 24654.4899,
+      "ttft_ms_p95": 30900.7204,
+      "tpot_ms_p50": 1917.5074,
+      "tpot_ms_p95": 2027.82541875,
+      "output_tokens": 80,
+      "output_tokens_per_second_p50": 0.28020891547203064,
+      "aggregate_output_tokens_per_second": 0.27914383413600447,
+      "measured_elapsed_seconds": 286.59060390000377,
+      "warmup_requests_completed": 1,
+      "measured_requests_completed": 5
+    },
+    "release_evidence_ready": true,
+    "limitations": [
+      "server TTFT/TPOT are telemetry values, not independent client timing"
+    ]
+  }
+}

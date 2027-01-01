@@ -54,6 +54,16 @@ protected:
     std::filesystem::path db_path_;
 };
 
+TEST_F(LLMModelEnumerationTest, EncryptionRequiresExplicitProductionKeyProvider) {
+    LLMModelStorage::Config config;
+    config.enable_encryption = true;
+    config.key_provider = nullptr;
+
+    EXPECT_THROW(
+        (LLMModelStorage(config)),
+        std::invalid_argument);
+}
+
 // Test 1: listModels returns empty vector initially
 TEST_F(LLMModelEnumerationTest, ListModelsEmptyInitially) {
     auto models = storage_->listModels();

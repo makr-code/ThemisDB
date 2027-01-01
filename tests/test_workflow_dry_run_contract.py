@@ -155,9 +155,12 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         script = (ROOT / "scripts" / "run_wave_a_gpu_tests.sh").read_text(
             encoding="utf-8"
         )
-        self.assertIn("unset CMAKE_TOOLCHAIN_FILE VCPKG_ROOT", script)
-        self.assertGreaterEqual(script.count("-DTHEMIS_ENABLE_LLM=OFF"), 2)
-        self.assertGreaterEqual(script.count("-DCMAKE_TOOLCHAIN_FILE="), 2)
+        self.assertIn('set -euo pipefail', script)
+        self.assertIn("-DTHEMIS_BUILD_TESTS=ON", script)
+        self.assertIn("-DTHEMIS_ENABLE_LLM=OFF", script)
+        self.assertIn('ctest --test-dir "$build_dir"', script)
+        self.assertIn("--output", script)
+        self.assertNotIn("|| true", script)
 
     def test_heavy_analysis_uses_periodic_triggers_not_all_pushes(self) -> None:
         for name in ("msvc.yml", "build-sanitizer-nightly.yml", "wave-a-gpu-ci-execution.yml"):
@@ -204,11 +207,36 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertEqual(workflow["permissions"], {"actions": "read", "contents": "read"})
         job = workflow["jobs"]["inspect-latest-develop-evidence"]
         script = job["steps"][0]["run"]
-        self.assertIn("current develop commit", script)
-        self.assertIn(".head_sha == $sha", script)
+        self.assertIn("Current develop commit", script)
+        self.assertNotIn(".head_sha == $sha", script)
+        self.assertIn("Evidence commit", script)
         self.assertIn("Missing required CTest evidence artifact", script)
         self.assertIn("expired or has no expiry metadata", script)
         self.assertIn("for platform in linux windows", script)
+
+    def test_latest_ci_failure_contracts_are_explicit(self) -> None:
+        coverage = (
+            WORKFLOWS / "coverage-report-nightly.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("libtbb-dev", coverage)
+
+        sanitizer = load_workflow("build-sanitizer-nightly.yml")
+        self.assertIs(sanitizer["concurrency"]["cancel-in-progress"], False)
+        sanitizer_text = (WORKFLOWS / "build-sanitizer-nightly.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("--parallel 4", sanitizer_text)
+        self.assertNotIn("--parallel 8", sanitizer_text)
+
+        governance = (
+            WORKFLOWS / "compliance-governance-gates.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("--observe-only", governance)
+
+        cmake_dependencies = (
+            ROOT / "cmake" / "Dependencies.cmake"
+        ).read_text(encoding="utf-8")
+        self.assertIn("oneTBB is required when THEMIS_ENABLE_LLM=ON", cmake_dependencies)
 
     def test_mainline_windows_ctest_scopes_pushes_and_preserves_scheduled_full_suite(self) -> None:
         workflow = load_workflow("reusable-mainline-validation-gates.yml")
@@ -241,6 +269,30 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn("for platform in linux windows", artifact_check)
 
+    def test_mainline_linux_ctest_and_benchmarks_scope_push_runs(self) -> None:
+        workflow = load_workflow("reusable-mainline-validation-gates.yml")
+        linux = workflow["jobs"]["linux-ctest"]["with"]
+        benchmarks = workflow["jobs"]["benchmarks"]["with"]
+
+        self.assertIn("inputs.linux_full_suite", linux["build_command"])
+        self.assertIn("themis_release_critical_tests", linux["build_command"])
+        self.assertIn("inputs.linux_full_suite", linux["validation_command"])
+        self.assertIn("--label-regex release_critical", linux["validation_command"])
+        self.assertEqual(
+            linux["ctest_label_filter"],
+            "${{ inputs.linux_full_suite && '' || 'release_critical' }}",
+        )
+        self.assertIn("inputs.benchmark_full_suite", benchmarks["build_targets"])
+        self.assertIn("themis_benchmarks_all_eligible", benchmarks["build_targets"])
+        self.assertIn(
+            "themis_wave_a_server_query_storage_transaction_benchmarks",
+            benchmarks["build_targets"],
+        )
+        self.assertIn(
+            "themis_wave_a_search_index_tensor_graph_llm_benchmarks",
+            benchmarks["build_targets"],
+        )
+
         cmake_workflow = load_workflow("reusable-cmake-build.yml")
         summary_step = next(
             step
@@ -259,7 +311,14 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             workflow = load_workflow(name)
             matrix = workflow["jobs"]["build-matrix"]
             self.assertIn("cache_write_enabled", matrix["with"])
-            self.assertIn("github.event_name != 'workflow_run'", matrix["with"]["cache_write_enabled"])
+            if name == "release-nightly.yml":
+                self.assertIs(matrix["with"]["cache_write_enabled"], True)
+                self.assertIn("inputs.source_run_id == ''", matrix["if"])
+            else:
+                self.assertIn(
+                    "github.event_name != 'workflow_run'",
+                    matrix["with"]["cache_write_enabled"],
+                )
 
         matrix = load_workflow("release-build-matrix.yml")
         self.assertIn("cache_write_enabled", matrix[True]["workflow_call"]["inputs"])
@@ -285,43 +344,62 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertLessEqual(job["timeout-minutes"], 240)
         self.assertLessEqual(build["timeout-minutes"], job["timeout-minutes"] - 15)
 
-    def test_nightly_release_requires_successful_scheduled_mainline(self) -> None:
+    def test_nightly_release_is_explicitly_dispatched_by_package_gate(self) -> None:
         nightly = load_workflow("release-nightly.yml")
-        condition = nightly["jobs"]["check-changes"]["if"]
-        self.assertIn("workflow_run.event == 'schedule'", condition)
-        guard = nightly["jobs"]["check-changes"]["steps"][0]
+        guard = next(
+            step for step in nightly["jobs"]["check-changes"]["steps"]
+            if step.get("name") == "Validate scheduled Mainline dispatch identity"
+        )
         self.assertEqual(
-            guard["name"],
-            "Require successful scheduled Mainline producer",
+            guard["if"],
+            "inputs.source_run_id != ''",
         )
-        self.assertIn(
-            "github.event.workflow_run.conclusion",
-            guard["env"]["UPSTREAM_CONCLUSION"],
-        )
+        self.assertIn("inputs.source_run_id", guard["env"]["SOURCE_RUN_ID"])
+        self.assertIn('.event == "schedule"', guard["run"])
+        self.assertIn('.head_branch == "develop"', guard["run"])
+        self.assertIn('.head_sha == $sha', guard["run"])
         self.assertIn("exit 1", guard["run"])
-        self.assertIn('!= "success"', guard["run"])
-        mainline = load_workflow("release-mainline.yml")
-        triggers = mainline.get(True, mainline.get("on", {}))
+        triggers = nightly.get(True, nightly.get("on", {}))
         self.assertNotIn("workflow_run", triggers)
+        mainline = load_workflow("build-mainline.yml")
+        dispatch = mainline["jobs"]["dispatch-nightly-release"]
+        self.assertIn("github.event_name == 'schedule'", dispatch["if"])
+        self.assertIn(
+            "needs.step2-platform-matrix.outputs.runtime_gate_result == 'success'",
+            dispatch["if"],
+        )
 
     def test_nightly_reuses_exact_mainline_run_packages(self) -> None:
         nightly = load_workflow("release-nightly.yml")
         jobs = nightly["jobs"]
         build = jobs["build-matrix"]
         reuse = jobs["reuse-mainline-packages"]
-        self.assertIn("github.event_name == 'workflow_dispatch'", build["if"])
-        self.assertIn("github.event.workflow_run.conclusion == 'success'", reuse["if"])
+        self.assertIn("inputs.source_run_id == ''", build["if"])
+        self.assertIn("inputs.source_run_id != ''", reuse["if"])
         download = next(
             step for step in reuse["steps"]
             if step.get("name") == "Download exact Mainline package artifacts"
         )
-        self.assertIn("github.event.workflow_run.run_number", download["with"]["pattern"])
-        self.assertEqual(download["with"]["run-id"], "${{ github.event.workflow_run.id }}")
+        self.assertIn("inputs.source_run_number", download["with"]["pattern"])
+        self.assertEqual(download["with"]["run-id"], "${{ inputs.source_run_id }}")
         verify = next(
             step for step in reuse["steps"]
             if step.get("name") == "Verify reusable package identity"
         )
-        self.assertIn("github.event.workflow_run.head_sha", verify["env"]["SOURCE_SHA"])
+        self.assertIn("inputs.source_sha", verify["env"]["SOURCE_SHA"])
+        self.assertIn("reused-runtime-evidence", verify["run"])
+        self.assertIn("runtime-smoke.json", verify["run"])
+
+        mainline = load_workflow("build-mainline.yml")
+        evidence = mainline["jobs"]["update-nightly-release-evidence"]
+        self.assertIn("dispatch-nightly-release", evidence["needs"])
+        self.assertIn("validation-gates", evidence["needs"])
+        script = evidence["steps"][0]["with"]["script"]
+        self.assertIn("release-evidence-${tag}.json", script)
+        self.assertIn("deleteReleaseAsset", script)
+        self.assertIn("uploadReleaseAsset", script)
+        self.assertIn("immutable release package set", script)
+        self.assertNotIn("packages-", script)
 
     def test_scheduled_coverage_push_failures_are_visible(self) -> None:
         workflow = load_workflow("coverage-report-nightly.yml")
@@ -418,7 +496,9 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                         "BUILD_STATUS": str(build_status),
                     }
                     result = subprocess.run(
-                        ["bash", "-c", gate["build_command"]],
+                        ["bash", "-c", gate["build_command"].replace(
+                            "${{ inputs.linux_full_suite }}", "true"
+                        )],
                         cwd=root, env=env, capture_output=True, text=True,
                     )
                     self.assertEqual(result.returncode, build_status, result.stderr)
@@ -472,7 +552,13 @@ class WorkflowDryRunContractTests(unittest.TestCase):
 
             def run(command: str) -> subprocess.CompletedProcess:
                 return subprocess.run(
-                    ["bash", "-c", command], cwd=root, env=env, capture_output=True, text=True,
+                    ["bash", "-c", command.replace(
+                        "${{ inputs.linux_full_suite }}", "true"
+                    )],
+                    cwd=root,
+                    env=env,
+                    capture_output=True,
+                    text=True,
                 )
 
             built = run(gate["build_command"])
@@ -521,7 +607,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                 self.assertEqual(summary_job["permissions"], {"contents": "read"})
 
                 steps = summary_job["steps"]
-                self.assertEqual(steps[0]["uses"], "actions/checkout@v5")
+                self.assertEqual(steps[0]["uses"], "actions/checkout@v7")
                 self.assertIs(steps[0]["with"]["persist-credentials"], False)
                 self.assertEqual(steps[1]["uses"], "./.github/actions/write-run-summary")
                 self.assertEqual(steps[1]["with"]["job-results"], "${{ toJSON(needs) }}")
@@ -568,7 +654,6 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             "release-linux-distribution.yml",
             "release-windows-distribution.yml",
             "release-winget.yml",
-            "wiki-pr-gate.yml",
         )
         reusable_workflows = (
             "release-changelog.yml",
@@ -772,7 +857,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_run'", advance["run"])
         self.assertIn("inputs.dry_run == false", advance["run"])
         self.assertIn("--apply", advance["run"])
-        self.assertEqual(advance["env"]["GH_TOKEN"], "${{ github.token }}")
+        self.assertEqual(advance["env"]["GH_TOKEN"], "${{ secrets.THEMIS_TOKEN }}")
         self.assertEqual(
             advance["env"]["COPILOT_OAUTH_TOKEN"],
             "${{ secrets.THEMIS_TOKEN }}",
@@ -1495,7 +1580,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
 
         jobs = workflow["jobs"]
         self.assertIn("inputs.dry_run != true", jobs["mark-release-pending"]["if"])
-        self.assertIn("'schedule'", jobs["mark-release-pending"]["if"])
+        self.assertIn("inputs.source_run_id != ''", jobs["reuse-mainline-packages"]["if"])
 
         release_steps = jobs["publish-release"]["steps"]
         create_release = next(step for step in release_steps if step.get("name") == "Create GitHub Release")
@@ -1905,16 +1990,46 @@ class WorkflowDryRunContractTests(unittest.TestCase):
 
     def test_wiki_dry_run_still_builds_and_validates_without_mutation(self) -> None:
         workflow = load_workflow("publish-wiki.yml")
-        steps = workflow["jobs"]["publish-wiki"]["steps"]
+        build_job = workflow["jobs"]["build-wiki"]
+        steps = build_job["steps"]
         build = next(step for step in steps if step.get("id") == "build")
         validation = next(step for step in steps if step.get("id") == "linkcheck")
 
         self.assertIn("--output /tmp/wiki-staging", build["run"])
+        self.assertEqual(
+            steps[0]["with"]["ref"],
+            "${{ github.event.workflow_run.head_sha || github.sha }}",
+        )
         self.assertNotIn("--dry-run", build["run"])
         self.assertNotIn("if", validation)
+        self.assertEqual(build_job["permissions"], {"contents": "read"})
+        artifact = next(
+            step for step in steps if step.get("name") == "Upload validated wiki staging"
+        )
+        self.assertEqual(artifact["uses"], "actions/upload-artifact@v5")
+        self.assertEqual(artifact["with"]["path"], "/tmp/wiki-publication/")
+        self.assertNotIn("issues: write", str(build_job))
 
-        publish = next(step for step in steps if step.get("id") == "publish")
-        self.assertIn("steps.build.outputs.is_dry_run != 'true'", publish["if"])
+        publish_job = workflow["jobs"]["publish-wiki"]
+        self.assertEqual(publish_job["environment"], {"name": "wiki-production"})
+        self.assertIn("inputs.dry_run != true", publish_job["if"])
+        self.assertEqual(publish_job["needs"], "build-wiki")
+        self.assertEqual(publish_job["permissions"], {"contents": "write", "actions": "read"})
+        policy = publish_job["steps"][1]
+        self.assertEqual(
+            policy["uses"],
+            "./.github/actions/verify-owner-environment",
+        )
+        self.assertEqual(policy["with"]["environment-name"], "wiki-production")
+        download = publish_job["steps"][2]
+        self.assertEqual(download["uses"], "actions/download-artifact@v5")
+        self.assertEqual(
+            download["with"]["name"],
+            "${{ needs.build-wiki.outputs.staging_artifact }}",
+        )
+        publish = next(step for step in publish_job["steps"] if step.get("id") == "publish")
+        self.assertIn('WIKI_STAGING_DIR="/tmp/wiki-approved/staging"', publish["run"])
+        self.assertNotIn("build_wiki.py", publish["run"])
 
     def test_architecture_dry_run_still_generates_and_validates(self) -> None:
         workflow = load_workflow("maintenance-architecture-ci.yml")
@@ -2052,20 +2167,6 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             self.assertIn("unrelated conflicts", conflict.stdout)
             self.assertEqual(git("rev-parse", f"refs/remotes/origin/{branch}"), branch_tip)
 
-    def test_manual_wiki_gate_dry_run_suppresses_issue_mutations(self) -> None:
-        workflow = load_workflow("wiki-pr-gate.yml")
-        steps = workflow["jobs"]["wiki_pr_gate"]["steps"]
-        issue_steps = [
-            step for step in steps
-            if step.get("uses") == "./.github/actions/status-flags-and-issues"
-        ]
-
-        self.assertEqual(len(issue_steps), 3)
-        for step in issue_steps:
-            with self.subTest(step=step["name"]):
-                self.assertIn("inputs.dry_run == true", step["if"])
-                self.assertIn("workflow_dispatch", step["if"])
-
     def test_housekeeping_dry_run_previews_recommendation_comments(self) -> None:
         workflow = load_workflow("maintenance-housekeeping.yml")
         self.assertEqual(workflow["permissions"], {})
@@ -2093,7 +2194,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             with self.subTest(job=job_name):
                 checkout = next(
                     step for step in workflow["jobs"][job_name]["steps"]
-                    if step.get("uses") == "actions/checkout@v5"
+                    if step.get("uses") == "actions/checkout@v7"
                 )
                 self.assertEqual(checkout["with"]["ref"], base_ref)
                 self.assertIs(checkout["with"]["persist-credentials"], False)
@@ -2502,33 +2603,12 @@ async function exercise(operation, existing, allowMissing = false, existingState
         )
         self.assertEqual(issue_sync["jobs"]["run-summary"]["permissions"], {"contents": "read"})
 
-        wiki_publish = load_workflow("wiki-publish-from-issue.yml")
+        wiki_publish = load_workflow("publish-wiki.yml")
         self.assertEqual(wiki_publish["permissions"], {"contents": "read"})
         self.assertEqual(
-            wiki_publish["jobs"]["wiki_publish_from_issue"]["permissions"],
-            {"contents": "write", "issues": "write"},
+            wiki_publish["jobs"]["publish-wiki"]["permissions"],
+            {"contents": "write", "actions": "read"},
         )
-        self.assertEqual(wiki_publish["jobs"]["run-summary"]["permissions"], {"contents": "read"})
-
-    def test_wiki_publish_uses_only_trusted_bot_branch_metadata(self) -> None:
-        workflow = load_workflow("wiki-publish-from-issue.yml")
-        steps = workflow["jobs"]["wiki_publish_from_issue"]["steps"]
-        extraction = next(
-            step for step in steps
-            if step.get("id") == "extract_branch"
-        )
-        script = extraction["with"]["script"]
-        self.assertIn("comment.user?.login === 'github-actions[bot]'", script)
-        self.assertIn("wiki-run-[0-9]+", script)
-        self.assertIn("core.setFailed", script)
-        build = next(step for step in steps if step.get("name") == "Build wiki staging")
-        self.assertEqual(
-            build["env"]["SOURCE_BRANCH"],
-            "${{ steps.extract_branch.outputs.source_branch }}",
-        )
-        self.assertNotIn("${{ steps.extract_branch.outputs.source_branch }}", build["run"])
-        self.assertIn('git check-ref-format --branch "$SOURCE_BRANCH"', build["run"])
-        self.assertIn("refs/heads/${SOURCE_BRANCH}", build["run"])
 
     def test_maintenance_issue_triage_dry_run_preserves_analysis_and_scheduled_writes(self) -> None:
         workflow = load_workflow("maintenance-issues.yml")

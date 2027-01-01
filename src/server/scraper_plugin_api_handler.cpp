@@ -50,12 +50,18 @@ ScraperPluginApiHandler::ScraperPluginApiHandler(
     std::shared_ptr<RocksDBWrapper>                          storage,
     std::shared_ptr<themis::AuthMiddleware>                  auth,
     std::shared_ptr<themis::scraper::IScraperJSRenderer>     renderer,
-    std::shared_ptr<themis::scraper::IScraperMetadataWriter> writer)
+    std::shared_ptr<themis::scraper::IScraperMetadataWriter> writer,
+    themis::scraper::UrlPolicy                               url_policy)
     : storage_(std::move(storage))
     , auth_(std::move(auth))
     , renderer_(std::move(renderer))
     , writer_(std::move(writer))
+    , url_policy_(std::move(url_policy))
 {
+    if (!url_policy_.hasWhitelist()) {
+        throw std::invalid_argument(
+            "Scraper HTTP API requires an explicit URL allowlist");
+    }
 }
 
 ScraperPluginApiHandler::~ScraperPluginApiHandler() = default;
@@ -162,6 +168,15 @@ http::response<http::string_body> ScraperPluginApiHandler::handleCrawl(
             resp.prepare_payload();
             return resp;
         }
+        if (!url_policy_.isAllowed(url)) {
+            http::response<http::string_body> resp{
+                http::status::forbidden, req.version()};
+            resp.set(http::field::content_type, "application/json");
+            resp.body() =
+                R"({"error":"URL is not permitted by scraper egress policy"})";
+            resp.prepare_payload();
+            return resp;
+        }
 
         themis::scraper::JsRenderRequest render_req;
         render_req.url = url;
@@ -171,7 +186,17 @@ http::response<http::string_body> ScraperPluginApiHandler::handleCrawl(
             render_req.headers = body["headers"].get<std::map<std::string, std::string>>();
         }
         if (body.contains("extra_args") && body["extra_args"].is_array()) {
-            render_req.extra_args = body["extra_args"].get<std::vector<std::string>>();
+            const auto extra_args =
+                body["extra_args"].get<std::vector<std::string>>();
+            if (!extra_args.empty()) {
+                http::response<http::string_body> resp{
+                    http::status::bad_request, req.version()};
+                resp.set(http::field::content_type, "application/json");
+                resp.body() =
+                    R"({"error":"Renderer extra_args are not accepted by the HTTP API"})";
+                resp.prepare_payload();
+                return resp;
+            }
         }
 
         const auto result = renderer_->render(render_req);

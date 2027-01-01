@@ -1,16 +1,16 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-09"
-Last Updated: "2026-12-25"
+Last Updated: "2026-12-30"
 Status: "active"
 AI_Used: true
-AI_Models: "unknown"
+AI_Models: "MAI Code 2"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Team"
 ---
 
-Exact model backend not verifiable from final document text alone.
+Exact model backend: MAI Code 2 (`mai-code-2`).
 
 # Workflow Optimization Contract
 
@@ -33,19 +33,18 @@ Canonical references:
 
 ## Measured Baseline
 
-The local source tree contains 112 workflow YAML files with 426 jobs and
-44,055 lines. The trigger graph includes 31 PR workflows, 16 push workflows,
-40 scheduled workflows, 77 dispatch workflows, 28 reusable entry points, and
-12 `workflow_run` consumers. No workflow accepts both `push` and
+The local source tree contains 114 workflow YAML files with 427 jobs and
+44,364 lines. The trigger graph includes 30 PR workflows, 15 push workflows,
+45 scheduled workflows, 81 dispatch workflows, 28 reusable entry points, and
+9 `workflow_run` consumers. No workflow accepts both `push` and
 `pull_request`; validation and post-merge paths are now separated.
 
-The checked-in job-outcome manifest covers all 112 workflows and 426 jobs.
+The checked-in job-outcome manifest covers all 114 workflows and 427 jobs.
 
 The initial GitHub API inventory returned 124 active entries on 2026-12-19.
-Ten confirmed stale paths were then disabled. The current live inventory is
-121 active entries: 112 local workflows, five superseded paths awaiting cutover
-after merge, and four platform/dynamic entries. This discrepancy is a
-cutover checklist, not evidence that all active entries execute.
+Ten confirmed stale paths were then disabled. That remote inventory is retained
+as historical cutover evidence; the checked-out source inventory is now
+114 workflows and must be rechecked remotely before publication-state claims.
 
 ## Optimization Objective
 
@@ -197,7 +196,7 @@ Each optimization change must prove:
 
 | Priority | Candidate | Gate before change |
 |---|---|---|
-| P0 | Generate registry and workflow-call graph from source | Compare generated output with 112-file inventory |
+| P0 | Generate registry and workflow-call graph from source | Compare generated output with 114-file inventory |
 | P1 | Normalize Mainline, Nightly, and Packaging artifact reuse and fallback reporting | Producer/consumer contract tests |
 | P1 | Route remaining eligible direct CMake/CTest jobs through the reusable build engine | Hardware/tooling exception review |
 | P2 | Split oversized mixed-responsibility workflows into reusable policy/build/report stages | No increase in top-level entry points without owner approval |
@@ -229,11 +228,11 @@ Each optimization change must prove:
   lanes, while preserving existing budgets.
 - The deprecated `codeql.yml` no-op stub was removed; `security-codeql.yml`
   remains the sole local CodeQL workflow.
-- `tools/ci/analyze_workflows.py` now generates the complete 112-workflow
+- `tools/ci/analyze_workflows.py` now generates the complete 114-workflow
   inventory, including timeout budgets, and three unreferenced composite
   actions (`setup-python-script`, `capture-build-errors`,
   `manage-governance-issue`) were retired in favor of canonical tools/actions.
-- All 112 workflows now have an explicit concurrency contract. The Mainline
+- All 114 workflows now have an explicit concurrency contract. The Mainline
   validation and status-projector reusables use source-run/ref-stable grouping
   with cancellation disabled to preserve running evidence.
 - Mainline push and protected/scheduled runs use separate concurrency groups;
@@ -254,12 +253,30 @@ Each optimization change must prove:
 - Housekeeping's three Monday schedules were collapsed into one run; one
   schedule now executes labels, milestones, and closure recommendations once
   instead of repeating all three jobs three times.
-- Privileged release consumers restore existing caches but set
-  `cache_write_enabled=false` on `workflow_run`; reusable cache saves are
-  therefore read-only for the untrusted downstream event while push/manual
+- Scheduled Nightly publication is explicitly dispatched by the Mainline
+  package gate after packaged-runtime evidence succeeds. It reuses the exact
+  package and evidence artifacts by source run identity, while unrelated
+  long-running full-suite CTest and benchmark evidence remains independent.
+  Push Mainline events no longer create skipped-only Nightly workflow runs.
+- Nightly package, checksum, SBOM and provenance assets are immutable admission
+  artifacts. Mainline later appends a build-numbered evidence JSON and managed
+  release-body status for CTest/benchmark outcomes, so failed or incomplete
+  evidence is explicit without replacing the shipped binary identity.
+- Privileged `workflow_run` release consumers other than Nightly restore
+  existing caches but set `cache_write_enabled=false`; reusable cache saves are
+  therefore read-only for the untrusted downstream event while trusted
   producers remain cache writers.
+- Every external publication boundary uses an owner-only Environment with
+  administrator bypass disabled. The final job verifies the exact owner
+  reviewer policy before publishing. Wiki staging is uploaded first and the
+  protected `wiki-production` job pushes that immutable artifact directly,
+  removing the prior issue-comment and tracking-issue workflows.
 - Canonical release packages receive SLSA build-provenance attestations and
   `gh attestation verify` succeeds before publication.
+- Release lanes emit source/binary identities for Windows PE, Linux ELF, and
+  macOS Mach-O outputs. Packaging signs the consolidated provenance and
+  checksum files with GitHub OIDC Sigstore and verifies them before
+  publication, independent of platform-native signing credentials.
 - All 49 scheduled entries now use non-zero start minutes in addition to
   unique cron expressions, avoiding GitHub's documented top-of-hour load.
 - Workflow-level permissions are read-only repository-wide; publish, scan,
@@ -271,11 +288,11 @@ Each optimization change must prove:
   Windows vcpkg snapshots. The 194-byte `sccache-gpu` entry confirmed that a
   local-cache archive is the wrong transport when the active sccache backend
   is remote.
-- CMake dependency/compiler snapshots now use one daily immutable key per
-  lane, restore older compatible snapshots by prefix, and no longer include
-  the source SHA or `github.run_id` in dependency identities. A prefix-restored
-  cache is upgraded only when content changed; exact hits do not create another
-  snapshot. This permits one refresh per day while preventing per-run churn.
+- CMake dependency/compiler snapshots use one daily immutable restore identity
+  per lane and restore older compatible snapshots by prefix. A changed content
+  fingerprint is saved to an incremental timestamped write key. Exact unchanged
+  restores create no snapshot, while completed work from a failed build remains
+  reusable. Dependency identities still exclude source SHA and `github.run_id`.
   Mainline Linux AMD64, Linux ARM64, and the Windows compile consumer use
   sccache's GitHub Actions cache backend directly through
   `SCCACHE_GHA_ENABLED` and `mozilla-actions/sccache-action`. Windows dependency
@@ -312,9 +329,13 @@ Each optimization change must prove:
 - `gate-pr-rag-security.yml` and `gate-pr-rag-version.yml` now call
   `reusable-cmake-build.yml`; their target-help and CTest-registration checks
   remain fail-closed. `tools/ci/generate_cmake_reuse_audit.py` and the
-  checked-in CSV cover all 112 workflows.
-- Mainline Windows CTest is event-scoped: `release_critical` for push/manual
-  runs and the full inventory for scheduled evidence. The Windows consume job
+  checked-in CSV cover all 114 workflows.
+- Mainline Linux and Windows CTest are event-scoped: `release_critical` for
+  push/manual runs and the full inventory for scheduled evidence. Push Mainline
+  benchmarks build only canonical Wave A aggregate targets; scheduled Mainline
+  retains every eligible benchmark. The benchmark runner uses sccache's
+  GitHub-backed compiler cache rather than persisting CMake object trees. The
+  Windows consume job
   uses the GHA-backed compiler cache so post-compile results do not depend on a
   3 GB dependency-prepare snapshot. Reusable build summaries expose dependency
   state and compiler/vcpkg cache metrics.

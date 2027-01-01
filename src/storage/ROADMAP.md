@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-19"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-31"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -83,10 +83,12 @@ Exact model backend not verifiable from final document text alone.
   exact focused target is `RocksDBWrapperProcessCrashTests`.
 - **Process/filesystem evidence limit:** the harness is designed to exercise
   process-crash recovery, outcome classification, and acknowledged-value
-  visibility on one local filesystem; it remains unverified until its build
-  and execution results are retained. Even a passing run would not establish
-  power loss, storage/cache writeback, corruption, network/FUSE filesystems,
-  emulated storage, kill-inside-an-active fsync/syscall, or other platforms.
+  visibility on one local filesystem. Fresh restore/process-crash protocol
+  execution passed 3/3 on 2026-12-28, and the final reviewer reported no
+  findings. This does not establish power loss, storage/cache writeback,
+  corruption, network/FUSE filesystems, emulated storage, kill-inside-an-active
+  fsync/syscall, representative-hardware release behavior, 24/72-hour soak,
+  sanitizer, cross-process/deployment qualification, or other platforms.
 
 The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and integrity components listed below. Their presence does not establish a combined transaction path, deployment configuration, or blanket production-readiness claim. `StorageEngine` production-mode dependency checks are implemented in `storage_engine.cpp`; other status claims require matching current execution evidence.
 
@@ -106,7 +108,7 @@ roadmap until executed host evidence exists.
   - Build: `cmake --build /tmp/themis-sto10-min-build --target module_storage_test_streaming_ingest_rocksdb_failure_focused module_storage_test_streaming_ingest_retry_queue_focused -j4`
   - Test: `ctest --test-dir /tmp/themis-sto10-min-build -R 'test_streaming_ingest_(rocksdb_failure|retry_queue)_StorageFocusedTests' --output-on-failure`
   The WAL-append fault test sets `sync_wal=false` and reopens RocksDB before retrying. This does not verify same-writer in-process recovery, fsync/crash durability, other platforms, or release workflows; those gates remain open.
-- **Evidence gates:** The sanitizer workflow is configured for storage-changing PRs and scheduled/manual runs; each requests 1,000 iterations per WAL crash scenario and declares JSON/failure artifacts. Scheduled run `46341243007` failed during configure because `SPIRV-Headers` was unavailable; this change adds that package to both Linux sanitizer setups, but validation and secondary WAL-report upload still require a successful rerun. In-syscall and backup/index coverage, the ≤5% replay benchmark against a recorded baseline, and actual process-crash CTest execution remain open. The RocksDB primary-store test is source coverage only until executed. A local Linux configure attempt on 2026-11-30 also stopped because RocksDB was unavailable; no Linux CTest result is claimed.
+- **Evidence gates:** The sanitizer workflow is configured for storage-changing PRs and scheduled/manual runs; each requests 1,000 iterations per WAL crash scenario and declares JSON/failure artifacts. Scheduled run `46341243007` failed during configure because `SPIRV-Headers` was unavailable; this change adds that package to both Linux sanitizer setups, but validation and secondary WAL-report upload still require a successful rerun. The bounded `RocksDBWrapperProcessCrashTests` restore/process-crash protocols now have fresh 3/3 execution evidence, while POSIX checkpoint-boundary, in-syscall, backup/index coverage, the ≤5% replay benchmark against a recorded baseline, power-loss and 24/72-hour release evidence remain open. The historical RocksDB primary-store evidence is separate from this 2026-12-28 bounded run. A local Linux configure attempt on 2026-11-30 also stopped because RocksDB was unavailable; no Linux CTest result is claimed.
 
 ## In Progress
 
@@ -249,7 +251,7 @@ roadmap until executed host evidence exists.
 
 ### Core-to-client contract hardening (source review 2026-11-30)
 
-- [ ] **STO-KEY-01: Remove silent legacy key parsing and enforce the canonical grammar** (Target: v2.5.0 beta).
+- [~] **STO-KEY-01: Remove silent legacy key parsing and enforce the canonical grammar** (Target: v2.5.0 beta).
   - **Scope / owners:** storage owns `include/storage/key_schema.h` and
     `src/storage/key_schema.cpp`; update direct readers in
     `src/index/vector_index.cpp`, `src/index/secondary_index.cpp`,
@@ -257,14 +259,14 @@ roadmap until executed host evidence exists.
     Query owns removal of its unprefixed reads under `QRY-KEY-01`
     ([query roadmap](../query/ROADMAP.md)); coordinate entity-schema discovery
     with [`META-CONTRACT-01`](../metadata/ROADMAP.md#meta-contract-01-keyspace-bound-discovery).
-  - **Source evidence:** `KeySchema::parseKeyType()` currently classifies every
+  - **Source evidence (pre-cutover):** `KeySchema::parseKeyType()` classified every
     unrecognized key as `DOCUMENT`; `extractPrimaryKey()` returns an
-    unseparated key unchanged. The public header documents pre-1.5 bare keys,
-    the implementation comments say the fallback must remain, and
+    unseparated key unchanged. The public header documented pre-1.5 bare keys,
+    the implementation comments retained the fallback, and
     `tests/test_key_schema.cpp` asserts that behavior. The HTTP entity writer
     instead persists `rel:<table>:<pk>` through `SecondaryIndexManager::put`.
-    `tests/metadata/test_schema_manager.cpp` still seeds bare `<table>:<pk>`
-    keys, so its discovery tests do not exercise that production format.
+    `tests/metadata/test_schema_manager.cpp` seeded bare `<table>:<pk>`
+    keys, so its discovery tests did not exercise that production format.
     `makeDocumentKey()` has no production caller in `src/`; query code reads
     `doc:` prefixes, while `VectorIndexManager` uses `vec:` keys. Query also
     retains direct legacy reads in `src/query/query_engine.cpp`: the hybrid
@@ -273,7 +275,7 @@ roadmap until executed host evidence exists.
     hydration constructs only `<table>:<vertex>` keys; traversal hydration
     tries a bare `<table>:<vertex>` key after graph-node and relational keys.
     These consumers are separately tracked as `QRY-KEY-01`.
-  - **Required change:** define an explicit invalid-key outcome and use the
+  - **Completed change:** define an explicit invalid-key outcome and use the
     canonical prefixed grammar at readers; remove the default-to-DOCUMENT and
     separatorless extraction fallbacks, their source comments, and tests that
     preserve them. Inventory persisted bare keys and establish their ownership
@@ -305,6 +307,37 @@ roadmap until executed host evidence exists.
     runtime fallback. Measure key parsing and representative query/vector
     scans against a recorded pre-change p50/p95 baseline; report any regression
     rather than claiming an unmeasured speedup.
+  - **Implementation evidence (2026-12-31):** `KeySchema::parseKey()` is the
+    single strict parser for its documented non-graph-v2 delimiter domain; the
+    length-prefixed `graph:v2:` domain remains owned by the graph codec and
+    PropertyGraph scoped keys remain owned by `PropertyGraphManager`. The removed `parseKeyType()` /
+    `extractPrimaryKey()` fallbacks have no remaining C++ call sites. Formatters
+    reject reserved separators with `std::invalid_argument`; malformed,
+    unprefixed, and incomplete keys return `std::nullopt`. Vector, query,
+    relational SQL, spatial rebuild, and the vector-encryption tool consumers
+    use the canonical result directly. QueryEngine no longer performs bare
+    point reads or scans and hydrates graph vertices through the selected
+    `GraphIndexManager` exact read mode, including graph-v2 separator IDs.
+    Metadata and hybrid fixtures now use canonical
+    relational writers/formatters. Added the exact
+    `KeySchemaCanonicalTests` CTest with all key kinds, primary-key round
+    trips, invalid grammar, prefix-only, and reserved-separator cases. Local
+    Windows Release evidence: focused target
+    `test_key_schema_focused` built and the registered CTest passed 1/1 in
+    0.07 seconds. Focused graph test sources cover actual PropertyGraph scoped
+    keys, FreshV2 encoded keys with separator-bearing IDs, and QueryEngine
+    hydration through those exact owners. The changed production consumers
+    and those focused test objects compiled with their generated MSVC
+    commands; linked graph-test execution was not completed in this review
+    because the registered target expands through 1,383 unrelated module
+    objects in the shared worktree build. The independent full
+    secondary-index target was not used as completion evidence because it
+    expands to the unrelated monolithic dependency graph. No timing speedup
+    claim is made. The item remains `[~]` until persisted-key inventory,
+    deterministic migration and collision reporting, reopen/rollback evidence,
+    and representative vector/query pre-change p50/p95 measurements are
+    executed; source-level ownership and focused cutover tests alone do not
+    complete those acceptance gates.
 
 - [ ] **P1: Re-evaluate graph-lock serialization for non-graph batch commits**
   (Target: v2.5.0). `WriteBatchWrapper::commit` and
@@ -339,6 +372,11 @@ roadmap until executed host evidence exists.
   concurrent users and process termination at each cutover boundary, asserting
   both old and restored primary/index data after reopen. Do not equate an
   error return with preservation of the old database.
+  Progress (2026-12-28): the fresh restore crash-protocol CTest set passed 3/3
+  and the final review found no findings for that bounded slice. Keep the item
+  `[~]`: full cutover-window fault injection, power loss, sanitizer,
+  cross-process/deployment, 24/72-hour, representative-hardware and reversible
+  production-operation gates remain open.
 - [~] **P0: Establish backup-chain and integrity guarantees**
   (Target: v2.5.0). The manager's manifest sequence is a wall-clock count,
   not the RocksDB sequence; `copyWALFiles` logs but does not apply its minimum

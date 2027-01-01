@@ -1,6 +1,5 @@
 #include <gtest/gtest.h>
 #include "security/pki_key_provider.h"
-#include "utils/pki_client.h"
 #include "storage/rocksdb_wrapper.h"
 #include <filesystem>
 
@@ -20,16 +19,8 @@ protected:
         db_ = std::make_shared<RocksDBWrapper>(db_config);
         db_->open();
         
-        // Create mock PKI client
-        themis::utils::PKIConfig pki_config;
-        pki_config.service_id = "test-service";
-        pki_config.endpoint = "https://localhost:8443/api/v1";
-        pki_config.cert_path = "test-cert.pem";
-        pki_config.key_path = "test-key.pem";
-        pki_ = std::make_shared<themis::utils::VCCPKIClient>(pki_config);
-        
-        // Create PKIKeyProvider
-        provider_ = std::make_unique<PKIKeyProvider>(pki_, db_, "test-service");
+        // Create the RocksDB-local PKIKeyProvider.
+        provider_ = std::make_unique<PKIKeyProvider>(db_, "test-service");
     }
     
     void TearDown() override {
@@ -40,7 +31,6 @@ protected:
     
     std::filesystem::path test_dir_;
     std::shared_ptr<RocksDBWrapper> db_;
-    std::shared_ptr<themis::utils::VCCPKIClient> pki_;
     std::unique_ptr<PKIKeyProvider> provider_;
 };
 
@@ -70,7 +60,7 @@ TEST_F(GroupDEKTest, GroupDEKPersistsAcrossRestart) {
     
     // Simulate restart: recreate provider
     provider_.reset();
-    provider_ = std::make_unique<PKIKeyProvider>(pki_, db_, "test-service");
+    provider_ = std::make_unique<PKIKeyProvider>(db_, "test-service");
     
     auto dek_after = provider_->getGroupDEK("hr_team");
     

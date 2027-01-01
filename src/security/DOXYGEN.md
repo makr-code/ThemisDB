@@ -21236,23 +21236,13 @@ Exact model backend not verifiable from final document text alone.
 
 ### themis::security::PKIKeyProvider
 
-#### `PKIKeyProvider(const std::string &cert_path, const std::string &private_key_path, std::shared_ptr< themis::RocksDBWrapper > db, const std::string &service_id, bool validate_cert=true)`
-- Source: `include/security/pki_key_provider.h`:30
-- Brief: n/a
-- Parameters:
-  - `cert_path` (const std::string &): n/a
-  - `private_key_path` (const std::string &): n/a
-  - `db` (std::shared_ptr< themis::RocksDBWrapper >): n/a
-  - `service_id` (const std::string &): n/a
-  - `validate_cert` (bool): n/a
-
-#### `PKIKeyProvider(std::shared_ptr< utils::VCCPKIClient > pki, std::shared_ptr< themis::RocksDBWrapper > db, const std::string &service_id)`
+#### `PKIKeyProvider(std::shared_ptr< themis::RocksDBWrapper > db, const std::string &service_id)`
 - Source: `include/security/pki_key_provider.h`:26
-- Brief: n/a
+- Brief: Construct a provider whose key authority is the supplied RocksDB.
 - Parameters:
-  - `pki` (std::shared_ptr< utils::VCCPKIClient >): n/a
-  - `db` (std::shared_ptr< themis::RocksDBWrapper >): n/a
-  - `service_id` (const std::string &): n/a
+  - `db` (std::shared_ptr< themis::RocksDBWrapper >): Open persistent key store.
+  - `service_id` (const std::string &): Stable local key-derivation namespace.
+- Throws: `std::runtime_error` for missing, corrupt, or unavailable active DEK state.
 
 #### `uint32_t createKeyFromBytes(const std::string &key_id, const std::vector< uint8_t > &key_bytes, const KeyMetadata &metadata=KeyMetadata()) override`
 - Source: `include/security/pki_key_provider.h`:44

@@ -5,6 +5,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -25,28 +26,151 @@ def step(name, job, step_id):
     return next(item for item in workflow(name)["jobs"][job]["steps"] if item.get("id") == step_id)
 
 
-def run_bash(script, directory, **environment):
-    output = directory / "output"
-    output.write_text("")
+def git_bash_executable():
     bash = shutil.which("bash")
     if os.name == "nt":
-        git_bash = Path(os.environ.get("ProgramFiles", "")) / "Git" / "bin" / "bash.exe"
-        if git_bash.is_file():
-            bash = str(git_bash)
+        candidate = Path(os.environ.get("ProgramFiles", "")) / "Git" / "bin" / "bash.exe"
+        if candidate.is_file():
+            bash = str(candidate)
     if bash is None:
         raise RuntimeError("A POSIX bash executable is required for workflow regression tests")
+    return bash
+
+
+def write_lf(path, content):
+    with path.open("w", encoding="utf-8", newline="\n") as stream:
+        stream.write(content)
+
+
+def native_path_from_bash(path):
+    if os.name != "nt" or not str(path).startswith("/"):
+        return str(path)
     result = subprocess.run(
-        [bash, "-euo", "pipefail", "-c", script],
+        [git_bash_executable(), "-c", 'cygpath -w "$1"', "_", str(path)],
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip() if result.returncode == 0 else str(path)
+
+
+def bash_path(path):
+    if os.name != "nt":
+        return str(path)
+    result = subprocess.run(
+        [git_bash_executable(), "-c", 'cygpath -u "$1"', "_", str(path)],
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip() if result.returncode == 0 else str(path).replace("\\", "/")
+
+
+def write_mock_command(directory, name, script):
+    command = directory / name
+    write_lf(command, script)
+    command.chmod(0o755)
+    if os.name == "nt":
+        if script.startswith("#!/usr/bin/env python3"):
+            interpreter = sys.executable
+        else:
+            interpreter = git_bash_executable()
+        escaped = interpreter.replace('"', '""')
+        (directory / f"{name}.cmd").write_text(
+            f'@echo off\r\n"{escaped}" "%~dp0{name}" %*\r\n',
+            encoding="utf-8",
+        )
+        (directory / f"{name}.ps1").write_text(
+            f'& "{escaped}" "$PSScriptRoot\\{name}" @args\r\n'
+            "exit $LASTEXITCODE\r\n",
+            encoding="utf-8",
+        )
+    return command
+
+
+def run_bash(script, directory, **environment):
+    if "release-policy/VERSION" in script:
+        release_policy = directory / "release-policy"
+        release_policy.mkdir(exist_ok=True)
+        shutil.copy(ROOT / "VERSION", release_policy / "VERSION")
+    output = directory / "output"
+    output.write_text("")
+    step_summary = directory / "step-summary"
+    step_summary.write_text("")
+    github_env = environment.get("GITHUB_ENV", str(directory / "github-env"))
+    Path(github_env).write_text("")
+    runner_tools = directory / ".workflow-test-bin"
+    runner_tools.mkdir(exist_ok=True)
+    python_path = sys.executable.replace("\\", "/")
+    for name in ("python", "python3"):
+        write_mock_command(
+            runner_tools,
+            name,
+            f'#!/bin/sh\nexec "{python_path}" "$@"\n',
+        )
+    if os.name == "nt":
+        write_mock_command(
+            runner_tools,
+            "bash",
+            f'#!/bin/sh\nexec "$(cygpath -u "{git_bash_executable()}")" "$@"\n',
+        )
+    supplied_path = environment.pop("PATH", os.environ["PATH"])
+    if os.name == "nt":
+        path_entries = f"{runner_tools}{os.pathsep}{supplied_path}"
+        script_prelude = (
+            'if [ -n "${THEMIS_TEST_PATH_ENTRIES:-}" ]; then\n'
+            '  IFS=";" read -r -a themis_test_paths <<< "$THEMIS_TEST_PATH_ENTRIES"\n'
+            '  themis_test_path=""\n'
+            '  for themis_path in "${themis_test_paths[@]}"; do\n'
+            '    [ -n "$themis_path" ] || continue\n'
+            '    themis_path="$(cygpath -u "$themis_path")"\n'
+            '    themis_test_path="${themis_test_path:+${themis_test_path}:}${themis_path}"\n'
+            '  done\n'
+            '  export PATH="${themis_test_path}${PATH:+:${PATH}}"\n'
+            'fi\n'
+        )
+        effective_path = None
+    else:
+        path_entries = None
+        script_prelude = ""
+        effective_path = os.pathsep.join((str(runner_tools), supplied_path))
+    script_path = directory / ".workflow-test-script.sh"
+    script_path.write_text(script_prelude + script, encoding="utf-8")
+    process_environment = {
+        key: value for key, value in os.environ.items() if key.lower() != "path"
+    }
+    process_environment.update({
+        "GITHUB_OUTPUT": str(output),
+        "GITHUB_STEP_SUMMARY": str(step_summary),
+        "GITHUB_ENV": github_env,
+        "GITHUB_RUN_ID": "123456789",
+        "GITHUB_RUN_NUMBER": "1",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "SOURCE_SHA": TEST_SOURCE_SHA,
+        **environment,
+    })
+    if os.name == "nt":
+        process_environment["THEMIS_TEST_PATH_ENTRIES"] = path_entries
+        for key in (
+            "GITHUB_WORKSPACE",
+            "RUNNER_TEMP",
+            "GITHUB_ENV",
+            "GITHUB_OUTPUT",
+            "GITHUB_STEP_SUMMARY",
+        ):
+            if process_environment.get(key):
+                process_environment[key] = bash_path(process_environment[key])
+    else:
+        process_environment["PATH"] = effective_path
+    result = subprocess.run(
+        [git_bash_executable(), "-euo", "pipefail", str(script_path)],
         cwd=directory,
-        env={
-            **os.environ,
-            "GITHUB_OUTPUT": str(output),
-            "SOURCE_SHA": TEST_SOURCE_SHA,
-            **environment,
-        },
+        env=process_environment,
         capture_output=True, text=True,
     )
-    values = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
+    values = dict(
+        line.split("=", 1)
+        for line in output.read_text(encoding="utf-8").splitlines()
+        if "=" in line
+    )
     return result, values
 
 
@@ -79,9 +203,36 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertIn("libpugixml-dev", packages)
         self.assertIn("libyaml-cpp-dev", packages)
 
+        runner = workflow("reusable-benchmark-runner.yml")["jobs"]["run-benchmarks"]
+        step_names = [step.get("name") for step in runner["steps"]]
+        self.assertIn("Setup sccache", step_names)
+        self.assertIn("CMAKE_CXX_COMPILER_LAUNCHER", runner["steps"][
+            next(
+                index for index, step in enumerate(runner["steps"])
+                if step.get("name") == "CMake configure"
+            )
+        ]["run"])
+        build = next(
+            step["run"] for step in runner["steps"]
+            if step.get("name") == "Build selected benchmark targets"
+        )
+        self.assertIn("BENCHMARK_BUILD_TARGETS", build)
+        self.assertIn("--target", build)
+        run = next(
+            step["run"] for step in runner["steps"]
+            if step.get("id") == "run_benchmarks"
+        )
+        for executable_pattern in (
+            '"bench_*"',
+            '"benchmark_*"',
+            '"*_bench"',
+            '"llm_bench"',
+        ):
+            self.assertIn(executable_pattern, run)
+
     @unittest.skipUnless(shutil.which("cmake"), "requires CMake")
     def test_core_mimalloc_link_selects_available_target(self):
-        source = (ROOT / "cmake/CMakeLists.txt").read_text()
+        source = (ROOT / "cmake/CMakeLists.txt").read_text(encoding="utf-8")
         block = source.split("# v1.1.0: Link mimalloc (20-40% memory boost, drop-in replacement)", 1)[1]
         block = block.split("# Phase 3: Link jemalloc", 1)[0]
         for windows, targets, expected, error in (
@@ -120,7 +271,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("cmake"), "requires CMake")
     def test_zlib_release_library_populates_imported_link_interface(self):
-        dependencies = (ROOT / "cmake/Dependencies.cmake").read_text()
+        dependencies = (ROOT / "cmake/Dependencies.cmake").read_text(encoding="utf-8")
         zlib_block = dependencies.split(
             'message(STATUS "Preseed ZLIB_LIBRARY=${ZLIB_LIBRARY} ZLIB_INCLUDE_DIR=${ZLIB_INCLUDE_DIR}")',
             1,
@@ -160,13 +311,28 @@ class DeploymentWorkflowTests(unittest.TestCase):
                   "add_executable(zlib_consumer main.c)\n"
                   "target_link_libraries(zlib_consumer PRIVATE ZLIB::ZLIB)\n"
             )
-            for command in (
+            configure = subprocess.run(
                 ["cmake", "-S", str(directory), "-B", str(directory / "build")],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(configure.returncode, 0, configure.stdout + configure.stderr)
+            build = subprocess.run(
                 ["cmake", "--build", str(directory / "build"), "--target", "zlib_consumer"],
-                [str(directory / "build/zlib_consumer")],
-            ):
-                result = subprocess.run(command, capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                capture_output=True, text=True,
+            )
+            self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
+            executable = next(
+                (
+                    path for path in (directory / "build").rglob("zlib_consumer*")
+                    if path.is_file() and (
+                        os.name != "nt" or path.suffix.lower() in ("", ".exe")
+                    )
+                ),
+                None,
+            )
+            self.assertIsNotNone(executable)
+            result = subprocess.run([str(executable)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_mainline_llm_vulkan_lanes_install_spirv_headers(self):
         for filename, job in (
@@ -205,11 +371,32 @@ class DeploymentWorkflowTests(unittest.TestCase):
         for unexpected in (False, True):
             with self.subTest(unexpected=unexpected), tempfile.TemporaryDirectory() as temp:
                 directory = Path(temp)
+                (directory / ".github").mkdir()
+                (directory / "scripts" / "ci").mkdir(parents=True)
+                (directory / "src").mkdir()
+                (directory / "src" / "sample.cpp").write_text("int main() { return 0; }\n")
+                (directory / "build" / "install" / "bin").mkdir(parents=True)
+                (directory / "build" / "install" / "bin" / "themis.exe").write_bytes(
+                    b"MZ" + b"\0" * 126
+                )
+                shutil.copy2(
+                    ROOT / ".github/source-provenance-policy.json",
+                    directory / ".github/source-provenance-policy.json",
+                )
+                shutil.copy2(
+                    ROOT / "scripts/ci/release_provenance.py",
+                    directory / "scripts/ci/release_provenance.py",
+                )
+                shutil.copy2(
+                    ROOT / "scripts/ci/release_build_artifact.py",
+                    directory / "scripts/ci/release_build_artifact.py",
+                )
                 subprocess.run(["git", "init", "-q", str(directory)], check=True)
+                subprocess.run(["git", "-C", str(directory), "add", "."], check=True)
                 subprocess.run(
                     ["git", "-C", str(directory), "-c", "user.name=Test",
                      "-c", "user.email=test@example.com", "commit", "-q",
-                     "--allow-empty", "-m", "test"], check=True,
+                     "-m", "test"], check=True,
                 )
                 sha = subprocess.check_output(
                     ["git", "-C", str(directory), "rev-parse", "HEAD"], text=True
@@ -229,8 +416,13 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 (packages / "themisdb.tar.gz").write_bytes(b"package")
                 if unexpected:
                     (packages / "unexpected").mkdir()
+                executed_script = (
+                    script.replace("${{ inputs.build_directory }}", "build")
+                    .replace("${{ inputs.release_platform }}", "linux-arm64")
+                )
                 result, _ = run_bash(
-                    script, directory, GITHUB_WORKSPACE=str(ROOT), RUNNER_TEMP=str(directory),
+                    executed_script, directory, GITHUB_WORKSPACE=str(directory),
+                    RUNNER_TEMP=str(directory), PYTHON=sys.executable,
                     THEMIS_CACHE_TOOLS_PREFIX="", RELEASE_BUILD_MANIFEST=json.dumps(identity),
                 )
                 self.assertEqual(result.returncode == 0, not unexpected, result.stderr)
@@ -276,10 +468,12 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     tools = directory / "tools"
                     tools.mkdir()
                     for name in ["git", "sudo"]:
-                        (tools / name).symlink_to("/bin/true")
-                    sleep = tools / "sleep"
-                    sleep.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$WAIT_LOG"\n')
-                    sleep.chmod(0o755)
+                        write_mock_command(tools, name, "#!/bin/sh\nexit 0\n")
+                    write_mock_command(
+                        tools,
+                        "sleep",
+                        '#!/bin/sh\nprintf "%s\\n" "$1" >> "$WAIT_LOG"\n',
+                    )
                     toolchain = directory / "vcpkg/scripts/buildsystems/vcpkg.cmake"
                     toolchain.parent.mkdir(parents=True)
                     toolchain.touch()
@@ -304,7 +498,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     github_env = directory / "github-env"
                     github_env.touch()
                     bootstrap = directory / "vcpkg/bootstrap-vcpkg.sh"
-                    bootstrap.write_text(
+                    write_lf(bootstrap,
                         '#!/bin/bash\nset -euo pipefail\n'
                         '[ "$#" -eq 1 ] && [ "$1" = "-disableMetrics" ] || exit 42\n'
                         'attempt=0\n'
@@ -319,7 +513,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     bootstrap.chmod(0o755)
                     downloader = directory / "scripts/download-tinyllama-hf.sh"
                     downloader.parent.mkdir()
-                    downloader.write_text('touch "$GITHUB_WORKSPACE/model-step-ran"\n')
+                    write_lf(downloader, 'touch "model-step-ran"\n')
                     error_log = directory / "errors"
                     error_log.write_text("\n".join(errors) + "\n")
                     attempt_log = directory / "attempts"
@@ -336,14 +530,21 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     self.assertIn("https://dlcdn.apache.org/thrift/", thrift_port.read_text())
                     self.assertNotIn("https://archive.apache.org/dist/thrift/", thrift_port.read_text())
                     overlay = directory / "vcpkg-make-overlay/vcpkg-make/vcpkg_make_common.cmake"
-                    self.assertIn("VCPKG_OVERLAY_PORTS=" + str(overlay.parent.parent), github_env.read_text())
+                    overlay_line = next(
+                        line for line in github_env.read_text(encoding="utf-8").splitlines()
+                        if line.startswith("VCPKG_OVERLAY_PORTS=")
+                    )
+                    self.assertEqual(
+                        Path(native_path_from_bash(overlay_line.split("=", 1)[1])),
+                        overlay.parent.parent,
+                    )
                     self.assertIn('if(NOT arg_EXCLUDE_FILTER STREQUAL "")', make_common.read_text())
                     self.assertIn('if(DEFINED arg_EXCLUDE_FILTER AND NOT arg_EXCLUDE_FILTER STREQUAL "")',
                                   overlay.read_text())
                     if not errors:
                         check = directory / "check-filter.cmake"
                         check.write_text(
-                            f'include("{overlay}")\n'
+                            f'include("{overlay.as_posix()}")\n'
                             'check_filter(EXCLUDE_FILTER "")\n'
                             'if(NOT result STREQUAL "--prefix=/installed;--disable-shared")\n'
                             '  message(FATAL_ERROR "empty filter removed defaults: ${result}")\n'
@@ -378,7 +579,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
         tools = directory / "configure-tools"
         tools.mkdir()
         sleep = tools / "sleep"
-        sleep.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$WAIT_LOG"\n')
+        write_lf(sleep, '#!/bin/sh\nprintf "%s\\n" "$1" >> "$WAIT_LOG"\n')
         sleep.chmod(0o755)
         command = (
             'attempt=0\n'
@@ -526,11 +727,11 @@ class DeploymentWorkflowTests(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         windows = json.loads(values["matrix"])["include"][0]
-        validation = windows["validation_command"]
-        self.assertIn("command -v candle", validation)
-        self.assertIn("command -v light", validation)
-        self.assertIn('echo "::error::CPack WiX generator failed."', validation)
-        self.assertIn("Selected WiX generator did not produce an MSI package", validation)
+        package_command = windows["package_command"]
+        self.assertIn("command -v candle", package_command)
+        self.assertIn("command -v light", package_command)
+        self.assertIn('echo "::error::CPack WiX generator failed."', package_command)
+        self.assertIn("Selected WiX generator did not produce an MSI package", package_command)
         with tempfile.TemporaryDirectory(prefix="wix regression ") as temp:
             directory = Path(temp)
             tools = directory / "tools"
@@ -547,16 +748,16 @@ class DeploymentWorkflowTests(unittest.TestCase):
             )
             for name in ("cmake", "candle", "light", "python3"):
                 tool = tools / name
-                tool.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+                write_lf(tool, "#!/bin/bash\nexit 0\n")
                 tool.chmod(0o755)
             cpack = tools / "cpack"
-            cpack.write_text(
+            write_lf(
+                cpack,
                 '#!/bin/bash\nprintf "%s\\n" "$@" > cpack-args.txt\nexit 42\n',
-                encoding="utf-8",
             )
             cpack.chmod(0o755)
             result, _ = run_bash(
-                validation,
+                package_command,
                 directory,
                 PATH=f"{tools}{os.pathsep}{os.environ['PATH']}",
                 GITHUB_WORKSPACE=str(directory),
@@ -665,7 +866,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
         )
         self.assertNotIn("matrix=", values)
 
-    def test_reusable_build_preserves_diagnostics_but_not_packages_after_failure(self):
+    def test_reusable_build_preserves_diagnostics_and_packages_after_non_cancelled_failure(self):
         steps = workflow("reusable-cmake-build.yml")["jobs"]["build"]["steps"]
         diagnostics = next(item for item in steps if item["name"] == "Upload artifacts")
         packages = next(item for item in steps if item["name"] == "Upload secondary artifacts")
@@ -673,8 +874,8 @@ class DeploymentWorkflowTests(unittest.TestCase):
             diagnostics["if"],
             "${{ always() && !cancelled() && inputs.artifact_name != '' && inputs.artifact_paths != '' }}",
         )
-        self.assertNotIn("always()", packages["if"])
-        self.assertNotIn("!cancelled()", packages["if"])
+        self.assertIn("always()", packages["if"])
+        self.assertIn("!cancelled()", packages["if"])
         self.assertEqual(
             diagnostics["with"]["if-no-files-found"],
             "${{ inputs.ctest_junit_path != '' && 'error' || 'ignore' }}",
@@ -781,9 +982,24 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 ["git", "rev-parse", "v2.4.0^{commit}"], cwd=directory, text=True
             ).strip())
 
-    def test_docker_publication_rejects_missing_invalid_or_private_tags(self):
+    def test_docker_publication_stages_missing_tags_but_rejects_invalid_or_private_tags(self):
         script = step("release-docker-image.yml", "prepare-release-context", "version")["run"]
-        for tag in ["", "v2.4.99", "develop", "enterprise-v2.4.0"]:
+        for tag in ["", "v2.4.99"]:
+            with self.subTest(tag=tag), tempfile.TemporaryDirectory() as temp:
+                directory = Path(temp)
+                self.make_source(directory)
+                source_sha = subprocess.check_output(
+                    ["git", "rev-parse", "HEAD"], cwd=directory, text=True
+                ).strip()
+                result, values = run_bash(
+                    script, directory, EVENT_NAME="workflow_dispatch", GIT_REF="refs/heads/develop",
+                    TAG_INPUT=tag, PUSH_INPUT="true", GITHUB_EVENT_PATH="/dev/null",
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(values["source_sha"], source_sha)
+                self.assertEqual(values["tag_exists"], "false")
+                self.assertEqual(values["requires_source_preflight"], "true")
+        for tag in ["develop", "enterprise-v2.4.0"]:
             with self.subTest(tag=tag), tempfile.TemporaryDirectory() as temp:
                 directory = Path(temp)
                 self.make_source(directory)
@@ -797,13 +1013,19 @@ class DeploymentWorkflowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             self.make_source(directory)
-            result, _ = run_bash(
+            source_sha = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=directory, text=True
+            ).strip()
+            result, values = run_bash(
                 step("release-docker-image.yml", "prepare-release-context", "version")["run"],
                 directory, EVENT_NAME="workflow_dispatch", GIT_REF="refs/heads/develop",
                 TAG_INPUT="v2.4.99", PUSH_INPUT="true", GITHUB_EVENT_PATH="/dev/null",
             )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("Requested release tag 'v2.4.99' does not exist", result.stderr)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(values["source_sha"], source_sha)
+            self.assertEqual(values["tag_exists"], "false")
+            self.assertEqual(values["tag_creation_needed"], "true")
+            self.assertIn("Release tag 'v2.4.99' does not exist", result.stdout)
 
     def test_docker_dry_run_can_use_workflow_source_without_release_tag(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1138,7 +1360,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 docker.write_text(f'#!/bin/sh\necho called >> "$CALL_LOG"\necho \'"{digest}"\'\n')
                 docker.chmod(0o755)
                 cosign = binary / "cosign"
-                cosign.write_text("#!/bin/sh\nexit 0\n")
+                write_lf(cosign, "#!/bin/sh\nexit 0\n")
                 cosign.chmod(0o755)
                 log = directory / "calls"
                 result, _ = run_bash(
@@ -1184,10 +1406,10 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 )
                 docker.chmod(0o755)
                 cosign = binary / "cosign"
-                cosign.write_text("#!/bin/sh\nexit 0\n")
+                write_lf(cosign, "#!/bin/sh\nexit 0\n")
                 cosign.chmod(0o755)
                 sleep = binary / "sleep"
-                sleep.write_text('#!/bin/sh\necho "$1" >> "$SLEEP_LOG"\n')
+                write_lf(sleep, '#!/bin/sh\necho "$1" >> "$SLEEP_LOG"\n')
                 sleep.chmod(0o755)
                 calls = directory / "calls"
                 sleeps = directory / "sleeps"
@@ -1229,7 +1451,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
         policy_checkout = next(
             item for item in steps if item.get("name") == "Checkout workflow revision for release policy"
         )
-        self.assertEqual(policy_checkout["uses"], "actions/checkout@v5")
+        self.assertEqual(policy_checkout["uses"], "actions/checkout@v7")
         self.assertEqual(policy_checkout["with"]["ref"], "${{ github.workflow_sha }}")
         self.assertEqual(policy_checkout["with"]["path"], "release-policy")
 
@@ -1258,7 +1480,9 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     self.assertEqual(values["edition"], edition)
 
     def test_packaging_dispatch_without_tag_defaults_to_dry_run(self):
-        workflow_text = (ROOT / ".github/workflows/release-mainline.yml").read_text()
+        workflow_text = (ROOT / ".github/workflows/release-mainline.yml").read_text(
+            encoding="utf-8"
+        )
         self.assertIn(
             "      dry_run:\n"
             "        description: 'Dry-run for dispatch (build/package/validate only; skip publish/distribution)'\n"
@@ -1272,6 +1496,8 @@ class DeploymentWorkflowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             self.make_source(directory)
+            (directory / "release-policy").mkdir()
+            shutil.copy(ROOT / "VERSION", directory / "release-policy/VERSION")
             sha = subprocess.check_output(
                 ["git", "rev-parse", "HEAD"], cwd=directory, text=True
             ).strip()
@@ -1430,13 +1656,13 @@ class DeploymentWorkflowTests(unittest.TestCase):
     def test_winget_submission_resolves_credentials_and_fork_owner(self):
         config = workflow("release-winget.yml")
         secrets = config[True]["workflow_call"]["secrets"]
-        self.assertFalse(secrets["winget_pr_token"]["required"])
+        self.assertFalse(secrets["WINGET_TOKEN"]["required"])
         self.assertFalse(secrets["WINGET_FORK_PAT"]["required"])
         jobs = config["jobs"]
         submit = next(s for s in jobs["create-fork-pr"]["steps"] if s.get("name") == "Submit WinGet PR")
         self.assertEqual(
             submit["env"]["GH_TOKEN"],
-            "${{ secrets.winget_pr_token || secrets.WINGET_FORK_PAT }}",
+            "${{ secrets.WINGET_TOKEN }}",
         )
         self.assertEqual(
             submit["env"]["WINGET_FORK_OWNER"],
@@ -1505,7 +1731,8 @@ class DeploymentWorkflowTests(unittest.TestCase):
             binaries = directory / "bin"
             binaries.mkdir()
             gh = binaries / "gh"
-            gh.write_text(
+            write_lf(
+                gh,
                 "#!/usr/bin/env python3\n"
                 "import json, os, shutil, sys\n"
                 "open(os.environ['GH_CALL_LOG'], 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
@@ -1529,11 +1756,17 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 "print(json.dumps({'tag_name': tag, 'html_url': f'https://github.com/makr-code/ThemisDB/releases/tag/{tag}',\n"
                 "                  'draft': json.loads(os.environ['GH_DRAFT']), 'prerelease': json.loads(os.environ['GH_PRE']),\n"
                 "                  'published_at': json.loads(os.environ['GH_PUBLISHED']), 'body': 'notes',\n"
-                "                  'assets': [{'name': name, 'size': 1, 'browser_download_url': 'https://github.com/x/' + name}]}))\n"
+                "                  'assets': [{'name': name, 'size': 1, 'browser_download_url': 'https://github.com/x/' + name}]}))\n",
             )
             gh.chmod(0o755)
+            write_mock_command(
+                binaries,
+                "gh",
+                gh.read_text(encoding="utf-8"),
+            )
             environment = {
                 "PATH": f"{binaries}{os.pathsep}{os.environ['PATH']}",
+                "THEMIS_GH_CLI": str(binaries / ("gh.cmd" if os.name == "nt" else "gh")),
                 "GH_CALL_LOG": str(directory / "gh-calls"),
                 "GH_DRAFT": "false",
                 "GH_PRE": "false",
@@ -1787,6 +2020,53 @@ class DeploymentWorkflowTests(unittest.TestCase):
         platform = workflow("reusable-docker-image-platform.yml")["jobs"]["build"]
         self.assertNotIn("environment", platform)
 
+        approval = workflow("reusable-release-publication-gate.yml")["jobs"]["approve"]
+        policy = next(
+            step for step in approval["steps"]
+            if step.get("name") == "Verify repository-owner approval policy"
+        )
+        self.assertEqual(
+            policy["uses"],
+            "./.github/actions/verify-owner-environment",
+        )
+        self.assertEqual(
+            policy["with"]["environment-name"],
+            "${{ inputs.environment_name }}",
+        )
+
+        direct_publication_environments = {
+            ("release-mainline.yml", "publish-community"):
+                {"name": "community-release-production"},
+            ("release-mainline-approval.yml", "release_publish_from_issue"):
+                {"name": "github-release-production"},
+            ("release-nightly.yml", "publish-release"):
+                {"name": "nightly-release-production"},
+            ("release-devdb-vscode.yml", "publish"): "devdb-marketplace-production",
+            ("release-wordpress-press.yml", "wordpress-press"):
+                {
+                    "name": "${{ (github.event_name == 'release' || inputs.dry_run != true) && 'wordpress-production' || 'wordpress-validation' }}"
+                },
+        }
+        for (workflow_name, job_name), expected in direct_publication_environments.items():
+            with self.subTest(workflow=workflow_name, job=job_name):
+                job = workflow(workflow_name)["jobs"][job_name]
+                self.assertEqual(job["environment"], expected)
+                verification = next(
+                    step for step in job["steps"]
+                    if step.get("uses") == "./.github/actions/verify-owner-environment"
+                )
+                self.assertIn("environment-name", verification["with"])
+
+        action = yaml.safe_load(
+            (ROOT / ".github/actions/verify-owner-environment/action.yml").read_text(
+                encoding="utf-8"
+            )
+        )
+        script = action["runs"]["steps"][0]["with"]["script"]
+        self.assertIn("data.can_admins_bypass !== false", script)
+        self.assertIn("reviewers.length !== 1", script)
+        self.assertIn("reviewers[0] !== context.repo.owner", script)
+
     def test_release_docker_cache_has_one_writer_and_legacy_read_fallback(self):
         steps = workflow("reusable-docker-image-platform.yml")["jobs"]["build"]["steps"]
         build = next(step for step in steps if step.get("id") == "build-candidate")
@@ -1930,13 +2210,11 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 "git": '#!/bin/sh\nif [ "$1" = "clone" ]; then mkdir -p "$3"; fi\nexit 0\n',
             }
             for name, command in commands.items():
-                path = binary / name
-                path.write_text(command)
-                path.chmod(0o755)
+                write_mock_command(binary, name, command)
             result = subprocess.run(
                 ["pwsh", "-NoProfile", "-File", str(scripts / "submit-winget-pkgs.ps1"),
                  "-Version", "2.4.0", "-ForkOwner", "test"],
-                env={**os.environ, "PATH": f"{binary}:{os.environ['PATH']}", "TEMP": str(directory),
+                env={**os.environ, "PATH": f"{binary}{os.pathsep}{os.environ['PATH']}", "TEMP": str(directory),
                      "GH_TOKEN": "test-only"},
                 capture_output=True, text=True,
             )
@@ -1969,10 +2247,10 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     "git": '#!/bin/sh\nif [ "$1" = "clone" ]; then mkdir -p "$3"; fi\nexit 0\n',
                 }
                 for name, command in commands.items():
-                    path = binary / name
-                    path.write_text(command)
-                    path.chmod(0o755)
-                env = {**os.environ, "PATH": f"{binary}:{os.environ['PATH']}", "TEMP": str(directory),
+                    write_mock_command(binary, name, command)
+                env = {**os.environ,
+                       "PATH": f"{binary}{os.pathsep}{os.environ['PATH']}",
+                       "TEMP": str(directory),
                        "GH_TOKEN": "test-only", "GH_CALL_LOG": str(directory / "gh-calls")}
                 cmd = ["pwsh", "-NoProfile", "-File", str(scripts / "submit-winget-pkgs.ps1"),
                        "-Version", version, "-ForkOwner", "test", "-PackageIdentifier", identifier]
@@ -2021,10 +2299,10 @@ class DeploymentWorkflowTests(unittest.TestCase):
                       'fi\nexit 0\n',
             }
             for name, command in commands.items():
-                path = binary / name
-                path.write_text(command)
-                path.chmod(0o755)
-            env = {**os.environ, "PATH": f"{binary}:{os.environ['PATH']}", "TEMP": str(directory),
+                write_mock_command(binary, name, command)
+            env = {**os.environ,
+                   "PATH": f"{binary}{os.pathsep}{os.environ['PATH']}",
+                   "TEMP": str(directory),
                    "GH_TOKEN": "", "RELEASE_GH_TOKEN": "release-token", "GH_MISSING": "false",
                    "ACTION_LOG": str(directory / "actions")}
             stable = '{"isDraft":false,"isPrerelease":false,"publishedAt":"2026-11-23T00:00:00Z"}'

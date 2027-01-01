@@ -23,6 +23,7 @@
 #include "utils/geo/ewkb.h"
 #include "utils/logger.h"
 #include <chrono>
+#include <unordered_set>
 #include <fmt/format.h>
 
 namespace themis {
@@ -43,6 +44,8 @@ static query::QueryCompiler& getJitCompiler() {
 static thread_local query::QueryEngine* tl_jit_engine = nullptr;
 static thread_local const query::RequestContext* tl_jit_request = nullptr;
 static thread_local query::StopReason* tl_jit_stop_reason = nullptr;
+static thread_local const query::QueryEngine::AqlDispatchOptions*
+    tl_jit_dispatch = nullptr;
 
 /**
  * @brief Get Nlp Analyzer.
@@ -162,6 +165,42 @@ static nlohmann::json entityToResultRow(const BaseEntity& entity) {
     return row;
 }
 
+static Result<nlohmann::json> finalizeAqlDispatchResult(
+    Result<nlohmann::json> result,
+    const query::RequestContext* request,
+    const query::QueryEngine::AqlDispatchOptions& dispatch)
+{
+    if (!result) {
+        return result;
+    }
+    if (request) {
+        const auto reason = request->stopReason();
+        if (reason != query::StopReason::None) {
+            return Err<nlohmann::json>(
+                reason == query::StopReason::Cancelled
+                    ? errors::ErrorCode::ERR_QUERY_CANCELLED
+                    : errors::ErrorCode::ERR_QUERY_TIMEOUT,
+                reason == query::StopReason::Cancelled
+                    ? "AQL request cancelled"
+                    : "AQL request deadline exceeded");
+        }
+    }
+
+    auto& doc = *result;
+    const auto limit_result =
+        query::QueryEngine::validateAqlResultLimits(doc, dispatch.limits);
+    if (!limit_result) {
+        return Err<nlohmann::json>(
+            limit_result.error().code(), limit_result.error().context());
+    }
+
+    if (doc.is_object() && !doc.contains("terminal_outcome")) {
+        doc["terminal_outcome"] = "exhausted_complete";
+        doc["truncated"] = false;
+    }
+    return result;
+}
+
 /**
  * @brief Execute Aql.
  * @param[in] aql Input parameter.
@@ -175,6 +214,7 @@ static Result<nlohmann::json> executeAqlImpl(
     const query::RequestContext* request,
     query::StopReason* stop_reason)
 {
+    const auto dispatch = engine.aqlDispatchOptions();
     query::StopReason local_stop_reason = query::StopReason::None;
     auto* effective_stop_reason = stop_reason ? stop_reason : &local_stop_reason;
     *effective_stop_reason = query::StopReason::None;
@@ -250,6 +290,50 @@ static Result<nlohmann::json> executeAqlImpl(
         return stopped();
     }
 
+    const bool simple_variable_return =
+        query_ptr && query_ptr->for_nodes.size() == 1 &&
+        query_ptr->return_node && query_ptr->return_node->expression &&
+        query_ptr->return_node->expression->getType() ==
+            query::ASTNodeType::Variable;
+    const bool simple_variable_name =
+        simple_variable_return &&
+        std::static_pointer_cast<query::VariableExpr>(
+            query_ptr->return_node->expression)->name ==
+            query_ptr->for_nodes.front().variable;
+    if (tr.conjunctive_query.table != "" &&
+        (!simple_variable_name || query_ptr->sort || query_ptr->limit)) {
+        query::StopReason semantic_stop = query::StopReason::None;
+        auto rows = request
+            ? engine.executeJoin(
+                  query_ptr->for_nodes, query_ptr->filters,
+                  query_ptr->let_nodes, query_ptr->return_node,
+                  query_ptr->sort,
+                  dispatch.ignore_aql_limit
+                      ? std::shared_ptr<query::LimitNode>{}
+                      : query_ptr->limit,
+                  *request,
+                  &semantic_stop, nullptr, dispatch.automl_predictor)
+            : engine.executeJoin(
+                  query_ptr->for_nodes, query_ptr->filters,
+                  query_ptr->let_nodes, query_ptr->return_node,
+                  query_ptr->sort,
+                  dispatch.ignore_aql_limit
+                      ? std::shared_ptr<query::LimitNode>{}
+                      : query_ptr->limit,
+                  nullptr,
+                  nullptr, nullptr, dispatch.automl_predictor);
+        if (semantic_stop != query::StopReason::None) {
+            *effective_stop_reason = semantic_stop;
+            return stopped();
+        }
+        if (!rows) {
+            return Err<nlohmann::json>(
+                rows.error().code(), rows.error().context());
+        }
+        return Ok(nlohmann::json{
+            {"type", "and"}, {"results", *rows}});
+    }
+
     // Q2: Structured audit event — federation request dispatch telemetry
     // Determine which query type is being dispatched and log it for cross-cluster traceability.
     {
@@ -294,7 +378,9 @@ static Result<nlohmann::json> executeAqlImpl(
     }
     // Content+Geo hybrid dispatch (FULLTEXT + PROXIMITY)
     if (tr.content_geo.has_value()) {
-        auto result = engine.executeContentGeoQuery(*tr.content_geo);
+        auto result = request
+            ? engine.executeContentGeoQuery(*tr.content_geo, *request)
+            : engine.executeContentGeoQuery(*tr.content_geo);
         if (shouldStop()) {
             return stopped();
         }
@@ -324,10 +410,50 @@ static Result<nlohmann::json> executeAqlImpl(
     // Disjunctive OR query
     if (tr.disjunctive.has_value()) {
         query::StopReason or_stop = query::StopReason::None;
-        auto result = request
-            ? engine.executeOrEntitiesWithFallback(
-                  *tr.disjunctive, true, *request, &or_stop)
-            : engine.executeOrEntitiesWithFallback(*tr.disjunctive, true);
+        Result<std::vector<BaseEntity>> result =
+            Err<std::vector<BaseEntity>>(
+                errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                "OR dispatch did not run");
+        if (!dispatch.allow_full_scan) {
+            std::vector<BaseEntity> merged;
+            std::unordered_set<std::string> keys;
+            bool or_failed = false;
+            for (const auto& disjunct : tr.disjunctive->disjuncts) {
+                query::StopReason disjunct_stop = query::StopReason::None;
+                auto branch = engine.executeAndEntitiesAql(
+                    disjunct, dispatch.optimize, false,
+                    request ? *request : query::RequestContext{},
+                    request ? &disjunct_stop : nullptr);
+                if (disjunct_stop != query::StopReason::None) {
+                    or_stop = disjunct_stop;
+                    break;
+                }
+                if (!branch) {
+                    result = Err<std::vector<BaseEntity>>(
+                        branch.error().code(), branch.error().context());
+                    or_failed = true;
+                    break;
+                }
+                for (auto& entity : *branch) {
+                    if (keys.insert(entity.getPrimaryKey()).second) {
+                        merged.emplace_back(std::move(entity));
+                    }
+                }
+            }
+            if (!or_failed && or_stop == query::StopReason::None) {
+                std::sort(merged.begin(), merged.end(),
+                    [](const BaseEntity& left, const BaseEntity& right) {
+                        return left.getPrimaryKey() < right.getPrimaryKey();
+                    });
+                result = Ok(std::move(merged));
+            }
+        } else {
+            result = request
+                ? engine.executeOrEntitiesWithFallback(
+                      *tr.disjunctive, dispatch.optimize, *request, &or_stop)
+                : engine.executeOrEntitiesWithFallback(
+                      *tr.disjunctive, dispatch.optimize);
+        }
         if (or_stop != query::StopReason::None) {
             *effective_stop_reason = or_stop;
             return stopped();
@@ -354,7 +480,7 @@ static Result<nlohmann::json> executeAqlImpl(
     if (tr.traversal.has_value()) {
         const auto &tv = *tr.traversal;
         if (tv.shortestPath) {
-            RecursivePathQuery rq; rq.start_node = tv.startVertex; rq.end_node = tv.endVertex; rq.graph_id = tv.graphName; rq.max_depth = tv.maxDepth; rq.edge_type = ""; // edge_type placeholder
+            RecursivePathQuery rq; rq.start_node = tv.startVertex; rq.end_node = tv.endVertex; rq.graph_id = tv.graphName; rq.max_depth = tv.maxDepth; rq.edge_type = tv.edgeType;
             auto result = engine.executeRecursivePathQuery(rq);
             if (shouldStop()) {
                 return stopped();
@@ -397,7 +523,8 @@ static Result<nlohmann::json> executeAqlImpl(
             tv.minDepth,
             tv.maxDepth,
             dir,
-            tv.graphName.empty() ? "default" : tv.graphName
+            tv.graphName.empty() ? "default" : tv.graphName,
+            tv.edgeType
         );
         if (shouldStop()) {
             return stopped();
@@ -488,11 +615,45 @@ static Result<nlohmann::json> executeAqlImpl(
     if (tr.join.has_value()) {
         auto& j = *tr.join;
         query::StopReason join_stop = query::StopReason::None;
+        if (j.collect) {
+            if (j.for_nodes.size() != 1) {
+                return Err<nlohmann::json>(
+                    errors::ErrorCode::ERR_QUERY_INVALID_INPUT,
+                    "COLLECT currently requires one FOR collection");
+            }
+            auto rows = request
+                ? engine.executeGroupBy(
+                    j.for_nodes.front(), j.collect, j.filters,
+                    j.return_node, request, &join_stop)
+                : engine.executeGroupBy(
+                    j.for_nodes.front(), j.collect, j.filters,
+                    j.return_node);
+            if (join_stop != query::StopReason::None) {
+                *effective_stop_reason = join_stop;
+                return stopped();
+            }
+            if (!rows) {
+                return Err<nlohmann::json>(
+                    rows.error().code(), rows.error().context());
+            }
+            return Ok(nlohmann::json{
+                {"type", "collect"}, {"results", std::move(*rows)}});
+        }
         auto result = request
             ? engine.executeJoin(j.for_nodes, j.filters, j.let_nodes, j.return_node,
-                                j.sort, j.limit, *request, &join_stop)
+                                j.sort,
+                                dispatch.ignore_aql_limit
+                                    ? std::shared_ptr<query::LimitNode>{}
+                                    : j.limit,
+                                *request, &join_stop, nullptr,
+                                dispatch.automl_predictor)
             : engine.executeJoin(j.for_nodes, j.filters, j.let_nodes, j.return_node,
-                                j.sort, j.limit);
+                                j.sort,
+                                dispatch.ignore_aql_limit
+                                    ? std::shared_ptr<query::LimitNode>{}
+                                    : j.limit,
+                                nullptr, nullptr, nullptr,
+                                dispatch.automl_predictor);
         if (join_stop != query::StopReason::None) {
             *effective_stop_reason = join_stop;
             return stopped();
@@ -529,10 +690,24 @@ static Result<nlohmann::json> executeAqlImpl(
         -> Result<query::QueryResult> {
             query::StopReason local_stop = query::StopReason::None;
             auto* stop = tl_jit_stop_reason ? tl_jit_stop_reason : &local_stop;
-            auto res = tl_jit_request
-                ? tl_jit_engine->executeAndEntitiesWithFallback(
-                      conj_query, true, *tl_jit_request, stop)
-                : tl_jit_engine->executeAndEntitiesWithFallback(conj_query, true);
+            const auto active_dispatch = tl_jit_dispatch
+                ? *tl_jit_dispatch
+                : tl_jit_engine->aqlDispatchOptions();
+            Result<std::vector<BaseEntity>> res =
+                Err<std::vector<BaseEntity>>(
+                    errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                    "AQL execution dispatch did not run");
+            if (tl_jit_request) {
+                res = tl_jit_engine->executeAndEntitiesAql(
+                    conj_query, active_dispatch.optimize,
+                    active_dispatch.allow_full_scan,
+                    *tl_jit_request, stop);
+            } else if (active_dispatch.allow_full_scan) {
+                res = tl_jit_engine->executeAndEntitiesWithFallback(
+                    conj_query, active_dispatch.optimize);
+            } else {
+                res = tl_jit_engine->executeAndEntities(conj_query);
+            }
             if (!res) {
                 return Err<query::QueryResult>(
                     res.error().code(), res.error().message());
@@ -540,7 +715,18 @@ static Result<nlohmann::json> executeAqlImpl(
             query::QueryResult qr;
             qr.rows.reserve(res.value().size());
             for (auto& e : *res) {
-                qr.rows.push_back(entityToResultRow(e));
+                try {
+                    auto row = entityToResultRow(e);
+                    const auto row_bytes = row.dump().size();
+                    qr.bytes_examined += row_bytes;
+                    qr.bytes_returned += row_bytes;
+                    qr.rows.push_back(std::move(row));
+                } catch (const std::exception& ex) {
+                    return Err<query::QueryResult>(
+                        errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                        "Cannot serialize result for primary key '" +
+                            e.getPrimaryKey() + "': " + ex.what());
+                }
             }
             qr.rows_examined = qr.rows.size();
             qr.terminal_outcome = qr.truncated
@@ -551,10 +737,16 @@ static Result<nlohmann::json> executeAqlImpl(
 
     tl_jit_request = request;
     tl_jit_stop_reason = stop_reason;
+    tl_jit_dispatch = &dispatch;
+    struct JitThreadStateReset {
+        ~JitThreadStateReset() {
+            tl_jit_request = nullptr;
+            tl_jit_stop_reason = nullptr;
+            tl_jit_dispatch = nullptr;
+        }
+    } jit_thread_state_reset;
     auto compiled = jit.compile(aql, {}, exec_fn);
     auto jit_result = jit.execute(compiled, {});
-    tl_jit_request = nullptr;
-    tl_jit_stop_reason = nullptr;
     if (!jit_result) {
         if (request && *effective_stop_reason != query::StopReason::None) {
             return stopped();
@@ -585,13 +777,8 @@ Result<nlohmann::json> executeAql(
     const std::string& aql,
     query::QueryEngine& engine)
 {
-    auto result = executeAqlImpl(aql, engine, nullptr, nullptr);
-    if (result && result->is_object() &&
-        !result->contains("terminal_outcome")) {
-        (*result)["terminal_outcome"] = "exhausted_complete";
-        (*result)["truncated"] = false;
-    }
-    return result;
+    const query::RequestContext request;
+    return executeAql(aql, engine, request);
 }
 
 Result<nlohmann::json> executeAql(
@@ -600,13 +787,15 @@ Result<nlohmann::json> executeAql(
     const query::RequestContext& request,
     query::StopReason* stop_reason)
 {
-    auto result = executeAqlImpl(aql, engine, &request, stop_reason);
-    if (result && result->is_object() &&
-        !result->contains("terminal_outcome")) {
-        (*result)["terminal_outcome"] = "exhausted_complete";
-        (*result)["truncated"] = false;
+    try {
+        return finalizeAqlDispatchResult(
+            executeAqlImpl(aql, engine, &request, stop_reason), &request,
+            engine.aqlDispatchOptions());
+    } catch (const nlohmann::json::exception& ex) {
+        return Err<nlohmann::json>(
+            errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+            std::string("AQL result serialization failed: ") + ex.what());
     }
-    return result;
 }
 
 // ── Explain helpers ───────────────────────────────────────────────────────────
@@ -876,6 +1065,7 @@ Result<nlohmann::json> executeMultiStatementAql(const std::string& aql, query::Q
                 rq.end_node   = tv.endVertex;
                 rq.graph_id   = tv.graphName;
                 rq.max_depth  = tv.maxDepth;
+                rq.edge_type  = tv.edgeType;
                 auto res = engine.executeRecursivePathQuery(rq);
                 if (!res) {
                     return Err<nlohmann::json>(res.error().code(),
@@ -901,7 +1091,8 @@ Result<nlohmann::json> executeMultiStatementAql(const std::string& aql, query::Q
                 }
                 auto res = engine.executeGeneralTraversal(
                     tv.startVertex, tv.minDepth, tv.maxDepth, dir,
-                    tv.graphName.empty() ? "default" : tv.graphName);
+                    tv.graphName.empty() ? "default" : tv.graphName,
+                    tv.edgeType);
                 if (!res) {
                     return Err<nlohmann::json>(res.error().code(),
                         fmt::format("Execution error for statement {} in transaction block: {}",
@@ -1133,6 +1324,7 @@ Result<nlohmann::json> executeMultiStatementAql(const std::string&              
                     rq.end_node   = tv.endVertex;
                     rq.graph_id   = tv.graphName;
                     rq.max_depth  = tv.maxDepth;
+                    rq.edge_type  = tv.edgeType;
                     auto res = engine.executeRecursivePathQuery(rq);
                     if (!res) {
                         if (txn_ctx) {
@@ -1161,7 +1353,8 @@ Result<nlohmann::json> executeMultiStatementAql(const std::string&              
                     }
                     auto res = engine.executeGeneralTraversal(
                         tv.startVertex, tv.minDepth, tv.maxDepth, dir,
-                        tv.graphName.empty() ? "default" : tv.graphName);
+                        tv.graphName.empty() ? "default" : tv.graphName,
+                        tv.edgeType);
                     if (!res) {
                         if (txn_ctx) {
                           txn_ctx->rollback();
@@ -1365,61 +1558,22 @@ Result<nlohmann::json> executeAqlWithLimits(
     query::QueryEngine& engine,
     const query::QueryResourceLimits& limits)
 {
-    // Record start time for timeout enforcement.
-    auto start = std::chrono::steady_clock::now();
+    const auto previous_dispatch = engine.aqlDispatchOptions();
+    auto dispatch = previous_dispatch;
+    dispatch.limits = limits;
+    engine.setAqlDispatchOptions(dispatch);
 
-    // Execute the query normally.
-    auto result = executeAql(aql, engine);
-    if (!result) {
-        return result; // propagate execution errors unchanged
-    }
-
-    // Check timeout after execution completes.
-    if (limits.timeout_ms > 0) {
-        auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - start).count();
-        if (elapsed_ms >= static_cast<long long>(limits.timeout_ms)) {
-            return Err<nlohmann::json>(
-                errors::ErrorCode::ERR_QUERY_TIMEOUT,
-                "query exceeded timeout of " + std::to_string(limits.timeout_ms) + " ms"
-            );
+    Result<nlohmann::json> result = [&]() -> Result<nlohmann::json> {
+        if (limits.timeout_ms > 0) {
+            query::StopReason stop_reason = query::StopReason::None;
+            const auto request = query::RequestContext::withTimeout(
+                std::chrono::milliseconds(limits.timeout_ms));
+            return executeAql(aql, engine, request, &stop_reason);
         }
-    }
+        return executeAql(aql, engine);
+    }();
 
-    nlohmann::json& doc = *result;
-
-    // Determine the results array from the standard response envelope.
-    nlohmann::json* rows_ptr = nullptr;
-    if (doc.is_object() && doc.contains("results") && doc["results"].is_array()) {
-        rows_ptr = &doc["results"];
-    } else if (doc.is_array()) {
-        rows_ptr = &doc;
-    }
-
-    if (rows_ptr != nullptr) {
-        // Enforce max_rows limit.
-        if (limits.max_rows > 0 && rows_ptr->size() > limits.max_rows) {
-            return Err<nlohmann::json>(
-                errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
-                "result row count " + std::to_string(rows_ptr->size()) +
-                " exceeds max_rows limit of " + std::to_string(limits.max_rows)
-            );
-        }
-
-        // Enforce max_memory_bytes limit using serialised JSON size as a proxy.
-        if (limits.max_memory_bytes > 0) {
-            const std::string serialised = rows_ptr->dump();
-            if (serialised.size() > limits.max_memory_bytes) {
-                return Err<nlohmann::json>(
-                    errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
-                    "result memory estimate " + std::to_string(serialised.size()) +
-                    " bytes exceeds max_memory_bytes limit of " +
-                    std::to_string(limits.max_memory_bytes)
-                );
-            }
-        }
-    }
-
+    engine.setAqlDispatchOptions(previous_dispatch);
     return result;
 }
 

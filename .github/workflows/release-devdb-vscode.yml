@@ -32,7 +32,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       changed: ${{ steps.changes.outputs.changed }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -144,15 +144,20 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 1
           persist-credentials: false
           sparse-checkout: |
+            .github/actions/verify-owner-environment
             .github/actions/setup-devdb-vsix
             tools/themisdb-devdb-vscode/package.json
             tools/themisdb-devdb-vscode/package-lock.json
           sparse-checkout-cone-mode: false
+      - name: Verify DevDB publication approval policy
+        uses: ./.github/actions/verify-owner-environment
+        with:
+          environment-name: devdb-marketplace-production
       - uses: actions/download-artifact@v5
         with:
           name: devdb-vsix-${{ needs.build.outputs.version }}

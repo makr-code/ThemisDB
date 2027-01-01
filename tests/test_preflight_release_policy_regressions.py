@@ -494,12 +494,16 @@ class PreflightReleasePolicyRegressionTests(unittest.TestCase):
             if step.get("name") == "Save updated compiler and dependency cache"
         )
 
+        self.assertIn("date -u +%Y-%m-%d", initialize["run"])
         self.assertIn("date -u +%Y-%m-%dT%H-%M-%S", initialize["run"])
         self.assertIn("THEMIS_CACHE_GENERATION", restore["with"]["key"])
+        self.assertIn("-probe", restore["with"]["key"])
+        self.assertIn("env.THEMIS_CACHE_GENERATION", restore["with"]["restore-keys"])
         self.assertIn("!cancelled()", save["if"])
         self.assertIn("steps.cache_after.outcome == 'success'", save["if"])
-        self.assertIn("cache-hit != 'true'", save["if"])
+        self.assertIn("incremental-", save["with"]["key"])
         self.assertIn("cache-primary-key", save["with"]["key"])
+        self.assertIn("incremental-", save["with"]["key"])
 
     def test_mainline_publishes_validated_platform_artifacts_after_upstream_failure(self) -> None:
         workflow_text = RELEASE_MAINLINE_WORKFLOW.read_text(encoding="utf-8")
@@ -521,8 +525,10 @@ class PreflightReleasePolicyRegressionTests(unittest.TestCase):
         release_job = extract_yaml_job_block(workflow_text, "publish-release")
         docker_manifest_job = extract_yaml_job_block(workflow_text, "publish-docker-manifest")
 
-        self.assertIn("Require successful scheduled Mainline producer", change_job)
-        self.assertIn('"$UPSTREAM_CONCLUSION" != "success"', change_job)
+        self.assertIn("Validate scheduled Mainline dispatch identity", change_job)
+        self.assertIn('.event == "schedule"', change_job)
+        self.assertIn('.head_branch == "develop"', change_job)
+        self.assertIn("inputs.source_run_id != ''", change_job)
         for job_block in (metadata_job, release_job):
             self.assertIn("needs.build-matrix.result == 'failure'", job_block)
             self.assertIn("needs.build-matrix.outputs.runtime_gate_result == 'success'", job_block)

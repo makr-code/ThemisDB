@@ -13,6 +13,7 @@
 
 #include <string>
 #include <string_view>
+#include <array>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -367,9 +368,12 @@ public:
          * @param[in] table Non-empty table name without ':'.
          * @param[in] pk Non-empty primary key without ':'.
          * @return Engaged JSON for Found, successful empty optional for a
-         *         confirmed missing entity, or a typed error for invalid input,
-         *         inactive transaction, or backend read failure.
+         *         confirmed missing entity, or the same typed error as
+         *         readEntityJsonChecked(table, pk) for invalid input, inactive
+         *         transaction, backend read failure, or malformed entity data.
          * @note Callers must not map the outer error to 404 or empty success.
+         * @note This overload applies the checked read contract without an
+         *       additional response-size admission limit.
          * @note A non-empty transaction tenant ID must not contain ':'.
          */
         [[nodiscard]] Result<std::optional<std::string>> readEntityJson(
@@ -495,21 +499,19 @@ public:
             TransactionId& operation_id);
         
         // Vector
-        /// @brief Rejects a transactional vector add before staging.
+        /// @brief Stages a transactional vector add for commit-time publication.
         /// @param entity Entity to add.
         /// @param vectorField Vector field name.
-        /// @return Error; prior transaction writes remain staged. Commit-aware
-        ///         vector cache publication is not implemented.
+        /// @return OK only after record and scoped metadata are staged.
         Status addVector(const BaseEntity& entity, std::string_view vectorField = "embedding");
-        /// @brief Rejects a transactional vector update before staging.
+        /// @brief Stages a transactional vector update.
         /// @param entity Entity to update.
         /// @param vectorField Vector field name.
-        /// @return Error; prior transaction writes remain staged.
         Status updateVector(const BaseEntity& entity, std::string_view vectorField = "embedding");
         /**
-         * @brief Rejects a transactional vector removal before staging.
+         * @brief Stages a transactional vector removal.
          * @param[in] pk Primary key to remove.
-         * @return Error; prior transaction writes remain staged.
+         * @return OK only after delete and scoped metadata are staged.
          */
         Status removeVector(std::string_view pk);
 
@@ -520,9 +522,27 @@ public:
          *         transaction with no staged writes commits logically and
          *         releases its RocksDB snapshot without a WAL commit. A stale
          *         or malformed DDL fence rolls back write transactions and is
-         *         reported as an error.
+         *         reported as an error. Commit is rejected without claiming a
+         *         terminal decision while a failed savepoint storage operation
+         *         remains retryable.
          */
         Status commit();
+#ifdef THEMIS_TEST_BUILD
+        /**
+         * @brief Deterministic one-shot storage-boundary fault for focused tests.
+         * @note Declared only in test-enabled builds. Production builds expose no
+         *       fault-control surface.
+         */
+        enum class TestStorageFault {
+            Prepare,
+            Commit,
+            Rollback,
+            SavepointPop,
+            SavepointRollback
+        };
+        void failNextTestStorageOperation(TestStorageFault fault);
+        [[nodiscard]] size_t pendingTestStorageFaults() const;
+#endif
         /**
          * @brief Commit while holding the lease returned by an authorization callback.
          * @param acquire Callable returning an optional, move-constructible RAII lease.
@@ -553,6 +573,8 @@ public:
          * @brief Roll back this transaction.
          * @note The compatibility API discards the outcome. Use
          *       rollbackOutcome() when cleanup confirmation matters.
+         *       Transaction rollback is allowed while savepoint retry state is
+         *       unresolved; confirmed storage cleanup discards that local state.
          */
         void rollback();
         /**
@@ -638,7 +660,9 @@ public:
         /**
          * @brief Roll back to and remove the newest named or anonymous savepoint.
          * @return OK after storage and transaction bookkeeping are restored; an
-         *         error if no savepoint exists or storage rollback fails.
+         *         error if no savepoint exists or storage rollback fails. A
+         *         storage failure retains the exact operation for retry and
+         *         rejects unrelated savepoint mutations.
          * @note SAGA compensations are transaction-scoped and are not executed or
          *       discarded by a local savepoint rollback.
          */
@@ -647,7 +671,8 @@ public:
         /**
          * @brief Remove the newest named or anonymous savepoint without rollback.
          * @return OK when storage and bookkeeping stacks are updated; an error if
-         *         no savepoint exists or storage release fails.
+         *         no savepoint exists or storage release fails. A failed
+         *         release is retryable with the same operation.
          */
         Status popSavePoint();
 
@@ -664,7 +689,9 @@ public:
          * @brief Roll back to and remove a named savepoint and every newer savepoint.
          * @param name Name of an active named savepoint.
          * @return OK after storage and bookkeeping are restored; an error if the
-         *         name is unknown or storage rollback fails.
+         *         name is unknown or storage rollback fails. Partially removed
+         *         newer savepoints remain synchronized, and the same named
+         *         operation retries the remaining rollback.
          * @note SAGA compensations remain registered for transaction-level rollback;
          *       a RocksDB savepoint does not reverse external effects.
          */
@@ -675,6 +702,7 @@ public:
          * @param name Name of an active named savepoint.
          * @return OK only after each corresponding storage savepoint is released;
          *         an error if the name is unknown or any storage release fails.
+         *         A failed release retains the named retry state.
          */
         Status releaseSavepoint(std::string_view name);
 
@@ -774,6 +802,17 @@ public:
             Retryable,
             Ambiguous,
             Published
+        };
+        enum class SavepointRetryOperation : uint8_t {
+            None,
+            PopTop,
+            RollbackTop,
+            RollbackNamed,
+            ReleaseNamed
+        };
+        struct SavepointRetryState {
+            SavepointRetryOperation operation{SavepointRetryOperation::None};
+            std::string name;
         };
 
         struct SavepointEntityState {
@@ -902,6 +941,9 @@ public:
         void assertMovable() const;
         Status commitOwned();
         RollbackOutcome rollbackOwned();
+        bool beginSavepointRetryOperation(
+            SavepointRetryOperation operation, std::string_view name = {});
+        void clearSavepointRetryOperation();
         void reportFenceAcquisitionFailure() const noexcept;
         void reportFenceRollbackFailure() const noexcept;
         template <typename Acquire>
@@ -952,6 +994,13 @@ public:
         }
 
         std::vector<SavepointEntry> savepoints_; ///< named and anonymous savepoints in stack order
+        SavepointRetryState savepoint_retry_;
+#ifdef THEMIS_TEST_BUILD
+        std::array<size_t,
+            static_cast<size_t>(TestStorageFault::SavepointRollback) + 1>
+            pending_test_storage_faults_{};
+        bool consumeTestStorageFault(TestStorageFault fault);
+#endif
 
         std::vector<ExplainWriteEntry> write_set_; ///< write-set accumulated for explain()
         /** Transactional CDC records; sequence reservation and staging occur

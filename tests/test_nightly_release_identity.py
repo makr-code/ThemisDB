@@ -16,7 +16,7 @@ NIGHTLY = yaml.safe_load(
 MATRIX = yaml.safe_load(
     (ROOT / ".github/workflows/release-build-matrix.yml").read_text(encoding="utf-8")
 )
-SHA_EXPR = "${{ github.event.workflow_run.head_sha || github.sha }}"
+SHA_EXPR = "${{ inputs.source_sha || github.sha }}"
 
 
 class NightlyReleaseIdentityTests(unittest.TestCase):
@@ -303,6 +303,8 @@ class NightlyReleaseIdentityTests(unittest.TestCase):
             )
             result = subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=directory,
                                     env={**os.environ, "LAST_NIGHTLY": "", "SOURCE_BRANCH": "develop",
+                                         "SOURCE_BUILD_NUMBER": "42",
+                                         "SOURCE_BUILD_URL": "https://github.com/owner/repo/actions/runs/1001",
                                          "GITHUB_RUN_NUMBER": "42", "GITHUB_SERVER_URL": "https://github.com",
                                          "GITHUB_REPOSITORY": "owner/repo"}, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -314,7 +316,7 @@ class NightlyReleaseIdentityTests(unittest.TestCase):
         self.assertEqual(pending["needs"], "check-changes")
         for token in ("needs.check-changes.result == 'success'",
                       "needs.check-changes.outputs.has-changes == 'true'",
-                      "github.event.workflow_run.event == 'schedule'", "inputs.dry_run != true"):
+                      "inputs.dry_run != true"):
             self.assertIn(token, pending["if"])
         final = jobs["finalize-release-status"]
         for token in ("needs.check-changes.result == 'failure'",

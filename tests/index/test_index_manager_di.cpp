@@ -127,11 +127,13 @@ TEST(IndexManagerDI, SecondaryIndex_InsertAndLookup) {
     EXPECT_TRUE(idx->insert("cust99", "order3"));
 
     auto keys42 = idx->lookup("cust42");
-    EXPECT_EQ(keys42.size(), 2u);
+    ASSERT_TRUE(keys42);
+    EXPECT_EQ(keys42->size(), 2u);
 
     auto keys99 = idx->lookup("cust99");
-    EXPECT_EQ(keys99.size(), 1u);
-    EXPECT_EQ(keys99[0], "order3");
+    ASSERT_TRUE(keys99);
+    EXPECT_EQ(keys99->size(), 1u);
+    EXPECT_EQ((*keys99)[0], "order3");
 }
 
 TEST(IndexManagerDI, SecondaryIndex_RemoveEntry) {
@@ -146,12 +148,73 @@ TEST(IndexManagerDI, SecondaryIndex_RemoveEntry) {
     EXPECT_TRUE(idx->insert("u1", "sess1"));
 
     auto before = idx->lookup("u1");
-    ASSERT_EQ(before.size(), 1u);
+    ASSERT_TRUE(before);
+    ASSERT_EQ(before->size(), 1u);
 
     EXPECT_TRUE(idx->remove("u1", "sess1"));
 
     auto after = idx->lookup("u1");
-    EXPECT_TRUE(after.empty());
+    ASSERT_TRUE(after);
+    EXPECT_TRUE(after->empty());
+}
+
+TEST(IndexManagerDI, SecondaryIndexAdapter_RangeScanOrdersAndBoundaries) {
+    auto [db, mgr] = makeIndexManager(makeTempDbPath("idx_mgr_range_"));
+    ASSERT_NE(db, nullptr);
+
+    const std::string range_config = "range";
+    auto created =
+        mgr->createSecondaryIndex("scores", "grade", range_config);
+    ASSERT_TRUE(created.has_value()) << created.error().message();
+    auto* idx = *created;
+    ASSERT_NE(idx, nullptr);
+
+    ASSERT_TRUE(idx->insert("alpha", "pk_alpha"));
+    ASSERT_TRUE(idx->insert("beta", "pk_beta"));
+    ASSERT_TRUE(idx->insert("gamma", "pk_gamma"));
+    ASSERT_TRUE(idx->insert("omega", "pk_omega"));
+
+    auto ascending = idx->rangeScan("beta", "omega", ScanOrder::ASCENDING);
+    ASSERT_TRUE(ascending) << ascending.error().message();
+    EXPECT_EQ(*ascending, (std::vector<std::string>{"pk_beta", "pk_gamma"}));
+
+    auto descending = idx->rangeScan("beta", "omega", ScanOrder::DESCENDING);
+    ASSERT_TRUE(descending) << descending.error().message();
+    EXPECT_EQ(*descending, (std::vector<std::string>{"pk_gamma", "pk_beta"}));
+
+    auto exclusive =
+        idx->rangeScan("beta", "gamma", ScanOrder::ASCENDING);
+    ASSERT_TRUE(exclusive) << exclusive.error().message();
+    EXPECT_EQ(*exclusive, (std::vector<std::string>{"pk_beta"}));
+
+    auto no_match = idx->rangeScan("x", "z", ScanOrder::ASCENDING);
+    ASSERT_TRUE(no_match) << no_match.error().message();
+    EXPECT_TRUE(no_match->empty());
+}
+
+TEST(IndexManagerDI, SecondaryIndexAdapter_RangeScanPreservesNonStorageFailure) {
+    auto [db, mgr] = makeIndexManager(makeTempDbPath("idx_mgr_range_error_"));
+    ASSERT_NE(db, nullptr);
+
+    const std::string range_config = "range";
+    auto created =
+        mgr->createSecondaryIndex("scores", "grade", range_config);
+    ASSERT_TRUE(created.has_value()) << created.error().message();
+    auto* idx = *created;
+    ASSERT_NE(idx, nullptr);
+
+    auto manager = mgr->getSecondaryIndexManager();
+    ASSERT_NE(manager, nullptr);
+    ASSERT_TRUE(manager->dropRangeIndex("scores", "grade").ok);
+
+    auto result = idx->rangeScan("a", "z");
+    ASSERT_FALSE(result);
+    EXPECT_EQ(
+        result.error().code(),
+        errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED);
+    EXPECT_NE(
+        result.error().message().find("kein Range-Index vorhanden"),
+        std::string::npos);
 }
 
 TEST(IndexManagerDI, CreateSecondaryIndex_Duplicate_ReturnsSameAdapter) {
@@ -227,16 +290,19 @@ TEST(IndexManagerDI, PartialIndex_LookupOnlyMatchingRows) {
 
     // Lookup through the ISecondaryIndex adapter: only active users should appear.
     auto keys_alice = idx->lookup("alice@example.com");
-    ASSERT_EQ(keys_alice.size(), 1u);
-    EXPECT_EQ(keys_alice[0], "u1");
+    ASSERT_TRUE(keys_alice);
+    ASSERT_EQ(keys_alice->size(), 1u);
+    EXPECT_EQ((*keys_alice)[0], "u1");
 
     auto keys_bob = idx->lookup("bob@example.com");
-    ASSERT_EQ(keys_bob.size(), 1u);
-    EXPECT_EQ(keys_bob[0], "u2");
+    ASSERT_TRUE(keys_bob);
+    ASSERT_EQ(keys_bob->size(), 1u);
+    EXPECT_EQ((*keys_bob)[0], "u2");
 
     // Inactive user carol must NOT be in the partial index.
     auto keys_carol = idx->lookup("carol@example.com");
-    EXPECT_TRUE(keys_carol.empty());
+    ASSERT_TRUE(keys_carol);
+    EXPECT_TRUE(keys_carol->empty());
 }
 
 TEST(IndexManagerDI, PartialIndex_DropWorks) {

@@ -14,6 +14,9 @@
 #include <stdexcept>
 #include <algorithm>
 #include <cctype>
+#include <string_view>
+#include <boost/asio/ip/address.hpp>
+#include <boost/system/error_code.hpp>
 
 #ifdef THEMIS_ENABLE_YAML
 #include <yaml-cpp/yaml.h>
@@ -27,6 +30,125 @@ namespace scraper {
 // ============================================================================
 
 namespace {
+
+[[nodiscard]] bool isRestrictedIpv4(
+    const boost::asio::ip::address_v4& address) {
+    const auto bytes = address.to_bytes();
+    const unsigned first = bytes[0];
+    const unsigned second = bytes[1];
+    return first == 0 ||
+        first == 10 ||
+        first == 127 ||
+        (first == 100 && second >= 64 && second <= 127) ||
+        (first == 169 && second == 254) ||
+        (first == 172 && second >= 16 && second <= 31) ||
+        (first == 192 && second == 168) ||
+        (first == 198 && (second == 18 || second == 19)) ||
+        first >= 224;
+}
+
+[[nodiscard]] bool isRestrictedIpv6(
+    const boost::asio::ip::address_v6& address) {
+    const auto bytes = address.to_bytes();
+    if (address.is_v4_mapped()) {
+        const boost::asio::ip::address_v4::bytes_type mapped{
+            bytes[12], bytes[13], bytes[14], bytes[15]};
+        return isRestrictedIpv4(boost::asio::ip::address_v4(mapped));
+    }
+    return address.is_loopback() ||
+        address.is_unspecified() ||
+        address.is_multicast() ||
+        address.is_link_local() ||
+        (bytes[0] & 0xfeU) == 0xfcU;
+}
+
+[[nodiscard]] bool validateUrlAuthority(std::string_view authority) {
+    if (authority.empty() ||
+        authority.find_first_of(" \t\r\n") != std::string_view::npos) {
+        return false;
+    }
+
+    const auto user_info = authority.rfind('@');
+    if (user_info != std::string_view::npos) {
+        authority.remove_prefix(user_info + 1);
+    }
+    if (authority.empty()) {
+        return false;
+    }
+
+    std::string_view host;
+    if (authority.front() == '[') {
+        const auto close = authority.find(']');
+        if (close == std::string_view::npos) {
+            return false;
+        }
+        host = authority.substr(1, close - 1);
+        const auto suffix = authority.substr(close + 1);
+        if (!suffix.empty()) {
+            if (suffix.front() != ':') {
+                return false;
+            }
+            const auto port = suffix.substr(1);
+            if (port.empty() ||
+                !std::all_of(port.begin(), port.end(),
+                    [](unsigned char ch) { return std::isdigit(ch) != 0; })) {
+                return false;
+            }
+        }
+    } else {
+        const auto colon = authority.rfind(':');
+        if (colon != std::string_view::npos) {
+            if (authority.find(':') != colon) {
+                return false;
+            }
+            host = authority.substr(0, colon);
+            const auto port = authority.substr(colon + 1);
+            if (port.empty() ||
+                !std::all_of(port.begin(), port.end(),
+                    [](unsigned char ch) { return std::isdigit(ch) != 0; })) {
+                return false;
+            }
+        } else {
+            host = authority;
+        }
+    }
+    if (host.empty()) {
+        return false;
+    }
+
+    std::string normalized_host(host);
+    std::transform(
+        normalized_host.begin(), normalized_host.end(), normalized_host.begin(),
+        [](unsigned char ch) {
+            return static_cast<char>(std::tolower(ch));
+        });
+    if (normalized_host == "localhost" ||
+        normalized_host.ends_with(".localhost") ||
+        normalized_host.ends_with(".local") ||
+        normalized_host.ends_with(".internal")) {
+        return false;
+    }
+
+    boost::system::error_code error;
+    const auto address =
+        boost::asio::ip::make_address(normalized_host, error);
+    if (!error) {
+        if (address.is_v4()) {
+            return !isRestrictedIpv4(address.to_v4());
+        }
+        return !isRestrictedIpv6(address.to_v6());
+    }
+    const bool numeric_host =
+        std::all_of(normalized_host.begin(), normalized_host.end(),
+            [](unsigned char ch) {
+                return std::isdigit(ch) != 0 || ch == '.';
+            }) ||
+        normalized_host.starts_with("0x");
+    if (numeric_host) {
+        return false;
+    }
+    return true;
+}
 
 #ifdef THEMIS_ENABLE_YAML
 
@@ -330,8 +452,16 @@ UrlPolicy::UrlPolicy(const std::vector<std::string>& whitelist,
       const std::string prefix = pattern.substr(0, pattern.size() - 1);
       return url.compare(0, prefix.size(), prefix) == 0;
     }
-    // Plain prefix match
-    return url.compare(0, pattern.size(), pattern) == 0;
+    // Plain path/origin prefix match. Require a URI boundary so an allowlist
+    // entry for example.com cannot authorize example.com.attacker.invalid.
+    if (url.compare(0, pattern.size(), pattern) != 0) {
+        return false;
+    }
+    return pattern.back() == '/' ||
+        url.size() == pattern.size() ||
+        url[pattern.size()] == '/' ||
+        url[pattern.size()] == '?' ||
+        url[pattern.size()] == '#';
 }
 
 bool UrlPolicy::isAllowed(const std::string& url) const {
@@ -349,16 +479,11 @@ bool UrlPolicy::isAllowed(const std::string& url) const {
         return false;
     }
     const std::size_t authority_end = url.find_first_of("/?#", authority_begin);
-    std::string authority = url.substr(
+    const std::string authority = url.substr(
         authority_begin, authority_end == std::string::npos
             ? std::string::npos
             : authority_end - authority_begin);
-    const std::size_t user_info = authority.rfind('@');
-    if (user_info != std::string::npos) {
-        authority.erase(0, user_info + 1);
-    }
-    if (authority.empty() ||
-        authority.find_first_of(" \t\r\n") != std::string::npos) {
+    if (!validateUrlAuthority(authority)) {
         return false;
     }
 

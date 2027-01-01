@@ -154,8 +154,7 @@ static void llamaLoadLogCaptureCallback(ggml_log_level level, const char* text, 
             }
         }
 
-        if (line.find("backend_ptrs.size() = 1") != std::string::npos ||
-            line.find("assigned to device CPU") != std::string::npos) {
+        if (line.find("backend_ptrs.size() = 1") != std::string::npos) {
             state->backend_cpu_only_hint = true;
         }
         if (line.find("flash_attn is not compatible") != std::string::npos ||
@@ -1080,8 +1079,11 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
     model_params.tensor_split =
         llama_parameters.tensor_split.empty() ? nullptr
                                               : llama_parameters.tensor_split.data();
-    model_params.use_mmap = llama_parameters.use_mmap;
-    model_params.use_mlock = llama_parameters.use_mlock;
+    model_params.load_mode = llama_parameters.use_mmap
+        ? (llama_parameters.use_mlock ? LLAMA_LOAD_MODE_MMAP_MLOCK
+                                      : LLAMA_LOAD_MODE_MMAP)
+        : (llama_parameters.use_mlock ? LLAMA_LOAD_MODE_MLOCK
+                                      : LLAMA_LOAD_MODE_NONE);
 
     llama_model* lmodel = nullptr;
 
@@ -1249,8 +1251,7 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
         return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
             "llama.cpp observed KV device/memory differs from the exact placement plan");
     }
-    if (llama_parameters.offload_kqv !=
-        (placement_plan.kv_bytes_host == 0)) {
+    if (llama_parameters.offload_kqv != placement_plan.offload_kqv) {
         return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED,
             "llama.cpp observed offload_kqv residency differs from the exact placement plan");
     }
@@ -1305,7 +1306,7 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
     model->info.metadata["runtime_llama_assigned_non_cpu_tensors"] = log_capture.state().assigned_non_cpu;
     model->info.metadata["runtime_llama_backend_cpu_only_hint"] = log_capture.state().backend_cpu_only_hint;
     model->info.metadata["runtime_kv_residency"] =
-        placement_plan.kv_residency;
+        model->placement_plan->kv_residency;
     model->info.metadata["runtime_offload_kqv"] =
         llama_parameters.offload_kqv;
     model->info.metadata["runtime_kv_bytes_host"] =

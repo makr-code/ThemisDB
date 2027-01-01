@@ -34,7 +34,7 @@ namespace {
 
 /// Stable error code reported when no exact runtime slot manager is attached.
 constexpr const char* kLlmNotConfiguredError =
-    "runtime_provider_unavailable: no RuntimeSlotManager is attached";
+    "llm_not_configured: no exact RuntimeSlotManager is attached";
 
 [[nodiscard]] std::string classifyAdapterApplyError(const std::string& error_code) {
     if (error_code == "none") {
@@ -1726,6 +1726,9 @@ OrchestratorResult AIOrchestrator::runAgentic(const OrchestratorContext& ctx,
 
     OrchestratorContext step_context = ctx;
     OrchestratorResult result;
+    std::vector<std::string> completed_tool_calls;
+    std::string last_tool_name;
+    json last_tool_result = nullptr;
     int tokens_used = 0;
     int tool_calls = 0;
     for (int iteration = 0; iteration < iteration_limit; ++iteration) {
@@ -1749,6 +1752,14 @@ OrchestratorResult AIOrchestrator::runAgentic(const OrchestratorContext& ctx,
             ? runRag(step_context, mode)
             : runAsk(step_context, mode);
         result.metadata.mode_id = mode.id;
+        result.metadata.tool_calls_made.insert(
+            result.metadata.tool_calls_made.begin(),
+            completed_tool_calls.begin(), completed_tool_calls.end());
+        if (!last_tool_name.empty()) {
+            result.metadata.extra["agentic_tool_name"] = last_tool_name;
+            result.raw_response["tool_name"] = last_tool_name;
+            result.raw_response["last_tool_result"] = last_tool_result;
+        }
         tokens_used += std::max(0, result.metadata.tokens_generated);
         if (!result.success) {
             result.metadata.extra["agentic_loop_terminal"] =
@@ -1777,8 +1788,11 @@ OrchestratorResult AIOrchestrator::runAgentic(const OrchestratorContext& ctx,
             (tool_call.contains("arguments") &&
              !tool_call["arguments"].is_object())) {
             result.success = false;
-            result.error = "agentic_tool_call_invalid: name/arguments shape";
+            result.error =
+                "agentic_tool_arguments_invalid: name/arguments shape";
             result.metadata.extra["agentic_loop_terminal"] = "invalid_tool_call";
+            result.metadata.extra["agentic_tool_dispatch"] =
+                "invalid_tool_arguments";
             return result;
         }
         if (++tool_calls > tool_limit) {
@@ -1800,6 +1814,9 @@ OrchestratorResult AIOrchestrator::runAgentic(const OrchestratorContext& ctx,
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - tool_started).count();
         result.metadata.tool_calls_made.push_back(tool_name);
+        completed_tool_calls.push_back(tool_name);
+        last_tool_name = tool_name;
+        last_tool_result = tool_result;
         if (SkillDelegationContext::Clock::now() >=
             ctx.retrieval_execution.deadline) {
             result.success = false;
@@ -1814,6 +1831,7 @@ OrchestratorResult AIOrchestrator::runAgentic(const OrchestratorContext& ctx,
             result.error = "agentic_tool_execution_failed: " +
                 tool_result.value("error", std::string("tool denied"));
             result.metadata.extra["agentic_loop_terminal"] = "tool_error";
+            result.metadata.extra["agentic_tool_dispatch"] = "tool_error";
             result.metadata.extra["agentic_tool_name"] = tool_name;
             result.raw_response = tool_result;
             return result;

@@ -1,24 +1,20 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-25"
+Last Updated: "2026-12-31"
 Status: "review"
+Source Level: "level1"
+SOT Domain: "module-behavior"
+Canonical References: "src/server and include/server sources; tests/server and tests/audit/CMakeLists.txt; audit/evidence/security_release_evidence_contract_manifest.md; root ROADMAP.md"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
+Related: "DOC-WEEKLY-2026-W53"
 ---
 
 Exact model backend not verifiable from final document text alone.
-
----
-AI_Used: true
-AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot"
-Human_Review: false
-Human_Author: "unknown"
----
 
 > **Roadmap-Hinweis:** Vage Bullets ohne Akzeptanzkriterien in Checkbox-Tasks ueberfuehren. Format: `- [ ] <Task> (Target: <Q/Jahr>)`.
 
@@ -146,6 +142,17 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   required for closure; this remains focused evidence, not sustained-load or
   deployment qualification.
 
+- [~] **SVR-MCP-CROSS-READ-01: Publish canonical all-or-error
+  relational/vector/graph reads** (Target: v2.5.0). The host owns one
+  `CrossDomainReadOperation` and registers `cross_domain_read` once with MCP.
+  The endpoint uses only authenticated principal/tenant/credential context and
+  exact collection grants; rejects client identity/owner fields; resolves only
+  the exact configured scoped vector binding; and hydrates graph topology
+  through the canonical bounded graph operation. Relational, vector and graph
+  values are published together or not at all. The isolated MCP-enabled
+  real-RocksDB host CTest passed 4/4 with restart and failure coverage;
+  production-ingress evidence remains required before closure.
+
 On 2026-12-08, `themis_server` began constructing one process-shared
 `LoRAOrchestrator`, registering it with the lightweight LoRA factory and
 attaching the existing `LoRAApiHandler` to `HttpServer`. `/api/v1/llm/lora/*`
@@ -201,13 +208,31 @@ and [server API contract](API.md).
 - **Tier 1 Criticality:** Runtime-critical path; thread-safety and fail-closed guarantees are mandatory
 
 ## In Progress
+- [x] **P0: Aggregate required audit/provider readiness before HTTP readiness**
+  (Target: v2.5.0; source-complete 2026-12-30, bounded).
+  `HttpServer` now owns the required audit logger/startup composition, records
+  audit readiness before transport publication, and rejects unavailable signer,
+  logger backend or invalid required audit state. Shutdown withdraws HTTP
+  readiness; retention requires the exact host audit identity. The focused
+  server CTest `test_audit_startup_fail_closed_ServerFocusedTests` passed
+  **1/1**, with no scoped security findings. Canonical references are
+  [startup contract](../../include/server/audit_startup.h),
+  [host composition](http_server.cpp),
+  [audit handler](audit_api_handler.cpp), and
+  [focused startup tests](../../tests/server/test_audit_startup_fail_closed.cpp).
+  This is not a full startup-matrix or production qualification: an external
+  independent rerun remained limited by an unrelated existing link failure.
+  Production signer provisioning, all enabled-transport matrices,
+  cross-platform startup qualification, long-duration validation and release
+  certification remain open.
+
 - [ ] **SVR-VECTOR-TYPED-FILTER-MIGRATION-01:** Require a completed scalar
   secondary-index rebuild before enabling vector metadata filtering on an
   upgraded database. HTTP acceptance coverage must prove JSON string, integer,
   double, and boolean filters remain type-separated; no old-key fallback is
   planned. (Target: 2026-Q4)
 
-- [ ] **SVR-SAGA-AUDIT-01: Make SAGA audit batch HTTP outcomes truthful** (Target: v2.5.0). `HttpServer` constructs the `SAGALogger`/`SAGAApiHandler` and exposes batch list/detail/verify plus flush routes. Reads and verification use `requireAccess(..., "audit:read", ...)`; flush uses `requireAccess(..., "admin", ...)`. The handler returns error-shaped JSON for failures, but dispatch wraps every result in HTTP 200, including missing batches and flush errors. `listBatches()` maps an unreadable metadata file to an empty list; `verifyBatch()` maps missing/unavailable data to `false`, which the handler labels possible tampering. No production `SAGALogger::logStep()` producer was found, so this is not an active workflow event feed. Preserve the access gates; define explicit outcomes for unavailable logger/data, empty history, missing batch, actual hash/signature failure, and persistence/flush failure; either wire a supported event producer or clearly represent that no live event source exists. Acceptance: registered live HTTP tests exercise each route's success, empty/unavailable/error status, tampered-vs-missing distinction, and denied/allowed scope behavior; unit logger tests alone do not prove the route contract. Coordinate persisted-format and producer semantics with [UTL-SAGA-LOG-01](../utils/ROADMAP.md#short-term-3-6-months) and document the current contract in [API.md](API.md#saga-audit-batch-api).
+- [?] **SVR-SAGA-AUDIT-01: Make SAGA audit batch HTTP outcomes truthful** (Target: v2.5.0). The direct `HttpServer`-owned `SAGALogger`/`SAGAApiHandler` path and its compatibility/fallback route are removed. `HttpServer` now consumes only the versioned public `plugins::ISagaAuditProvider` contract from `include/plugins/saga_audit_provider.h`; absence or an unsupported contract fails closed with 503, provider exceptions/invalid outcomes return 502, and valid provider statuses/bodies are published without a 200 error wrapper. Existing `audit:read` and `admin` gates remain. The external SAGA plugin repository/implementation is not provisioned in this workspace, so production has no live provider, producer, persisted-format implementation, or flush verification to claim. External dependency: provision an approved plugin implementing distinct empty, unavailable, missing, bad-metadata, tamper, and persistence/flush outcomes; bind its repository/build/lifecycle owner; then run its real provider plus the registered live host CTest. The in-tree focused live test may use only a `tests/**` double to prove host admission/auth/status publication and is not plugin execution evidence. On 2026-12-31 the isolated Windows Debug target `module_server_test_saga_audit_http_focused` built with `THEMIS_PLUGIN_SCRAPER=OFF`, and `test_saga_audit_http_server_FocusedTests` passed **5/5** live HTTP boundary cases, including rejection of 1xx/204/304/status-body mismatches and deterministic provider-exception mapping to 502. Persisted-format and producer semantics remain coordinated with [UTL-SAGA-LOG-01](../utils/ROADMAP.md#short-term-3-6-months); contract details are in [API.md](API.md#saga-audit-batch-api).
 - [ ] **SVR-HTTP-BODY-LIMITS-01: Align HTTP parser and application body limits**
   (Target: DOC-WEEKLY-2026-W49). The HTTP/1 session buffers the complete Beast
   request before route-level body/header checks; the parser's lower default
@@ -631,11 +656,15 @@ and [server API contract](API.md).
   after restart, active count moved from 1 to 0, committed-entity readback and
   private cleanup passed. This establishes the combined idle retention worker
   plus active HTTP-transaction path, not an active retention callback or an
-  in-flight repair callback. Remaining
-  acceptance work is
+  in-flight repair callback. Progress (2026-12-28): the exact server lifecycle
+  focused CTest passed 1/1, and the production CMake four-profile matrix
+  passed. This is now retained lifecycle evidence for the bounded host
+  composition and test slice, not deployment or long-duration qualification.
+  Remaining acceptance work is
   an active retention callback, a process shutdown during an in-flight parallel
   repair scan, concurrent HTTP requests, truthful failure/timeout reporting,
-  and a demonstrably bounded close policy. Keep
+  24/72-hour soak, sanitizer/power-loss, cross-process/deployment evidence and
+  a demonstrably bounded close policy. Keep
   `main_server.cpp` as the composition root; do not introduce
   a generic registry or wrapper layer. Coordinate repair-worker semantics with
   [SH-REPAIR-01](../sharding/ROADMAP.md#repair-worker-lifetime-and-inventory).
@@ -1536,10 +1565,15 @@ and storage closes exactly once.
   - [x] Idempotency cache lookup now serves thread-local snapshots and `lookupSnapshot()` exposes by-value reads without exposing unlocked internal storage
   - [x] Zero-window idempotency configuration fails safe by disabling retention rather than growing unbounded state
   - [x] P5-S01: wire-protocol retry with exponential backoff (16 WSR tests PASS) and P5-S02: HTTP timeout + graceful-shutdown (12 HST tests PASS) — `tests/server/test_server_phase5_hardening.cpp`
-- [x] GA Sign-off evidence bundling for delivered Phase-5 hardening (Target: Q3 2026 → delivered 2026-08-04)
-  - [x] Residual-risk register for retry/timeout/shutdown release-critical paths documented in `docs/governance/GA_PROMOTION_SIGN_OFF.md`
-  - [x] `release_critical` regression proof on `develop` confirmed via `.github/workflows/09-pr-gates_release-critical-tests.yml`
-  - [x] Failure/recovery sign-off evidence linked into root gate board docs and `FINAL_GA_READINESS_CHECKLIST.md`
+- [~] Historical evidence bundling for delivered Phase-5 hardening is present
+  (Target: Q3 2026 → bundle recorded 2026-08-04); it is not current GA
+  certification or release sign-off.
+  - [x] Residual-risk scope for retry/timeout/shutdown paths is documented in
+    `docs/governance/GA_PROMOTION_SIGN_OFF.md`.
+  - [ ] Current `release_critical` proof, full link/startup matrix, and
+    authorized human acceptance are complete for the release candidate.
+  - [ ] Failure/recovery, signer provisioning, cross-platform, hardware and
+    long-duration evidence is accepted through the root release gate board.
 
 ## Planned Features
 
@@ -2145,7 +2179,22 @@ and storage closes exactly once.
 - [x] 39 focused SRV-01..SRV-39 tests complete and registered as `release_critical;server;phase1`
 - [x] 8 benchmark release gates SVR-01..SVR-08 delivered — `benchmarks/server/bench_server_hotpaths.cpp`; Wave-7 latency baselines (read p99≤200µs, write≥80k ops/s) hold with no regressions from retry/timeout logic
 - [x] Voice API Bearer-Token JWT/OIDC validation complete — JWT signature, expiry, issuer, audience, and JTI revocation; fail-closed on any validation failure
-- [x] GA evidence bundling and sign-off complete (Batch C) — retry/timeout/shutdown release-critical paths documented in `docs/governance/GA_PROMOTION_SIGN_OFF.md`
+- [ ] GA evidence bundling and release certification are accepted — the Batch C
+  bundle documents retry/timeout/shutdown scope in
+  `docs/governance/GA_PROMOTION_SIGN_OFF.md`, but it is historical/bounded and
+  does not establish current GA status or human release sign-off.
+- [~] Bounded audit evidence consumption is source-complete for strict Wave-C
+  fixtures: the final focused security suite passed 15 cases and the focused
+  integrity/export suite passed 18 cases on
+  `F:\CopilotSessionBuilds\ThemisDB`; the final security review reports no
+  findings (2026-12-31). On the final checked-out source,
+  `AuditWaveCIntegrityExportLoadTests` passed 1/1 for 14,000 events in
+  2317.10 seconds on that build path, completing the bounded focused evidence.
+  The full server focused build still has 74 unrelated unresolved link symbols;
+  earlier retained **1/1 readiness evidence** therefore remains precursor
+  evidence, not a final-source full-server acceptance. Human release sign-off
+  and the server full focused unrelated link qualification remain open; see
+  [the evidence contract manifest](../../audit/evidence/security_release_evidence_contract_manifest.md).
 - [x] Phase 6 documentation aligned — `include/server/server_api_contract.h` freezes all handler registration, auth gate, retry/timeout/backpressure, error taxonomy, lifecycle/ownership, and threading contracts
 - [x] noexcept build-blocker cleanup complete (2026-08-17) — A-5 ThreadSanitizer cleanup pass resolved all remaining noexcept-related build blockers
 - [x] Agent Skills HTTP entity-read slice is E2E gated — startup/key fail-closed, exact scope/route/tenant policy, bounded delegated read/shape, encrypted append-only governance commit, no-store response, shutdown and RocksDB reopen evidence in `tests/server/test_excerpt_entity_repository.cpp`
@@ -2172,8 +2221,10 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full wave model and exit crit
 - [x] Deliver or validate distributed tracing, high-cardinality stress coverage, exporter reliability, and operator remediation hints as applicable to this module (Target: Q1 2027)
   - Delivered: `tests/server/test_server_highcardinality_stress.cpp` (SRV-STRESS-01..03: 10k-route routing, concurrent rate-limit, WASM sandbox load)
   - Delivered: `benchmarks/server/bench_server_dedicated_gates.cpp` (SRV-BM-01..04: route-dispatch p95, rate-limit check p95, WASM invoke p99, auth-token validate p95)
-- [x] Contribute to or validate long-duration soak test coverage for this module's primary paths (Target: Q1 2027)
-  - Delivered: `tests/integration/test_server_lifecycle_soak.cpp` (SRV-SOAK-01..03: request throughput ≥5k req/s, rate-limit stability, plugin-adapter reliability)
+- [ ] Contribute to or validate release-profile long-duration soak coverage
+  (Target: Q1 2027). `tests/integration/test_server_lifecycle_soak.cpp`
+  defines SRV-SOAK-01..03, but no current long-duration release evidence closes
+  this gate.
 - [x] Ensure runbook coverage for operator-critical scenarios in this module (Target: Q1 2027)
   - Delivered: `docs/operability/RUNBOOK_SERVER_CORE.md` (5 scenarios: plugin load failure, rate-limit bypass, WASM OOM, auth unavailability, GraphQL schema conflict)
 
@@ -2184,7 +2235,10 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full wave model and exit crit
 
 ### Program-Level Success Criteria (contribution)
 - [~] This module's distributed/acceleration paths fail closed (Target: Q1 2027)
-- [x] Benchmark-backed p95/p99 baselines exist on representative hardware (Target: Q1 2027)
-  - Delivered: `benchmarks/server/bench_server_dedicated_gates.cpp` SRV-BM-01..04
+- [ ] Benchmark-backed p95/p99 baselines are accepted on representative
+  target hardware for the release profile (Target: Q1 2027).
+  `benchmarks/server/bench_server_dedicated_gates.cpp` defines SRV-BM-01..04;
+  source/registration alone is not the required cross-platform hardware
+  baseline.
 - [x] Operator-critical paths have diagnostics, alerts, and runbooks (Target: Q1 2027)
   - Delivered: `docs/operability/RUNBOOK_SERVER_CORE.md`

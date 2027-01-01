@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-20"
+Last Updated: "2026-12-31"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,7 +15,7 @@ Human_Author: "unknown"
 
 Source level: 1
 SOT domain: module-behavior
-Canonical references: `../../ROADMAP.md`, `../../RELEASE_STRATEGY.md`, `ROADMAP.md`, `ARCHITECTURE.md`, `FUTURE_ENHANCEMENTS.md`, `PERFORMANCE_EXPECTATIONS.md`, `../../include/query/optimizer_cost_model.h`, `../../include/query/query_resource_limits.h`, `../../include/query/query_federation.h`, `../../tests/query/CMakeLists.txt`
+Canonical references: `../../ROADMAP.md`, `../../RELEASE_STRATEGY.md`, `ROADMAP.md`, `ARCHITECTURE.md`, `FUTURE_ENHANCEMENTS.md`, `PERFORMANCE_EXPECTATIONS.md`, `aql_runner.cpp`, `query_engine.cpp`, `../server/query_api_handler.cpp`, `../../include/query/optimizer_cost_model.h`, `../../include/query/query_resource_limits.h`, `../../include/query/query_federation.h`, `../../tests/query/CMakeLists.txt`, `../../tests/api/CMakeLists.txt`, `../../tests/api/test_api_aql_fulltext_deadline.cpp`
 Related issue: #7444
 Related milestone: `v2.5.0 → v3.0.0 module rollout`
 
@@ -43,6 +43,17 @@ identities, revalidates the MCP credential, calls only
 stop/deadline before and after the synchronous planner without claiming
 interruptibility. Traversal execution and vector/RAG tools remain outside the
 query-read migration.
+
+- [~] **QRY-CROSS-READ-01: Publish one authorized cross-domain read** (Target:
+  v2.5.0). `CrossDomainReadOperation` and the `cross_domain_read` MCP endpoint
+  now compose the canonical tenant entity service, exact scoped-vector registry
+  binding and bounded hydrated graph operation under the same trusted identity.
+  The response is all-or-error, with typed denial, missing-provider, absence,
+  deadline, limit, malformed-storage and backend outcomes. Real-RocksDB host
+  tests cover write-then-read, reopen, cross-tenant denial, missing provider,
+  owner spoofing and corruption. The isolated MCP-enabled focused target passed
+  4/4; production-ingress and sustained execution evidence remain open. This
+  does not add a query-engine or global-index fallback.
 
 The canonical `SQLParser` and the RocksDB-backed `RelationalSqlExecutor` now
 provide the bounded PostgreSQL/BenchBase slice: persisted table/index
@@ -182,7 +193,7 @@ separate execution gates.
     inherited task-group cancellation coverage; the item remains incomplete
     until those production-wide acceptance checks pass.
 
-- [ ] **P0: Unify HTTP AQL and AQLRunner dispatch semantics**
+- [x] **P0: Unify HTTP AQL and AQLRunner dispatch semantics**
   (Target: v2.5.0). `QueryApiHandler::handleQueryAql` directly parses,
   translates and dispatches while `AQLRunner` implements parallel forms with
   separate limits/cancellation/error paths. Optimizer failures can replace
@@ -217,6 +228,31 @@ separate execution gates.
   at the ingress boundary. Coordinate graph storage/read-status and incremental
   edge notification behavior with [graph](../graph/ROADMAP.md) and
   [server](../server/ROADMAP.md).
+  - Delivered (2026-12-29, bounded read-only dispatch slice): the HTTP AQL
+    adapter now delegates the canonical read-query path to `executeAql`;
+    request identity, cooperative cancellation, deadlines and typed terminal
+    outcomes propagate without flattening backend/corruption failures into
+    empty success. `/query/aql` rejects DML before mutation. The full-scan
+    entry budget is enforced through semantic projection, `LET`, `JOIN` and
+    `COLLECT` dispatch without publishing partial rows. The final fresh
+    `module_api_test_api_aql_fulltext_deadline_focused` target passed its
+    exact `test_api_aql_fulltext_deadline_api_FocusedTests` CTest **1/1**;
+    direct GoogleTest execution passed **34/34**, and the final reviewer
+    reported no findings. This closes only the bounded item above.
+  - Delivered (2026-12-31, graph-v2 query boundary slice): traversal `TYPE`
+    now survives parser/translation and all AQL runner dispatch branches.
+    Recursive BFS/path reconstruction keeps the exact graph scope, and general
+    traversal reads mode-aware scoped edge/node documents through
+    `GraphIndexManager`. Focused legacy and FreshV2 tests cover exact graph
+    selection, edge type filtering, hydration and separator-bearing IDs. This
+    does not close tenant authorization, bounded QueryEngine traversal budgets
+    or broader HTTP graph release gates.
+- [ ] **P0: Validate broader AQL dispatch and release gates**
+  (Target: v2.5.0). Keep other AQL shapes, SSE terminal metadata,
+  unsorted/repeated-page behavior, heterogeneous scalar ranges, 24/72-hour
+  soak, sanitizer coverage, and representative-hardware/release evidence as
+  separate open gates; the bounded HTTP/AQLRunner completion does not claim
+  those results.
 
 - [x] **QRY-05: Run AQL WITH-clause parser tests in mandatory CI** (Target:
   M3) — the stale root-level disabled legacy copy was removed and the
@@ -303,17 +339,21 @@ separate execution gates.
   from cancellation, no-match and index-not-found. Cover vector-plus-filter
   and spatial-plus-filter AQL ingress; the existing root `VectorGeo` fixture
   does not set `extra_filters` and is not sufficient coverage.
-- [~] **P0: Preserve storage errors in primary-key execution — source complete; execution pending**
+- [x] **P0: Preserve storage errors in primary-key execution**
   (Target: v2.5.0). Query hydration and MultiGet paths inspect checked storage
   outcomes, preserving only confirmed NotFound as absence and propagating
-  backend failures. Focused real-RocksDB query fault execution remains open.
+  backend failures. Evidence (2026-12-28): the exact query API CTest passed
+  28/28 cases with the final reviewer reporting no findings for this bounded
+  primary-key error-contract slice. Broader query shapes, 24/72-hour soak,
+  sanitizer, cross-process/deployment and representative-hardware release
+  baselines remain open under their separate roadmap gates.
 - [ ] **QRY-KEY-01: Remove unprefixed storage-key reads from query paths**
   (Target: v2.5.0 beta). Query-specific cleanup is coordinated with the
   canonical parser and one-time migration decision in
   [`STO-KEY-01`](../storage/ROADMAP.md); do not retain a query-time dual-read
   path.
-  - **Scope / evidence:** `readHybridEntityBlobs()` in
-    `src/query/query_engine.cpp` first `multiGet`s canonical
+  - **Scope / evidence (pre-cutover):** `readHybridEntityBlobs()` in
+    `src/query/query_engine.cpp` first `multiGet`ed canonical
     `rel:<table>:<pk>` keys, then performs a serial `<table>:<pk>` read for
     every missing result; it may subsequently read the explicit `vec:` key
     when the vector index object matches the table. `scanHybridEntities()`
@@ -321,12 +361,12 @@ separate execution gates.
     so a continuing scan traverses the second prefix even when there are no
     legacy rows. Graph-spatial hydration builds only `<table>:<vertex>` keys;
     graph traversal tries `node:` and relational keys before its bare-key
-    fallback. The root `tests/test_hybrid_queries.cpp` fixture writes entities
-    through `SecondaryIndexManager::put()` but its debug read uses
+    fallback. The root     `tests/test_hybrid_queries.cpp` fixture wrote entities
+    through `SecondaryIndexManager::put()` but its debug read used
     `images:img1`; the canonical writer stores `rel:images:img1`. The root test
     source is in the aggregate test glob, while its `tests/legacy` duplicate
     is excluded from that glob.
-  - **Required change:** after storage defines and completes any required
+  - **Completed runtime change:** after storage defined the strict parser,
     one-time migration, remove bare `<table>:<pk>` reads and scans from
     QueryEngine. Make graph-spatial hydration use the supported canonical
     graph-node or relational key contract; preserve the `vec:` lookup only
@@ -340,10 +380,15 @@ separate execution gates.
     and after reopen. Cover legacy-only keys through the explicit migration
     test, not the query reader; confirm a query does not return unmigrated
     legacy-only rows. Assert that a continuing hybrid full scan performs one
-    canonical prefix scan, not the current second bare-prefix scan, and that
+    canonical prefix scan, not a second bare-prefix scan, and that
     canonical point reads issue no per-key legacy fallback. Record visited-key
     counts and p50/p95 before and after on the same workload; do not claim a
     speedup without measurements.
+  - **Partial implementation evidence (2026-12-31):** the production
+    QueryEngine bare point-read, scan, graph-spatial, and traversal fallback
+    code was removed as part of `STO-KEY-01`; migrated hybrid fixtures now
+    address `rel:` keys. The item remains open until its independent reopen,
+    migration-oracle, visited-key, and p50/p95 acceptance evidence is recorded.
 - [ ] **P1: Resolve concrete versus injected execution boundaries**
   (Target: v3.0.0). Inventory which `QueryEngine` operations require
   `RocksDBWrapper`/concrete index managers despite the interface constructor;

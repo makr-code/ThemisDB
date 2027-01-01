@@ -723,6 +723,13 @@ private:
             return grpc::Status::OK;
         }
 
+        void rollbackDocumentTransaction(
+            DocumentTransaction& state) noexcept {
+            if (state.txn) {
+                (void)state.txn->rollbackOutcome();
+            }
+        }
+
         /**
          * @brief Resolve Active Transaction.
          * @param[in] transaction_id Identifier of the transaction.
@@ -984,18 +991,19 @@ private:
                     const auto version_result =
                         active_txn->getEntityVersion(doc.collection(), doc.key());
                     if (!version_result) {
-                        return {grpc::StatusCode::INTERNAL,
-                                version_result.error().message()};
+                        rollbackDocumentTransaction(transaction);
+                        return mapThemisErrorToGrpcStatus(version_result.error());
                     }
                     const auto& version = version_result.value();
                     if (!version) {
                         return {grpc::StatusCode::FAILED_PRECONDITION, "Document version unavailable"};
                     }
                     const auto existing =
-                        active_txn->readEntityJson(doc.collection(), doc.key());
+                        active_txn->readEntityJsonChecked(
+                            doc.collection(), doc.key());
                     if (!existing) {
-                        return {grpc::StatusCode::INTERNAL,
-                                existing.error().message()};
+                        rollbackDocumentTransaction(transaction);
+                        return mapThemisErrorToGrpcStatus(existing.error());
                     }
                     if (existing.value()) {
                         return {grpc::StatusCode::ALREADY_EXISTS, "Document already exists"};
@@ -1019,8 +1027,8 @@ private:
                 const auto version_result =
                     active_txn->getEntityVersion(doc.collection(), doc.key());
                 if (!version_result) {
-                    return {grpc::StatusCode::INTERNAL,
-                            version_result.error().message()};
+                    rollbackDocumentTransaction(transaction);
+                    return mapThemisErrorToGrpcStatus(version_result.error());
                 }
                 const auto& version = version_result.value();
                 if (!version) return {grpc::StatusCode::INTERNAL, "Document version unavailable"};
@@ -1071,10 +1079,11 @@ private:
             std::string body = {};
 
             if (active_txn) {
-                auto tx_body = active_txn->readEntityJson(req->collection(), req->key());
+                auto tx_body = active_txn->readEntityJsonChecked(
+                    req->collection(), req->key());
                 if (!tx_body) {
-                    return {grpc::StatusCode::INTERNAL,
-                            tx_body.error().message()};
+                    (void)active_txn->rollbackOutcome();
+                    return mapThemisErrorToGrpcStatus(tx_body.error());
                 }
                 if (!tx_body.value()) {
                     resp->set_success(false);
@@ -1158,8 +1167,8 @@ private:
                     const auto version_result =
                         active_txn->getEntityVersion(doc.collection(), doc.key());
                     if (!version_result) {
-                        return {grpc::StatusCode::INTERNAL,
-                                version_result.error().message()};
+                        rollbackDocumentTransaction(transaction);
+                        return mapThemisErrorToGrpcStatus(version_result.error());
                     }
                     const auto& version = version_result.value();
                     if (!version) return {grpc::StatusCode::FAILED_PRECONDITION, "Document version unavailable"};
@@ -1168,11 +1177,11 @@ private:
                     }
                     if (!req->create_if_missing()) {
                         const auto existing =
-                            active_txn->readEntityJson(
+                            active_txn->readEntityJsonChecked(
                                 doc.collection(), doc.key());
                         if (!existing) {
-                            return {grpc::StatusCode::INTERNAL,
-                                    existing.error().message()};
+                            rollbackDocumentTransaction(transaction);
+                            return mapThemisErrorToGrpcStatus(existing.error());
                         }
                         if (!existing.value()) {
                             return {grpc::StatusCode::NOT_FOUND,
@@ -1198,8 +1207,8 @@ private:
                 const auto version_result =
                     active_txn->getEntityVersion(doc.collection(), doc.key());
                 if (!version_result) {
-                    return {grpc::StatusCode::INTERNAL,
-                            version_result.error().message()};
+                    rollbackDocumentTransaction(transaction);
+                    return mapThemisErrorToGrpcStatus(version_result.error());
                 }
                 const auto& version = version_result.value();
                 if (!version) return {grpc::StatusCode::INTERNAL, "Document version unavailable"};
@@ -1250,8 +1259,8 @@ private:
                 const auto version_result =
                     active_txn->getEntityVersion(req->collection(), req->key());
                 if (!version_result) {
-                    return {grpc::StatusCode::INTERNAL,
-                            version_result.error().message()};
+                    rollbackDocumentTransaction(transaction);
+                    return mapThemisErrorToGrpcStatus(version_result.error());
                 }
                 const auto& version = version_result.value();
                 if (!version) return {grpc::StatusCode::FAILED_PRECONDITION, "Document version unavailable"};
@@ -1327,9 +1336,12 @@ private:
                         const auto version_result =
                             active_txn->getEntityVersion(doc.collection(), doc.key());
                         if (!version_result) {
-                            all_ok = false;
-                            failure_message = version_result.error().message();
-                            break;
+                            resp->set_success(false);
+                            resp->set_upserted_count(0);
+                            resp->set_deleted_count(0);
+                            (void)active_txn->rollbackOutcome();
+                            return mapThemisErrorToGrpcStatus(
+                                version_result.error());
                         }
                         const auto& version = version_result.value();
                         if (!version || (doc.version() > 0 &&
@@ -1465,13 +1477,14 @@ private:
 
                 bool found = false;
                 if (active_txn) {
-                    auto tx_body = active_txn->readEntityJson(req->collection(), key);
+                    auto tx_body = active_txn->readEntityJsonChecked(
+                        req->collection(), key);
                     if (!tx_body) {
                         resp->clear_documents();
                         resp->clear_missing_keys();
                         resp->set_success(false);
-                        return {grpc::StatusCode::INTERNAL,
-                                tx_body.error().message()};
+                        (void)active_txn->rollbackOutcome();
+                        return mapThemisErrorToGrpcStatus(tx_body.error());
                     }
                     if (tx_body.value()) {
                         body = std::move(tx_body.value().value());

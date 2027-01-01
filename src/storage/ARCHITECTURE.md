@@ -204,14 +204,21 @@ consumers. The entity HTTP route is dispatched by `HttpServer` to
 The separate `WALStorage` API is not implied by this path.
 
 `KeySchema` owns the shared key-format helper without adding another storage
-wrapper. Current relational writes use `rel:<table>:<pk>`, and vector-index
-paths use `vec:<object>:<pk>`. The public helper also formats `doc:` keys, but
-no production document writer was found in `src/`; `QueryEngine::listCollections()`
-reading a `doc:` prefix is not proof of a writer. `parseKeyType()` currently
-classifies every unrecognized key as `DOCUMENT`, and `extractPrimaryKey()`
-returns a separatorless key unchanged; the header, implementation and test
-preserve these legacy behaviors. They are tracked for removal, without a
-runtime dual-read fallback, in
+wrapper. Relational writes use `rel:<table>:<pk>`, and vector-index paths use
+`vec:<object>:<pk>`. `parseKey()` validates the exact component count for every
+supported namespace and returns `std::nullopt` for malformed, unknown,
+unprefixed, or incomplete keys. Formatter components reject reserved `':'`
+separators explicitly. The trailing-empty output used by callers to create
+scan prefixes is not accepted as a complete persisted key. There is no
+runtime dual-read fallback. Graph-v2 is a separately owned binary domain:
+[`graph_key_codec.h`](../index/detail/graph_key_codec.h) length-prefixes each
+component and supports separator-bearing IDs without delimiter ambiguity.
+PropertyGraph's scoped legacy keys remain validated by `PropertyGraphManager`.
+`KeySchema` intentionally rejects both domains. Query hydration calls the
+selected `GraphIndexManager::readNodeDocument()` API rather than parsing or
+reconstructing graph keys. The public helper also formats `doc:` keys, but no
+production document writer was found in `src/`; `QueryEngine::listCollections()`
+reading a `doc:` prefix is not proof of a writer. See
 [`STO-KEY-01`](ROADMAP.md).
 The single-entity HTTP transaction path additionally stages an OCC record at
 `entity:<table>:<pk>` and writes the query-facing `rel:<table>:<pk>` value plus
@@ -219,9 +226,10 @@ secondary indexes in the same RocksDB transaction. TransactionManager reads
 the former; entity GET and QueryEngine hydration read the latter. This
 dual-record behavior is specific to the transaction path and is not implied
 for direct, batch or raw-key import writers.
-Metadata discovery currently treats the first segment of `rel:<table>:<pk>`
-as a table name and its fixtures use bare `<table>:<pk>` keys; the correction
-is owned by [`META-CONTRACT-01`](../metadata/ROADMAP.md#meta-contract-01-keyspace-bound-discovery).
+Metadata discovery treats the second component of
+`rel:<table>:<pk>` as the table name; its fixtures now construct relational
+keys with `KeySchema`. The remaining keyspace-bound discovery contract is
+tracked by [`META-CONTRACT-01`](../metadata/ROADMAP.md#meta-contract-01-keyspace-bound-discovery).
 
 The wrapper owns lifecycle, transactions and backend configuration, so its
 existence alone is not redundant. `get()` returns a checked optional: Found

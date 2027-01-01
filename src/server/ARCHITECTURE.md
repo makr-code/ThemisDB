@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-24"
+Last Updated: "2026-12-31"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -41,9 +41,8 @@ Canonical_References:
   - "../../include/server/postgres_session.h"
   - "../../include/server/vector_api_handler.h"
   - "../../include/server/mvcc_api_handler.h"
-  - "../../include/server/saga_api_handler.h"
-  - "../../include/utils/saga_logger.h"
-  - "../../tests/test_saga_logger.cpp"
+  - "../../include/plugins/saga_audit_provider.h"
+  - "../../tests/server/test_saga_audit_http.cpp"
   - "../../include/themis/base/hot_reload_manager.h"
   - "../../src/main_server.cpp"
   - "../../src/server/entity_api_handler.cpp"
@@ -74,8 +73,6 @@ Canonical_References:
   - "../../src/server/llm_api_handler.cpp"
   - "../../src/server/query_api_handler.cpp"
   - "../../src/server/continuous_query_api_handler.cpp"
-  - "../../src/server/saga_api_handler.cpp"
-  - "../../src/utils/saga_logger.cpp"
   - "../../src/server/changefeed_api_handler.cpp"
   - "../../tests/chaos/test_chaos_network.cpp"
   - "../../tests/network/test_http2_protocol.cpp"
@@ -162,6 +159,14 @@ it composes its own route dispatch, middleware enforcement, endpoint dispatch,
 stream/session handling, and operational surfaces. The standalone
 `APIGateway`/`DistributedGateway` implementation is compiled with the HTTP
 server but is not wired as production ingress.
+
+SAGA audit batch handling is externalized at the provider boundary.
+`ISagaAuditProvider` is a versioned public plugin contract; the server registers
+one host-supplied identity, applies the existing route authorization gates, and
+publishes its exact HTTP outcome. The server owns no concrete SAGA logger,
+handler, persisted format, producer or plugin lifecycle. No external provider is
+present in this checkout, so the registered routes return 503 instead of using
+an alternate implementation.
 
 ## Provider / consumer boundary
 
@@ -385,15 +390,16 @@ permission tools; do not turn `token_validate` into an unrestricted token
 oracle. No provider was found for `security_scan_status`. Track this boundary in
 [SVR-MCP-SEC-01](ROADMAP.md#mid-term-6-12-months).
 
-The SAGA audit batch routes are separate from saga execution. `HttpServer`
-constructs `SAGALogger` and `SAGAApiHandler`; batch list/detail/verify calls
-pass through `requireAccess` with `audit:read`, while flush uses `admin`.
-However, no production call site for `SAGALogger::logStep()` was found, so
-repository workflows do not feed this host-owned logger. Handler errors are
-serialized into JSON but the route dispatch wraps each result in HTTP 200,
-including not-found and flush-failure responses. The format and producer gap
-is tracked by [UTL-SAGA-LOG-01](../utils/ROADMAP.md#short-term-3-6-months);
-route status and ingress evidence are tracked by
+The SAGA audit batch routes are separate from saga execution and are
+externalized through `ISagaAuditProvider`. Batch list/detail/verify retain the
+`audit:read` gate and flush retains `admin`. The host publishes the provider's
+exact status/body, rejects error-shaped 2xx responses, and returns 503 when the
+external provider is not registered. This checkout does not contain the
+prospective external implementation, so persisted format, producer wiring and
+flush durability remain external dependencies rather than host-owned behavior.
+The utility format/producer gap remains tracked by
+[UTL-SAGA-LOG-01](../utils/ROADMAP.md#short-term-3-6-months); host admission and
+ingress evidence are tracked by
 [SVR-SAGA-AUDIT-01](ROADMAP.md#in-progress). See the
 [SAGA audit API contract](API.md#saga-audit-batch-api).
 
@@ -1633,8 +1639,8 @@ are owned downstream. Active HTTP ingress is dispatched by `HttpServer`.
 
 - Verified files:
   - src/server/http_server.cpp
-  - src/server/saga_api_handler.cpp
-  - src/utils/saga_logger.cpp
+  - include/plugins/saga_audit_provider.h
+  - tests/server/test_saga_audit_http.cpp
   - src/server/api_gateway.cpp
   - src/server/auth_middleware.cpp
   - src/server/rate_limiting_middleware.cpp

@@ -1413,7 +1413,12 @@ struct RelationalSqlExecutor::Impl {
                 return false;
             }
             try {
-                const auto pk = KeySchema::extractPrimaryKey(key);
+                const auto parsed_key = KeySchema::parseKey(key);
+                if (!parsed_key) {
+                    scan_error = "Relational scan encountered a non-canonical key";
+                    return false;
+                }
+                const std::string pk(parsed_key->primary_key);
                 BaseEntity::Blob blob(value.begin(), value.end());
                 const auto entity = BaseEntity::deserialize(pk, blob);
                 if (!entity.isParseSuccessful()) {

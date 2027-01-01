@@ -71,7 +71,10 @@ public:
         gguf_set_val_bool(ctx, "tokenizer.ggml.add_bos_token", true);
         gguf_set_val_bool(ctx, "tokenizer.ggml.add_eos_token", false);
 
-        ggml_init_params params{16 * 1024 * 1024, nullptr, false};
+        // The 20-layer/512-wide 256K fixture owns over 180 tensor metadata
+        // objects. Keep this builder limit separate from production memory
+        // accounting; it covers only ggml's in-memory fixture construction.
+        ggml_init_params params{512 * 1024 * 1024, nullptr, false};
         auto* tensors = ggml_init(params);
         if (!tensors) {
             gguf_free(ctx);
@@ -288,6 +291,18 @@ TEST(InferencePlacementPlannerTest, CpuDominantUsesExactGgufAndNoAllocBytes) {
     EXPECT_GT(first.kv_bytes_host, 0);
     EXPECT_TRUE(first.kv_bytes_per_device.empty());
     EXPECT_FALSE(first.runtime_slot_id.empty());
+}
+
+TEST(InferencePlacementPlannerTest, AlignsContextToLlamaBackendBoundary) {
+    GgufFixture fixture;
+    auto request = cpuRequest(fixture);
+    request.context_tokens = 249;
+    request.output_tokens = 8;
+    const auto plan = InferencePlacementPlanner::plan(request);
+    EXPECT_EQ(plan.maximum_kv_tokens, 512);
+    EXPECT_EQ(InferencePlacementPlanner::toLlamaParameters(
+                  plan, request).n_ctx,
+              512);
 }
 
 TEST(InferencePlacementPlannerTest, RejectsArtifactIdentityMismatchBeforeLoading) {

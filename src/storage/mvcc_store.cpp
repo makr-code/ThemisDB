@@ -188,9 +188,21 @@ HLCTimestamp MVCCStore::decodeTimestamp(std::string_view versioned_key) {
  * @details Calls: now(), putWithTimestamp().
  */
 HLCTimestamp MVCCStore::put(std::string_view key, const std::vector<uint8_t>& value) {
-    HLCTimestamp ts = clock_->now();
-    putWithTimestamp(key, value, ts);
-    return ts;
+    auto result = putChecked(key, value);
+    if (!result) {
+        throw StorageReadException(result.error());
+    }
+    return result.value();
+}
+
+Result<HLCTimestamp> MVCCStore::putChecked(
+    std::string_view key, const std::vector<uint8_t>& value) {
+    const HLCTimestamp ts = clock_->now();
+    auto persisted = putWithTimestampChecked(key, value, ts);
+    if (!persisted) {
+        return tl::unexpected(persisted.error());
+    }
+    return Ok(ts);
 }
 
 /**
@@ -205,13 +217,23 @@ void MVCCStore::putWithTimestamp(
     const std::vector<uint8_t>& value,
     HLCTimestamp ts
 ) {
-    // Advance the local clock to be strictly greater than the received timestamp.
-    clock_->update(ts);
-    std::string vkey = encodeVersionedKey(key, ts);
-    if (!db_->put(vkey, value)) {
-        throw std::runtime_error("MVCCStore: failed to write version");
+    auto persisted = putWithTimestampChecked(key, value, ts);
+    if (!persisted) {
+        throw StorageReadException(persisted.error());
     }
+}
 
+Result<void> MVCCStore::putWithTimestampChecked(
+    std::string_view key,
+    const std::vector<uint8_t>& value,
+    HLCTimestamp ts
+) {
+    clock_->update(ts);
+    const auto persisted = db_->putChecked(encodeVersionedKey(key, ts), value);
+    if (!persisted) {
+        return tl::unexpected(persisted.error());
+    }
+    return OkVoid();
 }
 
 /**

@@ -3,6 +3,7 @@
 #include "llama_cpp/llama_cpp_plugin.h"
 #include "llm/inference_admission.h"
 #include "llm/llama_wrapper.h"
+#include "llm/model_capability_manifest.h"
 #include "utils/checksum_utils.h"
 
 #include <algorithm>
@@ -49,7 +50,10 @@ namespace {
                right.host_inventory_generation;
 }
 
-class LlamaRuntimePlugin final : public LlamaWrapper, public RuntimePlugin {
+class LlamaRuntimePlugin final
+    : public LlamaWrapper,
+      public RuntimePlugin,
+      public ILLMPluginCapabilityExtensionV1 {
 public:
     LlamaRuntimePlugin(RuntimeSlotIdentity identity,
                        const LlamaWrapper::Config& wrapper_config)
@@ -73,9 +77,35 @@ public:
     }
 
     bool loadModel(const std::string& path, const json& config) override {
+        try {
+            const auto manifest =
+                ModelCapabilityManifest::fromJson(
+                    config.at("capability_manifest"));
+            if (manifest.model_id != identity_.model_id ||
+                manifest.artifact_sha256 != identity_.artifact_sha256 ||
+                std::find(manifest.supported_quantizations.begin(),
+                          manifest.supported_quantizations.end(),
+                          config.at("quantization").get<std::string>()) ==
+                    manifest.supported_quantizations.end()) {
+                status_.lifecycle = RuntimeSlotLifecycle::Failed;
+                return false;
+            }
+            capability_manifest_ = manifest.toJson();
+        } catch (const std::exception& error) {
+            status_.lifecycle = RuntimeSlotLifecycle::Failed;
+            status_.error_code = RuntimeSlotErrorCode::InvalidIdentity;
+            status_.error_detail =
+                "invalid runtime capability manifest: " +
+                std::string(error.what());
+            return false;
+        }
         if (!LlamaWrapper::loadModel(path, config)) return false;
         status_.lifecycle = RuntimeSlotLifecycle::Ready;
         return true;
+    }
+
+    [[nodiscard]] json modelCapabilityManifestJsonV1() const override {
+        return capability_manifest_;
     }
 
     void unloadModel() override {
@@ -87,6 +117,7 @@ public:
 private:
     RuntimeSlotIdentity identity_;
     RuntimeSlotStatus status_;
+    json capability_manifest_ = json::object();
 };
 
 [[nodiscard]] LlamaWrapper::Config wrapperConfig(const json& raw) {
@@ -281,6 +312,22 @@ RuntimeSlotOutcome<RuntimeSlotStatus> RuntimeSlotManager::loadLocked(
             RuntimeSlotErrorCode::ProviderUnavailable, error.what());
     }
     if (!loaded) {
+        std::string load_error_detail =
+            "runtime plugin rejected the model load";
+        const auto runtime_status = runtime->status();
+        if (!runtime_status.error_detail.empty()) {
+            load_error_detail += ": " + runtime_status.error_detail;
+        }
+        if (auto* wrapper = dynamic_cast<LlamaWrapper*>(runtime.get())) {
+            const auto history = wrapper->stateHistory();
+            if (!history.empty() && !history.back().reason.empty()) {
+                load_error_detail += ": " + history.back().reason;
+            } else {
+                load_error_detail +=
+                    ": state=" + wrapper->stateString() +
+                    ", transitions=" + std::to_string(history.size());
+            }
+        }
         plugin->unloadModel();
         terminal_status_[slot_id] = loading;
         terminal_configs_[slot_id] = config;
@@ -288,8 +335,7 @@ RuntimeSlotOutcome<RuntimeSlotStatus> RuntimeSlotManager::loadLocked(
         terminal_status_[slot_id].lifecycle = RuntimeSlotLifecycle::Failed;
         terminal_status_[slot_id].error_code =
             RuntimeSlotErrorCode::ProviderUnavailable;
-        terminal_status_[slot_id].error_detail =
-            "runtime plugin rejected the model load";
+        terminal_status_[slot_id].error_detail = std::move(load_error_detail);
         return RuntimeSlotOutcome<RuntimeSlotStatus>::failure(
             RuntimeSlotErrorCode::ProviderUnavailable,
             terminal_status_[slot_id].error_detail);
@@ -305,8 +351,23 @@ RuntimeSlotOutcome<RuntimeSlotStatus> RuntimeSlotManager::loadLocked(
             terminal_status_[slot_id].lifecycle = RuntimeSlotLifecycle::Failed;
             terminal_status_[slot_id].error_code =
                 RuntimeSlotErrorCode::DigestMismatch;
-            terminal_status_[slot_id].error_detail =
-                "runtime loaded a placement different from the slot decision";
+            if (active_plan) {
+                terminal_status_[slot_id].error_detail =
+                    "runtime placement mismatch: expected slot=" +
+                    config.placement.runtime_slot_id + " decision=" +
+                    config.placement.decision_digest + " quantization=" +
+                    config.placement.quantization_digest +
+                    " generation=" +
+                    std::to_string(config.placement.host_inventory_generation) +
+                    "; actual slot=" + active_plan->runtime_slot_id +
+                    " decision=" + active_plan->decision_digest +
+                    " quantization=" + active_plan->quantization_digest +
+                    " generation=" +
+                    std::to_string(active_plan->host_inventory_generation);
+            } else {
+                terminal_status_[slot_id].error_detail =
+                    "runtime did not publish the exact placement decision";
+            }
             return RuntimeSlotOutcome<RuntimeSlotStatus>::failure(
                 RuntimeSlotErrorCode::DigestMismatch,
                 terminal_status_[slot_id].error_detail);
@@ -789,10 +850,16 @@ LlamaRuntimePluginProvider::~LlamaRuntimePluginProvider() = default;
 RuntimeSlotOutcome<RuntimePluginFactory*>
 LlamaRuntimePluginProvider::factoryFor(
     const std::string& runtime_backend) {
-    if (runtime_backend != "cpu" &&
-        runtime_backend != "cuda" &&
-        runtime_backend != "metal" &&
-        runtime_backend != "vulkan") {
+    auto canonical_backend = runtime_backend;
+    std::transform(
+        canonical_backend.begin(), canonical_backend.end(),
+        canonical_backend.begin(), [](unsigned char ch) {
+            return static_cast<char>(std::tolower(ch));
+        });
+    if (canonical_backend != "cpu" &&
+        canonical_backend != "cuda" &&
+        canonical_backend != "metal" &&
+        canonical_backend != "vulkan") {
         return RuntimeSlotOutcome<RuntimePluginFactory*>::failure(
             RuntimeSlotErrorCode::ProviderUnavailable,
             "llama.cpp provider does not support runtime backend '" +

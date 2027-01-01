@@ -216,11 +216,13 @@ std::uint32_t selectedContext(const InferencePlacementRequest& request) {
         context = request.reduced_context_tokens;
     }
     const auto total = checkedAdd(context, request.output_tokens);
-    if (total > std::numeric_limits<std::uint32_t>::max()) {
+    constexpr std::uint64_t alignment = 256;
+    if (total > std::numeric_limits<std::uint32_t>::max() - (alignment - 1)) {
         fail(InferencePlacementErrorCode::ArithmeticOverflow,
-             "context and output token total exceeds llama.cpp uint32 range");
+             "aligned context and output token total exceeds llama.cpp uint32 range");
     }
-    return static_cast<std::uint32_t>(total);
+    return static_cast<std::uint32_t>(
+        ((total + alignment - 1) / alignment) * alignment);
 }
 
 std::unordered_map<std::string, std::uint64_t> capacityByDevice(
@@ -249,6 +251,13 @@ std::string normalizeQuantization(std::string value) {
     if (value.starts_with(guessed)) value.erase(0, guessed.size());
     if (value == "all F32") return "F32";
     if (const auto separator = value.find(" - "); separator != std::string::npos) {
+        const auto base = value.substr(0, separator);
+        const auto qualifier = value.substr(separator + 3);
+        if (base == "Q3_K" || base == "Q4_K" || base == "Q5_K") {
+            if (qualifier == "Small") return base + "_S";
+            if (qualifier == "Medium") return base + "_M";
+            if (qualifier == "Large") return base + "_L";
+        }
         value.erase(separator);
     }
     return value;
@@ -303,6 +312,7 @@ struct AdapterMeasurement {
     std::uint32_t actual_context = 0;
     std::int32_t model_layers = 0;
     std::string quantization;
+    bool projected_context = false;
 };
 
 AdapterMeasurement measure(const InferencePlacementRequest& request,
@@ -379,10 +389,15 @@ AdapterMeasurement measure(const InferencePlacementRequest& request,
             fail(InferencePlacementErrorCode::UnsupportedCapability,
                  "llama.cpp forced off the explicitly requested Flash Attention mode");
         }
-        // Force llama.cpp to materialize a graph with the created context.
-        // Any backend/model rejection of the requested attention/cache path
-        // must fail here; we never inspect labels or synthesize a fallback.
-        if (!llama_graph_reserve(context.get(), 1, 1, 1)) {
+        // Flash Attention requires a materialized graph so llama.cpp can report
+        // an unsupported backend/model combination. Full attention needs no
+        // speculative graph reservation: llama_init_from_model() plus the exact
+        // memory breakdown already measures its context and compute residency.
+        // Reserving a full 256K graph can exhaust ggml's 16 MiB object pool even
+        // though the actual context allocation is host-resident and feasible.
+        if (context_params.flash_attn_type ==
+                LLAMA_FLASH_ATTN_TYPE_ENABLED &&
+            !llama_graph_reserve(context.get(), 1, 1, 1)) {
             fail(InferencePlacementErrorCode::UnsupportedCapability,
                  "llama.cpp could not reserve the explicitly requested context graph");
         }
@@ -443,6 +458,140 @@ AdapterMeasurement measure(const InferencePlacementRequest& request,
         fail(InferencePlacementErrorCode::LlamaMetadataFailure,
              std::string("llama.cpp no_alloc measurement failed: ") + error.what());
     }
+    return result;
+}
+
+[[nodiscard]] std::uint64_t projectLinearUpperBoundBytes(
+    std::uint64_t first,
+    std::uint64_t second,
+    std::uint64_t third,
+    std::uint32_t first_context,
+    std::uint32_t second_context,
+    std::uint32_t third_context,
+    std::uint32_t target_context) {
+    if (second < first || third < second ||
+        second_context <= first_context ||
+        third_context <= second_context ||
+        target_context < third_context) {
+        fail(InferencePlacementErrorCode::LlamaMetadataFailure,
+             "cannot validate linear llama.cpp context memory scaling: bytes=" +
+                 std::to_string(first) + "," + std::to_string(second) + "," +
+                 std::to_string(third));
+    }
+    const auto first_delta = second - first;
+    const auto second_delta = third - second;
+    const auto first_context_delta =
+        static_cast<std::uint64_t>(second_context - first_context);
+    const auto second_context_delta =
+        static_cast<std::uint64_t>(third_context - second_context);
+    if (first_context_delta != second_context_delta) {
+        fail(InferencePlacementErrorCode::LlamaMetadataFailure,
+             "llama.cpp context memory did not scale linearly across probes");
+    }
+    const auto context_delta =
+        static_cast<std::uint64_t>(target_context - third_context);
+    if (context_delta != 0 &&
+        std::max(first_delta, second_delta) >
+            std::numeric_limits<std::uint64_t>::max() / context_delta) {
+        fail(InferencePlacementErrorCode::ArithmeticOverflow,
+             "projected llama.cpp context memory overflowed");
+    }
+    const auto slope = std::max(first_delta, second_delta);
+    const auto numerator = slope * context_delta;
+    const auto projected_delta =
+        (numerator / first_context_delta) +
+        (numerator % first_context_delta != 0 ? 1 : 0);
+    return checkedAdd(third, projected_delta);
+}
+
+[[nodiscard]] std::uint64_t projectComputeUpperBoundBytes(
+    std::uint64_t first,
+    std::uint64_t second,
+    std::uint64_t third,
+    std::uint32_t first_context,
+    std::uint32_t second_context,
+    std::uint32_t third_context,
+    std::uint32_t target_context) {
+    if (second_context <= first_context ||
+        third_context <= second_context ||
+        target_context < third_context) {
+        fail(InferencePlacementErrorCode::LlamaMetadataFailure,
+             "cannot validate llama.cpp compute-memory projection contexts");
+    }
+    const auto first_context_delta =
+        static_cast<std::uint64_t>(second_context - first_context);
+    const auto second_context_delta =
+        static_cast<std::uint64_t>(third_context - second_context);
+    if (first_context_delta != second_context_delta) {
+        fail(InferencePlacementErrorCode::LlamaMetadataFailure,
+             "llama.cpp compute probes do not use uniform context increments");
+    }
+    const auto first_delta =
+        first > second ? first - second : second - first;
+    const auto second_delta =
+        second > third ? second - third : third - second;
+    const auto slope = std::max(first_delta, second_delta);
+    const auto context_delta =
+        static_cast<std::uint64_t>(target_context - third_context);
+    if (context_delta != 0 &&
+        slope > std::numeric_limits<std::uint64_t>::max() / context_delta) {
+        fail(InferencePlacementErrorCode::ArithmeticOverflow,
+             "projected llama.cpp compute memory overflowed");
+    }
+    const auto numerator = slope * context_delta;
+    const auto projected_delta =
+        (numerator / first_context_delta) +
+        (numerator % first_context_delta != 0 ? 1 : 0);
+    return checkedAdd(std::max({first, second, third}), projected_delta);
+}
+
+AdapterMeasurement measurePlacement(
+    const InferencePlacementRequest& request,
+    std::uint32_t n_ctx,
+    std::int32_t n_gpu_layers,
+    bool offload_kqv) {
+    constexpr std::uint32_t kMaxDirectProbeContext = 6 * 1024;
+    if (n_ctx <= kMaxDirectProbeContext) {
+        return measure(request, n_ctx, n_gpu_layers, offload_kqv);
+    }
+
+    constexpr std::array<std::uint32_t, 3> probe_contexts{
+        2 * 1024, 4 * 1024, 6 * 1024};
+    std::array<AdapterMeasurement, 3> probes;
+    for (std::size_t index = 0; index < probes.size(); ++index) {
+        probes[index] = measure(
+            request, probe_contexts[index], n_gpu_layers, offload_kqv);
+        if (probes[index].actual_context != probe_contexts[index]) {
+            fail(InferencePlacementErrorCode::PlacementInfeasible,
+                 "llama.cpp changed a context-memory projection probe");
+        }
+    }
+    if (probes[0].rows.size() != probes[1].rows.size() ||
+        probes[1].rows.size() != probes[2].rows.size()) {
+        fail(InferencePlacementErrorCode::LlamaMetadataFailure,
+             "llama.cpp changed memory rows across context probes");
+    }
+
+    AdapterMeasurement result = probes[2];
+    result.projected_context = true;
+    for (std::size_t index = 0; index < result.rows.size(); ++index) {
+        const auto& first = probes[0].rows[index];
+        const auto& second = probes[1].rows[index];
+        auto& third = result.rows[index];
+        if (first.kind != second.kind || second.kind != third.kind ||
+            first.name != second.name || second.name != third.name ||
+            first.model != second.model || second.model != third.model) {
+            fail(InferencePlacementErrorCode::LlamaMetadataFailure,
+                 "llama.cpp changed model/device identity across context probes");
+        }
+        third.context = projectLinearUpperBoundBytes(
+            first.context, second.context, third.context,
+            probe_contexts[0], probe_contexts[1], probe_contexts[2], n_ctx);
+        third.compute = projectComputeUpperBoundBytes(
+            first.compute, second.compute, third.compute,
+            probe_contexts[0], probe_contexts[1], probe_contexts[2], n_ctx);
+    }
+    result.actual_context = n_ctx;
     return result;
 }
 
@@ -870,7 +1019,7 @@ InferencePlacementPlan InferencePlacementPlanner::plan(
     const auto n_ctx = selectedContext(request);
     const auto gpu_layers = totalGpuLayers(request);
     bool offload_kqv = request.kv_residency != InferenceKvResidency::HostOnly;
-    auto measurement = measure(request, n_ctx, gpu_layers, offload_kqv);
+    auto measurement = measurePlacement(request, n_ctx, gpu_layers, offload_kqv);
     validateLayerOwnership(request, measurement, gpu_layers);
     if (!equalBackend(measurement.quantization, request.quantization)) {
         fail(InferencePlacementErrorCode::ArtifactDigestMismatch,
@@ -885,7 +1034,7 @@ InferencePlacementPlan InferencePlacementPlanner::plan(
             InferenceKvResidency::PreferGpuWithHostIfInfeasible &&
         !measurementFits(request, measurement)) {
         offload_kqv = false;
-        measurement = measure(request, n_ctx, gpu_layers, false);
+        measurement = measurePlacement(request, n_ctx, gpu_layers, false);
         validateLayerOwnership(request, measurement, gpu_layers);
         if (!equalBackend(measurement.quantization, request.quantization) ||
             measurement.actual_context != n_ctx) {
@@ -1113,7 +1262,11 @@ InferencePlacementPlan InferencePlacementPlanner::plan(
              "exact host KV bytes cannot fit after weights, compute and RAM reserve");
     }
     result.admission_reason =
-        std::string("exact no_alloc placement profile=") + toString(request.placement_profile);
+        std::string("exact no_alloc placement profile=") +
+        toString(request.placement_profile) +
+        (measurement.projected_context
+              ? "; context-memory=validated-linear-upper-bound"
+              : "; context-memory=direct");
     result.reason_code = ModelSelectionReasonCode::Selected;
 
     auto digest_plan = result;

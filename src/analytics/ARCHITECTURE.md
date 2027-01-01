@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -55,9 +55,8 @@ when a database and LET expressions are present.
 manager; the host must keep them alive. It materializes all events in the
 requested sequence range before applying diff options, so a response limit
 alone is not a bound on event memory. The query-local process miner borrows
-the database; its status-returning operations fail as unsupported in the
-`_WIN32` plus `THEMIS_PROCESS_MINING_WINDOWS_STUB` branch. Neither component
-establishes host authorization by itself.
+the database and uses the same native implementation on every supported
+platform. Neither component establishes host authorization by itself.
 
 The diff result is currently inferred from event values and sequence ranges,
 not guaranteed to be an exact before/after state comparison. Timestamp lookup
@@ -156,10 +155,10 @@ shared analytics base class or service locator.
 3. `ProcessMining` scans collection records and builds `EventLog`,
    `ProcessTrace`, DFG, variants and discovered-process structures
    ([`src/analytics/process_mining.cpp:480-641`](process_mining.cpp)).
-4. The normal implementation supplies discovery and conformance operations;
-   `_WIN32` plus `THEMIS_PROCESS_MINING_WINDOWS_STUB` replaces every public
-   operation with an explicit unsupported status
-   ([`src/analytics/process_mining.cpp:12-88`](process_mining.cpp)).
+4. The native implementation supplies discovery and conformance operations on
+   Linux and Windows; process mining has no production platform-stub fallback.
+   The platform boundary is the configured RocksDB-backed AQL consumer, not a
+   conditional implementation selection.
 
 **Data contract:** `EventLogConfig` defines case ID, activity, timestamp,
 optional resource/lifecycle fields and time/activity filters. `MiningConfig`
@@ -170,16 +169,16 @@ and a caller receives only aggregate status/result.
 **Ownership and authorization:** the RocksDB wrapper is borrowed and retained
 for the lifetime of the query-local engine. Process mining must not claim
 collection authorization itself; the AQL consumer must supply and enforce the
-collection access callback. The normal public function registration path logs
-planned names instead of registering parser-callable functions
-([`src/analytics/process_mining.cpp:3101-3130`](process_mining.cpp)).
+collection access callback. Parser-callable process-mining functions are
+registered by the query function registry through
+`registerProcessMiningFunctions()`. The analytics namespace's logging helper
+is diagnostic output, not the consumer registry.
 
 **Failure and performance:** database-not-open and malformed records return
 or skip according to the implementation. Timestamp sorting and variant/trace
 materialization require full log data in memory. Cancellation, per-operation
 limits and partial-extraction completeness are not represented by the public
-`Status` contract. Windows is an explicit unsupported provider, not an
-algorithmically equivalent fallback.
+`Status` contract. Linux and Windows use the same provider implementation.
 
 ### Flow 2: time-series consumer to forecasting model
 
@@ -298,8 +297,9 @@ skipped. The end-to-end regression test covers training, canonical
 `BaseEntity` persistence, database reopen, digest-verified read, serving load
 and prediction parity.
 
-This store is only the persistence core, not the complete lifecycle or
-transport-facing provider. The HTTP server now exposes an authenticated,
+This store is the internal RocksDB repository and lifecycle provider for the
+approved immutable AutoML/forecast slice; it is not a public C++ or transport
+provider. The HTTP server exposes an authenticated,
 tenant-scoped CRUD adapter over this store at `/api/v1/ml/artifacts`; the host
 derives tenant identity from the authorized token context and does not accept a
 caller-selected tenant. It also exposes compare-and-swap alias promotion and
@@ -308,9 +308,12 @@ metadata is a separate BaseEntity, and resolution returns digest-verified bytes
 for the exact target version without fallback. Request/response payloads use
 the existing `THEMIS_MAX_BODY_BYTES` bound, and list pages use
 `THEMIS_ANALYTICS_ARTIFACT_MAX_PAGE_SIZE` (default 100). Payload transfer is
-buffered, and the adapter accepts opaque bytes without model-format validation.
-Thus store state `ACTIVE` means retrievable and digest-verified, not validated
-or automatically loaded into `ModelServingEngine`. Authenticated AQL provides
+buffered. Publication admits only deserialized, trained `automl` snapshots and
+fitted `forecast` snapshots. Alias promotion and resolution repeat the
+kind-aware inference-readiness check, and incompatible legacy targets fail
+closed. Thus store state `ACTIVE` means retrievable, digest-verified and
+admission-compatible, but not automatically loaded into `ModelServingEngine`.
+Authenticated AQL provides
 pinned read-only inference, while `automl-artifact-inference` is caller-side
 Skill guidance only. Per-tenant cardinality/total-byte quotas, authoritative
 dataset lineage, automatic serving activation, retention, purge and recovery

@@ -31,7 +31,7 @@ constexpr std::string_view kOperationTable = "excerpt_operations";
 enum class RecordState { Pending, Committed, Conflict, Invalid, NoCommit };
 
 struct StoredRow {
-    bool error = false;
+    std::optional<Error> read_error;
     bool found = false;
     std::uint64_t version = 0;
     std::string json;
@@ -223,27 +223,47 @@ StoredRow readRow(
     const auto version_result =
         transaction.getEntityVersion(table, primary_key);
     if (!version_result) {
-        row.error = true;
+        row.read_error = version_result.error();
         return row;
     }
     const auto& version = version_result.value();
     if (!version) {
-        row.error = true;
+        row.read_error = Error(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "readRow: entity exists without a readable OCC version");
         return row;
     }
     if (*version == 0) {
         return row;
     }
-    const auto value = transaction.readEntityJson(table, primary_key);
-    if (!value || !value.value()) {
-        // A live OCC marker with no readable entity is never treated as absence.
-        row.error = true;
+    const auto value =
+        transaction.readEntityJsonChecked(table, primary_key);
+    if (!value) {
+        row.read_error = value.error();
+        return row;
+    }
+    if (!value.value()) {
+        // A live OCC marker with no readable entity is never treated as
+        // confirmed absence.
+        row.read_error = Error(
+            errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+            "readRow: live OCC marker has no entity");
         return row;
     }
     row.found = true;
     row.version = *version;
     row.json = value.value().value();
     return row;
+}
+
+Outcome storageReadOutcome(const std::optional<Error>& error) {
+    if (error &&
+        (error->code() == errors::ErrorCode::ERR_STORAGE_CORRUPTION ||
+         error->code() == errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT ||
+         error->code() == errors::ErrorCode::ERR_API_INVALID_REQUEST)) {
+        return Outcome::InvalidOrCorrupt;
+    }
+    return Outcome::OutcomeUnknown;
 }
 
 bool sameBaseFields(
@@ -383,9 +403,9 @@ TrustedExcerptEntityRepository::Result TrustedExcerptEntityRepository::read(
 
         const auto row = readRow(
             *transaction, kEntityTable, hexEncode(reference.knowledge_entity_id));
-        if (row.error) {
+        if (row.read_error) {
             (void)operations_.transactions_->rollbackTransactionOutcome(*transaction_id);
-            return result(Outcome::DefiniteNoCommit,
+            return result(storageReadOutcome(row.read_error),
                           "Knowledge entity storage read failed");
         }
         if (!row.found) {
@@ -490,9 +510,10 @@ TrustedExcerptEntityRepository::Result TrustedExcerptEntityRepository::resolve(
                           "Operation status transaction unavailable");
         }
         const auto row = readRow(*transaction, kOperationTable, *primary_key);
-        if (row.error) {
+        if (row.read_error) {
             (void)operations_.transactions_->rollbackTransactionOutcome(*transaction_id);
-            return result(Outcome::OutcomeUnknown, "Operation status read failed");
+            return result(storageReadOutcome(row.read_error),
+                          "Operation status read failed");
         }
         if (!row.found) {
             TenantEntityOperationService::CommitOutcome commit_outcome =
@@ -594,9 +615,9 @@ TrustedExcerptEntityRepository::Result TrustedExcerptEntityRepository::executeMu
                               "Idempotency reservation transaction unavailable");
             }
             const auto existing = readRow(*transaction, kOperationTable, *operation_key);
-            if (existing.error) {
+            if (existing.read_error) {
                 (void)operations_.transactions_->rollbackTransactionOutcome(*reserve_id);
-                return result(Outcome::OutcomeUnknown,
+                return result(storageReadOutcome(existing.read_error),
                               "Idempotency state could not be read");
             }
             if (existing.found) {
@@ -695,7 +716,12 @@ TrustedExcerptEntityRepository::Result TrustedExcerptEntityRepository::executeMu
 
         const auto operation_row = readRow(
             *transaction, kOperationTable, *operation_key);
-        if (operation_row.error || !operation_row.found) {
+        if (operation_row.read_error) {
+            (void)operations_.transactions_->rollbackTransactionOutcome(*mutation_id);
+            return result(storageReadOutcome(operation_row.read_error),
+                          "Idempotency state is unavailable");
+        }
+        if (!operation_row.found) {
             (void)operations_.transactions_->rollbackTransactionOutcome(*mutation_id);
             return result(Outcome::OutcomeUnknown,
                           "Idempotency state is unavailable");
@@ -783,10 +809,10 @@ TrustedExcerptEntityRepository::Result TrustedExcerptEntityRepository::executeMu
 
         const auto entity_key = hexEncode(reference.knowledge_entity_id);
         const auto current_row = readRow(*transaction, kEntityTable, entity_key);
-        if (current_row.error) {
+        if (current_row.read_error) {
             (void)operations_.transactions_->rollbackTransactionOutcome(*mutation_id);
-            return recordNoCommit(
-                identity, operation, reference, idempotency_key, *digest);
+            return result(storageReadOutcome(current_row.read_error),
+                          "Knowledge entity storage read failed");
         }
 
         if (operation == Operation::Create) {
@@ -919,7 +945,12 @@ TrustedExcerptEntityRepository::Result TrustedExcerptEntityRepository::recordNoC
                           "Mutation did not commit; durable outcome unavailable");
         }
         const auto row = readRow(*transaction, kOperationTable, *operation_key);
-        if (row.error || !row.found) {
+        if (row.read_error) {
+            (void)operations_.transactions_->rollbackTransactionOutcome(*transaction_id);
+            return result(storageReadOutcome(row.read_error),
+                          "Mutation did not commit; durable outcome unavailable");
+        }
+        if (!row.found) {
             (void)operations_.transactions_->rollbackTransactionOutcome(*transaction_id);
             return result(Outcome::OutcomeUnknown,
                           "Mutation did not commit; durable outcome unavailable");

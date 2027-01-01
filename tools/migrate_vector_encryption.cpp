@@ -78,12 +78,22 @@ public:
         
         // Scan and collect vectors to migrate
         std::vector<std::string> pks_to_migrate;
-        std::string prefix = options_.object_name + ":";
+        const std::string prefix =
+            KeySchema::makeVectorKey(options_.object_name, "");
+        bool malformed_key = false;
         
         std::cout << "Scanning for vectors to migrate..." << std::endl;
         
-        db_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
-            std::string pk = KeySchema::extractPrimaryKey(key);
+        const auto scan = db_->scanPrefix(
+            prefix, [&](std::string_view key, std::string_view value) {
+            const auto parsed = KeySchema::parseKey(key);
+            if (!parsed || parsed->type != KeySchema::KeyType::VECTOR ||
+                parsed->namespace_component != options_.object_name) {
+                std::cerr << "ERROR: Non-canonical vector key: " << key << std::endl;
+                malformed_key = true;
+                return false;
+            }
+            const std::string pk(parsed->primary_key);
             std::vector<uint8_t> bytes(value.begin(), value.end());
             
             try {
@@ -107,6 +117,15 @@ public:
             
             return true;  // Continue scanning
         });
+
+        if (!scan) {
+            std::cerr << "ERROR: Vector scan failed: "
+                      << scan.error().message() << std::endl;
+            return 1;
+        }
+        if (malformed_key) {
+            return 1;
+        }
         
         std::cout << "Found " << pks_to_migrate.size() << " vectors to migrate" << std::endl;
         std::cout << "Already encrypted: " << stats_.already_encrypted << std::endl;

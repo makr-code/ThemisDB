@@ -1071,6 +1071,36 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
     queue = _list_queue(repo_root, repo)
     active = [issue for issue in queue if _is_delegated(issue)]
     if len(active) > 1:
+        completed = []
+        for issue in active:
+            if str(issue.get("state") or "open").casefold() != "closed":
+                continue
+            linked = []
+            for number in _linked_pull_requests(repo_root, repo, issue["number"]):
+                pull = _pull_request(repo_root, repo, number)
+                if (
+                    _closes_issue(pull, repo, issue["number"])
+                    or _is_copilot_pr_for_issue(pull, issue["number"])
+                ):
+                    linked.append(pull)
+            if any(pull.get("merged") for pull in linked) and not any(
+                pull.get("state") == "open" for pull in linked
+            ):
+                completed.append(issue)
+        if completed:
+            if apply:
+                for issue in completed:
+                    _replace_labels(
+                        repo_root,
+                        repo,
+                        issue,
+                        {"status:ready"},
+                        {QUEUE_LABEL, DELEGATED_LABEL, WORKING_LABEL},
+                    )
+            return {
+                "action": "reconciled_closed_issues" if apply else "would_reconcile_closed_issues",
+                "issues": [issue["number"] for issue in completed],
+            }
         raise RuntimeError(
             "Copilot roadmap queue is ambiguous: multiple delegated issues: "
             + ", ".join(f"#{issue['number']}" for issue in active)
@@ -1237,6 +1267,7 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
                 fields={"body": body},
             )
             pull["body"] = body
+            visible_body = _visible_pr_body(body)
             missing_contract = []
     if missing_contract:
         if _request_pr_work_order(
@@ -1259,8 +1290,14 @@ def process_queue(repo_root: Path, repo: str, *, apply: bool = False) -> dict[st
             "pull_request": number,
             "missing": missing_contract,
         }
-    summary_start = body.casefold().rfind(PR_CONTRACT_HEADING.casefold())
-    summary = body[summary_start:] if summary_start >= 0 else body
+    summary_start = visible_body.casefold().rfind(
+        PR_CONTRACT_HEADING.casefold()
+    )
+    summary = (
+        visible_body[summary_start:]
+        if summary_start >= 0
+        else visible_body
+    )
     completion_issues = _pr_contract_issues(summary)
     if completion_issues:
         if _request_pr_completion_recovery(

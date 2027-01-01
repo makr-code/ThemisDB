@@ -198,11 +198,31 @@ TEST_F(AqlAutoMLInferenceTest, UsesOnlyTheRequestedImmutableVersion) {
 
     const auto absent_version = query("reader-a", "not-a-version");
     EXPECT_EQ(absent_version.result(), http::status::not_found);
+
+    ModelArtifactStore store(db_, 10 * 1024 * 1024, 1);
+    const auto reconciliation = store.reconcile();
+    EXPECT_EQ(reconciliation.status, ModelArtifactStore::ReconciliationStatus::Clean);
+    EXPECT_EQ(reconciliation.live_leases_checked, 0U);
+    EXPECT_EQ(reconciliation.expired_leases_removed, 0U);
 }
 
 TEST_F(AqlAutoMLInferenceTest, RequiresArtifactReadScopeAndMatchingTenant) {
     EXPECT_EQ(query("data-only-a", "v1").result(), http::status::forbidden);
     EXPECT_EQ(query("reader-b", "v1").result(), http::status::forbidden);
+}
+
+TEST_F(AqlAutoMLInferenceTest, RejectsNewInferenceAfterTombstone) {
+    ModelArtifactStore store(db_, 10 * 1024 * 1024, 1);
+    const ModelArtifactIdentity identity{
+        "tenant-a", "automl", "risk", "v1"};
+    ASSERT_EQ(store.tombstone(identity),
+              ModelArtifactStore::TombstoneStatus::Tombstoned);
+
+    EXPECT_EQ(query("reader-a", "v1").result(), http::status::gone);
+    const auto reconciliation = store.reconcile();
+    EXPECT_EQ(reconciliation.status,
+              ModelArtifactStore::ReconciliationStatus::Clean);
+    EXPECT_EQ(reconciliation.live_leases_checked, 0U);
 }
 
 TEST_F(AqlAutoMLInferenceTest, OrdinaryQueryAcceptsTypeFieldsInOverwrittenNestedObject) {

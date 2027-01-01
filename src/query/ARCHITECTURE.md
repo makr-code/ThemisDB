@@ -166,6 +166,16 @@ optional in the engine's execution paths; therefore MCP's global ingress
 authorization does not establish per-collection authorization for AQL or
 transpiled SQL/Cypher. See the [server API contract](../server/API.md#public-surfaces).
 
+The separately registered `cross_domain_read` MCP operation is not a QueryEngine
+fallback. `CrossDomainReadOperation` accepts middleware-issued principal,
+tenant and credential identity, one collection, and one primary key. It retains
+the canonical entity authorization publication lease while reading the exact
+relational row, the host registry's exact scoped-vector binding, and the
+authorized bounded graph traversal with hydrated node documents. It publishes
+one complete value only after every provider succeeds; no client owner or
+tenant, global vector manager, alternate graph scope, or partial-domain result
+is admitted.
+
 **Target:** A transport may consume an explicitly approved query capability
 without calling another transport or bypassing resource/access controls.
 See [ROADMAP.md](ROADMAP.md) and the
@@ -427,19 +437,16 @@ contract; those acceptance gaps remain in the [roadmap](ROADMAP.md).
 
 ### Graph AQL ingress parity
 
-The canonical `executeAql` runner dispatches `SHORTEST_PATH` through
-`QueryEngine`, while the HTTP AQL handler contains a separate breadth-first
-search branch. The HTTP branch does not honor the parsed shortest-path target
-and returns a different result envelope; its existing test does not assert the
-expected path. In addition, the parser retains `TYPE` on the traversal AST,
-but `TraversalQuery` has no edge-type field and the translator drops it.
-`QueryEngine` graph traversal can also receive adjacency with an empty graph
-identifier, which bypasses graph/type filtering; results may therefore vary
-with whether adjacency is loaded from cache or RocksDB. These are ingress and
-execution-contract gaps, not graph persistence ownership. Keep graph index
-read/write status and mutation notifications with the [graph module](../graph/ARCHITECTURE.md);
-the [query roadmap](ROADMAP.md) tracks AQL entrypoint parity and its end-to-end
-acceptance cases.
+The canonical `executeAql` runner carries traversal graph scope and `TYPE`
+through translation and every runner branch into `QueryEngine`. Recursive path
+expansion preserves the selected graph for BFS and Dijkstra reconstruction.
+General traversal compares the exact adjacency graph identity, reads edge
+metadata through the owning `GraphIndexManager`, and hydrates node documents
+through the manager's mode-aware reader. FreshV2 therefore retains
+separator-bearing identifiers and never probes legacy keys; Legacy traversal
+uses its exact scoped PropertyGraph document keys and does not reinterpret
+`graph:v2:` binary keys. This is a query-to-index boundary fix, not graph
+persistence ownership.
 
 ### HTTP AQL resource and cancellation boundaries
 

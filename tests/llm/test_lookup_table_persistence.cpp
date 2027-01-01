@@ -141,6 +141,28 @@ TEST(LookupTablePersistence, FailedValidationNeverReplacesPublishedTable) {
               LookupTableStatus::OK);
 }
 
+TEST(LookupTablePersistence, DefaultLimitsMatchExplicitLimits) {
+    ScratchTable scratch;
+    const LookupTable::Limits limits;
+    std::vector<LookupTableEntry> records{
+        {std::vector<int>(limits.max_ngram_tokens + 1, 1), {2}}};
+    EXPECT_EQ(LookupTable::persist(scratch.file(), selectedScope(), records),
+              LookupTableStatus::BOUNDS_EXCEEDED);
+    EXPECT_EQ(LookupTable::persist(scratch.file(), selectedScope(), records, limits),
+              LookupTableStatus::BOUNDS_EXCEEDED);
+
+    auto relaxed = limits;
+    ++relaxed.max_ngram_tokens;
+    ASSERT_EQ(LookupTable::persist(scratch.file(), selectedScope(), records, relaxed),
+              LookupTableStatus::OK);
+    EXPECT_EQ(LookupTable::open(scratch.file(), selectedScope()).first,
+              LookupTableStatus::BOUNDS_EXCEEDED);
+    EXPECT_EQ(LookupTable::open(scratch.file(), selectedScope(), limits).first,
+              LookupTableStatus::BOUNDS_EXCEEDED);
+    EXPECT_EQ(LookupTable::open(scratch.file(), selectedScope(), relaxed).first,
+              LookupTableStatus::OK);
+}
+
 TEST(LookupTablePersistence, DecoderReportsSsdIoSeparatelyFromRamHits) {
     ScratchTable scratch;
     ASSERT_EQ(LookupTable::persist(

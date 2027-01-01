@@ -219,6 +219,37 @@ class MaturityExitCriteriaTests(unittest.TestCase):
             self.assertTrue(payload["pass"])
             self.assertEqual(payload["maturity_report"], str(latest_report))
 
+    def test_observe_only_records_failure_without_failing_ci(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            _write(repo / "ROADMAP.md", "- [ ] open\n")
+            _write_release_critical_roadmaps(repo)
+            report = _write(
+                repo / "audit" / "MATURITY.md",
+                _base_report(technical=1, governance=0, zero_tests=0, zero_bench=0),
+            )
+            output = repo / "artifacts" / "maturity.json"
+
+            old_argv = sys.argv[:]
+            try:
+                sys.argv = [
+                    "check_maturity_exit_criteria.py",
+                    "--repo-root",
+                    str(repo),
+                    "--maturity-report",
+                    str(report),
+                    "--output-json",
+                    str(output),
+                    "--observe-only",
+                ]
+                code = checker.main()
+            finally:
+                sys.argv = old_argv
+
+            payload = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(code, 0)
+            self.assertFalse(payload["pass"])
+
 
 if __name__ == "__main__":
     unittest.main()

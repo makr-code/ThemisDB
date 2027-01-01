@@ -121,6 +121,7 @@ class VectorIndexManager;
 class RocksDBWrapper {
     class OperationGuard;
     class ScopedVectorWriteGuard;
+    struct ScopedVectorWriteCapability;
 
 public:
     /**
@@ -465,6 +466,13 @@ public:
     /// @param value Value bytes.
     /// @return true on success.
     bool put(std::string_view key, const std::vector<uint8_t>& value);
+    /**
+     * @brief Store bytes and return the exact typed failure.
+     * @return Success only after the transaction commits; otherwise the
+     *         lifecycle, staging, backend, or durability error.
+     */
+    [[nodiscard]] Result<void> putChecked(
+        std::string_view key, const std::vector<uint8_t>& value);
     /// @brief Store bytes and expose the confirmed local completion outcome.
     [[nodiscard]] CommitOutcome putWithOutcome(
         std::string_view key, const std::vector<uint8_t>& value);
@@ -474,6 +482,9 @@ public:
     /// @param value String value.
     /// @return true on success.
     bool put(std::string_view key, std::string_view value);
+    /** @copydoc putChecked(std::string_view,const std::vector<uint8_t>&) */
+    [[nodiscard]] Result<void> putChecked(
+        std::string_view key, std::string_view value);
     /// @brief Store a string and expose the confirmed local completion outcome.
     [[nodiscard]] CommitOutcome putWithOutcome(
         std::string_view key, std::string_view value);
@@ -482,6 +493,11 @@ public:
     /// @param key Lookup key.
     /// @return true if at least one entry was removed.
     bool del(std::string_view key);
+    /**
+     * @brief Delete a key and return the exact typed failure.
+     * @return Success only after the delete transaction commits.
+     */
+    [[nodiscard]] Result<void> delChecked(std::string_view key);
     /// @brief Delete a key and expose the confirmed local completion outcome.
     [[nodiscard]] CommitOutcome delWithOutcome(std::string_view key);
 
@@ -776,11 +792,23 @@ public:
         /// @param value Value bytes.
         /// @return true on success.
         bool put(std::string_view key, const std::vector<uint8_t>& value);
+        /**
+         * @brief Stage a key-value pair with typed failure identity.
+         * @return Success when RocksDB accepted the staged mutation, or the
+         *         exact transaction/lifecycle/backend error.
+         */
+        [[nodiscard]] Result<void> putChecked(
+            std::string_view key, const std::vector<uint8_t>& value);
 
         /// @brief Delete a key.
         /// @param key Lookup key.
         /// @return true on success.
         bool del(std::string_view key);
+        /**
+         * @brief Stage a deletion with typed failure identity.
+         * @return Success when RocksDB accepted the staged deletion.
+         */
+        [[nodiscard]] Result<void> delChecked(std::string_view key);
 
         /// @brief Commit the transaction.
         /// @return true on success.
@@ -788,6 +816,12 @@ public:
 
         /// @brief Commit and expose the explicit local completion outcome.
         [[nodiscard]] CommitOutcome commitWithOutcome();
+        /**
+         * @brief Commit and return the exact typed failure.
+         * @return Success only when RocksDB confirms commit. A synchronous WAL
+         *         error remains an I/O failure and durability uncertainty.
+         */
+        [[nodiscard]] Result<void> commitChecked();
 
         /// @brief Return the outcome of the most recent explicit or bool commit.
         [[nodiscard]] CommitOutcome getLastCommitOutcome() const noexcept {
@@ -870,6 +904,8 @@ public:
         CommitFailureType getLastCommitFailureType() const { return last_commit_failure_type_; }
 
     private:
+        using CommitPublicationCallback = std::function<void()>;
+
         bool acquireSecondaryIndexWriteLock();
         void releaseSecondaryIndexWriteLock() noexcept;
         void rejectSecondaryIndexWrite() noexcept;
@@ -886,6 +922,13 @@ public:
         /** @brief Stage a graph-key deletion through the acquired capability. */
         bool delGraph(std::string_view key);
         void releaseGraphWriteCapability() noexcept;
+        bool acquireScopedVectorWriteCapability(
+            const ScopedVectorWriteGuard& guard);
+        void registerCommitPublication(
+            CommitPublicationCallback commit_callback,
+            CommitPublicationCallback abort_callback);
+        void runCommitPublications() noexcept;
+        void runAbortPublications(std::size_t begin = 0) noexcept;
 
         RocksDBWrapper* db_;
         std::unique_ptr<OperationGuard> operation_guard_;
@@ -898,7 +941,7 @@ public:
         bool rejected_scoped_vector_write_ = false;
         bool graph_writer_ = false;
         std::unique_ptr<std::unique_lock<std::mutex>> graph_write_lock_;
-        const ScopedVectorWriteGuard* scoped_vector_writer_ = nullptr;
+        std::shared_ptr<ScopedVectorWriteCapability> scoped_vector_capability_;
         std::vector<std::string> mutation_keys_;
         // Last staged state for secondary-index visibility and conflict checks.
         std::unordered_map<std::string, std::optional<std::vector<uint8_t>>> staged_values_;
@@ -906,14 +949,19 @@ public:
             std::unordered_map<
                 std::string, std::optional<std::vector<uint8_t>>>>
             staged_values_savepoints_;
+        std::vector<CommitPublicationCallback> commit_publications_;
+        std::vector<CommitPublicationCallback> abort_publications_;
+        std::vector<std::size_t> commit_publication_savepoints_;
         bool secondary_index_write_locked_ = false;
         CommitFailureType last_commit_failure_type_ = CommitFailureType::None;
         LocalWriteDurability durability_ = LocalWriteDurability::AsyncWal;
         CommitOutcome last_commit_outcome_ = CommitOutcome::Failed;
+        std::optional<Error> last_commit_error_;
         friend class RocksDBWrapper;
         friend class SecondaryIndexManager;
         friend class GraphIndexManager;
         friend class PropertyGraphManager;
+        friend class VectorIndexManager;
     };
 
     /**
@@ -1356,6 +1404,14 @@ private:
      * for the exact vector prefix, descriptor key and generation key captured
      * at initialization.
      */
+    struct ScopedVectorWriteCapability {
+        RocksDBWrapper* db = nullptr;
+        std::string vector_prefix;
+        std::string manifest_key;
+        std::string generation_key;
+        std::atomic<bool> alive{true};
+    };
+
     class ScopedVectorWriteGuard {
     public:
         ~ScopedVectorWriteGuard();
@@ -1366,11 +1422,14 @@ private:
         ScopedVectorWriteGuard(RocksDBWrapper& db, std::string vector_prefix,
                                std::string manifest_key, std::string generation_key);
         [[nodiscard]] bool ownsKey(std::string_view key) const noexcept;
+        [[nodiscard]] std::shared_ptr<ScopedVectorWriteCapability>
+        capability() const noexcept;
 
         RocksDBWrapper* db_;
         std::string vector_prefix_;
         std::string manifest_key_;
         std::string generation_key_;
+        std::shared_ptr<ScopedVectorWriteCapability> capability_;
         friend class RocksDBWrapper;
         friend class WriteBatchWrapper;
         friend class VectorIndexManager;
@@ -1396,6 +1455,9 @@ private:
         const std::vector<uint8_t>& manifest_value);
     [[nodiscard]] bool isScopedVectorWriteAllowedLocked(
         std::string_view key, const ScopedVectorWriteGuard* guard) const;
+    [[nodiscard]] bool isScopedVectorWriteAllowedLocked(
+        std::string_view key,
+        const std::shared_ptr<ScopedVectorWriteCapability>& capability) const;
     void releaseScopedVectorWriteGuard(const std::string& manifest_key) noexcept;
     static bool isScopedVectorStorageKey(std::string_view key) noexcept;
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-31"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -46,6 +46,16 @@ callers only; no in-tree production caller was found. The built-in gRPC
 service in `main_server.cpp` belongs to `src/api` and is not a consumer of
 this plugin. Track explicit RPC publication and service ownership in
 [`RPC-FLOW-04`](../rpc_grpc/ROADMAP.md#in-progress).
+
+The SAGA audit HTTP surface uses the prospective external
+[`ISagaAuditProvider`](../../include/plugins/saga_audit_provider.h) boundary.
+`HttpServer` admits one version-matched provider before publication and retains
+only the provider identity. It owns authentication and route dispatch, not
+SAGA persistence, integrity semantics, producer wiring or plugin lifecycle.
+No external implementation is currently provisioned in this checkout, so the
+server returns HTTP 503 rather than constructing an in-tree fallback. The public
+C++ contract is the only in-tree SAGA HTTP provider surface until an approved
+external repository supplies and operates the plugin.
 
 **Target:** Plugin-provided operations follow the same provider/consumer
 contract as statically linked operations and server modules. Artifact admission

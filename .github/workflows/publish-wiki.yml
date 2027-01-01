@@ -17,20 +17,16 @@ name: "Publish: GitHub Wiki"
 #            - document sorting by currency (freshness + modification date)
 #       3. Validate internal [[links]] (scripts/validate_wiki_links.py)
 #       4. [Optional] AI enrichment via GitHub Models API (workflow_dispatch opt-in)
-#       5. Either dispatch human-review gate OR publish wiki:
-#          - Without approve_and_publish: dispatch wiki-pr-gate to create tracking issue for review
-#          - With approve_and_publish: publish to GitHub wiki and close tracking issue
-#   Phase 3 (tracking issue lifecycle):
-#       - wiki-pr-gate.yml: creates/updates a single tracking issue for human sign-off
-#       - This workflow: closes the issue when wiki is published with human approval
-#       - Issue auto-reopens on next review run if needed
+#       5. Upload the exact validated staging directory as an immutable run artifact
+#       6. Wait for required approval in the protected wiki-production environment
+#       7. Download and publish that exact artifact to the GitHub wiki
 #
 # Wiki Features:
 #   - Breadcrumbs: Every page shows "Home > Category > ... > Page" navigation
 #   - Currency Sorting: Fresh documents (0-30 days) sorted first for visibility
 #   - Community Guardrails: Blocks private content paths before publishing
 #   - Link Validation: Ensures all [[wiki links]] point to valid pages
-#   - Issue-based review: Single tracking issue per review cycle, human-controlled publish
+#   - Environment approval: Protected GitHub Actions deployment owned by the repo owner
 #
 # Workflow interplay:
 #   - maintenance-docs.yml fires first (on push to develop when ai_context/** or
@@ -47,18 +43,16 @@ name: "Publish: GitHub Wiki"
 #   1. GitHub Wiki must be enabled (Settings -> Features -> Wikis).
 #   2. Wiki must be initialized with at least one page before this workflow
 #      can push (create one page once via the GitHub UI).
-#   3. GITHUB_TOKEN with contents:write and issues:write scope for wiki push and issue closure.
+#   3. The wiki-production Environment must require makr-code as a reviewer.
 
 on:
-  # SoC chain: this publisher runs after documentation-producing workflows finish successfully.
-  # Upstream generators keep their own responsibilities; this workflow only stages, validates and publishes.
   schedule:
     - cron: '5 1 * * *'   # Nightly 01:05 UTC (staggered nightly slot)
 
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 'Build and validate staged pages without publishing or updating issues'
+        description: 'Build and validate staged pages without requesting approval or publishing'
         required: false
         default: true
         type: boolean
@@ -80,13 +74,6 @@ on:
         default: 'true'
         type: choice
         options: ['false', 'true']
-      approve_and_publish:
-        description: 'Human approval: approve review and publish to GitHub wiki repository'
-        required: false
-        default: 'false'
-        type: choice
-        options: ['false', 'true']
-
 permissions:
   contents: read
 
@@ -94,31 +81,32 @@ concurrency:
   group: publish-wiki-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  # Tracking issue title - coordinated between wiki-pr-gate.yml and publish-wiki.yml
-  # If this needs to change, update in both workflows to maintain consistency.
-  # For true single-source-of-truth without duplication, consider using GitHub repository
-  # variables (vars.TRACKER_ISSUE_TITLE), but this requires admin setup.
-  TRACKER_ISSUE_TITLE: "Wiki publish review: human sign-off tracker"
-
 jobs:
-  publish-wiki:
-    name: "Publish: Validate and publish wiki"
+  build-wiki:
+    name: "Validate: Build staged wiki"
     permissions:
-      actions: write
-      contents: write
-      issues: write
+      contents: read
     if: |
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
-      (github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'community')
+       (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
+       (github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'community')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      staging_artifact: wiki-staging-${{ github.run_number }}
+      is_dry_run: ${{ steps.build.outputs.is_dry_run }}
+      source_branch: ${{ steps.build.outputs.source_branch }}
+      pages_written: ${{ steps.build.outputs.pages_written }}
+      blocked_private: ${{ steps.build.outputs.blocked_private }}
+      primary_sources: ${{ steps.build.outputs.primary_sources }}
+      secondary_sources: ${{ steps.build.outputs.secondary_sources }}
+      metadata_sources: ${{ steps.build.outputs.metadata_sources }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
@@ -212,6 +200,24 @@ jobs:
       # -----------------------------------------------------------------------
       # Phase 2b: Validate internal [[wiki links]] before publishing
       # -----------------------------------------------------------------------
+      - name: AI enrichment — generate module overviews
+        if: |
+          steps.build.outputs.is_dry_run != 'true' &&
+          github.event.inputs.enable_ai_enrichment == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ ! -f scripts/ai_wiki_enrichment.py ]; then
+            echo "::warning::scripts/ai_wiki_enrichment.py not found; skipping AI enrichment."
+            exit 0
+          fi
+          python scripts/ai_wiki_enrichment.py \
+            --staging /tmp/wiki-staging \
+            --max-modules 10 \
+            --model gpt-4o-mini \
+            || echo "::warning::AI enrichment failed or partially completed; continuing."
+
       - name: Validate internal wiki links
         id: linkcheck
         run: |
@@ -288,156 +294,27 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # -----------------------------------------------------------------------
-      # Phase 2c: Optional AI Enrichment (workflow_dispatch opt-in only)
-      # Generates LLM-powered module overview pages via GitHub Models API.
-      # Non-blocking: failures are warnings; pipeline always continues.
-      # -----------------------------------------------------------------------
-      - name: AI enrichment — generate module overviews
-        if: |
-          steps.build.outputs.is_dry_run != 'true' &&
-          github.event.inputs.enable_ai_enrichment == 'true'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if [ ! -f scripts/ai_wiki_enrichment.py ]; then
-            echo "::warning::scripts/ai_wiki_enrichment.py not found; skipping AI enrichment."
-            exit 0
-          fi
-          python scripts/ai_wiki_enrichment.py \
-            --staging /tmp/wiki-staging \
-            --max-modules 10 \
-            --model gpt-4o-mini \
-            || echo "::warning::AI enrichment failed or partially completed; continuing."
-
-      # -----------------------------------------------------------------------
-      # Phase 3: Publish to GitHub wiki repository (on human approval)
-      # -----------------------------------------------------------------------
-      - name: Publish wiki to GitHub repository
-        id: publish
-        if: |
-          steps.build.outputs.is_dry_run != 'true' &&
-          github.event.inputs.approve_and_publish == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Prepare immutable wiki publication bundle
         run: |
           set -euo pipefail
+          rm -rf /tmp/wiki-publication
+          mkdir -p /tmp/wiki-publication
+          cp -a /tmp/wiki-staging /tmp/wiki-publication/staging
+          cp /tmp/wiki-manifest.json /tmp/wiki-publication/
+          cp /tmp/wiki-link-report.txt /tmp/wiki-publication/
 
-          WIKI_REPO="${{ github.repository }}.wiki.git"
-          WIKI_CLONE_DIR="/tmp/wiki-publish-clone"
-          WIKI_STAGING_DIR="${{ steps.build.outputs.staging_dir }}"
-
-          echo "::notice::Publishing wiki to GitHub repository: $WIKI_REPO"
-
-          # Verify staging directory exists and is non-empty
-          if [ ! -d "$WIKI_STAGING_DIR" ] || [ -z "$(find "$WIKI_STAGING_DIR" -type f 2>/dev/null | head -1)" ]; then
-            echo "::error::Wiki staging directory is empty or missing: $WIKI_STAGING_DIR"
-            exit 1
-          fi
-
-          # Clone the wiki repository with OAuth2 credentials
-          git clone "https://oauth2:${GH_TOKEN}@github.com/${WIKI_REPO}" "$WIKI_CLONE_DIR"
-
-          cd "$WIKI_CLONE_DIR"
-
-          # Configure git for commit
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          # Detect the default branch (handles both master and main conventions)
-          # Primary method: git remote show origin | awk
-          # Fallback: git symbolic-ref, then master
-          DEFAULT_BRANCH=$(git remote show origin 2>/dev/null | awk '/HEAD branch/ {print $NF}' || echo "")
-          if [ -z "$DEFAULT_BRANCH" ]; then
-            # Only fall back to symbolic-ref if remote show returned nothing
-            DEFAULT_BRANCH=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@' || echo "master")
-          fi
-          echo "::notice::Detected wiki default branch: $DEFAULT_BRANCH"
-
-          # Remove all old files and directories at top level (staging will provide complete content)
-          # This includes .md files, images, attachments, .nojekyll, etc.
-          find . -maxdepth 1 -type f -delete
-          # Remove subdirectories one at a time with -r flag for xargs to handle empty input
-          find . -maxdepth 1 -type d -not -name '.' -not -name '.git' -print0 | xargs -r -0 rm -rf
-
-          # Copy new pages from staging (complete set including all file types)
-          # Using /. syntax to copy all contents including dotfiles reliably
-          cp -r "$WIKI_STAGING_DIR"/. .
-
-          # Check for changes using a reliable method that counts files, not newlines
-          git add .
-          CHANGES=$(git diff --cached --name-only | wc -l)
-
-          if [ "$CHANGES" -gt 0 ]; then
-            COMMIT_MSG="docs: update wiki from repository (run ${{ github.run_number }}, commit ${{ github.sha }})"
-            git commit -m "$COMMIT_MSG"
-
-            echo "::notice::Pushing $CHANGES file(s) to wiki repository"
-            # Push to origin remote with inline OAuth2 credentials
-            git push "https://oauth2:${GH_TOKEN}@github.com/${WIKI_REPO}" "$DEFAULT_BRANCH"
-
-            {
-              echo "wiki_published=true"
-              echo "changes_pushed=$CHANGES"
-            } >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::No changes to publish"
-            {
-              echo "wiki_published=no_changes"
-              echo "changes_pushed=0"
-            } >> "$GITHUB_OUTPUT"
-          fi
-
-      # -----------------------------------------------------------------------
-      # Phase 3a: Hand off to the human-review PR gate (if not published)
-      # -----------------------------------------------------------------------
-      - name: Close tracking issue after publish
-        id: close_tracker
-        if: |
-          steps.build.outputs.is_dry_run != 'true' &&
-          github.event.inputs.approve_and_publish == 'true' &&
-          steps.publish.outputs.wiki_published == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          SOURCE_BRANCH: ${{ steps.build.outputs.source_branch }}
-          FALLBACK_REF: ${{ github.sha }}
-          RUN_NUMBER: ${{ github.run_number }}
-        run: |
-          set -euo pipefail
-
-          # Find and close the tracking issue by exact title match
-          # Pipe gh output to jq and use --arg to safely pass title (prevents injection/escaping issues)
-          ISSUE_NUMBER=$(gh issue list \
-            --repo "$GH_REPO" \
-            --state open \
-            --limit 500 \
-            --json number,title | \
-            jq --arg title "$TRACKER_ISSUE_TITLE" \
-            '.[] | select(.title == $title) | .number' | head -1)
-
-          if [ -z "$ISSUE_NUMBER" ] || [ "$ISSUE_NUMBER" = "null" ]; then
-            echo "::warning::Could not find open tracking issue to close"
-            exit 0
-          fi
-
-          # Use source_branch if available, otherwise use workflow trigger sha
-          PUBLISHED_REF="${SOURCE_BRANCH}"
-          if [ -z "$PUBLISHED_REF" ]; then
-            PUBLISHED_REF="${FALLBACK_REF}"
-          fi
-
-          gh issue close "$ISSUE_NUMBER" \
-            --repo "$GH_REPO" \
-            --comment "✅ Wiki published successfully (run #${RUN_NUMBER}, source: ${PUBLISHED_REF}). This issue will be re-opened by the next automation run that requires review."
-
-          echo "closed_issue=$ISSUE_NUMBER" >> "$GITHUB_OUTPUT"
-
-      - name: Write publish summary
+      - name: Upload validated wiki staging
+        id: artifact
         if: always()
-        env:
-          CLOSED_ISSUE: ${{ steps.close_tracker.outputs.closed_issue }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: wiki-staging-${{ github.run_number }}
+          path: /tmp/wiki-publication/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Write validation summary
+        if: always()
         run: |
           PAGE_COUNT=$(find /tmp/wiki-staging -maxdepth 1 -name '*.md' 2>/dev/null | wc -l || echo 0)
           BLOCKED_COUNT="${{ steps.build.outputs.blocked_private || '0' }}"
@@ -447,8 +324,6 @@ jobs:
           BROKEN_LINKS="${{ steps.link_metrics.outputs.broken_links || '0' }}"
           LINK_WARNINGS="${{ steps.link_metrics.outputs.link_warnings || '0' }}"
           LINKS_CHECKED="${{ steps.link_metrics.outputs.links_checked || '0' }}"
-          REVIEW_DISPATCHED="external"
-
           TOTAL_SOURCES=$((PRIMARY + SECONDARY + METADATA))
           EVIDENCE_SCORE="n/a"
           PRIMARY_SHARE="n/a"
@@ -468,16 +343,8 @@ jobs:
             LINK_HEALTH="WARN"
           fi
 
-          TRACKER_STATUS="Not closed (pending review)"
-          if [ -n "$CLOSED_ISSUE" ]; then
-            TRACKER_STATUS="Closed (#${CLOSED_ISSUE})"
-          fi
-          if [ "${{ steps.build.outputs.is_dry_run }}" = "true" ]; then
-            TRACKER_STATUS="Not modified (dry run)"
-          fi
-
           {
-            echo "## Wiki Publish Summary"
+            echo "## Wiki Validation Summary"
             echo "- Dry run: **${{ steps.build.outputs.is_dry_run || 'false' }}**"
             echo "- Pages generated: **$PAGE_COUNT**"
             echo "- Pages written (manifest): **${{ steps.build.outputs.pages_written || '0' }}**"
@@ -488,10 +355,10 @@ jobs:
             echo "- Trigger: \`${{ github.event_name }}\`"
             echo "- Source branch for blob links: \`${{ steps.build.outputs.source_branch }}\`"
             echo "- Commit: \`${{ github.sha }}\`"
-            echo "- Tracking issue status: **${TRACKER_STATUS}**"
-            echo "- Review gate: **${REVIEW_DISPATCHED}** (owned by wiki-pr-gate.yml; this publisher no longer duplicates it)"
+            echo "- Staging artifact: **wiki-staging-${{ github.run_number }}**"
+            echo "- Publication gate: **${{ steps.build.outputs.is_dry_run == 'true' && 'suppressed (dry run)' || 'wiki-production owner review' }}**"
             if [ "${{ steps.build.outputs.is_dry_run }}" = "true" ]; then
-              echo "- External changes: **none** (wiki publish, issue updates, and review dispatch suppressed)"
+              echo "- External changes: **none** (publication and approval request suppressed)"
             fi
             echo ""
             echo "### Reader KPIs"
@@ -504,4 +371,95 @@ jobs:
             echo "- ✅ Documents sorted by modification date and freshness"
             echo "- ✅ Category indexes auto-generated (Module-Index, Wiki-Index, etc.)"
             echo "- ✅ Community guardrails enforced (private content blocked)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-wiki:
+    name: "Publish: Owner-approved wiki"
+    needs: build-wiki
+    if: >-
+      needs.build-wiki.result == 'success' &&
+      (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    environment:
+      name: wiki-production
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify wiki production approval policy
+        uses: ./.github/actions/verify-owner-environment
+        with:
+          environment-name: wiki-production
+
+      - name: Download approved wiki staging
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ needs.build-wiki.outputs.staging_artifact }}
+          path: /tmp/wiki-approved
+
+      - name: Publish approved wiki artifact
+        id: publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_BRANCH: ${{ needs.build-wiki.outputs.source_branch }}
+        run: |
+          set -euo pipefail
+
+          WIKI_REPO="${{ github.repository }}.wiki.git"
+          WIKI_CLONE_DIR="/tmp/wiki-publish-clone"
+          WIKI_STAGING_DIR="/tmp/wiki-approved/staging"
+
+          [[ -n "$SOURCE_BRANCH" ]]
+          [[ "$SOURCE_BRANCH" =~ ^(develop|community)$ ]] || {
+            echo "::error::Wiki publication requires develop or community source"
+            exit 1
+          }
+          if [ ! -d "$WIKI_STAGING_DIR" ] ||
+             [ -z "$(find "$WIKI_STAGING_DIR" -type f -print -quit 2>/dev/null)" ]; then
+            echo "::error::Approved wiki staging artifact is empty or missing"
+            exit 1
+          fi
+
+          git clone "https://oauth2:${GH_TOKEN}@github.com/${WIKI_REPO}" "$WIKI_CLONE_DIR"
+          cd "$WIKI_CLONE_DIR"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          DEFAULT_BRANCH="$(git remote show origin 2>/dev/null | awk '/HEAD branch/ {print $NF}' || true)"
+          if [ -z "$DEFAULT_BRANCH" ]; then
+            DEFAULT_BRANCH="$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/origin/@@' || echo master)"
+          fi
+
+          find . -maxdepth 1 -type f -delete
+          find . -maxdepth 1 -type d -not -name '.' -not -name '.git' -print0 | xargs -r -0 rm -rf
+          cp -r "$WIKI_STAGING_DIR"/. .
+          git add .
+          CHANGES="$(git diff --cached --name-only | wc -l)"
+
+          if [ "$CHANGES" -gt 0 ]; then
+            git commit -m "docs: update wiki from approved run ${{ github.run_number }} at ${{ github.sha }}"
+            git push "https://oauth2:${GH_TOKEN}@github.com/${WIKI_REPO}" "$DEFAULT_BRANCH"
+            echo "wiki_published=true" >> "$GITHUB_OUTPUT"
+            echo "changes_pushed=$CHANGES" >> "$GITHUB_OUTPUT"
+          else
+            echo "wiki_published=no_changes" >> "$GITHUB_OUTPUT"
+            echo "changes_pushed=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Write publication summary
+        if: always()
+        run: |
+          {
+            echo "## Owner-Approved Wiki Publication"
+            echo "- Environment: \`wiki-production\`"
+            echo "- Required reviewer: \`makr-code\`"
+            echo "- Source branch: \`${{ needs.build-wiki.outputs.source_branch }}\`"
+            echo "- Source commit: \`${{ github.sha }}\`"
+            echo "- Staging artifact: \`${{ needs.build-wiki.outputs.staging_artifact }}\`"
+            echo "- Published: **${{ steps.publish.outputs.wiki_published || 'failed' }}**"
+            echo "- Files changed: **${{ steps.publish.outputs.changes_pushed || '0' }}**"
           } >> "$GITHUB_STEP_SUMMARY"

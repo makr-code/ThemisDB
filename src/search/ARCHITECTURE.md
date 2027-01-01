@@ -131,12 +131,14 @@ request context, and returns each layer's outcome to the caller.
 partial results: facet enumeration caps at 10,000 keys without a truncation
 marker, entity retrieval probes the `"id"` secondary index using a primary
 key, range-bucket errors are skipped, and failed active facets are omitted.
-`ISecondaryIndex::lookup`/`rangeScan` and `AutocompleteEngine` expose only
-vectors, so the index adapter and prefix suggestions cannot distinguish an
-ordinary no-match from a failed scan; autocomplete may substitute the primary
-key for the requested field value. These are source-derived behavior gaps,
-not observed runtime failures. Required completeness and error-carrying
-contracts are tracked in the [search roadmap](ROADMAP.md) and
+`ISecondaryIndex::lookup`/`rangeScan` expose
+`Result<std::vector<std::string>>`, and `SecondaryIndexAdapter` preserves typed
+storage/index failures rather than returning an ordinary empty vector.
+`AutocompleteEngine::suggestByPrefix` still uses a vector-only boundary and
+converts a failed lower-level scan to an empty list; it may also substitute
+the primary key for the requested field value. Required completeness and
+error-carrying work for that remaining consumer is tracked in the
+[search roadmap](ROADMAP.md) and
 [API contract](API.md), aligned with the [index read boundary](../index/ARCHITECTURE.md#index-read-error-boundary).
 
 ## Nicht-Ziele

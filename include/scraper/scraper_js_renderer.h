@@ -106,10 +106,9 @@ public:
  * Example renderer_cmd:
  *   "node /opt/themis/scripts/renderer.js"
  *
- * @note On POSIX, request timeout and kMaxPageContentBytes are enforced and a
- *       violating child is terminated. The Windows _popen path currently
- *       relies on the renderer to honor --timeout and does not provide an
- *       independent kill deadline.
+ * @note Request timeout and kMaxPageContentBytes are enforced by the parent on
+ *       POSIX and Windows. A violating child is terminated without invoking a
+ *       command shell.
  */
 class SubprocessJSRenderer : public IScraperJSRenderer {
 public:
@@ -128,7 +127,7 @@ public:
 private:
     std::string renderer_cmd_;
 
-    /// Build the shell command string from the request.
+    /// Build a diagnostic command string from the request.
     std::string buildCommand(const JsRenderRequest& req) const;
 };
 

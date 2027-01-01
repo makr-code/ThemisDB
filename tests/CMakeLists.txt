@@ -156,6 +156,29 @@ include(GoogleTest)
 # compiler include path for all test executables.
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 
+# Focused canonical storage-key contract. Keep this target independent from
+# the aggregate test runner so parser grammar changes do not require the full
+# core/index link graph.
+add_executable(test_key_schema_focused
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_key_schema.cpp"
+    "${THEMIS_ROOT_DIR}/src/storage/key_schema.cpp"
+)
+target_include_directories(test_key_schema_focused PRIVATE
+    "${THEMIS_ROOT_DIR}/include"
+)
+target_link_libraries(test_key_schema_focused PRIVATE
+    GTest::gtest
+    GTest::gtest_main
+)
+add_test(
+    NAME KeySchemaCanonicalTests
+    COMMAND $<TARGET_FILE:test_key_schema_focused>
+)
+set_tests_properties(KeySchemaCanonicalTests PROPERTIES
+    LABELS "storage;key-schema;focused;unit"
+    TIMEOUT 60
+)
+
 # Find yaml-cpp for test configuration (optional - tests that need it add it explicitly)
 find_package(yaml-cpp CONFIG QUIET)
 if(NOT yaml-cpp_FOUND)
@@ -312,6 +335,11 @@ foreach(_module_cmake IN LISTS _TEST_MODULE_CMAKES)
         add_subdirectory("${_module_dir}")
     endif()
 endforeach()
+
+if(TARGET themis_content)
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/legacy/tts"
+                     "${CMAKE_CURRENT_BINARY_DIR}/legacy/tts")
+endif()
 
 set(THEMIS_EPIC3_DISTRIBUTED_TENSOR_TESTS_INCLUDED FALSE)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/epic3_distributed_tensor/CMakeLists.txt")
@@ -6767,6 +6795,31 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/sampling/test_sampling_strategy.cpp")
 endif()
 
 # Phase 3 - Audit Logger production tests
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/audit/test_audit_security_findings.cpp")
+    add_executable(test_audit_security_findings
+        audit/test_audit_security_findings.cpp
+        ../src/server/audit_api_handler.cpp
+    )
+    target_link_libraries(test_audit_security_findings PRIVATE
+        GTest::gtest
+        themis_core
+        OpenSSL::Crypto
+        Threads::Threads
+    )
+    target_compile_definitions(test_audit_security_findings PRIVATE THEMIS_TEST_BUILD=1)
+    add_test(NAME AuditSecurityFindingsTests
+             COMMAND $<TARGET_FILE:test_audit_security_findings>)
+    gtest_discover_tests(test_audit_security_findings
+        DISCOVERY_MODE PRE_TEST
+        DISCOVERY_TIMEOUT 30
+        WORKING_DIRECTORY $<TARGET_FILE_DIR:test_audit_security_findings>
+    )
+    set_tests_properties(AuditSecurityFindingsTests PROPERTIES
+        LABELS "security;audit;focused"
+        TIMEOUT 60
+    )
+endif()
+
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/audit/test_audit_logger_production.cpp")
     message(STATUS "Adding Audit Logger production tests (Phase 3)")
     add_executable(test_audit_logger_production audit/test_audit_logger_production.cpp)
@@ -14274,8 +14327,8 @@ add_geo_focused_test(
     test_aql_st_queryengine_focused
     geo/test_aql_st_queryengine.cpp
     AqlStQueryengineFocusedTests
-    "geo;aql;query-engine;st-functions;focused;unit"
-    "AqlStQueryengine: full AQL query execution with spatial predicates and geo index"
+    "geo;aql;query-engine;st-functions;process-mining;focused;unit"
+    "AqlStQueryengine: parsed AQL execution with spatial predicates and process-mining functions"
 )
 
 add_geo_focused_test(
@@ -18692,8 +18745,8 @@ if(THEMIS_PLUGIN_ETHICS_AI AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/discourse/tes
     )
 
     find_package(yaml-cpp CONFIG QUIET)
-    if(yaml-cpp_FOUND)
-        target_link_libraries(test_discourse_engine_focused PRIVATE yaml-cpp)
+    if(TARGET yaml-cpp::yaml-cpp)
+        target_link_libraries(test_discourse_engine_focused PRIVATE yaml-cpp::yaml-cpp)
         target_compile_definitions(test_discourse_engine_focused PRIVATE HAVE_YAML_CPP)
     endif()
 
@@ -18741,8 +18794,8 @@ if(THEMIS_PLUGIN_ETHICS_AI AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/philosophy/te
     )
 
     find_package(yaml-cpp CONFIG QUIET)
-    if(yaml-cpp_FOUND)
-        target_link_libraries(test_philosophy_loader_focused PRIVATE yaml-cpp)
+    if(TARGET yaml-cpp::yaml-cpp)
+        target_link_libraries(test_philosophy_loader_focused PRIVATE yaml-cpp::yaml-cpp)
         target_compile_definitions(test_philosophy_loader_focused PRIVATE HAVE_YAML_CPP)
     endif()
 
@@ -18799,8 +18852,8 @@ if(THEMIS_PLUGIN_ETHICS_AI AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ethics/test_e
     )
 
     find_package(yaml-cpp CONFIG QUIET)
-    if(yaml-cpp_FOUND)
-        target_link_libraries(test_ethics_ai_integration PRIVATE yaml-cpp)
+    if(TARGET yaml-cpp::yaml-cpp)
+        target_link_libraries(test_ethics_ai_integration PRIVATE yaml-cpp::yaml-cpp)
         target_compile_definitions(test_ethics_ai_integration PRIVATE HAVE_YAML_CPP)
     endif()
 
@@ -18857,8 +18910,8 @@ if(THEMIS_PLUGIN_ETHICS_AI AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ethics/test_e
     )
 
     find_package(yaml-cpp CONFIG QUIET)
-    if(yaml-cpp_FOUND)
-        target_link_libraries(test_ethics_ai_benchmark PRIVATE yaml-cpp)
+    if(TARGET yaml-cpp::yaml-cpp)
+        target_link_libraries(test_ethics_ai_benchmark PRIVATE yaml-cpp::yaml-cpp)
         target_compile_definitions(test_ethics_ai_benchmark PRIVATE HAVE_YAML_CPP)
     endif()
 
@@ -18967,8 +19020,8 @@ if(THEMIS_PLUGIN_ETHICS_AI AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ethics/test_e
         THEMIS_TEST_BUILD=1
     )
 
-    if(yaml-cpp_FOUND)
-        target_link_libraries(test_ethics_ai_v030_focused PRIVATE yaml-cpp)
+    if(TARGET yaml-cpp::yaml-cpp)
+        target_link_libraries(test_ethics_ai_v030_focused PRIVATE yaml-cpp::yaml-cpp)
         target_compile_definitions(test_ethics_ai_v030_focused PRIVATE HAVE_YAML_CPP=1)
     endif()
 
@@ -23600,8 +23653,8 @@ if(THEMIS_PLUGIN_ETHICS_AI AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/rag/test_rag_
     )
 
     find_package(yaml-cpp CONFIG QUIET)
-    if(yaml-cpp_FOUND)
-        target_link_libraries(test_rag_context_engine_focused PRIVATE yaml-cpp)
+    if(TARGET yaml-cpp::yaml-cpp)
+        target_link_libraries(test_rag_context_engine_focused PRIVATE yaml-cpp::yaml-cpp)
         target_compile_definitions(test_rag_context_engine_focused PRIVATE HAVE_YAML_CPP)
     endif()
 
@@ -23693,11 +23746,8 @@ if(THEMIS_PLUGIN_ETHICS_AI AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ethics/test_e
     )
 
     find_package(yaml-cpp QUIET)
-    if(yaml-cpp_FOUND)
+    if(TARGET yaml-cpp::yaml-cpp)
         target_link_libraries(test_ethics_profile_registry_focused PRIVATE yaml-cpp::yaml-cpp)
-        target_compile_definitions(test_ethics_profile_registry_focused PRIVATE HAVE_YAML_CPP)
-    elseif(TARGET yaml-cpp)
-        target_link_libraries(test_ethics_profile_registry_focused PRIVATE yaml-cpp)
         target_compile_definitions(test_ethics_profile_registry_focused PRIVATE HAVE_YAML_CPP)
     endif()
 
@@ -23742,11 +23792,8 @@ if(THEMIS_PLUGIN_ETHICS_AI AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ethics/test_e
     )
 
     find_package(yaml-cpp QUIET)
-    if(yaml-cpp_FOUND)
+    if(TARGET yaml-cpp::yaml-cpp)
         target_link_libraries(test_ethics_selection_router_focused PRIVATE yaml-cpp::yaml-cpp)
-        target_compile_definitions(test_ethics_selection_router_focused PRIVATE HAVE_YAML_CPP)
-    elseif(TARGET yaml-cpp)
-        target_link_libraries(test_ethics_selection_router_focused PRIVATE yaml-cpp)
         target_compile_definitions(test_ethics_selection_router_focused PRIVATE HAVE_YAML_CPP)
     endif()
 
@@ -23791,11 +23838,8 @@ if(THEMIS_PLUGIN_ETHICS_AI AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/thesis/test_t
     )
 
     find_package(yaml-cpp QUIET)
-    if(yaml-cpp_FOUND)
+    if(TARGET yaml-cpp::yaml-cpp)
         target_link_libraries(test_thesis_budget_management_focused PRIVATE yaml-cpp::yaml-cpp)
-        target_compile_definitions(test_thesis_budget_management_focused PRIVATE HAVE_YAML_CPP)
-    elseif(TARGET yaml-cpp)
-        target_link_libraries(test_thesis_budget_management_focused PRIVATE yaml-cpp)
         target_compile_definitions(test_thesis_budget_management_focused PRIVATE HAVE_YAML_CPP)
     endif()
 
@@ -23835,11 +23879,8 @@ if(THEMIS_PLUGIN_ETHICS_AI AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/context/test_
     target_link_libraries(test_context_window_budget_strategy_focused PRIVATE
         GTest::gtest GTest::gtest_main
     )
-    if(yaml-cpp_FOUND)
+    if(TARGET yaml-cpp::yaml-cpp)
         target_link_libraries(test_context_window_budget_strategy_focused PRIVATE yaml-cpp::yaml-cpp)
-        target_compile_definitions(test_context_window_budget_strategy_focused PRIVATE HAVE_YAML_CPP)
-    elseif(TARGET yaml-cpp)
-        target_link_libraries(test_context_window_budget_strategy_focused PRIVATE yaml-cpp)
         target_compile_definitions(test_context_window_budget_strategy_focused PRIVATE HAVE_YAML_CPP)
     endif()
     target_compile_features(test_context_window_budget_strategy_focused PRIVATE cxx_std_17)

@@ -3,8 +3,10 @@
 #include "index/graph_index.h"
 #include "index/property_graph.h"
 #include "index/secondary_index.h"
+#include "query/aql_parser.h"
 #include "query/query_engine.h"
 #include "storage/base_entity.h"
+#include "storage/key_schema.h"
 #include <atomic>
 #include <filesystem>
 
@@ -298,6 +300,43 @@ TEST_F(GraphTypeFilteringTest, RecursivePathQuery_WithTypeFilter_UsesServerSideF
     auto paths4 = std::move(*result4);
     EXPECT_EQ(paths4.size(), 1);
     EXPECT_EQ(paths4[0].size(), 3); // alice -> bob -> charlie
+}
+
+TEST_F(GraphTypeFilteringTest, SpatialPathHydratesExactPropertyGraphDocuments) {
+    for (const auto& pk : {"alice", "bob"}) {
+        BaseEntity node(pk);
+        node.setField("id", std::string(pk));
+        node.setField("name", std::string(pk));
+        ASSERT_TRUE(pgm_->addNode(node, "social").ok);
+    }
+    BaseEntity edge("follows");
+    edge.setField("id", "follows");
+    edge.setField("_from", "alice");
+    edge.setField("_to", "bob");
+    edge.setField("_type", "FOLLOWS");
+    ASSERT_TRUE(pgm_->addEdge(edge, "social").ok);
+    ASSERT_TRUE(graphIdx_->rebuildTopology().ok);
+
+    RecursivePathQuery query;
+    query.start_node = "alice";
+    query.end_node = "bob";
+    query.graph_id = "social";
+    query.max_depth = 1;
+    RecursivePathQuery::SpatialConstraint spatial;
+    spatial.vertex_geom_field = "unused";
+    spatial.spatial_filter = std::make_shared<LiteralExpr>(LiteralValue(true));
+    query.spatial_constraint = spatial;
+
+    const auto result = queryEngine_->executeRecursivePathQuery(query);
+    ASSERT_TRUE(result) << result.error().message();
+    ASSERT_EQ(result->size(), 1u);
+    EXPECT_EQ((*result)[0], (std::vector<std::string>{"alice", "bob"}));
+
+    const auto scoped_node =
+        graphIdx_->readNodeDocument("alice", "social");
+    ASSERT_TRUE(scoped_node.first.ok) << scoped_node.first.message;
+    ASSERT_TRUE(scoped_node.second);
+    EXPECT_FALSE(themis::KeySchema::parseKey("node:social:alice"));
 }
 
 TEST_F(GraphTypeFilteringTest, TypeFilter_WithNonexistentType_ReturnsEmpty) {

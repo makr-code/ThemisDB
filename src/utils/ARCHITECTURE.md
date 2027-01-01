@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-31"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -17,7 +17,7 @@ Canonical_References:
   - "saga_logger.cpp"
   - "../server/http_server.cpp"
   - "../server/audit_api_handler.cpp"
-  - "../server/saga_api_handler.cpp"
+  - "../../include/plugins/saga_audit_provider.h"
   - "../../config/compliance/audit/audit.yaml"
   - "../../cmake/ModularBuild.cmake"
   - "../../tests/audit/CMakeLists.txt"
@@ -99,12 +99,17 @@ configuration enables that check; it is not a filesystem access boundary
 
 ## SAGA logger source behavior
 
-`HttpServer` constructs a `SAGALogger` for the batch API, but the repository
-has no production call site for `SAGALogger::logStep()`; only logger tests call
-it. The exposed routes can list/verify existing batches and request a flush,
-but this host composition does not feed transaction SAGA steps into the
-logger. The configured `batch_interval` is checked only when `logStep()` runs;
-there is no interval worker, so an idle buffer needs an explicit flush.
+`HttpServer` no longer constructs or owns `SAGALogger`. The SAGA audit HTTP
+surface is externalized through
+`include/plugins/saga_audit_provider.h`; the server owns only admission,
+authorization and exact status/body publication. No external provider is
+provisioned in this repository, so production routes return HTTP 503 and the
+repository makes no live SAGA audit registration claim. The utility logger
+remains an in-tree utility source, but it is not wired by the HTTP host and has
+no production event producer.
+
+Consequently, the configured `batch_interval` is checked only when `logStep()`
+runs; there is no interval worker, so an idle buffer needs an explicit flush.
 Disabled logging returns without recording; oversized and serialization-failing
 steps are diagnosed to stderr and then dropped without a typed result to the
 caller.
@@ -230,7 +235,7 @@ production `AuditLogger` is the measured writer
 - Verified files:
   - src/utils/saga_logger.cpp
   - include/utils/saga_logger.h
-  - src/server/saga_api_handler.cpp
+  - include/plugins/saga_audit_provider.h
   - tests/test_saga_logger.cpp
   - src/utils/audit_logger.cpp
   - src/utils/pii_detection_engine.cpp

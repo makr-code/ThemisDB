@@ -105,11 +105,11 @@ if(THEMIS_ENABLE_LEGAL_TRAINING)
     
     # yaml-cpp for configuration files
     find_package(yaml-cpp QUIET)
-    if(yaml-cpp_FOUND)
+    if(yaml-cpp_FOUND AND TARGET yaml-cpp::yaml-cpp)
         message(STATUS "  -> yaml-cpp found: ${yaml-cpp_VERSION}")
-        list(APPEND THEMIS_CORE_LINK_LIBRARIES yaml-cpp)
+        list(APPEND THEMIS_CORE_LINK_LIBRARIES yaml-cpp::yaml-cpp)
     else()
-        message(STATUS "  -> yaml-cpp not found - using built-in YAML parser")
+        message(STATUS "  -> yaml-cpp::yaml-cpp not found - using built-in YAML parser")
     endif()
     
     # Tesseract OCR (optional)

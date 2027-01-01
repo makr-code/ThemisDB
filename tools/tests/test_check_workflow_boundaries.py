@@ -215,6 +215,19 @@ jobs:
     assert violations == []
 
 
+def test_non_yaml_workflow_directory_changes_are_not_parsed(tmp_path: Path):
+    audit = tmp_path / ".github" / "workflows" / "cmake-reuse-audit.csv"
+    audit.parent.mkdir(parents=True)
+    audit.write_text("workflow,reusable,direct\n", encoding="utf-8")
+
+    violations = guard.evaluate(
+        [{"status": "M", "path": ".github/workflows/cmake-reuse-audit.csv"}],
+        tmp_path,
+    )
+
+    assert violations == []
+
+
 def test_main_returns_zero_for_irrelevant_changes(tmp_path: Path):
     diff = tmp_path / "changes.txt"
     diff.write_text("M\tREADME.md\n", encoding="utf-8")
@@ -757,9 +770,11 @@ def test_pinned_release_sources_use_workflow_revision_cache_tooling():
     assert checkout["with"]["persist-credentials"] is False
     assert set(checkout["with"]["sparse-checkout"].splitlines()) == {
         ".github/scripts/cache-directory-fingerprint.sh",
+        ".github/source-provenance-policy.json",
         ".github/actions/build-telemetry/action.yml",
         "tools/ci/install_build_telemetry_wrappers.py",
         "tools/ci/build_telemetry_wrapper.py",
+        "scripts/ci/release_provenance.py",
         "scripts/ci/release_build_artifact.py",
         "scripts/prepare-windows-dependencies.py",
         "triplets/x64-windows.cmake",

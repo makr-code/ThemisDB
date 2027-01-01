@@ -7,12 +7,64 @@
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
 #include "index/vector_index.h"
+#include <rocksdb/env.h>
+#include <array>
 #include <atomic>
+#include <cmath>
 #include <filesystem>
+#include <limits>
 #include <thread>
 #include <chrono>
 
 using namespace themis;
+
+class TransactionReadFailureFile final : public rocksdb::RandomAccessFile {
+public:
+    TransactionReadFailureFile(
+        std::unique_ptr<rocksdb::RandomAccessFile> delegate,
+        const std::atomic<bool>& enabled)
+        : delegate_(std::move(delegate)), enabled_(enabled) {}
+
+    rocksdb::Status Read(
+        uint64_t offset, size_t bytes, rocksdb::Slice* result,
+        char* scratch) const override {
+        if (enabled_.load(std::memory_order_acquire)) {
+            return rocksdb::Status::IOError(
+                "injected transaction entity read failure");
+        }
+        return delegate_->Read(offset, bytes, result, scratch);
+    }
+
+private:
+    std::unique_ptr<rocksdb::RandomAccessFile> delegate_;
+    const std::atomic<bool>& enabled_;
+};
+
+class TransactionReadFailureEnv final : public rocksdb::EnvWrapper {
+public:
+    TransactionReadFailureEnv()
+        : rocksdb::EnvWrapper(rocksdb::Env::Default()) {}
+
+    rocksdb::Status NewRandomAccessFile(
+        const std::string& file_name,
+        std::unique_ptr<rocksdb::RandomAccessFile>* result,
+        const rocksdb::EnvOptions& options) override {
+        auto status = target()->NewRandomAccessFile(file_name, result, options);
+        if (status.ok() &&
+            std::filesystem::path(file_name).extension() == ".sst") {
+            *result = std::make_unique<TransactionReadFailureFile>(
+                std::move(*result), enabled_);
+        }
+        return status;
+    }
+
+    void enable() noexcept {
+        enabled_.store(true, std::memory_order_release);
+    }
+
+private:
+    std::atomic<bool> enabled_{false};
+};
 
 class TransactionManagerTest : public ::testing::Test {
 protected:
@@ -323,6 +375,139 @@ TEST_F(TransactionManagerTest, CheckedReadReportsCorruptEntityAndIsolatesTenants
     ASSERT_FALSE(corrupted);
     EXPECT_EQ(corrupted.error().code(), errors::ErrorCode::ERR_STORAGE_CORRUPTION);
     ASSERT_TRUE(tx_manager_->rollbackTransaction(reader_id));
+
+    ASSERT_TRUE(db_->put(
+        "rel:tenant:tenant-a:users:malformed-binary",
+        std::vector<uint8_t>{0x7e, 0x01, 0x02}));
+    BaseEntity nonfinite("nonfinite");
+    nonfinite.setField("value", std::numeric_limits<double>::quiet_NaN());
+    ASSERT_TRUE(db_->put(
+        "rel:tenant:tenant-a:users:nonfinite", nonfinite.serialize()));
+
+    const auto malformed_id = tx_manager_->beginTransaction("tenant-a");
+    auto malformed_reader = tx_manager_->getTransaction(malformed_id);
+    ASSERT_NE(malformed_reader, nullptr);
+    const auto malformed_binary = malformed_reader->readEntityJsonChecked(
+        "users", "malformed-binary");
+    ASSERT_FALSE(malformed_binary);
+    EXPECT_EQ(malformed_binary.error().code(),
+              errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+    const auto nonfinite_result = malformed_reader->readEntityJsonChecked(
+        "users", "nonfinite");
+    ASSERT_FALSE(nonfinite_result);
+    EXPECT_EQ(nonfinite_result.error().code(),
+              errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+    ASSERT_TRUE(tx_manager_->rollbackTransaction(malformed_id));
+}
+
+TEST_F(TransactionManagerTest, EntityVersionRejectsMalformedOCCMarkers) {
+    const std::array<std::pair<std::string, std::vector<uint8_t>>, 3> markers{{
+        {"short", std::vector<uint8_t>(7, 1)},
+        {"oversized", std::vector<uint8_t>(9, 1)},
+        {"zero", std::vector<uint8_t>(8, 0)},
+    }};
+    for (const auto& [primary_key, bytes] : markers) {
+        ASSERT_TRUE(db_->put(
+            "tenant:tenant-a:occ:ver:users:" + primary_key, bytes));
+    }
+
+    const auto id = tx_manager_->beginTransaction("tenant-a");
+    auto transaction = tx_manager_->getTransaction(id);
+    ASSERT_NE(transaction, nullptr);
+    for (const auto& [primary_key, bytes] : markers) {
+        SCOPED_TRACE(primary_key);
+        (void)bytes;
+        const auto version =
+            transaction->getEntityVersion("users", primary_key);
+        ASSERT_FALSE(version);
+        EXPECT_EQ(version.error().code(),
+                  errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+    }
+    ASSERT_TRUE(tx_manager_->rollbackTransaction(id));
+}
+
+TEST_F(TransactionManagerTest, ReadEntityJsonUsesCheckedErrorsAcrossCloseReopen) {
+    const auto writer_id = tx_manager_->beginTransaction("tenant-a");
+    auto writer = tx_manager_->getTransaction(writer_id);
+    ASSERT_NE(writer, nullptr);
+    BaseEntity entity("durable");
+    entity.setField("name", std::string("persistent"));
+    ASSERT_TRUE(writer->putEntity("users", entity).ok);
+    ASSERT_TRUE(tx_manager_->commitTransaction(writer_id).ok);
+
+    tx_manager_.reset();
+    graph_index_.reset();
+    vector_index_.reset();
+    secondary_index_.reset();
+    ASSERT_TRUE(db_->close());
+    ASSERT_TRUE(db_->open());
+    secondary_index_ =
+        std::make_unique<SecondaryIndexManager>(*db_);
+    graph_index_ = std::make_unique<GraphIndexManager>(*db_);
+    vector_index_ = std::make_unique<VectorIndexManager>(*db_);
+    tx_manager_ = std::make_unique<TransactionManager>(
+        *db_, *secondary_index_, *graph_index_, *vector_index_);
+
+    const auto id = tx_manager_->beginTransaction("tenant-a");
+    auto reader = tx_manager_->getTransaction(id);
+    ASSERT_NE(reader, nullptr);
+    const auto found = reader->readEntityJson("users", "durable");
+    ASSERT_TRUE(found);
+    ASSERT_TRUE(found->has_value());
+    EXPECT_NE(found->value().find("persistent"), std::string::npos);
+    const auto missing = reader->readEntityJson("users", "missing");
+    ASSERT_TRUE(missing);
+    EXPECT_FALSE(missing->has_value());
+    const auto invalid = reader->readEntityJson("users:invalid", "durable");
+    ASSERT_FALSE(invalid);
+    EXPECT_EQ(invalid.error().code(),
+              errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT);
+    ASSERT_TRUE(tx_manager_->rollbackTransaction(id));
+    const auto inactive = reader->readEntityJson("users", "durable");
+    ASSERT_FALSE(inactive);
+    EXPECT_EQ(inactive.error().code(),
+              errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED);
+}
+
+TEST(TransactionManagerReadFault, BackendFailureIsNotAbsence) {
+    const auto path = std::filesystem::temp_directory_path() /
+        ("themis_transaction_read_fault_" +
+         std::to_string(
+             std::chrono::steady_clock::now().time_since_epoch().count()));
+    TransactionReadFailureEnv environment;
+    RocksDBWrapper::Config config;
+    config.db_path = path.string();
+    config.env = &environment;
+    config.memtable_size_mb = 8;
+    config.block_cache_size_mb = 1;
+    config.enable_blobdb = false;
+    config.enable_blob_streaming = false;
+    auto db = std::make_unique<RocksDBWrapper>(config);
+    ASSERT_TRUE(db->open());
+    SecondaryIndexManager secondary(*db);
+    GraphIndexManager graph(*db);
+    VectorIndexManager vector(*db);
+    TransactionManager transactions(*db, secondary, graph, vector);
+    const auto id = transactions.beginTransaction();
+    auto transaction = transactions.getTransaction(id);
+    ASSERT_NE(transaction, nullptr);
+    BaseEntity stored("fault");
+    stored.setField("payload", std::string(2 * 1024 * 1024, 'x'));
+    ASSERT_TRUE(db->put(
+        KeySchema::makeRelationalKey("users", "fault"),
+        stored.serialize()));
+    db->flush();
+    environment.enable();
+    const auto result =
+        transaction->readEntityJsonChecked("users", "fault");
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().code(),
+              errors::ErrorCode::ERR_STORAGE_IO_ERROR);
+    EXPECT_NE(result.error().message().find(
+        "injected transaction entity read failure"), std::string::npos);
+    (void)transactions.rollbackTransactionOutcome(id);
+    EXPECT_TRUE(db->close());
+    std::filesystem::remove_all(path);
 }
 
 TEST_F(TransactionManagerTest, PutEntityWritesOnlyCanonicalRelationalKey) {

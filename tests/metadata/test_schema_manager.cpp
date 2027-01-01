@@ -19,6 +19,7 @@
 
 #include "metadata/schema_manager.h"
 #include "storage/rocksdb_wrapper.h"
+#include "storage/key_schema.h"
 #include "storage/base_entity.h"
 #include "index/secondary_index.h"
 #include "index/secondary_index_metadata_cache.h"
@@ -110,7 +111,7 @@ TEST_F(SchemaManagerTest, DiscoverSingleTable) {
     };
     
     BaseEntity entity = BaseEntity::fromFields("user1", fields);
-    db_->put("users:user1", entity.serialize());
+    db_->put(KeySchema::makeRelationalKey("users", "user1"), entity.serialize());
     
     // Create schema manager and discover
     SchemaManager schema_mgr(*db_, index_mgr_.get());
@@ -170,9 +171,9 @@ TEST_F(SchemaManagerTest, DiscoverMultipleTables) {
     BaseEntity user2 = BaseEntity::fromFields("u2", {{"name", std::string("Bob")}});
     BaseEntity order1 = BaseEntity::fromFields("o1", {{"total", 99.99}});
     
-    db_->put("users:u1", user1.serialize());
-    db_->put("users:u2", user2.serialize());
-    db_->put("orders:o1", order1.serialize());
+    db_->put(KeySchema::makeRelationalKey("users", "u1"), user1.serialize());
+    db_->put(KeySchema::makeRelationalKey("users", "u2"), user2.serialize());
+    db_->put(KeySchema::makeRelationalKey("orders", "o1"), order1.serialize());
     
     SchemaManager schema_mgr(*db_, index_mgr_.get());
     
@@ -193,7 +194,7 @@ TEST_F(SchemaManagerTest, DiscoverMultipleTables) {
 TEST_F(SchemaManagerTest, GetTableByName) {
     // Insert test data
     BaseEntity user1 = BaseEntity::fromFields("u1", {{"name", std::string("Alice")}});
-    db_->put("users:u1", user1.serialize());
+    db_->put(KeySchema::makeRelationalKey("users", "u1"), user1.serialize());
     
     SchemaManager schema_mgr(*db_, index_mgr_.get());
     
@@ -219,7 +220,7 @@ TEST_F(SchemaManagerTest, IndexDiscovery) {
         {"name", std::string("Alice")},
         {"email", std::string("alice@example.com")}
     });
-    db_->put("users:u1", user1.serialize());
+    db_->put(KeySchema::makeRelationalKey("users", "u1"), user1.serialize());
     
     // Create indexes
     auto st1 = index_mgr_->createIndex("users", "name");
@@ -265,7 +266,7 @@ TEST_F(SchemaManagerTest, IndexDiscovery) {
 TEST_F(SchemaManagerTest, CacheMechanism) {
     // Insert test data
     BaseEntity user1 = BaseEntity::fromFields("u1", {{"name", std::string("Alice")}});
-    db_->put("users:u1", user1.serialize());
+    db_->put(KeySchema::makeRelationalKey("users", "u1"), user1.serialize());
     
     SchemaManager schema_mgr(*db_, index_mgr_.get());
     
@@ -275,7 +276,7 @@ TEST_F(SchemaManagerTest, CacheMechanism) {
     
     // Insert more data (should not be reflected immediately due to cache)
     BaseEntity order1 = BaseEntity::fromFields("o1", {{"total", 99.99}});
-    db_->put("orders:o1", order1.serialize());
+    db_->put(KeySchema::makeRelationalKey("orders", "o1"), order1.serialize());
     
     // Second call - should use cache (still 1 table)
     auto tables2 = schema_mgr.getAllTables();
@@ -292,7 +293,7 @@ TEST_F(SchemaManagerTest, CacheMechanism) {
 TEST_F(SchemaManagerTest, CacheTTL) {
     // Insert test data
     BaseEntity user1 = BaseEntity::fromFields("u1", {{"name", std::string("Alice")}});
-    db_->put("users:u1", user1.serialize());
+    db_->put(KeySchema::makeRelationalKey("users", "u1"), user1.serialize());
     
     SchemaManager schema_mgr(*db_, index_mgr_.get());
     
@@ -305,7 +306,7 @@ TEST_F(SchemaManagerTest, CacheTTL) {
     
     // Insert more data
     BaseEntity order1 = BaseEntity::fromFields("o1", {{"total", 99.99}});
-    db_->put("orders:o1", order1.serialize());
+    db_->put(KeySchema::makeRelationalKey("orders", "o1"), order1.serialize());
     
     // Wait for TTL to expire
     std::this_thread::sleep_for(std::chrono::seconds(2));
@@ -322,7 +323,8 @@ TEST_F(SchemaManagerTest, EmptyCacheRemainsValidUntilExplicitRefresh) {
     EXPECT_TRUE(schema_mgr.getAllTables().empty());
 
     BaseEntity user = BaseEntity::fromFields("u1", {{"name", std::string("Alice")}});
-    ASSERT_TRUE(db_->put("users:u1", user.serialize()));
+    ASSERT_TRUE(db_->put(
+        KeySchema::makeRelationalKey("users", "u1"), user.serialize()));
 
     EXPECT_TRUE(schema_mgr.getAllTables().empty())
         << "A successful empty discovery must be cached like a non-empty result";
@@ -384,7 +386,7 @@ TEST_F(SchemaManagerTest, JSONExport) {
         {"name", std::string("Alice")},
         {"age", int64_t(30)}
     });
-    db_->put("users:u1", user1.serialize());
+    db_->put(KeySchema::makeRelationalKey("users", "u1"), user1.serialize());
     
     SchemaManager schema_mgr(*db_, index_mgr_.get());
     
@@ -412,7 +414,7 @@ TEST_F(SchemaManagerTest, JSONExport) {
 TEST_F(SchemaManagerTest, TableToJSON) {
     // Insert test data
     BaseEntity user1 = BaseEntity::fromFields("u1", {{"name", std::string("Alice")}});
-    db_->put("users:u1", user1.serialize());
+    db_->put(KeySchema::makeRelationalKey("users", "u1"), user1.serialize());
     
     SchemaManager schema_mgr(*db_, index_mgr_.get());
     
@@ -457,8 +459,8 @@ TEST_F(SchemaManagerTest, DatabaseMetadata) {
     // Insert test data
     BaseEntity user1 = BaseEntity::fromFields("u1", {{"name", std::string("Alice")}});
     BaseEntity user2 = BaseEntity::fromFields("u2", {{"name", std::string("Bob")}});
-    db_->put("users:u1", user1.serialize());
-    db_->put("users:u2", user2.serialize());
+    db_->put(KeySchema::makeRelationalKey("users", "u1"), user1.serialize());
+    db_->put(KeySchema::makeRelationalKey("users", "u2"), user2.serialize());
     
     SchemaManager schema_mgr(*db_, index_mgr_.get());
     
@@ -487,7 +489,8 @@ TEST_F(SchemaManagerTest, PerformanceDiscoveryTime) {
                 {"field3", 3.14}
             });
             
-            db_->put(table_name + ":" + pk, entity.serialize());
+            db_->put(
+                KeySchema::makeRelationalKey(table_name, pk), entity.serialize());
         }
     }
     
@@ -509,7 +512,7 @@ TEST_F(SchemaManagerTest, PerformanceDiscoveryTime) {
 TEST_F(SchemaManagerTest, PerformanceCacheHitRate) {
     // Insert test data
     BaseEntity user1 = BaseEntity::fromFields("u1", {{"name", std::string("Alice")}});
-    db_->put("users:u1", user1.serialize());
+    db_->put(KeySchema::makeRelationalKey("users", "u1"), user1.serialize());
     
     SchemaManager schema_mgr(*db_, index_mgr_.get());
     
@@ -1206,7 +1209,7 @@ TEST_F(SchemaManagerTest, CustomSchemaOverridesDiscovered) {
         {"name", std::string("Alice")},
         {"age", int64_t(30)}
     });
-    db_->put("users:u1", user1.serialize());
+    db_->put(KeySchema::makeRelationalKey("users", "u1"), user1.serialize());
     
     SchemaManager schema_mgr(*db_, index_mgr_.get());
     
@@ -1329,7 +1332,7 @@ TEST_F(SchemaManagerTest, AdaptiveTTLDisableRestoresFixedTTL) {
 TEST_F(SchemaManagerTest, AdaptiveTTLCacheExpiresEarlierUnderLoad) {
     // Insert test data
     BaseEntity user1 = BaseEntity::fromFields("u1", {{"name", std::string("Alice")}});
-    db_->put("users:u1", user1.serialize());
+    db_->put(KeySchema::makeRelationalKey("users", "u1"), user1.serialize());
 
     SchemaManager schema_mgr(*db_, index_mgr_.get());
 
@@ -1347,7 +1350,7 @@ TEST_F(SchemaManagerTest, AdaptiveTTLCacheExpiresEarlierUnderLoad) {
 
     // Insert a new table's data
     BaseEntity order1 = BaseEntity::fromFields("o1", {{"total", 99.99}});
-    db_->put("orders:o1", order1.serialize());
+    db_->put(KeySchema::makeRelationalKey("orders", "o1"), order1.serialize());
 
     // Record many mutations to drive effective TTL to min (1s)
     for (int i = 0; i < 60; ++i) {

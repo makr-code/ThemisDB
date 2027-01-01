@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Check registry completeness and transport evidence tooling
         run: |
           python3 -m unittest discover -s tests -p test_server_authorization_evidence.py -v
@@ -44,7 +44,7 @@ jobs:
       github.event_name == 'pull_request' &&
       contains(fromJSON('["develop","community","enterprise","hyperscaler","military"]'), github.base_ref)
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Enable build telemetry
         uses: ./.github/actions/build-telemetry
       - name: Initialize Linux C++ test registration inventory

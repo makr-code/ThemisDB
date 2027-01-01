@@ -11,6 +11,7 @@
 
 #include "server/api_gateway.h"
 #include "server/api_version_config.h"
+#include "server/policy_engine.h"
 #include "server/rate_limiter_v2.h"
 #include "sharding/urn.h"
 #include <chrono>
@@ -74,7 +75,8 @@ APIGateway::APIGateway(
     std::shared_ptr<RateLimiter> rate_limiter,
     std::shared_ptr<LoadShedder> load_shedder,
     std::shared_ptr<sharding::ShardRouter> shard_router,
-    std::shared_ptr<sharding::PrometheusMetrics> metrics
+    std::shared_ptr<sharding::PrometheusMetrics> metrics,
+    ::themis::PolicyEngine* policy_engine
 ) : config_(config),
     auth_(std::move(auth)),
     rate_limiter_(std::move(rate_limiter)),
@@ -82,6 +84,7 @@ APIGateway::APIGateway(
     load_shedder_(std::move(load_shedder)),
     shard_router_(std::move(shard_router)),
     metrics_(std::move(metrics)),
+    policy_engine_(policy_engine),
     version_manager_(std::make_shared<APIVersionManager>())
 {
     spdlog::info("APIGateway initialized: id={}, datacenter={}, sharding={}, federation={}, versioning={}, rate_limiter=V1",
@@ -104,7 +107,8 @@ APIGateway::APIGateway(
     std::shared_ptr<PerClientRateLimiter> rate_limiter_v2,
     std::shared_ptr<LoadShedder> load_shedder,
     std::shared_ptr<sharding::ShardRouter> shard_router,
-    std::shared_ptr<sharding::PrometheusMetrics> metrics
+    std::shared_ptr<sharding::PrometheusMetrics> metrics,
+    ::themis::PolicyEngine* policy_engine
 ) : config_(config),
     auth_(std::move(auth)),
     rate_limiter_(nullptr),
@@ -112,6 +116,7 @@ APIGateway::APIGateway(
     load_shedder_(std::move(load_shedder)),
     shard_router_(std::move(shard_router)),
     metrics_(std::move(metrics)),
+    policy_engine_(policy_engine),
     version_manager_(std::make_shared<APIVersionManager>())
 {
     spdlog::info("APIGateway initialized: id={}, datacenter={}, sharding={}, federation={}, versioning={}, rate_limiter=V2",
@@ -190,6 +195,22 @@ http::response<http::string_body> APIGateway::handleRequest(
         
         // 4. Determine routing target (uses normalized path)
         RouteTarget target = determineRouteTarget(normalized_req);
+        std::optional<sharding::URN> route_urn;
+        if (target == RouteTarget::SHARD) {
+            route_urn = extractUrnFromPath(
+                std::string(normalized_req.target()));
+        }
+        if (shard_router_ &&
+            (target == RouteTarget::SHARD ||
+             target == RouteTarget::SCATTER_GATHER)) {
+            if (route_urn || target == RouteTarget::SCATTER_GATHER) {
+                if (const auto denied =
+                        authorizeDistributedRoute(
+                            normalized_req, target, route_urn)) {
+                    return *denied;
+                }
+            }
+        }
         
         // 5. Execute request based on target
         http::response<http::string_body> response;
@@ -203,9 +224,9 @@ http::response<http::string_body> APIGateway::handleRequest(
             case RouteTarget::SHARD:
                 distributed_requests_++;
                 if (shard_router_) {
-                    auto urn = extractUrnFromPath(std::string(normalized_req.target()));
-                    if (urn) {
-                        response = dispatchShardOperation(*urn, normalized_req);
+                    if (route_urn) {
+                        response = dispatchShardOperation(
+                            *route_urn, normalized_req);
                     } else {
                         // No valid URN — fall back to local execution
                         response = executeLocal(normalized_req, local_handler);
@@ -387,6 +408,11 @@ void APIGateway::updateConfig(const Config& config) {
     config_ = config;
 }
 
+void APIGateway::setPolicyEngine(
+    ::themis::PolicyEngine* policy_engine) noexcept {
+    policy_engine_ = policy_engine;
+}
+
 void APIGateway::registerHandler(
     const std::string& pattern,
     std::function<http::response<http::string_body>(const http::request<http::string_body>&)> handler
@@ -491,6 +517,127 @@ http::response<http::string_body> APIGateway::dispatchShardOperation(
         return response;
     }
     return makeErrorResponse(http::status::not_found, "Entity not found or shard error", req);
+}
+
+std::optional<http::response<http::string_body>>
+APIGateway::authorizeDistributedRoute(
+    const http::request<http::string_body>& req,
+    RouteTarget target,
+    const std::optional<sharding::URN>& urn) {
+    if (!auth_ || !auth_->isEnabled()) {
+        return makeErrorResponse(
+            http::status::unauthorized,
+            "Distributed routes require authentication",
+            req);
+    }
+
+    const auto auth_header = req[http::field::authorization];
+    const auto token = AuthMiddleware::extractBearerToken(
+        std::string_view(auth_header.data(), auth_header.size()));
+    if (!token) {
+        return makeErrorResponse(
+            http::status::unauthorized,
+            "Bearer token required for distributed route",
+            req);
+    }
+
+    std::string scope;
+    std::string action;
+    if (req.method() == http::verb::get) {
+        scope = "data:read";
+        action = "data.read";
+    } else if (req.method() == http::verb::put ||
+               req.method() == http::verb::post) {
+        scope = "data:write";
+        action = "data.write";
+    } else if (req.method() == http::verb::delete_) {
+        scope = "data:delete";
+        action = "data.delete";
+    } else {
+        return makeErrorResponse(
+            http::status::method_not_allowed,
+            "Unsupported distributed operation",
+            req);
+    }
+
+    const auto authorization = auth_->authorize(*token, scope);
+    if (!authorization.authorized) {
+        return makeErrorResponse(
+            static_cast<http::status>(authorization.httpStatus()),
+            authorization.reason,
+            req);
+    }
+    if (!policy_engine_) {
+        return makeErrorResponse(
+            http::status::service_unavailable,
+            "Distributed authorization policy is unavailable",
+            req);
+    }
+
+    std::string collection;
+    if (target == RouteTarget::SHARD && urn) {
+        if (authorization.tenant_id.empty() ||
+            authorization.tenant_id != urn->namespace_) {
+            return makeErrorResponse(
+                http::status::forbidden,
+                "Shard resource tenant does not match authenticated tenant",
+                req);
+        }
+        collection = urn->collection;
+    } else if (target == RouteTarget::SCATTER_GATHER) {
+        const std::string path = std::string(req.target());
+        const auto query_pos = path.find('?');
+        const auto path_only =
+            query_pos == std::string::npos ? path : path.substr(0, query_pos);
+        constexpr std::string_view prefix = "/collections/";
+        const auto marker = path_only.find(prefix);
+        if (marker == std::string::npos) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "Collection is required for scatter-gather authorization",
+                req);
+        }
+        const auto begin = marker + prefix.size();
+        const auto end = path_only.find('/', begin);
+        collection = path_only.substr(
+            begin,
+            end == std::string::npos ? std::string::npos : end - begin);
+    }
+
+    if (authorization.tenant_id.empty() || collection.empty()) {
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Distributed route requires an explicit tenant and collection",
+            req);
+    }
+    const auto resource =
+        ::themis::PolicyEngine::canonicalTenantCollectionResource(
+            authorization.tenant_id, collection);
+    if (!resource) {
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Invalid tenant or collection authorization resource",
+            req);
+    }
+
+    const auto decision =
+        policy_engine_->authorizeWithEmptyPolicyDefault(
+            authorization.user_id,
+            action,
+            *resource,
+            std::nullopt,
+            std::nullopt,
+            false,
+            true);
+    if (!decision.allowed) {
+        return makeErrorResponse(
+            http::status::forbidden,
+            decision.reason.empty()
+                ? "Distributed route denied by policy"
+                : decision.reason,
+            req);
+    }
+    return std::nullopt;
 }
 
 /**

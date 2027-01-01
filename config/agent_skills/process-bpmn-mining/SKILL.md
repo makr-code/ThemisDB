@@ -78,11 +78,10 @@ review and do not produce a binding legal conclusion.
    operation is registered and executable; verify its parser, dispatch path,
    and tests for the target version.
 5. Before claiming mining is available, check the actual build platform and
-   configuration. In particular, when both `_WIN32` and
-   `THEMIS_PROCESS_MINING_WINDOWS_STUB` are defined,
-   `src/analytics/process_mining.cpp` provides a stub that returns an error
-   for ProcessMining operations. State this limitation and stop or use a
-   verified supported deployment; do not report a successful analysis.
+   configuration. Linux and Windows use the same native
+   `src/analytics/process_mining.cpp` implementation; there is no
+   platform-stub fallback. Still require configured focused test evidence for
+   the target platform before reporting a successful analysis.
 6. Present outputs as evidence-backed results: identify the input/model
    version, selected fields and algorithm, event/case counts, validation
    failures, deviations and limitations. Separate observed values from

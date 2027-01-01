@@ -13,7 +13,7 @@
  *  - INSERT events update view aggregations
  *  - DELETE events roll back aggregations
  *  - UPDATE events apply before/after delta
- *  - TRANSACTION_* events are silently skipped
+ *  - TRANSACTION_* events consume a durable sequence without changing rows
  *  - Collection derivation from key prefix (before ':')
  *  - Value-field fallback when snapshots are absent
  *  - Multiple views dispatched from a single applyEvents() call
@@ -21,13 +21,21 @@
  *  - totalEventsProcessed() counter
  *  - Query filters, limit, offset
  *  - Unknown collection events are silently ignored by unrelated views
+ *  - Colonless keys require explicit collection metadata
+ *  - Invalid JSON is rejected without changing aggregates or checkpoint
+ *  - Durable recovery restores aggregates and rejects duplicate replay
  */
 
 #include <gtest/gtest.h>
 #include "cdc/cdc_materialized_view.h"
+#include "storage/rocksdb_wrapper.h"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -39,6 +47,45 @@ using namespace themisdb::analytics;
 // Helpers
 // ============================================================================
 
+namespace {
+
+class CDCMaterializedViewMaintainerTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        static std::atomic<uint64_t> counter{0};
+        path_ = std::filesystem::temp_directory_path() /
+            ("themis_cdc_aggregate_view_" +
+             std::to_string(std::chrono::steady_clock::now()
+                                .time_since_epoch().count()) +
+             "_" + std::to_string(counter.fetch_add(1)));
+        openDatabase();
+    }
+
+    void TearDown() override {
+        database_.reset();
+        std::error_code error;
+        std::filesystem::remove_all(path_, error);
+        EXPECT_FALSE(error) << error.message();
+    }
+
+    void openDatabase() {
+        RocksDBWrapper::Config config;
+        config.db_path = path_.string();
+        config.memtable_size_mb = 32;
+        config.block_cache_size_mb = 64;
+        config.enable_statistics = false;
+        database_ = std::make_unique<RocksDBWrapper>(config);
+        ASSERT_TRUE(database_->open());
+    }
+
+    CDCMaterializedViewOptions options() const {
+        return {"aggregate-sales-view-state", ""};
+    }
+
+    std::filesystem::path path_;
+    std::unique_ptr<RocksDBWrapper> database_;
+};
+
 static int64_t nowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
                std::chrono::system_clock::now().time_since_epoch())
@@ -47,12 +94,13 @@ static int64_t nowMs() {
 
 /** Build a PUT event (INSERT when no before_snapshot). */
 static Changefeed::ChangeEvent makePut(
+    uint64_t sequence,
     const std::string& key,
     const std::string& after_snapshot,
     std::optional<std::string> before_snapshot = std::nullopt)
 {
     Changefeed::ChangeEvent ev;
-    ev.sequence        = 0;
+    ev.sequence        = sequence;
     ev.type            = Changefeed::ChangeEventType::EVENT_PUT;
     ev.key             = key;
     ev.value           = after_snapshot;
@@ -64,11 +112,12 @@ static Changefeed::ChangeEvent makePut(
 
 /** Build a DELETE event. */
 static Changefeed::ChangeEvent makeDelete(
+    uint64_t sequence,
     const std::string& key,
     const std::string& before_snapshot)
 {
     Changefeed::ChangeEvent ev;
-    ev.sequence        = 0;
+    ev.sequence        = sequence;
     ev.type            = Changefeed::ChangeEventType::EVENT_DELETE;
     ev.key             = key;
     ev.timestamp_ms    = nowMs();
@@ -76,20 +125,20 @@ static Changefeed::ChangeEvent makeDelete(
     return ev;
 }
 
-/** Build a TRANSACTION_COMMIT event (should be skipped). */
-static Changefeed::ChangeEvent makeTxCommit() {
+/** Build a sequence-consuming TRANSACTION_COMMIT event. */
+static Changefeed::ChangeEvent makeTxCommit(uint64_t sequence) {
     Changefeed::ChangeEvent ev;
-    ev.sequence     = 0;
+    ev.sequence     = sequence;
     ev.type         = Changefeed::ChangeEventType::EVENT_TRANSACTION_COMMIT;
     ev.key          = "";
     ev.timestamp_ms = nowMs();
     return ev;
 }
 
-/** Build a TRANSACTION_ROLLBACK event (should be skipped). */
-static Changefeed::ChangeEvent makeTxRollback() {
+/** Build a sequence-consuming TRANSACTION_ROLLBACK event. */
+static Changefeed::ChangeEvent makeTxRollback(uint64_t sequence) {
     Changefeed::ChangeEvent ev;
-    ev.sequence     = 0;
+    ev.sequence     = sequence;
     ev.type         = Changefeed::ChangeEventType::EVENT_TRANSACTION_ROLLBACK;
     ev.key          = "";
     ev.timestamp_ms = nowMs();
@@ -125,44 +174,46 @@ static FieldValue findValue(
     return FieldValue{nullptr};
 }
 
+}  // namespace
+
 // ============================================================================
 // Tests: view lifecycle
 // ============================================================================
 
-TEST(CDCMaterializedViewMaintainer, CreateAndHasView) {
-    CDCMaterializedViewMaintainer m;
+TEST_F(CDCMaterializedViewMaintainerTest, CreateAndHasView) {
+    CDCMaterializedViewMaintainer m(*database_, options());
     EXPECT_FALSE(m.hasView("sales_by_region"));
     EXPECT_TRUE(m.createView(salesViewDef()));
     EXPECT_TRUE(m.hasView("sales_by_region"));
 }
 
-TEST(CDCMaterializedViewMaintainer, DuplicateCreateReturnsFalse) {
-    CDCMaterializedViewMaintainer m;
+TEST_F(CDCMaterializedViewMaintainerTest, DuplicateCreateReturnsFalse) {
+    CDCMaterializedViewMaintainer m(*database_, options());
     EXPECT_TRUE(m.createView(salesViewDef()));
     EXPECT_FALSE(m.createView(salesViewDef()));
 }
 
-TEST(CDCMaterializedViewMaintainer, DropView) {
-    CDCMaterializedViewMaintainer m;
-    m.createView(salesViewDef());
+TEST_F(CDCMaterializedViewMaintainerTest, DropView) {
+    CDCMaterializedViewMaintainer m(*database_, options());
+    ASSERT_TRUE(m.createView(salesViewDef()));
     EXPECT_TRUE(m.dropView("sales_by_region"));
     EXPECT_FALSE(m.hasView("sales_by_region"));
     EXPECT_FALSE(m.dropView("sales_by_region"));  // already gone
 }
 
-TEST(CDCMaterializedViewMaintainer, ListViews) {
-    CDCMaterializedViewMaintainer m;
+TEST_F(CDCMaterializedViewMaintainerTest, ListViews) {
+    CDCMaterializedViewMaintainer m(*database_, options());
     EXPECT_TRUE(m.listViews().empty());
-    m.createView(salesViewDef("v1"));
-    m.createView(salesViewDef("v2"));
+    ASSERT_TRUE(m.createView(salesViewDef("v1")));
+    ASSERT_TRUE(m.createView(salesViewDef("v2")));
     auto names = m.listViews();
     ASSERT_EQ(names.size(), 2u);
 }
 
-TEST(CDCMaterializedViewMaintainer, GetView) {
-    CDCMaterializedViewMaintainer m;
+TEST_F(CDCMaterializedViewMaintainerTest, GetView) {
+    CDCMaterializedViewMaintainer m(*database_, options());
     EXPECT_EQ(m.getView("missing"), nullptr);
-    m.createView(salesViewDef());
+    ASSERT_TRUE(m.createView(salesViewDef()));
     EXPECT_NE(m.getView("sales_by_region"), nullptr);
 }
 
@@ -170,13 +221,14 @@ TEST(CDCMaterializedViewMaintainer, GetView) {
 // Tests: INSERT events
 // ============================================================================
 
-TEST(CDCMaterializedViewMaintainer, InsertEventUpdatesView) {
-    CDCMaterializedViewMaintainer m;
-    m.createView(salesViewDef());
+TEST_F(CDCMaterializedViewMaintainerTest, InsertEventUpdatesView) {
+    CDCMaterializedViewMaintainer m(*database_, options());
+    ASSERT_TRUE(m.createView(salesViewDef()));
 
-    m.applyEvent(makePut("sales:1", R"({"region":"EU","amount":100.0})"));
-    m.applyEvent(makePut("sales:2", R"({"region":"EU","amount":50.0})"));
-    m.applyEvent(makePut("sales:3", R"({"region":"US","amount":200.0})"));
+    ASSERT_TRUE(m.applyEvent(makePut(1, "sales:1", R"({"region":"EU","amount":100.0})")).succeeded());
+    ASSERT_TRUE(m.applyEvent(makePut(2, "sales:2", R"({"region":"EU","amount":50.0})")).succeeded());
+    ASSERT_TRUE(m.applyEvent(makePut(3, "sales:3", R"({"region":"US","amount":200.0})")).succeeded());
+    EXPECT_EQ(m.lastAppliedSequence(), 3u);
 
     auto result = m.query("sales_by_region");
     ASSERT_EQ(result.rows.size(), 2u);
@@ -190,26 +242,28 @@ TEST(CDCMaterializedViewMaintainer, InsertEventUpdatesView) {
     EXPECT_DOUBLE_EQ(std::get<double>(us_total), 200.0);
 }
 
-TEST(CDCMaterializedViewMaintainer, InsertEventCountsProcessed) {
-    CDCMaterializedViewMaintainer m;
-    m.createView(salesViewDef());
+TEST_F(CDCMaterializedViewMaintainerTest, InsertEventCountsProcessed) {
+    CDCMaterializedViewMaintainer m(*database_, options());
+    ASSERT_TRUE(m.createView(salesViewDef()));
 
-    m.applyEvent(makePut("sales:1", R"({"region":"EU","amount":10.0})"));
-    m.applyEvent(makePut("sales:2", R"({"region":"US","amount":20.0})"));
+    ASSERT_TRUE(m.applyEvent(makePut(1, "sales:1", R"({"region":"EU","amount":10.0})")).succeeded());
+    ASSERT_TRUE(m.applyEvent(makePut(2, "sales:2", R"({"region":"US","amount":20.0})")).succeeded());
     EXPECT_EQ(m.totalEventsProcessed(), 2u);
+    EXPECT_EQ(m.lastAppliedSequence(), 2u);
 }
 
 // ============================================================================
 // Tests: DELETE events
 // ============================================================================
 
-TEST(CDCMaterializedViewMaintainer, DeleteEventRollsBackAggregation) {
-    CDCMaterializedViewMaintainer m;
-    m.createView(salesViewDef());
+TEST_F(CDCMaterializedViewMaintainerTest, DeleteEventRollsBackAggregation) {
+    CDCMaterializedViewMaintainer m(*database_, options());
+    ASSERT_TRUE(m.createView(salesViewDef()));
 
-    m.applyEvent(makePut("sales:1", R"({"region":"EU","amount":100.0})"));
-    m.applyEvent(makePut("sales:2", R"({"region":"EU","amount":50.0})"));
-    m.applyEvent(makeDelete("sales:1", R"({"region":"EU","amount":100.0})"));
+    ASSERT_TRUE(m.applyEvent(makePut(1, "sales:1", R"({"region":"EU","amount":100.0})")).succeeded());
+    ASSERT_TRUE(m.applyEvent(makePut(2, "sales:2", R"({"region":"EU","amount":50.0})")).succeeded());
+    ASSERT_TRUE(m.applyEvent(makeDelete(3, "sales:1", R"({"region":"EU","amount":100.0})")).succeeded());
+    EXPECT_EQ(m.lastAppliedSequence(), 3u);
 
     auto result    = m.query("sales_by_region");
     auto eu_total  = findValue(result, "EU", "total");
@@ -223,18 +277,19 @@ TEST(CDCMaterializedViewMaintainer, DeleteEventRollsBackAggregation) {
 // Tests: UPDATE events
 // ============================================================================
 
-TEST(CDCMaterializedViewMaintainer, UpdateEventAppliesDelta) {
-    CDCMaterializedViewMaintainer m;
-    m.createView(salesViewDef());
+TEST_F(CDCMaterializedViewMaintainerTest, UpdateEventAppliesDelta) {
+    CDCMaterializedViewMaintainer m(*database_, options());
+    ASSERT_TRUE(m.createView(salesViewDef()));
 
-    m.applyEvent(makePut("sales:1", R"({"region":"EU","amount":100.0})"));
+    ASSERT_TRUE(m.applyEvent(makePut(1, "sales:1", R"({"region":"EU","amount":100.0})")).succeeded());
 
     // Update: amount changes from 100 to 150
-    m.applyEvent(makePut(
-        "sales:1",
+    ASSERT_TRUE(m.applyEvent(makePut(
+        2, "sales:1",
         R"({"region":"EU","amount":150.0})",   // after
         R"({"region":"EU","amount":100.0})"    // before
-    ));
+    )).succeeded());
+    EXPECT_EQ(m.lastAppliedSequence(), 2u);
 
     auto result   = m.query("sales_by_region");
     auto eu_total = findValue(result, "EU", "total");
@@ -242,15 +297,22 @@ TEST(CDCMaterializedViewMaintainer, UpdateEventAppliesDelta) {
 }
 
 // ============================================================================
-// Tests: TRANSACTION_* events are skipped
+// Tests: TRANSACTION_* events consume sequence only
 // ============================================================================
 
-TEST(CDCMaterializedViewMaintainer, TransactionEventsAreSkipped) {
-    CDCMaterializedViewMaintainer m;
-    m.createView(salesViewDef());
+TEST_F(CDCMaterializedViewMaintainerTest, TransactionEventsAreSkipped) {
+    CDCMaterializedViewMaintainer m(*database_, options());
+    ASSERT_TRUE(m.createView(salesViewDef()));
 
-    m.applyEvent(makeTxCommit());
-    m.applyEvent(makeTxRollback());
+    const auto commit = m.applyEvent(makeTxCommit(1));
+    ASSERT_TRUE(commit.succeeded()) << commit.message;
+    EXPECT_EQ(commit.status, CDCApplyStatus::TRANSACTION_MARKER_APPLIED);
+    EXPECT_EQ(commit.checkpoint_sequence, 1u);
+    const auto rollback = m.applyEvent(makeTxRollback(2));
+    ASSERT_TRUE(rollback.succeeded()) << rollback.message;
+    EXPECT_EQ(rollback.status, CDCApplyStatus::TRANSACTION_MARKER_APPLIED);
+    EXPECT_EQ(rollback.checkpoint_sequence, 2u);
+    EXPECT_EQ(m.lastAppliedSequence(), 2u);
 
     EXPECT_EQ(m.totalEventsProcessed(), 0u);
     auto result = m.query("sales_by_region");
@@ -261,21 +323,22 @@ TEST(CDCMaterializedViewMaintainer, TransactionEventsAreSkipped) {
 // Tests: collection derivation from key prefix
 // ============================================================================
 
-TEST(CDCMaterializedViewMaintainer, CollectionExtractedFromKeyPrefix) {
-    CDCMaterializedViewMaintainer m;
+TEST_F(CDCMaterializedViewMaintainerTest, CollectionExtractedFromKeyPrefix) {
+    CDCMaterializedViewMaintainer m(*database_, options());
     // View watches "orders", not "sales"
     ViewDefinition def;
     def.name              = "orders_count";
     def.source_collection = "orders";
     def.dimensions        = {"status"};
     def.aggregations      = {{"cnt", ViewAggFunc::COUNT, ""}};
-    m.createView(def);
+    ASSERT_TRUE(m.createView(def));
 
     // "sales:1" → collection "sales" — should not match the "orders" view
-    m.applyEvent(makePut("sales:1", R"({"status":"new"})"));
+    ASSERT_TRUE(m.applyEvent(makePut(1, "sales:1", R"({"status":"new"})")).succeeded());
     // "orders:1" → collection "orders" — should match
-    m.applyEvent(makePut("orders:1", R"({"status":"new"})"));
-    m.applyEvent(makePut("orders:2", R"({"status":"shipped"})"));
+    ASSERT_TRUE(m.applyEvent(makePut(2, "orders:1", R"({"status":"new"})")).succeeded());
+    ASSERT_TRUE(m.applyEvent(makePut(3, "orders:2", R"({"status":"shipped"})")).succeeded());
+    EXPECT_EQ(m.lastAppliedSequence(), 3u);
 
     EXPECT_EQ(m.totalEventsProcessed(), 3u);  // all three were data events
 
@@ -283,17 +346,30 @@ TEST(CDCMaterializedViewMaintainer, CollectionExtractedFromKeyPrefix) {
     EXPECT_EQ(result.rows.size(), 2u);  // "new" and "shipped"
 }
 
-TEST(CDCMaterializedViewMaintainer, KeyWithoutColonUsedAsCollection) {
-    CDCMaterializedViewMaintainer m;
+TEST_F(CDCMaterializedViewMaintainerTest, KeyWithoutColonRequiresExplicitCollection) {
+    CDCMaterializedViewMaintainer m(*database_, options());
     ViewDefinition def;
     def.name              = "simple_count";
     def.source_collection = "items";
     def.dimensions        = {"cat"};
     def.aggregations      = {{"cnt", ViewAggFunc::COUNT, ""}};
-    m.createView(def);
+    ASSERT_TRUE(m.createView(def));
 
-    // No ':' in the key — full key is the collection name
-    m.applyEvent(makePut("items", R"({"cat":"A"})"));
+    // A bare key is not a collection identity; retry at the same sequence.
+    auto event = makePut(1, "items", R"({"cat":"A"})");
+    const auto rejected = m.applyEvent(event);
+    EXPECT_FALSE(rejected.succeeded());
+    EXPECT_EQ(rejected.status, CDCApplyStatus::INVALID_COLLECTION);
+    EXPECT_EQ(rejected.checkpoint_sequence, 0u);
+    EXPECT_EQ(m.lastAppliedSequence(), 0u);
+    EXPECT_EQ(m.totalEventsProcessed(), 0u);
+    EXPECT_TRUE(m.query("simple_count").rows.empty());
+
+    event.metadata = {{"table", "items"}};
+    const auto applied = m.applyEvent(event);
+    ASSERT_TRUE(applied.succeeded()) << applied.message;
+    EXPECT_EQ(applied.checkpoint_sequence, 1u);
+    EXPECT_EQ(m.lastAppliedSequence(), 1u);
     auto result = m.query("simple_count");
     EXPECT_EQ(result.rows.size(), 1u);
 }
@@ -302,20 +378,21 @@ TEST(CDCMaterializedViewMaintainer, KeyWithoutColonUsedAsCollection) {
 // Tests: value-field fallback (no snapshots)
 // ============================================================================
 
-TEST(CDCMaterializedViewMaintainer, ValueFallbackForInsert) {
-    CDCMaterializedViewMaintainer m;
-    m.createView(salesViewDef());
+TEST_F(CDCMaterializedViewMaintainerTest, ValueFallbackForInsert) {
+    CDCMaterializedViewMaintainer m(*database_, options());
+    ASSERT_TRUE(m.createView(salesViewDef()));
 
     // Build an event with no snapshots — maintainer falls back to 'value'
     Changefeed::ChangeEvent ev;
-    ev.sequence     = 0;
+    ev.sequence     = 1;
     ev.type         = Changefeed::ChangeEventType::EVENT_PUT;
     ev.key          = "sales:99";
     ev.value        = R"({"region":"AP","amount":75.0})";
     ev.timestamp_ms = nowMs();
     // before_snapshot and after_snapshot left unset (nullopt)
 
-    m.applyEvent(ev);
+    ASSERT_TRUE(m.applyEvent(ev).succeeded());
+    EXPECT_EQ(m.lastAppliedSequence(), 1u);
 
     auto result   = m.query("sales_by_region");
     auto ap_total = findValue(result, "AP", "total");
@@ -326,18 +403,23 @@ TEST(CDCMaterializedViewMaintainer, ValueFallbackForInsert) {
 // Tests: applyEvents batch
 // ============================================================================
 
-TEST(CDCMaterializedViewMaintainer, ApplyEventsBatch) {
-    CDCMaterializedViewMaintainer m;
-    m.createView(salesViewDef());
+TEST_F(CDCMaterializedViewMaintainerTest, ApplyEventsBatch) {
+    CDCMaterializedViewMaintainer m(*database_, options());
+    ASSERT_TRUE(m.createView(salesViewDef()));
 
     std::vector<Changefeed::ChangeEvent> batch = {
-        makePut("sales:1", R"({"region":"EU","amount":10.0})"),
-        makePut("sales:2", R"({"region":"EU","amount":20.0})"),
-        makePut("sales:3", R"({"region":"US","amount":30.0})"),
-        makeTxCommit(),     // must be skipped
-        makeTxRollback(),   // must be skipped
+        makePut(1, "sales:1", R"({"region":"EU","amount":10.0})"),
+        makePut(2, "sales:2", R"({"region":"EU","amount":20.0})"),
+        makePut(3, "sales:3", R"({"region":"US","amount":30.0})"),
+        makeTxCommit(4),     // consumes sequence without changing rows
+        makeTxRollback(5),   // consumes sequence without changing rows
     };
-    m.applyEvents(batch);
+    const auto applied = m.applyEvents(batch);
+    ASSERT_TRUE(applied.succeeded()) << applied.message;
+    EXPECT_EQ(applied.events_applied, 3u);
+    EXPECT_EQ(applied.transaction_markers_applied, 2u);
+    EXPECT_EQ(applied.checkpoint_sequence, 5u);
+    EXPECT_EQ(m.lastAppliedSequence(), 5u);
 
     EXPECT_EQ(m.totalEventsProcessed(), 3u);
 
@@ -350,8 +432,8 @@ TEST(CDCMaterializedViewMaintainer, ApplyEventsBatch) {
 // Tests: multiple views
 // ============================================================================
 
-TEST(CDCMaterializedViewMaintainer, MultipleViewsDispatched) {
-    CDCMaterializedViewMaintainer m;
+TEST_F(CDCMaterializedViewMaintainerTest, MultipleViewsDispatched) {
+    CDCMaterializedViewMaintainer m(*database_, options());
 
     // Two views on the same collection
     ViewDefinition by_region = salesViewDef("by_region");
@@ -361,11 +443,12 @@ TEST(CDCMaterializedViewMaintainer, MultipleViewsDispatched) {
     by_product.dimensions        = {"product"};
     by_product.aggregations      = {{"total", ViewAggFunc::SUM, "amount"}};
 
-    m.createView(by_region);
-    m.createView(by_product);
+    ASSERT_TRUE(m.createView(by_region));
+    ASSERT_TRUE(m.createView(by_product));
 
-    m.applyEvent(makePut("sales:1",
-        R"({"region":"EU","product":"X","amount":50.0})"));
+    ASSERT_TRUE(m.applyEvent(makePut(1, "sales:1",
+        R"({"region":"EU","product":"X","amount":50.0})")).succeeded());
+    EXPECT_EQ(m.lastAppliedSequence(), 1u);
 
     auto r1 = m.query("by_region");
     auto r2 = m.query("by_product");
@@ -381,16 +464,17 @@ TEST(CDCMaterializedViewMaintainer, MultipleViewsDispatched) {
 // Tests: query with limit / offset
 // ============================================================================
 
-TEST(CDCMaterializedViewMaintainer, QueryLimitOffset) {
-    CDCMaterializedViewMaintainer m;
-    m.createView(salesViewDef());
+TEST_F(CDCMaterializedViewMaintainerTest, QueryLimitOffset) {
+    CDCMaterializedViewMaintainer m(*database_, options());
+    ASSERT_TRUE(m.createView(salesViewDef()));
 
     for (int i = 0; i < 5; ++i) {
         std::string key = "sales:" + std::to_string(i);
         std::string doc = R"({"region":"R)" + std::to_string(i) +
                           R"(","amount":1.0})";
-        m.applyEvent(makePut(key, doc));
+        ASSERT_TRUE(m.applyEvent(makePut(i + 1, key, doc)).succeeded());
     }
+    EXPECT_EQ(m.lastAppliedSequence(), 5u);
 
     auto all    = m.query("sales_by_region");
     auto paged  = m.query("sales_by_region", {}, 2, 0);
@@ -403,8 +487,8 @@ TEST(CDCMaterializedViewMaintainer, QueryLimitOffset) {
 // Tests: query on unknown view returns empty result
 // ============================================================================
 
-TEST(CDCMaterializedViewMaintainer, QueryUnknownViewReturnsEmpty) {
-    CDCMaterializedViewMaintainer m;
+TEST_F(CDCMaterializedViewMaintainerTest, QueryUnknownViewReturnsEmpty) {
+    CDCMaterializedViewMaintainer m(*database_, options());
     auto result = m.query("does_not_exist");
     EXPECT_TRUE(result.rows.empty());
     EXPECT_EQ(result.total_rows, 0);
@@ -414,19 +498,70 @@ TEST(CDCMaterializedViewMaintainer, QueryUnknownViewReturnsEmpty) {
 // Tests: invalid / empty JSON snapshot handled gracefully
 // ============================================================================
 
-TEST(CDCMaterializedViewMaintainer, InvalidJsonSnapshotHandledGracefully) {
-    CDCMaterializedViewMaintainer m;
-    m.createView(salesViewDef());
+TEST_F(CDCMaterializedViewMaintainerTest, InvalidJsonSnapshotHandledGracefully) {
+    CDCMaterializedViewMaintainer m(*database_, options());
+    ASSERT_TRUE(m.createView(salesViewDef()));
+    ASSERT_TRUE(m.applyEvent(makePut(
+        1, "sales:1", R"({"region":"EU","amount":10.0})")).succeeded());
 
     Changefeed::ChangeEvent ev;
-    ev.sequence        = 0;
+    ev.sequence        = 2;
     ev.type            = Changefeed::ChangeEventType::EVENT_PUT;
     ev.key             = "sales:bad";
     ev.value           = "not-valid-json{{{";
     ev.after_snapshot  = "not-valid-json{{{";
     ev.timestamp_ms    = nowMs();
 
-    // Must not throw; the row will be empty and the view unchanged
-    EXPECT_NO_THROW(m.applyEvent(ev));
+    CDCApplyResult rejected;
+    EXPECT_NO_THROW(rejected = m.applyEvent(ev));
+    EXPECT_FALSE(rejected.succeeded());
+    EXPECT_EQ(rejected.status, CDCApplyStatus::INVALID_AFTER_IMAGE);
+    EXPECT_EQ(rejected.checkpoint_sequence, 1u);
+    EXPECT_EQ(m.lastAppliedSequence(), 1u);
     EXPECT_EQ(m.totalEventsProcessed(), 1u);
+    const auto result = m.query("sales_by_region");
+    ASSERT_EQ(result.rows.size(), 1u);
+    EXPECT_DOUBLE_EQ(std::get<double>(findValue(result, "EU", "total")), 10.0);
+    EXPECT_EQ(std::get<int64_t>(findValue(result, "EU", "orders")), 1);
+    ASSERT_TRUE(m.applyEvent(makePut(
+        2, "sales:2", R"({"region":"EU","amount":5.0})")).succeeded());
+    EXPECT_EQ(m.lastAppliedSequence(), 2u);
+}
+
+TEST_F(CDCMaterializedViewMaintainerTest, ReopenRestoresCheckpointAndRejectsDuplicate) {
+    const auto event = makePut(
+        1, "sales:1", R"({"region":"EU","amount":10.0})");
+    {
+        CDCMaterializedViewMaintainer m(*database_, options());
+        ASSERT_TRUE(m.createView(salesViewDef()));
+        ASSERT_TRUE(m.applyEvent(event).succeeded());
+        const auto marker = m.applyEvent(makeTxCommit(2));
+        ASSERT_TRUE(marker.succeeded()) << marker.message;
+        EXPECT_EQ(marker.checkpoint_sequence, 2u);
+    }
+    database_.reset();
+    ASSERT_NO_FATAL_FAILURE(openDatabase());
+
+    CDCMaterializedViewMaintainer recovered(*database_, options());
+    ASSERT_TRUE(recovered.hasView("sales_by_region"));
+    EXPECT_EQ(recovered.lastAppliedSequence(), 2u);
+    const auto duplicate = recovered.applyEvent(makeTxCommit(2));
+    EXPECT_FALSE(duplicate.succeeded());
+    EXPECT_EQ(duplicate.status, CDCApplyStatus::DUPLICATE_EVENT);
+    EXPECT_EQ(duplicate.checkpoint_sequence, 2u);
+    auto result = recovered.query("sales_by_region");
+    ASSERT_EQ(result.rows.size(), 1u);
+    EXPECT_DOUBLE_EQ(std::get<double>(findValue(result, "EU", "total")), 10.0);
+    EXPECT_EQ(std::get<int64_t>(findValue(result, "EU", "orders")), 1);
+
+    const auto applied = recovered.applyEvent(makePut(
+        3, "sales:1", R"({"region":"EU","amount":15.0})",
+        R"({"region":"EU","amount":10.0})"));
+    ASSERT_TRUE(applied.succeeded()) << applied.message;
+    EXPECT_EQ(applied.checkpoint_sequence, 3u);
+    EXPECT_EQ(recovered.lastAppliedSequence(), 3u);
+    result = recovered.query("sales_by_region");
+    ASSERT_EQ(result.rows.size(), 1u);
+    EXPECT_DOUBLE_EQ(std::get<double>(findValue(result, "EU", "total")), 15.0);
+    EXPECT_EQ(std::get<int64_t>(findValue(result, "EU", "orders")), 1);
 }

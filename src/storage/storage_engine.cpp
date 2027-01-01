@@ -493,16 +493,17 @@ Result<void> StorageEngine::put(const std::string& key, const std::string& value
     auto db = std::move(db_result.value());
 
     auto t0 = std::chrono::steady_clock::now();
-    bool ok = db->put(key, value);
+    const auto write = db->putChecked(key, value);
     uint64_t us = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - t0).count());
 
-    if (!ok) {
+    if (!write) {
         io_put_errors_.fetch_add(1, std::memory_order_relaxed);
         span.setStatus(false, "RocksDB put failed");
-        return ErrVoid(errors::ErrorCode::ERR_STORAGE_DISK_FULL,
-                       "Failed to write key: " + key);
+        return ErrVoid(
+            write.error().code(),
+            write.error().context() + "; key: " + key);
     }
     io_put_ops_.fetch_add(1, std::memory_order_relaxed);
     io_put_latency_.fetch_add(us, std::memory_order_relaxed);
@@ -578,19 +579,20 @@ Result<void> StorageEngine::del(const std::string& key) {
     auto db = std::move(db_result.value());
 
     auto t0 = std::chrono::steady_clock::now();
-    bool ok = db->del(key);
+    const auto removal = db->delChecked(key);
     uint64_t us = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - t0).count());
 
-    if (!ok) {
+    if (!removal) {
         // delete_no_nullptr scanner alert: this is an atomic metrics increment
         // for delete-operation failures, not a delete/free expression — false
         // positive.
         io_del_errors_.fetch_add(1, std::memory_order_relaxed);
         span.setStatus(false, "RocksDB del failed");
-        return ErrVoid(errors::ErrorCode::ERR_STORAGE_DISK_FULL,
-                       "Failed to delete key: " + key);
+        return ErrVoid(
+            removal.error().code(),
+            removal.error().context() + "; key: " + key);
     }
     io_del_ops_.fetch_add(1, std::memory_order_relaxed);
     io_del_latency_.fetch_add(us, std::memory_order_relaxed);

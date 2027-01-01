@@ -15,6 +15,7 @@
 #include "index/ann_index.h"
 #include "query/request_context.h"
 #include <string>
+#include <array>
 #include <string_view>
 #include <vector>
 #include <unordered_map>
@@ -99,11 +100,9 @@ struct VectorGenerationContract final {
 /// - Optional: Audit Logging für Vector-Operationen (Phase 1 Knowledge Graph Protection)
 ///
 /// If cache publication fails after a direct or owned-batch write, this manager
-/// rejects subsequent cache-dependent reads and writes. The error indicates
-/// whether storage committed or a write remains staged; it does not undo that
-/// write. External batch and transaction mutation overloads reject before
-/// staging, so they cannot trigger this publication-failure state. This guard
-/// does not coordinate other managers or raw writers.
+/// rejects subsequent cache-dependent reads and writes. Transaction mutations
+/// register cache/HNSW publication that runs only after RocksDB confirms the
+/// commit; rollback and commit failure leave manager state unchanged.
 ///
 /// Sources:
 /// - HNSW Algorithm: Malkov, Y. A., & Yashunin, D. A. (2018).
@@ -118,6 +117,12 @@ public:
 
     /// @brief Result of a vector index operation; carries ok/error state and message.
     struct Status {
+        enum class FailureKind : std::uint8_t {
+            none,
+            publication_pending,
+            operational
+        };
+
         bool ok = true;
         std::string message = {};
         /// Whether a successful search result satisfies the search contract.
@@ -133,6 +138,8 @@ public:
         /// True when this failure is known to have staged a write. False does
         /// not establish that no write was staged in every failure path.
         bool write_staged = false;
+        /// Stable non-corruption classification for checked read callers.
+        FailureKind failure_kind = FailureKind::none;
         /// @brief Returns a successful Status.
         static Status OK() { return {}; }
         /// @brief Marks a complete search performed by a named backend.
@@ -158,6 +165,16 @@ public:
             status.ok = false;
             status.complete = false;
             status.message = std::move(msg);
+            status.failure_kind = FailureKind::operational;
+            return status;
+        }
+        /// @brief Marks a recoverable provider wait for a transaction decision.
+        static Status PublicationPending(std::string msg) {
+            Status status;
+            status.ok = false;
+            status.complete = false;
+            status.message = std::move(msg);
+            status.failure_kind = FailureKind::publication_pending;
             return status;
         }
         /// @brief Returns a failure after staging an external write or delete.
@@ -531,31 +548,33 @@ public:
     /// @return Error with write_staged=false; the delete and batch are unchanged.
     Status removeByPk(std::string_view pk, RocksDBWrapper::WriteBatchWrapper& batch);
 
-    /// @brief Rejects adds through an external MVCC transaction.
-    /// @note The transaction and vector index remain unchanged. Commit-aware
-    ///       external publication is not implemented.
-    /// @param e Entity argument retained for API compatibility; it is not read.
-    /// @param txn External transaction; it is not modified.
-    /// @param vectorField Vector field argument retained for API compatibility; it is not read.
-    /// @return Error with write_staged=false; the entity and transaction are unchanged.
+    /// @brief Stages an add through an external MVCC transaction.
+    /// @note Scoped record, TVOWN ownership, generation and manifest mutate in
+    ///       the same transaction. Cache/HNSW publication runs only after a
+    ///       confirmed commit; rollback leaves the manager unchanged.
     Status addEntity(const BaseEntity& e, RocksDBWrapper::TransactionWrapper& txn,
-                     std::string_view vectorField = "embedding");
-    /// @brief Rejects updates through an external MVCC transaction.
-    /// @note The transaction and vector index remain unchanged. Commit-aware
-    ///       external publication is not implemented.
-    /// @param e Entity argument retained for API compatibility; it is not read.
-    /// @param txn External transaction; it is not modified.
-    /// @param vectorField Vector field argument retained for API compatibility; it is not read.
-    /// @return Error with write_staged=false; the entity and transaction are unchanged.
+                     std::string_view vectorField = "embedding",
+                     std::string_view transactionTenant = {});
+    /// @brief Stages an update through an external MVCC transaction.
+    /// @note Cache/HNSW publication runs only after a confirmed commit.
     Status updateEntity(const BaseEntity& e, RocksDBWrapper::TransactionWrapper& txn,
-                        std::string_view vectorField = "embedding");
-    /// @brief Rejects deletes through an external MVCC transaction.
-    /// @note The transaction and vector index remain unchanged. Commit-aware
-    ///       external publication is not implemented.
-    /// @param pk Primary key argument retained for API compatibility; it is not read.
-    /// @param txn External transaction; it is not modified.
-    /// @return Error with write_staged=false; the delete and transaction are unchanged.
-    Status removeByPk(std::string_view pk, RocksDBWrapper::TransactionWrapper& txn);
+                        std::string_view vectorField = "embedding",
+                        std::string_view transactionTenant = {});
+    /// @brief Stages a delete through an external MVCC transaction.
+    /// @note Scoped metadata is staged atomically and publication is deferred
+    ///       until a confirmed commit.
+    Status removeByPk(std::string_view pk, RocksDBWrapper::TransactionWrapper& txn,
+                      std::string_view transactionTenant = {});
+
+#ifdef THEMIS_TEST_BUILD
+    enum class TestTransactionStage {
+        Record,
+        Generation,
+        Manifest,
+        PublicationRegistration
+    };
+    void failNextTestTransactionStage(TestTransactionStage stage);
+#endif
 
     /// @brief Finds the k nearest neighbours of the query vector.
     /// @param query Query vector; must match the index dimension and contain only finite values.
@@ -927,6 +946,14 @@ public:
     ///       Raw storage writes and other managers may make cached values stale.
     std::optional<std::vector<float>> getVectorByPk(std::string_view pk) const;
 
+    /// @brief Checked point read in the exact configured vector namespace.
+    /// @param pk Primary key within the initialized legacy or scoped namespace.
+    /// @return Status plus the vector; an OK/nullopt result is confirmed absence.
+    /// @note Unlike `getVectorByPk()`, storage, decode, corruption, ownership and
+    ///       inconsistent-state failures are distinguishable from absence.
+    [[nodiscard]] std::pair<Status, std::optional<std::vector<float>>>
+    readVectorByPk(std::string_view pk) const;
+
     /**
      * @brief List logical primary keys in this manager's exact namespace.
      * @return Keys from the exact configured legacy or scoped namespace, or an
@@ -1080,6 +1107,19 @@ public:
     ) const;
 
 private:
+    struct PublicationLifetime {
+        std::mutex mutex;
+        bool alive = true;
+    };
+    std::shared_ptr<PublicationLifetime> publication_lifetime_ =
+        std::make_shared<PublicationLifetime>();
+#ifdef THEMIS_TEST_BUILD
+    std::array<size_t,
+               static_cast<size_t>(TestTransactionStage::PublicationRegistration) + 1>
+        pending_test_transaction_stage_faults_{};
+    [[nodiscard]] bool consumeTestTransactionStageFault(
+        TestTransactionStage stage);
+#endif
     Status initScopedImpl(const VectorNamespaceIdentity& identity,
                           std::string_view objectName, int dim,
                           Metric metric, int M, int efConstruction, int efSearch,
@@ -1136,6 +1176,8 @@ private:
     mutable bool ann_inconsistent_ = false;
     // A failed post-write publication may leave only part of the cache updated.
     bool cache_inconsistent_ = false;
+    // Search is fail-closed while staged transactions can still publish.
+    std::size_t pending_transaction_publications_ = 0;
 
     Status checkHnswReadable_() const;
     void publishHnswAdd_(const std::string& pk, const std::vector<float>& vector);
@@ -1149,6 +1191,12 @@ private:
         const BaseEntity& entity, std::string_view pk) const;
     Status validateAnnRemoval_(std::string_view pk) const;
     void publishAnnRemove_(const std::string& pk);
+    void publishCommittedTransactionMutation_(
+        std::string pk, std::optional<std::vector<float>> vector,
+        std::optional<uint64_t> generation,
+        std::optional<uint64_t> entryCount,
+        std::optional<std::string> contentSha256) noexcept;
+    void abortTransactionPublication_() noexcept;
     const std::string& hnswLabelPk_(size_t id) const;
 
     // Hilfsfunktionen

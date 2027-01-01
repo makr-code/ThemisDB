@@ -405,8 +405,17 @@ TEST_F(ExcerptEntityRepositoryTest, ReadPublicationLeaseRejectsChangedAuthorizat
 TEST_F(ExcerptEntityRepositoryTest, TenantEntityReadDoesNotTreatCorruptionAsAbsence) {
     grantEntity("a");
     ASSERT_TRUE(db_->put("rel:tenant:" + tenant_id_ + ":excerpt_61:corrupt", "not-json"));
+    const auto direct_id = transactions_->beginTransaction(tenant_id_);
+    auto direct = transactions_->getTransaction(direct_id);
+    ASSERT_NE(direct, nullptr);
+    const auto direct_read =
+        direct->readEntityJsonChecked("excerpt_61", "corrupt", 1024);
+    ASSERT_FALSE(direct_read);
+    const auto expected_diagnostic = direct_read.error().message();
+    ASSERT_TRUE(transactions_->rollbackTransaction(direct_id));
     const auto corrupt = operations_->read(identity_, "excerpt_61", "corrupt", 1024);
     EXPECT_EQ(corrupt.failure, TenantEntityOperationService::Failure::TransactionFailure);
+    EXPECT_EQ(corrupt.message, expected_diagnostic);
     EXPECT_FALSE(corrupt.entity_json);
     policies_.setPolicies({});
     const auto denied = operations_->read(identity_, "excerpt_61", "corrupt", 1024);
@@ -1537,6 +1546,34 @@ TEST_F(ExcerptEntityRepositoryTest, StoresOneBaseProfileAggregateRow) {
     EXPECT_EQ(*profile_version.value(), 0U);
     EXPECT_EQ(transactions_->rollbackTransactionOutcome(transaction_id),
               TransactionManager::RollbackOutcome::RolledBack);
+}
+
+TEST_F(ExcerptEntityRepositoryTest, RepositoryStorageCorruptionIsNotAbsence) {
+    auto document = makeDomainDocument(tenant_id_, "corrupt-entity");
+    grantEntity(document.base.knowledge_entity_id);
+    ASSERT_TRUE(repository_->create(
+        identity_, document, "create-corrupt").ok());
+
+    const auto entity_key = [&] {
+        constexpr char hex[] = "0123456789abcdef";
+        std::string encoded;
+        for (const unsigned char ch : document.base.knowledge_entity_id) {
+            encoded.push_back(hex[ch >> 4]);
+            encoded.push_back(hex[ch & 0x0f]);
+        }
+        return encoded;
+    }();
+    ASSERT_TRUE(db_->put(
+        "rel:tenant:" + tenant_id_ + ":excerpt_entities:" + entity_key,
+        "not-a-serialized-entity"));
+
+    const auto read = repository_->read(
+        identity_, {tenant_id_, document.base.knowledge_entity_id});
+    EXPECT_EQ(read.outcome,
+              TrustedExcerptEntityRepository::Outcome::InvalidOrCorrupt);
+    EXPECT_FALSE(read.has_document);
+    EXPECT_NE(read.diagnostic.find("storage read failed"),
+              std::string::npos);
 }
 
 TEST_F(ExcerptEntityRepositoryTest, RejectsInvalidReferenceBeforePolicyLookup) {

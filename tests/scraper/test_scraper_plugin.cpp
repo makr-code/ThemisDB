@@ -78,6 +78,24 @@ TEST(ScraperPluginFocusedTests, UrlPolicyRejectsMissingAuthority) {
     EXPECT_FALSE(p.isAllowed("http:// user.example"));
 }
 
+TEST(ScraperPluginFocusedTests, UrlPolicyRejectsRestrictedNetworkTargets) {
+    UrlPolicy p({}, {});
+    EXPECT_FALSE(p.isAllowed("http://127.0.0.1:8080/admin"));
+    EXPECT_FALSE(p.isAllowed("http://10.20.30.40/private"));
+    EXPECT_FALSE(p.isAllowed("http://169.254.169.254/latest/meta-data"));
+    EXPECT_FALSE(p.isAllowed("http://127.1/alternate-loopback"));
+    EXPECT_FALSE(p.isAllowed("http://2130706433/decimal-loopback"));
+    EXPECT_FALSE(p.isAllowed("http://[::1]/"));
+    EXPECT_FALSE(p.isAllowed("http://localhost:8080/"));
+    EXPECT_FALSE(p.isAllowed("http://service.internal/"));
+}
+
+TEST(ScraperPluginFocusedTests, UrlPolicyRequireAuthorityBoundary) {
+    UrlPolicy p({"https://example.com"}, {});
+    EXPECT_TRUE(p.isAllowed("https://example.com/report"));
+    EXPECT_FALSE(p.isAllowed("https://example.com.attacker.invalid/report"));
+}
+
 // ============================================================================
 // Group B – ScraperConfig
 // ============================================================================

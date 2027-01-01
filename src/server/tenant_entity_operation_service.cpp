@@ -100,15 +100,17 @@ TenantEntityOperationService::Result TenantEntityOperationService::read(
                     "Tenant transaction could not be opened",
                     std::nullopt};
         }
-        const auto value = transaction->readEntityJson(collection, primary_key);
+        const auto value =
+            transaction->readEntityJsonChecked(collection, primary_key);
+        if (!value) {
+            transactions_->rollbackTransaction(*transaction_id);
+            return {Failure::TransactionFailure,
+                    value.error().message(),
+                    std::nullopt};
+        }
         auto completed = complete(*transaction_id, *authorization);
         if (!completed.ok()) {
             return completed;
-        }
-        if (!value) {
-            return {Failure::TransactionFailure,
-                    "Tenant entity could not be read",
-                    std::nullopt};
         }
         if (!*value) {
             return {Failure::NotFound,
@@ -175,11 +177,11 @@ TenantEntityOperationService::Result TenantEntityOperationService::compareAndPut
                     std::nullopt};
         }
         const auto current =
-            transaction->readEntityJson(collection, primary_key);
+            transaction->readEntityJsonChecked(collection, primary_key);
         if (!current) {
             transactions_->rollbackTransaction(*transaction_id);
             return {Failure::TransactionFailure,
-                    "Tenant entity could not be read",
+                    current.error().message(),
                     std::nullopt};
         }
         if (**version == 0 ? expected_json.has_value()
@@ -296,11 +298,11 @@ TenantEntityOperationService::compareAndPutApproved(
                     std::nullopt};
         }
         const auto current =
-            transaction->readEntityJson(collection, primary_key);
+            transaction->readEntityJsonChecked(collection, primary_key);
         if (!current) {
             transactions_->rollbackTransaction(*transaction_id);
             return {Failure::TransactionFailure,
-                    "Tenant entity could not be read",
+                    current.error().message(),
                     std::nullopt};
         }
         if (**version == 0 ? expected_json.has_value()
@@ -348,10 +350,19 @@ TenantEntityOperationService::compareAndPutApproved(
                 transaction->getEntityVersion(
                     fence.collection, fence.primary_key);
             const auto fence_json =
-                transaction->readEntityJson(
+                transaction->readEntityJsonChecked(
                     fence.collection, fence.primary_key);
-            if (!fence_version || !*fence_version ||
-                !fence_json || !*fence_json ||
+            if (!fence_version) {
+                transactions_->rollbackTransaction(*transaction_id);
+                return {Failure::TransactionFailure,
+                        fence_version.error().message(), std::nullopt};
+            }
+            if (!fence_json) {
+                transactions_->rollbackTransaction(*transaction_id);
+                return {Failure::TransactionFailure,
+                        fence_json.error().message(), std::nullopt};
+            }
+            if (!*fence_version || !*fence_json ||
                 **fence_json != fence.expected_json) {
                 transactions_->rollbackTransaction(*transaction_id);
                 return {Failure::AuthorizationDenied,
@@ -637,7 +648,7 @@ TenantEntityOperationService::Result TenantEntityOperationService::read(
                               "Tenant entity exceeds result limit", std::nullopt};
                 } else {
                     result = {Failure::TransactionFailure,
-                              "Tenant entity read failed", std::nullopt};
+                              entity.error().message(), std::nullopt};
                 }
             } else {
                 result.entity_json = std::move(*entity);

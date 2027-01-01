@@ -434,6 +434,73 @@ Reuse the existing dispatcher.
             with self.assertRaisesRegex(RuntimeError, "multiple delegated issues"):
                 queue.process_queue(self.root, "owner/repo")
 
+    def test_multiple_active_reconciles_closed_merged_issues_without_dispatch(self):
+        labels = [{"name": queue.QUEUE_LABEL}, {"name": queue.DELEGATED_LABEL},
+                  {"name": queue.WORKING_LABEL}]
+        active = issue(1, labels=labels)
+        closed = [issue(2, state="CLOSED", labels=labels),
+                  issue(3, state="CLOSED", labels=labels)]
+        for apply in (False, True):
+            with (
+                self.subTest(apply=apply),
+                patch.object(queue, "_list_queue", return_value=[active, *closed]),
+                patch.object(queue, "_linked_pull_requests", side_effect=lambda _root, _repo, number: [number + 10]),
+                patch.object(queue, "_pull_request", side_effect=lambda _root, _repo, number: {
+                    "state": "closed", "merged": True, "body": f"Fixes #{number - 10}"
+                }),
+                patch.object(queue, "_replace_labels") as replace,
+                patch.object(queue, "_dispatch") as dispatch,
+            ):
+                result = queue.process_queue(self.root, "owner/repo", apply=apply)
+
+            self.assertEqual(result["action"], "reconciled_closed_issues" if apply else "would_reconcile_closed_issues")
+            self.assertEqual(result["issues"], [2, 3])
+            self.assertEqual(replace.call_count, 2 if apply else 0)
+            if apply:
+                for call, closed_issue in zip(replace.call_args_list, closed):
+                    self.assertEqual(call.args[2], closed_issue)
+                    self.assertEqual(call.args[3], {"status:ready"})
+                    self.assertEqual(call.args[4], {queue.QUEUE_LABEL, queue.DELEGATED_LABEL, queue.WORKING_LABEL})
+            dispatch.assert_not_called()
+
+    def test_multiple_active_closed_issue_with_open_linked_pr_fails_closed(self):
+        labels = [{"name": queue.QUEUE_LABEL}, {"name": queue.DELEGATED_LABEL}]
+        active = issue(1, labels=labels)
+        closed = issue(2, state="CLOSED", labels=labels)
+        with (
+            patch.object(queue, "_list_queue", return_value=[active, closed]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9, 10]),
+            patch.object(queue, "_pull_request", side_effect=[
+                {"state": "closed", "merged": True, "body": "Fixes #2"},
+                {"state": "open", "merged": False, "body": "Fixes #2"},
+            ]),
+            patch.object(queue, "_replace_labels") as replace,
+            patch.object(queue, "_dispatch") as dispatch,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "multiple delegated issues"):
+                queue.process_queue(self.root, "owner/repo", apply=True)
+        replace.assert_not_called()
+        dispatch.assert_not_called()
+
+    def test_multiple_active_closed_issue_requires_linked_merged_pr(self):
+        labels = [{"name": queue.QUEUE_LABEL}, {"name": queue.DELEGATED_LABEL}]
+        active = issue(1, labels=labels)
+        closed = issue(2, state="CLOSED", labels=labels)
+        for pull in (
+            {"state": "closed", "merged": False, "body": "Fixes #2"},
+            {"state": "closed", "merged": True, "body": "Related to #2"},
+        ):
+            with (
+                self.subTest(pull=pull),
+                patch.object(queue, "_list_queue", return_value=[active, closed]),
+                patch.object(queue, "_linked_pull_requests", return_value=[9]),
+                patch.object(queue, "_pull_request", return_value=pull),
+                patch.object(queue, "_replace_labels") as replace,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "multiple delegated issues"):
+                    queue.process_queue(self.root, "owner/repo", apply=True)
+                replace.assert_not_called()
+
     def test_non_closing_mention_does_not_release_slot(self):
         active = issue(
             1,
@@ -1151,6 +1218,57 @@ Reuse the existing dispatcher.
         self.assertEqual(result["action"], "would_request_pr_work_order")
         self.assertIn(queue.PR_CONTRACT_HEADING, result["missing"])
         checks.assert_not_called()
+
+    def test_hidden_stale_summary_does_not_override_visible_completion(self):
+        active = issue(
+            1,
+            labels=[
+                {"name": queue.QUEUE_LABEL},
+                {"name": queue.DELEGATED_LABEL},
+            ],
+        )
+        stale_summary = CONTRACT_BODY.replace(
+            "- TODOs: [x] inspect, [x] implement, [x] verify",
+            "- TODOs: [x] inspect, [ ] implement, [ ] verify",
+        ).replace(
+            "- Research: inspected repository evidence",
+            "- Research: pending",
+        )
+        body = (
+            CONTRACT_BODY
+            + "\n\n<!-- START COPILOT CODING AGENT SUFFIX -->\n"
+            "<details>\n<summary>Original prompt</summary>\n"
+            + stale_summary
+            + "\n</details>\n\nFixes #1"
+        )
+        pull = {
+            "state": "open",
+            "draft": True,
+            "body": body,
+            "changed_files": 1,
+            "mergeable_state": "clean",
+            "head": {"sha": "head-sha"},
+            "base": {"sha": "base-sha"},
+        }
+        with (
+            patch.object(queue, "_list_queue", return_value=[active]),
+            patch.object(queue, "_linked_pull_requests", return_value=[9]),
+            patch.object(queue, "_pull_request", return_value=pull),
+            patch.object(
+                queue,
+                "_checks",
+                return_value=[
+                    {"workflow": "Gate: PR Core", "result": "success"},
+                ],
+            ),
+            patch.object(queue, "_copilot_comment_contract", return_value=None),
+            patch.object(queue, "_request_pr_completion_recovery") as recover,
+            patch.object(queue, "_pull_request_files", return_value=["src/query/a.cpp"]),
+        ):
+            result = queue.process_queue(self.root, "owner/repo")
+
+        self.assertNotEqual(result["action"], "would_request_completion_recovery")
+        recover.assert_not_called()
 
     def test_existing_work_order_marker_prevents_repeated_requests(self):
         active = issue(

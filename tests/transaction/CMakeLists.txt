@@ -1,8 +1,45 @@
 # Transaction module test registration (pilot extraction from root tests/CMakeLists.txt)
 
+if(TARGET themis_sharding)
+    set(_transaction_wal_library themis_sharding)
+else()
+    set(_transaction_wal_library themis_core)
+endif()
+
 # The nonmodular registration remains in tests/CMakeLists.txt. In modular
 # builds, GlobalTransactionManager, TrueTime and WALManager belong to sharding.
 if(THEMIS_BUILD_MODULAR AND TARGET themis_transaction AND TARGET themis_storage)
+    add_executable(test_cross_domain_commit_vector_focused
+        test_cross_domain_commit_vector.cpp
+    )
+    target_include_directories(test_cross_domain_commit_vector_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+        ${THEMIS_ROOT_DIR}/src
+    )
+    target_link_libraries(test_cross_domain_commit_vector_focused PRIVATE
+        GTest::gtest
+        GTest::gtest_main
+        themis_transaction
+        themis_storage
+        themis_security
+        themis_base
+        RocksDB::rocksdb
+        spdlog::spdlog
+        Threads::Threads
+    )
+    target_compile_definitions(test_cross_domain_commit_vector_focused PRIVATE
+        THEMIS_TEST_BUILD=1
+    )
+    themis_register_module_test(
+        MODULE transaction
+        NAME CrossDomainCommitVectorFocusedTests
+        TARGET test_cross_domain_commit_vector_focused
+        TIER integration
+        KIND focused
+        TIMEOUT 120
+        LABELS transaction vector graph relational rocksdb commit-publication
+    )
+
     add_executable(test_savepoints_focused
         ${THEMIS_ROOT_DIR}/tests/test_savepoints.cpp
     )
@@ -202,6 +239,16 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_manager.cpp")
     )
     themis_register_module_test(
         MODULE transaction
+        NAME TransactionReadFailureContract
+        TARGET test_transaction_manager_focused
+        TIER unit
+        KIND focused
+        TIMEOUT 120
+        LABELS mvcc read-failure typed-errors rocksdb
+        ARGS --gtest_filter=TransactionManagerTest.CheckedReadDistinguishesAbsenceAndFailure:TransactionManagerTest.CheckedReadReportsCorruptEntityAndIsolatesTenants:TransactionManagerTest.EntityVersionRejectsMalformedOCCMarkers:TransactionManagerTest.ReadEntityJsonUsesCheckedErrorsAcrossCloseReopen:TransactionManagerReadFault.BackendFailureIsNotAbsence
+    )
+    themis_register_module_test(
+        MODULE transaction
         NAME TransactionIndexMalformedBackfill
         TARGET test_transaction_manager_focused
         TIER unit
@@ -299,6 +346,28 @@ themis_register_module_test(
     LABELS transaction finalization rollback concurrency timeout http
 )
 
+themis_register_module_test(
+    MODULE transaction
+    NAME TransactionSavepointFaultTests
+    TARGET test_transaction_finalization_focused
+    TIER unit
+    KIND focused
+    TIMEOUT 120
+    LABELS transaction savepoint rocksdb fault
+    ARGS --gtest_filter=TransactionFinalizationTest.SavepointPopFailureKeepsRetryStackDeterministic:TransactionFinalizationTest.SavepointRollbackFailureRetainsExactOperationForRetry:TransactionFinalizationTest.SavepointRetryStateMayBeDiscardedByWholeTransactionRollback
+)
+
+themis_register_module_test(
+    MODULE transaction
+    NAME TransactionFinalizationFaultTests
+    TARGET test_transaction_finalization_focused
+    TIER unit
+    KIND focused
+    TIMEOUT 120
+    LABELS transaction finalization rocksdb fault recovery
+    ARGS --gtest_filter=TransactionFinalizationTest.RollbackOutcomeReportsNotFoundWithoutPopulatingAHandle:TransactionFinalizationTest.PrepareFaultPublishesOnlyTheCommitWinnersAbort:TransactionFinalizationTest.RollbackFaultIsRetriedWithoutDuplicatePublicationOrCounter:TransactionFinalizationTest.RetainedHandleReportsCleanupFailureAfterOwnerDestruction:TransactionFinalizationTest.CommitFaultRetainsHandleWithUnknownOutcomeUntilResolution
+)
+
 add_executable(test_transaction_cdc_fence_focused
     test_transaction_cdc_fence.cpp
 )
@@ -384,7 +453,6 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_distributed_2pc.cpp")
         test_transaction_distributed_2pc.cpp
         ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
         ${THEMIS_ROOT_DIR}/src/transaction/distributed_transaction_manager.cpp
-        ${THEMIS_ROOT_DIR}/src/sharding/wal_manager.cpp
     )
 
     target_include_directories(test_transaction_distributed_2pc_focused PRIVATE
@@ -397,6 +465,7 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_distributed_2pc.cpp")
     target_link_libraries(test_transaction_distributed_2pc_focused PRIVATE
         ${_distributed_txn_test_libs}
         GTest::gtest
+        ${_transaction_wal_library}
         themis_base
         RocksDB::rocksdb
         spdlog::spdlog
@@ -433,7 +502,6 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_process_crash_recovery.cpp
         test_transaction_process_crash_recovery.cpp
         ${THEMIS_ROOT_DIR}/src/transaction/distributed_transaction_manager.cpp
         ${THEMIS_ROOT_DIR}/src/transaction/lock_manager.cpp
-        ${THEMIS_ROOT_DIR}/src/sharding/wal_manager.cpp
     )
     if(NOT TARGET themis_sharding)
         target_sources(test_transaction_process_crash_recovery PRIVATE
@@ -613,7 +681,6 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_cross_coordinator_wal_recovery.cpp")
     add_executable(test_cross_coordinator_wal_recovery_focused
         test_cross_coordinator_wal_recovery.cpp
         ${THEMIS_ROOT_DIR}/src/transaction/distributed_transaction_manager.cpp
-        ${THEMIS_ROOT_DIR}/src/sharding/wal_manager.cpp
     )
 
     target_include_directories(test_cross_coordinator_wal_recovery_focused PRIVATE
@@ -623,6 +690,7 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_cross_coordinator_wal_recovery.cpp")
 
     target_link_libraries(test_cross_coordinator_wal_recovery_focused PRIVATE
         ${TEST_LIBS}
+        ${_transaction_wal_library}
         spdlog::spdlog
         Threads::Threads
     )
@@ -1193,7 +1261,6 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_grpc_rpc_adapter.cpp")
         ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
         ${THEMIS_ROOT_DIR}/src/transaction/distributed_transaction_manager.cpp
         ${THEMIS_ROOT_DIR}/src/transaction/grpc_rpc_adapter.cpp
-        ${THEMIS_ROOT_DIR}/src/sharding/wal_manager.cpp
     )
 
     if(TARGET themis_base)
@@ -1212,6 +1279,7 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_grpc_rpc_adapter.cpp")
     target_link_libraries(test_grpc_rpc_adapter PRIVATE
         ${_grpc_rpc_adapter_test_libs}
         GTest::gtest
+        ${_transaction_wal_library}
         RocksDB::rocksdb
         spdlog::spdlog
         Threads::Threads

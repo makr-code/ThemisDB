@@ -33,6 +33,7 @@
 
 #include "server/auth_middleware.h"
 #include "scraper/scraper_js_renderer.h"
+#include "scraper/scraper_config.h"
 #include "scraper/scraper_metadata_writer.h"
 
 #include <memory>
@@ -56,11 +57,22 @@ namespace server {
 
 class ScraperPluginApiHandler {
 public:
+    /**
+     * @brief Constructs the scraper HTTP route handler.
+     * @param[in] storage Storage dependency retained for route metadata.
+     * @param[in] auth Outer-route authentication dependency.
+     * @param[in] renderer Renderer used for approved URLs.
+     * @param[in] writer Durable metadata writer.
+     * @param[in] url_policy Egress policy with a required non-empty allowlist.
+     * @throws std::invalid_argument if the URL policy has no explicit allowlist.
+     * @note URL policy is copied because the handler outlives request parsing.
+     */
     ScraperPluginApiHandler(
         std::shared_ptr<RocksDBWrapper>                          storage,
         std::shared_ptr<themis::AuthMiddleware>                  auth,
         std::shared_ptr<themis::scraper::IScraperJSRenderer>     renderer,
-        std::shared_ptr<themis::scraper::IScraperMetadataWriter> writer);
+        std::shared_ptr<themis::scraper::IScraperMetadataWriter> writer,
+        themis::scraper::UrlPolicy                               url_policy);
 
     ~ScraperPluginApiHandler();
 
@@ -142,6 +154,7 @@ private:
     std::shared_ptr<themis::AuthMiddleware>                  auth_;
     std::shared_ptr<themis::scraper::IScraperJSRenderer>     renderer_;
     std::shared_ptr<themis::scraper::IScraperMetadataWriter> writer_;
+    themis::scraper::UrlPolicy                              url_policy_;
     std::mutex jobs_mutex_;
     std::unordered_map<std::string, ScraperJobRecord> jobs_;
     std::atomic<std::uint64_t> next_job_id_{1};

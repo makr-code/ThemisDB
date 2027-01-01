@@ -27,6 +27,8 @@
 
 #include <gtest/gtest.h>
 #include "analytics/process_mining.h"
+#include "storage/base_entity.h"
+#include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
 #include <filesystem>
 #include <string>
@@ -106,6 +108,7 @@ protected:
         RocksDBWrapper::Config cfg;
         cfg.db_path = db_path_;
         db_ = std::make_unique<RocksDBWrapper>(cfg);
+        ASSERT_TRUE(db_->open());
         mining_ = std::make_unique<ProcessMining>(*db_);
     }
     void TearDown() override {
@@ -378,4 +381,38 @@ TEST(ProcessMiningStructsTest, PM2_16_StatusHelpers) {
     auto err = ProcessMining::Status::Error("something went wrong");
     EXPECT_FALSE(err.ok);
     EXPECT_EQ(err.message, "something went wrong");
+}
+
+TEST_F(ProcessMiningTest, PM2_17_ExtractGraphUsesCanonicalRelationalKeys) {
+    BaseEntity edge("edge-1");
+    edge.setField("case_id", "case-1");
+    edge.setField("activity", "Transition");
+    edge.setField("timestamp", int64_t(1000));
+    const auto blob = edge.serialize();
+    ASSERT_TRUE(db_->put(KeySchema::makeRelationalKey("edges", "edge-1"),
+                         {blob.begin(), blob.end()}));
+
+    const auto [status, log] =
+        mining_->extractEventLogFromGraph("edges", "case_id");
+    ASSERT_TRUE(status.ok) << status.message;
+    ASSERT_EQ(log.traces.size(), 1u);
+    ASSERT_EQ(log.traces.front().events.size(), 1u);
+    EXPECT_EQ(log.traces.front().events.front().activity, "Transition");
+}
+
+TEST_F(ProcessMiningTest, PM2_18_ExtractReferencesUsesCanonicalRelationalKeys) {
+    BaseEntity start("start-1");
+    start.setField("activity", "Start");
+    start.setField("timestamp", int64_t(1000));
+    const auto blob = start.serialize();
+    ASSERT_TRUE(db_->put(KeySchema::makeRelationalKey("records", "start-1"),
+                         {blob.begin(), blob.end()}));
+
+    const auto [status, log] =
+        mining_->extractEventLogFromReferences(
+            "records", {"next_record"}, "activity");
+    ASSERT_TRUE(status.ok) << status.message;
+    ASSERT_EQ(log.traces.size(), 1u);
+    ASSERT_EQ(log.traces.front().events.size(), 1u);
+    EXPECT_EQ(log.traces.front().events.front().activity, "Start");
 }

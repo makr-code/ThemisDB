@@ -20,7 +20,6 @@
 #include "security/encryption.h"
 #include <spdlog/spdlog.h>
 #include <algorithm>
-#include <cstring>
 #include <filesystem>
 #include <fstream>
 
@@ -512,18 +511,6 @@ private:
     static constexpr size_t DEFAULT_HSM_MAX_CACHE_SIZE = 1000;
     
     /**
-     * @brief Is Production Environment.
-     * @return True when the operation succeeds.
-     * @details Calls: std::getenv(), std::strcmp().
-     */
-    static bool isProductionEnvironment() {
-        const char* env_mode = std::getenv("THEMIS_ENVIRONMENT");
-        return (env_mode != nullptr && 
-                (std::strcmp(env_mode, "production") == 0 || 
-                 std::strcmp(env_mode, "prod") == 0));
-    }
-    
-    /**
      * @brief Create HSMKey Provider.
      * @return Return value.
      * @throws std::runtime_error if an error occurs.
@@ -595,45 +582,18 @@ private:
      * @details Calls: empty(), spdlog::info().
      */
     std::shared_ptr<KeyProvider> createPKIKeyProvider() {
-        if (config_.pki_cert_path.empty()) {
-            throw std::runtime_error("PKI encryption enabled but pki_cert_path is not configured");
-        }
-        if (config_.pki_private_key_path.empty()) {
-            throw std::runtime_error("PKI encryption enabled but pki_private_key_path is not configured");
-        }
         if (!config_.db) {
             throw std::runtime_error("PKI encryption requires database connection for DEK storage");
         }
         
-        spdlog::info("  Initializing PKI-backed encryption:");
-        spdlog::info("    Certificate: {}", config_.pki_cert_path);
-        spdlog::info("    Verify: {}", config_.pki_verify_certificate);
-        
-        // Initialize PKIKeyProvider with certificate files
+        spdlog::info("  Initializing RocksDB-local PKIKeyProvider encryption");
         auto key_provider = std::make_shared<::themis::security::PKIKeyProvider>(
-            config_.pki_cert_path,
-            config_.pki_private_key_path,
             config_.db,
-            "lora_storage_" + config_.collection_name,
-            config_.pki_verify_certificate
+            "lora_storage_" + config_.collection_name
         );
         
-        spdlog::info("  ✓ PKI-backed encryption initialized successfully");
+        spdlog::info("  ✓ RocksDB-local encryption initialized successfully");
         
-        return key_provider;
-    }
-    
-    /**
-     * @brief Create Mock Key Provider.
-     * @return Return value.
-     * @details Calls: spdlog::warn().
-     */
-    std::shared_ptr<KeyProvider> createMockKeyProvider() {
-        auto key_provider = std::make_shared<MockKeyProvider>();
-        spdlog::warn("  ⚠️  Using MockKeyProvider for encryption - DEVELOPMENT MODE ONLY");
-        spdlog::warn("  ⚠️  This provides NO security for encrypted data!");
-        spdlog::warn("  ⚠️  For production, configure HSM, Vault, or PKI key provider");
-        spdlog::warn("  See documentation: docs/security/key-management.md");
         return key_provider;
     }
     
@@ -641,7 +601,8 @@ private:
      * @brief Create Key Provider.
      * @return Return value.
      * @throws std::runtime_error if an error occurs.
-     * @details Calls: empty(), createHSMKeyProvider(), createVaultKeyProvider(), createPKIKeyProvider(), isProductionEnvironment(), spdlog::error(), Vault(), createMockKeyProvider().
+     * @details Selects an explicitly configured HSM, Vault, or local
+     *          PKIKeyProvider and otherwise fails closed.
      */
     std::shared_ptr<KeyProvider> createKeyProvider() {
         // 1. Try HSM first (highest priority)
@@ -665,21 +626,9 @@ private:
             return createPKIKeyProvider();
         }
         
-        // 4. Fallback to MockKeyProvider (development only)
-        if (isProductionEnvironment()) {
-            spdlog::error("  CRITICAL: Production environment detected but no secure key provider configured!");
-            spdlog::error("  Set THEMIS_ENVIRONMENT=development to use MockKeyProvider in dev mode");
-            spdlog::error("  For production, configure one of:");
-            spdlog::error("    1. HSM (use_hsm_for_encryption=true, hsm_library_path=...)");
-            spdlog::error("    2. Vault (use_vault_for_encryption=true, vault_addr=https://...)");
-            spdlog::error("    3. PKI (use_pki_for_encryption=true, pki_cert_path=<path>, pki_private_key_path=<path>)");
-            throw std::runtime_error(
-                "Production environment requires HSM, Vault, or PKI key provider. "
-                "Set THEMIS_ENVIRONMENT=development to use MockKeyProvider."
-            );
-        }
-        
-        return createMockKeyProvider();
+        throw std::runtime_error(
+            "Encryption requires a configured HSM, Vault, or RocksDB-local "
+            "PKIKeyProvider; no fallback key provider is available");
     }
     
     /**

@@ -94,11 +94,13 @@ TEST(IndexManagerDI, SecondaryIndex_InsertAndLookup) {
     EXPECT_TRUE(idx->insert("cust99", "order3"));
 
     auto keys42 = idx->lookup("cust42");
-    EXPECT_EQ(keys42.size(), 2u);
+    ASSERT_TRUE(keys42);
+    EXPECT_EQ(keys42->size(), 2u);
 
     auto keys99 = idx->lookup("cust99");
-    EXPECT_EQ(keys99.size(), 1u);
-    EXPECT_EQ(keys99[0], "order3");
+    ASSERT_TRUE(keys99);
+    EXPECT_EQ(keys99->size(), 1u);
+    EXPECT_EQ((*keys99)[0], "order3");
 }
 
 TEST(IndexManagerDI, SecondaryIndex_RemoveEntry) {
@@ -113,12 +115,14 @@ TEST(IndexManagerDI, SecondaryIndex_RemoveEntry) {
     EXPECT_TRUE(idx->insert("u1", "sess1"));
 
     auto before = idx->lookup("u1");
-    ASSERT_EQ(before.size(), 1u);
+    ASSERT_TRUE(before);
+    ASSERT_EQ(before->size(), 1u);
 
     EXPECT_TRUE(idx->remove("u1", "sess1"));
 
     auto after = idx->lookup("u1");
-    EXPECT_TRUE(after.empty());
+    ASSERT_TRUE(after);
+    EXPECT_TRUE(after->empty());
 }
 
 TEST(IndexManagerDI, CreateSecondaryIndex_Duplicate_ReturnsSameAdapter) {
@@ -194,16 +198,19 @@ TEST(IndexManagerDI, PartialIndex_LookupOnlyMatchingRows) {
 
     // Lookup through the ISecondaryIndex adapter: only active users should appear.
     auto keys_alice = idx->lookup("alice@example.com");
-    ASSERT_EQ(keys_alice.size(), 1u);
-    EXPECT_EQ(keys_alice[0], "u1");
+    ASSERT_TRUE(keys_alice);
+    ASSERT_EQ(keys_alice->size(), 1u);
+    EXPECT_EQ((*keys_alice)[0], "u1");
 
     auto keys_bob = idx->lookup("bob@example.com");
-    ASSERT_EQ(keys_bob.size(), 1u);
-    EXPECT_EQ(keys_bob[0], "u2");
+    ASSERT_TRUE(keys_bob);
+    ASSERT_EQ(keys_bob->size(), 1u);
+    EXPECT_EQ((*keys_bob)[0], "u2");
 
     // Inactive user carol must NOT be in the partial index.
     auto keys_carol = idx->lookup("carol@example.com");
-    EXPECT_TRUE(keys_carol.empty());
+    ASSERT_TRUE(keys_carol);
+    EXPECT_TRUE(keys_carol->empty());
 }
 
 TEST(IndexManagerDI, PartialIndex_DropWorks) {

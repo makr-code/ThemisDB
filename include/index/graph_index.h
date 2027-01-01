@@ -196,6 +196,17 @@ public:
     readEdgeDocument(std::string_view edgeId) const;
 
     /**
+     * @brief Read one graph-scoped edge document through the selected mode.
+     * @param edgeId Canonical edge identifier.
+     * @param graphId Exact graph scope. An empty legacy scope selects an
+     *        unscoped document; FreshV2 uses only its owner-selected edge key.
+     * @return Status plus the exact serialized document, or OK plus nullopt
+     *         when absent. No legacy/FreshV2 fallback is performed.
+     */
+    [[nodiscard]] std::pair<Status, std::optional<std::vector<uint8_t>>>
+    readEdgeDocument(std::string_view edgeId, std::string_view graphId) const;
+
+    /**
      * @brief Read one node document through the manager's exact storage mode.
      * @param vertexId Canonical node identifier.
      * @return Stored bytes, or an empty optional when absent.

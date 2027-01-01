@@ -1671,10 +1671,6 @@ endif()
 find_package(yaml-cpp CONFIG QUIET)
 if(yaml-cpp_FOUND)
     message(STATUS "yaml-cpp found via CONFIG")
-    if(NOT TARGET yaml-cpp::yaml-cpp AND TARGET yaml-cpp)
-        # Some versions export as 'yaml-cpp' instead of 'yaml-cpp::yaml-cpp'
-        add_library(yaml-cpp::yaml-cpp ALIAS yaml-cpp)
-    endif()
 else()
     # Try pkg-config fallback
     find_package(PkgConfig QUIET)
@@ -2150,6 +2146,7 @@ set(THEMIS_CORE_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/graph/endpoints/mcp_graph_node_read.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/graph/endpoints/mcp_graph_traversal.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/query/endpoints/mcp_query_read.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/query/endpoints/mcp_cross_domain_read.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/query/endpoints/mcp_query_explain.cpp>
     ../src/metadata/statistics_collector.cpp
     ../src/metadata/information_schema.cpp
@@ -2262,6 +2259,7 @@ set(THEMIS_CORE_SOURCES
     ../src/query/query_engine.cpp
     ../src/query/query_operation_input.cpp
     ../src/query/query_read_operation.cpp
+    ../src/query/cross_domain_read_operation.cpp
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/graph/graph_traversal_operation.cpp>
     ../src/query/query_explain_operation.cpp
     ../src/query/query_optimizer.cpp
@@ -2434,7 +2432,6 @@ set(THEMIS_CORE_SOURCES
     ../src/server/replication_topology_api_handler.cpp
     ../src/server/audit_api_handler.cpp
     ../src/server/pki_api_handler.cpp
-    ../src/server/saga_api_handler.cpp
     ../src/server/pii_api_handler.cpp
     ../src/server/retention_api_handler.cpp
     ../src/server/keys_api_handler.cpp
@@ -3774,7 +3771,6 @@ if(NOT THEMIS_ENABLE_LLM)
     list(APPEND THEMIS_CORE_SOURCES
     ../src/llm/llm_interaction_store.cpp
     ../src/llm/prompt_manager.cpp
-    ../src/llm/embedded_llm_stub.cpp
     ../src/llm/ethical_guidelines_manager.cpp
     # The sharding manifest state machine also uses this codec when inference is disabled.
     ../src/llm/lora_framework/adapter_manifest_command.cpp
@@ -6165,7 +6161,9 @@ if(THEMIS_BUILD_TOOLS AND EXISTS "${THEMIS_ROOT_DIR}/tools/themis_config_wx/main
         )
 
         target_compile_features(themis_config_wx PRIVATE cxx_std_20)
-        target_link_libraries(themis_config_wx PRIVATE ${wxWidgets_LIBRARIES} yaml-cpp)
+        target_link_libraries(
+            themis_config_wx
+            PRIVATE ${wxWidgets_LIBRARIES} yaml-cpp::yaml-cpp)
 
         install(TARGETS themis_config_wx
             OPTIONAL
@@ -6236,8 +6234,6 @@ if(THEMIS_ENABLE_LLM)
         endif()
         if(TARGET yaml-cpp::yaml-cpp)
             target_link_libraries(themis-model PRIVATE yaml-cpp::yaml-cpp)
-        elseif(TARGET yaml-cpp)
-            target_link_libraries(themis-model PRIVATE yaml-cpp)
         endif()
         target_include_directories(themis-model PRIVATE ${THEMIS_ROOT_DIR}/include)
         message(STATUS "LLM Model CLI Tool: Enabled (themis-model)")

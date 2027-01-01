@@ -249,6 +249,8 @@ http::status aliasReadStatusToHttp(
         case AliasReadStatus::NotFound:
         case AliasReadStatus::TargetNotFound: return http::status::not_found;
         case AliasReadStatus::TargetTombstoned: return http::status::gone;
+        case AliasReadStatus::TargetIncompatible:
+            return http::status::unprocessable_entity;
         case AliasReadStatus::TooLarge: return http::status::payload_too_large;
         case AliasReadStatus::InvalidInput: return http::status::bad_request;
         case AliasReadStatus::Corrupt: return http::status::internal_server_error;
@@ -302,6 +304,17 @@ ModelArtifactApiHandler::ModelArtifactApiHandler(
     if (purge_min_retention_ms_ <= 0) {
         throw std::invalid_argument(
             "purge_min_retention_ms must be a positive integer");
+    }
+    const auto reconciliation = store_.reconcile();
+    if (reconciliation.status ==
+            themisdb::analytics::ModelArtifactStore::ReconciliationStatus::Corrupt) {
+        throw std::runtime_error(
+            "Analytics model artifact reconciliation rejected corrupt lifecycle state");
+    }
+    if (reconciliation.status ==
+            themisdb::analytics::ModelArtifactStore::ReconciliationStatus::StorageError) {
+        throw std::runtime_error(
+            "Analytics model artifact reconciliation could not read durable lifecycle state");
     }
 }
 
@@ -846,6 +859,9 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
             case AliasPromoteStatus::TargetTombstoned:
                 return makeErrorResponse(http::status::gone,
                     "Target model artifact is tombstoned", req);
+            case AliasPromoteStatus::TargetIncompatible:
+                return makeErrorResponse(http::status::unprocessable_entity,
+                    "Target model artifact is not inference-ready for its kind", req);
             case AliasPromoteStatus::TooLarge:
                 return makeErrorResponse(http::status::payload_too_large,
                     "Target model artifact exceeds the configured maximum", req);
@@ -891,24 +907,28 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
                 "Purge body must be an empty JSON object", req);
         }
 
+        if (!auditLifecycleEvent(
+                ::themis::utils::SecurityEventType::DATA_DELETE,
+                actor_id,
+                "ml/artifacts/" + identity->artifact_kind + "/" +
+                    identity->model_id + "/" + identity->version,
+                json{{"operation", "artifact_purge"},
+                     {"tenant_id", tenant_id},
+                     {"outcome", "requested"},
+                     {"artifact_kind", identity->artifact_kind},
+                     {"model_id", identity->model_id},
+                     {"version", identity->version},
+                     {"minimum_retention_ms", purge_min_retention_ms_}})) {
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "Required purge audit persistence failed", req);
+        }
         const auto status = store_.purge(
             *identity, themisdb::analytics::ModelArtifactRetentionPolicy{
                 purge_min_retention_ms_});
         using PurgeStatus = themisdb::analytics::ModelArtifactStore::PurgeStatus;
         switch (status) {
             case PurgeStatus::Purged:
-                auditLifecycleEvent(
-                    ::themis::utils::SecurityEventType::DATA_DELETE,
-                    actor_id,
-                    "ml/artifacts/" + identity->artifact_kind + "/" +
-                        identity->model_id + "/" + identity->version,
-                    json{{"operation", "artifact_purge"},
-                         {"tenant_id", tenant_id},
-                         {"outcome", "purged"},
-                         {"artifact_kind", identity->artifact_kind},
-                         {"model_id", identity->model_id},
-                         {"version", identity->version},
-                         {"minimum_retention_ms", purge_min_retention_ms_}});
                 return makeResponse(http::status::ok,
                     json{{"purged", true},
                          {"minimum_retention_ms", purge_min_retention_ms_}}.dump(), req);
@@ -1012,6 +1032,12 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
             case PutStatus::TooLarge:
                 return makeErrorResponse(http::status::payload_too_large,
                     "Stored artifact exceeds the configured maximum", req);
+            case PutStatus::UnsupportedKind:
+                return makeErrorResponse(http::status::unprocessable_entity,
+                    "Artifact kind must be automl or forecast", req);
+            case PutStatus::IncompatiblePayload:
+                return makeErrorResponse(http::status::unprocessable_entity,
+                    "Model artifact payload is malformed or not inference-ready", req);
             case PutStatus::InvalidInput:
                 return makeErrorResponse(http::status::bad_request,
                     "Invalid artifact identity or payload", req);
@@ -1130,13 +1156,13 @@ bool ModelArtifactApiHandler::resolveTenant(
     return true;
 }
 
-void ModelArtifactApiHandler::auditLifecycleEvent(
+bool ModelArtifactApiHandler::auditLifecycleEvent(
     ::themis::utils::SecurityEventType event_type,
     const std::string& actor_id,
     const std::string& resource,
     const nlohmann::json& details) const {
     if (!audit_logger_) {
-        return;
+        return false;
     }
     auto enriched = details;
     const auto& correlation_id =
@@ -1147,9 +1173,11 @@ void ModelArtifactApiHandler::auditLifecycleEvent(
     try {
         audit_logger_->logSecurityEvent(event_type, actor_id, resource, enriched);
     } catch (const std::exception& error) {
-        THEMIS_WARN("Model artifact lifecycle audit failed for '{}': {}",
-                    resource, error.what());
+        THEMIS_ERROR("Model artifact lifecycle audit failed for '{}': {}",
+                     resource, error.what());
+        return false;
     }
+    return true;
 }
 
 } // namespace themis::server

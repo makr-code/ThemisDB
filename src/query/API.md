@@ -173,8 +173,11 @@ This page is for callers and maintainers integrating the AQL parser and query ex
   evaluation discards the query's result set rather than silently skipping a
   row. The HTTP provider requires
   `analytics:artifacts:read`, derives tenant solely from the verified token,
-  reads artifact kind `automl` at the exact supplied immutable version through
-  `ModelArtifactStore::get()`, and deserializes only its SHA-256-verified bytes.
+  acquires a bounded serving lease, and reads artifact kind `automl` at the exact
+  supplied immutable version through `ModelArtifactStore::get()`, deserializing
+  only its SHA-256-verified bytes. Tombstoning rejects a new lease, while an
+  existing request keeps its pinned bytes from physical purge until completion
+  and the lease is released.
   The feature argument must match exactly the raw feature names in the
   deserialized pinned model, with finite integer or floating values (no bool,
   null or string; unsigned integers must fit int64). Polynomial square columns

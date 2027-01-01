@@ -2,10 +2,10 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-12-25
+> Last Updated: 2026-12-27
 > Status: active
 > AI_Used: true
-> AI_Models: unknown
+> AI_Models: MAI Code 2
 > AI_Contributor: GitHub Copilot
 > Human_Review: false
 > Human_Author: ThemisDB Team
@@ -130,6 +130,23 @@ ausgegeben werden.
 Failure-propagierende Summary-Jobs bleiben `error-summary` und blockieren
 weiter; nur reine Reporting-/Notification-Jobs werden technisch
 nicht-blockierend gesetzt.
+
+### Cross-platform source and binary provenance
+
+- `.github/source-provenance-policy.json` is the canonical manufacturer GUID,
+  source-scope, and exclusion policy. The GUID is public identity metadata and
+  must never be used as a signing or encryption key.
+- Each release lane records PE, ELF, and Mach-O SHA-256 entries from its
+  install tree in `release-build-manifest-<platform>.json`.
+- `release-mainline.yml` checks out the exact `source_sha` resolved during
+  preflight for package aggregation and verification. A newer default-branch
+  commit cannot replace the source revision that produced the packages.
+- Sigstore Cosign and GitHub build-provenance attestations protect the
+  consolidated release provenance, source manifest, package hashes, and
+  checksum file. Verification is fail-closed before publication.
+- Native Windows Authenticode, macOS signing, or Linux package signing may add
+  platform-native trust, but must match the same SHA-256 manifest and cannot
+  replace the common cross-platform Sigstore/attestation chain.
 Details: `.github/docs/WORKFLOW_JOB_OUTCOMES.md`.
 
 Finale externe Veröffentlichung verwendet zusätzlich

@@ -376,6 +376,8 @@ class CompactTests(unittest.TestCase):
             (archive / "report.md").write_text("existing report")
             (archive / "report_dup.md").write_text("existing duplicate")
             self.run_tool(root, "--compact")
+            summary_path = work / "compact" / "COMPACT_RUN_SUMMARY.json"
+            previous_summary = summary_path.read_bytes()
 
             previous_cwd = Path.cwd()
             try:
@@ -391,6 +393,7 @@ class CompactTests(unittest.TestCase):
             self.assertEqual((archive / "report.md").read_text(), "existing report")
             self.assertEqual((archive / "report_dup.md").read_text(), "existing duplicate")
             self.assertFalse((archive / "report_dup_1.md").exists())
+            self.assertEqual(summary_path.read_bytes(), previous_summary)
             manifest = json.loads((work / "compact" / "MANIFEST.json").read_text())
             self.assertEqual(manifest["status"], "updating")
 

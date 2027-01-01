@@ -20,6 +20,12 @@
 #include <iomanip>
 #include <vector>
 #include <string>
+#include <algorithm>
+#include <string_view>
+
+#ifdef _WIN32
+#  include <windows.h>
+#endif
 
 #if defined(__unix__) || defined(__APPLE__)
 #  include <sys/stat.h>
@@ -40,6 +46,65 @@ void terminateRendererProcess(pid_t pid) {
         ::kill(pid, SIGKILL);
     }
 }
+} // namespace
+#endif
+
+#ifdef _WIN32
+namespace {
+
+std::string quoteWindowsArgument(std::string_view argument) {
+    if (!argument.empty() &&
+        argument.find_first_of(" \t\"") == std::string_view::npos) {
+        return std::string(argument);
+    }
+
+    std::string quoted{"\""};
+    std::size_t backslashes = 0;
+    for (const char ch : argument) {
+        if (ch == '\\') {
+            ++backslashes;
+            continue;
+        }
+        if (ch == '"') {
+            quoted.append(backslashes * 2 + 1, '\\');
+            quoted.push_back('"');
+            backslashes = 0;
+            continue;
+        }
+        quoted.append(backslashes, '\\');
+        backslashes = 0;
+        quoted.push_back(ch);
+    }
+    quoted.append(backslashes * 2, '\\');
+    quoted.push_back('"');
+    return quoted;
+}
+
+std::vector<std::string> rendererArguments(const JsRenderRequest& req,
+                                           const std::string& renderer_cmd) {
+    std::vector<std::string> arguments;
+    std::istringstream command(renderer_cmd);
+    std::string token;
+    while (command >> token) {
+        arguments.push_back(std::move(token));
+    }
+    arguments.push_back(req.url);
+    if (req.timeout_ms > 0) {
+        arguments.push_back("--timeout");
+        arguments.push_back(std::to_string(req.timeout_ms));
+    }
+    if (!req.wait_selector.empty()) {
+        arguments.push_back("--wait-for");
+        arguments.push_back(req.wait_selector);
+    }
+    for (const auto& [name, value] : req.headers) {
+        arguments.push_back("--header");
+        arguments.push_back(name + ": " + value);
+    }
+    arguments.insert(arguments.end(), req.extra_args.begin(), req.extra_args.end());
+    return arguments;
+}
+
 } // namespace
 #endif
 
@@ -95,7 +160,9 @@ bool SubprocessJSRenderer::isAvailable() const {
     }
     return false;
 #else
-    return !renderer_cmd_.empty();
+    std::istringstream command(renderer_cmd_);
+    std::string executable;
+    return static_cast<bool>(command >> executable);
 #endif
 }
 
@@ -315,26 +382,139 @@ JsRenderResult SubprocessJSRenderer::render(const JsRenderRequest& req) {
         result.error   = "Renderer exited with code " + std::to_string(exit_code);
     }
 #else
-    // Windows: build command string from pre-validated tokens (no shell injection
-    // possible as user_agent and URL are not shell-expanded on Windows _popen).
-    const std::string cmd = buildCommand(req);
-    FILE* pipe = _popen(cmd.c_str(), "r");
-    if (!pipe) {
+    SECURITY_ATTRIBUTES pipe_security{};
+    pipe_security.nLength = sizeof(pipe_security);
+    pipe_security.bInheritHandle = TRUE;
+    HANDLE child_stdout_read = nullptr;
+    HANDLE child_stdout_write = nullptr;
+    if (!::CreatePipe(&child_stdout_read, &child_stdout_write, &pipe_security, 0) ||
+        !::SetHandleInformation(
+            child_stdout_read, HANDLE_FLAG_INHERIT, 0)) {
+        if (child_stdout_read) {
+            ::CloseHandle(child_stdout_read);
+        }
+        if (child_stdout_write) {
+            ::CloseHandle(child_stdout_write);
+        }
         result.success = false;
-        result.error   = "Failed to launch renderer process";
+        result.error = "Failed to create renderer output pipe";
         return result;
     }
-    std::string html = {};
-    std::array<char, 4096> buf{};
-    while (std::fgets(buf.data(), buf.size(), pipe))
-        html += buf.data();
-    _pclose(pipe);
+
+    const auto arguments = rendererArguments(req, renderer_cmd_);
+    std::string command_line;
+    for (const auto& argument : arguments) {
+        if (!command_line.empty()) {
+            command_line.push_back(' ');
+        }
+        command_line += quoteWindowsArgument(argument);
+    }
+
+    STARTUPINFOA startup{};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdOutput = child_stdout_write;
+    startup.hStdError = ::GetStdHandle(STD_ERROR_HANDLE);
+    startup.hStdInput = ::GetStdHandle(STD_INPUT_HANDLE);
+    PROCESS_INFORMATION process{};
+    if (!::CreateProcessA(
+            nullptr,
+            command_line.data(),
+            nullptr,
+            nullptr,
+            TRUE,
+            CREATE_NO_WINDOW,
+            nullptr,
+            nullptr,
+            &startup,
+            &process)) {
+        ::CloseHandle(child_stdout_read);
+        ::CloseHandle(child_stdout_write);
+        result.success = false;
+        result.error = "Failed to launch renderer process";
+        return result;
+    }
+    ::CloseHandle(child_stdout_write);
+
+    std::string html;
+    std::array<char, 4096> buffer{};
+    bool timed_out = false;
+    bool output_limit = false;
+    bool child_done = false;
+    const auto deadline = std::chrono::steady_clock::now() +
+        std::chrono::milliseconds(req.timeout_ms > 0 ? req.timeout_ms : 1);
+    while (!child_done) {
+        DWORD bytes_available = 0;
+        if (::PeekNamedPipe(
+                child_stdout_read, nullptr, 0, nullptr,
+                &bytes_available, nullptr) &&
+            bytes_available > 0) {
+            DWORD bytes_read = 0;
+            const auto to_read = std::min<DWORD>(
+                bytes_available,
+                static_cast<DWORD>(buffer.size()));
+            if (::ReadFile(
+                    child_stdout_read, buffer.data(), to_read,
+                    &bytes_read, nullptr) &&
+                bytes_read > 0) {
+                if (bytes_read > kMaxPageContentBytes - html.size()) {
+                    output_limit = true;
+                    ::TerminateProcess(process.hProcess, 1);
+                    ::WaitForSingleObject(process.hProcess, INFINITE);
+                    break;
+                }
+                html.append(buffer.data(), bytes_read);
+                continue;
+            }
+        }
+
+        if (::WaitForSingleObject(process.hProcess, 0) == WAIT_OBJECT_0) {
+            child_done = true;
+            DWORD bytes_read = 0;
+            while (::ReadFile(
+                       child_stdout_read, buffer.data(),
+                       static_cast<DWORD>(buffer.size()),
+                       &bytes_read, nullptr) &&
+                   bytes_read > 0) {
+                if (bytes_read > kMaxPageContentBytes - html.size()) {
+                    output_limit = true;
+                    break;
+                }
+                html.append(buffer.data(), bytes_read);
+                bytes_read = 0;
+            }
+            break;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            timed_out = true;
+            ::TerminateProcess(process.hProcess, 1);
+            ::WaitForSingleObject(process.hProcess, INFINITE);
+            break;
+        }
+        ::Sleep(1);
+    }
+    ::CloseHandle(child_stdout_read);
+
+    DWORD exit_code = 1;
+    ::GetExitCodeProcess(process.hProcess, &exit_code);
+    ::CloseHandle(process.hThread);
+    ::CloseHandle(process.hProcess);
     const auto t1  = std::chrono::steady_clock::now();
     result.elapsed_ms = static_cast<long>(
         std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count());
-    result.success     = !html.empty();
-    result.html        = std::move(html);
-    result.status_code = result.success ? 200 : 0;
+    if (timed_out) {
+        result.error = "Renderer timed out after " +
+            std::to_string(req.timeout_ms) + " ms";
+    } else if (output_limit) {
+        result.error = "Renderer output exceeded maximum page size";
+    } else if (exit_code == 0 && !html.empty()) {
+        result.success = true;
+        result.html = std::move(html);
+        result.status_code = 200;
+    } else {
+        result.error = "Renderer exited with code " +
+            std::to_string(exit_code);
+    }
 #endif
 
     return result;
