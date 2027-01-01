@@ -74,6 +74,7 @@
 #  error "GrpcCoreServiceTests must be built with its isolated generated themis_core proto headers"
 #endif
 #include <grpcpp/grpcpp.h>
+#include <nlohmann/json.hpp>
 #include "themis_core.grpc.pb.h"
 #include "themis_core.pb.h"
 #include "storage/rocksdb_wrapper.h"
@@ -81,6 +82,8 @@
 #include "index/graph_index.h"
 #include "index/vector_index.h"
 #include "transaction/transaction_manager.h"
+#include "server/auth_middleware.h"
+#include "server/policy_engine.h"
 
 #ifndef THEMIS_ROOT_DIR
 #  define THEMIS_COMPUTE_ROOT_DIR() \
@@ -415,8 +418,10 @@ public:
     RunningCoreGrpcServer(
         std::shared_ptr<themis::RocksDBWrapper> db,
         std::shared_ptr<themis::TransactionManager> transaction_manager,
-        std::shared_ptr<themis::IQueryEngine> engine)
-        : owner_(std::move(db), std::move(transaction_manager), std::move(engine)) {
+        std::shared_ptr<themis::IQueryEngine> engine,
+        ThemisCoreServiceImpl::HostConfig host = {})
+        : owner_(std::move(db), std::move(transaction_manager), std::move(engine),
+                 std::move(host)) {
         grpc::ServerBuilder builder;
         builder.AddListeningPort("127.0.0.1:0",
                                  grpc::InsecureServerCredentials(),
@@ -464,63 +469,38 @@ protected:
         ASSERT_TRUE(db_->open()) << "RocksDB open failed";
 
         aql_ = std::make_shared<MockAQLEngine>();
-        impl_ = std::make_unique<ThemisCoreServiceImpl>(db_, nullptr, aql_);
-        svc_ = static_cast<ThemisCoreService::Service*>(impl_->getServiceInstance());
-        ASSERT_NE(svc_, nullptr);
-    }
-
-    void TearDown() override {
-        impl_.reset();
-        db_.reset();
-        std::filesystem::remove_all(tmp_dir_);
-    }
-
-    // Convenience: call Create
-    CreateResponse create(const std::string& col, const std::string& key,
-                          const std::string& data) {
-        grpc::ServerContext ctx;
-        CreateRequest req;
-        req.set_collection(col);
-        req.set_key(key);
-        req.set_data(data);
-        CreateResponse resp;
-        svc_->Create(&ctx, &req, &resp);
-        return resp;
-    }
-
-    // Convenience: call Read
-    ReadResponse read(const std::string& col, const std::string& key) {
-        grpc::ServerContext ctx;
-        ReadRequest req;
-        req.set_collection(col);
-        req.set_key(key);
-        ReadResponse resp;
-        svc_->Read(&ctx, &req, &resp);
-        return resp;
-    }
-
-    std::filesystem::path tmp_dir_;
-    std::shared_ptr<themis::RocksDBWrapper> db_;
-    std::shared_ptr<MockAQLEngine>          aql_;
-    std::unique_ptr<ThemisCoreServiceImpl>  impl_;
-    ThemisCoreService::Service*             svc_ = nullptr;
-};
-
-/// Adds the real manager/index stack only for transaction lifecycle RPC tests.
-class GrpcCoreTransactionServiceRPCTest : public GrpcCoreServiceRPCTest {
-protected:
-    void SetUp() override {
-        GrpcCoreServiceRPCTest::SetUp();
-        ASSERT_NE(db_, nullptr);
-
-        secondary_index_ = std::make_shared<themis::SecondaryIndexManager>(*db_);
+        secondary_index_ =
+            std::make_shared<themis::SecondaryIndexManager>(*db_);
         graph_index_ = std::make_shared<themis::GraphIndexManager>(*db_);
         vector_index_ = std::make_shared<themis::VectorIndexManager>(*db_);
         txn_mgr_ = std::make_shared<themis::TransactionManager>(
             *db_, *secondary_index_, *graph_index_, *vector_index_);
-
-        impl_.reset();
-        impl_ = std::make_unique<ThemisCoreServiceImpl>(db_, txn_mgr_, aql_);
+        txn_mgr_->setEntityWALOutboxRequired(true);
+        const auto index_status =
+            secondary_index_->createIndex("users", "email", true);
+        ASSERT_TRUE(index_status.ok) << index_status.message;
+        auth_ = std::make_shared<themis::AuthMiddleware>();
+        auth_->addToken(
+            {"core-test-token", "writer", "tenant-a",
+             {"data:read", "data:write"}});
+        policy_ = std::make_unique<themis::PolicyEngine>();
+        for (const auto collection :
+             {"users", "scan_col", "batch_col", "br_col", "bd_col"}) {
+            for (const auto action : {"read", "write", "delete"}) {
+                themis::PolicyEngine::Policy policy;
+                policy.id = std::string("core-") + collection + "-" + action;
+                policy.subjects = {"writer"};
+                policy.actions = {action};
+                const auto resource =
+                    themis::PolicyEngine::canonicalTenantCollectionResource(
+                        "tenant-a", collection);
+                ASSERT_TRUE(resource);
+                policy.resources = {*resource};
+                policy_->addPolicy(policy);
+            }
+        }
+        impl_ = std::make_unique<ThemisCoreServiceImpl>(
+            db_, txn_mgr_, aql_, hostConfig());
         svc_ = static_cast<ThemisCoreService::Service*>(impl_->getServiceInstance());
         ASSERT_NE(svc_, nullptr);
     }
@@ -531,13 +511,101 @@ protected:
         vector_index_.reset();
         graph_index_.reset();
         secondary_index_.reset();
-        GrpcCoreServiceRPCTest::TearDown();
+        auth_.reset();
+        policy_.reset();
+        db_.reset();
+        std::filesystem::remove_all(tmp_dir_);
     }
 
+    // Convenience: call Create
+    CreateResponse create(const std::string& col, const std::string& key,
+                          const std::string& data) {
+        RunningCoreGrpcServer server(db_, txn_mgr_, aql_, hostConfig());
+        EXPECT_TRUE(server.ready());
+        const auto id = begin(server.stub());
+        grpc::ClientContext ctx;
+        authorize(ctx);
+        CreateRequest req;
+        req.set_collection(col);
+        req.set_key(key);
+        req.set_data(data);
+        req.set_transaction_id(id);
+        CreateResponse resp;
+        EXPECT_TRUE(server.stub().Create(&ctx, req, &resp).ok());
+        commit(server.stub(), id);
+        return resp;
+    }
+
+    // Convenience: call Read
+    ReadResponse read(const std::string& col, const std::string& key) {
+        RunningCoreGrpcServer server(db_, txn_mgr_, aql_, hostConfig());
+        EXPECT_TRUE(server.ready());
+        const auto id = begin(server.stub());
+        grpc::ClientContext ctx;
+        authorize(ctx);
+        ReadRequest req;
+        req.set_collection(col);
+        req.set_key(key);
+        req.set_transaction_id(id);
+        ReadResponse resp;
+        EXPECT_TRUE(server.stub().Read(&ctx, req, &resp).ok());
+        commit(server.stub(), id);
+        return resp;
+    }
+
+    static void authorize(grpc::ClientContext& context) {
+        context.AddMetadata("authorization", "Bearer core-test-token");
+    }
+
+    std::string begin(ThemisCoreService::Stub& stub) {
+        grpc::ClientContext context;
+        context.AddMetadata("authorization", "Bearer core-test-token");
+        authorize(context);
+        BeginTransactionRequest request;
+        BeginTransactionResponse response;
+        EXPECT_TRUE(stub.BeginTransaction(&context, request, &response).ok());
+        EXPECT_TRUE(response.success());
+        return response.transaction_id();
+    }
+
+    void commit(ThemisCoreService::Stub& stub, const std::string& id) {
+        grpc::ClientContext context;
+        authorize(context);
+        CommitTransactionRequest request;
+        request.set_transaction_id(id);
+        CommitTransactionResponse response;
+        EXPECT_TRUE(stub.CommitTransaction(&context, request, &response).ok());
+        EXPECT_TRUE(response.success());
+    }
+
+    ThemisCoreServiceImpl::HostConfig hostConfig() const {
+        return {auth_, policy_.get(), "tenant-a"};
+    }
+
+    std::filesystem::path tmp_dir_;
+    std::shared_ptr<themis::RocksDBWrapper> db_;
+    std::shared_ptr<MockAQLEngine>          aql_;
     std::shared_ptr<themis::SecondaryIndexManager> secondary_index_;
     std::shared_ptr<themis::GraphIndexManager> graph_index_;
     std::shared_ptr<themis::VectorIndexManager> vector_index_;
     std::shared_ptr<themis::TransactionManager> txn_mgr_;
+    std::shared_ptr<themis::AuthMiddleware> auth_;
+    std::unique_ptr<themis::PolicyEngine> policy_;
+    std::unique_ptr<ThemisCoreServiceImpl>  impl_;
+    ThemisCoreService::Service*             svc_ = nullptr;
+};
+
+/// Adds the real manager/index stack only for transaction lifecycle RPC tests.
+class GrpcCoreTransactionServiceRPCTest : public GrpcCoreServiceRPCTest {
+protected:
+    void SetUp() override {
+        GrpcCoreServiceRPCTest::SetUp();
+        impl_.reset();
+        impl_ = std::make_unique<ThemisCoreServiceImpl>(
+            db_, txn_mgr_, aql_, hostConfig());
+        svc_ = static_cast<ThemisCoreService::Service*>(impl_->getServiceInstance());
+        ASSERT_NE(svc_, nullptr);
+    }
 };
 
 BeginTransactionResponse rejectReserved2pcBeginOption(
@@ -547,6 +615,7 @@ BeginTransactionResponse rejectReserved2pcBeginOption(
     const auto before = transaction_manager.getStats();
 
     grpc::ClientContext context;
+    context.AddMetadata("authorization", "Bearer core-test-token");
     context.set_deadline(std::chrono::system_clock::now() +
                          std::chrono::seconds{5});
     BeginTransactionRequest request;
@@ -568,7 +637,7 @@ BeginTransactionResponse rejectReserved2pcBeginOption(
 }
 
 TEST_F(GrpcCoreTransactionServiceRPCTest, BeginTransaction_OrdinaryBeginSucceeds) {
-    RunningCoreGrpcServer server(db_, txn_mgr_, aql_);
+    RunningCoreGrpcServer server(db_, txn_mgr_, aql_, hostConfig());
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext context;
@@ -579,6 +648,7 @@ TEST_F(GrpcCoreTransactionServiceRPCTest, BeginTransaction_OrdinaryBeginSucceeds
     request.set_timeout_ms(30'000);
     (*request.mutable_options())["application_tag"] = "ordinary-local-begin";
     BeginTransactionResponse response;
+    context.AddMetadata("authorization", "Bearer core-test-token");
 
     const auto before = txn_mgr_->getStats();
     const auto status = server.stub().BeginTransaction(&context, request, &response);
@@ -595,26 +665,246 @@ TEST_F(GrpcCoreTransactionServiceRPCTest, BeginTransaction_OrdinaryBeginSucceeds
 }
 
 TEST_F(GrpcCoreTransactionServiceRPCTest, BeginTransaction_Rejects2pcPrepareBeforeOpen) {
-    RunningCoreGrpcServer server(db_, txn_mgr_, aql_);
+    RunningCoreGrpcServer server(db_, txn_mgr_, aql_, hostConfig());
     ASSERT_TRUE(server.ready());
     rejectReserved2pcBeginOption(server.stub(), "2pc_prepare", *txn_mgr_);
 }
 
 TEST_F(GrpcCoreTransactionServiceRPCTest, BeginTransaction_Rejects2pcTxnIdBeforeOpen) {
-    RunningCoreGrpcServer server(db_, txn_mgr_, aql_);
+    RunningCoreGrpcServer server(db_, txn_mgr_, aql_, hostConfig());
     ASSERT_TRUE(server.ready());
     rejectReserved2pcBeginOption(server.stub(), "2pc_txn_id", *txn_mgr_);
 }
 
 TEST_F(GrpcCoreTransactionServiceRPCTest, BeginTransaction_Rejects2pcCoordinatorBeforeOpen) {
-    RunningCoreGrpcServer server(db_, txn_mgr_, aql_);
+    RunningCoreGrpcServer server(db_, txn_mgr_, aql_, hostConfig());
     ASSERT_TRUE(server.ready());
     rejectReserved2pcBeginOption(server.stub(), "2pc_coordinator", *txn_mgr_);
 }
 
+TEST_F(GrpcCoreTransactionServiceRPCTest,
+       CrudUsesOneManagerTransactionForReadYourWritesCommitAndRollback) {
+    RunningCoreGrpcServer server(db_, txn_mgr_, aql_, hostConfig());
+    ASSERT_TRUE(server.ready());
+    const auto commit_id = begin(server.stub());
+
+    grpc::ClientContext create_context;
+    authorize(create_context);
+    CreateRequest create_request;
+    create_request.set_collection("users");
+    create_request.set_key("transactional");
+    create_request.set_data(R"({"email":"transactional@example.test"})");
+    create_request.set_transaction_id(commit_id);
+    CreateResponse create_response;
+    ASSERT_TRUE(server.stub().Create(
+        &create_context, create_request, &create_response).ok());
+    ASSERT_TRUE(create_response.success());
+
+    grpc::ClientContext read_context;
+    authorize(read_context);
+    ReadRequest read_request;
+    read_request.set_collection("users");
+    read_request.set_key("transactional");
+    read_request.set_transaction_id(commit_id);
+    ReadResponse read_response;
+    ASSERT_TRUE(server.stub().Read(
+        &read_context, read_request, &read_response).ok());
+    ASSERT_TRUE(read_response.success());
+    commit(server.stub(), commit_id);
+    const auto [index_status, indexed_keys] =
+        secondary_index_->scanKeysEqual(
+            "users", "email", "transactional@example.test");
+    ASSERT_TRUE(index_status.ok);
+    EXPECT_EQ(indexed_keys,
+              (std::vector<std::string>{"transactional"}));
+
+    const auto reader_id = begin(server.stub());
+    grpc::ClientContext persisted_context;
+    authorize(persisted_context);
+    read_request.set_transaction_id(reader_id);
+    ReadResponse persisted;
+    ASSERT_TRUE(server.stub().Read(
+        &persisted_context, read_request, &persisted).ok());
+    ASSERT_TRUE(persisted.success());
+    commit(server.stub(), reader_id);
+
+    const auto rollback_id = begin(server.stub());
+    grpc::ClientContext rollback_create_context;
+    authorize(rollback_create_context);
+    CreateRequest rollback_create = create_request;
+    rollback_create.set_key("rolled-back");
+    rollback_create.set_transaction_id(rollback_id);
+    CreateResponse rollback_create_response;
+    ASSERT_TRUE(server.stub().Create(
+        &rollback_create_context, rollback_create,
+        &rollback_create_response).ok());
+    ASSERT_TRUE(rollback_create_response.success());
+    grpc::ClientContext rollback_context;
+    authorize(rollback_context);
+    RollbackTransactionRequest rollback_request;
+    rollback_request.set_transaction_id(rollback_id);
+    RollbackTransactionResponse rollback_response;
+    ASSERT_TRUE(server.stub().RollbackTransaction(
+        &rollback_context, rollback_request, &rollback_response).ok());
+    ASSERT_TRUE(rollback_response.success());
+
+    const auto verify_id = begin(server.stub());
+    grpc::ClientContext verify_context;
+    authorize(verify_context);
+    read_request.set_key("rolled-back");
+    read_request.set_transaction_id(verify_id);
+    ReadResponse verify;
+    ASSERT_TRUE(server.stub().Read(
+        &verify_context, read_request, &verify).ok());
+    EXPECT_FALSE(verify.success());
+    EXPECT_EQ(verify.error().code(), 404);
+    commit(server.stub(), verify_id);
+}
+
+TEST_F(GrpcCoreTransactionServiceRPCTest,
+       TransactionIdsAndOperationErrorsFailExplicitly) {
+    RunningCoreGrpcServer server(db_, txn_mgr_, aql_, hostConfig());
+    ASSERT_TRUE(server.ready());
+
+    for (const std::string malformed : {"", "not-a-number", "-1", "18446744073709551616"}) {
+        grpc::ClientContext context;
+        authorize(context);
+        ReadRequest request;
+        request.set_collection("users");
+        request.set_key("x");
+        request.set_transaction_id(malformed);
+        ReadResponse response;
+        EXPECT_EQ(server.stub().Read(&context, request, &response).error_code(),
+                  grpc::StatusCode::INVALID_ARGUMENT);
+    }
+
+    grpc::ClientContext unknown_context;
+    authorize(unknown_context);
+    ReadRequest unknown;
+    unknown.set_collection("users");
+    unknown.set_key("x");
+    unknown.set_transaction_id("99999999");
+    ReadResponse unknown_response;
+    EXPECT_EQ(server.stub().Read(
+                  &unknown_context, unknown, &unknown_response).error_code(),
+              grpc::StatusCode::NOT_FOUND);
+
+    const auto finished_id = begin(server.stub());
+    commit(server.stub(), finished_id);
+    grpc::ClientContext finished_context;
+    authorize(finished_context);
+    ReadRequest finished = unknown;
+    finished.set_transaction_id(finished_id);
+    ReadResponse finished_response;
+    EXPECT_EQ(server.stub().Read(
+                  &finished_context, finished, &finished_response).error_code(),
+              grpc::StatusCode::FAILED_PRECONDITION);
+
+    const auto error_id = begin(server.stub());
+    grpc::ClientContext error_context;
+    authorize(error_context);
+    CreateRequest invalid;
+    invalid.set_collection("users");
+    invalid.set_key("bad-json");
+    invalid.set_data("not-json");
+    invalid.set_transaction_id(error_id);
+    CreateResponse invalid_response;
+    EXPECT_EQ(server.stub().Create(
+                  &error_context, invalid, &invalid_response).error_code(),
+              grpc::StatusCode::INVALID_ARGUMENT);
+    EXPECT_EQ(txn_mgr_->getSessionState(std::stoull(error_id)),
+              themis::TransactionManager::SessionState::Completed);
+}
+
+TEST_F(GrpcCoreTransactionServiceRPCTest,
+       BatchFailureRollsBackEveryOperationAndCommitSurvivesReopen) {
+    {
+    RunningCoreGrpcServer server(db_, txn_mgr_, aql_, hostConfig());
+    ASSERT_TRUE(server.ready());
+    const auto batch_id = begin(server.stub());
+    grpc::ClientContext batch_context;
+    authorize(batch_context);
+    BatchCreateRequest batch;
+    batch.set_collection("users");
+    batch.set_transaction_id(batch_id);
+    auto* first = batch.add_documents();
+    first->set_key("batch-first");
+    first->set_data(R"({"value":1})");
+    auto* invalid = batch.add_documents();
+    invalid->set_key("batch-invalid");
+    invalid->set_data("not-json");
+    BatchCreateResponse batch_response;
+    EXPECT_EQ(server.stub().BatchCreate(
+                  &batch_context, batch, &batch_response).error_code(),
+              grpc::StatusCode::INVALID_ARGUMENT);
+    EXPECT_EQ(txn_mgr_->getSessionState(std::stoull(batch_id)),
+              themis::TransactionManager::SessionState::Completed);
+
+    const auto committed_id = begin(server.stub());
+    grpc::ClientContext create_context;
+    authorize(create_context);
+    CreateRequest create;
+    create.set_collection("users");
+    create.set_key("reopen");
+    create.set_data(R"({"value":42})");
+    create.set_transaction_id(committed_id);
+    CreateResponse create_response;
+    ASSERT_TRUE(server.stub().Create(
+        &create_context, create, &create_response).ok());
+    commit(server.stub(), committed_id);
+    }
+
+    impl_.reset();
+    txn_mgr_.reset();
+    vector_index_.reset();
+    graph_index_.reset();
+    secondary_index_.reset();
+    ASSERT_TRUE(db_->close());
+    db_.reset();
+
+    themis::RocksDBWrapper::Config config;
+    config.db_path = tmp_dir_.string();
+    db_ = std::make_shared<themis::RocksDBWrapper>(config);
+    ASSERT_TRUE(db_->open());
+    secondary_index_ =
+        std::make_shared<themis::SecondaryIndexManager>(*db_);
+    graph_index_ = std::make_shared<themis::GraphIndexManager>(*db_);
+    vector_index_ = std::make_shared<themis::VectorIndexManager>(*db_);
+    txn_mgr_ = std::make_shared<themis::TransactionManager>(
+        *db_, *secondary_index_, *graph_index_, *vector_index_);
+    txn_mgr_->setEntityWALOutboxRequired(true);
+
+    RunningCoreGrpcServer reopened(db_, txn_mgr_, aql_, hostConfig());
+    ASSERT_TRUE(reopened.ready());
+    const auto read_id = begin(reopened.stub());
+    grpc::ClientContext read_context;
+    authorize(read_context);
+    ReadRequest read;
+    read.set_collection("users");
+    read.set_key("reopen");
+    read.set_transaction_id(read_id);
+    ReadResponse read_response;
+    ASSERT_TRUE(reopened.stub().Read(
+        &read_context, read, &read_response).ok());
+    EXPECT_TRUE(read_response.success());
+    commit(reopened.stub(), read_id);
+
+    const auto absent_id = begin(reopened.stub());
+    grpc::ClientContext absent_context;
+    authorize(absent_context);
+    read.set_key("batch-first");
+    read.set_transaction_id(absent_id);
+    ReadResponse absent_response;
+    ASSERT_TRUE(reopened.stub().Read(
+        &absent_context, read, &absent_response).ok());
+    EXPECT_FALSE(absent_response.success());
+    EXPECT_EQ(absent_response.error().code(), 404);
+    commit(reopened.stub(), absent_id);
+}
+
 // GCS-17 — Create with empty collection returns success=false, code=400
 TEST_F(GrpcCoreServiceRPCTest, Create_EmptyCollection_Returns400) {
-    auto resp = create("", "key1", "data");
+    auto resp = create("", "key1", "{}");
     EXPECT_FALSE(resp.success());
     EXPECT_EQ(resp.error().code(), 400);
 }
@@ -641,63 +931,86 @@ TEST_F(GrpcCoreServiceRPCTest, Read_AfterCreate_ReturnsDocument) {
     EXPECT_TRUE(resp.success());
     EXPECT_EQ(resp.document().key(), "u2");
     EXPECT_EQ(resp.document().collection(), "users");
-    EXPECT_EQ(resp.document().data(), data);
+    const auto body = nlohmann::json::parse(resp.document().data());
+    EXPECT_EQ(body.at("name"), "Bob");
+    EXPECT_EQ(body.at("tenant_id"), "tenant-a");
 }
 
 // GCS-21 — Update returns 404 for missing key when create_if_missing=false
 TEST_F(GrpcCoreServiceRPCTest, Update_MissingKey_NoCreate_Returns404) {
-    grpc::ServerContext ctx;
+    RunningCoreGrpcServer server(db_, txn_mgr_, aql_, hostConfig());
+    ASSERT_TRUE(server.ready());
+    const auto transaction_id = begin(server.stub());
+    grpc::ClientContext ctx;
+    authorize(ctx);
     UpdateRequest req;
     req.set_collection("users");
     req.set_key("ghost");
-    req.set_data("data");
+    req.set_data(R"({"data":true})");
     req.set_create_if_missing(false);
+    req.set_transaction_id(transaction_id);
     UpdateResponse resp;
-    svc_->Update(&ctx, &req, &resp);
+    const auto status = server.stub().Update(&ctx, req, &resp);
+    EXPECT_TRUE(status.ok());
     EXPECT_FALSE(resp.success());
     EXPECT_EQ(resp.error().code(), 404);
+    commit(server.stub(), transaction_id);
 }
 
 // GCS-22 — Update with create_if_missing=true inserts doc
 TEST_F(GrpcCoreServiceRPCTest, Update_CreateIfMissing_Succeeds) {
-    grpc::ServerContext ctx;
+    RunningCoreGrpcServer server(db_, txn_mgr_, aql_, hostConfig());
+    ASSERT_TRUE(server.ready());
+    const auto transaction_id = begin(server.stub());
+    grpc::ClientContext ctx;
+    authorize(ctx);
     UpdateRequest req;
     req.set_collection("users");
     req.set_key("u_new");
     req.set_data(R"({"v":1})");
     req.set_create_if_missing(true);
+    req.set_transaction_id(transaction_id);
     UpdateResponse resp;
-    svc_->Update(&ctx, &req, &resp);
+    ASSERT_TRUE(server.stub().Update(&ctx, req, &resp).ok());
     EXPECT_TRUE(resp.success());
+    commit(server.stub(), transaction_id);
     // Verify readable
     EXPECT_TRUE(read("users", "u_new").success());
 }
 
 // GCS-23 — Delete returns success=false for non-existent key
 TEST_F(GrpcCoreServiceRPCTest, Delete_NonExistent_ReturnsFalse) {
-    grpc::ServerContext ctx;
+    RunningCoreGrpcServer server(db_, txn_mgr_, aql_, hostConfig());
+    ASSERT_TRUE(server.ready());
+    const auto transaction_id = begin(server.stub());
+    grpc::ClientContext ctx;
+    authorize(ctx);
     DeleteRequest req;
     req.set_collection("users");
     req.set_key("not_there");
+    req.set_transaction_id(transaction_id);
     DeleteResponse resp;
-    svc_->Delete(&ctx, &req, &resp);
-    // del() on a non-existent key may return false
+    ASSERT_TRUE(server.stub().Delete(&ctx, req, &resp).ok());
     EXPECT_FALSE(resp.success());
+    commit(server.stub(), transaction_id);
 }
 
 // GCS-24 — ScanCollection streams all docs in collection
 TEST_F(GrpcCoreServiceRPCTest, ScanCollection_StreamsAllDocs) {
-    ASSERT_TRUE(create("scan_col", "a", "va").success());
-    ASSERT_TRUE(create("scan_col", "b", "vb").success());
-    ASSERT_TRUE(create("scan_col", "c", "vc").success());
+    ASSERT_TRUE(create("scan_col", "a", R"({"v":"a"})").success());
+    ASSERT_TRUE(create("scan_col", "b", R"({"v":"b"})").success());
+    ASSERT_TRUE(create("scan_col", "c", R"({"v":"c"})").success());
 
     ScanRequest req;
     req.set_collection("scan_col");
 
-    RunningCoreGrpcServer server(db_, nullptr, aql_);
+    RunningCoreGrpcServer server(db_, txn_mgr_, aql_, hostConfig());
     ASSERT_TRUE(server.ready());
+    const auto transaction_id = begin(server.stub());
+    req.set_transaction_id(transaction_id);
 
     grpc::ClientContext client_context;
+    authorize(client_context);
     auto reader = server.stub().ScanCollection(&client_context, req);
     ASSERT_NE(reader, nullptr);
 
@@ -710,53 +1023,73 @@ TEST_F(GrpcCoreServiceRPCTest, ScanCollection_StreamsAllDocs) {
     const auto status = reader->Finish();
     ASSERT_TRUE(status.ok()) << status.error_message();
     EXPECT_EQ(docs.size(), 3u);
+    commit(server.stub(), transaction_id);
 }
 
 // GCS-25 — BatchCreate inserts multiple documents
 TEST_F(GrpcCoreServiceRPCTest, BatchCreate_InsertsMultiple) {
-    grpc::ServerContext ctx;
+    RunningCoreGrpcServer server(db_, txn_mgr_, aql_, hostConfig());
+    ASSERT_TRUE(server.ready());
+    const auto transaction_id = begin(server.stub());
+    grpc::ClientContext ctx;
+    authorize(ctx);
     BatchCreateRequest req;
     req.set_collection("batch_col");
+    req.set_transaction_id(transaction_id);
     for (int i = 0; i < 3; ++i) {
         auto* doc = req.add_documents();
         doc->set_key("k" + std::to_string(i));
-        doc->set_data("v" + std::to_string(i));
+        doc->set_data(R"({"v":)" + std::to_string(i) + "}");
     }
     BatchCreateResponse resp;
-    svc_->BatchCreate(&ctx, &req, &resp);
+    ASSERT_TRUE(server.stub().BatchCreate(&ctx, req, &resp).ok());
     EXPECT_TRUE(resp.success());
     EXPECT_EQ(resp.created_count(), 3);
+    commit(server.stub(), transaction_id);
 }
 
 // GCS-26 — BatchRead retrieves inserted docs
 TEST_F(GrpcCoreServiceRPCTest, BatchRead_RetrievesInserted) {
     for (int i = 0; i < 2; ++i) {
-        create("br_col", "k" + std::to_string(i), "v" + std::to_string(i));
+        create("br_col", "k" + std::to_string(i),
+               R"({"v":)" + std::to_string(i) + "}");
     }
-    grpc::ServerContext ctx;
+    RunningCoreGrpcServer server(db_, txn_mgr_, aql_, hostConfig());
+    ASSERT_TRUE(server.ready());
+    const auto transaction_id = begin(server.stub());
+    grpc::ClientContext ctx;
+    authorize(ctx);
     BatchReadRequest req;
     req.set_collection("br_col");
+    req.set_transaction_id(transaction_id);
     req.add_keys("k0");
     req.add_keys("k1");
     BatchReadResponse resp;
-    svc_->BatchRead(&ctx, &req, &resp);
+    ASSERT_TRUE(server.stub().BatchRead(&ctx, req, &resp).ok());
     EXPECT_TRUE(resp.success());
     EXPECT_EQ(resp.documents_size(), 2);
+    commit(server.stub(), transaction_id);
 }
 
 // GCS-27 — BatchDelete removes all specified keys
 TEST_F(GrpcCoreServiceRPCTest, BatchDelete_RemovesKeys) {
-    create("bd_col", "x", "vx");
-    create("bd_col", "y", "vy");
+    create("bd_col", "x", R"({"v":"x"})");
+    create("bd_col", "y", R"({"v":"y"})");
 
-    grpc::ServerContext ctx;
+    RunningCoreGrpcServer server(db_, txn_mgr_, aql_, hostConfig());
+    ASSERT_TRUE(server.ready());
+    const auto transaction_id = begin(server.stub());
+    grpc::ClientContext ctx;
+    authorize(ctx);
     BatchDeleteRequest req;
     req.set_collection("bd_col");
+    req.set_transaction_id(transaction_id);
     req.add_keys("x");
     req.add_keys("y");
     BatchDeleteResponse resp;
-    svc_->BatchDelete(&ctx, &req, &resp);
+    ASSERT_TRUE(server.stub().BatchDelete(&ctx, req, &resp).ok());
     EXPECT_GE(resp.deleted_count(), 1);
+    commit(server.stub(), transaction_id);
 
     EXPECT_FALSE(read("bd_col", "x").success());
     EXPECT_FALSE(read("bd_col", "y").success());

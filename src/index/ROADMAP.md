@@ -754,13 +754,24 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
     confirmed commit. Reads fail closed while a transaction decision is
     pending; rollback, savepoint rollback and confirmed commit-failure cleanup
     discard publication callbacks. Focused real-RocksDB cross-domain commit,
-    rollback, restart and fault-injection tests are registered.
+    rollback, restart and fault-injection tests are registered. Partial record,
+    generation, manifest and callback-registration failures force managed
+    transaction rollback, while tenant and TVOWN collection identity must match
+    the exact scoped manager before staging. Publication callbacks and scoped
+    transaction capabilities are lifetime-token protected so manager destruction
+    invalidates pending work safely.
     The separate host read operation consumes the same exact scoped binding
     through a checked point read: confirmed absence, malformed ownership,
     storage/corruption and manager inconsistency are distinct from success.
     It does not use the unscoped/global manager or fall back to another index.
     The isolated cross-domain host restart/failure CTest passed; production
     ingress and multi-collection lifecycle evidence remain execution-gated.
+    Checked point reads now type `publication_pending` separately from
+    operational storage/decode failures, allowing host consumers to distinguish
+    retryable pending decisions from persisted corruption.
+    Exact scoped point reads accept one caller-owned RocksDB snapshot, so the
+    host cannot sample a later committed vector generation through cache or
+    storage fallback.
   - Broader cache-publication acceptance remains open across manager
     instances, raw `getRawDB()`/`getDB()` writers, external write batches,
     alternative ANN backends, encrypted direct-write buffering and process

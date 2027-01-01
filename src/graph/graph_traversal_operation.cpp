@@ -140,6 +140,7 @@ materializeResult(
     const std::shared_ptr<GraphIndexManager> &graph_index,
     const GraphTraversalContext &context, std::string_view collection,
     std::chrono::steady_clock::time_point deadline,
+    const RocksDBWrapper::SnapshotHandle *snapshot,
     const GraphIndexManager::BoundedTraversalResult &provider,
     GraphTraversalResult result) {
   std::unordered_map<std::string, nlohmann::json> properties;
@@ -147,8 +148,10 @@ materializeResult(
     if (const auto stop = stopped(context, deadline); !stop.succeeded()) {
       return stop;
     }
-    const auto read =
-        graph_index->readNodeDocument(node.vertexId, collection);
+    const auto read = snapshot
+        ? graph_index->readNodeDocument(
+              *snapshot, node.vertexId, collection)
+        : graph_index->readNodeDocument(node.vertexId, collection);
     if (!read.first.ok) {
       return GraphTraversalOutcome::failure(
           GraphTraversalErrorCode::backend_failure,
@@ -226,6 +229,20 @@ GraphTraversalOperation::GraphTraversalOperation(
 GraphTraversalOutcome GraphTraversalOperation::neighbours(
     const GraphTraversalContext &context,
     const GraphNeighboursRequest &request) const {
+  return neighboursImpl(context, request, nullptr);
+}
+
+GraphTraversalOutcome GraphTraversalOperation::neighbours(
+    const GraphTraversalContext &context,
+    const GraphNeighboursRequest &request,
+    const RocksDBWrapper::SnapshotHandle &snapshot) const {
+  return neighboursImpl(context, request, &snapshot);
+}
+
+GraphTraversalOutcome GraphTraversalOperation::neighboursImpl(
+    const GraphTraversalContext &context,
+    const GraphNeighboursRequest &request,
+    const RocksDBWrapper::SnapshotHandle *snapshot) const {
   if (!validComponent(request.node_id, kMaxIdentifierBytes) ||
       !validComponent(request.collection, kMaxIdentifierBytes) ||
       request.depth < 1 || request.depth > 5 ||
@@ -309,8 +326,11 @@ GraphTraversalOutcome GraphTraversalOperation::neighbours(
     return stop;
   }
 
-  const auto rootRead =
-      graph_index_->readNodeDocument(request.node_id, request.collection);
+  const auto rootRead = snapshot
+      ? graph_index_->readNodeDocument(
+            *snapshot, request.node_id, request.collection)
+      : graph_index_->readNodeDocument(
+            request.node_id, request.collection);
   if (!rootRead.first.ok) {
     return GraphTraversalOutcome::failure(
         GraphTraversalErrorCode::backend_failure,
@@ -339,12 +359,21 @@ GraphTraversalOutcome GraphTraversalOperation::neighbours(
         return !context.cancellation.stop_requested() &&
                std::chrono::steady_clock::now() < deadline;
       };
-  const auto [provider_status, provider] = graph_index_->boundedBfs(
-      request.node_id, request.collection, request.depth, request.max_nodes,
-      limits_.max_edges, timeout,
-      request.edge_types.empty() ? std::string_view{}
-                                 : std::string_view(request.edge_types.front()),
-      work_meter);
+  const auto edge_type =
+      request.edge_types.empty()
+          ? std::string_view{}
+          : std::string_view(request.edge_types.front());
+  const auto traversal = snapshot
+      ? graph_index_->boundedBfs(
+            *snapshot, request.node_id, request.collection, request.depth,
+            request.max_nodes, limits_.max_edges, timeout, edge_type,
+            work_meter)
+      : graph_index_->boundedBfs(
+            request.node_id, request.collection, request.depth,
+            request.max_nodes, limits_.max_edges, timeout, edge_type,
+            work_meter);
+  const auto &provider_status = traversal.first;
+  const auto &provider = traversal.second;
   if (!provider_status.ok) {
     return providerFailure(provider_status, context, deadline);
   }
@@ -352,7 +381,7 @@ GraphTraversalOutcome GraphTraversalOperation::neighbours(
   result.depth_reached = request.depth;
   result.found = true;
   return materializeResult(
-      graph_index_, context, request.collection, deadline, provider,
+      graph_index_, context, request.collection, deadline, snapshot, provider,
       std::move(result));
 }
 
@@ -461,7 +490,7 @@ GraphTraversalOutcome GraphTraversalOperation::shortestPath(
   GraphTraversalResult result;
   result.found = !provider.nodes.empty();
   return materializeResult(
-      graph_index_, context, request.collection, deadline, provider,
+      graph_index_, context, request.collection, deadline, nullptr, provider,
       std::move(result));
 }
 

@@ -34,12 +34,15 @@ VectorGenerationContract generationContract() {
     return contract;
 }
 
-BaseEntity ownedVector(std::string pk, const std::vector<float>& vector) {
+BaseEntity ownedVector(
+    std::string pk, const std::vector<float>& vector,
+    std::string tenant = "tenant-a",
+    std::string collection = "documents") {
     BaseEntity entity(std::move(pk));
     entity.setField("embedding", vector);
     index::detail::VectorOwnership ownership;
-    ownership.tenant_id = "tenant-a";
-    ownership.collection = "documents";
+    ownership.tenant_id = std::move(tenant);
+    ownership.collection = std::move(collection);
     ownership.logical_pk = entity.getPrimaryKey();
     const auto encoded = index::detail::encodeVectorOwnership(ownership);
     EXPECT_TRUE(encoded.has_value());
@@ -213,6 +216,15 @@ TEST_F(CrossDomainCommitVectorTest, TenantScopeMismatchFailsBeforeStaging) {
     EXPECT_FALSE(other->addVector(
         ownedVector("other-tenant-vector", {1.0F, 0.0F, 0.0F})).ok);
     EXPECT_TRUE(manager_->commitTransaction(otherId).ok);
+
+    const auto wrongCollectionId = manager_->beginTransaction("tenant-a");
+    auto wrongCollection =
+        manager_->getTransaction(wrongCollectionId);
+    ASSERT_NE(wrongCollection, nullptr);
+    EXPECT_FALSE(wrongCollection->addVector(
+        ownedVector("wrong-collection-vector", {1.0F, 0.0F, 0.0F},
+                    "tenant-a", "other-documents")).ok);
+    EXPECT_TRUE(manager_->commitTransaction(wrongCollectionId).ok);
     EXPECT_TRUE(search().second.empty());
 }
 

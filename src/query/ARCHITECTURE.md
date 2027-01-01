@@ -169,12 +169,14 @@ transpiled SQL/Cypher. See the [server API contract](../server/API.md#public-sur
 The separately registered `cross_domain_read` MCP operation is not a QueryEngine
 fallback. `CrossDomainReadOperation` accepts middleware-issued principal,
 tenant and credential identity, one collection, and one primary key. It retains
-the canonical entity authorization publication lease while reading the exact
-relational row, the host registry's exact scoped-vector binding, and the
-authorized bounded graph traversal with hydrated node documents. It publishes
-one complete value only after every provider succeeds; no client owner or
-tenant, global vector manager, alternate graph scope, or partial-domain result
-is admitted.
+one canonical RocksDB committed snapshot for the exact relational row, the host
+registry's exact scoped-vector binding, and the authorized bounded graph
+traversal with hydrated node documents. The same snapshot sequence is therefore
+visible to every domain. Authorization is revalidated before publication; it
+is not used as a substitute for snapshot consistency. If snapshot creation or
+any provider read fails, no value is published. No client owner or tenant,
+global vector manager, alternate graph scope, or partial-domain result is
+admitted.
 
 **Target:** A transport may consume an explicitly approved query capability
 without calling another transport or bypassing resource/access controls.
@@ -445,8 +447,10 @@ metadata through the owning `GraphIndexManager`, and hydrates node documents
 through the manager's mode-aware reader. FreshV2 therefore retains
 separator-bearing identifiers and never probes legacy keys; Legacy traversal
 uses its exact scoped PropertyGraph document keys and does not reinterpret
-`graph:v2:` binary keys. This is a query-to-index boundary fix, not graph
-persistence ownership.
+`graph:v2:` binary keys. FreshV2 scoped edge reads deserialize the edge only
+within the manager-owned reader, verify `_graph` equals the requested scope,
+and return absence without document bytes on scope mismatch. This is a
+query-to-index boundary fix, not graph persistence ownership.
 
 ### HTTP AQL resource and cancellation boundaries
 

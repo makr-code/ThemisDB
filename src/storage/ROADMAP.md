@@ -55,6 +55,18 @@ Exact model backend not verifiable from final document text alone.
 
 ## Current Status
 
+### PITR complete, isolated and reversible (2027-01-01)
+
+- [~] **P0 source implementation:** `PITRManager` now rejects incomplete
+  identity/before-image history, prohibits partial replay, fences wrapper and
+  changefeed publication, and stages primary, secondary-index, history and OCC
+  effects in one synchronous-WAL transaction. Auto-backup creates a real
+  reopenable RocksDB checkpoint rather than only a snapshot tag.
+- **Bounded implementation limit:** the focused in-process and subprocess crash
+  tests are added, but this entry remains open until their current-build CTest
+  evidence is recorded. Product acceptance still excludes power-loss,
+  filesystem-cache writeback and deployment-level qualification.
+
 ### P0 direct/batch write completion contract (2026-12-19)
 
 - [~] `RocksDBWrapper` now exposes explicit completion outcomes for direct

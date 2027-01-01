@@ -199,7 +199,8 @@ public:
      * @brief Read one graph-scoped edge document through the selected mode.
      * @param edgeId Canonical edge identifier.
      * @param graphId Exact graph scope. An empty legacy scope selects an
-     *        unscoped document; FreshV2 uses only its owner-selected edge key.
+     *        unscoped document; FreshV2 requires non-empty scope and verifies
+     *        the stored `_graph` before publication.
      * @return Status plus the exact serialized document, or OK plus nullopt
      *         when absent. No legacy/FreshV2 fallback is performed.
      */
@@ -592,6 +593,13 @@ public:
         std::string_view edgeType = {},
         const BoundedTraversalWorkMeter& workMeter = {}
     ) const;
+    /// @brief Bounded BFS bound to one caller-owned committed snapshot.
+    [[nodiscard]] std::pair<Status, BoundedTraversalResult> boundedBfs(
+        const RocksDBWrapper::SnapshotHandle& snapshot,
+        std::string_view startPk, std::string_view graphId, int maxDepth,
+        std::size_t maxVertices, std::size_t maxEdges,
+        std::chrono::milliseconds timeout, std::string_view edgeType = {},
+        const BoundedTraversalWorkMeter& workMeter = {}) const;
 
     /**
      * @brief Find a direct, hop-bounded shortest path in one graph snapshot.
@@ -630,6 +638,20 @@ public:
         std::string_view edgeType = {},
         const BoundedTraversalWorkMeter& workMeter = {}
     ) const;
+    /// @brief Bounded shortest path bound to one caller-owned snapshot.
+    [[nodiscard]] std::pair<Status, BoundedTraversalResult> boundedShortestPath(
+        const RocksDBWrapper::SnapshotHandle& snapshot,
+        std::string_view startPk, std::string_view targetPk,
+        std::string_view graphId, int maxHops, std::size_t maxVertices,
+        std::size_t maxEdges, std::chrono::milliseconds timeout,
+        std::string_view edgeType = {},
+        const BoundedTraversalWorkMeter& workMeter = {}) const;
+
+    /// @brief Exact node document read from one caller-owned snapshot.
+    [[nodiscard]] std::pair<Status, std::optional<std::vector<uint8_t>>>
+    readNodeDocument(const RocksDBWrapper::SnapshotHandle& snapshot,
+                     std::string_view vertexId,
+                     std::string_view graphId) const;
 
     // Dijkstra: Kürzester Pfad von start zu target
     std::pair<Status, PathResult> dijkstra(

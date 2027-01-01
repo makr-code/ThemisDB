@@ -6,6 +6,7 @@
 #include "index/vector_index.h"
 #include "server/host_readiness.h"
 #include "server/http_server.h"
+#include "server/process_worker_stop.h"
 #include "storage/rocksdb_wrapper.h"
 #include "transaction/transaction_manager.h"
 
@@ -339,6 +340,162 @@ TEST_F(ServerStartupUnwindTest, HealthStageFailureStopsHealthAndEarlierWorkerSta
     expectFailedReadiness();
     expectPortAvailable(http_port);
     expectPortAvailable(health_port);
+}
+
+TEST(ProcessStartupLifecycleTest, EveryPhaseFaultUnwindsAcquiredResourcesInReverseOrder) {
+    using themis::server::detail::ProcessStartupLifecycle;
+    using themis::server::detail::ProcessStartupPhase;
+
+    const std::vector<std::pair<ProcessStartupPhase, std::string>> phases{
+        {ProcessStartupPhase::HsmProvider, "security.hsm"},
+        {ProcessStartupPhase::WalOutboxRelay, "worker.entity_wal_outbox"},
+        {ProcessStartupPhase::WalShipper, "worker.wal_shipper"},
+        {ProcessStartupPhase::HandlerProviders, "provider.handlers"},
+        {ProcessStartupPhase::ShardRepair, "provider.shard_repair"},
+        {ProcessStartupPhase::GrpcTransport, "transport.grpc"},
+        {ProcessStartupPhase::Resp3Transport, "transport.resp3"},
+        {ProcessStartupPhase::PostgresTransport, "transport.postgres"},
+        {ProcessStartupPhase::RetentionWorker, "worker.retention"},
+        {ProcessStartupPhase::HttpTransport, "transport.http"},
+    };
+
+    for (std::size_t failure_index = 0;
+         failure_index < phases.size();
+         ++failure_index) {
+        SCOPED_TRACE(failure_index);
+        auto readiness = std::make_shared<HostReadiness>();
+        std::vector<bool> live(phases.size(), false);
+        std::vector<std::size_t> cleanup_order;
+        {
+            ProcessStartupLifecycle lifecycle(
+                readiness,
+                [failure_phase = phases[failure_index].first](
+                    ProcessStartupPhase phase) {
+                    if (phase == failure_phase) {
+                        throw std::runtime_error(
+                            "deterministic process startup failure");
+                    }
+                });
+
+            for (std::size_t acquired_index = 0;
+                 acquired_index <= failure_index;
+                 ++acquired_index) {
+                readiness->declare(phases[acquired_index].second, true);
+                live[acquired_index] = true;
+                lifecycle.acquire(
+                    phases[acquired_index].second,
+                    [&live, &cleanup_order, acquired_index] {
+                        live[acquired_index] = false;
+                        cleanup_order.push_back(acquired_index);
+                    });
+                if (acquired_index == failure_index) {
+                    EXPECT_THROW(
+                        lifecycle.afterPhase(
+                            phases[acquired_index].first,
+                            phases[acquired_index].second),
+                        std::runtime_error);
+                } else {
+                    EXPECT_NO_THROW(lifecycle.afterPhase(
+                        phases[acquired_index].first,
+                        phases[acquired_index].second));
+                }
+            }
+
+            EXPECT_FALSE(readiness->isReady());
+            EXPECT_EQ(
+                "failed",
+                readiness->snapshot()["components"]
+                    [phases[failure_index].second]["state"]
+                        .get<std::string>());
+            lifecycle.rollback();
+            EXPECT_EQ(0U, lifecycle.pendingCleanupCount());
+            lifecycle.rollback();
+        }
+
+        ASSERT_EQ(failure_index + 1, cleanup_order.size());
+        for (std::size_t index = 0; index <= failure_index; ++index) {
+            EXPECT_EQ(failure_index - index, cleanup_order[index]);
+            EXPECT_FALSE(live[failure_index - index]);
+        }
+    }
+}
+
+TEST(ProcessStartupLifecycleTest,
+     StopsWorkersAndServicesBeforeReleasingTheirProviders) {
+    using themis::server::detail::ProcessStartupLifecycle;
+    using themis::server::detail::ProcessStartupPhase;
+
+    struct State {
+        int active_workers{1};
+        bool service_live{true};
+        bool provider_live{true};
+        bool storage_lease_live{true};
+    } state;
+    auto readiness = std::make_shared<HostReadiness>();
+    readiness->declare("provider.handlers", true);
+    std::vector<std::string> cleanup_order;
+
+    {
+        ProcessStartupLifecycle lifecycle(readiness);
+        lifecycle.acquire("storage", [&] {
+            EXPECT_EQ(0, state.active_workers);
+            EXPECT_FALSE(state.service_live);
+            EXPECT_TRUE(state.provider_live);
+            state.storage_lease_live = false;
+            cleanup_order.emplace_back("storage");
+        });
+        lifecycle.acquire("provider", [&] {
+            EXPECT_EQ(0, state.active_workers);
+            EXPECT_FALSE(state.service_live);
+            EXPECT_TRUE(state.storage_lease_live);
+            state.provider_live = false;
+            cleanup_order.emplace_back("provider");
+        });
+        lifecycle.acquire("service", [&] {
+            EXPECT_EQ(0, state.active_workers);
+            EXPECT_TRUE(state.provider_live);
+            EXPECT_TRUE(state.storage_lease_live);
+            state.service_live = false;
+            cleanup_order.emplace_back("service");
+        });
+        lifecycle.acquire("worker", [&] {
+            EXPECT_TRUE(state.service_live);
+            EXPECT_TRUE(state.provider_live);
+            state.active_workers = 0;
+            cleanup_order.emplace_back("worker");
+        });
+        lifecycle.afterPhase(
+            ProcessStartupPhase::HttpTransport, "provider.handlers");
+    }
+
+    EXPECT_EQ(
+        std::vector<std::string>(
+            {"worker", "service", "provider", "storage"}),
+        cleanup_order);
+    EXPECT_EQ(0, state.active_workers);
+    EXPECT_FALSE(state.service_live);
+    EXPECT_FALSE(state.provider_live);
+    EXPECT_FALSE(state.storage_lease_live);
+    EXPECT_FALSE(readiness->isReady());
+}
+
+TEST(ProcessStartupLifecycleTest,
+     CleanupContinuesAfterAnOwnerReportsAnErrorAndRemainsIdempotent) {
+    using themis::server::detail::ProcessStartupLifecycle;
+
+    int cleanup_calls = 0;
+    int dependency_releases = 0;
+    ProcessStartupLifecycle lifecycle(std::make_shared<HostReadiness>());
+    lifecycle.acquire("dependency", [&] { ++dependency_releases; });
+    lifecycle.acquire("failing-owner", [&] {
+        ++cleanup_calls;
+        throw std::runtime_error("cleanup error");
+    });
+
+    EXPECT_NO_THROW(lifecycle.rollback());
+    EXPECT_NO_THROW(lifecycle.rollback());
+    EXPECT_EQ(1, cleanup_calls);
+    EXPECT_EQ(1, dependency_releases);
 }
 
 TEST_F(ServerStartupUnwindTest, ConcurrentStopWaitsForInProgressStopCompletion) {

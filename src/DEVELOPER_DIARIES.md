@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-15"
-Last Updated: "2026-12-31"
+Last Updated: "2027-01-01"
 Status: "active"
 AI_Used: false
 AI_Models: "unknown"
@@ -17,7 +17,7 @@ Automatically refreshed from module roadmaps and explicitly supported task docum
 <!-- developer-diary-managed:start -->
 
 Scan inventory: 75 module directories, 1691 Markdown files, 239 supported task sources.
-Tasks: 2838 open, 752 in progress, 101 uncertain/blocked, 13 issue/PR-linked.
+Tasks: 2831 open, 756 in progress, 103 uncertain/blocked, 13 issue/PR-linked.
 
 Priority order is explicit source priority only (critical, high, medium, low); unspecified items remain unranked.
 This is a derived index, not a module contract or completion/status assertion. Module-local sources remain authoritative.
@@ -60,7 +60,7 @@ Explicit open/in-progress entries: 37; all extracted entries: 37.
 
 ### `ai_working`
 
-Explicit open/in-progress entries: 11; all extracted entries: 11.
+Explicit open/in-progress entries: 9; all extracted entries: 10.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** Maintainer confirms owners, release placement, effort ranges, and whether a structured index is needed \(Target: v2\.5\.0 planning gate\)\. — Context: ROADMAP — ai\_working Module &gt; In Progress — `src/ai_working/ROADMAP.md:49`
@@ -69,12 +69,12 @@ Explicit open/in-progress entries: 11; all extracted entries: 11.
 
 ### `analytics`
 
-Explicit open/in-progress entries: 59; all extracted entries: 59.
+Explicit open/in-progress entries: 57; all extracted entries: 57.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [~] **unranked** Cross\-cluster federated analytics hardening \(Wave B target: Q4 2026\) — Context: Analytics module gap\-scan snapshot \(2026\-08\-31\) &gt; Marker\-Validierung 2026\-08\-31 &gt; Gap Closure Update \(2026\-08\-19 — Batch 5\) — `src/analytics/MODULE_GAPS.md:80`
 - [ ] **unranked** \*\*P0: Complete and prove process\-mining AQL/provider integration\*\* — Context: Analytics Module Roadmap &gt; In Progress — `src/analytics/ROADMAP.md:85`
-- [~] **unranked** \*\*P0: Make ML\-serving policy limits truthful and cancellable\*\* — Context: Analytics Module Roadmap &gt; In Progress — `src/analytics/ROADMAP.md:106`
+- [~] **unranked** \*\*P0: Make ML\-serving policy limits truthful and cancellable\*\* — Context: Analytics Module Roadmap &gt; In Progress — `src/analytics/ROADMAP.md:107`
 
 ### `api`
 
@@ -285,7 +285,7 @@ Explicit open/in-progress entries: 58; all extracted entries: 58.
 
 ### `graph`
 
-Explicit open/in-progress entries: 40; all extracted entries: 40.
+Explicit open/in-progress entries: 41; all extracted entries: 41.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** mrr ≥ 0\.35 and hits@10 ≥ 0\.55 on a documented evaluation fixture — Context: Graph Module \- Future Enhancements &gt; Wave B Acceptance Gates \(B2\) — `src/graph/FUTURE_ENHANCEMENTS.md:132`
@@ -315,9 +315,9 @@ Explicit open/in-progress entries: 67; all extracted entries: 67.
 Explicit open/in-progress entries: 82; all extracted entries: 83.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
-- [ ] **high** Compare periodic rebuild/consolidation with candidate incremental graph — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1304`
-- [ ] **high** Specify atomic publication, retention, recovery, and rollback semantics — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1307`
-- [ ] **high** Add crash/fault tests at acknowledged\-write, compaction, and snapshot — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1309`
+- [ ] **high** Compare periodic rebuild/consolidation with candidate incremental graph — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1318`
+- [ ] **high** Specify atomic publication, retention, recovery, and rollback semantics — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1321`
+- [ ] **high** Add crash/fault tests at acknowledged\-write, compaction, and snapshot — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1323`
 
 ### `ingestion`
 
@@ -465,7 +465,7 @@ Explicit open/in-progress entries: 21; all extracted entries: 21.
 
 ### `query`
 
-Explicit open/in-progress entries: 113; all extracted entries: 117.
+Explicit open/in-progress entries: 114; all extracted entries: 118.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** Query execution must remain fail\-safe under malformed input and partial dependency failures \(Target: ongoing\) — Context: Query Module \- Future Enhancements &gt; Design Constraints — `src/query/FUTURE_ENHANCEMENTS.md:14`
@@ -546,7 +546,7 @@ Explicit open/in-progress entries: 85; all extracted entries: 87.
 
 ### `server`
 
-Explicit open/in-progress entries: 97; all extracted entries: 97.
+Explicit open/in-progress entries: 97; all extracted entries: 98.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** OpenAPI and JSON\-schema validation must remain source\-driven from handler contracts \(Target: Q4 2026\) — Context: Server Module \- Future Enhancements &gt; Design Constraints — `src/server/FUTURE_ENHANCEMENTS.md:29`
@@ -555,7 +555,7 @@ Explicit open/in-progress entries: 97; all extracted entries: 97.
 
 ### `sharding`
 
-Explicit open/in-progress entries: 84; all extracted entries: 91.
+Explicit open/in-progress entries: 83; all extracted entries: 90.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **critical** Remaining files with \`thread\.join\(\)\` without timeout — Context: Historical TODO: Critical Gaps in the sharding Module &gt; 🔴 CRITICAL PRIORITY \(Must Fix Before Production\) &gt; 1\. Thread Join Without Timeout \(38 occurrences\) — `src/sharding/TODO_CRITICAL_GAPS.md:41`

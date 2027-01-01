@@ -117,6 +117,24 @@ TEST_F(GraphV2FreshCutoverTest, WritesAndReadsSeparatorBearingComponentsOnlyInV2
     EXPECT_EQ(adjacency[0].graphId, "assets");
 }
 
+TEST_F(GraphV2FreshCutoverTest, ScopedEdgeReadRejectsWrongFreshV2GraphWithoutDisclosure) {
+    activate();
+    const auto value = edge(
+        "edge:scoped", "root:a", "target:b", "assets:one");
+    ASSERT_TRUE(graph_->addEdge(value).ok);
+
+    const auto exact = graph_->readEdgeDocument(
+        "edge:scoped", "assets:one");
+    ASSERT_TRUE(exact.first.ok) << exact.first.message;
+    ASSERT_TRUE(exact.second);
+
+    const auto wrong = graph_->readEdgeDocument(
+        "edge:scoped", "assets:two");
+    EXPECT_TRUE(wrong.first.ok) << wrong.first.message;
+    EXPECT_FALSE(wrong.second);
+    EXPECT_TRUE(wrong.second == std::nullopt);
+}
+
 TEST_F(GraphV2FreshCutoverTest, QueryHydrationUsesExactFreshV2KeysWithSeparators) {
     activate();
 
@@ -188,7 +206,7 @@ TEST_F(GraphV2FreshCutoverTest, AqlTypeTraversalUsesExactV2GraphAndHydratesNodes
 
     themis::SecondaryIndexManager secondary(*db_);
     themis::query::QueryEngine query(*db_, secondary, *graph_);
-    const auto result = themis::query::executeAql(
+    const auto result = themis::executeAql(
         R"(FOR v IN 1..1 OUTBOUND "root:a" TYPE "LINK" GRAPH "assets:one" RETURN v)",
         query);
     ASSERT_TRUE(result) << result.error().message();

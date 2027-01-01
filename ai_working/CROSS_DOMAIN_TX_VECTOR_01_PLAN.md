@@ -24,10 +24,14 @@ storage while vector cache/HNSW publication occurs only after confirmed commit.
 
 ## Verification Status
 
-- Production symbols and the focused test translation unit compile with the
-  exact MSVC commands emitted by the debug Ninja graph.
-- Focused target/link and CTest execution are blocked by concurrent workspace
-  CMake regeneration (`ninja: failed recompaction: Permission denied`) and a
-  separate in-progress graph/query build.
-- A concurrent workspace actor moved the earlier shared slice changes into
-  commit `6c3c36a041`; this agent did not create or request that commit.
+- Exact target rebuilt successfully with MSVC/Ninja.
+- `CrossDomainCommitVectorFocusedTests` passed after rebuilding.
+- Ten focused real-RocksDB cases cover commit, rollback, restart, commit
+  failure, tenant/TVOWN scope rejection, record/generation/manifest/callback
+  staging failures, savepoint rollback, and manager destruction with a pending
+  transaction.
+- `TransactionManager` automatically rolls back managed transactions after a
+  `write_staged` vector failure; record preflight failures remain uncommitted.
+- Scoped vector capabilities and publication callbacks carry lifetime state, so
+  destruction invalidates pending commit/abort work without dereferencing freed
+  manager or lease memory.

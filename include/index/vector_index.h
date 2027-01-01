@@ -953,6 +953,10 @@ public:
     ///       inconsistent-state failures are distinguishable from absence.
     [[nodiscard]] std::pair<Status, std::optional<std::vector<float>>>
     readVectorByPk(std::string_view pk) const;
+    /// @brief Checked point read from one exact caller-owned RocksDB snapshot.
+    [[nodiscard]] std::pair<Status, std::optional<std::vector<float>>>
+    readVectorByPk(const RocksDBWrapper::SnapshotHandle& snapshot,
+                   std::string_view pk) const;
 
     /**
      * @brief List logical primary keys in this manager's exact namespace.
@@ -1213,6 +1217,9 @@ private:
         std::optional<std::vector<float>>& vector) const;
     [[nodiscard]] Status rebuildScopedFromStorage_();
     std::pair<Status, std::optional<std::vector<float>>> readVectorByPk_(std::string_view pk) const;
+    std::pair<Status, std::optional<std::vector<float>>> readVectorByPk_(
+        const RocksDBWrapper::SnapshotHandle& snapshot,
+        std::string_view pk) const;
 
     // Interne Suche
     std::vector<Result> bruteForceSearch_(const std::vector<float>& query, size_t k,

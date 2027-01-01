@@ -48,11 +48,16 @@ query-read migration.
   v2.5.0). `CrossDomainReadOperation` and the `cross_domain_read` MCP endpoint
   now compose the canonical tenant entity service, exact scoped-vector registry
   binding and bounded hydrated graph operation under the same trusted identity.
-  The response is all-or-error, with typed denial, missing-provider, absence,
-  deadline, limit, malformed-storage and backend outcomes. Real-RocksDB host
+  One committed RocksDB snapshot now binds relational, scoped-vector, graph
+  topology and graph-node hydration reads to the same sequence. The response is
+  all-or-error, with typed denial, missing-provider, absence,
+  deadline, limit, malformed-storage, transient-provider and backend outcomes.
+  A pending vector transaction decision is typed as temporary unavailability,
+  never corruption. Real-RocksDB host
   tests cover write-then-read, reopen, cross-tenant denial, missing provider,
   owner spoofing and corruption. The isolated MCP-enabled focused target passed
-  4/4; production-ingress and sustained execution evidence remain open. This
+  7/7, including a deterministic commit after snapshot capture with no mixed
+  generation; production-ingress and sustained execution evidence remain open. This
   does not add a query-engine or global-index fallback.
 
 The canonical `SQLParser` and the RocksDB-backed `RelationalSqlExecutor` now
@@ -243,10 +248,12 @@ separate execution gates.
     now survives parser/translation and all AQL runner dispatch branches.
     Recursive BFS/path reconstruction keeps the exact graph scope, and general
     traversal reads mode-aware scoped edge/node documents through
-    `GraphIndexManager`. Focused legacy and FreshV2 tests cover exact graph
-    selection, edge type filtering, hydration and separator-bearing IDs. This
-    does not close tenant authorization, bounded QueryEngine traversal budgets
-    or broader HTTP graph release gates.
+    `GraphIndexManager`. FreshV2 scoped edge reads validate the stored `_graph`
+    identity and do not disclose bytes for a wrong scope. Focused legacy and
+    FreshV2 tests cover exact graph selection, edge type filtering, hydration
+    and separator-bearing IDs. Both exact CTests passed **2/2** on 2027-01-01.
+    This does not close tenant authorization, bounded QueryEngine traversal
+    budgets or broader HTTP graph release gates.
 - [ ] **P0: Validate broader AQL dispatch and release gates**
   (Target: v2.5.0). Keep other AQL shapes, SSE terminal metadata,
   unsorted/repeated-page behavior, heterogeneous scalar ranges, 24/72-hour

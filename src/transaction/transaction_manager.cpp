@@ -771,6 +771,18 @@ std::shared_ptr<TransactionManager::Transaction> TransactionManager::getTransact
     return nullptr;
 }
 
+TransactionManager::SessionState
+TransactionManager::getSessionState(TransactionId id) const {
+    std::lock_guard<std::mutex> lock(sessions_mutex_);
+    if (active_transactions_.contains(id)) {
+        return SessionState::Active;
+    }
+    if (completed_transactions_.contains(id)) {
+        return SessionState::Completed;
+    }
+    return SessionState::Unknown;
+}
+
 void TransactionManager::setEntityWALOutboxRequired(bool required) {
     std::lock_guard<std::mutex> lock(sessions_mutex_);
     if (!active_transactions_.empty()) {
@@ -1844,7 +1856,7 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(
     }
     const std::string key = tenant_id_.empty()
         ? KeySchema::makeRelationalKey(table, pk)
-        : "rel:" + makeNamespacedTable(table) + ":" + pk;
+        : "rel:" + makeNamespacedTable(table) + ":" + std::string(pk);
 
     const auto ddl_generation = db_.get("idxddl:generation");
     if (!ddl_generation) {
@@ -1969,8 +1981,9 @@ TransactionManager::Status TransactionManager::Transaction::eraseEntity(
         return Status::Error("eraseEntity: DDL fence blocks stale snapshot");
     }
 
-    const std::string key = KeySchema::makeRelationalKey(
-        makeNamespacedTable(table), pk);
+    const std::string key = tenant_id_.empty()
+        ? KeySchema::makeRelationalKey(table, pk)
+        : "rel:" + makeNamespacedTable(table) + ":" + std::string(pk);
 
     // SSI: check for predicate conflict before writing
     auto conflict_msg = checkSerializableWriteConflict(key);
@@ -2562,7 +2575,9 @@ TransactionManager::Transaction::readEntityJsonChecked(
             errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
             "readEntityJsonChecked: invalid entity byte limit");
     }
-    const auto key = KeySchema::makeRelationalKey(makeNamespacedTable(table), pk);
+    const auto key = tenant_id_.empty()
+        ? KeySchema::makeRelationalKey(table, pk)
+        : "rel:" + makeNamespacedTable(table) + ":" + std::string(pk);
     auto value = mvcc_txn_->getChecked(key, max_entity_bytes);
     if (!value) {
         return ::tl::unexpected(value.error());
@@ -3097,7 +3112,7 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
     }
     const auto relational_key = tenant_id_.empty()
         ? KeySchema::makeRelationalKey(table, pk)
-        : "rel:" + makeNamespacedTable(table) + ":" + pk;
+        : "rel:" + makeNamespacedTable(table) + ":" + std::string(pk);
     const std::string ver_key =
         makeNamespacedKey(storage::makeEntityOCCVersionKey(table, pk));
     const auto serialized = entity.serialize();
@@ -3248,8 +3263,9 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
     if (!validEntityKeyComponents(tenant_id_, table, pk)) {
         return Status::Error("eraseEntity: invalid tenant, table, or primary key");
     }
-    const auto relational_key = KeySchema::makeRelationalKey(
-        makeNamespacedTable(table), pk);
+    const auto relational_key = tenant_id_.empty()
+        ? KeySchema::makeRelationalKey(table, pk)
+        : "rel:" + makeNamespacedTable(table) + ":" + std::string(pk);
     const auto preimage = mvcc_txn_->get(relational_key);
     if (!preimage) {
         return Status::Error("eraseEntity: failed to read entity preimage: " +
@@ -3422,8 +3438,9 @@ TransactionManager::Transaction::getEntityVersion(
         return decoded;
     }
 
-    const auto relational_key = KeySchema::makeRelationalKey(
-        makeNamespacedTable(table), pk);
+    const auto relational_key = tenant_id_.empty()
+        ? KeySchema::makeRelationalKey(table, pk)
+        : "rel:" + makeNamespacedTable(table) + ":" + std::string(pk);
     auto entity_result = mvcc_txn_->get(relational_key);
     if (!entity_result) {
         return tl::unexpected(entity_result.error());
@@ -3471,8 +3488,9 @@ TransactionManager::Status TransactionManager::Transaction::optimisticPut(
     }
     const std::string verKey =
         makeNamespacedKey(storage::makeEntityOCCVersionKey(table, pk));
-    const std::string entKey = KeySchema::makeRelationalKey(
-        makeNamespacedTable(table), pk);
+    const std::string entKey = tenant_id_.empty()
+        ? KeySchema::makeRelationalKey(table, pk)
+        : "rel:" + makeNamespacedTable(table) + ":" + std::string(pk);
 
     // Lock the version marker so concurrent OCC writers cannot both validate
     // the same version before either stages its update.
@@ -3578,8 +3596,9 @@ TransactionManager::Status TransactionManager::Transaction::optimisticErase(
     }
     const std::string verKey =
         makeNamespacedKey(storage::makeEntityOCCVersionKey(table, pk));
-    const std::string entKey = KeySchema::makeRelationalKey(
-        makeNamespacedTable(table), pk);
+    const std::string entKey = tenant_id_.empty()
+        ? KeySchema::makeRelationalKey(table, pk)
+        : "rel:" + makeNamespacedTable(table) + ":" + std::string(pk);
 
     // Read current version
     if (!mvcc_txn_->getForUpdate(verKey)) {
@@ -3734,7 +3753,7 @@ TransactionManager::Status TransactionManager::Transaction::bulkPutEntities(
             storage::makeEntityOCCVersionKey(table, pk)));
         relational_keys.push_back(tenant_id_.empty()
             ? KeySchema::makeRelationalKey(table, pk)
-            : KeySchema::makeRelationalKey(makeNamespacedTable(table), pk));
+            : "rel:" + makeNamespacedTable(table) + ":" + std::string(pk));
         ++remaining_keys[relational_keys.back()];
     }
 
@@ -3781,7 +3800,7 @@ TransactionManager::Status TransactionManager::Transaction::bulkPutEntities(
         const std::string pk = entity.getPrimaryKey();
         const std::string relational_key = tenant_id_.empty()
             ? KeySchema::makeRelationalKey(table, pk)
-            : KeySchema::makeRelationalKey(makeNamespacedTable(table), pk);
+            : "rel:" + makeNamespacedTable(table) + ":" + std::string(pk);
         if (isolation_ == IsolationLevel::SERIALIZABLE) {
             const auto conflict =
                 checkSerializableWriteConflict(relational_key);

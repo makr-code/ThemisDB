@@ -19,6 +19,7 @@
 #include <functional>
 #include <atomic>
 #include <mutex>
+#include <shared_mutex>
 #include <condition_variable>
 #include <string>
 #include <unordered_map>
@@ -98,6 +99,7 @@ class SecondaryIndexMetadataCache;
 class SecondaryIndexManager;
 class MVCCStore;
 class MVCCSnapshotPinRegistry;
+class PITRManager;
 namespace graph_migration {
 struct StageOptions;
 struct StageResult;
@@ -1119,6 +1121,11 @@ public:
      */
     [[nodiscard]] Result<SnapshotHandle> createSnapshot() const;
 
+    /// @brief Checked point read at the exact committed snapshot.
+    [[nodiscard]] Result<std::optional<std::vector<uint8_t>>> getChecked(
+        const SnapshotHandle& snapshot, std::string_view key,
+        std::size_t max_value_bytes) const;
+
     /**
      * @brief Create an iterator bound to a snapshot owned by this wrapper.
      * @param snapshot Live snapshot handle returned by createSnapshot(); it must
@@ -1360,6 +1367,11 @@ private:
         explicit OperationGuard(const RocksDBWrapper* wrapper)
             : wrapper_(wrapper), db_(nullptr) {
             if (wrapper_) {
+                if (wrapper_->pitr_restore_owner_ != wrapper_) {
+                    pitr_read_lock_ =
+                        std::shared_lock<std::shared_mutex>(
+                            wrapper_->pitr_restore_mutex_);
+                }
                 std::lock_guard<std::mutex> lock(wrapper_->db_lifecycle_mutex_);
                 // Refuse to start a new operation once close() has begun (R-1 fix):
                 // Check closing_ first: close() resets db_ after setting it, outside
@@ -1393,9 +1405,42 @@ private:
     private:
         const RocksDBWrapper* wrapper_;
         rocksdb::TransactionDB* db_;
+        std::shared_lock<std::shared_mutex> pitr_read_lock_;
     };
 
 private:
+    class PITRRestoreGuard {
+    public:
+        PITRRestoreGuard(PITRRestoreGuard&& other) noexcept
+            : db_(std::exchange(other.db_, nullptr)),
+              lock_(std::move(other.lock_)) {}
+        PITRRestoreGuard& operator=(PITRRestoreGuard&&) noexcept = delete;
+        PITRRestoreGuard(const PITRRestoreGuard&) = delete;
+        PITRRestoreGuard& operator=(const PITRRestoreGuard&) = delete;
+
+        ~PITRRestoreGuard() {
+            if (db_) {
+                pitr_restore_owner_ = nullptr;
+            }
+        }
+
+    private:
+        explicit PITRRestoreGuard(RocksDBWrapper& db)
+            : db_(&db), lock_(db.pitr_restore_mutex_) {
+            pitr_restore_owner_ = db_;
+        }
+
+        RocksDBWrapper* db_ = nullptr;
+        std::unique_lock<std::shared_mutex> lock_;
+        friend class RocksDBWrapper;
+    };
+
+    [[nodiscard]] PITRRestoreGuard acquirePITRRestoreGuard() {
+        return PITRRestoreGuard(*this);
+    }
+
+    inline static thread_local const RocksDBWrapper* pitr_restore_owner_ =
+        nullptr;
     /**
      * @brief Internal capability for writes owned by one scoped vector manager.
      *
@@ -1526,6 +1571,10 @@ private:
     // db_lifecycle_mutex_ to admit or reject work without extending the
     // transition critical section through normal reads/writes.
     mutable std::mutex lifecycle_transition_mutex_;
+    // PITR obtains the unique side to drain and fence every wrapper operation.
+    // The owner thread may enter wrapper APIs needed by its restore transaction
+    // and is exempted by pitr_restore_owner_ from deadlocking on the shared side.
+    mutable std::shared_mutex pitr_restore_mutex_;
     // Set to true inside db_lifecycle_mutex_ when close() starts so that new
     // OperationGuards see it under the same lock and refuse to start (R-1 fix).
     mutable std::atomic<bool> closing_{false};
@@ -1580,6 +1629,7 @@ private:
         rocksdb::WriteBatch* batch, rocksdb::TransactionDB* guarded_db);
 
     friend class VectorIndexManager;
+    friend class PITRManager;
 };
 
 } // namespace themis

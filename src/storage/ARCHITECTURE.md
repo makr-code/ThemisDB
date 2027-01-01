@@ -109,12 +109,16 @@ implementations reject production mode; the default evaluator also rejects
 non-empty expressions rather than silently accepting them. These defaults
 are therefore not a production composition.
 
-`PITRManager` attempts reverse replay of changefeed events through direct
-storage writes; it does not currently establish an atomic primary/index
-restore or a real backup through its metadata tag. Its external-lock
-requirement, incomplete-history and safety gaps are tracked in the
-[storage roadmap](ROADMAP.md), with
-[snapshot-tag semantics](../transaction/ROADMAP.md) owned separately.
+`PITRManager` performs reverse replay only from identity-complete changefeed
+events. It rejects redacted events, missing before-images, key/metadata
+identity mismatches, pending outbox publication and partial or capped replay.
+The affected primary rows, secondary indexes, entity OCC markers and history
+records are staged in one durable RocksDB transaction. A wrapper-wide
+PITR ownership lease drains ordinary wrapper operations, while a Changefeed
+replay lease prevents event append/retention overlap. A real sibling
+RocksDB checkpoint is retained when auto-backup is requested; it is not a
+snapshot metadata tag. Non-durable/uncertain commit outcomes trigger the
+wrapper's checkpoint rollback path rather than reporting a partial restore.
 
 `BackupManager` also creates real RocksDB checkpoints; this is separate from
 both metadata tags and the optional RocksDB `BackupEngine` integration.

@@ -6659,6 +6659,35 @@ VectorIndexManager::readVectorByPk(std::string_view pk) const {
 	return readVectorByPk_(pk);
 }
 
+std::pair<VectorIndexManager::Status, std::optional<std::vector<float>>>
+VectorIndexManager::readVectorByPk(
+	const RocksDBWrapper::SnapshotHandle& snapshot,
+	std::string_view pk) const {
+	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (pending_transaction_publications_ != 0) {
+		return {
+			Status::PublicationPending(
+				"vector point read: publication is pending a transaction decision"),
+			std::nullopt};
+	}
+	if (cache_inconsistent_) {
+		return {
+			Status::Error("vector point read: vector cache is inconsistent"),
+			std::nullopt};
+	}
+	if (ann_inconsistent_) {
+		return {
+			Status::Error("vector point read: ANN state is inconsistent"),
+			std::nullopt};
+	}
+	if (hnsw_inconsistent_) {
+		return {
+			Status::Error("vector point read: HNSW state is inconsistent"),
+			std::nullopt};
+	}
+	return readVectorByPk_(snapshot, pk);
+}
+
 std::vector<std::string> VectorIndexManager::listPrimaryKeys() const {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
 	if (cache_inconsistent_ || ann_inconsistent_ || hnsw_inconsistent_ ||
@@ -6754,6 +6783,52 @@ VectorIndexManager::readVectorByPk_(std::string_view pk) const {
 		return {Status::OK(), std::move(vec)};
 	} catch (const std::exception& ex) {
 		return {Status::Error("vector point read: failed to decode pk=" + pkStr + ": " + ex.what()), std::nullopt};
+	}
+}
+
+std::pair<VectorIndexManager::Status, std::optional<std::vector<float>>>
+VectorIndexManager::readVectorByPk_(
+	const RocksDBWrapper::SnapshotHandle& snapshot,
+	std::string_view pk) const {
+	const std::string pkStr(pk);
+	if (objectName_.empty() || dim_ <= 0) {
+		return {
+			Status::Error("vector point read: manager not initialized"),
+			std::nullopt};
+	}
+	auto read = db_.getChecked(
+		snapshot, makeObjectKey(pk), 64 * 1024 * 1024);
+	if (!read) {
+		return {
+			Status::Error("vector point read: " + read.error().message()),
+			std::nullopt};
+	}
+	if (!read.value()) return {Status::OK(), std::nullopt};
+	try {
+		BaseEntity e = BaseEntity::deserialize(pkStr, *read.value());
+		if (scoped_namespace_) {
+			std::optional<std::vector<float>> scopedVector;
+			if (auto status = validateScopedEntity_(e, pkStr, scopedVector);
+				!status.ok) {
+				return {status, std::nullopt};
+			}
+		}
+		auto vec = e.extractVector("embedding");
+		if (!vec || vec->size() != static_cast<size_t>(dim_) ||
+			!std::all_of(vec->begin(), vec->end(), isFiniteVectorValue)) {
+			return {
+				Status::Error(
+					"vector point read: missing or invalid vector for pk=" +
+					pkStr),
+				std::nullopt};
+		}
+		return {Status::OK(), std::move(vec)};
+	} catch (const std::exception& ex) {
+		return {
+			Status::Error(
+				"vector point read: failed to decode pk=" + pkStr + ": " +
+				ex.what()),
+			std::nullopt};
 	}
 }
 

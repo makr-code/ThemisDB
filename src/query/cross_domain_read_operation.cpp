@@ -10,7 +10,9 @@
 
 #include "index/vector_index.h"
 #include "server/scoped_vector_writer_registry.h"
+#include "storage/base_entity.h"
 #include "storage/key_schema.h"
+#include "storage/rocksdb_wrapper.h"
 
 #include <algorithm>
 #include <utility>
@@ -121,18 +123,36 @@ bool CrossDomainReadOutcome::succeeded() const noexcept {
 }
 
 CrossDomainReadOperation::CrossDomainReadOperation(
+    std::shared_ptr<RocksDBWrapper> storage,
     std::shared_ptr<server::TenantEntityOperationService> entity_operations,
     std::shared_ptr<server::ScopedVectorWriterRegistry> vector_registry,
     std::shared_ptr<graph::GraphTraversalOperation> graph_operation,
     std::string database_tenant_id,
     CrossDomainReadLimits limits)
-    : entity_operations_(std::move(entity_operations)),
+    : storage_(std::move(storage)),
+      entity_operations_(std::move(entity_operations)),
       vector_registry_(std::move(vector_registry)),
       graph_operation_(std::move(graph_operation)),
       database_tenant_id_(std::move(database_tenant_id)),
       limits_(limits) {}
 
 CrossDomainReadOutcome CrossDomainReadOperation::execute(
+    const CrossDomainReadContext &context,
+    const CrossDomainReadRequest &request) const {
+  try {
+    return executeImpl(context, request);
+  } catch (const std::exception&) {
+    return CrossDomainReadOutcome::failure(
+        CrossDomainReadErrorCode::backend_failure,
+        "Cross-domain read provider failed");
+  } catch (...) {
+    return CrossDomainReadOutcome::failure(
+        CrossDomainReadErrorCode::backend_failure,
+        "Cross-domain read provider failed");
+  }
+}
+
+CrossDomainReadOutcome CrossDomainReadOperation::executeImpl(
     const CrossDomainReadContext &context,
     const CrossDomainReadRequest &request) const {
   if (!validBoundedComponent(request.collection) ||
@@ -156,7 +176,7 @@ CrossDomainReadOutcome CrossDomainReadOperation::execute(
         "Verified tenant does not own this database");
   }
   if (limits_.max_entity_bytes == 0 || limits_.max_nodes == 0 ||
-      limits_.max_depth <= 0 || !entity_operations_ ||
+      limits_.max_depth <= 0 || !storage_ || !entity_operations_ ||
       !vector_registry_ || !graph_operation_) {
     return CrossDomainReadOutcome::failure(
         CrossDomainReadErrorCode::provider_unavailable,
@@ -172,14 +192,6 @@ CrossDomainReadOutcome CrossDomainReadOperation::execute(
   if (!authorization) {
     return entityFailure(authorization_failure);
   }
-  auto publication_lease =
-      entity_operations_->acquireReadPublicationLease(*authorization);
-  if (!publication_lease) {
-    return CrossDomainReadOutcome::failure(
-        CrossDomainReadErrorCode::authorization_stale,
-        "Cross-domain read authorization became stale");
-  }
-
   const auto vector_binding = vector_registry_->lookup(
       context.tenant_id, request.collection);
   if (!vector_binding || !vector_binding->manager ||
@@ -207,15 +219,52 @@ CrossDomainReadOutcome CrossDomainReadOperation::execute(
         "Cross-domain read deadline exceeded");
   }
 
-  const auto entity = entity_operations_->read(
-      identity, request.collection, request.primary_key,
-      limits_.max_entity_bytes);
-  if (!entity.ok() || !entity.entity_json) {
-    return entityFailure(entity);
+  auto snapshot = storage_->createSnapshot();
+  if (!snapshot) {
+    return CrossDomainReadOutcome::failure(
+        CrossDomainReadErrorCode::backend_failure,
+        "Common committed snapshot could not be established");
+  }
+#ifdef THEMIS_TEST_BUILD
+  if (test_after_snapshot_) {
+    test_after_snapshot_();
+  }
+#endif
+
+  const auto entity_key =
+      "rel:tenant:" + context.tenant_id + ":" + request.collection + ":" +
+      request.primary_key;
+  const auto entity_bytes = storage_->getChecked(
+      snapshot.value(), entity_key, limits_.max_entity_bytes);
+  if (!entity_bytes) {
+    if (entity_bytes.error().code() ==
+        errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED) {
+      return CrossDomainReadOutcome::failure(
+          CrossDomainReadErrorCode::limit_exceeded,
+          entity_bytes.error().message());
+    }
+    return CrossDomainReadOutcome::failure(
+        CrossDomainReadErrorCode::backend_failure,
+        "Relational snapshot read failed");
+  }
+  if (!entity_bytes.value()) {
+    return CrossDomainReadOutcome::failure(
+        CrossDomainReadErrorCode::not_found,
+        "Tenant entity was not found");
+  }
+  std::string entity_json;
+  try {
+    const auto entity = BaseEntity::deserialize(
+        request.primary_key, *entity_bytes.value());
+    entity_json = entity.toJson();
+  } catch (const std::exception&) {
+    return CrossDomainReadOutcome::failure(
+        CrossDomainReadErrorCode::malformed_storage,
+        "Relational entity content is malformed");
   }
 
   const auto vector = vector_binding->manager->readVectorByPk(
-      request.primary_key);
+      snapshot.value(), request.primary_key);
   if (!vector.first.ok) {
     if (vector.first.failure_kind ==
         VectorIndexManager::Status::FailureKind::publication_pending) {
@@ -247,14 +296,27 @@ CrossDomainReadOutcome CrossDomainReadOperation::execute(
        context.credential_revision_handle, context.trace_context,
        context.deadline, context.cancellation},
       {request.primary_key, request.collection, request.depth, {},
-       request.max_nodes});
+       request.max_nodes},
+      snapshot.value());
   if (!graph.succeeded()) {
     return graphFailure(graph);
   }
 
+  // Revalidate the original authorization only after the entity and graph
+  // operations have released their own publication fences. Holding nested
+  // copies of the same non-recursive policy/credential fences self-deadlocks.
+  // A change from the operation-entry snapshot discards every provider value.
+  auto publication_lease =
+      entity_operations_->acquireReadPublicationLease(*authorization);
+  if (!publication_lease) {
+    return CrossDomainReadOutcome::failure(
+        CrossDomainReadErrorCode::authorization_stale,
+        "Cross-domain read authorization became stale");
+  }
+
   nlohmann::json entity_value;
   try {
-    entity_value = nlohmann::json::parse(*entity.entity_json);
+    entity_value = nlohmann::json::parse(entity_json);
   } catch (const nlohmann::json::exception &) {
     return CrossDomainReadOutcome::failure(
         CrossDomainReadErrorCode::malformed_storage,

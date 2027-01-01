@@ -4031,6 +4031,7 @@ void HttpServer::start() {
         if (!mcp_cross_domain_read_registered_) {
             cross_domain_read_operation_ =
                 std::make_shared<query::CrossDomainReadOperation>(
+                    storage_,
                     tenant_entity_operation_service_,
                     scoped_vector_writer_registry_,
                     graph_traversal_operation_,

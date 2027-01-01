@@ -10,7 +10,11 @@
 
 
 #include "server/themis_core_grpc_service.h"
+#include "server/auth_middleware.h"
+#include "server/policy_engine.h"
 #include <stdexcept>
+#include "storage/base_entity.h"
+#include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
 #include "transaction/transaction_manager.h"
 #include "utils/logger.h"
@@ -18,10 +22,12 @@
 #include <charconv>
 #include <chrono>
 #include <exception>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
 #include <nlohmann/json.hpp>
 
@@ -129,8 +135,10 @@ public:
 
     Impl(std::shared_ptr<RocksDBWrapper>     db,
          std::shared_ptr<TransactionManager> txn_mgr,
-         std::shared_ptr<AQLEngine>          aql_engine)
-        : service_(std::move(db), std::move(txn_mgr), std::move(aql_engine)) {}
+         std::shared_ptr<AQLEngine>          aql_engine,
+         ThemisCoreServiceImpl::HostConfig   host)
+        : service_(std::move(db), std::move(txn_mgr), std::move(aql_engine),
+                   std::move(host)) {}
 
     /**
      * @brief Get.
@@ -147,10 +155,14 @@ private:
     public:
         ServiceImpl(std::shared_ptr<RocksDBWrapper>     db,
                     std::shared_ptr<TransactionManager> txn_mgr,
-                    std::shared_ptr<AQLEngine>          aql_engine)
+                    std::shared_ptr<AQLEngine>          aql_engine,
+                    ThemisCoreServiceImpl::HostConfig   host)
             : db_(std::move(db))
             , txn_mgr_(std::move(txn_mgr))
             , aql_engine_(std::move(aql_engine))
+            , auth_(std::move(host.auth))
+            , policy_engine_(host.policy_engine)
+            , entity_tenant_id_(std::move(host.entity_tenant_id))
             , start_time_(std::chrono::steady_clock::now()) {}
 
         // ── Health / Status ──────────────────────────────────────────────────
@@ -197,83 +209,273 @@ private:
             return grpc::Status::OK;
         }
 
-        // ── CRUD ─────────────────────────────────────────────────────────────
+        struct TransactionBinding {
+            std::string principal;
+            std::string credential_id;
+        };
 
-        grpc::Status Create(
-            grpc::ServerContext*  /*ctx*/,
-            const CreateRequest*  req,
-            CreateResponse*       resp
-        ) override {
-            if (req->collection().empty() || req->key().empty()) {
-                resp->set_success(false);
-                resp->mutable_error()->set_code(400);
-                resp->mutable_error()->set_message("collection and key are required");
-                return grpc::Status::OK;
+        grpc::Status authenticate(
+            const grpc::ServerContext* context,
+            AuthMiddleware::VerifiedIdentity& identity,
+            std::string_view scope) const {
+            if (!context || !auth_) {
+                return {grpc::StatusCode::FAILED_PRECONDITION,
+                        "Core gRPC transport authentication is not configured"};
             }
-            if (!db_) {
-                return grpc::Status(grpc::StatusCode::UNAVAILABLE, "storage not available");
+            const auto range =
+                context->client_metadata().equal_range("authorization");
+            if (std::distance(range.first, range.second) != 1) {
+                return {grpc::StatusCode::UNAUTHENTICATED,
+                        "Exactly one bearer credential is required"};
             }
-            const std::string skey = storageKey(req->collection(), req->key());
-            const std::string data(req->data().begin(), req->data().end());
-
-            bool ok = false;
-            if (!req->transaction_id().empty() && txn_mgr_) {
-                try {
-                    const auto tid = std::stoull(req->transaction_id());
-                    auto txn = txn_mgr_->getTransaction(tid);
-                    if (txn) {
-                        const std::vector<uint8_t> raw(data.begin(), data.end());
-                        // Use RocksDB-level transaction wrapper for the write,
-                        // keeping the TransactionManager session alive for commit/rollback.
-                        auto rwt = db_->beginTransaction();
-                        if (rwt && rwt->isActive()) {
-                            ok = rwt->put(skey, raw) && rwt->commit();
-                        } else {
-                            ok = db_->put(skey, data);
-                        }
-                    } else {
-                        ok = db_->put(skey, data);
-                    }
-                } catch (const std::exception& ex) {
-                    THEMIS_WARN("Create: transaction lookup failed: {}", ex.what());
-                    ok = db_->put(skey, data);
+            const auto& credential = range.first->second;
+            const auto token = AuthMiddleware::extractBearerToken(
+                std::string_view(credential.data(), credential.size()));
+            if (!token) {
+                return {grpc::StatusCode::UNAUTHENTICATED,
+                        "Invalid bearer credential"};
+            }
+            try {
+                identity = auth_->authenticateCredential("bearer", *token);
+                const auto decision = auth_->authorize(*token, scope);
+                if (!identity.valid || identity.subject.empty() ||
+                    !decision.authorized ||
+                    decision.user_id != identity.subject ||
+                    decision.tenant_id != identity.tenant_id) {
+                    return {
+                        decision.failure ==
+                                AuthMiddleware::AuthResult::Failure::ValidatorUnavailable
+                            ? grpc::StatusCode::UNAVAILABLE
+                            : grpc::StatusCode::UNAUTHENTICATED,
+                        "Core gRPC application authorization denied"};
                 }
-            } else {
-                ok = db_->put(skey, data);
+            } catch (const std::exception&) {
+                return {grpc::StatusCode::UNAVAILABLE,
+                        "Core gRPC credential validator unavailable"};
             }
-
-            resp->set_success(ok);
-            resp->set_key(req->key());
-            resp->set_timestamp(std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::system_clock::now().time_since_epoch()).count());
-            if (!ok) {
-                resp->mutable_error()->set_code(500);
-                resp->mutable_error()->set_message("storage write failed");
+            if (entity_tenant_id_.empty() ||
+                identity.tenant_id != entity_tenant_id_) {
+                return {grpc::StatusCode::PERMISSION_DENIED,
+                        "Credential tenant does not match the configured database tenant"};
             }
             return grpc::Status::OK;
         }
 
-        grpc::Status Read(
-            grpc::ServerContext* /*ctx*/,
-            const ReadRequest*   req,
-            ReadResponse*        resp
+        grpc::Status authorizeCollection(
+            const AuthMiddleware::VerifiedIdentity& identity,
+            std::string_view collection,
+            std::string_view action) const {
+            if (!policy_engine_) {
+                return {grpc::StatusCode::FAILED_PRECONDITION,
+                        "Core gRPC tenant collection policy is not configured"};
+            }
+            const auto decision = policy_engine_->authorizeTenantCollection(
+                identity.subject, identity.tenant_id, collection, action);
+            if (!decision.allowed || !decision.grant ||
+                decision.grant->tenant_id != entity_tenant_id_ ||
+                decision.grant->principal != identity.subject ||
+                decision.grant->collection != collection ||
+                decision.grant->action != action) {
+                return {grpc::StatusCode::PERMISSION_DENIED,
+                        "Exact tenant collection grant denied"};
+            }
+            return grpc::Status::OK;
+        }
+
+        grpc::Status resolveTransaction(
+            const std::string& encoded_id,
+            const AuthMiddleware::VerifiedIdentity& identity,
+            std::shared_ptr<TransactionManager::Transaction>& transaction,
+            TransactionManager::TransactionId& transaction_id) const {
+            if (encoded_id.empty()) {
+                return {grpc::StatusCode::INVALID_ARGUMENT,
+                        "transaction_id is required for Core CRUD and batch operations"};
+            }
+            const auto parsed = parseTransactionId(encoded_id);
+            if (!parsed || *parsed == 0) {
+                return {grpc::StatusCode::INVALID_ARGUMENT,
+                        "invalid transaction_id"};
+            }
+            transaction_id = *parsed;
+            if (!txn_mgr_) {
+                return {grpc::StatusCode::FAILED_PRECONDITION,
+                        "transaction manager not available"};
+            }
+            const auto state = txn_mgr_->getSessionState(transaction_id);
+            if (state == TransactionManager::SessionState::Completed) {
+                return {grpc::StatusCode::FAILED_PRECONDITION,
+                        "transaction_id refers to a finished transaction"};
+            }
+            if (state == TransactionManager::SessionState::Unknown) {
+                return {grpc::StatusCode::NOT_FOUND,
+                        "transaction_id is unknown"};
+            }
+            transaction = txn_mgr_->getTransaction(transaction_id);
+            if (!transaction || transaction->isFinished() ||
+                transaction->getTenantId() != identity.tenant_id) {
+                return {grpc::StatusCode::FAILED_PRECONDITION,
+                        "transaction is not active for the authenticated tenant"};
+            }
+            std::lock_guard<std::mutex> lock(binding_mutex_);
+            const auto binding = transaction_bindings_.find(transaction_id);
+            if (binding == transaction_bindings_.end() ||
+                binding->second.principal != identity.subject ||
+                binding->second.credential_id != identity.credential_id) {
+                return {grpc::StatusCode::PERMISSION_DENIED,
+                        "transaction is not owned by the authenticated principal"};
+            }
+            return grpc::Status::OK;
+        }
+
+        static grpc::Status transactionError(
+            const TransactionManager::Status& status,
+            grpc::StatusCode fallback =
+                grpc::StatusCode::FAILED_PRECONDITION) {
+            return {fallback, status.message};
+        }
+
+        grpc::Status stageOutboxPut(
+            const std::shared_ptr<TransactionManager::Transaction>& transaction,
+            std::string_view collection,
+            std::string_view key,
+            const std::string& entity_json,
+            bool update,
+            std::uint64_t batch_index,
+            std::uint64_t batch_size) {
+            nlohmann::json payload{
+                {"representation", "entity-v1"},
+                {"collection", std::string(collection)},
+                {"primary_key", std::string(key)},
+                {"entity", nlohmann::json::parse(entity_json)},
+                {"batch_id", std::to_string(transaction->getId())},
+                {"batch_index", batch_index},
+                {"batch_size", batch_size},
+            };
+            TransactionManager::TransactionId operation_id = 0;
+            const auto status = transaction->stageEntityWALOutbox(
+                update ? "UPDATE" : "INSERT", payload.dump(), operation_id);
+            if (!status.ok) {
+                (void)transaction->rollbackOutcome();
+                return transactionError(
+                    status, grpc::StatusCode::INTERNAL);
+            }
+            return grpc::Status::OK;
+        }
+
+        grpc::Status stageOutboxDelete(
+            const std::shared_ptr<TransactionManager::Transaction>& transaction,
+            std::string_view collection,
+            std::string_view key,
+            std::uint64_t batch_index,
+            std::uint64_t batch_size) {
+            nlohmann::json payload{
+                {"representation", "entity-v1"},
+                {"collection", std::string(collection)},
+                {"primary_key", std::string(key)},
+                {"batch_id", std::to_string(transaction->getId())},
+                {"batch_index", batch_index},
+                {"batch_size", batch_size},
+            };
+            TransactionManager::TransactionId operation_id = 0;
+            const auto status = transaction->stageEntityWALOutbox(
+                "DELETE", payload.dump(), operation_id);
+            if (!status.ok) {
+                (void)transaction->rollbackOutcome();
+                return transactionError(
+                    status, grpc::StatusCode::INTERNAL);
+            }
+            return grpc::Status::OK;
+        }
+
+        // ── CRUD ─────────────────────────────────────────────────────────────
+
+        grpc::Status Create(
+            grpc::ServerContext*  ctx,
+            const CreateRequest*  req,
+            CreateResponse*       resp
         ) override {
+            AuthMiddleware::VerifiedIdentity identity;
+            auto status = authenticate(ctx, identity, "data:write");
+            if (!status.ok()) return status;
             if (req->collection().empty() || req->key().empty()) {
                 resp->set_success(false);
                 resp->mutable_error()->set_code(400);
                 resp->mutable_error()->set_message("collection and key are required");
                 return grpc::Status::OK;
             }
-            if (!db_) {
-                return grpc::Status(grpc::StatusCode::UNAVAILABLE, "storage not available");
+            status = authorizeCollection(identity, req->collection(), "write");
+            if (!status.ok()) return status;
+            std::shared_ptr<TransactionManager::Transaction> transaction;
+            TransactionManager::TransactionId transaction_id = 0;
+            status = resolveTransaction(
+                req->transaction_id(), identity, transaction, transaction_id);
+            if (!status.ok()) return status;
+            try {
+                auto existing =
+                    transaction->readEntityJsonChecked(req->collection(), req->key());
+                if (!existing) {
+                    (void)transaction->rollbackOutcome();
+                    return {grpc::StatusCode::INTERNAL,
+                            existing.error().message()};
+                }
+                if (*existing) {
+                    return {grpc::StatusCode::ALREADY_EXISTS,
+                            "document already exists"};
+                }
+                auto entity = BaseEntity::fromJson(
+                    req->key(), std::string(req->data().begin(), req->data().end()));
+                entity.setField("tenant_id", identity.tenant_id);
+                const auto staged = transaction->putEntity(
+                    req->collection(), entity,
+                    {identity.tenant_id, identity.subject,
+                     std::to_string(transaction_id), 0, 1});
+                if (!staged.ok) {
+                    (void)transaction->rollbackOutcome();
+                    return transactionError(staged);
+                }
+                status = stageOutboxPut(
+                    transaction, req->collection(), req->key(),
+                    entity.toJson(), false, 0, 1);
+                if (!status.ok()) return status;
+            } catch (const std::exception& ex) {
+                (void)transaction->rollbackOutcome();
+                return {grpc::StatusCode::INVALID_ARGUMENT, ex.what()};
             }
-            const std::string skey = storageKey(req->collection(), req->key());
-            auto val = db_->get(skey);
-            if (!val) {
-                return grpc::Status(
-                    grpc::StatusCode::INTERNAL, val.error().message());
+            resp->set_success(true);
+            resp->set_key(req->key());
+            resp->set_timestamp(std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count());
+            return grpc::Status::OK;
+        }
+
+        grpc::Status Read(
+            grpc::ServerContext* ctx,
+            const ReadRequest*   req,
+            ReadResponse*        resp
+        ) override {
+            AuthMiddleware::VerifiedIdentity identity;
+            auto status = authenticate(ctx, identity, "data:read");
+            if (!status.ok()) return status;
+            if (req->collection().empty() || req->key().empty()) {
+                resp->set_success(false);
+                resp->mutable_error()->set_code(400);
+                resp->mutable_error()->set_message("collection and key are required");
+                return grpc::Status::OK;
             }
-            if (!val.value()) {
+            status = authorizeCollection(identity, req->collection(), "read");
+            if (!status.ok()) return status;
+            std::shared_ptr<TransactionManager::Transaction> transaction;
+            TransactionManager::TransactionId transaction_id = 0;
+            status = resolveTransaction(
+                req->transaction_id(), identity, transaction, transaction_id);
+            if (!status.ok()) return status;
+            auto value =
+                transaction->readEntityJsonChecked(req->collection(), req->key());
+            if (!value) {
+                (void)transaction->rollbackOutcome();
+                return {grpc::StatusCode::INTERNAL, value.error().message()};
+            }
+            if (!*value) {
                 resp->set_success(false);
                 resp->mutable_error()->set_code(404);
                 resp->mutable_error()->set_message("document not found");
@@ -283,129 +485,230 @@ private:
             auto* doc = resp->mutable_document();
             doc->set_collection(req->collection());
             doc->set_key(req->key());
-            doc->set_data(val.value()->data(), val.value()->size());
+            doc->set_data((*value)->data(), (*value)->size());
             return grpc::Status::OK;
         }
 
         grpc::Status Update(
-            grpc::ServerContext*  /*ctx*/,
+            grpc::ServerContext*  ctx,
             const UpdateRequest*  req,
             UpdateResponse*       resp
         ) override {
+            AuthMiddleware::VerifiedIdentity identity;
+            auto status = authenticate(ctx, identity, "data:write");
+            if (!status.ok()) return status;
             if (req->collection().empty() || req->key().empty()) {
                 resp->set_success(false);
                 resp->mutable_error()->set_code(400);
                 resp->mutable_error()->set_message("collection and key are required");
                 return grpc::Status::OK;
             }
-            if (!db_) {
-                return grpc::Status(grpc::StatusCode::UNAVAILABLE, "storage not available");
-            }
-            const std::string skey = storageKey(req->collection(), req->key());
-            const std::string data(req->data().begin(), req->data().end());
-
-            // Existence check when create_if_missing is false.
+            status = authorizeCollection(identity, req->collection(), "write");
+            if (!status.ok()) return status;
+            std::shared_ptr<TransactionManager::Transaction> transaction;
+            TransactionManager::TransactionId transaction_id = 0;
+            status = resolveTransaction(
+                req->transaction_id(), identity, transaction, transaction_id);
+            if (!status.ok()) return status;
             if (!req->create_if_missing()) {
-                auto existing = db_->get(skey);
+                auto existing =
+                    transaction->readEntityJsonChecked(
+                        req->collection(), req->key());
                 if (!existing) {
-                    return grpc::Status(
-                        grpc::StatusCode::INTERNAL,
-                        existing.error().message());
+                    (void)transaction->rollbackOutcome();
+                    return {grpc::StatusCode::INTERNAL,
+                            existing.error().message()};
                 }
-                if (!existing.value()) {
+                if (!*existing) {
                     resp->set_success(false);
                     resp->mutable_error()->set_code(404);
                     resp->mutable_error()->set_message("document not found");
                     return grpc::Status::OK;
                 }
             }
-
-            bool ok = db_->put(skey, data);
-            resp->set_success(ok);
+            try {
+                auto entity = BaseEntity::fromJson(
+                    req->key(), std::string(req->data().begin(), req->data().end()));
+                entity.setField("tenant_id", identity.tenant_id);
+                auto before =
+                    transaction->readEntityJsonChecked(
+                        req->collection(), req->key());
+                if (!before) {
+                    (void)transaction->rollbackOutcome();
+                    return {grpc::StatusCode::INTERNAL,
+                            before.error().message()};
+                }
+                const auto staged = transaction->putEntity(
+                    req->collection(), entity,
+                    {identity.tenant_id, identity.subject,
+                     std::to_string(transaction_id), 0, 1});
+                if (!staged.ok) {
+                    (void)transaction->rollbackOutcome();
+                    return transactionError(staged);
+                }
+                status = stageOutboxPut(
+                    transaction, req->collection(), req->key(),
+                    entity.toJson(), before.value().has_value(), 0, 1);
+                if (!status.ok()) return status;
+            } catch (const std::exception& ex) {
+                (void)transaction->rollbackOutcome();
+                return {grpc::StatusCode::INVALID_ARGUMENT, ex.what()};
+            }
+            resp->set_success(true);
             resp->set_key(req->key());
             resp->set_timestamp(std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count());
-            if (!ok) {
-                resp->mutable_error()->set_code(500);
-                resp->mutable_error()->set_message("storage write failed");
-            }
             return grpc::Status::OK;
         }
 
         grpc::Status Delete(
-            grpc::ServerContext*  /*ctx*/,
+            grpc::ServerContext*  ctx,
             const DeleteRequest*  req,
             DeleteResponse*       resp
         ) override {
+            AuthMiddleware::VerifiedIdentity identity;
+            auto status = authenticate(ctx, identity, "data:write");
+            if (!status.ok()) return status;
             if (req->collection().empty() || req->key().empty()) {
                 resp->set_success(false);
                 resp->mutable_error()->set_code(400);
                 resp->mutable_error()->set_message("collection and key are required");
                 return grpc::Status::OK;
             }
-            if (!db_) {
-                return grpc::Status(grpc::StatusCode::UNAVAILABLE, "storage not available");
+            status = authorizeCollection(identity, req->collection(), "delete");
+            if (!status.ok()) return status;
+            std::shared_ptr<TransactionManager::Transaction> transaction;
+            TransactionManager::TransactionId transaction_id = 0;
+            status = resolveTransaction(
+                req->transaction_id(), identity, transaction, transaction_id);
+            if (!status.ok()) return status;
+            auto existing =
+                transaction->readEntityJsonChecked(req->collection(), req->key());
+            if (!existing) {
+                (void)transaction->rollbackOutcome();
+                return {grpc::StatusCode::INTERNAL, existing.error().message()};
             }
-            const std::string skey = storageKey(req->collection(), req->key());
-            bool ok = db_->del(skey);
-            resp->set_success(ok);
-            if (!ok) {
+            if (!*existing) {
+                resp->set_success(false);
                 resp->mutable_error()->set_code(404);
-                resp->mutable_error()->set_message("document not found or delete failed");
+                resp->mutable_error()->set_message("document not found");
+                return grpc::Status::OK;
             }
+            const auto staged = transaction->eraseEntity(
+                req->collection(), req->key(),
+                {identity.tenant_id, identity.subject,
+                 std::to_string(transaction_id), 0, 1});
+            if (!staged.ok) {
+                (void)transaction->rollbackOutcome();
+                return transactionError(staged);
+            }
+            status = stageOutboxDelete(
+                transaction, req->collection(), req->key(), 0, 1);
+            if (!status.ok()) return status;
+            resp->set_success(true);
             return grpc::Status::OK;
         }
 
         // ── Batch CRUD ───────────────────────────────────────────────────────
 
         grpc::Status BatchCreate(
-            grpc::ServerContext*       /*ctx*/,
+            grpc::ServerContext*       ctx,
             const BatchCreateRequest*  req,
             BatchCreateResponse*       resp
         ) override {
-            if (!db_) {
-                return grpc::Status(grpc::StatusCode::UNAVAILABLE, "storage not available");
-            }
+            AuthMiddleware::VerifiedIdentity identity;
+            auto status = authenticate(ctx, identity, "data:write");
+            if (!status.ok()) return status;
+            std::shared_ptr<TransactionManager::Transaction> transaction;
+            TransactionManager::TransactionId transaction_id = 0;
+            status = resolveTransaction(
+                req->transaction_id(), identity, transaction, transaction_id);
+            if (!status.ok()) return status;
             int created = 0;
             for (const auto& doc : req->documents()) {
-                if (doc.collection().empty() || doc.key().empty()) {
-                  continue;
+                const std::string collection =
+                    doc.collection().empty() ? req->collection() : doc.collection();
+                status = authorizeCollection(identity, collection, "write");
+                if (!status.ok() || collection.empty() || doc.key().empty()) {
+                    (void)transaction->rollbackOutcome();
+                    return status.ok()
+                        ? grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                                       "collection and key are required for every document")
+                        : status;
                 }
-                const std::string skey = storageKey(doc.collection().empty()
-                    ? req->collection() : doc.collection(), doc.key());
-                const std::string data(doc.data().begin(), doc.data().end());
-                if (db_->put(skey, data)) {
-                    resp->add_keys(doc.key());
-                    ++created;
+                auto existing =
+                    transaction->readEntityJsonChecked(collection, doc.key());
+                if (!existing) {
+                    (void)transaction->rollbackOutcome();
+                    return {grpc::StatusCode::INTERNAL,
+                            existing.error().message()};
                 }
+                if (*existing) {
+                    (void)transaction->rollbackOutcome();
+                    return {grpc::StatusCode::ALREADY_EXISTS,
+                            "batch document already exists: " + doc.key()};
+                }
+                try {
+                    auto entity = BaseEntity::fromJson(
+                        doc.key(), std::string(doc.data().begin(), doc.data().end()));
+                    entity.setField("tenant_id", identity.tenant_id);
+                    const auto staged = transaction->putEntity(
+                        collection, entity,
+                        {identity.tenant_id, identity.subject,
+                         std::to_string(transaction_id),
+                         static_cast<std::uint64_t>(created),
+                         static_cast<std::uint64_t>(req->documents_size())});
+                    if (!staged.ok) {
+                        (void)transaction->rollbackOutcome();
+                        return transactionError(staged);
+                    }
+                    status = stageOutboxPut(
+                        transaction, collection, doc.key(), entity.toJson(),
+                        false, static_cast<std::uint64_t>(created),
+                        static_cast<std::uint64_t>(req->documents_size()));
+                    if (!status.ok()) return status;
+                } catch (const std::exception& ex) {
+                    (void)transaction->rollbackOutcome();
+                    return {grpc::StatusCode::INVALID_ARGUMENT, ex.what()};
+                }
+                resp->add_keys(doc.key());
+                ++created;
             }
-            resp->set_success(created > 0 || req->documents().empty());
+            resp->set_success(true);
             resp->set_created_count(created);
             return grpc::Status::OK;
         }
 
         grpc::Status BatchRead(
-            grpc::ServerContext*     /*ctx*/,
+            grpc::ServerContext*     ctx,
             const BatchReadRequest*  req,
             BatchReadResponse*       resp
         ) override {
-            if (!db_) {
-                return grpc::Status(grpc::StatusCode::UNAVAILABLE, "storage not available");
-            }
+            AuthMiddleware::VerifiedIdentity identity;
+            auto status = authenticate(ctx, identity, "data:read");
+            if (!status.ok()) return status;
+            status = authorizeCollection(identity, req->collection(), "read");
+            if (!status.ok()) return status;
+            std::shared_ptr<TransactionManager::Transaction> transaction;
+            TransactionManager::TransactionId transaction_id = 0;
+            status = resolveTransaction(
+                req->transaction_id(), identity, transaction, transaction_id);
+            if (!status.ok()) return status;
             for (const auto& key : req->keys()) {
-                const std::string skey = storageKey(req->collection(), key);
-                auto val = db_->get(skey);
-                if (!val) {
+                auto value =
+                    transaction->readEntityJsonChecked(req->collection(), key);
+                if (!value) {
                     resp->clear_documents();
                     resp->set_success(false);
-                    return grpc::Status(
-                        grpc::StatusCode::INTERNAL, val.error().message());
+                    (void)transaction->rollbackOutcome();
+                    return {grpc::StatusCode::INTERNAL,
+                            value.error().message()};
                 }
-                if (val.value()) {
+                if (*value) {
                     auto* doc = resp->add_documents();
                     doc->set_collection(req->collection());
                     doc->set_key(key);
-                    doc->set_data(val.value()->data(), val.value()->size());
+                    doc->set_data((*value)->data(), (*value)->size());
                 }
             }
             resp->set_success(true);
@@ -413,46 +716,115 @@ private:
         }
 
         grpc::Status BatchUpdate(
-            grpc::ServerContext*       /*ctx*/,
+            grpc::ServerContext*       ctx,
             const BatchUpdateRequest*  req,
             BatchUpdateResponse*       resp
         ) override {
-            if (!db_) {
-                return grpc::Status(grpc::StatusCode::UNAVAILABLE, "storage not available");
-            }
+            AuthMiddleware::VerifiedIdentity identity;
+            auto status = authenticate(ctx, identity, "data:write");
+            if (!status.ok()) return status;
+            std::shared_ptr<TransactionManager::Transaction> transaction;
+            TransactionManager::TransactionId transaction_id = 0;
+            status = resolveTransaction(
+                req->transaction_id(), identity, transaction, transaction_id);
+            if (!status.ok()) return status;
             int updated = 0;
             for (const auto& doc : req->documents()) {
-                if (doc.key().empty()) {
-                  continue;
+                const std::string collection =
+                    doc.collection().empty() ? req->collection() : doc.collection();
+                status = authorizeCollection(identity, collection, "write");
+                if (!status.ok() || collection.empty() || doc.key().empty()) {
+                    (void)transaction->rollbackOutcome();
+                    return status.ok()
+                        ? grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                                       "collection and key are required")
+                        : status;
                 }
-                const std::string col = doc.collection().empty() ? req->collection() : doc.collection();
-                const std::string skey = storageKey(col, doc.key());
-                const std::string data(doc.data().begin(), doc.data().end());
-                if (db_->put(skey, data)) {
-                  ++updated;
+                try {
+                    auto entity = BaseEntity::fromJson(
+                        doc.key(), std::string(doc.data().begin(), doc.data().end()));
+                    entity.setField("tenant_id", identity.tenant_id);
+                    auto existing =
+                        transaction->readEntityJsonChecked(collection, doc.key());
+                    if (!existing) {
+                        (void)transaction->rollbackOutcome();
+                        return {grpc::StatusCode::INTERNAL,
+                                existing.error().message()};
+                    }
+                    const auto staged = transaction->putEntity(
+                        collection, entity,
+                        {identity.tenant_id, identity.subject,
+                         std::to_string(transaction_id),
+                         static_cast<std::uint64_t>(updated),
+                         static_cast<std::uint64_t>(req->documents_size())});
+                    if (!staged.ok) {
+                        (void)transaction->rollbackOutcome();
+                        return transactionError(staged);
+                    }
+                    status = stageOutboxPut(
+                        transaction, collection, doc.key(), entity.toJson(),
+                        existing.value().has_value(),
+                        static_cast<std::uint64_t>(updated),
+                        static_cast<std::uint64_t>(req->documents_size()));
+                    if (!status.ok()) return status;
+                } catch (const std::exception& ex) {
+                    (void)transaction->rollbackOutcome();
+                    return {grpc::StatusCode::INVALID_ARGUMENT, ex.what()};
                 }
+                ++updated;
             }
-            resp->set_success(updated > 0 || req->documents().empty());
+            resp->set_success(true);
             resp->set_updated_count(updated);
             return grpc::Status::OK;
         }
 
         grpc::Status BatchDelete(
-            grpc::ServerContext*       /*ctx*/,
+            grpc::ServerContext*       ctx,
             const BatchDeleteRequest*  req,
             BatchDeleteResponse*       resp
         ) override {
-            if (!db_) {
-                return grpc::Status(grpc::StatusCode::UNAVAILABLE, "storage not available");
-            }
+            AuthMiddleware::VerifiedIdentity identity;
+            auto status = authenticate(ctx, identity, "data:write");
+            if (!status.ok()) return status;
+            status = authorizeCollection(identity, req->collection(), "delete");
+            if (!status.ok()) return status;
+            std::shared_ptr<TransactionManager::Transaction> transaction;
+            TransactionManager::TransactionId transaction_id = 0;
+            status = resolveTransaction(
+                req->transaction_id(), identity, transaction, transaction_id);
+            if (!status.ok()) return status;
             int deleted = 0;
             for (const auto& key : req->keys()) {
-                const std::string skey = storageKey(req->collection(), key);
-                if (db_->del(skey)) {
-                  ++deleted;
+                auto existing =
+                    transaction->readEntityJsonChecked(req->collection(), key);
+                if (!existing) {
+                    (void)transaction->rollbackOutcome();
+                    return {grpc::StatusCode::INTERNAL,
+                            existing.error().message()};
                 }
+                if (!*existing) {
+                    (void)transaction->rollbackOutcome();
+                    return {grpc::StatusCode::NOT_FOUND,
+                            "batch document not found: " + key};
+                }
+                const auto staged = transaction->eraseEntity(
+                    req->collection(), key,
+                    {identity.tenant_id, identity.subject,
+                     std::to_string(transaction_id),
+                     static_cast<std::uint64_t>(deleted),
+                     static_cast<std::uint64_t>(req->keys_size())});
+                if (!staged.ok) {
+                    (void)transaction->rollbackOutcome();
+                    return transactionError(staged);
+                }
+                status = stageOutboxDelete(
+                    transaction, req->collection(), key,
+                    static_cast<std::uint64_t>(deleted),
+                    static_cast<std::uint64_t>(req->keys_size()));
+                if (!status.ok()) return status;
+                ++deleted;
             }
-            resp->set_success(deleted > 0 || req->keys().empty());
+            resp->set_success(true);
             resp->set_deleted_count(deleted);
             return grpc::Status::OK;
         }
@@ -460,10 +832,15 @@ private:
         // ── Transactions ─────────────────────────────────────────────────────
 
         grpc::Status BeginTransaction(
-            grpc::ServerContext*              /*ctx*/,
+            grpc::ServerContext*              ctx,
             const BeginTransactionRequest*    req,
             BeginTransactionResponse*         resp
         ) override {
+            AuthMiddleware::VerifiedIdentity identity;
+            const auto auth_status = authenticate(ctx, identity, "data:read");
+            if (!auth_status.ok()) {
+                return auth_status;
+            }
             // These names were used by the former outbound 2PC adapter, but a
             // local BeginTransaction cannot prepare distributed writes or
             // bind a coordinator transaction ID.  Reject legacy requests
@@ -508,12 +885,25 @@ private:
                     default:
                         iso = themis::IsolationLevel::ReadCommitted; break;
                 }
-                const auto tid = txn_mgr_->beginTransaction(iso);
+                const auto tid =
+                    txn_mgr_->beginTransaction(identity.tenant_id, iso);
+                if (tid == 0) {
+                    resp->set_success(false);
+                    resp->mutable_error()->set_code(400);
+                    resp->mutable_error()->set_message(
+                        "configured tenant is not a valid transaction namespace");
+                    return grpc::Status::OK;
+                }
                 if (req->timeout_ms() > 0) {
                     auto txn = txn_mgr_->getTransaction(tid);
                     if (txn) {
                         txn->setTimeout(std::chrono::milliseconds(req->timeout_ms()));
                     }
+                }
+                {
+                    std::lock_guard<std::mutex> lock(binding_mutex_);
+                    transaction_bindings_[tid] = TransactionBinding{
+                        identity.subject, identity.credential_id};
                 }
                 resp->set_success(true);
                 resp->set_transaction_id(std::to_string(tid));
@@ -526,10 +916,13 @@ private:
         }
 
         grpc::Status CommitTransaction(
-            grpc::ServerContext*              /*ctx*/,
+            grpc::ServerContext*              ctx,
             const CommitTransactionRequest*   req,
             CommitTransactionResponse*        resp
         ) override {
+            AuthMiddleware::VerifiedIdentity identity;
+            auto status = authenticate(ctx, identity, "data:read");
+            if (!status.ok()) return status;
             if (!txn_mgr_) {
                 return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
                                     "transaction manager not available");
@@ -542,11 +935,16 @@ private:
                 return grpc::Status::OK;
             }
             try {
-                auto status = txn_mgr_->commitTransaction(*tid);
-                resp->set_success(status.ok);
-                if (!status.ok) {
+                std::shared_ptr<TransactionManager::Transaction> transaction;
+                TransactionManager::TransactionId parsed_id = 0;
+                status = resolveTransaction(
+                    req->transaction_id(), identity, transaction, parsed_id);
+                if (!status.ok()) return status;
+                auto final_status = txn_mgr_->commitTransaction(*tid);
+                resp->set_success(final_status.ok);
+                if (!final_status.ok) {
                     resp->mutable_error()->set_code(409);
-                    resp->mutable_error()->set_message(status.message);
+                    resp->mutable_error()->set_message(final_status.message);
                 } else {
                     resp->set_commit_timestamp(
                         std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -561,10 +959,13 @@ private:
         }
 
         grpc::Status RollbackTransaction(
-            grpc::ServerContext*                /*ctx*/,
+            grpc::ServerContext*                ctx,
             const RollbackTransactionRequest*   req,
             RollbackTransactionResponse*        resp
         ) override {
+            AuthMiddleware::VerifiedIdentity identity;
+            auto status = authenticate(ctx, identity, "data:read");
+            if (!status.ok()) return status;
             if (!txn_mgr_) {
                 return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
                                     "transaction manager not available");
@@ -577,11 +978,22 @@ private:
                 return grpc::Status::OK;
             }
             try {
-                const bool ok = txn_mgr_->rollbackTransaction(*tid);
+                std::shared_ptr<TransactionManager::Transaction> transaction;
+                TransactionManager::TransactionId parsed_id = 0;
+                status = resolveTransaction(
+                    req->transaction_id(), identity, transaction, parsed_id);
+                if (!status.ok()) return status;
+                const auto outcome =
+                    txn_mgr_->rollbackTransactionOutcome(*tid);
+                const bool ok =
+                    outcome == TransactionManager::RollbackOutcome::RolledBack ||
+                    outcome == TransactionManager::RollbackOutcome::
+                                  RolledBackCompensationPending;
                 resp->set_success(ok);
                 if (!ok) {
                     resp->mutable_error()->set_code(404);
-                    resp->mutable_error()->set_message("transaction not found or already completed");
+                    resp->mutable_error()->set_message(
+                        "transaction rollback was not confirmed");
                 }
             } catch (const std::exception& ex) {
                 resp->set_success(false);
@@ -715,6 +1127,9 @@ private:
             const ScanRequest*                  req,
             grpc::ServerWriter<ScanResult>*     writer
         ) override {
+            AuthMiddleware::VerifiedIdentity identity;
+            auto status = authenticate(ctx, identity, "data:read");
+            if (!status.ok()) return status;
             if (req->collection().empty()) {
                 return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                                     "collection is required");
@@ -723,9 +1138,22 @@ private:
                 return grpc::Status(grpc::StatusCode::UNAVAILABLE,
                                     "storage not available");
             }
-            const std::string prefix = req->collection() + ":";
+            status = authorizeCollection(
+                identity, req->collection(), "read");
+            if (!status.ok()) return status;
+            std::shared_ptr<TransactionManager::Transaction> transaction;
+            TransactionManager::TransactionId transaction_id = 0;
+            status = resolveTransaction(
+                req->transaction_id(), identity, transaction, transaction_id);
+            if (!status.ok()) return status;
+            const std::string table =
+                "tenant:" + identity.tenant_id + ":" + req->collection();
+            const std::string prefix =
+                KeySchema::makeRelationalKey(table, {});
             bool cancelled = false;
-            db_->scanPrefix(prefix, [&](std::string_view raw_key, std::string_view value) -> bool {
+            const auto scan = transaction->scanPrefix(
+                prefix,
+                [&](std::string_view raw_key, std::string_view value) -> bool {
                 if (ctx->IsCancelled()) { cancelled = true; return false; }
                 // Strip prefix to recover doc key.
                 const std::string doc_key(raw_key.size() > prefix.size()
@@ -736,12 +1164,23 @@ private:
                 auto* doc = sr.mutable_document();
                 doc->set_collection(req->collection());
                 doc->set_key(doc_key);
-                doc->set_data(value.data(),value.size());
+                try {
+                    const std::vector<std::uint8_t> blob(
+                        value.begin(), value.end());
+                    doc->set_data(BaseEntity(doc_key, blob).toJson());
+                } catch (const std::exception&) {
+                    return false;
+                }
                 sr.set_has_more(true);
-                writer->Write(sr);
-                return true; // continue
+                return writer->Write(sr);
             });
-            (void)cancelled;
+            if (!scan) {
+                (void)transaction->rollbackOutcome();
+                return {grpc::StatusCode::INTERNAL, scan.error().message()};
+            }
+            if (cancelled) {
+                return {grpc::StatusCode::CANCELLED, "Scan cancelled"};
+            }
             return grpc::Status::OK;
         }
 
@@ -749,7 +1188,14 @@ private:
         std::shared_ptr<RocksDBWrapper>       db_;
         std::shared_ptr<TransactionManager>   txn_mgr_;
         std::shared_ptr<AQLEngine>            aql_engine_;
+        std::shared_ptr<AuthMiddleware>       auth_;
+        PolicyEngine*                         policy_engine_{nullptr};
+        std::string                           entity_tenant_id_;
         std::chrono::steady_clock::time_point start_time_;
+        mutable std::mutex                    binding_mutex_;
+        std::unordered_map<
+            TransactionManager::TransactionId,
+            TransactionBinding>                transaction_bindings_;
     };
 
     ServiceImpl service_;
@@ -761,12 +1207,21 @@ ThemisCoreServiceImpl::ThemisCoreServiceImpl(
     std::shared_ptr<RocksDBWrapper>    db,
     std::shared_ptr<TransactionManager> txn_mgr,
     std::shared_ptr<AQLEngine>          aql_engine)
+    : ThemisCoreServiceImpl(
+          std::move(db), std::move(txn_mgr), std::move(aql_engine), HostConfig{}) {}
+
+ThemisCoreServiceImpl::ThemisCoreServiceImpl(
+    std::shared_ptr<RocksDBWrapper> db,
+    std::shared_ptr<TransactionManager> txn_mgr,
+    std::shared_ptr<AQLEngine> aql_engine,
+    HostConfig host)
     : db_(std::move(db))
     , txn_mgr_(std::move(txn_mgr))
     , aql_engine_(std::move(aql_engine))
 {
 #if THEMIS_HAS_CORE_GRPC
-    impl_ = std::make_unique<Impl>(db_, txn_mgr_, aql_engine_);
+    impl_ = std::make_unique<Impl>(
+        db_, txn_mgr_, aql_engine_, std::move(host));
     THEMIS_INFO("ThemisCoreServiceImpl: initialized with gRPC protocol support");
 #else
     ServiceInstanceFn fn;

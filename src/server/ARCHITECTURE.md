@@ -877,6 +877,18 @@ condition-variable helper, and a non-positive configured interval is rejected
 when retention is enabled. `ShardRepairEngine::stop()` wakes its worker and
 directly joins it rather than detaching a timed-out worker.
 
+Partial startup follows the same dependency boundary. The composition root
+uses `ProcessStartupLifecycle` as local RAII state, registering cleanup
+immediately after RocksDB, HSM, outbox, shipping, handler/HTTP, repair and gRPC
+resources are acquired. Destruction runs those actions once in reverse order:
+listeners and workers stop before handlers, HSM or storage are released. Local
+RESP3, PostgreSQL and retention owners remain responsible for their own joined
+transport/worker teardown. Cleanup continues after one owner reports an error,
+and repeated rollback is a no-op. Startup fault checkpoints report failures
+through the same `HostReadiness` inventory, so no ready banner or partial-ready
+state is possible after a phase failure. This is process-local composition
+infrastructure, not a global service registry or compatibility wrapper.
+
 This is the preferred composition pattern for shared resources: the composition
 root owns the database lifetime, servers stop intake and drain their own work,
 and process-owned workers are quiesced before their borrowed providers are

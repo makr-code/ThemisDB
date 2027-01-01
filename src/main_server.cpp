@@ -128,6 +128,7 @@
 #include "server/raid_config.h"
 #include "server/policy_engine.h"
 #include "server/process_worker_stop.h"
+#include "server/themis_core_grpc_service.h"
 #if THEMIS_ENABLE_LLM
 #include "llm/agent_skills_host_runtime.h"
 #endif
@@ -692,6 +693,7 @@ std::shared_ptr<server::HttpServer> g_server;
 static std::unique_ptr<grpc::Server> g_wal_grpc_server;
 static std::unique_ptr<server::WalGrpcService> g_wal_grpc_service;
 static std::unique_ptr<api::ThemisDBGrpcService> g_themisdb_grpc_service;
+static std::unique_ptr<core::ThemisCoreServiceImpl> g_themis_core_grpc_service;
 #endif
 
 static std::shared_ptr<themis::sharding::WALShipper> g_wal_shipper;
@@ -1599,6 +1601,8 @@ int main(int argc, char* argv[]) {
     try {
         auto host_readiness =
             std::make_shared<themis::server::HostReadiness>();
+        themis::server::detail::ProcessStartupLifecycle
+            startup_lifecycle{host_readiness};
         // === MIMALLOC LAZY INITIALIZATION ===
         // Initialize mimalloc after CRT is fully set up (prevents crash during static init)
 #ifdef THEMIS_ENABLE_MIMALLOC
@@ -2031,6 +2035,11 @@ int main(int argc, char* argv[]) {
             THEMIS_ERROR("Failed to open database!");
             return 1;
         }
+        startup_lifecycle.acquire("rocksdb", [db] {
+            if (db && db->isOpen()) {
+                (void)db->close();
+            }
+        });
         
         THEMIS_INFO("Database opened successfully");
 
@@ -2085,12 +2094,22 @@ int main(int argc, char* argv[]) {
         
         // Create HSM provider (real PKCS#11 or explicitly opted-in stub only)
         g_hsm_provider = std::make_shared<themis::security::HSMProvider>(hsm_config);
+        startup_lifecycle.acquire("hsm", [] {
+            stopHSMWarningThread();
+            if (g_hsm_provider) {
+                g_hsm_provider->finalize();
+                g_hsm_provider.reset();
+            }
+        });
         
         if (!g_hsm_provider->initialize()) {
             THEMIS_CRITICAL("HSM provider initialization failed: {}",
                             g_hsm_provider->getLastError());
             return 1;
         }
+        startup_lifecycle.afterPhase(
+            themis::server::detail::ProcessStartupPhase::HsmProvider,
+            "security.hsm");
 
         const bool runtime_stub_active = g_hsm_provider->isStubProvider();
         const auto hsm_runtime_security = themis::security::evaluateHSMRuntimeSecurity(
@@ -5117,6 +5136,12 @@ int main(int argc, char* argv[]) {
         g_entity_wal_outbox_relay =
             std::make_shared<themis::sharding::EntityWALOutboxRelay>(
                 db, wal_manager, std::move(outbox_relay_config));
+        startup_lifecycle.acquire("wal-outbox-relay", [] {
+            if (g_entity_wal_outbox_relay) {
+                g_entity_wal_outbox_relay->stop();
+                g_entity_wal_outbox_relay.reset();
+            }
+        });
         const auto startup_outbox_publication =
             g_entity_wal_outbox_relay->publishPending();
         if (startup_outbox_publication.records_published > 0) {
@@ -5176,6 +5201,9 @@ int main(int argc, char* argv[]) {
             themis::sharding::makeProductionReplicaBatchApplyHandler(
                 db, secondary_index, graph_index));
         g_entity_wal_outbox_relay->start();
+        startup_lifecycle.afterPhase(
+            themis::server::detail::ProcessStartupPhase::WalOutboxRelay,
+            "worker.entity_wal_outbox");
         db->requireCanonicalEntityWAL();
         tx_manager->setEntityWALOutboxRequired(true);
 
@@ -5251,6 +5279,12 @@ int main(int argc, char* argv[]) {
         if (shipper_enabled) {
             try {
                 g_wal_shipper = std::make_shared<themis::sharding::WALShipper>(wal_manager, shipper_cfg);
+                startup_lifecycle.acquire("wal-shipper", [] {
+                    if (g_wal_shipper) {
+                        g_wal_shipper->stop();
+                        g_wal_shipper.reset();
+                    }
+                });
                 for (const auto& [rep_id, endpoint] : replicas) {
                     g_wal_shipper->addReplica(rep_id, endpoint);
                     const auto registered_replicas =
@@ -5296,6 +5330,9 @@ int main(int argc, char* argv[]) {
                     "WALShipper started with {} replica(s); transaction "
                     "entity mutations now require canonical outbox coverage",
                     replicas.size());
+                startup_lifecycle.afterPhase(
+                    themis::server::detail::ProcessStartupPhase::WalShipper,
+                    "worker.wal_shipper");
             } catch (const std::exception& e) {
                 if (g_wal_shipper) {
                     g_wal_shipper->stop();
@@ -5569,6 +5606,15 @@ int main(int argc, char* argv[]) {
                 );
                 // Keep repair_strategy alive for the lifetime of the engine
                 g_shard_repair_strategy = std::move(repair_strategy);
+                startup_lifecycle.acquire("shard-repair", [&] {
+                    if (g_shard_repair_engine &&
+                        !shard_repair_stop_attempted) {
+                        shard_repair_stop_attempted = true;
+                        g_shard_repair_engine->stop();
+                    }
+                    g_shard_repair_engine.reset();
+                    g_shard_repair_strategy.reset();
+                });
 
                 // Wire document-list provider: enables the anti-entropy scanner to
                 // enumerate keys per shard via a full RocksDB scan filtered by the
@@ -5757,6 +5803,16 @@ int main(int argc, char* argv[]) {
             shard_topology,
             g_entity_wal_outbox_relay
         );
+        startup_lifecycle.acquire("http-handlers", [] {
+            if (g_server) {
+                g_server->stop(
+                    server::HttpServer::StorageShutdownPolicy::DeferToHost);
+                g_server.reset();
+            }
+        });
+        startup_lifecycle.afterPhase(
+            themis::server::detail::ProcessStartupPhase::HandlerProviders,
+            "provider.handlers");
         host_entity_operations =
             std::make_shared<themis::server::TenantEntityOperationService>(
                 tx_manager,
@@ -5865,6 +5921,9 @@ int main(int argc, char* argv[]) {
                 g_server->setShardRepairEngine(g_shard_repair_engine);
                 // Start background anti-entropy threads (scan + repair workers)
                 g_shard_repair_engine->start();
+                startup_lifecycle.afterPhase(
+                    themis::server::detail::ProcessStartupPhase::ShardRepair,
+                    "provider.shard_repair");
                 host_readiness->reportReady(
                     "provider.shard_repair",
                     "Shard repair provider started");
@@ -5873,6 +5932,11 @@ int main(int argc, char* argv[]) {
                 THEMIS_WARN("ShardRepairEngine wiring/start failed — running without anti-entropy: {}", ex.what());
                 host_readiness->reportFailed(
                     "provider.shard_repair", ex.what());
+                if (g_shard_repair_engine &&
+                    !shard_repair_stop_attempted) {
+                    shard_repair_stop_attempted = true;
+                    g_shard_repair_engine->stop();
+                }
                 g_shard_repair_engine.reset();
                 g_shard_repair_strategy.reset();
             }
@@ -6179,6 +6243,24 @@ int main(int argc, char* argv[]) {
 #else
                 nullptr, nullptr, std::string{});
 #endif
+        core::ThemisCoreServiceImpl::HostConfig core_host;
+#ifdef THEMIS_ENABLE_HTTP_SERVER
+        if (g_server) {
+            core_host.auth = g_server->getAuthMiddleware();
+            core_host.policy_engine = g_server->getPolicyEngine();
+            core_host.entity_tenant_id = g_server->getEntityTenantId();
+        }
+#endif
+        if (core_host.auth && core_host.policy_engine &&
+            !core_host.entity_tenant_id.empty()) {
+            g_themis_core_grpc_service =
+                std::make_unique<core::ThemisCoreServiceImpl>(
+                    db, tx_manager, aql_engine, std::move(core_host));
+        } else {
+            THEMIS_WARN(
+                "ThemisCore gRPC transport is unavailable: host auth, policy "
+                "and entity tenant ownership are not all configured");
+        }
 #ifdef THEMIS_HAS_PROMETHEUS
         if (g_themisdb_grpc_service && g_config_prom_registry) {
             g_themisdb_grpc_service->setPrometheusRegistry(g_config_prom_registry);
@@ -6213,8 +6295,13 @@ int main(int argc, char* argv[]) {
         auto startGrpcServer = [&]() -> bool {
             auto* wal_service = g_wal_grpc_service ? g_wal_grpc_service->service() : nullptr;
             auto* api_service = g_themisdb_grpc_service ? g_themisdb_grpc_service->service() : nullptr;
+            auto* core_service =
+                g_themis_core_grpc_service
+                    ? static_cast<grpc::Service*>(
+                          g_themis_core_grpc_service->getServiceInstance())
+                    : nullptr;
 
-            if (!wal_service && !api_service) {
+            if (!wal_service && !api_service && !core_service) {
                 THEMIS_INFO("No gRPC service stubs found (WAL/ThemisDB API); skipping gRPC startup");
                 host_readiness->declare(
                     "transport.grpc", false, "No gRPC service stubs constructed");
@@ -6335,6 +6422,9 @@ int main(int argc, char* argv[]) {
             if (api_service) {
                 builder.RegisterService(static_cast<grpc::Service*>(api_service));
             }
+            if (core_service) {
+                builder.RegisterService(core_service);
+            }
             builder.SetMaxReceiveMessageSize(100 * 1024 * 1024);
             builder.SetMaxSendMessageSize(100 * 1024 * 1024);
 
@@ -6355,14 +6445,27 @@ int main(int argc, char* argv[]) {
                 return false;
             }
 
-            THEMIS_INFO("gRPC server listening on {} (mode: {}, wal_service={}, themisdb_api={})",
+            THEMIS_INFO("gRPC server listening on {} (mode: {}, wal_service={}, themisdb_api={}, themis_core_api={})",
                         grpc_addr,
                         actual_mode,
                         wal_service != nullptr,
-                        api_service != nullptr);
+                        api_service != nullptr,
+                        core_service != nullptr);
             host_readiness->reportReady(
                 "transport.grpc",
                 "gRPC listener started on " + grpc_addr);
+            startup_lifecycle.acquire("grpc-transport", [] {
+                if (g_wal_grpc_server) {
+                    g_wal_grpc_server->Shutdown();
+                    g_wal_grpc_server.reset();
+                }
+                g_wal_grpc_service.reset();
+                g_themisdb_grpc_service.reset();
+                g_themis_core_grpc_service.reset();
+            });
+            startup_lifecycle.afterPhase(
+                themis::server::detail::ProcessStartupPhase::GrpcTransport,
+                "transport.grpc");
             return true;
         };
 
@@ -6436,6 +6539,17 @@ int main(int argc, char* argv[]) {
                 resp3_server->start();
                 host_readiness->reportReady(
                     "transport.resp3", "RESP3 listener started");
+                startup_lifecycle.acquire(
+                    "resp3-transport",
+                    [acquired = resp3_server] {
+                        if (acquired) {
+                            acquired->stop();
+                        }
+                    });
+                startup_lifecycle.afterPhase(
+                    themis::server::detail::ProcessStartupPhase::
+                        Resp3Transport,
+                    "transport.resp3");
             } catch (const std::exception& exception) {
                 host_readiness->reportFailed(
                     "transport.resp3", exception.what());
@@ -6481,6 +6595,17 @@ int main(int argc, char* argv[]) {
                 host_readiness->reportReady(
                     "transport.postgres",
                     "PostgreSQL wire listener started");
+                startup_lifecycle.acquire(
+                    "postgres-transport",
+                    [acquired = postgres_wire_listener] {
+                        if (acquired) {
+                            acquired->stop();
+                        }
+                    });
+                startup_lifecycle.afterPhase(
+                    themis::server::detail::ProcessStartupPhase::
+                        PostgresTransport,
+                    "transport.postgres");
             } catch (const std::exception& exception) {
                 host_readiness->reportFailed(
                     "transport.postgres", exception.what());
@@ -6527,58 +6652,6 @@ int main(int argc, char* argv[]) {
         bool retention_enabled = false;
         int retention_interval_hours = 24;
         std::string retention_policies_path = themis::config::ConfigPathResolver::mapLegacyToNew("./config/retention_policies.yaml");
-        const auto unwind_partial_startup = [&]() {
-#ifdef THEMIS_ENABLE_HTTP_SERVER
-            if (g_server) {
-                try {
-                    g_server->stop(
-                        server::HttpServer::StorageShutdownPolicy::DeferToHost);
-                } catch (const std::exception& exception) {
-                    THEMIS_ERROR(
-                        "HTTP cleanup failed during partial-startup unwind: {}",
-                        exception.what());
-                } catch (...) {
-                    THEMIS_ERROR(
-                        "HTTP cleanup failed during partial-startup unwind");
-                }
-            }
-#endif
-            retention_stop.requestStop();
-            if (retention_thread.thread.joinable()) {
-                retention_thread.thread.join();
-            }
-#ifdef THEMIS_ENABLE_POSTGRES_WIRE
-            if (postgres_wire_listener) {
-                postgres_wire_listener->stop();
-                postgres_wire_listener.reset();
-            }
-#endif
-#ifdef THEMIS_ENABLE_RESP3
-            if (resp3_server) {
-                resp3_server->stop();
-                resp3_server.reset();
-            }
-#endif
-#ifdef THEMIS_ENABLE_GRPC
-            if (g_wal_grpc_server) {
-                g_wal_grpc_server->Shutdown();
-                g_wal_grpc_server.reset();
-            }
-#endif
-            if (g_entity_wal_outbox_relay) {
-                g_entity_wal_outbox_relay->stop();
-                g_entity_wal_outbox_relay.reset();
-            }
-            if (g_shard_repair_engine && !shard_repair_stop_attempted) {
-                shard_repair_stop_attempted = true;
-                g_shard_repair_engine->stop();
-            }
-#ifdef THEMIS_ENABLE_HTTP_SERVER
-            if (module_loader && module_loader->isWatchdogRunning()) {
-                module_loader->stopWatchdog();
-            }
-#endif
-        };
         // Fall back to legacy if new doesn't exist
         if (!std::filesystem::exists(retention_policies_path)) {
             retention_policies_path = "./config/retention_policies.yaml";
@@ -6927,6 +7000,10 @@ int main(int argc, char* argv[]) {
                 });
                 host_readiness->reportReady(
                     "worker.retention", "Retention worker started");
+                startup_lifecycle.afterPhase(
+                    themis::server::detail::ProcessStartupPhase::
+                        RetentionWorker,
+                    "worker.retention");
                 THEMIS_INFO("Retention worker started (interval: {}h)", retention_interval_hours);
             } catch (const std::exception& e) {
                 THEMIS_ERROR("Failed to start retention worker: {}", e.what());
@@ -6946,14 +7023,15 @@ int main(int argc, char* argv[]) {
         THEMIS_INFO("Starting HTTP server...");
         try {
             g_server->start();
+            startup_lifecycle.afterPhase(
+                themis::server::detail::ProcessStartupPhase::HttpTransport,
+                "transport.http");
         } catch (const std::exception& e) {
             host_readiness->reportFailed("transport.http", e.what());
-            unwind_partial_startup();
             throw;
         } catch (...) {
             host_readiness->reportFailed(
                 "transport.http", "Unknown HTTP startup error");
-            unwind_partial_startup();
             throw;
         }
 #else
@@ -6965,7 +7043,6 @@ int main(int argc, char* argv[]) {
         const auto startup_readiness = host_readiness->snapshot();
         THEMIS_INFO("Host startup readiness: {}", startup_readiness.dump());
         if (!host_readiness->isReady()) {
-            unwind_partial_startup();
             throw std::runtime_error(
                 "Host startup incomplete: " + startup_readiness.dump());
         }
@@ -7474,44 +7551,6 @@ int main(int argc, char* argv[]) {
         THEMIS_INFO("Shutdown complete. All data saved.");
         THEMIS_INFO("=================================================");
     } catch (const std::exception& e) {
-#ifdef THEMIS_ENABLE_HTTP_SERVER
-        if (g_server) {
-            try {
-                g_server->stop(
-                    server::HttpServer::StorageShutdownPolicy::DeferToHost);
-            } catch (const std::exception& exception) {
-                THEMIS_ERROR(
-                    "HTTP server cleanup failed during exception unwind: {}",
-                    exception.what());
-            } catch (...) {
-                THEMIS_ERROR(
-                    "HTTP server cleanup failed during exception unwind");
-            }
-        }
-#endif
-#ifdef THEMIS_ENABLE_GRPC
-        if (g_wal_grpc_server) {
-            g_wal_grpc_server->Shutdown();
-            g_wal_grpc_server.reset();
-        }
-#endif
-        if (g_shard_repair_engine && !shard_repair_stop_attempted) {
-            shard_repair_stop_attempted = true;
-            g_shard_repair_engine->stop();
-        }
-        g_shard_repair_engine.reset();
-        if (g_entity_wal_outbox_relay) {
-            g_entity_wal_outbox_relay->stop();
-            g_entity_wal_outbox_relay.reset();
-        }
-        stopHSMWarningThread();
-        if (g_hsm_provider) {
-            g_hsm_provider->finalize();
-            g_hsm_provider.reset();
-        }
-#ifdef THEMIS_ENABLE_HTTP_SERVER
-        g_server.reset();
-#endif
         THEMIS_ERROR("Fatal error: {}", e.what());
         return 1;
     }

@@ -73,7 +73,12 @@ recovery gates below.
   slice now stages the strict TVOWN record, generation and manifest in the same
   `TransactionDB` transaction and defers local cache/HNSW publication until
   confirmed commit; rollback, commit-failure cleanup and savepoint rollback
-  leave vector publication unchanged. External batches, unscoped/alternative
+  leave vector publication unchanged. Managed add/update/remove auto-roll back
+  once record, generation, manifest or callback staging has partially mutated
+  the transaction. The transaction tenant and TVOWN collection must match the
+  exact scoped manager, and callback/lease lifetime tokens prevent destruction
+  with pending publication from dereferencing freed manager state. External
+  batches, unscoped/alternative
   ANN expansion and geo mutation remain bounded out. This
   closes alternate-producer false success without claiming that 2PC, Raft,
   Paxos, metadata, snapshots or dynamic membership are part of these bounded

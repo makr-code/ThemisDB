@@ -3966,7 +3966,7 @@ RocksDBWrapper::TransactionWrapper::getChecked(
     if (isolation_ == TransactionIsolationLevel::Snapshot) {
         read_options.snapshot = txn_->GetSnapshot();
     }
-    rocksdb::PinnableSlice value;
+    std::string value;
     const auto status =
         txn_->Get(read_options, rocksdb::Slice(key.data(), key.size()), &value);
     if (status.IsNotFound()) {
@@ -6510,6 +6510,42 @@ Result<RocksDBWrapper::SnapshotHandle> RocksDBWrapper::createSnapshot() const {
         );
     }
     return Ok(SnapshotHandle(guarded_db, snapshot, std::move(guard)));
+}
+
+Result<std::optional<std::vector<uint8_t>>> RocksDBWrapper::getChecked(
+    const SnapshotHandle& snapshot, std::string_view key,
+    std::size_t max_value_bytes) const {
+    using Value = std::optional<std::vector<uint8_t>>;
+    if (key.empty() || max_value_bytes == 0) {
+        return Err<Value>(
+            errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "RocksDB snapshot read: invalid key or byte limit");
+    }
+    auto guard = std::make_unique<OperationGuard>(this);
+    if (!guard || !*guard || !snapshot.snapshot_ ||
+        snapshot.db_ != guard->get()) {
+        return Err<Value>(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "RocksDB snapshot read: invalid snapshot or database");
+    }
+    rocksdb::ReadOptions options;
+    options.snapshot = snapshot.snapshot_;
+    std::string value;
+    const auto status = guard->get()->Get(
+        options, rocksdb::Slice(key.data(), key.size()), &value);
+    if (status.IsNotFound()) {
+        return Value{};
+    }
+    if (!status.ok()) {
+        return rocksDbReadError<Value>(status);
+    }
+    if (value.size() > max_value_bytes) {
+        return Err<Value>(
+            errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
+            "RocksDB snapshot read: value exceeds byte limit");
+    }
+    return Value{
+        std::vector<uint8_t>(value.begin(), value.end())};
 }
 
 Result<RocksDBWrapper::SafeIterator> RocksDBWrapper::newSafeIterator(

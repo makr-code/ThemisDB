@@ -607,7 +607,9 @@ GraphIndexManager::readEdgeDocument(
 			!hasGraphIdControlCharacter(value);
 	};
 	if (!validComponent(edgeId) ||
-		(!graphId.empty() && !validComponent(graphId))) {
+		(storage_mode_ == StorageMode::FreshV2
+			? !validComponent(graphId)
+			: (!graphId.empty() && !validComponent(graphId)))) {
 		return {
 			Status::Error(
 				"readEdgeDocument(graph): invalid graph scope or edge ID"),
@@ -632,7 +634,31 @@ GraphIndexManager::readEdgeDocument(
 			std::nullopt
 		};
 	}
-	return {Status::OK(), read.value()};
+	if (!read.value() || storage_mode_ != StorageMode::FreshV2) {
+		return {Status::OK(), read.value()};
+	}
+	try {
+		const auto entity = BaseEntity::deserialize(edgeId, *read.value());
+		const auto storedId = entity.getFieldAsString("id");
+		const auto storedGraph = entity.getFieldAsString("_graph");
+		if (!storedId || *storedId != edgeId || !storedGraph) {
+			return {
+				Status::Error(
+					"readEdgeDocument(graph): edge identity is malformed"),
+				std::nullopt
+			};
+		}
+		if (*storedGraph == graphId) {
+			return {Status::OK(), read.value()};
+		}
+		return {Status::OK(), std::nullopt};
+	} catch (const std::exception&) {
+		return {
+			Status::Error(
+				"readEdgeDocument(graph): edge document is malformed"),
+			std::nullopt
+		};
+	}
 }
 
 std::optional<std::vector<uint8_t>>
@@ -668,6 +694,35 @@ GraphIndexManager::readNodeDocument(
     if (!read) {
         return {Status::Error(
                     "readNodeDocument(graph): " + read.error().message()),
+                std::nullopt};
+    }
+    return {Status::OK(), read.value()};
+}
+
+std::pair<GraphIndexManager::Status, std::optional<std::vector<uint8_t>>>
+GraphIndexManager::readNodeDocument(
+    const RocksDBWrapper::SnapshotHandle& snapshot,
+    std::string_view vertexId, std::string_view graphId) const {
+    constexpr std::size_t max_component_bytes = 1024;
+    const auto validComponent = [this](std::string_view value) {
+        return !value.empty() && value.size() <= max_component_bytes &&
+            (storage_mode_ == StorageMode::FreshV2 ||
+             value.find(':') == std::string_view::npos) &&
+            !hasGraphIdControlCharacter(value);
+    };
+    if (!validComponent(vertexId) || !validComponent(graphId)) {
+        return {Status::Error(
+                    "readNodeDocument(snapshot): invalid graph scope or node ID"),
+                std::nullopt};
+    }
+    const std::string key =
+        storage_mode_ == StorageMode::FreshV2
+            ? nodeKey_(vertexId)
+            : "node:" + std::string(graphId) + ":" + std::string(vertexId);
+    const auto read = db_.getChecked(snapshot, key, 64 * 1024);
+    if (!read) {
+        return {Status::Error(
+                    "readNodeDocument(snapshot): " + read.error().message()),
                 std::nullopt};
     }
     return {Status::OK(), read.value()};
@@ -1778,6 +1833,28 @@ GraphIndexManager::boundedBfs(
 	std::string_view edgeType,
 	const BoundedTraversalWorkMeter& workMeter
 ) const {
+	auto snapshot = db_.createSnapshot();
+	if (!snapshot) {
+		return {Status::Error(
+			"boundedBfs: could not create graph snapshot"), {}};
+	}
+	return boundedBfs(
+		snapshot.value(), startPk, graphId, maxDepth, maxVertices, maxEdges,
+		timeout, edgeType, workMeter);
+}
+
+std::pair<GraphIndexManager::Status, GraphIndexManager::BoundedTraversalResult>
+GraphIndexManager::boundedBfs(
+	const RocksDBWrapper::SnapshotHandle& snapshot,
+	std::string_view startPk,
+	std::string_view graphId,
+	int maxDepth,
+	std::size_t maxVertices,
+	std::size_t maxEdges,
+	std::chrono::milliseconds timeout,
+	std::string_view edgeType,
+	const BoundedTraversalWorkMeter& workMeter
+) const {
 	constexpr std::size_t max_key_component_bytes = 1024;
 	constexpr std::size_t max_edge_type_bytes = 128;
 	constexpr std::size_t max_vertices_limit = 4096;
@@ -1804,11 +1881,6 @@ GraphIndexManager::boundedBfs(
 		return {Status::Error("boundedBfs: invalid input or work limit"), {}};
 	}
 
-	auto snapshotResult = db_.createSnapshot();
-	if (!snapshotResult) {
-		return {Status::Error("boundedBfs: could not create graph snapshot"), {}};
-	}
-	auto snapshot = std::move(snapshotResult.value());
 	auto iteratorResult = db_.newSafeIterator(snapshot);
 	if (!iteratorResult) {
 		return {Status::Error("boundedBfs: could not create graph index iterator"), {}};
@@ -2109,6 +2181,29 @@ GraphIndexManager::boundedShortestPath(
 	std::string_view edgeType,
 	const BoundedTraversalWorkMeter& workMeter
 ) const {
+	auto snapshot = db_.createSnapshot();
+	if (!snapshot) {
+		return {Status::Error(
+			"boundedShortestPath: could not create graph snapshot"), {}};
+	}
+	return boundedShortestPath(
+		snapshot.value(), startPk, targetPk, graphId, maxHops, maxVertices,
+		maxEdges, timeout, edgeType, workMeter);
+}
+
+std::pair<GraphIndexManager::Status, GraphIndexManager::BoundedTraversalResult>
+GraphIndexManager::boundedShortestPath(
+	const RocksDBWrapper::SnapshotHandle& snapshot,
+	std::string_view startPk,
+	std::string_view targetPk,
+	std::string_view graphId,
+	int maxHops,
+	std::size_t maxVertices,
+	std::size_t maxEdges,
+	std::chrono::milliseconds timeout,
+	std::string_view edgeType,
+	const BoundedTraversalWorkMeter& workMeter
+) const {
 	constexpr std::size_t max_key_component_bytes = 1024;
 	constexpr std::size_t max_edge_type_bytes = 128;
 	constexpr std::size_t max_vertices_limit = 4096;
@@ -2143,12 +2238,6 @@ GraphIndexManager::boundedShortestPath(
 
 	const auto startedAt = std::chrono::steady_clock::now();
 	const auto deadline = startedAt + timeout;
-	auto snapshotResult = db_.createSnapshot();
-	if (!snapshotResult) {
-		return {Status::Error(
-			"boundedShortestPath: could not create graph snapshot"), {}};
-	}
-	auto snapshot = std::move(snapshotResult.value());
 	auto scanResult = db_.newSafeIterator(snapshot);
 	auto documentResult = db_.newSafeIterator(snapshot);
 	auto nodeResult = db_.newSafeIterator(snapshot);
@@ -3531,6 +3620,7 @@ GraphIndexManager::dijkstra(std::string_view startPk, std::string_view targetPk,
 				if (storage_mode_ == StorageMode::FreshV2) {
 					const auto graph = getEdgeField(edgeId, "_graph");
 					if (!graph || *graph != graphFilter) return true;
+					gid = *graph;
 				}
 				// Filter by edge type
 				std::string edgeType = getEdgeType_(gid, edgeId);
@@ -4698,6 +4788,7 @@ GraphIndexManager::bfsWithConstraints(
 				if (storage_mode_ == StorageMode::FreshV2) {
 					const auto graph = getEdgeField(edgeId, "_graph");
 					if (!graph || *graph != graphFilter) return true;
+					gid = *graph;
 				}
 
 				// Filter by edge type
@@ -4916,6 +5007,7 @@ GraphIndexManager::dijkstraWithConstraints(
 				if (storage_mode_ == StorageMode::FreshV2) {
 					const auto graph = getEdgeField(edgeId, "_graph");
 					if (!graph || *graph != graphFilter) return true;
+					gid = *graph;
 				}
 				AdjacencyInfo info;
 				info.edgeId = edgeId;

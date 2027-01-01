@@ -23,6 +23,8 @@
 namespace themis {
     class RocksDBWrapper;
     class TransactionManager;
+    class AuthMiddleware;
+    class PolicyEngine;
     using AQLEngine = IQueryEngine;
 }
 
@@ -33,11 +35,23 @@ class ThemisCoreServiceImpl {
 public:
     using ServiceInstanceFn = std::function<void*()>;
 
+    struct HostConfig {
+        std::shared_ptr<AuthMiddleware> auth;
+        PolicyEngine* policy_engine{nullptr};
+        std::string entity_tenant_id;
+    };
+
     ThemisCoreServiceImpl(
         std::shared_ptr<RocksDBWrapper>    db,
         std::shared_ptr<TransactionManager> txn_mgr,
         std::shared_ptr<AQLEngine>          aql_engine
     );
+
+    ThemisCoreServiceImpl(
+        std::shared_ptr<RocksDBWrapper> db,
+        std::shared_ptr<TransactionManager> txn_mgr,
+        std::shared_ptr<AQLEngine> aql_engine,
+        HostConfig host);
 
     ~ThemisCoreServiceImpl();
 

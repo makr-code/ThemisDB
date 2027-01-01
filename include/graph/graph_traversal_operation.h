@@ -18,6 +18,7 @@
 #include <vector>
 
 #include <nlohmann/json.hpp>
+#include "storage/rocksdb_wrapper.h"
 
 namespace themis {
 
@@ -157,6 +158,10 @@ public:
   [[nodiscard]] GraphTraversalOutcome
   neighbours(const GraphTraversalContext &context,
              const GraphNeighboursRequest &request) const;
+  [[nodiscard]] GraphTraversalOutcome
+  neighbours(const GraphTraversalContext &context,
+             const GraphNeighboursRequest &request,
+             const RocksDBWrapper::SnapshotHandle &snapshot) const;
 
   /// @brief Execute one authorized bounded shortest-path traversal.
   [[nodiscard]] GraphTraversalOutcome
@@ -164,6 +169,10 @@ public:
                const GraphShortestPathRequest &request) const;
 
 private:
+  [[nodiscard]] GraphTraversalOutcome neighboursImpl(
+      const GraphTraversalContext &context,
+      const GraphNeighboursRequest &request,
+      const RocksDBWrapper::SnapshotHandle *snapshot) const;
   std::shared_ptr<GraphIndexManager> graph_index_;
   std::shared_ptr<PolicyEngine> policy_engine_;
   std::shared_ptr<AuthMiddleware> auth_;
